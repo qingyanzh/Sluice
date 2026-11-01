@@ -55,6 +55,8 @@ cp "$core" "$app/Contents/Resources/sluice"
 cp resources/geoip-LICENSE "$app/Contents/Resources/geoip-LICENSE"
 cp resources/README.md "$app/Contents/Resources/geoip-NOTICE.md"
 cp apps/macos/Icon/Sluice.icns "$app/Contents/Resources/Sluice.icns"
+# Interface languages: Chinese source text is the key; en.lproj holds the translations.
+cp -R apps/macos/Localization/en.lproj apps/macos/Localization/zh-Hans.lproj "$app/Contents/Resources/"
 cp apps/macos/Icon/SluiceMenuBarIcon.png "$app/Contents/Resources/SluiceMenuBarIcon.png"
 public_key=""
 [[ -n ${SPARKLE_ED_PUBLIC_KEY:-} ]] && public_key="<key>SUPublicEDKey</key><string>$SPARKLE_ED_PUBLIC_KEY</string>"
@@ -66,7 +68,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>Sluice</string>
   <key>CFBundleDisplayName</key><string>Sluice</string>
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
-  <key>CFBundleLocalizations</key><array><string>zh-Hans</string></array>
+  <key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string></array>
   <key>CFBundleIdentifier</key><string>dev.sluice.Sluice</string>
   <key>CFBundleExecutable</key><string>Sluice</string>
   <key>CFBundleIconFile</key><string>Sluice</string>

@@ -320,7 +320,7 @@ private struct SubscriptionCard: View {
         tile("到期时间", value: status?.expiryDate.map { $0.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits)) } ?? "未提供",
              note: status?.expiryDate.map(daysLeft) ?? "服务商未提供到期信息", tone: expiryTone(status?.expiryDate))
         tile("节点", value: status.map { "\($0.nodeCount) 个" } ?? "—", note: source.filter.isEmpty ? "未设置过滤" : "按「\(source.filter)」过滤")
-        tile("自动更新", value: "每 \(humanInterval(source.intervalSeconds))", note: status?.lastFetchDate.map { "上次 " + SubscriptionFormat.relative($0) } ?? "尚未下载")
+        tile("自动更新", value: "每 \(humanInterval(source.intervalSeconds))", note: status?.lastFetchDate.map { "上次 \(SubscriptionFormat.relative($0))" } ?? "尚未下载")
     }
 
     private func expiryTone(_ date: Date?) -> Color {

@@ -41,7 +41,7 @@ enum MenuModeBadge: String {
     private var detailFont: NSFont { .monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular) }
 
     init(item: NSMenuItem, name: String, detail: String?, color: NSColor, dimmed: Bool, reservesArrow: Bool, width: CGFloat, badge: MenuModeBadge? = nil) {
-        self.item = item; self.name = name; self.detail = detail; detailColor = color
+        self.item = item; self.name = L(name); self.detail = detail.map(L); detailColor = color
         self.dimmed = dimmed; self.reservesArrow = reservesArrow
         self.badge = badge
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: Self.rowHeight))
@@ -51,7 +51,7 @@ enum MenuModeBadge: String {
     required init?(coder: NSCoder) { nil }
 
     func update(name: String, detail: String?, color: NSColor, dimmed: Bool, reservesArrow: Bool, width: CGFloat, badge: MenuModeBadge? = nil) {
-        self.name = name; self.detail = detail; detailColor = color
+        self.name = L(name); self.detail = detail.map(L); detailColor = color
         self.dimmed = dimmed; self.reservesArrow = reservesArrow
         self.badge = badge
         setFrameSize(NSSize(width: width, height: Self.rowHeight)); needsDisplay = true
@@ -62,6 +62,7 @@ enum MenuModeBadge: String {
     static func requiredWidth(item: NSMenuItem, name: String, detail: String?, reservesArrow: Bool, badge: MenuModeBadge? = nil) -> CGFloat {
         let font = NSFont.menuFont(ofSize: 0)
         let detailFont = NSFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular)
+        let name = L(name), detail = detail.map(L)
         let nameWidth = (name as NSString).size(withAttributes: [.font: font]).width
         var detailWidth = detail.map { ($0 as NSString).size(withAttributes: [.font: detailFont]).width } ?? 0
         if let detail, detail == "未测试" || detail == "超时" || detail == "失败" || detail.hasSuffix(" ms") {
