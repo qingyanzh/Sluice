@@ -11,12 +11,13 @@ struct ApplicationRequestPicker: View {
                 Button {
                     selection = item.id
                 } label: {
-                    if selection == item.id { Label("\(item.id)（\(item.count)）", systemImage: "checkmark") }
-                    else { Text("\(item.id)（\(item.count)）") }
+                    let name = "\(AppNames.display(item.id))（\(item.count)）"
+                    if selection == item.id { Label { Text(verbatim: name) } icon: { Image(systemName: "checkmark") } }
+                    else { Text(verbatim: name) }
                 }
             }
         } label: {
-            Label(selection ?? "全部应用", systemImage: "app.badge")
+            Label(selection.map(AppNames.display) ?? L("全部应用"), systemImage: "app.badge")
                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 160)
         }.help("按发起连接的应用筛选")
     }

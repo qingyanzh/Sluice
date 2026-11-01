@@ -914,3 +914,10 @@
 "上次更新失败：%@" = "Last update failed: %@";
 "拖动调整宽度，双击恢复默认" = "Drag to resize, double-click to reset";
 "点击切换配置" = "Click a profile to switch";
+"订阅流量" = "Subscription Traffic";
+"今日 · %@" = "Today · %@";
+"经过订阅节点的流量会按天统计在这里" = "Traffic through subscription nodes is counted here by day";
+"启动后按天统计每个订阅的流量" = "Traffic per subscription is counted by day once the core runs";
+"另有 %lld 个订阅" = "%lld more subscriptions";
+"另有 %@ 个订阅" = "%@ more subscriptions";
+"最近 7 天" = "Last 7 days";

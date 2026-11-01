@@ -157,6 +157,12 @@ final class Core: ObservableObject {
     /// Node changes not yet dismissed on the subscription page, newest first.
     @Published private(set) var subscriptionNotices: [SubscriptionNotice] = []
     @Published private(set) var updatingSubscriptions = false
+    /// Bytes per subscription per day, from the core's per-node totals.
+    @Published private(set) var subscriptionTraffic: SubscriptionTrafficLedger = {
+        guard let data = UserDefaults.standard.data(forKey: "subscriptionTraffic.v1"),
+              let ledger = try? JSONDecoder().decode(SubscriptionTrafficLedger.self, from: data) else { return SubscriptionTrafficLedger() }
+        return ledger
+    }()
     private var pendingLogs: [LogLine] = []
     private var logFlushTask: Task<Void, Never>?
     private var lastSubscriptionPoll = Date.distantPast
@@ -816,6 +822,12 @@ final class Core: ObservableObject {
                 stats = TrafficStats(up: traffic?.up ?? 0, down: traffic?.down ?? 0,
                                      active: traffic?.active ?? 0,
                                      policies: fresh.policies, nodes: fresh.nodes, history: policyRateHistory)
+                var ledger = subscriptionTraffic
+                ledger.record(nodes: fresh.nodes, run: "\(monitoringID)")
+                if ledger != subscriptionTraffic {
+                    subscriptionTraffic = ledger
+                    if let data = try? JSONEncoder().encode(ledger) { preferences.set(data, forKey: "subscriptionTraffic.v1") }
+                }
             }
             statsError = nil
         } catch {
@@ -1048,7 +1060,8 @@ final class Core: ObservableObject {
                     lastSubscriptionPoll = Date()
                     if let fresh = try? await api.subscriptions() { receiveSubscriptions(fresh) }
                 }
-                if windowVisible, Date().timeIntervalSince(lastStatsPoll) >= 5 {
+                // Visible: live charts. Hidden: still sample, slowly, so daily totals stay complete.
+                if Date().timeIntervalSince(lastStatsPoll) >= (windowVisible ? 5 : 30) {
                     await sampleStats(api)
                     lastStatsPoll = Date()
                 }
