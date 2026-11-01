@@ -1,5 +1,26 @@
 import AppKit
 
+enum MenuModeBadge: String {
+    case direct = "D", global = "G", rule = "R"
+    static let size = NSSize(width: 28, height: 20)
+
+    init(mode: String) {
+        switch mode { case "direct": self = .direct; case "global": self = .global; default: self = .rule }
+    }
+
+    func draw(in rect: NSRect) {
+        let fill = NSColor(srgbRed: 121 / 255, green: 199 / 255, blue: 142 / 255, alpha: 1)
+        let border = NSColor(srgbRed: 105 / 255, green: 181 / 255, blue: 126 / 255, alpha: 1)
+        let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
+        fill.setFill(); shape.fill()
+        border.setStroke(); shape.lineWidth = 0.7; shape.stroke()
+        let glyph = NSAttributedString(string: rawValue, attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 14, weight: .bold), .foregroundColor: NSColor.white,
+        ])
+        glyph.draw(at: NSPoint(x: floor(rect.midX - glyph.size().width / 2), y: floor(rect.midY - glyph.size().height / 2)))
+    }
+}
+
 /// NSMenu supplies tracking, keyboard navigation and the submenu relationship.
 /// This view owns the complete row so a separate native title/arrow gutter
 /// cannot be added after the trailing value.
@@ -13,50 +34,55 @@ import AppKit
     private(set) var detail: String?
     private(set) var detailColor: NSColor
     private(set) var reservesArrow: Bool
+    private(set) var badge: MenuModeBadge?
     private var dimmed: Bool
     private let font = NSFont.menuFont(ofSize: 0)
     private var detailFont: NSFont { .monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular) }
 
-    init(item: NSMenuItem, name: String, detail: String?, color: NSColor, dimmed: Bool, reservesArrow: Bool, width: CGFloat) {
+    init(item: NSMenuItem, name: String, detail: String?, color: NSColor, dimmed: Bool, reservesArrow: Bool, width: CGFloat, badge: MenuModeBadge? = nil) {
         self.item = item; self.name = name; self.detail = detail; detailColor = color
         self.dimmed = dimmed; self.reservesArrow = reservesArrow
+        self.badge = badge
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: Self.rowHeight))
         autoresizingMask = [.width]
         setAccessibilityElement(false) // The owning NSMenuItem exposes the label and action.
     }
     required init?(coder: NSCoder) { nil }
 
-    func update(name: String, detail: String?, color: NSColor, dimmed: Bool, reservesArrow: Bool, width: CGFloat) {
+    func update(name: String, detail: String?, color: NSColor, dimmed: Bool, reservesArrow: Bool, width: CGFloat, badge: MenuModeBadge? = nil) {
         self.name = name; self.detail = detail; detailColor = color
         self.dimmed = dimmed; self.reservesArrow = reservesArrow
+        self.badge = badge
         setFrameSize(NSSize(width: width, height: Self.rowHeight)); needsDisplay = true
     }
 
     static func trailingInset(reservesArrow: Bool) -> CGFloat { reservesArrow ? 28 : 12 }
     static func imageInset(_ item: NSMenuItem) -> CGFloat { item.image.map { $0.size.width + 6 } ?? 0 }
-    static func requiredWidth(item: NSMenuItem, name: String, detail: String?, reservesArrow: Bool) -> CGFloat {
+    static func requiredWidth(item: NSMenuItem, name: String, detail: String?, reservesArrow: Bool, badge: MenuModeBadge? = nil) -> CGFloat {
         let font = NSFont.menuFont(ofSize: 0)
         let detailFont = NSFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular)
         let nameWidth = (name as NSString).size(withAttributes: [.font: font]).width
         var detailWidth = detail.map { ($0 as NSString).size(withAttributes: [.font: detailFont]).width } ?? 0
-        if let detail, detail == "未测试" || detail == "超时" || detail.hasSuffix(" ms") {
+        if let detail, detail == "未测试" || detail == "超时" || detail == "失败" || detail.hasSuffix(" ms") {
             detailWidth = max(detailWidth, ("99999 ms" as NSString).size(withAttributes: [.font: detailFont]).width)
         }
-        return ceil(leadingInset + imageInset(item) + nameWidth + (detail == nil ? 0 : columnGap + detailWidth) + trailingInset(reservesArrow: reservesArrow))
+        if badge != nil { detailWidth = MenuModeBadge.size.width }
+        return ceil(leadingInset + imageInset(item) + nameWidth + (detail == nil && badge == nil ? 0 : columnGap + detailWidth) + trailingInset(reservesArrow: reservesArrow))
     }
 
     var arrowRect: NSRect {
         NSRect(x: bounds.maxX - 19, y: bounds.midY - 4, width: 4, height: 8)
     }
     var detailRect: NSRect {
-        let width = detail.map { ($0 as NSString).size(withAttributes: [.font: detailFont]).width } ?? 0
+        let width = badge == nil ? detail.map { ($0 as NSString).size(withAttributes: [.font: detailFont]).width } ?? 0 : MenuModeBadge.size.width
         let right = bounds.maxX - Self.trailingInset(reservesArrow: reservesArrow)
         let left = bounds.minX + Self.leadingInset + (item.map(Self.imageInset) ?? 0)
-        return NSRect(x: max(left, right - width), y: bounds.midY - 8, width: max(0, min(width, right - left)), height: 16)
+        let height = badge == nil ? 16 : MenuModeBadge.size.height
+        return NSRect(x: max(left, right - width), y: bounds.midY - height / 2, width: max(0, min(width, right - left)), height: height)
     }
     var nameRect: NSRect {
         let left = bounds.minX + Self.leadingInset + (item.map(Self.imageInset) ?? 0)
-        let right = detail == nil ? bounds.maxX - Self.trailingInset(reservesArrow: reservesArrow) : detailRect.minX - Self.columnGap
+        let right = detail == nil && badge == nil ? bounds.maxX - Self.trailingInset(reservesArrow: reservesArrow) : detailRect.minX - Self.columnGap
         return NSRect(x: left, y: bounds.midY - 8, width: max(0, right - left), height: 16)
     }
 
@@ -70,7 +96,9 @@ import AppKit
         let ink: NSColor = selected ? .selectedMenuItemTextColor : item.isEnabled && !dimmed ? .labelColor : .secondaryLabelColor
         let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingMiddle
         (name as NSString).draw(in: nameRect, withAttributes: [.font: font, .foregroundColor: ink, .paragraphStyle: paragraph])
-        if let detail {
+        if let badge {
+            badge.draw(in: detailRect)
+        } else if let detail {
             let color: NSColor = selected ? .selectedMenuItemTextColor : item.isEnabled ? detailColor : .tertiaryLabelColor
             let aligned = paragraph.mutableCopy() as! NSMutableParagraphStyle; aligned.alignment = .right
             (detail as NSString).draw(in: detailRect, withAttributes: [.font: detailFont, .foregroundColor: color, .paragraphStyle: aligned])

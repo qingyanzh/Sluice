@@ -54,6 +54,29 @@ final class MenuPresentationTests: XCTestCase {
         XCTAssertFalse(MenuPolicyPresentation.dimsIcon(enabled: false, systemProxy: false, enhanced: false))
     }
 
+    func testDirectOnlyPolicyIsNotPresentedAsARegionalProxyNode() {
+        let region = group("Vietnam", selected: "DIRECT", options: ["DIRECT"])
+        let service = group("Apple", selected: "DIRECT", options: ["DIRECT", "HK"])
+        let nested = group("Nested", selected: "Vietnam", options: ["Vietnam", "REJECT"])
+        let lookup = PolicyLatencyLookup(groups: [region, service, nested], measurements: [:])
+        XCTAssertTrue(lookup.onlyDirect("Vietnam"))
+        XCTAssertTrue(lookup.onlyDirect("Nested"))
+        XCTAssertFalse(lookup.onlyDirect("Apple"))
+        XCTAssertFalse(lookup.onlyDirect("REJECT"))
+        XCTAssertEqual(MenuPolicyPresentation.selectionLabel(region, lookup: lookup), "仅直连")
+        XCTAssertEqual(MenuPolicyPresentation.selectionLabel(service, lookup: lookup), "本机直连")
+        XCTAssertTrue(MenuPolicyPresentation.optionLabel("DIRECT").contains("本机直连"))
+    }
+
+    func testProbeResponseRetainsActualOutboundTargetAndHTTPStatus() throws {
+        let json = #"{"node":"Proxy","outbound":"@Source/HK","ok":true,"connect_ms":123,"latency_ms":305,"status":204,"error":null,"test_url":"https://www.gstatic.com/generate_204"}"#
+        let result = try JSONDecoder().decode(NodeTestResult.self, from: Data(json.utf8))
+        XCTAssertEqual(result.outbound, "@Source/HK")
+        XCTAssertEqual(result.testURL, "https://www.gstatic.com/generate_204")
+        XCTAssertEqual(result.status, 204)
+        XCTAssertEqual(result.latencyMs, 305)
+    }
+
     func testApplicationFilterCountsAndUnknownApplication() {
         let names: [String?] = ["WeChat", " WeChat ", "Safari", nil, "  "]
         let counts = ApplicationRequestFilter.counts(names)

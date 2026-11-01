@@ -144,8 +144,10 @@ fn group_line(group: &GroupDef, local: &dyn Fn(&str) -> String) -> String {
         GroupKind::Fallback => "fallback", GroupKind::LoadBalance => "load-balance",
     }.to_string()];
     parts.extend(group.options.iter().map(|o| local(o)));
-    if !matches!(group.kind, GroupKind::Select) {
+    if !matches!(group.kind, GroupKind::Select) || group.url != crate::config::DEFAULT_TEST_URL {
         parts.push(format!("url=\"{}\"", group.url));
+    }
+    if !matches!(group.kind, GroupKind::Select) {
         parts.push(format!("interval={}", group.interval_secs));
     }
     if let GroupKind::UrlTest { tolerance_ms } = group.kind { parts.push(format!("tolerance={tolerance_ms}")); }
@@ -187,6 +189,16 @@ mod tests {
             assert!(convert_named(SOURCE, "https://example.test/config", BASE, invalid).is_err());
         }
         assert_eq!(convert_named(BASE, "file:///tmp/original.conf", "", "工作 A").unwrap(), BASE);
+    }
+
+    #[test]
+    fn preserves_manual_groups_test_url_and_explicit_direct_only_members() {
+        let source = SOURCE.replace("{name: Main, type: select, proxies: [HK, DIRECT]}",
+            "{name: Main, type: select, proxies: [HK, DIRECT], url: 'https://probe.example/check'}\n  - {name: Vietnam, type: select, proxies: [DIRECT]}");
+        let cfg = Config::parse(&convert(&source, "https://example.test/config", BASE).unwrap()).unwrap();
+        assert_eq!(cfg.groups[0].url, "https://probe.example/check");
+        assert_eq!(cfg.groups[1].options, ["DIRECT"]);
+        assert_eq!(cfg.groups[1].name, "Vietnam");
     }
 
     #[test]

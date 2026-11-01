@@ -15,7 +15,7 @@ final class LatencyTests: XCTestCase {
 
     func testLatencyLabelsDistinguishUntestedTimeoutAndMeasured() {
         XCTAssertEqual(latencyText(nil), "未测试")
-        XCTAssertEqual(latencyText(-1), "超时")
+        XCTAssertEqual(latencyText(-1), "失败")
         XCTAssertEqual(latencyText(0), "0 ms")
         XCTAssertEqual(latencyText(500), "500 ms")
     }

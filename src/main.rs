@@ -256,7 +256,7 @@ async fn run() -> Result<()> {
             let router = Arc::new(router);
             let results = router.check_group(group).await.ok_or_else(|| anyhow!("no such group {group:?}"))?;
             let selected = router.groups().into_iter().find(|g| g.name == *group).unwrap().selected;
-            println!("{}", serde_json::json!({"tested":group,"selected":selected,"results":results.into_iter().map(|(name,result)|
+            println!("{}", serde_json::json!({"tested":group,"selected":selected,"test_url":router.test_url(group),"results":results.into_iter().map(|(name,result)|
                 serde_json::json!({"name":name,"latency_ms":result.latency_ms,"error":result.error})).collect::<Vec<_>>()}));
         }
         ["probe", path, node, rest @ ..] if rest.len() <= 1 => {
@@ -264,8 +264,8 @@ async fn run() -> Result<()> {
             reload::restore_selections(&router, path);
             let url = rest.first().copied().unwrap_or_else(|| router.test_url(node));
             let result = match router.test_node(node, url, router::PROBE_TIMEOUT).await {
-                Ok(t) => serde_json::json!({"node":node,"outbound":t.outbound,"ok":true,"connect_ms":t.connect_ms,"latency_ms":t.latency_ms,"status":t.status,"error":null}),
-                Err(e) => serde_json::json!({"node":node,"outbound":router.resolve(node).ok(),"ok":false,"connect_ms":null,"latency_ms":null,"status":null,"error":format!("{e:#}")}),
+                Ok(t) => serde_json::json!({"node":node,"outbound":t.outbound,"test_url":url,"ok":true,"connect_ms":t.connect_ms,"latency_ms":t.latency_ms,"status":t.status,"error":null}),
+                Err(e) => serde_json::json!({"node":node,"outbound":router.resolve(node).ok(),"test_url":url,"ok":false,"connect_ms":null,"latency_ms":null,"status":null,"error":format!("{e:#}")}),
             };
             println!("{result}");
         }

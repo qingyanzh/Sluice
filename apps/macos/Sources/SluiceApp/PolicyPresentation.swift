@@ -27,9 +27,27 @@ struct PolicyLatencyLookup {
         guard let leaf = leaf(name) else { return nil }
         return measurements[leaf] ?? measurements[name] ?? optionMeasurements[leaf]
     }
+    func onlyDirect(_ name: String) -> Bool {
+        var pending = [name], visited = Set<String>(), foundDirect = false
+        while let current = pending.popLast() {
+            guard visited.insert(current).inserted else { continue }
+            if current == "DIRECT" { foundDirect = true }
+            else if current == "REJECT" { continue }
+            else if let group = groups[current] { pending.append(contentsOf: group.options.map(\.name)) }
+            else { return false }
+        }
+        return foundDirect
+    }
 }
 
 enum MenuPolicyPresentation {
+    static func selectionLabel(_ group: PolicyGroup, lookup: PolicyLatencyLookup) -> String {
+        if lookup.leaf(group.group) == "REJECT" { return "拒绝连接" }
+        return lookup.onlyDirect(group.group) ? "仅直连" : group.selected == "DIRECT" ? "本机直连" : subscriptionShortLabel(group.selected)
+    }
+    static func optionLabel(_ name: String) -> String {
+        name == "DIRECT" ? "DIRECT · 本机直连" : subscriptionShortLabel(name)
+    }
     static func showsGroups(mode: OutboundMode) -> Bool { mode == .rule }
     static func dimsIcon(enabled: Bool, systemProxy: Bool, enhanced: Bool) -> Bool { enabled && !systemProxy && !enhanced }
     static func testCandidates(groups: [PolicyGroup], nodes: [SubscriptionNode], preferred: [String]) -> [String] {
