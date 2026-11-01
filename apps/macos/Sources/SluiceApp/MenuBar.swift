@@ -439,8 +439,9 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
             menu.addItem(info(running ? "暂无活动连接" : "—"))
         } else {
             for (name, rate) in processes {
-                let item = add(to: menu, name) { [showWindow] in showWindow(.requests) }
-                rows.append(RightColumn(item: item, name: name, detail: menuBarSpeed(rate)))
+                let title = name == "其他" ? name : AppNames.display(name)
+                let item = add(to: menu, title) { [showWindow] in showWindow(.requests) }
+                rows.append(RightColumn(item: item, name: title, detail: menuBarSpeed(rate)))
                 item.image = processIcon(name)
             }
         }

@@ -138,7 +138,7 @@ struct ActiveRequestsView: View {
                     Text(connection.target).font(DS.heading).textSelection(.enabled)
                     field("策略链", connection.policyChain)
                     field("规则", connection.rule)
-                    field("进程", connection.process ?? "—")
+                    field("进程", connection.process.map(AppNames.display) ?? "—")
                     field("来源", connection.src ?? "—")
                     field("协议", connection.network.uppercased())
                     field("开始时间", Date(timeIntervalSince1970: Double(connection.startMs) / 1000).formatted(date: .abbreviated, time: .standard))
@@ -240,7 +240,7 @@ struct ActiveConnectionRow: View {
             }
             HStack(spacing: 6) {
                 if let process = connection.process, !process.isEmpty {
-                    Text(process).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: AppNames.display(process)).lineLimit(1).truncationMode(.middle)
                         .help(process)
                     Text("·").foregroundStyle(DS.ink3)
                 }

@@ -26,7 +26,7 @@ struct ActivityView: View {
                             VStack(spacing: DS.gap) {
                                 trafficCard
                                 connectionsCard
-                                totalCard
+                                SubscriptionTrafficCard()
                                 topCard
                             }
                         }
@@ -54,7 +54,7 @@ struct ActivityView: View {
                 connectionsCard.frame(maxWidth: .infinity)
             }
             HStack(alignment: .top, spacing: DS.gap) {
-                totalCard.frame(maxWidth: .infinity)
+                SubscriptionTrafficCard().frame(maxWidth: .infinity)
                 topCard.frame(maxWidth: .infinity)
             }
         }
@@ -191,43 +191,6 @@ struct ActivityView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(label).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var totalCard: some View {
-        let up = Double(core.traffic?.up ?? 0), down = Double(core.traffic?.down ?? 0)
-        let (value, unit) = splitBytes(up + down)
-        return DashboardCard(title: "累计流量", icon: "chart.bar", note: "上传 + 下载") {
-            BigNumber(value: value, unit: unit)
-            Spacer(minLength: 12)
-            HStack {
-                byteTotal("上传", value: up, tone: DS.ink2)
-                Spacer()
-                byteTotal("下载", value: down, tone: DS.accent)
-            }
-            GeometryReader { geometry in
-                let fraction = up + down > 0 ? up / (up + down) : 0
-                ZStack(alignment: .leading) {
-                    Capsule().fill(DS.wellStrong)
-                    if up + down > 0 {
-                        Capsule().fill(DS.accent.opacity(0.7))
-                        Capsule().fill(Color.primary.opacity(0.24)).frame(width: geometry.size.width * fraction)
-                    }
-                }
-            }.frame(height: 5).accessibilityHidden(true)
-        }
-    }
-
-    private func byteTotal(_ title: String, value: Double, tone: Color) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 5) {
-                Circle().fill(tone).frame(width: 5, height: 5)
-                Text(title).font(DS.small).foregroundStyle(DS.ink2)
-            }
-            Text(formatBytes(value)).font(DS.label.monospacedDigit())
-                .contentTransition(.numericText())
-                .animation(.smooth(duration: 0.7), value: formatBytes(value))
-                .frame(width: 100, alignment: .leading)
-        }
     }
 
     private var topCard: some View {

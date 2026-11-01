@@ -21,7 +21,6 @@ struct UpdateSettingsCard: View {
                 VStack(alignment: .leading, spacing: 8) { checkButton; lastCheck }
             }
         }
-        .frame(minHeight: DS.settingsCardHeight, alignment: .topLeading)
         .card()
     }
 
@@ -73,7 +72,6 @@ struct HelperSettingsCard: View {
                     .disabled(helper.busy || core.takeoverBusy || core.isActive)
             }
         }
-        .frame(minHeight: DS.settingsCardHeight, alignment: .topLeading)
         .card()
         .onAppear { helper.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in helper.refresh() }

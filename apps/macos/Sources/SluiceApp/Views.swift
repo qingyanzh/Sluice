@@ -1042,14 +1042,12 @@ struct OverviewView: View {
     @EnvironmentObject var core: Core
     @State private var enhancedBusy = false
 
-    private let columns = [GridItem(.flexible(), spacing: DS.gap), GridItem(.flexible(), spacing: DS.gap)]
 
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                VStack(alignment: .leading, spacing: DS.gap) {
-                    SectionTitle(text: "网络接管")
-                    LazyVGrid(columns: columns, spacing: DS.gap) {
+                VStack(alignment: .leading, spacing: DS.sectionGap) {
+                    SettingsGroup(title: "网络接管") {
                         FeatureCard(icon: "network", title: "系统代理",
                                     detail: "接管遵循系统代理设置的应用，适合日常使用",
                                     isOn: Binding(get: { core.systemProxyOn }, set: { core.setSystemProxy($0) }),
@@ -1059,16 +1057,6 @@ struct OverviewView: View {
                                     statusOn: core.systemProxyOn && core.state == .running,
                                     statusTone: core.systemProxyOn && core.state != .running ? DS.warn : nil)
                             .disabled(!core.canToggleTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-                        FeatureCard(icon: "server.rack", title: "HTTP & SOCKS5 代理",
-                                    detail: "为其他应用提供本机 HTTP 和 SOCKS5 代理",
-                                    status: [core.summary.httpListen.map { "HTTP :\(SystemProxy.split($0).map { String($0.1) } ?? $0)" },
-                                         core.summary.socksListen.map { "SOCKS5 :\(SystemProxy.split($0).map { String($0.1) } ?? $0)" }]
-                                        .compactMap { $0 }.joined(separator: " · ").ifEmpty("已禁用"),
-                                    statusOn: core.state == .running && (core.summary.httpListen != nil || core.summary.socksListen != nil),
-                                    accessory: AnyView(copyAddressButtons))
-                    }.entrance(0)
-                    SectionTitle(text: "增强模式")
-                    LazyVGrid(columns: columns, spacing: DS.gap) {
                         FeatureCard(icon: "shield.lefthalf.filled", title: "增强模式",
                                     detail: "同时接管不遵循系统代理的应用，需要管理员授权",
                                     isOn: Binding(get: { core.enhancedModeOn }, set: { on in
@@ -1081,39 +1069,43 @@ struct OverviewView: View {
                                     status: core.enhancedModeOn ? "增强模式与系统代理已激活" : "未启用",
                                     statusOn: core.enhancedModeOn)
                             .disabled(enhancedBusy || !core.canToggleTakeover)
-                        HelperSettingsCard()
-                    }.entrance(1)
-                    SectionTitle(text: "代理服务")
-                    LazyVGrid(columns: columns, spacing: DS.gap) {
+                        FeatureCard(icon: "server.rack", title: "HTTP & SOCKS5 代理",
+                                    detail: "为其他应用提供本机 HTTP 和 SOCKS5 代理",
+                                    status: [core.summary.httpListen.map { "HTTP :\(SystemProxy.split($0).map { String($0.1) } ?? $0)" },
+                                         core.summary.socksListen.map { "SOCKS5 :\(SystemProxy.split($0).map { String($0.1) } ?? $0)" }]
+                                        .compactMap { $0 }.joined(separator: " · ").ifEmpty("已禁用"),
+                                    statusOn: core.state == .running && (core.summary.httpListen != nil || core.summary.socksListen != nil),
+                                    accessory: AnyView(copyAddressButtons))
+                    }.entrance(0)
+                    HelperSettingsCard().entrance(1)
+                    SettingsGroup(title: "代理服务") {
                         FeatureCard(icon: "terminal", title: "控制 API",
                                     detail: "用于切换策略、读取流量和测试规则",
                                     status: core.summary.apiPort.map { "127.0.0.1:\($0)" } ?? "未配置（应用需要它）",
                                     statusOn: core.state == .running && core.summary.apiPort != nil)
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(spacing: 10) {
-                                IconTile(symbol: "doc.text", size: 28)
-                                Text("当前配置").font(DS.heading)
+                        HStack(spacing: 12) {
+                            IconTile(symbol: "doc.text", size: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("当前配置").font(DS.label.weight(.semibold))
+                                Text(core.configPath).font(DS.small).foregroundStyle(DS.ink2)
+                                    .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(core.configPath)
                             }
-                            Text(core.configPath).font(DS.small).foregroundStyle(DS.ink2)
-                                .lineLimit(2).truncationMode(.middle).textSelection(.enabled).help(core.configPath)
-                            Spacer(minLength: 0)
+                            Spacer(minLength: 16)
                             Button("显示文件") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }.glassButton()
                         }
-                        .frame(minHeight: DS.settingsCardHeight, alignment: .topLeading).card()
+                        .padding(.horizontal, DS.cardPadding).padding(.vertical, 14)
                     }.entrance(2)
-                    SectionTitle(text: "通用").id("maintenance")
-                    LazyVGrid(columns: columns, spacing: DS.gap) {
+                    SettingsGroup(title: "通用") {
                         FeatureCard(icon: "power", title: "打开应用时开启代理",
                                     detail: "自动开启上次使用的系统代理或增强模式",
                                     isOn: $core.autoStart,
                                     status: core.autoStart ? "已启用" : "已禁用", statusOn: core.autoStart)
                         LoginItemCard()
-                    }.entrance(2)
+                    }.id("maintenance").entrance(2)
                     UpdateSettingsCard().entrance(3)
                     AppearanceCard().entrance(4)
                     LanguageCard().entrance(4)
                     MenuBarSettingsCard().entrance(5)
-                    SectionTitle(text: "诊断")
                     DiagnosticsSettingsCard().entrance(6)
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
@@ -1148,6 +1140,8 @@ extension OverviewView {
     }
 }
 
+/// One settings row: icon, title and one-line explanation on the left; status, actions and
+/// the switch on the right. Rows sit in a SettingsGroup, like macOS System Settings.
 struct FeatureCard: View {
     var icon: String = "circle"
     let title: String
@@ -1156,34 +1150,48 @@ struct FeatureCard: View {
     let status: String
     let statusOn: Bool
     var statusTone: Color? = nil
-    var contentHeight: CGFloat = DS.settingsCardHeight
-    /// Small actions shown on the status line (e.g. copy buttons).
+    /// Small actions shown before the switch (e.g. copy buttons).
     var accessory: AnyView?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                IconTile(symbol: icon, size: 28)
-                Text(title).font(DS.heading)
-                Spacer()
-                if let isOn { Toggle(title, isOn: isOn).toggleStyle(.switch).labelsHidden().controlSize(.small).tint(DS.accent) }
+        HStack(spacing: 12) {
+            IconTile(symbol: icon, size: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(DS.label.weight(.semibold))
+                Text(detail).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
-            Text(detail).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    StatusBadge(text: status, tone: statusTone ?? (statusOn ? DS.ok : .secondary)).fixedSize()
-                    Spacer(minLength: 0)
-                    if let accessory { accessory.fixedSize() }
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    StatusBadge(text: status, tone: statusTone ?? (statusOn ? DS.ok : .secondary)).fixedSize()
-                    if let accessory { accessory }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }
+            Spacer(minLength: 16)
+            StatusBadge(text: status, tone: statusTone ?? (statusOn ? DS.ok : .secondary)).fixedSize()
+            if let accessory { accessory.fixedSize() }
+            if let isOn { Toggle(title, isOn: isOn).toggleStyle(.switch).labelsHidden().controlSize(.small).tint(DS.accent) }
         }
-        .frame(minHeight: contentHeight, alignment: .topLeading)
-        .card()
+        .padding(.horizontal, DS.cardPadding).padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A titled card of settings rows with hairlines between them.
+struct SettingsGroup<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(DS.caption.weight(.semibold)).foregroundStyle(DS.ink2).padding(.leading, 4)
+            VStack(spacing: 0) {
+                _VariadicView.Tree(DividedRows()) { content }
+            }
+            .glass()
+        }
+    }
+}
+
+private struct DividedRows: _VariadicView_MultiViewRoot {
+    func body(children: _VariadicView.Children) -> some View {
+        let last = children.last?.id
+        ForEach(children) { child in
+            child
+            if child.id != last { Divider().padding(.leading, DS.cardPadding + 40).opacity(0.6) }
+        }
     }
 }
 
@@ -1775,7 +1783,7 @@ struct RequestRow: View {
                     }
                 }
                 if showsProcess {
-                    Text(connection.process ?? "").font(DS.small).foregroundStyle(DS.ink2)
+                    Text(verbatim: connection.process.map(AppNames.display) ?? "").font(DS.small).foregroundStyle(DS.ink2)
                         .lineLimit(1).truncationMode(.middle)
                         .frame(width: 100, alignment: .leading)
                         .help(connection.process ?? "")
@@ -1964,7 +1972,7 @@ struct RequestDetail: View {
                         detailGroup("流量", c.byteCounts.map { ($0.0, AnyView(Text($0.1).monospacedDigit())) })
                     }
                     detailGroup("请求", [("时间", AnyView(Text(c.time).monospacedDigit())),
-                                         ("进程", AnyView(Text(c.process ?? "—").textSelection(.enabled))),
+                                         ("进程", AnyView(Text(verbatim: c.process.map(AppNames.display) ?? "—").textSelection(.enabled).help(c.process ?? ""))),
                                          ("来源", AnyView(Text(c.src ?? "—").textSelection(.enabled))),
                                          ("目标", AnyView(Text(c.target).textSelection(.enabled)))])
                 }
