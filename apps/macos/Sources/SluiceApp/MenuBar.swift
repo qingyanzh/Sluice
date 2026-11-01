@@ -262,7 +262,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         guard let button = statusItem.button else { return }
         let dark = button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let dimmed = MenuPolicyPresentation.dimsIcon(enabled: dimWhenNotProxying, systemProxy: core.systemProxyOn, enhanced: core.enhancedModeOn)
-        let ink = (core.state.isFailed ? NSColor(DS.fail) : dark ? NSColor.white : NSColor.black)
+        let ink = (core.state.isFailed ? MenuPalette.reject : dark ? NSColor.white : NSColor.black)
             .withAlphaComponent(dimmed ? 0.55 : 1)
         let mode = OutboundMode(rawValue: core.mode) ?? .rule
         let mark: String = switch mode {
@@ -697,8 +697,9 @@ enum MenuPalette {
     }
     static let proxy = dynamic(0x3568D4, 0x7AA4F7)
     static let direct = dynamic(0x2E9A5C, 0x55C886)
-    static let reject = dynamic(0xE0322B, 0xFF5A52)
-    static let attention = dynamic(0xDD7409, 0xFFA23A)
+    static let reject = dynamic(0xC62828, 0xF0453D)
+    /// Warnings in the menu read as red too: a small orange on menu vibrancy looks brown.
+    static let attention = reject
     static let faint = NSColor.tertiaryLabelColor
 
     static func latency(_ milliseconds: Int?) -> NSColor {
