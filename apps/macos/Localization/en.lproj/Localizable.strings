@@ -912,3 +912,5 @@
 "，当前使用" = ", in use";
 "上次 %@" = "Last %@";
 "上次更新失败：%@" = "Last update failed: %@";
+"拖动调整宽度，双击恢复默认" = "Drag to resize, double-click to reset";
+"点击切换配置" = "Click a profile to switch";
