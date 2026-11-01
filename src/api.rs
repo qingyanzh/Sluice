@@ -242,9 +242,10 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>) -> Result<()> {
                     (
                         "200 OK",
                         format!(
-                            "{{\"tested\":{},\"selected\":{},\"results\":[{}]}}",
+                            "{{\"tested\":{},\"selected\":{},\"test_url\":{},\"results\":[{}]}}",
                             json_str(&group),
                             json_str(&selected),
+                            json_str(router.test_url(&group)),
                             items.join(",")
                         ),
                     )
@@ -260,9 +261,10 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>) -> Result<()> {
                 Ok(t) => (
                     "200 OK",
                     format!(
-                        "{{\"node\":{},\"outbound\":{},\"ok\":true,\"connect_ms\":{},\"latency_ms\":{},\"status\":{},\"error\":null}}",
+                        "{{\"node\":{},\"outbound\":{},\"test_url\":{},\"ok\":true,\"connect_ms\":{},\"latency_ms\":{},\"status\":{},\"error\":null}}",
                         json_str(&node),
                         json_str(&t.outbound),
+                        json_str(&url),
                         t.connect_ms,
                         t.latency_ms,
                         t.status
@@ -274,9 +276,10 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>) -> Result<()> {
                 Err(e) => (
                     "200 OK",
                     format!(
-                        "{{\"node\":{},\"outbound\":{},\"ok\":false,\"connect_ms\":null,\"latency_ms\":null,\"status\":null,\"error\":{}}}",
+                        "{{\"node\":{},\"outbound\":{},\"test_url\":{},\"ok\":false,\"connect_ms\":null,\"latency_ms\":null,\"status\":null,\"error\":{}}}",
                         json_str(&node),
                         json_opt(router.resolve(&node).ok().as_deref()),
+                        json_str(&url),
                         json_str(&format!("{e:#}"))
                     ),
                 ),

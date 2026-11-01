@@ -670,6 +670,9 @@ impl Router {
                 bail!("not an HTTP response");
             }
             let status = std::str::from_utf8(&head[9..12]).ok().and_then(|c| c.parse().ok()).unwrap_or(0);
+            if !(200..300).contains(&status) {
+                bail!("probe returned HTTP {status} via {outbound}; redirect, authentication and error responses are not successful latency checks");
+            }
             Ok(NodeTest { outbound, connect_ms, latency_ms: start.elapsed().as_millis() as u64, status })
         };
         let r = match tokio::time::timeout(timeout, attempt).await {
@@ -899,6 +902,28 @@ mod tests {
         let error = router.test_node("DIRECT", router.test_url("DIRECT"), Duration::from_millis(100)).await.err().unwrap().to_string();
         assert!(error.contains("waiting for HTTP response"), "{error}");
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn probes_reject_http_errors_and_redirects_instead_of_recording_fast_success() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for status in [302, 403, 407, 500, 204] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = [0; 1024];
+                assert!(socket.read(&mut request).await.unwrap() > 0);
+                socket.write_all(format!("HTTP/1.1 {status} Test\r\nContent-Length: 0\r\n\r\n").as_bytes()).await.unwrap();
+            }
+        });
+        let r = router("[Rule]\nFINAL,DIRECT\n");
+        for status in [302, 403, 407, 500] {
+            let error = r.test_node("DIRECT", &format!("http://{address}/"), PROBE_TIMEOUT).await.err().unwrap();
+            assert!(error.to_string().contains(&format!("HTTP {status}")));
+            assert!(r.latency.read().unwrap()["DIRECT"].latency_ms.is_none());
+        }
+        assert_eq!(r.test_node("DIRECT", &format!("http://{address}/"), PROBE_TIMEOUT).await.unwrap().status, 204);
+        server.await.unwrap();
     }
 
     #[tokio::test]

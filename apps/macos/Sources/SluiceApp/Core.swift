@@ -1137,7 +1137,7 @@ final class Core: ObservableObject {
                 latencyRevision += 1
                 for option in result.results {
                     recordMeasurement(NodeTestResult(node: option.name, outbound: nil, ok: option.latencyMs != nil && option.latencyMs != -1,
-                                                     connectMs: nil, latencyMs: option.latencyMs, status: nil, error: option.error), for: option.name)
+                                                     connectMs: nil, latencyMs: option.latencyMs, status: nil, error: option.error, testURL: result.testURL), for: option.name)
                 }
                 updateGroups(groups.map { current in
                     current.updated(selected: current.group == result.tested ? result.selected : current.selected)

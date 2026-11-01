@@ -243,7 +243,7 @@ pub struct SubscriptionDef {
     pub import_groups: bool,
 }
 
-pub const DEFAULT_TEST_URL: &str = "http://www.gstatic.com/generate_204";
+pub const DEFAULT_TEST_URL: &str = "https://www.gstatic.com/generate_204";
 
 impl GroupDef {
     #[cfg_attr(not(test), allow(dead_code))]

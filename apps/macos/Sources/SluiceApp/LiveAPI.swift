@@ -51,10 +51,12 @@ struct NodeTestResult: Decodable {
     let latencyMs: Int?
     let status: Int?
     let error: String?
+    var testURL: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case node, outbound, ok, status, error
         case connectMs = "connect_ms", latencyMs = "latency_ms"
+        case testURL = "test_url"
     }
 }
 
@@ -62,6 +64,8 @@ struct GroupTestResult: Decodable {
     let tested: String
     let selected: String
     let results: [GroupOption]
+    var testURL: String? = nil
+    enum CodingKeys: String, CodingKey { case tested, selected, results; case testURL = "test_url" }
 }
 
 struct TrafficEvent: Decodable {

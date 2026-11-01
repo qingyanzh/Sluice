@@ -320,26 +320,31 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         menu.minimumWidth = 0
 
         add(to: menu, "显示主窗口", key: "m") { [showWindow] in showWindow(nil) }
-        let modeLetter = switch state.mode { case .direct: "D"; case .global: "G"; case .rule: "R" }
+        let modeBadge = MenuModeBadge(mode: state.mode.rawValue)
         let processes = busiestProcesses()
         var rows: [RightColumn] = []
 
         menu.addItem(.separator())
         let modes = submenu(in: menu, title: "出站模式", enabled: !core.changingMode)
-        rows.append(RightColumn(item: menu.items.last!, name: "出站模式", detail: modeLetter, color: NSColor(DS.accent)))
+        rows.append(RightColumn(item: menu.items.last!, name: "出站模式", detail: modeBadge.rawValue, badge: modeBadge))
+        var modeRows: [RightColumn] = []
         for option in OutboundMode.allCases {
             let rawValue = option.rawValue
-            add(to: modes, option.title, symbol: option.icon, checked: option == state.mode) { [core, rawValue] in core.setMode(rawValue) }
+            let item = add(to: modes, option.title, symbol: option.icon, checked: option == state.mode) { [core, rawValue] in core.setMode(rawValue) }
+            let badge = MenuModeBadge(mode: rawValue)
+            modeRows.append(RightColumn(item: item, name: option.title, detail: badge.rawValue, badge: badge))
         }
+        Self.alignRightColumn(of: modes, modeRows)
 
         menu.addItem(.separator())
         if MenuPolicyPresentation.showsGroups(mode: state.mode), !state.groups.isEmpty {
-            menu.addItem(.sectionHeader(title: "策略组"))
+            menu.addItem(Self.sectionTitle("策略组"))
             for group in state.groups {
                 let groupName = group.group
                 let options = submenu(in: menu, title: subscriptionShortLabel(groupName))
-                rows.append(RightColumn(item: menu.items.last!, name: subscriptionShortLabel(groupName), detail: subscriptionShortLabel(group.selected),
-                                        color: outboundColor(group.selected)))
+                let directOnly = latencyLookup.onlyDirect(groupName)
+                rows.append(RightColumn(item: menu.items.last!, name: subscriptionShortLabel(groupName), detail: MenuPolicyPresentation.selectionLabel(group, lookup: latencyLookup),
+                                        color: directOnly ? .secondaryLabelColor : outboundColor(group.selected)))
                 var optionRows: [RightColumn] = []
                 let testView = MenuLatencyTestView(
                     isTesting: { [core, groupName] in core.testingGroups.contains(groupName) },
@@ -351,12 +356,13 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
                 options.addItem(.separator())
                 for option in group.options {
                     let optionName = option.name
-                    let item = add(to: options, subscriptionShortLabel(optionName), checked: group.selected == optionName) { [core, groupName, optionName] in
+                    let label = MenuPolicyPresentation.optionLabel(optionName)
+                    let item = add(to: options, label, checked: group.selected == optionName) { [core, groupName, optionName] in
                         if core.state == .running, group.isSelectable { core.select(group: groupName, option: optionName) }
                         else { core.test(node: optionName) }
                     }
                     let latency = latencyLookup.latency(optionName) ?? option.latencyMs
-                    optionRows.append(RightColumn(item: item, name: subscriptionShortLabel(optionName), detail: latencyText(latency),
+                    optionRows.append(RightColumn(item: item, name: label, detail: latencyText(latency),
                                                   color: NSColor(latencyStyle(latency).1)))
                     item.image = latencyIcon(latency)
                 }
@@ -426,10 +432,9 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         let quality = add(to: menu, "网络质量", enabled: core.canTestNodes) { [core] in core.testAll() }
         rows.append(RightColumn(item: quality, name: "网络质量", detail: latencyText(core.networkLatency), color: NSColor(latencyStyle(core.networkLatency).1)))
-        quality.toolTip = "当前出口的延迟，点击重新测试全部节点"
 
         menu.addItem(.separator())
-        menu.addItem(.sectionHeader(title: "进程与客户端"))
+        menu.addItem(Self.sectionTitle("进程与客户端"))
         if processes.isEmpty {
             menu.addItem(info(running ? "暂无活动连接" : "—"))
         } else {
@@ -571,6 +576,19 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         var detail: String? = nil
         var color: NSColor = .secondaryLabelColor
         var dimmed = false
+        var badge: MenuModeBadge? = nil
+    }
+
+    /// Section labels use the exact font, baseline and leading inset of normal
+    /// menu rows, while remaining non-interactive.
+    static func sectionTitle(_ title: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        let width = MenuColumnView.requiredWidth(item: item, name: title, detail: nil, reservesArrow: false)
+        item.view = MenuColumnView(item: item, name: title, detail: nil, color: .secondaryLabelColor,
+                                   dimmed: true, reservesArrow: false, width: width)
+        item.setAccessibilityLabel(title)
+        return item
     }
 
     /// One full-width view owns both columns, icons and the arrow. Native title
@@ -584,13 +602,15 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
                 rows.append(RightColumn(item: item, name: action.menuTitle, detail: shortcut, color: .tertiaryLabelColor))
             } else if item.submenu != nil {
                 rows.append(RightColumn(item: item, name: item.title))
+            } else if !item.isSeparatorItem, !item.isEnabled, item.action == nil, item.view == nil || item.view is MenuColumnView {
+                rows.append(RightColumn(item: item, name: item.title, dimmed: true))
             }
         }
         guard !rows.isEmpty else { return }
         let reservesArrow = menu.items.contains { $0.submenu != nil }
         let special = Set(rows.map { ObjectIdentifier($0.item) })
         let plain = menu.items.filter { !$0.isSeparatorItem && !special.contains(ObjectIdentifier($0)) }
-        let widths = rows.map { MenuColumnView.requiredWidth(item: $0.item, name: $0.name, detail: $0.detail, reservesArrow: reservesArrow) }
+        let widths = rows.map { MenuColumnView.requiredWidth(item: $0.item, name: $0.name, detail: $0.detail, reservesArrow: reservesArrow, badge: $0.badge) }
             + plain.map { MenuColumnView.requiredWidth(item: $0, name: $0.title, detail: nil, reservesArrow: reservesArrow) }
             + plain.compactMap { $0.view?.frame.width }
         let width = max(menu.minimumWidth, widths.max() ?? 0)
@@ -599,10 +619,10 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
             row.item.attributedTitle = nil
             row.item.title = row.name
             if let view = row.item.view as? MenuColumnView {
-                view.update(name: row.name, detail: row.detail, color: row.color, dimmed: row.dimmed, reservesArrow: reservesArrow, width: width)
+                view.update(name: row.name, detail: row.detail, color: row.color, dimmed: row.dimmed, reservesArrow: reservesArrow, width: width, badge: row.badge)
             } else {
                 row.item.view = MenuColumnView(item: row.item, name: row.name, detail: row.detail, color: row.color,
-                                              dimmed: row.dimmed, reservesArrow: reservesArrow, width: width)
+                                              dimmed: row.dimmed, reservesArrow: reservesArrow, width: width, badge: row.badge)
             }
             row.item.setAccessibilityLabel([row.name, row.detail].compactMap { $0 }.joined(separator: "，"))
         }
