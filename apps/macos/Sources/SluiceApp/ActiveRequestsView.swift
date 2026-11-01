@@ -74,8 +74,10 @@ struct ActiveRequestsView: View {
                 .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
                 .glass()
-                detail(source.first { $0.id == selection })
-                    .frame(width: 260).frame(maxHeight: .infinity, alignment: .top).glass()
+                ResizablePane(key: "requests.activeDetail", defaultWidth: 340, range: 260...620) {
+                    detail(source.first { $0.id == selection })
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).glass()
+                }
             }
             HStack(spacing: 6) {
                 Circle().fill(paused ? DS.warn : core.state == .running ? DS.ok : DS.off).frame(width: 6, height: 6)

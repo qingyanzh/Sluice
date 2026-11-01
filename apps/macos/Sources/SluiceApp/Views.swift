@@ -1688,10 +1688,11 @@ struct RequestsView: View {
                     }
                     .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
                     .glass().entrance(0)
-                    RequestDetail(connection: source.first { $0.id == selection })
-                        .frame(width: 240)
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .glass().entrance(1)
+                    ResizablePane(key: "requests.detail", defaultWidth: 340, range: 260...620) {
+                        RequestDetail(connection: source.first { $0.id == selection })
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .glass()
+                    }.entrance(1)
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, 8)
                 HStack {
@@ -1724,11 +1725,19 @@ struct RequestsView: View {
 }
 
 /// Colour-coded outbound name: direct green, reject red, proxies in the accent colour.
+/// An outbound as neutral text on a quiet well; only the dot carries the meaning:
+/// green direct, red reject, blue any proxy or group.
 struct OutboundTag: View {
     let name: String
     var body: some View {
-        let color: Color = name == "REJECT" ? DS.fail : name == "DIRECT" ? DS.ok : DS.info
-        StatusBadge(text: subscriptionNodeLabel(name), tone: color)
+        let color: Color = name == "REJECT" ? DS.fail : name == "DIRECT" ? DS.ok : DS.accent
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(subscriptionShortLabel(name)).font(DS.caption).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+        }
+        .padding(.horizontal, 9).frame(height: 22)
+        .background(DS.well, in: Capsule())
+        .help(subscriptionNodeLabel(name))
     }
 }
 
@@ -2103,11 +2112,11 @@ struct RuleView: View {
             HStack(spacing: 12) {
                 Text("\(rule.id)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
                     .frame(width: width * ruleColumns[0], alignment: .leading)
-                let tint = ruleTint(rule.type)
+                // One neutral style for every type: the words tell them apart, not colours.
                 Text(rule.type.uppercased()).font(DS.code.weight(.medium))
-                    .foregroundStyle(tint).lineLimit(1)
+                    .foregroundStyle(DS.ink2).lineLimit(1)
                     .padding(.horizontal, 8).frame(height: 22)
-                    .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .background(DS.well, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .frame(width: width * ruleColumns[1], alignment: .leading).clipped()
                 VStack(alignment: .leading, spacing: 2) {
                     Text(rule.value.ifEmpty("其余所有请求")).font(DS.label.weight(hit ? .semibold : .regular))
@@ -2419,13 +2428,15 @@ struct ConfigView: View {
                     .popover(isPresented: $managingProfiles) {
                         ConfigProfileList(busy: draft.busy, switchProfile: { managingProfiles = false; requestSwitch($0) },
                                           edit: { managingProfiles = false; profileEdit = $0 }, delete: { pendingDelete = $0 })
-                            .frame(height: 420).padding(12)
+                            .frame(width: 280, height: 420).padding(12)
                     }
                 }
                 HStack(alignment: .top, spacing: DS.gap) {
                     if geometry.size.width >= 940 {
-                        ConfigProfileList(busy: draft.busy, switchProfile: requestSwitch,
-                                          edit: { profileEdit = $0 }, delete: { pendingDelete = $0 })
+                        ResizablePane(key: "config.profiles", defaultWidth: 260, range: 220...400, edge: .trailing) {
+                            ConfigProfileList(busy: draft.busy, switchProfile: requestSwitch,
+                                              edit: { profileEdit = $0 }, delete: { pendingDelete = $0 })
+                        }
                     }
                     Group {
                         if draft.editorMode == "文本" {
@@ -2746,14 +2757,53 @@ struct ConfigEditor: NSViewRepresentable {
     }
 }
 
-/// Rule families share a tint: domain rules cyan, IP rules violet, geography and
-/// process rules sapphire, logic rose, the final rule grey.
-func ruleTint(_ type: String) -> Color {
-    switch type.uppercased() {
-    case "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-SET", "URL-REGEX": DS.info
-    case "IP-CIDR", "IP-CIDR6", "IP-ASN", "SRC-IP": DS.violet
-    case "GEOIP", "GEOSITE", "PROCESS-NAME", "RULE-SET": DS.accent
-    case "AND", "OR", "NOT", "DST-PORT", "DEST-PORT", "IN-PORT", "PROTOCOL": DS.amber
-    default: DS.ink2
+
+/// A pane whose width the user drags from its leading or trailing edge; the width is
+/// remembered per `key`. Double-click the handle to restore the default.
+struct ResizablePane<Content: View>: View {
+    let key: String
+    let defaultWidth: CGFloat
+    let range: ClosedRange<CGFloat>
+    /// The edge the handle sits on, i.e. the side facing the neighbouring pane.
+    var edge: HorizontalEdge = .leading
+    @ViewBuilder var content: Content
+    @AppStorage private var stored: Double
+    @State private var dragStart: CGFloat?
+    @State private var hovering = false
+
+    init(key: String, defaultWidth: CGFloat, range: ClosedRange<CGFloat>, edge: HorizontalEdge = .leading, @ViewBuilder content: () -> Content) {
+        self.key = key; self.defaultWidth = defaultWidth; self.range = range; self.edge = edge
+        self.content = content()
+        _stored = AppStorage(wrappedValue: Double(defaultWidth), "pane.width.\(key)")
+    }
+
+    var body: some View {
+        let width = min(max(CGFloat(stored), range.lowerBound), range.upperBound)
+        content
+            .frame(width: width)
+            .overlay(alignment: edge == .leading ? .leading : .trailing) {
+                Color.clear.frame(width: 10)
+                    .contentShape(Rectangle())
+                    .overlay {
+                        Capsule().fill(DS.accent.opacity(hovering || dragStart != nil ? 0.55 : 0))
+                            .frame(width: 3).padding(.vertical, 24)
+                    }
+                    // Centred in the gap between this pane and its neighbour.
+                    .offset(x: edge == .leading ? -DS.gap / 2 - 5 : DS.gap / 2 + 5)
+                    .onHover { inside in
+                        hovering = inside
+                        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                    }
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { value in
+                            let start = dragStart ?? width
+                            if dragStart == nil { dragStart = width }
+                            let delta = edge == .leading ? -value.translation.width : value.translation.width
+                            stored = Double(min(max(start + delta, range.lowerBound), range.upperBound))
+                        }
+                        .onEnded { _ in dragStart = nil })
+                    .onTapGesture(count: 2) { withAnimation(DS.spring) { stored = Double(defaultWidth) } }
+                    .help(L("拖动调整宽度，双击恢复默认"))
+            }
     }
 }

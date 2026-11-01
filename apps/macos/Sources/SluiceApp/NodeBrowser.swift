@@ -109,31 +109,26 @@ struct NodesView: View {
                 ErrorText(raw: loadError).padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
             }
             ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(visible) { node in
-                        Button { selected = node } label: {
-                            NodeBrowserRow(node: node, latency: latency(for: node), testing: core.isTesting(node: node.reference))
-                        }
-                        .buttonStyle(.plain)
-                        .overlay {
-                            RowContextMenu { [node, core, selected = $selected] in
-                                let menu = RowContextMenu.Menu()
-                                menu.addAction("查看详情") { selected.wrappedValue = node }
-                                let testing = core.isTesting(node: node.reference)
-                                menu.addAction(testing ? "测试中…" : "测试节点", isEnabled: !node.isSubscription && core.canTestNodes && !testing) {
-                                    core.test(node: node.reference)
-                                }
-                                menu.addAction("复制名称") { copyText(node.name) }
-                                if let endpoint = node.copyableEndpoint {
-                                    menu.addAction("复制服务器") { copyText(endpoint) }
-                                }
-                                return menu
+                // One card per source: nodes added by hand first, then each subscription.
+                LazyVStack(alignment: .leading, spacing: DS.sectionGap) {
+                    ForEach(nodeSections(visible), id: \.title) { section in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Image(systemName: section.local ? "server.rack" : "link").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink2)
+                                Text(section.title).font(DS.heading)
+                                Text("\(section.nodes.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
                             }
+                            .padding(.leading, 4)
+                            VStack(spacing: 0) {
+                                ForEach(section.nodes) { node in
+                                    nodeRow(node)
+                                    if node.id != section.nodes.last?.id { Divider().padding(.leading, 60) }
+                                }
+                            }
+                            .glass()
                         }
-                        if node.id != visible.last?.id { Divider().padding(.leading, 60) }
                     }
                 }
-                .glass()
                 .padding(.horizontal, DS.gutter)
                 .pageScrollContent()
             }
@@ -166,6 +161,42 @@ struct NodesView: View {
         .onChange(of: core.summary.proxyCount) { refresh() }
         .onChange(of: core.summary.subscriptionCount) { refresh() }
         .onChange(of: core.reloading) { _, busy in if !busy { refresh() } }
+    }
+
+    private struct NodeSection { let title: String; let local: Bool; let nodes: [NodeRecord] }
+
+    private func nodeSections(_ nodes: [NodeRecord]) -> [NodeSection] {
+        let local = nodes.filter(\.canDelete)
+        var order: [String] = []
+        var bySource: [String: [NodeRecord]] = [:]
+        for node in nodes where !node.canDelete {
+            if bySource[node.transport] == nil { order.append(node.transport) }
+            bySource[node.transport, default: []].append(node)
+        }
+        return (local.isEmpty ? [] : [NodeSection(title: L("手动添加"), local: true, nodes: local)])
+            + order.map { NodeSection(title: L("订阅 · %@").replacingOccurrences(of: "%@", with: $0), local: false, nodes: bySource[$0] ?? []) }
+    }
+
+    private func nodeRow(_ node: NodeRecord) -> some View {
+        Button { selected = node } label: {
+            NodeBrowserRow(node: node, latency: latency(for: node), testing: core.isTesting(node: node.reference))
+        }
+        .buttonStyle(.plain)
+        .overlay {
+            RowContextMenu { [node, core, selected = $selected] in
+                let menu = RowContextMenu.Menu()
+                menu.addAction("查看详情") { selected.wrappedValue = node }
+                let testing = core.isTesting(node: node.reference)
+                menu.addAction(testing ? "测试中…" : "测试节点", isEnabled: !node.isSubscription && core.canTestNodes && !testing) {
+                    core.test(node: node.reference)
+                }
+                menu.addAction("复制名称") { copyText(node.name) }
+                if let endpoint = node.copyableEndpoint {
+                    menu.addAction("复制服务器") { copyText(endpoint) }
+                }
+                return menu
+            }
+        }
     }
 
     private func latency(for node: NodeRecord) -> Int? {

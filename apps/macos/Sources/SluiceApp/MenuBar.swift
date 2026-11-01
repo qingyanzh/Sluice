@@ -684,13 +684,20 @@ final class MenuBarAction: NSMenuItem {
     @objc private func invoke() { handler() }
 }
 
-/// Menu colours are the system's own: they are tuned for menu vibrancy in light, dark and
-/// increased-contrast appearances, so menu rows look native beside every other app's.
+/// Menu colours: the system greens and blues read as fluorescent on small menu text, so
+/// these are calmer tones of the same hues, with a red that reads clearly as red. Each has
+/// a light and a dark value for the menu's own appearance.
 enum MenuPalette {
-    static let proxy = NSColor.systemBlue
-    static let direct = NSColor.systemGreen
-    static let reject = NSColor.systemRed
-    static let attention = NSColor.systemOrange
+    private static func dynamic(_ light: UInt32, _ dark: UInt32) -> NSColor {
+        NSColor(name: nil) { a in
+            let v = a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+        }
+    }
+    static let proxy = dynamic(0x3568D4, 0x7AA4F7)
+    static let direct = dynamic(0x2E9A5C, 0x55C886)
+    static let reject = dynamic(0xE0322B, 0xFF5A52)
+    static let attention = dynamic(0xDD7409, 0xFFA23A)
     static let faint = NSColor.tertiaryLabelColor
 
     static func latency(_ milliseconds: Int?) -> NSColor {
