@@ -502,12 +502,10 @@ struct ErrorBanner: View {
     let dismiss: () -> Void
     var body: some View {
         let error = FriendlyError.explain(message)
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 16, weight: .regular))
-                .foregroundStyle(DS.fail)
-                .frame(width: 28, height: 28)
+        HStack(alignment: .center, spacing: 12) {
+            AlertBadge(tone: DS.fail, icon: "exclamationmark")
             VStack(alignment: .leading, spacing: 2) {
-                Text(error.headline).font(DS.label.weight(.medium))
+                Text(error.headline).font(DS.label.weight(.semibold)).foregroundStyle(DS.ink)
                 if let hint = error.hint { Text(hint).font(DS.small).foregroundStyle(DS.ink2) }
             }
             .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
@@ -519,14 +517,8 @@ struct ErrorBanner: View {
                 .buttonStyle(RoundIconStyle())
                 .accessibilityLabel("关闭")
         }
-        .padding(.vertical, 10).padding(.leading, 20).padding(.trailing, 10)
-        // Same card as Notice: neutral surface, the state only in the icon and a leading bar.
-        .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-        .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 1.5, style: .continuous).fill(DS.fail).frame(width: 3).padding(.vertical, 12).padding(.leading, 7)
-        }
-        .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.03), radius: 3, y: 1)
+        .padding(.vertical, 10).padding(.leading, 18).padding(.trailing, 10)
+        .modifier(AlertSurface(tone: DS.fail))
         .padding(.horizontal, DS.gutter).padding(.top, 8)
         .transition(.move(edge: .top).combined(with: .opacity))
     }
@@ -626,7 +618,7 @@ enum DS {
     //   accent     #2F5BD3    #6C9BFF   action, selection, current page, proxy traffic
     //   solid      #2F5BD3    #3D6FE0   accent fills under white text
     //   ok         #2E8A63    #5BC795   working, direct
-    //   warn       #A8661A    #E8A54A   attention
+    //   warn       #E07B00    #FFB14A   attention: a clean orange, never brown
     //   fail       #C24A52    #F07A80   failure, reject
     //   info       #1F7F99    #5CC6DB   informational, distinct from the accent
     //
@@ -661,7 +653,7 @@ enum DS {
     /// traffic; green is confirmed working or direct; orange is attention; red is failure
     /// or reject; grey is off, unconfigured or no data.
     static let ok = dynamic(light: hex(0x2E8A63), dark: hex(0x5BC795))
-    static let warn = dynamic(light: hex(0xA8661A), dark: hex(0xE8A54A))
+    static let warn = dynamic(light: hex(0xE07B00), dark: hex(0xFFB14A))
     static let fail = dynamic(light: hex(0xC24A52), dark: hex(0xF07A80))
     static let off = ink2
     /// Inset fills: one quiet well for tiles and fields, one stronger for hover and pressed.
@@ -672,8 +664,8 @@ enum DS {
     static let accentFill = accent.opacity(0.12)
     /// Informational accents: a calm cyan, distinct from the sapphire action colour.
     static let info = dynamic(light: hex(0x1F7F99), dark: hex(0x5CC6DB))
-    /// Warnings in logs and hints: amber rather than a loud orange.
-    static let amber = dynamic(light: hex(0x9C6A0A), dark: hex(0xF5C860))
+    /// Logic and port rules: a rose tint, kept apart from the orange of attention.
+    static let amber = dynamic(light: hex(0xC2417F), dark: hex(0xFF8CC0))
     /// Rule-family tints, so a list of rules reads at a glance.
     static let violet = dynamic(light: hex(0x6B44B8), dark: hex(0xB89CFF))
 
@@ -709,7 +701,7 @@ struct SearchField: View {
             ZStack(alignment: .leading) {
                 if text.isEmpty { Text(prompt).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail).allowsHitTesting(false) }
                 TextField("", text: $text).textFieldStyle(.plain)
-                    .focused($focused).accessibilityLabel(prompt)
+                    .focused($focused).accessibilityLabel(L(prompt))
                     .onExitCommand { text = ""; focused = false }
             }
             if !text.isEmpty {
@@ -1119,6 +1111,7 @@ struct OverviewView: View {
                     }.entrance(2)
                     UpdateSettingsCard().entrance(3)
                     AppearanceCard().entrance(4)
+                    LanguageCard().entrance(4)
                     MenuBarSettingsCard().entrance(5)
                     SectionTitle(text: "诊断")
                     DiagnosticsSettingsCard().entrance(6)
@@ -1208,6 +1201,31 @@ struct AppearanceCard: View {
                 .frame(width: 320)
         }
         .card()
+    }
+}
+
+/// Interface language. Applying it relaunches Sluice so every window and menu switches.
+struct LanguageCard: View {
+    @State private var pending: AppLanguage?
+    private let current = AppLanguage.current
+    var body: some View {
+        HStack(spacing: 10) {
+            IconTile(symbol: "globe", size: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("语言").font(DS.heading)
+                Text("界面语言，切换后重新打开 Sluice").font(DS.small).foregroundStyle(DS.ink2)
+            }
+            Spacer(minLength: 16)
+            GlassSegmented(options: AppLanguage.allCases.map { ($0, $0.title, nil) },
+                           selection: Binding(get: { pending ?? current }, set: { if $0 != current { pending = $0 } }))
+                .frame(width: 320)
+        }
+        .card()
+        .confirmationDialog("切换语言需要重新打开 Sluice", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+                            titleVisibility: .visible) {
+            Button("立即重新打开") { pending?.apply() }
+            Button("取消", role: .cancel) { pending = nil }
+        } message: { Text("代理会短暂断开；重新打开后，按「打开应用时开启代理」的设置恢复") }
     }
 }
 
@@ -1786,6 +1804,37 @@ struct RequestDestinationIcon: View {
 }
 
 /// An inline call-out: what is wrong or missing, why it matters, and the fix.
+/// The one alert surface: a light wash of the state colour, a matching hairline, a 4 pt
+/// leading bar and the icon in a solid badge — clearly an alert, never a slab of colour.
+struct AlertSurface: ViewModifier {
+    let tone: Color
+    func body(content: Content) -> some View {
+        content
+            .background {
+                ZStack { DS.surface; tone.opacity(0.09) }
+                    .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+            }
+            .overlay(alignment: .leading) {
+                UnevenRoundedRectangle(topLeadingRadius: DS.radius, bottomLeadingRadius: DS.radius, style: .continuous)
+                    .fill(tone).frame(width: 4)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(tone.opacity(0.32), lineWidth: 1))
+            .shadow(color: tone.opacity(0.10), radius: 8, y: 2)
+    }
+}
+
+/// The state icon in a solid round badge, white glyph.
+struct AlertBadge: View {
+    let tone: Color
+    let icon: String
+    var body: some View {
+        Image(systemName: icon).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+            .frame(width: 28, height: 28)
+            .background(tone, in: Circle())
+    }
+}
+
 struct Notice<Actions: View>: View {
     let tone: Color
     let icon: String
@@ -1794,22 +1843,16 @@ struct Notice<Actions: View>: View {
     @ViewBuilder var actions: Actions
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: icon).font(.system(size: 20, weight: .regular)).foregroundStyle(tone).frame(width: 28)
+            AlertBadge(tone: tone, icon: icon.replacingOccurrences(of: ".triangle.fill", with: "").replacingOccurrences(of: ".fill", with: ""))
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(DS.heading)
+                Text(title).font(DS.heading).foregroundStyle(DS.ink)
                 Text(detail).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12)
             HStack(spacing: 8) { actions }
         }
-        .padding(.vertical, 14).padding(.leading, 22).padding(.trailing, 16)
-        // A neutral card; the state shows in the icon and a thin bar on the leading edge.
-        .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-        .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 1.5, style: .continuous).fill(tone).frame(width: 3).padding(.vertical, 14).padding(.leading, 7)
-        }
-        .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.03), radius: 3, y: 1)
+        .padding(.vertical, 12).padding(.leading, 18).padding(.trailing, 14)
+        .modifier(AlertSurface(tone: tone))
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
 }
@@ -2000,7 +2043,7 @@ struct RuleView: View {
                             }
                             ForEach(rows) { rule in
                                 ruleRow(rule)
-                                if rule.id != rows.last?.id { Divider().padding(.leading, 50).opacity(0.5) }
+                                if rule.id != rows.last?.id { Divider().padding(.horizontal, 16).opacity(0.5) }
                             }
                         } header: { rulesHeader }
                     }
@@ -2704,7 +2747,7 @@ struct ConfigEditor: NSViewRepresentable {
 }
 
 /// Rule families share a tint: domain rules cyan, IP rules violet, geography and
-/// process rules sapphire, logic amber, the final rule grey.
+/// process rules sapphire, logic rose, the final rule grey.
 func ruleTint(_ type: String) -> Color {
     switch type.uppercased() {
     case "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-SET", "URL-REGEX": DS.info

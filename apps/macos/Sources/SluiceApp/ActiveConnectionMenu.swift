@@ -78,7 +78,7 @@ struct RowContextMenu: NSViewRepresentable {
         func addAction(_ title: String, isEnabled: Bool = true, perform: @escaping () -> Void) {
             let receiver = Action(perform)
             actions.append(receiver)
-            let item = NSMenuItem(title: title, action: #selector(Action.performMenuAction(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: L(title), action: #selector(Action.performMenuAction(_:)), keyEquivalent: "")
             item.target = receiver
             item.isEnabled = isEnabled
             addItem(item)

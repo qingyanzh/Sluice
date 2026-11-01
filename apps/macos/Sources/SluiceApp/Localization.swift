@@ -1,0 +1,162 @@
+import AppKit
+import SwiftUI
+
+/// The interface is written in Chinese; the Chinese text is the key into
+/// `Localizable.strings`. SwiftUI looks up string literals itself. Text that arrives as a
+/// `String` (titles passed to components, menu items, errors) goes through `L`, which also
+/// translates strings built from a template such as "已用 %@".
+enum Localization {
+    /// The language the app was launched in.
+    static let isEnglish = Bundle.main.preferredLocalizations.first?.hasPrefix("en") ?? false
+
+    private static let table: [String: String] = {
+        guard isEnglish, let url = Bundle.main.url(forResource: "Localizable", withExtension: "strings"),
+              var dictionary = NSDictionary(contentsOf: url) as? [String: String] else { return [:] }
+        // Multi-line messages also translate line by line, so each line is a key of its own.
+        for (key, value) in dictionary where key.contains("\n") {
+            let keys = key.components(separatedBy: "\n"), values = value.components(separatedBy: "\n")
+            guard keys.count == values.count else { continue }
+            for (k, v) in zip(keys, values) where !k.isEmpty && dictionary[k] == nil { dictionary[k] = v }
+        }
+        return dictionary
+    }()
+
+    /// Keys with placeholders, as regular expressions that capture each placeholder.
+    private static let templates: [(regex: NSRegularExpression, value: String, weight: Int)] = {
+        let specifier = try! NSRegularExpression(pattern: "%(?:@|lld|ld|d|u|llu|f|\\.\\d+f)")
+        return table.compactMap { key, value in
+            // A template needs real words around its placeholders; "%@：%@" alone would
+            // swallow every sentence with a colon.
+            guard key.contains("%"), key.unicodeScalars.contains(where: isIdeograph) else { return nil }
+            let range = NSRange(key.startIndex..., in: key)
+            var pattern = "^"
+            var last = key.startIndex
+            for match in specifier.matches(in: key, range: range) {
+                let r = Range(match.range, in: key)!
+                pattern += NSRegularExpression.escapedPattern(for: String(key[last..<r.lowerBound]).replacingOccurrences(of: "%%", with: "%"))
+                pattern += "(.+?)"
+                last = r.upperBound
+            }
+            pattern += NSRegularExpression.escapedPattern(for: String(key[last...]).replacingOccurrences(of: "%%", with: "%")) + "$"
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else { return nil }
+            let fixed = specifier.stringByReplacingMatches(in: key, range: range, withTemplate: "").count
+            return (regex, value, fixed)
+        }
+        // The template with the most fixed text wins.
+        .sorted { $0.weight > $1.weight }
+    }()
+
+    nonisolated(unsafe) private static var cache: [String: String] = [:]
+    private static let lock = NSLock()
+
+    static func isIdeograph(_ scalar: Unicode.Scalar) -> Bool { (0x4E00...0x9FFF).contains(scalar.value) }
+    static func isChinese(_ scalar: Unicode.Scalar) -> Bool { (0x4E00...0x9FFF).contains(scalar.value) || (0x3000...0x303F).contains(scalar.value) || (0xFF00...0xFFEF).contains(scalar.value) }
+
+    static func translate(_ text: String) -> String {
+        guard isEnglish, !text.isEmpty, text.unicodeScalars.contains(where: isChinese) else { return text }
+        lock.lock(); defer { lock.unlock() }
+        if let hit = cache[text] { return hit }
+        let result = lookup(text)
+        if cache.count > 4000 { cache.removeAll() }
+        cache[text] = result
+        return result
+    }
+
+    private static func lookup(_ text: String) -> String {
+        if let exact = table[text] { return exact }
+        // Multi-line messages: translate line by line.
+        if text.contains("\n") {
+            return text.split(separator: "\n", omittingEmptySubsequences: false).map { lookup(String($0)) }.joined(separator: "\n")
+        }
+        // Labels joined with " · " (kind · hint · usage): translate each part.
+        if text.contains(" · ") {
+            let parts = text.components(separatedBy: " · ")
+            let translated = parts.map { lookup($0) }
+            if translated != parts { return translated.joined(separator: " · ") }
+        }
+        let range = NSRange(text.startIndex..., in: text)
+        for (regex, value, _) in templates {
+            guard let match = regex.firstMatch(in: text, range: range) else { continue }
+            var parts: [String] = []
+            for i in 1..<match.numberOfRanges {
+                parts.append(Range(match.range(at: i), in: text).map { translateInner(String(text[$0])) } ?? "")
+            }
+            return fill(value, with: parts)
+        }
+        return text
+    }
+
+    /// A captured placeholder may itself be translatable text (a status, a unit).
+    private static func translateInner(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: isChinese) else { return text }
+        return lookup(text)
+    }
+
+    private static func fill(_ value: String, with parts: [String]) -> String {
+        let specifier = try! NSRegularExpression(pattern: "%(?:@|lld|ld|d|u|llu|f|\\.\\d+f)")
+        var result = ""
+        var last = value.startIndex
+        var index = 0
+        for match in specifier.matches(in: value, range: NSRange(value.startIndex..., in: value)) {
+            let r = Range(match.range, in: value)!
+            result += value[last..<r.lowerBound]
+            result += index < parts.count ? parts[index] : ""
+            index += 1
+            last = r.upperBound
+        }
+        result += value[last...]
+        return result.replacingOccurrences(of: "%%", with: "%")
+    }
+}
+
+/// Translates interface text that is not a string literal.
+func L(_ text: String) -> String { Localization.translate(text) }
+
+// String-valued titles go through `L`; literals keep SwiftUI's own lookup.
+extension Text {
+    init(_ content: String) { self.init(verbatim: L(content)) }
+}
+extension Button where Label == Text {
+    init(_ title: String, action: @escaping () -> Void) { self.init(action: action) { Text(verbatim: L(title)) } }
+    init(_ title: String, role: ButtonRole?, action: @escaping () -> Void) { self.init(role: role, action: action) { Text(verbatim: L(title)) } }
+}
+extension SwiftUI.Label where Title == Text, Icon == Image {
+    init(_ title: String, systemImage: String) { self.init { Text(verbatim: L(title)) } icon: { Image(systemName: systemImage) } }
+}
+extension Toggle where Label == Text {
+    init(_ title: String, isOn: Binding<Bool>) { self.init(isOn: isOn) { Text(verbatim: L(title)) } }
+}
+
+/// The language the user picked; applied at the next launch through AppleLanguages.
+enum AppLanguage: String, CaseIterable, Identifiable {
+    case system, chinese, english
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .system: L("跟随系统")
+        case .chinese: "简体中文"
+        case .english: "English"
+        }
+    }
+    static var current: AppLanguage {
+        let stored = UserDefaults.standard.array(forKey: "AppleLanguages") as? [String]
+        guard UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?["AppleLanguages"] != nil,
+              let first = stored?.first else { return .system }
+        return first.hasPrefix("en") ? .english : .chinese
+    }
+    /// Stores the choice and relaunches the app so every view and menu picks it up.
+    func apply() {
+        switch self {
+        case .system: UserDefaults.standard.removeObject(forKey: "AppleLanguages")
+        case .chinese: UserDefaults.standard.set(["zh-Hans"], forKey: "AppleLanguages")
+        case .english: UserDefaults.standard.set(["en"], forKey: "AppleLanguages")
+        }
+        UserDefaults.standard.synchronize()
+        let path = Bundle.main.bundlePath
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "sleep 0.6; /usr/bin/open \"$0\"", path]
+        try? task.run()
+        NSApp.terminate(nil)
+    }
+}

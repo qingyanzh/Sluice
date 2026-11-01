@@ -350,7 +350,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
                     isTesting: { [core, groupName] in core.testingGroups.contains(groupName) },
                     failure: { [core, groupName] in core.lastActionError?.hasPrefix("测试 \(groupName) 失败：") == true },
                     action: { [core, groupName] in core.test(group: groupName) })
-                let testItem = NSMenuItem(title: "测试延迟", action: nil, keyEquivalent: "")
+                let testItem = NSMenuItem(title: L("测试延迟"), action: nil, keyEquivalent: "")
                 testItem.view = testView
                 options.addItem(testItem)
                 options.addItem(.separator())
@@ -551,12 +551,13 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
 
     /// A non-interactive line (status, rates, hints).
     private func info(_ title: String) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: L(title), action: nil, keyEquivalent: "")
         item.isEnabled = false
         return item
     }
 
     private func readableInfo(_ title: String, color: NSColor = .labelColor) -> NSMenuItem {
+        let title = L(title)
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.attributedTitle = NSAttributedString(string: title, attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: color])
         item.isEnabled = true
@@ -582,6 +583,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     /// Section labels use the exact font, baseline and leading inset of normal
     /// menu rows, while remaining non-interactive.
     static func sectionTitle(_ title: String) -> NSMenuItem {
+        let title = L(title)
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.isEnabled = false
         let width = MenuColumnView.requiredWidth(item: item, name: title, detail: nil, reservesArrow: false)
@@ -631,7 +633,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     @discardableResult
     private func add(to menu: NSMenu, _ title: String, key: String = "", symbol: String? = nil, enabled: Bool = true,
                      checked: Bool = false, action: @escaping () -> Void) -> NSMenuItem {
-        let item = MenuBarAction(title: title, key: key, action: action)
+        let item = MenuBarAction(title: L(title), key: key, action: action)
         if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
         item.isEnabled = enabled
         item.state = checked ? .on : .off
@@ -640,7 +642,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     }
 
     private func submenu(in menu: NSMenu, title: String, symbol: String? = nil, enabled: Bool = true) -> NSMenu {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: L(title), action: nil, keyEquivalent: "")
         if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
         item.isEnabled = enabled
         let submenu = NSMenu(title: title)
@@ -682,19 +684,13 @@ final class MenuBarAction: NSMenuItem {
     @objc private func invoke() { handler() }
 }
 
-/// Menu colours: the window palette is muted for large surfaces, but menu text is small and
-/// sits on vibrancy, so the menu uses brighter, more saturated versions of the same hues.
+/// Menu colours are the system's own: they are tuned for menu vibrancy in light, dark and
+/// increased-contrast appearances, so menu rows look native beside every other app's.
 enum MenuPalette {
-    private static func dynamic(_ light: UInt32, _ dark: UInt32) -> NSColor {
-        NSColor(name: nil) { a in
-            let v = a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-            return NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
-        }
-    }
-    static let proxy = dynamic(0x1F63F0, 0x6FA8FF)
-    static let direct = dynamic(0x12915A, 0x4ADE95)
-    static let reject = dynamic(0xD93A43, 0xFF6B73)
-    static let attention = dynamic(0xC46A00, 0xFFB347)
+    static let proxy = NSColor.systemBlue
+    static let direct = NSColor.systemGreen
+    static let reject = NSColor.systemRed
+    static let attention = NSColor.systemOrange
     static let faint = NSColor.tertiaryLabelColor
 
     static func latency(_ milliseconds: Int?) -> NSColor {
