@@ -17,8 +17,15 @@ Shared layout, colour, and type tokens live in `DS` in
   Rankings show three items so they stay within the shared card height.
 - Settings use two columns of equal-height feature cards. Lists give rows
   enough vertical padding for a 13 pt primary line and readable metadata.
-- Content stops at `DS.maxContentWidth` on wide windows. Page headers move
-  controls to a second row when needed.
+- Every page fills the available content area as the window grows. Cards and
+  lists share that width; keep the sidebar and small controls at their intended
+  sizes. Page headers move controls to a second row when needed. Do not impose
+  a shared maximum page width. Align page headers and external filters to the
+  measured scroll viewport so permanent scrollbars do not shift card edges.
+
+Editing sheets use `resizableSheet` with an initial size and minimum bounds.
+Keep forms flexible and let scrollable lists expand vertically. Never reset the
+window size when fields change; policy member/library panes share extra width.
 
 ## Type and contrast
 

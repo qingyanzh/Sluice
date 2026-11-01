@@ -100,13 +100,13 @@ struct NodesView: View {
                 Text("\(visible.count) 项").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
                 SearchField(prompt: "名称、协议或服务器", text: $search)
             }
-            .padding(.horizontal, DS.gutter).padding(.bottom, 12)
+            .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
             GuideStrip(icon: "info.circle", text: "节点来自订阅或手动添加，加入策略组后才会承载流量；无需启动代理也能测速",
                        action: ("编写策略组", { core.requestedPane = .policy }))
-                .padding(.horizontal, DS.gutter).padding(.bottom, 12)
+                .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
             if core.loadingCatalog { ProgressView("正在读取订阅节点…").font(DS.small).padding(.bottom, 8) }
             if let loadError = loadError ?? core.catalogError {
-                ErrorText(raw: loadError).padding(.horizontal, DS.gutter).padding(.bottom, 12)
+                ErrorText(raw: loadError).padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
             }
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -135,6 +135,7 @@ struct NodesView: View {
                 }
                 .glass()
                 .padding(.horizontal, DS.gutter)
+                .pageScrollContent()
             }
             .overlay {
                 if !loaded && loadError == nil {
@@ -148,6 +149,7 @@ struct NodesView: View {
                 }
             }
         }
+        .alignPageScrollContent()
         .sheet(isPresented: $showAddNode, onDismiss: refresh) { AddNodeSheet() }
         .sheet(isPresented: $showAddSub, onDismiss: refresh) { AddSubscriptionSheet() }
         .sheet(item: $selected) { NodeDetailSheet(node: $0, latency: latency(for: $0), changed: refresh) }
@@ -286,7 +288,7 @@ struct NodeDetailSheet: View {
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).glassButton(prominent: true)
             }
         }
-        .padding(24).frame(width: 480)
+        .padding(24).resizableSheet(width: 480, minHeight: 360, idealHeight: 480)
         .confirmationDialog(node.isSubscription ? "删除订阅「\(node.name)」？" : "删除节点「\(node.name)」？",
                             isPresented: $confirmDelete, titleVisibility: .visible) {
             Button(node.isSubscription ? "删除订阅" : "删除节点", role: .destructive) {

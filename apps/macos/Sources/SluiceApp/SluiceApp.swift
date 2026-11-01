@@ -70,6 +70,7 @@ struct SluiceApp: App {
                 .task { if let launch = E2ELaunch.current { await launch.prepareWindow(core: core) } }
         }
         .defaultSize(width: 1120, height: 860)
+        .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .appInfo) { CheckForUpdatesButton() }
             if E2ELaunch.current != nil {

@@ -53,15 +53,25 @@ struct HelperSettingsCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 IconTile(symbol: "lock.shield", size: 28)
-                Text("增强模式辅助程序").font(DS.heading)
+                Text("代理辅助程序").font(DS.heading)
                 Spacer(minLength: 8)
                 StatusBadge(text: helper.status.title, tone: tone)
             }
             Text(helper.status.detail).font(DS.small).foregroundStyle(DS.ink2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button(helper.status.action) { helper.performAction() }
+            if CompatibilityHelper.needed && !CompatibilityHelper.installed {
+                Text("首次安装兼容辅助程序需要一次管理员授权，之后切换模式无需重复输入密码。")
+                    .font(DS.small).foregroundStyle(DS.ink2)
+            }
+            Button(helper.busy ? "正在处理…" : helper.status.action) { helper.performAction() }
                 .glassButton(prominent: helper.status != .ready)
+                .disabled(helper.busy || core.takeoverBusy || core.isActive)
+            if CompatibilityHelper.installed {
+                Button("卸载辅助程序…") { helper.uninstallCompatibility() }
+                    .glassButton()
+                    .disabled(helper.busy || core.takeoverBusy || core.isActive)
+            }
         }
         .frame(minHeight: DS.settingsCardHeight, alignment: .topLeading)
         .card()

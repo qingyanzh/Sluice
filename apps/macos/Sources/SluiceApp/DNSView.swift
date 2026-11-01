@@ -54,7 +54,7 @@ struct DNSView: View {
                 TableColumn("类型") { entry in
                     Text(entry.type).font(DS.caption.monospaced()).foregroundStyle(DS.ink2)
                 }
-                .width(60)
+                .width(min: 54, ideal: 70, max: 240)
                 TableColumn("解析结果") { entry in
                     let answers = entry.answers.joined(separator: ", ")
                     Text(answers).font(DS.label).textSelection(.enabled).help(answers)
@@ -63,7 +63,7 @@ struct DNSView: View {
                 .width(min: 160, ideal: 300)
                 TableColumn("剩余 TTL") { entry in
                     Text("\(entry.ttl) 秒").font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2)
-                        .frame(width: 80, alignment: .trailing)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .width(min: 85, ideal: 100)
             }
@@ -77,7 +77,7 @@ struct DNSView: View {
                     } else {
                         EmptyState(icon: "network", title: "Sluice 未运行",
                                    detail: "启动后可查看和清空 DNS 缓存",
-                                   action: ("启动 Sluice", { core.requestStart() }))
+                                   action: ("开启系统代理", { core.setSystemProxy(true) }))
                     }
                 } else if !loaded && loadError == nil {
                     ProgressView("正在加载 DNS 缓存…").font(DS.small)

@@ -116,13 +116,13 @@ enum MenuBarLabel {
                 }
                 if showsMode {
                     let badge = NSRect(x: 14, y: 2, width: 8, height: 8)
-                    (dark ? NSColor.white : NSColor.black.withAlphaComponent(0.7)).setFill()
+                    (dark ? NSColor.white : NSColor.black).withAlphaComponent((dark ? 1 : 0.7) * ink.alphaComponent).setFill()
                     NSBezierPath(roundedRect: badge, xRadius: 2, yRadius: 2).fill()
                     let centered = NSMutableParagraphStyle()
                     centered.alignment = .center
                     (modeMark as NSString).draw(in: NSRect(x: 14, y: 1.5, width: 8, height: 8), withAttributes: [
                         .font: NSFont.menuBarFont(ofSize: 6),
-                        .foregroundColor: dark ? NSColor.black : NSColor.white,
+                        .foregroundColor: (dark ? NSColor.black : NSColor.white).withAlphaComponent(ink.alphaComponent),
                         .paragraphStyle: centered,
                     ])
                 }
@@ -182,6 +182,9 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     private var imageCache = MenuBarImageCache()
     private var refreshPending = false
     private var accessibilityLabel: String?
+    private var menuIsTracking = false
+    private var measurementRefreshers: [(PolicyLatencyLookup) -> Void] = []
+    private var menuTimer: Timer?
 
     init(core: Core, showWindow: @escaping (Pane?) -> Void) {
         self.core = core
@@ -199,6 +202,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         statusItem.menu = menu
         statusItem.button?.imagePosition = .imageOnly
         refreshSettings()
+        core.enableAutomaticLatencyTesting()
         // objectWillChange fires before @Published values are assigned. Deliver on
         // the next main-queue turn so the image uses the new rates and state.
         core.objectWillChange.sink { [weak self] _ in
@@ -257,7 +261,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     private func refreshImage() {
         guard let button = statusItem.button else { return }
         let dark = button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let dimmed = dimWhenNotProxying && !core.systemProxyOn && !core.summary.enhancedMode
+        let dimmed = MenuPolicyPresentation.dimsIcon(enabled: dimWhenNotProxying, systemProxy: core.systemProxyOn, enhanced: core.enhancedModeOn)
         let ink = (core.state.isFailed ? NSColor(DS.fail) : dark ? NSColor.white : NSColor.black)
             .withAlphaComponent(dimmed ? 0.55 : 1)
         let mode = OutboundMode(rawValue: core.mode) ?? .rule
@@ -285,36 +289,51 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     /// Same order as Surge's menu: main window; outbound mode; one row per policy group
     /// (current choice on the right); network quality; busiest processes; takeover
     /// switches and the terminal proxy command; a features submenu; profiles and
-    /// reload; quit. A stopped core gets one line and a start action at the top.
+    /// reload; quit. Takeover state is represented by the two proxy switches.
+    func menuWillOpen(_ menu: NSMenu) {
+        menuIsTracking = true
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let lookup = self.core.latencyLookup
+                self.measurementRefreshers.forEach { $0(lookup) }
+            }
+        }
+        menuTimer = timer
+        RunLoop.main.add(timer, forMode: .common); RunLoop.main.add(timer, forMode: .eventTracking)
+    }
+    func menuDidClose(_ menu: NSMenu) {
+        menuIsTracking = false; menuTimer?.invalidate(); menuTimer = nil
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
+        guard !menuIsTracking else { return }
+        measurementRefreshers = []
+        core.scheduleAutomaticLatencyTests()
         // Freeze menu choices during tracking; the fixed-width status label
         // continues receiving live rates independently.
         menuModel.refresh()
         let state = menuModel.value
+        let latencyLookup = core.latencyLookup
         let running = state.state == .running
         menu.removeAllItems()
+        menu.minimumWidth = 0
 
         add(to: menu, "显示主窗口", key: "m") { [showWindow] in showWindow(nil) }
-        if !running {
-            menu.addItem(info(state.systemProxyOn ? "内核未运行 · 系统代理仍指向 Sluice" : "内核\(state.state.label)"))
-            add(to: menu, "启动内核", symbol: "play.fill", enabled: state.state != .starting) { [core] in core.requestStart() }
-        }
-
-        let modeTag = modeBadge(state.mode)
-        let qualityTag = latencyBadge(networkLatency(state))
+        let modeLetter = switch state.mode { case .direct: "D"; case .global: "G"; case .rule: "R" }
         let processes = busiestProcesses()
         var rows: [RightColumn] = []
 
         menu.addItem(.separator())
-        let modes = submenu(in: menu, title: "出站模式", enabled: running)
-        rows.append(RightColumn(item: menu.items.last!, name: "出站模式", image: modeTag))
+        let modes = submenu(in: menu, title: "出站模式", enabled: !core.changingMode)
+        rows.append(RightColumn(item: menu.items.last!, name: "出站模式", detail: modeLetter, color: NSColor(DS.accent)))
         for option in OutboundMode.allCases {
             let rawValue = option.rawValue
             add(to: modes, option.title, symbol: option.icon, checked: option == state.mode) { [core, rawValue] in core.setMode(rawValue) }
         }
 
         menu.addItem(.separator())
-        if running, !state.groups.isEmpty {
+        if MenuPolicyPresentation.showsGroups(mode: state.mode), !state.groups.isEmpty {
             menu.addItem(.sectionHeader(title: "策略组"))
             for group in state.groups {
                 let groupName = group.group
@@ -322,22 +341,62 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
                 rows.append(RightColumn(item: menu.items.last!, name: subscriptionShortLabel(groupName), detail: subscriptionShortLabel(group.selected),
                                         color: outboundColor(group.selected)))
                 var optionRows: [RightColumn] = []
+                let testView = MenuLatencyTestView(
+                    isTesting: { [core, groupName] in core.testingGroups.contains(groupName) },
+                    failure: { [core, groupName] in core.lastActionError?.hasPrefix("测试 \(groupName) 失败：") == true },
+                    action: { [core, groupName] in core.test(group: groupName) })
+                let testItem = NSMenuItem(title: "测试延迟", action: nil, keyEquivalent: "")
+                testItem.view = testView
+                options.addItem(testItem)
+                options.addItem(.separator())
                 for option in group.options {
                     let optionName = option.name
                     let item = add(to: options, subscriptionShortLabel(optionName), checked: group.selected == optionName) { [core, groupName, optionName] in
-                        core.select(group: groupName, option: optionName)
+                        if core.state == .running, group.isSelectable { core.select(group: groupName, option: optionName) }
+                        else { core.test(node: optionName) }
                     }
-                    optionRows.append(RightColumn(item: item, name: subscriptionShortLabel(optionName), detail: latencyText(option.latencyMs),
-                                                  color: NSColor(latencyStyle(option.latencyMs).1)))
-                    item.image = latencyIcon(option.latencyMs)
+                    let latency = latencyLookup.latency(optionName) ?? option.latencyMs
+                    optionRows.append(RightColumn(item: item, name: subscriptionShortLabel(optionName), detail: latencyText(latency),
+                                                  color: NSColor(latencyStyle(latency).1)))
+                    item.image = latencyIcon(latency)
                 }
-                options.addItem(.separator())
-                let testing = state.testingGroups.contains(groupName)
-                add(to: options, testing ? "测试中…" : "测试延迟", symbol: "speedometer", enabled: !testing) { [core, groupName] in core.test(group: groupName) }
+                let stableRows = optionRows
+                var lastLatencies = group.options.map { latencyLookup.latency($0.name) }
+                let refresh: (PolicyLatencyLookup) -> Void = { [weak self, weak options] lookup in
+                    guard let self, let options else { return }
+                    let latencies = group.options.map { lookup.latency($0.name) }
+                    guard latencies != lastLatencies else { return }
+                    lastLatencies = latencies
+                    let refreshed = zip(stableRows, latencies).map { row, latency in
+                        row.item.image = self.latencyIcon(latency)
+                        return RightColumn(item: row.item, name: row.name, detail: latencyText(latency), color: NSColor(latencyStyle(latency).1))
+                    }
+                    Self.alignRightColumn(of: options, refreshed)
+                }
+                testView.refreshResults = { [core] in refresh(core.latencyLookup) }
+                measurementRefreshers.append(refresh)
                 Self.alignRightColumn(of: options, optionRows)
             }
-        } else {
-            menu.addItem(info(running ? "配置中没有策略组 · 可在「策略」页新建" : "启动内核后可在此切换节点"))
+        } else if state.mode == .global {
+            let global = submenu(in: menu, title: "全局出口")
+            rows.append(RightColumn(item: menu.items.last!, name: "全局出口", detail: subscriptionShortLabel(state.globalRoute.selected), color: NSColor(DS.info)))
+            var options: [RightColumn] = []
+            for name in state.globalRoute.options {
+                let item = add(to: global, subscriptionShortLabel(name), checked: name == state.globalRoute.selected) { [core, name] in core.selectGlobal(name) }
+                let latency = latencyLookup.latency(name)
+                options.append(RightColumn(item: item, name: subscriptionShortLabel(name), detail: latencyText(latency), color: NSColor(latencyStyle(latency).1)))
+            }
+            Self.alignRightColumn(of: global, options)
+            var last = state.globalRoute.options.map { latencyLookup.latency($0) }
+            measurementRefreshers.append { [weak global] lookup in
+                guard let global else { return }
+                let next = state.globalRoute.options.map { lookup.latency($0) }
+                guard last != next else { return }; last = next
+                let updated = zip(options, next).map { row, latency in RightColumn(item: row.item, name: row.name, detail: latencyText(latency), color: NSColor(latencyStyle(latency).1)) }
+                Self.alignRightColumn(of: global, updated)
+            }
+        } else if state.mode == .rule {
+            menu.addItem(info("配置中没有策略组 · 可在「策略」页新建"))
         }
 
         menu.addItem(.separator())
@@ -351,8 +410,8 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
             let traffic = used.map { u in total.map { "\(u) / \($0)" } ?? "已用 \(u)" } ?? "流量未提供"
             let expiry = status.expiryDate.map { "到期 " + $0.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits)) }
             subscriptions.addItem(.sectionHeader(title: status.group))
-            subscriptions.addItem(info([traffic, expiry, "\(status.nodeCount) 个节点"].compactMap { $0 }.joined(separator: " · ")))
-            if status.lastError != nil { subscriptions.addItem(info("上次更新失败：" + FriendlyError.explain(status.lastError ?? "").headline)) }
+            subscriptions.addItem(readableInfo([traffic, expiry, "\(status.nodeCount) 个节点"].compactMap { $0 }.joined(separator: " · ")))
+            if status.lastError != nil { subscriptions.addItem(readableInfo("上次更新失败：" + FriendlyError.explain(status.lastError ?? "").headline, color: NSColor(DS.warn))) }
         }
         for notice in core.subscriptionNotices.prefix(3) {
             subscriptions.addItem(info("「\(notice.source)」\(notice.summary)"))
@@ -365,9 +424,9 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         add(to: subscriptions, "管理订阅…", symbol: "link") { [showWindow] in showWindow(.subscriptions) }
 
         menu.addItem(.separator())
-        let quality = add(to: menu, "网络质量", enabled: running && state.testingGroups.isEmpty) { [core] in core.testAll() }
-        rows.append(RightColumn(item: quality, name: "网络质量", image: qualityTag, dimmed: true))
-        quality.toolTip = "当前节点的延迟，点击重新测试全部策略组"
+        let quality = add(to: menu, "网络质量", enabled: core.canTestNodes) { [core] in core.testAll() }
+        rows.append(RightColumn(item: quality, name: "网络质量", detail: latencyText(core.networkLatency), color: NSColor(latencyStyle(core.networkLatency).1)))
+        quality.toolTip = "当前出口的延迟，点击重新测试全部节点"
 
         menu.addItem(.separator())
         menu.addItem(.sectionHeader(title: "进程与客户端"))
@@ -384,7 +443,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         add(to: menu, "设置为系统代理", key: "s", enabled: state.canSetSystemProxy,
             checked: state.systemProxyOn) { [core, on = !state.systemProxyOn] in core.setSystemProxy(on) }
-        add(to: menu, "增强模式", key: "e", checked: state.enhancedMode) { [core, on = !state.enhancedMode] in
+        add(to: menu, "增强模式", key: "e", enabled: state.canSetSystemProxy, checked: state.enhancedMode) { [core, on = !state.enhancedMode] in
             Task {
                 if let error = await core.setEnhancedMode(on) { core.lastActionError = "增强模式没有切换\n\(error)" }
             }
@@ -398,12 +457,6 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         add(to: features, "查看请求", symbol: "arrow.up.arrow.down.circle") { [showWindow] in showWindow(.requests) }
         add(to: features, "编辑策略组", symbol: "square.stack.3d.up") { [showWindow] in showWindow(.policy) }
         add(to: features, "编辑当前配置", symbol: "curlybraces.square") { [showWindow] in showWindow(.profile) }
-        features.addItem(.separator())
-        add(to: features, state.isActive ? "停止内核" : "启动内核", symbol: state.isActive ? "stop.fill" : "play.fill",
-            enabled: state.state != .starting) { [core] in
-            if core.isActive { core.stop() } else { core.requestStart() }
-        }
-        add(to: features, "重启内核", symbol: "arrow.clockwise", enabled: state.isActive) { [core] in core.restart() }
         features.addItem(.separator())
         let display = submenu(in: features, title: "菜单栏显示", symbol: "menubar.rectangle")
         for option in MenuBarDisplayMode.allCases {
@@ -448,18 +501,21 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
         add(to: menu, "退出", key: "q") { NSApp.terminate(nil) }
+        var lastQuality = core.networkLatency
+        let rootRows = rows
+        measurementRefreshers.append { [weak menu, core, weak quality] lookup in
+            let next = lookup.latency(core.currentPolicyReference)
+            guard let menu, let quality, next != lastQuality else { return }
+            lastQuality = next
+            let updated = rootRows.map { row in ObjectIdentifier(row.item) == ObjectIdentifier(quality) ? RightColumn(item: quality, name: "网络质量", detail: latencyText(lastQuality), color: NSColor(latencyStyle(lastQuality).1)) : row }
+            Self.alignRightColumn(of: menu, updated)
+        }
         Self.alignRightColumn(of: menu, rows)
     }
 
     /// Direct green, reject red, any proxy or group indigo: the same grammar as the window.
     private func outboundColor(_ name: String) -> NSColor {
         NSColor(name == "DIRECT" ? DS.ok : name == "REJECT" ? DS.fail : DS.info)
-    }
-
-    /// Latency of what traffic currently uses: the main group's selection, if tested.
-    private func networkLatency(_ state: MenuBarState) -> Int? {
-        guard let group = state.groups.first, let option = group.options.first(where: { $0.name == group.selected }) else { return nil }
-        return core.nodeLatencies[option.name] ?? option.latencyMs
     }
 
     /// Up to five processes with the highest current rate.
@@ -488,38 +544,17 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         return icon
     }
 
-    /// A small filled tag: the outbound mode letter.
-    private func modeBadge(_ mode: OutboundMode) -> NSImage {
-        let letter = switch mode { case .direct: "D"; case .global: "G"; case .rule: "R" }
-        return tag(letter, color: NSColor(DS.accent), width: 18)
-    }
-
-    /// A small filled tag with the latency, coloured like the app's latency badges.
-    private func latencyBadge(_ milliseconds: Int?) -> NSImage {
-        let (text, color) = latencyStyle(milliseconds)
-        return tag(text, color: milliseconds == nil ? .tertiaryLabelColor : NSColor(color), width: nil)
-    }
-
-    private func tag(_ text: String, color: NSColor, width: CGFloat?) -> NSImage {
-        let font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-        let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
-        let size = NSSize(width: width ?? ceil(textWidth + 12), height: 16)
-        return NSImage(size: size, flipped: false) { rect in
-            color.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.alignment = .center
-            (text as NSString).draw(in: NSRect(x: 0, y: 1.5, width: rect.width, height: 13), withAttributes: [
-                .font: font, .foregroundColor: NSColor.white, .paragraphStyle: paragraph,
-            ])
-            return true
-        }
-    }
-
     /// A non-interactive line (status, rates, hints).
     private func info(_ title: String) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.isEnabled = false
+        return item
+    }
+
+    private func readableInfo(_ title: String, color: NSColor = .labelColor) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.attributedTitle = NSAttributedString(string: title, attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: color])
+        item.isEnabled = true
         return item
     }
 
@@ -529,61 +564,46 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         return item
     }
 
-    /// A row whose detail (text or a small tag) sits flush with the menu's right edge.
+    /// Text that shares the native menu's title field and trailing column.
     struct RightColumn {
         let item: NSMenuItem
         let name: String
         var detail: String? = nil
         var color: NSColor = .secondaryLabelColor
-        var image: NSImage? = nil
         var dimmed = false
     }
 
-    /// Reserve enough intrinsic space, then align detail drawing to AppKit's actual
-    /// title field width. Parent menus reserve their native arrow column; option
-    /// menus without arrows keep an additional eight-point inner margin.
+    /// One full-width view owns both columns, icons and the arrow. Native title
+    /// fields add a separate arrow gutter and extra image indentation per item.
     static func alignRightColumn(of menu: NSMenu, _ rows: [RightColumn]) {
-        let font = NSFont.menuFont(ofSize: 0)
-        let detailFont = NSFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular)
         var rows = rows
         let listed = Set(rows.map { ObjectIdentifier($0.item) })
         for item in menu.items {
-            if let action = item as? MenuBarAction, let shortcut = action.shortcut, !listed.contains(ObjectIdentifier(item)) {
-                rows.append(RightColumn(item: item, name: item.title, detail: shortcut, color: .tertiaryLabelColor))
+            guard !listed.contains(ObjectIdentifier(item)) else { continue }
+            if let action = item as? MenuBarAction, let shortcut = action.shortcut {
+                rows.append(RightColumn(item: item, name: action.menuTitle, detail: shortcut, color: .tertiaryLabelColor))
+            } else if item.submenu != nil {
+                rows.append(RightColumn(item: item, name: item.title))
             }
         }
         guard !rows.isEmpty else { return }
-        func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+        let reservesArrow = menu.items.contains { $0.submenu != nil }
         let special = Set(rows.map { ObjectIdentifier($0.item) })
-        let plain = menu.items.filter { !$0.isSeparatorItem && !special.contains(ObjectIdentifier($0)) }.map { width($0.title) }
-        let needed = rows.map { row in width(row.name) + 24 + (row.image?.size.width ?? row.detail.map { ($0 as NSString).size(withAttributes: [.font: detailFont]).width } ?? 0) }
-        let tab = ceil((plain + needed).max() ?? 0)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.tabStops = [NSTextTab(textAlignment: .right, location: tab)]
-        let trailingInset: CGFloat = menu.items.contains(where: { $0.submenu != nil }) ? 0 : 8
+        let plain = menu.items.filter { !$0.isSeparatorItem && !special.contains(ObjectIdentifier($0)) }
+        let widths = rows.map { MenuColumnView.requiredWidth(item: $0.item, name: $0.name, detail: $0.detail, reservesArrow: reservesArrow) }
+            + plain.map { MenuColumnView.requiredWidth(item: $0, name: $0.title, detail: nil, reservesArrow: reservesArrow) }
+            + plain.compactMap { $0.view?.frame.width }
+        let width = max(menu.minimumWidth, widths.max() ?? 0)
+        menu.minimumWidth = width
         for row in rows {
-            let title = NSMutableAttributedString(string: row.name, attributes: [
-                .font: font, .paragraphStyle: paragraph,
-                .foregroundColor: row.dimmed || !row.item.isEnabled ? NSColor.secondaryLabelColor : NSColor.labelColor,
-            ])
-            let detailImage = row.image ?? row.detail.map { detail in
-                let text = NSAttributedString(string: detail, attributes: [
-                    .font: detailFont,
-                    .foregroundColor: row.item.isEnabled ? row.color : NSColor.tertiaryLabelColor,
-                ])
-                let size = NSSize(width: ceil(text.size().width), height: ceil(text.size().height))
-                return NSImage(size: size, flipped: false) { _ in text.draw(at: .zero); return true }
+            row.item.attributedTitle = nil
+            row.item.title = row.name
+            if let view = row.item.view as? MenuColumnView {
+                view.update(name: row.name, detail: row.detail, color: row.color, dimmed: row.dimmed, reservesArrow: reservesArrow, width: width)
+            } else {
+                row.item.view = MenuColumnView(item: row.item, name: row.name, detail: row.detail, color: row.color,
+                                              dimmed: row.dimmed, reservesArrow: reservesArrow, width: width)
             }
-            if let image = detailImage {
-                let attachment = NSTextAttachment()
-                attachment.bounds = NSRect(x: 0, y: -3, width: image.size.width, height: image.size.height)
-                let cell = TrailingMenuDetailCell(imageCell: image)
-                cell.trailingInset = trailingInset
-                attachment.attachmentCell = cell
-                title.append(NSAttributedString(string: "\t", attributes: [.paragraphStyle: paragraph]))
-                title.append(NSAttributedString(attachment: attachment))
-            }
-            row.item.attributedTitle = title
             row.item.setAccessibilityLabel([row.name, row.detail].compactMap { $0 }.joined(separator: "，"))
         }
     }
@@ -620,30 +640,19 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     }
 }
 
-/// AppKit can widen the title field beyond its attributed string's tab stop.
-/// Align against the actual field bounds; option menus also need an inner margin.
-final class TrailingMenuDetailCell: NSTextAttachmentCell {
-    var trailingInset: CGFloat = 0
-    func drawingFrame(_ frame: NSRect, in bounds: NSRect?) -> NSRect {
-        guard let bounds else { return frame }
-        var result = frame
-        result.origin.x = bounds.maxX - trailingInset - frame.width
-        return result
-    }
-    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
-        image?.draw(in: drawingFrame(cellFrame, in: controlView?.bounds))
-    }
-}
-
 @MainActor
-private final class MenuBarAction: NSMenuItem {
+final class MenuBarAction: NSMenuItem {
     private let handler: () -> Void
+    // attributedTitle also changes NSMenuItem.title. Always rebuild from the
+    // original label, or each live refresh appends another shortcut to it.
+    let menuTitle: String
     /// Drawn in the right column with the other details ("⌘M") instead of in AppKit's
     /// separate key-equivalent column, so everything on the right lines up.
     let shortcut: String?
 
     init(title: String, key: String, action: @escaping () -> Void) {
         handler = action
+        menuTitle = title
         shortcut = key.isEmpty ? nil : "⌘" + key.uppercased()
         super.init(title: title, action: #selector(invoke), keyEquivalent: "")
         target = self

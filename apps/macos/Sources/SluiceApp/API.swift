@@ -163,13 +163,26 @@ struct CoreStatus: Decodable {
     enum CodingKeys: String, CodingKey { case pid, uid, config; case enhancedMode = "enhanced_mode" }
 }
 
+struct GlobalRoute: Codable, Equatable {
+    let selected: String
+    let options: [String]
+}
+
 /// Client for the core's control API (see src/api.rs).
 struct APIClient {
     let port: Int
     let host: String
     let session: URLSession
 
-    init(port: Int, session: URLSession = .shared, host: String = "127.0.0.1") {
+    /// Control traffic must never traverse the very proxy it is switching.
+    static let controlSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.connectionProxyDictionary = ["HTTPEnable": 0, "HTTPSEnable": 0, "SOCKSEnable": 0, "ProxyAutoConfigEnable": 0, "ProxyAutoDiscoveryEnable": 0]
+        configuration.timeoutIntervalForRequest = 5
+        return URLSession(configuration: configuration)
+    }()
+
+    init(port: Int, session: URLSession = APIClient.controlSession, host: String = "127.0.0.1") {
         self.port = port
         self.host = host
         self.session = session
@@ -213,8 +226,9 @@ struct APIClient {
         try JSONDecoder().decode(GroupTestResult.self, from: await request("POST", "/v1/policies/\(Self.escape(group))/test"))
     }
 
-    func test(node: String) async throws -> NodeTestResult {
-        try JSONDecoder().decode(NodeTestResult.self, from: await request("POST", "/v1/nodes/\(Self.escape(node))/test"))
+    func test(node: String, url: String? = nil) async throws -> NodeTestResult {
+        let query = url.map { "?url=" + Self.escape($0) } ?? ""
+        return try JSONDecoder().decode(NodeTestResult.self, from: await request("POST", "/v1/nodes/\(Self.escape(node))/test" + query))
     }
 
     func activeConnections() async throws -> [ActiveConnection] {
@@ -263,6 +277,14 @@ struct APIClient {
 
     func setMode(_ mode: String) async throws {
         _ = try await request("POST", "/v1/mode?set=\(Self.escape(mode))")
+    }
+
+    func globalRoute() async throws -> GlobalRoute {
+        try JSONDecoder().decode(GlobalRoute.self, from: await request("GET", "/v1/global"))
+    }
+
+    func selectGlobal(_ name: String) async throws {
+        _ = try await request("POST", "/v1/global?select=\(Self.escape(name))")
     }
 
     func traffic() async throws -> Traffic {

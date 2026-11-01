@@ -105,3 +105,21 @@ struct DisplayedRates {
         self.down.update(down)
     }
 }
+
+/// The dashboard shows a two-second sample average; charts and the menu retain
+/// their original cadence. Digits settle between updates instead of counting frames.
+struct DashboardRateSampler {
+    private(set) var rates = DisplayedRates()
+    private var lastPublished: Date?
+    private var up: Double = 0
+    private var down: Double = 0
+    private var count = 0
+    mutating func record(up: Double, down: Double, at time: Date) {
+        guard up.isFinite, down.isFinite else { return }
+        if let lastPublished, time < lastPublished { self = Self() }
+        self.up += max(0, up); self.down += max(0, down); count += 1
+        guard lastPublished == nil || time.timeIntervalSince(lastPublished!) >= 2 else { return }
+        rates.update(up: self.up / Double(count), down: self.down / Double(count))
+        self.up = 0; self.down = 0; count = 0; lastPublished = time
+    }
+}

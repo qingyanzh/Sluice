@@ -211,6 +211,15 @@ mod tests {
     }
 
     #[test]
+    fn clash_network_conditions_import_as_protocol_matches() {
+        let source = SOURCE.replace("  - MATCH,Main", "  - AND,((NETWORK,udp),(DST-PORT,443)),REJECT\n  - MATCH,Main");
+        let imported = convert(&source, "https://example.test/config", BASE).unwrap();
+        assert!(imported.contains("AND,((NETWORK,udp),(DST-PORT,443)),REJECT"));
+        let cfg = Config::parse(&imported).unwrap();
+        assert_eq!(cfg.rules[2].matcher.to_string(), "AND,((PROTOCOL,UDP),(DST-PORT,443))");
+    }
+
+    #[test]
     fn creates_an_explicit_default_for_a_node_only_subscription() {
         let text = "HK = trojan, hk.example, 443, password=fixture\n";
         let imported = convert(text, "https://example.test/nodes", BASE).unwrap();

@@ -33,9 +33,9 @@ struct ActivityView: View {
                     }.entrance(2)
                     TrafficStatsView().entrance(3).id("stats")
                 }
-                .frame(maxWidth: DS.maxContentWidth)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
+                .pageScrollContent()
             }
             .paneHeader { PaneHeader(title: "活动", subtitle: Pane.activity.subtitle) }
             .task {
@@ -73,7 +73,7 @@ struct ActivityView: View {
     private var hero: some View {
         let subline: String = {
             if case .failed(let why) = core.state { return why }
-            if core.state == .stopped { return "点击「启动」开始接管流量 · \(URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent)" }
+            if core.state == .stopped { return "打开系统代理或增强模式开始接管流量 · \(URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent)" }
             let ports = [core.summary.httpListen.map { "HTTP \(port($0))" }, core.summary.socksListen.map { "SOCKS5 \(port($0))" }]
                 .compactMap { $0 }.joined(separator: " · ")
             let profile = URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent
@@ -97,12 +97,8 @@ struct ActivityView: View {
                     }
                         .buttonStyle(RoundIconStyle())
                         .help(core.state == .running ? "重载配置" : "内核未运行，无法重载").accessibilityLabel("重载配置")
-                        .disabled(core.state != .running || core.reloading)
-                    Button { core.restart() } label: { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(RoundIconStyle())
-                        .help(core.isActive ? "重启内核" : "内核未运行，无法重启").accessibilityLabel("重启内核")
-                        .disabled(!core.isActive)
-                    StartStopButton()
+                        .disabled(core.state != .running || core.reloading || core.takeoverBusy)
+                    SystemProxyButton()
                         .buttonStyle(core.isActive ? AnyButtonStyle(SecondaryCapsuleStyle(large: true)) : AnyButtonStyle(PrimaryCapsuleStyle(large: true)))
                         .padding(.leading, 4)
                 }
@@ -326,6 +322,7 @@ struct TrafficCard: View {
     let down: DisplayedRate
     let history: [TrafficRatePoint]
     var running = true
+    @State private var calmRates = DashboardRateSampler()
     @State private var peakFormatter = RateUnitFormatter()
     @State private var peakText = "0 B/s"
 
@@ -333,8 +330,8 @@ struct TrafficCard: View {
         let peak = history.map { max($0.up, $0.down) }.max() ?? 0
         DashboardCard(title: "实时流量", icon: "waveform.path", note: "峰值 \(peakText)") {
             HStack(alignment: .firstTextBaseline, spacing: 24) {
-                rate("下载", value: down, color: DS.accent)
-                rate("上传", value: up, color: DS.ink2)
+                rate("下载", value: calmRates.rates.down, color: DS.accent)
+                rate("上传", value: calmRates.rates.up, color: DS.ink2)
                 Spacer(minLength: 0)
             }
             Chart {
@@ -368,6 +365,10 @@ struct TrafficCard: View {
             .accessibilityValue("下载每秒 \(down.formatted.text)，上传每秒 \(up.formatted.text)")
             .frame(maxHeight: .infinity)
         }
+        .onChange(of: history.last?.time, initial: true) {
+            if let sample = history.last { calmRates.record(up: sample.up, down: sample.down, at: sample.time) }
+        }
+        .onChange(of: running) { if !running { calmRates = DashboardRateSampler() } }
         .onChange(of: peak, initial: true) { peakText = peakFormatter.format(peak).text }
     }
 
@@ -382,7 +383,12 @@ struct TrafficCard: View {
     private func rate(_ title: String, value: DisplayedRate, color: Color) -> some View {
         let number = value.formatted.number, unit = value.formatted.unit + "/s"
         return VStack(alignment: .leading, spacing: 6) {
-            BigNumber(value: number, unit: unit, width: 150)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(number).font(DS.figure(24)).monospacedDigit().contentTransition(.opacity)
+                Text(unit).font(DS.label.weight(.medium)).foregroundStyle(DS.ink2)
+            }
+            .frame(width: 150, alignment: .leading)
+            .animation(.easeOut(duration: 0.25), value: number)
             HStack(spacing: 5) {
                 Circle().fill(color).frame(width: 5, height: 5)
                 Text(title).font(DS.small).foregroundStyle(DS.ink2)

@@ -230,6 +230,7 @@ impl Reloader {
         activate(&router, cfg);
         let handle = Arc::new(RouterHandle(RwLock::new(router)));
         crate::dns::set_router(handle.clone());
+        ruleset::set_download_router(&handle);
         Arc::new(Reloader {
             handle,
             subscriptions: RwLock::new(cfg.subscriptions.clone()),

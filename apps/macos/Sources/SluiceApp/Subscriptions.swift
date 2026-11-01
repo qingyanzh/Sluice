@@ -145,6 +145,7 @@ struct SubscriptionsView: View {
                     }
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
+                .pageScrollContent()
                 .animation(DS.spring, value: core.subscriptionNotices)
             }
             .overlay {
@@ -154,6 +155,7 @@ struct SubscriptionsView: View {
                 }
             }
         }
+        .alignPageScrollContent()
         .sheet(isPresented: $adding, onDismiss: refresh) { AddSubscriptionSheet() }
         .sheet(item: $editing, onDismiss: refresh) { SubscriptionEditSheet(source: $0) }
         .sheet(item: $renaming, onDismiss: refresh) { SubscriptionRenameSheet(source: $0) }
@@ -418,7 +420,7 @@ private struct SubscriptionEditSheet: View {
                 }
             }
         }
-        .padding(28).frame(width: 600).disabled(busy).interactiveDismissDisabled(busy)
+        .padding(28).resizableSheet(width: 600, minHeight: 480, idealHeight: 600).disabled(busy).interactiveDismissDisabled(busy)
         .onAppear {
             name = source.name
             path = core.configPath
@@ -450,7 +452,7 @@ private struct SubscriptionRenameSheet: View {
                     if error == nil { dismiss() }
                 }
             }
-        }.padding(28).frame(width: 540).disabled(busy).interactiveDismissDisabled(busy)
+        }.padding(28).resizableSheet(width: 540, minHeight: 280, idealHeight: 360).disabled(busy).interactiveDismissDisabled(busy)
             .onAppear { name = source.name; path = core.configPath }
     }
 }

@@ -95,7 +95,9 @@ def imports():
                                ('surge.conf', ['Surge-SS', 'Surge-AnyTLS'])]:
         source = FIX / filename
         config = write('import.conf', f'[Proxy Group]\nImported = select, policy-path={source}\n[Rule]\nFINAL,Imported\n')
-        assert '2 proxies' in cli('check', config)
+        cli('check', config)
+        catalog = json.loads(cli('catalog', config))
+        assert sorted(node['name'] for node in catalog['nodes']) == sorted(expected), catalog
         # The first imported node must actually resolve through the group.
         output = cli('route', config, '127.0.0.1:80')
         assert f'outbound: {expected[0]}' in output, output
@@ -209,7 +211,9 @@ def smoke():
 RULE-SET,{(FIX / 'rules.list').as_uri()},REJECT
 FINAL,REJECT
 '''
-    assert '2 proxies' in cli('check', write('file-subscription.conf', '[Proxy Group]\n' + file_sources))
+    file_config = write('file-subscription.conf', '[Proxy Group]\n' + file_sources)
+    cli('check', file_config)
+    assert len(json.loads(cli('catalog', file_config))['nodes']) == 2
     # Reserve distinct free ports together; release immediately before spawning.
     reserved = []
     try:

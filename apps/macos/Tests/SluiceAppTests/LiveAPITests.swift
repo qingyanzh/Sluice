@@ -191,6 +191,11 @@ final class LiveAPITests: XCTestCase {
         XCTAssertTrue(active.isEmpty)
         let result = try await api.test(node: "HK 东京/#%+?")
         XCTAssertEqual(result.connectMs, 10)
+        let customURLResult = try await api.test(node: "HK 东京/#%+?", url: "https://example.invalid/check?a=1&b=中文#fragment")
+        XCTAssertEqual(customURLResult.latencyMs, 20)
+        let global = try await api.globalRoute()
+        XCTAssertEqual(global.selected, "HK 东京/#%+?")
+        try await api.selectGlobal("HK 东京/#%+?")
         let group = try await api.test(group: "Auto")
         XCTAssertEqual(group.results.first?.latencyMs, 20)
         try await api.closeConnection(71)
@@ -229,6 +234,12 @@ private final class LiveAPIStub: URLProtocol {
         case ("DELETE", "/v1/connections"): body = #"{"closed":3}"#
         case ("POST", "/v1/policies/Auto/test"):
             body = #"{"tested":"Auto","selected":"HK","results":[{"name":"HK","latency_ms":20}]}"#
+        case ("GET", "/v1/global"): body = #"{"selected":"HK 东京/#%+?","options":["DIRECT","HK 东京/#%+?"]}"#
+        case ("POST", "/v1/global"):
+            guard URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "select" })?.value == "HK 东京/#%+?" else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
+            }
+            body = #"{"selected":"HK 东京/#%+?"}"#
         case ("POST", "/v1/profile"):
             guard URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "path" })?.value == "/tmp/工作 #+%.conf" else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
@@ -238,6 +249,11 @@ private final class LiveAPIStub: URLProtocol {
             let encoded = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
             guard request.httpMethod == "POST", encoded == "/v1/nodes/HK%20%E4%B8%9C%E4%BA%AC%2F%23%25%2B%3F/test" else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
+            }
+            if let query = url.query, !query.isEmpty {
+                guard URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "url" })?.value == "https://example.invalid/check?a=1&b=中文#fragment" else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
+                }
             }
             body = #"{"node":"HK","outbound":"HK","ok":true,"connect_ms":10,"latency_ms":20,"status":204,"error":null}"#
         }

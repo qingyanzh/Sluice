@@ -1,5 +1,13 @@
 # 特权 Helper（增强模式）
 
+## 当前兼容安装路径
+
+ad-hoc 构建优先复用已能正常握手的辅助程序；不可用时使用用户选择的兼容安装方式。必须从 `/Applications/Sluice.app` 运行，首次安装或更新辅助程序时由 macOS 请求一次管理员授权。它将辅助程序和内核安装到 root 所有的 `/Library/PrivilegedHelperTools/dev.sluice.Sluice`，使用绝对路径的传统 LaunchDaemon plist 加载；系统代理和增强模式随后共用该辅助程序，不在每次切换时运行管理员脚本。
+
+安装文件先复制到受保护的临时目录并验证预先捕获的签名哈希；plist 校验 SHA-256。辅助程序用内核执行的 `cdhash` 要求限制连接方为已安装的应用构建，继续保留原有内核签名/内嵌哈希校验和进程退出清理。升级应用导致哈希改变时可再次授权更新辅助程序。设置的“代理辅助程序”卡片可修复或卸载兼容辅助程序。
+
+正式 Developer ID 构建仍支持下面的 SMAppService 注册路径。注册成功并不代表启动成功：设置与开关都会核验真实 XPC 回复；失败后只修复一次，并明确报告错误。
+
 增强模式（TUN）需要 root。以前每次启动都通过 `osascript … with administrator privileges` 弹出管理员密码框；现在由一个 launchd 守护进程代为以 root 运行核心。
 
 ## 组成
@@ -15,11 +23,12 @@
 
 ## 流程
 
-1. 首次打开增强模式时，App 调用 `SMAppService.daemon(plistName:).register()`，系统提示用户到「系统设置 › 通用 › 登录项与扩展」允许 Sluice。在用户批准之前，App 打开该设置页，并且本次仍用管理员密码框启动。
+1. 首次打开增强模式时，App 调用 `SMAppService.daemon(plistName:).register()`，系统提示用户到「系统设置 › 通用 › 登录项与扩展」允许 Sluice。在用户批准之前，App 打开该设置页并提示完成首次批准，不再自动回退到反复弹出的密码框。
 2. 批准后，App 通过 Mach 服务 `dev.sluice.Sluice.helper`（`NSXPCConnection`，`.privileged`）发送 `start(config:appPID:)`。Helper 将 `Contents/Resources/sluice` 复制到受保护的暂存目录，校验副本签名后，以 root 运行副本的 `run <config>`。核心路径由 Helper 自己决定，调用方不能指定要执行的程序。核心输出写到 `/Library/Logs/Sluice/core.log`（root 拥有，0644），App 跟读这个文件。
 3. 停止时调用 `stop`：Helper 发送 SIGINT，核心恢复路由和 DNS；如果 10 秒内没退出就 SIGKILL（utun 随进程关闭，DNS 备份在下次启动时恢复）。
 4. **App 崩溃保护**：Helper 用 `DispatchSource.makeProcessSource(.exit)` 监视 App 的 PID，App 一退出（包括崩溃、被强杀）就停掉核心，TUN/DNS 不会残留。
-5. 只要 Helper 不可用（`swift run` 开发运行、注册失败、XPC 出错、核心校验被拒绝），就自动回退到 osascript 管理员密码框。
+5. 系统代理也通过同一个 Helper 的 `setSystemProxy` XPC 接口设置：仅接受本机回环地址和有效端口，以固定 `/usr/sbin/networksetup` 程序和独立参数操作系统枚举出的网络服务，不执行调用方提供的 shell 命令。辅助程序不可用时明确提示批准或修复，不自动回退到密码框。
+6. 点击系统代理会先等待内核控制 API 就绪，再设置系统代理；验证或启动失败时不修改代理。开启增强模式同时开启系统代理，关闭增强模式回到普通代理；关闭系统代理也会退出增强模式。
 
 命令行调试：`Sluice.app/Contents/MacOS/Sluice --helper status|register|unregister|hello`，以及 `SluiceHelper client hello|status|start <config> [watch-pid]|stop`。
 
@@ -39,11 +48,11 @@
 - **Developer ID 签名**：Helper 读到自己的 Team ID 时，使用 `SecStaticCodeCheckValidity`，标志为 `kSecCSCheckAllArchitectures | kSecCSStrictValidate`，要求 `anchor apple generic and identifier "dev.sluice.core" and certificate leaf[subject.OU] = "<TEAM>"`。只接受同一团队、指定标识的有效签名核心。
 - **ad-hoc 签名**：先用相同标志校验完整签名（不附加 requirement），再读取 `kSecCodeInfoUnique`，将十六进制 cdhash 与 Helper 内嵌的构建时列表比较。有效签名本身不足以获得信任：替换成其他有效签名程序也会被拒绝。
 - `SluiceCoreHash` 的 C 槽是带 `volatile`、`used` 的 200 字节数组，以 `SLUICE-CORE-CDHASH:` 开头，其余初始为零。记录脚本通过 `lipo -archs` 和每个架构的 `codesign -d -a <arch> -vvv` 获取 cdhash，用 Perl 写入逗号分隔列表，并修补通用 Helper 中的全部槽。槽为空时明确报错并拒绝启动；只运行 `swift build` 得到的 Helper 需要先记录哈希，再重新 ad-hoc 签名，才能启动核心。
-- 校验或目录检查失败均通过 `start` 的错误回复返回给 App，由 App 回退到管理员密码框。
+- 校验或目录检查失败均通过 `start` 的错误回复返回给 App，由 App 显示错误并提示修复辅助程序。
 
 ## ad-hoc 签名下 SMAppService 是否可用
 
-本机实测（macOS 27，ad-hoc 构建）：`register()` 成功，状态变为 `requiresApproval`，`unregister()` 也正常。也就是说，**注册本身不需要 Developer ID**。本机没有点击批准（这台机器运行 Surge，不在本机启用 TUN），所以「批准后 launchd 能否拉起 ad-hoc 签名的 daemon」没有在本机验证。已知 macOS 会对后台项做签名和 Gatekeeper 评估：未公证或被隔离（quarantine）的下载版可能被拒绝，或者每次构建后需要重新批准，因为 cdhash 会变。这种情况下 XPC 调用失败，App 自动回退到管理员密码框，功能不受影响。
+本机实测（macOS 27，ad-hoc 构建）：`register()` 成功，状态变为 `requiresApproval`，`unregister()` 也正常。也就是说，**注册本身不需要 Developer ID**。本机没有点击批准（这台机器运行 Surge，不在本机启用 TUN），所以「批准后 launchd 能否拉起 ad-hoc 签名的 daemon」没有在本机验证。已知 macOS 会对后台项做签名和 Gatekeeper 评估：未公证或被隔离（quarantine）的下载版可能被拒绝，或者每次构建后需要重新批准，因为 cdhash 会变。这种情况下 XPC 调用失败，App 提示修复或重新批准辅助程序，不再反复请求密码。
 
 结论：开发构建可以用 ad-hoc；面向用户分发时，App 和 Helper 都应使用同一个 Developer ID 签名，并启用 hardened runtime 和公证。签名后 Helper 自动切换到代码签名校验，无需改代码。
 

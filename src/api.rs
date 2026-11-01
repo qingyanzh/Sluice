@@ -11,6 +11,8 @@
 //!   POST /v1/reload                         reload the config file (and subscriptions)
 //!   GET  /v1/mode                           outbound mode: rule, direct or global
 //!   POST /v1/mode?set=<mode>                switch the outbound mode
+//!   GET  /v1/global                         selected global outbound and available nodes
+//!   POST /v1/global?select=<node>           select global outbound independently of rule groups
 //!   GET  /v1/traffic                        total bytes up/down and open connections
 //!   GET  /v1/dns                            cached DNS answers with their remaining TTL
 //!   POST /v1/dns/flush                      empty the DNS cache
@@ -290,6 +292,15 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>) -> Result<()> {
                 None => ("400 Bad Request", "{\"error\":\"missing ?select=\"}".to_string()),
             }
         }
+        ("GET", "/v1/global") => ("200 OK", format!("{{\"selected\":{},\"options\":[{}]}}",
+            json_str(&router.global_policy()), router.global_options().iter().map(|name| json_str(name)).collect::<Vec<_>>().join(","))),
+        ("POST" | "PUT", "/v1/global") => match query_param(query, "select") {
+            Some(name) => match router.select_global(&name) {
+                Ok(()) => ("200 OK", format!("{{\"selected\":{}}}", json_str(&name))),
+                Err(error) => ("400 Bad Request", format!("{{\"error\":{}}}", json_str(&error.to_string()))),
+            },
+            None => ("400 Bad Request", "{\"error\":\"missing ?select=\"}".to_string()),
+        },
         ("GET", "/v1/mode") => ("200 OK", format!("{{\"mode\":\"{}\"}}", router.mode().name())),
         ("POST" | "PUT", "/v1/mode") => match query_param(query, "set").as_deref().and_then(crate::router::Mode::parse) {
             Some(m) => {
@@ -534,5 +545,37 @@ mod tests {
         assert_eq!(percent_decode("%E9%A6%99%E6%B8%AF+SS"), "香港 SS");
         assert_eq!(percent_decode("a%2"), "a%2");
         assert_eq!(query_param("x=1&select=JP%20Node", "select").as_deref(), Some("JP Node"));
+    }
+
+    #[tokio::test]
+    async fn global_endpoint_validates_and_selects_without_changing_rule_groups() {
+        let cfg = crate::config::Config::parse("[Proxy]\nHK Node = ss, 127.0.0.1, 9, encrypt-method=aes-256-gcm, password=fixture\n[Proxy Group]\nProxy = select, HK Node, DIRECT\n[Rule]\nFINAL,Proxy\n").unwrap();
+        let reloader = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "unused.conf");
+        for (method, path, expected_status, expected_selected) in [
+            ("GET", "/v1/global", "200 OK", Some("Proxy")),
+            ("POST", "/v1/global?select=HK%20Node", "200 OK", Some("HK Node")),
+            ("POST", "/v1/global?select=DIRECT", "200 OK", Some("DIRECT")),
+            ("POST", "/v1/global?select=Missing", "400 Bad Request", None),
+            ("POST", "/v1/global", "400 Bad Request", None),
+            ("GET", "/v1/global", "200 OK", Some("DIRECT")),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let owner = reloader.clone();
+            let server = tokio::spawn(async move {
+                let (socket, _) = listener.accept().await.unwrap();
+                handle(socket, owner).await.unwrap();
+            });
+            let mut client = TcpStream::connect(addr).await.unwrap();
+            client.write_all(format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes()).await.unwrap();
+            let mut raw = String::new();
+            client.read_to_string(&mut raw).await.unwrap();
+            server.await.unwrap();
+            assert!(raw.starts_with(&format!("HTTP/1.1 {expected_status}")), "{raw}");
+            let body: serde_json::Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+            if let Some(selected) = expected_selected { assert_eq!(body["selected"], selected); }
+            else { assert!(body["error"].is_string()); }
+        }
+        assert_eq!(reloader.handle.current().groups()[0].selected, "HK Node");
     }
 }
