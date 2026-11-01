@@ -518,9 +518,9 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         Self.alignRightColumn(of: menu, rows)
     }
 
-    /// Direct green, reject red, any proxy or group indigo: the same grammar as the window.
+    /// Direct green, reject red, any proxy or group sapphire: the same grammar as the window.
     private func outboundColor(_ name: String) -> NSColor {
-        NSColor(name == "DIRECT" ? DS.ok : name == "REJECT" ? DS.fail : DS.info)
+        NSColor(name == "DIRECT" ? DS.ok : name == "REJECT" ? DS.fail : DS.accent)
     }
 
     /// Up to five processes with the highest current rate.

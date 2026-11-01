@@ -248,9 +248,10 @@ struct MainView: View {
                 }
                 .id(pane)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .identity))
+                // No transition: SwiftUI keeps a removed page on screen for the whole animation,
+                // so two pages would overlap. The new page fades itself in instead.
+                .modifier(PaneAppear())
             }
-            .animation(.smooth(duration: 0.2), value: pane)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.top, 40)
             .background(Backdrop())
@@ -597,83 +598,63 @@ enum DS {
     /// Entrance: cards rise into place one after another.
     static let entrance = Animation.spring(response: 0.5, dampingFraction: 0.86)
 
-    /// Deep jade from the app icon; dark enough for white text on primary buttons.
-    static let accent = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua
-            ? NSColor(red: 0.039, green: 0.514, blue: 0.502, alpha: 1)
-            : NSColor(red: 0.031, green: 0.498, blue: 0.514, alpha: 1)
-    })
-    /// Text inks, darker than the system secondary/tertiary so supporting text stays legible.
-    /// ink2 is helper text; ink3 is the faintest text allowed (placeholders, hints).
-    static let ink2 = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua
-            ? NSColor(red: 0.81, green: 0.82, blue: 0.85, alpha: 1)
-            : NSColor(red: 0.28, green: 0.30, blue: 0.34, alpha: 1)
-    })
-    static let ink3 = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua
-            ? NSColor(red: 0.69, green: 0.71, blue: 0.75, alpha: 1)
-            : NSColor(red: 0.38, green: 0.40, blue: 0.44, alpha: 1)
-    })
-    /// Border of secondary buttons and fields: visible enough to read as clickable.
-    static let stroke = Color.primary.opacity(0.16)
+    // MARK: Sapphire palette
+    //
+    // One brand blue taken from the app icon, cool-tinted neutrals in fixed steps, and
+    // muted state colours tuned to sit beside it. Every colour has a light and a dark value.
+    //
+    //   layer      light      dark
+    //   page       #F3F5F9    #111318   window background
+    //   surface    #FFFFFF    #1B1E25   cards, lists, sheets
+    //   well       ink 4%     ink 5%    tiles and fields inside a card
+    //   ink2       #4A5263    #C3C9D5   supporting text
+    //   ink3       #6C7486    #9AA1B0   hints, placeholders
+    //   accent     #2A6BE6    #5C99FF   action, selection, current page, proxy traffic
+    //   ok         #1F8A5B    #4CC98A   working, direct
+    //   warn       #B4660E    #F2A93B   attention
+    //   fail       #CF3540    #FF6B72   failure, reject
+    //   info       #0E86A0    #4FCFE3   informational, distinct from the accent
 
-    /// State colour grammar. Blue (accent) is action, selection, current page;
-    /// green is confirmed working; orange is attention or an inconsistent state;
-    /// red is failure; grey is off, unconfigured or no data. Nothing else carries colour.
-    static let ok = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua
-            ? NSColor(red: 0.43, green: 0.82, blue: 0.60, alpha: 1)
-            : NSColor(red: 0.13, green: 0.42, blue: 0.28, alpha: 1)
-    })
-    static let warn = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua
-            ? NSColor(red: 1.0, green: 0.72, blue: 0.34, alpha: 1)
-            : NSColor(red: 0.59, green: 0.32, blue: 0.07, alpha: 1)
-    })
-    static let fail = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua
-            ? NSColor(red: 1.0, green: 0.48, blue: 0.49, alpha: 1)
-            : NSColor(red: 0.72, green: 0.17, blue: 0.20, alpha: 1)
-    })
+    private static func dynamic(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {
+        Color(nsColor: NSColor(name: nil) { a in
+            let c = a.bestMatch(from: [.darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
+        })
+    }
+    private static func hex(_ v: UInt32) -> (CGFloat, CGFloat, CGFloat) {
+        (CGFloat((v >> 16) & 0xFF) / 255, CGFloat((v >> 8) & 0xFF) / 255, CGFloat(v & 0xFF) / 255)
+    }
+
+    /// Sapphire from the app icon; dark enough for white text on primary buttons.
+    static let accent = dynamic(light: hex(0x2A6BE6), dark: hex(0x5C99FF))
+    /// Text inks: ink2 is helper text; ink3 is the faintest text allowed (placeholders, hints).
+    static let ink2 = dynamic(light: hex(0x4A5263), dark: hex(0xC3C9D5))
+    static let ink3 = dynamic(light: hex(0x6C7486), dark: hex(0x9AA1B0))
+    /// Border of secondary buttons and fields: visible enough to read as clickable.
+    static let stroke = Color.primary.opacity(0.14)
+
+    /// State colour grammar. Blue (accent) is action, selection, current page and proxy
+    /// traffic; green is confirmed working or direct; orange is attention; red is failure
+    /// or reject; grey is off, unconfigured or no data.
+    static let ok = dynamic(light: hex(0x1F8A5B), dark: hex(0x4CC98A))
+    static let warn = dynamic(light: hex(0xB4660E), dark: hex(0xF2A93B))
+    static let fail = dynamic(light: hex(0xCF3540), dark: hex(0xFF6B72))
     static let off = ink2
     /// Inset fills: one quiet well for tiles and fields, one stronger for hover and pressed.
-    static let well = Color.primary.opacity(0.04)
-    static let wellStrong = Color.primary.opacity(0.07)
+    static let well = Color.primary.opacity(0.045)
+    static let wellStrong = Color.primary.opacity(0.08)
     /// Accent backgrounds: a wash behind guidance and selection, a fill behind icons and chips.
-    static let accentWash = accent.opacity(0.07)
-    static let accentFill = accent.opacity(0.12)
-    /// Proxy traffic and informational accents: a calm indigo, distinct from the jade action colour
-    /// and from green (direct / working).
-    static let info = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua
-            ? NSColor(red: 0.56, green: 0.62, blue: 1.0, alpha: 1)
-            : NSColor(red: 0.27, green: 0.33, blue: 0.80, alpha: 1)
-    })
+    static let accentWash = accent.opacity(0.08)
+    static let accentFill = accent.opacity(0.14)
+    /// Informational accents: a calm cyan, distinct from the sapphire action colour.
+    static let info = dynamic(light: hex(0x0E86A0), dark: hex(0x4FCFE3))
     /// Warnings in logs and hints: amber rather than a loud orange.
-    static let amber = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua
-            ? NSColor(red: 0.98, green: 0.80, blue: 0.40, alpha: 1)
-            : NSColor(red: 0.62, green: 0.43, blue: 0.05, alpha: 1)
-    })
+    static let amber = dynamic(light: hex(0x9C6A0A), dark: hex(0xF5C860))
     /// Rule-family tints, so a list of rules reads at a glance.
-    static let violet = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua
-            ? NSColor(red: 0.80, green: 0.62, blue: 1.0, alpha: 1)
-            : NSColor(red: 0.47, green: 0.25, blue: 0.70, alpha: 1)
-    })
+    static let violet = dynamic(light: hex(0x6B44B8), dark: hex(0xB89CFF))
 
-
-    static let page = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua
-            ? NSColor(red: 0.105, green: 0.105, blue: 0.115, alpha: 1)
-            : NSColor(red: 0.962, green: 0.965, blue: 0.972, alpha: 1)
-    })
-    static let surface = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua
-            ? NSColor(red: 0.16, green: 0.16, blue: 0.175, alpha: 1)
-            : .white
-    })
+    static let page = dynamic(light: hex(0xF3F5F9), dark: hex(0x111318))
+    static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x1B1E25))
 
     /// Type scale: one face (SF Pro) at a few fixed steps; rounded only for figures.
     static let title = Font.system(size: 22, weight: .semibold)
@@ -924,6 +905,17 @@ struct CardModifier: ViewModifier {
 
 extension View {
     func card() -> some View { modifier(CardModifier()) }
+}
+
+/// A page fades and rises a few points into place when it opens.
+struct PaneAppear: ViewModifier {
+    @State private var shown = false
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 6)
+            .onAppear { withAnimation(.smooth(duration: 0.2)) { shown = true } }
+    }
 }
 
 /// Content rises into place when a pane opens, each piece a beat after the last.
@@ -2682,8 +2674,8 @@ struct ConfigEditor: NSViewRepresentable {
     }
 }
 
-/// Rule families share a tint: domain rules indigo, IP rules violet, geography and
-/// process rules jade, logic amber, the final rule grey.
+/// Rule families share a tint: domain rules cyan, IP rules violet, geography and
+/// process rules sapphire, logic amber, the final rule grey.
 func ruleTint(_ type: String) -> Color {
     switch type.uppercased() {
     case "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-SET", "URL-REGEX": DS.info
