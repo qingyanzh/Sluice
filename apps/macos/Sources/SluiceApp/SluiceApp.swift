@@ -62,6 +62,8 @@ struct SluiceApp: App {
     var body: some Scene {
         Window("Sluice", id: "main") {
             MainView()
+                // Text that sets no colour of its own uses the deep ink.
+                .foregroundStyle(DS.ink)
                 .environmentObject(core)
                 .defaultAppStorage(core.preferences)
                 .background(MenuBarInstaller { openWindow in

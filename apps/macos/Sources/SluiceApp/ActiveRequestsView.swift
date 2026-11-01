@@ -230,7 +230,7 @@ struct ActiveConnectionRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text(connection.target).font(DS.label.weight(.medium))
-                    .foregroundStyle(Color.primary).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                     .help(connection.target)
                 Spacer(minLength: 0)
                 OutboundTag(name: connection.outbound).frame(maxWidth: 140, alignment: .trailing)

@@ -131,12 +131,12 @@ struct Sidebar: View {
             HStack(spacing: 10) {
                 Image(systemName: p.icon)
                     .font(.system(size: 17, weight: .regular))
-                    .foregroundStyle(on ? DS.accent : DS.ink2)
+                    .foregroundStyle(on ? DS.accent : DS.ink.opacity(0.78))
                     .frame(width: 24, height: 24)
-                Text(p.title).font(DS.navigation.weight(on ? .semibold : .regular))
+                Text(p.title).font(DS.navigation.weight(on ? .semibold : .medium))
                 Spacer()
             }
-            .foregroundStyle(on ? Color.primary : DS.ink2)
+            .foregroundStyle(DS.ink)
             .padding(.leading, 12).padding(.trailing, 14).frame(height: DS.navigationRowHeight)
             .background {
                 if on {
@@ -251,6 +251,9 @@ struct MainView: View {
                 // No transition: SwiftUI keeps a removed page on screen for the whole animation,
                 // so two pages would overlap. The new page fades itself in instead.
                 .modifier(PaneAppear())
+                // The sidebar switches panes inside withAnimation, which would fade the old
+                // page out over the new one; the swap itself is never animated.
+                .transaction { $0.animation = nil }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.top, 40)
@@ -361,7 +364,7 @@ struct IconTile: View {
     var on = false
     var size: CGFloat = 30
     /// Fill when on; the accent unless the tile marks a warning or an error.
-    var tone: Color = DS.accent
+    var tone: Color = DS.accentSolid
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
             .fill(on ? AnyShapeStyle(tone) : AnyShapeStyle(DS.wellStrong))
@@ -414,7 +417,7 @@ struct TogglePill: View {
                 Text(title).font(DS.small.weight(.medium))
                 Circle().fill(on || warning ? tone : DS.ink3.opacity(0.5)).frame(width: 6, height: 6)
             }
-            .foregroundStyle(on || warning ? tone : DS.ink2)
+            .foregroundStyle(on || warning ? tone : DS.ink)
             .padding(.horizontal, 10).frame(height: DS.compactControlHeight)
             .background(on || warning ? tone.opacity(hovering ? 0.18 : 0.12) : Color.primary.opacity(hovering ? 0.08 : 0.05),
                         in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
@@ -516,11 +519,11 @@ struct ErrorBanner: View {
                 .buttonStyle(RoundIconStyle())
                 .accessibilityLabel("关闭")
         }
-        .padding(.vertical, 10).padding(.leading, 14).padding(.trailing, 10)
+        .padding(.vertical, 10).padding(.leading, 20).padding(.trailing, 10)
         // Same card as Notice: neutral surface, the state only in the icon and a leading bar.
         .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
         .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous).fill(DS.fail).frame(width: 3).padding(.vertical, 10)
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous).fill(DS.fail).frame(width: 3).padding(.vertical, 12).padding(.leading, 7)
         }
         .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.03), radius: 3, y: 1)
@@ -617,9 +620,11 @@ enum DS {
     //   page       #F4F5F8    #111318   window background
     //   surface    #FFFFFF    #1B1E25   cards, lists, sheets
     //   well       ink 4%     ink 5%    tiles and fields inside a card
-    //   ink2       #4A5263    #C3C9D5   supporting text
+    //   ink        #14171F    #F2F4F8   titles, labels, important text
+    //   ink2       #3E4555    #C9CED9   supporting text
     //   ink3       #7A8294    #8E95A3   hints, placeholders
     //   accent     #2F5BD3    #6C9BFF   action, selection, current page, proxy traffic
+    //   solid      #2F5BD3    #3D6FE0   accent fills under white text
     //   ok         #2E8A63    #5BC795   working, direct
     //   warn       #A8661A    #E8A54A   attention
     //   fail       #C24A52    #F07A80   failure, reject
@@ -638,10 +643,16 @@ enum DS {
         (CGFloat((v >> 16) & 0xFF) / 255, CGFloat((v >> 8) & 0xFF) / 255, CGFloat(v & 0xFF) / 255)
     }
 
-    /// Sapphire from the app icon; dark enough for white text on primary buttons.
+    /// Sapphire from the app icon, for text, icons and selection.
     static let accent = dynamic(light: hex(0x2F5BD3), dark: hex(0x6C9BFF))
-    /// Text inks: ink2 is helper text; ink3 is the faintest text allowed (placeholders, hints).
-    static let ink2 = dynamic(light: hex(0x4A5263), dark: hex(0xC3C9D5))
+    /// The accent as a solid fill under white text (primary buttons, badges): the dark-mode
+    /// accent is bright for text on black, too light to carry white text.
+    static let accentSolid = dynamic(light: hex(0x2F5BD3), dark: hex(0x3D6FE0))
+    /// Text inks: ink is titles, labels and every important word — a deep ink, not the
+    /// system's translucent label colour; ink2 is helper text; ink3 is the faintest text
+    /// allowed (placeholders, hints).
+    static let ink = dynamic(light: hex(0x14171F), dark: hex(0xF2F4F8))
+    static let ink2 = dynamic(light: hex(0x3E4555), dark: hex(0xC9CED9))
     static let ink3 = dynamic(light: hex(0x7A8294), dark: hex(0x8E95A3))
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
@@ -736,7 +747,7 @@ struct GlassSegmented<T: Hashable>: View {
                         Text(title)
                     }
                     .font(DS.small.weight(on ? .semibold : .regular))
-                    .foregroundStyle(on ? DS.accent : DS.ink2)
+                    .foregroundStyle(on ? DS.accent : DS.ink)
                     .frame(maxWidth: .infinity).frame(height: DS.controlHeight - 4)
                     .background {
                         if on {
@@ -840,7 +851,7 @@ struct PrimaryCapsuleStyle: ButtonStyle {
             .foregroundStyle(.white)
             .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
             .frame(minHeight: large ? DS.largeControlHeight : DS.controlHeight)
-            .background(DS.accent.opacity(enabled ? 1 : 0.4), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+            .background(DS.accentSolid.opacity(enabled ? 1 : 0.4), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             .opacity(configuration.isPressed ? 0.8 : 1)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(DS.spring, value: configuration.isPressed)
@@ -857,7 +868,7 @@ struct SecondaryCapsuleStyle: ButtonStyle {
         configuration.label
             .font(large ? DS.label.weight(.semibold) : DS.small.weight(.medium))
             .lineLimit(1).fixedSize()
-            .foregroundStyle(Color.primary)
+            .foregroundStyle(DS.ink)
             .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
             .frame(minHeight: large ? DS.largeControlHeight : DS.controlHeight)
             .background(hovering && enabled ? DS.wellStrong : DS.surface.opacity(0.9),
@@ -1791,11 +1802,11 @@ struct Notice<Actions: View>: View {
             Spacer(minLength: 12)
             HStack(spacing: 8) { actions }
         }
-        .padding(.vertical, 14).padding(.leading, 18).padding(.trailing, 16)
+        .padding(.vertical, 14).padding(.leading, 22).padding(.trailing, 16)
         // A neutral card; the state shows in the icon and a thin bar on the leading edge.
         .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
         .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous).fill(tone).frame(width: 3).padding(.vertical, 12)
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous).fill(tone).frame(width: 3).padding(.vertical, 14).padding(.leading, 7)
         }
         .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.03), radius: 3, y: 1)
@@ -1862,7 +1873,7 @@ struct EmptyState: View {
             }
             .padding(.bottom, 6)
             .accessibilityHidden(true)
-            Text(title).font(DS.heading).foregroundStyle(Color.primary)
+            Text(title).font(DS.heading).foregroundStyle(DS.ink)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             if !detail.isEmpty {
                 Text(detail).font(DS.small).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
@@ -2090,7 +2101,7 @@ struct RuleView: View {
                     .help(target.isEmpty ? "先输入要测试的主机" : "查看目标会匹配哪条规则，不会真正建立连接")
                 Spacer(minLength: 8)
                 Text(core.state == .running ? "内核判定" : "离线匹配")
-                    .font(DS.caption).foregroundStyle(core.state == .running ? DS.ink2 : DS.warn)
+                    .font(DS.caption).foregroundStyle(DS.ink2)
                     .help(core.state == .running ? "由运行中的内核判定" : "内核未运行：按配置自上而下离线匹配，策略组的实际选择以运行时为准")
             }
                 if let result {
