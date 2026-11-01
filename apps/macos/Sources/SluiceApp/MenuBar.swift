@@ -363,7 +363,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
                     }
                     let latency = latencyLookup.latency(optionName) ?? option.latencyMs
                     optionRows.append(RightColumn(item: item, name: label, detail: latencyText(latency),
-                                                  color: NSColor(latencyStyle(latency).1)))
+                                                  color: MenuPalette.latency(latency)))
                     item.image = latencyIcon(latency)
                 }
                 let stableRows = optionRows
@@ -375,7 +375,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
                     lastLatencies = latencies
                     let refreshed = zip(stableRows, latencies).map { row, latency in
                         row.item.image = self.latencyIcon(latency)
-                        return RightColumn(item: row.item, name: row.name, detail: latencyText(latency), color: NSColor(latencyStyle(latency).1))
+                        return RightColumn(item: row.item, name: row.name, detail: latencyText(latency), color: MenuPalette.latency(latency))
                     }
                     Self.alignRightColumn(of: options, refreshed)
                 }
@@ -385,12 +385,12 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
             }
         } else if state.mode == .global {
             let global = submenu(in: menu, title: "全局出口")
-            rows.append(RightColumn(item: menu.items.last!, name: "全局出口", detail: subscriptionShortLabel(state.globalRoute.selected), color: NSColor(DS.info)))
+            rows.append(RightColumn(item: menu.items.last!, name: "全局出口", detail: subscriptionShortLabel(state.globalRoute.selected), color: MenuPalette.proxy))
             var options: [RightColumn] = []
             for name in state.globalRoute.options {
                 let item = add(to: global, subscriptionShortLabel(name), checked: name == state.globalRoute.selected) { [core, name] in core.selectGlobal(name) }
                 let latency = latencyLookup.latency(name)
-                options.append(RightColumn(item: item, name: subscriptionShortLabel(name), detail: latencyText(latency), color: NSColor(latencyStyle(latency).1)))
+                options.append(RightColumn(item: item, name: subscriptionShortLabel(name), detail: latencyText(latency), color: MenuPalette.latency(latency)))
             }
             Self.alignRightColumn(of: global, options)
             var last = state.globalRoute.options.map { latencyLookup.latency($0) }
@@ -398,7 +398,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
                 guard let global else { return }
                 let next = state.globalRoute.options.map { lookup.latency($0) }
                 guard last != next else { return }; last = next
-                let updated = zip(options, next).map { row, latency in RightColumn(item: row.item, name: row.name, detail: latencyText(latency), color: NSColor(latencyStyle(latency).1)) }
+                let updated = zip(options, next).map { row, latency in RightColumn(item: row.item, name: row.name, detail: latencyText(latency), color: MenuPalette.latency(latency)) }
                 Self.alignRightColumn(of: global, updated)
             }
         } else if state.mode == .rule {
@@ -417,7 +417,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
             let expiry = status.expiryDate.map { "到期 " + $0.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits)) }
             subscriptions.addItem(.sectionHeader(title: status.group))
             subscriptions.addItem(readableInfo([traffic, expiry, "\(status.nodeCount) 个节点"].compactMap { $0 }.joined(separator: " · ")))
-            if status.lastError != nil { subscriptions.addItem(readableInfo("上次更新失败：" + FriendlyError.explain(status.lastError ?? "").headline, color: NSColor(DS.warn))) }
+            if status.lastError != nil { subscriptions.addItem(readableInfo("上次更新失败：" + FriendlyError.explain(status.lastError ?? "").headline, color: MenuPalette.attention)) }
         }
         for notice in core.subscriptionNotices.prefix(3) {
             subscriptions.addItem(info("「\(notice.source)」\(notice.summary)"))
@@ -431,7 +431,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
         let quality = add(to: menu, "网络质量", enabled: core.canTestNodes) { [core] in core.testAll() }
-        rows.append(RightColumn(item: quality, name: "网络质量", detail: latencyText(core.networkLatency), color: NSColor(latencyStyle(core.networkLatency).1)))
+        rows.append(RightColumn(item: quality, name: "网络质量", detail: latencyText(core.networkLatency), color: MenuPalette.latency(core.networkLatency)))
 
         menu.addItem(.separator())
         menu.addItem(Self.sectionTitle("进程与客户端"))
@@ -512,7 +512,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
             let next = lookup.latency(core.currentPolicyReference)
             guard let menu, let quality, next != lastQuality else { return }
             lastQuality = next
-            let updated = rootRows.map { row in ObjectIdentifier(row.item) == ObjectIdentifier(quality) ? RightColumn(item: quality, name: "网络质量", detail: latencyText(lastQuality), color: NSColor(latencyStyle(lastQuality).1)) : row }
+            let updated = rootRows.map { row in ObjectIdentifier(row.item) == ObjectIdentifier(quality) ? RightColumn(item: quality, name: "网络质量", detail: latencyText(lastQuality), color: MenuPalette.latency(lastQuality)) : row }
             Self.alignRightColumn(of: menu, updated)
         }
         Self.alignRightColumn(of: menu, rows)
@@ -520,7 +520,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
 
     /// Direct green, reject red, any proxy or group sapphire: the same grammar as the window.
     private func outboundColor(_ name: String) -> NSColor {
-        NSColor(name == "DIRECT" ? DS.ok : name == "REJECT" ? DS.fail : DS.accent)
+        name == "DIRECT" ? MenuPalette.direct : name == "REJECT" ? MenuPalette.reject : MenuPalette.proxy
     }
 
     /// Up to five processes with the highest current rate.
@@ -651,7 +651,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     }
 
     private func latencyIcon(_ milliseconds: Int?) -> NSImage {
-        let color = NSColor(latencyStyle(milliseconds).1)
+        let color = MenuPalette.latency(milliseconds)
         return NSImage(size: NSSize(width: 12, height: 12), flipped: false) { _ in
             color.setFill()
             NSBezierPath(ovalIn: NSRect(x: 3, y: 3, width: 6, height: 6)).fill()
@@ -680,4 +680,29 @@ final class MenuBarAction: NSMenuItem {
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     @objc private func invoke() { handler() }
+}
+
+/// Menu colours: the window palette is muted for large surfaces, but menu text is small and
+/// sits on vibrancy, so the menu uses brighter, more saturated versions of the same hues.
+enum MenuPalette {
+    private static func dynamic(_ light: UInt32, _ dark: UInt32) -> NSColor {
+        NSColor(name: nil) { a in
+            let v = a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+        }
+    }
+    static let proxy = dynamic(0x1F63F0, 0x6FA8FF)
+    static let direct = dynamic(0x12915A, 0x4ADE95)
+    static let reject = dynamic(0xD93A43, 0xFF6B73)
+    static let attention = dynamic(0xC46A00, 0xFFB347)
+    static let faint = NSColor.tertiaryLabelColor
+
+    static func latency(_ milliseconds: Int?) -> NSColor {
+        switch LatencyClassification(milliseconds: milliseconds) {
+        case .untested: faint
+        case .good: direct
+        case .ok: attention
+        case .slow, .timeout: reject
+        }
+    }
 }

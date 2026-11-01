@@ -500,10 +500,9 @@ struct ErrorBanner: View {
     var body: some View {
         let error = FriendlyError.explain(message)
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 16, weight: .regular))
+                .foregroundStyle(DS.fail)
                 .frame(width: 28, height: 28)
-                .background(DS.fail.gradient, in: RoundedRectangle(cornerRadius: 8.4, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text(error.headline).font(DS.label.weight(.medium))
                 if let hint = error.hint { Text(hint).font(DS.small).foregroundStyle(DS.ink2) }
@@ -517,9 +516,14 @@ struct ErrorBanner: View {
                 .buttonStyle(RoundIconStyle())
                 .accessibilityLabel("关闭")
         }
-        .padding(10)
-        .background(DS.fail.opacity(0.08), in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.fail.opacity(0.25), lineWidth: 0.5))
+        .padding(.vertical, 10).padding(.leading, 14).padding(.trailing, 10)
+        // Same card as Notice: neutral surface, the state only in the icon and a leading bar.
+        .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous).fill(DS.fail).frame(width: 3).padding(.vertical, 10)
+        }
+        .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.03), radius: 3, y: 1)
         .padding(.horizontal, DS.gutter).padding(.top, 8)
         .transition(.move(edge: .top).combined(with: .opacity))
     }
@@ -536,18 +540,24 @@ func latencyStyle(_ latency: Int?) -> (String, Color) {
     return (latencyText(latency), color)
 }
 
+/// Latency as quiet text: a small dot and the figure in the state colour, no fill.
+/// Untested reads as a faint dash so a grid of untested nodes stays calm.
 struct LatencyBadge: View {
     let latency: Int?
     var testing = false
     var body: some View {
         let (text, color) = latencyStyle(latency)
-        StatusBadge(text: text, tone: color)
-            .monospacedDigit()
-            .contentTransition(.numericText())
-            .animation(.smooth(duration: 0.4), value: text)
-            .frame(width: 76, alignment: .trailing)
-            .opacity(testing ? 0.5 : 1)
-            .accessibilityLabel(testing ? "\(text)，正在重新测试" : text)
+        let untested = latency == nil
+        HStack(spacing: 5) {
+            if !untested { Circle().fill(color).frame(width: 5, height: 5) }
+            Text(untested ? "—" : text).font(DS.caption.monospacedDigit())
+                .foregroundStyle(untested ? DS.ink3.opacity(0.7) : color)
+                .contentTransition(.numericText())
+        }
+        .animation(.smooth(duration: 0.4), value: text)
+        .frame(width: 64, alignment: .trailing)
+        .opacity(testing ? 0.5 : 1)
+        .accessibilityLabel(testing ? "\(text)，正在重新测试" : text)
     }
 }
 
@@ -604,16 +614,19 @@ enum DS {
     // muted state colours tuned to sit beside it. Every colour has a light and a dark value.
     //
     //   layer      light      dark
-    //   page       #F3F5F9    #111318   window background
+    //   page       #F4F5F8    #111318   window background
     //   surface    #FFFFFF    #1B1E25   cards, lists, sheets
     //   well       ink 4%     ink 5%    tiles and fields inside a card
     //   ink2       #4A5263    #C3C9D5   supporting text
-    //   ink3       #6C7486    #9AA1B0   hints, placeholders
-    //   accent     #2A6BE6    #5C99FF   action, selection, current page, proxy traffic
-    //   ok         #1F8A5B    #4CC98A   working, direct
-    //   warn       #B4660E    #F2A93B   attention
-    //   fail       #CF3540    #FF6B72   failure, reject
-    //   info       #0E86A0    #4FCFE3   informational, distinct from the accent
+    //   ink3       #7A8294    #8E95A3   hints, placeholders
+    //   accent     #2F5BD3    #6C9BFF   action, selection, current page, proxy traffic
+    //   ok         #2E8A63    #5BC795   working, direct
+    //   warn       #A8661A    #E8A54A   attention
+    //   fail       #C24A52    #F07A80   failure, reject
+    //   info       #1F7F99    #5CC6DB   informational, distinct from the accent
+    //
+    // State colours are muted so they sit beside the accent instead of competing with it;
+    // they colour text and dots, and fill a surface only for a real alert.
 
     private static func dynamic(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {
         Color(nsColor: NSColor(name: nil) { a in
@@ -626,34 +639,34 @@ enum DS {
     }
 
     /// Sapphire from the app icon; dark enough for white text on primary buttons.
-    static let accent = dynamic(light: hex(0x2A6BE6), dark: hex(0x5C99FF))
+    static let accent = dynamic(light: hex(0x2F5BD3), dark: hex(0x6C9BFF))
     /// Text inks: ink2 is helper text; ink3 is the faintest text allowed (placeholders, hints).
     static let ink2 = dynamic(light: hex(0x4A5263), dark: hex(0xC3C9D5))
-    static let ink3 = dynamic(light: hex(0x6C7486), dark: hex(0x9AA1B0))
+    static let ink3 = dynamic(light: hex(0x7A8294), dark: hex(0x8E95A3))
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
 
     /// State colour grammar. Blue (accent) is action, selection, current page and proxy
     /// traffic; green is confirmed working or direct; orange is attention; red is failure
     /// or reject; grey is off, unconfigured or no data.
-    static let ok = dynamic(light: hex(0x1F8A5B), dark: hex(0x4CC98A))
-    static let warn = dynamic(light: hex(0xB4660E), dark: hex(0xF2A93B))
-    static let fail = dynamic(light: hex(0xCF3540), dark: hex(0xFF6B72))
+    static let ok = dynamic(light: hex(0x2E8A63), dark: hex(0x5BC795))
+    static let warn = dynamic(light: hex(0xA8661A), dark: hex(0xE8A54A))
+    static let fail = dynamic(light: hex(0xC24A52), dark: hex(0xF07A80))
     static let off = ink2
     /// Inset fills: one quiet well for tiles and fields, one stronger for hover and pressed.
     static let well = Color.primary.opacity(0.045)
     static let wellStrong = Color.primary.opacity(0.08)
     /// Accent backgrounds: a wash behind guidance and selection, a fill behind icons and chips.
-    static let accentWash = accent.opacity(0.08)
-    static let accentFill = accent.opacity(0.14)
+    static let accentWash = accent.opacity(0.07)
+    static let accentFill = accent.opacity(0.12)
     /// Informational accents: a calm cyan, distinct from the sapphire action colour.
-    static let info = dynamic(light: hex(0x0E86A0), dark: hex(0x4FCFE3))
+    static let info = dynamic(light: hex(0x1F7F99), dark: hex(0x5CC6DB))
     /// Warnings in logs and hints: amber rather than a loud orange.
     static let amber = dynamic(light: hex(0x9C6A0A), dark: hex(0xF5C860))
     /// Rule-family tints, so a list of rules reads at a glance.
     static let violet = dynamic(light: hex(0x6B44B8), dark: hex(0xB89CFF))
 
-    static let page = dynamic(light: hex(0xF3F5F9), dark: hex(0x111318))
+    static let page = dynamic(light: hex(0xF4F5F8), dark: hex(0x111318))
     static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x1B1E25))
 
     /// Type scale: one face (SF Pro) at a few fixed steps; rounded only for figures.
@@ -1778,9 +1791,14 @@ struct Notice<Actions: View>: View {
             Spacer(minLength: 12)
             HStack(spacing: 8) { actions }
         }
-        .padding(16)
-        .background(tone.opacity(0.05), in: RoundedRectangle(cornerRadius: DS.smallRadius + 2, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius + 2, style: .continuous).strokeBorder(tone.opacity(0.16), lineWidth: 0.5))
+        .padding(.vertical, 14).padding(.leading, 18).padding(.trailing, 16)
+        // A neutral card; the state shows in the icon and a thin bar on the leading edge.
+        .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous).fill(tone).frame(width: 3).padding(.vertical, 12)
+        }
+        .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.03), radius: 3, y: 1)
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
 }

@@ -10,8 +10,8 @@ enum MenuModeBadge: String {
 
     func draw(in rect: NSRect) {
         // The brand sapphire, softened so the white initial stays crisp in light and dark menus.
-        let fill = NSColor(srgbRed: 92 / 255, green: 153 / 255, blue: 255 / 255, alpha: 1)
-        let border = NSColor(srgbRed: 66 / 255, green: 126 / 255, blue: 232 / 255, alpha: 1)
+        let fill = MenuPalette.proxy
+        let border = MenuPalette.proxy.blended(withFraction: 0.18, of: .black) ?? MenuPalette.proxy
         let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
         fill.setFill(); shape.fill()
         border.setStroke(); shape.lineWidth = 0.7; shape.stroke()
