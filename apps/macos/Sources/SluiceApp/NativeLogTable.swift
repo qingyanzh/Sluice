@@ -154,12 +154,8 @@ enum LogSeverity {
     var tint: NSColor? {
         switch self {
         case .normal: nil
-        case .warning: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.82, green: 0.68, blue: 0.43, alpha: 1)
-            : NSColor(srgbRed: 0.55, green: 0.40, blue: 0.20, alpha: 1) }
-        case .error: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.87, green: 0.58, blue: 0.60, alpha: 1)
-            : NSColor(srgbRed: 0.65, green: 0.30, blue: 0.34, alpha: 1) }
+        case .warning: NSColor(DS.amber)
+        case .error: NSColor(DS.fail)
         }
     }
 }
