@@ -17,8 +17,9 @@ use http_body_util::BodyExt;
 use hyper::body::Body;
 
 use crate::rule::{Cidr, Matcher};
-use crate::trojan::tls_client;
+use crate::trojan::tls_client_alpn;
 use crate::util::{connect_tcp, BoxStream};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const MAX_BODY: usize = 32 << 20;
 
@@ -385,44 +386,124 @@ struct BinaryDownload {
     metadata: FetchMetadata,
 }
 
+// A running core routes downloads through its current rules. Weak ownership keeps
+// the download path from keeping an obsolete core alive during shutdown.
+static DOWNLOAD_ROUTER: RwLock<Option<std::sync::Weak<crate::reload::RouterHandle>>> = RwLock::new(None);
+
+pub fn set_download_router(router: &Arc<crate::reload::RouterHandle>) {
+    *DOWNLOAD_ROUTER.write().unwrap() = Some(Arc::downgrade(router));
+}
+
+fn download_proxy() -> Result<Option<std::net::SocketAddr>> {
+    std::env::var("SLUICE_DOWNLOAD_PROXY").ok().map(|s| parse_download_proxy(&s)).transpose()
+}
+
+fn parse_download_proxy(value: &str) -> Result<std::net::SocketAddr> {
+    let addr: std::net::SocketAddr = value.parse().context("invalid download proxy address")?;
+    if !addr.ip().is_loopback() || addr.port() == 0 { bail!("download proxy must be a loopback listener"); }
+    Ok(addr)
+}
+
+async fn proxy_tunnel(proxy: std::net::SocketAddr, target: &crate::util::Target) -> Result<BoxStream> {
+    let mut tcp = connect_tcp(&proxy.ip().to_string(), proxy.port()).await.context("connect local download proxy")?;
+    tcp.write_all(format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n").as_bytes()).await?;
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() >= 16384 { bail!("download proxy response headers too large"); }
+        head.push(tcp.read_u8().await.context("read download proxy response")?);
+    }
+    let line = std::str::from_utf8(&head)?.lines().next().unwrap_or_default();
+    let mut parts = line.split_whitespace();
+    if !matches!(parts.next(), Some("HTTP/1.0" | "HTTP/1.1")) || parts.next() != Some("200") {
+        bail!("download proxy refused CONNECT: {line}");
+    }
+    Ok(Box::new(tcp))
+}
+
+async fn download_transport(host: &str, port: u16, attempt: usize, proxy: Option<std::net::SocketAddr>) -> Result<BoxStream> {
+    let local = host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()) || host.eq_ignore_ascii_case("localhost");
+    if !local {
+        let target = crate::util::Target::new(host, port);
+        if let Some(proxy) = proxy { return proxy_tunnel(proxy, &target).await; }
+        let handle = DOWNLOAD_ROUTER.read().unwrap().as_ref().and_then(std::sync::Weak::upgrade);
+        if let Some(handle) = handle {
+            let router = handle.current();
+            let decision = router.decide(&target).await?;
+            return router.connect(&decision.outbound, &target).await?.ok_or_else(|| anyhow!("download rejected by current routing policy"));
+        }
+    }
+    let addresses = crate::util::resolve(host, port).await.context("resolve download server")?;
+    if addresses.is_empty() { bail!("download server has no addresses"); }
+    let addr = addresses[attempt % addresses.len()];
+    Ok(Box::new(connect_tcp(&addr.ip().to_string(), port).await.context("connect download server")?))
+}
+
+fn retryable_download(error: &anyhow::Error) -> bool {
+    error.chain().any(|e| {
+        if let Some(e) = e.downcast_ref::<std::io::Error>() {
+            return matches!(e.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::TimedOut);
+        }
+        if let Some(e) = e.downcast_ref::<hyper::Error>() { return e.is_incomplete_message() || e.is_closed(); }
+        e.is::<tokio::time::error::Elapsed>()
+    })
+}
+
+async fn http_exchange(url: &url::Url, user_agent: &str, attempt: usize, proxy: Option<std::net::SocketAddr>) -> Result<(u16, http::HeaderMap, bytes::Bytes)> {
+    let host = url.host_str().ok_or_else(|| anyhow!("URL without host"))?.trim_matches(['[', ']']);
+    let port = url.port_or_known_default().ok_or_else(|| anyhow!("URL without port"))?;
+    let transport = tokio::time::timeout(Duration::from_secs(8), download_transport(host, port, attempt, proxy))
+        .await.context("connect download server timed out")??;
+    let stream: BoxStream = if url.scheme() == "https" {
+        let (connector, sni) = tls_client_alpn(host, None, false, &[b"http/1.1"])?;
+        Box::new(tokio::time::timeout(Duration::from_secs(6), connector.connect(sni, transport))
+            .await.context("TLS handshake with download server timed out")?.context("TLS handshake with download server")?)
+    } else { transport };
+    let path = &url[url::Position::BeforePath..url::Position::AfterQuery];
+    let authority = &url[url::Position::BeforeHost..url::Position::AfterPort];
+    let request = http::Request::builder().uri(path)
+        .header(http::header::HOST, authority)
+        .header(http::header::USER_AGENT, user_agent)
+        .header(http::header::ACCEPT_ENCODING, "gzip")
+        .header(http::header::CONNECTION, "close")
+        .body(http_body_util::Empty::<bytes::Bytes>::new())?;
+    let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
+        .title_case_headers(true).max_buf_size(65536)
+        .handshake(hyper_util::rt::TokioIo::new(stream)).await?;
+    // Dropping this set closes the connection even if the peer ignores
+    // Connection: close, or if the enclosing download times out.
+    let mut driver = tokio::task::JoinSet::new();
+    driver.spawn(connection);
+    let response = sender.send_request(request).await.context("read HTTP response")?;
+    let (parts, body) = response.into_parts();
+    if body.size_hint().lower() > MAX_BODY as u64 { bail!("HTTP body too large"); }
+    // Hyper finishes Content-Length/chunked bodies at their protocol
+    // boundary instead of waiting for a possibly delayed TCP/TLS EOF.
+    let body = http_body_util::Limited::new(body, MAX_BODY).collect().await
+        .map_err(anyhow::Error::from_boxed).context("read HTTP body")?.to_bytes();
+    Ok::<_, anyhow::Error>((parts.status.as_u16(), parts.headers, body))
+
+}
+
 async fn http_get_bytes(source: &str, user_agent: Option<&str>) -> Result<BinaryDownload> {
     let user_agent = user_agent.unwrap_or(DEFAULT_USER_AGENT);
     http::HeaderValue::from_str(user_agent).context("bad user-agent")?;
+    let proxy = download_proxy()?;
     let mut url = url::Url::parse(source)?;
     for redirects in 0..=5 {
         if !matches!(url.scheme(), "http" | "https") { bail!("unsupported URL scheme"); }
-        let host = url.host_str().ok_or_else(|| anyhow!("URL without host"))?.trim_matches(['[', ']']);
-        let port = url.port_or_known_default().ok_or_else(|| anyhow!("URL without port"))?;
         let (status, headers, body) = tokio::time::timeout(Duration::from_secs(30), async {
-            let tcp = connect_tcp(host, port).await?;
-            let stream: BoxStream = if url.scheme() == "https" {
-                let (connector, sni) = tls_client(host, None, false)?;
-                Box::new(connector.connect(sni, tcp).await?)
-            } else { Box::new(tcp) };
-            let path = &url[url::Position::BeforePath..url::Position::AfterQuery];
-            let authority = &url[url::Position::BeforeHost..url::Position::AfterPort];
-            let request = http::Request::builder().uri(path)
-                .header(http::header::HOST, authority)
-                .header(http::header::USER_AGENT, user_agent)
-                .header(http::header::ACCEPT_ENCODING, "gzip")
-                .header(http::header::CONNECTION, "close")
-                .body(http_body_util::Empty::<bytes::Bytes>::new())?;
-            let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
-                .title_case_headers(true).max_buf_size(65536)
-                .handshake(hyper_util::rt::TokioIo::new(stream)).await?;
-            // Dropping this set closes the connection even if the peer ignores
-            // Connection: close, or if the enclosing download times out.
-            let mut driver = tokio::task::JoinSet::new();
-            driver.spawn(connection);
-            let response = sender.send_request(request).await.context("read HTTP response")?;
-            let (parts, body) = response.into_parts();
-            if body.size_hint().lower() > MAX_BODY as u64 { bail!("HTTP body too large"); }
-            // Hyper finishes Content-Length/chunked bodies at their protocol
-            // boundary instead of waiting for a possibly delayed TCP/TLS EOF.
-            let body = http_body_util::Limited::new(body, MAX_BODY).collect().await
-                .map_err(anyhow::Error::from_boxed).context("read HTTP body")?.to_bytes();
-            Ok::<_, anyhow::Error>((parts.status.as_u16(), parts.headers, body))
-        }).await.map_err(|_| anyhow!("download timed out"))??;
+            for attempt in 0..3 {
+                match http_exchange(&url, user_agent, attempt, proxy).await {
+                    Ok(response) => return Ok(response),
+                    Err(error) if attempt < 2 && retryable_download(&error) => {
+                        tokio::time::sleep(Duration::from_millis(150 * (attempt as u64 + 1))).await;
+                    }
+                    Err(error) => return Err(error.context(format!("download failed after {} attempt(s)", attempt + 1))),
+                }
+            }
+            unreachable!()
+        }).await.context("download timed out")??;
         let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).map(str::trim);
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
             if redirects == 5 { bail!("too many redirects (limit 5)"); }
@@ -484,6 +565,66 @@ mod tests {
         let partial = FetchMetadata::from_headers(Some("download=0; upload=invalid; total=-1; broken"), Some("invalid"));
         assert_eq!(partial, FetchMetadata { download: Some(0), ..Default::default() });
         assert_eq!(FetchMetadata::from_headers(None, None), FetchMetadata::default());
+    }
+
+    #[tokio::test]
+    async fn download_proxy_tunnels_domain_without_local_dns_and_keeps_request_metadata() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") { head.push(socket.read_u8().await.unwrap()); }
+            assert!(head.starts_with(b"CONNECT download.invalid:80 HTTP/1.1\r\n"));
+            socket.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await.unwrap();
+            head.clear();
+            while !head.ends_with(b"\r\n\r\n") { head.push(socket.read_u8().await.unwrap()); }
+            assert!(head.starts_with(b"GET /subscription?type=clash HTTP/1.1\r\n"));
+            assert!(String::from_utf8(head).unwrap().contains("User-Agent: Fixture/1\r\n"));
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nSubscription-Userinfo: total=100\r\n\r\nnodes").await.unwrap();
+        });
+        let (status, headers, body) = http_exchange(&url::Url::parse("http://download.invalid/subscription?type=clash").unwrap(), "Fixture/1", 0, Some(proxy)).await.unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(headers["subscription-userinfo"], "total=100");
+        assert_eq!(body, "nodes");
+        server.await.unwrap();
+        assert!(parse_download_proxy("192.168.1.1:8080").is_err());
+        assert!(parse_download_proxy("127.0.0.1:0").is_err());
+        assert!(parse_download_proxy("127.0.0.1:6252").is_ok());
+    }
+
+    #[tokio::test]
+    async fn interrupted_download_retries_with_a_fresh_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for first in [true, false] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") { head.push(socket.read_u8().await.unwrap()); }
+                if first {
+                    socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial").await.unwrap();
+                } else {
+                    socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nnodes").await.unwrap();
+                }
+            }
+        });
+        assert_eq!(http_get(&url, None).await.unwrap().text, "nodes");
+        server.await.unwrap();
+        assert!(!retryable_download(&anyhow!("HTTP 403: Forbidden")));
+        assert!(!retryable_download(&anyhow!("bad certificate")));
+    }
+
+    #[tokio::test]
+    async fn cached_download_does_not_multiply_the_retry_limit() {
+        let truncated = response("200 OK", "Content-Length: 100\r\n", b"partial");
+        let (url, server) = mock_http(vec![truncated.clone(), truncated.clone(), truncated, response("200 OK", "", b"fourth")]).await;
+        let cache = std::env::temp_dir().join(format!("sluice-retry-{}.txt", rand::random::<u64>()));
+        let result = fetch_cached(&url, Duration::ZERO, None, &cache).await;
+        server.abort();
+        let _ = server.await;
+        let _ = std::fs::remove_file(cache);
+        assert!(result.is_err(), "the cache layer must not start another set of retries");
     }
 
     #[test]

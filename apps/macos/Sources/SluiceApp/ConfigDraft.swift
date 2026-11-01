@@ -4,7 +4,10 @@ import Foundation
 @MainActor
 final class ConfigDraft: ObservableObject {
     @Published var editorMode = E2ELaunch.current?.editorMode ?? "订阅"
-    @Published var text = ""
+    @Published var text = "" {
+        didSet { if text != oldValue { document = StructuredConfig(text) } }
+    }
+    private(set) var document = StructuredConfig("")
     @Published var saved = ""
     @Published var path = ""
     @Published var message: (String, Bool)?

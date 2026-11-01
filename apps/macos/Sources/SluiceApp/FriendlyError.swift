@@ -43,7 +43,8 @@ struct FriendlyError: Equatable {
         (["http 404", "status 404", "not found"], "订阅地址不存在", "请确认订阅地址完整无误"),
         (["http 429", "too many requests"], "请求过于频繁", "稍等几分钟后再更新"),
         (["http 5", "status 5", "bad gateway", "service unavailable"], "订阅服务器暂时不可用", "稍后再试；已下载的节点仍可继续使用"),
-        (["timed out", "timeout", "deadline"], "连接超时", "检查网络是否可用；如订阅需要代理才能访问，可先启动 Sluice 再更新"),
+        (["connection reset", "connection aborted", "broken pipe", "unexpected eof"], "下载连接被中断", "可先启动已有可用配置，让下载通过当前代理，再重新导入或更新订阅"),
+        (["timed out", "timeout", "deadline"], "连接超时", "检查网络是否可用；如订阅需要代理才能访问，可先开启系统代理再更新"),
         (["certificate", "tls", "ssl", "handshake"], "安全连接失败", "服务器证书无效或网络被拦截，请确认地址正确或更换网络"),
         (["dns", "lookup", "resolve", "nodename nor servname"], "无法解析服务器地址", "检查网络连接，或确认域名拼写正确"),
         (["connection refused", "connect error", "network is unreachable", "no route"], "无法连接到服务器", "检查网络连接，或稍后再试"),
@@ -53,7 +54,7 @@ struct FriendlyError: Equatable {
         (["unknown policy", "unknown proxy", "refers to", "no such group"], "引用了不存在的节点或策略组", "在「策略」或「规则」页把它替换为现有的策略组"),
         (["regex", "regular expression"], "过滤规则不是有效的正则表达式", "例如：香港|HK|日本"),
         (["no such file", "not exist"], "找不到文件", "文件可能已被移动或删除"),
-        (["restart required", "listen or enhanced-mode"], "需要重启内核才能生效", "修改了监听端口或增强模式，请点击「重启内核」"),
+        (["restart required", "listen or enhanced-mode"], "需要重启内核才能生效", "修改了监听端口或增强模式，请关闭并重新开启系统代理"),
         (["no proxies", "no nodes", "empty"], "没有可用节点", "订阅内容为空，或节点过滤条件过严"),
     ]
 }

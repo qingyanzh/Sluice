@@ -5,31 +5,22 @@ struct StructuredConfigEditors: View {
     @EnvironmentObject var core: Core
     @Binding var text: String
     var section: String
+    var parsedDocument: StructuredConfig? = nil
+    @AppStorage("tableColumnShares") private var columnData = Data()
     @State private var selection: Int?
     @State private var ruleEdit: RuleEdit?
     @State private var groupEdit: GroupEdit?
 
-    private var document: StructuredConfig { StructuredConfig(text) }
+    private var document: StructuredConfig { parsedDocument ?? StructuredConfig(text) }
     private var ids: [Int] { section == "Rule" ? document.rules.map(\.id) : document.groups.map(\.id) }
     private var selectedIndex: Int? { selection.flatMap { ids.firstIndex(of: $0) } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text(section == "Rule" ? "规则" : "策略组").font(DS.heading)
-                Text("\(ids.count)").font(DS.small).monospacedDigit().foregroundStyle(DS.ink3)
-                    .frame(width: 48, alignment: .trailing)
-                Spacer()
-                Button("添加", systemImage: "plus") { edit(nil) }
-                Button("编辑", systemImage: "pencil") { edit(selection) }.disabled(selectedIndex == nil)
-                Button("删除", systemImage: "minus") {
-                    if let selection { mutate { $0.delete(selection, in: section) } }
-                }.disabled(selectedIndex == nil)
-                Button { move(-1) } label: { Image(systemName: "arrow.up") }
-                    .help("上移").disabled(selectedIndex == nil || selectedIndex == 0)
-                Button { move(1) } label: { Image(systemName: "arrow.down") }
-                    .help("下移").disabled(selectedIndex == nil || selectedIndex == ids.count - 1)
-            }.glassButton()
+            ViewThatFits(in: .horizontal) {
+                editorToolbar
+                ScrollView(.horizontal) { editorToolbar.fixedSize() }.scrollIndicators(.hidden)
+            }
             Text("修改会同步到文本草稿；完成后点击下方的保存按钮")
                 .font(DS.small).foregroundStyle(DS.ink2)
             if document.unparsedCount(in: section) > 0 {
@@ -66,6 +57,29 @@ struct StructuredConfigEditors: View {
         .onChange(of: section) { selection = nil }
     }
 
+    private var editorToolbar: some View {
+        HStack {
+            Text(section == "Rule" ? "规则" : "策略组").font(DS.heading)
+            Text("\(ids.count)").font(DS.small).monospacedDigit().foregroundStyle(DS.ink3)
+                .frame(width: 48, alignment: .trailing)
+            Spacer()
+            Button("添加", systemImage: "plus") { edit(nil) }
+            Button("编辑", systemImage: "pencil") { edit(selection) }.disabled(selectedIndex == nil)
+            Button("删除", systemImage: "minus") {
+                if let selection { mutate { $0.delete(selection, in: section) } }
+            }.disabled(selectedIndex == nil)
+            Button { move(-1) } label: { Image(systemName: "arrow.up") }
+                .help("上移").disabled(selectedIndex == nil || selectedIndex == 0)
+            Button { move(1) } label: { Image(systemName: "arrow.down") }
+                .help("下移").disabled(selectedIndex == nil || selectedIndex == ids.count - 1)
+        }.glassButton()
+    }
+
+    static func memberPreview(_ members: [String]) -> String {
+        let preview = members.prefix(3).map(subscriptionShortLabel).joined(separator: "、")
+        return members.count > 3 ? preview + " · 另 \(members.count - 3) 个成员" : preview
+    }
+
     private var ruleTable: some View {
         editorTable(headers: ["类型", "值", "策略", "选项"], weights: [0.30, 0.32, 0.20, 0.18],
                     rows: document.rules.map { ($0.id, [$0.value.type, $0.value.value, $0.value.policy, $0.value.options]) })
@@ -76,7 +90,7 @@ struct StructuredConfigEditors: View {
         editorTable(headers: ["名称", "类型", "成员 / 自动测试"], weights: [0.18, 0.22, 0.60],
                     rows: document.groups.map { item in
                         let group = item.value
-                        var detail = group.members.joined(separator: ", ")
+                        var detail = Self.memberPreview(group.members)
                         if !group.sources.isEmpty { detail += (detail.isEmpty ? "" : "\n") + "订阅节点：" + group.sources.joined(separator: "、") }
                         if !group.nodeFilter.isEmpty { detail += "\n节点过滤：" + group.nodeFilter }
                         // Subscription groups have no fixed members: say where their nodes come from.
@@ -92,16 +106,27 @@ struct StructuredConfigEditors: View {
             .overlay { if document.groups.isEmpty { empty("还没有策略组", detail: "添加策略组，将节点组合为手动或自动策略") } }
     }
 
-    /// Proportional columns and variable-height rows keep all fields readable in
-    /// the space beside the profile list, including long member lists and URLs.
+    /// Bounded previews keep long groups from growing into page-sized rows.
+    /// Double-click opens the full editor without changing stored values.
     private func editorTable(headers: [String], weights: [CGFloat], rows: [(id: Int, cells: [String])]) -> some View {
         GeometryReader { geometry in
             let width = max(0, geometry.size.width - 16 - CGFloat(headers.count - 1) * 12)
+            let shares = ColumnSizing.shares(in: columnData, key: section, fallback: weights)
             VStack(spacing: 0) {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(headers.indices, id: \.self) { column in
                         Text(headers[column]).font(DS.caption).foregroundStyle(DS.ink2)
-                            .frame(width: width * weights[column], alignment: .leading)
+                            .frame(width: width * shares[column], alignment: .leading)
+                            .overlay(alignment: .trailing) {
+                                if column < headers.count - 1 {
+                                    ColumnResizeHandle { delta in
+                                        let current = ColumnSizing.shares(in: columnData, key: section, fallback: weights)
+                                        columnData = ColumnSizing.saving(ColumnSizing.resize(current, divider: column, delta: delta, available: width), key: section, in: columnData)
+                                    } reset: {
+                                        columnData = ColumnSizing.saving(weights, key: section, in: columnData)
+                                    }.offset(x: 12)
+                                }
+                            }
                     }
                 }.padding(.vertical, 10).padding(.horizontal, 8)
                 Divider()
@@ -114,12 +139,13 @@ struct StructuredConfigEditors: View {
                                     if column == 0 {
                                         Text(row.cells[column]).font(section == "Rule" ? DS.code : DS.small.weight(.medium))
                                             .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle)
-                                            .frame(width: width * weights[column], alignment: .leading)
+                                            .frame(width: width * shares[column], alignment: .leading)
                                             .help(row.cells[column])
                                     } else {
                                         Text(row.cells[column]).font(DS.small)
+                                            .lineLimit(3).truncationMode(.tail)
                                             .fixedSize(horizontal: false, vertical: true)
-                                            .frame(width: width * weights[column], alignment: .leading)
+                                            .frame(width: width * shares[column], alignment: .leading)
                                             .help(row.cells[column])
                                     }
                                 }
@@ -220,7 +246,7 @@ struct RuleConfigSheet: View {
                     if let failure = apply(rule) { error = failure } else { dismiss() }
                 }.keyboardShortcut(.defaultAction).glassButton(prominent: true)
             }.glassButton()
-        }.font(DS.label).padding(28).frame(width: 560)
+        }.font(DS.label).padding(28).resizableSheet(width: 560, minHeight: 360, idealHeight: 460)
         .onChange(of: rule) { error = nil }
     }
 }

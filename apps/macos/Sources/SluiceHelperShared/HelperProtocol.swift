@@ -10,6 +10,9 @@ import Foundation
     func start(config: String, appPID: Int32, reply: @escaping (_ pid: Int32, _ log: String, _ error: String?) -> Void)
     /// Stops the core with SIGINT so it restores routes and DNS; replies once it has exited.
     func stop(reply: @escaping (_ error: String?) -> Void)
+    /// Only loopback listeners and bounded ports are accepted by the helper.
+    func setSystemProxy(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int,
+                        reply: @escaping (_ error: String?) -> Void)
     /// PID of the running core, or 0.
     func status(reply: @escaping (_ pid: Int32) -> Void)
 }
@@ -17,8 +20,13 @@ import Foundation
 public enum SluiceHelperInfo {
     public static let machService = "dev.sluice.Sluice.helper"
     public static let plistName = "dev.sluice.Sluice.helper.plist"
-    public static let version = "1"
+    public static let version = "2"
     public static let logPath = "/Library/Logs/Sluice/core.log"
+
+    public static func pinnedRequirement(_ hash: String) -> String? {
+        guard hash.count == 40, hash.unicodeScalars.allSatisfy({ "0123456789abcdef".unicodeScalars.contains($0) }) else { return nil }
+        return "cdhash H\"\(hash)\""
+    }
 
     public static func interface() -> NSXPCInterface {
         NSXPCInterface(with: SluiceHelperProtocol.self)

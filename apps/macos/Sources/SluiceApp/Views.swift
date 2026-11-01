@@ -189,6 +189,7 @@ struct MainView: View {
     @State private var pane: Pane? = .activity
     @StateObject private var configDraft = ConfigDraft()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var chromeInset: CGFloat = 0
     @State private var nodesIntent: NodesIntent?
     @AppStorage("appearance") private var appearance = Appearance.system
 
@@ -215,17 +216,19 @@ struct MainView: View {
                         .font(DS.small).foregroundStyle(DS.ink2)
                         .padding(.horizontal, DS.gutter).padding(.top, 8)
                 }
-                if (core.systemProxyOn || core.settingSystemProxy) && core.state != .running && core.state != .starting {
+                if let progress = core.takeoverProgress ?? core.switchingProfile.map({ "正在切换到「\($0)」…" }) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(progress).font(DS.small).foregroundStyle(DS.ink2)
+                        Spacer()
+                    }.padding(.horizontal, DS.gutter).padding(.top, 8)
+                }
+                if core.systemProxyOn && !core.takeoverBusy && core.state != .running && core.state != .starting {
                     // Inconsistent and harmful: the system sends traffic to a port nobody listens on.
                     Notice(tone: DS.warn, icon: "exclamationmark.triangle.fill", title: "系统代理已开启，但内核未运行",
-                           detail: "此时经过系统代理的网络请求都会失败。启动 Sluice，或关闭系统代理恢复直接上网。") {
-                        if core.settingSystemProxy {
-                            ProgressView().controlSize(.small)
-                            Text(core.systemProxyOn ? "正在开启…" : "正在关闭…").font(DS.small)
-                        } else {
-                            Button("关闭系统代理") { core.setSystemProxy(false) }.glassButton()
-                        }
-                        Button("启动 Sluice") { core.requestStart() }.glassButton(prominent: true)
+                           detail: "代理服务未就绪。重新开启系统代理，或关闭代理恢复直接上网。") {
+                        Button("关闭系统代理") { core.setSystemProxy(false) }.glassButton()
+                        Button("重新开启系统代理") { core.setSystemProxy(true) }.glassButton(prominent: true)
                     }
                     .padding(.horizontal, DS.gutter).padding(.top, 8)
                 }
@@ -244,8 +247,7 @@ struct MainView: View {
                 }
                 }
                 .id(pane)
-                .frame(maxWidth: DS.maxContentWidth)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .identity))
             }
             .animation(.smooth(duration: 0.2), value: pane)
@@ -253,15 +255,17 @@ struct MainView: View {
             .padding(.top, 40)
             .background(Backdrop())
             .toolbarBackground(.hidden, for: .windowToolbar)
-            .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
+            .overlay(alignment: .topTrailing) {
+                HStack(spacing: 8) {
                     TogglePill(title: "系统代理", icon: "network", on: core.systemProxyOn,
                                warning: core.systemProxyOn && core.state != .running && core.state != .starting) { core.setSystemProxy(!core.systemProxyOn) }
-                        .disabled(core.settingSystemProxy || (core.summary.httpListen == nil && core.summary.socksListen == nil))
+                        .disabled(!core.canToggleTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
                         .help(core.systemProxyOn && core.state != .running ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
                     EnhancedModePill()
                 }
+                .padding(.trailing, DS.gutter + chromeInset).padding(.top, 6)
             }
+            .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
         }
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
         .background(Backdrop())
@@ -277,6 +281,7 @@ struct MainView: View {
                 core.requestedPane = nil
             }
             core.refreshSystemProxy()
+            core.enableAutomaticLatencyTesting()
             core.requestAutoStart()
         }
         .onChange(of: core.requestedPane) { _, requested in
@@ -429,15 +434,15 @@ struct EnhancedModePill: View {
     @EnvironmentObject var core: Core
     @State private var busy = false
     var body: some View {
-        TogglePill(title: "增强模式", icon: "shield.lefthalf.filled", on: core.summary.enhancedMode && (core.privileged || !core.isActive)) {
+        TogglePill(title: "增强模式", icon: "shield.lefthalf.filled", on: core.enhancedModeOn) {
             busy = true
             Task {
-                if let err = await core.setEnhancedMode(!core.summary.enhancedMode) { core.lastActionError = "增强模式没有切换\n\(err)" }
+                if let err = await core.setEnhancedMode(!core.enhancedModeOn) { core.lastActionError = "增强模式没有切换\n\(err)" }
                 busy = false
             }
         }
-        .disabled(busy)
-        .help("增强模式以 root 运行内核以接管不遵循系统代理的应用（需要管理员密码）")
+        .disabled(busy || !core.canToggleTakeover)
+        .help("增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）")
     }
 }
 
@@ -459,27 +464,20 @@ struct StatusFooter: View {
                     Text(core.state.label).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
                 }.fixedSize(horizontal: true, vertical: false)
             }.frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
-            StartStopButton(compact: true)
-                .buttonStyle(RoundIconStyle())
         }
         .padding(.horizontal, 12).padding(.vertical, 12)
         .background(DS.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
     }
 }
 
-struct StartStopButton: View {
+struct SystemProxyButton: View {
     @EnvironmentObject var core: Core
-    var compact = false
     var body: some View {
-        if core.isActive {
-            Button { core.stop() } label: { Label("停止", systemImage: "stop.fill").contentTransition(.symbolEffect(.replace)) }
-                .labelStyle(compact ? AnyLabelStyle(.iconOnly) : AnyLabelStyle(.titleAndIcon))
-                .help("停止 Sluice")
-        } else {
-            Button { core.requestStart() } label: { Label("启动", systemImage: "play.fill").contentTransition(.symbolEffect(.replace)) }
-                .labelStyle(compact ? AnyLabelStyle(.iconOnly) : AnyLabelStyle(.titleAndIcon))
-                .help("启动 Sluice")
+        Button { core.setSystemProxy(!core.systemProxyOn) } label: {
+            Label(core.systemProxyOn ? "关闭代理" : "开启系统代理", systemImage: core.systemProxyOn ? "power" : "network")
         }
+        .disabled(!core.canToggleTakeover)
+        .help(core.systemProxyOn ? "关闭代理并停止接管" : "开启系统代理，自动启动代理服务")
     }
 }
 
@@ -559,19 +557,18 @@ struct TestAllLatencyButton: View {
     var body: some View {
         Button { core.testAll() } label: {
             HStack(spacing: 6) {
-                if !core.testingGroups.isEmpty {
+                if core.isMeasuringLatency {
                     ProgressView().controlSize(.small)
-                    Text("测试中… \(core.testingTotal - core.testingGroups.count)/\(core.testingTotal)")
+                    Text(core.automaticLatencyTotal > 0 ? "测试中… \(core.automaticLatencyTotal - core.automaticLatencyRemaining)/\(core.automaticLatencyTotal)" : "测试中…")
                         .monospacedDigit().frame(minWidth: 100, alignment: .trailing)
-                        .monospacedDigit()
                 } else {
                     Label("测试全部", systemImage: "speedometer")
                 }
             }
         }
         .glassButton()
-        .disabled(!core.canTestNodes || core.policyGroups.isEmpty || !core.testingGroups.isEmpty || !core.testingNodes.isEmpty)
-        .help("并发测试所有策略组的节点延迟")
+        .disabled(!core.canTestNodes || core.isMeasuringLatency)
+        .help("测试当前配置的节点延迟，每次最多同时测试 4 个节点")
     }
 }
 
@@ -666,8 +663,6 @@ enum DS {
             : NSColor(red: 0.47, green: 0.25, blue: 0.70, alpha: 1)
     })
 
-    /// Content never stretches past this width on wide windows.
-    static let maxContentWidth: CGFloat = 1180
 
     static let page = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua
@@ -702,11 +697,12 @@ struct SearchField: View {
     @FocusState private var focused: Bool
     let prompt: String
     @Binding var text: String
+    var width: CGFloat = 240
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(DS.ink2)
             ZStack(alignment: .leading) {
-                if text.isEmpty { Text(prompt).foregroundStyle(DS.ink3).allowsHitTesting(false) }
+                if text.isEmpty { Text(prompt).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail).allowsHitTesting(false) }
                 TextField("", text: $text).textFieldStyle(.plain)
                     .focused($focused).accessibilityLabel(prompt)
                     .onExitCommand { text = ""; focused = false }
@@ -721,7 +717,7 @@ struct SearchField: View {
         }
         .font(DS.label)
         .padding(.horizontal, 12)
-        .frame(width: 240, height: DS.controlHeight)
+        .frame(width: width, height: DS.controlHeight)
         .liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         // While it filters, a ring says the list is narrowed.
         .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
@@ -768,7 +764,7 @@ struct GlassSegmented<T: Hashable>: View {
 extension View {
     /// Header above the pane's content; content scrolls under nothing, so headers stay crisp on glass.
     func paneHeader<H: View>(@ViewBuilder _ header: () -> H) -> some View {
-        VStack(spacing: 0) { header(); self }
+        VStack(spacing: 0) { header(); self }.alignPageScrollContent()
     }
 
     /// Content surface: a crisp card on the page colour, with a hairline and a soft shadow.
@@ -898,6 +894,7 @@ struct PaneHeader<Trailing: View>: View {
             }
         }
         .padding(.horizontal, DS.gutter).padding(.top, 18).padding(.bottom, 22)
+        .alignedWithPageScroll()
     }
 
     private var heading: some View {
@@ -937,8 +934,6 @@ struct Entrance: ViewModifier {
         content
             .opacity(shown ? 1 : 0)
             .offset(y: shown ? 0 : 14)
-            .scaleEffect(shown ? 1 : 0.985, anchor: .top)
-            .blur(radius: shown ? 0 : 4)
             .onAppear { withAnimation(DS.entrance.delay(Double(min(index, 12)) * 0.045)) { shown = true } }
     }
 }
@@ -1055,7 +1050,7 @@ struct OverviewView: View {
                                         : (core.otherSystemProxy ?? "未设置为系统代理"),
                                     statusOn: core.systemProxyOn && core.state == .running,
                                     statusTone: core.systemProxyOn && core.state != .running ? DS.warn : nil)
-                            .disabled(core.summary.httpListen == nil && core.summary.socksListen == nil)
+                            .disabled(!core.canToggleTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
                         FeatureCard(icon: "server.rack", title: "HTTP & SOCKS5 代理",
                                     detail: "为其他应用提供本机 HTTP 和 SOCKS5 代理",
                                     status: [core.summary.httpListen.map { "HTTP :\(SystemProxy.split($0).map { String($0.1) } ?? $0)" },
@@ -1068,16 +1063,16 @@ struct OverviewView: View {
                     LazyVGrid(columns: columns, spacing: DS.gap) {
                         FeatureCard(icon: "shield.lefthalf.filled", title: "增强模式",
                                     detail: "同时接管不遵循系统代理的应用，需要管理员授权",
-                                    isOn: Binding(get: { core.summary.enhancedMode }, set: { on in
+                                    isOn: Binding(get: { core.enhancedModeOn }, set: { on in
                                         enhancedBusy = true
                                         Task {
                                             if let err = await core.setEnhancedMode(on) { core.lastActionError = "增强模式没有切换\n\(err)" }
                                             enhancedBusy = false
                                         }
                                     }),
-                                    status: core.privileged ? "增强模式已激活" : core.summary.enhancedMode ? "已启用，启动后生效" : "已禁用",
-                                    statusOn: core.privileged)
-                            .disabled(enhancedBusy)
+                                    status: core.enhancedModeOn ? "增强模式与系统代理已激活" : "未启用",
+                                    statusOn: core.enhancedModeOn)
+                            .disabled(enhancedBusy || !core.canToggleTakeover)
                         HelperSettingsCard()
                     }.entrance(1)
                     SectionTitle(text: "代理服务")
@@ -1100,8 +1095,8 @@ struct OverviewView: View {
                     }.entrance(2)
                     SectionTitle(text: "通用").id("maintenance")
                     LazyVGrid(columns: columns, spacing: DS.gap) {
-                        FeatureCard(icon: "power", title: "打开应用时启动",
-                                    detail: "打开 Sluice 时自动启动代理内核",
+                        FeatureCard(icon: "power", title: "打开应用时开启代理",
+                                    detail: "自动开启上次使用的系统代理或增强模式",
                                     isOn: $core.autoStart,
                                     status: core.autoStart ? "已启用" : "已禁用", statusOn: core.autoStart)
                         LoginItemCard()
@@ -1113,6 +1108,7 @@ struct OverviewView: View {
                     DiagnosticsSettingsCard().entrance(6)
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
+                .pageScrollContent()
             }
             .paneHeader { PaneHeader(title: Pane.overview.title, subtitle: Pane.overview.subtitle) }
             .task {
@@ -1263,6 +1259,7 @@ struct LoginItemCard: View {
 struct GroupSection: View {
     @EnvironmentObject var core: Core
     let group: PolicyGroup
+    var expanded: Binding<Bool> = .constant(true)
     var filter = ""
     var interactive = true
     var usage: String? = nil
@@ -1297,20 +1294,37 @@ struct GroupSection: View {
         let tested = group.options.filter { $0.latencyMs != nil }.count
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                IconTile(symbol: kindIcon, size: 28)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(subscriptionShortLabel(group.group)).font(DS.heading).lineLimit(1)
-                        if let source = PolicyOrganization.importedSource(of: group.group) {
-                            Text(source).font(DS.caption).foregroundStyle(DS.ink2)
-                                .padding(.horizontal, 7).frame(height: 18)
-                                .background(DS.wellStrong, in: Capsule())
+                Button {
+                    withAnimation(DS.spring) { expanded.wrappedValue.toggle() }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "chevron.right")
+                            .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
+                            .font(DS.caption).foregroundStyle(DS.ink2)
+                        IconTile(symbol: kindIcon, size: 28)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Text(subscriptionShortLabel(group.group)).font(DS.heading).lineLimit(1)
+                                if let source = PolicyOrganization.importedSource(of: group.group) {
+                                    Text(source).font(DS.caption).foregroundStyle(DS.ink2)
+                                        .padding(.horizontal, 7).frame(height: 18)
+                                        .background(DS.wellStrong, in: Capsule())
+                                }
+                            }
+                            Text(group.isSelectable ? "\(Self.kindLabel(group.type)) · \(!interactive ? "只读预览" : core.state == .running ? "点击选项切换" : "点击选项测速")" : "\(Self.kindLabel(group.type)) · 当前：\(subscriptionShortLabel(group.selected))")
+                                .font(DS.caption).foregroundStyle(DS.ink2)
+                            if group.isSelectable && !expanded.wrappedValue {
+                                Text("当前：\(subscriptionShortLabel(group.selected)) · \(group.options.count) 个选项")
+                                    .font(DS.caption).foregroundStyle(DS.accent).lineLimit(1)
+                            }
+                            if let usage { Text(usage).font(DS.caption).foregroundStyle(usage.contains("默认出口") ? DS.accent : DS.ink3) }
                         }
                     }
-                    Text(group.isSelectable ? "\(Self.kindLabel(group.type)) · \(!interactive ? "只读预览" : core.state == .running ? "点击选项切换" : "点击选项测速")" : "\(Self.kindLabel(group.type)) · 当前：\(subscriptionShortLabel(group.selected))")
-                        .font(DS.caption).foregroundStyle(DS.ink2)
-                    if let usage { Text(usage).font(DS.caption).foregroundStyle(usage.contains("默认出口") ? DS.accent : DS.ink3) }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(expanded.wrappedValue ? "折叠" : "展开")策略组 \(subscriptionNodeLabel(group.group))")
+                .help(expanded.wrappedValue ? "折叠成员列表" : "展开成员列表")
                 Spacer(minLength: 8)
                 if onEdit != nil || onCopy != nil || onDefault != nil || onRule != nil || onReferences != nil {
                     Menu {
@@ -1332,8 +1346,10 @@ struct GroupSection: View {
                     .disabled(!interactive || !core.canTestNodes || !core.testingNodes.isEmpty || core.testingGroups.contains(group.group))
                     .help("测试这个策略组里每个选项的延迟")
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 8)], spacing: 8) {
-                ForEach(group.options.filter { filter.isEmpty || subscriptionNodeLabel(group.group).localizedCaseInsensitiveContains(filter) || subscriptionNodeLabel($0.name).localizedCaseInsensitiveContains(filter) }, id: \.name) { OptionChip(group: group, option: $0, interactive: interactive) }
+            if expanded.wrappedValue {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 8)], spacing: 8) {
+                    ForEach(group.options.filter { filter.isEmpty || subscriptionNodeLabel(group.group).localizedCaseInsensitiveContains(filter) || subscriptionNodeLabel($0.name).localizedCaseInsensitiveContains(filter) }, id: \.name) { OptionChip(group: group, option: $0, interactive: interactive) }
+                }
             }
         }
         .padding(DS.cardPadding)
@@ -1429,13 +1445,13 @@ struct SheetField: View {
             Group {
                 if multiline {
                     ZStack(alignment: .topLeading) {
-                        if text.isEmpty { Text(prompt).foregroundStyle(DS.ink3).allowsHitTesting(false) }
+                        if text.isEmpty { Text(prompt).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail).allowsHitTesting(false) }
                         TextField("", text: $text, axis: .vertical).lineLimit(4...8)
                             .font(.system(size: 12.5, design: .monospaced))
                     }
                 } else {
                     ZStack(alignment: .leading) {
-                        if text.isEmpty { Text(prompt).foregroundStyle(DS.ink3).allowsHitTesting(false) }
+                        if text.isEmpty { Text(prompt).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail).allowsHitTesting(false) }
                         TextField("", text: $text)
                     }
                 }
@@ -1492,7 +1508,7 @@ struct AddNodeSheet: View {
                 }
             }
         }
-        .padding(28).frame(width: 540)
+        .padding(28).resizableSheet(width: 540, minHeight: 420, idealHeight: 560)
     }
 }
 
@@ -1528,7 +1544,7 @@ struct AddSubscriptionSheet: View {
                 }
             }
         }
-        .padding(28).frame(width: 560)
+        .padding(28).resizableSheet(width: 560, minHeight: 480, idealHeight: 620)
     }
 }
 
@@ -1537,6 +1553,7 @@ struct AddSubscriptionSheet: View {
 struct RequestsView: View {
     @EnvironmentObject var core: Core
     @State private var filter = ""
+    @State private var selectedApplication: String?
     @State private var kind = OutboundKind.all
     @State private var selection: Connection.ID?
     @State private var paused = false
@@ -1559,10 +1576,10 @@ struct RequestsView: View {
         let source = paused ? frozen : core.connections
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         let rows = source.sorted { $0.id > $1.id }.filter {
-            kind.admits($0.outbound) && $0.matches(query)
+            kind.admits($0.outbound) && $0.matches(query) && ApplicationRequestFilter.admits($0.process, selected: selectedApplication)
         }
         let showsProcess = source.contains { !($0.process ?? "").isEmpty }
-        let filtering = kind != .all || !filter.isEmpty
+        let filtering = kind != .all || !filter.isEmpty || selectedApplication != nil
         VStack(spacing: 0) {
             PaneHeader(title: "请求", subtitle: activity ? "\(core.activeConnections.count) 个活动 TCP 连接" : filtering ? "显示 \(rows.count) / \(source.count) 个请求" : "\(source.count) 个请求") {
                 GlassSegmented(options: [(false, "最近", nil), (true, "活动", nil)], selection: $activity)
@@ -1571,18 +1588,20 @@ struct RequestsView: View {
             if activity {
                 ActiveRequestsView()
             } else {
-                HStack(spacing: 12) {
-                    GlassSegmented(options: [(OutboundKind.all, "全部", nil), (.proxy, "代理", nil), (.direct, "直连", nil), (.reject, "拒绝", nil)],
-                                   selection: $kind)
-                        .frame(width: 250)
-                    SearchField(prompt: "目标、进程、策略或出站", text: $filter)
-                    Button {
-                        if !paused { frozen = core.connections }
-                        paused.toggle()
-                    } label: { Label(paused ? "继续更新" : "暂停更新", systemImage: paused ? "play.fill" : "pause") }
-                        .labelStyle(.iconOnly).help(paused ? "继续更新请求列表" : "暂停列表更新以查看请求，流量不受影响")
-                    Button { core.clearConnections(); frozen = []; selection = nil } label: { Label("清除", systemImage: "trash") }
-                        .labelStyle(.iconOnly).disabled(source.isEmpty)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        kindPicker
+                        ApplicationRequestPicker(processes: source.map(\.process), selection: $selectedApplication)
+                        SearchField(prompt: "目标、进程、策略或出站", text: $filter, width: 200)
+                        recentActions
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack { kindPicker; Spacer(); recentActions }
+                        HStack(spacing: 12) {
+                            ApplicationRequestPicker(processes: source.map(\.process), selection: $selectedApplication)
+                            SearchField(prompt: "目标、进程、策略或出站", text: $filter, width: 240)
+                        }
+                    }
                 }
                 .glassButton()
                 .padding(.horizontal, DS.gutter).padding(.bottom, 12)
@@ -1622,13 +1641,13 @@ struct RequestsView: View {
                             if rows.isEmpty {
                                 if !core.isActive && core.connections.isEmpty {
                                     EmptyState(icon: "arrow.up.arrow.down", title: "Sluice 未运行",
-                                               detail: "启动后，经过 Sluice 的连接会实时显示在这里", action: ("启动 Sluice", { core.requestStart() }))
+                                               detail: "启动后，经过 Sluice 的连接会实时显示在这里", action: ("开启系统代理", { core.setSystemProxy(true) }))
                                 } else if !core.connectionsLoaded {
                                     ProgressView("正在加载请求…").font(DS.small)
                                 } else {
                                     EmptyState(icon: "arrow.up.arrow.down", title: core.connections.isEmpty ? "还没有请求" : "没有匹配的请求",
                                                detail: filtering ? "试试其他关键词，或清除筛选查看全部请求。" : "经过 Sluice 的连接会实时显示在这里。",
-                                               action: filtering ? ("清除筛选", { filter = ""; kind = .all }) : nil)
+                                               action: filtering ? ("清除筛选", { filter = ""; kind = .all; selectedApplication = nil }) : nil)
                                 }
                             }
                         }
@@ -1652,6 +1671,22 @@ struct RequestsView: View {
             if let selection, !rows.contains(where: { $0.id == selection }) { self.selection = nil }
         }
     }
+    private var kindPicker: some View {
+        GlassSegmented(options: [(OutboundKind.all, "全部", nil), (.proxy, "代理", nil), (.direct, "直连", nil), (.reject, "拒绝", nil)], selection: $kind)
+            .frame(width: 250)
+    }
+    private var recentActions: some View {
+        HStack(spacing: 12) {
+                    Button {
+                        if !paused { frozen = core.connections }
+                        paused.toggle()
+                    } label: { Label(paused ? "继续更新" : "暂停更新", systemImage: paused ? "play.fill" : "pause") }
+                        .labelStyle(.iconOnly).help(paused ? "继续更新请求列表" : "暂停列表更新以查看请求，流量不受影响")
+                    Button { core.clearConnections(); frozen = []; selection = nil } label: { Label("清除", systemImage: "trash") }
+                        .labelStyle(.iconOnly).disabled((paused ? frozen : core.connections).isEmpty)
+        }
+    }
+
 }
 
 /// Colour-coded outbound name: direct green, reject red, proxies in the accent colour.
@@ -1806,7 +1841,7 @@ struct EmptyState: View {
     let icon: String
     let title: String
     var detail: String = ""
-    /// Optional next step, e.g. ("启动 Sluice", core.start).
+    /// Optional next step, e.g. enabling the system proxy.
     var action: (String, () -> Void)?
     var secondary: (String, () -> Void)?
     var body: some View {
@@ -1891,7 +1926,7 @@ struct RequestDetail: View {
 
 // MARK: rule
 
-struct RuleRow: Identifiable {
+struct RuleRow: Identifiable, Sendable, Equatable {
     let id: Int
     let type: String
     let value: String
@@ -1905,8 +1940,10 @@ struct RuleView: View {
     @EnvironmentObject var core: Core
     @Binding var pane: Pane?
     @ObservedObject var draft: ConfigDraft
+    @AppStorage("tableColumnShares") private var columnData = Data()
     @State private var rules: [RuleRow] = []
     @State private var rulesLoaded = false
+    @State private var loadedPath = ""
     @State private var rulesLoadError: String?
     @State private var filter = ""
     @State private var target = "www.google.com"
@@ -1920,33 +1957,37 @@ struct RuleView: View {
             filter.isEmpty || $0.value.localizedCaseInsensitiveContains(filter) || $0.policy.localizedCaseInsensitiveContains(filter)
                 || $0.type.localizedCaseInsensitiveContains(filter)
         }
-        ScrollView {
-            VStack(alignment: .leading, spacing: DS.gap) {
-                routeTest.entrance(0)
-                if let rulesLoadError { ErrorText(raw: rulesLoadError) }
-                HStack(alignment: .lastTextBaseline) {
-                    SectionTitle(text: filter.isEmpty ? "规则 (\(rules.count))" : "规则 (\(rows.count) / \(rules.count))")
-                    Spacer()
-                    Text("添加、编辑和排序请在配置中修改").font(DS.small).foregroundStyle(DS.ink3)
-                }
-                // The list is only as tall as its rules: a short list stays short.
-                VStack(spacing: 0) {
-                    if !rulesLoaded && rulesLoadError == nil {
-                        ProgressView("正在加载规则…").font(DS.small).frame(height: 180)
-                    } else if rulesLoaded && rows.isEmpty {
-                        EmptyState(icon: "line.3.horizontal.decrease.circle", title: rules.isEmpty ? "没有规则" : "没有匹配的规则",
-                                   detail: rules.isEmpty ? "在配置的 [Rule] 中添加规则。" : "")
-                            .frame(height: 180)
+        GeometryReader { _ in
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.gap) {
+                    routeTest.entrance(0)
+                    if let rulesLoadError { ErrorText(raw: rulesLoadError) }
+                    HStack(alignment: .lastTextBaseline) {
+                        SectionTitle(text: filter.isEmpty ? "规则 (\(rules.count))" : "规则 (\(rows.count) / \(rules.count))")
+                        Spacer()
+                        Text("添加、编辑和排序请在配置中修改").font(DS.small).foregroundStyle(DS.ink3)
                     }
-                    ForEach(rows) { rule in
-                        ruleRow(rule)
-                        if rule.id != rows.last?.id { Divider().padding(.leading, 50).opacity(0.5) }
+                    // The list is only as tall as its rules: a short list stays short.
+                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        Section {
+                            if !rulesLoaded && rulesLoadError == nil {
+                                ProgressView("正在加载规则…").font(DS.small).frame(height: 180)
+                            } else if rulesLoaded && rows.isEmpty {
+                                EmptyState(icon: "line.3.horizontal.decrease.circle", title: rules.isEmpty ? "没有规则" : "没有匹配的规则",
+                                           detail: rules.isEmpty ? "在配置的 [Rule] 中添加规则。" : "")
+                                    .frame(height: 180)
+                            }
+                            ForEach(rows) { rule in
+                                ruleRow(rule)
+                                if rule.id != rows.last?.id { Divider().padding(.leading, 50).opacity(0.5) }
+                            }
+                        } header: { rulesHeader }
                     }
+                    .glass()
                 }
-                .glass()
-                .entrance(1)
+                .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
+                .pageScrollContent()
             }
-            .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
         }
         .paneHeader {
             PaneHeader(title: "规则", subtitle: Pane.rule.subtitle) {
@@ -1955,38 +1996,69 @@ struct RuleView: View {
                     .glassButton()
             }
         }
-        .onAppear(perform: load)
-        .onChange(of: core.configPath) { load(); result = nil; error = nil }
-        .onChange(of: core.reloading) { _, busy in if !busy { load() } }
-        .onChange(of: core.state) { load(); result = nil; error = nil }
+        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") {
+            guard !core.reloading else { return }
+            if loadedPath != core.configPath {
+                rules = []; rulesLoaded = false; rulesLoadError = nil
+                loadedPath = core.configPath
+            }
+            await load()
+            result = nil; error = nil
+        }
         .onChange(of: target) { result = nil; error = nil; offline = false }
+    }
+
+    private let defaultColumns: [CGFloat] = [0.06, 0.20, 0.50, 0.24]
+    private var ruleColumns: [CGFloat] { ColumnSizing.shares(in: columnData, key: "RulesBrowser", fallback: defaultColumns) }
+
+    private var rulesHeader: some View {
+        GeometryReader { geometry in
+            let width = max(0, geometry.size.width - 32 - 36)
+            HStack(spacing: 12) {
+                ForEach(Array(["序号", "类型", "匹配目标 / 选项", "出站策略"].enumerated()), id: \.offset) { index, title in
+                    Text(title).font(DS.caption).foregroundStyle(DS.ink2)
+                        .frame(width: width * ruleColumns[index], alignment: .leading)
+                        .overlay(alignment: .trailing) {
+                            if index < 3 {
+                                ColumnResizeHandle { delta in
+                                    columnData = ColumnSizing.saving(ColumnSizing.resize(ruleColumns, divider: index, delta: delta, available: width), key: "RulesBrowser", in: columnData)
+                                } reset: {
+                                    columnData = ColumnSizing.saving(defaultColumns, key: "RulesBrowser", in: columnData)
+                                }.offset(x: 12)
+                            }
+                        }
+                }
+            }.padding(.horizontal, 16).frame(height: 36)
+        }.frame(height: 36).background(DS.surface)
     }
 
     private func ruleRow(_ rule: RuleRow) -> some View {
         let hit = result.map { $0.rule.caseInsensitiveCompare(rule.matchKey) == .orderedSame } ?? false
-        return HStack(spacing: 12) {
-            Text("\(rule.id)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
-                .frame(width: 24, alignment: .trailing)
-            let tint = ruleTint(rule.type)
-            Text(rule.type.uppercased()).font(DS.code.weight(.medium))
-                .foregroundStyle(tint).lineLimit(1)
-                .padding(.horizontal, 8).frame(height: 22)
-                .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .frame(width: 160, alignment: .leading)
-            Text(rule.value.ifEmpty("其余所有请求")).font(DS.label.weight(hit ? .semibold : .regular))
-                .foregroundStyle(rule.value.isEmpty ? DS.ink2 : Color.primary)
-                .lineLimit(1).truncationMode(.middle)
-            if !rule.options.isEmpty {
-                Text(rule.options).font(DS.caption).foregroundStyle(DS.ink3)
+        return GeometryReader { geometry in
+            let width = max(0, geometry.size.width - 32 - 36)
+            HStack(spacing: 12) {
+                Text("\(rule.id)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                    .frame(width: width * ruleColumns[0], alignment: .leading)
+                let tint = ruleTint(rule.type)
+                Text(rule.type.uppercased()).font(DS.code.weight(.medium))
+                    .foregroundStyle(tint).lineLimit(1)
+                    .padding(.horizontal, 8).frame(height: 22)
+                    .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .frame(width: width * ruleColumns[1], alignment: .leading).clipped()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(rule.value.ifEmpty("其余所有请求")).font(DS.label.weight(hit ? .semibold : .regular))
+                        .foregroundStyle(rule.value.isEmpty ? DS.ink2 : Color.primary)
+                        .lineLimit(1).truncationMode(.middle).help(rule.value)
+                    if !rule.options.isEmpty { Text(rule.options).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1) }
+                }.frame(width: width * ruleColumns[2], alignment: .leading)
+                HStack(spacing: 4) {
+                    if hit { Text("命中").font(DS.caption).foregroundStyle(DS.accent) }
+                    OutboundTag(name: rule.policy)
+                }.frame(width: width * ruleColumns[3], alignment: .leading).clipped()
             }
-            Spacer(minLength: 8)
-            if hit { Text("命中").font(DS.caption).foregroundStyle(DS.accent) }
-            OutboundTag(name: rule.policy)
-        }
-        .padding(.horizontal, 16).padding(.vertical, 11)
-        .background(hit ? DS.accentWash : .clear)
-
-        .animation(DS.spring, value: hit)
+            .padding(.horizontal, 16).frame(height: 52)
+            .background(hit ? DS.accentWash : .clear)
+        }.frame(height: 52)
     }
 
     /// The rule test as one compact toolbar row; its answer sits on the same line.
@@ -2032,23 +2104,17 @@ struct RuleView: View {
         .animation(DS.spring, value: result?.rule)
     }
 
-    private func load() {
-        let text: String
-        do { text = try String(contentsOfFile: core.configPath, encoding: .utf8) }
-        catch {
+    private func load() async {
+        let path = core.configPath
+        do {
+            let loaded = try await RulePageLoader.shared.load(path: path)
+            guard !Task.isCancelled, core.configPath == path else { return }
+            rules = loaded
+            rulesLoaded = true
+            rulesLoadError = nil
+        } catch {
+            guard !Task.isCancelled, core.configPath == path else { return }
             rulesLoadError = "无法读取规则：\(error.localizedDescription)"
-            return
-        }
-        rulesLoaded = true
-        rulesLoadError = nil
-        rules = ConfigText.lines(of: "Rule", in: text).enumerated().map { i, line in
-            let parts = line.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-            let type = parts.first ?? ""
-            if type.uppercased() == "FINAL" {
-                return RuleRow(id: i + 1, type: type, value: "", policy: parts.count > 1 ? parts[1] : "", options: parts.dropFirst(2).joined(separator: ","))
-            }
-            return RuleRow(id: i + 1, type: type, value: parts.count > 1 ? parts[1] : "",
-                           policy: parts.count > 2 ? parts[2] : "", options: parts.dropFirst(3).joined(separator: ","))
         }
     }
 
@@ -2059,15 +2125,17 @@ struct RuleView: View {
         result = nil
         error = nil
         if core.state != .running {
-            // No core to ask: match against the config the same way, top to bottom.
-            load()
-            offline = true
-            if let hit = RuleMatcher.match(submitted, in: rules) {
-                result = RouteResult(target: submitted, rule: hit.matchKey, policy: hit.policy, outbound: hit.policy)
-                error = nil
-            } else {
-                result = nil
-                error = "没有规则命中这个目标，且配置里没有 FINAL 规则。"
+            testing = true
+            let path = core.configPath
+            Task {
+                defer { testing = false }
+                await load()
+                guard core.configPath == path, target.trimmingCharacters(in: .whitespacesAndNewlines) == submitted else { return }
+                offline = true
+                guard rulesLoadError == nil else { error = rulesLoadError; return }
+                if let hit = RuleMatcher.match(submitted, in: rules) {
+                    result = RouteResult(target: submitted, rule: hit.matchKey, policy: hit.policy, outbound: hit.policy)
+                } else { error = "没有规则命中这个目标，且配置里没有 FINAL 规则。" }
             }
             return
         }
@@ -2137,9 +2205,9 @@ struct LogsView: View {
     @State private var problemsOnly = false
 
     var body: some View {
-        let problems = core.logs.filter { $0.level == "WARN" || $0.level == "ERROR" }.count
+        let problems = core.logs.filter { LogSeverity(level: $0.level) != .normal }.count
         let lines = core.logs.filter {
-            (!problemsOnly || $0.level == "WARN" || $0.level == "ERROR")
+            (!problemsOnly || LogSeverity(level: $0.level) != .normal)
                 && (filter.isEmpty || $0.message.localizedCaseInsensitiveContains(filter) || $0.level.localizedCaseInsensitiveContains(filter))
         }
         VStack(spacing: 0) {
@@ -2154,31 +2222,8 @@ struct LogsView: View {
                 Button { core.clearLogs() } label: { Label("清除日志", systemImage: "trash") }
                     .labelStyle(.iconOnly).help("清除日志")
             }
-            ScrollViewReader { proxy in
-                List(lines) { l in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text(l.time).monospacedDigit().foregroundStyle(DS.ink3).lineLimit(1)
-                            .frame(width: 60, alignment: .leading)
-                        Text(l.level).font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(color(l.level))
-                            .frame(width: 44, height: 18)
-                            .background(color(l.level).opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        Text(l.message).textSelection(.enabled)
-                            .foregroundStyle(l.level == "ERROR" ? DS.fail : Color.primary)
-                    }
-                    .font(DS.code)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14))
-                    .listRowBackground(
-                        (l.level == "ERROR" || l.level == "WARN")
-                            ? RoundedRectangle(cornerRadius: 6, style: .continuous).fill(color(l.level).opacity(0.05)).padding(.horizontal, 6)
-                            : nil)
-                    .id(l.id)
-                }
-                .onChange(of: lines.last?.id) {
-                    if follow, let last = lines.last { proxy.scrollTo(last.id, anchor: .bottom) }
-                }
-                .onChange(of: follow) { if follow, let last = lines.last { proxy.scrollTo(last.id, anchor: .bottom) } }
-                .onAppear { if follow, let last = lines.last { proxy.scrollTo(last.id, anchor: .bottom) } }
+            NativeLogTable(lines: lines, follow: follow)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if lines.isEmpty {
                         EmptyState(icon: "doc.text.magnifyingglass", title: core.logs.isEmpty ? "还没有日志" : "没有匹配的日志",
@@ -2187,7 +2232,6 @@ struct LogsView: View {
                     }
                 }
                 .glassPanel()
-            }
             HStack {
                 Text("显示 \(lines.count) / \(core.logs.count) 条 · 最多保留 2000 条")
                 Spacer()
@@ -2206,15 +2250,7 @@ struct LogsView: View {
         } catch { core.lastActionError = "日志导出失败：\(error.localizedDescription)" }
     }
 
-    private func color(_ level: String) -> Color {
-        switch level {
-        case "ERROR": DS.fail
-        case "WARN": DS.amber
-        case "INFO": DS.info
-        case "APP": DS.accent
-        default: DS.ink3
-        }
-    }
+
 }
 
 // MARK: profile
@@ -2229,22 +2265,26 @@ struct ConfigFlow: View {
     var body: some View {
         let rules = document.rules.filter { !$0.value.isFinal }.count
         let fallback = document.rules.first { $0.value.isFinal }?.value.policy
-        HStack(spacing: 6) {
-            step("订阅", icon: "link", value: "\(document.subscriptionNames.count) 个", note: "提供节点", tab: "订阅")
-            arrow
-            step("策略组", icon: "square.stack.3d.up", value: "\(document.groups.count) 个", note: "挑选节点", tab: "策略组")
-            arrow
-            step("规则", icon: "list.bullet", value: "\(rules) 条", note: "分配流量", tab: "规则")
-            arrow
-            step("默认出口", icon: "flag.checkered", value: fallback.map(subscriptionShortLabel) ?? "未设置", note: "未命中规则时", tab: "规则")
-            Spacer(minLength: 12)
-            Button { withAnimation(DS.spring) { selection = "文本" } } label: {
-                Label("文本", systemImage: "doc.plaintext")
-            }
-            .glassButton(prominent: false)
-            .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).strokeBorder(selection == "文本" ? DS.accent : .clear, lineWidth: 1.5))
-            .help("直接编辑整个配置文件")
-        }
+        GeometryReader { geometry in
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    step("订阅", icon: "link", value: "\(document.subscriptionNames.count) 个", note: "提供节点", tab: "订阅")
+                    arrow
+                    step("策略组", icon: "square.stack.3d.up", value: "\(document.groups.count) 个", note: "挑选节点", tab: "策略组")
+                    arrow
+                    step("规则", icon: "list.bullet", value: "\(rules) 条", note: "分配流量", tab: "规则")
+                    arrow
+                    step("默认出口", icon: "flag.checkered", value: fallback.map(subscriptionShortLabel) ?? "未设置", note: "未命中规则时", tab: "规则")
+                    Spacer(minLength: 12)
+                    Button { withAnimation(DS.spring) { selection = "文本" } } label: {
+                        Label("文本", systemImage: "doc.plaintext")
+                    }
+                    .glassButton(prominent: false)
+                    .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).strokeBorder(selection == "文本" ? DS.accent : .clear, lineWidth: 1.5))
+                    .help("直接编辑整个配置文件")
+                }.frame(minWidth: geometry.size.width, alignment: .leading)
+            }.scrollIndicators(.hidden)
+        }.frame(height: 48)
     }
 
     private var arrow: some View {
@@ -2283,63 +2323,82 @@ struct ConfigView: View {
     @State private var pendingDelete: String?
     @State private var profileEdit: ProfileEdit?
     @State private var importingProfile = false
+    @State private var managingProfiles = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            let name = URL(fileURLWithPath: core.configPath).lastPathComponent
-            PaneHeader(title: "配置", subtitle: draft.text == draft.saved ? "\(name) · 已保存" : "\(name) · 有未保存的修改") {
-                Button("导入配置…") { importingProfile = true }.glassButton().disabled(draft.busy)
-                    .help("导入完整的 Surge 或 Clash 配置：节点、策略组和规则")
-                Button("新建配置…") { profileEdit = .create }.glassButton().disabled(draft.busy)
-                    .help("复制当前配置为一份新配置，便于分场景切换")
-                Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }.glassButton()
-            }
-            if draft.changedOnDisk {
-                Notice(tone: DS.warn, icon: "doc.badge.ellipsis", title: "磁盘上的配置已更新", detail: "当前草稿已保留。载入磁盘版本前，可以复制草稿保留修改。") {
-                    Button("复制草稿") { copyText(draft.text) }.glassButton()
-                    Button("载入磁盘版本") { confirmRestore = true }.glassButton(prominent: true)
-                }.padding(.horizontal, DS.gutter).padding(.bottom, 12)
-            }
-            ConfigFlow(document: StructuredConfig(draft.text), selection: $draft.editorMode)
-                .padding(.horizontal, DS.gutter).padding(.bottom, 14)
-            HStack(alignment: .top, spacing: DS.gap) {
-                ConfigProfileList(busy: draft.busy, switchProfile: requestSwitch,
-                                  edit: { profileEdit = $0 }, delete: { pendingDelete = $0 })
-                Group {
-                    if draft.editorMode == "文本" {
-                        ConfigEditor(text: $draft.text, errorLine: draft.message.flatMap { $0.1 ? nil : Core.errorLine(in: $0.0) })
-                            .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-                            .glass()
-                    } else if draft.editorMode == "订阅" {
-                        SubscriptionsEditor(text: $draft.text).disabled(draft.busy)
-                    } else {
-                        StructuredConfigEditors(text: $draft.text, section: draft.editorMode == "规则" ? "Rule" : "Proxy Group")
-                            .disabled(draft.busy)
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                let name = URL(fileURLWithPath: core.configPath).lastPathComponent
+                PaneHeader(title: "配置", subtitle: draft.text == draft.saved ? "\(name) · 已保存" : "\(name) · 有未保存的修改") {
+                    Button("导入配置…") { importingProfile = true }.glassButton().disabled(draft.busy)
+                        .help("导入完整的 Surge 或 Clash 配置：节点、策略组和规则")
+                    Button("新建配置…") { profileEdit = .create }.glassButton().disabled(draft.busy)
+                        .help("复制当前配置为一份新配置，便于分场景切换")
+                    Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }.glassButton()
+                }
+                if draft.changedOnDisk {
+                    Notice(tone: DS.warn, icon: "doc.badge.ellipsis", title: "磁盘上的配置已更新", detail: "当前草稿已保留。载入磁盘版本前，可以复制草稿保留修改。") {
+                        Button("复制草稿") { copyText(draft.text) }.glassButton()
+                        Button("载入磁盘版本") { confirmRestore = true }.glassButton(prominent: true)
+                    }.padding(.horizontal, DS.gutter).padding(.bottom, 12)
+                }
+                ConfigFlow(document: draft.document, selection: $draft.editorMode)
+                    .padding(.horizontal, DS.gutter).padding(.bottom, 14)
+                if geometry.size.width < 940 {
+                    HStack {
+                        Picker("当前配置", selection: Binding(get: { core.activeProfileName ?? core.profileNames.first ?? "" }, set: requestSwitch)) {
+                            ForEach(core.profileNames, id: \.self) { Text($0).tag($0) }
+                        }.frame(maxWidth: 280)
+                        Button("管理配置…") { managingProfiles = true }.glassButton()
+                        Spacer(minLength: 0)
+                    }.padding(.horizontal, DS.gutter).padding(.bottom, 12)
+                    .popover(isPresented: $managingProfiles) {
+                        ConfigProfileList(busy: draft.busy, switchProfile: { managingProfiles = false; requestSwitch($0) },
+                                          edit: { managingProfiles = false; profileEdit = $0 }, delete: { pendingDelete = $0 })
+                            .frame(height: 420).padding(12)
                     }
                 }
-            }
-            .padding(.horizontal, DS.gutter).padding(.bottom, 16)
-            HStack {
-                if let (msg, ok) = draft.message {
-                    if ok {
-                        Label(msg, systemImage: "checkmark.circle.fill").font(DS.small.weight(.medium)).foregroundStyle(DS.ok)
-                    } else {
-                        ErrorText(raw: msg)
+                HStack(alignment: .top, spacing: DS.gap) {
+                    if geometry.size.width >= 940 {
+                        ConfigProfileList(busy: draft.busy, switchProfile: requestSwitch,
+                                          edit: { profileEdit = $0 }, delete: { pendingDelete = $0 })
+                    }
+                    Group {
+                        if draft.editorMode == "文本" {
+                            ConfigEditor(text: $draft.text, errorLine: draft.message.flatMap { $0.1 ? nil : Core.errorLine(in: $0.0) })
+                                .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+                                .glass()
+                        } else if draft.editorMode == "订阅" {
+                            SubscriptionsEditor(text: $draft.text).disabled(draft.busy)
+                        } else {
+                            StructuredConfigEditors(text: $draft.text, section: draft.editorMode == "规则" ? "Rule" : "Proxy Group", parsedDocument: draft.document)
+                                .disabled(draft.busy)
+                        }
                     }
                 }
-                if draft.message == nil && draft.text != draft.saved {
-                    Label("有未保存的修改", systemImage: "circle.fill").font(DS.small.weight(.medium)).foregroundStyle(DS.warn)
-                        .labelStyle(DotLabelStyle())
+                .padding(.horizontal, DS.gutter).padding(.bottom, 16)
+                HStack {
+                    if let (msg, ok) = draft.message {
+                        if ok {
+                            Label(msg, systemImage: "checkmark.circle.fill").font(DS.small.weight(.medium)).foregroundStyle(DS.ok)
+                        } else {
+                            ErrorText(raw: msg)
+                        }
+                    }
+                    if draft.message == nil && draft.text != draft.saved {
+                        Label("有未保存的修改", systemImage: "circle.fill").font(DS.small.weight(.medium)).foregroundStyle(DS.warn)
+                            .labelStyle(DotLabelStyle())
+                    }
+                    Spacer()
+                    Button("还原") { confirmRestore = true }.disabled(draft.busy || (!draft.hasChanges && !draft.changedOnDisk)).help(draft.text == draft.saved ? "没有修改可还原" : "放弃修改，恢复到磁盘上的版本")
+                    Button(draft.busy ? "检查中…" : "检查") { run(save: false) }.disabled(draft.busy)
+                    Button(draft.busy ? "处理中…" : core.state == .running ? "保存并应用" : "保存") { run(save: true) }.keyboardShortcut("s").disabled(draft.busy || !core.canChangeProfile || draft.text == draft.saved || draft.changedOnDisk)
+                        .help(draft.text == draft.saved ? "没有修改需要保存" : "检查通过后保存，并让运行中的内核重新加载 (⌘S)")
+                        .glassButton(prominent: true)
                 }
-                Spacer()
-                Button("还原") { confirmRestore = true }.disabled(draft.busy || (!draft.hasChanges && !draft.changedOnDisk)).help(draft.text == draft.saved ? "没有修改可还原" : "放弃修改，恢复到磁盘上的版本")
-                Button(draft.busy ? "检查中…" : "检查") { run(save: false) }.disabled(draft.busy)
-                Button(draft.busy ? "处理中…" : core.state == .running ? "保存并应用" : "保存") { run(save: true) }.keyboardShortcut("s").disabled(draft.busy || !core.canChangeProfile || draft.text == draft.saved || draft.changedOnDisk)
-                    .help(draft.text == draft.saved ? "没有修改需要保存" : "检查通过后保存，并让运行中的内核重新加载 (⌘S)")
-                    .glassButton(prominent: true)
-            }
-            .glassButton()
-            .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
+                .glassButton()
+                .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear { core.refreshProfiles(); load() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

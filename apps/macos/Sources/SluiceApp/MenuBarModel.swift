@@ -6,11 +6,11 @@ import Combine
 struct MenuBarState: Equatable {
     let state: Core.State
     let profileName: String
-    let trafficLabel: String
     let otherSystemProxy: String?
     let isActive: Bool
     let mode: OutboundMode
     let groups: [PolicyGroup]
+    let globalRoute: GlobalRoute
     let testingGroups: Set<String>
     let systemProxyOn: Bool
     let canSetSystemProxy: Bool
@@ -24,16 +24,16 @@ struct MenuBarState: Equatable {
     init(core: Core, diagnostics: DiagnosticsExporter) {
         state = core.state
         profileName = URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent
-        trafficLabel = "↓ \(formatBytes(core.downRate))/s   ↑ \(formatBytes(core.upRate))/s   ·   \(core.traffic?.active ?? 0) 个连接"
         otherSystemProxy = core.otherSystemProxy
         isActive = core.isActive
         mode = OutboundMode(rawValue: core.mode) ?? .rule
-        groups = core.groups.filter(\.isSelectable)
+        groups = core.policyGroups
+        globalRoute = core.menuGlobalRoute
         testingGroups = core.testingGroups
         systemProxyOn = core.systemProxyOn
-        canSetSystemProxy = !core.settingSystemProxy && (core.summary.httpListen != nil || core.summary.socksListen != nil)
-        enhancedMode = core.summary.enhancedMode
-        reloading = core.reloading
+        canSetSystemProxy = core.canToggleTakeover && (core.summary.httpListen != nil || core.summary.socksListen != nil)
+        enhancedMode = core.enhancedModeOn
+        reloading = core.reloading || core.takeoverBusy
         displayMode = core.preferences.string(forKey: "menuBarDisplayMode")
             .flatMap(MenuBarDisplayMode.init(rawValue:)) ?? .iconAndSpeed
         showOutboundMode = core.preferences.object(forKey: "menuBarShowOutboundMode") as? Bool ?? true

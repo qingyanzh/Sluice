@@ -255,10 +255,10 @@ fn layer_from_query(q: &HashMap<String, String>) -> Result<Option<Layer>> {
                 Some(serde_json::Value::String(p)) => x.padding = XhttpOpts::parse_padding(p)?,
                 Some(serde_json::Value::Number(n)) => x.padding = XhttpOpts::parse_padding(&n.to_string())?,
                 Some(serde_json::Value::Object(o)) => {
-                    let get = |k: &str| o.get(k).and_then(|v| v.as_u64()).map(|v| v as u32);
-                    if let (Some(a), Some(b)) = (get("from"), get("to")) {
-                        x.padding = (a, b);
-                    }
+                    let get = |k: &str| o.get(k).and_then(|v| v.as_u64())
+                        .ok_or_else(|| anyhow!("xhttp padding {k} must be an unsigned integer"));
+                    let (a, b) = (get("from")?, get("to")?);
+                    x.padding = XhttpOpts::parse_padding(&format!("{a}-{b}"))?;
                 }
                 _ => {}
             }
@@ -271,10 +271,15 @@ fn layer_from_query(q: &HashMap<String, String>) -> Result<Option<Layer>> {
 fn parse_ss(body: &str) -> Result<(Option<String>, ProxyDef)> {
     // SIP002: base64(method:password)@host:port; legacy: base64(method:password@host:port).
     let (main, name) = body.split_once('#').map_or((body, None), |(m, n)| (m, Some(percent_decode(n))));
-    let main = main.split(['?', '/']).next().unwrap_or(main);
-    let expanded = if main.contains('@') { main.to_string() } else { b64_str(main).ok_or_else(|| anyhow!("bad ss link"))? };
-    let l = split_link(&expanded)?;
-    let user = l.user.ok_or_else(|| anyhow!("ss link without credentials"))?;
+    let main = main.split('?').next().unwrap_or(main);
+    let sip002 = main.contains('@');
+    let expanded = if sip002 { main.trim_end_matches('/').to_string() }
+        else { b64_str(main).or_else(|| main.strip_suffix('/').and_then(b64_str)).ok_or_else(|| anyhow!("bad ss link"))? };
+    // Decode legacy credentials separately: base64 '/' and decoded passwords
+    // containing '?' are data, not URI path/query delimiters.
+    let (user, authority) = expanded.rsplit_once('@').ok_or_else(|| anyhow!("ss link without credentials"))?;
+    let user = if sip002 { percent_decode(user) } else { user.to_string() };
+    let l = split_link(authority)?;
     let creds = if user.contains(':') { user } else { b64_str(&user).ok_or_else(|| anyhow!("bad ss credentials"))? };
     let (method, password) = creds.split_once(':').ok_or_else(|| anyhow!("bad ss credentials"))?;
     // SIP002 `?plugin=name;opt=v;flag` (percent-encoded).
@@ -477,7 +482,10 @@ pub fn parse(text: &str) -> (Vec<(String, ProxyDef)>, Vec<String>) {
 }
 
 pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, ProxyDef)>, Vec<String>, Vec<String>) {
-    let local_source = url::Url::parse(source).is_ok_and(|url| url.scheme() == "file" || url.host_str().is_some_and(is_loopback));
+    let local_source = match url::Url::parse(source) {
+        Ok(url) => url.scheme() == "file" || url.host_str().is_some_and(is_loopback),
+        Err(_) => !source.is_empty() && !source.contains("://"),
+    };
     let decoded;
     let text = text.trim_start_matches('\u{feff}');
     let text = if text.contains("://") || text.contains(',') || crate::clash::looks_like(text) || text.trim_start().starts_with("#!MANAGED-CONFIG") || text.lines().any(|l| l.trim().eq_ignore_ascii_case("[Proxy]")) {
@@ -862,7 +870,7 @@ mod tests {
         let lines = surge.strip_prefix("[Proxy]\n").unwrap().to_string();
         for body in [yaml, links, surge, lines] {
             for body in [body.clone(), STANDARD.encode(body)] {
-                for source in ["http://127.0.0.1:16580/clash", "http://127.42.0.2/sub", "http://[::1]/sub", "http://LOCALHOST./sub", "file:///tmp/nodes"] {
+                for source in ["http://127.0.0.1:16580/clash", "http://127.42.0.2/sub", "http://[::1]/sub", "http://LOCALHOST./sub", "/tmp/nodes", "./nodes.yaml", "file:///tmp/nodes"] {
                     let (nodes, skipped, notices) = parse_with_metadata(&body, source);
                     assert!(skipped.is_empty(), "{source}: {skipped:?}");
                     assert_eq!(nodes.iter().map(|n| n.0.as_str()).collect::<Vec<_>>(), real, "{source}");
@@ -1318,7 +1326,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Known bug: parse_ss truncates legacy standard base64 at '/' before decoding"]
     fn legacy_shadowsocks_base64_can_contain_slashes() {
         let encoded = STANDARD.encode("aes-128-gcm:pa?@h:8388");
         assert!(encoded.contains('/'));
@@ -1329,7 +1336,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Known bug: XHTTP object padding bypasses range validation and truncates u64 to u32"]
     fn xhttp_object_padding_rejects_reversed_and_overflowing_ranges() {
         let accepted: Vec<_> = [
             r#"{"xPaddingBytes":{"from":20,"to":10}}"#,

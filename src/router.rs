@@ -43,6 +43,7 @@ pub struct Router {
     geoip: Option<maxminddb::Reader<Vec<u8>>>,
     asn: Option<maxminddb::Reader<Vec<u8>>>,
     mode: RwLock<Mode>,
+    global_policy: RwLock<Option<String>>,
     mitm: Option<Arc<crate::mitm::Mitm>>,
     rewrites: Arc<crate::rewrite::Rewrites>,
 }
@@ -243,6 +244,7 @@ impl Router {
             selected: RwLock::new(selected),
             latency: RwLock::new(HashMap::new()),
             mode: RwLock::new(Mode::Rule),
+            global_policy: RwLock::new(None),
             geoip,
             asn,
             mitm: crate::mitm::Mitm::new(&cfg.mitm)?.map(Arc::new),
@@ -401,6 +403,27 @@ impl Router {
         *self.mode.write().unwrap() = mode;
     }
 
+    pub fn global_policy(&self) -> String {
+        self.global_policy.read().unwrap().clone().unwrap_or_else(||
+            self.rules.iter().find(|r| matches!(r.matcher, Matcher::Final))
+                .map_or_else(|| "DIRECT".to_string(), |r| r.policy.clone()))
+    }
+
+    pub fn global_options(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.outbounds.keys().filter(|n| n.as_str() != "REJECT").cloned().collect();
+        if let Some(rule) = self.rules.iter().find(|r| matches!(r.matcher, Matcher::Final)) {
+            if !names.contains(&rule.policy) { names.push(rule.policy.clone()); }
+        }
+        names.sort();
+        names
+    }
+
+    pub fn select_global(&self, name: &str) -> Result<()> {
+        if !self.global_options().iter().any(|option| option == name) { bail!("unknown global outbound {name:?}"); }
+        *self.global_policy.write().unwrap() = Some(name.to_string());
+        Ok(())
+    }
+
     pub async fn decide(&self, target: &Target) -> Result<Decision> {
         self.decide_with(target, &ConnInfo::default()).await
     }
@@ -413,11 +436,7 @@ impl Router {
                 return Ok(Decision { rule: "DIRECT-MODE".into(), policy: "DIRECT".into(), outbound: "DIRECT".into(), process: None, traffic: Default::default() })
             }
             Mode::Global => {
-                let policy = self
-                    .rules
-                    .iter()
-                    .find(|r| matches!(r.matcher, Matcher::Final))
-                    .map_or("DIRECT".to_string(), |r| r.policy.clone());
+                let policy = self.global_policy();
                 return Ok(Decision { rule: "GLOBAL-MODE".into(), outbound: self.resolve(&policy)?, policy, process: None, traffic: Default::default() });
             }
             Mode::Rule => {}
@@ -737,7 +756,7 @@ impl Router {
     pub fn required_groups(&self) -> std::collections::HashSet<String> {
         let mut pending: Vec<String> = match self.mode() {
             Mode::Direct => Vec::new(),
-            Mode::Global => self.rules.iter().find(|r| matches!(r.matcher, Matcher::Final)).map(|r| vec![r.policy.clone()]).unwrap_or_default(),
+            Mode::Global => vec![self.global_policy()],
             Mode::Rule => self.rules.iter().map(|r| r.policy.clone()).collect(),
         };
         let selected = self.selected.read().unwrap();
@@ -783,6 +802,7 @@ impl Router {
     /// replaced, wherever the same group and option still exist.
     pub fn inherit_state(&self, old: &Router) {
         self.set_mode(old.mode());
+        if let Some(global) = old.global_policy.read().unwrap().as_deref() { let _ = self.select_global(global); }
         let old_selected = old.selected.read().unwrap().clone();
         let mut selected = self.selected.write().unwrap();
         for g in self.groups.iter().filter(|g| g.kind != GroupKind::LoadBalance) {
@@ -961,6 +981,34 @@ FINAL,DIRECT
         assert_eq!(new.mode(), Mode::Global);
         r.set_mode(Mode::Rule);
         assert_eq!(decide(&r, "exact.com").await.1, "REJECT");
+    }
+
+    #[tokio::test]
+    async fn global_choice_is_independent_of_rule_groups_and_survives_valid_reload() {
+        let r = router(&CONF.replace("FINAL,DIRECT", "FINAL,Proxy"));
+        assert_eq!(r.global_options(), vec!["A", "DIRECT", "Proxy"]);
+        r.select_global("DIRECT").unwrap();
+        r.set_mode(Mode::Global);
+        assert_eq!(decide(&r, "google.com").await.1, "DIRECT");
+        assert_eq!(r.groups().iter().find(|g| g.name == "Proxy").unwrap().selected, "A");
+        let new = router(CONF);
+        new.inherit_state(&r);
+        assert_eq!(new.global_policy(), "DIRECT");
+        r.set_mode(Mode::Rule);
+        assert_eq!(decide(&r, "google.com").await.1, "A");
+        assert!(r.select_global("Missing").is_err());
+        assert!(r.select_global("REJECT").is_err());
+        assert_eq!(r.global_policy(), "DIRECT");
+    }
+
+    #[test]
+    fn removed_global_node_falls_back_to_new_final_policy() {
+        let old = router(CONF);
+        old.select_global("A").unwrap();
+        let new = router("[Rule]\nFINAL,DIRECT\n");
+        new.inherit_state(&old);
+        assert_eq!(new.global_policy(), "DIRECT");
+        assert_eq!(new.global_options(), vec!["DIRECT"]);
     }
 
     #[test]

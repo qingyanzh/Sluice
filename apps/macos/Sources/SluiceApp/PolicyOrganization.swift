@@ -27,8 +27,24 @@ struct PolicyOrganization {
     let groups: [PolicyGroup]
     let nodes: [SubscriptionNode]
 
-    var defaultPolicy: String? { document.rules.first(where: { $0.value.isFinal })?.value.policy }
-    var byName: [String: PolicyGroup] { Dictionary(groups.map { ($0.group, $0) }, uniquingKeysWith: { first, _ in first }) }
+    let defaultPolicy: String?
+    let byName: [String: PolicyGroup]
+    private let rulesByPolicy: [String: [StructuredConfig.Rule]]
+    private let parentsByPolicy: [String: [String]]
+    private let legacySources: Set<String>
+
+    init(document: StructuredConfig, groups: [PolicyGroup], nodes: [SubscriptionNode]) {
+        self.document = document; self.groups = groups; self.nodes = nodes
+        defaultPolicy = document.rules.first(where: { $0.value.isFinal })?.value.policy
+        byName = Dictionary(groups.map { ($0.group, $0) }, uniquingKeysWith: { first, _ in first })
+        rulesByPolicy = Dictionary(grouping: document.rules.map(\.value), by: \.policy)
+        var parents: [String: [String]] = [:]
+        for group in groups {
+            for name in Set(group.options.map(\.name)) { parents[name, default: []].append(group.group) }
+        }
+        parentsByPolicy = parents
+        legacySources = Set(document.groups.filter { $0.value.parameter("policy-path") != nil }.map { $0.value.name })
+    }
 
     // MARK: Source
 
@@ -37,8 +53,7 @@ struct PolicyOrganization {
     /// - a group with `policy-path`: a legacy group that is its own source.
     func source(of name: String) -> String? {
         if let imported = Self.importedSource(of: name) { return imported }
-        let legacy = document.groups.first { $0.value.name == name && $0.value.parameter("policy-path") != nil }
-        return legacy?.value.name
+        return legacySources.contains(name) ? name : nil
     }
 
     static func importedSource(of name: String) -> String? {
@@ -75,8 +90,8 @@ struct PolicyOrganization {
 
     // MARK: Usage
 
-    func ruleReferences(to name: String) -> [StructuredConfig.Rule] { document.rules.map(\.value).filter { $0.policy == name } }
-    func parentReferences(to name: String) -> [String] { groups.filter { $0.options.contains { $0.name == name } }.map(\.group) }
+    func ruleReferences(to name: String) -> [StructuredConfig.Rule] { rulesByPolicy[name] ?? [] }
+    func parentReferences(to name: String) -> [String] { parentsByPolicy[name] ?? [] }
 
     /// e.g. "默认出口 · 规则引用 2 · 组引用 1", or "未引用".
     func usage(of name: String) -> String {

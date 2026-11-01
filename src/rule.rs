@@ -293,7 +293,7 @@ impl Matcher {
                 };
                 Matcher::SrcIp { cidr, raw: value.to_string() }
             }
-            "PROTOCOL" => Matcher::Protocol(Proto::parse(value)?),
+            "PROTOCOL" | "NETWORK" => Matcher::Protocol(Proto::parse(value)?),
             "PROCESS-NAME" => Matcher::ProcessName(value.to_string()),
             "URL-REGEX" => Matcher::UrlRegex(regex::Regex::new(value).map_err(|e| anyhow!("bad URL-REGEX: {e}"))?),
             "AND" | "OR" | "NOT" => {

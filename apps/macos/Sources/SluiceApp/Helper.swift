@@ -36,15 +36,15 @@ enum HelperStatus: Equatable {
         case .notInstalled: "安装辅助程序"
         case .needsApproval: "打开系统设置"
         case .ready: "刷新状态"
-        case .failed: "重试"
+        case .failed: "修复辅助程序"
         }
     }
 
     var detail: String {
         switch self {
-        case .notInstalled: "安装后可由辅助程序启动增强模式，减少重复的管理员授权。"
+        case .notInstalled: "系统代理与增强模式共用辅助程序。首次批准后，切换模式无需重复输入管理员密码。"
         case .needsApproval: "请在系统设置 › 通用 › 登录项与扩展中允许 Sluice 在后台运行，然后返回此处。"
-        case .ready: "辅助程序已获授权。开启增强模式后，可接管不遵循系统代理的应用。"
+        case .ready: "辅助程序已获授权，可切换系统代理和增强模式，无需重复输入密码。"
         case .failed(let message): message
         }
     }
@@ -53,29 +53,62 @@ enum HelperStatus: Equatable {
 @MainActor
 final class HelperSettings: ObservableObject {
     @Published private(set) var status = HelperStatus.resolve(bundled: HelperClient.bundled, status: HelperClient.service.status)
+    @Published private(set) var busy = false
     private var registrationError: String?
 
     func refresh() {
-        status = .resolve(bundled: HelperClient.bundled, status: HelperClient.service.status, error: registrationError)
-        if status == .ready || status == .needsApproval { registrationError = nil }
+        guard !busy else { return }
+        busy = true
+        Task { defer { busy = false }; await updateHealth() }
+    }
+
+    private func updateHealth() async {
+        status = CompatibilityHelper.installed ? .ready : .resolve(bundled: HelperClient.bundled, status: HelperClient.service.status, error: registrationError)
+        guard status == .ready else { return }
+        registrationError = nil
+        do { try await HelperClient.checkReady() }
+        catch { status = .failed("辅助程序已注册，但无法连接或启动。\n\(error.localizedDescription)") }
+    }
+
+    func uninstallCompatibility() {
+        guard !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do { try await CompatibilityHelper.uninstall(); registrationError = nil; await updateHealth() }
+            catch { status = .failed(error.localizedDescription) }
+        }
     }
 
     func performAction() {
+        guard !busy else { return }
         switch status {
-        case .needsApproval:
-            SMAppService.openSystemSettingsLoginItems()
-        case .ready:
-            refresh()
+        case .needsApproval: SMAppService.openSystemSettingsLoginItems()
+        case .ready: refresh()
         case .notInstalled, .failed:
-            registrationError = nil
-            if case .unavailable(let message) = HelperClient.prepare() { registrationError = message }
-            refresh()
+            let repair: Bool
+            if case .failed = status { repair = true } else { repair = false }
+            busy = true
+            Task {
+                defer { busy = false }
+                registrationError = nil
+                do {
+                    if CompatibilityHelper.needed || CompatibilityHelper.installed { try await CompatibilityHelper.install() }
+                    else if repair { try await HelperClient.repairRegistration() }
+                    else { try HelperClient.requireReady() }
+                    await updateHealth()
+                } catch {
+                    registrationError = error.localizedDescription
+                    status = HelperStatus.resolve(bundled: HelperClient.bundled, status: HelperClient.service.status)
+                    if status != .needsApproval { status = .failed(error.localizedDescription) }
+                }
+            }
         }
     }
 }
 
 /// Client for the privileged helper daemon that runs the core as root (docs/helper.md).
-/// Enhanced mode falls back to the administrator prompt whenever the helper isn't usable.
+/// One approved daemon handles both enhanced mode and system proxy changes.
 enum HelperClient {
     enum Readiness: Equatable {
         case ready
@@ -103,6 +136,8 @@ enum HelperClient {
     /// Registers the daemon on first use; macOS then asks the user to approve it.
     static func prepare() -> Readiness {
         guard bundled else { return .unavailable("not running from Sluice.app") }
+        if CompatibilityHelper.installed { return .ready }
+        if CompatibilityHelper.needed { return .unavailable("请安装兼容辅助程序。首次安装需要一次管理员授权，之后切换无需重复输入密码。") }
         switch service.status {
         case .enabled: return .ready
         case .requiresApproval: return .needsApproval
@@ -116,6 +151,77 @@ enum HelperClient {
             default: return .unavailable("辅助程序注册后仍不可用，请重试或重新安装 Sluice.app。")
             }
         }
+    }
+
+    @MainActor static func requireReady() throws {
+        switch prepare() {
+        case .ready: return
+        case .needsApproval:
+            SMAppService.openSystemSettingsLoginItems()
+            throw APIError(message: "请在系统设置 › 通用 › 登录项与扩展中批准 Sluice 辅助程序，然后重试。批准后无需每次输入密码。")
+        case .unavailable(let message):
+            throw APIError(message: "辅助程序不可用：\(message)。请从已安装的 Sluice.app 运行，并在设置中修复辅助程序。")
+        }
+    }
+
+    @MainActor private static var compatibilityInstallAttempted = false
+    @MainActor static func ensureReady() async throws {
+        guard bundled else { throw APIError(message: "请从已安装的 Sluice.app 运行。") }
+        if CompatibilityHelper.needed || CompatibilityHelper.installed {
+            if CompatibilityHelper.installed || service.status == .enabled {
+                do { try await checkReady(); return } catch {}
+            }
+            guard !compatibilityInstallAttempted else {
+                throw APIError(message: "兼容辅助程序安装未完成或仍不可用，请在设置的「代理辅助程序」中点击修复。")
+            }
+            compatibilityInstallAttempted = true
+            try await CompatibilityHelper.install()
+            return
+        }
+        try requireReady()
+        try await HelperRecovery.ensure(check: checkReady, repair: repairRegistration)
+    }
+
+    @MainActor static func repairRegistration() async throws {
+        guard bundled else { throw APIError(message: "请从已安装的 Sluice.app 修复辅助程序。") }
+        guard !Bundle.main.bundleURL.path.hasPrefix("/Volumes/") else { throw APIError(message: "请先将 Sluice 安装到应用程序文件夹，再修复辅助程序。") }
+        if CompatibilityHelper.installed { try await CompatibilityHelper.install(); return }
+        try await unregisterManagedService()
+        try requireReady()
+    }
+
+    @MainActor static func unregisterManagedService() async throws {
+        resetConnection()
+        if service.status == .enabled || service.status == .requiresApproval {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let once = Once()
+                DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
+                    once.run { continuation.resume(throwing: APIError(message: "注销旧辅助程序超时，请重新打开应用后重试。")) }
+                }
+                service.unregister { error in
+                    once.run {
+                        if let error { continuation.resume(throwing: error) }
+                        else { continuation.resume() }
+                    }
+                }
+            }
+        }
+    }
+
+    static func checkReady() async throws {
+        let (version, uid): (String, Int32) = try await call(timeout: 3) { p, done in p.hello { done(($0, $1)) } }
+        guard version == SluiceHelperInfo.version else {
+            throw APIError(message: "后台辅助程序版本过旧，请在系统设置中关闭再开启 Sluice 后台项，然后重试。")
+        }
+        guard uid == 0 else { throw APIError(message: "辅助程序未以管理员权限运行，请重新安装辅助程序。") }
+    }
+
+    static func setSystemProxy(enabled: Bool, http: (String, Int)?, socks: (String, Int)?) async throws {
+        let error: String? = try await call(timeout: 30) { p, done in
+            p.setSystemProxy(enabled: enabled, httpHost: http?.0 ?? "", httpPort: http?.1 ?? 0,
+                             socksHost: socks?.0 ?? "", socksPort: socks?.1 ?? 0, reply: done)
+        }
+        if let error { throw APIError(message: error) }
     }
 
     /// Command-line entry used by tests and CI (`Sluice --helper <cmd>`); returns the exit status.
@@ -142,8 +248,15 @@ enum HelperClient {
                 sema.signal()
             }
             sema.wait()
+        case "verify":
+            Task.detached {
+                do { try await HelperLiveCheck.run() }
+                catch { print("error: \(error.localizedDescription)"); status = 1 }
+                sema.signal()
+            }
+            sema.wait()
         default:
-            print("usage: Sluice --helper status|register|unregister|hello")
+            print("usage: Sluice --helper status|register|unregister|hello|verify")
             status = 2
         }
         return status
@@ -170,6 +283,14 @@ enum HelperClient {
 
     private static let connectionLock = NSLock()
     private static var connection: NSXPCConnection?
+
+    private static func resetConnection() {
+        connectionLock.lock()
+        let stale = connection
+        connection = nil
+        connectionLock.unlock()
+        stale?.invalidate()
+    }
 
     private static func liveConnection() -> NSXPCConnection {
         connectionLock.lock()

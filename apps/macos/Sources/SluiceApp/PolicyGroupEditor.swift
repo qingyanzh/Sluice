@@ -42,17 +42,19 @@ struct GroupConfigSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             header.padding(24)
             Divider()
-            HStack(spacing: 0) {
-                library.frame(width: 320)
-                Divider()
-                members.frame(maxWidth: .infinity)
+            GeometryReader { geometry in
+                HStack(spacing: 0) {
+                    library.frame(width: max(260, geometry.size.width * 0.42))
+                    Divider()
+                    members.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
-            .frame(height: 400)
+            .frame(minHeight: 260, maxHeight: .infinity)
             Divider()
             footer.padding(.horizontal, 24).padding(.vertical, 16)
         }
         .font(DS.label)
-        .frame(width: 760)
+        .resizableSheet(width: 820, minWidth: 720, minHeight: 560, idealHeight: 680)
         .disabled(saving).interactiveDismissDisabled(saving)
         .onChange(of: group) { error = nil }
         .task { await refreshNodes() }

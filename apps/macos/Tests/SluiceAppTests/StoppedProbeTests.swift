@@ -73,8 +73,8 @@ final class StoppedProbeTests: XCTestCase {
         XCTAssertEqual(core.nodeLatencies["HK"], 123)
         XCTAssertEqual(core.nodeLatencies["@Legacy/HK"], 123)
         core.testAll()
-        XCTAssertFalse(core.testingGroups.isEmpty)
-        try await wait { core.testingGroups.isEmpty }
+        XCTAssertTrue(core.isMeasuringLatency)
+        try await wait { !core.isMeasuringLatency }
         XCTAssertEqual(core.state, .stopped)
         XCTAssertFalse(core.isActive)
     }

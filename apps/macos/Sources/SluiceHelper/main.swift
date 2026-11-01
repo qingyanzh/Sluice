@@ -47,6 +47,7 @@ func executablePath(of pid: pid_t) -> String? {
 
 final class CoreRunner: NSObject, SluiceHelperProtocol {
     private let queue = DispatchQueue(label: "core")
+    private let proxyQueue = DispatchQueue(label: "system-proxy")
     private var process: Process?
     private var appWatch: ProcessWatch?
     private var owner: UUID?
@@ -58,6 +59,17 @@ final class CoreRunner: NSObject, SluiceHelperProtocol {
 
     func status(reply: @escaping (Int32) -> Void) {
         queue.async { reply(self.process.flatMap { $0.isRunning ? $0.processIdentifier : nil } ?? 0) }
+    }
+
+    func setSystemProxy(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int,
+                        reply: @escaping (String?) -> Void) {
+        proxyQueue.async {
+            do {
+                try HelperSystemProxy.apply(enabled: enabled, httpHost: httpHost, httpPort: httpPort,
+                                            socksHost: socksHost, socksPort: socksPort)
+                reply(nil)
+            } catch { reply(error.localizedDescription) }
+        }
     }
 
     func start(config: String, appPID: Int32, reply: @escaping (Int32, String, String?) -> Void) {
@@ -177,6 +189,11 @@ final class ClientSession: NSObject, SluiceHelperProtocol {
     func hello(reply: @escaping (String, Int32) -> Void) { runner.hello(reply: reply) }
     func status(reply: @escaping (Int32) -> Void) { runner.status(reply: reply) }
     func stop(reply: @escaping (String?) -> Void) { runner.stop(reply: reply) }
+    func setSystemProxy(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int,
+                        reply: @escaping (String?) -> Void) {
+        runner.setSystemProxy(enabled: enabled, httpHost: httpHost, httpPort: httpPort,
+                              socksHost: socksHost, socksPort: socksPort, reply: reply)
+    }
     func start(config: String, appPID: Int32, reply: @escaping (Int32, String, String?) -> Void) {
         // CLI can explicitly watch a separate test process; normal apps own the XPC lease.
         runner.startOwned(config: config, appPID: appPID, owner: appPID == pid ? id : nil, reply: reply)
@@ -188,7 +205,12 @@ final class Listener: NSObject, NSXPCListenerDelegate {
     let teamID = ownTeamID()
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection c: NSXPCConnection) -> Bool {
-        if let teamID {
+        if let hash = env["SLUICE_HELPER_CLIENT_CDHASH"] {
+            guard let requirement = SluiceHelperInfo.pinnedRequirement(hash) else { return false }
+            // Compatibility installs pin the exact app build using a kernel-backed
+            // per-message requirement, rather than trusting a writable app path.
+            c.setCodeSigningRequirement(requirement)
+        } else if let teamID {
             // Signed build: the kernel-backed check on every message, immune to PID reuse.
             c.setCodeSigningRequirement(
                 "anchor apple generic and identifier \"dev.sluice.Sluice\" and certificate leaf[subject.OU] = \"\(teamID)\"")

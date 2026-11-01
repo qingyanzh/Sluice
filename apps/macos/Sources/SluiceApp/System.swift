@@ -6,20 +6,33 @@ func shellQuote(_ s: String) -> String {
 }
 
 /// Runs a command and returns (status, combined output).
-func runTool(_ path: String, _ args: [String]) async -> (Int32, String) {
+func runTool(_ path: String, _ args: [String], environment: [String: String] = [:], timeout: TimeInterval? = nil) async -> (Int32, String) {
     await Task.detached(priority: .utility) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
+        p.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = pipe
         do {
             try p.run()
+            let expiry = ToolExpiry()
+            let watchdog = DispatchWorkItem {
+                guard p.isRunning else { return }
+                expiry.mark()
+                p.terminate()
+                DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+                    if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+                }
+            }
+            if let timeout { DispatchQueue.global().asyncAfter(deadline: .now() + max(0.1, timeout), execute: watchdog) }
+            defer { watchdog.cancel() }
             // Drain while the child is running; waiting for termination first can
             // deadlock once check/diagnostics output fills the pipe buffer.
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
+            if expiry.expired { return (124, "操作超时，已停止配置检查。请检查订阅或规则集是否可访问后重试。") }
             return (p.terminationStatus, String(decoding: data, as: UTF8.self))
         } catch {
             return (Int32(-1), error.localizedDescription)
@@ -27,10 +40,17 @@ func runTool(_ path: String, _ args: [String]) async -> (Int32, String) {
     }.value
 }
 
+private final class ToolExpiry: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func mark() { lock.lock(); value = true; lock.unlock() }
+    var expired: Bool { lock.lock(); defer { lock.unlock() }; return value }
+}
+
 enum ConfigValidation {
     static func check(binary: URL?, path: String) async -> String? {
         guard let binary else { return "找不到 Sluice 内核，请重新安装应用。" }
-        let (status, output) = await runTool(binary.path, ["check", path])
+        let (status, output) = await runTool(binary.path, ["check", path], timeout: 30)
         guard status != 0 else { return nil }
         let detail = output.trimmingCharacters(in: .whitespacesAndNewlines)
         return detail.isEmpty ? "配置检查失败（退出码 \(status)）。" : detail
@@ -63,11 +83,6 @@ enum SystemProxy {
         var otherProxy: String? {
             otherAddresses.isEmpty ? nil : "其他代理 (\((otherOwners + otherAddresses).joined(separator: ", ")))"
         }
-    }
-
-    static func services() async -> [String] {
-        let (_, out) = await runTool("/usr/sbin/networksetup", ["-listallnetworkservices"])
-        return out.split(separator: "\n").dropFirst().map(String.init).filter { !$0.hasPrefix("*") && !$0.isEmpty }
     }
 
     static func status(http: String?, socks: String?, coreRunning: Bool) async -> Status {
@@ -110,25 +125,11 @@ enum SystemProxy {
     }
 
     /// Points (or stops pointing) every network service's HTTP, HTTPS and SOCKS proxy at Sluice.
-    static func set(enabled: Bool, http: (String, Int)?, socks: (String, Int)?) async throws {
-        var cmds: [String] = []
-        for s in await services() {
-            let q = shellQuote(s)
-            if enabled {
-                if let (host, port) = http {
-                    cmds.append("networksetup -setwebproxy \(q) \(host) \(port)")
-                    cmds.append("networksetup -setsecurewebproxy \(q) \(host) \(port)")
-                }
-                if let (host, port) = socks {
-                    cmds.append("networksetup -setsocksfirewallproxy \(q) \(host) \(port)")
-                }
-            } else {
-                cmds.append("networksetup -setwebproxystate \(q) off")
-                cmds.append("networksetup -setsecurewebproxystate \(q) off")
-                cmds.append("networksetup -setsocksfirewallproxystate \(q) off")
-            }
-        }
-        _ = try await Privileged.run(cmds.joined(separator: " && "))
+    static func set(enabled: Bool, http: (String, Int)?, socks: (String, Int)?,
+                    send: (Bool, (String, Int)?, (String, Int)?) async throws -> Void = { try await HelperClient.setSystemProxy(enabled: $0, http: $1, socks: $2) }) async throws {
+        // The transaction's prepare step has established an authenticated XPC
+        // connection. Committing or rolling back must not re-enter registration.
+        try await send(enabled, http, socks)
     }
 
     /// `127.0.0.1:6252` -> ("127.0.0.1", 6252); a bare port means localhost.

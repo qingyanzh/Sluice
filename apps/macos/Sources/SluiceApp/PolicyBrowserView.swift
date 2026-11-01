@@ -23,18 +23,21 @@ struct PolicyView: View {
     @ObservedObject var draft: ConfigDraft
     @State private var filter = ""
     @State private var text = ""
+    @State private var document = StructuredConfig("")
     @State private var showUnused = false
+    @AppStorage("policy.collapsedGroups.v1") private var collapsedGroups = Data()
+    @State private var searchCollapsed: Set<String> = []
     @State private var editing: PolicyEditRequest?
     @State private var reference: PolicyReferenceRequest?
 
     private var organization: PolicyOrganization {
-        PolicyOrganization(document: StructuredConfig(text), groups: core.policyGroups, nodes: core.catalogNodes)
+        PolicyOrganization(document: document, groups: core.policyGroups, nodes: core.catalogNodes)
     }
     private var activeName: String { core.activeProfileName ?? URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent }
 
     var body: some View {
         let organization = organization
-        let groups = visibleGroups(organization)
+        let groups = visibleGroups()
         let used = groups.filter { organization.usage(of: $0.group) != "未引用" }
         let unused = groups.filter { organization.usage(of: $0.group) == "未引用" }
         ScrollView {
@@ -69,15 +72,17 @@ struct PolicyView: View {
                 }
             }
             .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
+                .pageScrollContent()
         }
         .paneHeader {
             PaneHeader(title: "策略", subtitle: "\(activeName) · \(core.policyGroups.count) 个策略组") {
-                SearchField(prompt: "搜索策略组或节点", text: $filter).frame(width: 200)
+                SearchField(prompt: "搜索策略组或节点", text: $filter, width: 200)
                 TestAllLatencyButton().help("测试当前配置的所有策略组")
                 Button { edit(nil) } label: { Label("新建策略组", systemImage: "plus") }
                     .glassButton(prominent: true).disabled(!core.canChangeProfile)
             }
         }
+        .onChange(of: filter) { searchCollapsed = [] }
         .onAppear(perform: refreshText)
         .task(id: "\(core.configPath)|\(core.state == .running)") {
             refreshText()
@@ -93,7 +98,7 @@ struct PolicyView: View {
         }
     }
 
-    private func visibleGroups(_ organization: PolicyOrganization) -> [PolicyGroup] {
+    private func visibleGroups() -> [PolicyGroup] {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         return core.policyGroups.filter { group in
             query.isEmpty || subscriptionNodeLabel(group.group).localizedCaseInsensitiveContains(query)
@@ -102,17 +107,32 @@ struct PolicyView: View {
     }
 
     private func groupList(_ groups: [PolicyGroup], organization: PolicyOrganization) -> some View {
-        VStack(spacing: DS.gap) {
-            ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+        let collapseState = PolicyGroupCollapseState(data: collapsedGroups)
+        return LazyVStack(spacing: DS.gap) {
+            ForEach(groups) { group in
                 let owned = organization.source(of: group.group) == nil
-                GroupSection(group: group, filter: filter, interactive: true, usage: organization.usage(of: group.group),
+                GroupSection(group: group, expanded: expansion(for: group.group, state: collapseState), filter: filter, interactive: true, usage: organization.usage(of: group.group),
                              onEdit: owned ? { edit(group) } : nil,
                              onCopy: owned ? nil : { copy(group) },
                              onDefault: organization.defaultPolicy != group.group ? { makeDefault(group) } : nil,
                              onRule: { references(group, link: true) }, onReferences: { references(group, link: false) })
-                    .modifier(Entrance(index: index))
             }
         }
+    }
+
+    private func expansion(for name: String, state: PolicyGroupCollapseState) -> Binding<Bool> {
+        Binding(get: {
+            if !filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return !searchCollapsed.contains(name) }
+            return !state.isCollapsed(name, profile: core.configPath)
+        }, set: { expanded in
+            if !filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if expanded { searchCollapsed.remove(name) } else { searchCollapsed.insert(name) }
+            } else {
+                var state = PolicyGroupCollapseState(data: collapsedGroups)
+                state.setCollapsed(!expanded, group: name, profile: core.configPath)
+                collapsedGroups = state.data
+            }
+        })
     }
 
     private var modeControls: some View {
@@ -152,8 +172,9 @@ struct PolicyView: View {
     }
 
     private func refreshText() {
-        text = core.readConfig()
-        draft.refresh(path: core.configPath, disk: text)
+        let fresh = core.readConfig()
+        if text != fresh { text = fresh; document = StructuredConfig(fresh) }
+        draft.refresh(path: core.configPath, disk: fresh)
     }
     private func edit(_ group: PolicyGroup?) {
         let snapshot = core.readConfig()
@@ -223,7 +244,7 @@ private struct PolicyReferencesSheet: View {
                         ForEach(Array(rules.enumerated()), id: \.offset) { _, rule in Text("规则：\(rule.type) \(rule.value)").font(DS.small) }
                         ForEach(parents, id: \.self) { Text("被策略组引用：\(subscriptionNodeLabel($0))").font(DS.small) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(maxHeight: 340)
+                }.frame(minHeight: 180, maxHeight: .infinity)
             }
             SheetFooter(error: error, primary: request.linkRule ? "保存规则" : "完成", enabled: !busy,
                         cancel: { dismiss() }) {
@@ -235,6 +256,6 @@ private struct PolicyReferencesSheet: View {
                     if error == nil { dismiss() }
                 }
             }
-        }.padding(28).frame(width: 560).disabled(busy).interactiveDismissDisabled(busy)
+        }.padding(28).resizableSheet(width: 560, minHeight: 360, idealHeight: 480).disabled(busy).interactiveDismissDisabled(busy)
     }
 }

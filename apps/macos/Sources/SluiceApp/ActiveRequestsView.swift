@@ -3,6 +3,7 @@ import SwiftUI
 struct ActiveRequestsView: View {
     @EnvironmentObject var core: Core
     @State private var filter = ""
+    @State private var selectedApplication: String?
     @State private var kind = RequestsView.OutboundKind.all
     @State private var selection: UInt64?
     @State private var paused = false
@@ -12,7 +13,7 @@ struct ActiveRequestsView: View {
 
     var body: some View {
         let source = paused ? frozen : core.activeConnections
-        let rows = source.sorted(by: ActiveConnection.displayOrder).filter { kind.admits($0.outbound) && $0.matches(filter.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let rows = source.sorted(by: ActiveConnection.displayOrder).filter { kind.admits($0.outbound) && $0.matches(filter.trimmingCharacters(in: .whitespacesAndNewlines)) && ApplicationRequestFilter.admits($0.process, selected: selectedApplication) }
         VStack(spacing: 12) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) { filters; Spacer(minLength: 0); actions }
@@ -53,16 +54,16 @@ struct ActiveRequestsView: View {
                             if rows.isEmpty {
                                 if core.state != .running {
                                     EmptyState(icon: "arrow.up.arrow.down", title: "Sluice 未运行",
-                                               detail: "启动后可查看活动 TCP 连接", action: ("启动 Sluice", { core.requestStart() }))
+                                               detail: "启动后可查看活动 TCP 连接", action: ("开启系统代理", { core.setSystemProxy(true) }))
                                 } else if !core.activeConnectionsLoaded {
                                     if let error = core.activeConnectionsError {
                                         EmptyState(icon: "exclamationmark.triangle", title: "无法读取活动连接", detail: FriendlyError.explain(error).hint ?? "请稍后重试")
                                     } else {
                                         ProgressView("正在加载活动连接…").font(DS.small)
                                     }
-                                } else if !filter.isEmpty || kind != .all {
+                                } else if !filter.isEmpty || kind != .all || selectedApplication != nil {
                                     EmptyState(icon: "magnifyingglass", title: "没有匹配的活动连接", detail: "清除筛选查看全部连接",
-                                               action: ("清除筛选", { filter = ""; kind = .all }))
+                                               action: ("清除筛选", { filter = ""; kind = .all; selectedApplication = nil }))
                                 } else {
                                     EmptyState(icon: "arrow.up.arrow.down", title: "没有活动连接", detail: "连接建立后会显示在这里；UDP 不在此列表中")
                                 }
@@ -100,7 +101,8 @@ struct ActiveRequestsView: View {
         HStack(spacing: 12) {
             GlassSegmented(options: [(RequestsView.OutboundKind.all, "全部", nil), (.proxy, "代理", nil), (.direct, "直连", nil)], selection: $kind)
                 .frame(width: 200)
-            SearchField(prompt: "目标、进程或策略链", text: $filter)
+            ApplicationRequestPicker(processes: (paused ? frozen : core.activeConnections).map(\.process), selection: $selectedApplication)
+            SearchField(prompt: "目标、进程或策略链", text: $filter, width: 200)
         }
     }
 

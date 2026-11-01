@@ -105,6 +105,35 @@ final class CoreProfileTests: XCTestCase {
 
 extension CoreProfileTests {
     @MainActor
+    func testSwitchingRestoresEachProfilesMenuMeasurementsAndOutboundMode() async throws {
+        let core = Core(defaults: defaults, profilesDirectory: directory.appendingPathComponent("profiles"), discoverExisting: false)
+        try core.createProfile(name: "Work", contents: "[Rule]\nFINAL,Proxy\n")
+        let shared = PolicyGroup(group: "Proxy", type: "select", selected: "HK", options: [GroupOption(name: "HK", latencyMs: nil)])
+        core.updateGroups([shared])
+        core.recordMeasurement(NodeTestResult(node: "HK", outbound: "HK", ok: true, connectMs: 1, latencyMs: 123, status: 204, error: nil), for: "HK")
+        core.setMode("global")
+        core.selectGlobal("HK")
+        try await core.switchProfile(to: "Work")
+        XCTAssertTrue(core.policyGroups.isEmpty)
+        XCTAssertNil(core.nodeLatencies["HK"], "Same-named nodes from another profile must not leak into this profile")
+        XCTAssertEqual(core.mode, "rule")
+        core.updateGroups([shared])
+        core.recordMeasurement(NodeTestResult(node: "HK", outbound: "HK", ok: true, connectMs: 1, latencyMs: 456, status: 204, error: nil), for: "HK")
+        core.setMode("direct")
+        try await core.switchProfile(to: "Default")
+        XCTAssertEqual(core.nodeLatencies["HK"], 123)
+        XCTAssertEqual(core.policyGroups.first?.selected, "HK")
+        XCTAssertEqual(core.mode, "global")
+        XCTAssertEqual(core.menuGlobalRoute.selected, "HK")
+        XCTAssertEqual(core.networkLatency, 123)
+        try await core.switchProfile(to: "Work")
+        XCTAssertEqual(core.nodeLatencies["HK"], 456)
+        XCTAssertEqual(core.mode, "direct")
+        core.recordMeasurement(NodeTestResult(node: "DIRECT", outbound: "DIRECT", ok: true, connectMs: 1, latencyMs: 42, status: 204, error: nil), for: "DIRECT")
+        XCTAssertEqual(core.networkLatency, 42)
+    }
+
+    @MainActor
     func testCopyDraftSwitchWritesTargetAndPreservesSourceOnDiskAndRelaunch() async throws {
         let core = makeCore()
         let sourcePath = core.configPath
@@ -150,24 +179,21 @@ extension CoreProfileTests {
     }
 
     @MainActor
-    func testProxySwitchIsOptimisticPreventsOverlapAndRollsBackFailure() async {
-        try? "[General]\nhttp-listen = 127.0.0.1:6252\n".write(to: source, atomically: true, encoding: .utf8)
-        let core = makeCore()
-        await core.applySystemProxy(true, readStatus: { _, _, _ in .init(isSluice: true) }) { on, _, _ in
-            XCTAssertTrue(on)
-            XCTAssertTrue(core.systemProxyOn)
-            XCTAssertTrue(core.settingSystemProxy)
-            await core.applySystemProxy(false) { _, _, _ in XCTFail("Must not overlap") }
-        }
-        XCTAssertTrue(core.systemProxyOn)
-        await core.applySystemProxy(false) { on, _, _ in
-            XCTAssertFalse(on)
-            XCTAssertFalse(core.systemProxyOn, "Banner reacts before networksetup completes")
-            XCTAssertTrue(core.settingSystemProxy)
-            throw APIError(message: "permission denied")
-        }
-        XCTAssertTrue(core.systemProxyOn)
-        XCTAssertFalse(core.settingSystemProxy)
-        XCTAssertEqual(core.lastActionError, "设置系统代理失败：permission denied")
+    func testTakeoverRejectsOverlappingChangesAndReleasesBusyStateOnFailure() async {
+        let core = Core(defaults: defaults, profilesDirectory: directory.appendingPathComponent("profiles"), discoverExisting: false)
+        var writes = 0
+        let actions = TakeoverActions(prepare: {
+            XCTAssertTrue(core.takeoverBusy)
+            let rejected = await core.changeTakeover(to: .enhanced)
+            XCTAssertEqual(rejected, "正在切换代理模式，请稍后再试。")
+            throw APIError(message: "helper unavailable")
+        }, validate: { _ in XCTFail("No validation after failed helper check") },
+        save: { _, _ in writes += 1 }, start: { XCTFail("No startup") }, stop: { XCTFail("No shutdown") }, proxy: { _ in XCTFail("No proxy change") })
+        let error = await core.changeTakeover(to: .system, actions: actions)
+        XCTAssertTrue(error?.contains("helper unavailable") == true)
+        XCTAssertEqual(writes, 0)
+        XCTAssertFalse(core.takeoverBusy)
+        XCTAssertNil(core.takeoverProgress)
+        XCTAssertFalse(core.systemProxyOn)
     }
 }
