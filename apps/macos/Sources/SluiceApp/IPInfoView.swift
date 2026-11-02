@@ -53,21 +53,6 @@ struct LocalIPAddress: Identifiable, Equatable {
     var id: String { interface + address }
     var displayName: String { interfaceName ?? L("网络接口") }
     var family: IPFamily { address.contains(":") ? .ipv6 : .ipv4 }
-    var isPublic: Bool {
-        if family == .ipv6 {
-            var ip = in6_addr()
-            guard address.withCString({ inet_pton(AF_INET6, $0, &ip) }) == 1 else { return false }
-            return withUnsafeBytes(of: ip) { $0[0] & 0xe0 == 0x20 }
-        }
-        let octets = address.split(separator: ".").compactMap { UInt8($0) }
-        guard octets.count == 4 else { return false }
-        return !(octets[0] == 0 || octets[0] == 10 || octets[0] == 127 || octets[0] >= 224
-                 || (octets[0] == 172 && (16...31).contains(octets[1]))
-                 || (octets[0] == 192 && octets[1] == 168)
-                 || (octets[0] == 169 && octets[1] == 254)
-                 || (octets[0] == 100 && (64...127).contains(octets[1]))
-                 || (octets[0] == 198 && (18...19).contains(octets[1])))
-    }
     static func current() -> [Self] {
         // BSD identifiers are not a reliable device type: en0 can be either Wi-Fi
         // or Ethernet. Read the actual interface metadata instead of guessing.
@@ -108,7 +93,6 @@ struct IPInfoContent: View {
     let loading: Set<IPFamily>
     let ipv6Enabled: Bool
     let local: [LocalIPAddress]
-    var localLocations: [String: String] = [:]
     var ipv6Switch: Binding<Bool>? = nil
     var switchingIPv6 = false
     var canSwitchIPv6 = true
@@ -128,14 +112,9 @@ struct IPInfoContent: View {
                                     .help(L("网络接口：\(name)")).frame(minWidth: 80, alignment: .leading)
                                 VStack(alignment: .leading, spacing: 5) {
                                     ForEach(items) { item in
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                                Text(item.family.title).font(DS.caption).foregroundStyle(DS.ink3).frame(width: 38, alignment: .leading)
-                                                Text(item.address).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                                            }
-                                            Text(item.isPublic ? (localLocations[item.address] ?? L("正在查询归属地…")) : L("内网地址"))
-                                                .font(DS.caption).foregroundStyle(DS.ink3).textSelection(.enabled)
-                                                .padding(.leading, 48)
+                                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                            Text(item.family.title).font(DS.caption).foregroundStyle(DS.ink3).frame(width: 38, alignment: .leading)
+                                            Text(item.address).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                                         }
                                     }
                                 }
@@ -188,7 +167,7 @@ private struct IPAddressTile: View {
     var canSwitchIPv6: Bool
     var missingLocalIPv6: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Text(family.title).font(DS.label.weight(.semibold)).foregroundStyle(DS.ink)
                 Spacer(minLength: 8)
@@ -213,8 +192,8 @@ private struct IPAddressTile: View {
                     .font(DS.small).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(16)
         .overlay(RoundedRectangle(cornerRadius: DS.smallRadius).strokeBorder(DS.stroke.opacity(0.7), lineWidth: 1))
     }
 }
@@ -222,7 +201,6 @@ private struct IPAddressTile: View {
 struct IPInfoCard: View {
     @EnvironmentObject var core: Core
     @State private var local: [LocalIPAddress] = []
-    @State private var localLocations: [String: String] = [:]
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
@@ -237,7 +215,7 @@ struct IPInfoCard: View {
                     Task { await core.refreshIPInfo(force: true) }
                 }.glassButton().disabled(core.loadingIPInfo)
             }
-            IPInfoContent(addresses: core.publicIPAddresses, errors: core.ipInfoErrors, loading: core.loadingIPFamilies, ipv6Enabled: core.summary.ipv6Enabled, local: local, localLocations: localLocations,
+            IPInfoContent(addresses: core.publicIPAddresses, errors: core.ipInfoErrors, loading: core.loadingIPFamilies, ipv6Enabled: core.summary.ipv6Enabled, local: local,
                           ipv6Switch: Binding(get: { core.summary.ipv6Enabled }, set: { enabled in
                               Task { if let error = await core.setIPv6(enabled) { core.lastActionError = error } }
                           }), switchingIPv6: core.settingIPv6, canSwitchIPv6: core.canChangeProfile && !core.updatingProxyChain,
@@ -246,32 +224,6 @@ struct IPInfoCard: View {
         .task(id: core.ipInfoRouteKey) { local = LocalIPAddress.current(); await core.refreshIPInfo() }
         .onChange(of: core.summary.ipv6Enabled) { _, _ in
             Task { await core.refreshIPInfo() }
-        }
-        .task(id: local.map(\.id).joined(separator: "|") + (Localization.isEnglish ? "en" : "zh-CN")) {
-            localLocations = [:]
-            let language = Localization.isEnglish ? "en" : "zh-CN"
-            await withTaskGroup(of: (String, String).self) { tasks in
-                for address in Set(local.filter(\.isPublic).map(\.address)) {
-                    tasks.addTask {
-                        do {
-                            let url = URL(string: "https://ipwho.is/\(address)?fields=ip,success,country,country_code,region,city,connection.isp&lang=\(language)")!
-                            let (data, response) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 8))
-                            guard (response as? HTTPURLResponse)?.statusCode == 200,
-                                  var json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                                  json["success"] as? Bool == true, json["ip"] as? String == address else { throw URLError(.badServerResponse) }
-                            json["isp"] = (json["connection"] as? [String: Any])?["isp"]
-                            json["policy"] = "DIRECT"; json["provider"] = "ipwho.is"
-                            let info = try JSONDecoder().decode(PublicIPInfo.self, from: JSONSerialization.data(withJSONObject: json))
-                            let details = [info.location(english: language == "en"), info.isp ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-                            return (address, details.isEmpty ? L("归属地暂不可用") : details)
-                        } catch { return (address, L("归属地暂不可用")) }
-                    }
-                }
-                for await (address, details) in tasks {
-                    guard !Task.isCancelled else { continue }
-                    localLocations[address] = details
-                }
-            }
         }
         .task {
             while !Task.isCancelled {

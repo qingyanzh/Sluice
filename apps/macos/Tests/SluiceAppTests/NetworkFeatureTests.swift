@@ -89,10 +89,7 @@ final class NetworkFeatureTests: XCTestCase {
         XCTAssertNil(unknown.flag)
         XCTAssertEqual(LocalIPAddress(interface: "en0", address: "192.0.2.1").family, .ipv4)
         XCTAssertNotEqual(LocalIPAddress(interface: "en0", address: "192.0.2.1").displayName, "Wi-Fi", "The BSD identifier alone cannot identify Wi-Fi")
-        for address in ["172.20.10.3", "192.168.1.1", "10.0.0.1", "100.64.1.1", "198.18.0.1", "fe80::1", "fd00::1", "::1"] {
-            XCTAssertFalse(LocalIPAddress(interface: "en0", address: address).isPublic, address)
-        }
-        XCTAssertTrue(LocalIPAddress(interface: "en0", address: "240a:42a6:4401:1b18::1").isPublic)
+
     }
 
     @MainActor func testIPDetailsFitNarrowWideAndDarkLayouts() async throws {
@@ -103,8 +100,7 @@ final class NetworkFeatureTests: XCTestCase {
                       LocalIPAddress(interface: "en0", address: ipv6.ip, interfaceName: "Wi-Fi", interfaceSymbol: "wifi")]
         for width: CGFloat in [480, 800, 1160] {
             for dark in [false, true] {
-                let content = IPInfoContent(addresses: [.ipv4: ipv4, .ipv6: ipv6], errors: [:], loading: [], ipv6Enabled: true, local: locals,
-                                            localLocations: [ipv6.ip: "日本 · 东京 · Example Network"])
+                let content = IPInfoContent(addresses: [.ipv4: ipv4, .ipv6: ipv6], errors: [:], loading: [], ipv6Enabled: true, local: locals)
                     .padding(20).background(DS.page).environment(\.colorScheme, dark ? .dark : .light)
                 let controller = NSHostingController(rootView: content)
                 let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: 620), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
