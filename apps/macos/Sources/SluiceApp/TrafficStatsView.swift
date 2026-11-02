@@ -96,7 +96,7 @@ struct TrafficStatsView: View {
     private var rateLegend: some View {
         HStack(spacing: 24) {
             SampleRateLabel(title: "下载", icon: "arrow.down", sample: samples.last, upload: false)
-                .foregroundStyle(DS.ink2)
+                .foregroundStyle(DS.accent)
             SampleRateLabel(title: "上传", icon: "arrow.up", sample: samples.last, upload: true)
                 .foregroundStyle(DS.ink2)
         }.font(DS.small.monospacedDigit())
@@ -107,15 +107,18 @@ struct TrafficStatsView: View {
         let end = samples.last?.time ?? Date()
         let peak = samples.map { max($0.up, $0.down) }.max() ?? 0
         return Chart(samples) { sample in
+            AreaMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.down),
+                     series: .value("方向", "下载"))
+                .foregroundStyle(DS.accentWash).interpolationMethod(.monotone)
             LineMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.down),
                      series: .value("方向", "下载"))
-                .foregroundStyle(DS.ink2).lineStyle(StrokeStyle(lineWidth: 1.5))
+                .foregroundStyle(DS.accent).lineStyle(StrokeStyle(lineWidth: 1.5)).interpolationMethod(.monotone)
             LineMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.up),
                      series: .value("方向", "上传"))
-                .foregroundStyle(DS.ink2).lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                .foregroundStyle(DS.ink2.opacity(0.8)).lineStyle(StrokeStyle(lineWidth: 1)).interpolationMethod(.monotone)
             if samples.count == 1 {
                 PointMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.down))
-                    .foregroundStyle(DS.ink2)
+                    .foregroundStyle(DS.accent)
                 PointMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.up))
                     .foregroundStyle(DS.ink2)
             }
@@ -164,6 +167,7 @@ struct TrafficStatsView: View {
             }.width(min: 90, ideal: 130)
             TableColumn("下载") { row in
                 Text(formatBytes(Double(row.down))).font(DS.label.monospacedDigit())
+                    .foregroundStyle(DS.accent)
             }.width(min: 90, ideal: 130)
         }
         .frame(height: CGFloat(min(totals.count, 8)) * 30 + 32)

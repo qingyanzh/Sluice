@@ -154,7 +154,7 @@ enum LogSeverity {
     var tint: NSColor? {
         switch self {
         case .normal: nil
-        case .warning: .systemYellow
+        case .warning: DS.warningColor
         case .error: .systemRed
         }
     }

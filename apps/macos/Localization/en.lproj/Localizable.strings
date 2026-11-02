@@ -732,6 +732,9 @@
 "草稿已更新，请关闭后重新编辑" = "The draft changed; close and edit again";
 "菜单栏" = "Menu Bar";
 "菜单栏显示" = "Menu Bar Display";
+"快捷访问" = "Quick Access";
+"显示设置" = "Display Settings";
+"维护" = "Maintenance";
 "被策略组引用：%@" = "Used by group: %@";
 "规则" = "Rules";
 "规则 (%@ / %@)" = "Rules (%@ / %@)";

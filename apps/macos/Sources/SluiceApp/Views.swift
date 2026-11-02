@@ -626,7 +626,7 @@ enum DS {
     //   accent     #2F5BD3    #6C9BFF   action, selection, current page, proxy traffic
     //   solid      #2F5BD3    #3D6FE0   accent fills under white text
     //   ok         #2E8A63    #5BC795   working, direct
-    //   warn       #E07B00    #FFB14A   attention: a clean orange, never brown
+    //   warn       #B86E00    #F5AA32   amber warning, readable on light and dark surfaces
     //   fail       #C24A52    #F07A80   failure, reject
     //   info       #1F7F99    #5CC6DB   informational, distinct from the accent
     //
@@ -661,7 +661,12 @@ enum DS {
     /// traffic; green is confirmed working or direct; orange is attention; red is failure
     /// or reject; grey is off, unconfigured or no data.
     static let ok = dynamic(light: hex(0x2E8A63), dark: hex(0x5BC795))
-    static let warn = dynamic(light: hex(0xE07B00), dark: hex(0xFFB14A))
+    static let warningColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 245 / 255, green: 170 / 255, blue: 50 / 255, alpha: 1)
+            : NSColor(srgbRed: 184 / 255, green: 110 / 255, blue: 0, alpha: 1)
+    }
+    static let warn = Color(nsColor: warningColor)
     static let fail = dynamic(light: hex(0xC24A52), dark: hex(0xF07A80))
     static let off = ink2
     /// Inset fills: one quiet well for tiles and fields, one stronger for hover and pressed.
@@ -1274,7 +1279,7 @@ struct MenuBarSettingsCard: View {
             SettingsRow(icon: "menubar.rectangle", title: "显示内容", detail: "选择顶部状态栏显示的内容") {
                 Picker("菜单栏显示", selection: $displayMode) {
                     ForEach(MenuBarDisplayMode.allCases) { Text($0.title).tag($0) }
-                }.labelsHidden().frame(width: 220)
+                }.labelsHidden().controlSize(.large).frame(width: 220)
             }
             Divider().padding(.leading, 64)
             SettingsRow(icon: "arrow.triangle.branch", title: "出站模式", detail: "显示当前的出站模式") {
