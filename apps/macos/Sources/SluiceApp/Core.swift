@@ -180,37 +180,47 @@ final class Core: ObservableObject {
     @Published private(set) var loadingIPFamilies: Set<IPFamily> = []
     @Published private(set) var ipInfoErrors: [IPFamily: String] = [:]
     var loadingIPInfo: Bool { !loadingIPFamilies.isEmpty }
-    private var ipInfoGeneration = UUID()
+    private var ipInfoGenerations: [IPFamily: UUID] = [:]
     private var ipInfoLoadedKey = ""
     private var ipInfoLoadedAt: [IPFamily: Date] = [:]
     var ipInfoRouteKey: String {
-        [configPath, state == .running ? "running" : "stopped", mode, currentPolicyReference, summary.ipv6Enabled ? "ipv6" : "ipv4",
+        [configPath, state == .running ? "running" : "stopped", mode, currentPolicyReference,
          Localization.isEnglish ? "en" : "zh-CN",
          policyGroups.map { $0.group + "=" + $0.selected }.joined(separator: "|")].joined(separator: "\n")
     }
-    func refreshIPInfo(force: Bool = false) async {
+    func refreshIPInfo(force: Bool = false, lookup: (@Sendable (IPFamily) async throws -> PublicIPInfo)? = nil) async {
         guard attachment == nil || state == .running else { return }
         let key = ipInfoRouteKey
-        if !force, key == ipInfoLoadedKey, loadingIPInfo { return }
-        if key != ipInfoLoadedKey { publicIPAddresses = [:]; ipInfoErrors = [:]; ipInfoLoadedAt = [:] }
+        if key != ipInfoLoadedKey {
+            publicIPAddresses = [:]; ipInfoErrors = [:]; ipInfoLoadedAt = [:]
+            ipInfoGenerations = [:]; loadingIPFamilies = []
+        }
+        ipInfoLoadedKey = key
+        if !summary.ipv6Enabled {
+            publicIPAddresses[.ipv6] = nil; ipInfoErrors[.ipv6] = nil; ipInfoLoadedAt[.ipv6] = nil
+            ipInfoGenerations[.ipv6] = nil; loadingIPFamilies.remove(.ipv6)
+        }
         let families = IPFamily.allCases.filter { family in
-            (family != .ipv6 || summary.ipv6Enabled) && (force || IPLookupFreshness.needsRefresh(last: ipInfoLoadedAt[family], failed: ipInfoErrors[family] != nil))
+            (family != .ipv6 || summary.ipv6Enabled) && (force || (!loadingIPFamilies.contains(family) && IPLookupFreshness.needsRefresh(last: ipInfoLoadedAt[family], failed: ipInfoErrors[family] != nil)))
         }
         guard !families.isEmpty else { return }
         let generation = UUID()
-        ipInfoGeneration = generation
-        ipInfoLoadedKey = key
-        loadingIPFamilies = Set(families)
+        for family in families { ipInfoGenerations[family] = generation; loadingIPFamilies.insert(family) }
         let api = state == .running ? self.api : nil, binary = coreBinary
         let policy = state == .running ? currentPolicyReference : "DIRECT", language = Localization.isEnglish ? "en" : "zh-CN"
         let allowDirectFallback = attachment == nil
-        defer { if ipInfoGeneration == generation { loadingIPFamilies = [] } }
+        defer {
+            for family in families where ipInfoGenerations[family] == generation {
+                ipInfoGenerations[family] = nil; loadingIPFamilies.remove(family)
+            }
+        }
         await withTaskGroup(of: (IPFamily, PublicIPInfo?, String?).self) { tasks in
             for family in families {
                 tasks.addTask {
                     do {
                         let info: PublicIPInfo
-                        if let api {
+                        if let lookup { info = try await lookup(family) }
+                        else if let api {
                             do { info = try await api.ipInfo(policy: policy, family: family, language: language) }
                             catch {
                                 // An older helper can still be running after an app update.
@@ -225,7 +235,8 @@ final class Core: ObservableObject {
                 }
             }
             for await (family, info, error) in tasks {
-                guard generation == ipInfoGeneration, ipInfoRouteKey == key, !Task.isCancelled else { continue }
+                guard generation == ipInfoGenerations[family], ipInfoRouteKey == key, !Task.isCancelled,
+                      family != .ipv6 || summary.ipv6Enabled else { continue }
                 if let info { publicIPAddresses[family] = info }
                 ipInfoErrors[family] = error
                 ipInfoLoadedAt[family] = Date()
@@ -1366,6 +1377,7 @@ final class Core: ObservableObject {
         }
     }
     var networkLatency: Int? { latencyLookup.latency(currentPolicyReference) }
+    var currentOutboundReference: String { latencyLookup.leaf(currentPolicyReference) ?? currentPolicyReference }
 
     func savePresentation() {
         if presentations.count >= 16, presentations[configPath] == nil { presentations.removeValue(forKey: presentations.keys.sorted().first!) }

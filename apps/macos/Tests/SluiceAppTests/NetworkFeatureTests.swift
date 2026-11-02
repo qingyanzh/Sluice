@@ -3,6 +3,47 @@ import SwiftUI
 @testable import SluiceApp
 
 final class NetworkFeatureTests: XCTestCase {
+    @MainActor func testIPv6TogglePreservesIPv4CacheAndOnlyLooksUpIPv6WhenEnabled() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("base.conf")
+        let text = "[General]\nipv6=true\n[Rule]\nFINAL,DIRECT\n"
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        let suite = "IPToggleTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(file.path, forKey: "configPath")
+        let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
+        actor Lookups {
+            var calls: [IPFamily] = []
+            func fetch(_ family: IPFamily) throws -> PublicIPInfo {
+                calls.append(family)
+                let ip = family == .ipv4 ? "192.0.2.1" : "2001:db8::1"
+                return try JSONDecoder().decode(PublicIPInfo.self, from: Data("{\"ip\":\"\(ip)\",\"policy\":\"DIRECT\",\"provider\":\"fixture\"}".utf8))
+            }
+        }
+        let lookups = Lookups()
+        let key = core.ipInfoRouteKey
+        await core.refreshIPInfo(lookup: { try await lookups.fetch($0) })
+        XCTAssertEqual(core.publicIPAddresses[.ipv4]?.ip, "192.0.2.1")
+        let activeFile = URL(fileURLWithPath: core.configPath)
+        try ConfigText.setGeneral("ipv6", "false", in: text).write(to: activeFile, atomically: true, encoding: .utf8)
+        core.refreshSummary()
+        XCTAssertEqual(core.ipInfoRouteKey, key)
+        await core.refreshIPInfo(lookup: { try await lookups.fetch($0) })
+        XCTAssertEqual(core.publicIPAddresses[.ipv4]?.ip, "192.0.2.1")
+        XCTAssertNil(core.publicIPAddresses[.ipv6])
+        XCTAssertFalse(core.loadingIPInfo)
+        try text.write(to: activeFile, atomically: true, encoding: .utf8)
+        core.refreshSummary()
+        await core.refreshIPInfo(lookup: { try await lookups.fetch($0) })
+        let calls = await lookups.calls
+        XCTAssertEqual(calls.filter { $0 == .ipv4 }.count, 1)
+        XCTAssertEqual(calls.filter { $0 == .ipv6 }.count, 2)
+        XCTAssertEqual(core.publicIPAddresses[.ipv6]?.ip, "2001:db8::1")
+    }
+
     func testIPv6UsesProfileDefaultAndRoundTripsSwitchWithoutChangingOtherSettings() {
         let original = "[General]\napi-listen=127.0.0.1:9\n[Rule]\nFINAL,DIRECT\n"
         XCTAssertTrue(ConfigSummary(text: original).ipv6Enabled)
@@ -48,6 +89,10 @@ final class NetworkFeatureTests: XCTestCase {
         XCTAssertNil(unknown.flag)
         XCTAssertEqual(LocalIPAddress(interface: "en0", address: "192.0.2.1").family, .ipv4)
         XCTAssertNotEqual(LocalIPAddress(interface: "en0", address: "192.0.2.1").displayName, "Wi-Fi", "The BSD identifier alone cannot identify Wi-Fi")
+        for address in ["172.20.10.3", "192.168.1.1", "10.0.0.1", "100.64.1.1", "198.18.0.1", "fe80::1", "fd00::1", "::1"] {
+            XCTAssertFalse(LocalIPAddress(interface: "en0", address: address).isPublic, address)
+        }
+        XCTAssertTrue(LocalIPAddress(interface: "en0", address: "240a:42a6:4401:1b18::1").isPublic)
     }
 
     @MainActor func testIPDetailsFitNarrowWideAndDarkLayouts() async throws {
@@ -58,7 +103,8 @@ final class NetworkFeatureTests: XCTestCase {
                       LocalIPAddress(interface: "en0", address: ipv6.ip, interfaceName: "Wi-Fi", interfaceSymbol: "wifi")]
         for width: CGFloat in [480, 800, 1160] {
             for dark in [false, true] {
-                let content = IPInfoContent(addresses: [.ipv4: ipv4, .ipv6: ipv6], errors: [:], loading: [], ipv6Enabled: true, local: locals)
+                let content = IPInfoContent(addresses: [.ipv4: ipv4, .ipv6: ipv6], errors: [:], loading: [], ipv6Enabled: true, local: locals,
+                                            localLocations: [ipv6.ip: "日本 · 东京 · Example Network"])
                     .padding(20).background(DS.page).environment(\.colorScheme, dark ? .dark : .light)
                 let controller = NSHostingController(rootView: content)
                 let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: 620), styleMask: [.titled, .resizable], backing: .buffered, defer: true)

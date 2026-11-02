@@ -13,10 +13,11 @@ enum ProxyChainChanges {
         while names.contains("Chain \(number)") { number += 1 }
         return "Chain \(number)"
     }
-    static func references(to name: String, in text: String) -> [String] {
+    static func references(to name: String, in text: String, globalSelection: String? = nil) -> [String] {
         let document = StructuredConfig(text)
         return document.groups.filter { $0.value.members.contains(name) }.map { $0.value.name }
             + document.rules.filter { $0.value.policy == name }.map { $0.value.isFinal ? "FINAL" : "\($0.value.type) \($0.value.value)" }
+            + (globalSelection == name ? [L("全局出口")] : [])
     }
     static func removing(_ name: String, in text: String) throws -> String {
         var document = StructuredConfig(text)
@@ -77,7 +78,7 @@ struct ProxyChainCard: View {
                     }
                     Text(chain.members.map(subscriptionNodeLabel).joined(separator: " → "))
                         .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-                    let references = ProxyChainChanges.references(to: chain.name, in: core.readConfig())
+                    let references = ProxyChainChanges.references(to: chain.name, in: core.readConfig(), globalSelection: core.menuGlobalRoute.selected)
                     Text(references.isEmpty ? "尚未被策略组引用" : "引用：" + references.joined(separator: "、"))
                         .font(DS.small).foregroundStyle(DS.ink3).lineLimit(2)
                 }.padding(.vertical, 8)

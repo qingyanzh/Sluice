@@ -68,9 +68,6 @@ struct ActivityView: View {
 
     private func port(_ listen: String) -> String { String(listen.split(separator: ":").last ?? "") }
 
-    /// The group most people care about: the first manual group (usually "Proxy").
-    private var mainGroup: PolicyGroup? { core.groups.first(where: \.isSelectable) ?? core.groups.first }
-
     /// The one card that answers "is it working, and how is traffic going out?"
     private var hero: some View {
         let subline: String = {
@@ -143,8 +140,10 @@ struct ActivityView: View {
     private var proxyWithoutCore: Bool { core.systemProxyOn && core.state != .running && core.state != .starting }
 
     private var currentNode: String {
+        if core.mode == "direct" { return "直连" }
         if !core.summary.hasNodes { return "无 · 直连" }
-        guard core.state == .running, let selected = mainGroup?.selected else { return "启动后显示" }
+        guard core.state == .running else { return "启动后显示" }
+        let selected = core.currentOutboundReference
         return selected == "DIRECT" ? "直连" : subscriptionNodeLabel(selected)
     }
 

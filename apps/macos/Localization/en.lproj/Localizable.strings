@@ -1195,6 +1195,8 @@
 "保存链路后，在策略组中选择使用，不会自动修改默认出口" = "Save a chain and select it in a policy group";
 
 "尚未被策略组引用" = "Not referenced by a policy group";
+"内网地址" = "Local network address";
+"正在查询归属地…" = "Looking up location…";
 
 "删除链路节点" = "Delete Chain Node";
 
