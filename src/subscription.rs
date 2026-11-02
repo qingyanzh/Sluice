@@ -441,9 +441,42 @@ fn parse_hy2(body: &str) -> Result<(Option<String>, ProxyDef)> {
     Ok((l.name, def))
 }
 
+fn parse_standard_proxy(scheme: &str, body: &str) -> Result<(Option<String>, ProxyDef)> {
+    let (body, name) = body.split_once('#').map_or((body, None), |(b, n)| (b, Some(percent_decode(n))));
+    let (authority, query) = body.split_once('?').unwrap_or((body, ""));
+    let authority = authority.trim_end_matches('/');
+    let (user, address) = authority.rsplit_once('@').map_or((None, authority), |(u, a)| (Some(u), a));
+    if address.contains('/') { bail!("proxy links cannot contain a URL path"); }
+    let port = if scheme == "https" { 443 } else if scheme.starts_with("socks") { 1080 } else { 80 };
+    let target = crate::util::Target::parse_authority(address, port)?;
+    let (username, password) = match user {
+        Some(value) => {
+            let (user, password) = if let Some((user, password)) = value.split_once(':') {
+                (percent_decode(user), percent_decode(password))
+            } else if scheme.starts_with("socks") {
+                let decoded = b64_str(value).ok_or_else(|| anyhow!("SOCKS5 credentials need username:password"))?;
+                let (user, password) = decoded.split_once(':').ok_or_else(|| anyhow!("SOCKS5 credentials need username:password"))?;
+                (user.to_string(), password.to_string())
+            } else { (percent_decode(value), String::new()) };
+            (Some(user), Some(password))
+        }
+        None => (None, None),
+    };
+    let query: HashMap<String, String> = query.split('&').filter_map(|p| p.split_once('='))
+        .map(|(k, v)| (k.to_ascii_lowercase(), percent_decode(v))).collect();
+    let tls = scheme == "https" || scheme == "socks5-tls" || truthy(query.get("tls"));
+    let sni = query.get("sni").or_else(|| query.get("peer")).cloned();
+    let skip_cert_verify = truthy(query.get("insecure")) || truthy(query.get("allowinsecure"));
+    let server = target.host_str(); let port = target.port;
+    let proxy = if scheme.starts_with("socks") { ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify } }
+        else { ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify } };
+    Ok((name, proxy))
+}
+
 pub fn parse_link(line: &str) -> Result<(Option<String>, ProxyDef)> {
     let (scheme, body) = line.split_once("://").ok_or_else(|| anyhow!("not a link"))?;
     match scheme.to_ascii_lowercase().as_str() {
+        kind @ ("socks" | "socks5" | "socks5-tls" | "http" | "https") => parse_standard_proxy(kind, body),
         "ss" => parse_ss(body),
         "vmess" => parse_vmess(body),
         "vless" => parse_vless(body),
@@ -677,6 +710,28 @@ mod tests {
             match i { 8 => "127.0.0.1", 9 => "0.0.0.0", 10 => "1.1.1.1", _ => "node.example.com" },
             match i { 11 => 1, 12 => 0, _ => 443 },
         )).collect()
+    }
+
+    #[test]
+    fn standard_proxy_links_roundtrip_credentials_tls_and_default_ports() {
+        for (link, kind, port) in [
+            ("socks5://user:p%40ss%3Aword@[2001:db8::1]:1080#Socks", "socks5", 1080),
+            ("socks://dXNlcjpwYXNz@localhost:1081#Socks", "socks5", 1081),
+            ("http://user:pass@localhost#Http", "http", 80),
+            ("https://user:pass@localhost?sni=proxy.example#Tls", "https", 443),
+            ("socks5-tls://user:pass@localhost:443#SocksTls", "socks5", 443),
+        ] {
+            let (name, proxy) = parse_link(link).unwrap();
+            assert_eq!(proxy.endpoint().port, port);
+            let line = proxy.to_line(name.as_deref().unwrap());
+            assert!(line.split_once('=').unwrap().1.trim_start().starts_with(kind));
+            let (_, again) = crate::config::parse_proxy(&line).unwrap();
+            assert_eq!(again.to_line("node"), proxy.to_line("node"));
+            crate::router::Router::new(&crate::config::Config::parse(&format!("[Proxy]\n{line}\n[Rule]\nFINAL,{}", name.unwrap())).unwrap()).unwrap();
+        }
+        assert!(parse_link("https://provider.example/subscription/token").is_err());
+        let (_, proxy) = parse_link("socks5://u:p%2540@localhost:1080").unwrap();
+        assert!(proxy.to_line("P").contains("p%40"), "Percent escapes must be decoded exactly once");
     }
 
     #[test]
@@ -1181,7 +1236,7 @@ mod tests {
     fn malformed_links_are_rejected() {
         for (link, reason) in [
             ("not a link", "not a link"),
-            ("socks5://h:1", "not supported"),
+            ("unsupported-protocol://h:1", "not supported"),
             ("ss://not-base64", "bad ss link"),
             ("ss://method@h:1", "bad ss credentials"),
             ("ss://aes-128-gcm:p@h:1?plugin=kcptun", "ss plugin \"kcptun\" not supported"),

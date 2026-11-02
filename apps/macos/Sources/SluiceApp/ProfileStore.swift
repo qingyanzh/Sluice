@@ -13,10 +13,10 @@ final class ProfileStore {
 
         var errorDescription: String? {
             switch self {
-            case .invalidName: "名称不能为空、以点开头或结尾、包含路径或特殊字符，也不能以 .conf 结尾（扩展名会自动添加）。"
-            case .duplicateName: "已存在同名配置，请使用其他名称。"
-            case .missingProfile: "找不到这个配置文件，请刷新列表。"
-            case .activeProfile: "不能删除当前使用的配置，请先切换到其他配置。"
+            case .invalidName: "名称不能为空、以点开头或结尾、包含路径或特殊字符，也不能以 .conf 结尾（扩展名会自动添加）"
+            case .duplicateName: "已存在同名配置，请使用其他名称"
+            case .missingProfile: "找不到这个配置文件，请刷新列表"
+            case .activeProfile: "不能删除当前使用的配置，请先切换到其他配置"
             }
         }
     }
@@ -106,7 +106,7 @@ final class ProfileStore {
     func replace(_ name: String, contents: String, expected: String) throws {
         let destination = try existingURL(name)
         guard try String(contentsOf: destination, encoding: .utf8) == expected else {
-            throw APIError(message: "目标配置已被其他操作修改，没有覆盖。请刷新后重试。")
+            throw APIError(message: "目标配置已被其他操作修改，没有覆盖，请刷新后重试")
         }
         try contents.write(to: destination, atomically: true, encoding: .utf8)
     }

@@ -202,6 +202,14 @@ impl AnyTlsServer {
         }
     }
 
+    /// A chained dial must not reuse a session previously opened directly or
+    /// through another entry node. Keep the transport parameters, isolate its pool.
+    pub fn isolated(&self) -> Self {
+        Self { transport: self.transport.clone(), hash: self.hash, udp: self.udp,
+            client: Arc::new(Client { scheme: RwLock::new(self.client.scheme.read().unwrap().clone()),
+                sessions: Mutex::new(Vec::new()), opening: tokio::sync::Mutex::new(()) }) }
+    }
+
     pub async fn connect(&self, target: &Target) -> Result<BoxStream> {
         let mut address = Vec::new();
         target.write_socks_addr(&mut address)?;

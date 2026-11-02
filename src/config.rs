@@ -18,6 +18,8 @@ pub struct General {
     pub asn_db: Option<String>,
     pub loglevel: Option<String>,
     pub enhanced_mode: bool,
+    /// Allow IPv6 DNS answers and local outbound sockets; absent means enabled.
+    pub ipv6: Option<bool>,
     pub tun_mtu: Option<u16>,
     pub fake_ip_range: Option<String>,
     pub dns_server: Vec<String>,
@@ -32,6 +34,8 @@ pub struct General {
 
 #[derive(Debug, Clone)]
 pub enum ProxyDef {
+    Socks5 { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
+    HttpConnect { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
     Shadowsocks { server: String, port: u16, method: String, password: String, plugin: Option<SsPlugin> },
     Trojan { server: String, port: u16, password: String, sni: Option<String>, skip_cert_verify: bool, layer: Option<Layer> },
     AnyTls {
@@ -79,6 +83,16 @@ pub enum ProxyDef {
 }
 
 impl ProxyDef {
+    pub fn endpoint(&self) -> crate::util::Target {
+        let (server, port) = match self {
+            Self::Socks5 { server, port, .. } | Self::HttpConnect { server, port, .. }
+            | Self::Shadowsocks { server, port, .. } | Self::Trojan { server, port, .. }
+            | Self::AnyTls { server, port, .. } | Self::Vless { server, port, .. }
+            | Self::Vmess { server, port, .. } | Self::Hysteria2 { server, port, .. } => (server, port),
+        };
+        crate::util::Target::new(server, *port)
+    }
+
     /// Renders the proxy as a `[Proxy]` line that `parse_proxy` reads back.
     pub fn to_line(&self, name: &str) -> String {
         let mut parts: Vec<String> = Vec::new();
@@ -117,6 +131,15 @@ impl ProxyDef {
             }
         };
         match self {
+            ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify }
+            | ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify } => {
+                let kind = if matches!(self, Self::Socks5 { .. }) { "socks5" } else if *tls { "https" } else { "http" };
+                parts.extend([kind.into(), server.clone(), port.to_string()]);
+                if matches!(self, Self::Socks5 { .. }) && *tls { parts.push("tls=true".into()); }
+                if let Some(value) = username { parts.push(format!("username=\"{value}\"")); }
+                if let Some(value) = password { parts.push(format!("password=\"{value}\"")); }
+                tls_bits(&mut parts, sni, *skip_cert_verify);
+            }
             ProxyDef::Shadowsocks { server, port, method, password, plugin } => {
                 parts.extend(["ss".into(), server.clone(), port.to_string()]);
                 parts.push(format!("encrypt-method={method}"));
@@ -212,6 +235,8 @@ pub enum GroupKind {
     Fallback,
     /// Spreads connections randomly over healthy options.
     LoadBalance,
+    /// Ordered TCP proxy hops, entry first and exit last.
+    Relay,
 }
 
 #[derive(Debug, Clone)]
@@ -253,6 +278,7 @@ impl GroupDef {
             GroupKind::UrlTest { .. } => "url-test",
             GroupKind::Fallback => "fallback",
             GroupKind::LoadBalance => "load-balance",
+            GroupKind::Relay => "relay",
         };
         let mut parts = vec![kind.to_string()];
         parts.extend(self.options.iter().cloned());
@@ -341,6 +367,14 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
             .then(|| Layer::Ws(WsOpts::from_params(take("ws-path"), take("ws-headers"))))
     };
     let def = match parts[0].to_ascii_lowercase().as_str() {
+        kind @ ("socks5" | "socks5-tls" | "http" | "https") => {
+            if layer.is_some() { bail!("standard upstream proxies do not support ws/grpc/xhttp transports"); }
+            let username = take("username"); let password = take("password");
+            let tls = matches!(kind, "socks5-tls" | "https") || matches!(take("tls").as_deref(), Some("true" | "1"));
+            let sni = take("sni"); let skip_cert_verify = matches!(take("skip-cert-verify").as_deref(), Some("true" | "1"));
+            if kind.starts_with("socks5") { ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify } }
+            else { ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify } }
+        }
         "ss" => ProxyDef::Shadowsocks {
             server,
             port,
@@ -421,7 +455,7 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
                 None => None,
             },
         },
-        other => bail!("unsupported proxy type {other:?} (supported: ss, trojan, vless, vmess, hysteria2)"),
+        other => bail!("unsupported proxy type {other:?} (supported: socks5, http, https, ss, trojan, anytls, vless, vmess, hysteria2)"),
     };
     Ok((name.to_string(), def))
 }
@@ -451,7 +485,8 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         "url-test" => GroupKind::UrlTest { tolerance_ms: num("tolerance", 100)? },
         "fallback" => GroupKind::Fallback,
         "load-balance" => GroupKind::LoadBalance,
-        other => bail!("unsupported group type {other:?} (supported: select, url-test, fallback, load-balance)"),
+        "relay" => GroupKind::Relay,
+        other => bail!("unsupported group type {other:?} (supported: select, url-test, fallback, load-balance, relay)"),
     };
     let policy_path = params.get("policy-path").cloned();
     let sources: Vec<String> = params.get("use").map(|v| v.split('|').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default();
@@ -513,6 +548,7 @@ impl Config {
                         "geosite-db" => g.geosite_db = Some(v.to_string()),
                         "asn-db" => g.asn_db = Some(v.to_string()),
                         "loglevel" => g.loglevel = Some(v.to_string()),
+                        "ipv6" => g.ipv6 = Some(match v { "true" | "1" => true, "false" | "0" => false, _ => bail!("invalid ipv6 value {v:?}") }),
                         "enhanced-mode" => g.enhanced_mode = matches!(v, "true" | "1"),
                         "tun-mtu" => g.tun_mtu = Some(v.parse().map_err(|_| anyhow!("bad tun-mtu")).with_context(ctx)?),
                         "fake-ip-range" => g.fake_ip_range = Some(v.to_string()),
@@ -738,7 +774,7 @@ mod tests {
             ("vless, h, 1", "vless needs uuid"),
             ("vmess, h, 1", "vmess needs username"),
             ("hysteria2, h, 1", "hysteria2 needs password"),
-            ("socks5, h, 1", "unsupported proxy type"),
+            ("unsupported-protocol, h, 1", "unsupported proxy type"),
             ("ss, h", "proxy needs"),
             ("trojan, h, 65536, password=p", "bad port"),
             ("trojan, h, 1, password", "expected `key = value`"),
@@ -878,6 +914,7 @@ example.com = 1.2.3.4, ::1
 *.lan = server:192.168.1.1
 "#).unwrap();
         let expected = General {
+            ipv6: None,
             http_listen: Some("127.0.0.1:8080".into()), socks5_listen: Some("[::1]:1080".into()),
             api_listen: Some("127.0.0.2:9090".into()), geoip_db: Some("geoip.mmdb".into()),
             geosite_db: None, asn_db: Some("asn.mmdb".into()), loglevel: Some("debug".into()), enhanced_mode: true,

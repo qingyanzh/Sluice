@@ -17,7 +17,8 @@ struct NodeRecord: Identifiable {
     var displayName: String { subscriptionShortLabel(reference) }
     var canDelete: Bool { section != "Imported" }
 
-    var copyableEndpoint: String? { isSubscription ? nil : endpoint }
+    var isChain: Bool { section == "Chain" }
+    var copyableEndpoint: String? { isSubscription || isChain ? nil : endpoint }
 
     init(line: String, id: String, section: String? = nil) {
         self.id = id
@@ -48,9 +49,15 @@ struct NodeRecord: Identifiable {
         }
         let layer = parameters["grpc"] == "true" ? "gRPC" : parameters["ws"] == "true" ? "WebSocket" : "TCP"
         transport = ["hysteria2", "hy2"].contains(parts.first?.lowercased() ?? "") ? "QUIC / TLS" :
-            layer + (parameters["reality-public-key"] != nil ? " / REALITY" : parameters["tls"] == "true" || kind == "TROJAN" ? " / TLS" : "")
+            layer + (parameters["reality-public-key"] != nil ? " / REALITY" : (parameters["tls"] == "true" || ["https", "socks5-tls", "trojan", "anytls"].contains(parts.first?.lowercased() ?? "")) ? " / TLS" : "")
         filter = parameters["policy-regex-filter"] ?? "不过滤"
         interval = humanInterval(Int(parameters["update-interval"] ?? "") ?? 86400)
+    }
+
+    init(chain: StructuredConfig.Group) {
+        id = "Chain:" + chain.name; reference = chain.name; name = chain.name
+        kind = "链路节点"; endpoint = chain.members.map(subscriptionNodeLabel).joined(separator: " → ")
+        transport = "TCP"; filter = ""; interval = ""; isSubscription = false; section = "Chain"; importsGroups = false
     }
 
     init(subscription node: SubscriptionNode) {
@@ -80,22 +87,24 @@ struct NodesView: View {
     @State private var search = ""
     @State private var category = 0
     @State private var selected: NodeRecord?
+    @State private var chainEdit: ChainEditorRequest?
 
     var body: some View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let allRecords = records.filter { !$0.isSubscription } + core.catalogNodes.map(NodeRecord.init(subscription:))
-        let visible = allRecords.filter { $0.matches(query) && (category == 0 || (category == 1) == $0.canDelete) }
+        let visible = allRecords.filter { $0.matches(query) && (category == 0 || (category == 3 ? $0.isChain : category == 1 ? $0.canDelete && !$0.isChain : !$0.canDelete)) }
         VStack(spacing: 0) {
             PaneHeader(title: "节点", subtitle: "\(allRecords.count) 个节点") {
                 Button { refresh() } label: { Label("刷新列表", systemImage: "arrow.clockwise") }.labelStyle(.iconOnly)
                 Button { core.testNodes(allRecords.map(\.reference)) } label: {
                     Label(core.testingNodes.isEmpty ? "测试全部" : "测试中…", systemImage: "speedometer")
                 }.disabled(!core.canTestNodes || allRecords.isEmpty || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
+                Button("新建链路", systemImage: "link.badge.plus") { chainEdit = .make(core: core) }.disabled(!core.canChangeProfile || core.updatingProxyChain)
                 Button { showAddNode = true } label: { Label("添加节点", systemImage: "plus") }.glassButton(prominent: true)
             }
             HStack(spacing: 12) {
-                GlassSegmented(options: [(0, "全部", nil), (1, "手动添加", nil), (2, "来自订阅", nil)], selection: $category)
-                    .frame(width: 220)
+                GlassSegmented(options: [(0, "全部", nil), (1, "手动添加", nil), (2, "来自订阅", nil), (3, "链路节点", nil)], selection: $category)
+                    .frame(width: 320)
                 Spacer(minLength: 8)
                 Text("\(visible.count) 项").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
                 SearchField(prompt: "名称、协议或服务器", text: $search)
@@ -147,6 +156,9 @@ struct NodesView: View {
         .alignPageScrollContent()
         .sheet(isPresented: $showAddNode, onDismiss: refresh) { AddNodeSheet() }
         .sheet(isPresented: $showAddSub, onDismiss: refresh) { AddSubscriptionSheet() }
+        .sheet(item: $chainEdit, onDismiss: refresh) { request in
+            ProxyChainEditor(group: request.group, path: request.path, snapshot: request.text, originalName: request.originalName)
+        }
         .sheet(item: $selected) { NodeDetailSheet(node: $0, latency: latency(for: $0), changed: refresh) }
         .onAppear {
             refresh()
@@ -160,13 +172,15 @@ struct NodesView: View {
         .onChange(of: core.configPath) { refresh() }
         .onChange(of: core.summary.proxyCount) { refresh() }
         .onChange(of: core.summary.subscriptionCount) { refresh() }
+        .onChange(of: core.updatingProxyChain) { _, busy in if !busy { refresh() } }
         .onChange(of: core.reloading) { _, busy in if !busy { refresh() } }
     }
 
     private struct NodeSection { let title: String; let local: Bool; let nodes: [NodeRecord] }
 
     private func nodeSections(_ nodes: [NodeRecord]) -> [NodeSection] {
-        let local = nodes.filter(\.canDelete)
+        let local = nodes.filter { $0.canDelete && !$0.isChain }
+        let chains = nodes.filter(\.isChain)
         var order: [String] = []
         var bySource: [String: [NodeRecord]] = [:]
         for node in nodes where !node.canDelete {
@@ -174,18 +188,21 @@ struct NodesView: View {
             bySource[node.transport, default: []].append(node)
         }
         return (local.isEmpty ? [] : [NodeSection(title: L("手动添加"), local: true, nodes: local)])
+            + (chains.isEmpty ? [] : [NodeSection(title: L("链路节点"), local: true, nodes: chains)])
             + order.map { NodeSection(title: L("订阅 · %@").replacingOccurrences(of: "%@", with: $0), local: false, nodes: bySource[$0] ?? []) }
     }
 
     private func nodeRow(_ node: NodeRecord) -> some View {
-        Button { selected = node } label: {
+        Button { open(node) } label: {
             NodeBrowserRow(node: node, latency: latency(for: node), testing: core.isTesting(node: node.reference))
         }
         .buttonStyle(.plain)
         .overlay {
             RowContextMenu { [node, core, selected = $selected] in
                 let menu = RowContextMenu.Menu()
-                menu.addAction("查看详情") { selected.wrappedValue = node }
+                menu.addAction(node.isChain ? "编辑链路" : "查看详情") {
+                    if node.isChain { open(node) } else { selected.wrappedValue = node }
+                }
                 let testing = core.isTesting(node: node.reference)
                 menu.addAction(testing ? "测试中…" : "测试节点", isEnabled: !node.isSubscription && core.canTestNodes && !testing) {
                     core.test(node: node.reference)
@@ -197,6 +214,14 @@ struct NodesView: View {
                 return menu
             }
         }
+    }
+
+    private func open(_ node: NodeRecord) {
+        if node.isChain {
+            if let chain = StructuredConfig(core.readConfig()).chainNodes.first(where: { $0.value.name == node.name })?.value {
+                chainEdit = .make(core: core, group: chain)
+            }
+        } else { selected = node }
     }
 
     private func latency(for node: NodeRecord) -> Int? {
@@ -220,6 +245,7 @@ struct NodesView: View {
             }
         }
         core.refreshSummary()
+        records += StructuredConfig(text).chainNodes.map { NodeRecord(chain: $0.value) }
         Task { await core.loadNodeCatalog() }
     }
 }
@@ -232,7 +258,7 @@ struct NodeBrowserRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            IconTile(symbol: node.isSubscription ? "link" : "server.rack", size: 28)
+            IconTile(symbol: node.isChain || node.isSubscription ? "link" : "server.rack", size: 28)
             VStack(alignment: .leading, spacing: 3) {
                 Text(node.displayName).font(DS.label.weight(.medium)).foregroundStyle(DS.ink).lineLimit(1)
                 Text(node.canDelete ? node.endpoint : "\(node.transport) · \(node.endpoint)").font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)

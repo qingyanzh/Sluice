@@ -11,6 +11,26 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
     /// Per-source totals at the last sample, and the core run they belong to.
     var lastTotals: [String: UInt64] = [:]
     var lastRun: String?
+    // Keep raw counter baselines separate: old connections may keep reporting the
+    // old namespace after a rename while new connections use the new namespace.
+    var aliases: [String: String]?
+
+    func canonicalSource(_ source: String) -> String { aliases?[source] ?? source }
+
+    mutating func rename(_ old: String, to new: String) {
+        guard old != new else { return }
+        let old = canonicalSource(old)
+        var renamed = aliases ?? [:]
+        for (key, value) in renamed where value == old { renamed[key] = new }
+        renamed.removeValue(forKey: new) // Renaming back must never create a cycle.
+        renamed[old] = new
+        aliases = renamed
+        for day in Array(days.keys) {
+            if let bytes = days[day]?.removeValue(forKey: old) {
+                days[day, default: [:]][new, default: 0] += bytes
+            }
+        }
+    }
 
     static func day(_ date: Date = Date()) -> String {
         let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
@@ -29,13 +49,20 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
         for (source, total) in totals {
             let before = previous[source] ?? 0
             let delta = total >= before ? total - before : total
-            if delta > 0 { days[today, default: [:]][source, default: 0] += delta }
+            if delta > 0 { days[today, default: [:]][canonicalSource(source), default: 0] += delta }
         }
         lastTotals = totals
         lastRun = run
         // Keep 30 days.
         let cutoff = Self.day(now.addingTimeInterval(-30 * 86400))
         days = days.filter { $0.key >= cutoff }
+    }
+
+    /// Keep the current core counters as a baseline, so clearing displayed
+    /// history cannot make all previously transferred bytes reappear.
+    mutating func reset(nodes: [TrafficTotal]? = nil, run: String? = nil, now: Date = Date()) {
+        if let nodes, let run { record(nodes: nodes, run: run, now: now) }
+        days.removeAll()
     }
 
     func today(_ source: String, now: Date = Date()) -> UInt64 { days[Self.day(now)]?[source] ?? 0 }
@@ -58,14 +85,17 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
 /// Today's traffic per subscription, with a seven-day bar for each.
 struct SubscriptionTrafficCard: View {
     @EnvironmentObject var core: Core
+    @State private var confirmReset = false
 
     var body: some View {
         let ledger = core.subscriptionTraffic
-        let names = Array(Set(ledger.sources() + core.subscriptions.map(\.group))).sorted {
+        let names = Array(Set(ledger.sources() + core.subscriptions.map { ledger.canonicalSource($0.group) })).sorted {
             ledger.today($0) == ledger.today($1) ? $0 < $1 : ledger.today($0) > ledger.today($1)
         }
         let total = names.map { ledger.today($0) }.reduce(0, +)
-        DashboardCard(title: "订阅流量", icon: "chart.bar.xaxis", note: "今日 · \(formatBytes(Double(total)))") {
+        DashboardCard(title: "订阅流量", icon: "chart.bar.xaxis", note: "今日 · \(formatBytes(Double(total)))",
+                      action: ("重置", "arrow.counterclockwise", { confirmReset = true }),
+                      actionEnabled: !core.resettingSubscriptionTraffic) {
             if names.isEmpty {
                 Spacer(minLength: 0)
                 Text(core.state == .running ? "经过订阅节点的流量会按天统计在这里" : "启动后按天统计每个订阅的流量")
@@ -82,6 +112,16 @@ struct SubscriptionTrafficCard: View {
                     Text("另有 \(names.count - 4) 个订阅").font(DS.caption).foregroundStyle(DS.ink3)
                 }
             }
+        }
+        .confirmationDialog("重置订阅流量统计？", isPresented: $confirmReset, titleVisibility: .visible) {
+            Button("重置", role: .destructive) {
+                Task {
+                    if let error = await core.resetSubscriptionTraffic() { core.lastActionError = "订阅流量没有重置：\(error)" }
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("清空本机记录的订阅流量，随后重新累计，订阅套餐用量不会改变")
         }
     }
 

@@ -170,9 +170,12 @@ struct MenuBarImageCache {
 
 @MainActor
 final class MenuBarStatusItem: NSObject, NSMenuDelegate {
+    nonisolated static let mainMinimumWidth: CGFloat = 360
+    nonisolated static let policyMinimumWidth: CGFloat = 280
     private let core: Core
     private let menuModel: MenuBarModel
     private let showWindow: (Pane?) -> Void
+    private let showDashboard: () -> Void
     private let statusItem: NSStatusItem
     private var layout: MenuBarLayout
     private var subscriptions = Set<AnyCancellable>()
@@ -186,10 +189,11 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     private var measurementRefreshers: [(PolicyLatencyLookup) -> Void] = []
     private var menuTimer: Timer?
 
-    init(core: Core, showWindow: @escaping (Pane?) -> Void) {
+    init(core: Core, showDashboard: @escaping () -> Void = {}, showWindow: @escaping (Pane?) -> Void) {
         self.core = core
         menuModel = MenuBarModel(core: core, diagnostics: .shared)
         self.showWindow = showWindow
+        self.showDashboard = showDashboard
         let defaults = core.preferences
         let mode = MenuBarDisplayMode(rawValue: defaults.string(forKey: "menuBarDisplayMode") ?? "") ?? .iconAndSpeed
         let font = Self.font(in: defaults)
@@ -237,6 +241,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
 
     private func refreshSettings() {
         let defaults = core.preferences
+        statusItem.isVisible = ApplicationVisibility(defaults: defaults).menuBar
         let mode = MenuBarDisplayMode(rawValue: defaults.string(forKey: "menuBarDisplayMode") ?? "") ?? .iconAndSpeed
         let font = Self.font(in: defaults)
         if mode != layout.mode || font != layout.font {
@@ -292,7 +297,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     /// reload; quit. Takeover state is represented by the two proxy switches.
     func menuWillOpen(_ menu: NSMenu) {
         menuIsTracking = true
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let lookup = self.core.latencyLookup
@@ -317,9 +322,10 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         let latencyLookup = core.latencyLookup
         let running = state.state == .running
         menu.removeAllItems()
-        menu.minimumWidth = 0
+        menu.minimumWidth = Self.mainMinimumWidth
 
         add(to: menu, "显示主窗口", key: "m") { [showWindow] in showWindow(nil) }
+        add(to: menu, "打开面板", key: "d") { [showDashboard] in showDashboard() }
         let modeBadge = MenuModeBadge(mode: state.mode.rawValue)
         let processes = busiestProcesses()
         var rows: [RightColumn] = []
@@ -342,9 +348,10 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
             for group in state.groups {
                 let groupName = group.group
                 let options = submenu(in: menu, title: subscriptionShortLabel(groupName))
+                options.minimumWidth = Self.policyMinimumWidth
                 let directOnly = latencyLookup.onlyDirect(groupName)
                 rows.append(RightColumn(item: menu.items.last!, name: subscriptionShortLabel(groupName), detail: MenuPolicyPresentation.selectionLabel(group, lookup: latencyLookup),
-                                        color: directOnly ? .secondaryLabelColor : outboundColor(group.selected)))
+                                        color: directOnly ? MenuPalette.proxy : outboundColor(group.selected), rowHeight: MenuColumnView.policyRowHeight))
                 var optionRows: [RightColumn] = []
                 let testView = MenuLatencyTestView(
                     isTesting: { [core, groupName] in core.testingGroups.contains(groupName) },
@@ -362,20 +369,28 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
                         else { core.test(node: optionName) }
                     }
                     let latency = latencyLookup.latency(optionName) ?? option.latencyMs
-                    optionRows.append(RightColumn(item: item, name: label, detail: latencyText(latency),
-                                                  color: MenuPalette.latency(latency)))
-                    item.image = latencyIcon(latency)
+                    let pending = core.isTesting(group: groupName, option: optionName)
+                    optionRows.append(RightColumn(item: item, name: label, detail: pending ? "测试中…" : latencyText(latency),
+                                                  color: pending ? .secondaryLabelColor : MenuPalette.latency(latency), rowHeight: MenuColumnView.policyRowHeight))
+                    item.image = latencyIcon(pending ? nil : latency)
                 }
+                let measurementNames = group.options.map(\.name)
+                let pendingValues = { [core] in measurementNames.map { core.isTesting(group: groupName, option: $0) } }
                 let stableRows = optionRows
-                var lastLatencies = group.options.map { latencyLookup.latency($0.name) }
+                var lastLatencies = measurementNames.map { latencyLookup.latency($0) }
+                var lastTesting = pendingValues()
                 let refresh: (PolicyLatencyLookup) -> Void = { [weak self, weak options] lookup in
                     guard let self, let options else { return }
-                    let latencies = group.options.map { lookup.latency($0.name) }
-                    guard latencies != lastLatencies else { return }
+                    let latencies = measurementNames.map { lookup.latency($0) }
+                    let testing = pendingValues()
+                    guard latencies != lastLatencies || testing != lastTesting else { return }
                     lastLatencies = latencies
-                    let refreshed = zip(stableRows, latencies).map { row, latency in
-                        row.item.image = self.latencyIcon(latency)
-                        return RightColumn(item: row.item, name: row.name, detail: latencyText(latency), color: MenuPalette.latency(latency))
+                    lastTesting = testing
+                    let refreshed = stableRows.enumerated().map { index, row in
+                        let latency = latencies[index], pending = testing[index]
+                        row.item.image = self.latencyIcon(pending ? nil : latency)
+                        return RightColumn(item: row.item, name: row.name, detail: pending ? "测试中…" : latencyText(latency),
+                                           color: pending ? .secondaryLabelColor : MenuPalette.latency(latency), rowHeight: row.rowHeight)
                     }
                     Self.alignRightColumn(of: options, refreshed)
                 }
@@ -385,22 +400,34 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
             }
         } else if state.mode == .global {
             let global = submenu(in: menu, title: "全局出口")
-            rows.append(RightColumn(item: menu.items.last!, name: "全局出口", detail: subscriptionShortLabel(state.globalRoute.selected), color: MenuPalette.proxy))
+            global.minimumWidth = Self.policyMinimumWidth
+            rows.append(RightColumn(item: menu.items.last!, name: "全局出口", detail: subscriptionShortLabel(state.globalRoute.selected), color: MenuPalette.proxy, rowHeight: MenuColumnView.policyRowHeight))
+            let tester = MenuLatencyTestView(isTesting: { [core] in core.testingGlobalNodes }, failure: { [core] in core.lastActionError?.hasPrefix("测试 ") == true },
+                action: { [core] in core.testNodes([state.globalRoute.selected] + state.globalRoute.options) })
+            let testItem = NSMenuItem(title: L("测试延迟"), action: nil, keyEquivalent: "")
+            testItem.view = tester; global.addItem(testItem); global.addItem(.separator())
             var options: [RightColumn] = []
             for name in state.globalRoute.options {
                 let item = add(to: global, subscriptionShortLabel(name), checked: name == state.globalRoute.selected) { [core, name] in core.selectGlobal(name) }
                 let latency = latencyLookup.latency(name)
-                options.append(RightColumn(item: item, name: subscriptionShortLabel(name), detail: latencyText(latency), color: MenuPalette.latency(latency)))
+                options.append(RightColumn(item: item, name: subscriptionShortLabel(name), detail: latencyText(latency), color: MenuPalette.latency(latency), rowHeight: MenuColumnView.policyRowHeight))
             }
             Self.alignRightColumn(of: global, options)
             var last = state.globalRoute.options.map { latencyLookup.latency($0) }
-            measurementRefreshers.append { [weak global] lookup in
+            var lastPending = state.globalRoute.options.map { core.isGlobalNodeTesting($0) }
+            let refreshGlobal: (PolicyLatencyLookup) -> Void = { [weak global, core] lookup in
                 guard let global else { return }
                 let next = state.globalRoute.options.map { lookup.latency($0) }
-                guard last != next else { return }; last = next
-                let updated = zip(options, next).map { row, latency in RightColumn(item: row.item, name: row.name, detail: latencyText(latency), color: MenuPalette.latency(latency)) }
+                let pending = state.globalRoute.options.map { core.isGlobalNodeTesting($0) }
+                guard last != next || lastPending != pending else { return }; last = next; lastPending = pending
+                let updated = options.enumerated().map { index, row in
+                    RightColumn(item: row.item, name: row.name, detail: pending[index] ? "测试中…" : latencyText(next[index]),
+                                color: pending[index] ? .secondaryLabelColor : MenuPalette.latency(next[index]), rowHeight: row.rowHeight)
+                }
                 Self.alignRightColumn(of: global, updated)
             }
+            tester.refreshResults = { [core] in refreshGlobal(core.latencyLookup) }
+            measurementRefreshers.append(refreshGlobal)
         } else if state.mode == .rule {
             menu.addItem(info("配置中没有策略组 · 可在「策略」页新建"))
         }
@@ -579,6 +606,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         var color: NSColor = .secondaryLabelColor
         var dimmed = false
         var badge: MenuModeBadge? = nil
+        var rowHeight: CGFloat = MenuColumnView.rowHeight
     }
 
     /// Section labels use the exact font, baseline and leading inset of normal
@@ -622,10 +650,10 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
             row.item.attributedTitle = nil
             row.item.title = row.name
             if let view = row.item.view as? MenuColumnView {
-                view.update(name: row.name, detail: row.detail, color: row.color, dimmed: row.dimmed, reservesArrow: reservesArrow, width: width, badge: row.badge)
+                view.update(name: row.name, detail: row.detail, color: row.color, dimmed: row.dimmed, reservesArrow: reservesArrow, width: width, badge: row.badge, rowHeight: row.rowHeight)
             } else {
                 row.item.view = MenuColumnView(item: row.item, name: row.name, detail: row.detail, color: row.color,
-                                              dimmed: row.dimmed, reservesArrow: reservesArrow, width: width, badge: row.badge)
+                                              dimmed: row.dimmed, reservesArrow: reservesArrow, width: width, badge: row.badge, rowHeight: row.rowHeight)
             }
             row.item.setAccessibilityLabel([row.name, row.detail].compactMap { $0 }.joined(separator: "，"))
         }
@@ -685,9 +713,8 @@ final class MenuBarAction: NSMenuItem {
     @objc private func invoke() { handler() }
 }
 
-/// Menu colours: the system greens and blues read as fluorescent on small menu text, so
-/// these are calmer tones of the same hues, with a red that reads clearly as red. Each has
-/// a light and a dark value for the menu's own appearance.
+/// Neutral policy values and latency badges; the outbound-mode badge keeps its
+/// accent. Semantic warning/failure colours adapt to the menu's appearance.
 enum MenuPalette {
     private static func dynamic(_ light: UInt32, _ dark: UInt32) -> NSColor {
         NSColor(name: nil) { a in
@@ -695,8 +722,16 @@ enum MenuPalette {
             return NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
         }
     }
-    static let proxy = dynamic(0x3568D4, 0x7AA4F7)
-    static let direct = dynamic(0x2E9A5C, 0x55C886)
+    static let mode = dynamic(0x3568D4, 0x7AA4F7)
+    static let proxy = dynamic(0x969AA2, 0xBCC0C7)
+    static let direct = proxy
+    static let latencyBackground = dynamic(0xD7D9DD, 0x666B73)
+    static let latencyForeground = dynamic(0x50545C, 0xF3F4F6)
+    // Sampled from the supplied Surge status-menu screenshot (287 ms / 303 ms).
+    // Keep these opaque badge fills stable across menu appearances.
+    static let latencyGood = dynamic(0x5DD600, 0x5DD600)
+    static let latencyMedium = dynamic(0xFFA100, 0xFFA100)
+    static let latencyPoor = dynamic(0xED5954, 0xD74F4B)
     static let reject = dynamic(0xC62828, 0xF0453D)
     /// Warnings in the menu read as red too: a small orange on menu vibrancy looks brown.
     static let attention = reject
@@ -705,9 +740,9 @@ enum MenuPalette {
     static func latency(_ milliseconds: Int?) -> NSColor {
         switch LatencyClassification(milliseconds: milliseconds) {
         case .untested: faint
-        case .good: direct
-        case .ok: attention
-        case .slow, .timeout: reject
+        case .good: latencyGood
+        case .ok: latencyMedium
+        case .slow, .timeout: latencyPoor
         }
     }
 }

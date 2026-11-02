@@ -182,6 +182,16 @@ struct APIClient {
         return URLSession(configuration: configuration)
     }()
 
+    // URLSession defaults to six HTTP/1 connections per host. Keep measurements
+    // in a separate pool so sixteen probes neither queue behind that default nor
+    // occupy the control channel used for mode/configuration changes.
+    static let measurementSession: URLSession = {
+        let configuration = controlSession.configuration
+        configuration.httpMaximumConnectionsPerHost = 16
+        return URLSession(configuration: configuration)
+    }()
+    private var probeSession: URLSession { session === Self.controlSession ? Self.measurementSession : session }
+
     init(port: Int, session: URLSession = APIClient.controlSession, host: String = "127.0.0.1") {
         self.port = port
         self.host = host
@@ -192,10 +202,10 @@ struct APIClient {
         URL(string: "http://\(host):\(port)\(path)")!
     }
 
-    private func request(_ method: String, _ path: String, timeout: TimeInterval = 15) async throws -> Data {
+    private func request(_ method: String, _ path: String, timeout: TimeInterval = 15, using requestSession: URLSession? = nil) async throws -> Data {
         var req = URLRequest(url: url(path), timeoutInterval: timeout)
         req.httpMethod = method
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await (requestSession ?? session).data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -222,13 +232,57 @@ struct APIClient {
         _ = try await request("POST", "/v1/policies/\(Self.escape(group))?select=\(Self.escape(option))")
     }
 
-    func test(group: String) async throws -> GroupTestResult {
-        try JSONDecoder().decode(GroupTestResult.self, from: await request("POST", "/v1/policies/\(Self.escape(group))/test"))
+    static func groupTestTimeout(optionCount: Int) -> TimeInterval {
+        // The core probes four options concurrently, each with a 10-second limit.
+        max(15, ceil(Double(max(1, optionCount)) / 4) * 10 + 5)
+    }
+
+    func test(group: String, optionCount: Int = 1) async throws -> GroupTestResult {
+        try JSONDecoder().decode(GroupTestResult.self, from: await request("POST", "/v1/policies/\(Self.escape(group))/test",
+                                                                         timeout: Self.groupTestTimeout(optionCount: optionCount)))
+    }
+
+    func testGroupStream(_ group: String, optionCount: Int,
+                         receive: @escaping @Sendable (GroupTestEvent) async throws -> Void) async throws -> GroupTestResult {
+        var req = URLRequest(url: url("/v1/policies/\(Self.escape(group))/test?stream=1"),
+                             // A pre-streaming core can still be running after an
+                             // app update; allow its four-worker JSON response too.
+                             timeoutInterval: Self.groupTestTimeout(optionCount: optionCount))
+        req.httpMethod = "POST"
+        req.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await probeSession.bytes(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw APIError(message: "测速请求失败 (HTTP \(status))", status: status) }
+        let streaming = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")?.lowercased().hasPrefix("application/x-ndjson") == true
+        if !streaming {
+            // Older running cores ignore stream=1 and return the full JSON result.
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < 4_194_304 else { throw APIError(message: "测速结果过大") }
+                data.append(byte)
+            }
+            let result = try JSONDecoder().decode(GroupTestResult.self, from: data)
+            try await receive(.complete(result))
+            return result
+        }
+        var parser = GroupTestStreamParser()
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            if let event = try parser.append(byte) {
+                try await receive(event)
+                if case .complete(let result) = event { return result }
+            }
+        }
+        if let event = try parser.finish() {
+            try await receive(event)
+            if case .complete(let result) = event { return result }
+        }
+        throw APIError(message: "测速未完整结束，请重试")
     }
 
     func test(node: String, url: String? = nil) async throws -> NodeTestResult {
         let query = url.map { "?url=" + Self.escape($0) } ?? ""
-        return try JSONDecoder().decode(NodeTestResult.self, from: await request("POST", "/v1/nodes/\(Self.escape(node))/test" + query))
+        return try JSONDecoder().decode(NodeTestResult.self, from: await request("POST", "/v1/nodes/\(Self.escape(node))/test" + query, using: probeSession))
     }
 
     func activeConnections() async throws -> [ActiveConnection] {
@@ -268,6 +322,11 @@ struct APIClient {
             if let frame = try parser.append(byte) { try await receive(frame) }
         }
         throw APIError(message: "事件流已结束")
+    }
+
+    func ipInfo(policy: String, family: IPFamily, language: String) async throws -> PublicIPInfo {
+        let path = "/v1/ip-info?policy=" + Self.escape(policy) + "&family=\(family.rawValue)&lang=" + Self.escape(language)
+        return try JSONDecoder().decode(PublicIPInfo.self, from: await request("GET", path))
     }
 
     func mode() async throws -> String {
@@ -333,7 +392,7 @@ struct APIClient {
         struct BundlePath: Decodable { let path: String }
         let data = try await request("GET", "/v1/diag?path=\(Self.escape(output.path))", timeout: 180)
         let result = try JSONDecoder().decode(BundlePath.self, from: data)
-        guard result.path.hasPrefix("/") else { throw APIError(message: "诊断导出返回了无效的文件路径。") }
+        guard result.path.hasPrefix("/") else { throw APIError(message: "诊断导出返回了无效的文件路径") }
         return URL(fileURLWithPath: result.path)
     }
 

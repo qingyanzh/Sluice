@@ -32,7 +32,7 @@ func runTool(_ path: String, _ args: [String], environment: [String: String] = [
             // deadlock once check/diagnostics output fills the pipe buffer.
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
-            if expiry.expired { return (124, "操作超时，已停止配置检查。请检查订阅或规则集是否可访问后重试。") }
+            if expiry.expired { return (124, "操作超时，已停止配置检查，请检查订阅或规则集是否可访问后重试") }
             return (p.terminationStatus, String(decoding: data, as: UTF8.self))
         } catch {
             return (Int32(-1), error.localizedDescription)
@@ -49,11 +49,11 @@ private final class ToolExpiry: @unchecked Sendable {
 
 enum ConfigValidation {
     static func check(binary: URL?, path: String) async -> String? {
-        guard let binary else { return "找不到 Sluice 内核，请重新安装应用。" }
+        guard let binary else { return "找不到 Sluice 内核，请重新安装应用" }
         let (status, output) = await runTool(binary.path, ["check", path], timeout: 30)
         guard status != 0 else { return nil }
         let detail = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        return detail.isEmpty ? "配置检查失败（退出码 \(status)）。" : detail
+        return detail.isEmpty ? "配置检查失败（退出码 \(status)）" : detail
     }
 }
 

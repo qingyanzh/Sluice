@@ -371,7 +371,7 @@ FINAL,REJECT
 | M-012 | 菜单栏／出站模式 | 规则判定 | `apps/macos/Sources/SluiceApp/MenuBar.swift:74`<br>`apps/macos/Sources/SluiceApp/Views.swift:66` | 设置 `rule`，重新打开显示 ✓，策略页与 R 标记同步 | 否 | 本地规则配置点击，对照 `/v1/mode` 和两条不同匹配规则；重复点击核对唯一选中 |  |
 | M-013 | 菜单栏／策略组 | 组名：当前选择（每个策略组子菜单模板） | `apps/macos/Sources/SluiceApp/MenuBar.swift:87`<br>`apps/macos/Sources/SluiceApp/MenuBarModel.swift:31` | 每个 select 组显示独立入口及当前选项，非运行时禁用；自动组隐藏，无手动组时整段隐藏 | 否 | 配置两个不同名 select 组及 url-test/fallback/load-balance 组，全部成员只用 DIRECT/REJECT；遍历入口并覆盖空组列表 |  |
 | M-014 | 菜单栏／每个策略组 | 选项名称及延迟（每组选项 Button 模板） | `apps/macos/Sources/SluiceApp/MenuBar.swift:90`<br>`apps/macos/Sources/SluiceApp/MenuBar.swift:182` | 每个选项为按钮；名称、延迟和当前选项 ✓ 正确，点击只修改所属组 | 否 | 遍历每个手动组的每个选项，切换 DIRECT/REJECT 后对照 API 和策略页；覆盖中文长组名，核对选中其他组不串组 |  |
-| M-015 | 菜单栏／每个策略组选项 | 延迟彩色圆点及未测试／毫秒数／超时 | `apps/macos/Sources/SluiceApp/MenuBar.swift:98`<br>`apps/macos/Sources/SluiceApp/MenuBar.swift:187`<br>`apps/macos/Sources/SluiceApp/Latency.swift:6`<br>`apps/macos/Sources/SluiceApp/Views.swift:487` | nil 为灰色未测试，0…199 ms 为绿色，200…499 ms 为警示色，≥500 ms 和负值超时为失败色；原色圆点不被菜单模板染色 | 否 | 用本地延迟 HTTP 服务或受控 API 夹具覆盖 nil、-1、0、199、200、499、500；遍历各组选项，在浅/深色及选中高亮下核对文字和圆点 |  |
+| M-015 | 菜单栏／每个策略组选项 | 延迟彩色圆点及未测试／毫秒数／超时 | `apps/macos/Sources/SluiceApp/MenuBar.swift:98`<br>`apps/macos/Sources/SluiceApp/MenuBar.swift:187`<br>`apps/macos/Sources/SluiceApp/Latency.swift:6`<br>`apps/macos/Sources/SluiceApp/Views.swift:487` | nil 为灰色未测试，0…299 ms 为绿色，300…499 ms 为警示色，≥500 ms 和负值超时为失败色；原色圆点不被菜单模板染色 | 否 | 用本地延迟 HTTP 服务或受控 API 夹具覆盖 nil、-1、0、287、299、300、303、499、500；遍历各组选项，在浅/深色及选中高亮下核对文字和圆点 |  |
 | M-016 | 菜单栏／每个策略组 | 测试延迟／测试中… | `apps/macos/Sources/SluiceApp/MenuBar.swift:103`<br>`apps/macos/Sources/SluiceApp/Core.swift:813` | 仅测试目标组，进行中禁用该按钮，完成后更新延迟并恢复；错误可见 | 否 | 每个组 url 显式指向本地 HTTP 服务，DIRECT 成功、REJECT 失败；延迟响应期间重开观察测试中，检查其他组独立；真实节点或默认公网 URL 需无Surge机器且需外网 |  |
 | M-017 | 菜单栏 | 设置为系统代理 | `apps/macos/Sources/SluiceApp/MenuBar.swift:115`<br>`apps/macos/Sources/SluiceApp/MenuBarModel.swift:34` | 切换系统代理并反映勾选；无 HTTP/SOCKS 监听配置时禁用 | 否 | 需无Surge机器；用本地监听开关，核对 networksetup 和主窗口同步；分别覆盖仅 HTTP、仅 SOCKS、均无配置，最后恢复系统设置 |  |
 | M-018 | 菜单栏 | 增强模式 | `apps/macos/Sources/SluiceApp/MenuBar.swift:120` | 切换增强模式配置，按需授权和重启；失败写入“增强模式：”错误 | 否 | 需无Surge机器；覆盖开关、批准、取消和失败，对照 TUN/路由/DNS 恢复；内核 apple.com 自检允许失败，验证自检成功另需外网 |  |
@@ -566,3 +566,24 @@ A2 分组明细：菜单及子菜单 34 项（M-001…M-034），显示设置与
 | F8 | 菜单栏子菜单（出站模式/组选项/测试延迟）选择无效、菜单自动关闭 | G-211…G-215, G-221…G-223 | 已提交修复，待无 Surge 机器复测 |
 
 需无 Surge 机器（见 `~/Desktop/Sluice实测说明-全按钮清单.md`）：G-005…G-008, G-039…G-041, G-046, G-047, G-062, G-071, G-090, G-216, G-217, G-229, G-233, A-023，以及各行中标注的系统代理/TUN/公网节点分支；另有 G-011, G-021, G-219, G-224…G-228 等少数按钮因时间转交清单第八节。
+
+## Global tests, IPv6, proxy chains and IP details
+
+- `GlobalNodeTestTests`: 17 real loopback HTTP probes, 16 occupied slots, early completion published in `.eventTracking` mode, control API remains responsive in a separate connection pool, all pending states clear after completion.
+- `NetworkFeatureTests`: per-profile IPv6 default and round-trip, relay uses its composed latency and retains ordered hops, invalid batch relay conversion is atomic, IPv6 public-IP/location decoding.
+- Rust router tests: two actual Shadowsocks AEAD hops forward a request to a deliberately non-resolvable destination, proving entry/exit order; UDP is rejected. Invalid relay members, cycles and invalid saved/inherited hop choices cannot bypass the chain.
+- Rust DNS tests: IPv6 off returns no AAAA answers while A remains usable; IPv6 on returns both static families. Literal IPv6 outbound targets are rejected when disabled.
+- Native UI review: homepage IP/location/local-address card and IPv6 switch, global status submenu test entry, chain-node editor and ordered member list. Uses loopback API fixtures; it does not change the user's proxy configuration.
+- Live provider check: HTTPS direct CLI lookup returned valid IP, country, region, city and ISP fields. Public addresses are not included in test logs.
+
+- `NetworkFeatureTests` additionally checks Chinese country names and flags, strict IPv4/IPv6 family validation, and 480/800/1160-point layouts in light/dark mode. The control API test preserves policy names, family and language through URL encoding.
+- Live dual-stack check: IPv4 detection returned a matching family, ISO country code, Chinese location and ISP. IPv6 was unavailable on the test network and is shown as unavailable rather than reusing the IPv4 result.
+- `ApplicationVisibilityTests`: default menu/Dock entries, persistence, switching the last entry to the other one and recovery from externally edited settings that hide both.
+
+- Standard upstream proxy tests use real loopback sockets: authenticated HTTP CONNECT → SOCKS5 chain with an IPv6 destination, early CONNECT tunnel payload retention, oversized/407 header rejection, SOCKS authentication downgrade rejection, HTTPS certificate rejection by default and explicit fixture TLS acceptance.
+- Import tests cover SOCKS/HTTP/HTTPS native, Clash YAML and share-link credential/TLS/default-port round trips. Relay UDP remains rejected rather than bypassing the chain.
+- IP tests verify independent service fallback on failure or stalled primary, strict family matching and the 30-second failed / 300-second successful freshness policy. A live standalone DIRECT check returned IPv4; local physical IPv6 was not assigned and both IPv6 probes were unreachable.
+- The chain-node editor uses stable hop UUIDs and local handle drag reordering, including empty rows. Chains are managed on the homepage/Nodes page and treated as a single strategy candidate. Save/edit/rename do not alter FINAL or routing mode; referenced deletion and nesting of strategy groups/chains are rejected.
+- `ProxyChainTests` verifies multiple independent chains, rename reference preservation, deletion protection, separate strategy/chain catalogs and composed latency through a selected chain. The loopback router test selects Chain through a manual group and verifies both real Shadowsocks handshakes in order.
+
+- Native chain-node review (isolated loopback profile): strategy type picker contains only select / URL-test / fallback / load-balance; chain candidates display as 链路节点 and can be saved as a group member; Nodes page shows both independent chains. A live chain selected at a non-default member position was renamed through the editor; Root and the referencing group retained the renamed selection, and FINAL remained Root.

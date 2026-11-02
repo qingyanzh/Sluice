@@ -46,7 +46,7 @@ struct PolicyView: View {
                            action: ("查看规则", { core.requestedPane = .rule }))
                 executionCard(organization)
                 if let error = core.catalogError { ErrorText(raw: error) }
-                if core.loadingCatalog && core.policyGroups.isEmpty {
+                if core.loadingCatalog && core.strategyGroups.isEmpty {
                     ProgressView("正在读取策略组…").font(DS.small).frame(maxWidth: .infinity).padding(.vertical, 40)
                 } else if groups.isEmpty {
                     EmptyState(icon: "square.stack", title: filter.isEmpty ? "还没有策略组" : "没有匹配的策略组",
@@ -75,7 +75,7 @@ struct PolicyView: View {
                 .pageScrollContent()
         }
         .paneHeader {
-            PaneHeader(title: "策略", subtitle: "\(activeName) · \(core.policyGroups.count) 个策略组") {
+            PaneHeader(title: "策略", subtitle: "\(activeName) · \(core.strategyGroups.count) 个策略组") {
                 SearchField(prompt: "搜索策略组或节点", text: $filter, width: 200)
                 TestAllLatencyButton().help("测试当前配置的所有策略组")
                 Button { edit(nil) } label: { Label("新建策略组", systemImage: "plus") }
@@ -100,7 +100,7 @@ struct PolicyView: View {
 
     private func visibleGroups() -> [PolicyGroup] {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        return core.policyGroups.filter { group in
+        return core.strategyGroups.filter { group in
             query.isEmpty || subscriptionNodeLabel(group.group).localizedCaseInsensitiveContains(query)
                 || group.options.contains { subscriptionNodeLabel($0.name).localizedCaseInsensitiveContains(query) }
         }
@@ -210,6 +210,7 @@ private struct PolicyGroupSaveSheet: View {
         GroupConfigSheet(group: request.group, isNew: request.originalName == nil,
                          policies: StructuredConfig(request.text).policies,
                          sourceNames: StructuredConfig(request.text).subscriptionNames,
+                         chainNames: Set(StructuredConfig(request.text).chainNodes.map { $0.value.name }),
                          loadCatalog: { try await core.subscriptionCatalog(in: request.text) },
                          usage: $usage, submitTitle: "保存", save: { group in
             await core.savePolicyGroup(group, originalName: request.originalName, usage: usage,

@@ -11,6 +11,7 @@ struct GroupConfigSheet: View {
     /// DIRECT, REJECT, local groups and local nodes, in config order.
     let policies: [String]
     var sourceNames: [String] = []
+    var chainNames: Set<String> = []
     var loadCatalog: (() async throws -> SubscriptionCatalog)? = nil
     /// Kept for callers; the editor only edits the group itself.
     var usage: Binding<PolicyGroupUse>? = nil
@@ -20,6 +21,8 @@ struct GroupConfigSheet: View {
 
     @State private var nodes: [SubscriptionNode] = []
     @State private var localGroups: Set<String> = []
+    @State private var catalogChains: Set<String> = []
+    private var chains: Set<String> { chainNames.union(catalogChains) }
     @State private var catalogLoaded = false
     @State private var loadingNodes = false
     @State private var nodesError: String?
@@ -27,6 +30,10 @@ struct GroupConfigSheet: View {
     @State private var source = Library.all
     @State private var error: String?
     @State private var saving = false
+    @State private var choosingNodes = false
+    @State private var nodeSelection: Set<String> = []
+    @State private var choosingMembers = false
+    @State private var memberSelection: Set<String> = []
 
     var title: String { isNew ? "新建策略组" : "编辑策略组" }
 
@@ -56,7 +63,9 @@ struct GroupConfigSheet: View {
         .font(DS.label)
         .resizableSheet(width: 820, minWidth: 720, minHeight: 560, idealHeight: 680)
         .disabled(saving).interactiveDismissDisabled(saving)
-        .onChange(of: group) { error = nil }
+        .onChange(of: group) { error = nil; memberSelection.formIntersection(group.members) }
+        .onChange(of: source) { nodeSelection = [] }
+        .onChange(of: search) { nodeSelection.formIntersection(visibleCandidates.map(\.id)) }
         .task { await refreshNodes() }
     }
 
@@ -73,8 +82,10 @@ struct GroupConfigSheet: View {
                 SheetField(label: "名称", prompt: "例如 Proxy", text: $group.name).frame(width: 220)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("类型").font(DS.caption).foregroundStyle(DS.ink2)
-                    GlassSegmented(options: Self.kinds.map { ($0.0, $0.1, $0.2) },
-                                   selection: Binding(get: { group.type.lowercased() }, set: { group.type = $0 }))
+                    Picker("类型", selection: Binding(get: { group.type.lowercased() }, set: { group.type = $0 })) {
+                        ForEach(Self.kinds, id: \.0) { kind in Label(kind.1, systemImage: kind.2).tag(kind.0) }
+                    }.labelsHidden().pickerStyle(.menu).controlSize(.large)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             if group.isAutomatic {
@@ -109,7 +120,7 @@ struct GroupConfigSheet: View {
     private var candidates: [Candidate] {
         let builtIn = ["DIRECT", "REJECT"].map { Candidate(id: $0, title: $0 == "DIRECT" ? "直接连接" : "拒绝", detail: $0, symbol: $0 == "DIRECT" ? "arrow.right" : "nosign") }
         let local = policies.filter { !["DIRECT", "REJECT"].contains($0) && $0 != group.name }.map {
-            Candidate(id: $0, title: $0, detail: localGroups.contains($0) ? "策略组" : "本地节点", symbol: localGroups.contains($0) ? "square.stack.3d.up" : "server.rack")
+            Candidate(id: $0, title: $0, detail: chains.contains($0) ? "链路节点" : localGroups.contains($0) ? "策略组" : "本地节点", symbol: chains.contains($0) ? "link" : localGroups.contains($0) ? "square.stack.3d.up" : "server.rack")
         }
         let remote = nodes.map { Candidate(id: $0.id, title: $0.name, detail: $0.source, symbol: "globe") }
         switch source {
@@ -151,13 +162,38 @@ struct GroupConfigSheet: View {
             HStack {
                 Text("\(visible.count) 项").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
                 Spacer()
-                Button("全部添加") { add(visible.map(\.id)) }
-                    .buttonStyle(.link).font(DS.small).disabled(visible.allSatisfy { group.members.contains($0.id) })
+                Button(choosingNodes ? "完成选择" : "批量选择") { choosingNodes.toggle(); nodeSelection = [] }
+                    .buttonStyle(.link).font(DS.small)
+                if !choosingNodes {
+                    Button("全部添加") { add(visible.map(\.id)) }
+                        .buttonStyle(.link).font(DS.small).disabled(visible.allSatisfy { group.members.contains($0.id) })
+                }
+            }
+            if choosingNodes {
+                HStack {
+                    Button(nodeSelection.count == visible.count && !visible.isEmpty ? "取消全选" : "全选") {
+                        nodeSelection = nodeSelection.count == visible.count ? [] : Set(visible.map(\.id))
+                    }
+                    Spacer()
+                    Button("添加所选（\(nodeSelection.count)）") {
+                        add(visible.filter { nodeSelection.contains($0.id) }.map(\.id)); nodeSelection = []
+                    }.disabled(nodeSelection.isEmpty)
+                }.buttonStyle(.link).font(DS.small)
             }
             List(visible) { candidate in
                 let added = group.members.contains(candidate.id)
-                Button { added ? remove(candidate.id) : add([candidate.id]) } label: {
-                    HStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    if choosingNodes {
+                        Toggle("选择 " + candidate.title, isOn: Binding(get: { nodeSelection.contains(candidate.id) }, set: { value in
+                            if value { nodeSelection.insert(candidate.id) } else { nodeSelection.remove(candidate.id) }
+                        })).toggleStyle(.checkbox).labelsHidden()
+                    }
+                    Button {
+                        if choosingNodes {
+                            if nodeSelection.contains(candidate.id) { nodeSelection.remove(candidate.id) } else { nodeSelection.insert(candidate.id) }
+                        } else { added ? remove(candidate.id) : add([candidate.id]) }
+                    } label: {
+                      HStack(spacing: 10) {
                         Image(systemName: candidate.symbol).frame(width: 16).foregroundStyle(DS.ink2)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(candidate.title).lineLimit(1).truncationMode(.middle)
@@ -168,9 +204,9 @@ struct GroupConfigSheet: View {
                             .foregroundStyle(added ? DS.accent : DS.ink3)
                             .contentTransition(.symbolEffect(.replace))
                     }
-                    .contentShape(Rectangle())
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
                 .listRowSeparator(.hidden)
             }
             .listStyle(.plain).scrollContentBackground(.hidden)
@@ -207,11 +243,24 @@ struct GroupConfigSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("成员").font(DS.heading)
-                Text("按顺序优先，可拖动排序").font(DS.caption).foregroundStyle(DS.ink3)
+                if !choosingMembers { Text("按顺序优先，可拖动排序").font(DS.caption).foregroundStyle(DS.ink3) }
                 Spacer()
-                if !group.members.isEmpty {
+                Button(choosingMembers ? "完成选择" : "批量选择") { choosingMembers.toggle(); memberSelection = [] }
+                    .buttonStyle(.link).font(DS.small).disabled(group.members.isEmpty)
+                if !group.members.isEmpty && !choosingMembers {
                     Button("清空") { withAnimation(DS.spring) { group.members.removeAll() } }.buttonStyle(.link).font(DS.small)
                 }
+            }
+            if choosingMembers {
+                HStack {
+                    Button(memberSelection.count == group.members.count && !group.members.isEmpty ? "取消全选" : "全选") {
+                        memberSelection = memberSelection.count == group.members.count ? [] : Set(group.members)
+                    }
+                    Spacer()
+                    Button("移除所选（\(memberSelection.count)）") {
+                        group.members.removeAll { memberSelection.contains($0) }; memberSelection = []
+                    }.disabled(memberSelection.isEmpty)
+                }.buttonStyle(.link).font(DS.small)
             }
             if !group.sources.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -246,7 +295,7 @@ struct GroupConfigSheet: View {
             }
         }
         .padding(16)
-        .animation(DS.spring, value: group.members)
+        .animation(group.members.count < 20 ? DS.spring : nil, value: group.members)
         .animation(DS.spring, value: group.sources)
     }
 
@@ -254,12 +303,17 @@ struct GroupConfigSheet: View {
         let node = nodes.first { $0.id == member }
         let missing = catalogLoaded && member.hasPrefix("@") && node == nil
         return HStack(spacing: 10) {
+            if choosingMembers {
+                Toggle("选择 " + subscriptionNodeLabel(member), isOn: Binding(get: { memberSelection.contains(member) }, set: { value in
+                    if value { memberSelection.insert(member) } else { memberSelection.remove(member) }
+                })).toggleStyle(.checkbox).labelsHidden()
+            }
             Text("\(index + 1)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 20, alignment: .trailing)
             Image(systemName: "line.3.horizontal").foregroundStyle(DS.ink3)
             VStack(alignment: .leading, spacing: 1) {
                 Text(node?.name ?? (member == "DIRECT" ? "直接连接" : member == "REJECT" ? "拒绝" : subscriptionNodeLabel(member)))
                     .lineLimit(1).truncationMode(.middle)
-                Text(node?.source ?? (localGroups.contains(member) ? "策略组" : ["DIRECT", "REJECT"].contains(member) ? "内置" : "本地节点"))
+                Text(node?.source ?? (chains.contains(member) ? "链路节点" : localGroups.contains(member) ? "策略组" : ["DIRECT", "REJECT"].contains(member) ? "内置" : "本地节点"))
                     .font(DS.caption).foregroundStyle(DS.ink3)
             }
             Spacer(minLength: 6)
@@ -289,9 +343,10 @@ struct GroupConfigSheet: View {
     // MARK: Actions
 
     private func add(_ ids: [String]) {
-        withAnimation(DS.spring) {
-            for id in ids where !group.members.contains(id) && id != group.name { group.members.append(id) }
-        }
+        var seen = Set(group.members)
+        let additions = ids.filter { $0 != group.name && seen.insert($0).inserted }
+        if additions.count < 20 { withAnimation(DS.spring) { group.members += additions } }
+        else { group.members += additions }
     }
 
     private func remove(_ id: String) {
@@ -305,7 +360,8 @@ struct GroupConfigSheet: View {
         do {
             let catalog = try await loadCatalog()
             nodes = catalog.nodes
-            localGroups = Set(catalog.groups.map(\.group).filter { !$0.hasPrefix("@") })
+            localGroups = Set(catalog.groups.filter { $0.type != "relay" }.map(\.group).filter { !$0.hasPrefix("@") })
+            catalogChains = Set(catalog.groups.filter { $0.type == "relay" }.map(\.group))
             catalogLoaded = true
             nodesError = catalog.warnings.flatMap { $0.isEmpty ? nil : $0.joined(separator: "\n") }
         } catch { nodesError = error.localizedDescription }
@@ -317,6 +373,9 @@ struct GroupConfigSheet: View {
         guard !group.name.isEmpty, !group.name.contains(where: { ",=\r\n".contains($0) }),
               !["#", ";", "//", "["].contains(where: group.name.hasPrefix) else {
             error = "请填写有效名称，不能包含逗号或等号"; return
+        }
+        guard StructuredConfig.Group.strategyTypes.contains(group.type.lowercased()) else {
+            error = "请选择有效的策略组类型，链路节点请在首页或节点页管理"; return
         }
         guard !group.members.isEmpty || !group.sources.isEmpty || group.parameter("policy-path") != nil else {
             error = "至少添加一个成员或订阅"; return

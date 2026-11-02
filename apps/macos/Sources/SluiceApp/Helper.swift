@@ -8,7 +8,7 @@ enum HelperStatus: Equatable {
     case notInstalled, needsApproval, ready, failed(String)
 
     static func resolve(bundled: Bool, status: SMAppService.Status, error: String? = nil) -> Self {
-        guard bundled else { return .failed("请从完整的 Sluice.app 运行。此构建未包含增强模式辅助程序。") }
+        guard bundled else { return .failed("请从完整的 Sluice.app 运行，此构建未包含增强模式辅助程序") }
         switch status {
         case .enabled: return .ready
         case .requiresApproval: return .needsApproval
@@ -18,7 +18,7 @@ enum HelperStatus: Equatable {
             // preserve a real registration failure after the user tries installing.
             return error.map { .failed($0) } ?? .notInstalled
         @unknown default:
-            return .failed(error ?? "无法识别辅助程序状态，请重试。")
+            return .failed(error ?? "无法识别辅助程序状态，请重试")
         }
     }
 
@@ -42,9 +42,9 @@ enum HelperStatus: Equatable {
 
     var detail: String {
         switch self {
-        case .notInstalled: "系统代理与增强模式共用辅助程序。首次批准后，切换模式无需重复输入管理员密码。"
-        case .needsApproval: "请在系统设置 › 通用 › 登录项与扩展中允许 Sluice 在后台运行，然后返回此处。"
-        case .ready: "辅助程序已获授权，可切换系统代理和增强模式，无需重复输入密码。"
+        case .notInstalled: "系统代理与增强模式共用辅助程序，首次批准后，切换模式无需重复输入管理员密码"
+        case .needsApproval: "请在系统设置 › 通用 › 登录项与扩展中允许 Sluice 在后台运行，然后返回此处"
+        case .ready: "辅助程序已获授权，可切换系统代理和增强模式，无需重复输入密码"
         case .failed(let message): message
         }
     }
@@ -67,15 +67,24 @@ final class HelperSettings: ObservableObject {
         guard status == .ready else { return }
         registrationError = nil
         do { try await HelperClient.checkReady() }
-        catch { status = .failed("辅助程序已注册，但无法连接或启动。\n\(error.localizedDescription)") }
+        catch { status = .failed("辅助程序已注册，但无法连接或启动\n\(error.localizedDescription)") }
     }
 
-    func uninstallCompatibility() {
+    var canUninstall: Bool {
+        CompatibilityHelper.installed || HelperClient.service.status == .enabled || HelperClient.service.status == .requiresApproval
+    }
+
+    func uninstall() {
         guard !busy else { return }
         busy = true
         Task {
             defer { busy = false }
-            do { try await CompatibilityHelper.uninstall(); registrationError = nil; await updateHealth() }
+            do {
+                if CompatibilityHelper.installed { try await CompatibilityHelper.uninstall() }
+                else { try await HelperClient.unregisterManagedService() }
+                registrationError = nil
+                await updateHealth()
+            }
             catch { status = .failed(error.localizedDescription) }
         }
     }
@@ -137,7 +146,7 @@ enum HelperClient {
     static func prepare() -> Readiness {
         guard bundled else { return .unavailable("not running from Sluice.app") }
         if CompatibilityHelper.installed { return .ready }
-        if CompatibilityHelper.needed { return .unavailable("请安装兼容辅助程序。首次安装需要一次管理员授权，之后切换无需重复输入密码。") }
+        if CompatibilityHelper.needed { return .unavailable("请安装兼容辅助程序，首次安装需要一次管理员授权，之后切换无需重复输入密码") }
         switch service.status {
         case .enabled: return .ready
         case .requiresApproval: return .needsApproval
@@ -148,7 +157,7 @@ enum HelperClient {
             switch service.status {
             case .enabled: return .ready
             case .requiresApproval: return .needsApproval
-            default: return .unavailable("辅助程序注册后仍不可用，请重试或重新安装 Sluice.app。")
+            default: return .unavailable("辅助程序注册后仍不可用，请重试或重新安装 Sluice.app")
             }
         }
     }
@@ -158,21 +167,21 @@ enum HelperClient {
         case .ready: return
         case .needsApproval:
             SMAppService.openSystemSettingsLoginItems()
-            throw APIError(message: "请在系统设置 › 通用 › 登录项与扩展中批准 Sluice 辅助程序，然后重试。批准后无需每次输入密码。")
+            throw APIError(message: "请在系统设置 › 通用 › 登录项与扩展中批准 Sluice 辅助程序，然后重试，批准后无需每次输入密码")
         case .unavailable(let message):
-            throw APIError(message: "辅助程序不可用：\(message)。请从已安装的 Sluice.app 运行，并在设置中修复辅助程序。")
+            throw APIError(message: "辅助程序不可用：\(message)，请从已安装的 Sluice.app 运行，并在设置中修复辅助程序")
         }
     }
 
     @MainActor private static var compatibilityInstallAttempted = false
     @MainActor static func ensureReady() async throws {
-        guard bundled else { throw APIError(message: "请从已安装的 Sluice.app 运行。") }
+        guard bundled else { throw APIError(message: "请从已安装的 Sluice.app 运行") }
         if CompatibilityHelper.needed || CompatibilityHelper.installed {
             if CompatibilityHelper.installed || service.status == .enabled {
                 do { try await checkReady(); return } catch {}
             }
             guard !compatibilityInstallAttempted else {
-                throw APIError(message: "兼容辅助程序安装未完成或仍不可用，请在设置的「代理辅助程序」中点击修复。")
+                throw APIError(message: "兼容辅助程序安装未完成或仍不可用，请在设置的「代理辅助程序」中点击修复")
             }
             compatibilityInstallAttempted = true
             try await CompatibilityHelper.install()
@@ -183,8 +192,8 @@ enum HelperClient {
     }
 
     @MainActor static func repairRegistration() async throws {
-        guard bundled else { throw APIError(message: "请从已安装的 Sluice.app 修复辅助程序。") }
-        guard !Bundle.main.bundleURL.path.hasPrefix("/Volumes/") else { throw APIError(message: "请先将 Sluice 安装到应用程序文件夹，再修复辅助程序。") }
+        guard bundled else { throw APIError(message: "请从已安装的 Sluice.app 修复辅助程序") }
+        guard !Bundle.main.bundleURL.path.hasPrefix("/Volumes/") else { throw APIError(message: "请先将 Sluice 安装到应用程序文件夹，再修复辅助程序") }
         if CompatibilityHelper.installed { try await CompatibilityHelper.install(); return }
         try await unregisterManagedService()
         try requireReady()
@@ -196,7 +205,7 @@ enum HelperClient {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 let once = Once()
                 DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
-                    once.run { continuation.resume(throwing: APIError(message: "注销旧辅助程序超时，请重新打开应用后重试。")) }
+                    once.run { continuation.resume(throwing: APIError(message: "注销旧辅助程序超时，请重新打开应用后重试")) }
                 }
                 service.unregister { error in
                     once.run {
@@ -211,9 +220,9 @@ enum HelperClient {
     static func checkReady() async throws {
         let (version, uid): (String, Int32) = try await call(timeout: 3) { p, done in p.hello { done(($0, $1)) } }
         guard version == SluiceHelperInfo.version else {
-            throw APIError(message: "后台辅助程序版本过旧，请在系统设置中关闭再开启 Sluice 后台项，然后重试。")
+            throw APIError(message: "后台辅助程序版本过旧，请在系统设置中关闭再开启 Sluice 后台项，然后重试")
         }
-        guard uid == 0 else { throw APIError(message: "辅助程序未以管理员权限运行，请重新安装辅助程序。") }
+        guard uid == 0 else { throw APIError(message: "辅助程序未以管理员权限运行，请重新安装辅助程序") }
     }
 
     static func setSystemProxy(enabled: Bool, http: (String, Int)?, socks: (String, Int)?) async throws {

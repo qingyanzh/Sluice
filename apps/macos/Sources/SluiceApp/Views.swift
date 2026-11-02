@@ -85,9 +85,9 @@ enum OutboundMode: String, CaseIterable, Identifiable {
     }
     var explanation: String {
         switch self {
-        case .direct: "所有请求直接连接，不经过任何代理。"
-        case .global: "所有请求都交给 FINAL 规则的策略处理。"
-        case .rule: "根据规则系统判定处理方式。"
+        case .direct: "所有请求直接连接，不经过任何代理"
+        case .global: "所有请求都交给 FINAL 规则的策略处理"
+        case .rule: "根据规则系统判定处理方式"
         }
     }
 }
@@ -95,6 +95,7 @@ enum OutboundMode: String, CaseIterable, Identifiable {
 /// The sidebar sits on the page colour with no divider, so it reads as part of the
 /// window rather than a separate panel. Selection is a white pill that slides.
 struct Sidebar: View {
+    @Environment(\.openWindow) private var openWindow
     @Binding var pane: Pane?
     @Namespace private var ns
 
@@ -115,6 +116,15 @@ struct Sidebar: View {
                 .padding(.horizontal, 14).padding(.top, 58).padding(.bottom, 24)
             }
             .scrollIndicators(.never)
+            Button { openWindow(id: "dashboard") } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "rectangle.split.3x1").frame(width: 24)
+                    Text("面板").font(DS.navigation.weight(.medium))
+                    Spacer()
+                    Image(systemName: "arrow.up.right.square").font(DS.small)
+                }
+                .foregroundStyle(DS.ink2).padding(.horizontal, 12).frame(height: DS.navigationRowHeight)
+            }.buttonStyle(.plain).padding(.horizontal, 14).padding(.bottom, 8)
             row(Pane.pinned).padding(.horizontal, 14).padding(.bottom, 8)
             StatusFooter().padding(.horizontal, 14).padding(.bottom, 14)
         }
@@ -226,7 +236,7 @@ struct MainView: View {
                 if core.systemProxyOn && !core.takeoverBusy && core.state != .running && core.state != .starting {
                     // Inconsistent and harmful: the system sends traffic to a port nobody listens on.
                     Notice(tone: DS.warn, icon: "exclamationmark.triangle.fill", title: "系统代理已开启，但内核未运行",
-                           detail: "代理服务未就绪。重新开启系统代理，或关闭代理恢复直接上网。") {
+                           detail: "代理服务未就绪，重新开启系统代理，或关闭代理恢复直接上网") {
                         Button("关闭系统代理") { core.setSystemProxy(false) }.glassButton()
                         Button("重新开启系统代理") { core.setSystemProxy(true) }.glassButton(prominent: true)
                     }
@@ -597,8 +607,6 @@ enum DS {
     static let controlHeight: CGFloat = 34
     static let compactControlHeight: CGFloat = 28
     static let largeControlHeight: CGFloat = 36
-    /// Content height of a settings card, so cards side by side end on one line.
-    static let settingsCardHeight: CGFloat = 148
     static let spring = Animation.spring(response: 0.32, dampingFraction: 0.82)
     /// Entrance: cards rise into place one after another.
     static let entrance = Animation.spring(response: 0.5, dampingFraction: 0.86)
@@ -877,8 +885,17 @@ struct SecondaryCapsuleStyle: ButtonStyle {
 struct PaneHeader<Trailing: View>: View {
     let title: String
     var subtitle: String?
+    var compact = false
     @ViewBuilder var trailing: Trailing
     var body: some View {
+        if compact {
+            HStack(spacing: 12) {
+                Text(title).font(DS.label.weight(.semibold))
+                if let subtitle { Text(subtitle).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1) }
+                Spacer(minLength: 8)
+                HStack(spacing: 8) { trailing }.glassButton()
+            }.padding(.horizontal, 14).padding(.vertical, 10)
+        } else {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 16) {
                 heading
@@ -892,6 +909,7 @@ struct PaneHeader<Trailing: View>: View {
         }
         .padding(.horizontal, DS.gutter).padding(.top, 18).padding(.bottom, 22)
         .alignedWithPageScroll()
+        }
     }
 
     private var heading: some View {
@@ -906,7 +924,7 @@ struct PaneHeader<Trailing: View>: View {
 }
 
 extension PaneHeader where Trailing == EmptyView {
-    init(title: String, subtitle: String? = nil) { self.init(title: title, subtitle: subtitle) { EmptyView() } }
+    init(title: String, subtitle: String? = nil, compact: Bool = false) { self.init(title: title, subtitle: subtitle, compact: compact) { EmptyView() } }
 }
 
 /// Rounded card on the pane background.
@@ -1069,6 +1087,9 @@ struct OverviewView: View {
                                     status: core.enhancedModeOn ? "增强模式与系统代理已激活" : "未启用",
                                     statusOn: core.enhancedModeOn)
                             .disabled(enhancedBusy || !core.canToggleTakeover)
+                        HelperSettingsCard()
+                    }.entrance(0)
+                    SettingsGroup(title: "代理服务") {
                         FeatureCard(icon: "server.rack", title: "HTTP & SOCKS5 代理",
                                     detail: "为其他应用提供本机 HTTP 和 SOCKS5 代理",
                                     status: [core.summary.httpListen.map { "HTTP :\(SystemProxy.split($0).map { String($0.1) } ?? $0)" },
@@ -1076,24 +1097,14 @@ struct OverviewView: View {
                                         .compactMap { $0 }.joined(separator: " · ").ifEmpty("已禁用"),
                                     statusOn: core.state == .running && (core.summary.httpListen != nil || core.summary.socksListen != nil),
                                     accessory: AnyView(copyAddressButtons))
-                    }.entrance(0)
-                    HelperSettingsCard().entrance(1)
-                    SettingsGroup(title: "代理服务") {
                         FeatureCard(icon: "terminal", title: "控制 API",
                                     detail: "用于切换策略、读取流量和测试规则",
                                     status: core.summary.apiPort.map { "127.0.0.1:\($0)" } ?? "未配置（应用需要它）",
                                     statusOn: core.state == .running && core.summary.apiPort != nil)
-                        HStack(spacing: 12) {
-                            IconTile(symbol: "doc.text", size: 28)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("当前配置").font(DS.label.weight(.semibold))
-                                Text(core.configPath).font(DS.small).foregroundStyle(DS.ink2)
-                                    .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(core.configPath)
-                            }
-                            Spacer(minLength: 16)
-                            Button("显示文件") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }.glassButton()
+                        SettingsRow(icon: "doc.text", title: "当前配置", detail: core.activeProfileName ?? URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent) {
+                            Button("显示文件") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
+                                .glassButton().help(core.configPath)
                         }
-                        .padding(.horizontal, DS.cardPadding).padding(.vertical, 14)
                     }.entrance(2)
                     SettingsGroup(title: "通用") {
                         FeatureCard(icon: "power", title: "打开应用时开启代理",
@@ -1101,12 +1112,21 @@ struct OverviewView: View {
                                     isOn: $core.autoStart,
                                     status: core.autoStart ? "已启用" : "已禁用", statusOn: core.autoStart)
                         LoginItemCard()
+                        UpdateSettingsCard()
                     }.id("maintenance").entrance(2)
-                    UpdateSettingsCard().entrance(3)
-                    AppearanceCard().entrance(4)
-                    LanguageCard().entrance(4)
-                    MenuBarSettingsCard().entrance(5)
-                    DiagnosticsSettingsCard().entrance(6)
+                    SettingsGroup(title: "外观与语言") {
+                        AppearanceCard()
+                        LanguageCard()
+                    }.entrance(3)
+                    SettingsGroup(title: "应用入口") {
+                        ApplicationVisibilitySettingsCard()
+                    }
+                    SettingsGroup(title: "菜单栏") {
+                        MenuBarSettingsCard()
+                    }.entrance(4)
+                    SettingsGroup(title: "诊断") {
+                        DiagnosticsSettingsCard()
+                    }.entrance(5)
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
@@ -1154,19 +1174,40 @@ struct FeatureCard: View {
     var accessory: AnyView?
 
     var body: some View {
-        HStack(spacing: 12) {
-            IconTile(symbol: icon, size: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(DS.label.weight(.semibold))
-                Text(detail).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+        SettingsRow(icon: icon, title: title, detail: detail) {
+            HStack(spacing: 12) {
+                StatusBadge(text: status, tone: statusTone ?? (statusOn ? DS.ok : .secondary))
+                    .frame(maxWidth: 210, alignment: .trailing).help(status)
+                if let accessory { accessory }
+                if let isOn { Toggle(title, isOn: isOn).toggleStyle(.switch).labelsHidden().tint(DS.accent) }
             }
-            Spacer(minLength: 16)
-            StatusBadge(text: status, tone: statusTone ?? (statusOn ? DS.ok : .secondary)).fixedSize()
-            if let accessory { accessory.fixedSize() }
-            if let isOn { Toggle(title, isOn: isOn).toggleStyle(.switch).labelsHidden().controlSize(.small).tint(DS.accent) }
         }
-        .padding(.horizontal, DS.cardPadding).padding(.vertical, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A single alignment system for every settings group. Descriptions wrap on the
+/// left; switches, pickers and actions keep their trailing edge on the right.
+struct SettingsRow<Controls: View>: View {
+    let icon: String
+    let title: String
+    let detail: String
+    @ViewBuilder var controls: Controls
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            IconTile(symbol: icon, size: 30)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(DS.label.weight(.semibold))
+                if !detail.isEmpty {
+                    Text(detail).font(DS.small).foregroundStyle(DS.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }.frame(minWidth: 130, maxWidth: .infinity, alignment: .leading)
+            controls
+        }
+        .padding(.horizontal, DS.cardPadding).padding(.vertical, 16)
+        .frame(minHeight: 80)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -1176,7 +1217,7 @@ struct SettingsGroup<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(DS.caption.weight(.semibold)).foregroundStyle(DS.ink2).padding(.leading, 4)
+            Text(title).font(DS.label.weight(.semibold)).foregroundStyle(DS.ink2).padding(.leading, 4)
             VStack(spacing: 0) {
                 _VariadicView.Tree(DividedRows()) { content }
             }
@@ -1198,17 +1239,10 @@ private struct DividedRows: _VariadicView_MultiViewRoot {
 struct AppearanceCard: View {
     @AppStorage("appearance") private var appearance = Appearance.system
     var body: some View {
-        HStack(spacing: 10) {
-            IconTile(symbol: appearance.icon, size: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("外观").font(DS.heading)
-                Text("Sluice 窗口使用的颜色模式").font(DS.small).foregroundStyle(DS.ink2)
-            }
-            Spacer(minLength: 16)
+        SettingsRow(icon: appearance.icon, title: "外观", detail: "Sluice 窗口使用的颜色模式") {
             GlassSegmented(options: Appearance.allCases.map { ($0, $0.title, $0.icon) }, selection: $appearance)
-                .frame(width: 320)
+                .frame(width: 260)
         }
-        .card()
     }
 }
 
@@ -1217,18 +1251,11 @@ struct LanguageCard: View {
     @State private var pending: AppLanguage?
     private let current = AppLanguage.current
     var body: some View {
-        HStack(spacing: 10) {
-            IconTile(symbol: "globe", size: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("语言").font(DS.heading)
-                Text("界面语言，切换后重新打开 Sluice").font(DS.small).foregroundStyle(DS.ink2)
-            }
-            Spacer(minLength: 16)
+        SettingsRow(icon: "globe", title: "语言", detail: "界面语言，切换后重新打开 Sluice") {
             GlassSegmented(options: AppLanguage.allCases.map { ($0, $0.title, nil) },
                            selection: Binding(get: { pending ?? current }, set: { if $0 != current { pending = $0 } }))
-                .frame(width: 320)
+                .frame(width: 260)
         }
-        .card()
         .confirmationDialog("切换语言需要重新打开 Sluice", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
                             titleVisibility: .visible) {
             Button("立即重新打开") { pending?.apply() }
@@ -1243,31 +1270,22 @@ struct MenuBarSettingsCard: View {
     @AppStorage("menuBarDimWhenNotProxying") private var dimWhenNotProxying = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                IconTile(symbol: "menubar.rectangle", size: 28)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("菜单栏").font(DS.heading)
-                    Text("选择顶部状态栏显示的内容").font(DS.small).foregroundStyle(DS.ink2)
-                }
-                Spacer(minLength: 16)
+        VStack(spacing: 0) {
+            SettingsRow(icon: "menubar.rectangle", title: "显示内容", detail: "选择顶部状态栏显示的内容") {
                 Picker("菜单栏显示", selection: $displayMode) {
-                    ForEach(MenuBarDisplayMode.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 200)
+                    ForEach(MenuBarDisplayMode.allCases) { Text($0.title).tag($0) }
+                }.labelsHidden().frame(width: 220)
             }
-            Divider()
-            Toggle("显示当前的出站模式", isOn: $showOutboundMode)
-            Toggle("未启用系统代理和增强模式时，将图标显示为灰色", isOn: $dimWhenNotProxying)
-                .disabled(!displayMode.showsIcon)
-        }
-        .font(DS.label)
-        .toggleStyle(.checkbox)
-        .tint(DS.accent)
-        .card()
+            Divider().padding(.leading, 64)
+            SettingsRow(icon: "arrow.triangle.branch", title: "出站模式", detail: "显示当前的出站模式") {
+                Toggle("显示当前的出站模式", isOn: $showOutboundMode).labelsHidden().toggleStyle(.switch)
+            }
+            Divider().padding(.leading, 64)
+            SettingsRow(icon: "circle.lefthalf.filled", title: "停用时变灰", detail: "未启用系统代理和增强模式时，将图标显示为灰色") {
+                Toggle("未启用系统代理和增强模式时，将图标显示为灰色", isOn: $dimWhenNotProxying)
+                    .labelsHidden().toggleStyle(.switch).disabled(!displayMode.showsIcon)
+            }
+        }.tint(DS.accent)
     }
 }
 
@@ -1278,7 +1296,7 @@ struct LoginItemCard: View {
     var body: some View {
         FeatureCard(icon: "person.crop.circle", title: "登录时打开",
                     detail: SMAppService.mainApp.status == .requiresApproval
-                        ? "请在 系统设置 › 通用 › 登录项 中允许 Sluice。" : "登录 macOS 时自动打开 Sluice。",
+                        ? "请在 系统设置 › 通用 › 登录项 中允许 Sluice" : "登录 macOS 时自动打开 Sluice",
                     isOn: Binding(get: { enabled }, set: set),
                     status: error ?? (enabled ? "已启用" : "已禁用"), statusOn: enabled,
                     statusTone: error == nil ? nil : DS.fail)
@@ -1537,7 +1555,7 @@ struct AddNodeSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             SheetHeader(icon: "server.rack", title: "添加节点",
-                        detail: "粘贴分享链接（ss、vmess、vless、trojan、hysteria2），或一行 Surge 风格的代理配置")
+                        detail: "支持 SOCKS5、HTTP(S)、SS、Trojan、VMess、VLESS、AnyTLS 和 Hysteria2 分享链接或代理配置")
             SheetField(label: "分享链接或代理行", prompt: "例如 HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=…",
                        text: $input, multiline: true)
             SheetFooter(error: error, example: "HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=你的密码",
@@ -1596,6 +1614,7 @@ struct RequestsView: View {
     @EnvironmentObject var core: Core
     @State private var filter = ""
     @State private var selectedApplication: String?
+    @State private var collapsedApplications: Set<String> = []
     @State private var kind = OutboundKind.all
     @State private var selection: Connection.ID?
     @State private var paused = false
@@ -1620,7 +1639,7 @@ struct RequestsView: View {
         let rows = source.sorted { $0.id > $1.id }.filter {
             kind.admits($0.outbound) && $0.matches(query) && ApplicationRequestFilter.admits($0.process, selected: selectedApplication)
         }
-        let showsProcess = source.contains { !($0.process ?? "").isEmpty }
+        let applications = RequestApplicationGroup.group(rows, process: { $0.process })
         let filtering = kind != .all || !filter.isEmpty || selectedApplication != nil
         VStack(spacing: 0) {
             PaneHeader(title: "请求", subtitle: activity ? "\(core.activeConnections.count) 个活动 TCP 连接" : filtering ? "显示 \(rows.count) / \(source.count) 个请求" : "\(source.count) 个请求") {
@@ -1649,34 +1668,32 @@ struct RequestsView: View {
                 .padding(.horizontal, DS.gutter).padding(.bottom, 12)
                 HStack(spacing: DS.gap) {
                     VStack(spacing: 0) {
-                        if showsProcess {
-                            HStack(spacing: 12) {
-                                Text("目标与路由").frame(maxWidth: .infinity, alignment: .leading)
-                                Text("进程").frame(width: 100, alignment: .leading)
-                            }
-                            .font(DS.caption).foregroundStyle(DS.ink2)
-                            .padding(.horizontal, 18).padding(.vertical, 12)
-                            Divider()
-                        }
                         ScrollView {
-                            LazyVStack(spacing: 2) {
-                                ForEach(Array(rows)) { c in
-                                    RequestRow(connection: c, selected: c.id == selection, showsProcess: showsProcess) {
-                                        withAnimation(DS.spring) { selection = c.id }
-                                    }
-                                    // New requests slide in at the top instead of popping.
-                                    .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity))
-                                    .overlay {
-                                        RowContextMenu { [c] in
-                                            let menu = RowContextMenu.Menu()
-                                            menu.addAction("复制目标") { copyText(c.target) }
-                                            menu.addAction("复制匹配规则") { copyText(c.rule) }
-                                            return menu
+                            LazyVStack(spacing: 2, pinnedViews: [.sectionHeaders]) {
+                                ForEach(applications) { application in
+                                    Section {
+                                        if !collapsedApplications.contains(application.id) {
+                                            ForEach(application.rows) { c in
+                                                RequestRow(connection: c, selected: c.id == selection) { selection = c.id }
+                                                    .overlay {
+                                                        RowContextMenu { [c] in
+                                                            let menu = RowContextMenu.Menu()
+                                                            menu.addAction("复制目标") { copyText(c.target) }
+                                                            menu.addAction("复制匹配规则") { copyText(c.rule) }
+                                                            return menu
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    } header: {
+                                        RequestApplicationHeader(name: application.id, process: application.rows.first?.process,
+                                                                 count: application.rows.count,
+                                                                 collapsed: collapsedApplications.contains(application.id)) {
+                                            if !collapsedApplications.insert(application.id).inserted { collapsedApplications.remove(application.id) }
                                         }
                                     }
                                 }
                             }
-                            .animation(.smooth(duration: 0.3), value: rows.first?.id)
                             .padding(6)
                         }
                         .overlay {
@@ -1688,7 +1705,7 @@ struct RequestsView: View {
                                     ProgressView("正在加载请求…").font(DS.small)
                                 } else {
                                     EmptyState(icon: "arrow.up.arrow.down", title: core.connections.isEmpty ? "还没有请求" : "没有匹配的请求",
-                                               detail: filtering ? "试试其他关键词，或清除筛选查看全部请求。" : "经过 Sluice 的连接会实时显示在这里。",
+                                               detail: filtering ? "试试其他关键词，或清除筛选查看全部请求" : "经过 Sluice 的连接会实时显示在这里",
                                                action: filtering ? ("清除筛选", { filter = ""; kind = .all; selectedApplication = nil }) : nil)
                                 }
                             }
@@ -1749,11 +1766,10 @@ struct OutboundTag: View {
     }
 }
 
-/// One request: a destination icon, host:port, route, outbound and time.
+/// Compact destination and transfer summary beneath an application section.
 struct RequestRow: View {
     let connection: Connection
     let selected: Bool
-    let showsProcess: Bool
     let action: () -> Void
     @State private var hovering = false
 
@@ -1769,7 +1785,7 @@ struct RequestRow: View {
                         OutboundTag(name: connection.outbound)
                     }
                     HStack(spacing: 8) {
-                        Text("\(connection.proto) · \(connection.rule)")
+                        Text(connection.proto.uppercased())
                             .font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 4)
                         // Fixed, right-aligned columns: figures line up row after row.
@@ -1781,12 +1797,6 @@ struct RequestRow: View {
                         Text(connection.time).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
                             .lineLimit(1).frame(width: 58, alignment: .trailing)
                     }
-                }
-                if showsProcess {
-                    Text(verbatim: connection.process.map(AppNames.display) ?? "").font(DS.small).foregroundStyle(DS.ink2)
-                        .lineLimit(1).truncationMode(.middle)
-                        .frame(width: 100, alignment: .leading)
-                        .help(connection.process ?? "")
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 12)
@@ -2055,7 +2065,7 @@ struct RuleView: View {
                                 ProgressView("正在加载规则…").font(DS.small).frame(height: 180)
                             } else if rulesLoaded && rows.isEmpty {
                                 EmptyState(icon: "line.3.horizontal.decrease.circle", title: rules.isEmpty ? "没有规则" : "没有匹配的规则",
-                                           detail: rules.isEmpty ? "在配置的 [Rule] 中添加规则。" : "")
+                                           detail: rules.isEmpty ? "在配置的 [Rule] 中添加规则" : "")
                                     .frame(height: 180)
                             }
                             ForEach(rows) { rule in
@@ -2216,7 +2226,7 @@ struct RuleView: View {
                 guard rulesLoadError == nil else { error = rulesLoadError; return }
                 if let hit = RuleMatcher.match(submitted, in: rules) {
                     result = RouteResult(target: submitted, rule: hit.matchKey, policy: hit.policy, outbound: hit.policy)
-                } else { error = "没有规则命中这个目标，且配置里没有 FINAL 规则。" }
+                } else { error = "没有规则命中这个目标，且配置里没有 FINAL 规则" }
             }
             return
         }
@@ -2228,7 +2238,7 @@ struct RuleView: View {
                 let answer = try await core.route(submitted)
                 if target.trimmingCharacters(in: .whitespacesAndNewlines) == submitted { result = answer; error = nil }
             } catch {
-                if target.trimmingCharacters(in: .whitespacesAndNewlines) == submitted { result = nil; self.error = "规则测试失败。\n\(error.localizedDescription)" }
+                if target.trimmingCharacters(in: .whitespacesAndNewlines) == submitted { result = nil; self.error = "规则测试失败\n\(error.localizedDescription)" }
             }
         }
     }
@@ -2281,6 +2291,7 @@ enum RuleMatcher {
 
 struct LogsView: View {
     @EnvironmentObject var core: Core
+    var compact = false
     @State private var filter = ""
     @State private var follow = true
     @State private var problemsOnly = false
@@ -2292,7 +2303,7 @@ struct LogsView: View {
                 && (filter.isEmpty || $0.message.localizedCaseInsensitiveContains(filter) || $0.level.localizedCaseInsensitiveContains(filter))
         }
         VStack(spacing: 0) {
-            PaneHeader(title: "日志", subtitle: problems == 0 ? "内核输出 · 没有警告" : "内核输出 · \(problems) 条警告或错误") {
+            PaneHeader(title: "日志", subtitle: problems == 0 ? "内核输出 · 没有警告" : "内核输出 · \(problems) 条警告或错误", compact: compact) {
                 GlassSegmented(options: [(false, "全部", nil), (true, "问题", "exclamationmark.triangle")], selection: $problemsOnly)
                     .frame(width: 170)
                 SearchField(prompt: "搜索", text: $filter)
@@ -2308,7 +2319,7 @@ struct LogsView: View {
                 .overlay {
                     if lines.isEmpty {
                         EmptyState(icon: "doc.text.magnifyingglass", title: core.logs.isEmpty ? "还没有日志" : "没有匹配的日志",
-                                   detail: core.logs.isEmpty ? "内核输出和应用操作会显示在这里。" : "调整搜索或关闭问题筛选查看其他日志。",
+                                   detail: core.logs.isEmpty ? "内核输出和应用操作会显示在这里" : "调整搜索或关闭问题筛选查看其他日志",
                                    action: core.logs.isEmpty ? nil : ("清除筛选", { filter = ""; problemsOnly = false }))
                     }
                 }
@@ -2351,7 +2362,7 @@ struct ConfigFlow: View {
                 HStack(spacing: 6) {
                     step("订阅", icon: "link", value: "\(document.subscriptionNames.count) 个", note: "提供节点", tab: "订阅")
                     arrow
-                    step("策略组", icon: "square.stack.3d.up", value: "\(document.groups.count) 个", note: "挑选节点", tab: "策略组")
+                    step("策略组", icon: "square.stack.3d.up", value: "\(document.strategyGroups.count) 个", note: "挑选节点", tab: "策略组")
                     arrow
                     step("规则", icon: "list.bullet", value: "\(rules) 条", note: "分配流量", tab: "规则")
                     arrow
@@ -2418,7 +2429,7 @@ struct ConfigView: View {
                     Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }.glassButton()
                 }
                 if draft.changedOnDisk {
-                    Notice(tone: DS.warn, icon: "doc.badge.ellipsis", title: "磁盘上的配置已更新", detail: "当前草稿已保留。载入磁盘版本前，可以复制草稿保留修改。") {
+                    Notice(tone: DS.warn, icon: "doc.badge.ellipsis", title: "磁盘上的配置已更新", detail: "当前草稿已保留，载入磁盘版本前，可以复制草稿保留修改") {
                         Button("复制草稿") { copyText(draft.text) }.glassButton()
                         Button("载入磁盘版本") { confirmRestore = true }.glassButton(prominent: true)
                     }.padding(.horizontal, DS.gutter).padding(.bottom, 12)

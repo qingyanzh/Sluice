@@ -20,4 +20,87 @@ final class SubscriptionTrafficTests: XCTestCase {
         XCTAssertEqual(ledger.recent("A", count: 2, now: day), [0, 215])
         XCTAssertEqual(ledger.sources(now: day), ["A", "B"])
     }
+    func testRenameCarriesHistoryAndCountsOldLiveConnectionsAndNewNodesOnlyOnce() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var ledger = SubscriptionTrafficLedger()
+        ledger.record(nodes: [node("@A/HK", 100)], run: "one", now: now.addingTimeInterval(-86400))
+        ledger.record(nodes: [node("@A/HK", 150)], run: "one", now: now)
+        ledger.rename("A", to: "B")
+        XCTAssertEqual(ledger.recent("B", count: 2, now: now), [100, 50])
+        // Old sockets continue accumulating while fresh sockets use @B.
+        ledger.record(nodes: [node("@A/HK", 170), node("@B/HK", 30)], run: "one", now: now)
+        XCTAssertEqual(ledger.today("B", now: now), 100)
+        ledger.record(nodes: [node("@A/HK", 170), node("@B/HK", 30)], run: "one", now: now)
+        XCTAssertEqual(ledger.today("B", now: now), 100)
+        XCTAssertEqual(ledger.sources(now: now), ["B"])
+        // Aliases and raw baselines survive app relaunch.
+        ledger = try JSONDecoder().decode(SubscriptionTrafficLedger.self, from: JSONEncoder().encode(ledger))
+        ledger.rename("B", to: "C")
+        ledger.record(nodes: [node("@A/HK", 175), node("@B/HK", 40), node("@C/HK", 5)], run: "one", now: now)
+        XCTAssertEqual(ledger.today("C", now: now), 120)
+        ledger.rename("C", to: "A")
+        ledger.record(nodes: [node("@A/HK", 180), node("@B/HK", 45), node("@C/HK", 10)], run: "one", now: now)
+        XCTAssertEqual(ledger.today("A", now: now), 135)
+        XCTAssertEqual(ledger.sources(now: now), ["A"])
+        ledger.record(nodes: [node("@A/HK", 20)], run: "two", now: now)
+        XCTAssertEqual(ledger.today("A", now: now), 155)
+    }
+
+    func testExistingLedgerWithoutAliasesStillDecodes() throws {
+        let old = Data(#"{"days":{"2026-11-01":{"A":42}},"lastTotals":{"A":42},"lastRun":"one"}"#.utf8)
+        let ledger = try JSONDecoder().decode(SubscriptionTrafficLedger.self, from: old)
+        XCTAssertEqual(ledger.canonicalSource("A"), "A")
+        XCTAssertEqual(ledger.days["2026-11-01"]?["A"], 42)
+    }
+
+    func testResetKeepsLiveCounterBaselinesAndRenamedSourceIdentity() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var ledger = SubscriptionTrafficLedger()
+        ledger.record(nodes: [node("@A/HK", 100), node("@B/JP", 50)], run: "one", now: now.addingTimeInterval(-86400))
+        ledger.rename("A", to: "Work")
+        ledger.reset(nodes: [node("@A/HK", 140), node("@B/JP", 80)], run: "one", now: now)
+        XCTAssertTrue(ledger.days.isEmpty)
+        XCTAssertEqual(ledger.lastTotals, ["A": 140, "B": 80])
+        XCTAssertEqual(ledger.canonicalSource("A"), "Work")
+        // Repeating the current snapshot must not restore old traffic.
+        ledger.record(nodes: [node("@A/HK", 140), node("@B/JP", 80)], run: "one", now: now)
+        XCTAssertEqual(ledger.today("Work", now: now), 0)
+        // Existing sockets and new namespaced sockets both count only new bytes.
+        ledger.record(nodes: [node("@A/HK", 150), node("@Work/HK", 5), node("@B/JP", 90)], run: "one", now: now)
+        XCTAssertEqual(ledger.today("Work", now: now), 15)
+        XCTAssertEqual(ledger.today("B", now: now), 10)
+        ledger = try JSONDecoder().decode(SubscriptionTrafficLedger.self, from: JSONEncoder().encode(ledger))
+        ledger.reset()
+        ledger.record(nodes: [node("@A/HK", 153), node("@Work/HK", 7), node("@B/JP", 90)], run: "one", now: now)
+        XCTAssertEqual(ledger.today("Work", now: now), 5)
+        XCTAssertEqual(ledger.today("B", now: now), 0)
+        ledger.record(nodes: [node("@Work/HK", 3)], run: "two", now: now)
+        XCTAssertEqual(ledger.today("Work", now: now), 8)
+    }
+
+    @MainActor func testStoppedResetPersistsZeroHistoryWithoutLosingBaselines() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = root.appendingPathComponent("base.conf")
+        try "[Rule]\nFINAL,DIRECT\n".write(to: config, atomically: true, encoding: .utf8)
+        let suite = "TrafficReset.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(config.path, forKey: "configPath")
+        var ledger = SubscriptionTrafficLedger()
+        ledger.record(nodes: [node("@A/HK", 120)], run: "one")
+        defaults.set(try JSONEncoder().encode(ledger), forKey: "subscriptionTraffic.v1")
+        let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
+        let error = await core.resetSubscriptionTraffic()
+        XCTAssertNil(error)
+        XCTAssertEqual(core.subscriptionTraffic.today("A"), 0)
+        XCTAssertEqual(core.subscriptionTraffic.lastTotals, ["A": 120])
+        XCTAssertFalse(core.resettingSubscriptionTraffic)
+        let saved = try JSONDecoder().decode(SubscriptionTrafficLedger.self, from: XCTUnwrap(defaults.data(forKey: "subscriptionTraffic.v1")))
+        XCTAssertTrue(saved.days.isEmpty)
+        XCTAssertEqual(saved.lastTotals, ["A": 120])
+        XCTAssertEqual(core.state, .stopped)
+    }
+
 }

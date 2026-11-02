@@ -149,13 +149,13 @@ private final class LogTableView: NSTableView {
 enum LogSeverity {
     case normal, warning, error
     init(level: String) {
-        switch level.uppercased() { case "WARN", "WARNING": self = .warning; case "ERROR", "FATAL": self = .error; default: self = .normal }
+        switch level.uppercased() { case "WARN", "WARNING": self = .warning; case "ERROR", "FATAL", "CRITICAL", "ALERT", "EMERG", "PANIC": self = .error; default: self = .normal }
     }
     var tint: NSColor? {
         switch self {
         case .normal: nil
-        case .warning: NSColor(DS.warn)
-        case .error: NSColor(DS.fail)
+        case .warning: .systemYellow
+        case .error: .systemRed
         }
     }
 }

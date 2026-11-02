@@ -3,10 +3,12 @@ import Foundation
 struct PolicyLatencyLookup {
     let groups: [String: PolicyGroup]
     let measurements: [String: Int]
+    private let explicitTests: Set<String>
     private let optionMeasurements: [String: Int]
-    init(groups: [PolicyGroup], measurements: [String: Int]) {
+    init(groups: [PolicyGroup], measurements: [String: Int], explicitTests: Set<String>? = nil) {
         self.groups = Dictionary(groups.map { ($0.group, $0) }, uniquingKeysWith: { first, _ in first })
         self.measurements = measurements
+        self.explicitTests = explicitTests ?? Set(measurements.keys)
         var options: [String: Int] = [:]
         for group in groups {
             for option in group.options {
@@ -19,13 +21,22 @@ struct PolicyLatencyLookup {
         var name = name, visited = Set<String>()
         while visited.insert(name).inserted {
             guard let group = groups[name] else { return name }
+            if group.type == "relay" { return name }
             name = group.selected
         }
         return nil
     }
     func latency(_ name: String) -> Int? {
         guard let leaf = leaf(name) else { return nil }
-        return measurements[leaf] ?? measurements[name] ?? optionMeasurements[leaf]
+        // An explicit test of a group measures its current route and test URL.
+        // A cached measurement of the leaf must not hide that fresh result.
+        var current = name
+        while current != leaf {
+            if explicitTests.contains(current), let measured = measurements[current] { return measured }
+            guard let selected = groups[current]?.selected else { break }
+            current = selected
+        }
+        return measurements[leaf] ?? measurements[name] ?? optionMeasurements[name] ?? optionMeasurements[leaf]
     }
     func onlyDirect(_ name: String) -> Bool {
         var pending = [name], visited = Set<String>(), foundDirect = false
@@ -42,6 +53,7 @@ struct PolicyLatencyLookup {
 
 enum MenuPolicyPresentation {
     static func selectionLabel(_ group: PolicyGroup, lookup: PolicyLatencyLookup) -> String {
+        if group.type == "relay" { return group.options.map { subscriptionShortLabel($0.name) }.joined(separator: " → ") }
         if lookup.leaf(group.group) == "REJECT" { return "拒绝连接" }
         return lookup.onlyDirect(group.group) ? "仅直连" : group.selected == "DIRECT" ? "本机直连" : subscriptionShortLabel(group.selected)
     }
@@ -51,11 +63,11 @@ enum MenuPolicyPresentation {
     static func showsGroups(mode: OutboundMode) -> Bool { mode == .rule }
     static func dimsIcon(enabled: Bool, systemProxy: Bool, enhanced: Bool) -> Bool { enabled && !systemProxy && !enhanced }
     static func testCandidates(groups: [PolicyGroup], nodes: [SubscriptionNode], preferred: [String]) -> [String] {
-        let groupNames = Set(groups.map(\.group))
+        let groupNames = Set(groups.filter { $0.type != "relay" }.map(\.group))
         var aliases: [String: String] = [:]
         for node in nodes { aliases[node.id] = node.id; for alias in node.aliases ?? [] { aliases[alias] = node.id } }
         let priority = preferred.compactMap { PolicyLatencyLookup(groups: groups, measurements: [:]).leaf($0) }.map { aliases[$0] ?? $0 }
-        let names = nodes.map(\.id) + groups.flatMap { $0.options.map(\.name) } + priority
+        let names = nodes.map(\.id) + groups.filter { $0.type == "relay" }.map(\.group) + groups.flatMap { $0.options.map(\.name) } + priority
         let candidates = Set(names.filter { $0 != "REJECT" && !groupNames.contains($0) }.map { aliases[$0] ?? $0 })
         var seen = Set<String>()
         return (priority + candidates.sorted()).filter { candidates.contains($0) && seen.insert($0).inserted }
@@ -83,7 +95,7 @@ struct ApplicationRequestCount: Identifiable, Equatable {
 enum ApplicationRequestFilter {
     static func key(_ process: String?) -> String {
         let name = process?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? "未识别应用" : name
+        return name.isEmpty ? "未识别应用" : AppNames.display(name)
     }
     static func admits(_ process: String?, selected: String?) -> Bool { selected == nil || key(process) == selected }
     static func counts(_ processes: [String?]) -> [ApplicationRequestCount] {

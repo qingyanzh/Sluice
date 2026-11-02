@@ -141,7 +141,7 @@ fn unescape(value: &str) -> String {
 fn group_line(group: &GroupDef, local: &dyn Fn(&str) -> String) -> String {
     let mut parts = vec![match group.kind {
         GroupKind::Select => "select", GroupKind::UrlTest { .. } => "url-test",
-        GroupKind::Fallback => "fallback", GroupKind::LoadBalance => "load-balance",
+        GroupKind::Fallback => "fallback", GroupKind::LoadBalance => "load-balance", GroupKind::Relay => "relay",
     }.to_string()];
     parts.extend(group.options.iter().map(|o| local(o)));
     if !matches!(group.kind, GroupKind::Select) || group.url != crate::config::DEFAULT_TEST_URL {

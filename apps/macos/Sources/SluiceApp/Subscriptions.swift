@@ -441,7 +441,7 @@ private struct SubscriptionRenameSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SheetHeader(icon: "pencil", title: "修改订阅名称", detail: "同步更新策略组和规则中的引用，订阅地址保持不变。")
+            SheetHeader(icon: "pencil", title: "修改订阅名称", detail: "同步更新策略组和规则中的引用，订阅地址保持不变")
             SheetField(label: "订阅名称", prompt: source.name, text: $name)
             SheetFooter(error: error, primary: busy ? "正在保存…" : "保存名称", enabled: !busy && !name.isEmpty && name != source.name,
                         cancel: { dismiss() }) {
@@ -465,8 +465,8 @@ extension Core {
 
     /// Edit the source and all namespace references as one validated config save.
     func editSubscription(_ source: SubscriptionSource, url: String, filter: String, userAgent: String, intervalHours: Int, name: String? = nil, expectedPath: String? = nil) async -> String? {
-        guard canChangeProfile else { return "内核正在应用配置，请稍后再试。" }
-        guard expectedPath == nil || expectedPath == configPath else { return "当前配置已切换，请关闭表单并重新打开。" }
+        guard canChangeProfile else { return "内核正在应用配置，请稍后再试" }
+        guard expectedPath == nil || expectedPath == configPath else { return "当前配置已切换，请关闭表单并重新打开" }
         let url = url.trimmingCharacters(in: .whitespaces)
         let filter = filter.trimmingCharacters(in: .whitespaces)
         let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
@@ -486,7 +486,7 @@ extension Core {
                   let line = ConfigText.lines(of: section, in: text).first(where: { $0.split(separator: "=", maxSplits: 1).first.map { StructuredConfig.trim(String($0)) } == source.name }),
                   let equal = line.firstIndex(of: "="),
                   var definition = StructuredConfig.Group(line: source.isLegacy ? line : "\(source.name) = select," + line[line.index(after: equal)...]) else {
-                return "订阅已被修改，请关闭表单并重新打开。"
+                return "订阅已被修改，请关闭表单并重新打开"
             }
             if url != source.url { definition.setParameter("policy-path", to: "\"\(url)\"") }
             if filter != source.filter { definition.setParameter("policy-regex-filter", to: filter.isEmpty ? "" : "\"\(filter)\"") }
@@ -496,9 +496,14 @@ extension Core {
             let settings = ConfigText.replace(source.name, in: section, with: replacement, of: text)!
             let updated = try SubscriptionChanges.rename(source.name, to: name, in: settings)
             let selected = groups.filter(\.isSelectable).map { ($0.group, $0.selected) }
-            if let error = await saveConfig(updated, expected: text) { return Core.explain(error, as: "订阅没有保存") }
-            guard configPath == path else { return "当前配置已切换，请检查订阅名称。" }
+            let renameOnly = name != source.name && url == source.url && filter == source.filter && userAgent == source.userAgent && intervalHours == max(1, source.intervalSeconds / 3600)
+            let saveError = renameOnly
+                ? await saveSubscriptionRename(from: source.name, to: name, expected: text)
+                : await saveConfig(updated, expected: text)
+            if let error = saveError { return Core.explain(error, as: "订阅没有保存") }
+            guard configPath == path else { return "当前配置已切换，请检查订阅名称" }
             if name != source.name {
+                renameSubscriptionTraffic(from: source.name, to: name)
                 let map = { (value: String) in SubscriptionChanges.reference(value, from: source.name, to: name, legacy: source.isLegacy) }
                 if state == .running, let api {
                     // Restore manually selected nodes after the namespace changed.
@@ -517,10 +522,11 @@ extension Core {
                 }
             }
             if state == .running, let api { receiveSubscriptions(try await api.subscriptions()) }
-            await loadNodeCatalog()
+            // Closing a rename form must not wait for catalog/probe work.
+            Task { await loadNodeCatalog() }
             return nil
         } catch {
-            if readConfig() != text { return "订阅已保存，但部分选择未能恢复。\n\(error.localizedDescription)" }
+            if readConfig() != text { return "订阅已保存，但部分选择未能恢复\n\(error.localizedDescription)" }
             return error.localizedDescription
         }
     }

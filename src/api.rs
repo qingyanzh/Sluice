@@ -40,6 +40,9 @@
 //! `/v1/policies/<group>/test` answers `{"tested","selected","results":[{name,latency_ms,error}]}`,
 //! `latency_ms` is null and `error` contains the full error chain for a failed option;
 //! `error` is null on success. Policy options also expose the last `error`.
+//! `?stream=1` returns NDJSON: `kind=result` frames in completion order, followed
+//! by one `kind=complete` frame with the ordered results and final selection.
+//! Manual streamed checks use at most 16 workers; regular health checks use four.
 //! `/v1/nodes/<name>/test` takes `url=` (http://,
 //! default the group default test URL) and `timeout=` (ms, default 10000) and answers
 //! `{"node","outbound","ok","connect_ms","latency_ms","status","error"}`: `connect_ms` is
@@ -140,6 +143,42 @@ fn latency_json(l: Option<u64>) -> String {
     l.map_or("null".to_string(), |ms| ms.to_string())
 }
 
+pub fn group_progress_json(name: &str, result: &crate::router::HealthCheck, url: &str) -> String {
+    format!("{{\"kind\":\"result\",\"test_url\":{},{}", json_str(url), &health_result_json(name, result)[1..])
+}
+
+pub fn group_complete_json(router: &crate::router::Router, group: &str, results: &[(String, crate::router::HealthCheck)]) -> String {
+    let selected = router.groups().into_iter().find(|g| g.name == group).map(|g| g.selected).unwrap_or_default();
+    let results = results.iter().map(|(name, result)| health_result_json(name, result)).collect::<Vec<_>>().join(",");
+    format!("{{\"kind\":\"complete\",\"tested\":{},\"selected\":{},\"test_url\":{},\"results\":[{}]}}",
+            json_str(group), json_str(&selected), json_str(router.test_url(group)), results)
+}
+
+/// NDJSON is flushed as options finish; disconnecting drops the probe worker pool.
+async fn group_test_stream(mut sock: TcpStream, router: Arc<crate::router::Router>, group: &str) -> Result<()> {
+    if !router.groups().iter().any(|g| g.name == group) {
+        sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+        return Ok(());
+    }
+    sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").await?;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let check = router.check_group_progress(group, 16, move |name, result| { let _ = tx.send((name.to_string(), result.clone())); });
+    tokio::pin!(check);
+    let results = loop {
+        tokio::select! {
+            result = &mut check => break result.unwrap_or_default(),
+            Some((name, result)) = rx.recv() => {
+                sock.write_all(format!("{}\n", group_progress_json(&name, &result, router.test_url(group))).as_bytes()).await?;
+            }
+        }
+    };
+    while let Ok((name, result)) = rx.try_recv() {
+        sock.write_all(format!("{}\n", group_progress_json(&name, &result, router.test_url(group))).as_bytes()).await?;
+    }
+    sock.write_all(format!("{}\n", group_complete_json(&router, group, &results)).as_bytes()).await?;
+    Ok(())
+}
+
 /// Streams events until the client goes away.
 async fn events(mut sock: TcpStream, query: &str) -> Result<()> {
     let types: Option<Vec<String>> = query_param(query, "types").map(|t| t.split(',').map(str::to_string).collect());
@@ -174,8 +213,30 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>) -> Result<()> {
     if (method, path) == ("GET", "/v1/events") {
         return events(sock, query).await;
     }
+    if method == "POST" && path.starts_with("/v1/policies/") && path.ends_with("/test")
+        && path.len() >= "/v1/policies//test".len() && query_param(query, "stream").as_deref() == Some("1") {
+        let group = percent_decode(&path["/v1/policies/".len()..path.len() - "/test".len()]);
+        return group_test_stream(sock, router, &group).await;
+    }
 
     let (status, body) = match (method, path) {
+        ("GET", "/v1/ip-info") => {
+            let policy = query_param(query, "policy").unwrap_or_else(|| match router.mode() {
+                crate::router::Mode::Direct => "DIRECT".to_string(),
+                _ => router.global_policy(),
+            });
+            let family = query_param(query, "family");
+            if family.as_deref().is_some_and(|v| v != "4" && v != "6") {
+                ("400 Bad Request", "{\"error\":\"IP family must be 4 or 6\"}".to_string())
+            } else {
+                let family = family.and_then(|v| v.parse().ok());
+                let language = query_param(query, "lang").unwrap_or_else(|| "en".into());
+                match crate::ip_info::lookup(&router, &policy, family, &language).await {
+                    Ok(info) => ("200 OK", info.to_string()),
+                    Err(error) => ("502 Bad Gateway", format!("{{\"error\":{}}}", json_str(&format!("{error:#}")))),
+                }
+            }
+        }
         ("POST", "/v1/shutdown") => {
             // Let the HTTP response leave before the supervisor drops the listeners.
             tokio::spawn(async {
@@ -230,7 +291,7 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>) -> Result<()> {
                 .collect();
             ("200 OK", format!("[{}]", items.join(",")))
         }
-        ("POST", p) if p.starts_with("/v1/policies/") && p.ends_with("/test") => {
+        ("POST", p) if p.starts_with("/v1/policies/") && p.ends_with("/test") && p.len() >= "/v1/policies//test".len() => {
             let group = percent_decode(&p["/v1/policies/".len()..p.len() - "/test".len()]);
             match router.check_group(&group).await {
                 Some(results) => {
@@ -510,6 +571,45 @@ mod tests {
         let failure = crate::router::HealthCheck { latency_ms: None, error: Some("TLS: \"bad signature\"\n雪".into()) };
         let body: serde_json::Value = serde_json::from_str(&health_result_json("failed", &failure)).unwrap();
         assert_eq!(body["error"], "TLS: \"bad signature\"\n雪");
+    }
+
+    #[tokio::test]
+    async fn policy_stream_sends_fast_result_before_the_slow_probe_and_completion() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = target.local_addr().unwrap();
+        let (release, wait) = tokio::sync::oneshot::channel();
+        let responder = tokio::spawn(async move {
+            let (mut socket, _) = target.accept().await.unwrap();
+            let mut request = [0; 1024]; socket.read(&mut request).await.unwrap();
+            wait.await.unwrap();
+            socket.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").await.unwrap();
+        });
+        let cfg = crate::config::Config::parse(&format!("[Proxy Group]\nG = select, DIRECT, REJECT, url=http://{address}/check\n[Rule]\nFINAL,G\n")).unwrap();
+        let reloader = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "unused.conf");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { let (socket, _) = listener.accept().await.unwrap(); handle(socket, reloader).await.unwrap(); });
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client.write_all(b"POST /v1/policies/G/test?stream=1 HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        let mut reader = BufReader::new(client);
+        loop {
+            let mut line = String::new();
+            tokio::time::timeout(std::time::Duration::from_secs(2), reader.read_line(&mut line)).await.unwrap().unwrap();
+            if line == "\r\n" { break; }
+        }
+        let mut line = String::new();
+        tokio::time::timeout(std::time::Duration::from_secs(2), reader.read_line(&mut line)).await.unwrap().unwrap();
+        let first: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(first["kind"], "result"); assert_eq!(first["name"], "REJECT");
+        assert_eq!(first["error"], "rejected");
+        assert!(!server.is_finished(), "The response must stream before the group is complete");
+        release.send(()).unwrap();
+        let mut remaining = String::new(); reader.read_to_string(&mut remaining).await.unwrap();
+        let frames = remaining.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()).collect::<Vec<_>>();
+        assert_eq!(frames[0]["name"], "DIRECT");
+        assert_eq!(frames[1]["kind"], "complete"); assert_eq!(frames[1]["results"].as_array().unwrap().len(), 2);
+        responder.await.unwrap(); server.await.unwrap();
     }
 
     #[tokio::test]

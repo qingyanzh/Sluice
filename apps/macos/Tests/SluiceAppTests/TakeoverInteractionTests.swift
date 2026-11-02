@@ -16,7 +16,7 @@ final class TakeoverInteractionTests: XCTestCase {
         XCTAssertEqual(sampler.rates.up.value, 2000)
     }
 
-    @MainActor func testMenuTestControlKeepsItsMenuAndUpdatesResultsOnce() {
+    @MainActor func testMenuTestControlKeepsItsMenuAndRefreshesStartAndCompletionOnce() {
         var testing = false, failed = false, refreshes = 0
         let view = MenuLatencyTestView(isTesting: { testing }, failure: { failed }, action: { testing = true })
         view.refreshResults = { refreshes += 1 }
@@ -27,8 +27,9 @@ final class TakeoverInteractionTests: XCTestCase {
         XCTAssertFalse(view.button.isEnabled)
         XCTAssertTrue(view.button.title.contains("测试中"))
         XCTAssertTrue(item.menu === menu)
+        XCTAssertEqual(refreshes, 1, "Replace old values with the testing state immediately")
         testing = false; view.refresh(); view.refresh()
-        XCTAssertEqual(refreshes, 1)
+        XCTAssertEqual(refreshes, 2, "Refresh the completed result exactly once")
         XCTAssertTrue(view.button.title.contains("测试完成"))
         view.button.performClick(nil); testing = false; failed = true; view.refresh()
         XCTAssertTrue(view.button.title.contains("测试失败"))
