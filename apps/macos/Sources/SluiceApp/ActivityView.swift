@@ -115,7 +115,7 @@ struct ActivityView: View {
 
     /// Tier 2: how traffic leaves — mode, node, system proxy. Each fact opens the pane that changes it.
     private var routeCard: some View {
-        HStack(spacing: 0) {
+        DashboardRouteLayout {
             fact("出站模式", OutboundMode(rawValue: core.mode)?.title ?? core.mode,
                  note: nil,
                  icon: OutboundMode(rawValue: core.mode)?.icon ?? "arrow.triangle.branch",
@@ -257,6 +257,25 @@ struct ActivityView: View {
 }
 
 /// A single header, inset, height and baseline rhythm for dashboard cards.
+private struct DashboardRouteLayout: Layout {
+    private func widths(_ width: CGFloat) -> [CGFloat] {
+        let available = max(0, width - 2)
+        return [available * 0.25, 1, available * 0.5, 1, available * 0.25]
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 900
+        let heights = zip(subviews, widths(width)).map { $0.sizeThatFits(.init(width: $1, height: nil)).height }
+        return CGSize(width: width, height: heights.max() ?? 0)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (view, width) in zip(subviews, widths(bounds.width)) {
+            view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: .init(width: width, height: bounds.height))
+            x += width
+        }
+    }
+}
+
 struct DashboardCard<Content: View>: View {
     let title: String
     let icon: String

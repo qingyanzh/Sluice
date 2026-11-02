@@ -25,7 +25,7 @@ final class RequestApplicationGroupTests: XCTestCase {
 
     func testWarningsUseSystemYellowAndCriticalLevelsUseSystemRed() {
         for level in ["warn", "WARNING"] {
-            XCTAssertEqual(LogSeverity(level: level).tint, NSColor.systemYellow)
+            XCTAssertEqual(LogSeverity(level: level).tint, DS.warningColor)
         }
         for level in ["ERROR", "FATAL", "CRITICAL", "ALERT", "EMERG", "PANIC"] {
             XCTAssertEqual(LogSeverity(level: level).tint, NSColor.systemRed)
