@@ -20,6 +20,7 @@ private struct PolicyReferenceRequest: Identifiable {
 
 private struct GlobalOutboundPicker: View {
     let route: GlobalRoute
+    let enabled: Bool
     let select: (String) -> Void
     @State private var presented = false
     @State private var filter = ""
@@ -48,41 +49,45 @@ private struct GlobalOutboundPicker: View {
             .buttonStyle(.plain).frame(maxWidth: 420)
             .help(MenuPolicyPresentation.optionLabel(route.selected))
             .accessibilityLabel("全局出口")
-            .popover(isPresented: $presented, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "arrow.up.right.circle").font(DS.heading).foregroundStyle(DS.accent)
-                        Text("全局出口").font(DS.heading).foregroundStyle(DS.ink)
-                        Spacer()
-                        Text("\(options.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(DS.well, in: Capsule())
-                    }
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(DS.ink3)
-                        TextField("搜索策略组或节点", text: $filter).textFieldStyle(.plain)
-                        if !filter.isEmpty {
-                            Button { filter = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }
-                                .buttonStyle(.plain).accessibilityLabel("清除搜索")
-                        }
-                    }
-                    .font(DS.label).padding(.horizontal, 12).frame(height: 38)
-                    .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius))
-                    Divider().overlay(DS.wellStrong)
-                    ScrollView {
-                        LazyVStack(spacing: 4) {
-                            ForEach(options, id: \.self) { name in
-                                GlobalOutboundOption(name: name, selected: name == route.selected) {
-                                    select(name); presented = false
-                                }
-                            }
-                            if options.isEmpty { Text("没有匹配的节点").font(DS.small).foregroundStyle(DS.ink3).padding() }
-                        }
-                    }
-                }.padding(18).frame(width: 420, height: 380).background(DS.surface)
-                    .presentationBackground(DS.surface)
-            }
+            .disabled(!enabled)
             Spacer(minLength: 0)
+        }
+        // Host the popover outside its trigger button so its controls do not
+        // inherit the button's transient disabled state while presenting.
+        .popover(isPresented: $presented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.up.right.circle").font(DS.heading).foregroundStyle(DS.accent)
+                    Text("全局出口").font(DS.heading).foregroundStyle(DS.ink)
+                    Spacer()
+                    Text("\(options.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(DS.well, in: Capsule())
+                }
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(DS.ink3)
+                    TextField("搜索策略组或节点", text: $filter).textFieldStyle(.plain)
+                    if !filter.isEmpty {
+                        Button { filter = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }
+                            .buttonStyle(.plain).accessibilityLabel("清除搜索")
+                    }
+                }
+                .font(DS.label).padding(.horizontal, 12).frame(height: 38)
+                .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius))
+                Divider().overlay(DS.wellStrong)
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(options, id: \.self) { name in
+                            GlobalOutboundOption(name: name, selected: name == route.selected) {
+                                select(name); presented = false
+                            }
+                        }
+                        if options.isEmpty { Text("没有匹配的节点").font(DS.small).foregroundStyle(DS.ink3).padding() }
+                    }
+                }
+            }.padding(18).frame(width: 420, height: 380).background(DS.surface)
+                .disabled(!enabled)
+                .presentationBackground(DS.surface)
         }
     }
 }
@@ -252,26 +257,34 @@ struct PolicyView: View {
                 modeControls
             }
             if mode == .global {
-                GlobalOutboundPicker(route: core.menuGlobalRoute, select: core.selectGlobal)
-                .disabled(!core.canChangeRouting)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(Array(path.enumerated()), id: \.offset) { index, step in
-                        if index > 0 { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3) }
-                        Text(subscriptionShortLabel(step))
-                            .font((index == path.count - 1 ? DS.labelStrong : DS.label))
-                            .foregroundStyle(index == path.count - 1 ? DS.accent : .primary)
-                            .lineLimit(1).truncationMode(.middle)
-                            .padding(.horizontal, 10).frame(height: 26)
-                            .background((index == path.count - 1 ? DS.accent : Color.primary).opacity(index == path.count - 1 ? 0.12 : 0.05), in: Capsule())
-                    }
+                HStack(spacing: 16) {
+                    GlobalOutboundPicker(route: core.menuGlobalRoute, enabled: core.canChangeRouting, select: core.selectGlobal)
+                        .frame(minWidth: 260, maxWidth: 490)
+                    outboundPath(path)
                 }
+            } else {
+                outboundPath(path)
             }
-            .animation(DS.spring, value: path)
             Text(core.state != .running ? "内核未启动，可先编辑策略组和测速" : mode == .direct ? "直接连接模式不经过策略组" : mode == .global ? "全局模式：所有流量走所选全局出口" : "未命中专用规则的流量走默认出口")
                 .font(DS.small).foregroundStyle(DS.ink2)
         }.card()
+    }
+
+    private func outboundPath(_ path: [String]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(Array(path.enumerated()), id: \.offset) { index, step in
+                    if index > 0 { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3) }
+                    Text(subscriptionShortLabel(step))
+                        .font((index == path.count - 1 ? DS.labelStrong : DS.label))
+                        .foregroundStyle(index == path.count - 1 ? DS.accent : .primary)
+                        .lineLimit(1).truncationMode(.middle)
+                        .padding(.horizontal, 10).frame(height: 26)
+                        .background((index == path.count - 1 ? DS.accent : Color.primary).opacity(index == path.count - 1 ? 0.12 : 0.05), in: Capsule())
+                }
+            }
+        }
+        .animation(DS.spring, value: path)
     }
 
     private func refreshText() {
