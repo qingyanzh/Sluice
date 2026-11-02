@@ -3,6 +3,24 @@ import XCTest
 @testable import SluiceApp
 
 final class TakeoverLifecycleTests: XCTestCase {
+    @MainActor func testUnavailableSystemStatusDoesNotChangeNetworkOrStartCore() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(root.appendingPathComponent("test.conf").path, forKey: "configPath")
+        let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
+        let system = TakeoverSystem(prepare: { XCTFail("Must not prepare after a failed status read") },
+                                    set: { _, _, _ in XCTFail("Must not modify network settings") },
+                                    status: { _, _, _ in .init(isAvailable: false) })
+        let error = await core.changeTakeover(to: .enhanced, system: system)
+        XCTAssertEqual(error, "无法读取系统代理状态，请稍后重试")
+        XCTAssertFalse(core.isActive)
+        XCTAssertFalse(core.takeoverBusy)
+    }
+
     private func freePort() throws -> Int {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }

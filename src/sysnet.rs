@@ -135,24 +135,36 @@ fn set_dns(service: &str, servers: &[String]) -> Result<()> {
 /// Restores DNS, retrying briefly; the backup file is kept unless every service was
 /// restored, so the next start can finish the job.
 fn restore_dns(backup: &[(String, Vec<String>)]) {
-    let mut all_ok = true;
-    for (service, servers) in backup {
-        let mut result = set_dns(service, servers);
-        for _ in 0..3 {
-            if result.is_ok() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            result = set_dns(service, servers);
-        }
-        if let Err(e) = result {
-            all_ok = false;
-            warn!("restore DNS for {service}: {e:#}; backup kept in {DNS_BACKUP}");
-        }
-    }
-    if all_ok {
+    // Restore services together before the shutdown watchdog can terminate us.
+    // Each command is bounded to 2 s; one retry stays within the 8 s exit budget.
+    if restore_dns_services(backup, &set_dns, std::time::Duration::from_millis(300)) {
         let _ = std::fs::remove_file(DNS_BACKUP);
     }
+}
+
+fn restore_dns_services(
+    backup: &[(String, Vec<String>)],
+    set: &(impl Fn(&str, &[String]) -> Result<()> + Sync),
+    retry_delay: std::time::Duration,
+) -> bool {
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = backup.iter().map(|(service, servers)| scope.spawn(move || {
+            let mut result = set(service, servers);
+            if result.is_err() {
+                std::thread::sleep(retry_delay);
+                result = set(service, servers);
+            }
+            if let Err(error) = result {
+                warn!("restore DNS for {service}: {error:#}; backup kept in {DNS_BACKUP}");
+                false
+            } else { true }
+        })).collect();
+        let mut all_ok = true;
+        for worker in workers {
+            if !worker.join().unwrap_or(false) { all_ok = false; }
+        }
+        all_ok
+    })
 }
 
 /// Raises the open-file limit toward the hard limit: busy machines (or a routing loop)
@@ -303,6 +315,9 @@ impl SystemGuard {
 
 impl Drop for SystemGuard {
     fn drop(&mut self) {
+        // DNS must stop pointing at the fake-IP listener before route cleanup,
+        // which may exhaust the shutdown deadline on slow network services.
+        restore_dns(&self.dns_backup);
         for net in &self.routes {
             let _ = sh("route", &["-n", "delete", "-net", net, "-interface", &self.tun]);
         }
@@ -315,7 +330,6 @@ impl Drop for SystemGuard {
         if let Some(iface) = &self.scoped_default6 {
             let _ = sh("route", &["-n", "delete", "-inet6", "-ifscope", iface, "-net", "default"]);
         }
-        restore_dns(&self.dns_backup);
         info!("system routes and DNS restored");
     }
 }
@@ -323,6 +337,32 @@ impl Drop for SystemGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dns_restore_attempts_every_service_and_keeps_failure_visible() {
+        let backup = vec![("Wi-Fi".into(), vec!["192.0.2.53".into()]), ("Ethernet".into(), vec![])];
+        let calls = std::sync::Mutex::new(Vec::new());
+        let ok = restore_dns_services(&backup, &|service, servers| {
+            calls.lock().unwrap().push((service.to_string(), servers.to_vec()));
+            if service == "Wi-Fi" { bail!("fixture failure"); }
+            Ok(())
+        }, std::time::Duration::ZERO);
+        assert!(!ok);
+        let calls = calls.into_inner().unwrap();
+        assert_eq!(calls.iter().filter(|(service, _)| service == "Wi-Fi").count(), 2);
+        assert!(calls.contains(&("Ethernet".into(), vec![])));
+    }
+
+    #[test]
+    fn dns_restore_retries_transient_failure_without_repeating_successful_service() {
+        let backup = vec![("Wi-Fi".into(), vec![])];
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+        assert!(restore_dns_services(&backup, &|_, _| {
+            if attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 { bail!("retry"); }
+            Ok(())
+        }, std::time::Duration::ZERO));
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
 
     #[test]
     fn scoped_default_detection() {

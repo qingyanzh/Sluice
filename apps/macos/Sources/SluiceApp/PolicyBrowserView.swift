@@ -49,34 +49,72 @@ private struct GlobalOutboundPicker: View {
             .help(MenuPolicyPresentation.optionLabel(route.selected))
             .accessibilityLabel("全局出口")
             .popover(isPresented: $presented, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("全局出口").font(DS.heading)
-                    TextField("搜索策略组或节点", text: $filter).textFieldStyle(.roundedBorder).font(DS.label)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "arrow.up.right.circle").font(DS.heading).foregroundStyle(DS.accent)
+                        Text("全局出口").font(DS.heading).foregroundStyle(DS.ink)
+                        Spacer()
+                        Text("\(options.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(DS.well, in: Capsule())
+                    }
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(DS.ink3)
+                        TextField("搜索策略组或节点", text: $filter).textFieldStyle(.plain)
+                        if !filter.isEmpty {
+                            Button { filter = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }
+                                .buttonStyle(.plain).accessibilityLabel("清除搜索")
+                        }
+                    }
+                    .font(DS.label).padding(.horizontal, 12).frame(height: 38)
+                    .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius))
+                    Divider().overlay(DS.wellStrong)
                     ScrollView {
                         LazyVStack(spacing: 4) {
                             ForEach(options, id: \.self) { name in
-                                Button {
+                                GlobalOutboundOption(name: name, selected: name == route.selected) {
                                     select(name); presented = false
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Text(MenuPolicyPresentation.optionLabel(name)).font(name == route.selected ? DS.labelStrong : DS.label)
-                                            .lineLimit(2).multilineTextAlignment(.leading)
-                                        Spacer(minLength: 8)
-                                        if name == route.selected { Image(systemName: "checkmark").foregroundStyle(DS.accent) }
-                                    }
-                                    .padding(.horizontal, 10).padding(.vertical, 9)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(name == route.selected ? DS.accentWash : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-                                    .contentShape(Rectangle())
-                                }.buttonStyle(.plain).help(MenuPolicyPresentation.optionLabel(name))
+                                }
                             }
                             if options.isEmpty { Text("没有匹配的节点").font(DS.small).foregroundStyle(DS.ink3).padding() }
                         }
                     }
-                }.padding(14).frame(width: 420, height: 340)
+                }.padding(18).frame(width: 420, height: 380).background(DS.surface)
+                    .presentationBackground(DS.surface)
             }
             Spacer(minLength: 0)
         }
+    }
+}
+
+private struct GlobalOutboundOption: View {
+    let name: String
+    let selected: Bool
+    let select: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: select) {
+            HStack(spacing: 12) {
+                Image(systemName: name == "DIRECT" ? "arrow.up.right" : "globe.asia.australia")
+                    .font(DS.label).foregroundStyle(selected ? DS.accent : DS.ink3)
+                    .frame(width: 28, height: 28)
+                    .background(selected ? DS.accentFill : DS.well, in: RoundedRectangle(cornerRadius: 8))
+                Text(MenuPolicyPresentation.optionLabel(name)).font(selected ? DS.labelStrong : DS.label)
+                    .foregroundStyle(DS.ink).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                Image(systemName: "checkmark.circle.fill").font(DS.label).foregroundStyle(DS.accent)
+                    .opacity(selected ? 1 : 0)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(selected ? DS.accentWash : hovering ? DS.well : Color.clear,
+                        in: RoundedRectangle(cornerRadius: DS.controlRadius))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hovering = $0 }
+        .help(MenuPolicyPresentation.optionLabel(name))
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
 

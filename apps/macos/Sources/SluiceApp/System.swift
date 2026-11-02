@@ -76,17 +76,21 @@ enum SystemProxy {
     static let defaultSOCKS = "127.0.0.1:6253"
 
     struct Status: Equatable {
+        var isAvailable = true
         var isSluice = false
+        var hasMatchingProxy = false
         var otherAddresses: [String] = []
         var otherOwners: [String] = []
 
         var otherProxy: String? {
             otherAddresses.isEmpty ? nil : "其他代理 (\((otherOwners + otherAddresses).joined(separator: ", ")))"
         }
+        var hasSluiceProxy: Bool { isSluice || hasMatchingProxy }
     }
 
     static func status(http: String?, socks: String?, coreRunning: Bool) async -> Status {
-        let (_, out) = await runTool("/usr/sbin/scutil", ["--proxy"])
+        let (code, out) = await runTool("/usr/sbin/scutil", ["--proxy"], timeout: 2)
+        guard code == 0 else { return Status(isAvailable: false) }
         var listenerOutput: [Int: String] = [:]
         if !coreRunning {
             let ports = Set([split(http ?? defaultHTTP)?.1, split(socks ?? defaultSOCKS)?.1].compactMap { $0 })
@@ -107,6 +111,7 @@ enum SystemProxy {
         var enabled = 0
         var other: [String] = []
         var owners: [String] = []
+        var matching = false
         for (kind, listener) in [("HTTP", http ?? defaultHTTP), ("HTTPS", http ?? defaultHTTP), ("SOCKS", socks ?? defaultSOCKS)] {
             guard values["\(kind)Enable"] == "1" else { continue }
             enabled += 1
@@ -115,13 +120,13 @@ enum SystemProxy {
             if let expected = split(listener), host == expected.0, port == expected.1 {
                 let foreign = coreRunning ? [] : ListenConflict.parseOwners(listenerOutput[expected.1] ?? "")
                     .filter { $0.process != "sluice" }
-                if foreign.isEmpty { continue }
+                if foreign.isEmpty { matching = true; continue }
                 for owner in foreign where !owners.contains(owner.process) { owners.append(owner.process) }
             }
             let address = "\(host.contains(":") ? "[\(host)]" : host):\(values["\(kind)Port"] ?? "?")"
             if !other.contains(address) { other.append(address) }
         }
-        return Status(isSluice: enabled > 0 && other.isEmpty, otherAddresses: other, otherOwners: owners)
+        return Status(isSluice: enabled > 0 && other.isEmpty, hasMatchingProxy: matching, otherAddresses: other, otherOwners: owners)
     }
 
     /// Points (or stops pointing) every network service's HTTP, HTTPS and SOCKS proxy at Sluice.
@@ -179,7 +184,7 @@ enum ListenConflict {
     }
 
     static func output(port: Int) async -> String {
-        let (_, output) = await runTool("/usr/sbin/lsof", ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN"])
+        let (_, output) = await runTool("/usr/sbin/lsof", ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN"], timeout: 3)
         return output
     }
 }

@@ -259,7 +259,7 @@ final class Core: ObservableObject {
     @Published private(set) var settingEnhancedMode = false
     @Published private(set) var takeoverProgress: String?
     var takeoverBusy: Bool { settingSystemProxy || settingEnhancedMode }
-    var canToggleTakeover: Bool { !discovering && !takeoverBusy && !restarting && !reloading && !validatingStart && state != .starting && !updatingProxyChain }
+    var canToggleTakeover: Bool { !discovering && !takeoverBusy && !restarting && !reloading && !validatingStart && state != .starting && !updatingProxyChain && !changingMode && !changingGlobalRoute && switchingProfile == nil }
     var enhancedModeOn: Bool { state == .running && (runningSummary ?? summary).enhancedMode && privileged && systemProxyOn }
     @Published private(set) var validatingStart = false
     @Published private(set) var otherSystemProxy: String?
@@ -2132,12 +2132,22 @@ final class Core: ObservableObject {
         systemProxyRefreshID = UUID()
         defer {
             settingSystemProxy = false; settingEnhancedMode = false; takeoverProgress = nil
+            refreshSystemProxy()
             scheduleAutomaticLatencyTests()
         }
         let path = configPath
-        let before = TakeoverSnapshot(config: readConfig(), running: isActive,
-                                      enhanced: isActive && (runningSummary ?? summary).enhancedMode, proxy: systemProxyOn)
         let system = injectedSystem ?? .live
+        var proxyComplete = systemProxyOn
+        if injected == nil {
+            let config = isActive ? (runningSummary ?? summary) : summary
+            let status = await system.status(config.httpListen, config.socksListen, state == .running)
+            guard status.isAvailable else { return "无法读取系统代理状态，请稍后重试" }
+            systemProxyOn = status.hasSluiceProxy
+            proxyComplete = status.isSluice
+            otherSystemProxy = status.otherProxy
+        }
+        let before = TakeoverSnapshot(config: readConfig(), running: isActive,
+                                      enhanced: isActive && (runningSummary ?? summary).enhancedMode, proxy: systemProxyOn, proxyComplete: proxyComplete)
         let actions = injected ?? TakeoverActions(
             prepare: system.prepare,
             validate: { text in
@@ -2364,14 +2374,15 @@ final class Core: ObservableObject {
         systemProxyRefreshID = refreshID
         Task {
             let status = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: coreRunning)
-            guard systemProxyRefreshID == refreshID, !settingSystemProxy, (state == .running) == coreRunning else { return }
-            if systemProxyOn != status.isSluice { systemProxyOn = status.isSluice }
+            guard status.isAvailable, systemProxyRefreshID == refreshID, !settingSystemProxy, (state == .running) == coreRunning else { return }
+            if systemProxyOn != status.hasSluiceProxy { systemProxyOn = status.hasSluiceProxy }
             if otherSystemProxy != status.otherProxy { otherSystemProxy = status.otherProxy }
         }
     }
 
     func setSystemProxy(_ on: Bool) {
-        Task { _ = await changeTakeover(to: on ? (enhancedModeOn ? .enhanced : .system) : .off) }
+        let target: TakeoverMode = on ? (enhancedModeOn ? .enhanced : .system) : .off
+        Task { _ = await changeTakeover(to: target) }
     }
 
     private func writeSystemProxy(_ on: Bool, using system: TakeoverSystem) async throws {
@@ -2380,15 +2391,22 @@ final class Core: ObservableObject {
         let socks = SystemProxy.split(config.socksListen)
         guard !on || http != nil || socks != nil else { throw APIError(message: "配置中没有 http-listen 或 socks5-listen") }
         let current = await system.status(config.httpListen, config.socksListen, state == .running)
-        if current.isSluice == on {
-            systemProxyOn = current.isSluice; otherSystemProxy = current.otherProxy
+        guard current.isAvailable else { throw APIError(message: "无法读取系统代理状态，请稍后重试") }
+        if on ? current.isSluice : !current.hasSluiceProxy {
+            systemProxyOn = current.hasSluiceProxy; otherSystemProxy = current.otherProxy
             return
         }
         try await system.set(on, http, socks)
-        let confirmed = await system.status(config.httpListen, config.socksListen, state == .running)
-        systemProxyOn = confirmed.isSluice
+        var confirmed = await system.status(config.httpListen, config.socksListen, state == .running)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while (!confirmed.isAvailable || (on ? !confirmed.isSluice : confirmed.hasSluiceProxy)), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+            confirmed = await system.status(config.httpListen, config.socksListen, state == .running)
+        }
+        guard confirmed.isAvailable else { throw APIError(message: "无法确认系统代理状态，请检查系统网络设置") }
+        systemProxyOn = confirmed.hasSluiceProxy
         otherSystemProxy = confirmed.otherProxy
-        guard confirmed.isSluice == on else { throw APIError(message: "系统代理状态与请求不一致，请检查系统网络设置") }
+        guard on ? confirmed.isSluice : !confirmed.hasSluiceProxy else { throw APIError(message: "系统代理状态与请求不一致，请检查系统网络设置") }
     }
 
     @Published private(set) var exportingDiagnostics = false

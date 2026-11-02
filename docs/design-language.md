@@ -70,7 +70,7 @@ controls may fade, while enabled supporting text should remain legible.
 
 ## Colour and surfaces
 
-- Use a solid off-white page and white content cards in light mode; deep
+- Use a near-white page (`#F8F9FB`) and soft-white content cards (`#FDFDFE`) in light mode; deep
   graphite and slightly lighter cards in dark mode. Keep borders and shadows
   quiet. Glass belongs on interactive controls.
 - `DS.accent` marks the selected page, active segment, main action, and
