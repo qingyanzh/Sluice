@@ -130,7 +130,7 @@ struct SubscriptionTrafficCard: View {
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(name).font(DS.label.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                    Text(name).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 8)
                     Text(formatBytes(Double(today))).font(DS.label.monospacedDigit())
                 }

@@ -228,7 +228,7 @@ struct GroupConfigSheet: View {
             }
         })) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("动态包含整个订阅").font(DS.label.weight(.medium))
+                Text("动态包含整个订阅").font(DS.labelStrong)
                 Text("订阅更新后自动跟随节点变化").font(DS.caption).foregroundStyle(DS.ink2)
             }
         }

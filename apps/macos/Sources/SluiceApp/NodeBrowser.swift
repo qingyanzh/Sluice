@@ -260,7 +260,7 @@ struct NodeBrowserRow: View {
         HStack(spacing: 12) {
             IconTile(symbol: node.isChain || node.isSubscription ? "link" : "server.rack", size: 28)
             VStack(alignment: .leading, spacing: 3) {
-                Text(node.displayName).font(DS.label.weight(.medium)).foregroundStyle(DS.ink).lineLimit(1)
+                Text(node.displayName).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1)
                 Text(node.canDelete ? node.endpoint : "\(node.transport) · \(node.endpoint)").font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 8)

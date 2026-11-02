@@ -331,7 +331,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         var rows: [RightColumn] = []
 
         menu.addItem(.separator())
-        let modes = submenu(in: menu, title: "出站模式", enabled: !core.changingMode)
+        let modes = submenu(in: menu, title: "出站模式", enabled: core.canChangeRouting)
         rows.append(RightColumn(item: menu.items.last!, name: "出站模式", detail: modeBadge.rawValue, badge: modeBadge))
         var modeRows: [RightColumn] = []
         for option in OutboundMode.allCases {
@@ -399,7 +399,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
                 Self.alignRightColumn(of: options, optionRows)
             }
         } else if state.mode == .global {
-            let global = submenu(in: menu, title: "全局出口")
+            let global = submenu(in: menu, title: "全局出口", enabled: core.canChangeRouting)
             global.minimumWidth = Self.policyMinimumWidth
             rows.append(RightColumn(item: menu.items.last!, name: "全局出口", detail: subscriptionShortLabel(state.globalRoute.selected), color: MenuPalette.proxy, rowHeight: MenuColumnView.policyRowHeight))
             let tester = MenuLatencyTestView(isTesting: { [core] in core.testingGlobalNodes }, failure: { [core] in core.lastActionError?.hasPrefix("测试 ") == true },

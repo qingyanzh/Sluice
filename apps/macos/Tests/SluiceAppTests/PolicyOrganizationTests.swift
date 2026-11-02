@@ -33,6 +33,18 @@ final class PolicyOrganizationTests: XCTestCase {
         XCTAssertEqual(model.chain(from: "Proxy"), ["Proxy", "Auto", "@A/HK"])
     }
 
+    func testOutboundPathUsesTheModeAndKeepsRelayHopsAndLoadBalanceSemantics() {
+        let relay = PolicyGroup(group: "Chain", type: "relay", selected: "Entry", options: [.init(name: "Entry", latencyMs: nil), .init(name: "Exit", latencyMs: nil)])
+        let balanced = PolicyGroup(group: "Balance", type: "load-balance", selected: "Entry", options: relay.options)
+        let model = PolicyOrganization(document: StructuredConfig(text), groups: groups + [relay, balanced], nodes: [])
+        XCTAssertEqual(model.outboundPath(mode: .rule, globalSelection: "Chain"), ["Proxy", "Auto", "@A/HK"])
+        XCTAssertEqual(model.outboundPath(mode: .global, globalSelection: "Chain"), ["Chain", "Entry", "Exit"])
+        XCTAssertEqual(model.outboundPath(mode: .global, globalSelection: "Balance"), ["Balance", "按连接分配"])
+        XCTAssertEqual(model.outboundPath(mode: .global, globalSelection: "DIRECT"), ["DIRECT"])
+        XCTAssertEqual(model.outboundPath(mode: .direct, globalSelection: "Chain"), ["DIRECT"])
+        XCTAssertEqual(model.defaultPolicy, "Proxy")
+    }
+
     func testCopyKeepsDynamicSourcesAndProbeParametersWithoutCopyingSourceSecrets() throws {
         let model = PolicyOrganization(document: StructuredConfig(text), groups: groups, nodes: [])
         let auto = model.ownedCopy(of: groups[1], named: "MyAuto")

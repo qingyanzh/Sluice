@@ -59,7 +59,7 @@ struct PolicyView: View {
                         Button { withAnimation(DS.spring) { showUnused.toggle() } } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "chevron.right").rotationEffect(.degrees(showUnused || !filter.isEmpty ? 90 : 0))
-                                Text("未被规则引用的组").font(DS.label.weight(.semibold))
+                                Text("未被规则引用的组").font(DS.labelStrong)
                                 Text("\(unused.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
                                 Spacer()
                             }.contentShape(Rectangle())
@@ -138,35 +138,42 @@ struct PolicyView: View {
     private var modeControls: some View {
         GlassSegmented(options: OutboundMode.allCases.map { ($0, $0.title, $0.icon) },
                        selection: Binding(get: { OutboundMode(rawValue: core.mode) ?? .rule }, set: { core.setMode($0.rawValue) }))
-            .disabled(core.state != .running)
+            .disabled(core.state != .running || !core.canChangeRouting)
             .frame(maxWidth: 360)
     }
 
     private func executionCard(_ organization: PolicyOrganization) -> some View {
-        let root = organization.defaultPolicy ?? "DIRECT"
-        let direct = core.state == .running && core.mode == "direct"
-        let path = direct ? ["DIRECT"] : organization.chain(from: root)
         let mode = OutboundMode(rawValue: core.mode) ?? .rule
+        let path = organization.outboundPath(mode: mode, globalSelection: core.menuGlobalRoute.selected)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 Text("出站").font(DS.heading)
                 Spacer(minLength: 12)
                 modeControls
             }
-            HStack(spacing: 6) {
-                ForEach(Array(path.enumerated()), id: \.offset) { index, step in
-                    if index > 0 { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3) }
-                    Text(subscriptionShortLabel(step))
-                        .font(DS.label.weight(index == path.count - 1 ? .semibold : .regular))
-                        .foregroundStyle(index == path.count - 1 ? DS.accent : .primary)
-                        .lineLimit(1).truncationMode(.middle)
-                        .padding(.horizontal, 10).frame(height: 26)
-                        .background((index == path.count - 1 ? DS.accent : Color.primary).opacity(index == path.count - 1 ? 0.12 : 0.05), in: Capsule())
+            if mode == .global {
+                Picker("全局出口", selection: Binding(get: { core.menuGlobalRoute.selected }, set: { core.selectGlobal($0) })) {
+                    ForEach(core.menuGlobalRoute.options, id: \.self) { name in
+                        Text(MenuPolicyPresentation.optionLabel(name)).tag(name)
+                    }
                 }
-                Spacer(minLength: 0)
+                .disabled(!core.canChangeRouting)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(path.enumerated()), id: \.offset) { index, step in
+                        if index > 0 { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3) }
+                        Text(subscriptionShortLabel(step))
+                            .font((index == path.count - 1 ? DS.labelStrong : DS.label))
+                            .foregroundStyle(index == path.count - 1 ? DS.accent : .primary)
+                            .lineLimit(1).truncationMode(.middle)
+                            .padding(.horizontal, 10).frame(height: 26)
+                            .background((index == path.count - 1 ? DS.accent : Color.primary).opacity(index == path.count - 1 ? 0.12 : 0.05), in: Capsule())
+                    }
+                }
             }
             .animation(DS.spring, value: path)
-            Text(core.state != .running ? "内核未启动，可先编辑策略组和测速" : direct ? "直接连接模式不经过策略组" : mode == .global ? "全局代理：所有流量走默认出口" : "未命中专用规则的流量走默认出口")
+            Text(core.state != .running ? "内核未启动，可先编辑策略组和测速" : mode == .direct ? "直接连接模式不经过策略组" : mode == .global ? "全局模式：所有流量走所选全局出口" : "未命中专用规则的流量走默认出口")
                 .font(DS.small).foregroundStyle(DS.ink2)
         }.card()
     }

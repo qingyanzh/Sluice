@@ -106,7 +106,7 @@ struct Sidebar: View {
                     ForEach(Pane.sections, id: \.1) { title, panes in
                         VStack(alignment: .leading, spacing: 4) {
                             if let title {
-                                Text(title).font(DS.small.weight(.medium)).foregroundStyle(DS.ink3)
+                                Text(title).font(DS.smallStrong).foregroundStyle(DS.ink3)
                                     .padding(.leading, 14).padding(.bottom, 6)
                             }
                             ForEach(panes) { row($0) }
@@ -119,7 +119,7 @@ struct Sidebar: View {
             Button { openWindow(id: "dashboard") } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "rectangle.split.3x1").frame(width: 24)
-                    Text("面板").font(DS.navigation.weight(.medium))
+                    Text("面板").font(DS.navigation)
                     Spacer()
                     Image(systemName: "arrow.up.right.square").font(DS.small)
                 }
@@ -143,7 +143,7 @@ struct Sidebar: View {
                     .font(.system(size: 17, weight: .regular))
                     .foregroundStyle(on ? DS.accent : DS.ink.opacity(0.78))
                     .frame(width: 24, height: 24)
-                Text(p.title).font(DS.navigation.weight(on ? .semibold : .medium))
+                Text(p.title).font((on ? DS.navigationSelected : DS.navigation))
                 Spacer()
             }
             .foregroundStyle(DS.ink)
@@ -424,7 +424,7 @@ struct TogglePill: View {
             HStack(spacing: 6) {
                 Image(systemName: icon).font(.system(size: 12, weight: .semibold))
                     .symbolEffect(.bounce, value: on)
-                Text(title).font(DS.small.weight(.medium))
+                Text(title).font(DS.smallStrong)
                 Circle().fill(on || warning ? tone : DS.ink3.opacity(0.5)).frame(width: 6, height: 6)
             }
             .foregroundStyle(on || warning ? tone : DS.ink)
@@ -467,7 +467,7 @@ struct StatusFooter: View {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 26, height: 26)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
-                    Text("Sluice").font(DS.label.weight(.semibold)).lineLimit(1)
+                    Text("Sluice").font(DS.labelStrong).lineLimit(1)
                     if core.privileged {
                         Image(systemName: "shield.lefthalf.filled").font(DS.caption).foregroundStyle(DS.accent)
                             .help("增强模式 · 内核以 root 运行").accessibilityLabel("增强模式，root")
@@ -515,7 +515,7 @@ struct ErrorBanner: View {
         HStack(alignment: .center, spacing: 12) {
             AlertBadge(tone: DS.fail, icon: "exclamationmark")
             VStack(alignment: .leading, spacing: 2) {
-                Text(error.headline).font(DS.label.weight(.semibold)).foregroundStyle(DS.ink)
+                Text(error.headline).font(DS.labelStrong).foregroundStyle(DS.ink)
                 if let hint = error.hint { Text(hint).font(DS.small).foregroundStyle(DS.ink2) }
             }
             .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
@@ -685,15 +685,21 @@ enum DS {
     static let page = dynamic(light: hex(0xF4F5F8), dark: hex(0x111318))
     static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x1B1E25))
 
-    /// Type scale: one face (SF Pro) at a few fixed steps; rounded only for figures.
+    /// Typography hierarchy: semibold titles, medium emphasis, regular body and
+    /// supporting text. Views choose a role instead of overriding its weight.
     static let title = Font.system(size: 22, weight: .semibold)
-    static let display = Font.system(size: 20, weight: .medium)
+    static let sheetTitle = Font.system(size: 18, weight: .semibold)
+    static let display = Font.system(size: 20, weight: .semibold)
     static let heading = Font.system(size: 15, weight: .semibold)
-    static let navigation = Font.system(size: 14)
-    static let label = Font.system(size: 14)
-    static let small = Font.system(size: 13)
-    static let caption = Font.system(size: 12, weight: .medium)
-    static let code = Font.system(size: 12, design: .monospaced)
+    static let navigation = Font.system(size: 14, weight: .medium)
+    static let navigationSelected = Font.system(size: 14, weight: .semibold)
+    static let label = Font.system(size: 14, weight: .regular)
+    static let labelStrong = Font.system(size: 14, weight: .medium)
+    static let small = Font.system(size: 13, weight: .regular)
+    static let smallStrong = Font.system(size: 13, weight: .medium)
+    static let caption = Font.system(size: 12, weight: .regular)
+    static let code = Font.system(size: 12, weight: .regular, design: .monospaced)
+    static let codeStrong = Font.system(size: 12, weight: .medium, design: .monospaced)
     static func figure(_ size: CGFloat) -> Font { .system(size: size, weight: .medium).monospacedDigit() }
 }
 
@@ -751,7 +757,7 @@ struct GlassSegmented<T: Hashable>: View {
                         if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
                         Text(title)
                     }
-                    .font(DS.small.weight(on ? .semibold : .regular))
+                    .font((on ? DS.smallStrong : DS.small))
                     .foregroundStyle(on ? DS.accent : DS.ink)
                     .frame(maxWidth: .infinity).frame(height: DS.controlHeight - 4)
                     .background {
@@ -851,7 +857,7 @@ struct PrimaryCapsuleStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(large ? DS.label.weight(.semibold) : DS.small.weight(.medium))
+            .font(large ? DS.labelStrong : DS.smallStrong)
             .lineLimit(1).fixedSize()
             .foregroundStyle(.white)
             .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
@@ -871,7 +877,7 @@ struct SecondaryCapsuleStyle: ButtonStyle {
     @State private var hovering = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(large ? DS.label.weight(.semibold) : DS.small.weight(.medium))
+            .font(large ? DS.labelStrong : DS.smallStrong)
             .lineLimit(1).fixedSize()
             .foregroundStyle(DS.ink)
             .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
@@ -895,7 +901,7 @@ struct PaneHeader<Trailing: View>: View {
     var body: some View {
         if compact {
             HStack(spacing: 12) {
-                Text(title).font(DS.label.weight(.semibold))
+                Text(title).font(DS.labelStrong)
                 if let subtitle { Text(subtitle).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1) }
                 Spacer(minLength: 8)
                 HStack(spacing: 8) { trailing }.glassButton()
@@ -980,7 +986,7 @@ struct CardTitle: View {
     let icon: String
     var body: some View {
         Label {
-            Text(text).font(DS.label.weight(.medium)).foregroundStyle(DS.ink2)
+            Text(text).font(DS.heading).foregroundStyle(DS.ink2)
         } icon: {
             Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
         }
@@ -999,7 +1005,7 @@ struct SectionTitle: View {
     let text: String
     var color: Color = .secondary
     var body: some View {
-        Text(text).font(DS.label.weight(.semibold)).monospacedDigit().foregroundStyle(DS.ink2)
+        Text(text).font(DS.heading).monospacedDigit().foregroundStyle(DS.ink2)
             .padding(.top, 8).padding(.bottom, 2).padding(.leading, 1)
     }
 }
@@ -1019,7 +1025,7 @@ struct BigNumber: View {
                 .id(unit).font(DS.figure(size)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.65)
             if !unit.isEmpty {
-                Text(unit).font(DS.label.weight(.medium)).foregroundStyle(DS.ink2).fixedSize()
+                Text(unit).font(DS.labelStrong).foregroundStyle(DS.ink2).fixedSize()
             }
         }
         .frame(width: width, alignment: .leading)
@@ -1202,7 +1208,7 @@ struct SettingsRow<Controls: View>: View {
         HStack(alignment: .center, spacing: 14) {
             IconTile(symbol: icon, size: 30)
             VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(DS.label.weight(.semibold))
+                Text(title).font(DS.labelStrong)
                 if !detail.isEmpty {
                     Text(detail).font(DS.small).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1222,7 +1228,7 @@ struct SettingsGroup<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(DS.label.weight(.semibold)).foregroundStyle(DS.ink2).padding(.leading, 4)
+            Text(title).font(DS.heading).foregroundStyle(DS.ink2).padding(.leading, 4)
             VStack(spacing: 0) {
                 _VariadicView.Tree(DividedRows()) { content }
             }
@@ -1461,7 +1467,7 @@ struct OptionChip: View {
         let chosen = group.selected == option.name
         return HStack(spacing: 8) {
             if chosen { Image(systemName: "checkmark").font(DS.caption).foregroundStyle(DS.accent) }
-            Text(subscriptionShortLabel(option.name)).font(DS.label.weight(chosen ? .semibold : .regular))
+            Text(subscriptionShortLabel(option.name)).font((chosen ? DS.labelStrong : DS.label))
                 .lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 4)
             LatencyBadge(latency: option.latencyMs, testing: interactive && (core.testingGroups.contains(group.group) || core.testingNodes.contains(option.name)))
@@ -1491,7 +1497,7 @@ struct SheetHeader: View {
         HStack(alignment: .top, spacing: 12) {
             IconTile(symbol: icon, on: true, size: 36)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 18, weight: .semibold))
+                Text(title).font(DS.sheetTitle)
                 Text(detail).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1784,7 +1790,7 @@ struct RequestRow: View {
                 RequestDestinationIcon(outbound: connection.outbound)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        Text(connection.target).font(DS.label.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                        Text(connection.target).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
                             .help(connection.target)
                         Spacer(minLength: 4)
                         OutboundTag(name: connection.outbound)
@@ -1827,7 +1833,7 @@ struct RequestDestinationIcon: View {
     var body: some View {
         let tone: Color? = outbound == "REJECT" ? .red : outbound == "DIRECT" ? nil : DS.accent
         Image(systemName: "network")
-            .font(.system(size: 14, weight: .medium))
+            .font(DS.labelStrong)
             .foregroundStyle(tone ?? DS.ink2)
             .frame(width: 28, height: 28)
             .background((tone ?? .primary).opacity(tone == nil ? 0.07 : 0.12), in: RoundedRectangle(cornerRadius: 8.4, style: .continuous))
@@ -1900,7 +1906,7 @@ struct ErrorText: View {
         let error = FriendlyError.explain(raw)
         VStack(alignment: .leading, spacing: 6) {
             Label(error.headline, systemImage: "exclamationmark.triangle.fill")
-                .font(DS.small.weight(.medium)).foregroundStyle(DS.fail)
+                .font(DS.smallStrong).foregroundStyle(DS.fail)
                 .fixedSize(horizontal: false, vertical: true)
             if let hint = error.hint {
                 Text(hint).font(DS.small).foregroundStyle(DS.ink2).padding(.leading, 22)
@@ -2136,13 +2142,13 @@ struct RuleView: View {
                 Text("\(rule.id)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
                     .frame(width: width * ruleColumns[0], alignment: .leading)
                 // One neutral style for every type: the words tell them apart, not colours.
-                Text(rule.type.uppercased()).font(DS.code.weight(.medium))
+                Text(rule.type.uppercased()).font(DS.codeStrong)
                     .foregroundStyle(DS.ink2).lineLimit(1)
                     .padding(.horizontal, 8).frame(height: 22)
                     .background(DS.well, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .frame(width: width * ruleColumns[1], alignment: .leading).clipped()
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(rule.value.ifEmpty("其余所有请求")).font(DS.label.weight(hit ? .semibold : .regular))
+                    Text(rule.value.ifEmpty("其余所有请求")).font((hit ? DS.labelStrong : DS.label))
                         .foregroundStyle(rule.value.isEmpty ? DS.ink2 : Color.primary)
                         .lineLimit(1).truncationMode(.middle).help(rule.value)
                     if !rule.options.isEmpty { Text(rule.options).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1) }
@@ -2182,7 +2188,7 @@ struct RuleView: View {
                 if let result {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
-                        Text(result.rule).font(DS.small.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                        Text(result.rule).font(DS.smallStrong).lineLimit(1).truncationMode(.middle)
                         Text("·").foregroundStyle(DS.ink3)
                         Text(result.policy).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1)
                         OutboundTag(name: result.outbound)
@@ -2398,7 +2404,7 @@ struct ConfigFlow: View {
                     .background(on ? DS.accent : DS.accentFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(DS.caption).foregroundStyle(DS.ink2)
-                    Text(value).font(DS.label.weight(.semibold).monospacedDigit()).lineLimit(1).truncationMode(.middle)
+                    Text(value).font(DS.labelStrong.monospacedDigit()).lineLimit(1).truncationMode(.middle)
                 }
             }
             .padding(.horizontal, 10).frame(height: 44)
@@ -2479,13 +2485,13 @@ struct ConfigView: View {
                 HStack {
                     if let (msg, ok) = draft.message {
                         if ok {
-                            Label(msg, systemImage: "checkmark.circle.fill").font(DS.small.weight(.medium)).foregroundStyle(DS.ok)
+                            Label(msg, systemImage: "checkmark.circle.fill").font(DS.smallStrong).foregroundStyle(DS.ok)
                         } else {
                             ErrorText(raw: msg)
                         }
                     }
                     if draft.message == nil && draft.text != draft.saved {
-                        Label("有未保存的修改", systemImage: "circle.fill").font(DS.small.weight(.medium)).foregroundStyle(DS.warn)
+                        Label("有未保存的修改", systemImage: "circle.fill").font(DS.smallStrong).foregroundStyle(DS.warn)
                             .labelStyle(DotLabelStyle())
                     }
                     Spacer()
@@ -2662,7 +2668,7 @@ final class LineNumberRuler: NSRulerView {
             var a = attrs
             if marker.number == errorLine {
                 a[.foregroundColor] = NSColor(DS.fail)
-                a[.font] = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold)
+                a[.font] = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
             }
             let size = label.size(withAttributes: a)
             label.draw(at: NSPoint(x: ruleThickness - size.width - 8,
@@ -2748,7 +2754,7 @@ struct ConfigEditor: NSViewRepresentable {
 
         static let body = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
         static let strong = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .semibold)
-        static let header = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .bold)
+        static let header = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .semibold)
 
         static func highlight(_ tv: NSTextView) {
             guard let storage = tv.textStorage else { return }

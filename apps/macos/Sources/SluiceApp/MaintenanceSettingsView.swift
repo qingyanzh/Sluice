@@ -96,7 +96,7 @@ struct DiagnosticsSettingsCard: View {
             case .failed(let message):
                 Label {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("导出失败").font(DS.label.weight(.medium))
+                        Text("导出失败").font(DS.labelStrong)
                         Text(message).font(DS.small).textSelection(.enabled)
                     }
                 } icon: {

@@ -102,7 +102,7 @@ struct IPInfoContent: View {
             IPFamilyLayout { tiles }
             Divider().overlay(DS.ink3.opacity(0.08))
             VStack(alignment: .leading, spacing: 10) {
-                Text("本机网络").font(DS.small.weight(.medium)).foregroundStyle(DS.ink2)
+                Text("本机网络").font(DS.smallStrong).foregroundStyle(DS.ink2)
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(interfaceNames, id: \.self) { name in
                         let items = local.filter { $0.interface == name }
@@ -169,7 +169,7 @@ private struct IPAddressTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
-                Text(family.title).font(DS.label.weight(.semibold)).foregroundStyle(DS.ink)
+                Text(family.title).font(DS.labelStrong).foregroundStyle(DS.ink)
                 Spacer(minLength: 8)
                 if loading { ProgressView().controlSize(.small) }
                 else if info != nil { Label(error == nil ? "已连接" : "上次结果", systemImage: error == nil ? "checkmark.circle.fill" : "clock").font(DS.caption).foregroundStyle(error == nil ? DS.ok : DS.ink3) }
@@ -179,7 +179,7 @@ private struct IPAddressTile: View {
                 }
             }
             Text(info?.ip ?? (disabled ? L("已关闭") : loading ? L("正在检测…") : L("未检测到地址")))
-                .font(info == nil ? DS.label : family == .ipv6 ? DS.label.monospaced().weight(.semibold) : DS.heading.monospaced()).foregroundStyle(info == nil ? DS.ink3 : DS.ink)
+                .font(info == nil ? DS.label : DS.labelStrong.monospaced()).foregroundStyle(info == nil ? DS.ink3 : DS.ink)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).help(error ?? "")
             if let info {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {

@@ -41,6 +41,24 @@ final class CoreProfileTests: XCTestCase {
         Core(defaults: defaults, profilesDirectory: directory.appendingPathComponent("profiles"))
     }
 
+    @MainActor func testStoppedGlobalSelectionIncludesStandaloneNodesAndDiscardsRemovedPreference() throws {
+        try "[Proxy]\nStandalone=ss,127.0.0.1,1,encrypt-method=aes-128-gcm,password=fixture\n[Rule]\nFINAL,DIRECT\n".write(to: source, atomically: true, encoding: .utf8)
+        let core = Core(defaults: defaults, profilesDirectory: directory.appendingPathComponent("profiles"), discoverExisting: false)
+        defaults.set("Removed", forKey: "routing.global." + core.configPath)
+        XCTAssertEqual(core.menuGlobalRoute.selected, "DIRECT")
+        XCTAssertTrue(core.menuGlobalRoute.options.contains("Standalone"))
+        core.selectGlobal("Standalone")
+        core.setMode("global")
+        XCTAssertEqual(core.currentPolicyReference, "Standalone")
+        core.setMode("direct")
+        XCTAssertEqual(core.currentPolicyReference, "DIRECT")
+        core.setMode("rule")
+        XCTAssertEqual(core.currentPolicyReference, "DIRECT")
+        XCTAssertEqual(core.menuGlobalRoute.selected, "Standalone")
+        core.selectGlobal("Missing")
+        XCTAssertEqual(core.menuGlobalRoute.selected, "Standalone")
+    }
+
     @MainActor
     func testMigrationSwitchAndRelaunchUseSelectedFileAndSummary() async throws {
         let core = makeCore()

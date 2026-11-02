@@ -199,7 +199,7 @@ private struct SubscriptionNoticeBanner: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Image(systemName: "bell.badge").foregroundStyle(DS.accent)
-                Text("「\(notice.source)」已更新：\(notice.summary)").font(DS.label.weight(.medium))
+                Text("「\(notice.source)」已更新：\(notice.summary)").font(DS.labelStrong)
                 Text(SubscriptionFormat.relative(Date(timeIntervalSince1970: TimeInterval(notice.change.at))))
                     .font(DS.caption).foregroundStyle(DS.ink3)
                 Spacer(minLength: 8)
@@ -276,7 +276,7 @@ private struct SubscriptionCard: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(DS.fail)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(error.headline).font(DS.small.weight(.medium))
+                        Text(error.headline).font(DS.smallStrong)
                         Text((error.hint ?? "") + (status?.nodeCount ?? 0 > 0 ? "；当前继续使用上次下载的节点" : ""))
                             .font(DS.small).foregroundStyle(DS.ink2)
                     }
@@ -333,7 +333,7 @@ private struct SubscriptionCard: View {
         let tone: Color = (fraction ?? 0) > 0.9 ? DS.fail : (fraction ?? 0) > 0.75 ? DS.warn : DS.accent
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("已用流量").font(DS.small.weight(.medium)).foregroundStyle(DS.ink2)
+                Text("已用流量").font(DS.smallStrong).foregroundStyle(DS.ink2)
                 Spacer()
                 if let fraction { Text("\(Int((fraction * 100).rounded()))% 已用").font(DS.small.monospacedDigit()).foregroundStyle(tone) }
             }
@@ -559,7 +559,7 @@ struct GuideStrip: View {
             Image(systemName: icon).foregroundStyle(DS.accent)
             Text(text).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            if let action { Button(action.0, action: action.1).buttonStyle(.link).font(DS.small.weight(.medium)) }
+            if let action { Button(action.0, action: action.1).buttonStyle(.link).font(DS.smallStrong) }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(DS.accentWash, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
