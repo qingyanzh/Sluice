@@ -18,6 +18,68 @@ private struct PolicyReferenceRequest: Identifiable {
     let text: String
 }
 
+private struct GlobalOutboundPicker: View {
+    let route: GlobalRoute
+    let select: (String) -> Void
+    @State private var presented = false
+    @State private var filter = ""
+
+    private var options: [String] {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        return route.options.filter { query.isEmpty || MenuPolicyPresentation.optionLabel($0).localizedCaseInsensitiveContains(query) }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("全局出口").font(DS.label).foregroundStyle(DS.ink2)
+            Button { filter = ""; presented = true } label: {
+                HStack(spacing: 10) {
+                    Text(MenuPolicyPresentation.optionLabel(route.selected))
+                        .font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.up.chevron.down").font(DS.caption).foregroundStyle(DS.ink3)
+                }
+                .padding(.horizontal, 12).frame(height: 38)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius))
+                .overlay(RoundedRectangle(cornerRadius: DS.smallRadius).strokeBorder(DS.stroke))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).frame(maxWidth: 420)
+            .help(MenuPolicyPresentation.optionLabel(route.selected))
+            .accessibilityLabel("全局出口")
+            .popover(isPresented: $presented, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("全局出口").font(DS.heading)
+                    TextField("搜索策略组或节点", text: $filter).textFieldStyle(.roundedBorder).font(DS.label)
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(options, id: \.self) { name in
+                                Button {
+                                    select(name); presented = false
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Text(MenuPolicyPresentation.optionLabel(name)).font(name == route.selected ? DS.labelStrong : DS.label)
+                                            .lineLimit(2).multilineTextAlignment(.leading)
+                                        Spacer(minLength: 8)
+                                        if name == route.selected { Image(systemName: "checkmark").foregroundStyle(DS.accent) }
+                                    }
+                                    .padding(.horizontal, 10).padding(.vertical, 9)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(name == route.selected ? DS.accentWash : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                                    .contentShape(Rectangle())
+                                }.buttonStyle(.plain).help(MenuPolicyPresentation.optionLabel(name))
+                            }
+                            if options.isEmpty { Text("没有匹配的节点").font(DS.small).foregroundStyle(DS.ink3).padding() }
+                        }
+                    }
+                }.padding(14).frame(width: 420, height: 340)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
 struct PolicyView: View {
     @EnvironmentObject var core: Core
     @ObservedObject var draft: ConfigDraft
@@ -152,11 +214,7 @@ struct PolicyView: View {
                 modeControls
             }
             if mode == .global {
-                Picker("全局出口", selection: Binding(get: { core.menuGlobalRoute.selected }, set: { core.selectGlobal($0) })) {
-                    ForEach(core.menuGlobalRoute.options, id: \.self) { name in
-                        Text(MenuPolicyPresentation.optionLabel(name)).tag(name)
-                    }
-                }
+                GlobalOutboundPicker(route: core.menuGlobalRoute, select: core.selectGlobal)
                 .disabled(!core.canChangeRouting)
             }
             ScrollView(.horizontal, showsIndicators: false) {
