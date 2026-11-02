@@ -7,6 +7,7 @@ struct TakeoverSnapshot {
     let running: Bool
     let enhanced: Bool
     let proxy: Bool
+    var proxyComplete = true
 }
 
 /// Network settings are an external boundary. Local lifecycle integration tests
@@ -36,6 +37,7 @@ struct TakeoverSnapshot {
 @MainActor enum TakeoverTransition {
     static func run(from before: TakeoverSnapshot, to target: TakeoverMode, using actions: TakeoverActions) async throws {
         if target == .off && !before.running && !before.proxy { return }
+        if target != .off, before.running, before.proxy, before.proxyComplete, before.enhanced == (target == .enhanced) { return }
         actions.progress("正在检查辅助程序…")
         try await actions.prepare()
         let enhanced = target == .enhanced
@@ -59,10 +61,12 @@ struct TakeoverSnapshot {
             let restart = before.running && before.enhanced != enhanced
             if restart {
                 actions.progress("正在切换代理模式…")
-                // Keep proxy settings pointed at the local listeners during the
-                // brief restart. Rewriting every network service twice causes a
-                // long pause and briefly exposes traffic to direct routing.
-                proxyTouched = before.proxy
+                // Release proxy clients before their listeners disappear. Restore
+                // them only after the replacement core has confirmed readiness.
+                if before.proxy {
+                    proxyTouched = true
+                    try await actions.proxy(false)
+                }
                 coreTouched = true
                 try await actions.stop()
             }
@@ -82,18 +86,30 @@ struct TakeoverSnapshot {
             func recover(_ name: String, _ action: () async throws -> Void) async {
                 do { try await action() } catch { failures.append("\(name)：\(error.localizedDescription)") }
             }
-            if coreTouched { await recover("停止未完成的模式", actions.stop) }
+            // An enable may have partially succeeded before reporting an error.
+            // Remove that dependency before stopping or recovering the core.
+            var proxyReleased = false
+            if proxyTouched {
+                await recover("解除未完成的系统代理", { try await actions.proxy(false); proxyReleased = true })
+            }
+            var coreStopped = !coreTouched
+            if coreTouched && (!proxyTouched || proxyReleased) {
+                await recover("停止未完成的模式", { try await actions.stop(); coreStopped = true })
+            }
             var configRestored = !configSaved
-            if configSaved {
+            if configSaved && coreStopped {
                 do { try actions.save(before.config, next); configRestored = true }
                 catch { failures.append("恢复配置：\(error.localizedDescription)") }
             }
             var runtimeRestored = !coreTouched
-            if coreTouched && before.running && configRestored {
+            if coreTouched && coreStopped && before.running && configRestored {
                 do { try await actions.start(); runtimeRestored = true }
                 catch { failures.append("恢复原代理模式：\(error.localizedDescription)") }
             }
-            if proxyTouched { await recover("恢复系统代理", { try await actions.proxy(before.proxy && before.running && runtimeRestored) }) }
+            let restoreProxy = before.proxy && before.running && runtimeRestored
+            if proxyTouched && (restoreProxy || !proxyReleased) {
+                await recover("恢复系统代理", { try await actions.proxy(restoreProxy) })
+            }
             throw APIError(message: originalError + (failures.isEmpty ? "" : "\n恢复未完成：" + failures.joined(separator: "；")))
         }
     }

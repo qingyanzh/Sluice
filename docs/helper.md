@@ -27,8 +27,9 @@ ad-hoc 构建优先复用已能正常握手的辅助程序；不可用时使用�
 2. 批准后，App 通过 Mach 服务 `dev.sluice.Sluice.helper`（`NSXPCConnection`，`.privileged`）发送 `start(config:appPID:)`。Helper 将 `Contents/Resources/sluice` 复制到受保护的暂存目录，校验副本签名后，以 root 运行副本的 `run <config>`。核心路径由 Helper 自己决定，调用方不能指定要执行的程序。核心输出写到 `/Library/Logs/Sluice/core.log`（root 拥有，0644），App 跟读这个文件。
 3. 停止时调用 `stop`：Helper 发送 SIGINT，核心恢复路由和 DNS；如果 10 秒内没退出就 SIGKILL（utun 随进程关闭，DNS 备份在下次启动时恢复）。
 4. **App 崩溃保护**：Helper 用 `DispatchSource.makeProcessSource(.exit)` 监视 App 的 PID，App 一退出（包括崩溃、被强杀）就停掉核心，TUN/DNS 不会残留。
-5. 系统代理也通过同一个 Helper 的 `setSystemProxy` XPC 接口设置：仅接受本机回环地址和有效端口，以固定 `/usr/sbin/networksetup` 程序和独立参数操作系统枚举出的网络服务，不执行调用方提供的 shell 命令。辅助程序不可用时明确提示批准或修复，不自动回退到密码框。
+5. 系统代理也通过同一个 Helper 的 `setSystemProxy` XPC 接口设置：仅接受本机回环地址和有效端口，通过 SystemConfiguration 在持锁事务中更新启用的网络服务，一次提交并应用，失败时恢复原设置；保留例外列表等无关字段。辅助程序协议版本为 3，旧版需更新后才能使用新流程。辅助程序不可用时明确提示批准或修复，不自动回退到密码框。
 6. 点击系统代理会先等待内核控制 API 就绪，再设置系统代理；验证或启动失败时不修改代理。开启增强模式同时开启系统代理，关闭增强模式回到普通代理；关闭系统代理也会退出增强模式。
+7. 模式重启前先解除系统代理，等待旧内核清理后启动新内核，确认就绪再接回系统代理。恢复失败时不让代理指向未就绪的监听端口。TUN 退出先并行恢复各网络服务 DNS，再删除路由，减少退出时残留假 IP DNS 的风险。
 
 命令行调试：`Sluice.app/Contents/MacOS/Sluice --helper status|register|unregister|hello`，以及 `SluiceHelper client hello|status|start <config> [watch-pid]|stop`。
 

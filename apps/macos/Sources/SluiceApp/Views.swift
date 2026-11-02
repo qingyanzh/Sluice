@@ -617,8 +617,8 @@ enum DS {
     // muted state colours tuned to sit beside it. Every colour has a light and a dark value.
     //
     //   layer      light      dark
-    //   page       #F4F5F8    #111318   window background
-    //   surface    #FFFFFF    #1B1E25   cards, lists, sheets
+    //   page       #F8F9FB    #111318   window background
+    //   surface    #FDFDFE    #1B1E25   cards, lists, sheets
     //   well       ink 4%     ink 5%    tiles and fields inside a card
     //   ink        #14171F    #F2F4F8   titles, labels, important text
     //   ink2       #3E4555    #C9CED9   supporting text
@@ -682,8 +682,8 @@ enum DS {
     /// Rule-family tints, so a list of rules reads at a glance.
     static let violet = dynamic(light: hex(0x6B44B8), dark: hex(0xB89CFF))
 
-    static let page = dynamic(light: hex(0xF4F5F8), dark: hex(0x111318))
-    static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x1B1E25))
+    static let page = dynamic(light: hex(0xF8F9FB), dark: hex(0x111318))
+    static let surface = dynamic(light: hex(0xFDFDFE), dark: hex(0x1B1E25))
 
     /// Typography hierarchy: semibold titles, medium emphasis, regular body and
     /// supporting text. Views choose a role instead of overriding its weight.
@@ -789,7 +789,7 @@ extension View {
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .strokeBorder(highlighted ? DS.accent.opacity(0.8) : DS.wellStrong,
                               lineWidth: highlighted ? 1.5 : 0.5))
-            .shadow(color: .black.opacity(0.025), radius: 3, y: 1)
+            .shadow(color: .black.opacity(0.015), radius: 3, y: 1)
     }
 
     /// Liquid Glass for the control layer (macOS 26+), frosted material before that.

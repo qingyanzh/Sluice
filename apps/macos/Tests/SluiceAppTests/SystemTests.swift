@@ -37,6 +37,7 @@ final class SystemTests: XCTestCase {
         let status = SystemProxy.parseStatus(mixed, http: config.httpListen, socks: config.socksListen)
         XCTAssertFalse(status.isSluice)
         XCTAssertEqual(status.otherAddresses, ["127.0.0.1:6152"])
+        XCTAssertTrue(status.hasSluiceProxy, "A mixed configuration still depends on Sluice and must be released before its core stops")
         XCTAssertTrue(SystemProxy.parseStatus(proxy("HTTP", "127.0.0.1", 8080), http: "8080", socks: nil).isSluice)
     }
 
