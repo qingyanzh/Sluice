@@ -37,12 +37,22 @@ medium weight so card labels remain easy to scan.
 | Token | Size and weight | Use |
 |-------|-----------------|-----|
 | `title` | 22 semibold | Page titles |
-| `display` | 20 medium | Main state |
-| `heading` | 15 semibold | Card titles |
-| `navigation` | 14 regular | Sidebar |
-| `label` | 14 regular | Body and controls |
+| `sheetTitle` | 18 semibold | Sheet titles |
+| `display` | 20 semibold | Main state |
+| `heading` | 15 semibold | Card and section titles |
+| `navigation` / `navigationSelected` | 14 medium / semibold | Sidebar |
+| `label` | 14 regular | Body and table contents |
+| `labelStrong` | 14 medium | Row names, controls and selected values |
 | `small` | 13 regular | Descriptions |
-| `caption` | 12 medium | Metadata |
+| `smallStrong` | 13 medium | Compact controls and emphasis |
+| `caption` | 12 regular | Metadata |
+| `code` / `codeStrong` | 12 regular / medium, monospaced | Addresses and configuration values |
+
+Choose a type token by the text's role; avoid per-page weight overrides.
+Semibold is reserved for headings and active navigation. Selected list rows
+use medium; descriptions and metadata stay regular. IPv4 and IPv6 address
+values share the same medium monospaced style. Native configuration-editor
+headings use semibold rather than bold; native menus keep macOS menu fonts.
 
 Regular controls are 34 pt high, compact controls 28 pt, and primary controls
 36 pt. Live dashboard values interpolate between samples with a fixed display

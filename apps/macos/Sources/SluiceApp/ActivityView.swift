@@ -158,7 +158,7 @@ struct ActivityView: View {
                         Text(label).font(DS.caption).foregroundStyle(DS.ink2)
                         if let note { Text("· \(note)").font(DS.caption).foregroundStyle(DS.warn) }
                     }
-                    Text(value).font(DS.label.weight(.medium)).foregroundStyle(tone == DS.warn ? DS.warn : Color.primary)
+                    Text(value).font(DS.labelStrong).foregroundStyle(tone == DS.warn ? DS.warn : Color.primary)
                         .lineLimit(1).truncationMode(.middle)
                         .contentTransition(.opacity).animation(DS.spring, value: value)
                 }
@@ -245,7 +245,7 @@ struct ActivityView: View {
 
     private func rankTab(_ title: String, value: Int) -> some View {
         Button { topBy = value } label: {
-            Text(title).font(DS.small.weight(topBy == value ? .semibold : .regular))
+            Text(title).font((topBy == value ? DS.smallStrong : DS.small))
                 .foregroundStyle(topBy == value ? DS.accent : DS.ink3)
                 .padding(.horizontal, 8).frame(height: 22)
                 .background(topBy == value ? DS.accentFill : .clear,
@@ -375,7 +375,7 @@ struct TrafficCard: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(number).font(DS.figure(24)).monospacedDigit().contentTransition(.opacity)
-                Text(unit).font(DS.label.weight(.medium)).foregroundStyle(DS.ink2)
+                Text(unit).font(DS.labelStrong).foregroundStyle(DS.ink2)
             }
             .frame(width: 150, alignment: .leading)
             .animation(.easeOut(duration: 0.25), value: number)

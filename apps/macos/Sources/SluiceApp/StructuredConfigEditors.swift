@@ -180,7 +180,7 @@ struct StructuredConfigEditors: View {
                                 ForEach(headers.indices, id: \.self) { column in
                                     // The first column is a keyword (rule type, group name): one line, set in code.
                                     if column == 0 {
-                                        Text(row.cells[column]).font(section == "Rule" ? DS.code : DS.small.weight(.medium))
+                                        Text(row.cells[column]).font(section == "Rule" ? DS.code : DS.smallStrong)
                                             .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle)
                                             .frame(width: width * shares[column], alignment: .leading)
                                             .help(row.cells[column])
@@ -390,7 +390,7 @@ struct SubscriptionsEditor: View {
         HStack(spacing: 12) {
             IconTile(symbol: "link", size: 28)
             VStack(alignment: .leading, spacing: 3) {
-                Text(sub.name).font(DS.label.weight(.medium)).lineLimit(1)
+                Text(sub.name).font(DS.labelStrong).lineLimit(1)
                 Text("\(sub.endpoint) · 过滤：\(sub.filter) · 每 \(sub.interval)更新")
                     .font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
             }

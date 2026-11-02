@@ -67,7 +67,7 @@ struct ProxyChainCard: View {
             ForEach(chains, id: \.name) { chain in
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
-                        Text(chain.name).font(DS.label.weight(.semibold)).lineLimit(1)
+                        Text(chain.name).font(DS.labelStrong).lineLimit(1)
                         Text("\(chain.members.count) 跳").font(DS.small).foregroundStyle(DS.ink3)
                         Spacer(minLength: 8)
                         LatencyBadge(latency: core.latencyLookup.latency(chain.name), testing: core.isTesting(node: chain.name))
@@ -234,7 +234,7 @@ struct ProxyChainEditor: View {
     }
     private func protocolScope(_ scope: String, value: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Text(L(scope)).font(DS.small.weight(.medium)).foregroundStyle(DS.ink2).frame(width: 64, alignment: .leading)
+            Text(L(scope)).font(DS.smallStrong).foregroundStyle(DS.ink2).frame(width: 64, alignment: .leading)
             Text(value).font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -240,7 +240,7 @@ struct ActiveConnectionRow: View {
     private var destination: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text(connection.target).font(DS.label.weight(.medium))
+                Text(connection.target).font(DS.labelStrong)
                     .foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                     .help(connection.target)
                 Spacer(minLength: 0)
@@ -262,7 +262,7 @@ struct ActiveConnectionRow: View {
                 if !showsTrafficColumns { Text(upload ? "↑" : "↓") }
                 Text(rate.formatted.text)
             }
-            .font(DS.small.weight(.medium).monospacedDigit())
+            .font(DS.smallStrong.monospacedDigit())
             .foregroundStyle(DS.ink2)
             Text("\(bytes) 累计").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
         }

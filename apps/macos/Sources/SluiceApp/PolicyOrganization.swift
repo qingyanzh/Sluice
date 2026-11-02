@@ -106,6 +106,14 @@ struct PolicyOrganization {
 
     // MARK: Chain
 
+    func outboundPath(mode: OutboundMode, globalSelection: String) -> [String] {
+        switch mode {
+        case .direct: return ["DIRECT"]
+        case .global: return chain(from: globalSelection)
+        case .rule: return chain(from: defaultPolicy ?? "DIRECT")
+        }
+    }
+
     /// Follows each group's selected option (or its first) from `root` down to a node.
     /// Ends with "按连接分配" at a load-balance group and "循环引用" on a cycle.
     func chain(from root: String) -> [String] {

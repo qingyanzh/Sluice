@@ -179,7 +179,7 @@ private struct DashboardRequestsView: View {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     filterRow("全部请求", process: nil, count: total, selected: selectedGroup == nil) { selectedGroup = nil }
                     Text(grouping == .application ? "本机应用与客户端" : "目标主机")
-                        .font(DS.small.weight(.medium)).foregroundStyle(DS.ink2).padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 4)
+                        .font(DS.smallStrong).foregroundStyle(DS.ink2).padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 4)
                     ForEach(groups.keys.sorted(), id: \.self) { key in
                         filterRow(key, process: grouping == .application ? groups[key]?.first?.process : nil,
                                   count: groups[key]?.count ?? 0, selected: selectedGroup == key) { selectedGroup = key }
@@ -195,7 +195,7 @@ private struct DashboardRequestsView: View {
                 if let process { Image(nsImage: AppNames.icon(process)).resizable().frame(width: 18, height: 18) }
                 else { Image(systemName: title == "全部请求" ? "square.stack" : grouping == .host ? "globe" : "app.dashed").frame(width: 22) }
                 Text(verbatim: title == "未识别应用" || title == "全部请求" ? L(title) : title)
-                    .font(DS.label.weight(selected ? .semibold : .regular)).lineLimit(1).truncationMode(.middle)
+                    .font((selected ? DS.labelStrong : DS.label)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
                 Text("\(count)").font(DS.small.monospacedDigit())
             }
@@ -250,7 +250,7 @@ private struct DashboardRequestDetail: View {
                         Image(nsImage: AppNames.icon(row.process)).resizable().frame(width: 32, height: 32)
                         Text(verbatim: row.application).font(DS.heading)
                     }
-                    Text(row.target).font(DS.label.weight(.semibold)).textSelection(.enabled)
+                    Text(row.target).font(DS.labelStrong).textSelection(.enabled)
                     fields("路由", [("规则", row.rule), ("策略链", row.policy), ("出站", subscriptionNodeLabel(row.outbound))])
                     fields("请求", [("时间", row.time), ("协议", row.network.uppercased()), ("进程", row.process ?? "—"), ("来源", row.source)])
                     fields("流量", [("上传", formatBytes(Double(row.up))), ("下载", formatBytes(Double(row.down)))])
@@ -261,7 +261,7 @@ private struct DashboardRequestDetail: View {
     }
     private func fields(_ title: String, _ values: [(String, String)]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(DS.label.weight(.semibold))
+            Text(title).font(DS.labelStrong)
             ForEach(values.indices, id: \.self) { index in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(values[index].0).font(DS.small).foregroundStyle(DS.ink2)

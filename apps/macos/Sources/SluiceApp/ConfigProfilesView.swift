@@ -62,7 +62,7 @@ struct ConfigProfileList: View {
                                     Image(systemName: active ? "checkmark.circle.fill" : "doc.text")
                                         .foregroundStyle(active ? DS.accent : DS.ink3)
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(name).font(DS.label.weight(active ? .semibold : .regular))
+                                        Text(name).font((active ? DS.labelStrong : DS.label))
                                             .lineLimit(2)
                                         if active { Text("当前使用").font(DS.caption).foregroundStyle(DS.accent) }
                                     }

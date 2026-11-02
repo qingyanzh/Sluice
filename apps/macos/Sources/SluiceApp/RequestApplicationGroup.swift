@@ -28,7 +28,7 @@ struct RequestApplicationHeader: View {
                     .font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink2).frame(width: 12)
                 Image(nsImage: AppNames.icon(process)).resizable().frame(width: 24, height: 24)
                 Text(verbatim: name == "未识别应用" ? L(name) : name)
-                    .font(DS.label.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                    .font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 Text("\(count) 个请求").font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2)
             }

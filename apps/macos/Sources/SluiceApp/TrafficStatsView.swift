@@ -96,9 +96,9 @@ struct TrafficStatsView: View {
     private var rateLegend: some View {
         HStack(spacing: 24) {
             SampleRateLabel(title: "下载", icon: "arrow.down", sample: samples.last, upload: false)
-                .foregroundStyle(DS.accent)
+                .foregroundStyle(DS.ink)
             SampleRateLabel(title: "上传", icon: "arrow.up", sample: samples.last, upload: true)
-                .foregroundStyle(DS.ink2)
+                .foregroundStyle(DS.ink)
         }.font(DS.small.monospacedDigit())
             .id(selectedPolicy)
     }
@@ -140,7 +140,7 @@ struct TrafficStatsView: View {
                 AxisGridLine()
                 AxisValueLabel {
                     if let bytes = value.as(Double.self) {
-                        Text("\(formatBytes(bytes))/s").font(DS.caption).monospacedDigit().foregroundStyle(DS.ink3)
+                        Text("\(formatBytes(bytes))/s").font(DS.caption).monospacedDigit().foregroundStyle(DS.ink)
                     }
                 }
             }
@@ -167,7 +167,7 @@ struct TrafficStatsView: View {
             }.width(min: 90, ideal: 130)
             TableColumn("下载") { row in
                 Text(formatBytes(Double(row.down))).font(DS.label.monospacedDigit())
-                    .foregroundStyle(DS.accent)
+                    .foregroundStyle(DS.ink)
             }.width(min: 90, ideal: 130)
         }
         .frame(height: CGFloat(min(totals.count, 8)) * 30 + 32)

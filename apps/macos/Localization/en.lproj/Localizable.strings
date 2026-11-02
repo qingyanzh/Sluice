@@ -140,6 +140,7 @@
 "全局代理" = "Global";
 "全局代理：所有流量走默认出口" = "Global proxy: all traffic uses the default outbound";
 "全局出口" = "Global Outbound";
+"全局模式：所有流量走所选全局出口" = "Global mode: all traffic uses the selected global outbound";
 "全局出口没有切换：%@" = "Global outbound not switched: %@";
 "全部" = "All";
 "全部可用节点" = "All Available Nodes";

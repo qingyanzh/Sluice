@@ -280,6 +280,11 @@ final class Core: ObservableObject {
     @Published private(set) var globalRoute: GlobalRoute?
     @Published private(set) var switchingProfile: String?
     @Published private(set) var changingMode = false
+    @Published private(set) var changingGlobalRoute = false
+    var canChangeRouting: Bool {
+        !changingMode && !changingGlobalRoute && switchingProfile == nil && state != .starting
+            && !validatingStart && !reloading && !restarting && !takeoverBusy && !updatingProxyChain
+    }
     @Published private(set) var automaticLatencyRemaining = 0
     @Published private(set) var automaticLatencyTotal = 0
     var isMeasuringLatency: Bool { automaticLatencyTotal > 0 || !testingGroups.isEmpty || !testingNodes.isEmpty }
@@ -360,7 +365,7 @@ final class Core: ObservableObject {
         .deletingLastPathComponent().appendingPathComponent("profiles", isDirectory: true)
 
     var activeProfileName: String? { profileStore?.activeName }
-    var canChangeProfile: Bool { state != .starting && !validatingStart && !reloading && !restarting && !takeoverBusy && !updatingProxyChain }
+    var canChangeProfile: Bool { state != .starting && !validatingStart && !reloading && !restarting && !takeoverBusy && !updatingProxyChain && !changingMode && !changingGlobalRoute }
 
     static let starterConfig = """
         # Sluice config created by the app. Edit it, then press Reload.
@@ -1136,7 +1141,7 @@ final class Core: ObservableObject {
             }
             if let api, state == .running, maintenanceDue && tick % 2 == 0 {
                 _ = await refreshPolicies(api)
-                if let m = try? await api.mode(), mode != m { mode = m }
+                if !changingMode, let m = try? await api.mode(), !changingMode, mode != m { mode = m }
             }
             guard !Task.isCancelled else { return }
             if let api, state == .running, maintenanceDue {
@@ -1566,7 +1571,7 @@ final class Core: ObservableObject {
     }
 
     func setMode(_ m: String) {
-        guard OutboundMode(rawValue: m) != nil, !changingMode, !reloading, !takeoverBusy, !updatingProxyChain else { return }
+        guard OutboundMode(rawValue: m) != nil, canChangeRouting, mode != m else { return }
         let path = configPath
         let previous = mode
         mode = m
@@ -1592,21 +1597,28 @@ final class Core: ObservableObject {
         if let globalRoute { return globalRoute }
         let groups = policyGroups
         let names = MenuPolicyPresentation.testCandidates(groups: groups, nodes: catalogNodes, preferred: [])
-        let options = Array(Set(names + [summary.finalPolicy])).sorted()
-        return GlobalRoute(selected: preferences.string(forKey: "routing.global." + configPath) ?? summary.finalPolicy, options: options)
+        let localNodes = ConfigText.lines(of: "Proxy", in: readConfig()).compactMap { line in
+            line.firstIndex(of: "=").map { String(line[..<$0]).trimmingCharacters(in: .whitespaces) }
+        }.filter { !$0.isEmpty && $0 != "REJECT" }
+        let options = Array(Set(names + localNodes + ["DIRECT", summary.finalPolicy])).sorted()
+        let saved = preferences.string(forKey: "routing.global." + configPath)
+        return GlobalRoute(selected: saved.flatMap { options.contains($0) ? $0 : nil } ?? summary.finalPolicy, options: options)
     }
 
     func selectGlobal(_ name: String) {
         let route = menuGlobalRoute
-        guard route.options.contains(name), !reloading, !takeoverBusy, !updatingProxyChain else { return }
+        guard route.options.contains(name), canChangeRouting, route.selected != name else { return }
         let path = configPath
-        let previous = globalRoute
+        let previous = route
+        let previousPreference = preferences.string(forKey: "routing.global." + path)
         globalRoute = GlobalRoute(selected: name, options: route.options)
         preferences.set(name, forKey: "routing.global." + path)
         guard state == .running, let api else { return }
+        changingGlobalRoute = true
         Task {
+            defer { changingGlobalRoute = false }
             do { try await api.selectGlobal(name); if configPath == path { lastActionError = nil } }
-            catch { if configPath == path { globalRoute = previous; preferences.set(previous?.selected, forKey: "routing.global." + path); lastActionError = "全局出口没有切换：\(error.localizedDescription)" } }
+            catch { if configPath == path { globalRoute = previous; preferences.set(previousPreference, forKey: "routing.global." + path); lastActionError = "全局出口没有切换：\(error.localizedDescription)" } }
         }
     }
 
