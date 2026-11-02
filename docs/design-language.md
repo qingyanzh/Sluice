@@ -15,8 +15,10 @@ Shared layout, colour, and type tokens live in `DS` in
 - The activity page has a state card, a three-part route card, and four equal
   224 pt cards in a two-column grid. At narrow widths the four cards stack.
   Rankings show three items so they stay within the shared card height.
-- Settings use two columns of equal-height feature cards. Lists give rows
-  enough vertical padding for a 13 pt primary line and readable metadata.
+- Settings use full-width groups with one alignment system: icon and description
+  on the left, controls on the right. Rows have a minimum height of 80 pt and
+  16 pt vertical padding; longer descriptions grow naturally. Maintenance actions
+  use the same rows, without an additional technical-details section.
 - Every page fills the available content area as the window grows. Cards and
   lists share that width; keep the sidebar and small controls at their intended
   sizes. Page headers move controls to a second row when needed. Do not impose
@@ -116,3 +118,53 @@ are preserved; only hue and saturation change, producing a pearl and
 lagoon palette. The native Surge status-bar silhouette is bundled as a
 template image so macOS can tint it for each appearance and connection
 state. The deep teal UI accent keeps controls legible in both appearances.
+
+## Independent dashboard
+
+The dashboard opens as a separate, resizable window from the sidebar, status menu,
+or Window menu (Command-D). It shares the existing core and data stream. Closing
+one window must not suspend updates in the other window or change proxy state.
+
+Use the Surge Dashboard arrangement: the main app’s segmented navigation, application/host
+filters on the left, a sortable request table in the middle, and request details on
+the right. Let people drag pane dividers and table column headers. The dashboard's
+traffic tab contains cumulative tables, without traffic charts. Requests in the
+main window use collapsible application sections with the same application identity
+as the dashboard and application filter, including nested helper processes.
+
+Status-menu rows use AppKit's menu and selection materials; do not paint a flat
+opaque selection rectangle over the menu. D/G/R badges use semibold white initials.
+Latency values use compact Surge-style bright-green/orange/red badges with white
+text, including policy submenus. Untested badges are gray. The supplied Surge menu
+reference gives green #5DD600 (287 ms) and orange #FFA100 (303 ms); keep these
+badge fills stable in light and dark menus. Policy selections, including “only direct”, share light gray;
+process speeds stay plain text. The outbound-mode badge retains blue.
+Policy-group rows and their node options are 26 pt high; other menu rows retain
+24 pt. Updating latency results must preserve the row height and existing views.
+The latency-test control shares the node icon/text columns and native selection
+material on hover. Keep menus open while testing, replace stale visible values
+with a testing state, and refresh on completion even when the measured values match.
+Manual group tests run up to 16 probes concurrently and publish each option as it
+finishes, including failures. Only unfinished rows keep the testing state; never
+reorder options by completion time or change fallback/configured priority.
+The main menu starts at 360 pt and policy-option menus at 280 pt. Treat these as
+minimums so common values do not resize the menu; wider content may still expand it.
+Config rule/group tables expose row checkboxes, select-all, Command/Shift selection,
+batch deletion and ordered block movement. Batch editing changes only checked
+fields in one draft update; referenced groups cannot be deleted. Group member
+libraries also support selecting multiple nodes to add/remove in their current order.
+Log warnings use system yellow; errors and critical levels use system red. Keep
+long messages neutral so severity does not reduce readability.
+
+The dashboard is a dense inspection window: a compact navigation bar and filter
+bar sit above a table that fills the remaining space. No separate large title,
+bottom action card, or card wrapper around every column. Sidebar and inspector
+widths are remembered separately; the inspector starts at 280 pt. Put destination
+first so it remains visible when the inspector is open. Share the main app's
+palette, fonts and controls without applying its dashboard-card density.
+
+The subscription-traffic card exposes a reset action for local history. Rebase live
+counters before clearing, retain source aliases, and reject in-flight pre-reset
+samples so the next refresh cannot restore cleared bytes. Provider quota metadata
+is independent. Helper uninstallation is a visible settings-row action and is
+unavailable while proxy processes are active. Warm latency badges use white text.

@@ -46,6 +46,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
   - `POST /v1/policies/<group>/test` (run a health check now)
   - `GET /v1/route?target=host:port`
   - `POST /v1/reload`
+  - `GET /v1/ip-info?policy=<node-or-group>` (public IP, country/region/city and ISP, queried through that outbound)
   - `GET /v1/traffic` (bytes up and down, open connections)
 
 ## HTTPS decryption and rewriting
@@ -136,3 +137,65 @@ TCP, UDP, fake-IP DNS, rules, and cleanup.
 If the Mac has an IPv6 default route, IPv6 is captured as well (`::/1` and `8000::/1`). Fake-IP DNS still answers AAAA queries empty, so domain names use IPv4, while apps that connect to IPv6 addresses directly go through Sluice instead of around it.
 
 Not yet: XTLS-Vision, Hysteria2 port hopping, more protocols (TUIC, WireGuard), MITM, scripts, GUI, Network Extension packaging.
+
+## IPv6 and ordered proxy chains
+
+The homepage IPv6 address tile switch saves `[General] ipv6 = true|false`
+with the current profile. Enabled is the default. Disabled suppresses Sluice AAAA
+answers and local IPv6 outbound sockets; it does not change macOS network settings.
+The current enhanced-mode fake-IP tunnel captures IPv4 traffic; this switch does
+not add IPv6 TUN capture. Remote proxy servers may resolve domain targets themselves.
+
+Create reusable **链路节点 / chain nodes** on the homepage or Nodes page. Drag
+concrete nodes from any subscriptions into entry → intermediate → exit order.
+Saving does not change the default route or routing mode. Select the chain node
+as one member of a manual, URL-test, fallback or load-balance strategy group.
+The strategy editor has no chain type. The wire configuration uses the existing
+internal relay representation, for example:
+
+```ini
+[Proxy Group]
+Chain = relay, EntryNode, ExitNode
+Proxy = select, Chain, DIRECT
+[Rule]
+FINAL,Proxy
+```
+
+Chains support TCP with SOCKS5 (including TLS), HTTP CONNECT, HTTPS CONNECT,
+Shadowsocks, Trojan, AnyTLS, VLESS and VMess hops. SOCKS5 and CONNECT nodes support
+optional username/password authentication. TLS verifies certificates by default.
+Hysteria2 may be the entry hop only. UDP through a chain is rejected; it is never
+sent directly. A chain has 2–16 concrete hops and cannot contain DIRECT/REJECT.
+Latency testing a chain node measures the composed route, not just its first hop.
+Multiple chains can be saved and renamed; renaming retains group/rule references.
+Deleting an in-use chain is blocked until its references and global selection are removed.
+
+The homepage detects IPv4 and IPv6 exit addresses independently using `api.ipify.org`
+and the IPv6-only `api6.ipify.org`, through the selected default outbound. Location
+and ISP details come from `ipwho.is` over HTTPS, using `lang=zh-CN` in Chinese mode
+and `lang=en` in English mode. Country/region flags use the returned ISO code.
+It also lists local addresses with their actual Wi-Fi/Ethernet interface type;
+BSD identifiers such as `en0` are available in the interface tooltip. Results
+are cached for five minutes, refreshed when the selected route or network addresses
+change, and can be refreshed manually. Lookup errors are shown without changing
+routing or starting the proxy service.
+
+Settings → App Visibility controls the menu bar status item and Dock icon immediately.
+Both are enabled by default. Hiding the last visible entry automatically shows the
+other, so a running proxy always has an accessible app entry. Preferences persist
+across launches; hiding either icon does not stop the proxy service.
+
+The homepage has a dedicated proxy-chain card and editor. Choose explicit nodes
+across subscriptions, drag rows using their left handle to order entry → intermediate
+→ exit, then save or save and enable. Enabling uses the chain as the default exit;
+disabling restores the previous default and retains the saved chain. Specific rules
+keep their own configured policies. Standard proxy nodes can be imported from Clash
+YAML or `socks5://`, `http://`, `https://` share links, or native `[Proxy]` lines.
+
+IP detection races two independent family-specific HTTPS services (ipify and
+ident.me). A failed service cannot hide a successful detection. Failed lookups retry
+after 30 seconds while successful results stay cached for five minutes. Refresh errors
+on the same route retain the previous address, marked as a previous result. Standalone
+DIRECT checks bind their probe sockets to the default interface and exclude fake-IP
+DNS, avoiding re-entry into an already running Sluice tunnel. No OS settings change.
+The IPv6 switch is in the homepage IPv6 tile; it is no longer duplicated in Settings.

@@ -15,7 +15,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use crate::obfs::SsPlugin;
 use crate::transport::{Layer, Transport, WsOpts};
 use crate::udp::{parse_socks_addr, pipe_pair, Packet, UdpPipe, MAX_PACKET};
-use crate::util::{connect_tcp, resolve, udp_socket, BoxStream, Target};
+use crate::util::{resolve, udp_socket, BoxStream, Target};
 
 const TAG: usize = 16;
 const MAX_CHUNK: usize = 0x3FFF;
@@ -234,7 +234,7 @@ impl SsServer {
                 _ => s,
             });
         }
-        let tcp: BoxStream = Box::new(connect_tcp(&self.server, self.port).await?);
+        let tcp = crate::transport::dial_stream(&self.server, self.port).await?;
         Ok(match &self.plugin {
             Some(SsPlugin::Obfs { tls, host, uri }) => crate::obfs::simple_obfs(tcp, *tls, host, uri, self.port),
             _ => tcp,

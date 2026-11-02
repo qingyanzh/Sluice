@@ -5,7 +5,8 @@ final class LatencyTests: XCTestCase {
     func testLatencyClassificationBoundaries() {
         let cases: [(Int?, LatencyClassification)] = [
             (nil, .untested), (-1, .timeout), (Int.min, .timeout),
-            (0, .good), (199, .good), (200, .ok), (499, .ok),
+            (0, .good), (200, .good), (287, .good), (299, .good),
+            (300, .ok), (303, .ok), (499, .ok),
             (500, .slow), (Int.max, .slow),
         ]
         for (milliseconds, expected) in cases {

@@ -63,7 +63,7 @@ struct PolicyOrganization {
 
     /// "我的策略组" first, then one section per source in natural order.
     func sections(filter: String = "") -> [PolicySourceSection] {
-        let visible = groups.filter { matches($0, query: filter.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let visible = groups.filter { $0.type != "relay" && matches($0, query: filter.trimmingCharacters(in: .whitespacesAndNewlines)) }
         let local = visible.filter { source(of: $0.group) == nil }
         let sources = Set(visible.compactMap { source(of: $0.group) })
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
@@ -110,18 +110,19 @@ struct PolicyOrganization {
     /// Ends with "按连接分配" at a load-balance group and "循环引用" on a cycle.
     func chain(from root: String) -> [String] {
         let byName = byName
-        var chain: [String] = []
-        var seen: Set<String> = []
-        var current = root
-        while seen.insert(current).inserted {
-            chain.append(current)
-            guard let group = byName[current] else { return chain }  // reached a node
-            if group.type == "load-balance" { return chain + ["按连接分配"] }
+        func walk(_ name: String, seen: Set<String>) -> [String] {
+            guard !seen.contains(name), seen.count < 16 else { return ["循环引用"] }
+            guard let group = byName[name] else { return [name] }
+            let visited = seen.union([name])
+            if group.type == "load-balance" { return [name, "按连接分配"] }
+            if group.type == "relay" {
+                return [name] + group.options.flatMap { walk($0.name, seen: visited) }
+            }
             let selected = group.options.first { $0.name == group.selected } ?? group.options.first
-            guard let next = selected?.name else { return chain }
-            current = next
+            guard let selected else { return [name] }
+            return [name] + walk(selected.name, seen: visited)
         }
-        return chain + ["循环引用"]
+        return walk(root, seen: [])
     }
 
     // MARK: Owned copy
@@ -181,10 +182,10 @@ enum PolicyChanges {
     static func associate(_ name: String, usage: PolicyGroupUse, in text: String) throws -> String {
         let value = usage.value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, !value.contains(where: { ",\r\n".contains($0) }), ruleTypes.contains(usage.ruleType) else {
-            throw APIError(message: "请填写有效的规则值。")
+            throw APIError(message: "请填写有效的规则值")
         }
         if usage.ruleType != "PROCESS-NAME", value.contains(where: { "/: #".contains($0) }) {
-            throw APIError(message: "请填写域名，如 example.com。")
+            throw APIError(message: "请填写域名，如 example.com")
         }
         var rule = StructuredConfig.Rule()
         rule.type = usage.ruleType; rule.value = value; rule.policy = name
@@ -217,10 +218,10 @@ enum PolicyChanges {
         try validateName(group.name)
         var document = StructuredConfig(text)
         let original = originalName.flatMap { name in document.groups.first { $0.value.name == name } }
-        if originalName != nil && original == nil { throw APIError(message: "原策略组已被删除，请刷新后重试。") }
+        if originalName != nil && original == nil { throw APIError(message: "原策略组已被删除，请刷新后重试") }
         let renamed = originalName.flatMap { $0 != group.name ? $0 : nil }
         if group.name != originalName && (ConfigText.names(in: text).contains(group.name) || knownGroups.contains { $0.group == group.name }) {
-            throw APIError(message: "这个名称已被使用，请选择其他名称。")
+            throw APIError(message: "这个名称已被使用，请选择其他名称")
         }
 
         // Rename references before inserting lines, so physical indices remain valid.
@@ -243,7 +244,7 @@ enum PolicyChanges {
         guard !name.isEmpty, !["DIRECT", "REJECT"].contains(name),
               !reservedPrefixes.contains(where: name.hasPrefix),
               !name.contains(where: { ",=\r\n\"".contains($0) }) else {
-            throw APIError(message: "请填写有效名称；@ 前缀保留给订阅策略。")
+            throw APIError(message: "请填写有效名称；@ 前缀保留给订阅策略")
         }
     }
 
@@ -270,7 +271,7 @@ enum PolicyChanges {
         var finished: Set<String> = []
         func visit(_ name: String) throws {
             guard let children = members[name], !finished.contains(name) else { return }
-            guard visiting.insert(name).inserted else { throw APIError(message: "策略组存在循环引用，请调整成员关系。") }
+            guard visiting.insert(name).inserted else { throw APIError(message: "策略组存在循环引用，请调整成员关系") }
             for child in children { try visit(child) }
             visiting.remove(name)
             finished.insert(name)

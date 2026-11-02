@@ -85,6 +85,12 @@ fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
     let sni = s(v, "servername").or_else(|| s(v, "sni"));
     let skip = flag(v, "skip-cert-verify");
     let def = match need(v, "type")?.as_str() {
+        kind @ ("socks5" | "http" | "https") => {
+            let username = s(v, "username"); let password = s(v, "password");
+            let tls = kind == "https" || flag(v, "tls");
+            if kind == "socks5" { ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify: skip } }
+            else { ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify: skip } }
+        }
         "ss" => {
             let plugin = match s(v, "plugin") {
                 Some(name) => Some(crate::obfs::SsPlugin::parse(&name, &plugin_opts(v))?),
@@ -219,6 +225,16 @@ mod tests {
     }
 
     #[test]
+    fn imports_standard_proxy_credentials_and_tls_without_dropping_nodes() {
+        let yaml = "proxies:\n- {name: Socks, type: socks5, server: proxy.example, port: 1080, username: user, password: pass}\n- {name: Http, type: http, server: proxy.example, port: 8080}\n- {name: Https, type: http, server: proxy.example, port: 443, tls: true, sni: proxy.example}\n";
+        let (nodes, warnings) = parse(yaml).unwrap();
+        assert_eq!(nodes.len(), 3); assert!(warnings.is_empty());
+        assert!(matches!(&nodes[0].1, ProxyDef::Socks5 { username: Some(user), .. } if user == "user"));
+        assert!(matches!(&nodes[2].1, ProxyDef::HttpConnect { tls: true, sni: Some(name), .. } if name == "proxy.example"));
+        for (name, proxy) in nodes { let (_, again) = crate::config::parse_proxy(&proxy.to_line(&name)).unwrap(); assert_eq!(again.to_line(&name), proxy.to_line(&name)); }
+    }
+
+    #[test]
     fn anytls_yaml_roundtrip() {
         for port in ["443", "'443'"] {
             assert_parses_and_roundtrips(&format!("proxies:\n- {{name: Test, type: anytls, server: h, port: {port}, password: secret, sni: tls.example, skip-cert-verify: true, udp: false, tfo: true, alpn: [h2, http/1.1], client-fingerprint: chrome}}"), ProxyDef::AnyTls {
@@ -338,7 +354,7 @@ mod tests {
             ("type: vless", "missing uuid"),
             ("type: trojan", "missing password"),
             ("type: hysteria2", "missing password"),
-            ("type: socks5", "not supported"),
+            ("type: unsupported-protocol", "not supported"),
             ("type: ss, cipher: aes-128-gcm, password: p, plugin: kcptun", "ss plugin \"kcptun\" not supported"),
             ("type: vmess, alterId: 1", "missing uuid"),
             ("type: trojan, password: p, network: kcp", "transport"),

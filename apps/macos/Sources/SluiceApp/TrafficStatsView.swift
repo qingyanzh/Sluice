@@ -96,7 +96,7 @@ struct TrafficStatsView: View {
     private var rateLegend: some View {
         HStack(spacing: 24) {
             SampleRateLabel(title: "下载", icon: "arrow.down", sample: samples.last, upload: false)
-                .foregroundStyle(DS.accent)
+                .foregroundStyle(DS.ink2)
             SampleRateLabel(title: "上传", icon: "arrow.up", sample: samples.last, upload: true)
                 .foregroundStyle(DS.ink2)
         }.font(DS.small.monospacedDigit())
@@ -109,13 +109,13 @@ struct TrafficStatsView: View {
         return Chart(samples) { sample in
             LineMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.down),
                      series: .value("方向", "下载"))
-                .foregroundStyle(DS.accent).lineStyle(StrokeStyle(lineWidth: 1.5))
+                .foregroundStyle(DS.ink2).lineStyle(StrokeStyle(lineWidth: 1.5))
             LineMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.up),
                      series: .value("方向", "上传"))
                 .foregroundStyle(DS.ink2).lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
             if samples.count == 1 {
                 PointMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.down))
-                    .foregroundStyle(DS.accent)
+                    .foregroundStyle(DS.ink2)
                 PointMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.up))
                     .foregroundStyle(DS.ink2)
             }

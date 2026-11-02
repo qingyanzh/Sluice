@@ -74,6 +74,7 @@ struct ConfigSummary {
     var socksListen: String?
     var finalPolicy = "DIRECT"
     var enhancedMode = false
+    var ipv6Enabled = true
     private var tunSettings: [String: String] = [:]
     /// Nodes in [Proxy] and subscription groups (policy-path) in [Proxy Group].
     var proxyCount = 0
@@ -102,6 +103,7 @@ struct ConfigSummary {
             case "api-listen": apiListen = value; apiPort = Int(value.split(separator: ":").last ?? "")
             case "http-listen": httpListen = value
             case "socks5-listen": socksListen = value
+            case "ipv6": ipv6Enabled = value == "true" || value == "1"
             case "enhanced-mode": enhancedMode = value == "true" || value == "1"
             case "tun-mtu", "fake-ip-range", "dns-server": tunSettings[key] = value
             default: break
@@ -158,17 +160,87 @@ final class Core: ObservableObject {
     @Published private(set) var subscriptionNotices: [SubscriptionNotice] = []
     @Published private(set) var updatingSubscriptions = false
     /// Bytes per subscription per day, from the core's per-node totals.
-    @Published private(set) var subscriptionTraffic: SubscriptionTrafficLedger = {
-        guard let data = UserDefaults.standard.data(forKey: "subscriptionTraffic.v1"),
-              let ledger = try? JSONDecoder().decode(SubscriptionTrafficLedger.self, from: data) else { return SubscriptionTrafficLedger() }
-        return ledger
-    }()
+    @Published private(set) var subscriptionTraffic = SubscriptionTrafficLedger()
+    @Published private(set) var resettingSubscriptionTraffic = false
+    private var subscriptionTrafficRevision = UUID()
+    private var subscriptionTrafficRun: String {
+        (process?.processIdentifier ?? rootPID).map { "pid:\($0)" } ?? "\(monitoringID)"
+    }
     private var pendingLogs: [LogLine] = []
     private var logFlushTask: Task<Void, Never>?
     private var lastSubscriptionPoll = Date.distantPast
     private var catalogRevision = UUID()
     private var nodeTestTokens: [String: UUID] = [:]
+    private var groupTestTokens: [String: UUID] = [:]
+    @Published private(set) var groupPendingOptions: [String: Set<String>] = [:]
     private var batchNodeTest: Task<Void, Never>?
+    private var batchNodeTestToken = UUID()
+    @Published private(set) var batchPendingNodes: Set<String> = []
+    @Published private(set) var publicIPAddresses: [IPFamily: PublicIPInfo] = [:]
+    @Published private(set) var loadingIPFamilies: Set<IPFamily> = []
+    @Published private(set) var ipInfoErrors: [IPFamily: String] = [:]
+    var loadingIPInfo: Bool { !loadingIPFamilies.isEmpty }
+    private var ipInfoGeneration = UUID()
+    private var ipInfoLoadedKey = ""
+    private var ipInfoLoadedAt: [IPFamily: Date] = [:]
+    var ipInfoRouteKey: String {
+        [configPath, state == .running ? "running" : "stopped", mode, currentPolicyReference, summary.ipv6Enabled ? "ipv6" : "ipv4",
+         Localization.isEnglish ? "en" : "zh-CN",
+         policyGroups.map { $0.group + "=" + $0.selected }.joined(separator: "|")].joined(separator: "\n")
+    }
+    func refreshIPInfo(force: Bool = false) async {
+        guard attachment == nil || state == .running else { return }
+        let key = ipInfoRouteKey
+        if !force, key == ipInfoLoadedKey, loadingIPInfo { return }
+        if key != ipInfoLoadedKey { publicIPAddresses = [:]; ipInfoErrors = [:]; ipInfoLoadedAt = [:] }
+        let families = IPFamily.allCases.filter { family in
+            (family != .ipv6 || summary.ipv6Enabled) && (force || IPLookupFreshness.needsRefresh(last: ipInfoLoadedAt[family], failed: ipInfoErrors[family] != nil))
+        }
+        guard !families.isEmpty else { return }
+        let generation = UUID()
+        ipInfoGeneration = generation
+        ipInfoLoadedKey = key
+        loadingIPFamilies = Set(families)
+        let api = state == .running ? self.api : nil, binary = coreBinary
+        let policy = state == .running ? currentPolicyReference : "DIRECT", language = Localization.isEnglish ? "en" : "zh-CN"
+        let allowDirectFallback = attachment == nil
+        defer { if ipInfoGeneration == generation { loadingIPFamilies = [] } }
+        await withTaskGroup(of: (IPFamily, PublicIPInfo?, String?).self) { tasks in
+            for family in families {
+                tasks.addTask {
+                    do {
+                        let info: PublicIPInfo
+                        if let api {
+                            do { info = try await api.ipInfo(policy: policy, family: family, language: language) }
+                            catch {
+                                // An older helper can still be running after an app update.
+                                // Only DIRECT may use a direct standalone fallback.
+                                guard policy == "DIRECT", allowDirectFallback else { throw error }
+                                info = try await Self.directIPInfo(binary: binary, family: family, language: language)
+                            }
+                        } else { info = try await Self.directIPInfo(binary: binary, family: family, language: language) }
+                        guard family.matches(info.ip) else { throw APIError(message: "返回的 IP 地址类型不匹配，请重启新版代理服务后重试") }
+                        return (family, info, nil)
+                    } catch { return (family, nil, error.localizedDescription) }
+                }
+            }
+            for await (family, info, error) in tasks {
+                guard generation == ipInfoGeneration, ipInfoRouteKey == key, !Task.isCancelled else { continue }
+                if let info { publicIPAddresses[family] = info }
+                ipInfoErrors[family] = error
+                ipInfoLoadedAt[family] = Date()
+                loadingIPFamilies.remove(family)
+            }
+        }
+    }
+
+    nonisolated static func directIPInfo(binary: URL?, family: IPFamily, language: String) async throws -> PublicIPInfo {
+        guard let binary else { throw APIError(message: "找不到 Sluice 内核") }
+        let (status, output) = await runTool(binary.path, ["ip-info", "--direct", "--family", String(family.rawValue), "--lang", language], timeout: 14)
+        guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return try JSONDecoder().decode(PublicIPInfo.self, from: Data(output.utf8))
+    }
+
     @Published private(set) var summary = ConfigSummary(text: "")
     @Published var lastActionError: String?
     @Published private(set) var systemProxyOn = false
@@ -176,7 +248,7 @@ final class Core: ObservableObject {
     @Published private(set) var settingEnhancedMode = false
     @Published private(set) var takeoverProgress: String?
     var takeoverBusy: Bool { settingSystemProxy || settingEnhancedMode }
-    var canToggleTakeover: Bool { !discovering && !takeoverBusy && !restarting && !reloading && !validatingStart && state != .starting }
+    var canToggleTakeover: Bool { !discovering && !takeoverBusy && !restarting && !reloading && !validatingStart && state != .starting && !updatingProxyChain }
     var enhancedModeOn: Bool { state == .running && (runningSummary ?? summary).enhancedMode && privileged && systemProxyOn }
     @Published private(set) var validatingStart = false
     @Published private(set) var otherSystemProxy: String?
@@ -243,8 +315,10 @@ final class Core: ObservableObject {
     private var eventRefreshTask: Task<Void, Never>?
     private var monitoringID = UUID()
     private var systemProxyRefreshID = UUID()
-    private var observingActiveConnections = false
-    private var windowVisible = true
+    private var activeConnectionObservers: Set<String> = []
+    private var observingActiveConnections: Bool { !activeConnectionObservers.isEmpty }
+    private var visibleWindows: Set<String> = ["main"]
+    private(set) var windowVisible = true
     private var runningSummary: ConfigSummary?
     private var requestsDirty = true
     private var latencyRevision = 0
@@ -275,7 +349,7 @@ final class Core: ObservableObject {
         .deletingLastPathComponent().appendingPathComponent("profiles", isDirectory: true)
 
     var activeProfileName: String? { profileStore?.activeName }
-    var canChangeProfile: Bool { state != .starting && !validatingStart && !reloading && !restarting && !takeoverBusy }
+    var canChangeProfile: Bool { state != .starting && !validatingStart && !reloading && !restarting && !takeoverBusy && !updatingProxyChain }
 
     static let starterConfig = """
         # Sluice config created by the app. Edit it, then press Reload.
@@ -311,6 +385,8 @@ final class Core: ObservableObject {
         self.attachment = attachment
         let defaults = attachment?.preferences() ?? defaults
         self.defaults = defaults
+        if let data = defaults.data(forKey: "subscriptionTraffic.v1"),
+           let ledger = try? JSONDecoder().decode(SubscriptionTrafficLedger.self, from: data) { subscriptionTraffic = ledger }
         configPath = defaults.string(forKey: "configPath") ?? Core.defaultConfigPath
         autoStart = defaults.bool(forKey: "autoStart")
         ensureConfigExists()
@@ -406,7 +482,7 @@ final class Core: ObservableObject {
                         return
                     }
                 } else {
-                    state = .failed("检测到运行中的内核，但无法确定其 PID。请停止现有内核后重试。")
+                    state = .failed("检测到运行中的内核，但无法确定其 PID，请停止现有内核后重试")
                     return
                 }
             }
@@ -649,7 +725,7 @@ final class Core: ObservableObject {
             let deadline = Date().addingTimeInterval(20)
             while isActive && Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
             if !isActive { start() }
-            else { lastActionError = "内核停止超时，未能应用新配置。" }
+            else { lastActionError = "内核停止超时，未能应用新配置" }
         }
     }
 
@@ -806,6 +882,7 @@ final class Core: ObservableObject {
     private func sampleStats(_ api: APIClient) async {
         guard !statsFallback else { return }
         let generation = monitoringID
+        let trafficRevision = subscriptionTrafficRevision
         // Stats polls supply policy/node totals. They must never rewind live
         // counters or overwrite the history assembled from accepted traffic ticks.
         let lease = rateSource.lease(for: .poll)
@@ -822,11 +899,10 @@ final class Core: ObservableObject {
                 stats = TrafficStats(up: traffic?.up ?? 0, down: traffic?.down ?? 0,
                                      active: traffic?.active ?? 0,
                                      policies: fresh.policies, nodes: fresh.nodes, history: policyRateHistory)
-                var ledger = subscriptionTraffic
-                ledger.record(nodes: fresh.nodes, run: "\(monitoringID)")
-                if ledger != subscriptionTraffic {
-                    subscriptionTraffic = ledger
-                    if let data = try? JSONEncoder().encode(ledger) { preferences.set(data, forKey: "subscriptionTraffic.v1") }
+                if !resettingSubscriptionTraffic, trafficRevision == subscriptionTrafficRevision {
+                    var ledger = subscriptionTraffic
+                    ledger.record(nodes: fresh.nodes, run: subscriptionTrafficRun)
+                    if ledger != subscriptionTraffic { subscriptionTraffic = ledger; saveSubscriptionTraffic() }
                 }
             }
             statsError = nil
@@ -988,17 +1064,20 @@ final class Core: ObservableObject {
         }
     }
 
-    func observeActiveConnections(_ observing: Bool) {
-        observingActiveConnections = observing
+    func observeActiveConnections(_ observing: Bool, source: String = "main") {
+        if observing { activeConnectionObservers.insert(source) }
+        else { activeConnectionObservers.remove(source) }
         if observing, windowVisible, state == .running, let api {
             Task { await refreshActiveConnections(api) }
         }
     }
 
-    func setWindowVisible(_ visible: Bool) {
-        guard windowVisible != visible else { return }
-        windowVisible = visible
-        if !visible {
+    func setWindowVisible(_ visible: Bool, source: String = "main") {
+        if visible { visibleWindows.insert(source) } else { visibleWindows.remove(source) }
+        let anyVisible = !visibleWindows.isEmpty
+        guard windowVisible != anyVisible else { return }
+        windowVisible = anyVisible
+        if !anyVisible {
             eventTask?.cancel()
             eventTask = nil
             eventRefreshTask?.cancel()
@@ -1122,54 +1201,112 @@ final class Core: ObservableObject {
     }
 
     func select(group: String, option: String) {
-        guard state == .running, !reloading, !restarting,
+        guard state == .running, !reloading, !restarting, !updatingProxyChain,
               groups.contains(where: { $0.group == group && $0.isSelectable && $0.options.contains(where: { $0.name == option }) }) else { return }
         perform("切换到 \(option) ") { try await $0.select(group: group, option: option) }
     }
 
     func test(group: String) {
+        guard canTestNodes else {
+            lastActionError = "测试 \(group) 失败：内核正在启动或应用配置，请稍后重试"
+            return
+        }
+        guard !testingGroups.contains(group) else { return }
         cancelAutomaticLatencyTests()
-        guard canTestNodes, testingNodes.isEmpty, !testingGroups.contains(group) else { return }
+        // A foreground group test takes priority over queued automatic/batch work.
+        // Already-running node probes finish before the new group request starts.
+        cancelBatchNodeTest()
         let path = configPath
         let liveAPI = state == .running ? api : nil
+        let token = UUID()
+        let current = policyGroups.first { $0.group == group }
+        let options = current?.type == "relay" ? [group] : current?.options.map(\.name) ?? []
+        let optionCount = options.count
+        groupTestTokens[group] = token
+        groupPendingOptions[group] = Set(options)
+        lastActionError = nil
         testingGroups.insert(group)
         testingTotal += 1
-        Task {
-            defer {
-                testingGroups.remove(group)
-                if testingGroups.isEmpty { testingTotal = 0 }
-            }
+        let binary = coreBinary
+        Task.detached(priority: .userInitiated) { [self] in
             do {
+                while true {
+                    let readiness = await InteractiveMainActor.run {
+                        (self.configPath == path && self.groupTestTokens[group] == token, self.canTestNodes, self.testingNodes.isEmpty)
+                    }
+                    guard readiness.0 else { return }
+                    guard readiness.1 else { throw APIError(message: "配置正在更新，测试已中止，请重试") }
+                    if readiness.2 { break }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                let receive: @Sendable (GroupTestEvent) async throws -> Void = { event in
+                    let valid = await InteractiveMainActor.run {
+                        guard self.configPath == path, self.groupTestTokens[group] == token else { return false }
+                        if case .result(let option, let url) = event { self.receiveGroupProgress(option, url: url, group: group) }
+                        return true
+                    }
+                    if !valid { throw CancellationError() }
+                }
                 let result: GroupTestResult
-                if let liveAPI { result = try await liveAPI.test(group: group) }
+                if let liveAPI { result = try await liveAPI.testGroupStream(group, optionCount: optionCount, receive: receive) }
                 else {
-                    guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核。") }
-                    result = try await Self.probeGroup(binary: binary, config: path, group: group)
+                    guard let binary else { throw APIError(message: "找不到 Sluice 内核") }
+                    result = try await GroupProbeStream.run(binary: binary, config: path, group: group, receive: receive)
                 }
-                guard configPath == path else { return }
-                latencyRevision += 1
-                for option in result.results {
-                    recordMeasurement(NodeTestResult(node: option.name, outbound: nil, ok: option.latencyMs != nil && option.latencyMs != -1,
-                                                     connectMs: nil, latencyMs: option.latencyMs, status: nil, error: option.error, testURL: result.testURL), for: option.name)
+                await InteractiveMainActor.run {
+                    guard self.configPath == path, self.groupTestTokens[group] == token else { return }
+                    defer { self.finishGroupTest(group, token: token) }
+                    self.latencyRevision += 1
+                    // Legacy responses have no progress frames. Do not re-apply
+                    // already published options over a newer individual retest.
+                    for option in result.results where self.groupPendingOptions[group]?.contains(option.name) == true {
+                        self.recordMeasurement(NodeTestResult(node: option.name, outbound: nil, ok: option.latencyMs != nil && option.latencyMs != -1,
+                                                             connectMs: nil, latencyMs: option.latencyMs, status: nil, error: option.error, testURL: result.testURL), for: option.name)
+                    }
+                    self.updateGroups(self.groups.map { current in
+                        current.updated(selected: current.group == result.tested ? result.selected : current.selected)
+                    }, preferTestResults: true)
+                    self.catalogGroups = self.catalogGroups.map { current in
+                        current.updated(selected: current.group == result.tested ? result.selected : current.selected)
+                    }
+                    self.updateCatalogMeasurements()
+                    self.lastActionError = nil
                 }
-                updateGroups(groups.map { current in
-                    current.updated(selected: current.group == result.tested ? result.selected : current.selected)
-                }, preferTestResults: true)
-                catalogGroups = catalogGroups.map { current in
-                    current.updated(selected: current.group == result.tested ? result.selected : current.selected)
-                }
-                updateCatalogMeasurements()
-                lastActionError = nil
             } catch {
-                if configPath == path { lastActionError = "测试 \(group) 失败：\(error.localizedDescription)" }
+                await InteractiveMainActor.run {
+                    guard self.configPath == path, self.groupTestTokens[group] == token else { return }
+                    self.lastActionError = "测试 \(group) 失败：\(error.localizedDescription)"
+                    self.finishGroupTest(group, token: token)
+                }
             }
         }
+    }
+
+    private func finishGroupTest(_ group: String, token: UUID) {
+        guard groupTestTokens[group] == token else { return }
+        testingGroups.remove(group); groupTestTokens.removeValue(forKey: group)
+        groupPendingOptions.removeValue(forKey: group)
+        if testingGroups.isEmpty { testingTotal = 0 }
+    }
+
+    private func receiveGroupProgress(_ option: GroupOption, url: String?, group: String) {
+        guard groupPendingOptions[group]?.contains(option.name) == true else { return }
+        recordMeasurement(NodeTestResult(node: option.name, outbound: nil, ok: option.latencyMs.map { $0 >= 0 } ?? false,
+                                         connectMs: nil, latencyMs: option.latencyMs, status: nil, error: option.error, testURL: url), for: option.name)
+        groupPendingOptions[group]?.remove(option.name)
+        latencyRevision += 1
+        updateGroups(groups, preferTestResults: true)
+        updateCatalogMeasurements()
+    }
+
+    func isTesting(group: String, option: String) -> Bool {
+        testingGroups.contains(group) && (groupPendingOptions[group]?.contains(option) ?? true)
     }
 
     func isTesting(node: String) -> Bool {
         let keys = measurementKeys(for: node)
         return testingNodes.contains(where: { keys.contains($0) }) || policyGroups.contains { group in
-            testingGroups.contains(group.group) && group.options.contains { keys.contains($0.name) }
+            group.options.contains { keys.contains($0.name) && isTesting(group: group.group, option: $0.name) }
         }
     }
 
@@ -1181,32 +1318,46 @@ final class Core: ObservableObject {
         nodeTestTokens[node] = token
         let liveAPI = state == .running ? api : nil
         testingNodes.insert(node)
-        Task {
-            defer {
-                if nodeTestTokens[node] == token { testingNodes.remove(node); nodeTestTokens.removeValue(forKey: node) }
-            }
+        let binary = coreBinary
+        Task.detached(priority: .userInitiated) { [self] in
             do {
                 let result: NodeTestResult
                 if let liveAPI { result = try await liveAPI.test(node: node) }
                 else {
-                    guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核。") }
+                    guard let binary else { throw APIError(message: "找不到 Sluice 内核") }
                     result = try await Self.probe(binary: binary, config: path, node: node)
                 }
-                guard configPath == path, nodeTestTokens[node] == token else { return }
-                latencyRevision += 1
-                recordMeasurement(result, for: node)
-                updateGroups(groups, preferTestResults: true)
-                updateCatalogMeasurements()
-                lastActionError = nil
+                await InteractiveMainActor.run {
+                    guard self.configPath == path, self.nodeTestTokens[node] == token else { return }
+                    defer { self.finishNodeTest(node, token: token) }
+                    self.latencyRevision += 1
+                    self.recordMeasurement(result, for: node)
+                    self.updateGroups(self.groups, preferTestResults: true)
+                    self.updateCatalogMeasurements()
+                    self.lastActionError = nil
+                }
             } catch {
-                if configPath == path, nodeTestTokens[node] == token { lastActionError = "测试 \(subscriptionNodeLabel(node)) 失败：\(error.localizedDescription)" }
+                await InteractiveMainActor.run {
+                    guard self.configPath == path, self.nodeTestTokens[node] == token else { return }
+                    self.lastActionError = "测试 \(subscriptionNodeLabel(node)) 失败：\(error.localizedDescription)"
+                    self.finishNodeTest(node, token: token)
+                }
             }
         }
     }
 
+    private func finishNodeTest(_ node: String, token: UUID) {
+        guard nodeTestTokens[node] == token else { return }
+        testingNodes.remove(node); nodeTestTokens.removeValue(forKey: node)
+        batchPendingNodes.remove(node)
+    }
+
     var canTestNodes: Bool { state != .starting && !reloading && !restarting && (state == .running || coreBinary != nil) }
     var policyGroups: [PolicyGroup] { groups.isEmpty ? catalogGroups : groups }
-    var latencyLookup: PolicyLatencyLookup { PolicyLatencyLookup(groups: policyGroups, measurements: nodeLatencies) }
+    var strategyGroups: [PolicyGroup] { policyGroups.filter { $0.type != "relay" } }
+    var latencyLookup: PolicyLatencyLookup {
+        PolicyLatencyLookup(groups: policyGroups, measurements: nodeLatencies, explicitTests: Set(nodeTests.keys))
+    }
     var currentPolicyReference: String {
         switch mode {
         case "direct": "DIRECT"
@@ -1331,15 +1482,41 @@ final class Core: ObservableObject {
         return try JSONDecoder().decode(NodeTestResult.self, from: Data(output.utf8))
     }
 
+    var testingGlobalNodes: Bool { !batchPendingNodes.isEmpty }
+    func isGlobalNodeTesting(_ name: String) -> Bool { batchPendingNodes.contains(name) || isTesting(node: name) }
+
+    private func cancelBatchNodeTest() {
+        batchNodeTestToken = UUID()
+        batchNodeTest?.cancel(); batchNodeTest = nil
+        batchPendingNodes = []
+    }
+
     func testNodes(_ names: [String]) {
-        guard canTestNodes, testingGroups.isEmpty, batchNodeTest == nil else { return }
-        let path = configPath
-        batchNodeTest = Task {
-            defer { batchNodeTest = nil }
-            for name in Array(Set(names)).sorted() {
-                while testingNodes.count >= 4, !Task.isCancelled, configPath == path { try? await Task.sleep(for: .milliseconds(100)) }
-                guard !Task.isCancelled, configPath == path, canTestNodes else { return }
-                test(node: name)
+        guard canTestNodes, testingGroups.isEmpty, batchNodeTest == nil, batchPendingNodes.isEmpty else { return }
+        cancelAutomaticLatencyTests()
+        let path = configPath, token = UUID()
+        batchNodeTestToken = token
+        var seen = Set<String>()
+        let names = names.filter { seen.insert($0).inserted }
+        batchPendingNodes = Set(names)
+        batchNodeTest = Task.detached(priority: .userInitiated) { [self] in
+            for name in names {
+                while !Task.isCancelled {
+                    let ready = await InteractiveMainActor.run { () -> Int in
+                        guard self.configPath == path, self.batchNodeTestToken == token, self.canTestNodes else { return -1 }
+                        guard self.testingNodes.count < 16 else { return 0 }
+                        self.test(node: name)
+                        if !self.testingNodes.contains(name) { self.batchPendingNodes.remove(name) }
+                        return 1
+                    }
+                    if ready < 0 { break }
+                    if ready > 0 { break }
+                    try? await Task.sleep(for: .milliseconds(30))
+                }
+                if Task.isCancelled { break }
+            }
+            await InteractiveMainActor.run {
+                if self.batchNodeTestToken == token { self.batchNodeTest = nil; self.batchPendingNodes.formIntersection(self.testingNodes) }
             }
         }
     }
@@ -1377,7 +1554,7 @@ final class Core: ObservableObject {
     }
 
     func setMode(_ m: String) {
-        guard OutboundMode(rawValue: m) != nil, !changingMode, !reloading, !takeoverBusy else { return }
+        guard OutboundMode(rawValue: m) != nil, !changingMode, !reloading, !takeoverBusy, !updatingProxyChain else { return }
         let path = configPath
         let previous = mode
         mode = m
@@ -1409,7 +1586,7 @@ final class Core: ObservableObject {
 
     func selectGlobal(_ name: String) {
         let route = menuGlobalRoute
-        guard route.options.contains(name), !reloading, !takeoverBusy else { return }
+        guard route.options.contains(name), !reloading, !takeoverBusy, !updatingProxyChain else { return }
         let path = configPath
         let previous = globalRoute
         globalRoute = GlobalRoute(selected: name, options: route.options)
@@ -1506,7 +1683,7 @@ final class Core: ObservableObject {
         let original = try store.read(name)
         if let error = await check(text) { throw APIError(message: error) }
         try requireProfileChange()
-        guard configPath == sourcePath else { throw APIError(message: "当前配置文件已切换，请重试。") }
+        guard configPath == sourcePath else { throw APIError(message: "当前配置文件已切换，请重试") }
         try store.replace(name, contents: text, expected: original)
         do { try await switchProfile(to: name) }
         catch {
@@ -1520,7 +1697,7 @@ final class Core: ObservableObject {
     }
 
     private func profiles() throws -> ProfileStore {
-        guard let profileStore else { throw APIError(message: "配置目录不可用，请检查权限后重新打开应用。") }
+        guard let profileStore else { throw APIError(message: "配置目录不可用，请检查权限后重新打开应用") }
         return profileStore
     }
 
@@ -1536,17 +1713,18 @@ final class Core: ObservableObject {
         let store = try profiles()
         let text = try store.read(name)
         let path = store.url(for: name).path
-        guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核。") }
+        guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核") }
         let (status, output) = await runDownloadTool(binary.path, ["catalog", path])
         guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        guard try store.read(name) == text else { throw APIError(message: "配置已更新，请重新展开后查看。") }
+        guard try store.read(name) == text else { throw APIError(message: "配置已更新，请重新展开后查看") }
         return ProfilePolicySnapshot(name: name, path: path, text: text,
                                      catalog: try JSONDecoder().decode(SubscriptionCatalog.self, from: Data(output.utf8)))
     }
 
     func savePolicyGroup(_ group: StructuredConfig.Group, originalName: String?, usage: PolicyGroupUse,
                          path: String, expected: String, knownGroups: [PolicyGroup]) async -> String? {
-        guard canChangeProfile, configPath == path else { return "当前配置已切换或正在应用修改，请重新打开编辑器。" }
+        guard canChangeProfile, configPath == path else { return "当前配置已切换或正在应用修改，请重新打开编辑器" }
+        guard StructuredConfig.Group.strategyTypes.contains(group.type.lowercased()) else { return "链路节点请在首页或节点页管理" }
         do {
             let text = try PolicyChanges.upsert(group, originalName: originalName, usage: usage, in: expected, knownGroups: knownGroups)
             if let error = await saveConfig(text, expected: expected) { return error }
@@ -1557,7 +1735,7 @@ final class Core: ObservableObject {
 
     func makeDefaultPolicy(_ name: String, path: String, expected: String) async -> String? {
         guard canChangeProfile, configPath == path, policyGroups.contains(where: { $0.group == name }) else {
-            return "当前配置或策略组已变化，请刷新后重试。"
+            return "当前配置或策略组已变化，请刷新后重试"
         }
         if let error = await saveConfig(PolicyChanges.setDefault(name, in: expected), expected: expected) { return error }
         await loadNodeCatalog()
@@ -1566,7 +1744,7 @@ final class Core: ObservableObject {
 
     func linkPolicyRule(_ name: String, usage: PolicyGroupUse, path: String, expected: String) async -> String? {
         guard canChangeProfile, configPath == path, policyGroups.contains(where: { $0.group == name }) else {
-            return "当前配置或策略组已变化，请刷新后重试。"
+            return "当前配置或策略组已变化，请刷新后重试"
         }
         do {
             let text = try PolicyChanges.associate(name, usage: usage, in: expected)
@@ -1596,12 +1774,12 @@ final class Core: ObservableObject {
     func prepareProfileImport(_ source: String, name: String? = nil) async throws -> PreparedProfileImport {
         let source = source.trimmingCharacters(in: .whitespacesAndNewlines)
         let address = source.hasPrefix("/") ? URL(fileURLWithPath: source).absoluteString : source
-        guard Self.isSubscriptionURL(address), let binary = coreBinary else { throw APIError(message: "请填写 HTTP/HTTPS、file:// 地址，或选择本地配置文件。") }
+        guard Self.isSubscriptionURL(address), let binary = coreBinary else { throw APIError(message: "请填写 HTTP/HTTPS、file:// 地址，或选择本地配置文件") }
         let path = configPath
         if let name { try SubscriptionChanges.validateName(name) }
         let (status, output) = await runDownloadTool(binary.path, ["import-profile", address, path] + (name.map { [$0] } ?? []))
         guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        guard configPath == path else { throw APIError(message: "当前配置已切换，请重新准备导入。") }
+        guard configPath == path else { throw APIError(message: "当前配置已切换，请重新准备导入") }
         if let error = await validate(output) { throw APIError(message: error) }
         let catalog = try await subscriptionCatalog(in: output)
         return PreparedProfileImport(text: output, nodes: catalog.nodes.count + ConfigText.lines(of: "Proxy", in: output).count,
@@ -1707,11 +1885,11 @@ final class Core: ObservableObject {
         stop()
         let deadline = ContinuousClock.now + .seconds(20)
         while isActive, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
-        guard !isActive else { throw APIError(message: "旧内核停止超时，当前配置未切换。") }
+        guard !isActive else { throw APIError(message: "旧内核停止超时，当前配置未切换") }
     }
 
     private func requireProfileChange() throws {
-        guard canChangeProfile else { throw APIError(message: "内核正在启动或应用配置，请稍后再试。") }
+        guard canChangeProfile else { throw APIError(message: "内核正在启动或应用配置，请稍后再试") }
     }
 
     private func applyProfilePath(_ store: ProfileStore) {
@@ -1720,8 +1898,9 @@ final class Core: ObservableObject {
         savePresentation(); cancelAutomaticLatencyTests()
         configPath = path
         catalogRevision = UUID(); catalogError = nil; loadingCatalog = false; catalogLoadedAt = nil
-        batchNodeTest?.cancel(); batchNodeTest = nil
+        cancelBatchNodeTest()
         nodeTestTokens = [:]; testingNodes = []
+        groupTestTokens = [:]; groupPendingOptions = [:]; testingGroups = []; testingTotal = 0
         let cached = presentations[path]
         groups = cached?.groups ?? []; catalogGroups = cached?.catalogGroups ?? []; catalogNodes = cached?.nodes ?? []
         nodeTests = cached?.tests ?? [:]; nodeLatencies = cached?.latencies ?? [:]; automaticMeasuredAt = cached?.measuredAt ?? [:]
@@ -1737,7 +1916,7 @@ final class Core: ObservableObject {
     /// Runs `sluice check` on `text` (as a sibling temp file, so relative paths still
     /// resolve); returns the error message, or nil if the config is valid.
     func validate(_ text: String) async -> String? {
-        guard let binary = coreBinary else { return "找不到 Sluice 内核，请重新安装应用。" }
+        guard let binary = coreBinary else { return "找不到 Sluice 内核，请重新安装应用" }
         let validationKey = configPath + "\n" + ConfigText.setGeneral("enhanced-mode", "false", in: text)
         if let last = validatedConfigs[validationKey], Date().timeIntervalSince(last) < 300 { return nil }
         let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent()
@@ -1752,8 +1931,8 @@ final class Core: ObservableObject {
             return nil
         }
         let detail = out.replacingOccurrences(of: "error: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if let line = Self.errorLine(in: detail) { return "第 \(line) 行有错误，配置没有保存。\n" + detail }
-        return "配置检查未通过，没有保存。\n" + detail
+        if let line = Self.errorLine(in: detail) { return "第 \(line) 行有错误，配置没有保存\n" + detail }
+        return "配置检查未通过，没有保存\n" + detail
     }
 
     /// The line a `sluice check` message points at ("line 17: …"), if any.
@@ -1765,12 +1944,59 @@ final class Core: ObservableObject {
     /// Validates, saves and (if running) reloads. Returns an error message on failure.
     @discardableResult
     func saveConfig(_ text: String, expected: String? = nil) async -> String? {
-        guard !takeoverBusy else { return "正在切换代理模式，请完成后再修改配置。" }
+        guard !takeoverBusy else { return "正在切换代理模式，请完成后再修改配置" }
         let destination = configPath
         if let err = await validate(text) { return err }
-        guard configPath == destination else { return "当前配置文件已切换，请重新保存。" }
+        return await persistConfig(text, destination: destination, expected: expected)
+    }
+
+    /// A namespace-only rename preserves all endpoints and rules. The structured
+    /// rewrite validates names/references locally; avoid a second network-capable
+    /// CLI build before the running core validates its transactional reload.
+    func saveSubscriptionRename(from old: String, to new: String, expected: String) async -> String? {
+        guard canChangeProfile else { return "内核正在应用配置，请稍后再试" }
+        do {
+            let text = try SubscriptionChanges.rename(old, to: new, in: expected)
+            return await persistConfig(text, destination: configPath, expected: expected, rollbackOnFailure: true)
+        } catch { return error.localizedDescription }
+    }
+
+    func resetSubscriptionTraffic() async -> String? {
+        guard !resettingSubscriptionTraffic else { return nil }
+        resettingSubscriptionTraffic = true
+        defer { resettingSubscriptionTraffic = false }
+        let generation = monitoringID
+        do {
+            var baseline: [TrafficTotal]?
+            if state == .running, let api { baseline = try await api.stats()?.nodes }
+            guard generation == monitoringID else { return "代理状态已改变，请重新重置" }
+            // Invalidate every stats request started before this reset completed.
+            subscriptionTrafficRevision = UUID()
+            subscriptionTraffic.reset(nodes: baseline, run: subscriptionTrafficRun)
+            saveSubscriptionTraffic()
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    private func saveSubscriptionTraffic() {
+        if let data = try? JSONEncoder().encode(subscriptionTraffic) { preferences.set(data, forKey: "subscriptionTraffic.v1") }
+    }
+
+    func renameSubscriptionTraffic(from old: String, to new: String) {
+        subscriptionTraffic.rename(old, to: new)
+        subscriptions = subscriptions.map { status in
+            guard status.group == old else { return status }
+            return SubscriptionStatus(group: new, url: status.url, upload: status.upload, download: status.download,
+                                      total: status.total, expire: status.expire, lastFetch: status.lastFetch,
+                                      lastError: status.lastError, nodeCount: status.nodeCount, change: status.change)
+        }
+        saveSubscriptionTraffic()
+    }
+
+    private func persistConfig(_ text: String, destination: String, expected: String?, rollbackOnFailure: Bool = false) async -> String? {
+        guard configPath == destination else { return "当前配置文件已切换，请重新保存" }
         if let expected, readConfig() != expected {
-            return "配置文件已被其他操作修改，没有覆盖。请先载入磁盘版本，或复制当前草稿保留修改。"
+            return "配置文件已被其他操作修改，没有覆盖，请先载入磁盘版本，或复制当前草稿保留修改"
         }
         do {
             try text.write(toFile: configPath, atomically: true, encoding: .utf8)
@@ -1786,10 +2012,85 @@ final class Core: ObservableObject {
         refreshSummary()
         if state == .running {
             do { try await reloadAndWait() }
-            catch { return "配置已保存，但应用失败。请重试载入配置。\n\(error.localizedDescription)" }
+            catch {
+                if rollbackOnFailure, configPath == destination, readConfig() == text, let expected {
+                    do { try expected.write(toFile: destination, atomically: true, encoding: .utf8); refreshSummary() }
+                    catch { return "恢复原配置失败\n\(error.localizedDescription)" }
+                    return "订阅没有保存\n\(error.localizedDescription)"
+                }
+                return "配置已保存，但应用失败，请重试载入配置\n\(error.localizedDescription)"
+            }
         }
         if automaticLatencyEnabled { Task { await loadNodeCatalog() } }
         return nil
+    }
+
+    @Published private(set) var updatingProxyChain = false
+    func saveProxyChain(_ group: StructuredConfig.Group, originalName: String?, path: String, expected: String) async -> String? {
+        guard canChangeProfile, !takeoverBusy, !updatingProxyChain, configPath == path else { return "正在应用配置，请稍后再试" }
+        updatingProxyChain = true
+        defer { updatingProxyChain = false }
+        do {
+            try ProxyChainChanges.validate(group)
+            let localNodes = Set(ConfigText.lines(of: "Proxy", in: expected).map { NodeRecord(line: $0, id: $0).name })
+            if !Set(group.members).isSubset(of: localNodes) {
+                let catalog = try await subscriptionCatalog(in: expected)
+                guard Set(group.members).isSubset(of: localNodes.union(catalog.nodes.map(\.id))) else {
+                    return "链路中只能使用实际代理节点，不能包含策略组或其他链路"
+                }
+            }
+            let text = try PolicyChanges.upsert(group, originalName: originalName, usage: PolicyGroupUse(), in: expected, knownGroups: policyGroups)
+            if let error = await validate(text) { return error }
+            let renamed = originalName != nil && originalName != group.name
+            let renamedGlobal = renamed && menuGlobalRoute.selected == originalName
+            let selectedParents = renamed ? policyGroups.filter { $0.isSelectable && $0.selected == originalName }.map(\.group) : []
+            if let error = await persistConfig(text, destination: path, expected: expected, rollbackOnFailure: true) { return error }
+            do {
+                if state == .running, let api {
+                    for parent in selectedParents { try await api.select(group: parent, option: group.name) }
+                    if renamedGlobal { try await api.selectGlobal(group.name) }
+                    if !selectedParents.isEmpty { _ = await refreshPolicies(api) }
+                }
+                if renamedGlobal {
+                    globalRoute = GlobalRoute(selected: group.name, options: menuGlobalRoute.options.map { $0 == originalName ? group.name : $0 })
+                    preferences.set(group.name, forKey: "routing.global." + path)
+                }
+            } catch {
+                _ = await persistConfig(expected, destination: path, expected: text, rollbackOnFailure: true)
+                if state == .running, let api, let originalName {
+                    for parent in selectedParents { try? await api.select(group: parent, option: originalName) }
+                    if renamedGlobal { try? await api.selectGlobal(originalName) }
+                    _ = await refreshPolicies(api)
+                }
+                return "链路节点没有保存：\(error.localizedDescription)"
+            }
+            await loadNodeCatalog(force: true)
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    func deleteProxyChain(_ name: String, path: String, expected: String) async -> String? {
+        guard canChangeProfile, !takeoverBusy, !updatingProxyChain, configPath == path else { return "正在应用配置，请稍后再试" }
+        updatingProxyChain = true
+        defer { updatingProxyChain = false }
+        guard menuGlobalRoute.selected != name else { return "此链路节点已被选为全局出口，请先选择其他节点" }
+        do {
+            let text = try ProxyChainChanges.removing(name, in: expected)
+            if let error = await validate(text) { return error }
+            if let error = await persistConfig(text, destination: path, expected: expected, rollbackOnFailure: true) { return error }
+            await loadNodeCatalog(force: true)
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    @Published private(set) var settingIPv6 = false
+    func setIPv6(_ enabled: Bool) async -> String? {
+        guard !settingIPv6 else { return "正在更新 IPv6 设置" }
+        guard canChangeProfile, !takeoverBusy else { return "正在应用配置，请稍后再修改 IPv6" }
+        settingIPv6 = true
+        defer { settingIPv6 = false }
+        let original = readConfig()
+        return await persistConfig(ConfigText.setGeneral("ipv6", enabled ? "true" : "false", in: original), destination: configPath, expected: original, rollbackOnFailure: true)
     }
 
     func setEnhancedMode(_ on: Bool) async -> String? {
@@ -1799,8 +2100,8 @@ final class Core: ObservableObject {
     /// A single transaction owns configuration, process lifetime and proxy state.
     /// Views reflect confirmed runtime state rather than the config being edited.
     func changeTakeover(to target: TakeoverMode, actions injected: TakeoverActions? = nil, system injectedSystem: TakeoverSystem? = nil) async -> String? {
-        guard attachment == nil else { return "界面预览模式不能修改本机代理。" }
-        guard canToggleTakeover else { return "正在切换代理模式，请稍后再试。" }
+        guard attachment == nil else { return "界面预览模式不能修改本机代理" }
+        guard canToggleTakeover else { return "正在切换代理模式，请稍后再试" }
         cancelAutomaticLatencyTests()
         settingSystemProxy = true
         settingEnhancedMode = target == .enhanced || (isActive && (runningSummary ?? summary).enhancedMode)
@@ -1817,12 +2118,12 @@ final class Core: ObservableObject {
             prepare: system.prepare,
             validate: { text in
                 let config = ConfigSummary(text: text)
-                guard config.apiPort != nil else { throw APIError(message: "配置中缺少 api-listen，无法控制代理服务。") }
-                guard config.httpListen != nil || config.socksListen != nil else { throw APIError(message: "配置中没有 http-listen 或 socks5-listen。") }
+                guard config.apiPort != nil else { throw APIError(message: "配置中缺少 api-listen，无法控制代理服务") }
+                guard config.httpListen != nil || config.socksListen != nil else { throw APIError(message: "配置中没有 http-listen 或 socks5-listen") }
                 if let error = await self.validate(text) { throw APIError(message: error) }
             },
             save: { text, expected in
-                guard self.configPath == path, self.readConfig() == expected else { throw APIError(message: "配置已被其他操作修改，请重试。") }
+                guard self.configPath == path, self.readConfig() == expected else { throw APIError(message: "配置已被其他操作修改，请重试") }
                 try text.write(toFile: path, atomically: true, encoding: .utf8)
                 self.refreshSummary()
             },
@@ -1848,12 +2149,12 @@ final class Core: ObservableObject {
     private func ensureCoreRunning() async throws {
         let deadline = ContinuousClock.now + .seconds(30)
         while discovering || restarting || validatingStart || (stopping && isActive) {
-            guard ContinuousClock.now < deadline else { throw APIError(message: "等待内核就绪超时。") }
+            guard ContinuousClock.now < deadline else { throw APIError(message: "等待内核就绪超时") }
             try await Task.sleep(for: .milliseconds(100))
         }
         if state != .running, state != .starting { await startValidated(check: { _, _ in nil }) }
         while state == .starting || restarting {
-            guard ContinuousClock.now < deadline else { throw APIError(message: "内核启动超时，系统代理未开启。") }
+            guard ContinuousClock.now < deadline else { throw APIError(message: "内核启动超时，系统代理未开启") }
             try await Task.sleep(for: .milliseconds(100))
         }
         if case .failed(let why) = state { throw APIError(message: why) }
@@ -1871,24 +2172,24 @@ final class Core: ObservableObject {
     /// Adds a node from a share link or a Surge `[Proxy]` line; returns an error or nil.
     func addNode(_ input: String) async -> String? {
         var line = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !line.isEmpty else { return "请先粘贴分享链接或代理行。" }
+        guard !line.isEmpty else { return "请先粘贴分享链接或代理行" }
         if line.contains("://") {
-            guard let binary = coreBinary else { return "找不到 Sluice 内核，请重新安装应用。" }
+            guard let binary = coreBinary else { return "找不到 Sluice 内核，请重新安装应用" }
             let (status, out) = await runTool(binary.path, ["convert", line])
             guard status == 0 else {
-                return "无法识别这个分享链接。\n" + out.replacingOccurrences(of: "error: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return "无法识别这个分享链接\n" + out.replacingOccurrences(of: "error: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
             }
             line = out.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         guard let eq = line.firstIndex(of: "=") else {
-            return "格式不正确：代理行需要写成「名称 = 类型, 服务器, 端口, 参数…」，缺少「名称 =」。"
+            return "格式不正确：代理行需要写成「名称 = 类型, 服务器, 端口, 参数…」，缺少「名称 =」"
         }
         var text = readConfig()
         let name = uniqueName(line[..<eq].trimmingCharacters(in: .whitespaces), in: text)
         line = "\(name) =\(line[line.index(after: eq)...])"
         text = ConfigText.insert(line, into: "Proxy", of: text)
         text = ConfigText.addToFinalGroup(name, in: text)
-        return Core.explain(await saveConfig(text), as: "这个节点无法加入配置，配置没有改动。请检查代理类型和参数是否正确。")
+        return Core.explain(await saveConfig(text), as: "这个节点无法加入配置，配置没有改动，请检查代理类型和参数是否正确")
     }
 
     /// Removes a node (`[Proxy]`) or a subscription group (`[Proxy Group]`) and every
@@ -1900,30 +2201,30 @@ final class Core: ObservableObject {
             $0.split(separator: "=", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces) == name
         }
         let updated = ConfigText.remove(name, from: isSubscription ? (independent ? "Subscription" : "Proxy Group") : "Proxy", of: text)
-        guard updated != text else { return "配置里找不到「\(name)」。" }
+        guard updated != text else { return "配置里找不到「\(name)」" }
         return Core.explain(await saveConfig(updated, expected: text),
-                            as: "「\(name)」没有删除，配置没有改动。如果有规则直接使用它，请先在配置中修改这些规则。")
+                            as: "「\(name)」没有删除，配置没有改动，如果有规则直接使用它，请先在配置中修改这些规则")
     }
 
     /// Store the source independently (nodes only); the FINAL select group uses its nodes.
     func addSubscription(name: String, url: String, filter: String, userAgent: String = "", intervalHours: Int = 24) async -> String? {
         let url = url.trimmingCharacters(in: .whitespaces)
-        guard Self.isSubscriptionURL(url) else { return "订阅地址需要以 http://、https:// 或 file:// 开头。" }
+        guard Self.isSubscriptionURL(url) else { return "订阅地址需要以 http://、https:// 或 file:// 开头" }
         var text = readConfig()
         let group = uniqueName(name.trimmingCharacters(in: .whitespaces).isEmpty ? "Subscription" : name, in: text)
-        guard !group.contains(where: { "|,=\r\n\"".contains($0) }) else { return "订阅名称不能包含 |、逗号、等号、双引号或换行。" }
-        guard !url.contains(where: { "\r\n\"".contains($0) }), !filter.contains(where: { "\r\n\"".contains($0) }) else { return "订阅地址和过滤规则不能包含换行或双引号。" }
+        guard !group.contains(where: { "|,=\r\n\"".contains($0) }) else { return "订阅名称不能包含 |、逗号、等号、双引号或换行" }
+        guard !url.contains(where: { "\r\n\"".contains($0) }), !filter.contains(where: { "\r\n\"".contains($0) }) else { return "订阅地址和过滤规则不能包含换行或双引号" }
         var line = "\(group) = policy-path=\"\(url)\""
         line += ", update-interval=\(max(1, intervalHours) * 3600)"
         if !filter.trimmingCharacters(in: .whitespaces).isEmpty { line += ", policy-regex-filter=\"\(filter)\"" }
         let userAgent = userAgent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !userAgent.contains("\r"), !userAgent.contains("\n"), !userAgent.contains("\"") else {
-            return "User-Agent 不能包含换行或双引号。"
+            return "User-Agent 不能包含换行或双引号"
         }
         if !userAgent.isEmpty { line += ", user-agent=\"\(userAgent)\"" }
         text = ConfigText.insert(line, into: "Subscription", of: text)
         text = ConfigText.addSourceToFinalGroup(group, in: text)
-        return Core.explain(await saveConfig(text), as: "订阅没有添加，配置没有改动。请确认地址可以访问，且内容是节点列表。")
+        return Core.explain(await saveConfig(text), as: "订阅没有添加，配置没有改动，请确认地址可以访问，且内容是节点列表")
     }
 
     /// Resolve the draft's sources without starting a proxy or exposing credentials.
@@ -1932,7 +2233,7 @@ final class Core: ObservableObject {
     }
 
     func subscriptionCatalog(in text: String) async throws -> SubscriptionCatalog {
-        guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核。") }
+        guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核") }
         let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent()
         let tmp = dir.appendingPathComponent(".sluice-nodes-\(UUID().uuidString).conf")
         try text.write(to: tmp, atomically: true, encoding: .utf8)
@@ -1945,7 +2246,7 @@ final class Core: ObservableObject {
     func loadNodeCatalog(force: Bool = false) async {
         guard !loadingCatalog else { return }
         if !force, let loaded = catalogLoadedAt, Date().timeIntervalSince(loaded) < 300 { scheduleAutomaticLatencyTests(); return }
-        guard let binary = coreBinary else { catalogError = "找不到 Sluice 内核。"; return }
+        guard let binary = coreBinary else { catalogError = "找不到 Sluice 内核"; return }
         let path = configPath
         let revision = UUID()
         catalogRevision = revision
@@ -1985,7 +2286,7 @@ final class Core: ObservableObject {
             await loadNodeCatalog(force: true)
             return nil
         }
-        guard let binary = coreBinary else { return "找不到 Sluice 内核。" }
+        guard let binary = coreBinary else { return "找不到 Sluice 内核" }
         let (status, output) = await runDownloadTool(binary.path, ["catalog", configPath, "--refresh"])
         guard status == 0 else { return output.trimmingCharacters(in: .whitespacesAndNewlines) }
         await loadNodeCatalog(force: true)
@@ -2053,7 +2354,7 @@ final class Core: ObservableObject {
         let config = isActive ? (runningSummary ?? summary) : summary
         let http = SystemProxy.split(config.httpListen)
         let socks = SystemProxy.split(config.socksListen)
-        guard !on || http != nil || socks != nil else { throw APIError(message: "配置中没有 http-listen 或 socks5-listen。") }
+        guard !on || http != nil || socks != nil else { throw APIError(message: "配置中没有 http-listen 或 socks5-listen") }
         let current = await system.status(config.httpListen, config.socksListen, state == .running)
         if current.isSluice == on {
             systemProxyOn = current.isSluice; otherSystemProxy = current.otherProxy
@@ -2063,7 +2364,7 @@ final class Core: ObservableObject {
         let confirmed = await system.status(config.httpListen, config.socksListen, state == .running)
         systemProxyOn = confirmed.isSluice
         otherSystemProxy = confirmed.otherProxy
-        guard confirmed.isSluice == on else { throw APIError(message: "系统代理状态与请求不一致，请检查系统网络设置。") }
+        guard confirmed.isSluice == on else { throw APIError(message: "系统代理状态与请求不一致，请检查系统网络设置") }
     }
 
     @Published private(set) var exportingDiagnostics = false

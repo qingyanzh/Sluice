@@ -3,10 +3,23 @@ import XCTest
 @testable import SluiceApp
 
 final class APITests: XCTestCase {
+    func testGroupDeadlineAllowsEveryFourOptionProbeBatchToFinish() {
+        XCTAssertEqual(APIClient.groupTestTimeout(optionCount: 1), 15)
+        XCTAssertEqual(APIClient.groupTestTimeout(optionCount: 4), 15)
+        XCTAssertEqual(APIClient.groupTestTimeout(optionCount: 5), 25)
+        XCTAssertEqual(APIClient.groupTestTimeout(optionCount: 49), 135)
+    }
+
     private func session() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ControlAPIStub.self]
         return URLSession(configuration: configuration)
+    }
+
+    func testIPLookupPreservesPolicyFamilyAndChineseLanguage() async throws {
+        let session = session(); defer { session.invalidateAndCancel() }
+        let info = try await APIClient(port: 200, session: session).ipInfo(policy: "Chain & 中文/入口", family: .ipv6, language: "zh-CN")
+        XCTAssertEqual(info.ip, "2001:db8::1"); XCTAssertEqual(info.flag, "🇯🇵")
     }
 
     func testConnectionsOnlyFallBackFor404() async throws {
@@ -103,6 +116,12 @@ private final class ControlAPIStub: URLProtocol {
         let status = url.port ?? 500
         let body: String
         switch (request.httpMethod, url.path) {
+        case ("GET", "/v1/ip-info"):
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            XCTAssertEqual(query.first { $0.name == "policy" }?.value, "Chain & 中文/入口")
+            XCTAssertEqual(query.first { $0.name == "family" }?.value, "6")
+            XCTAssertEqual(query.first { $0.name == "lang" }?.value, "zh-CN")
+            body = #"{"ip":"2001:db8::1","country":"日本","country_code":"JP","region":"东京","city":"东京","policy":"Chain","provider":"fixture"}"#
         case ("GET", "/v1/connections"):
             body = status == 200 ? "[]" : "{}"
         case ("GET", "/v1/dns"):

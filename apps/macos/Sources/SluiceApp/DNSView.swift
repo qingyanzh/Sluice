@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DNSView: View {
     @EnvironmentObject private var core: Core
+    var compact = false
     @State private var search = ""
     @State private var entries: [DNSCacheEntry] = []
     @State private var loaded = false
@@ -25,7 +26,7 @@ struct DNSView: View {
             ($0.name, $0.type) < ($1.name, $1.type)
         }
         VStack(spacing: 0) {
-            PaneHeader(title: Pane.dns.title, subtitle: Pane.dns.subtitle) {
+            PaneHeader(title: Pane.dns.title, subtitle: Pane.dns.subtitle, compact: compact) {
                 SearchField(prompt: "域名、类型或解析结果", text: $search)
                 Button { requestID = UUID() } label: {
                     Label("刷新", systemImage: "arrow.clockwise")

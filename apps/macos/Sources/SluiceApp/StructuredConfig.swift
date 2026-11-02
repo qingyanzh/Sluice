@@ -50,13 +50,16 @@ struct StructuredConfig {
     }
 
     struct Group: Equatable {
-        static let types = ["select", "url-test", "fallback", "load-balance"]
+        static let strategyTypes = ["select", "url-test", "fallback", "load-balance"]
+        // relay remains an internal wire representation of a reusable chain node
+        static let types = strategyTypes + ["relay"]
         var name = ""
         var type = "select"
         var members: [String] = []
         // Keep all parameters, including subscription/filter/tolerance and future keys.
         var parameters: [String] = []
-        var isAutomatic: Bool { type.lowercased() != "select" }
+        var isAutomatic: Bool { ["url-test", "fallback", "load-balance"].contains(type.lowercased()) }
+        var isRelay: Bool { type.lowercased() == "relay" }
         var url: String {
             get { parameter("url") ?? "" }
             set { setParameter("url", to: newValue) }
@@ -115,6 +118,9 @@ struct StructuredConfig {
         }
         var serialised: String { "\(name) = " + ([type] + members + parameters).joined(separator: ", ") }
     }
+
+    var strategyGroups: [Entry<Group>] { groups.filter { !$0.value.isRelay } }
+    var chainNodes: [Entry<Group>] { groups.filter { $0.value.isRelay } }
 
     private var lines: [Line] = []
     init(_ text: String) {
@@ -181,6 +187,15 @@ struct StructuredConfig {
         let text = lines[id].text
         lines[id].text = lines[other].text
         lines[other].text = text
+    }
+    mutating func copyEntry(from document: StructuredConfig, at origin: Int, to destination: Int) {
+        lines[destination].text = document.lines[origin].text
+    }
+    mutating func replaceEntries(_ replacements: [(Int, String)]) {
+        for (id, value) in replacements { replace(value, at: id) }
+    }
+    mutating func removeEntries(at ids: Set<Int>) {
+        lines = lines.enumerated().compactMap { ids.contains($0.offset) ? nil : $0.element }
     }
     private mutating func replace(_ text: String, at id: Int) {
         let indent = String(lines[id].text.prefix { $0 == " " || $0 == "\t" })

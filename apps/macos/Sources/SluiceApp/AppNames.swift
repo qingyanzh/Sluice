@@ -8,6 +8,17 @@ import AppKit
 enum AppNames {
     nonisolated(unsafe) private static var cache: [String: String] = [:]
     private static let lock = NSLock()
+    nonisolated(unsafe) private static var icons: [String: NSImage] = [:]
+
+    static func icon(_ process: String?) -> NSImage {
+        let key = process ?? ""
+        lock.lock(); defer { lock.unlock() }
+        if let hit = icons[key] { return hit }
+        let icon = process.flatMap { application(for: $0)?.icon }
+            ?? NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)!
+        icons[key] = icon
+        return icon
+    }
 
     static func display(_ process: String?) -> String {
         guard let process, !process.isEmpty else { return L("未识别应用") }
@@ -36,11 +47,30 @@ enum AppNames {
     /// The running app behind a process; helper processes belong to their main app.
     private static func application(for process: String) -> NSRunningApplication? {
         let apps = NSWorkspace.shared.runningApplications.filter { $0.bundleURL != nil }
-        if let exact = apps.first(where: { $0.executableURL?.lastPathComponent == process || $0.localizedName == process }) { return exact }
-        return apps.filter { app in
+        let parents = apps.filter { app in
+            guard let url = app.bundleURL else { return false }
+            return containingApplicationURL(url) == url
+        }
+        if let parent = parents.filter({ app in
             guard let executable = app.executableURL?.lastPathComponent, executable.count > 2 else { return false }
-            return process.hasPrefix(executable + " ")
-        }.max { ($0.executableURL?.lastPathComponent.count ?? 0) < ($1.executableURL?.lastPathComponent.count ?? 0) }
+            return process == executable || process.hasPrefix(executable + " ") || app.localizedName == process
+        }).max(by: { ($0.executableURL?.lastPathComponent.count ?? 0) < ($1.executableURL?.lastPathComponent.count ?? 0) }) { return parent }
+        if let exact = apps.first(where: { $0.executableURL?.lastPathComponent == process || $0.localizedName == process }) {
+            if let url = exact.bundleURL,
+               let parent = parents.first(where: { $0.bundleURL == containingApplicationURL(url) }) { return parent }
+            return exact
+        }
+        return nil
+    }
+
+    /// Nested helper bundles inherit the outer app's identity.
+    static func containingApplicationURL(_ url: URL) -> URL {
+        var result = URL(fileURLWithPath: "/", isDirectory: true)
+        for part in url.pathComponents where part != "/" {
+            result.appendPathComponent(part)
+            if part.hasSuffix(".app") { return result }
+        }
+        return url
     }
 
     /// CFBundleDisplayName or CFBundleName from InfoPlist.strings or InfoPlist.loctable.

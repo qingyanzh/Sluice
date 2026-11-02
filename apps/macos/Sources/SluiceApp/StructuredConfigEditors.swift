@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// All modes edit ConfigDraft.text. The Config pane owns validation/save/reload.
 struct StructuredConfigEditors: View {
@@ -7,33 +8,35 @@ struct StructuredConfigEditors: View {
     var section: String
     var parsedDocument: StructuredConfig? = nil
     @AppStorage("tableColumnShares") private var columnData = Data()
-    @State private var selection: Int?
+    @State private var selection: Set<Int> = []
+    @State private var anchor: Int?
+    @State private var batchEdit: BatchEdit?
+    @State private var batchError: String?
     @State private var ruleEdit: RuleEdit?
     @State private var groupEdit: GroupEdit?
 
     private var document: StructuredConfig { parsedDocument ?? StructuredConfig(text) }
-    private var ids: [Int] { section == "Rule" ? document.rules.map(\.id) : document.groups.map(\.id) }
-    private var selectedIndex: Int? { selection.flatMap { ids.firstIndex(of: $0) } }
+    private var ids: [Int] { section == "Rule" ? document.rules.map(\.id) : document.strategyGroups.map(\.id) }
+    private var singleSelection: Int? { selection.count == 1 ? selection.first : nil }
+    private var allSelected: Bool { !ids.isEmpty && selection.count == ids.count }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            ViewThatFits(in: .horizontal) {
-                editorToolbar
-                ScrollView(.horizontal) { editorToolbar.fixedSize() }.scrollIndicators(.hidden)
-            }
+            editorToolbar
             Text("修改会同步到文本草稿；完成后点击下方的保存按钮")
                 .font(DS.small).foregroundStyle(DS.ink2)
             if document.unparsedCount(in: section) > 0 {
-                Label("部分行无法显示为表格，已保留原文。请在文本中编辑。", systemImage: "info.circle")
+                Label("部分行无法显示为表格，已保留原文，请在文本中编辑", systemImage: "info.circle")
                     .font(DS.small).foregroundStyle(DS.warn)
             }
+            if let batchError { ErrorText(raw: batchError) }
             if section == "Rule" { ruleTable } else { groupTable }
         }
         .padding(20)
         .glassPanel()
         .sheet(item: $ruleEdit) { request in
             RuleConfigSheet(rule: request.rule, isNew: request.line == nil, policies: document.policies) { rule in
-                guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑。" }
+                guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑" }
                 mutate { $0.setRule(rule, at: request.line) }
                 return nil
             }
@@ -41,38 +44,70 @@ struct StructuredConfigEditors: View {
         .sheet(item: $groupEdit) { request in
             GroupConfigSheet(group: request.group, isNew: request.line == nil, policies: document.policies,
                              sourceNames: StructuredConfig(request.snapshot).subscriptionNames,
+                             chainNames: Set(StructuredConfig(request.snapshot).chainNodes.map { $0.value.name }),
                              loadCatalog: { try await core.subscriptionCatalog(in: request.snapshot) }) { group in
-                guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑。" }
+                guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑" }
                 guard !document.groups.contains(where: { $0.id != request.line && $0.value.name == group.name }),
                       !document.policies.filter({ !document.groups.map { $0.value.name }.contains($0) }).contains(group.name),
                       !ConfigText.lines(of: "Subscription", in: text).contains(where: { $0.split(separator: "=", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces) == group.name })
-                else { return "这个名称已被使用，请选择其他名称。" }
+                else { return "这个名称已被使用，请选择其他名称" }
                 mutate { $0.setGroup(group, at: request.line) }
                 return nil
             }
         }
-        .onChange(of: text) {
-            if let selection, !ids.contains(selection) { self.selection = nil }
+        .sheet(item: $batchEdit) { request in
+            ConfigBatchEditSheet(section: request.section, count: request.ids.count, policies: document.policies) { patch in
+                guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑" }
+                do {
+                    var updated = document
+                    try updated.applyBatch(patch, to: request.ids, in: request.section)
+                    text = updated.serialise()
+                    selection = request.ids
+                    return nil
+                } catch { return error.localizedDescription }
+            }
         }
-        .onChange(of: section) { selection = nil }
+        .onChange(of: text) { selection.formIntersection(ids) }
+        .onChange(of: section) { selection = []; anchor = nil; batchError = nil }
     }
 
     private var editorToolbar: some View {
-        HStack {
+        ViewThatFits(in: .horizontal) {
+            HStack { editorTitle; Spacer(); selectionSummary; editorActions }
+            VStack(alignment: .leading, spacing: 12) {
+                HStack { editorTitle; Spacer(); selectionSummary }
+                HStack { editorActions; Spacer(minLength: 0) }
+            }
+        }
+    }
+
+    private var editorTitle: some View {
+        HStack(spacing: 12) {
             Text(section == "Rule" ? "规则" : "策略组").font(DS.heading)
             Text("\(ids.count)").font(DS.small).monospacedDigit().foregroundStyle(DS.ink3)
-                .frame(width: 48, alignment: .trailing)
-            Spacer()
+        }.fixedSize()
+    }
+
+    @ViewBuilder private var selectionSummary: some View {
+        if !selection.isEmpty {
+            Text("已选 \(selection.count) 项").font(DS.small).foregroundStyle(DS.ink2).fixedSize()
+            Button("取消选择") { selection = []; anchor = nil }.buttonStyle(.link).fixedSize()
+        }
+    }
+
+    private var editorActions: some View {
+        HStack {
             Button("添加", systemImage: "plus") { edit(nil) }
-            Button("编辑", systemImage: "pencil") { edit(selection) }.disabled(selectedIndex == nil)
-            Button("删除", systemImage: "minus") {
-                if let selection { mutate { $0.delete(selection, in: section) } }
-            }.disabled(selectedIndex == nil)
+            Button(selection.count > 1 ? "批量编辑" : "编辑", systemImage: "pencil") {
+                if let singleSelection { edit(singleSelection) }
+                else { batchEdit = BatchEdit(ids: selection, section: section, snapshot: text) }
+            }.disabled(selection.isEmpty)
+            Button("删除", systemImage: "minus") { deleteSelected() }.disabled(selection.isEmpty)
             Button { move(-1) } label: { Image(systemName: "arrow.up") }
-                .help("上移").disabled(selectedIndex == nil || selectedIndex == 0)
+                .help("上移").disabled(selection.isEmpty || ids.first.map { selection.contains($0) } == true)
             Button { move(1) } label: { Image(systemName: "arrow.down") }
-                .help("下移").disabled(selectedIndex == nil || selectedIndex == ids.count - 1)
-        }.glassButton()
+                .help("下移").disabled(selection.isEmpty || ids.last.map { selection.contains($0) } == true)
+        }.glassButton().fixedSize()
     }
 
     static func memberPreview(_ members: [String]) -> String {
@@ -88,7 +123,7 @@ struct StructuredConfigEditors: View {
 
     private var groupTable: some View {
         editorTable(headers: ["名称", "类型", "成员 / 自动测试"], weights: [0.18, 0.22, 0.60],
-                    rows: document.groups.map { item in
+                    rows: document.strategyGroups.map { item in
                         let group = item.value
                         var detail = Self.memberPreview(group.members)
                         if !group.sources.isEmpty { detail += (detail.isEmpty ? "" : "\n") + "订阅节点：" + group.sources.joined(separator: "、") }
@@ -103,17 +138,19 @@ struct StructuredConfigEditors: View {
                         if !group.interval.isEmpty { detail += "\n每 " + group.interval + " 秒测试" }
                         return (item.id, [group.name, group.type, detail])
                     })
-            .overlay { if document.groups.isEmpty { empty("还没有策略组", detail: "添加策略组，将节点组合为手动或自动策略") } }
+            .overlay { if document.strategyGroups.isEmpty { empty("还没有策略组", detail: "添加策略组，将节点组合为手动或自动策略") } }
     }
 
     /// Bounded previews keep long groups from growing into page-sized rows.
     /// Double-click opens the full editor without changing stored values.
     private func editorTable(headers: [String], weights: [CGFloat], rows: [(id: Int, cells: [String])]) -> some View {
         GeometryReader { geometry in
-            let width = max(0, geometry.size.width - 16 - CGFloat(headers.count - 1) * 12)
+            let width = max(0, geometry.size.width - 16 - 32 - CGFloat(headers.count - 1) * 12)
             let shares = ColumnSizing.shares(in: columnData, key: section, fallback: weights)
             VStack(spacing: 0) {
                 HStack(alignment: .top, spacing: 12) {
+                    Toggle("全选", isOn: Binding(get: { allSelected }, set: { selection = $0 ? Set(ids) : [] }))
+                        .toggleStyle(.checkbox).labelsHidden().frame(width: 20).help("全选 / 取消全选")
                     ForEach(headers.indices, id: \.self) { column in
                         Text(headers[column]).font(DS.caption).foregroundStyle(DS.ink2)
                             .frame(width: width * shares[column], alignment: .leading)
@@ -134,6 +171,12 @@ struct StructuredConfigEditors: View {
                     LazyVStack(spacing: 2) {
                         ForEach(rows, id: \.id) { row in
                             HStack(alignment: .top, spacing: 12) {
+                                Toggle("选择此行", isOn: Binding(get: { selection.contains(row.id) }, set: { value in
+                                    if value { selection.insert(row.id) } else { selection.remove(row.id) }
+                                    anchor = row.id
+                                }))
+                                .toggleStyle(.checkbox).labelsHidden().frame(width: 20)
+                                .accessibilityLabel("选择 " + row.cells[0])
                                 ForEach(headers.indices, id: \.self) { column in
                                     // The first column is a keyword (rule type, group name): one line, set in code.
                                     if column == 0 {
@@ -152,13 +195,13 @@ struct StructuredConfigEditors: View {
                             }
                             .padding(.vertical, 9).padding(.horizontal, 8)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(selection == row.id ? DS.accentFill : Color.clear,
+                            .background(selection.contains(row.id) ? DS.accentFill : Color.clear,
                                         in: RoundedRectangle(cornerRadius: DS.smallRadius))
                             .contentShape(Rectangle())
-                            .onTapGesture(count: 2) { selection = row.id; edit(row.id) }
-                            .onTapGesture { selection = row.id }
+                            .onTapGesture(count: 2) { selection = [row.id]; anchor = row.id; edit(row.id) }
+                            .onTapGesture { selectRow(row.id) }
                             .contextMenu { Button("编辑") { edit(row.id) } }
-                            .accessibilityAddTraits(selection == row.id ? [.isSelected] : [])
+                            .accessibilityAddTraits(selection.contains(row.id) ? [.isSelected] : [])
                         }
                     }
                 }
@@ -184,13 +227,42 @@ struct StructuredConfigEditors: View {
         var updated = document
         action(&updated)
         text = updated.serialise()
-        selection = nil
+        selection = []
+        anchor = nil
+        batchError = nil
+    }
+    private func selectRow(_ id: Int) {
+        let modifiers = NSEvent.modifierFlags
+        if modifiers.contains(.shift), let anchor, let start = ids.firstIndex(of: anchor), let end = ids.firstIndex(of: id) {
+            let range = Set(ids[min(start, end)...max(start, end)])
+            selection = modifiers.contains(.command) ? selection.union(range) : range
+        } else if modifiers.contains(.command) {
+            if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+            anchor = id
+        } else { selection = [id]; anchor = id }
+        batchError = nil
+    }
+    private func deleteSelected() {
+        do {
+            var updated = document
+            try updated.deleteBatch(selection, in: section)
+            text = updated.serialise()
+            selection = []; anchor = nil; batchError = nil
+        } catch { batchError = error.localizedDescription }
     }
     private func move(_ offset: Int) {
-        guard let selection, let index = selectedIndex, ids.indices.contains(index + offset) else { return }
-        let destination = ids[index + offset]
-        mutate { $0.move(selection, by: offset, in: section) }
-        self.selection = destination
+        var updated = document
+        let moved = updated.moveBatch(selection, by: offset, in: section)
+        text = updated.serialise()
+        selection = moved
+        anchor = moved.sorted().first
+        batchError = nil
+    }
+    private struct BatchEdit: Identifiable {
+        let id = UUID()
+        let ids: Set<Int>
+        let section: String
+        let snapshot: String
     }
     private struct RuleEdit: Identifiable {
         let id = UUID()
@@ -242,7 +314,7 @@ struct RuleConfigSheet: View {
                     guard (rule.isFinal || !rule.value.isEmpty), !rule.policy.isEmpty,
                           !rule.serialised.contains("\n"), !rule.serialised.contains("\r"),
                           let parsed = StructuredConfig.Rule(line: rule.serialised), parsed == rule
-                    else { error = "请填写有效的值和策略，字段不能包含换行或多余的逗号。"; return }
+                    else { error = "请填写有效的值和策略，字段不能包含换行或多余的逗号"; return }
                     if let failure = apply(rule) { error = failure } else { dismiss() }
                 }.keyboardShortcut(.defaultAction).glassButton(prominent: true)
             }.glassButton()

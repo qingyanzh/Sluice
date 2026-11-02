@@ -21,7 +21,7 @@ struct IndependentProfileImportSheet: View {
         VStack(alignment: .leading, spacing: 18) {
             SheetHeader(icon: "doc.badge.plus", title: "导入配置", detail: "导入节点、策略组和规则，生成一份新配置，当前配置保持不变")
             SheetField(label: "配置名称", prompt: "例如 工作、旅行", text: $name)
-            Text("导入的订阅默认使用相同名称；之后可在订阅页修改。原生配置保留已有订阅名称。")
+            Text("导入的订阅默认使用相同名称；之后可在订阅页修改，原生配置保留已有订阅名称")
                 .font(DS.small).foregroundStyle(DS.ink2)
             HStack(alignment: .bottom) {
                 SheetField(label: "订阅或配置地址", prompt: "https://… 或 file://…", text: $source)

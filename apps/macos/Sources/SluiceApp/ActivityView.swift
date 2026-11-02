@@ -15,6 +15,8 @@ struct ActivityView: View {
                 VStack(alignment: .leading, spacing: DS.sectionGap) {
                     hero.entrance(0)
                     routeCard.entrance(1)
+                    IPInfoCard().entrance(1)
+                    ProxyChainCard().entrance(1)
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             Text("流量与请求").font(DS.heading)
@@ -105,7 +107,7 @@ struct ActivityView: View {
             }
             if !core.summary.hasNodes {
                 Notice(tone: DS.accent, icon: "globe.asia.australia", title: "尚未添加代理节点",
-                       detail: "当前所有流量都会直连。添加订阅可以批量导入，也可以粘贴单个节点链接。") {
+                       detail: "当前所有流量都会直连，添加订阅可以批量导入，也可以粘贴单个节点链接") {
                     Button("添加节点") { nodesIntent = .node; pane = .nodes }.glassButton()
                     Button("添加订阅") { nodesIntent = .subscription; pane = .nodes }.glassButton(prominent: true)
                 }
@@ -179,7 +181,7 @@ struct ActivityView: View {
             HStack(spacing: 12) {
                 statistic("\(core.connections.count)", label: "已记录请求")
                 statistic("\(core.connections.filter { $0.outbound == "REJECT" }.count)", label: "已拒绝")
-                statistic("\(core.groups.count)", label: "策略组")
+                statistic("\(core.strategyGroups.count)", label: "策略组")
             }
         }
     }
@@ -260,6 +262,8 @@ struct DashboardCard<Content: View>: View {
     let title: String
     let icon: String
     var note = ""
+    var action: (title: String, icon: String, perform: () -> Void)? = nil
+    var actionEnabled = true
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -269,6 +273,11 @@ struct DashboardCard<Content: View>: View {
                 Spacer(minLength: 8)
                 if !note.isEmpty { Text(note).font(DS.caption).monospacedDigit().foregroundStyle(DS.ink3)
                     .fixedSize(horizontal: false, vertical: true) }
+                if let action {
+                    Button(L(action.title), systemImage: action.icon, action: action.perform)
+                        .buttonStyle(.plain).font(DS.caption).foregroundStyle(DS.ink2)
+                        .disabled(!actionEnabled).fixedSize().help(action.title)
+                }
             }
             VStack(alignment: .leading, spacing: 12) { content }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

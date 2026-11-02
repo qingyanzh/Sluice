@@ -18,15 +18,15 @@ enum CompatibilityHelper {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
               SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), nil) == errSecSuccess else {
-            throw APIError(message: "辅助程序安装文件签名无效，请重新安装 Sluice。")
+            throw APIError(message: "辅助程序安装文件签名无效，请重新安装 Sluice")
         }
         var information: CFDictionary?
         guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess,
-              let information = information as? [String: Any] else { throw APIError(message: "无法读取安装文件签名。") }
+              let information = information as? [String: Any] else { throw APIError(message: "无法读取安装文件签名") }
         return information
     }
     static func hash(_ url: URL) throws -> String {
-        guard let data = try signingInfo(url)[kSecCodeInfoUnique as String] as? Data else { throw APIError(message: "安装文件缺少签名哈希。") }
+        guard let data = try signingInfo(url)[kSecCodeInfoUnique as String] as? Data else { throw APIError(message: "安装文件缺少签名哈希") }
         return data.map { String(format: "%02x", $0) }.joined()
     }
     static var needed: Bool {
@@ -68,7 +68,7 @@ enum CompatibilityHelper {
         let command: String
         init(bundle: URL, helperHash: String, coreHash: String, clientHash: String, plistFile: URL, stageID: String = UUID().uuidString) throws {
             guard [helperHash, coreHash, clientHash].allSatisfy({ SluiceHelperInfo.pinnedRequirement($0) != nil }),
-                  UUID(uuidString: stageID) != nil else { throw APIError(message: "无效的辅助程序安装参数。") }
+                  UUID(uuidString: stageID) != nil else { throw APIError(message: "无效的辅助程序安装参数") }
             let sourceHelper = bundle.appendingPathComponent("Contents/MacOS/SluiceHelper").path
             let sourceCore = bundle.appendingPathComponent("Contents/Resources/sluice").path
             let client = bundle.appendingPathComponent("Contents/MacOS/Sluice").path
@@ -122,7 +122,7 @@ enum CompatibilityHelper {
     @MainActor static func install() async throws {
         let bundle = Bundle.main.bundleURL.resolvingSymlinksInPath()
         guard bundle.deletingLastPathComponent().path == "/Applications" else {
-            throw APIError(message: "请先将新版 Sluice 安装到「应用程序」文件夹，再安装兼容辅助程序。")
+            throw APIError(message: "请先将新版 Sluice 安装到「应用程序」文件夹，再安装兼容辅助程序")
         }
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

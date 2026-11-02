@@ -5,23 +5,13 @@ struct UpdateSettingsCard: View {
     @ObservedObject private var updater = Updater.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                IconTile(symbol: "arrow.down.circle", size: 28)
-                Text("软件更新").font(DS.heading)
-                Spacer(minLength: 8)
-                StatusBadge(text: "更新渠道：\(updater.info.channel)", tone: DS.off)
-            }
-            Text("当前版本：\(updater.info.version)").font(DS.label).textSelection(.enabled)
-            Text(updater.isAvailable ? "通过当前更新渠道获取 Sluice 新版本。" : "请从完整的 Sluice.app 运行以检查更新。")
-                .font(DS.small).foregroundStyle(DS.ink2)
-            Spacer(minLength: 0)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { checkButton; lastCheck }
-                VStack(alignment: .leading, spacing: 8) { checkButton; lastCheck }
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRow(icon: "arrow.down.circle", title: "软件更新",
+                        detail: "\(updater.info.version) · \(L(updater.info.channel))") { checkButton }
+            if updater.lastCheck != nil || updater.sessionInProgress {
+                lastCheck.padding(.leading, 64).padding(.trailing, 20).padding(.bottom, 14)
             }
         }
-        .card()
     }
 
     private var checkButton: some View {
@@ -49,30 +39,19 @@ struct HelperSettingsCard: View {
     @StateObject private var helper = HelperSettings()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                IconTile(symbol: "lock.shield", size: 28)
-                Text("代理辅助程序").font(DS.heading)
-                Spacer(minLength: 8)
-                StatusBadge(text: helper.status.title, tone: tone)
-            }
-            Text(helper.status.detail).font(DS.small).foregroundStyle(DS.ink2)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            if CompatibilityHelper.needed && !CompatibilityHelper.installed {
-                Text("首次安装兼容辅助程序需要一次管理员授权，之后切换模式无需重复输入密码。")
-                    .font(DS.small).foregroundStyle(DS.ink2)
-            }
-            Button(helper.busy ? "正在处理…" : helper.status.action) { helper.performAction() }
-                .glassButton(prominent: helper.status != .ready)
-                .disabled(helper.busy || core.takeoverBusy || core.isActive)
-            if CompatibilityHelper.installed {
-                Button("卸载辅助程序…") { helper.uninstallCompatibility() }
-                    .glassButton()
+        SettingsRow(icon: "lock.shield", title: "代理辅助程序", detail: "为系统代理和增强模式提供权限支持") {
+            HStack(spacing: 12) {
+                StatusBadge(text: helper.status.title, tone: tone).fixedSize()
+                Button("卸载", role: .destructive) { helper.uninstall() }
+                    .glassButton().foregroundStyle(DS.fail)
+                    .disabled(helper.busy || core.takeoverBusy || core.isActive || !helper.canUninstall)
+                    .help(core.isActive ? "维护辅助程序前，请先关闭系统代理和增强模式" : "卸载辅助程序")
+                Button(helper.busy ? "正在处理…" : helper.status.action) { helper.performAction() }
+                    .glassButton(prominent: helper.status != .ready)
                     .disabled(helper.busy || core.takeoverBusy || core.isActive)
-            }
+                    .help(core.isActive ? "维护辅助程序前，请先关闭系统代理和增强模式" : helper.status.detail)
+            }.fixedSize(horizontal: true, vertical: false)
         }
-        .card()
         .onAppear { helper.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in helper.refresh() }
         .onChange(of: core.state) { _, _ in helper.refresh() }
@@ -93,17 +72,15 @@ struct DiagnosticsSettingsCard: View {
     @ObservedObject private var exporter = DiagnosticsExporter.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 16) { heading; Spacer(minLength: 8); exportButton }
-                VStack(alignment: .leading, spacing: 12) { heading; exportButton }
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRow(icon: "stethoscope", title: "诊断信息",
+                        detail: "收集日志、崩溃报告、已脱敏的配置与网络快照，保存为本地 ZIP 文件，分享前请检查文件内容") {
+                exportButton
             }
-            Text("收集日志、崩溃报告、已脱敏的配置与网络快照，保存为本地 ZIP 文件。分享前请检查文件内容。")
-                .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+            Group {
             switch exporter.state {
             case .idle:
-                Text("无需启动内核，也可以导出诊断信息")
-                    .font(DS.caption).foregroundStyle(DS.ink3)
+                EmptyView()
             case .exporting:
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
@@ -113,8 +90,8 @@ struct DiagnosticsSettingsCard: View {
             case .exported(let file):
                 Divider()
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { fileLabel(file); Spacer(minLength: 8); revealButton(file) }
-                    VStack(alignment: .leading, spacing: 12) { fileLabel(file); revealButton(file) }
+                    HStack(spacing: 20) { fileLabel(file); Spacer(minLength: 8); revealButton(file) }
+                    VStack(alignment: .leading, spacing: 20) { fileLabel(file); revealButton(file) }
                 }
             case .failed(let message):
                 Label {
@@ -127,15 +104,9 @@ struct DiagnosticsSettingsCard: View {
                 }
                 .foregroundStyle(DS.fail).fixedSize(horizontal: false, vertical: true)
             }
+            }.padding(.horizontal, DS.cardPadding)
         }
-        .card()
-    }
-
-    private var heading: some View {
-        HStack(spacing: 10) {
-            IconTile(symbol: "stethoscope", size: 28)
-            Text("诊断信息").font(DS.heading)
-        }
+        .padding(.bottom, exporter.state == .idle ? 0 : 16)
     }
 
     private var exportButton: some View {

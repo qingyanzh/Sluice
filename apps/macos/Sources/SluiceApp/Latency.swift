@@ -6,8 +6,8 @@ enum LatencyClassification: Equatable {
         switch milliseconds {
         case nil: self = .untested
         case .some(..<0): self = .timeout
-        case .some(0..<200): self = .good
-        case .some(200..<500): self = .ok
+        case .some(0..<300): self = .good
+        case .some(300..<500): self = .ok
         default: self = .slow
         }
     }

@@ -198,6 +198,8 @@ final class LiveAPITests: XCTestCase {
         try await api.selectGlobal("HK 东京/#%+?")
         let group = try await api.test(group: "Auto")
         XCTAssertEqual(group.results.first?.latencyMs, 20)
+        let legacy = try await api.testGroupStream("Auto", optionCount: 1, receive: { _ in })
+        XCTAssertEqual(legacy.results.first?.latencyMs, 20, "Older cores returning JSON must remain compatible")
         try await api.closeConnection(71)
         try await api.closeAllConnections()
         try await api.switchProfile(path: "/tmp/工作 #+%.conf")

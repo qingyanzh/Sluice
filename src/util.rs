@@ -186,10 +186,11 @@ fn bind_egress(sock: SockRef<'_>, dest: &SocketAddr) -> std::io::Result<()> {
 
 pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
     if let Ok(ip) = host.parse::<IpAddr>() {
+        if ip.is_ipv6() && !crate::dns::resolver().ipv6_enabled() { bail!("IPv6 is disabled in the current profile"); }
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
     if crate::dns::active() || !egress_dns().is_empty() {
-        let ips = crate::dns::resolver().lookup_v4(host).await?;
+        let ips = crate::dns::resolver().lookup_ips(host).await?;
         return Ok(ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect());
     }
     Ok(tokio::net::lookup_host((host, port)).await?.collect())
@@ -202,6 +203,22 @@ pub fn egress_dns() -> Vec<SocketAddr> {
 
 pub async fn connect_tcp(host: &str, port: u16) -> Result<TcpStream> {
     let addrs = resolve(host, port).await.with_context(|| format!("resolve {host}"))?;
+    if addrs.iter().any(SocketAddr::is_ipv4) && addrs.iter().any(SocketAddr::is_ipv6) {
+        let mut attempts = tokio::task::JoinSet::new();
+        for (index, address) in addrs.iter().copied().take(16).enumerate() {
+            attempts.spawn(async move {
+                tokio::time::sleep(Duration::from_millis(index as u64 * 200)).await;
+                let socket = if address.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
+                bind_egress(SockRef::from(&socket), &address)?;
+                tokio::time::timeout(CONNECT_TIMEOUT, socket.connect(address)).await
+                    .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "connection timed out"))?
+            });
+        }
+        while let Some(result) = attempts.join_next().await {
+            if let Ok(Ok(socket)) = result { socket.set_nodelay(true)?; return Ok(socket); }
+        }
+        bail!("connect to {host}:{port}: no reachable IPv4/IPv6 address");
+    }
     let mut last = anyhow!("{host}: no addresses");
     for addr in addrs {
         let sock = if addr.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };

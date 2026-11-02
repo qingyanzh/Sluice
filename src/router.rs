@@ -23,6 +23,7 @@ use crate::util::{connect_tcp, BoxStream, Host, Target};
 // Built once at startup and kept in a map; boxing the big variants would buy nothing.
 #[allow(clippy::large_enum_variant)]
 pub enum Outbound {
+    Upstream(crate::upstream::Upstream),
     Direct,
     Reject,
     Shadowsocks(SsServer),
@@ -31,12 +32,15 @@ pub enum Outbound {
     Vless(VlessServer),
     Vmess(VmessServer),
     Hysteria2(Hy2Server),
+    Relay,
 }
 
 pub struct Router {
     rules: Vec<Rule>,
     outbounds: HashMap<String, Outbound>,
     groups: Vec<GroupDef>,
+    proxy_targets: HashMap<String, Target>,
+    ipv6: bool,
     selected: RwLock<HashMap<String, String>>,
     /// Last health-check result and full error chain per option name.
     latency: RwLock<HashMap<String, HealthCheck>>,
@@ -129,6 +133,7 @@ fn kind_name(k: &GroupKind) -> &'static str {
         GroupKind::UrlTest { .. } => "url-test",
         GroupKind::Fallback => "fallback",
         GroupKind::LoadBalance => "load-balance",
+        GroupKind::Relay => "relay",
     }
 }
 
@@ -156,6 +161,13 @@ impl Router {
         let mut outbounds = HashMap::from([("DIRECT".to_string(), Outbound::Direct), ("REJECT".to_string(), Outbound::Reject)]);
         for (name, def) in &cfg.proxies {
             let ob = match def.clone() {
+                ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify } => {
+                    Outbound::Upstream(crate::upstream::Upstream::new(Transport::new(server, port, tls, sni, skip_cert_verify, None)?, crate::upstream::Protocol::Socks5, username, password)?)
+                }
+                ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify } => {
+                    Outbound::Upstream(crate::upstream::Upstream::new(Transport::new(server, port, tls, sni, skip_cert_verify, None)?, crate::upstream::Protocol::HttpConnect, username, password)?)
+                }
+
                 ProxyDef::Shadowsocks { server, port, method, password, plugin } => {
                     Outbound::Shadowsocks(SsServer::new(server, port, &method, &password, plugin)?)
                 }
@@ -237,10 +249,15 @@ impl Router {
             log::warn!("IP-ASN rules present but no asn-db configured; they will never match");
         }
 
+        for group in cfg.groups.iter().filter(|g| g.kind == GroupKind::Relay) {
+            outbounds.insert(group.name.clone(), Outbound::Relay);
+        }
         let router = Router {
             rules: crate::geosite::configure_rules(&cfg.rules, cfg.general.geosite_db.as_deref()),
             outbounds,
             groups: cfg.groups.clone(),
+            ipv6: cfg.general.ipv6.unwrap_or(true),
+            proxy_targets: cfg.proxies.iter().map(|(name, def)| (name.clone(), def.endpoint())).collect(),
             selected: RwLock::new(selected),
             latency: RwLock::new(HashMap::new()),
             mode: RwLock::new(Mode::Rule),
@@ -253,8 +270,54 @@ impl Router {
         // Catches group cycles at load time rather than on first request.
         for g in &router.groups {
             router.resolve(&g.name)?;
+            if g.kind == GroupKind::Relay { router.relay_nodes(&g.name, &mut Vec::new())?; }
         }
         Ok(router)
+    }
+
+    fn relay_nodes(&self, name: &str, visiting: &mut Vec<String>) -> Result<Vec<String>> {
+        if visiting.len() >= 16 || visiting.iter().any(|n| n == name) { bail!("relay policy loop involving {name:?}"); }
+        visiting.push(name.to_string());
+        let result = if let Some(group) = self.group(name).filter(|g| g.kind == GroupKind::Relay) {
+            if group.options.len() < 2 || group.policy_path.is_some() || !group.sources.is_empty() {
+                bail!("relay group {name:?} needs at least two explicitly ordered hops");
+            }
+            let mut nodes = Vec::new();
+            for option in &group.options { nodes.extend(self.relay_nodes(option, visiting)?); }
+            if nodes.len() > 16 { bail!("relay group {name:?} exceeds 16 hops"); }
+            for node in nodes.iter().skip(1) {
+                if matches!(self.outbounds.get(node), Some(Outbound::Hysteria2(_))) { bail!("Hysteria2 can only be the entry hop of a TCP relay"); }
+            }
+            nodes
+        } else if self.proxy_targets.contains_key(name) { vec![name.to_string()] }
+        else if self.group(name).is_some() {
+            let selected = self.resolve(name)?;
+            self.relay_nodes(&selected, visiting)?
+        } else { bail!("relay hop {name:?} must resolve to a proxy node"); };
+        visiting.pop();
+        Ok(result)
+    }
+
+    async fn open_relay(&self, name: &str, target: &Target) -> Result<BoxStream> {
+        let nodes = self.relay_nodes(name, &mut Vec::new())?;
+        let mut stream = self.open(&nodes[0], &self.proxy_targets[&nodes[1]]).await?
+            .ok_or_else(|| anyhow!("relay entry rejected the connection"))?;
+        for index in 1..nodes.len() {
+            let next = nodes.get(index + 1).map(|n| &self.proxy_targets[n]).unwrap_or(target);
+            let outbound = &self.outbounds[&nodes[index]];
+            stream = crate::transport::through(stream, async {
+                match outbound {
+                    Outbound::Upstream(node) => node.connect(next).await,
+                    Outbound::Shadowsocks(node) => node.connect(next).await,
+                    Outbound::Trojan(node) => node.connect(next).await,
+                    Outbound::Vless(node) => node.connect(next).await,
+                    Outbound::Vmess(node) => node.connect(next).await,
+                    Outbound::AnyTls(node) => node.isolated().connect(next).await,
+                    _ => bail!("unsupported relay hop {:?}", nodes[index]),
+                }
+            }).await.with_context(|| format!("relay hop {} ({})", index + 1, nodes[index]))?;
+        }
+        Ok(stream)
     }
 
     fn country(&self, ip: IpAddr) -> Option<String> {
@@ -403,6 +466,8 @@ impl Router {
         *self.mode.write().unwrap() = mode;
     }
 
+    pub fn ipv6_enabled(&self) -> bool { self.ipv6 }
+
     pub fn global_policy(&self) -> String {
         self.global_policy.read().unwrap().clone().unwrap_or_else(||
             self.rules.iter().find(|r| matches!(r.matcher, Matcher::Final))
@@ -487,6 +552,10 @@ impl Router {
             };
             out.push(cur.clone());
         }
+        if matches!(self.outbounds.get(outbound), Some(Outbound::Relay)) {
+            if let Ok(nodes) = self.relay_nodes(outbound, &mut Vec::new()) { out.extend(nodes); }
+            return out;
+        }
         if out.last().map(String::as_str) != Some(outbound) {
             out.push(outbound.to_string());
         }
@@ -513,6 +582,7 @@ impl Router {
     /// The outbound for UDP to `target`; `None` means rejected. Every outbound's UDP is
     /// full-cone, so an inbound association needs one [`open_udp`](Self::open_udp) per outbound.
     pub async fn route_udp_with(&self, target: &Target, ctx: &ConnInfo) -> Result<Option<String>> {
+        if !self.ipv6 && matches!(target.host, Host::Ip(IpAddr::V6(_))) { bail!("IPv6 is disabled in the current profile"); }
         let d = self.decide_logged(target, ctx).await?;
         Ok((!matches!(self.outbounds[&d.outbound], Outbound::Reject)).then_some(d.outbound))
     }
@@ -520,7 +590,9 @@ impl Router {
     /// Opens a UDP association through `outbound`; `first` is where its first packet goes.
     pub async fn open_udp(&self, outbound: &str, first: &Target) -> Result<crate::udp::UdpPipe> {
         Ok(match self.outbounds.get(outbound).ok_or_else(|| anyhow!("unknown outbound {outbound:?}"))? {
+            Outbound::Upstream(_) => bail!("this upstream proxy supports TCP only; UDP is not sent directly"),
             Outbound::Reject => bail!("{outbound} rejects UDP"),
+            Outbound::Relay => bail!("relay groups support TCP only; UDP is not sent directly"),
             Outbound::Direct => crate::udp::direct(),
             Outbound::Shadowsocks(s) => s.open_udp().await?,
             Outbound::Trojan(t) => t.open_udp(first).await?,
@@ -552,10 +624,14 @@ impl Router {
         Ok(self.open(outbound, target).await?.map(crate::stats::counted))
     }
 
-    async fn open(&self, outbound: &str, target: &Target) -> Result<Option<BoxStream>> {
+    fn open<'a>(&'a self, outbound: &'a str, target: &'a Target) -> Pin<Box<dyn Future<Output = Result<Option<BoxStream>>> + Send + 'a>> {
+        Box::pin(async move {
+        if !self.ipv6 && matches!(target.host, Host::Ip(IpAddr::V6(_))) { bail!("IPv6 is disabled in the current profile"); }
         let stream: BoxStream = match &self.outbounds[outbound] {
             Outbound::Reject => return Ok(None),
+            Outbound::Relay => self.open_relay(outbound, target).await?,
             Outbound::Direct => Box::new(connect_tcp(&target.host_str(), target.port).await?),
+            Outbound::Upstream(s) => s.connect(target).await?,
             Outbound::Shadowsocks(s) => s.connect(target).await?,
             Outbound::Trojan(t) => t.connect(target).await?,
             Outbound::AnyTls(a) => a.connect(target).await?,
@@ -564,6 +640,7 @@ impl Router {
             Outbound::Hysteria2(h) => h.connect(target).await?,
         };
         Ok(Some(stream))
+        })
     }
 
     pub fn rule_sets(&self) -> Vec<Arc<crate::ruleset::RuleSet>> {
@@ -601,6 +678,11 @@ impl Router {
 
     /// Install saved choices together: applying them one at a time can temporarily
     /// form a cycle with a default choice even when the complete saved graph is valid.
+    fn selections_valid(&self) -> bool {
+        self.groups.iter().all(|group| self.resolve(&group.name).is_ok()
+            && (group.kind != GroupKind::Relay || self.relay_nodes(&group.name, &mut Vec::new()).is_ok()))
+    }
+
     pub fn restore_selections(&self, saved: &std::collections::BTreeMap<String, String>) {
         let previous = self.selected.read().unwrap().clone();
         {
@@ -611,9 +693,9 @@ impl Router {
                 }
             }
         }
-        if self.groups.iter().any(|g| self.resolve(&g.name).is_err()) {
+        if !self.selections_valid() {
             *self.selected.write().unwrap() = previous;
-            log::warn!("saved selections form a cycle; keeping prior choices");
+            log::warn!("saved selections contain an invalid policy path; keeping prior choices");
         }
     }
 
@@ -626,7 +708,11 @@ impl Router {
             bail!("{option:?} is not an option of group {group:?}");
         }
         let previous = self.selected.write().unwrap().insert(group.to_string(), option.to_string());
-        if let Err(e) = self.resolve(group) {
+        let validated = self.resolve(group).and_then(|_| {
+            for relay in self.groups.iter().filter(|g| g.kind == GroupKind::Relay) { self.relay_nodes(&relay.name, &mut Vec::new())?; }
+            Ok(())
+        });
+        if let Err(e) = validated {
             self.selected.write().unwrap().insert(group.to_string(), previous.unwrap());
             return Err(e);
         }
@@ -697,13 +783,28 @@ impl Router {
     /// Probes every option of a group, updates an automatic group's selection, and
     /// returns each option's latency and error, or `None` for no such group.
     pub async fn check_group(self: &Arc<Self>, name: &str) -> Option<Vec<(String, HealthCheck)>> {
+        self.check_group_progress(name, 4, |_, _| {}).await
+    }
+
+    /// Manual checks use a bounded worker pool and publish each completed option
+    /// immediately. Automatic selection is still evaluated from the full result set.
+    pub async fn check_group_progress<F>(self: &Arc<Self>, name: &str, concurrency: usize, mut progress: F) -> Option<Vec<(String, HealthCheck)>>
+    where F: FnMut(&str, &HealthCheck) + Send {
         let g = self.group(name).cloned()?;
-        let mut set = tokio::task::JoinSet::new();
+        if g.kind == GroupKind::Relay {
+            let result = self.probe(name, &g.url).await;
+            progress(name, &result);
+            return Some(vec![(name.to_string(), result)]);
+        }
+        let mut set = tokio::task::JoinSet::<(usize, HealthCheck)>::new();
         let mut results = vec![HealthCheck::from_result(Err(anyhow!("health check task did not complete"))); g.options.len()];
         for (i, o) in g.options.iter().enumerate() {
-            if set.len() >= 4 {
+            if set.len() >= concurrency.clamp(1, 16) {
                 match set.join_next().await {
-                    Some(Ok((i, result))) => results[i] = result,
+                    Some(Ok((i, result))) => {
+                        progress(&g.options[i], &result);
+                        results[i] = result;
+                    },
                     Some(Err(error)) => warn!("health check {name}: task failed: {error}"),
                     None => {}
                 }
@@ -713,7 +814,10 @@ impl Router {
         }
         while let Some(joined) = set.join_next().await {
             match joined {
-                Ok((i, r)) => results[i] = r,
+                Ok((i, r)) => {
+                    progress(&g.options[i], &r);
+                    results[i] = r;
+                },
                 Err(e) => warn!("health check {name}: task failed: {e}"),
             }
         }
@@ -789,7 +893,7 @@ impl Router {
                 let Some(router) = weak.upgrade() else { break };
                 let needed = router.required_groups();
                 checked.retain(|name, _| needed.contains(name));
-                for group in router.groups.iter().filter(|g| g.kind != GroupKind::Select && needed.contains(&g.name)) {
+                for group in router.groups.iter().filter(|g| !matches!(g.kind, GroupKind::Select | GroupKind::Relay) && needed.contains(&g.name)) {
                     if running.contains(&group.name) || checked.get(&group.name).is_some_and(|last| last.elapsed().as_secs() < group.interval_secs) { continue; }
                     let (name, owner) = (group.name.clone(), router.clone());
                     checked.insert(name.clone(), Instant::now()); running.insert(name.clone());
@@ -814,7 +918,7 @@ impl Router {
             }
         }
         drop(selected);
-        if self.groups.iter().any(|g| self.resolve(&g.name).is_err()) {
+        if !self.selections_valid() {
             // A carried-over choice formed a loop with the new groups; fall back to defaults.
             let mut selected = self.selected.write().unwrap();
             for g in &self.groups {
@@ -840,6 +944,78 @@ mod tests {
 
     fn router(text: &str) -> Router {
         Router::new(&Config::parse(text).unwrap()).unwrap()
+    }
+
+    // Real AEAD framing on each hop: the exit target deliberately cannot resolve,
+    // so this only succeeds if the nested stream reaches both mock proxies.
+    async fn accept_ss(listener: tokio::net::TcpListener) -> tokio::io::DuplexStream {
+        let (wire, _) = listener.accept().await.unwrap();
+        let (rd, wr) = wire.into_split();
+        let (plain, peer) = tokio::io::duplex(65536);
+        let (pr, pw) = tokio::io::split(peer);
+        let key = crate::ss::evp_bytes_to_key(b"secret", 16);
+        let decrypt_key = key.clone();
+        tokio::spawn(async move { let _ = crate::ss::decrypt_loop(crate::ss::Method::Aes128Gcm, &decrypt_key, rd, pw).await; });
+        tokio::spawn(async move { let _ = crate::ss::encrypt_loop(crate::ss::Method::Aes128Gcm, &key, Vec::new(), pr, wr).await; });
+        plain
+    }
+
+    #[tokio::test]
+    async fn relay_sends_real_nested_handshakes_in_order_and_blocks_udp() {
+        use tokio::net::{TcpListener, TcpStream};
+        let entry = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let exit = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let entry_port = entry.local_addr().unwrap().port();
+        let exit_addr = exit.local_addr().unwrap();
+        let first = tokio::spawn(async move {
+            let mut plain = accept_ss(entry).await;
+            let next = crate::udp::read_socks_addr(&mut plain).await.unwrap();
+            assert_eq!(next.to_string(), exit_addr.to_string());
+            let mut next = TcpStream::connect(exit_addr).await.unwrap();
+            let _ = tokio::io::copy_bidirectional(&mut plain, &mut next).await;
+        });
+        let last = tokio::spawn(async move {
+            let mut plain = accept_ss(exit).await;
+            assert_eq!(crate::udp::read_socks_addr(&mut plain).await.unwrap().to_string(), "destination.invalid:443");
+            let mut payload = [0; 5];
+            plain.read_exact(&mut payload).await.unwrap();
+            assert_eq!(&payload, b"hello");
+            plain.write_all(b"chain-ok").await.unwrap();
+            plain.shutdown().await.unwrap();
+        });
+        let r = router(&format!("[Proxy]\nEntry = ss,127.0.0.1,{entry_port},encrypt-method=aes-128-gcm,password=secret\nExit = ss,127.0.0.1,{},encrypt-method=aes-128-gcm,password=secret\n[Proxy Group]\nChain = relay,Entry,Exit\nProxy = select,DIRECT,Chain\n[Rule]\nFINAL,Proxy\n", exit_addr.port()));
+        r.select("Proxy", "Chain").unwrap();
+        assert_eq!(r.resolve("Proxy").unwrap(), "Chain");
+        let target = Target::new("destination.invalid", 443);
+        let mut stream = r.connect(&r.resolve("Proxy").unwrap(), &target).await.unwrap().unwrap();
+        stream.write_all(b"hello").await.unwrap();
+        let mut reply = [0; 8];
+        tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut reply)).await.unwrap().unwrap();
+        assert_eq!(&reply, b"chain-ok");
+        last.await.unwrap();
+        assert!(r.open_udp("Chain", &target).await.err().unwrap().to_string().contains("TCP only"));
+        first.abort();
+    }
+
+    #[test]
+    fn relay_rejects_invalid_hops_and_saved_selections() {
+        let nodes = "[Proxy]\nA=ss,127.0.0.1,1,encrypt-method=aes-128-gcm,password=p\nB=ss,127.0.0.1,2,encrypt-method=aes-128-gcm,password=p\n";
+        for groups in ["Chain=relay,A,DIRECT", "Chain=relay,A", "Chain=relay,A,Chain"] {
+            assert!(Router::new(&Config::parse(&format!("{nodes}[Proxy Group]\n{groups}\n[Rule]\nFINAL,Chain")).unwrap()).is_err());
+        }
+        let r = router(&format!("{nodes}[Proxy Group]\nHop=select,A,DIRECT\nChain=relay,Hop,B\n[Rule]\nFINAL,Chain"));
+        assert!(r.select("Hop", "DIRECT").is_err());
+        r.restore_selections(&[("Hop".into(), "DIRECT".into())].into());
+        assert_eq!(r.resolve("Hop").unwrap(), "A");
+        let old = router(&format!("{nodes}[Proxy Group]\nHop=select,DIRECT,A\n[Rule]\nFINAL,Hop"));
+        r.inherit_state(&old);
+        assert_eq!(r.resolve("Hop").unwrap(), "A");
+    }
+
+    #[tokio::test]
+    async fn ipv6_disabled_rejects_literal_targets() {
+        let r = router("[General]\nipv6=false\n[Rule]\nFINAL,DIRECT");
+        assert!(r.connect("DIRECT", &Target::new("::1", 80)).await.err().unwrap().to_string().contains("IPv6"));
     }
 
     #[test]
@@ -923,6 +1099,50 @@ mod tests {
             assert!(r.latency.read().unwrap()["DIRECT"].latency_ms.is_none());
         }
         assert_eq!(r.test_node("DIRECT", &format!("http://{address}/"), PROBE_TIMEOUT).await.unwrap().status, 204);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn manual_probe_pool_caps_at_sixteen_and_reports_before_slow_options_finish() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (release, released) = tokio::sync::watch::channel(false);
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let server_peak = peak.clone();
+        let server = tokio::spawn(async move {
+            for index in 0..17 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let active = active.clone(); let peak = server_peak.clone(); let mut released = released.clone();
+                tokio::spawn(async move {
+                    let mut request = [0; 1024];
+                    assert!(socket.read(&mut request).await.unwrap() > 0);
+                    let count = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(count, Ordering::SeqCst);
+                    if index != 15 { while !*released.borrow_and_update() { released.changed().await.unwrap(); } }
+                    else { while peak.load(Ordering::SeqCst) < 16 { tokio::task::yield_now().await; } }
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    socket.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").await.unwrap();
+                });
+            }
+        });
+        let names = (0..17).map(|i| format!("N{i}")).collect::<Vec<_>>();
+        let config = format!("[Proxy Group]\nG = fallback, {}, url=http://{address}/check\n{}\n[Rule]\nFINAL,G\n",
+            names.join(", "), names.iter().map(|n| format!("{n} = select, DIRECT")).collect::<Vec<_>>().join("\n"));
+        let owner = Arc::new(router(&config));
+        let (send, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let r = owner.clone();
+        let check = tokio::spawn(async move { r.check_group_progress("G", usize::MAX, |name, value| { send.send((name.to_string(), value.clone())).unwrap(); }).await.unwrap() });
+        let first = tokio::time::timeout(Duration::from_secs(2), received.recv()).await.unwrap().unwrap();
+        assert!(first.1.latency_ms.is_some());
+        assert!(!check.is_finished(), "A finished option must be reported while slow options are still pending");
+        assert_eq!(peak.load(Ordering::SeqCst), 16, "The pool must fill sixteen slots but never exceed the limit");
+        release.send(true).unwrap();
+        let results = tokio::time::timeout(Duration::from_secs(2), check).await.unwrap().unwrap();
+        assert_eq!(results.iter().map(|(name, _)| name).collect::<Vec<_>>(), names.iter().collect::<Vec<_>>());
+        assert!(results.iter().all(|(_, result)| result.latency_ms.is_some()));
+        assert_eq!(owner.groups().into_iter().find(|g| g.name == "G").unwrap().selected, "N0", "Fallback priority follows config order, not completion order");
         server.await.unwrap();
     }
 

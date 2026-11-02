@@ -4,6 +4,7 @@ struct ActiveRequestsView: View {
     @EnvironmentObject var core: Core
     @State private var filter = ""
     @State private var selectedApplication: String?
+    @State private var collapsedApplications: Set<String> = []
     @State private var kind = RequestsView.OutboundKind.all
     @State private var selection: UInt64?
     @State private var paused = false
@@ -14,6 +15,7 @@ struct ActiveRequestsView: View {
     var body: some View {
         let source = paused ? frozen : core.activeConnections
         let rows = source.sorted(by: ActiveConnection.displayOrder).filter { kind.admits($0.outbound) && $0.matches(filter.trimmingCharacters(in: .whitespacesAndNewlines)) && ApplicationRequestFilter.admits($0.process, selected: selectedApplication) }
+        let applications = RequestApplicationGroup.group(rows, process: { $0.process })
         VStack(spacing: 12) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) { filters; Spacer(minLength: 0); actions }
@@ -34,17 +36,24 @@ struct ActiveRequestsView: View {
                         ActiveConnectionListHeader(showsTrafficColumns: columns)
                         Divider()
                         ScrollView {
-                            LazyVStack(spacing: 0) {
-                                ForEach(rows) { connection in
-                                    ActiveConnectionRow(connection: connection,
-                                                        rates: displayedRates(for: connection.id),
-                                                        selected: selection == connection.id,
-                                                        showsTrafficColumns: columns) {
-                                        selection = connection.id
-                                    }
-                                    .overlay { ActiveConnectionMenu(connection: connection, core: core) }
-                                    if connection.id != rows.last?.id {
-                                        Divider().padding(.horizontal, 14)
+                            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                                ForEach(applications) { application in
+                                    Section {
+                                        if !collapsedApplications.contains(application.id) {
+                                            ForEach(application.rows) { connection in
+                                                ActiveConnectionRow(connection: connection,
+                                                                    rates: displayedRates(for: connection.id),
+                                                                    selected: selection == connection.id,
+                                                                    showsTrafficColumns: columns) { selection = connection.id }
+                                                    .overlay { ActiveConnectionMenu(connection: connection, core: core) }
+                                            }
+                                        }
+                                    } header: {
+                                        RequestApplicationHeader(name: application.id, process: application.rows.first?.process,
+                                                                 count: application.rows.count,
+                                                                 collapsed: collapsedApplications.contains(application.id)) {
+                                            if !collapsedApplications.insert(application.id).inserted { collapsedApplications.remove(application.id) }
+                                        }
                                     }
                                 }
                             }
@@ -238,15 +247,7 @@ struct ActiveConnectionRow: View {
                 OutboundTag(name: connection.outbound).frame(maxWidth: 140, alignment: .trailing)
                     .help(connection.outbound)
             }
-            HStack(spacing: 6) {
-                if let process = connection.process, !process.isEmpty {
-                    Text(verbatim: AppNames.display(process)).lineLimit(1).truncationMode(.middle)
-                        .help(process)
-                    Text("·").foregroundStyle(DS.ink3)
-                }
-                Text(connection.policyChain).lineLimit(1).truncationMode(.middle)
-                    .help(connection.policyChain)
-            }
+            Text(connection.network.uppercased())
             .font(DS.small).foregroundStyle(DS.ink2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -262,7 +263,7 @@ struct ActiveConnectionRow: View {
                 Text(rate.formatted.text)
             }
             .font(DS.small.weight(.medium).monospacedDigit())
-            .foregroundStyle(upload ? DS.ink2 : DS.accent)
+            .foregroundStyle(DS.ink2)
             Text("\(bytes) 累计").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
         }
         .fixedSize()

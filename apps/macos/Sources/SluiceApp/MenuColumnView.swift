@@ -10,15 +10,53 @@ enum MenuModeBadge: String {
 
     func draw(in rect: NSRect) {
         // The brand sapphire, softened so the white initial stays crisp in light and dark menus.
-        let fill = MenuPalette.proxy
-        let border = MenuPalette.proxy.blended(withFraction: 0.18, of: .black) ?? MenuPalette.proxy
+        let fill = MenuPalette.mode
+        let border = MenuPalette.mode.blended(withFraction: 0.18, of: .black) ?? MenuPalette.mode
         let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
         fill.setFill(); shape.fill()
         border.setStroke(); shape.lineWidth = 0.7; shape.stroke()
         let glyph = NSAttributedString(string: rawValue, attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: 14, weight: .bold), .foregroundColor: NSColor.white,
+            .font: NSFont.monospacedSystemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.white,
         ])
         glyph.draw(at: NSPoint(x: floor(rect.midX - glyph.size().width / 2), y: floor(rect.midY - glyph.size().height / 2)))
+    }
+}
+
+/// Compact Surge-style latency badges. The entire value
+/// remains in the trailing column, including its background and padding.
+struct MenuLatencyBadge {
+    static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+    let text: String
+    let milliseconds: Int?
+
+    init?(_ text: String?) {
+        guard let text else { return nil }
+        self.text = text
+        if text.hasSuffix(" ms"), let value = Int(text.dropLast(3)), value >= 0 { milliseconds = value }
+        else if [L("超时"), L("失败"), "超时", "失败"].contains(text) { milliseconds = -1 }
+        else if [L("未测试"), "未测试"].contains(text) { milliseconds = nil }
+        else { return nil }
+    }
+    var size: NSSize { NSSize(width: ceil((text as NSString).size(withAttributes: [.font: Self.font]).width) + 12, height: 17) }
+    var fill: NSColor {
+        switch LatencyClassification(milliseconds: milliseconds) {
+        case .untested: MenuPalette.latencyBackground
+        case .good: MenuPalette.latencyGood
+        case .ok: MenuPalette.latencyMedium
+        case .slow, .timeout: MenuPalette.latencyPoor
+        }
+    }
+    var ink: NSColor {
+        switch LatencyClassification(milliseconds: milliseconds) {
+        case .untested: MenuPalette.latencyForeground
+        case .good, .ok, .slow, .timeout: .white
+        }
+    }
+    func draw(in rect: NSRect) {
+        fill.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
+        let value = NSAttributedString(string: text, attributes: [.font: Self.font, .foregroundColor: ink])
+        value.draw(at: NSPoint(x: floor(rect.midX - value.size().width / 2), y: floor(rect.midY - value.size().height / 2)))
     }
 }
 
@@ -26,7 +64,8 @@ enum MenuModeBadge: String {
 /// This view owns the complete row so a separate native title/arrow gutter
 /// cannot be added after the trailing value.
 @MainActor final class MenuColumnView: NSView {
-    static let rowHeight: CGFloat = 24
+    nonisolated static let rowHeight: CGFloat = 24
+    nonisolated static let policyRowHeight: CGFloat = 26
     static let leadingInset: CGFloat = 24
     static let columnGap: CGFloat = 24
     static let arrowGap: CGFloat = 9
@@ -37,24 +76,39 @@ enum MenuModeBadge: String {
     private(set) var reservesArrow: Bool
     private(set) var badge: MenuModeBadge?
     private var dimmed: Bool
+    private let selectionBackground = MenuSelectionMaterial()
+    private let foreground = MenuRowForeground()
     private let font = NSFont.menuFont(ofSize: 0)
     private var detailFont: NSFont { .monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular) }
 
-    init(item: NSMenuItem, name: String, detail: String?, color: NSColor, dimmed: Bool, reservesArrow: Bool, width: CGFloat, badge: MenuModeBadge? = nil) {
+    init(item: NSMenuItem, name: String, detail: String?, color: NSColor, dimmed: Bool, reservesArrow: Bool, width: CGFloat, badge: MenuModeBadge? = nil, rowHeight: CGFloat = MenuColumnView.rowHeight) {
         self.item = item; self.name = L(name); self.detail = detail.map(L); detailColor = color
         self.dimmed = dimmed; self.reservesArrow = reservesArrow
         self.badge = badge
-        super.init(frame: NSRect(x: 0, y: 0, width: width, height: Self.rowHeight))
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: rowHeight))
         autoresizingMask = [.width]
+        selectionBackground.material = .selection
+        selectionBackground.blendingMode = .withinWindow
+        selectionBackground.state = .active
+        selectionBackground.isEmphasized = true
+        selectionBackground.isHidden = true
+        selectionBackground.wantsLayer = true
+        selectionBackground.layer?.cornerRadius = 6
+        selectionBackground.layer?.masksToBounds = true
+        addSubview(selectionBackground)
+        foreground.owner = self
+        foreground.autoresizingMask = [.width, .height]
+        foreground.frame = bounds
+        addSubview(foreground)
         setAccessibilityElement(false) // The owning NSMenuItem exposes the label and action.
     }
     required init?(coder: NSCoder) { nil }
 
-    func update(name: String, detail: String?, color: NSColor, dimmed: Bool, reservesArrow: Bool, width: CGFloat, badge: MenuModeBadge? = nil) {
+    func update(name: String, detail: String?, color: NSColor, dimmed: Bool, reservesArrow: Bool, width: CGFloat, badge: MenuModeBadge? = nil, rowHeight: CGFloat = MenuColumnView.rowHeight) {
         self.name = L(name); self.detail = detail.map(L); detailColor = color
         self.dimmed = dimmed; self.reservesArrow = reservesArrow
         self.badge = badge
-        setFrameSize(NSSize(width: width, height: Self.rowHeight)); needsDisplay = true
+        setFrameSize(NSSize(width: width, height: rowHeight)); needsDisplay = true
     }
 
     static func trailingInset(reservesArrow: Bool) -> CGFloat { reservesArrow ? 28 : 12 }
@@ -65,8 +119,8 @@ enum MenuModeBadge: String {
         let name = L(name), detail = detail.map(L)
         let nameWidth = (name as NSString).size(withAttributes: [.font: font]).width
         var detailWidth = detail.map { ($0 as NSString).size(withAttributes: [.font: detailFont]).width } ?? 0
-        if let detail, detail == "未测试" || detail == "超时" || detail == "失败" || detail.hasSuffix(" ms") {
-            detailWidth = max(detailWidth, ("99999 ms" as NSString).size(withAttributes: [.font: detailFont]).width)
+        if let latency = MenuLatencyBadge(detail) {
+            detailWidth = max(latency.size.width, MenuLatencyBadge("99999 ms")!.size.width)
         }
         if badge != nil { detailWidth = MenuModeBadge.size.width }
         return ceil(leadingInset + imageInset(item) + nameWidth + (detail == nil && badge == nil ? 0 : columnGap + detailWidth) + trailingInset(reservesArrow: reservesArrow))
@@ -79,8 +133,9 @@ enum MenuModeBadge: String {
         let width = badge == nil ? detail.map { ($0 as NSString).size(withAttributes: [.font: detailFont]).width } ?? 0 : MenuModeBadge.size.width
         let right = bounds.maxX - Self.trailingInset(reservesArrow: reservesArrow)
         let left = bounds.minX + Self.leadingInset + (item.map(Self.imageInset) ?? 0)
-        let height = badge == nil ? 16 : MenuModeBadge.size.height
-        return NSRect(x: max(left, right - width), y: bounds.midY - height / 2, width: max(0, min(width, right - left)), height: height)
+        let height = badge == nil ? MenuLatencyBadge(detail)?.size.height ?? 16 : MenuModeBadge.size.height
+        let measuredWidth = badge == nil ? MenuLatencyBadge(detail)?.size.width ?? width : width
+        return NSRect(x: max(left, right - measuredWidth), y: bounds.midY - height / 2, width: max(0, min(measuredWidth, right - left)), height: height)
     }
     var nameRect: NSRect {
         let left = bounds.minX + Self.leadingInset + (item.map(Self.imageInset) ?? 0)
@@ -88,18 +143,29 @@ enum MenuModeBadge: String {
         return NSRect(x: left, y: bounds.midY - 8, width: max(0, right - left), height: 16)
     }
 
+    override func layout() {
+        super.layout()
+        selectionBackground.frame = bounds.insetBy(dx: 5, dy: 0)
+        foreground.frame = bounds
+    }
+
     override func draw(_ dirtyRect: NSRect) {
+        // Let AppKit compose the menu's vibrant selection over its native menu
+        // material, matching system menus in both light and dark appearances.
+        selectionBackground.isHidden = !(item?.isHighlighted == true && item?.isEnabled == true)
+        foreground.needsDisplay = true
+    }
+
+    fileprivate func drawContents() {
         guard let item else { return }
         let selected = item.isHighlighted && item.isEnabled
-        if selected {
-            NSColor.selectedContentBackgroundColor.setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 6, yRadius: 6).fill()
-        }
         let ink: NSColor = selected ? .selectedMenuItemTextColor : item.isEnabled && !dimmed ? .labelColor : .secondaryLabelColor
         let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingMiddle
         (name as NSString).draw(in: nameRect, withAttributes: [.font: font, .foregroundColor: ink, .paragraphStyle: paragraph])
         if let badge {
             badge.draw(in: detailRect)
+        } else if let latency = MenuLatencyBadge(detail) {
+            latency.draw(in: detailRect)
         } else if let detail {
             let color: NSColor = selected ? .selectedMenuItemTextColor : item.isEnabled ? detailColor : .tertiaryLabelColor
             let aligned = paragraph.mutableCopy() as! NSMutableParagraphStyle; aligned.alignment = .right
@@ -138,4 +204,14 @@ enum MenuModeBadge: String {
         menu.cancelTrackingWithoutAnimation()
         menu.performActionForItem(at: index)
     }
+}
+
+/// Decorative subviews must leave NSMenu in charge of pointer tracking/actions.
+final class MenuSelectionMaterial: NSVisualEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+private final class MenuRowForeground: NSView {
+    weak var owner: MenuColumnView?
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) { owner?.drawContents() }
 }

@@ -7,6 +7,8 @@ mod diag;
 mod dns;
 mod hysteria2;
 mod inbound;
+mod ip_info;
+mod upstream;
 mod live;
 mod mitm;
 mod process;
@@ -57,7 +59,8 @@ usage:
   sluice catalog <config.conf>               inspect nodes and groups without listeners
   sluice import-profile <source> <base.conf> [name] convert a complete source into a new profile
   sluice probe <config.conf> <node> [url]     test one outbound without starting the proxy
-  sluice probe-group <config.conf> <group>   test group members without starting the proxy
+  sluice ip-info --direct                       show public IP and location without starting proxy
+  sluice probe-group <config.conf> <group> [--stream] test members without starting the proxy
   sluice mitm gen-ca [--force]               create the HTTPS decryption CA (not installed)
   sluice diag export <out.zip> [config.conf] write a redacted diagnostics bundle";
 
@@ -249,6 +252,30 @@ async fn run() -> Result<()> {
             let warnings: Vec<_> = cfg.subscriptions.iter().filter_map(|s| s.last_error.as_ref()
                 .map(|error| diag::redact(&format!("{}: {error}", s.group)))).collect();
             println!("{}", serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"warnings":warnings,"subscriptions":cfg.subscriptions}));
+        }
+        ["ip-info", "--direct"] => {
+            ip_info::prepare_direct_lookup();
+            let config = config::Config::parse("[Rule]\nFINAL,DIRECT\n")?;
+            let router = router::Router::new(&config)?;
+            println!("{}", ip_info::lookup(&router, "DIRECT", None, "en").await?);
+        }
+        ["ip-info", "--direct", "--family", family, "--lang", lang] => {
+            ip_info::prepare_direct_lookup();
+            let config = config::Config::parse("[Rule]\nFINAL,DIRECT\n")?;
+            let router = router::Router::new(&config)?;
+            println!("{}", ip_info::lookup(&router, "DIRECT", Some(family.parse()?), lang).await?);
+        }
+        ["probe-group", path, group, "--stream"] => {
+            use std::io::Write;
+            let (_, router) = build(read_config(path)?, path, false).await?;
+            reload::restore_selections(&router, path);
+            let router = Arc::new(router);
+            let url = router.test_url(group).to_string();
+            let results = router.check_group_progress(group, 16, |name, result| {
+                println!("{}", api::group_progress_json(name, result, &url));
+                let _ = std::io::stdout().flush();
+            }).await.ok_or_else(|| anyhow!("no such group {group:?}"))?;
+            println!("{}", api::group_complete_json(&router, group, &results));
         }
         ["probe-group", path, group] => {
             let (_, router) = build(read_config(path)?, path, false).await?;

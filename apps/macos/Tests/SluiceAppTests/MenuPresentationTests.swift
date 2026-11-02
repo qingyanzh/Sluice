@@ -30,6 +30,19 @@ final class MenuPresentationTests: XCTestCase {
         XCTAssertEqual(MenuPolicyPresentation.testCandidates(groups: [], nodes: [], preferred: ["DIRECT"]), ["DIRECT"])
     }
 
+    func testExplicitNestedGroupResultReplacesItsCachedLeafLatency() {
+        let groups = [group("Proxy", selected: "Region", options: ["Region"]),
+                      group("Region", selected: "HK", options: ["HK"])]
+        let fresh = PolicyLatencyLookup(groups: groups, measurements: ["HK": 25, "Region": 340])
+        XCTAssertEqual(fresh.latency("Region"), 340)
+        XCTAssertEqual(fresh.latency("Proxy"), 340)
+        XCTAssertEqual(fresh.latency("HK"), 25)
+        let failed = PolicyLatencyLookup(groups: groups, measurements: ["HK": 25, "Region": -1])
+        XCTAssertEqual(failed.latency("Region"), -1, "A failed new test must not display an old successful leaf value")
+        let snapshot = PolicyLatencyLookup(groups: groups, measurements: ["HK": 120, "Region": 25], explicitTests: ["HK"])
+        XCTAssertEqual(snapshot.latency("Region"), 120, "A generic group snapshot must not mask an updated leaf probe")
+    }
+
     func testLargeUntestedCatalogAndOptionMeasurementFallback() {
         var groups = (0..<200).map { index in
             group("Group\(index)", selected: "Node\(index * 100)", options: (0..<100).map { "Node\(index * 100 + $0)" })

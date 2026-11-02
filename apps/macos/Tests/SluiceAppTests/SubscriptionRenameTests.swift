@@ -56,15 +56,23 @@ final class SubscriptionRenameTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(config.path, forKey: "configPath")
+        var history = SubscriptionTrafficLedger()
+        history.days[SubscriptionTrafficLedger.day()] = ["A": 12345]
+        defaults.set(try JSONEncoder().encode(history), forKey: "subscriptionTraffic.v1")
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
         let selections = URL(fileURLWithPath: core.configPath).appendingPathExtension("selections.json")
         try JSONEncoder().encode(["Main": "@A/HK"]).write(to: selections)
         let source = try XCTUnwrap(SubscriptionSource.all(in: core.readConfig(), statuses: []).first)
         let error = await core.renameSubscription(source, to: "工作")
         XCTAssertNil(error)
+        XCTAssertEqual(core.subscriptionTraffic.today("工作"), 12345)
+        XCTAssertEqual(core.subscriptionTraffic.sources(), ["工作"])
         XCTAssertEqual(StructuredConfig(core.readConfig()).groups[0].value.sources, ["工作"])
         XCTAssertTrue(core.readConfig().contains("import-groups=false, future=yes"))
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(contentsOf: selections)), ["Main": "@工作/HK"])
+        // The rename finishes before the background catalog refresh.
+        let deadline = Date().addingTimeInterval(4)
+        while core.catalogNodes.first?.id != "@工作/HK", Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(core.catalogNodes.first?.id, "@工作/HK")
         XCTAssertEqual(core.state, .stopped)
     }

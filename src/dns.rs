@@ -709,6 +709,7 @@ pub fn cached_answers() -> Vec<CachedAnswer> {
 // ---------------------------------------------------------------- resolver
 
 pub struct Resolver {
+    ipv6: bool,
     /// `dns-server`: plain servers, also used to look up encrypted servers' names.
     plain: Vec<Arc<Upstream>>,
     /// `encrypted-dns-server`: used instead of `plain` when set.
@@ -750,6 +751,7 @@ impl Resolver {
             }
         }
         Ok(Resolver {
+            ipv6: g.ipv6.unwrap_or(true),
             plain,
             encrypted,
             hosts,
@@ -761,6 +763,7 @@ impl Resolver {
 
     fn empty() -> Self {
         Resolver {
+            ipv6: true,
             plain: Vec::new(),
             encrypted: Vec::new(),
             hosts: Hosts::default(),
@@ -772,7 +775,7 @@ impl Resolver {
 
     /// Whether anything is configured beyond the system resolver.
     fn is_configured(&self) -> bool {
-        !self.plain.is_empty() || !self.encrypted.is_empty() || !self.hosts.is_empty()
+        !self.ipv6 || !self.plain.is_empty() || !self.encrypted.is_empty() || !self.hosts.is_empty()
     }
 
     /// The servers for a query about `name`, and whether they came from `[Host]`.
@@ -793,6 +796,7 @@ impl Resolver {
     /// upstreams at once (the first good answer wins).
     pub async fn query(&self, query: &[u8]) -> Result<Vec<u8>> {
         let q = parse_question(query).ok_or_else(|| anyhow!("malformed DNS query"))?;
+        if q.qtype == TYPE_AAAA && !self.ipv6 { return Ok(build_response(query, &q, &[], NEGATIVE_TTL)); }
         if let Some(HostValue::Static(ips)) = self.hosts.lookup(&q.name) {
             return Ok(build_response(query, &q, ips, STATIC_TTL));
         }
@@ -833,6 +837,33 @@ impl Resolver {
             }
         }
         Err(last)
+    }
+
+    pub fn ipv6_enabled(&self) -> bool { self.ipv6 }
+
+    pub fn lookup_ips<'a>(&'a self, name: &'a str) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<IpAddr>>> + Send + 'a>> {
+        Box::pin(async move {
+            if !self.ipv6 { return self.lookup_v4(name).await; }
+            let v4 = self.lookup_v4(name);
+            let v6 = async {
+                let (id, query) = build_query(name, TYPE_AAAA)?;
+                let reply = self.query(&query).await?;
+                let ips = if be16(&reply, 0) == Some(id) { answer_ips(&reply).into_iter().filter(IpAddr::is_ipv6).collect::<Vec<_>>() } else { Vec::new() };
+                if ips.is_empty() { bail!("{name}: no AAAA records"); }
+                Ok::<_, anyhow::Error>(ips)
+            };
+            tokio::pin!(v4); tokio::pin!(v6);
+            tokio::select! {
+                first = &mut v4 => match first {
+                    Ok(mut ips) => { if let Ok(Ok(other)) = tokio::time::timeout(Duration::from_millis(50), &mut v6).await { ips.extend(other); } Ok(ips) },
+                    Err(_) => v6.await,
+                },
+                first = &mut v6 => match first {
+                    Ok(mut ips) => { if let Ok(Ok(other)) = tokio::time::timeout(Duration::from_millis(50), &mut v4).await { ips.extend(other); } Ok(ips) },
+                    Err(_) => v4.await,
+                },
+            }
+        })
     }
 
     /// IPv4 addresses for `name`. Boxed: resolving can recurse (an encrypted server's
@@ -1039,6 +1070,21 @@ mod tests {
         assert_eq!(parse_hijack("*:53").unwrap(), (None, 53));
         assert_eq!(parse_hijack("1.1.1.1").unwrap(), (Some(v("1.1.1.1")), 53));
         assert!(parse_hijack("dns.google:53").is_err());
+    }
+
+    #[tokio::test]
+    async fn ipv6_switch_controls_aaaa_without_disabling_ipv4() {
+        let cfg = Config::parse("[General]\nipv6=false\n[Host]\nstatic.test=10.9.8.7,2001:db8::1\n[Rule]\nFINAL,DIRECT").unwrap();
+        let r = Resolver::new(&cfg).unwrap();
+        assert!(!r.ipv6_enabled());
+        assert_eq!(r.lookup_ips("static.test").await.unwrap(), vec![v("10.9.8.7")]);
+        let reply = r.query(&query("static.test", TYPE_AAAA)).await.unwrap();
+        assert!(parse_a_records(&reply, 0x1234).unwrap().is_empty());
+        let cfg = Config::parse("[General]\nipv6=true\n[Host]\nstatic.test=10.9.8.7,2001:db8::1\n[Rule]\nFINAL,DIRECT").unwrap();
+        let r = Resolver::new(&cfg).unwrap();
+        let ips = r.lookup_ips("static.test").await.unwrap();
+        assert!(ips.contains(&v("10.9.8.7")) && ips.contains(&v("2001:db8::1")));
+        assert!(Config::parse("[General]\nipv6=maybe").is_err());
     }
 
     #[tokio::test]

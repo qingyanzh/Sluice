@@ -1,5 +1,6 @@
 import ServiceManagement
 import XCTest
+import SwiftUI
 @testable import SluiceApp
 
 final class MaintenanceSettingsTests: XCTestCase {
@@ -140,6 +141,43 @@ extension MaintenanceSettingsTests {
             XCTAssertEqual(saved, destination)
             XCTAssertEqual(try String(contentsOf: saved, encoding: .utf8), contents)
             XCTAssertFalse(FileManager.default.fileExists(atPath: original.path))
+        }
+    }
+}
+
+extension MaintenanceSettingsTests {
+    @MainActor func testMaintenanceCardsFitBothSettingsWidths() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = root.appendingPathComponent("base.conf")
+        try "[Rule]\nFINAL,DIRECT\n".write(to: config, atomically: true, encoding: .utf8)
+        let suite = "MaintenanceLayout.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(config.path, forKey: "configPath")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
+        let content = VStack(spacing: DS.sectionGap) {
+            SettingsGroup(title: "网络接管") { HelperSettingsCard() }
+            SettingsGroup(title: "通用") { UpdateSettingsCard() }
+        }.environmentObject(core).padding(DS.gutter).background(DS.page)
+        let controller = NSHostingController(rootView: content)
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 620, height: 740), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.contentView = controller.view
+        for width: CGFloat in [620, 1200] {
+            panel.setContentSize(NSSize(width: width, height: 740))
+            controller.view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(60))
+            controller.view.layoutSubtreeIfNeeded()
+            XCTAssertLessThanOrEqual(controller.view.fittingSize.width, width)
+            XCTAssertLessThanOrEqual(controller.view.fittingSize.height, 740)
+            if let directory = ProcessInfo.processInfo.environment["SLUICE_UI_PREVIEW_DIRECTORY"],
+               let image = controller.view.bitmapImageRepForCachingDisplay(in: controller.view.bounds) {
+                controller.view.cacheDisplay(in: controller.view.bounds, to: image)
+                try image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appendingPathComponent("maintenance-\(Int(width)).png"))
+            }
         }
     }
 }

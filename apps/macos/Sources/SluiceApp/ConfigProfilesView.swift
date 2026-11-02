@@ -50,7 +50,7 @@ struct ConfigProfileList: View {
             ScrollView {
                 VStack(spacing: 4) {
                     if core.profileNames.isEmpty {
-                        Text("没有可用的本地配置。请检查配置文件夹后刷新列表。")
+                        Text("没有可用的本地配置，请检查配置文件夹后刷新列表")
                             .font(DS.small).foregroundStyle(DS.ink2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -97,7 +97,7 @@ struct ConfigProfileList: View {
             Divider().opacity(0.6)
             Label("点击切换配置", systemImage: "info.circle")
                 .font(DS.caption).foregroundStyle(DS.ink3)
-                .help(L("切换整套订阅、策略组和规则，并恢复该配置的节点选择。监听地址或增强模式变化时会重启。"))
+                .help(L("切换整套订阅、策略组和规则，并恢复该配置的节点选择，监听地址或增强模式变化时会重启"))
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .card()
@@ -128,7 +128,7 @@ struct ProfileNameSheet: View {
                 .focused($focused).disabled(busy)
                 .onSubmit(save)
             if case .create = action {
-                Text("包含编辑器中尚未保存的修改。新建后可在列表中切换。")
+                Text("包含编辑器中尚未保存的修改，新建后可在列表中切换")
                     .font(DS.small).foregroundStyle(DS.ink2)
             }
             SheetFooter(error: error, primary: "保存", enabled: !name.isEmpty && !busy,

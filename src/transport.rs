@@ -187,9 +187,9 @@ impl Transport {
             let (local, remote) = tokio::io::duplex(256 * 1024);
             wire.send(Box::new(remote)).map_err(|_| anyhow::anyhow!("test listener closed"))?;
             Box::new(local)
-        } else { Box::new(connect_tcp(&self.server, self.port).await?) };
+        } else { dial_stream(&self.server, self.port).await? };
         #[cfg(not(test))]
-        let tcp: BoxStream = Box::new(connect_tcp(&self.server, self.port).await?);
+        let tcp: BoxStream = dial_stream(&self.server, self.port).await?;
         let stream: BoxStream = match (&self.reality, &self.tls) {
             (Some(r), _) => crate::reality::connect(tcp, r).await?,
             (None, Some((config, sni))) => Box::new(TlsConnector::from(config.clone()).connect(sni.clone(), tcp).await?),
@@ -301,7 +301,7 @@ impl Transport {
         if self.layer.is_some() {
             bail!("{} needs plain TCP under TLS/REALITY (no ws/grpc)", crate::vision::FLOW);
         }
-        let mut raw: BoxStream = Box::new(connect_tcp(&self.server, self.port).await?);
+        let mut raw: BoxStream = dial_stream(&self.server, self.port).await?;
         let tls: Box<dyn crate::vision::RecordLayer> = match (&self.reality, &self.tls) {
             (Some(r), _) => Box::new(crate::reality::handshake(&mut raw, r).await?),
             (None, Some((config, sni))) => {
@@ -928,4 +928,26 @@ mod tests {
         assert_eq!(o.host.as_deref(), Some("cdn.example.com"));
         assert_eq!(o.headers, vec![("User-Agent".to_string(), "x".to_string())]);
     }
+}
+
+// A relay supplies the connection to the next proxy server. The scope is local
+// to one handshake and consumes that stream exactly once, never a direct fallback.
+tokio::task_local! {
+    static RELAY_WIRE: std::sync::Mutex<Option<BoxStream>>;
+}
+
+pub async fn dial_stream(server: &str, port: u16) -> Result<BoxStream> {
+    match RELAY_WIRE.try_with(|wire| wire.lock().unwrap().take()) {
+        Ok(Some(stream)) => Ok(stream),
+        Ok(None) => bail!("relay transport attempted a second direct connection"),
+        Err(_) => Ok(Box::new(connect_tcp(server, port).await?)),
+    }
+}
+
+pub async fn through<F: std::future::Future<Output = Result<BoxStream>>>(wire: BoxStream, handshake: F) -> Result<BoxStream> {
+    RELAY_WIRE.scope(std::sync::Mutex::new(Some(wire)), async {
+        let result = handshake.await?;
+        if RELAY_WIRE.with(|wire| wire.lock().unwrap().is_some()) { bail!("relay handshake did not use the supplied connection"); }
+        Ok(result)
+    }).await
 }

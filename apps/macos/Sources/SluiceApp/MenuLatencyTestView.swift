@@ -1,42 +1,66 @@
 import AppKit
 
-/// A real control in a menu item handles the click without dismissing native
-/// menu tracking. Only latency labels change; choices and selection stay put.
+/// A real control handles clicks without dismissing native menu tracking. Its
+/// icon/text share the same columns as the node rows, including hover selection.
 @MainActor final class MenuLatencyTestView: NSView {
-    let button = NSButton(title: "测试延迟", target: nil, action: nil)
+    let button = MenuLatencyButton(title: "测试延迟", target: nil, action: nil)
     private let isTesting: () -> Bool
     private let failure: () -> Bool
     private let action: () -> Void
     var refreshResults: (() -> Void)?
+    private let selectionBackground = MenuSelectionMaterial()
+    private var tracking: NSTrackingArea?
     private var timer: Timer?
     private var sawTesting = false
     private var resultRefreshed = false
+    private(set) var hovered = false
+    var titleLeadingInset: CGFloat { MenuColumnView.leadingInset + 18 }
 
     init(isTesting: @escaping () -> Bool, failure: @escaping () -> Bool, action: @escaping () -> Void) {
         self.isTesting = isTesting; self.failure = failure; self.action = action
-        super.init(frame: NSRect(x: 0, y: 0, width: 220, height: 32))
+        super.init(frame: NSRect(x: 0, y: 0, width: 220, height: MenuColumnView.policyRowHeight))
         autoresizingMask = [.width]
+        selectionBackground.material = .selection
+        selectionBackground.blendingMode = .withinWindow
+        selectionBackground.state = .active
+        selectionBackground.isEmphasized = true
+        selectionBackground.isHidden = true
+        selectionBackground.wantsLayer = true
+        selectionBackground.layer?.cornerRadius = 6
+        selectionBackground.layer?.masksToBounds = true
+        addSubview(selectionBackground)
+        button.owner = self
         button.target = self; button.action = #selector(runTest)
         button.isBordered = false
-        button.alignment = .left
-        button.font = .menuFont(ofSize: 13)
-        button.image = NSImage(systemSymbolName: "speedometer", accessibilityDescription: nil)
-        button.imagePosition = .imageLeading
-        button.translatesAutoresizingMaskIntoConstraints = false
+        button.font = .menuFont(ofSize: 0)
+        button.autoresizingMask = [.width, .height]
+        button.frame = bounds
         addSubview(button)
-        NSLayoutConstraint.activate([
-            button.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
-            button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            button.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            button.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
-        ])
         refresh()
     }
     required init?(coder: NSCoder) { nil }
+    override func layout() {
+        super.layout()
+        selectionBackground.frame = bounds.insetBy(dx: 5, dy: 0)
+        button.frame = bounds
+    }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        tracking = area; addTrackingArea(area)
+    }
+    override func mouseEntered(with event: NSEvent) { setHovered(true) }
+    override func mouseExited(with event: NSEvent) { setHovered(false) }
+    func setHovered(_ value: Bool) {
+        hovered = value
+        selectionBackground.isHidden = !value
+        button.needsDisplay = true
+    }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         timer?.invalidate(); timer = nil
-        guard window != nil else { return }
+        guard window != nil else { setHovered(false); return }
         refresh()
         let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
@@ -47,16 +71,41 @@ import AppKit
     }
     @objc func runTest() {
         guard !isTesting() else { return }
-        sawTesting = false; resultRefreshed = false
+        sawTesting = true; resultRefreshed = false
         action()
+        refreshResults?()
         refresh()
     }
     func refresh() {
         let testing = isTesting()
         if testing { sawTesting = true }
         button.isEnabled = !testing
-        button.title = testing ? "测试中… 请稍候" : sawTesting ? (failure() ? "测试失败 · 点击重试" : "测试完成 · 重新测试") : "测试延迟"
-        button.setAccessibilityLabel(button.title)
+        button.title = testing ? "测试中… 请稍候" : failure() ? "测试失败 · 点击重试" : sawTesting ? "测试完成 · 重新测试" : "测试延迟"
+        button.setAccessibilityLabel(L(button.title))
+        button.needsDisplay = true
         if sawTesting && !testing && !resultRefreshed { resultRefreshed = true; refreshResults?() }
+    }
+}
+
+@MainActor final class MenuLatencyButton: NSButton {
+    weak var owner: MenuLatencyTestView?
+    override func draw(_ dirtyRect: NSRect) {
+        let selected = owner?.hovered == true || isHighlighted
+        let ink: NSColor = selected ? .selectedMenuItemTextColor : isEnabled ? .labelColor : .secondaryLabelColor
+        let symbol = NSImage(systemSymbolName: "speedometer", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+        let iconRect = NSRect(x: MenuColumnView.leadingInset, y: bounds.midY - 6, width: 12, height: 12)
+        if let symbol {
+            let tinted = NSImage(size: iconRect.size, flipped: false) { rect in
+                symbol.draw(in: rect)
+                ink.setFill(); rect.fill(using: .sourceIn)
+                return true
+            }
+            tinted.draw(in: iconRect)
+        }
+        let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingTail
+        let leading = owner?.titleLeadingInset ?? MenuColumnView.leadingInset + 18
+        (L(title) as NSString).draw(in: NSRect(x: leading, y: bounds.midY - 8, width: max(0, bounds.width - leading - 12), height: 16),
+                                   withAttributes: [.font: font ?? .menuFont(ofSize: 0), .foregroundColor: ink, .paragraphStyle: paragraph])
     }
 }

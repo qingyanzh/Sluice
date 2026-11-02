@@ -7,6 +7,6 @@ import Foundation
         do { try await check(); return } catch {}
         try await repair()
         do { try await check() }
-        catch { throw APIError(message: "辅助程序已重新注册，但仍无法启动。请在设置中修复辅助程序。\n\(error.localizedDescription)") }
+        catch { throw APIError(message: "辅助程序已重新注册，但仍无法启动，请在设置中修复辅助程序\n\(error.localizedDescription)") }
     }
 }

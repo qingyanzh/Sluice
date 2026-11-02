@@ -1,17 +1,31 @@
 import AppKit
+import Combine
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var core: Core?
     private var menuBar: MenuBarStatusItem?
     private var openMainWindow: (() -> Void)?
+    private var visibilityObserver: AnyCancellable?
 
     @MainActor
     func installMenuBar(core: Core, openWindow: OpenWindowAction) {
         self.core = core
         openMainWindow = { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
+        if visibilityObserver == nil {
+            visibilityObserver = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+                .receive(on: DispatchQueue.main).sink { [weak self, weak core] _ in
+                    MainActor.assumeIsolated {
+                        guard let core else { return }
+                        self?.applyVisibility(preferences: core.preferences)
+                    }
+                }
+        }
+        applyVisibility(preferences: core.preferences)
         guard menuBar == nil else { return }
-        menuBar = MenuBarStatusItem(core: core) { pane in
+        menuBar = MenuBarStatusItem(core: core, showDashboard: {
+            openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true)
+        }) { pane in
             if let pane { core.requestedPane = pane }
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
@@ -19,14 +33,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Running from `swift run` has no bundle; make it a regular app with a Dock icon.
-        NSApp.setActivationPolicy(.regular)
+        let preferences = core?.preferences ?? E2ELaunch.current.flatMap { UserDefaults(suiteName: $0.preferenceDomain) } ?? .standard
+        MainActor.assumeIsolated { applyVisibility(preferences: preferences) }
         if let iconURL = Bundle.main.url(forResource: "Sluice", withExtension: "icns"),
            let icon = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = icon
         }
         NSApp.activate(ignoringOtherApps: true)
         _ = Updater.shared
+    }
+
+    @MainActor private func applyVisibility(preferences: UserDefaults) {
+        let visibility = ApplicationVisibility(defaults: preferences)
+        // Repair externally edited preferences that hid both entry points.
+        if preferences.object(forKey: ApplicationVisibility.menuBarKey) as? Bool == false,
+           preferences.object(forKey: ApplicationVisibility.dockKey) as? Bool == false {
+            visibility.save(to: preferences)
+        }
+        let policy: NSApplication.ActivationPolicy = visibility.dock ? .regular : .accessory
+        if NSApp.activationPolicy() != policy {
+            let active = NSApp.isActive
+            NSApp.setActivationPolicy(policy)
+            if active { NSApp.activate(ignoringOtherApps: true) }
+        }
     }
 
     /// The isolated E2E window can exercise the real native menu using UI input.
@@ -75,6 +104,7 @@ struct SluiceApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .appInfo) { CheckForUpdatesButton() }
+            CommandGroup(after: .windowArrangement) { DashboardWindowButton() }
             if E2ELaunch.current != nil {
                 CommandMenu("界面检查") {
                     Button("打开菜单栏菜单") { delegate.inspectStatusMenu() }
@@ -82,6 +112,21 @@ struct SluiceApp: App {
                 }
             }
         }
+        Window("Sluice 面板", id: "dashboard") {
+            DashboardView().environmentObject(core).defaultAppStorage(core.preferences)
+        }
+        .defaultSize(width: 1320, height: 820)
+        .windowResizability(.contentMinSize)
+        .windowToolbarStyle(.unified)
+    }
+}
+
+struct DashboardWindowButton: View {
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Button("打开面板", systemImage: "rectangle.split.3x1") {
+            openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true)
+        }.keyboardShortcut("d", modifiers: .command)
     }
 }
 

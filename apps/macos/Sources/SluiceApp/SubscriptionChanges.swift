@@ -13,21 +13,21 @@ enum SubscriptionChanges {
     static func validateName(_ name: String) throws {
         guard !name.isEmpty, name == name.trimmingCharacters(in: .whitespacesAndNewlines),
               !["DIRECT", "REJECT"].contains(name), !["@", "#", ";", "//", "["].contains(where: name.hasPrefix),
-              !name.contains(where: { "|,=\"\r\n".contains($0) }) else { throw APIError(message: "请填写有效的订阅名称，不能包含 |、逗号、等号或换行。") }
+              !name.contains(where: { "|,=\"\r\n".contains($0) }) else { throw APIError(message: "请填写有效的订阅名称，不能包含 |、逗号、等号或换行") }
     }
 
     static func rename(_ old: String, to new: String, in text: String) throws -> String {
         try validateName(new)
         guard old != new else { return text }
         guard let source = SubscriptionSource.all(in: text, statuses: []).first(where: { $0.name == old }) else {
-            throw APIError(message: "订阅已被修改，请刷新后重试。")
+            throw APIError(message: "订阅已被修改，请刷新后重试")
         }
-        guard !ConfigText.names(in: text).contains(new) else { throw APIError(message: "名称「\(new)」已被使用。") }
+        guard !ConfigText.names(in: text).contains(new) else { throw APIError(message: "名称「\(new)」已被使用") }
         let section = source.isLegacy ? "Proxy Group" : "Subscription"
         guard let line = ConfigText.lines(of: section, in: text).first(where: { $0.split(separator: "=", maxSplits: 1).first.map { StructuredConfig.trim(String($0)) } == old }),
               let equal = line.firstIndex(of: "="),
               let renamed = ConfigText.replace(old, in: section, with: new + " " + line[equal...], of: text) else {
-            throw APIError(message: "找不到这个订阅，请刷新后重试。")
+            throw APIError(message: "找不到这个订阅，请刷新后重试")
         }
         var document = StructuredConfig(renamed)
         for entry in document.groups {
