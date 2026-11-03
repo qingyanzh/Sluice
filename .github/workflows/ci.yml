@@ -123,7 +123,7 @@ jobs:
           path: ci-logs
 
   tun:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'tun')
     needs: build
     runs-on: macos-15
     timeout-minutes: 20
