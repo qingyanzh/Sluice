@@ -10,7 +10,7 @@ on:
       suite:
         description: Integration suite to run after the build and security checks
         type: choice
-        options: [all, tun, e2e]
+        options: [all, tun, e2e, network]
         default: all
 
 jobs:
@@ -25,15 +25,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: bash scripts/ci/test_tun_lifecycle.sh
-      - if: github.event_name != 'workflow_dispatch' || inputs.suite != 'tun'
+      - if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'tun' && inputs.suite != 'network')
         run: cargo test
-      - if: github.event_name != 'workflow_dispatch' || inputs.suite != 'tun'
+      - if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'tun' && inputs.suite != 'network')
         run: cargo clippy --all-targets -- -D warnings
       - run: cargo build --release
       - run: python3 scripts/ci/api_security.py target/release/sluice
-      - if: github.event_name != 'workflow_dispatch' || inputs.suite != 'tun'
+      - if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'tun' && inputs.suite != 'network')
         run: cd apps/macos && swift test
-      - if: github.event_name == 'workflow_dispatch' && inputs.suite == 'tun'
+      - if: github.event_name == 'workflow_dispatch' && (inputs.suite == 'tun' || inputs.suite == 'network')
         run: cd apps/macos && swift test --filter 'TakeoverTransitionTests|SystemTests|TakeoverLifecycleTests'
       - uses: actions/upload-artifact@v4
         with:
