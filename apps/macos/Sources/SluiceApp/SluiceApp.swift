@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Network
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -7,6 +8,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarStatusItem?
     private var openMainWindow: (() -> Void)?
     private var visibilityObserver: AnyCancellable?
+    private var wakeObserver: NSObjectProtocol?
+    private var pathMonitor: NWPathMonitor?
+    private var physicalPath: String?
 
     @MainActor
     func installMenuBar(core: Core, openWindow: OpenWindowAction) {
@@ -22,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
         }
         applyVisibility(preferences: core.preferences)
+        observeNetworkChanges()
         guard menuBar == nil else { return }
         menuBar = MenuBarStatusItem(core: core, showDashboard: {
             openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true)
@@ -30,6 +35,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         }
+    }
+
+    @MainActor private func observeNetworkChanges() {
+        guard wakeObserver == nil else { return }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.core?.networkEnvironmentChanged() }
+        }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let physical = path.availableInterfaces
+                .filter { [.wifi, .wiredEthernet, .cellular].contains($0.type) }
+                .map { $0.name }.sorted().joined(separator: ",")
+            let gateways = path.gateways.map { String(describing: $0) }.sorted().joined(separator: ",")
+            let signature = "\(path.status):\(physical):\(gateways)"
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if let previous = self.physicalPath, previous != signature {
+                    self.core?.networkEnvironmentChanged()
+                }
+                self.physicalPath = signature
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "sluice.network-path"))
+        pathMonitor = monitor
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

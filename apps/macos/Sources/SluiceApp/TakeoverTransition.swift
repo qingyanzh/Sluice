@@ -35,14 +35,18 @@ struct TakeoverSnapshot {
 }
 
 @MainActor enum TakeoverTransition {
-    static func run(from before: TakeoverSnapshot, to target: TakeoverMode, using actions: TakeoverActions) async throws {
+    static func run(from before: TakeoverSnapshot, to target: TakeoverMode, forceRestart: Bool = false,
+                    keepCoreOnDisable: Bool = false, using actions: TakeoverActions) async throws {
         if target == .off && !before.running && !before.proxy { return }
-        if target != .off, before.running, before.proxy, before.proxyComplete, before.enhanced == (target == .enhanced) { return }
+        if !forceRestart, target != .off, before.running, before.proxy, before.proxyComplete, before.enhanced == (target == .enhanced) { return }
         actions.progress("正在检查辅助程序…")
         try await actions.prepare()
         let enhanced = target == .enhanced
         let next = target == .off ? before.config : ConfigText.setGeneral("enhanced-mode", enhanced ? "true" : "false", in: before.config)
-        if target != .off {
+        // A restart must work even when the old upstream DNS is unavailable.
+        // Validate before changing the saved configuration; runtime startup checks
+        // an unchanged configuration before the system proxy is re-enabled.
+        if target != .off && next != before.config {
             actions.progress("正在检查配置…")
             try await actions.validate(next)
         }
@@ -52,13 +56,17 @@ struct TakeoverSnapshot {
         do {
             if target == .off {
                 actions.progress("正在关闭代理…")
-                proxyTouched = true
-                try await actions.proxy(false)
-                coreTouched = before.running
-                try await actions.stop()
+                if before.proxy {
+                    proxyTouched = true
+                    try await actions.proxy(false)
+                }
+                if !keepCoreOnDisable {
+                    coreTouched = before.running
+                    try await actions.stop()
+                }
                 return
             }
-            let restart = before.running && before.enhanced != enhanced
+            let restart = before.running && (before.enhanced != enhanced || forceRestart)
             if restart {
                 actions.progress("正在切换代理模式…")
                 // Release proxy clients before their listeners disappear. Restore
@@ -69,6 +77,12 @@ struct TakeoverSnapshot {
                 }
                 coreTouched = true
                 try await actions.stop()
+            }
+            if !before.running && before.proxy {
+                // An orphaned system proxy must stop sending traffic to a dead
+                // listener while the replacement core starts.
+                proxyTouched = true
+                try await actions.proxy(false)
             }
             if next != before.config { try actions.save(next, before.config); configSaved = true }
             if !before.running || restart {

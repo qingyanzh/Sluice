@@ -91,10 +91,13 @@ enum SystemProxy {
     static func status(http: String?, socks: String?, coreRunning: Bool) async -> Status {
         let (code, out) = await runTool("/usr/sbin/scutil", ["--proxy"], timeout: 2)
         guard code == 0 else { return Status(isAvailable: false) }
+        let initial = parseStatus(out, http: http, socks: socks)
+        guard !coreRunning, initial.hasSluiceProxy else { return initial }
         var listenerOutput: [Int: String] = [:]
-        if !coreRunning {
-            let ports = Set([split(http ?? defaultHTTP)?.1, split(socks ?? defaultSOCKS)?.1].compactMap { $0 })
-            for port in ports { listenerOutput[port] = await ListenConflict.output(port: port) }
+        let ports = Set([split(http ?? defaultHTTP)?.1, split(socks ?? defaultSOCKS)?.1].compactMap { $0 })
+        await withTaskGroup(of: (Int, String).self) { group in
+            for port in ports { group.addTask { (port, await ListenConflict.output(port: port)) } }
+            for await (port, output) in group { listenerOutput[port] = output }
         }
         return parseStatus(out, http: http, socks: socks, coreRunning: coreRunning, listenerOutput: listenerOutput)
     }

@@ -327,6 +327,9 @@ final class Core: ObservableObject {
     private var logOffset: UInt64 = 0
     private var stopping = false
     private var pollTask: Task<Void, Never>?
+    private var networkRecoveryTask: Task<Void, Never>?
+    private var lastNetworkChangeAt = Date.distantPast
+    private var lastNetworkRecoveryAt = Date.distantPast
     private var eventTask: Task<Void, Never>?
     private var eventRefreshTask: Task<Void, Never>?
     private var monitoringID = UUID()
@@ -444,7 +447,11 @@ final class Core: ObservableObject {
 
     /// Reconcile an orphan before reporting stopped or launching another process.
     private func reconcileExistingCore() async {
-        defer { discovering = false; startIfAutoStart() }
+        defer {
+            discovering = false
+            startIfAutoStart()
+            if !autoStart && !isActive { networkEnvironmentChanged() }
+        }
         let helperPID = (try? await HelperClient.status()) ?? 0
         if helperPID > 0 {
             rootPID = helperPID
@@ -818,6 +825,7 @@ final class Core: ObservableObject {
             }
         }
         refreshSystemProxy()
+        if !wasStopping { networkEnvironmentChanged() }
     }
 
     private func resetStats() {
@@ -2123,7 +2131,8 @@ final class Core: ObservableObject {
 
     /// A single transaction owns configuration, process lifetime and proxy state.
     /// Views reflect confirmed runtime state rather than the config being edited.
-    func changeTakeover(to target: TakeoverMode, actions injected: TakeoverActions? = nil, system injectedSystem: TakeoverSystem? = nil) async -> String? {
+    func changeTakeover(to target: TakeoverMode, forceRestart: Bool = false, keepCoreOnDisable: Bool = false,
+                        actions injected: TakeoverActions? = nil, system injectedSystem: TakeoverSystem? = nil) async -> String? {
         guard attachment == nil else { return "界面预览模式不能修改本机代理" }
         guard canToggleTakeover else { return "正在切换代理模式，请稍后再试" }
         cancelAutomaticLatencyTests()
@@ -2166,7 +2175,8 @@ final class Core: ObservableObject {
             proxy: { on in try await self.writeSystemProxy(on, using: system) },
             progress: { self.takeoverProgress = $0 })
         do {
-            try await TakeoverTransition.run(from: before, to: target, using: actions)
+            try await TakeoverTransition.run(from: before, to: target, forceRestart: forceRestart,
+                                             keepCoreOnDisable: keepCoreOnDisable, using: actions)
             lastActionError = nil
             if target != .off { preferences.set(target.rawValue, forKey: "takeover.lastMode") }
             return nil
@@ -2382,7 +2392,47 @@ final class Core: ObservableObject {
 
     func setSystemProxy(_ on: Bool) {
         let target: TakeoverMode = on ? (enhancedModeOn ? .enhanced : .system) : .off
-        Task { _ = await changeTakeover(to: target) }
+        let keepCore = !on && isActive && !(runningSummary ?? summary).enhancedMode
+        Task { _ = await changeTakeover(to: target, keepCoreOnDisable: keepCore) }
+    }
+
+    /// A TUN core pins its physical interface and upstream DNS at startup. After
+    /// sleep or a physical path change, restart it once the network has settled.
+    /// A stale system proxy with no core is also recovered so it cannot strand the Mac.
+    func networkEnvironmentChanged() {
+        guard attachment == nil else { return }
+        lastNetworkChangeAt = Date()
+        guard networkRecoveryTask == nil else { return }
+        networkRecoveryTask = Task {
+            defer { networkRecoveryTask = nil }
+            // Debounce wake and physical-path notifications to avoid starting on
+            // a half-configured Wi-Fi/DHCP state.
+            while Date().timeIntervalSince(lastNetworkChangeAt) < 3 {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            }
+            var waits = 0
+            while !canToggleTakeover && waits < 60 {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                waits += 1
+            }
+            guard canToggleTakeover, !Task.isCancelled else { return }
+            let config = isActive ? (runningSummary ?? summary) : summary
+            let status = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: state == .running)
+            guard status.isAvailable, status.hasSluiceProxy, !Task.isCancelled else { return }
+            if isActive, config.enhancedMode {
+                guard Date().timeIntervalSince(lastNetworkRecoveryAt) >= 10 else { return }
+                lastNetworkRecoveryAt = Date()
+                appendLog(level: "APP", message: "network changed; restarting enhanced mode to refresh egress and DNS")
+                _ = await changeTakeover(to: .enhanced, forceRestart: true)
+            } else if !isActive || state != .running {
+                guard Date().timeIntervalSince(lastNetworkRecoveryAt) >= 10 else { return }
+                lastNetworkRecoveryAt = Date()
+                let last = preferences.string(forKey: "takeover.lastMode").flatMap(TakeoverMode.init(rawValue:))
+                let target: TakeoverMode = last == .enhanced || (last == nil && config.enhancedMode) ? .enhanced : .system
+                appendLog(level: "APP", message: "network changed; restarting stopped core with an active system proxy")
+                _ = await changeTakeover(to: target)
+            }
+        }
     }
 
     private func writeSystemProxy(_ on: Bool, using system: TakeoverSystem) async throws {
@@ -2390,12 +2440,6 @@ final class Core: ObservableObject {
         let http = SystemProxy.split(config.httpListen)
         let socks = SystemProxy.split(config.socksListen)
         guard !on || http != nil || socks != nil else { throw APIError(message: "配置中没有 http-listen 或 socks5-listen") }
-        let current = await system.status(config.httpListen, config.socksListen, state == .running)
-        guard current.isAvailable else { throw APIError(message: "无法读取系统代理状态，请稍后重试") }
-        if on ? current.isSluice : !current.hasSluiceProxy {
-            systemProxyOn = current.hasSluiceProxy; otherSystemProxy = current.otherProxy
-            return
-        }
         try await system.set(on, http, socks)
         var confirmed = await system.status(config.httpListen, config.socksListen, state == .running)
         let deadline = ContinuousClock.now + .seconds(2)

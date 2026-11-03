@@ -24,7 +24,7 @@ import XCTest
     func testOpeningSystemProxyStartsOnceThenAppliesProxy() async throws {
         let f = Fixture(normal)
         try await TakeoverTransition.run(from: .init(config: normal, running: false, enhanced: false, proxy: false), to: .system, using: f.actions)
-        XCTAssertEqual(f.events, ["prepare", "validate", "start", "proxy-on"])
+        XCTAssertEqual(f.events, ["prepare", "start", "proxy-on"])
     }
     func testOpeningEnhancedModeStartsOnceAndIncludesSystemProxy() async throws {
         let f = Fixture(normal)
@@ -45,6 +45,16 @@ import XCTest
         let f = Fixture(normal)
         try await TakeoverTransition.run(from: .init(config: normal, running: true, enhanced: true, proxy: true), to: .off, using: f.actions)
         XCTAssertEqual(f.events, ["prepare", "proxy-off", "stop"])
+    }
+    func testSystemProxyToggleKeepsNormalCoreWarm() async throws {
+        let f = Fixture(normal)
+        try await TakeoverTransition.run(from: .init(config: normal, running: true, enhanced: false, proxy: true),
+                                         to: .off, keepCoreOnDisable: true, using: f.actions)
+        XCTAssertEqual(f.events, ["prepare", "proxy-off"])
+        f.events.removeAll()
+        try await TakeoverTransition.run(from: .init(config: normal, running: true, enhanced: false, proxy: false),
+                                         to: .system, using: f.actions)
+        XCTAssertEqual(f.events, ["prepare", "proxy-on"])
     }
     func testHelperAndValidationFailuresDoNotTouchWorkingMode() async {
         for failure in ["prepare", "validate"] {
@@ -98,7 +108,7 @@ import XCTest
             try await TakeoverTransition.run(from: .init(config: normal, running: false, enhanced: false, proxy: false), to: .system, using: f.actions)
             XCTFail("Expected proxy failure")
         } catch { XCTAssertTrue(error.localizedDescription.contains("恢复未完成")) }
-        XCTAssertEqual(f.events, ["prepare", "validate", "start", "proxy-on", "proxy-off", "proxy-off"])
+        XCTAssertEqual(f.events, ["prepare", "start", "proxy-on", "proxy-off", "proxy-off"])
         XCTAssertFalse(f.events.contains("stop"), "Keep the listener alive if proxy cleanup cannot be confirmed")
     }
     func testAlreadyActiveModeDoesNotValidateRestartOrRewriteNetworkSettings() async throws {
@@ -108,6 +118,29 @@ import XCTest
                                              to: enhanced ? .enhanced : .system, using: f.actions)
             XCTAssertTrue(f.events.isEmpty)
         }
+    }
+    func testWakeRecoveryRestartsEnhancedCoreWithoutNetworkDependentValidation() async throws {
+        let enhanced = ConfigText.setGeneral("enhanced-mode", "true", in: normal)
+        let f = Fixture(enhanced)
+        try await TakeoverTransition.run(from: .init(config: enhanced, running: true, enhanced: true, proxy: true),
+                                         to: .enhanced, forceRestart: true, using: f.actions)
+        XCTAssertEqual(f.events, ["prepare", "proxy-off", "stop", "start", "proxy-on"])
+    }
+    func testStaleProxyIsReleasedBeforeRestartingStoppedCore() async throws {
+        let f = Fixture(normal)
+        try await TakeoverTransition.run(from: .init(config: normal, running: false, enhanced: false, proxy: true),
+                                         to: .system, using: f.actions)
+        XCTAssertEqual(f.events, ["prepare", "proxy-off", "start", "proxy-on"])
+    }
+    func testFailedStaleProxyRecoveryLeavesNetworkProxyOff() async {
+        let f = Fixture(normal); f.failures["start"] = 1
+        do {
+            try await TakeoverTransition.run(from: .init(config: normal, running: false, enhanced: false, proxy: true),
+                                             to: .system, using: f.actions)
+            XCTFail("Expected startup failure")
+        } catch {}
+        XCTAssertEqual(f.events, ["prepare", "proxy-off", "start", "proxy-off", "stop"])
+        XCTAssertFalse(f.events.contains("proxy-on"))
     }
     func testFailureToReleaseProxyDoesNotStopTheWorkingCore() async {
         let f = Fixture(normal); f.failures["proxy-off"] = 1
@@ -124,7 +157,7 @@ import XCTest
         let f = Fixture(normal)
         try await TakeoverTransition.run(from: .init(config: normal, running: true, enhanced: false, proxy: true, proxyComplete: false),
                                          to: .system, using: f.actions)
-        XCTAssertEqual(f.events, ["prepare", "validate", "proxy-on"])
+        XCTAssertEqual(f.events, ["prepare", "proxy-on"])
     }
     func testStopFailureDoesNotStartOverTheStillRunningCoreOrReenableProxy() async {
         let f = Fixture(normal); f.failures["stop"] = 2

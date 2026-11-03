@@ -72,6 +72,19 @@ final class TakeoverLifecycleTests: XCTestCase {
             XCTAssertTrue(core.systemProxyOn)
             XCTAssertTrue(core.isActive)
             XCTAssertFalse(core.enhancedModeOn)
+            if toggles.count == 1 {
+                let pid = try await APIClient(port: apiPort).status().pid
+                let pauseError = await core.changeTakeover(to: .off, keepCoreOnDisable: true, system: system)
+                XCTAssertNil(pauseError)
+                XCTAssertFalse(core.systemProxyOn)
+                XCTAssertEqual(core.state, .running)
+                let pausedPID = try await APIClient(port: apiPort).status().pid
+                XCTAssertEqual(pausedPID, pid)
+                let resumeError = await core.changeTakeover(to: .system, system: system)
+                XCTAssertNil(resumeError)
+                let resumedPID = try await APIClient(port: apiPort).status().pid
+                XCTAssertEqual(resumedPID, pid)
+            }
             let menuGroup = PolicyGroup(group: "Preview", type: "select", selected: "DIRECT", options: [GroupOption(name: "DIRECT", latencyMs: 17)])
             core.updateGroups([menuGroup])
             core.recordMeasurement(NodeTestResult(node: "DIRECT", outbound: "DIRECT", ok: true, connectMs: 1, latencyMs: 17, status: 204, error: nil), for: "DIRECT")
@@ -87,6 +100,6 @@ final class TakeoverLifecycleTests: XCTestCase {
             XCTAssertTrue(MenuPolicyPresentation.dimsIcon(enabled: true, systemProxy: core.systemProxyOn, enhanced: core.enhancedModeOn))
             do { _ = try await APIClient(port: apiPort).status(); XCTFail("Stopped core must release its API port") } catch {}
         }
-        XCTAssertEqual(toggles, [true, false, true, false])
+        XCTAssertEqual(toggles, [true, false, true, false, true, false])
     }
 }
