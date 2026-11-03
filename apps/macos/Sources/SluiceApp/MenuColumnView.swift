@@ -2,7 +2,7 @@ import AppKit
 
 enum MenuModeBadge: String {
     case direct = "D", global = "G", rule = "R"
-    static let size = NSSize(width: 28, height: 20)
+    static let size = NSSize(width: 26, height: 18)
 
     init(mode: String) {
         switch mode { case "direct": self = .direct; case "global": self = .global; default: self = .rule }
@@ -12,7 +12,7 @@ enum MenuModeBadge: String {
         // The brand sapphire, softened so the white initial stays crisp in light and dark menus.
         let fill = MenuPalette.mode
         let border = MenuPalette.mode.blended(withFraction: 0.18, of: .black) ?? MenuPalette.mode
-        let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
+        let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 4.5, yRadius: 4.5)
         fill.setFill(); shape.fill()
         border.setStroke(); shape.lineWidth = 0.7; shape.stroke()
         let glyph = NSAttributedString(string: rawValue, attributes: [
