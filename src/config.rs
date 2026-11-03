@@ -29,6 +29,10 @@ pub struct General {
     pub encrypted_dns_follow_outbound_mode: bool,
     /// `ip:port` or `*:port` destinations whose DNS queries the TUN answers itself.
     pub hijack_dns: Vec<String>,
+    /// More-specific destinations captured even when the physical interface has
+    /// a local route; or bypassed over the physical gateway, respectively.
+    pub tun_included_routes: Vec<String>,
+    pub tun_excluded_routes: Vec<String>,
     pub rule_set_update_interval: Option<u64>,
 }
 
@@ -391,14 +395,16 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
                 (None, None) => None,
             },
         },
-        "trojan" => ProxyDef::Trojan {
+        "trojan" => { let _ = take("tls"); ProxyDef::Trojan {
             server,
             port,
             password: take("password").ok_or_else(|| anyhow!("trojan needs password"))?,
+            // Trojan always uses TLS; accept the common explicit flag for
+            // round trips with imported configurations.
             sni: take("sni"),
             skip_cert_verify: matches!(take("skip-cert-verify").as_deref(), Some("true" | "1")),
             layer: layer.clone(),
-        },
+        } },
         "anytls" => ProxyDef::AnyTls {
             server, port,
             password: take("password").ok_or_else(|| anyhow!("anytls needs password"))?,
@@ -412,7 +418,7 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
         "vless" => ProxyDef::Vless {
             server,
             port,
-            uuid: take("uuid").or_else(|| take("username")).ok_or_else(|| anyhow!("vless needs uuid"))?,
+            uuid: { let preferred = take("uuid"); let alias = take("username"); preferred.or(alias).ok_or_else(|| anyhow!("vless needs uuid"))? },
             tls: matches!(take("tls").as_deref(), Some("true" | "1")),
             sni: take("sni"),
             skip_cert_verify: matches!(take("skip-cert-verify").as_deref(), Some("true" | "1")),
@@ -424,7 +430,7 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
         "vmess" => ProxyDef::Vmess {
             server,
             port,
-            uuid: take("username").or_else(|| take("uuid")).ok_or_else(|| anyhow!("vmess needs username (the uuid)"))?,
+            uuid: { let preferred = take("username"); let alias = take("uuid"); preferred.or(alias).ok_or_else(|| anyhow!("vmess needs username (the uuid)"))? },
             method: take("encrypt-method").unwrap_or_else(|| "auto".to_string()),
             alter_id: take("alter-id").map_or(Ok(0), |a| a.parse().map_err(|_| anyhow!("bad alter-id {a:?}")))?,
             tls: matches!(take("tls").as_deref(), Some("true" | "1")),
@@ -432,7 +438,12 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
             skip_cert_verify: matches!(take("skip-cert-verify").as_deref(), Some("true" | "1")),
             layer: layer.clone(),
         },
-        "hysteria2" | "hy2" => ProxyDef::Hysteria2 {
+        "hysteria2" | "hy2" => {
+            let preferred_ports = take("port-hopping");
+            let alias_ports = take("ports");
+            let preferred_interval = take("port-hopping-interval");
+            let alias_interval = take("hop-interval");
+            ProxyDef::Hysteria2 {
             server,
             port,
             password: take("password").ok_or_else(|| anyhow!("hysteria2 needs password"))?,
@@ -443,20 +454,25 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
                 Some("salamander") => Some(take("obfs-password").ok_or_else(|| anyhow!("obfs=salamander needs obfs-password"))?),
                 Some(other) => bail!("unsupported hysteria2 obfs {other:?} (supported: salamander)"),
             },
-            ports: match take("port-hopping").or_else(|| take("ports")) {
+            ports: match preferred_ports.or(alias_ports) {
                 Some(p) => {
                     crate::udphop::parse_ports(&p)?;
                     Some(p.replace(';', ","))
                 }
                 None => None,
             },
-            hop_interval: match take("port-hopping-interval").or_else(|| take("hop-interval")) {
+            hop_interval: match preferred_interval.or(alias_interval) {
                 Some(i) => Some(i.trim_end_matches('s').parse().map_err(|_| anyhow!("bad port-hopping-interval {i:?}"))?),
                 None => None,
             },
-        },
+        }},
         other => bail!("unsupported proxy type {other:?} (supported: socks5, http, https, ss, trojan, anytls, vless, vmess, hysteria2)"),
     };
+    if !params.is_empty() {
+        let mut unknown: Vec<_> = params.keys().map(String::as_str).collect();
+        unknown.sort_unstable();
+        bail!("unsupported proxy parameter(s): {}", unknown.join(", "));
+    }
     Ok((name.to_string(), def))
 }
 
@@ -502,6 +518,11 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
     if let Some(re) = params.get("policy-regex-filter") {
         regex::Regex::new(re).map_err(|e| anyhow!("bad policy-regex-filter: {e}"))?;
     }
+    let supported = ["policy-path", "use", "node-filter", "user-agent", "policy-regex-filter",
+        "url", "interval", "update-interval", "import-groups", "tolerance"];
+    let mut unknown: Vec<_> = params.keys().filter(|key| !supported.contains(&key.as_str())).map(String::as_str).collect();
+    unknown.sort_unstable();
+    if !unknown.is_empty() { bail!("unsupported group parameter(s): {}", unknown.join(", ")); }
     Ok(GroupDef {
         name: name.to_string(),
         kind,
@@ -533,9 +554,14 @@ impl Config {
             }
             if line.starts_with('[') && line.ends_with(']') {
                 section = line[1..line.len() - 1].trim().to_string();
+                if !matches!(section.as_str(), "General" | "Proxy" | "Proxy Group" | "Subscription" |
+                    "Host" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite") {
+                    bail!("line {}: unsupported section [{}]", i + 1, section);
+                }
                 continue;
             }
-            let ctx = || format!("line {}: {}", i + 1, line);
+            // Never echo a whole config line: proxy credentials may be present.
+            let ctx = || format!("line {}", i + 1);
             match section.as_str() {
                 "General" => {
                     let (k, v) = split_kv(line).with_context(ctx)?;
@@ -561,7 +587,9 @@ impl Config {
                         "encrypted-dns-server" => g.encrypted_dns_server = list(v),
                         "encrypted-dns-follow-outbound-mode" => g.encrypted_dns_follow_outbound_mode = matches!(v, "true" | "1"),
                         "hijack-dns" => g.hijack_dns = list(v),
-                        _ => {} // unknown keys are tolerated for compatibility
+                        "tun-included-routes" => g.tun_included_routes = list(v),
+                        "tun-excluded-routes" => g.tun_excluded_routes = list(v),
+                        _ => bail!("line {}: unsupported [General] option {k:?}", i + 1),
                     }
                 }
                 "Proxy" => cfg.proxies.push(parse_proxy(line).with_context(ctx)?),
@@ -591,9 +619,11 @@ impl Config {
                 "URL Rewrite" => cfg.rewrites.url.push(crate::rewrite::UrlRewrite::parse(line).with_context(ctx)?),
                 "Header Rewrite" => cfg.rewrites.header.push(crate::rewrite::HeaderRewrite::parse(line).with_context(ctx)?),
                 "Body Rewrite" => cfg.rewrites.body.push(crate::rewrite::BodyRewrite::parse(line).with_context(ctx)?),
-                _ => {}
+                _ => bail!("line {}: entry outside a section", i + 1),
             }
         }
+        crate::sysnet::RoutePlan::new(cfg.general.fake_ip_range.as_deref().unwrap_or("198.18.0.0/15"),
+            &cfg.general.tun_included_routes, &cfg.general.tun_excluded_routes)?;
         Ok(cfg)
     }
 }
@@ -885,12 +915,11 @@ mod tests {
     }
 
     #[test]
-    fn general_settings_comments_unknown_sections_and_hosts() {
+    fn general_settings_comments_and_hosts() {
         let cfg = Config::parse(r#"
 # comment
 ; comment
 // comment
-ignored before a section
 [ General ]
 http-listen = 8080
 socks5-listen = [::1]:1080
@@ -906,9 +935,6 @@ dns-server = system, 1.1.1.1, , 8.8.8.8
 encrypted-dns-server = https://dns.example/query, , tls://dns.example
 encrypted-dns-follow-outbound-mode = 1
 hijack-dns = *:53, , 8.8.8.8:53
-future-option = tolerated
-[Unknown]
-this is ignored
 [Host]
 example.com = 1.2.3.4, ::1
 *.lan = server:192.168.1.1
@@ -922,6 +948,7 @@ example.com = 1.2.3.4, ::1
             dns_server: vec!["1.1.1.1".into(), "8.8.8.8".into()],
             encrypted_dns_server: vec!["https://dns.example/query".into(), "tls://dns.example".into()],
             encrypted_dns_follow_outbound_mode: true, hijack_dns: vec!["*:53".into(), "8.8.8.8:53".into()],
+            tun_included_routes: Vec::new(), tun_excluded_routes: Vec::new(),
             rule_set_update_interval: Some(3600),
         };
         assert_eq!(format!("{:?}", cfg.general), format!("{expected:?}"));
@@ -944,6 +971,22 @@ example.com = 1.2.3.4, ::1
             let message = format!("{err:#}");
             assert!(message.contains("line 2"), "{message}");
             assert!(message.contains(reason), "{message}");
+        }
+    }
+
+    #[test]
+    fn unsupported_surge_settings_are_rejected_instead_of_silently_ignored() {
+        for (text, reason) in [
+            ("[General]\nalways-real-ip = *.example.com\n", "line 2: unsupported [General] option"),
+            ("[Script]\nscript = type=cron\n", "line 1: unsupported section [Script]"),
+            ("[Map Local]\n^https://example.com data-type=text\n", "line 1: unsupported section [Map Local]"),
+            ("[Proxy]\nP = trojan, host, 443, password=x, unsupported=secret\n", "unsupported proxy parameter(s): unsupported"),
+            ("[Proxy Group]\nG = select, DIRECT, icon-url=https://example.com/icon\n", "unsupported group parameter(s): icon-url"),
+            ("outside = section\n", "line 1: entry outside a section"),
+        ] {
+            let error = format!("{:#}", Config::parse(text).unwrap_err());
+            assert!(error.contains(reason), "{error}");
+            assert!(!error.contains("secret"), "configuration errors must not print credentials");
         }
     }
 
