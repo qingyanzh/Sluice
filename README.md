@@ -13,24 +13,25 @@ cargo build --release
 
 Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253` (SOCKS5).
 
-## M1 features
+## Current features
 
 - Inbound: HTTP proxy (CONNECT and plain HTTP), SOCKS5 (CONNECT and UDP ASSOCIATE, no auth)
-- Outbound: DIRECT, REJECT, Shadowsocks AEAD (aes-128-gcm, aes-256-gcm, chacha20-ietf-poly1305), Trojan, VLESS (TCP, optional TLS or REALITY: `reality-public-key=…, reality-short-id=…, sni=<site it impersonates>`), VMess AEAD (alterId 0; auto / aes-128-gcm / chacha20-poly1305; optional TLS), Hysteria2 (one shared QUIC connection per server; optional Salamander obfuscation: `obfs=salamander, obfs-password=…`)
-- Transports for VMess / VLESS / Trojan: TCP, TLS, WebSocket (`ws=true, ws-path=/path, ws-headers=Host:cdn.example.com`), WebSocket over TLS, gRPC (`grpc=true, grpc-service-name=…`; Xray "gun")
+- Outbound: DIRECT, REJECT, SOCKS5/SOCKS5-TLS, HTTP/HTTPS CONNECT, Shadowsocks, Trojan, AnyTLS, VLESS (including REALITY and Vision), VMess (AEAD and legacy), and Hysteria2 (including Salamander and port hopping). Exact parameters and supported combinations are defined in `src/config.rs`.
+- Transports for VMess / VLESS / Trojan: TCP, TLS, WebSocket, HTTP Upgrade, gRPC, and XHTTP. Shadowsocks supports built-in obfuscation and selected SIP003 plugins.
 - UDP over supported outbounds:
   - DIRECT
   - Shadowsocks (per-packet AEAD)
   - VMess (one packet per chunk)
   - VLESS (length-prefixed)
   - Trojan (UDP ASSOCIATE framing)
+  - AnyTLS (UoT v2)
   - Hysteria2 (QUIC datagrams, with fragmentation)
 - Rules: DOMAIN, DOMAIN-SUFFIX, DOMAIN-KEYWORD, GEOSITE (e.g. `GEOSITE,category-ads-all,REJECT`, native geosite.dat with attributes and negation; downloads/caches the MetaCubeX database by default, or set `geosite-db` to a local file/URL), IP-CIDR / IP-CIDR6 (`no-resolve`), GEOIP (needs `geoip-db`), FINAL
 - More rules: PROCESS-NAME (owning process of the client socket, via libproc; in TUN mode other users' processes need root), DST-PORT (`443`, `8000-9000`, `>1024`), IN-PORT, SRC-IP, PROTOCOL (TCP/UDP/HTTP/HTTPS/QUIC), URL-REGEX (full URL for plain HTTP through the HTTP inbound, `https://host/` for CONNECT), IP-ASN (needs `asn-db`, e.g. GeoLite2-ASN.mmdb), and logical `AND,((DOMAIN,a.com),(DST-PORT,443)),Proxy` / `OR` / `NOT`. All of these also work inside RULE-SET files
 - `GET /v1/connections` lists recent routing decisions (with `process` when a PROCESS-NAME rule looked it up); `/v1/route` accepts `process=`, `src=` and `proto=`
 - `GET /v1/connections/active` lists live TCP connections and routed UDP/QUIC flows, including per-flow bytes and rates; closing a flow through the API ends it.
 - Rule sets: `RULE-SET,<url|file>,Policy` (Surge rule lists) and `DOMAIN-SET,<url|file>,Policy` (domain lists, `.example.com` = with subdomains; Clash `payload:` lists also accepted). Remote lists are cached in `~/Library/Caches/Sluice` and refreshed every `rule-set-update-interval` seconds (default 86400).
-- Subscriptions: `Group = select, policy-path=<url|file>, policy-regex-filter=<regex>, update-interval=86400` imports nodes from share links (`ss://`, `vmess://`, `vless://`, `trojan://`, `hysteria2://`, plain or base64), Surge proxy lines, or Clash / Mihomo YAML (`proxies:`). Links needing unsupported features (XTLS-Vision flow, Hysteria2 port hopping) are skipped and reported. Groups sharing a URL share its nodes.
+- Subscriptions: `Group = select, policy-path=<url|file>, policy-regex-filter=<regex>, update-interval=86400` imports supported share links (including `anytls://`), Surge proxy lines, or Clash / Mihomo YAML (`proxies:`). Unsupported entries are skipped and reported; Vision and Hysteria2 port hopping are supported when their parameters are valid. Groups sharing a URL share its nodes.
 - Independent subscription sources: `[Subscription]` entries such as `Airport = policy-path="https://example.com/sub"`. Groups can flatten multiple sources with `use=Airport-A|Airport-B`, optionally filter dynamic nodes with `node-filter="HK|JP"`, or pin individual nodes by source-scoped references such as `@Airport-A/HK`. `sluice nodes <config>` lists references without credentials. Existing `policy-path` groups remain supported and can also be used as sources. Removed pinned nodes are skipped; empty groups reject traffic.
 - Subscriptions import nodes plus usage and expiry (`subscription-userinfo`) only. Groups are written by the user and may mix nodes from any source. `import-groups=true` on a source still imports its Surge `[Proxy Group]` / Clash `proxy-groups` under source-scoped names, for older profiles. Each update records added and removed nodes (`change` in `GET /v1/subscriptions`); `POST /v1/subscriptions/update` downloads every source now, and the app notifies on changes. Adding a node source leaves the profile's rules, listeners and DNS intact. `sluice catalog <config>` inspects nodes/groups with no listeners, and `sluice probe <config> <node> [url]` measures one outbound without starting proxy/TUN services. Profile switches restore the target profile's own saved choices rather than carrying choices between identically named groups.
 - The policy page folds groups by profile and subscription source, with read-only previews for inactive profiles, default egress chains and rule/group references. Create a group using multiple sources, copy an imported group into an owned group, set a default or attach a domain/process rule. Independent profile import copies supported upstream rules as an editable snapshot and keeps device settings for converted Surge/Clash input; native Sluice profiles retain their own settings. Importing does not activate the profile.
@@ -40,7 +41,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
   - `url-test`: lowest latency, with `tolerance` to avoid flapping
   - `fallback`: first healthy option in order
   - `load-balance`: random among healthy options per connection
-  - Referenced automatic groups probe `url` (default `http://www.gstatic.com/generate_204`) every `interval` seconds through each option; background checks follow routing mode and selected manual branches. Manual testing remains available for all groups.
+  - Referenced automatic groups probe `url` (default `https://www.gstatic.com/generate_204`) every `interval` seconds through each option; background checks follow routing mode and selected manual branches. Manual testing remains available for all groups.
 - Control API (`api-listen`):
   - Listens only on loopback. `POST`, `PUT`, and `DELETE` require `Authorization: Bearer <token>`.
     The core rotates the 0600 token at each start in `~/Library/Application Support/Sluice/api-token-<port>`;
@@ -84,11 +85,14 @@ plain HTTP. Each decrypted request is routed separately, so URL-REGEX rules see 
 
 ## macOS app
 
-`scripts/build-app.sh` builds `dist/Sluice.app`, a SwiftUI app with the core embedded. It runs the
-core as a child process and controls it through the control API, so the config needs `api-listen`.
+`scripts/build-app.sh` builds `dist/Sluice.app`, a SwiftUI app with the core embedded. Normal mode
+runs the core as a child process; enhanced mode uses a privileged helper. The app controls both
+through the loopback control API, so the config needs `api-listen`.
 
-- **Overview**: start, stop and restart Sluice, reload the config, turn the system proxy on or off
-  (asks for an administrator password), and see listen addresses.
+- **Overview**: start, stop and restart Sluice, reload the config, switch the system proxy and
+  enhanced mode, and see listen addresses. The switches use the same installed helper and remain
+  clickable while a previous switch is completing. First helper installation or approval requires
+  a one-time macOS authorization.
 - **Policies**: switch `select` groups, see latency, and run health checks.
 - **Nodes**: add a node from a share link or proxy line, or add a subscription (URL plus an
   optional name filter). New nodes and subscriptions join the group FINAL points at.
@@ -97,8 +101,9 @@ core as a child process and controls it through the control API, so the config n
 - **Config**: edit the file. Changes are validated with `sluice check` before saving, then applied
   by hot reload.
 - **Menu bar**: status, start and stop, group selection, and the system proxy toggle.
-- **Enhanced mode**: if the config sets `enhanced-mode = true`, the app starts the core as root
-  after a standard administrator prompt and follows its log in `~/Library/Logs/Sluice`.
+- **Enhanced mode**: the app runs the core as root through the approved helper and follows its
+  log in `~/Library/Logs/Sluice`. It creates a utun and changes routes and DNS; it is not packaged
+  as a Network Extension. See [helper setup](docs/helper.md).
 
 The default config lives in `~/Library/Application Support/Sluice/sluice.conf`, and is created on
 first launch.
@@ -141,7 +146,8 @@ TCP, UDP, fake-IP DNS, rules, and cleanup.
 
 If the Mac has an IPv6 default route, IPv6 is captured as well (`::/1` and `8000::/1`). Fake-IP DNS still answers AAAA queries empty, so domain names use IPv4, while apps that connect to IPv6 addresses directly go through Sluice instead of around it.
 
-Not yet: TUIC, WireGuard, and Network Extension packaging.
+Not yet: TUIC, WireGuard, and Network Extension packaging. See the
+[Surge feature comparison](docs/surge-comparison.md) for other known gaps and compatibility limits.
 
 ## IPv6 and ordered proxy chains
 
