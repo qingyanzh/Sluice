@@ -1,5 +1,77 @@
 import SwiftUI
 
+private struct OutboundPathFlowLayout: Layout {
+    var spacing: CGFloat = 6
+    private let maximumItemWidth: CGFloat = 300
+
+    private func measurements(_ subviews: Subviews, width: CGFloat) -> (sizes: [CGSize], positions: [CGPoint], height: CGFloat) {
+        var sizes: [CGSize] = []
+        var positions: [CGPoint] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let ideal = subview.sizeThatFits(.unspecified)
+            let itemWidth = min(max(1, width), maximumItemWidth, ideal.width)
+            let size = subview.sizeThatFits(ProposedViewSize(width: itemWidth, height: nil))
+            if x > 0 && x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            positions.append(CGPoint(x: x, y: y))
+            sizes.append(size)
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return (sizes, positions, y + rowHeight)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = max(1, proposal.width ?? subviews.reduce(0) { $0 + $1.sizeThatFits(.unspecified).width + spacing })
+        return CGSize(width: width, height: measurements(subviews, width: width).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let layout = measurements(subviews, width: max(1, bounds.width))
+        for (index, subview) in subviews.enumerated() {
+            subview.place(at: CGPoint(x: bounds.minX + layout.positions[index].x, y: bounds.minY + layout.positions[index].y),
+                          anchor: .topLeading,
+                          proposal: ProposedViewSize(width: layout.sizes[index].width, height: layout.sizes[index].height))
+        }
+    }
+}
+
+private struct GlobalOutboundRowLayout: Layout {
+    var spacing: CGFloat = 16
+
+    private func layout(width: CGFloat, subviews: Subviews) -> (pickerWidth: CGFloat, pathWidth: CGFloat, pickerHeight: CGFloat, pathHeight: CGFloat, stacked: Bool) {
+        let stacked = width < 680
+        let pickerWidth = min(490, stacked ? width : max(260, width * 0.38))
+        let pathWidth = stacked ? width : max(1, width - pickerWidth - spacing)
+        let pickerHeight = subviews[0].sizeThatFits(ProposedViewSize(width: pickerWidth, height: nil)).height
+        let pathHeight = subviews[1].sizeThatFits(ProposedViewSize(width: pathWidth, height: nil)).height
+        return (pickerWidth, pathWidth, pickerHeight, pathHeight, stacked)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 800
+        let values = layout(width: width, subviews: subviews)
+        let height = values.stacked ? values.pickerHeight + spacing + values.pathHeight : max(values.pickerHeight, values.pathHeight)
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let values = layout(width: bounds.width, subviews: subviews)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: values.pickerWidth, height: values.pickerHeight))
+        let pathY = bounds.minY + (values.stacked ? values.pickerHeight + spacing : 0)
+        let pathX = bounds.minX + (values.stacked ? 0 : values.pickerWidth + spacing)
+        subviews[1].place(at: CGPoint(x: pathX, y: pathY), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: values.pathWidth, height: values.pathHeight))
+    }
+}
+
 private struct PolicyEditRequest: Identifiable {
     let id = UUID()
     let path: String
@@ -257,17 +329,9 @@ struct PolicyView: View {
                 modeControls
             }
             if mode == .global {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 16) {
-                        GlobalOutboundPicker(route: core.menuGlobalRoute, enabled: core.canChangeRouting, select: core.selectGlobal)
-                            .frame(minWidth: 260, maxWidth: 490)
-                        outboundPath(path)
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        GlobalOutboundPicker(route: core.menuGlobalRoute, enabled: core.canChangeRouting, select: core.selectGlobal)
-                            .frame(maxWidth: 490)
-                        outboundPath(path)
-                    }
+                GlobalOutboundRowLayout {
+                    GlobalOutboundPicker(route: core.menuGlobalRoute, enabled: core.canChangeRouting, select: core.selectGlobal)
+                    outboundPath(path)
                 }
             } else {
                 outboundPath(path)
@@ -278,7 +342,7 @@ struct PolicyView: View {
     }
 
     private func outboundPath(_ path: [String]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), alignment: .leading)], alignment: .leading, spacing: 6) {
+        OutboundPathFlowLayout(spacing: 6) {
             ForEach(Array(path.enumerated()), id: \.offset) { index, step in
                 HStack(spacing: 6) {
                     if index > 0 { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3) }

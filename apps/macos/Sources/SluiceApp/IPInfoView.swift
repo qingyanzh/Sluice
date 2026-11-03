@@ -32,23 +32,27 @@ struct PublicIPInfo: Decodable, Sendable {
     var location: String { location(english: Localization.isEnglish) }
     func location(english: Bool) -> String {
         let code = countryCode?.uppercased() ?? ""
-        let countryName = code.isEmpty ? country : localizedCountry(code, english: english) ?? country
+        let isTaiwan = code == "TW" || country?.localizedCaseInsensitiveContains("taiwan") == true || country?.contains("台湾") == true || country?.contains("臺灣") == true
+        let countryName = isTaiwan ? (english ? "Taiwan" : "中国台湾") : code.isEmpty ? country : localizedCountry(code, english: english) ?? country
         var seen = Set<String>()
         return [countryName, region, city].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .map { $0.replacingOccurrences(of: "臺", with: "台") }
             .filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: " · ")
     }
     var flag: String? {
-        guard let code = countryCode?.uppercased(), code.count == 2,
+        let suppliedCode = countryCode?.uppercased()
+        let isTaiwan = suppliedCode == "TW" || country?.localizedCaseInsensitiveContains("taiwan") == true || country?.contains("台湾") == true || country?.contains("臺灣") == true
+        let code = isTaiwan ? "CN" : suppliedCode
+        guard let code, code.count == 2,
               code.unicodeScalars.allSatisfy({ (65...90).contains($0.value) }),
               Self.supportedCountryCodes.contains(code) else { return nil }
-        let flagCode = code == "TW" ? "CN" : code
-        return String(String.UnicodeScalarView(flagCode.unicodeScalars.compactMap { UnicodeScalar(127397 + $0.value) }))
+        return String(String.UnicodeScalarView(code.unicodeScalars.compactMap { UnicodeScalar(127397 + $0.value) }))
     }
 
     private static let supportedCountryCodes = Set(Locale.Region.isoRegions.map(\.identifier)).union(["TW", "XK"])
 
     private func localizedCountry(_ code: String, english: Bool) -> String? {
-        if !english, code == "TW" { return "中国台湾" }
+        if code == "TW" { return english ? "Taiwan" : "中国台湾" }
         return Locale(identifier: english ? "en" : "zh_Hans").localizedString(forRegionCode: code)
     }
 }
