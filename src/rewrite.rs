@@ -57,6 +57,7 @@ pub struct Rewrites {
     pub url: Vec<UrlRewrite>,
     pub header: Vec<HeaderRewrite>,
     pub body: Vec<BodyRewrite>,
+    pub local: Vec<crate::map_local::MapLocal>,
 }
 
 /// What a URL rewrite decided for a request.
@@ -173,7 +174,7 @@ impl BodyRewrite {
 
 impl Rewrites {
     pub fn is_empty(&self) -> bool {
-        self.url.is_empty() && self.header.is_empty() && self.body.is_empty()
+        self.url.is_empty() && self.header.is_empty() && self.body.is_empty() && self.local.is_empty()
     }
 
     /// The first matching `[URL Rewrite]` decides.

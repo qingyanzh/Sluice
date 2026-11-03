@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -103,7 +103,7 @@ impl FakeDns {
     pub async fn handle(&self, query: &[u8]) -> Option<Vec<u8>> {
         let q = parse_question(query)?;
         let r = resolver();
-        if r.hosts.lookup(&q.name).is_some() {
+        if r.hosts.lookup(&q.name).is_some() || r.always_real(&q.name) {
             return r.query(query).await.ok();
         }
         match q.qtype {
@@ -447,7 +447,8 @@ async fn open_stream(host: &str, port: u16, follow: bool) -> Result<BoxStream> {
     BOOTSTRAP
         .scope((), async {
             if follow {
-                if let Some(handle) = ROUTER.get() {
+                let handle = ROUTER.read().unwrap().as_ref().and_then(std::sync::Weak::upgrade);
+                if let Some(handle) = handle {
                     let router = handle.current();
                     return router
                         .dispatch_with(&Target::new(host, port), &crate::rule::ConnInfo::default())
@@ -710,6 +711,7 @@ pub fn cached_answers() -> Vec<CachedAnswer> {
 
 pub struct Resolver {
     ipv6: bool,
+    always_real_ip: Vec<String>,
     /// `dns-server`: plain servers, also used to look up encrypted servers' names.
     plain: Vec<Arc<Upstream>>,
     /// `encrypted-dns-server`: used instead of `plain` when set.
@@ -752,6 +754,7 @@ impl Resolver {
         }
         Ok(Resolver {
             ipv6: g.ipv6.unwrap_or(true),
+            always_real_ip: g.always_real_ip.iter().map(|s| s.trim_end_matches('.').to_ascii_lowercase()).collect(),
             plain,
             encrypted,
             hosts,
@@ -761,9 +764,15 @@ impl Resolver {
         })
     }
 
+    fn always_real(&self, name: &str) -> bool {
+        let name = name.trim_end_matches('.').to_ascii_lowercase();
+        self.always_real_ip.iter().any(|pat| glob(pat.as_bytes(), name.as_bytes()))
+    }
+
     fn empty() -> Self {
         Resolver {
             ipv6: true,
+            always_real_ip: Vec::new(),
             plain: Vec::new(),
             encrypted: Vec::new(),
             hosts: Hosts::default(),
@@ -900,7 +909,7 @@ async fn ask(up: Arc<Upstream>, wire: Arc<[u8]>, follow: bool) -> Result<Vec<u8>
 }
 
 static RESOLVER: RwLock<Option<Arc<Resolver>>> = RwLock::new(None);
-static ROUTER: OnceLock<Arc<RouterHandle>> = OnceLock::new();
+static ROUTER: RwLock<Option<std::sync::Weak<RouterHandle>>> = RwLock::new(None);
 
 /// Makes `r` the active resolver; the cache is flushed since upstreams may have changed.
 pub fn install(r: Resolver) {
@@ -910,7 +919,7 @@ pub fn install(r: Resolver) {
 
 /// Gives the resolver the router, for `encrypted-dns-follow-outbound-mode`.
 pub fn set_router(handle: Arc<RouterHandle>) {
-    let _ = ROUTER.set(handle);
+    *ROUTER.write().unwrap() = Some(Arc::downgrade(&handle));
 }
 
 pub fn resolver() -> Arc<Resolver> {
@@ -935,6 +944,14 @@ pub async fn resolve_a(name: &str, upstream: &[SocketAddr]) -> Result<Vec<IpAddr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn always_real_patterns_normalize_names_and_keep_other_domains_fake() {
+        let config=Config::parse("[General]\nalways-real-ip=*.LAN, Exact.Example.\n[Rule]\nFINAL,DIRECT").unwrap();
+        let resolver=Resolver::new(&config).unwrap();
+        assert!(resolver.always_real("Router.Lan."));assert!(resolver.always_real("exact.example"));
+        assert!(!resolver.always_real("other.example"));assert!(!resolver.always_real("notlan"));
+    }
 
     fn query(name: &str, qtype: u16) -> Vec<u8> {
         let mut q = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];

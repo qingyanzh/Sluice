@@ -419,6 +419,18 @@ where
     app
 }
 
+/// Retain a transport session until both directions of an association close.
+pub fn keep_pipe<T: Send + 'static>(mut pipe: UdpPipe, owner: T) -> UdpPipe {
+    let (app, mut side) = pipe_pair();
+    tokio::spawn(async move {
+        let _owner = owner;
+        let upload = async { while let Some(packet) = side.rx.recv().await { if pipe.tx.send(packet).await.is_err() { break; } } };
+        let download = async { while let Some(packet) = pipe.rx.recv().await { if side.tx.send(packet).await.is_err() { break; } } };
+        tokio::select! { _ = side.tx.closed() => {}, _ = upload => {}, _ = download => {} }
+    });
+    app
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

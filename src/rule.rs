@@ -95,6 +95,7 @@ pub enum Proto {
     Http,
     Https,
     Quic,
+    Icmp,
 }
 
 impl Proto {
@@ -105,6 +106,7 @@ impl Proto {
             "HTTP" => Proto::Http,
             "HTTPS" => Proto::Https,
             "QUIC" => Proto::Quic,
+            "ICMP" => Proto::Icmp,
             _ => bail!("unknown protocol {s:?} (TCP, UDP, HTTP, HTTPS or QUIC)"),
         })
     }
@@ -116,6 +118,7 @@ impl Proto {
             Proto::Http => "HTTP",
             Proto::Https => "HTTPS",
             Proto::Quic => "QUIC",
+            Proto::Icmp => "ICMP",
         }
     }
 

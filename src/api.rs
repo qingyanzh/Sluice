@@ -321,8 +321,8 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
             // Let the HTTP response leave before the supervisor drops the listeners.
             tokio::spawn(async {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                unsafe {
-                    libc::kill(libc::getpid(), libc::SIGTERM);
+                if !crate::tunnel_ffi::request_stop() {
+                    unsafe { libc::kill(libc::getpid(), libc::SIGTERM); }
                 }
             });
             ("200 OK", "{\"stopping\":true}".into())
@@ -566,6 +566,13 @@ pub async fn serve(addr: String, reloader: Arc<Reloader>) -> Result<()> {
     let listener = crate::util::listen_tcp(&addr, std::time::Duration::from_secs(2))
         .await
         .map_err(|e| crate::util::listen_error("api", &addr, e))?;
+    serve_listener(listener, reloader).await
+}
+
+pub async fn serve_listener(listener: tokio::net::TcpListener, reloader: Arc<Reloader>) -> Result<()> {
+    let socket_addr = listener.local_addr()?;
+    if !socket_addr.ip().is_loopback() { bail!("control API must listen on loopback"); }
+    let addr = socket_addr.to_string();
     let token = Arc::new(create_token(&reloader, socket_addr.port())?);
     info!("control API listening on http://{addr}");
     crate::stats::spawn_sampler();

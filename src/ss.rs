@@ -14,8 +14,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::obfs::SsPlugin;
 use crate::transport::{Layer, Transport, WsOpts};
-use crate::udp::{parse_socks_addr, pipe_pair, Packet, UdpPipe, MAX_PACKET};
-use crate::util::{resolve, udp_socket, BoxStream, Target};
+use crate::udp::{parse_socks_addr, pipe_pair, Packet, UdpPipe};
+use crate::util::{BoxStream, Target};
 
 const TAG: usize = 16;
 const MAX_CHUNK: usize = 0x3FFF;
@@ -243,33 +243,32 @@ impl SsServer {
 
     /// Full-cone: every packet carries its destination, and replies their source.
     pub async fn open_udp(&self) -> Result<UdpPipe> {
-        let addr = *resolve(&self.server, self.port).await?.first().ok_or_else(|| anyhow!("{}: no address", self.server))?;
-        let sock = udp_socket(&addr)?;
-        sock.connect(addr).await?;
+        let mut network = crate::quic_pipe::take()?.unwrap_or_else(crate::udp::direct);
+        let server = Target::new(&self.server, self.port);
         let (method, key) = (self.method, self.key.clone());
         let (app, mut side) = pipe_pair();
         tokio::spawn(async move {
-            let mut buf = vec![0u8; MAX_PACKET];
             loop {
                 tokio::select! {
+                    _ = side.tx.closed() => break,
                     p = side.rx.recv() => match p {
                         Some(p) => {
                             let mut plain = Vec::with_capacity(p.data.len() + 32);
                             if p.addr.write_socks_addr(&mut plain).is_err() { continue }
                             plain.extend_from_slice(&p.data);
-                            let _ = sock.send(&udp_seal(method, &key, &plain)).await;
+                            if network.tx.send(Packet { addr: server.clone(), data: udp_seal(method, &key, &plain) }).await.is_err() { break; }
                         }
                         None => break,
                     },
-                    r = sock.recv(&mut buf) => match r {
-                        Ok(n) => match udp_open(method, &key, &buf[..n]) {
+                    r = network.rx.recv() => match r {
+                        Some(packet) => match udp_open(method, &key, &packet.data) {
                             Ok(plain) => {
                                 let Some((addr, off)) = parse_socks_addr(&plain) else { continue };
                                 if side.tx.send(Packet { addr, data: plain[off..].to_vec() }).await.is_err() { break }
                             }
                             Err(e) => debug!("ss UDP: {e}"),
                         },
-                        Err(e) => { debug!("ss UDP: {e}"); break }
+                        None => break
                     },
                 }
             }
@@ -304,6 +303,29 @@ impl SsServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn udp_relay_encrypts_every_hop_and_preserves_reply_source() {
+        let entry=tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let exit=tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let entry_port=entry.local_addr().unwrap().port();let exit_address=exit.local_addr().unwrap();
+        let method=Method::Aes128Gcm;let key=evp_bytes_to_key(b"secret",method.key_len());let entry_key=key.clone();
+        let first=tokio::spawn(async move {
+            let mut bytes=vec![0;65535];let(count,client)=entry.recv_from(&mut bytes).await.unwrap();
+            let plain=udp_open(method,&entry_key,&bytes[..count]).unwrap();let(addr,offset)=parse_socks_addr(&plain).unwrap();assert_eq!(addr.to_string(),exit_address.to_string());
+            entry.send_to(&plain[offset..],exit_address).await.unwrap();let(count,source)=entry.recv_from(&mut bytes).await.unwrap();assert_eq!(source,exit_address);
+            let mut plain=Vec::new();Target::from(source).write_socks_addr(&mut plain).unwrap();plain.extend_from_slice(&bytes[..count]);entry.send_to(&udp_seal(method,&entry_key,&plain),client).await.unwrap();
+        });
+        let last=tokio::spawn(async move {
+            let mut bytes=vec![0;65535];let(count,client)=exit.recv_from(&mut bytes).await.unwrap();
+            let plain=udp_open(method,&key,&bytes[..count]).unwrap();let(addr,offset)=parse_socks_addr(&plain).unwrap();assert_eq!(addr.to_string(),"[2001:db8::8]:5353");assert_eq!(&plain[offset..],b"ping");
+            let mut response=Vec::new();Target::new("2001:db8::8",5353).write_socks_addr(&mut response).unwrap();response.extend_from_slice(b"pong");exit.send_to(&udp_seal(method,&key,&response),client).await.unwrap();
+        });
+        let config=crate::config::Config::parse(&format!("[Proxy]\nA=ss,127.0.0.1,{entry_port},encrypt-method=aes-128-gcm,password=secret\nB=ss,127.0.0.1,{},encrypt-method=aes-128-gcm,password=secret\n[Proxy Group]\nChain=relay,A,B\n[Rule]\nFINAL,Chain",exit_address.port())).unwrap();
+        let router=crate::router::Router::new(&config).unwrap();let target=Target::new("2001:db8::8",5353);let mut pipe=router.open_udp("Chain",&target).await.unwrap();
+        pipe.tx.send(Packet{addr:target,data:b"ping".to_vec()}).await.unwrap();
+        let packet=tokio::time::timeout(std::time::Duration::from_secs(3),pipe.rx.recv()).await.unwrap().unwrap();assert_eq!(packet.addr.to_string(),"[2001:db8::8]:5353");assert_eq!(packet.data,b"pong");first.await.unwrap();last.await.unwrap();
+    }
 
     #[tokio::test]
     async fn roundtrip_all_methods() {

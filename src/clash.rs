@@ -85,6 +85,38 @@ fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
     let sni = s(v, "servername").or_else(|| s(v, "sni"));
     let skip = flag(v, "skip-cert-verify");
     let def = match need(v, "type")?.as_str() {
+        kind @ ("tuic" | "wireguard" | "snell" | "ssh" | "trusttunnel" | "trust-tunnel" | "masque") => {
+            let mut params = std::collections::HashMap::new();
+            let keys: &[&str] = match kind {
+                "tuic" => &["uuid", "password", "sni", "skip-cert-verify", "udp-relay-mode"],
+                "wireguard" => &["private-key", "public-key", "pre-shared-key", "mtu", "keepalive"],
+                "snell" => &["psk", "version"],
+                "ssh" => &["username", "password", "private-key", "host-key", "known-hosts"],
+                _ => &["username", "password", "sni", "skip-cert-verify", "path", "mtu"],
+            };
+            for key in keys { if let Some(value) = s(v, key) { params.insert(if *key == "pre-shared-key" { "preshared-key".into() } else { key.to_string() }, value); } }
+            if let Some(sni) = sni { params.insert("sni".into(), sni); }
+            if kind == "wireguard" || kind == "masque" {
+                let mut addresses = Vec::new();
+                if let Some(ip) = s(v, "ip") { addresses.push(if ip.contains('/') { ip } else { format!("{ip}/32") }); }
+                if let Some(ip) = s(v, "ipv6") { addresses.push(if ip.contains('/') { ip } else { format!("{ip}/128") }); }
+                if !addresses.is_empty() { params.insert("local-address".into(), addresses.join("|")); }
+                if let Some(values) = v.get("reserved").and_then(Value::as_sequence) { params.insert("reserved".into(), values.iter().map(|v| v.as_u64().unwrap_or(256).to_string()).collect::<Vec<_>>().join("|")); }
+            }
+            if let Some(obfs) = v.get("obfs-opts") {
+                if kind != "snell" && !obfs.is_null() {bail!("unexpected obfs-opts");}
+                if let Some(mode)=s(obfs,"mode") {params.insert("obfs".into(),mode);}
+                if let Some(host)=s(obfs,"host") {params.insert("obfs-host".into(),host);}
+            }
+            match kind {
+                "tuic" => ProxyDef::Tuic(crate::tuic::Tuic::parse(server,port,&mut params)?),
+                "wireguard" => ProxyDef::WireGuard(crate::wireguard::Config::parse(server,port,&mut params)?),
+                "snell" => ProxyDef::Snell(crate::snell::Config::parse(server,port,&mut params)?),
+                "ssh" => ProxyDef::Ssh(crate::ssh::SshConfig::parse(server,port,&mut params)?),
+                "masque" => ProxyDef::Masque(crate::masque::Config::parse(server,port,&mut params)?),
+                _ => ProxyDef::TrustTunnel(crate::trust_tunnel::Config::parse(server,port,&mut params)?),
+            }
+        }
         kind @ ("socks5" | "http" | "https") => {
             let username = s(v, "username"); let password = s(v, "password");
             let tls = kind == "https" || flag(v, "tls");

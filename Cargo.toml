@@ -4,12 +4,16 @@ version = "0.1.1"
 edition = "2021"
 description = "Rule-based network proxy"
 
+[lib]
+crate-type = ["rlib", "staticlib"]
+
 [dependencies]
 tokio = { version = "1", features = ["full"] }
 anyhow = "1"
 log = "0.4"
 env_logger = "0.11"
 aes-gcm = "0.10"
+argon2 = "0.5"
 chacha20poly1305 = "0.10"
 hkdf = "0.12"
 sha1 = "0.10"
@@ -45,10 +49,15 @@ blake2 = "0.10"
 h2 = "0.4"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 hmac = "0.12"
-ml-kem = "0.2"
+ml-kem = "0.2.3"
 hyper = { version = "1", features = ["server", "client", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem", "x509-parser"] }
 p12-keystore = "0.2"
 time = "0.3"
+russh = { version = "0.54", default-features = false, features = ["ring", "rsa"] }
+boringtun = "0.7"
+tokio-smoltcp = "0.7"
+futures-util = { version = "0.3", features = ["sink"] }
+tokio-util = { version = "0.7", features = ["rt"] }

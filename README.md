@@ -16,16 +16,18 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 ## Current features
 
 - Inbound: HTTP proxy (CONNECT and plain HTTP), SOCKS5 (CONNECT and UDP ASSOCIATE, no auth)
-- Outbound: DIRECT, REJECT, SOCKS5/SOCKS5-TLS, HTTP/HTTPS CONNECT, Shadowsocks, Trojan, AnyTLS, VLESS (including REALITY and Vision), VMess (AEAD and legacy), and Hysteria2 (including Salamander and port hopping). Exact parameters and supported combinations are defined in `src/config.rs`.
+- Outbound: DIRECT, REJECT, SOCKS5/SOCKS5-TLS, HTTP/HTTPS/HTTP2 CONNECT, SSH, TUIC v5, WireGuard, Snell, TrustTunnel (HTTP/2), MASQUE (HTTP/2 CONNECT-IP), Shadowsocks, Trojan, AnyTLS, VLESS (including REALITY and Vision), VMess (AEAD and legacy), and Hysteria2 (including Salamander and port hopping). Exact parameters and supported combinations are defined in `src/config.rs`.
 - Transports for VMess / VLESS / Trojan: TCP, TLS, WebSocket, HTTP Upgrade, gRPC, and XHTTP. Shadowsocks supports built-in obfuscation and selected SIP003 plugins.
 - UDP over supported outbounds:
-  - DIRECT
+  - DIRECT and SOCKS5 UDP ASSOCIATE
+  - TUIC v5 (QUIC datagrams or streams), WireGuard, Snell v3/v4, TrustTunnel, MASQUE
   - Shadowsocks (per-packet AEAD)
   - VMess (one packet per chunk)
   - VLESS (length-prefixed)
   - Trojan (UDP ASSOCIATE framing)
   - AnyTLS (UoT v2)
   - Hysteria2 (QUIC datagrams, with fragmentation)
+- Profiles also support `load-balance` with `persistent=true`, `[Map Local]`, and DNS `always-real-ip` glob exceptions.
 - Rules: DOMAIN, DOMAIN-SUFFIX, DOMAIN-KEYWORD, GEOSITE (e.g. `GEOSITE,category-ads-all,REJECT`, native geosite.dat with attributes and negation; downloads/caches the MetaCubeX database by default, or set `geosite-db` to a local file/URL), IP-CIDR / IP-CIDR6 (`no-resolve`), GEOIP (needs `geoip-db`), FINAL
 - More rules: PROCESS-NAME (owning process of the client socket, via libproc; in TUN mode other users' processes need root), DST-PORT (`443`, `8000-9000`, `>1024`), IN-PORT, SRC-IP, PROTOCOL (TCP/UDP/HTTP/HTTPS/QUIC), URL-REGEX (full URL for plain HTTP through the HTTP inbound, `https://host/` for CONNECT), IP-ASN (needs `asn-db`, e.g. GeoLite2-ASN.mmdb), and logical `AND,((DOMAIN,a.com),(DST-PORT,443)),Proxy` / `OR` / `NOT`. All of these also work inside RULE-SET files
 - `GET /v1/connections` lists recent routing decisions (with `process` when a PROCESS-NAME rule looked it up); `/v1/route` accepts `process=`, `src=` and `proto=`
@@ -102,8 +104,8 @@ through the loopback control API, so the config needs `api-listen`.
   by hot reload.
 - **Menu bar**: status, start and stop, group selection, and the system proxy toggle.
 - **Enhanced mode**: the app runs the core as root through the approved helper and follows its
-  log in `~/Library/Logs/Sluice`. It creates a utun and changes routes and DNS; it is not packaged
-  as a Network Extension. See [helper setup](docs/helper.md).
+  log in `~/Library/Logs/Sluice`. The optional Network Extension build embeds the Rust core
+  in a packet tunnel provider. See [native networking](docs/native-networking.md) and [helper setup](docs/helper.md).
 
 The default config lives in `~/Library/Application Support/Sluice/sluice.conf`, and is created on
 first launch.
@@ -146,8 +148,9 @@ TCP, UDP, fake-IP DNS, rules, and cleanup.
 
 If the Mac has an IPv6 default route, IPv6 is captured as well (`::/1` and `8000::/1`). Fake-IP DNS still answers AAAA queries empty, so domain names use IPv4, while apps that connect to IPv6 addresses directly go through Sluice instead of around it.
 
-Not yet: TUIC, WireGuard, and Network Extension packaging. See the
-[Surge feature comparison](docs/surge-comparison.md) for other known gaps and compatibility limits.
+Native protocol configuration, chain capabilities, Network Extension build instructions and
+validation limits are documented in [native networking](docs/native-networking.md). See the
+[Surge feature comparison](docs/surge-comparison.md) for remaining gaps.
 
 ## IPv6 and ordered proxy chains
 
@@ -175,14 +178,7 @@ FINAL,Proxy
 Chains support TCP with SOCKS5 (including TLS), HTTP CONNECT, HTTPS CONNECT,
 Shadowsocks, Trojan, AnyTLS, VLESS and VMess hops. SOCKS5 and CONNECT nodes support
 optional username/password authentication. TLS verifies certificates by default.
-Hysteria2 may be the entry hop only. UDP through a chain works when the exit hop
-is Trojan, VLESS, VMess or AnyTLS with UDP enabled: the preceding hops open a TCP tunnel to the
-exit, which carries addressed UDP packets. SOCKS5, HTTP CONNECT, Shadowsocks and
-Hysteria2 cannot serve as the UDP exit of a chain; unsupported combinations are
-rejected rather than sent directly. A chain has 2–16 concrete hops and cannot contain DIRECT/REJECT.
-Latency testing a chain node measures the composed route, not just its first hop.
-Multiple chains can be saved and renamed; renaming retains group/rule references.
-Deleting an in-use chain is blocked until its references and global selection are removed.
+Chains now establish TCP and UDP paths recursively for all implemented protocols. A hop must support the transport needed by the next hop; HTTP CONNECT and SSH have no standard UDP relay. Hysteria2, TUIC and WireGuard can run after a UDP-capable prefix. See the [protocol matrix](docs/native-networking.md) for option limits and validation status.
 
 The homepage detects IPv4 and IPv6 exit addresses independently using `api.ipify.org`
 and the IPv6-only `api6.ipify.org`, through the selected default outbound. Location

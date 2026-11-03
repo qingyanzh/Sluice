@@ -456,6 +456,18 @@ impl Session {
             UrlOutcome::Reject => return Ok(simple(StatusCode::NOT_FOUND, None)),
             UrlOutcome::Rewritten(to) => url = to,
         }
+        if let Some(map) = rw.local.iter().find(|map| map.matches(&url)) {
+            let head = req.method() == http::Method::HEAD;
+            let empty = map.status == StatusCode::NO_CONTENT || map.status == StatusCode::NOT_MODIFIED;
+            let mut response = Response::new(full(if head || empty { Vec::new() } else { map.body.clone() }));
+            *response.status_mut() = map.status;
+            *response.headers_mut() = map.headers.clone();
+            rw.rewrite_headers(true, &url, response.headers_mut());
+            response.headers_mut().remove(header::TRANSFER_ENCODING);
+            response.headers_mut().remove(header::CONTENT_LENGTH);
+            if !empty { response.headers_mut().insert(header::CONTENT_LENGTH, map.body.len().into()); }
+            return Ok(response);
+        }
         let uri: Uri = url.parse().with_context(|| format!("bad URL {url:?}"))?;
         let https = uri.scheme_str() == Some("https");
         let host = uri.host().ok_or_else(|| anyhow!("no host in {url}"))?.trim_start_matches('[').trim_end_matches(']').to_string();

@@ -1,5 +1,6 @@
 // swift-tools-version:5.10
 import PackageDescription
+import Foundation
 
 let package = Package(
     name: "SluiceApp",
@@ -21,5 +22,8 @@ let package = Package(
         .executableTarget(name: "SluiceHelper", dependencies: ["SluiceHelperShared", "SluiceCoreHash"], path: "Sources/SluiceHelper"),
         .testTarget(name: "SluiceHelperTests", dependencies: ["SluiceHelper"]),
         .testTarget(name: "SluiceAppTests", dependencies: ["SluiceApp"], resources: [.copy("Fixtures")]),
-    ]
+    ] + (ProcessInfo.processInfo.environment["SLUICE_BUILD_EXTENSION"] == "1" ? [
+        .executableTarget(name: "SluiceTunnel", path: "Sources/SluiceTunnel",
+            linkerSettings: [.unsafeFlags(["-L", ProcessInfo.processInfo.environment["SLUICE_CORE_LIB_DIR"] ?? "../../target/release", "-lsluice", "-framework", "Security", "-framework", "SystemConfiguration", "-framework", "CoreFoundation", "-framework", "NetworkExtension"])])
+    ] : [])
 )

@@ -215,11 +215,10 @@ struct ProxyChainEditor: View {
             VStack(alignment: .leading, spacing: 12) {
                 DisclosureGroup("节点协议与使用范围") {
                     VStack(alignment: .leading, spacing: 8) {
-                        protocolScope("任意一跳", value: "SOCKS5 · HTTP CONNECT · HTTPS CONNECT · Shadowsocks · Trojan · VMess · VLESS · AnyTLS")
-                        protocolScope("仅限入口", value: "Hysteria2")
+                        protocolScope("任意一跳", value: "SOCKS5 · HTTP(S)/HTTP2 CONNECT · SSH · Shadowsocks · Trojan · VMess · VLESS · AnyTLS · Hysteria2 · TUIC · WireGuard · Snell · TrustTunnel · MASQUE")
                     }.padding(.top, 6)
                 }.font(DS.small)
-                Text("UDP：出口需为 Trojan、VLESS、VMess 或启用 UDP 的 AnyTLS").font(DS.small).foregroundStyle(DS.ink3)
+                Text("UDP：每一跳需支持对应的 TCP 或 UDP 通道；HTTP CONNECT 和 SSH 只支持 TCP").font(DS.small).foregroundStyle(DS.ink3)
                 if let error { ErrorText(raw: error) }
                 HStack {
                     Button("取消") { dismiss() }.glassButton().keyboardShortcut(.cancelAction)
@@ -254,9 +253,6 @@ struct ProxyChainEditor: View {
     }
     private func save() {
         group.members = hops.map(\.node)
-        if group.members.dropFirst().contains(where: { member in choices.contains { $0.id == member && ["HYSTERIA2", "HY2"].contains($0.protocolName) } }) {
-            error = "Hysteria2 只能放在入口位置"; return
-        }
         do { try ProxyChainChanges.validate(group) } catch { self.error = error.localizedDescription; return }
         saving = true
         Task {

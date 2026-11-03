@@ -1,40 +1,4 @@
-mod anytls;
-mod api;
-mod clash;
-mod config;
-mod conns;
-mod diag;
-mod dns;
-mod hysteria2;
-mod inbound;
-mod ip_info;
-mod upstream;
-mod live;
-mod mitm;
-mod process;
-mod profile_import;
-mod obfs;
-mod reload;
-mod reality;
-mod rewrite;
-mod router;
-mod rule;
-mod ruleset;
-mod geosite;
-mod salamander;
-mod ss;
-mod stats;
-mod subscription;
-mod sysnet;
-mod transport;
-mod trojan;
-mod tun;
-mod udp;
-mod udphop;
-mod util;
-mod vision;
-mod vless;
-mod vmess;
+use sluice::*;
 
 use std::sync::Arc;
 
@@ -78,6 +42,9 @@ async fn start_tun(
     handle: Arc<reload::RouterHandle>,
     tasks: &mut tokio::task::JoinSet<Result<()>>,
 ) -> Result<sysnet::SystemGuard> {
+    if g.enhanced_backend.as_deref() == Some("network-extension") {
+        bail!("network-extension backend must be started by the macOS application");
+    }
     if !sysnet::is_root() {
         bail!("enhanced-mode needs root: run `sudo sluice run <config>`");
     }

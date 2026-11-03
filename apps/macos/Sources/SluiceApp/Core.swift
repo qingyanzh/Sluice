@@ -74,6 +74,7 @@ struct ConfigSummary {
     var socksListen: String?
     var finalPolicy = "DIRECT"
     var enhancedMode = false
+    var networkExtension = false
     var ipv6Enabled = true
     private var tunSettings: [String: String] = [:]
     /// Nodes in [Proxy] and subscription groups (policy-path) in [Proxy Group].
@@ -105,7 +106,8 @@ struct ConfigSummary {
             case "socks5-listen": socksListen = value
             case "ipv6": ipv6Enabled = value == "true" || value == "1"
             case "enhanced-mode": enhancedMode = value == "true" || value == "1"
-            case "tun-mtu", "fake-ip-range", "dns-server": tunSettings[key] = value
+            case "enhanced-backend": networkExtension = value == "network-extension"
+            case "tun-mtu", "fake-ip-range", "dns-server", "tun-included-routes", "tun-excluded-routes": tunSettings[key] = value
             default: break
             }
         }
@@ -113,7 +115,7 @@ struct ConfigSummary {
 
     func requiresRestart(comparedTo running: ConfigSummary) -> Bool {
         apiListen != running.apiListen || httpListen != running.httpListen
-            || socksListen != running.socksListen || enhancedMode != running.enhancedMode || tunSettings != running.tunSettings
+            || socksListen != running.socksListen || enhancedMode != running.enhancedMode || networkExtension != running.networkExtension || tunSettings != running.tunSettings
     }
 }
 
@@ -464,6 +466,10 @@ final class Core: ObservableObject {
             startIfAutoStart()
             if !autoStart && !isActive { networkEnvironmentChanged() }
         }
+        if (try? await NetworkExtensionController.shared.adoptConnected()) == true {
+            networkExtensionActive = true; privileged = true; runningSummary = summary
+            state = .running; pollTask = Task { await self.poll() }; return
+        }
         let helperPID = (try? await HelperClient.status()) ?? 0
         if helperPID > 0 {
             rootPID = helperPID
@@ -580,7 +586,8 @@ final class Core: ObservableObject {
     /// Auto-start uses the same complete takeover action as the two UI switches.
     func startIfAutoStart() { requestAutoStart() }
 
-    var isActive: Bool { attachment != nil || process != nil || rootPID != nil }
+    private var networkExtensionActive = false
+    var isActive: Bool { networkExtensionActive || attachment != nil || process != nil || rootPID != nil }
 
     static let logDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Sluice")
 
@@ -606,6 +613,10 @@ final class Core: ObservableObject {
         resetStats()
         runningSummary = summary
 
+        if summary.enhancedMode, summary.networkExtension {
+            startNetworkExtension()
+            return
+        }
         if summary.enhancedMode {
             startPrivileged()
             return
@@ -640,6 +651,19 @@ final class Core: ObservableObject {
         state = .starting
         appendLog(level: "APP", message: "started core \(binary.path) with \(configPath)")
         pollTask = Task { await self.poll() }
+    }
+
+    private func startNetworkExtension() {
+        state = .starting; stopping = false; networkExtensionActive = true; privileged = true
+        Task {
+            do {
+                try await NetworkExtensionController.shared.start(path: configPath)
+                pollTask = Task { await self.poll() }
+            } catch {
+                networkExtensionActive = false; privileged = false
+                state = .failed(error.localizedDescription); lastActionError = error.localizedDescription
+            }
+        }
     }
 
     /// Only the once-approved helper may start a privileged core. Do not silently
@@ -713,6 +737,14 @@ final class Core: ObservableObject {
 
     func stop() {
         guard attachment == nil, !stopping else { return }
+        if networkExtensionActive {
+            stopping = true
+            Task {
+                do { try await NetworkExtensionController.shared.waitUntilStopped(); networkExtensionActive = false; exited(code: 0) }
+                catch { stopping = false; lastActionError = error.localizedDescription }
+            }
+            return
+        }
         if let pid = rootPID {
             stopping = true
             let viaHelper = rootViaHelper
@@ -766,6 +798,7 @@ final class Core: ObservableObject {
 
     /// Synchronous stop used when the app quits, so the child never outlives it.
     func stopForQuit() {
+        if networkExtensionActive { NetworkExtensionController.shared.stop(); return }
         if let attachment {
             defaults.removePersistentDomain(forName: attachment.preferenceDomain)
             pollTask?.cancel()
@@ -817,6 +850,7 @@ final class Core: ObservableObject {
         savePresentation()
         cancelAutomaticLatencyTests()
         process = nil
+        networkExtensionActive = false
         rootPID = nil
         privileged = false
         stopping = false
@@ -1152,7 +1186,7 @@ final class Core: ObservableObject {
             let maintenanceDue = MonitoringPolicy.maintenanceDue(windowVisible: windowVisible, tick: tick)
             if let api, state == .starting, let status = try? await api.status() {
                 let ownedPID = process?.processIdentifier ?? rootPID
-                if attachment != nil || ownedPID == status.pid {
+                if networkExtensionActive || attachment != nil || ownedPID == status.pid {
                     runningSummary?.enhancedMode = status.enhancedMode
                     await restoreRoutingPreferences(api)
                     state = .running
@@ -1893,7 +1927,8 @@ final class Core: ObservableObject {
         switch route {
         case .restart:
             if let error = await validate(snapshot.text) { throw APIError(message: error) }
-            if next.enhancedMode { try await HelperClient.ensureReady() }
+            if next.enhancedMode, next.networkExtension { try await NetworkExtensionController.shared.prepare() }
+            else if next.enhancedMode { try await HelperClient.ensureReady() }
             try await stopAndWait()
             do {
                 try activate(name, in: store)
@@ -2218,7 +2253,10 @@ final class Core: ObservableObject {
         let before = TakeoverSnapshot(config: readConfig(), running: isActive,
                                       enhanced: isActive && (runningSummary ?? summary).enhancedMode, proxy: systemProxyOn, proxyComplete: proxyComplete)
         let actions = injected ?? TakeoverActions(
-            prepare: system.prepare,
+            prepare: {
+                if target == .enhanced, self.summary.networkExtension { try await NetworkExtensionController.shared.prepare() }
+                else { try await system.prepare() }
+            },
             validate: { text in
                 let config = ConfigSummary(text: text)
                 guard config.apiPort != nil else { throw APIError(message: "配置中缺少 api-listen，无法控制代理服务") }
@@ -2469,7 +2507,7 @@ final class Core: ObservableObject {
     /// sleep or a physical path change, restart it once the network has settled.
     /// A stale system proxy with no core is also recovered so it cannot strand the Mac.
     func networkEnvironmentChanged() {
-        guard attachment == nil else { return }
+        guard attachment == nil, !networkExtensionActive else { return }
         lastNetworkChangeAt = Date()
         guard networkRecoveryTask == nil else { return }
         networkRecoveryTask = Task {

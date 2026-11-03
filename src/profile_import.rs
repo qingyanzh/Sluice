@@ -166,6 +166,7 @@ fn group_line(group: &GroupDef, local: &dyn Fn(&str) -> String) -> String {
         GroupKind::Fallback => "fallback", GroupKind::LoadBalance => "load-balance", GroupKind::Relay => "relay",
     }.to_string()];
     parts.extend(group.options.iter().map(|o| local(o)));
+    if group.persistent { parts.push("persistent=true".into()); }
     if !matches!(group.kind, GroupKind::Select) || group.url != crate::config::DEFAULT_TEST_URL {
         parts.push(format!("url=\"{}\"", group.url));
     }

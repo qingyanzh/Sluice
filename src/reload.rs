@@ -110,7 +110,11 @@ fn subscription_interval(cfg: &Config) -> Option<Duration> {
 /// Expands subscriptions, builds the router and fills rule sets. With `strict` off,
 /// unreachable subscriptions and rule sets only warn.
 pub async fn build(mut cfg: Config, path: &str, strict: bool) -> Result<(Config, Router)> {
+    for map in &mut cfg.rewrites.local { map.load(config_dir(path)).await?; }
     subscription::expand(&mut cfg, config_dir(path), strict).await?;
+    for (_, proxy) in &mut cfg.proxies {
+        if let crate::config::ProxyDef::Ssh(config) = proxy { config.resolve_paths(config_dir(path)); }
+    }
     let router = Router::new(&cfg)?;
     crate::dns::install(crate::dns::Resolver::new(&cfg)?);
     for set in router.rule_sets() {
@@ -135,7 +139,7 @@ fn selections(router: &Router) -> std::collections::BTreeMap<String, String> {
     router.groups().into_iter().filter(|g| g.kind == "select").map(|g| (g.name, g.selected)).collect()
 }
 
-pub(crate) fn restore_selections(router: &Router, path: &str) {
+pub fn restore_selections(router: &Router, path: &str) {
     let path = selection_path(path);
     match std::fs::read(&path) {
         Ok(data) => {
@@ -179,14 +183,22 @@ fn save_selections(router: &Router, config: &str) -> Result<()> {
 #[derive(PartialEq)]
 struct Fixed {
     listen: [Option<String>; 3],
-    tun: (bool, Option<u16>, Option<String>, Vec<String>),
+    backend: Option<String>,
+    enhanced: bool,
+    mtu: Option<u16>,
+    fake_range: Option<String>,
+    dns: Vec<String>,
+    included: Vec<String>,
+    excluded: Vec<String>,
 }
 
 impl Fixed {
     fn of(g: &General) -> Self {
         Fixed {
             listen: [g.http_listen.clone(), g.socks5_listen.clone(), g.api_listen.clone()],
-            tun: (g.enhanced_mode, g.tun_mtu, g.fake_ip_range.clone(), g.dns_server.clone()),
+            backend: g.enhanced_backend.clone(),
+            enhanced: g.enhanced_mode, mtu: g.tun_mtu, fake_range: g.fake_ip_range.clone(),
+            dns: g.dns_server.clone(), included: g.tun_included_routes.clone(), excluded: g.tun_excluded_routes.clone(),
         }
     }
 }
@@ -277,7 +289,7 @@ impl Reloader {
     pub fn ready(&self) -> bool { self.ready.load(std::sync::atomic::Ordering::Acquire) }
 
     pub fn enhanced_mode(&self) -> bool {
-        self.fixed.tun.0
+        self.fixed.enhanced
     }
 
     /// The config file this reloader reads (it changes with `switch_profile`).
