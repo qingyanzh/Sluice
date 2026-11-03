@@ -87,6 +87,9 @@ final class NetworkFeatureTests: XCTestCase {
         XCTAssertFalse(IPFamily.ipv6.matches("invalid:address"))
         let unknown = try JSONDecoder().decode(PublicIPInfo.self, from: Data(json.replacingOccurrences(of: "JP", with: "??").utf8))
         XCTAssertNil(unknown.flag)
+        let taiwan = try JSONDecoder().decode(PublicIPInfo.self, from: Data(#"{"ip":"203.0.113.9","country":"Taiwan","country_code":"TW","policy":"DIRECT","provider":"fixture"}"#.utf8))
+        XCTAssertEqual(taiwan.flag, "🇨🇳")
+        XCTAssertEqual(taiwan.location(english: false), "中国台湾")
         XCTAssertEqual(LocalIPAddress(interface: "en0", address: "192.0.2.1").family, .ipv4)
         XCTAssertNotEqual(LocalIPAddress(interface: "en0", address: "192.0.2.1").displayName, "Wi-Fi", "The BSD identifier alone cannot identify Wi-Fi")
 
