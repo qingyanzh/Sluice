@@ -105,7 +105,7 @@ through the loopback control API, so the config needs `api-listen`.
 - **Menu bar**: status, start and stop, group selection, and the system proxy toggle.
 - **Enhanced mode**: the app runs the core as root through the approved helper and follows its
   log in `~/Library/Logs/Sluice`. The optional Network Extension build embeds the Rust core
-  in a packet tunnel provider. See [native networking](docs/native-networking.md) and [helper setup](docs/helper.md).
+  in a packet tunnel provider. See [Network Extension usage](docs/user-guide.md#network-extension-与-icmp) and [helper setup](docs/helper.md).
 
 The default config lives in `~/Library/Application Support/Sluice/sluice.conf`, and is created on
 first launch.
@@ -148,9 +148,10 @@ TCP, UDP, fake-IP DNS, rules, and cleanup.
 
 If the Mac has an IPv6 default route, IPv6 is captured as well (`::/1` and `8000::/1`). Fake-IP DNS still answers AAAA queries empty, so domain names use IPv4, while apps that connect to IPv6 addresses directly go through Sluice instead of around it.
 
-Native protocol configuration, chain capabilities, Network Extension build instructions and
-validation limits are documented in [native networking](docs/native-networking.md). See the
-[Surge feature comparison](docs/surge-comparison.md) for remaining gaps.
+Native protocol configuration, chain capabilities, Network Extension behavior and validation limits are documented in the
+[user guide](docs/user-guide.md). Build and signing instructions are in the
+[release guide](docs/release.md#network-extension-构建与签名). See the
+[compatibility limits](docs/user-guide.md#10-兼容范围与未实现功能) for remaining gaps.
 
 ## IPv6 and ordered proxy chains
 
@@ -178,7 +179,7 @@ FINAL,Proxy
 Chains support TCP with SOCKS5 (including TLS), HTTP CONNECT, HTTPS CONNECT,
 Shadowsocks, Trojan, AnyTLS, VLESS and VMess hops. SOCKS5 and CONNECT nodes support
 optional username/password authentication. TLS verifies certificates by default.
-Chains now establish TCP and UDP paths recursively for all implemented protocols. A hop must support the transport needed by the next hop; HTTP CONNECT and SSH have no standard UDP relay. Hysteria2, TUIC and WireGuard can run after a UDP-capable prefix. See the [protocol matrix](docs/native-networking.md) for option limits and validation status.
+Chains now establish TCP and UDP paths recursively for all implemented protocols. A hop must support the transport needed by the next hop; HTTP CONNECT and SSH have no standard UDP relay. Hysteria2, TUIC and WireGuard can run after a UDP-capable prefix. See the [protocol matrix](docs/user-guide.md#协议与链式能力) for option limits and validation status.
 
 The homepage detects IPv4 and IPv6 exit addresses independently using `api.ipify.org`
 and the IPv6-only `api6.ipify.org`, through the selected default outbound. Location
@@ -209,3 +210,15 @@ on the same route retain the previous address, marked as a previous result. Stan
 DIRECT checks bind their probe sockets to the default interface and exclude fake-IP
 DNS, avoiding re-entry into an already running Sluice tunnel. No OS settings change.
 The IPv6 switch is in the homepage IPv6 tile; it is no longer duplicated in Settings.
+
+## Documentation
+
+- [User guide](docs/user-guide.md): configuration, protocols, usage and compatibility limits.
+- [Privileged helper](docs/helper.md): installation, security and troubleshooting.
+- [Release guide](docs/release.md): builds, signing, notarization and publishing.
+- [Test matrix](docs/test-matrix.md): test coverage and validation boundaries.
+- [Design language](docs/design-language.md): interface conventions.
+
+Update these existing documents as behavior changes. Consolidate related material and avoid
+creating dated per-change reports; create a separate document only for content that needs
+independent maintenance.

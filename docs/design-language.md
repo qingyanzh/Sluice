@@ -113,12 +113,16 @@ controls may fade, while enabled supporting text should remain legible.
 - The icon can dim when neither the system proxy nor enhanced mode is enabled.
   These preferences are available in Settings and the status menu.
 - The native menu begins with engine state, profile name, and live traffic.
-  Start or stop is the first action. Outbound mode and selectable policy
-  groups use submenus with checkmarks, followed by system proxy and enhanced
-  mode switches.
-- Reload and restart are available only when the engine supports them. Main
-  window, requests, and current configuration have direct shortcuts below the
-  controls.
+  Proxy mode controls own engine start/stop transitions. Outbound mode and
+  selectable policy groups use submenus with checkmarks; system proxy and
+  enhanced mode share the same takeover controls.
+- Reload is available when supported by the engine. Main window, requests,
+  and current configuration have direct shortcuts below the controls.
+- MenuColumnView draws the full row while AppKit owns tracking, keyboard
+  navigation and submenu relationships. Detail columns share a right edge;
+  the text-to-arrow gap is 9 pt and leaf rows use a 12 pt trailing inset.
+  Reserve width for latency, testing and traffic states, and update existing
+  rows during tracking so refreshes do not change menu geometry.
 
 ## Icon
 
