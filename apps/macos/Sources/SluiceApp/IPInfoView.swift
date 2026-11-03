@@ -32,7 +32,7 @@ struct PublicIPInfo: Decodable, Sendable {
     var location: String { location(english: Localization.isEnglish) }
     func location(english: Bool) -> String {
         let code = countryCode?.uppercased() ?? ""
-        let countryName = code.isEmpty ? country : Locale(identifier: english ? "en" : "zh_Hans").localizedString(forRegionCode: code) ?? country
+        let countryName = code.isEmpty ? country : localizedCountry(code, english: english) ?? country
         var seen = Set<String>()
         return [countryName, region, city].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: " · ")
@@ -40,8 +40,16 @@ struct PublicIPInfo: Decodable, Sendable {
     var flag: String? {
         guard let code = countryCode?.uppercased(), code.count == 2,
               code.unicodeScalars.allSatisfy({ (65...90).contains($0.value) }),
-              Locale.Region.isoRegions.contains(where: { $0.identifier == code }) else { return nil }
-        return String(String.UnicodeScalarView(code.unicodeScalars.compactMap { UnicodeScalar(127397 + $0.value) }))
+              Self.supportedCountryCodes.contains(code) else { return nil }
+        let flagCode = code == "TW" ? "CN" : code
+        return String(String.UnicodeScalarView(flagCode.unicodeScalars.compactMap { UnicodeScalar(127397 + $0.value) }))
+    }
+
+    private static let supportedCountryCodes = Set(Locale.Region.isoRegions.map(\.identifier)).union(["TW", "XK"])
+
+    private func localizedCountry(_ code: String, english: Bool) -> String? {
+        if !english, code == "TW" { return "中国台湾" }
+        return Locale(identifier: english ? "en" : "zh_Hans").localizedString(forRegionCode: code)
     }
 }
 

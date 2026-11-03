@@ -257,10 +257,17 @@ struct PolicyView: View {
                 modeControls
             }
             if mode == .global {
-                HStack(spacing: 16) {
-                    GlobalOutboundPicker(route: core.menuGlobalRoute, enabled: core.canChangeRouting, select: core.selectGlobal)
-                        .frame(minWidth: 260, maxWidth: 490)
-                    outboundPath(path)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) {
+                        GlobalOutboundPicker(route: core.menuGlobalRoute, enabled: core.canChangeRouting, select: core.selectGlobal)
+                            .frame(minWidth: 260, maxWidth: 490)
+                        outboundPath(path)
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        GlobalOutboundPicker(route: core.menuGlobalRoute, enabled: core.canChangeRouting, select: core.selectGlobal)
+                            .frame(maxWidth: 490)
+                        outboundPath(path)
+                    }
                 }
             } else {
                 outboundPath(path)
@@ -271,9 +278,9 @@ struct PolicyView: View {
     }
 
     private func outboundPath(_ path: [String]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(Array(path.enumerated()), id: \.offset) { index, step in
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), alignment: .leading)], alignment: .leading, spacing: 6) {
+            ForEach(Array(path.enumerated()), id: \.offset) { index, step in
+                HStack(spacing: 6) {
                     if index > 0 { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3) }
                     Text(subscriptionShortLabel(step))
                         .font((index == path.count - 1 ? DS.labelStrong : DS.label))
@@ -283,7 +290,7 @@ struct PolicyView: View {
                         .background((index == path.count - 1 ? DS.accent : Color.primary).opacity(index == path.count - 1 ? 0.12 : 0.05), in: Capsule())
                 }
             }
-        }
+        }.frame(maxWidth: .infinity, alignment: .leading)
         .animation(DS.spring, value: path)
     }
 

@@ -1947,8 +1947,9 @@ final class Core: ObservableObject {
             try await api.switchProfile(path: path)
             try activate(name, in: store)
             runningSummary = next
-            await restoreRoutingPreferences(api)
-            _ = await refreshPolicies(api)
+            async let restore: Void = restoreRoutingPreferences(api)
+            async let policies: Bool = refreshPolicies(api)
+            _ = await (restore, policies)
         case .stopped:
             try activate(name, in: store)
         }
