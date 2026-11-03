@@ -125,6 +125,10 @@ pub fn parse_port_addr(b: &[u8]) -> Option<(Target, usize)> {
 
 /// DIRECT: unconnected sockets on the egress interface (one per address family, opened on
 /// first use). Replies are accepted from any source and reported as such (full-cone).
+fn preferred_udp_addr(addrs: &[SocketAddr]) -> Option<SocketAddr> {
+    addrs.iter().copied().find(SocketAddr::is_ipv4).or_else(|| addrs.first().copied())
+}
+
 pub fn direct() -> UdpPipe {
     let (app, mut side) = pipe_pair();
     tokio::spawn(async move {
@@ -139,7 +143,7 @@ pub fn direct() -> UdpPipe {
                     let key = p.addr.to_string();
                     let addr = match resolved.get(&key) {
                         Some(a) => *a,
-                        None => match resolve(&p.addr.host_str(), p.addr.port).await.map(|a| a.first().copied()) {
+                        None => match resolve(&p.addr.host_str(), p.addr.port).await.map(|a| preferred_udp_addr(&a)) {
                             Ok(Some(a)) => {
                                 if resolved.len() > 1024 { resolved.clear(); }
                                 *resolved.entry(key).or_insert(a)
@@ -418,6 +422,14 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_udp_prefers_ipv4_when_dns_returns_aaaa_first() {
+        let v6 = "[2001:db8::1]:19302".parse().unwrap();
+        let v4 = "127.0.0.1:19302".parse().unwrap();
+        assert_eq!(preferred_udp_addr(&[v6, v4]), Some(v4));
+        assert_eq!(preferred_udp_addr(&[v6]), Some(v6));
+    }
 
     #[tokio::test]
     async fn socks_addr_and_framing() {
