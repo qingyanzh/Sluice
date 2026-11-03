@@ -2,7 +2,7 @@ import AppKit
 
 enum MenuModeBadge: String {
     case direct = "D", global = "G", rule = "R"
-    static let size = NSSize(width: 26, height: 18)
+    static let size = NSSize(width: 24, height: 18)
 
     init(mode: String) {
         switch mode { case "direct": self = .direct; case "global": self = .global; default: self = .rule }
