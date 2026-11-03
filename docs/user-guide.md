@@ -351,7 +351,12 @@ DOMAIN-SET,https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/gf
 [General]
 enhanced-mode = true
 fake-ip-range = 198.18.0.0/15
+# 可选：加入物理接口本地网段，或让指定网段绕过代理
+tun-included-routes = 192.168.0.0/16, 10.20.0.0/16
+tun-excluded-routes = 203.0.113.0/24
 ```
+
+路由例外值必须是比 `/1` 更具体的 CIDR；包含路由指向 TUN，排除路由指向当前物理默认网关。两者不能重复或覆盖 fake-IP 网段。IPv6 例外要求系统有 IPv6 默认网关。启动会添加这些系统路由，正常停止时移除。
 
 命令行启动示例：
 
@@ -364,6 +369,7 @@ sudo ./target/release/sluice run "$HOME/Library/Application Support/Sluice/sluic
 ### 网络与 DNS 行为
 
 - IPv4 的 `0.0.0.0/1`、`128.0.0.0/1` 路由进入 TUN；默认 TUN 地址为 `198.18.0.1`，系统各网络服务的 DNS 指向 `198.18.0.2`。
+- `tun-included-routes` 可将更具体的 CIDR（例如本地网段）加入 TUN；`tun-excluded-routes` 可将 CIDR 指向物理默认网关以绕过代理。使用前确认路由与其他 VPN 不冲突。
 - 普通 A 查询返回 fake IP，内核再将它映射回域名，使域名规则可用于 TUN 流量。普通 AAAA 查询返回空结果，使域名连接使用 IPv4；`[Host]` 指定的静态或分域 DNS 答案优先，不遵循这套普通 fake-IP 回答流程。
 - 系统存在 IPv6 默认路由时，也接管 `::/1` 和 `8000::/1`，处理直接连接 IPv6 地址的应用。不要将此理解为 fake-IP DNS 会生成 IPv6 地址。
 - 默认接管进入 TUN 的 UDP 53 端口 DNS 查询。应用自带的 DoH/DoT 等加密 DNS 不会因此被解密；若目标以真实 IP 进入 TUN，域名规则可能无法匹配。

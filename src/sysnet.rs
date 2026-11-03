@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 use std::process::Command;
 
 use anyhow::{anyhow, bail, Context, Result};
+use ipnet::IpNet;
 use log::{info, warn};
 
 static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -209,6 +210,51 @@ pub struct SystemGuard {
     /// IPv6 counterparts, set when the machine has IPv6 and we capture it too.
     routes6: Vec<String>,
     scoped_default6: Option<String>,
+    excluded_routes4: Vec<String>,
+    excluded_routes6: Vec<String>,
+}
+
+/// Validate route exceptions before any route or DNS mutation. More-specific
+/// routes can override the two /1 takeover routes without replacing defaults.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RoutePlan {
+    pub included4: Vec<String>,
+    pub included6: Vec<String>,
+    pub excluded4: Vec<String>,
+    pub excluded6: Vec<String>,
+}
+
+impl RoutePlan {
+    pub fn new(fake_cidr: &str, included: &[String], excluded: &[String]) -> Result<Self> {
+        let fake: IpNet = fake_cidr.parse().context("invalid fake-ip-range")?;
+        if !fake.addr().is_ipv4() { bail!("fake-ip-range must be IPv4"); }
+        let mut plan = Self::default();
+        let mut seen = std::collections::HashMap::new();
+        for (kind, routes) in [("tun-included-routes", included), ("tun-excluded-routes", excluded)] {
+            for value in routes {
+                let net: IpNet = value.parse().with_context(|| format!("{kind}: invalid CIDR {value:?}"))?;
+                if net.prefix_len() <= 1 { bail!("{kind}: {value} must be more specific than /1"); }
+                let net = net.trunc();
+                if net.addr().is_ipv4() && (net.contains(&fake.network()) || fake.contains(&net.network())) {
+                    bail!("{kind}: {net} overlaps fake-ip-range {fake}");
+                }
+                if let Some(previous) = seen.insert(net, kind) {
+                    if previous == kind {
+                        bail!("{kind}: duplicate route {net}");
+                    }
+                    bail!("route {net} is configured as both included and excluded");
+                }
+                let target = match (kind, net.addr().is_ipv4()) {
+                    ("tun-included-routes", true) => &mut plan.included4,
+                    ("tun-included-routes", false) => &mut plan.included6,
+                    ("tun-excluded-routes", true) => &mut plan.excluded4,
+                    _ => &mut plan.excluded6,
+                };
+                target.push(net.to_string());
+            }
+        }
+        Ok(plan)
+    }
 }
 
 /// Address given to the TUN for IPv6 (unique local, never routed off the machine).
@@ -262,7 +308,7 @@ fn ensure_scoped_default(iface: &str) -> Result<bool> {
 }
 
 impl SystemGuard {
-    pub fn apply(tun: &str, fake_cidr: &str, dns_ip: &str, egress: &str) -> Result<Self> {
+    pub fn apply(tun: &str, fake_cidr: &str, dns_ip: &str, egress: &str, plan: &RoutePlan) -> Result<Self> {
         let mut guard = SystemGuard {
             routes: Vec::new(),
             tun: tun.to_string(),
@@ -270,16 +316,26 @@ impl SystemGuard {
             scoped_default: None,
             routes6: Vec::new(),
             scoped_default6: None,
+            excluded_routes4: Vec::new(),
+            excluded_routes6: Vec::new(),
         };
         check_startup()?;
         if ensure_scoped_default(egress)? {
             guard.scoped_default = Some(egress.to_string());
         }
         // Two /1 routes beat the default route without replacing it.
-        for net in ["0.0.0.0/1", "128.0.0.0/1", fake_cidr] {
+        for net in ["0.0.0.0/1", "128.0.0.0/1", fake_cidr].into_iter().chain(plan.included4.iter().map(String::as_str)) {
             check_startup()?;
             sh("route", &["-n", "add", "-net", net, "-interface", tun])?;
             guard.routes.push(net.to_string());
+        }
+        if !plan.excluded4.is_empty() {
+            let gateway = default_gateway().ok_or_else(|| anyhow!("tun-excluded-routes needs an IPv4 default gateway"))?;
+            for net in &plan.excluded4 {
+                check_startup()?;
+                sh("route", &["-n", "add", "-net", net, &gateway])?;
+                guard.excluded_routes4.push(net.clone());
+            }
         }
         // IPv6 only if the machine has it; otherwise there's nothing to leak.
         check_startup()?;
@@ -289,12 +345,20 @@ impl SystemGuard {
                 if ensure_scoped_default6(egress, &gw6)? {
                     guard.scoped_default6 = Some(egress.to_string());
                 }
-                for net in ["::/1", "8000::/1"] {
+                for net in ["::/1", "8000::/1"].into_iter().chain(plan.included6.iter().map(String::as_str)) {
                     check_startup()?;
                     sh("route", &["-n", "add", "-inet6", "-net", net, "-interface", tun])?;
                     guard.routes6.push(net.to_string());
                 }
+                for net in &plan.excluded6 {
+                    check_startup()?;
+                    sh("route", &["-n", "add", "-inet6", "-net", net, &gw6])?;
+                    guard.excluded_routes6.push(net.clone());
+                }
                 info!("IPv6 captured too (default via {gw6})");
+            }
+            None if !plan.included6.is_empty() || !plan.excluded6.is_empty() => {
+                bail!("IPv6 TUN routes require an IPv6 default gateway");
             }
             None => info!("no IPv6 default route; capturing IPv4 only"),
         }
@@ -321,11 +385,17 @@ impl Drop for SystemGuard {
         for net in &self.routes {
             let _ = sh("route", &["-n", "delete", "-net", net, "-interface", &self.tun]);
         }
+        for net in &self.excluded_routes4 {
+            let _ = sh("route", &["-n", "delete", "-net", net]);
+        }
         if let Some(iface) = &self.scoped_default {
             let _ = sh("route", &["-n", "delete", "-ifscope", iface, "-net", "default"]);
         }
         for net in &self.routes6 {
             let _ = sh("route", &["-n", "delete", "-inet6", "-net", net, "-interface", &self.tun]);
+        }
+        for net in &self.excluded_routes6 {
+            let _ = sh("route", &["-n", "delete", "-inet6", "-net", net]);
         }
         if let Some(iface) = &self.scoped_default6 {
             let _ = sh("route", &["-n", "delete", "-inet6", "-ifscope", iface, "-net", "default"]);
@@ -337,6 +407,34 @@ impl Drop for SystemGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn route_plan_validates_and_normalizes_exceptions_without_changing_network() {
+        let plan = RoutePlan::new("198.18.0.0/15",
+            &["192.168.1.99/32".into(), "2001:db8:1::123/64".into()],
+            &["203.0.113.19/32".into(), "2001:db8:2::9/64".into()]).unwrap();
+        assert_eq!(plan.included4, ["192.168.1.99/32"]);
+        assert_eq!(plan.included6, ["2001:db8:1::/64"]);
+        assert_eq!(plan.excluded4, ["203.0.113.19/32"]);
+        assert_eq!(plan.excluded6, ["2001:db8:2::/64"]);
+        for (include, exclude, reason) in [
+            (vec!["0.0.0.0/1".into()], vec![], "more specific than /1"),
+            (vec![], vec!["198.18.5.0/24".into()], "overlaps fake-ip-range"),
+            (vec!["bad".into()], vec![], "invalid CIDR"),
+            (vec!["192.0.2.1/24".into(), "192.0.2.2/24".into()], vec![], "duplicate route"),
+        ] {
+            let error = RoutePlan::new("198.18.0.0/15", &include, &exclude).unwrap_err().to_string();
+            assert!(error.contains(reason), "{error}");
+        }
+        let error = RoutePlan::new(
+            "198.18.0.0/15",
+            &["203.0.113.0/24".into()],
+            &["203.0.113.99/24".into()],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("both included and excluded"), "{error}");
+    }
 
     #[test]
     fn dns_restore_attempts_every_service_and_keeps_failure_visible() {

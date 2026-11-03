@@ -126,9 +126,10 @@ async fn start_tun(
         );
     }
     let mtu = g.tun_mtu.unwrap_or(1500);
+    let routes = sysnet::RoutePlan::new(range, &g.tun_included_routes, &g.tun_excluded_routes)?;
     let (dev, name) = tun::create(tun_ip, dns_ip, mtu)?;
     log::info!("enhanced mode on {name} ({tun_ip}), fake IPs from {range}");
-    let guard = sysnet::SystemGuard::apply(&name, range, &dns_ip.to_string(), &iface)?;
+    let guard = sysnet::SystemGuard::apply(&name, range, &dns_ip.to_string(), &iface, &routes)?;
     match egress_self_test(&upstream).await {
         Ok(()) => log::info!("egress self-test via {iface} after routes: ok"),
         Err(e) => log::warn!(

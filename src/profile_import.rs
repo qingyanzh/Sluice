@@ -27,6 +27,25 @@ fn section(text: &str, wanted: &str) -> Vec<String> {
     }).collect()
 }
 
+/// Whole-profile conversion copies nodes, groups and rules only. Reject active
+/// sections that would otherwise disappear without any indication to the user.
+fn reject_unimported_sections(text: &str) -> Result<()> {
+    let mut section = "";
+    for (index, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line;
+            continue;
+        }
+        if line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") { continue; }
+        if !matches!(section, "[General]" | "[Proxy]" | "[Proxy Group]" | "[Rule]") {
+            bail!("line {}: section {} is not converted by profile import; remove it or recreate it manually in Sluice", index + 1,
+                if section.is_empty() { "outside a section" } else { section });
+        }
+    }
+    Ok(())
+}
+
 fn absolute_reference(source: &str, reference: &str) -> Result<String> {
     if url::Url::parse(reference).is_ok() || std::path::Path::new(reference).is_absolute() { return Ok(reference.into()); }
     let origin = url::Url::parse(source).or_else(|_| url::Url::from_file_path(source).map_err(|_| url::ParseError::RelativeUrlWithoutBase))?;
@@ -43,6 +62,9 @@ pub fn convert_named(body: &str, source: &str, local: &str, source_name: &str) -
         Config::parse(&body)?;
         return Ok(body);
     }
+    if !crate::clash::looks_like(&body) && body.lines().any(|line| {
+        let line = line.trim(); line.starts_with('[') && line.ends_with(']')
+    }) { reject_unimported_sections(&body)?; }
     if source.contains(['"', '\r', '\n']) { bail!("source address contains unsupported quotes or newlines"); }
     if source_name.trim().is_empty() || source_name != source_name.trim() || source_name.contains(['|', ',', '=', '"', '\r', '\n'])
         || source_name.starts_with(['#', ';', '[', '@']) || source_name.starts_with("//") || matches!(source_name, "DIRECT" | "REJECT") {
@@ -159,6 +181,14 @@ mod tests {
     use super::*;
     const BASE: &str = "[General]\napi-listen = 127.0.0.1:6170\nenhanced-mode = false\n[Rule]\nFINAL,DIRECT\n";
     const SOURCE: &str = "proxies:\n  - {name: HK, type: trojan, server: hk.example, port: 443, password: fixture}\nproxy-groups:\n  - {name: Main, type: select, proxies: [HK, DIRECT]}\nrules:\n  - DOMAIN-SUFFIX,office.test,Main\n  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - MATCH,Main\n";
+
+    #[test]
+    fn rejects_surge_sections_that_would_be_lost_on_import() {
+        let source = "[Proxy]\nP = trojan, host, 443, password=x\n[Rule]\nFINAL,P\n[Script]\ncron = type=cron,script-path=test.js\n";
+        let error = convert(source, "https://example.test/profile", BASE).unwrap_err().to_string();
+        assert!(error.contains("line 6: section [Script] is not converted"), "{error}");
+        assert!(!error.contains("password=x"));
+    }
 
     #[test]
     fn imports_source_rules_as_a_separate_profile_and_preserves_options_and_device_settings() {
