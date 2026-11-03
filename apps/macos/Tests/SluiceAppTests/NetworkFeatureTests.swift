@@ -90,6 +90,9 @@ final class NetworkFeatureTests: XCTestCase {
         let taiwan = try JSONDecoder().decode(PublicIPInfo.self, from: Data(#"{"ip":"203.0.113.9","country":"Taiwan","country_code":"TW","policy":"DIRECT","provider":"fixture"}"#.utf8))
         XCTAssertEqual(taiwan.flag, "🇨🇳")
         XCTAssertEqual(taiwan.location(english: false), "中国台湾")
+        let taiwanWithoutCode = try JSONDecoder().decode(PublicIPInfo.self, from: Data(#"{"ip":"203.0.113.10","country":"Taiwan","region":"臺北市","city":"臺北","policy":"DIRECT","provider":"fixture"}"#.utf8))
+        XCTAssertEqual(taiwanWithoutCode.flag, "🇨🇳")
+        XCTAssertEqual(taiwanWithoutCode.location(english: false), "中国台湾 · 台北市 · 台北")
         XCTAssertEqual(LocalIPAddress(interface: "en0", address: "192.0.2.1").family, .ipv4)
         XCTAssertNotEqual(LocalIPAddress(interface: "en0", address: "192.0.2.1").displayName, "Wi-Fi", "The BSD identifier alone cannot identify Wi-Fi")
 
