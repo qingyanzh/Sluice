@@ -15,7 +15,6 @@ struct MenuBarState: Equatable {
     let systemProxyOn: Bool
     let canSetSystemProxy: Bool
     let enhancedMode: Bool
-    let pendingControl: TakeoverControl?
     let reloading: Bool
     let displayMode: MenuBarDisplayMode
     let showOutboundMode: Bool
@@ -34,7 +33,6 @@ struct MenuBarState: Equatable {
         systemProxyOn = core.displayedSystemProxyOn
         canSetSystemProxy = core.canToggleTakeover && (core.summary.httpListen != nil || core.summary.socksListen != nil)
         enhancedMode = core.displayedEnhancedModeOn
-        pendingControl = core.pendingTakeover?.control
         reloading = core.reloading || core.takeoverBusy
         displayMode = core.preferences.string(forKey: "menuBarDisplayMode")
             .flatMap(MenuBarDisplayMode.init(rawValue:)) ?? .iconAndSpeed

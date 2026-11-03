@@ -257,7 +257,7 @@ final class Core: ObservableObject {
     @Published private(set) var systemProxyOn = false
     @Published private(set) var settingSystemProxy = false
     @Published private(set) var settingEnhancedMode = false
-    @Published private(set) var takeoverProgress: String?
+    private(set) var takeoverProgress: String?
     @Published private(set) var pendingTakeover: PendingTakeover?
     var takeoverBusy: Bool { pendingTakeover != nil || settingSystemProxy || settingEnhancedMode }
     private var canBeginTakeover: Bool { !discovering && !settingSystemProxy && !settingEnhancedMode && !restarting && !reloading && !validatingStart && state != .starting && !updatingProxyChain && !changingMode && !changingGlobalRoute && switchingProfile == nil }
@@ -265,6 +265,10 @@ final class Core: ObservableObject {
     var enhancedModeOn: Bool { state == .running && (runningSummary ?? summary).enhancedMode && privileged && systemProxyOn }
     var displayedSystemProxyOn: Bool { pendingTakeover.map { $0.target != .off } ?? systemProxyOn }
     var displayedEnhancedModeOn: Bool { pendingTakeover.map { $0.target == .enhanced } ?? enhancedModeOn }
+    var displayedCoreState: State {
+        guard let pendingTakeover else { return state }
+        return pendingTakeover.target == .off && !pendingTakeover.keepCoreOnDisable ? .stopped : .running
+    }
     @Published private(set) var validatingStart = false
     @Published private(set) var otherSystemProxy: String?
     @Published private(set) var privileged = false
@@ -2143,7 +2147,8 @@ final class Core: ObservableObject {
     private func requestTakeover(_ target: TakeoverMode, control: TakeoverControl, keepCoreOnDisable: Bool = false,
                                  actions: TakeoverActions? = nil, system: TakeoverSystem? = nil) -> Task<Void, Never>? {
         guard canToggleTakeover else { return nil }
-        let pending = PendingTakeover(id: UUID(), control: control, target: target)
+        let pending = PendingTakeover(id: UUID(), control: control, target: target,
+                                      keepCoreOnDisable: keepCoreOnDisable)
         pendingTakeover = pending
         takeoverProgress = switch control {
         case .enhancedMode: target == .enhanced ? "正在开启增强模式…" : "正在关闭增强模式…"
