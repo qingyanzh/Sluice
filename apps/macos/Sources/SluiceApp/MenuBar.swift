@@ -726,7 +726,7 @@ enum MenuPalette {
             return NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
         }
     }
-    static let mode = dynamic(0x4273D8, 0x82AAF7)
+    static let mode = dynamic(0x5A86DE, 0x8CB2F8)
     static let proxy = dynamic(0x969AA2, 0xBCC0C7)
     static let direct = proxy
     static let latencyBackground = dynamic(0xD7D9DD, 0x666B73)
