@@ -9,8 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var openMainWindow: (() -> Void)?
     private var visibilityObserver: AnyCancellable?
     private var wakeObserver: NSObjectProtocol?
-    private var pathMonitor: NWPathMonitor?
-    private var physicalPath: String?
+    private var pathMonitors: [NWPathMonitor] = []
+    private var physicalPaths: [String: String] = [:]
 
     @MainActor
     func installMenuBar(core: Core, openWindow: OpenWindowAction) {
@@ -44,23 +44,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.core?.networkEnvironmentChanged() }
         }
-        let monitor = NWPathMonitor()
-        monitor.pathUpdateHandler = { [weak self] path in
-            let physical = path.availableInterfaces
-                .filter { [.wifi, .wiredEthernet, .cellular].contains($0.type) }
-                .map { $0.name }.sorted().joined(separator: ",")
-            let gateways = path.gateways.map { String(describing: $0) }.sorted().joined(separator: ",")
-            let signature = "\(path.status):\(physical):\(gateways)"
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                if let previous = self.physicalPath, previous != signature {
-                    self.core?.networkEnvironmentChanged()
+        // Monitor physical paths separately. The global path itself changes when
+        // Sluice installs or removes its TUN routes, which is not an upstream change.
+        for (name, type) in [("wifi", NWInterface.InterfaceType.wifi), ("ethernet", .wiredEthernet)] {
+            let monitor = NWPathMonitor(requiredInterfaceType: type)
+            monitor.pathUpdateHandler = { [weak self] path in
+                let interfaces = path.availableInterfaces.filter { $0.type == type }
+                    .map { $0.name }.sorted().joined(separator: ",")
+                let gateways = path.gateways.map { String(describing: $0) }.sorted().joined(separator: ",")
+                let signature = "\(path.status):\(interfaces):\(gateways)"
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    if let previous = self.physicalPaths[name], previous != signature {
+                        self.core?.networkEnvironmentChanged()
+                    }
+                    self.physicalPaths[name] = signature
                 }
-                self.physicalPath = signature
             }
+            monitor.start(queue: DispatchQueue(label: "sluice.network-path.\(name)"))
+            pathMonitors.append(monitor)
         }
-        monitor.start(queue: DispatchQueue(label: "sluice.network-path"))
-        pathMonitor = monitor
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
