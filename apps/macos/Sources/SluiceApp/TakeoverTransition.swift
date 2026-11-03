@@ -8,6 +8,7 @@ struct PendingTakeover: Equatable {
     let id: UUID
     let control: TakeoverControl
     let target: TakeoverMode
+    let keepCoreOnDisable: Bool
 }
 
 struct TakeoverSnapshot {
