@@ -56,8 +56,19 @@ final class TakeoverLifecycleTests: XCTestCase {
         defer { core.stopForQuit() }
         var proxy = false
         var toggles: [Bool] = []
+        var holdNextDisable = false
+        var disableEntered = false
+        var activeSets = 0
         let system = TakeoverSystem(prepare: {}, set: { on, http, _ in
+            activeSets += 1
+            defer { activeSets -= 1 }
+            XCTAssertEqual(activeSets, 1, "Network settings must be serialized")
             XCTAssertEqual(http?.1, httpPort)
+            if !on && holdNextDisable {
+                holdNextDisable = false
+                disableEntered = true
+                try await Task.sleep(for: .milliseconds(60))
+            }
             if on {
                 XCTAssertEqual(core.state, .running)
                 let status = try await APIClient(port: apiPort).status()
@@ -74,14 +85,19 @@ final class TakeoverLifecycleTests: XCTestCase {
             XCTAssertFalse(core.enhancedModeOn)
             if toggles.count == 1 {
                 let pid = try await APIClient(port: apiPort).status().pid
-                let pauseError = await core.changeTakeover(to: .off, keepCoreOnDisable: true, system: system)
-                XCTAssertNil(pauseError)
-                XCTAssertFalse(core.systemProxyOn)
+                holdNextDisable = true
+                let worker = try XCTUnwrap(core.requestSystemProxy(false, system: system))
+                for _ in 0..<100 where !disableEntered { await Task.yield() }
+                XCTAssertTrue(disableEntered)
+                XCTAssertFalse(core.displayedSystemProxyOn)
+                XCTAssertTrue(core.canRequestTakeover)
+                XCTAssertTrue(MenuBarState(core: core, diagnostics: .shared).canSetSystemProxy)
+                XCTAssertNotNil(core.requestSystemProxy(true, system: system))
+                XCTAssertTrue(core.displayedSystemProxyOn)
+                await worker.value
+                XCTAssertNil(core.pendingTakeover)
+                XCTAssertTrue(core.systemProxyOn)
                 XCTAssertEqual(core.state, .running)
-                let pausedPID = try await APIClient(port: apiPort).status().pid
-                XCTAssertEqual(pausedPID, pid)
-                let resumeError = await core.changeTakeover(to: .system, system: system)
-                XCTAssertNil(resumeError)
                 let resumedPID = try await APIClient(port: apiPort).status().pid
                 XCTAssertEqual(resumedPID, pid)
             }

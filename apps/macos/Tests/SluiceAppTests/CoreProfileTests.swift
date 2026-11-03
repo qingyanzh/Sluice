@@ -233,12 +233,12 @@ extension CoreProfileTests {
         XCTAssertFalse(core.enhancedModeOn)
         XCTAssertTrue(core.takeoverBusy)
         XCTAssertFalse(core.canToggleTakeover)
+        XCTAssertTrue(core.canRequestTakeover)
         XCTAssertEqual(core.pendingTakeover?.control, .enhancedMode)
         let menuPending = MenuBarState(core: core, diagnostics: .shared)
         XCTAssertTrue(menuPending.enhancedMode)
         XCTAssertTrue(menuPending.systemProxyOn)
         XCTAssertFalse(menuPending.canSetSystemProxy)
-        XCTAssertNil(core.requestEnhancedMode(false, actions: actions))
         XCTAssertEqual(core.pendingTakeover?.id, pendingID)
         await request.value
         XCTAssertNil(core.pendingTakeover)
@@ -249,5 +249,31 @@ extension CoreProfileTests {
         XCTAssertFalse(core.takeoverBusy)
         XCTAssertTrue(core.canToggleTakeover)
         XCTAssertTrue(core.lastActionError?.contains("helper unavailable") == true)
+    }
+
+    @MainActor
+    func testLaterClickReplacesEnhancedRequestBeforeNetworkChanges() async throws {
+        let core = Core(defaults: defaults, profilesDirectory: directory.appendingPathComponent("profiles"), discoverExisting: false)
+        var preparing = false
+        var networkChanges = 0
+        let actions = TakeoverActions(prepare: {
+            preparing = true
+            try await Task.sleep(for: .milliseconds(60))
+        }, validate: { _ in }, save: { _, _ in networkChanges += 1 },
+           start: { networkChanges += 1 }, stop: { networkChanges += 1 },
+           proxy: { _ in networkChanges += 1 })
+        let worker = try XCTUnwrap(core.requestEnhancedMode(true, actions: actions))
+        for _ in 0..<100 where !preparing { await Task.yield() }
+        XCTAssertTrue(preparing)
+        XCTAssertTrue(core.canRequestTakeover)
+        XCTAssertNotNil(core.requestEnhancedMode(false, actions: actions))
+        XCTAssertEqual(core.pendingTakeover?.target, .off)
+        XCTAssertFalse(core.displayedEnhancedModeOn)
+        XCTAssertEqual(core.displayedCoreState, .stopped)
+        await worker.value
+        XCTAssertEqual(networkChanges, 0)
+        XCTAssertNil(core.pendingTakeover)
+        XCTAssertFalse(core.takeoverBusy)
+        XCTAssertNil(core.lastActionError)
     }
 }
