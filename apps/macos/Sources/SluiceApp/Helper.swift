@@ -104,7 +104,7 @@ final class HelperSettings: ObservableObject {
                 do {
                     if CompatibilityHelper.needed || CompatibilityHelper.installed { try await CompatibilityHelper.install() }
                     else if repair { try await HelperClient.repairRegistration() }
-                    else { try HelperClient.requireReady() }
+                    else { try await HelperClient.requireReady() }
                     await updateHealth()
                 } catch {
                     registrationError = error.localizedDescription
@@ -119,7 +119,7 @@ final class HelperSettings: ObservableObject {
 /// Client for the privileged helper daemon that runs the core as root (docs/helper.md).
 /// One approved daemon handles both enhanced mode and system proxy changes.
 enum HelperClient {
-    enum Readiness: Equatable {
+    enum Readiness: Equatable, Sendable {
         case ready
         /// Registered, but the user still has to allow it in Login Items & Extensions.
         case needsApproval
@@ -162,8 +162,9 @@ enum HelperClient {
         }
     }
 
-    @MainActor static func requireReady() throws {
-        switch prepare() {
+    @MainActor static func requireReady() async throws {
+        let readiness = await Task.detached(priority: .userInitiated) { prepare() }.value
+        switch readiness {
         case .ready: return
         case .needsApproval:
             SMAppService.openSystemSettingsLoginItems()
@@ -176,8 +177,12 @@ enum HelperClient {
     @MainActor private static var compatibilityInstallAttempted = false
     @MainActor static func ensureReady() async throws {
         guard bundled else { throw APIError(message: "请从已安装的 Sluice.app 运行") }
-        if CompatibilityHelper.needed || CompatibilityHelper.installed {
-            if CompatibilityHelper.installed || service.status == .enabled {
+        let compatibility = await Task.detached(priority: .userInitiated) {
+            (needed: CompatibilityHelper.needed, installed: CompatibilityHelper.installed,
+             managed: service.status == .enabled)
+        }.value
+        if compatibility.needed || compatibility.installed {
+            if compatibility.installed || compatibility.managed {
                 do { try await checkReady(); return } catch {}
             }
             guard !compatibilityInstallAttempted else {
@@ -187,7 +192,7 @@ enum HelperClient {
             try await CompatibilityHelper.install()
             return
         }
-        try requireReady()
+        try await requireReady()
         try await HelperRecovery.ensure(check: checkReady, repair: repairRegistration)
     }
 
@@ -196,7 +201,7 @@ enum HelperClient {
         guard !Bundle.main.bundleURL.path.hasPrefix("/Volumes/") else { throw APIError(message: "请先将 Sluice 安装到应用程序文件夹，再修复辅助程序") }
         if CompatibilityHelper.installed { try await CompatibilityHelper.install(); return }
         try await unregisterManagedService()
-        try requireReady()
+        try await requireReady()
     }
 
     @MainActor static func unregisterManagedService() async throws {

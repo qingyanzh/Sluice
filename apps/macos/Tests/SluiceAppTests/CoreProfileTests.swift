@@ -214,4 +214,39 @@ extension CoreProfileTests {
         XCTAssertNil(core.takeoverProgress)
         XCTAssertFalse(core.systemProxyOn)
     }
+
+    @MainActor
+    func testEnhancedRequestImmediatelyUpdatesPresentationAndRollsBackOnFailure() async throws {
+        let core = Core(defaults: defaults, profilesDirectory: directory.appendingPathComponent("profiles"), discoverExisting: false)
+        let actions = TakeoverActions(prepare: {
+            try await Task.sleep(for: .milliseconds(50))
+            throw APIError(message: "helper unavailable")
+        }, validate: { _ in XCTFail("Validation must not run") },
+           save: { _, _ in XCTFail("Config must not change") },
+           start: { XCTFail("Core must not start") }, stop: { XCTFail("Core must not stop") },
+           proxy: { _ in XCTFail("Proxy must not change") })
+        let request = try XCTUnwrap(core.requestEnhancedMode(true, actions: actions))
+        let pendingID = try XCTUnwrap(core.pendingTakeover?.id)
+        XCTAssertTrue(core.displayedEnhancedModeOn)
+        XCTAssertTrue(core.displayedSystemProxyOn)
+        XCTAssertFalse(core.enhancedModeOn)
+        XCTAssertTrue(core.takeoverBusy)
+        XCTAssertFalse(core.canToggleTakeover)
+        XCTAssertEqual(core.pendingTakeover?.control, .enhancedMode)
+        let menuPending = MenuBarState(core: core, diagnostics: .shared)
+        XCTAssertEqual(menuPending.pendingControl, .enhancedMode)
+        XCTAssertTrue(menuPending.enhancedMode)
+        XCTAssertTrue(menuPending.systemProxyOn)
+        XCTAssertFalse(menuPending.canSetSystemProxy)
+        XCTAssertNil(core.requestEnhancedMode(false, actions: actions))
+        XCTAssertEqual(core.pendingTakeover?.id, pendingID)
+        await request.value
+        XCTAssertNil(core.pendingTakeover)
+        XCTAssertFalse(core.displayedEnhancedModeOn)
+        XCTAssertFalse(core.displayedSystemProxyOn)
+        XCTAssertNil(MenuBarState(core: core, diagnostics: .shared).pendingControl)
+        XCTAssertFalse(core.takeoverBusy)
+        XCTAssertTrue(core.canToggleTakeover)
+        XCTAssertTrue(core.lastActionError?.contains("helper unavailable") == true)
+    }
 }

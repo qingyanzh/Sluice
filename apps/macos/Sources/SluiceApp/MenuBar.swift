@@ -266,8 +266,8 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     private func refreshImage() {
         guard let button = statusItem.button else { return }
         let dark = button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let dimmed = MenuPolicyPresentation.dimsIcon(enabled: dimWhenNotProxying, systemProxy: core.systemProxyOn, enhanced: core.enhancedModeOn)
-        let ink = (core.state.isFailed ? MenuPalette.reject : dark ? NSColor.white : NSColor.black)
+        let dimmed = MenuPolicyPresentation.dimsIcon(enabled: dimWhenNotProxying, systemProxy: core.displayedSystemProxyOn, enhanced: core.displayedEnhancedModeOn)
+        let ink = (core.pendingTakeover != nil ? NSColor.systemOrange : core.state.isFailed ? MenuPalette.reject : dark ? NSColor.white : NSColor.black)
             .withAlphaComponent(dimmed ? 0.55 : 1)
         let mode = OutboundMode(rawValue: core.mode) ?? .rule
         let mark: String = switch mode {
@@ -284,7 +284,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
             MenuBarLabel.image(layout: layout, upload: key.upload, download: key.download,
                                modeMark: key.modeMark, showsMode: key.showsMode, dark: dark, ink: ink)
         }) { button.image = image }
-        let label = "Sluice，\(core.state.label)\(showsMode && layout.mode.showsIcon ? "，\(mode.title)" : "")\(layout.mode.showsSpeed ? "，上传每秒 \(core.displayedRates.up.menuText)，下载每秒 \(core.displayedRates.down.menuText)" : "")"
+        let label = "Sluice，\(core.takeoverProgress ?? core.state.label)\(showsMode && layout.mode.showsIcon ? "，\(mode.title)" : "")\(layout.mode.showsSpeed ? "，上传每秒 \(core.displayedRates.up.menuText)，下载每秒 \(core.displayedRates.down.menuText)" : "")"
         if accessibilityLabel != label {
             accessibilityLabel = label
             button.setAccessibilityLabel(label)
@@ -474,13 +474,10 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
-        add(to: menu, "设置为系统代理", key: "s", enabled: state.canSetSystemProxy,
+        add(to: menu, state.pendingControl == .systemProxy ? "系统代理（正在应用…）" : "设置为系统代理", key: "s", enabled: state.canSetSystemProxy,
             checked: state.systemProxyOn) { [core, on = !state.systemProxyOn] in core.setSystemProxy(on) }
-        add(to: menu, "增强模式", key: "e", enabled: state.canSetSystemProxy, checked: state.enhancedMode) { [core, on = !state.enhancedMode] in
-            Task {
-                if let error = await core.setEnhancedMode(on) { core.lastActionError = "增强模式没有切换\n\(error)" }
-            }
-        }
+        add(to: menu, state.pendingControl == .enhancedMode ? "增强模式（正在应用…）" : "增强模式", key: "e",
+            enabled: state.canSetSystemProxy, checked: state.enhancedMode) { [core, on = !state.enhancedMode] in core.requestEnhancedMode(on) }
         add(to: menu, "复制终端代理命令", key: "c", enabled: terminalProxyCommand != nil) { [weak self] in
             if let command = self?.terminalProxyCommand { copyText(command) }
         }

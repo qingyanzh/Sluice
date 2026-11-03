@@ -34,7 +34,7 @@ jobs:
       - if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'tun' && inputs.suite != 'network')
         run: cd apps/macos && swift test
       - if: github.event_name == 'workflow_dispatch' && (inputs.suite == 'tun' || inputs.suite == 'network')
-        run: cd apps/macos && swift test --filter 'TakeoverTransitionTests|SystemTests|TakeoverLifecycleTests'
+        run: cd apps/macos && swift test --filter 'TakeoverTransitionTests|SystemTests|TakeoverLifecycleTests|CoreProfileTests|MenuBarTests|CompatibilityHelperTests|HelperRecoveryTests'
       - uses: actions/upload-artifact@v4
         with:
           name: sluice

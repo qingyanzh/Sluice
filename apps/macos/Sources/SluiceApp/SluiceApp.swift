@@ -3,7 +3,9 @@ import Combine
 import Network
 import SwiftUI
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+// AppKit callbacks and mutable UI state stay on the main thread. The Network
+// callbacks dispatch there before touching the delegate.
+final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     var core: Core?
     private var menuBar: MenuBarStatusItem?
     private var openMainWindow: (() -> Void)?
