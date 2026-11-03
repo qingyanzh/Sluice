@@ -128,6 +128,13 @@ impl TrojanServer {
         Ok(app)
     }
 
+    pub async fn open_udp_over(&self, wire: BoxStream, target: &Target) -> Result<UdpPipe> {
+        let stream = crate::transport::through(wire, self.connect_cmd(target, 3)).await?;
+        let (app, side) = pipe_pair();
+        over_stream(stream, Framing::Trojan, side.rx, side.tx, false);
+        Ok(app)
+    }
+
     async fn connect_cmd(&self, target: &Target, cmd: u8) -> Result<BoxStream> {
         let mut stream = self.transport.connect().await?;
         let mut req = Vec::with_capacity(64);
@@ -139,5 +146,60 @@ impl TrojanServer {
         stream.write_all(&req).await?;
         stream.flush().await?;
         Ok(stream)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn udp_uses_supplied_relay_stream_through_tls() {
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()).into()).unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = tokio::spawn(async move {
+            let (raw, _) = listener.accept().await.unwrap();
+            let mut wire = acceptor.accept(raw).await.unwrap();
+            let mut hash = [0u8; 56];
+            wire.read_exact(&mut hash).await.unwrap();
+            assert_eq!(&hash, hex::encode(Sha224::digest(b"secret")).as_bytes());
+            let mut crlf = [0u8; 2];
+            wire.read_exact(&mut crlf).await.unwrap();
+            assert_eq!(&crlf, b"\r\n");
+            assert_eq!(wire.read_u8().await.unwrap(), 3);
+            let request = crate::udp::read_socks_addr(&mut wire).await.unwrap();
+            assert_eq!(request.to_string(), "stun.example:19302");
+            wire.read_exact(&mut crlf).await.unwrap();
+            assert_eq!(&crlf, b"\r\n");
+            let packet = crate::udp::read_socks_addr(&mut wire).await.unwrap();
+            assert_eq!(packet.to_string(), request.to_string());
+            assert_eq!(wire.read_u16().await.unwrap(), 5);
+            wire.read_exact(&mut crlf).await.unwrap();
+            let mut data = [0u8; 5];
+            wire.read_exact(&mut data).await.unwrap();
+            assert_eq!(&data, b"probe");
+            let mut reply = Vec::new();
+            packet.write_socks_addr(&mut reply).unwrap();
+            reply.extend_from_slice(&5u16.to_be_bytes());
+            reply.extend_from_slice(b"\r\nreply");
+            wire.write_all(&reply).await.unwrap();
+        });
+        let transport = Transport::new("must-not-dial.invalid".into(), port, true, Some("localhost".into()), true, None).unwrap();
+        let server = TrojanServer::new(transport, "secret");
+        let raw = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let target = Target::new("stun.example", 19302);
+        let mut pipe = server.open_udp_over(Box::new(raw), &target).await.unwrap();
+        pipe.tx.send(crate::udp::Packet { addr: target.clone(), data: b"probe".to_vec() }).await.unwrap();
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(2), pipe.rx.recv()).await.unwrap().unwrap();
+        assert_eq!(reply.addr.to_string(), target.to_string());
+        assert_eq!(reply.data, b"reply");
+        task.await.unwrap();
     }
 }

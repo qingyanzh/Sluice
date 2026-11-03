@@ -411,6 +411,14 @@ impl VmessServer {
         })
     }
 
+    pub async fn open_udp_over(&self, wire: BoxStream, target: &Target) -> Result<UdpPipe> {
+        let mut stream = crate::transport::through(wire, connect_cmd(self.legacy_uuid, &self.cmd_key, self.sec, &self.transport, 3, None)).await?;
+        Ok(crate::udp::xudp(target, move |first| async move {
+            stream.write_all(&first).await?;
+            Ok(stream)
+        }))
+    }
+
     pub async fn connect(&self, target: &Target) -> Result<BoxStream> {
         connect_cmd(self.legacy_uuid, &self.cmd_key, self.sec, &self.transport, 1, Some(target)).await
     }
@@ -612,6 +620,34 @@ mod tests {
                 server.await.unwrap();
             }).await.expect("VMess UDP round trip timed out");
         }
+    }
+
+    #[tokio::test]
+    async fn udp_over_supplied_relay_stream_preserves_xudp_reply() {
+        let transport = Transport::new("must-not-dial.invalid".into(), 1, false, None, false, None).unwrap();
+        let vmess = VmessServer::new(transport, "b831381d-6324-4d53-ad4f-8cda48b30811", "aes-128-gcm", 0).unwrap();
+        let target = Target::new("stun.example", 19302);
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (cmd_key, sec) = (vmess.cmd_key, vmess.sec);
+        let task = tokio::spawn(async move {
+            let mut wire: BoxStream = Box::new(server);
+            let sess = mock_mux_session(&mut wire, &cmd_key, sec).await;
+            let mut up = BodyState::new(sec, &sess.key, &sess.iv);
+            let packet = mock_xudp_packet(&mut wire, &mut up, &mut Vec::new(), true).await;
+            assert_eq!(packet.addr.to_string(), "stun.example:19302");
+            assert_eq!(packet.data, b"probe");
+            let mut down = BodyState::new(sec, &sess.resp_key, &sess.resp_iv);
+            let frame = crate::udp::xudp_frame(true, &packet.addr, b"reply").unwrap();
+            let mut encrypted = Vec::new();
+            down.seal_chunk(&frame, &mut encrypted);
+            wire.write_all(&encrypted).await.unwrap();
+        });
+        let mut pipe = vmess.open_udp_over(Box::new(client), &target).await.unwrap();
+        pipe.tx.send(crate::udp::Packet { addr: target.clone(), data: b"probe".to_vec() }).await.unwrap();
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(2), pipe.rx.recv()).await.unwrap().unwrap();
+        assert_eq!(reply.addr.to_string(), target.to_string());
+        assert_eq!(reply.data, b"reply");
+        task.await.unwrap();
     }
 
     #[tokio::test]

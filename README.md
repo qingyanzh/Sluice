@@ -18,7 +18,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 - Inbound: HTTP proxy (CONNECT and plain HTTP), SOCKS5 (CONNECT and UDP ASSOCIATE, no auth)
 - Outbound: DIRECT, REJECT, Shadowsocks AEAD (aes-128-gcm, aes-256-gcm, chacha20-ietf-poly1305), Trojan, VLESS (TCP, optional TLS or REALITY: `reality-public-key=…, reality-short-id=…, sni=<site it impersonates>`), VMess AEAD (alterId 0; auto / aes-128-gcm / chacha20-poly1305; optional TLS), Hysteria2 (one shared QUIC connection per server; optional Salamander obfuscation: `obfs=salamander, obfs-password=…`)
 - Transports for VMess / VLESS / Trojan: TCP, TLS, WebSocket (`ws=true, ws-path=/path, ws-headers=Host:cdn.example.com`), WebSocket over TLS, gRPC (`grpc=true, grpc-service-name=…`; Xray "gun")
-- UDP over every outbound:
+- UDP over supported outbounds:
   - DIRECT
   - Shadowsocks (per-packet AEAD)
   - VMess (one packet per chunk)
@@ -28,6 +28,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 - Rules: DOMAIN, DOMAIN-SUFFIX, DOMAIN-KEYWORD, GEOSITE (e.g. `GEOSITE,category-ads-all,REJECT`, native geosite.dat with attributes and negation; downloads/caches the MetaCubeX database by default, or set `geosite-db` to a local file/URL), IP-CIDR / IP-CIDR6 (`no-resolve`), GEOIP (needs `geoip-db`), FINAL
 - More rules: PROCESS-NAME (owning process of the client socket, via libproc; in TUN mode other users' processes need root), DST-PORT (`443`, `8000-9000`, `>1024`), IN-PORT, SRC-IP, PROTOCOL (TCP/UDP/HTTP/HTTPS/QUIC), URL-REGEX (full URL for plain HTTP through the HTTP inbound, `https://host/` for CONNECT), IP-ASN (needs `asn-db`, e.g. GeoLite2-ASN.mmdb), and logical `AND,((DOMAIN,a.com),(DST-PORT,443)),Proxy` / `OR` / `NOT`. All of these also work inside RULE-SET files
 - `GET /v1/connections` lists recent routing decisions (with `process` when a PROCESS-NAME rule looked it up); `/v1/route` accepts `process=`, `src=` and `proto=`
+- `GET /v1/connections/active` lists live TCP connections and routed UDP/QUIC flows, including per-flow bytes and rates; closing a flow through the API ends it.
 - Rule sets: `RULE-SET,<url|file>,Policy` (Surge rule lists) and `DOMAIN-SET,<url|file>,Policy` (domain lists, `.example.com` = with subdomains; Clash `payload:` lists also accepted). Remote lists are cached in `~/Library/Caches/Sluice` and refreshed every `rule-set-update-interval` seconds (default 86400).
 - Subscriptions: `Group = select, policy-path=<url|file>, policy-regex-filter=<regex>, update-interval=86400` imports nodes from share links (`ss://`, `vmess://`, `vless://`, `trojan://`, `hysteria2://`, plain or base64), Surge proxy lines, or Clash / Mihomo YAML (`proxies:`). Links needing unsupported features (XTLS-Vision flow, Hysteria2 port hopping) are skipped and reported. Groups sharing a URL share its nodes.
 - Independent subscription sources: `[Subscription]` entries such as `Airport = policy-path="https://example.com/sub"`. Groups can flatten multiple sources with `use=Airport-A|Airport-B`, optionally filter dynamic nodes with `node-filter="HK|JP"`, or pin individual nodes by source-scoped references such as `@Airport-A/HK`. `sluice nodes <config>` lists references without credentials. Existing `policy-path` groups remain supported and can also be used as sources. Removed pinned nodes are skipped; empty groups reject traffic.
@@ -41,6 +42,10 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
   - `load-balance`: random among healthy options per connection
   - Referenced automatic groups probe `url` (default `http://www.gstatic.com/generate_204`) every `interval` seconds through each option; background checks follow routing mode and selected manual branches. Manual testing remains available for all groups.
 - Control API (`api-listen`):
+  - Listens only on loopback. `POST`, `PUT`, and `DELETE` require `Authorization: Bearer <token>`.
+    The core rotates the 0600 token at each start in `~/Library/Application Support/Sluice/api-token-<port>`;
+    the macOS app reads it automatically. For a command line request, use
+    `curl -H "Authorization: Bearer $(cat "$HOME/Library/Application Support/Sluice/api-token-6170")" -X POST http://127.0.0.1:6170/v1/reload`.
   - `GET /v1/policies`
   - `POST /v1/policies/<group>?select=<option>`
   - `POST /v1/policies/<group>/test` (run a health check now)
@@ -136,15 +141,15 @@ TCP, UDP, fake-IP DNS, rules, and cleanup.
 
 If the Mac has an IPv6 default route, IPv6 is captured as well (`::/1` and `8000::/1`). Fake-IP DNS still answers AAAA queries empty, so domain names use IPv4, while apps that connect to IPv6 addresses directly go through Sluice instead of around it.
 
-Not yet: XTLS-Vision, Hysteria2 port hopping, more protocols (TUIC, WireGuard), MITM, scripts, GUI, Network Extension packaging.
+Not yet: TUIC, WireGuard, and Network Extension packaging.
 
 ## IPv6 and ordered proxy chains
 
 The homepage IPv6 address tile switch saves `[General] ipv6 = true|false`
 with the current profile. Enabled is the default. Disabled suppresses Sluice AAAA
 answers and local IPv6 outbound sockets; it does not change macOS network settings.
-The current enhanced-mode fake-IP tunnel captures IPv4 traffic; this switch does
-not add IPv6 TUN capture. Remote proxy servers may resolve domain targets themselves.
+When macOS has an IPv6 default route, enhanced mode also captures direct IPv6
+connections through the TUN. Remote proxy servers may resolve domain targets themselves.
 
 Create reusable **链路节点 / chain nodes** on the homepage or Nodes page. Drag
 concrete nodes from any subscriptions into entry → intermediate → exit order.
@@ -164,8 +169,11 @@ FINAL,Proxy
 Chains support TCP with SOCKS5 (including TLS), HTTP CONNECT, HTTPS CONNECT,
 Shadowsocks, Trojan, AnyTLS, VLESS and VMess hops. SOCKS5 and CONNECT nodes support
 optional username/password authentication. TLS verifies certificates by default.
-Hysteria2 may be the entry hop only. UDP through a chain is rejected; it is never
-sent directly. A chain has 2–16 concrete hops and cannot contain DIRECT/REJECT.
+Hysteria2 may be the entry hop only. UDP through a chain works when the exit hop
+is Trojan, VLESS, VMess or AnyTLS with UDP enabled: the preceding hops open a TCP tunnel to the
+exit, which carries addressed UDP packets. SOCKS5, HTTP CONNECT, Shadowsocks and
+Hysteria2 cannot serve as the UDP exit of a chain; unsupported combinations are
+rejected rather than sent directly. A chain has 2–16 concrete hops and cannot contain DIRECT/REJECT.
 Latency testing a chain node measures the composed route, not just its first hop.
 Multiple chains can be saved and renamed; renaming retains group/rule references.
 Deleting an in-use chain is blocked until its references and global selection are removed.

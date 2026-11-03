@@ -304,6 +304,35 @@ impl AnyTlsServer {
         });
         Ok(app)
     }
+
+    pub async fn open_udp_over(&self, wire: BoxStream) -> Result<UdpPipe> {
+        if !self.udp {
+            bail!("AnyTLS UDP is disabled (udp=false)");
+        }
+        let server = self.isolated();
+        let mut stream = crate::transport::through(wire, server.connect(&Target::new("sp.v2.udp-over-tcp.arpa", 0))).await?;
+        let (app, mut side) = pipe_pair();
+        tokio::spawn(async move {
+            let packet = loop {
+                let packet = tokio::select! {
+                    _ = side.tx.closed() => return,
+                    packet = side.rx.recv() => match packet { Some(p) => p, None => return },
+                };
+                if packet.data.len() <= u16::MAX as usize { break packet; }
+            };
+            let result = async {
+                let mut header = vec![0];
+                packet.addr.write_socks_addr(&mut header)?;
+                stream.write_all(&header).await?;
+                stream.write_all(&crate::udp::uot_frame(&packet.addr, &packet.data)?).await?;
+                stream.flush().await?;
+                crate::udp::over_stream(stream, crate::udp::Framing::Uot, side.rx, side.tx, true);
+                Ok::<_, anyhow::Error>(())
+            }.await;
+            if let Err(e) = result { log::debug!("AnyTLS relay UDP {}: {e:#}", packet.addr); }
+        });
+        Ok(app)
+    }
 }
 
 fn trim_idle(client: &Client) {
@@ -981,6 +1010,8 @@ mod tests {
 
     struct Peer {
         server: AnyTlsServer,
+        port: Option<u16>,
+        memory_tx: mpsc::UnboundedSender<BoxStream>,
         accepted: Arc<AtomicUsize>,
         hearts: Arc<AtomicUsize>,
         listener: tokio::task::JoinHandle<()>,
@@ -1027,6 +1058,7 @@ mod tests {
         let port = listener
             .as_ref()
             .map_or(443, |l| l.local_addr().unwrap().port());
+        let loopback_port = listener.as_ref().map(|_| port);
         let (memory_tx, mut memory_rx) = mpsc::unbounded_channel::<BoxStream>();
         let mut transport = Transport::anytls(
             "127.0.0.1".into(),
@@ -1039,7 +1071,7 @@ mod tests {
         )
         .unwrap();
         if listener.is_none() {
-            transport = transport.with_test_wire(memory_tx);
+            transport = transport.with_test_wire(memory_tx.clone());
         }
         let accepted = Arc::new(AtomicUsize::new(0));
         let hearts = Arc::new(AtomicUsize::new(0));
@@ -1073,6 +1105,8 @@ mod tests {
         });
         Peer {
             server: AnyTlsServer::new(transport, "secret", true),
+            port: loopback_port,
+            memory_tx,
             accepted,
             hearts,
             listener,
@@ -1308,6 +1342,26 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn uot_over_supplied_relay_stream_uses_existing_tls_peer() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let peer = peer().await;
+            let wire: BoxStream = match peer.port {
+                Some(port) => Box::new(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap()),
+                None => {
+                    let (client, server) = tokio::io::duplex(256 * 1024);
+                    peer.memory_tx.send(Box::new(server)).unwrap();
+                    Box::new(client)
+                }
+            };
+            let mut pipe = peer.server.open_udp_over(wire).await.unwrap();
+            pipe.tx.send(Packet { addr: Target::new("127.0.0.1", 53), data: b"relay-uot".to_vec() }).await.unwrap();
+            let reply = pipe.rx.recv().await.unwrap();
+            assert_eq!(reply.addr.to_string(), "127.0.0.1:53");
+            assert_eq!(reply.data, b"relay-uot");
+        }).await.unwrap();
     }
 
     #[tokio::test]

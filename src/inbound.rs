@@ -1,6 +1,6 @@
 //! Local HTTP and SOCKS5 proxy listeners.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Result};
 use log::{debug, info, warn};
@@ -19,6 +19,7 @@ use crate::rule::{ConnInfo, Proto};
 use crate::util::{BoxStream, Target};
 
 const MAX_HEAD: usize = 64 * 1024;
+const MAX_UDP_FLOWS: usize = 4096;
 
 pub async fn serve<F, Fut>(name: &'static str, addr: String, handle: Arc<RouterHandle>, handler: F) -> Result<()>
 where
@@ -153,6 +154,7 @@ pub async fn http_conn(mut sock: TcpStream, router: Arc<Router>) -> Result<()> {
 /// through one outbound share its association, and replies carry their real source, so
 /// the association is full-cone.
 async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Result<()> {
+    let control_peer = sock.peer_addr()?;
     let relay = Arc::new(UdpSocket::bind((sock.local_addr()?.ip(), 0)).await?);
     let bound = relay.local_addr()?;
     let in_port = sock.local_addr().ok().map(|a| a.port());
@@ -162,43 +164,87 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
 
     let relay_loop = async {
         // Destination -> outbound (None: rejected), and outbound -> its association.
-        let mut routes: HashMap<String, Option<String>> = HashMap::new();
+        let mut routes: HashMap<String, Option<(String, crate::live::ConnMeta)>> = HashMap::new();
         let mut assocs: HashMap<String, mpsc::Sender<Packet>> = HashMap::new();
+        let mut flows: HashMap<String, crate::live::UdpLive> = HashMap::new();
+        let mut last_sent: HashMap<String, tokio::time::Instant> = HashMap::new();
+        let mut udp_peer = None;
+        let live_flows: Arc<Mutex<HashMap<String, Arc<crate::live::LiveConn>>>> = Arc::new(Mutex::new(HashMap::new()));
         let mut buf = vec![0u8; MAX_PACKET];
+        let mut cleanup = tokio::time::interval(std::time::Duration::from_millis(250));
         loop {
-            let (n, client) = relay.recv_from(&mut buf).await?;
+            let (n, client) = tokio::select! {
+                packet = relay.recv_from(&mut buf) => packet?,
+                _ = cleanup.tick() => {
+                    let closed: Vec<String> = flows.iter().filter(|(key, flow)| {
+                        flow.is_closed() || last_sent.get(*key).is_some_and(|seen| seen.elapsed() >= std::time::Duration::from_secs(60))
+                    }).map(|(key, _)| key.clone()).collect();
+                    for key in closed {
+                        routes.remove(&key);
+                        flows.remove(&key);
+                        last_sent.remove(&key);
+                        live_flows.lock().unwrap().remove(&key);
+                    }
+                    continue;
+                }
+            };
+            // A UDP association belongs to its TCP control client. Pin the first
+            // valid UDP source port and ignore packets from other senders.
+            if client.ip() != control_peer.ip() || udp_peer.is_some_and(|peer| peer != client) {
+                continue;
+            }
             let pkt = &buf[..n];
             // Fragmented datagrams (FRAG != 0) are not supported, as in most clients.
             if n < 4 || pkt[2] != 0 {
                 continue;
             }
             let Some((target, off)) = parse_socks_addr(&pkt[3..]) else { continue };
+            udp_peer.get_or_insert(client);
+            let key = target.to_string();
+            if flows.get(&key).is_some_and(|flow| flow.is_closed()) {
+                flows.remove(&key);
+                live_flows.lock().unwrap().remove(&key);
+                last_sent.remove(&key);
+                routes.remove(&key);
+            }
+            if !flows.contains_key(&key) && flows.len() >= MAX_UDP_FLOWS {
+                warn!("SOCKS5 UDP association reached {MAX_UDP_FLOWS} active destinations; dropping {target}");
+                continue;
+            }
             let payload = pkt[3 + off..].to_vec();
             crate::stats::add_up(payload.len());
-            let key = target.to_string();
             let outbound = match routes.get(&key) {
                 Some(o) => o.clone(),
                 None => {
                     let proto = if target.port == 443 { Proto::Quic } else { Proto::Udp };
                     let ctx = ConnInfo::new(proto, Some(client), in_port, bound.port());
-                    let o = match router.route_udp_with(&target, &ctx).await {
-                        Ok(o) => o,
+                    let o = match router.route_udp_decision_with(&target, &ctx).await {
+                        Ok(o) => o.map(|d| (d.outbound.clone(), router.udp_meta(&target, &ctx, &d))),
                         Err(e) => {
                             warn!("UDP {target}: {e:#}");
                             continue;
                         }
                     };
-                    if routes.len() > 4096 {
+                    if routes.len() > MAX_UDP_FLOWS {
                         routes.clear();
                     }
-                    routes.insert(key, o.clone());
+                    routes.insert(key.clone(), o.clone());
                     o
                 }
             };
-            let Some(outbound) = outbound else { continue };
+            let Some((outbound, meta)) = outbound else { continue };
             let packet = Packet { addr: target, data: payload };
+            let payload_len = packet.data.len();
             if let Some(tx) = assocs.get(&outbound).filter(|tx| !tx.is_closed()) {
-                let _ = tx.send(packet).await;
+                if tx.send(packet).await.is_ok() {
+                    let flow = flows.entry(key.clone()).or_insert_with(|| {
+                        let flow = crate::live::UdpLive::new(meta.clone());
+                        live_flows.lock().unwrap().insert(key.clone(), flow.0.clone());
+                        flow
+                    });
+                    flow.add(payload_len, 0);
+                    last_sent.insert(key, tokio::time::Instant::now());
+                }
                 continue;
             }
             let UdpPipe { tx, mut rx } = match router.open_udp(&outbound, &packet.addr).await {
@@ -208,12 +254,26 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                     continue;
                 }
             };
-            let _ = tx.send(packet).await;
+            if tx.send(packet).await.is_err() { continue; }
+            let flow = flows.entry(key.clone()).or_insert_with(|| {
+                let flow = crate::live::UdpLive::new(meta);
+                live_flows.lock().unwrap().insert(key.clone(), flow.0.clone());
+                flow
+            });
+            flow.add(payload_len, 0);
+            last_sent.insert(key, tokio::time::Instant::now());
             assocs.insert(outbound, tx);
             let relay = relay.clone();
+            let live_flows = live_flows.clone();
             tokio::spawn(async move {
                 while let Some(p) = rx.recv().await {
+                    if live_flows.lock().unwrap().get(&p.addr.to_string()).is_some_and(|flow| flow.is_closed()) {
+                        continue;
+                    }
                     crate::stats::add_down(p.data.len());
+                    if let Some(flow) = live_flows.lock().unwrap().get(&p.addr.to_string()) {
+                        flow.add(0, p.data.len());
+                    }
                     let mut out = vec![0u8, 0, 0];
                     if p.addr.write_socks_addr(&mut out).is_err() {
                         continue;
@@ -303,4 +363,48 @@ pub async fn socks5_conn(mut sock: TcpStream, router: Arc<Router>) -> Result<()>
         Err(_) => sock.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]).await?,
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn socks_udp_flow_is_listed_and_removed_with_control_connection() {
+        let echo = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let destination = echo.local_addr().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let router = Arc::new(Router::new(&crate::config::Config::parse("[Rule]\nFINAL,DIRECT").unwrap()).unwrap());
+        let mut control = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let task = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            socks5_udp_associate(socket, router).await.unwrap();
+        });
+        let mut head = [0u8; 3];
+        control.read_exact(&mut head).await.unwrap();
+        assert_eq!(head, [5, 0, 0]);
+        let bound = crate::udp::read_socks_addr(&mut control).await.unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mut packet = vec![0, 0, 0];
+        Target::from(destination).write_socks_addr(&mut packet).unwrap();
+        packet.extend_from_slice(b"ping");
+        client.send_to(&packet, bound.to_string()).await.unwrap();
+        let mut buf = [0u8; 128];
+        let (n, from) = tokio::time::timeout(Duration::from_secs(2), echo.recv_from(&mut buf)).await.unwrap().unwrap();
+        assert_eq!(&buf[..n], b"ping");
+        echo.send_to(b"pong", from).await.unwrap();
+        let (n, _) = tokio::time::timeout(Duration::from_secs(2), client.recv_from(&mut buf)).await.unwrap().unwrap();
+        assert_eq!(&buf[n - 4..n], b"pong");
+        let unrelated = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        unrelated.send_to(&packet, bound.to_string()).await.unwrap();
+        assert!(tokio::time::timeout(Duration::from_millis(200), echo.recv_from(&mut buf)).await.is_err());
+        let live = crate::live::active().into_iter().find(|c| c.meta.target == destination.to_string()).unwrap();
+        assert_eq!(live.meta.network, "UDP");
+        assert_eq!(live.up.load(std::sync::atomic::Ordering::Relaxed), 4);
+        assert_eq!(live.down.load(std::sync::atomic::Ordering::Relaxed), 4);
+        drop(control);
+        tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap();
+        assert!(!crate::live::active().iter().any(|c| c.id == live.id));
+    }
 }

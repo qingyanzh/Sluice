@@ -202,9 +202,21 @@ struct APIClient {
         URL(string: "http://\(host):\(port)\(path)")!
     }
 
+    private func authorize(_ request: inout URLRequest) {
+        let directory = ProcessInfo.processInfo.environment["SLUICE_API_TOKEN_DIR"]
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/Sluice", isDirectory: true)
+        let file = directory.appendingPathComponent("api-token-\(port)")
+        if let token = try? String(contentsOf: file, encoding: .utf8), !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+    }
+
     private func request(_ method: String, _ path: String, timeout: TimeInterval = 15, using requestSession: URLSession? = nil) async throws -> Data {
         var req = URLRequest(url: url(path), timeoutInterval: timeout)
         req.httpMethod = method
+        authorize(&req)
         let (data, response) = try await (requestSession ?? session).data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
@@ -249,6 +261,7 @@ struct APIClient {
                              // app update; allow its four-worker JSON response too.
                              timeoutInterval: Self.groupTestTimeout(optionCount: optionCount))
         req.httpMethod = "POST"
+        authorize(&req)
         req.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
         let (bytes, response) = try await probeSession.bytes(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0

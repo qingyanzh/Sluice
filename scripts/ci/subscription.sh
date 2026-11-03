@@ -82,6 +82,7 @@ wait_http "$api/v1/policies" "$!"
 
 python3 -I - "$api" "$source_url" <<'PY' | tee ci-logs/subscription-checks.log
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -95,6 +96,9 @@ opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 def call(method, path):
     req = urllib.request.Request(api + path, method=method)
+    if method != "GET":
+        directory = Path(os.environ.get("SLUICE_API_TOKEN_DIR", Path.home() / "Library/Application Support/Sluice"))
+        req.add_header("Authorization", "Bearer " + (directory / f"api-token-{api.rsplit(':', 1)[1]}").read_text())
     with opener.open(req, timeout=10) as response:
         assert response.status == 200, (path, response.status)
         return json.load(response)

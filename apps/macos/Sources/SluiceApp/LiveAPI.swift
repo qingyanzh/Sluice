@@ -1,6 +1,6 @@
 import Foundation
 
-/// Open TCP connections; recent routing decisions use a separate ID namespace.
+/// Open TCP connections and routed UDP flows; recent routing decisions use a separate ID namespace.
 struct ActiveConnection: Decodable, Identifiable, Equatable {
     let id: UInt64
     let startMs: UInt64

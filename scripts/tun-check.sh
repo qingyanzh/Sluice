@@ -93,7 +93,8 @@ txt=$(dig +short +time=8 +tries=1 example.com TXT | head -1)
 check "non-A query answered via encrypted-dns-server" "[ -n '$txt' ]"
 cache=$(curl -s -m 3 http://127.0.0.1:6170/v1/dns)
 check "API lists the cached example.net answer" "echo '$cache' | grep -q '\"name\":\"example.net\"'" "$cache"
-flushed=$(curl -s -m 3 -X POST http://127.0.0.1:6170/v1/dns/flush)
+source "$(dirname "$0")/ci/api_auth.sh"
+flushed=$(api_curl 6170 -s -m 3 -X POST http://127.0.0.1:6170/v1/dns/flush)
 check "API flushes the DNS cache" "echo '$flushed' | grep -qE '\"flushed\":[1-9]'" "$flushed"
 
 route=$(curl -s -m 3 'http://127.0.0.1:6170/v1/route?target=example.org')

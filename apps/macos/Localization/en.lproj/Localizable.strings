@@ -24,6 +24,7 @@
 "%@ 个成员" = "%@ members";
 "%@ 个成员 · 动态包含 %@ 个订阅" = "%@ members · includes %@ subscriptions";
 "%@ 个活动 TCP 连接" = "%@ active TCP connections";
+"%@ 个活动连接" = "%@ active connections";
 "%@ 个订阅 · %@ 个节点" = "%@ subscriptions · %@ nodes";
 "%@ 个请求" = "%@ requests";
 "%@ 分钟" = "%@ min";
@@ -247,6 +248,7 @@
 "启动中…" = "Starting…";
 "启动后可查看和清空 DNS 缓存" = "Start the core to view and clear the DNS cache";
 "启动后可查看活动 TCP 连接" = "Start the core to view active TCP connections";
+"启动后可查看活动连接" = "Start the core to view active connections";
 "启动后显示" = "Shown after starting";
 "启动后显示实时流量" = "Live traffic appears after starting";
 "启动后，经过 Sluice 的连接会实时显示在这里" = "Once started, connections through Sluice appear here live";
@@ -307,6 +309,7 @@
 "完成" = "Done";
 "实时" = "Live";
 "实时事件流 · 活动 TCP 连接" = "Live event stream · Active TCP connections";
+"实时事件流 · 活动连接" = "Live event stream · Active connections";
 "实时流量" = "Live Traffic";
 "实际出站" = "Actual Outbound";
 "容差需要填写非负整数毫秒" = "Tolerance must be a non-negative whole number of milliseconds";
@@ -389,6 +392,7 @@
 "成员或参数包含无法保存的字符" = "Members or parameters contain characters that cannot be saved";
 "我的策略组" = "My Groups";
 "所有当前打开的 TCP 连接都会断开，正在传输的请求可能中断" = "All open TCP connections are closed; transfers in progress may be interrupted";
+"所有当前打开的连接和 UDP 会话都会断开，正在传输的请求可能中断" = "All open connections and UDP flows will close; transfers in progress may be interrupted";
 "所有请求直接连接，不经过任何代理" = "All requests connect directly, without any proxy";
 "所有请求都交给 FINAL 规则的策略处理" = "All requests go to the policy of the FINAL rule";
 "手动添加" = "Added Manually";
@@ -824,6 +828,7 @@
 "跟随系统" = "System";
 "路由" = "Route";
 "轮询更新 · 活动 TCP 连接" = "Polling · Active TCP connections";
+"轮询更新 · 活动连接" = "Polling · Active connections";
 "软件更新" = "Software Update";
 "软件更新正在进行，请查看更新窗口" = "A software update is in progress; see the update window";
 "载入磁盘版本" = "Load Disk Version";
@@ -850,6 +855,7 @@
 "进程名称" = "Process Name";
 "连接参数可在配置页编辑，切换节点请前往策略页" = "Edit connection settings on the Config page; switch nodes on the Policy page";
 "连接建立后会显示在这里；UDP 不在此列表中" = "Connections appear here once established; UDP is not listed";
+"经过 Sluice 的连接和 UDP 会话会显示在这里" = "Connections and UDP flows routed through Sluice appear here";
 "连接耗时" = "Connect Time";
 "连接超时" = "Connection timed out";
 "退出" = "Quit";
@@ -957,6 +963,7 @@
 "编号" = "ID";
 
 "按连接来源查看活动 TCP 连接" = "Active TCP connections by source";
+"按连接来源查看活动连接" = "Active connections by source";
 
 "暂无流量统计" = "No Traffic Statistics";
 
@@ -1189,6 +1196,7 @@
 "仅限入口" = "Entry only";
 
 "代理流量：TCP，暂不支持 UDP" = "Proxied traffic: TCP; UDP is not supported";
+"UDP：出口需为 Trojan、VLESS、VMess 或启用 UDP 的 AnyTLS" = "UDP: the exit must be Trojan, VLESS, VMess, or AnyTLS with UDP enabled";
 
 "链路节点" = "Chain Nodes";
 

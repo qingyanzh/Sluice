@@ -219,7 +219,7 @@ struct ProxyChainEditor: View {
                         protocolScope("仅限入口", value: "Hysteria2")
                     }.padding(.top, 6)
                 }.font(DS.small)
-                Text("代理流量：TCP，暂不支持 UDP").font(DS.small).foregroundStyle(DS.ink3)
+                Text("UDP：出口需为 Trojan、VLESS、VMess 或启用 UDP 的 AnyTLS").font(DS.small).foregroundStyle(DS.ink3)
                 if let error { ErrorText(raw: error) }
                 HStack {
                     Button("取消") { dismiss() }.glassButton().keyboardShortcut(.cancelAction)

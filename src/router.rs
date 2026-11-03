@@ -320,6 +320,39 @@ impl Router {
         Ok(stream)
     }
 
+    async fn open_relay_udp(&self, name: &str, first: &Target) -> Result<crate::udp::UdpPipe> {
+        let nodes = self.relay_nodes(name, &mut Vec::new())?;
+        let exit = nodes.last().ok_or_else(|| anyhow!("empty relay"))?;
+        match &self.outbounds[exit] {
+            Outbound::Trojan(_) | Outbound::Vless(_) | Outbound::Vmess(_) | Outbound::AnyTls(_) => {},
+            _ => bail!("relay UDP exit {exit:?} cannot carry UDP over the TCP chain"),
+        }
+        let mut stream = self.open(&nodes[0], &self.proxy_targets[&nodes[1]]).await?
+            .ok_or_else(|| anyhow!("relay entry rejected the connection"))?;
+        for index in 1..nodes.len() - 1 {
+            let next = &self.proxy_targets[&nodes[index + 1]];
+            let outbound = &self.outbounds[&nodes[index]];
+            stream = crate::transport::through(stream, async {
+                match outbound {
+                    Outbound::Upstream(node) => node.connect(next).await,
+                    Outbound::Shadowsocks(node) => node.connect(next).await,
+                    Outbound::Trojan(node) => node.connect(next).await,
+                    Outbound::Vless(node) => node.connect(next).await,
+                    Outbound::Vmess(node) => node.connect(next).await,
+                    Outbound::AnyTls(node) => node.isolated().connect(next).await,
+                    _ => bail!("unsupported relay hop {:?}", nodes[index]),
+                }
+            }).await.with_context(|| format!("relay hop {} ({})", index + 1, nodes[index]))?;
+        }
+        match &self.outbounds[exit] {
+            Outbound::Trojan(node) => node.open_udp_over(stream, first).await,
+            Outbound::Vless(node) => node.open_udp_over(stream, first).await,
+            Outbound::Vmess(node) => node.open_udp_over(stream, first).await,
+            Outbound::AnyTls(node) => node.open_udp_over(stream).await,
+            _ => unreachable!(),
+        }.with_context(|| format!("relay UDP exit {exit:?}"))
+    }
+
     fn country(&self, ip: IpAddr) -> Option<String> {
         let country: maxminddb::geoip2::Country = self.geoip.as_ref()?.lookup(ip).ok()?;
         country.country?.iso_code.map(str::to_string)
@@ -579,12 +612,25 @@ impl Router {
         Ok(self.open(&d.outbound, target).await?.map(|s| crate::stats::counted_live(s, meta)))
     }
 
-    /// The outbound for UDP to `target`; `None` means rejected. Every outbound's UDP is
-    /// full-cone, so an inbound association needs one [`open_udp`](Self::open_udp) per outbound.
-    pub async fn route_udp_with(&self, target: &Target, ctx: &ConnInfo) -> Result<Option<String>> {
+    /// The decision for UDP to `target`; `None` means rejected.
+    pub async fn route_udp_decision_with(&self, target: &Target, ctx: &ConnInfo) -> Result<Option<Decision>> {
         if !self.ipv6 && matches!(target.host, Host::Ip(IpAddr::V6(_))) { bail!("IPv6 is disabled in the current profile"); }
         let d = self.decide_logged(target, ctx).await?;
-        Ok((!matches!(self.outbounds[&d.outbound], Outbound::Reject)).then_some(d.outbound))
+        Ok((!matches!(self.outbounds[&d.outbound], Outbound::Reject)).then_some(d))
+    }
+
+    pub fn udp_meta(&self, target: &Target, ctx: &ConnInfo, d: &Decision) -> crate::live::ConnMeta {
+        crate::live::ConnMeta {
+            network: ctx.proto.name(),
+            target: target.to_string(),
+            src: ctx.src.map(|s| s.to_string()),
+            chain: self.chain(&d.policy, &d.outbound),
+            rule: d.rule.clone(),
+            policy: d.policy.clone(),
+            outbound: d.outbound.clone(),
+            process: d.process.clone(),
+            traffic: d.traffic.clone(),
+        }
     }
 
     /// Opens a UDP association through `outbound`; `first` is where its first packet goes.
@@ -592,7 +638,7 @@ impl Router {
         Ok(match self.outbounds.get(outbound).ok_or_else(|| anyhow!("unknown outbound {outbound:?}"))? {
             Outbound::Upstream(_) => bail!("this upstream proxy supports TCP only; UDP is not sent directly"),
             Outbound::Reject => bail!("{outbound} rejects UDP"),
-            Outbound::Relay => bail!("relay groups support TCP only; UDP is not sent directly"),
+            Outbound::Relay => self.open_relay_udp(outbound, first).await?,
             Outbound::Direct => crate::udp::direct(),
             Outbound::Shadowsocks(s) => s.open_udp().await?,
             Outbound::Trojan(t) => t.open_udp(first).await?,
@@ -601,14 +647,6 @@ impl Router {
             Outbound::Vmess(v) => v.open_udp(first),
             Outbound::Hysteria2(h) => h.open_udp().await?,
         })
-    }
-
-    /// UDP counterpart of [`dispatch_with`](Self::dispatch_with); `None` means rejected.
-    pub async fn dispatch_udp_with(&self, target: &Target, ctx: &ConnInfo) -> Result<Option<crate::udp::UdpPipe>> {
-        match self.route_udp_with(target, ctx).await? {
-            Some(o) => Ok(Some(self.open_udp(&o, target).await?)),
-            None => Ok(None),
-        }
     }
 
     pub fn mitm(&self) -> Option<&Arc<crate::mitm::Mitm>> {
@@ -961,7 +999,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn relay_sends_real_nested_handshakes_in_order_and_blocks_udp() {
+    async fn relay_sends_real_nested_handshakes_in_order_and_rejects_incompatible_udp_exit() {
         use tokio::net::{TcpListener, TcpStream};
         let entry = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let exit = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -993,7 +1031,56 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut reply)).await.unwrap().unwrap();
         assert_eq!(&reply, b"chain-ok");
         last.await.unwrap();
-        assert!(r.open_udp("Chain", &target).await.err().unwrap().to_string().contains("TCP only"));
+        assert!(r.open_udp("Chain", &target).await.err().unwrap().to_string().contains("cannot carry UDP"));
+        first.abort();
+    }
+
+    #[tokio::test]
+    async fn relay_udp_reaches_vless_exit_and_preserves_packet_addresses() {
+        use tokio::net::{TcpListener, TcpStream};
+        let entry = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let exit = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let entry_port = entry.local_addr().unwrap().port();
+        let exit_addr = exit.local_addr().unwrap();
+        let first = tokio::spawn(async move {
+            let mut plain = accept_ss(entry).await;
+            assert_eq!(crate::udp::read_socks_addr(&mut plain).await.unwrap().to_string(), exit_addr.to_string());
+            let mut next = TcpStream::connect(exit_addr).await.unwrap();
+            let _ = tokio::io::copy_bidirectional(&mut plain, &mut next).await;
+        });
+        let last = tokio::spawn(async move {
+            let mut wire = exit.accept().await.unwrap().0;
+            let mut header = [0u8; 19];
+            wire.read_exact(&mut header).await.unwrap();
+            assert_eq!(header[0], 0);
+            assert_eq!(&header[1..17], &[0x11; 16]);
+            assert_eq!(&header[17..], &[0, 3]);
+            for (index, payload) in [b"one".as_slice(), b"two".as_slice()].into_iter().enumerate() {
+                let meta_len = wire.read_u16().await.unwrap() as usize;
+                let mut meta = vec![0; meta_len];
+                wire.read_exact(&mut meta).await.unwrap();
+                assert_eq!(&meta[..4], &[0, 0, if payload == b"one" { 1 } else { 2 }, 1]);
+                let (address, _) = crate::udp::parse_port_addr(&meta[5..]).unwrap();
+                let length = wire.read_u16().await.unwrap() as usize;
+                let mut data = vec![0; length];
+                wire.read_exact(&mut data).await.unwrap();
+                assert_eq!(data, payload);
+                let mut reply = if index == 0 { vec![0, 0] } else { Vec::new() };
+                reply.extend_from_slice(&crate::udp::xudp_frame(true, &address, payload).unwrap());
+                wire.write_all(&reply).await.unwrap();
+            }
+        });
+        let r = router(&format!("[Proxy]\nEntry=ss,127.0.0.1,{entry_port},encrypt-method=aes-128-gcm,password=secret\nExit=vless,127.0.0.1,{},uuid=11111111-1111-1111-1111-111111111111\n[Proxy Group]\nChain=relay,Entry,Exit\n[Rule]\nFINAL,Chain\n", exit_addr.port()));
+        let first_target = Target::new("first.invalid", 53);
+        let second_target = Target::new("second.invalid", 5353);
+        let mut pipe = r.open_udp("Chain", &first_target).await.unwrap();
+        for (target, data) in [(first_target, b"one".to_vec()), (second_target, b"two".to_vec())] {
+            pipe.tx.send(crate::udp::Packet { addr: target.clone(), data: data.clone() }).await.unwrap();
+            let reply = tokio::time::timeout(Duration::from_secs(2), pipe.rx.recv()).await.unwrap().unwrap();
+            assert_eq!(reply.addr.to_string(), target.to_string());
+            assert_eq!(reply.data, data);
+        }
+        last.await.unwrap();
         first.abort();
     }
 

@@ -1,4 +1,4 @@
-//! Live TCP connections and the event bus behind the control API's
+//! Live TCP connections and UDP flows, and the event bus behind the control API's
 //! `/v1/connections/active` and `/v1/events`.
 //!
 //! Each proxied TCP stream is wrapped by [`crate::stats::counted_live`], which registers
@@ -110,6 +110,26 @@ pub fn register(meta: ConnMeta) -> Arc<LiveConn> {
         publish("conn_open", &conn_json(&c));
     }
     c
+}
+
+/// Owns one routed UDP flow until its inbound stops or the API closes it.
+pub struct UdpLive(pub Arc<LiveConn>);
+
+impl UdpLive {
+    pub fn new(meta: ConnMeta) -> Self {
+        crate::stats::udp_open();
+        Self(register(meta))
+    }
+
+    pub fn add(&self, up: usize, down: usize) { self.0.add(up, down); }
+    pub fn is_closed(&self) -> bool { self.0.is_closed() }
+}
+
+impl Drop for UdpLive {
+    fn drop(&mut self) {
+        unregister(self.0.id);
+        crate::stats::udp_close();
+    }
 }
 
 pub fn unregister(id: u64) {

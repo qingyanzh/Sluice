@@ -37,6 +37,14 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
 
+      - name: Test before release
+        run: |
+          cargo test
+          cargo clippy --all-targets -- -D warnings
+          cargo build --release
+          python3 scripts/ci/api_security.py target/release/sluice
+          cd apps/macos && swift test
+
       - name: Version
         run: |
           tag=${GITHUB_REF_NAME}
