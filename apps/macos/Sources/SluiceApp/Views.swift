@@ -1202,7 +1202,7 @@ struct SettingsRow<Controls: View>: View {
                     Text(detail).font(DS.small).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-            }.frame(minWidth: 130, maxWidth: .infinity, alignment: .leading)
+            }.frame(minWidth: 130, idealWidth: 130, maxWidth: .infinity, alignment: .leading)
             controls
         }
         .padding(.horizontal, DS.cardPadding).padding(.vertical, 16)
