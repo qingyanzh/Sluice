@@ -16,7 +16,7 @@ enum MenuModeBadge: String {
         fill.setFill(); shape.fill()
         border.setStroke(); shape.lineWidth = 0.7; shape.stroke()
         let glyph = NSAttributedString(string: rawValue, attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.white,
+            .font: NSFont.monospacedSystemFont(ofSize: 14, weight: .medium), .foregroundColor: NSColor.white,
         ])
         glyph.draw(at: NSPoint(x: floor(rect.midX - glyph.size().width / 2), y: floor(rect.midY - glyph.size().height / 2)))
     }
@@ -25,7 +25,7 @@ enum MenuModeBadge: String {
 /// Compact Surge-style latency badges. The entire value
 /// remains in the trailing column, including its background and padding.
 struct MenuLatencyBadge {
-    static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+    static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
     let text: String
     let milliseconds: Int?
 

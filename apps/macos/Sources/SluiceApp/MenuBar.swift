@@ -170,8 +170,8 @@ struct MenuBarImageCache {
 
 @MainActor
 final class MenuBarStatusItem: NSObject, NSMenuDelegate {
-    nonisolated static let mainMinimumWidth: CGFloat = 360
-    nonisolated static let policyMinimumWidth: CGFloat = 280
+    nonisolated static let mainMinimumWidth: CGFloat = 320
+    nonisolated static let policyMinimumWidth: CGFloat = 260
     private let core: Core
     private let menuModel: MenuBarModel
     private let showWindow: (Pane?) -> Void
