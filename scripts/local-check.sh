@@ -132,8 +132,10 @@ check_dmg() {
     verify_app
     local version
     version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/Sluice.app/Contents/Info.plist)
-    [[ -s dist/Sluice-$version.dmg ]]
-    hdiutil verify "dist/Sluice-$version.dmg"
+    for arch in apple-silicon intel universal; do
+        [[ -s dist/Sluice-$version-$arch.dmg ]]
+        hdiutil verify "dist/Sluice-$version-$arch.dmg"
+    done
 }
 check_smoke() { core; helper smoke; }
 : > "$OUT/summary.tsv"

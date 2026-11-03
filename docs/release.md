@@ -78,8 +78,10 @@ gh release delete v0.2.0-rc1 --cleanup-tag --yes
 ## 本地构建
 
 ```bash
-VERSION=0.2.0 UNIVERSAL=1 scripts/build-dmg.sh
+VERSION=0.2.0 scripts/build-dmg.sh
 ```
+
+默认打包必须同时生成三份 DMG：`Sluice-0.2.0-intel.dmg`（x86_64）、`Sluice-0.2.0-apple-silicon.dmg`（arm64）和 `Sluice-0.2.0-universal.dmg`（arm64 + x86_64）。`scripts/build-dmgs.sh` 负责依次构建并校验这三份产物；`scripts/build-dmg.sh` 是日常入口。单独发布工作流仍可显式设置 `UNIVERSAL=1`，生成发布用通用版 `Sluice-0.2.0.dmg`。
 
 可选环境变量见 `scripts/build-app.sh` 开头的注释；设置 `SIGN_IDENTITY="Developer ID Application: …"` 即可在本地用正式证书签名。
 
