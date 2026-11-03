@@ -1653,7 +1653,7 @@ struct RequestsView: View {
         let applications = RequestApplicationGroup.group(rows, process: { $0.process })
         let filtering = kind != .all || !filter.isEmpty || selectedApplication != nil
         VStack(spacing: 0) {
-            PaneHeader(title: "请求", subtitle: activity ? "\(core.activeConnections.count) 个活动 TCP 连接" : filtering ? "显示 \(rows.count) / \(source.count) 个请求" : "\(source.count) 个请求") {
+            PaneHeader(title: "请求", subtitle: activity ? "\(core.activeConnections.count) 个活动连接" : filtering ? "显示 \(rows.count) / \(source.count) 个请求" : "\(source.count) 个请求") {
                 GlassSegmented(options: [(false, "最近", nil), (true, "活动", nil)], selection: $activity)
                     .frame(width: 140)
             }

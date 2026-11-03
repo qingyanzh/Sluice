@@ -156,6 +156,19 @@ impl VlessServer {
         })
     }
 
+    pub async fn open_udp_over(&self, wire: BoxStream, target: &Target) -> Result<UdpPipe> {
+        let stream = crate::transport::through(wire, self.transport.connect()).await?;
+        let uuid = self.uuid;
+        Ok(crate::udp::xudp(target, move |first| async move {
+            let mut req = request_header(&uuid, None, CMD_MUX, None)?;
+            req.extend_from_slice(&first);
+            let mut stream = stream;
+            stream.write_all(&req).await?;
+            stream.flush().await?;
+            Ok(Box::new(VlessStream { inner: stream, head: Head::Version }) as BoxStream)
+        }))
+    }
+
     async fn connect_cmd(&self, target: &Target, cmd: u8) -> Result<BoxStream> {
         let header = request_header(&self.uuid, None, cmd, Some(target))?;
         let mut stream = self.transport.connect().await?;

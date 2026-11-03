@@ -111,9 +111,11 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     };
     let proto = if dst.port() == 443 { Proto::Quic } else { Proto::Udp };
     let ctx = ConnInfo::new(proto, Some(udp.local_addr()), None, dst.port());
-    let Some(mut pipe) = router.dispatch_udp_with(&target, &ctx).await? else {
+    let Some(decision) = router.route_udp_decision_with(&target, &ctx).await? else {
         return Ok(());
     };
+    let mut pipe = router.open_udp(&decision.outbound, &target).await?;
+    let live = crate::live::UdpLive::new(router.udp_meta(&target, &ctx, &decision));
     debug!("TUN UDP {} -> {target}: flow open", udp.local_addr());
     let (mut sent, mut received) = (0u64, 0u64);
     // ipstack ends the stream after its UDP idle timeout, which closes the pipe. Each
@@ -121,7 +123,9 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     // from `dst` (the app sees a restricted cone, as before).
     let result = async {
         loop {
+            if live.is_closed() { break Ok(()); }
             tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(250)) => {},
                 r = udp.read(&mut buf) => {
                     let n = r?;
                     if n == 0 { break Ok(()); }
@@ -132,6 +136,7 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
                     if sent == 0 { debug!("TUN UDP {target}: first packet queued ({n} bytes)"); }
                     sent += 1;
                     crate::stats::add_up(n);
+                    live.add(n, 0);
                 }
                 p = pipe.rx.recv() => match p {
                     Some(p) => {
@@ -139,6 +144,7 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
                         if received == 0 { debug!("TUN UDP {target}: first reply from {} written to TUN ({} bytes)", p.addr, p.data.len()); }
                         received += 1;
                         crate::stats::add_down(p.data.len());
+                        live.add(0, p.data.len());
                     }
                     None => break Ok(()),
                 },
@@ -227,5 +233,34 @@ mod tests {
         assert_eq!(&response[20..22], &19302u16.to_be_bytes());
         assert_eq!(&response[22..24], &43210u16.to_be_bytes());
         assert_eq!(&response[28..], b"reply");
+    }
+
+    #[tokio::test]
+    async fn routed_udp_appears_in_active_connections_and_can_be_closed() {
+        let echo = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let dst = echo.local_addr().unwrap();
+        let src: SocketAddr = "10.0.0.5:43211".parse().unwrap();
+        let (device, mut wire) = tokio::io::duplex(4096);
+        let mut stack = IpStack::new(IpStackConfig::default(), device);
+        wire.write_all(&query(src, dst)).await.unwrap();
+        let IpStackStream::Udp(flow) = stack.accept().await.unwrap() else { panic!("UDP flow") };
+        let router = Arc::new(Router::new(&crate::config::Config::parse("[Rule]\nFINAL,DIRECT").unwrap()).unwrap());
+        let fake = Arc::new(FakeDns::new(Ipv4Addr::new(198, 18, 0, 0), 15, vec![]));
+        let task = tokio::spawn(handle_udp(flow, router, fake, 1500));
+        let mut payload = [0u8; 4];
+        let (n, from) = tokio::time::timeout(Duration::from_secs(2), echo.recv_from(&mut payload)).await.unwrap().unwrap();
+        assert_eq!(&payload[..n], b"STUN");
+        echo.send_to(b"reply", from).await.unwrap();
+        let mut reply = [0u8; 33];
+        tokio::time::timeout(Duration::from_secs(2), wire.read_exact(&mut reply)).await.unwrap().unwrap();
+        assert_eq!(&reply[28..], b"reply");
+        let live = crate::live::active().into_iter().find(|c| c.meta.target == dst.to_string()).unwrap();
+        let item: serde_json::Value = serde_json::from_str(&crate::live::conn_json(&live)).unwrap();
+        assert_eq!(item["network"], "UDP");
+        assert_eq!(item["up"], 4);
+        assert_eq!(item["down"], 5);
+        assert!(crate::live::close(live.id));
+        tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap().unwrap();
+        assert!(!crate::live::active().iter().any(|c| c.id == live.id));
     }
 }

@@ -2,27 +2,41 @@
 name: CI
 
 on:
-  # Manual only: pushes and pull requests don't start CI; changes are verified
-  # locally. Run it by hand (Actions tab or `gh workflow run CI`) when needed.
+  push:
+    branches: [main, 'codex/**']
+  pull_request:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Integration suite to run after the build and security checks
+        type: choice
+        options: [all, tun]
+        default: all
 
 jobs:
   build:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Select Xcode 26
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: bash scripts/ci/test_tun_lifecycle.sh
       - run: cargo test
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo build --release
+      - run: python3 scripts/ci/api_security.py target/release/sluice
+      - run: cd apps/macos && swift test
       - uses: actions/upload-artifact@v4
         with:
           name: sluice
           path: target/release/sluice
 
   e2e:
+    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'all'
     needs: build
     runs-on: macos-15
     timeout-minutes: 30
@@ -70,6 +84,7 @@ jobs:
           path: ci-logs/e2e/screenshots
 
   interop:
+    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'all'
     needs: build
     runs-on: macos-15
     timeout-minutes: 25
@@ -108,6 +123,7 @@ jobs:
           path: ci-logs
 
   tun:
+    if: github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: macos-15
     timeout-minutes: 20
@@ -130,6 +146,7 @@ jobs:
           path: ci-logs
 
   helper:
+    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'all'
     needs: build
     runs-on: macos-15
     timeout-minutes: 20
@@ -154,6 +171,7 @@ jobs:
           path: ci-logs
 
   rules:
+    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'all'
     needs: build
     runs-on: macos-15
     timeout-minutes: 10
@@ -172,6 +190,7 @@ jobs:
           path: ci-logs
 
   mitm:
+    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'all'
     needs: build
     runs-on: macos-15
     timeout-minutes: 10

@@ -7,6 +7,7 @@
 # Needs a built ./target/release/sluice.
 set -u
 cd "$(dirname "$0")/../.."
+source scripts/ci/api_auth.sh
 mkdir -p ci-logs
 work=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null' EXIT
@@ -81,7 +82,7 @@ check "/v1/route process= ($route)" "$(echo "$route" | grep -q '"process":"curl"
 echo "== phase 2: $py -> DIRECT, everything else REJECT"
 write_conf "PROCESS-NAME,$py,DIRECT
 FINAL,REJECT"
-curl -s -X POST "$api/v1/reload"; echo
+api_curl 16270 -s -X POST "$api/v1/reload"; echo
 code=$(py_get http://example.com/)
 check "python plain HTTP direct ($code)" "$([ "$code" = 200 ]; echo $?)"
 rule=$(last_conn example.com rule)

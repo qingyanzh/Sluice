@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs only on disposable macOS CI runners. Mirrors the app: stop, wait, start in
 # the new mode. All selection state belongs to the core, shared across uid changes.
+source "$(dirname "$0")/api_auth.sh"
 cleanup() {
     # Startup can fail before /v1/status; the exec wrapper still records the real PID.
     if [[ -s ${core_pid_file:-} ]]; then read -r pid < "$core_pid_file"; fi
@@ -212,12 +213,12 @@ EOF
     kill -0 "$server" "$responder"
     write_config false
     start_core false initial
-    curl -fsS -X POST "$api/v1/policies/Proxy?select=VMess"
+    api_curl "$api_port" -fsS -X POST "$api/v1/policies/Proxy?select=VMess"
     # Prove the responder and both proxy protocols work before changing routes/DNS.
     python3 -I scripts/ci/tun_udp_check.py proxy vmess.sluice.test 19302 "$socks_port"
-    curl -fsS -X POST "$api/v1/policies/Proxy?select=VLESS"
+    api_curl "$api_port" -fsS -X POST "$api/v1/policies/Proxy?select=VLESS"
     python3 -I scripts/ci/tun_udp_check.py proxy vless.sluice.test 19302 "$socks_port"
-    curl -fsS -X POST "$api/v1/policies/Proxy?select=VMess"
+    api_curl "$api_port" -fsS -X POST "$api/v1/policies/Proxy?select=VMess"
     restart_mode true enabled
     check_tun_stun VMess enabled vmess.sluice.test
     restart_mode false disabled
@@ -225,7 +226,7 @@ EOF
     assert_clean
     restart_mode true reenabled
     assert_selection VMess
-    curl -fsS -X POST "$api/v1/policies/Proxy?select=VLESS"
+    api_curl "$api_port" -fsS -X POST "$api/v1/policies/Proxy?select=VLESS"
     check_tun_stun VLESS reenabled vless.sluice.test
     # Root termination and network cleanup, with live TUN tasks.
     stop_core TERM

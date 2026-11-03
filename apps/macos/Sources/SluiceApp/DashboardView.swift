@@ -231,7 +231,7 @@ private struct DashboardRequestsView: View {
     private func footer(count: Int) -> some View {
         HStack(spacing: 8) {
             Circle().fill(paused ? DS.warn : core.eventsConnected ? DS.ok : DS.off).frame(width: 6, height: 6)
-            Text(paused ? "列表已暂停 · 网络流量继续运行" : active ? "活动 TCP 连接" : "仅记录最近 2000 条连接事件")
+            Text(paused ? "列表已暂停 · 网络流量继续运行" : active ? "活动连接" : "仅记录最近 2000 条连接事件")
             Spacer()
             Text("\(count) 个请求").monospacedDigit()
         }.font(DS.caption).foregroundStyle(DS.ink2).padding(.horizontal, 10).padding(.vertical, 6)
@@ -300,7 +300,7 @@ private struct DashboardClientsView: View {
             Client(id: source, count: rows.count, up: rows.reduce(0) { $0 + $1.up }, down: rows.reduce(0) { $0 + $1.down })
         }.sorted { $0.id < $1.id }
         VStack(spacing: 0) {
-            PaneHeader(title: "客户端", subtitle: "按连接来源查看活动 TCP 连接", compact: true)
+            PaneHeader(title: "客户端", subtitle: "按连接来源查看活动连接", compact: true)
             Table(clients) {
                 TableColumn("来源", value: \.id)
                 TableColumn("活动连接") { Text("\($0.count)").monospacedDigit() }

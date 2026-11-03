@@ -571,7 +571,7 @@ A2 分组明细：菜单及子菜单 34 项（M-001…M-034），显示设置与
 
 - `GlobalNodeTestTests`: 17 real loopback HTTP probes, 16 occupied slots, early completion published in `.eventTracking` mode, control API remains responsive in a separate connection pool, all pending states clear after completion.
 - `NetworkFeatureTests`: per-profile IPv6 default and round-trip, relay uses its composed latency and retains ordered hops, invalid batch relay conversion is atomic, IPv6 public-IP/location decoding.
-- Rust router tests: two actual Shadowsocks AEAD hops forward a request to a deliberately non-resolvable destination, proving entry/exit order; UDP is rejected. Invalid relay members, cycles and invalid saved/inherited hop choices cannot bypass the chain.
+- Rust router tests: two actual Shadowsocks AEAD hops forward a request to a deliberately non-resolvable destination, proving entry/exit order; an incompatible UDP exit is rejected. A Shadowsocks entry and VLESS exit carry addressed UDP packets through the relay. Invalid relay members, cycles and invalid saved/inherited hop choices cannot bypass the chain.
 - Rust DNS tests: IPv6 off returns no AAAA answers while A remains usable; IPv6 on returns both static families. Literal IPv6 outbound targets are rejected when disabled.
 - Native UI review: homepage IP/location/local-address card and IPv6 switch, global status submenu test entry, chain-node editor and ordered member list. Uses loopback API fixtures; it does not change the user's proxy configuration.
 - Live provider check: HTTPS direct CLI lookup returned valid IP, country, region, city and ISP fields. Public addresses are not included in test logs.
@@ -581,7 +581,7 @@ A2 分组明细：菜单及子菜单 34 项（M-001…M-034），显示设置与
 - `ApplicationVisibilityTests`: default menu/Dock entries, persistence, switching the last entry to the other one and recovery from externally edited settings that hide both.
 
 - Standard upstream proxy tests use real loopback sockets: authenticated HTTP CONNECT → SOCKS5 chain with an IPv6 destination, early CONNECT tunnel payload retention, oversized/407 header rejection, SOCKS authentication downgrade rejection, HTTPS certificate rejection by default and explicit fixture TLS acceptance.
-- Import tests cover SOCKS/HTTP/HTTPS native, Clash YAML and share-link credential/TLS/default-port round trips. Relay UDP remains rejected rather than bypassing the chain.
+- Import tests cover SOCKS/HTTP/HTTPS native, Clash YAML and share-link credential/TLS/default-port round trips. Relay UDP requires a Trojan, VLESS, VMess or UDP-enabled AnyTLS exit; unsupported exits remain rejected rather than bypassing the chain.
 - IP tests verify independent service fallback on failure or stalled primary, strict family matching and the 30-second failed / 300-second successful freshness policy. A live standalone DIRECT check returned IPv4; local physical IPv6 was not assigned and both IPv6 probes were unreachable.
 - The chain-node editor uses stable hop UUIDs and local handle drag reordering, including empty rows. Chains are managed on the homepage/Nodes page and treated as a single strategy candidate. Save/edit/rename do not alter FINAL or routing mode; referenced deletion and nesting of strategy groups/chains are rejected.
 - `ProxyChainTests` verifies multiple independent chains, rename reference preservation, deletion protection, separate strategy/chain catalogs and composed latency through a selected chain. The loopback router test selects Chain through a manual group and verifies both real Shadowsocks handshakes in order.

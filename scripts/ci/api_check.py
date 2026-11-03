@@ -8,6 +8,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 api, socks, work = sys.argv[1], sys.argv[2], sys.argv[3]
 fails = 0
@@ -15,6 +16,9 @@ fails = 0
 
 def call(method, path):
     req = urllib.request.Request(f"http://{api}{path}", method=method)
+    if method != "GET":
+        directory = Path(os.environ.get("SLUICE_API_TOKEN_DIR", Path.home() / "Library/Application Support/Sluice"))
+        req.add_header("Authorization", "Bearer " + (directory / f"api-token-{api.rsplit(':', 1)[1]}").read_text())
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return r.status, json.loads(r.read())

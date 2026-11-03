@@ -7,6 +7,7 @@
 # Needs: ssserver, obfs-server, v2ray-plugin, v2ray, xray, hysteria on PATH and a built ./target/release/sluice.
 set -u
 cd "$(dirname "$0")/../.."
+source scripts/ci/api_auth.sh
 work=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null' EXIT
 unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY no_proxy
@@ -242,7 +243,7 @@ for _ in $(seq 20); do curl -s -o /dev/null http://127.0.0.1:16170/v1/policies &
 
 # Xray's own REALITY client and Sluice against the same server: Sluice must do as well
 # (if both fail, the target site is at fault, not the client).
-curl -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=VLESS-REALITY" > /dev/null
+api_curl 16170 -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=VLESS-REALITY" > /dev/null
 reality_ok() { # socks port -> successes out of 20
     local ok=0
     for _ in $(seq 20); do
@@ -260,7 +261,7 @@ fails=$control_fail
 printf '%-20s %-6s %-12s %s / %s\n' NODE HTTPS DOWNLOAD UDP CONE
 for node in DIRECT SS-AES256 SS-CHACHA VMess VLESS Trojan-TLS VMess-WS-TLS VLESS-WS VLESS-gRPC-TLS VMess-gRPC VLESS-REALITY VLESS-REALITY-Vision VLESS-TLS-Vision VLESS-XHTTP-TLS VLESS-XHTTP-StreamUp VLESS-XHTTP-REALITY Hysteria2 Hy2-Obfs Hy2-Hopping SS-Obfs-HTTP SS-Obfs-TLS SS-V2rayPlugin VMess-Legacy VLESS-HTTPUpgrade; do
     log_start=$(wc -l < "$work/sluice.log")
-    curl -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=$node" > /dev/null
+    api_curl 16170 -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=$node" > /dev/null
     https=$(curl -s -m 15 -o /dev/null -w '%{http_code}' --socks5-hostname 127.0.0.1:16153 https://example.com/)
     size=$(curl -s -m 60 -o /dev/null -w '%{size_download}' --socks5-hostname 127.0.0.1:16153 \
         'https://speed.cloudflare.com/__down?bytes=10000000')
@@ -290,7 +291,7 @@ done
 
 # Exercise AnyTLS separately with the same HTTPS, 10 MB and UDP checks above.
 for node in AnyTLS; do
-    curl -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=$node" > /dev/null
+    api_curl 16170 -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=$node" > /dev/null
     https=$(curl -s -m 15 -o /dev/null -w '%{http_code}' --socks5-hostname 127.0.0.1:16153 https://example.com/)
     size=$(curl -s -m 60 -o /dev/null -w '%{size_download}' --socks5-hostname 127.0.0.1:16153 \
         'https://speed.cloudflare.com/__down?bytes=10000000')
@@ -308,7 +309,7 @@ done
 # Every implementation/profile runs twice. The local origin's reusable eight-party
 # barrier fails the requests unless all eight proxy streams are live together.
 for node in AnyTLS-SingBox AnyTLS-SingBox-Chrome AnyTLS-Go AnyTLS-Go-Chrome AnyTLS-Mihomo AnyTLS-Mihomo-Chrome; do
-    curl -fsS -X POST "http://127.0.0.1:16170/v1/policies/P?select=$node" > /dev/null || { anytls_logs; exit 1; }
+    api_curl 16170 -fsS -X POST "http://127.0.0.1:16170/v1/policies/P?select=$node" > /dev/null || { anytls_logs; exit 1; }
     updates_before=$(grep -c 'AnyTLS padding scheme updated:' "$work/sluice.log" || true)
     for round in 1 2; do
         ok=yes
@@ -346,7 +347,7 @@ for node in AnyTLS-SingBox AnyTLS-SingBox-Chrome AnyTLS-Go AnyTLS-Go-Chrome AnyT
 done
 
 # A wrong REALITY key must not connect: the client has to refuse the real site's certificate.
-curl -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=REALITY-WrongKey" > /dev/null
+api_curl 16170 -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=REALITY-WrongKey" > /dev/null
 log_lines=$(wc -l < "$work/sluice.log")
 wrong=$(curl -s -m 15 -o /dev/null -w '%{http_code}' --socks5-hostname 127.0.0.1:16153 https://example.com/)
 if [ "$wrong" = 000 ] && tail -n +$((log_lines + 1)) "$work/sluice.log" | grep -q "REALITY verification failed"; then

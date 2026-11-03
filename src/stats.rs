@@ -16,6 +16,9 @@ static UP: AtomicU64 = AtomicU64::new(0);
 static DOWN: AtomicU64 = AtomicU64::new(0);
 static ACTIVE: AtomicI64 = AtomicI64::new(0);
 
+pub fn udp_open() { ACTIVE.fetch_add(1, Ordering::Relaxed); }
+pub fn udp_close() { ACTIVE.fetch_sub(1, Ordering::Relaxed); }
+
 pub fn add_up(n: usize) {
     UP.fetch_add(n as u64, Ordering::Relaxed);
 }

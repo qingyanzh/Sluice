@@ -1054,8 +1054,8 @@ final class Core: ObservableObject {
             let log = try decoder.decode(LogEvent.self, from: data)
             let time = Self.clock.string(from: Date(timeIntervalSince1970: Double(log.timeMs) / 1000))
             let line = appendLog(time: time, level: log.level, message: log.message, coalesce: log.level != "ERROR")
-            // Routing decisions include UDP and rejected requests, which have no
-            // active TCP event. A log event invalidates that snapshot as well.
+            // Routing decisions include rejected requests, which have no active event.
+            // A log event invalidates the recent snapshot as well.
             requestsDirty = true
             if !usesConnectionAPI, let connection = connection(from: line) {
                 connections.append(connection)

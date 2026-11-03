@@ -17,7 +17,7 @@
 //!   GET  /v1/dns                            cached DNS answers with their remaining TTL
 //!   POST /v1/dns/flush                      empty the DNS cache
 //!   GET  /v1/connections                    recent routing decisions, newest last
-//!   GET  /v1/connections/active             open TCP connections, oldest first
+//!   GET  /v1/connections/active             open TCP connections and UDP flows, oldest first
 //!   DELETE /v1/connections/<id>             close one open connection
 //!   DELETE /v1/connections                  close every open connection
 //!   GET  /v1/stats                          per-policy/per-node totals and the last 10 min of rates
@@ -30,7 +30,7 @@
 //! `/v1/connections/active` items: `id`, `start_ms` (Unix ms), `network`, `target`, `src`,
 //! `rule`, `policy`, `chain` (the rule's policy through each group's selection down to the
 //! node, node last), `outbound`, `process`, `up`/`down` (bytes so far) and `rate_up`/
-//! `rate_down` (bytes/s over the last second). UDP associations are not listed.
+//! `rate_down` (bytes/s over the last second). Routed UDP flows are listed too.
 //!
 //! `/v1/stats` is `{"up","down","active","policies":[{name,up,down}],"nodes":[{name,up,down}],
 //! "history":[{time_ms,up,down,policies:[{policy,up,down}]}]}`: totals in bytes since start,
@@ -63,11 +63,14 @@
 //! PROCESS-NAME, SRC-IP and PROTOCOL rules.
 
 use std::sync::Arc;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{bail, Context, Result};
 use log::{debug, info};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use rand::RngCore;
 
 use crate::reload::Reloader;
 use crate::rule::{ConnInfo, Proto};
@@ -202,14 +205,91 @@ async fn events(mut sock: TcpStream, query: &str) -> Result<()> {
     }
 }
 
-async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>) -> Result<()> {
+fn token_path(reloader: &Reloader, port: u16) -> Result<(PathBuf, u32)> {
+    let uid = std::fs::metadata(reloader.path())?.uid();
+    let dir = if let Some(dir) = std::env::var_os("SLUICE_API_TOKEN_DIR") {
+        PathBuf::from(dir)
+    } else {
+        let user = unsafe { libc::getpwuid(uid) };
+        if user.is_null() { bail!("config owner has no home directory"); }
+        let home = unsafe { std::ffi::CStr::from_ptr((*user).pw_dir) }.to_string_lossy().into_owned();
+        PathBuf::from(home).join("Library/Application Support/Sluice")
+    };
+    Ok((dir.join(format!("api-token-{port}")), uid))
+}
+
+fn create_token(reloader: &Reloader, port: u16) -> Result<String> {
+    let (path, uid) = token_path(reloader, port)?;
+    let dir = path.parent().context("API token directory missing")?;
+    let dir_was_missing = !dir.exists();
+    std::fs::create_dir_all(dir)?;
+    if dir_was_missing && unsafe { libc::geteuid() } == 0 {
+        let cpath = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes())?;
+        if unsafe { libc::chown(cpath.as_ptr(), uid, !0) } != 0 { return Err(std::io::Error::last_os_error().into()); }
+    }
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    let token = hex::encode(bytes);
+    let tmp = dir.join(format!(".api-token-{port}-{}", std::process::id()));
+    let write = || -> Result<()> {
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        use std::io::Write;
+        file.write_all(token.as_bytes())?;
+        file.sync_all()?;
+        if unsafe { libc::geteuid() } == 0 {
+            let cpath = std::ffi::CString::new(tmp.as_os_str().as_encoded_bytes())?;
+            if unsafe { libc::chown(cpath.as_ptr(), uid, !0) } != 0 { return Err(std::io::Error::last_os_error().into()); }
+        }
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
+    };
+    let result = write();
+    if result.is_err() { let _ = std::fs::remove_file(&tmp); }
+    result?;
+    Ok(token)
+}
+
+fn authorized(req: &str, token: &str) -> bool {
+    let expected = format!("Bearer {token}");
+    req.lines().filter_map(|line| line.split_once(':')).any(|(key, value)| {
+        if !key.eq_ignore_ascii_case("authorization") { return false; }
+        let value = value.trim().as_bytes();
+        let expected = expected.as_bytes();
+        value.len() == expected.len() && value.iter().zip(expected).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+    })
+}
+
+async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>) -> Result<()> {
     let router = reloader.handle.current();
     let mut buf = vec![0u8; 8192];
-    let n = sock.read(&mut buf).await?;
+    let mut n = 0;
+    while n < buf.len() {
+        let read = tokio::time::timeout(std::time::Duration::from_secs(5), sock.read(&mut buf[n..])).await??;
+        if read == 0 { return Ok(()); }
+        n += read;
+        if buf[..n].windows(4).any(|w| w == b"\r\n\r\n") { break; }
+    }
+    if !buf[..n].windows(4).any(|w| w == b"\r\n\r\n") { return Ok(()); }
     let req = String::from_utf8_lossy(&buf[..n]);
     let mut parts = req.lines().next().unwrap_or_default().split_whitespace();
     let (method, uri) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
     let (path, query) = uri.split_once('?').unwrap_or((uri, ""));
+    let port = sock.local_addr()?.port();
+    let host_ok = req.lines().filter_map(|line| line.split_once(':'))
+        .filter(|(key, _)| key.eq_ignore_ascii_case("host"))
+        .all(|(_, value)| {
+            let host = value.trim();
+            ["localhost", "127.0.0.1", "[::1]"].iter().any(|name| host == *name || host == format!("{name}:{port}"))
+        });
+    if !host_ok || req.lines().any(|line| line.to_ascii_lowercase().starts_with("origin:")) {
+        sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+        return Ok(());
+    }
+    if matches!(method, "POST" | "PUT" | "DELETE") && !authorized(&req, &token) {
+        sock.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 24\r\nConnection: close\r\n\r\n{\"error\":\"unauthorized\"}").await?;
+        return Ok(());
+    }
     if (method, path) == ("GET", "/v1/events") {
         return events(sock, query).await;
     }
@@ -481,16 +561,20 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>) -> Result<()> {
 }
 
 pub async fn serve(addr: String, reloader: Arc<Reloader>) -> Result<()> {
+    let socket_addr: std::net::SocketAddr = addr.parse().context("API listen address must be an IP address and port")?;
+    if !socket_addr.ip().is_loopback() { bail!("control API must listen on loopback"); }
     let listener = crate::util::listen_tcp(&addr, std::time::Duration::from_secs(2))
         .await
         .map_err(|e| crate::util::listen_error("api", &addr, e))?;
+    let token = Arc::new(create_token(&reloader, socket_addr.port())?);
     info!("control API listening on http://{addr}");
     crate::stats::spawn_sampler();
     loop {
         let (sock, _) = listener.accept().await?;
         let reloader = reloader.clone();
+        let token = token.clone();
         tokio::spawn(async move {
-            if let Err(e) = handle(sock, reloader).await {
+            if let Err(e) = handle(sock, reloader, token).await {
                 debug!("api: {e:#}");
             }
         });
@@ -581,7 +665,7 @@ mod tests {
         let (release, wait) = tokio::sync::oneshot::channel();
         let responder = tokio::spawn(async move {
             let (mut socket, _) = target.accept().await.unwrap();
-            let mut request = [0; 1024]; socket.read(&mut request).await.unwrap();
+            let mut request = [0; 1024]; assert!(socket.read(&mut request).await.unwrap() > 0);
             wait.await.unwrap();
             socket.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").await.unwrap();
         });
@@ -589,9 +673,9 @@ mod tests {
         let reloader = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "unused.conf");
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move { let (socket, _) = listener.accept().await.unwrap(); handle(socket, reloader).await.unwrap(); });
+        let server = tokio::spawn(async move { let (socket, _) = listener.accept().await.unwrap(); handle(socket, reloader, Arc::new("test-token".into())).await.unwrap(); });
         let mut client = TcpStream::connect(address).await.unwrap();
-        client.write_all(b"POST /v1/policies/G/test?stream=1 HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        client.write_all(b"POST /v1/policies/G/test?stream=1 HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-token\r\n\r\n").await.unwrap();
         let mut reader = BufReader::new(client);
         loop {
             let mut line = String::new();
@@ -628,7 +712,7 @@ mod tests {
             let reloader = reloader.clone();
             let server = tokio::spawn(async move {
                 let (socket, _) = listener.accept().await.unwrap();
-                handle(socket, reloader).await.unwrap();
+                handle(socket, reloader, Arc::new("test-token".into())).await.unwrap();
             });
             let mut client = TcpStream::connect(addr).await.unwrap();
             client.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes()).await.unwrap();
@@ -648,6 +732,9 @@ mod tests {
         assert_eq!(percent_decode("%E9%A6%99%E6%B8%AF+SS"), "香港 SS");
         assert_eq!(percent_decode("a%2"), "a%2");
         assert_eq!(query_param("x=1&select=JP%20Node", "select").as_deref(), Some("JP Node"));
+        assert!(!authorized("POST /v1/shutdown HTTP/1.1\r\n\r\n", "secret"));
+        assert!(!authorized("POST /v1/shutdown HTTP/1.1\r\nAuthorization: Bearer wrong\r\n\r\n", "secret"));
+        assert!(authorized("POST /v1/shutdown HTTP/1.1\r\naUtHoRiZaTiOn: Bearer secret\r\n\r\n", "secret"));
     }
 
     #[tokio::test]
@@ -667,10 +754,10 @@ mod tests {
             let owner = reloader.clone();
             let server = tokio::spawn(async move {
                 let (socket, _) = listener.accept().await.unwrap();
-                handle(socket, owner).await.unwrap();
+                handle(socket, owner, Arc::new("test-token".into())).await.unwrap();
             });
             let mut client = TcpStream::connect(addr).await.unwrap();
-            client.write_all(format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes()).await.unwrap();
+            client.write_all(format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-token\r\n\r\n").as_bytes()).await.unwrap();
             let mut raw = String::new();
             client.read_to_string(&mut raw).await.unwrap();
             server.await.unwrap();

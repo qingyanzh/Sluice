@@ -63,7 +63,7 @@ struct ActiveRequestsView: View {
                             if rows.isEmpty {
                                 if core.state != .running {
                                     EmptyState(icon: "arrow.up.arrow.down", title: "Sluice 未运行",
-                                               detail: "启动后可查看活动 TCP 连接", action: ("开启系统代理", { core.setSystemProxy(true) }))
+                                               detail: "启动后可查看活动连接", action: ("开启系统代理", { core.setSystemProxy(true) }))
                                 } else if !core.activeConnectionsLoaded {
                                     if let error = core.activeConnectionsError {
                                         EmptyState(icon: "exclamationmark.triangle", title: "无法读取活动连接", detail: FriendlyError.explain(error).hint ?? "请稍后重试")
@@ -74,7 +74,7 @@ struct ActiveRequestsView: View {
                                     EmptyState(icon: "magnifyingglass", title: "没有匹配的活动连接", detail: "清除筛选查看全部连接",
                                                action: ("清除筛选", { filter = ""; kind = .all; selectedApplication = nil }))
                                 } else {
-                                    EmptyState(icon: "arrow.up.arrow.down", title: "没有活动连接", detail: "连接建立后会显示在这里；UDP 不在此列表中")
+                                    EmptyState(icon: "arrow.up.arrow.down", title: "没有活动连接", detail: "经过 Sluice 的连接和 UDP 会话会显示在这里")
                                 }
                             }
                         }
@@ -90,7 +90,7 @@ struct ActiveRequestsView: View {
             }
             HStack(spacing: 6) {
                 Circle().fill(paused ? DS.warn : core.state == .running ? DS.ok : DS.off).frame(width: 6, height: 6)
-                Text(paused ? "列表已暂停 · 网络流量继续运行" : core.eventsConnected ? "实时事件流 · 活动 TCP 连接" : "轮询更新 · 活动 TCP 连接")
+                Text(paused ? "列表已暂停 · 网络流量继续运行" : core.eventsConnected ? "实时事件流 · 活动连接" : "轮询更新 · 活动连接")
                 Spacer()
             }.font(DS.caption).foregroundStyle(DS.ink2)
         }
@@ -99,7 +99,7 @@ struct ActiveRequestsView: View {
             Button("全部断开", role: .destructive) { core.closeAllConnections() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("所有当前打开的 TCP 连接都会断开，正在传输的请求可能中断")
+            Text("所有当前打开的连接和 UDP 会话都会断开，正在传输的请求可能中断")
         }
         .onAppear { core.observeActiveConnections(true) }
         .onDisappear { core.observeActiveConnections(false) }
