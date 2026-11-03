@@ -17,6 +17,15 @@ version=${version#v}
 build=${BUILD_NUMBER:-$version}
 identity=${SIGN_IDENTITY:--}
 network_extension=${NETWORK_EXTENSION:-0}
+if [[ $network_extension == 1 ]]; then
+  if [[ $identity == - || -z ${TEAM_ID:-} || -z ${APP_PROVISIONING_PROFILE:-} || -z ${TUNNEL_PROVISIONING_PROFILE:-} ]]; then
+    echo "Network Extension packaging requires SIGN_IDENTITY, TEAM_ID, APP_PROVISIONING_PROFILE and TUNNEL_PROVISIONING_PROFILE. Use the default helper build for ad-hoc installation." >&2
+    exit 1
+  fi
+  for profile in "$APP_PROVISIONING_PROFILE" "$TUNNEL_PROVISIONING_PROFILE"; do
+    [[ -f $profile ]] || { echo "Provisioning profile not found: $profile" >&2; exit 1; }
+  done
+fi
 export SLUICE_BUILD_EXTENSION=$network_extension
 export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
 feed=${SPARKLE_FEED_URL:-https://github.com/qingyanzh/Sluice/releases/latest/download/appcast.xml}

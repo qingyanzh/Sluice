@@ -93,4 +93,6 @@ NETWORK_EXTENSION=1 scripts/build-app.sh
 
 正式签名需设置 `SIGN_IDENTITY`、`TEAM_ID`、`APP_PROVISIONING_PROFILE` 和 `TUNNEL_PROVISIONING_PROFILE`，使用匹配的证书及包含相应 Network Extension/System Extension 能力的配置文件。普通 ad-hoc 签名仅用于构建检查，不能证明系统可以批准扩展。
 
+Network Extension 权限属于受限制权限，ad-hoc 签名的主应用携带这些权限会被 macOS 拒绝启动，即使 `codesign --verify` 通过。构建脚本会拒绝缺少正式签名参数或配置文件的扩展打包；本地安装使用默认的 `scripts/build-dmg.sh`，通过 helper 提供增强模式。
+
 配置和运行行为见[用户指南](user-guide.md#network-extension-与-icmp)。当前已通过类型检查和静态库链接；签名安装、真实路由接管、其他 VPN 共存与睡眠唤醒仍需实际环境验证，记录统一维护在[测试矩阵](test-matrix.md#native-network-extension-and-protocol-expansion-2026-11-03)。
