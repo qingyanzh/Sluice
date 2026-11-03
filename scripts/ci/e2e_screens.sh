@@ -169,17 +169,23 @@ for pane in "${panes[@]}"; do
     stop_app
     continue
   fi
-  if ! python3 - "$ready" "$work/app/node-tests.json" <<'PY'
+  if ! python3 - "$ready" "$work/app/node-tests.json" "$work/app/policies.json" <<'PY'
 import json
 import sys
-report, results = (json.load(open(path)) for path in sys.argv[1:])
+report, results, policies = (json.load(open(path)) for path in sys.argv[1:])
 if not report['helperBundled']:
     raise SystemExit('App lookup cannot find its packaged helper')
 if report['pane'] == 'logs' and (not report['eventsConnected'] or not report['coreLogs']):
     raise SystemExit('Logs pane did not receive real core log events')
 expected = {r['node']: r['latency_ms'] if r['ok'] else -1 for r in results}
-if report['nodeLatencies'] != expected:
-    raise SystemExit(f"Displayed node latencies differ from API: {report['nodeLatencies']} != {expected}")
+actual = report['nodeLatencies']
+if any(actual.get(node) != latency for node, latency in expected.items()):
+    raise SystemExit(f"Displayed node latencies differ from API: {actual} != {expected}")
+# Automatic group checks can finish after the explicit node-test snapshot and
+# add another configured option (for example DIRECT) while screenshots run.
+known = {option['name'] for group in policies for option in group['options']}
+if set(actual) - known:
+    raise SystemExit(f"Displayed latency for an unknown node: {set(actual) - known}")
 for group in report['policyLatencies'].values():
     for node, latency in group.items():
         if node in expected and latency != expected[node]:
