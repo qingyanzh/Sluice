@@ -3,14 +3,14 @@ name: CI
 
 on:
   push:
-    branches: [main, 'codex/**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
       suite:
         description: Integration suite to run after the build and security checks
         type: choice
-        options: [all, tun]
+        options: [all, tun, e2e]
         default: all
 
 jobs:
@@ -36,7 +36,7 @@ jobs:
           path: target/release/sluice
 
   e2e:
-    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'all'
+    if: github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'e2e')
     needs: build
     runs-on: macos-15
     timeout-minutes: 30
