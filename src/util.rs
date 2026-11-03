@@ -285,7 +285,9 @@ mod tests {
         assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
         drop(client);
         drop(listener);
-        let rebound = listen_tcp(&addr.to_string(), Duration::ZERO).await.unwrap();
+        // macOS may keep the just-closed accepted socket in TIME_WAIT briefly.
+        // The production listener retries this handoff for two seconds too.
+        let rebound = listen_tcp(&addr.to_string(), Duration::from_secs(2)).await.unwrap();
         assert_eq!(rebound.local_addr().unwrap(), addr);
     }
 
