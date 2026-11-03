@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>dev.sluice.Sluice.Tunnel</string>
+<key>CFBundleName</key><string>SluiceTunnel</string>
+<key>CFBundleExecutable</key><string>SluiceTunnel</string>
+<key>CFBundlePackageType</key><string>SYSX</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.1.1</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSSystemExtensionUsageDescription</key><string>Sluice uses a packet tunnel to manage enhanced mode traffic, DNS, and routing.</string>
+<key>NetworkExtension</key><dict>
+<key>NEMachServiceName</key><string>$(TeamIdentifierPrefix)dev.sluice.Sluice.Tunnel</string>
+<key>NEProviderClasses</key><dict>
+<key>com.apple.networkextension.packet-tunnel</key><string>PacketTunnelProvider</string>
+</dict></dict>
+</dict></plist>

@@ -23,6 +23,12 @@ use crate::util::{connect_tcp, BoxStream, Host, Target};
 // Built once at startup and kept in a map; boxing the big variants would buy nothing.
 #[allow(clippy::large_enum_variant)]
 pub enum Outbound {
+    Masque(crate::masque::Masque),
+    TrustTunnel(crate::trust_tunnel::TrustTunnel),
+    Snell(crate::snell::Snell),
+    Ssh(crate::ssh::SshConfig),
+    Tuic(crate::tuic::Tuic),
+    WireGuard(crate::wireguard::WireGuard),
     Upstream(crate::upstream::Upstream),
     Direct,
     Reject,
@@ -161,8 +167,17 @@ impl Router {
         let mut outbounds = HashMap::from([("DIRECT".to_string(), Outbound::Direct), ("REJECT".to_string(), Outbound::Reject)]);
         for (name, def) in &cfg.proxies {
             let ob = match def.clone() {
+                ProxyDef::WireGuard(config) => Outbound::WireGuard(crate::wireguard::WireGuard::new(config)),
+                ProxyDef::Tuic(config) => Outbound::Tuic(config),
+                ProxyDef::Masque(config) => Outbound::Masque(crate::masque::Masque::new(config)?),
+                ProxyDef::TrustTunnel(config) => Outbound::TrustTunnel(crate::trust_tunnel::TrustTunnel::new(config)?),
+                ProxyDef::Snell(config) => Outbound::Snell(crate::snell::Snell::new(config)?),
+                ProxyDef::Ssh(config) => Outbound::Ssh(config),
                 ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify } => {
                     Outbound::Upstream(crate::upstream::Upstream::new(Transport::new(server, port, tls, sni, skip_cert_verify, None)?, crate::upstream::Protocol::Socks5, username, password)?)
+                }
+                ProxyDef::H2Connect { server, port, username, password, tls, sni, skip_cert_verify } => {
+                    Outbound::Upstream(crate::upstream::Upstream::new(Transport::http2(server, port, tls, sni, skip_cert_verify)?, crate::upstream::Protocol::H2Connect, username, password)?)
                 }
                 ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify } => {
                     Outbound::Upstream(crate::upstream::Upstream::new(Transport::new(server, port, tls, sni, skip_cert_verify, None)?, crate::upstream::Protocol::HttpConnect, username, password)?)
@@ -285,9 +300,6 @@ impl Router {
             let mut nodes = Vec::new();
             for option in &group.options { nodes.extend(self.relay_nodes(option, visiting)?); }
             if nodes.len() > 16 { bail!("relay group {name:?} exceeds 16 hops"); }
-            for node in nodes.iter().skip(1) {
-                if matches!(self.outbounds.get(node), Some(Outbound::Hysteria2(_))) { bail!("Hysteria2 can only be the entry hop of a TCP relay"); }
-            }
             nodes
         } else if self.proxy_targets.contains_key(name) { vec![name.to_string()] }
         else if self.group(name).is_some() {
@@ -300,57 +312,105 @@ impl Router {
 
     async fn open_relay(&self, name: &str, target: &Target) -> Result<BoxStream> {
         let nodes = self.relay_nodes(name, &mut Vec::new())?;
-        let mut stream = self.open(&nodes[0], &self.proxy_targets[&nodes[1]]).await?
-            .ok_or_else(|| anyhow!("relay entry rejected the connection"))?;
-        for index in 1..nodes.len() {
-            let next = nodes.get(index + 1).map(|n| &self.proxy_targets[n]).unwrap_or(target);
-            let outbound = &self.outbounds[&nodes[index]];
-            stream = crate::transport::through(stream, async {
-                match outbound {
-                    Outbound::Upstream(node) => node.connect(next).await,
-                    Outbound::Shadowsocks(node) => node.connect(next).await,
-                    Outbound::Trojan(node) => node.connect(next).await,
-                    Outbound::Vless(node) => node.connect(next).await,
-                    Outbound::Vmess(node) => node.connect(next).await,
-                    Outbound::AnyTls(node) => node.isolated().connect(next).await,
-                    _ => bail!("unsupported relay hop {:?}", nodes[index]),
+        self.nodes_tcp(&nodes, target).await
+    }
+
+    fn nodes_tcp<'a>(&'a self, nodes: &'a [String], target: &'a Target) -> Pin<Box<dyn Future<Output = Result<BoxStream>> + Send + 'a>> {
+        Box::pin(async move {
+            let (last, prefix) = nodes.split_last().ok_or_else(|| anyhow!("empty relay"))?;
+            if prefix.is_empty() {
+                return self.open(last, target).await?.ok_or_else(|| anyhow!("relay entry rejected connection"));
+            }
+            let endpoint = &self.proxy_targets[last];
+            let outbound = &self.outbounds[last];
+            let result = match outbound {
+                Outbound::Hysteria2(node) => {
+                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let isolated = node.isolated();
+                    let wire = crate::quic_pipe::through(path, isolated.connect(target)).await?;
+                    Ok(crate::util::keep_stream(wire, isolated))
+                },
+                Outbound::Tuic(node) => {
+                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    crate::quic_pipe::through(path, node.connect(target)).await
+                },
+                Outbound::WireGuard(node) => {
+                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    crate::quic_pipe::through(path, node.connect(target)).await
+                },
+                _ => {
+                    let wire = self.nodes_tcp(prefix, endpoint).await?;
+                    crate::transport::through(wire, async {
+                        match outbound {
+                            Outbound::Upstream(node) => node.connect(target).await,
+                            Outbound::Masque(node) => node.connect(target).await,
+                            Outbound::TrustTunnel(node) => node.connect(target).await,
+                            Outbound::Snell(node) => node.connect(target).await,
+                            Outbound::Ssh(node) => node.connect(target).await,
+                            Outbound::Shadowsocks(node) => node.connect(target).await,
+                            Outbound::Trojan(node) => node.connect(target).await,
+                            Outbound::Vless(node) => node.connect(target).await,
+                            Outbound::Vmess(node) => node.connect(target).await,
+                            Outbound::AnyTls(node) => node.isolated().connect(target).await,
+                            _ => bail!("unsupported relay hop {last:?}"),
+                        }
+                    }).await
                 }
-            }).await.with_context(|| format!("relay hop {} ({})", index + 1, nodes[index]))?;
-        }
-        Ok(stream)
+            };
+            result.with_context(|| format!("relay hop {last:?}"))
+        })
     }
 
     async fn open_relay_udp(&self, name: &str, first: &Target) -> Result<crate::udp::UdpPipe> {
         let nodes = self.relay_nodes(name, &mut Vec::new())?;
-        let exit = nodes.last().ok_or_else(|| anyhow!("empty relay"))?;
-        match &self.outbounds[exit] {
-            Outbound::Trojan(_) | Outbound::Vless(_) | Outbound::Vmess(_) | Outbound::AnyTls(_) => {},
-            _ => bail!("relay UDP exit {exit:?} cannot carry UDP over the TCP chain"),
-        }
-        let mut stream = self.open(&nodes[0], &self.proxy_targets[&nodes[1]]).await?
-            .ok_or_else(|| anyhow!("relay entry rejected the connection"))?;
-        for index in 1..nodes.len() - 1 {
-            let next = &self.proxy_targets[&nodes[index + 1]];
-            let outbound = &self.outbounds[&nodes[index]];
-            stream = crate::transport::through(stream, async {
-                match outbound {
-                    Outbound::Upstream(node) => node.connect(next).await,
-                    Outbound::Shadowsocks(node) => node.connect(next).await,
-                    Outbound::Trojan(node) => node.connect(next).await,
-                    Outbound::Vless(node) => node.connect(next).await,
-                    Outbound::Vmess(node) => node.connect(next).await,
-                    Outbound::AnyTls(node) => node.isolated().connect(next).await,
-                    _ => bail!("unsupported relay hop {:?}", nodes[index]),
-                }
-            }).await.with_context(|| format!("relay hop {} ({})", index + 1, nodes[index]))?;
-        }
-        match &self.outbounds[exit] {
-            Outbound::Trojan(node) => node.open_udp_over(stream, first).await,
-            Outbound::Vless(node) => node.open_udp_over(stream, first).await,
-            Outbound::Vmess(node) => node.open_udp_over(stream, first).await,
-            Outbound::AnyTls(node) => node.open_udp_over(stream).await,
-            _ => unreachable!(),
-        }.with_context(|| format!("relay UDP exit {exit:?}"))
+        self.nodes_udp(&nodes, first).await
+    }
+
+    fn nodes_udp<'a>(&'a self, nodes: &'a [String], first: &'a Target) -> Pin<Box<dyn Future<Output = Result<crate::udp::UdpPipe>> + Send + 'a>> {
+        Box::pin(async move {
+            let (last, prefix) = nodes.split_last().ok_or_else(|| anyhow!("empty relay"))?;
+            if prefix.is_empty() { return self.open_udp(last, first).await; }
+            let endpoint = &self.proxy_targets[last];
+            let result = match &self.outbounds[last] {
+                Outbound::Upstream(node) => {
+                    let wire = self.nodes_tcp(prefix, endpoint).await?;
+                    crate::transport::through(wire, node.open_udp(endpoint, |relay| async move { self.nodes_udp(prefix, &relay).await })).await
+                },
+                Outbound::Shadowsocks(node) => {
+                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    crate::quic_pipe::through(path, node.open_udp()).await
+                },
+                Outbound::Tuic(node) => {
+                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    crate::quic_pipe::through(path, node.open_udp()).await
+                },
+                Outbound::WireGuard(node) => {
+                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    crate::quic_pipe::through(path, node.open_udp()).await
+                },
+                Outbound::Hysteria2(node) => {
+                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let isolated = node.isolated();
+                    let pipe = crate::quic_pipe::through(path, isolated.open_udp()).await?;
+                    Ok(crate::udp::keep_pipe(pipe, isolated))
+                },
+                Outbound::Masque(_) | Outbound::TrustTunnel(_) | Outbound::Snell(_) | Outbound::Trojan(_) | Outbound::Vless(_) | Outbound::Vmess(_) | Outbound::AnyTls(_) => {
+                    let wire = self.nodes_tcp(prefix, endpoint).await?;
+                    match &self.outbounds[last] {
+                        Outbound::Masque(node) => crate::transport::through(wire, node.open_udp()).await,
+                        Outbound::TrustTunnel(node) => crate::transport::through(wire, node.open_udp()).await,
+                        Outbound::Snell(node) => crate::transport::through(wire, node.open_udp()).await,
+                        Outbound::Trojan(node) => node.open_udp_over(wire, first).await,
+                        Outbound::Vless(node) => node.open_udp_over(wire, first).await,
+                        Outbound::Vmess(node) => node.open_udp_over(wire, first).await,
+                        Outbound::AnyTls(node) => node.open_udp_over(wire).await,
+                        _ => unreachable!(),
+                    }
+                },
+                _ => bail!("relay hop {last:?} cannot carry UDP"),
+            };
+            result.with_context(|| format!("relay UDP hop {last:?}"))
+        })
     }
 
     fn country(&self, ip: IpAddr) -> Option<String> {
@@ -470,6 +530,10 @@ impl Router {
 
     /// Follows group selections down to a concrete outbound name.
     pub fn resolve(&self, policy: &str) -> Result<String> {
+        self.resolve_for(policy, None)
+    }
+
+    fn resolve_for(&self, policy: &str, target: Option<&Target>) -> Result<String> {
         let selected = self.selected.read().unwrap();
         let latency = self.latency.read().unwrap();
         let mut cur = policy.to_string();
@@ -483,7 +547,16 @@ impl Router {
                 let healthy: Vec<&String> =
                     g.options.iter().filter(|o| latency.get(*o).is_none_or(|l| l.latency_ms.is_some())).collect();
                 let pool: Vec<&String> = if healthy.is_empty() { g.options.iter().collect() } else { healthy };
-                pool[rand::thread_rng().gen_range(0..pool.len())].clone()
+                if let Some(target) = target.filter(|_| g.persistent) {
+                    // Stable rendezvous hash: ordering changes do not reshuffle destinations.
+                    use sha2::{Digest, Sha256};
+                    let host = target.host_str();
+                    pool.into_iter().max_by_key(|node| {
+                        let mut hash = Sha256::new();
+                        hash.update(host.as_bytes()); hash.update([0]); hash.update(node.as_bytes());
+                        <[u8; 32]>::from(hash.finalize())
+                    }).unwrap().clone()
+                } else { pool[rand::thread_rng().gen_range(0..pool.len())].clone() }
             } else {
                 selected[&cur].clone()
             };
@@ -535,7 +608,7 @@ impl Router {
             }
             Mode::Global => {
                 let policy = self.global_policy();
-                return Ok(Decision { rule: "GLOBAL-MODE".into(), outbound: self.resolve(&policy)?, policy, process: None, traffic: Default::default() });
+                return Ok(Decision { rule: "GLOBAL-MODE".into(), outbound: self.resolve_for(&policy, Some(target))?, policy, process: None, traffic: Default::default() });
             }
             Mode::Rule => {}
         }
@@ -543,7 +616,7 @@ impl Router {
         Ok(Decision {
             rule: rule.to_string(),
             policy: rule.policy.clone(),
-            outbound: self.resolve(&rule.policy)?,
+            outbound: self.resolve_for(&rule.policy, Some(target))?,
             process: ctx.known_process().map(str::to_string),
             traffic: Default::default(),
         })
@@ -636,7 +709,13 @@ impl Router {
     /// Opens a UDP association through `outbound`; `first` is where its first packet goes.
     pub async fn open_udp(&self, outbound: &str, first: &Target) -> Result<crate::udp::UdpPipe> {
         Ok(match self.outbounds.get(outbound).ok_or_else(|| anyhow!("unknown outbound {outbound:?}"))? {
-            Outbound::Upstream(_) => bail!("this upstream proxy supports TCP only; UDP is not sent directly"),
+            Outbound::Upstream(node) => node.open_udp(&self.proxy_targets[outbound], |_| async { Ok(crate::udp::direct()) }).await?,
+            Outbound::Tuic(s) => s.open_udp().await?,
+            Outbound::WireGuard(s) => s.open_udp().await?,
+            Outbound::Masque(node) => node.open_udp().await?,
+            Outbound::TrustTunnel(node) => node.open_udp().await?,
+            Outbound::Snell(node) => node.open_udp().await?,
+            Outbound::Ssh(_) => bail!("SSH direct-tcpip does not carry UDP"),
             Outbound::Reject => bail!("{outbound} rejects UDP"),
             Outbound::Relay => self.open_relay_udp(outbound, first).await?,
             Outbound::Direct => crate::udp::direct(),
@@ -651,6 +730,20 @@ impl Router {
 
     pub fn mitm(&self) -> Option<&Arc<crate::mitm::Mitm>> {
         self.mitm.as_ref()
+    }
+
+    pub async fn echo(&self, outbound: &str, destination: IpAddr, payload: &[u8]) -> Result<Vec<u8>> {
+        match self.outbounds.get(outbound) {
+            Some(Outbound::WireGuard(node)) => node.echo(destination, payload).await,
+            Some(Outbound::Relay) => {
+                let nodes = self.relay_nodes(outbound, &mut Vec::new())?;
+                let (last, prefix) = nodes.split_last().ok_or_else(|| anyhow!("empty relay"))?;
+                let Some(Outbound::WireGuard(node)) = self.outbounds.get(last) else { bail!("ICMP relay exit must be a packet tunnel"); };
+                let path = self.nodes_udp(prefix, &self.proxy_targets[last]).await?;
+                crate::quic_pipe::through(path, node.echo(destination, payload)).await
+            },
+            _ => bail!("outbound {outbound:?} does not carry ICMP"),
+        }
     }
 
     pub fn rewrites(&self) -> &Arc<crate::rewrite::Rewrites> {
@@ -670,6 +763,12 @@ impl Router {
             Outbound::Relay => self.open_relay(outbound, target).await?,
             Outbound::Direct => Box::new(connect_tcp(&target.host_str(), target.port).await?),
             Outbound::Upstream(s) => s.connect(target).await?,
+            Outbound::Masque(s) => s.connect(target).await?,
+            Outbound::TrustTunnel(s) => s.connect(target).await?,
+            Outbound::Snell(s) => s.connect(target).await?,
+            Outbound::Ssh(s) => s.connect(target).await?,
+            Outbound::Tuic(s) => s.connect(target).await?,
+            Outbound::WireGuard(s) => s.connect(target).await?,
             Outbound::Shadowsocks(s) => s.connect(target).await?,
             Outbound::Trojan(t) => t.connect(target).await?,
             Outbound::AnyTls(a) => a.connect(target).await?,
@@ -984,6 +1083,23 @@ mod tests {
         Router::new(&Config::parse(text).unwrap()).unwrap()
     }
 
+    #[test]
+    fn persistent_balance_is_stable_across_order_and_avoids_failed_nodes() {
+        let nodes="[Proxy]\nA=http,127.0.0.1,1\nB=http,127.0.0.1,2\nC=http,127.0.0.1,3\n[Proxy Group]\n";
+        let first=router(&format!("{nodes}Pool=load-balance,A,B,C,persistent=true\n[Rule]\nFINAL,Pool"));
+        let reordered=router(&format!("{nodes}Pool=load-balance,C,A,B,persistent=true\n[Rule]\nFINAL,Pool"));
+        let mut selected=std::collections::HashSet::new();
+        for i in 0..100 {
+            let target=Target::new(&format!("site-{i}.example"),443);
+            let name=first.resolve_for("Pool",Some(&target)).unwrap();selected.insert(name.clone());
+            assert_eq!(first.resolve_for("Pool",Some(&target)).unwrap(),name);
+            assert_eq!(reordered.resolve_for("Pool",Some(&target)).unwrap(),name);
+        }
+        assert_eq!(selected.len(),3);
+        first.latency.write().unwrap().insert("B".into(),HealthCheck::from_result(Err(anyhow!("offline"))));
+        for i in 0..100 {assert_ne!(first.resolve_for("Pool",Some(&Target::new(&format!("site-{i}.example"),443))).unwrap(),"B");}
+    }
+
     // Real AEAD framing on each hop: the exit target deliberately cannot resolve,
     // so this only succeeds if the nested stream reaches both mock proxies.
     async fn accept_ss(listener: tokio::net::TcpListener) -> tokio::io::DuplexStream {
@@ -999,7 +1115,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn relay_sends_real_nested_handshakes_in_order_and_rejects_incompatible_udp_exit() {
+    async fn relay_sends_real_nested_handshakes_in_order_and_supports_ss_udp_exit() {
         use tokio::net::{TcpListener, TcpStream};
         let entry = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let exit = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1031,7 +1147,7 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut reply)).await.unwrap().unwrap();
         assert_eq!(&reply, b"chain-ok");
         last.await.unwrap();
-        assert!(r.open_udp("Chain", &target).await.err().unwrap().to_string().contains("cannot carry UDP"));
+        assert!(r.open_udp("Chain", &target).await.is_ok());
         first.abort();
     }
 

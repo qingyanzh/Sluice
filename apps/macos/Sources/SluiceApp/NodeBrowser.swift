@@ -48,8 +48,8 @@ struct NodeRecord: Identifiable {
             endpoint = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]:\(port)" : "\(host):\(port)"
         }
         let layer = parameters["grpc"] == "true" ? "gRPC" : parameters["ws"] == "true" ? "WebSocket" : "TCP"
-        transport = ["hysteria2", "hy2"].contains(parts.first?.lowercased() ?? "") ? "QUIC / TLS" :
-            layer + (parameters["reality-public-key"] != nil ? " / REALITY" : (parameters["tls"] == "true" || ["https", "socks5-tls", "trojan", "anytls"].contains(parts.first?.lowercased() ?? "")) ? " / TLS" : "")
+        transport = ["hysteria2", "hy2", "tuic"].contains(parts.first?.lowercased() ?? "") ? "QUIC / TLS" :
+            layer + (parameters["reality-public-key"] != nil ? " / REALITY" : (parameters["tls"] == "true" || ["https", "socks5-tls", "trojan", "anytls", "http2", "trust-tunnel", "trusttunnel", "masque"].contains(parts.first?.lowercased() ?? "")) ? " / TLS" : "")
         filter = parameters["policy-regex-filter"] ?? "不过滤"
         interval = humanInterval(Int(parameters["update-interval"] ?? "") ?? 86400)
     }
@@ -57,7 +57,7 @@ struct NodeRecord: Identifiable {
     init(chain: StructuredConfig.Group) {
         id = "Chain:" + chain.name; reference = chain.name; name = chain.name
         kind = "链路节点"; endpoint = chain.members.map(subscriptionNodeLabel).joined(separator: " → ")
-        transport = "TCP"; filter = ""; interval = ""; isSubscription = false; section = "Chain"; importsGroups = false
+        transport = "TCP / UDP"; filter = ""; interval = ""; isSubscription = false; section = "Chain"; importsGroups = false
     }
 
     init(subscription node: SubscriptionNode) {

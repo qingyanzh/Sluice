@@ -16,6 +16,9 @@ version=${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
 version=${version#v}
 build=${BUILD_NUMBER:-$version}
 identity=${SIGN_IDENTITY:--}
+network_extension=${NETWORK_EXTENSION:-0}
+export SLUICE_BUILD_EXTENSION=$network_extension
+export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
 feed=${SPARKLE_FEED_URL:-https://github.com/qingyanzh/Sluice/releases/latest/download/appcast.xml}
 
 if [[ ${UNIVERSAL:-0} == 1 ]]; then
@@ -25,10 +28,13 @@ if [[ ${UNIVERSAL:-0} == 1 ]]; then
   mkdir -p target/universal
   lipo -create -output target/universal/sluice \
     target/aarch64-apple-darwin/release/sluice target/x86_64-apple-darwin/release/sluice
+  lipo -create -output target/universal/libsluice.a target/aarch64-apple-darwin/release/libsluice.a target/x86_64-apple-darwin/release/libsluice.a
+  export SLUICE_CORE_LIB_DIR="$PWD/target/universal"
   core=target/universal/sluice
   swift_args=(-c release --arch arm64 --arch x86_64)
 else
   cargo build --release
+  export SLUICE_CORE_LIB_DIR="$PWD/target/release"
   core=target/release/sluice
   swift_args=(-c release)
 fi
@@ -85,6 +91,21 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+app_entitlements=apps/macos/Entitlements/Sluice.entitlements
+if [[ $network_extension == 1 ]]; then
+  extension="$app/Contents/Library/SystemExtensions/dev.sluice.Sluice.Tunnel.systemextension"
+  mkdir -p "$extension/Contents/MacOS"
+  cp "$bin/SluiceTunnel" "$extension/Contents/MacOS/SluiceTunnel"
+  cp apps/macos/Tunnel/Info.plist "$extension/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$extension/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build" "$extension/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :NetworkExtension:NEMachServiceName ${TEAM_ID:+$TEAM_ID.}dev.sluice.Sluice.Tunnel" "$extension/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c 'Add :NSSystemExtensionUsageDescription string Sluice uses a packet tunnel for enhanced mode routing and DNS.' "$app/Contents/Info.plist"
+  [[ -z ${APP_PROVISIONING_PROFILE:-} ]] || cp "$APP_PROVISIONING_PROFILE" "$app/Contents/embedded.provisionprofile"
+  [[ -z ${TUNNEL_PROVISIONING_PROFILE:-} ]] || cp "$TUNNEL_PROVISIONING_PROFILE" "$extension/Contents/embedded.provisionprofile"
+  app_entitlements=apps/macos/Entitlements/SluiceNetworkExtension.entitlements
+fi
+
 # Sign inside-out. Hardened runtime only matters (and only works for notarization) with a real identity.
 opts=(--force --timestamp --options runtime --sign "$identity")
 [[ $identity == - ]] && opts=(--force --sign -)
@@ -97,6 +118,9 @@ codesign "${opts[@]}" "$app/Contents/Frameworks/Sparkle.framework"
 codesign "${opts[@]}" --identifier dev.sluice.core --entitlements apps/macos/Entitlements/core.entitlements "$app/Contents/Resources/sluice"
 scripts/record-core-cdhash.sh "$app/Contents/MacOS/SluiceHelper" "$app/Contents/Resources/sluice"
 codesign "${opts[@]}" --identifier dev.sluice.Sluice.helper "$app/Contents/MacOS/SluiceHelper"
-codesign "${opts[@]}" --entitlements apps/macos/Entitlements/Sluice.entitlements "$app"
+if [[ $network_extension == 1 ]]; then
+  codesign "${opts[@]}" --entitlements apps/macos/Entitlements/Tunnel.entitlements "$extension"
+fi
+codesign "${opts[@]}" --entitlements "$app_entitlements" "$app"
 codesign --verify --deep --strict "$app"
 echo "built $app ($version, build $build, signed by ${identity/#-/ad-hoc})"

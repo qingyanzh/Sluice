@@ -205,18 +205,26 @@ impl Hy2Server {
         Ok(Hy2Server { server, port, password, sni, obfs, hop, client_config, live: Mutex::new(None) })
     }
 
+    pub fn isolated(&self) -> Arc<Self> {
+        Arc::new(Self { server: self.server.clone(), port: self.port, password: self.password.clone(), sni: self.sni.clone(), obfs: self.obfs.clone(), hop: self.hop.clone(), client_config: self.client_config.clone(), live: Mutex::new(None) })
+    }
+
     async fn dial(&self) -> Result<Live> {
         let addr = *resolve(&self.server, self.port).await?.first().ok_or_else(|| anyhow!("{}: no address", self.server))?;
-        let socket = udp_socket_std(&addr)?;
-        let endpoint = if self.obfs.is_none() && self.hop.is_none() {
-            quinn::Endpoint::new(quinn::EndpointConfig::default(), None, socket, Arc::new(quinn::TokioRuntime))?
+        let supplied = crate::quic_pipe::take()?;
+        let endpoint = if let Some(pipe) = supplied {
+            if self.hop.is_some() { bail!("Hysteria2 port hopping cannot be combined with a fixed relay UDP path"); }
+            let mut socket: Arc<dyn quinn::AsyncUdpSocket> = crate::quic_pipe::DatagramSocket::new(pipe, addr, Target::new(&self.server, self.port));
+            if let Some(password) = &self.obfs { socket = Arc::new(crate::salamander::Salamander::new(socket, password)); }
+            quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, socket, Arc::new(quinn::TokioRuntime))?
+        } else if self.obfs.is_none() && self.hop.is_none() {
+            quinn::Endpoint::new(quinn::EndpointConfig::default(), None, udp_socket_std(&addr)?, Arc::new(quinn::TokioRuntime))?
         } else {
             use quinn::Runtime;
             // Salamander sits above the hop socket, so obfuscation is independent of the port.
             let mut sock: Arc<dyn quinn::AsyncUdpSocket> = match &self.hop {
-                None => quinn::TokioRuntime.wrap_udp_socket(socket)?,
+                None => quinn::TokioRuntime.wrap_udp_socket(udp_socket_std(&addr)?)?,
                 Some((ports, interval)) => {
-                    drop(socket);
                     let make = Box::new(move || quinn::TokioRuntime.wrap_udp_socket(udp_socket_std(&addr)?));
                     Arc::new(crate::udphop::UdpHop::new(make, addr, ports.clone(), *interval)?)
                 }

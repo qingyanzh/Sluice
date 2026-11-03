@@ -143,7 +143,7 @@ pub fn parse(bytes: &[u8], tag: &str) -> Result<SetData> {
         }
     }
     if !found { bail!("category {:?} not found in geosite.dat", parts[0]); }
-    if !parts[1..].is_empty() && data.len() == 0 {
+    if !parts[1..].is_empty() && data.is_empty() {
         bail!("no GEOSITE domains match attributes {}", parts[1..].join("@"));
     }
     data.geosite_loaded = true;

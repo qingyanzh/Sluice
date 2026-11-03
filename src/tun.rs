@@ -156,7 +156,7 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     result
 }
 
-pub async fn serve(dev: tun::AsyncDevice, mtu: u16, handle: Arc<RouterHandle>, fake: Arc<FakeDns>) -> Result<()> {
+pub async fn serve<D: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>(dev: D, mtu: u16, handle: Arc<RouterHandle>, fake: Arc<FakeDns>) -> Result<()> {
     let mut cfg = IpStackConfig::default();
     cfg.mtu(mtu).map_err(|e| anyhow!("ipstack mtu: {e:?}"))?;
     cfg.udp_timeout(Duration::from_secs(60));
@@ -173,6 +173,12 @@ pub async fn serve(dev: tun::AsyncDevice, mtu: u16, handle: Arc<RouterHandle>, f
                     if let Err(e) = handle_udp(udp, router, fake, mtu).await {
                         debug!("TUN UDP {src} -> {dst}: {e:#}");
                     }
+                });
+            }
+            IpStackStream::UnknownTransport(packet) => {
+                let router = handle.current(); let fake = fake.clone();
+                tokio::spawn(async move {
+                    if let Err(error) = crate::icmp::forward(packet, router, fake).await { debug!("ICMP: {error:#}"); }
                 });
             }
             _ => {}

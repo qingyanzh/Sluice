@@ -477,6 +477,19 @@ pub fn parse_link(line: &str) -> Result<(Option<String>, ProxyDef)> {
     let (scheme, body) = line.split_once("://").ok_or_else(|| anyhow!("not a link"))?;
     match scheme.to_ascii_lowercase().as_str() {
         kind @ ("socks" | "socks5" | "socks5-tls" | "http" | "https") => parse_standard_proxy(kind, body),
+        "tuic" => {
+            let link = split_link(body)?;
+            let mut params = std::collections::HashMap::new();
+            let (uuid,password) = link.user.as_deref().ok_or_else(|| anyhow!("TUIC link requires userinfo"))?.split_once(':').ok_or_else(|| anyhow!("TUIC link requires uuid:password"))?;
+            params.insert("uuid".into(),uuid.into()); params.insert("password".into(),password.into());
+            for (key,value) in &link.query { match key.as_str() {
+                "sni" | "udp-relay-mode" => {params.insert(key.clone(),value.clone());},
+                "allow_insecure" | "allow-insecure" | "insecure" => {params.insert("skip-cert-verify".into(),value.clone());},
+                "alpn" if value=="h3" => {},
+                _ => bail!("unsupported TUIC URL option {key}"),
+            } }
+            Ok((link.name,ProxyDef::Tuic(crate::tuic::Tuic::parse(link.host,link.port,&mut params)?)))
+        },
         "ss" => parse_ss(body),
         "vmess" => parse_vmess(body),
         "vless" => parse_vless(body),

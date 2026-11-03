@@ -18,6 +18,7 @@ pub struct General {
     pub asn_db: Option<String>,
     pub loglevel: Option<String>,
     pub enhanced_mode: bool,
+    pub enhanced_backend: Option<String>,
     /// Allow IPv6 DNS answers and local outbound sockets; absent means enabled.
     pub ipv6: Option<bool>,
     pub tun_mtu: Option<u16>,
@@ -29,6 +30,8 @@ pub struct General {
     pub encrypted_dns_follow_outbound_mode: bool,
     /// `ip:port` or `*:port` destinations whose DNS queries the TUN answers itself.
     pub hijack_dns: Vec<String>,
+    /// Domains/globs resolved upstream instead of allocated fake IPs.
+    pub always_real_ip: Vec<String>,
     /// More-specific destinations captured even when the physical interface has
     /// a local route; or bypassed over the physical gateway, respectively.
     pub tun_included_routes: Vec<String>,
@@ -38,7 +41,14 @@ pub struct General {
 
 #[derive(Debug, Clone)]
 pub enum ProxyDef {
+    Masque(crate::masque::Config),
+    TrustTunnel(crate::trust_tunnel::Config),
+    Snell(crate::snell::Config),
+    Ssh(crate::ssh::SshConfig),
+    Tuic(crate::tuic::Tuic),
+    WireGuard(crate::wireguard::Config),
     Socks5 { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
+    H2Connect { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
     HttpConnect { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
     Shadowsocks { server: String, port: u16, method: String, password: String, plugin: Option<SsPlugin> },
     Trojan { server: String, port: u16, password: String, sni: Option<String>, skip_cert_verify: bool, layer: Option<Layer> },
@@ -89,7 +99,13 @@ pub enum ProxyDef {
 impl ProxyDef {
     pub fn endpoint(&self) -> crate::util::Target {
         let (server, port) = match self {
-            Self::Socks5 { server, port, .. } | Self::HttpConnect { server, port, .. }
+            Self::Masque(config) => (&config.server, &config.port),
+            Self::TrustTunnel(config) => (&config.server, &config.port),
+            Self::Snell(config) => (&config.server, &config.port),
+            Self::WireGuard(config) => (&config.server, &config.port),
+            Self::Tuic(config) => (&config.server, &config.port),
+            Self::Ssh(config) => (&config.server, &config.port),
+            Self::H2Connect { server, port, .. } | Self::Socks5 { server, port, .. } | Self::HttpConnect { server, port, .. }
             | Self::Shadowsocks { server, port, .. } | Self::Trojan { server, port, .. }
             | Self::AnyTls { server, port, .. } | Self::Vless { server, port, .. }
             | Self::Vmess { server, port, .. } | Self::Hysteria2 { server, port, .. } => (server, port),
@@ -135,10 +151,18 @@ impl ProxyDef {
             }
         };
         match self {
-            ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify }
+            ProxyDef::Masque(config) => parts.extend(config.parts()),
+            ProxyDef::TrustTunnel(config) => parts.extend(config.parts()),
+            ProxyDef::Snell(config) => parts.extend(config.parts()),
+            ProxyDef::Ssh(config) => parts.extend(config.parts()),
+            ProxyDef::Tuic(config) => parts.extend(config.parts()),
+            ProxyDef::WireGuard(config) => parts.extend(config.parts()),
+            ProxyDef::H2Connect { server, port, username, password, tls, sni, skip_cert_verify }
+            | ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify }
             | ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify } => {
-                let kind = if matches!(self, Self::Socks5 { .. }) { "socks5" } else if *tls { "https" } else { "http" };
+                let kind = if matches!(self, Self::H2Connect { .. }) { "http2" } else if matches!(self, Self::Socks5 { .. }) { "socks5" } else if *tls { "https" } else { "http" };
                 parts.extend([kind.into(), server.clone(), port.to_string()]);
+                if matches!(self, Self::H2Connect { tls: false, .. }) { parts.push("tls=false".into()); }
                 if matches!(self, Self::Socks5 { .. }) && *tls { parts.push("tls=true".into()); }
                 if let Some(value) = username { parts.push(format!("username=\"{value}\"")); }
                 if let Some(value) = password { parts.push(format!("password=\"{value}\"")); }
@@ -248,6 +272,8 @@ pub struct GroupDef {
     pub name: String,
     pub kind: GroupKind,
     pub options: Vec<String>,
+    /// Rendezvous hash by destination host for load-balance.
+    pub persistent: bool,
     pub url: String,
     pub interval_secs: u64,
     /// Subscription URL or file whose nodes are appended to `options`.
@@ -286,6 +312,7 @@ impl GroupDef {
         };
         let mut parts = vec![kind.to_string()];
         parts.extend(self.options.iter().cloned());
+        if self.persistent { parts.push("persistent=true".into()); }
         parts.push(format!("url=\"{}\"", self.url));
         parts.push(format!("interval={}", self.interval_secs));
         if let GroupKind::UrlTest { tolerance_ms } = self.kind {
@@ -371,12 +398,38 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
             .then(|| Layer::Ws(WsOpts::from_params(take("ws-path"), take("ws-headers"))))
     };
     let def = match parts[0].to_ascii_lowercase().as_str() {
-        kind @ ("socks5" | "socks5-tls" | "http" | "https") => {
+        "masque" => {
+            if layer.is_some() { bail!("MASQUE uses HTTP/2 CONNECT-IP transport"); }
+            ProxyDef::Masque(crate::masque::Config::parse(server, port, &mut params)?)
+        },
+        "trust-tunnel" | "trusttunnel" => {
+            if layer.is_some() { bail!("TrustTunnel uses HTTP/2 transport"); }
+            ProxyDef::TrustTunnel(crate::trust_tunnel::Config::parse(server, port, &mut params)?)
+        },
+        "snell" => {
+            if layer.is_some() { bail!("Snell does not support additional stream transports"); }
+            ProxyDef::Snell(crate::snell::Config::parse(server, port, &mut params)?)
+        },
+        "wireguard" => {
+            if layer.is_some() { bail!("WireGuard uses UDP, not a TCP stream transport"); }
+            ProxyDef::WireGuard(crate::wireguard::Config::parse(server, port, &mut params)?)
+        },
+        "tuic" | "tuic-v5" => {
+            if layer.is_some() { bail!("TUIC uses QUIC, not a TCP stream transport"); }
+            ProxyDef::Tuic(crate::tuic::Tuic::parse(server, port, &mut params)?)
+        },
+        "ssh" => {
+            if layer.is_some() { bail!("SSH does not support additional stream transports"); }
+            ProxyDef::Ssh(crate::ssh::SshConfig::parse(server, port, &mut params)?)
+        },
+        kind @ ("socks5" | "socks5-tls" | "http" | "https" | "http2") => {
             if layer.is_some() { bail!("standard upstream proxies do not support ws/grpc/xhttp transports"); }
             let username = take("username"); let password = take("password");
-            let tls = matches!(kind, "socks5-tls" | "https") || matches!(take("tls").as_deref(), Some("true" | "1"));
+            let explicit_tls = take("tls");
+            let tls = if kind == "http2" { !matches!(explicit_tls.as_deref(), Some("false" | "0")) } else { matches!(kind, "socks5-tls" | "https") || matches!(explicit_tls.as_deref(), Some("true" | "1")) };
             let sni = take("sni"); let skip_cert_verify = matches!(take("skip-cert-verify").as_deref(), Some("true" | "1"));
             if kind.starts_with("socks5") { ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify } }
+            else if kind == "http2" { ProxyDef::H2Connect { server, port, username, password, tls, sni, skip_cert_verify } }
             else { ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify } }
         }
         "ss" => ProxyDef::Shadowsocks {
@@ -519,14 +572,20 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         regex::Regex::new(re).map_err(|e| anyhow!("bad policy-regex-filter: {e}"))?;
     }
     let supported = ["policy-path", "use", "node-filter", "user-agent", "policy-regex-filter",
-        "url", "interval", "update-interval", "import-groups", "tolerance"];
+        "url", "interval", "update-interval", "import-groups", "tolerance", "persistent"];
     let mut unknown: Vec<_> = params.keys().filter(|key| !supported.contains(&key.as_str())).map(String::as_str).collect();
     unknown.sort_unstable();
     if !unknown.is_empty() { bail!("unsupported group parameter(s): {}", unknown.join(", ")); }
+    let persistent = match params.get("persistent").map(String::as_str) {
+        None | Some("false" | "0") => false, Some("true" | "1") => true,
+        _ => bail!("persistent must be true or false"),
+    };
+    if persistent && kind != GroupKind::LoadBalance { bail!("persistent requires a load-balance group"); }
     Ok(GroupDef {
         name: name.to_string(),
         kind,
         options,
+        persistent,
         url: params.get("url").cloned().unwrap_or_else(|| DEFAULT_TEST_URL.to_string()),
         interval_secs: num("interval", 600)?.max(10),
         policy_path,
@@ -555,7 +614,7 @@ impl Config {
             if line.starts_with('[') && line.ends_with(']') {
                 section = line[1..line.len() - 1].trim().to_string();
                 if !matches!(section.as_str(), "General" | "Proxy" | "Proxy Group" | "Subscription" |
-                    "Host" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite") {
+                    "Host" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local") {
                     bail!("line {}: unsupported section [{}]", i + 1, section);
                 }
                 continue;
@@ -576,6 +635,10 @@ impl Config {
                         "loglevel" => g.loglevel = Some(v.to_string()),
                         "ipv6" => g.ipv6 = Some(match v { "true" | "1" => true, "false" | "0" => false, _ => bail!("invalid ipv6 value {v:?}") }),
                         "enhanced-mode" => g.enhanced_mode = matches!(v, "true" | "1"),
+                        "enhanced-backend" => {
+                            if !matches!(v, "helper" | "network-extension") { bail!("invalid enhanced-backend"); }
+                            g.enhanced_backend = Some(v.into());
+                        },
                         "tun-mtu" => g.tun_mtu = Some(v.parse().map_err(|_| anyhow!("bad tun-mtu")).with_context(ctx)?),
                         "fake-ip-range" => g.fake_ip_range = Some(v.to_string()),
                         "rule-set-update-interval" => {
@@ -587,6 +650,7 @@ impl Config {
                         "encrypted-dns-server" => g.encrypted_dns_server = list(v),
                         "encrypted-dns-follow-outbound-mode" => g.encrypted_dns_follow_outbound_mode = matches!(v, "true" | "1"),
                         "hijack-dns" => g.hijack_dns = list(v),
+                        "always-real-ip" => g.always_real_ip = list(v),
                         "tun-included-routes" => g.tun_included_routes = list(v),
                         "tun-excluded-routes" => g.tun_excluded_routes = list(v),
                         _ => bail!("line {}: unsupported [General] option {k:?}", i + 1),
@@ -616,6 +680,7 @@ impl Config {
                     let (k, v) = split_kv(line).with_context(ctx)?;
                     cfg.mitm.set(k, v);
                 }
+                "Map Local" => cfg.rewrites.local.push(crate::map_local::MapLocal::parse(line).with_context(ctx)?),
                 "URL Rewrite" => cfg.rewrites.url.push(crate::rewrite::UrlRewrite::parse(line).with_context(ctx)?),
                 "Header Rewrite" => cfg.rewrites.header.push(crate::rewrite::HeaderRewrite::parse(line).with_context(ctx)?),
                 "Body Rewrite" => cfg.rewrites.body.push(crate::rewrite::BodyRewrite::parse(line).with_context(ctx)?),
@@ -631,6 +696,22 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_protocol_definitions_roundtrip_and_reject_unknown_options() {
+        for line in [
+            "H2=http2,h.example,443,username=user,password=pass",
+            "SSH=ssh,h.example,22,username=user,password=pass,host-key=SHA256:test",
+            "TUIC=tuic,h.example,443,uuid=11111111-1111-1111-1111-111111111111,password=pass,udp-relay-mode=quic",
+            "WG=wireguard,h.example,51820,private-key=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=,public-key=CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=,local-address=10.7.0.2/32|fd00::2/128,reserved=1|2|3",
+            "Snell=snell,h.example,443,psk=secret,version=4,obfs=tls,obfs-host=www.example.com",
+            "Trust=trust-tunnel,h.example,443,username=user,password=pass",
+            "Masque=masque,h.example,443,local-address=10.8.0.2/32,path=/connect-ip",
+        ] {
+            let (name,first)=parse_proxy(line).unwrap();let rendered=first.to_line(&name);let (_,second)=parse_proxy(&rendered).unwrap();assert_eq!(first.to_line(&name),second.to_line(&name));
+            assert!(parse_proxy(&format!("{line},unknown-option=true")).is_err());
+        }
+    }
 
     #[test]
     fn independent_subscriptions_and_group_sources_parse_and_roundtrip() {
@@ -943,11 +1024,11 @@ example.com = 1.2.3.4, ::1
             ipv6: None,
             http_listen: Some("127.0.0.1:8080".into()), socks5_listen: Some("[::1]:1080".into()),
             api_listen: Some("127.0.0.2:9090".into()), geoip_db: Some("geoip.mmdb".into()),
-            geosite_db: None, asn_db: Some("asn.mmdb".into()), loglevel: Some("debug".into()), enhanced_mode: true,
+            geosite_db: None, asn_db: Some("asn.mmdb".into()), loglevel: Some("debug".into()), enhanced_mode: true, enhanced_backend: None,
             tun_mtu: Some(1500), fake_ip_range: Some("198.18.0.0/15".into()),
             dns_server: vec!["1.1.1.1".into(), "8.8.8.8".into()],
             encrypted_dns_server: vec!["https://dns.example/query".into(), "tls://dns.example".into()],
-            encrypted_dns_follow_outbound_mode: true, hijack_dns: vec!["*:53".into(), "8.8.8.8:53".into()],
+            encrypted_dns_follow_outbound_mode: true, hijack_dns: vec!["*:53".into(), "8.8.8.8:53".into()], always_real_ip: Vec::new(),
             tun_included_routes: Vec::new(), tun_excluded_routes: Vec::new(),
             rule_set_update_interval: Some(3600),
         };
@@ -977,9 +1058,9 @@ example.com = 1.2.3.4, ::1
     #[test]
     fn unsupported_surge_settings_are_rejected_instead_of_silently_ignored() {
         for (text, reason) in [
-            ("[General]\nalways-real-ip = *.example.com\n", "line 2: unsupported [General] option"),
+            ("[General]\nunknown-dns-option = *.example.com\n", "line 2: unsupported [General] option"),
             ("[Script]\nscript = type=cron\n", "line 1: unsupported section [Script]"),
-            ("[Map Local]\n^https://example.com data-type=text\n", "line 1: unsupported section [Map Local]"),
+            ("[Module]\nmodule = path\n", "line 1: unsupported section [Module]"),
             ("[Proxy]\nP = trojan, host, 443, password=x, unsupported=secret\n", "unsupported proxy parameter(s): unsupported"),
             ("[Proxy Group]\nG = select, DIRECT, icon-url=https://example.com/icon\n", "unsupported group parameter(s): icon-url"),
             ("outside = section\n", "line 1: entry outside a section"),

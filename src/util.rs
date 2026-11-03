@@ -1,6 +1,6 @@
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU32;
-use std::sync::OnceLock;
+use std::sync::RwLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -165,19 +165,19 @@ pub struct Egress {
     pub dns: Vec<SocketAddr>,
 }
 
-static EGRESS: OnceLock<Egress> = OnceLock::new();
+static EGRESS: RwLock<Option<Egress>> = RwLock::new(None);
 
 pub fn set_egress(e: Egress) {
-    let _ = EGRESS.set(e);
+    *EGRESS.write().unwrap() = Some(e);
 }
 
 /// Pins a socket to the physical interface. Loopback is left alone: it isn't reachable
 /// through that interface, and the TUN routes never capture it anyway.
-fn bind_egress(sock: SockRef<'_>, dest: &SocketAddr) -> std::io::Result<()> {
+pub(crate) fn bind_egress(sock: SockRef<'_>, dest: &SocketAddr) -> std::io::Result<()> {
     if dest.ip().is_loopback() {
         return Ok(());
     }
-    match EGRESS.get().and_then(|e| e.if_index) {
+    match EGRESS.read().unwrap().as_ref().and_then(|e| e.if_index) {
         Some(idx) if dest.is_ipv6() => sock.bind_device_by_index_v6(Some(idx)),
         Some(idx) => sock.bind_device_by_index_v4(Some(idx)),
         None => Ok(()),
@@ -198,7 +198,7 @@ pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
 
 /// The real (pre-TUN) DNS servers, when enhanced mode has set them.
 pub fn egress_dns() -> Vec<SocketAddr> {
-    EGRESS.get().map(|e| e.dns.clone()).unwrap_or_default()
+    EGRESS.read().unwrap().as_ref().map(|e| e.dns.clone()).unwrap_or_default()
 }
 
 pub async fn connect_tcp(host: &str, port: u16) -> Result<TcpStream> {
@@ -245,6 +245,20 @@ pub fn udp_socket_std(dest: &SocketAddr) -> std::io::Result<std::net::UdpSocket>
 
 pub fn udp_socket(dest: &SocketAddr) -> std::io::Result<UdpSocket> {
     UdpSocket::from_std(udp_socket_std(dest)?)
+}
+
+/// Retain a transport/session while a derived byte stream remains open.
+pub fn keep_stream<T: Send + Unpin + 'static>(wire: BoxStream, owner: T) -> BoxStream {
+    struct Kept<T> { wire: BoxStream, _owner: T }
+    impl<T: Unpin> AsyncRead for Kept<T> {
+        fn poll_read(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> std::task::Poll<std::io::Result<()>> { std::pin::Pin::new(&mut self.wire).poll_read(cx, buf) }
+    }
+    impl<T: Unpin> AsyncWrite for Kept<T> {
+        fn poll_write(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &[u8]) -> std::task::Poll<std::io::Result<usize>> { std::pin::Pin::new(&mut self.wire).poll_write(cx, buf) }
+        fn poll_flush(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> { std::pin::Pin::new(&mut self.wire).poll_flush(cx) }
+        fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> { std::pin::Pin::new(&mut self.wire).poll_shutdown(cx) }
+    }
+    Box::new(Kept { wire, _owner: owner })
 }
 
 #[cfg(test)]

@@ -82,3 +82,7 @@ VERSION=0.2.0 UNIVERSAL=1 scripts/build-dmg.sh
 ```
 
 可选环境变量见 `scripts/build-app.sh` 开头的注释；设置 `SIGN_IDENTITY="Developer ID Application: …"` 即可在本地用正式证书签名。
+
+## Optional Network Extension build
+
+Use `NETWORK_EXTENSION=1 scripts/build-app.sh` to include the Rust staticlib-backed packet tunnel system extension. Set `SIGN_IDENTITY`, `TEAM_ID`, `APP_PROVISIONING_PROFILE`, and `TUNNEL_PROVISIONING_PROFILE` to matching identities/profiles with the required capabilities. The build sets `MACOSX_DEPLOYMENT_TARGET=14.0` unless overridden so native dependencies match the app deployment target. Build/link success alone does not validate signed activation, VPN coexistence, or wake recovery. See [native networking](native-networking.md).

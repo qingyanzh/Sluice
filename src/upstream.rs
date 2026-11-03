@@ -5,7 +5,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use crate::{transport::Transport, util::{BoxStream, Target}};
 
 #[derive(Clone, Copy)]
-pub enum Protocol { Socks5, HttpConnect }
+pub enum Protocol { Socks5, HttpConnect, H2Connect }
 
 pub struct Upstream {
     transport: Transport,
@@ -22,7 +22,7 @@ impl Upstream {
             if matches!(protocol, Protocol::Socks5) && (!(1..=255).contains(&user.len()) || !(1..=255).contains(&pass.len())) {
                 bail!("SOCKS5 username and password must each be 1–255 bytes");
             }
-            if matches!(protocol, Protocol::HttpConnect) && user.contains(':') { bail!("HTTP proxy username cannot contain a colon"); }
+            if matches!(protocol, Protocol::HttpConnect | Protocol::H2Connect) && user.contains(':') { bail!("HTTP proxy username cannot contain a colon"); }
         }
         Ok(Self { transport, protocol, username, password })
     }
@@ -32,10 +32,15 @@ impl Upstream {
             match self.protocol {
                 Protocol::Socks5 => self.socks(wire, target).await,
                 Protocol::HttpConnect => self.http(wire, target).await,
+                Protocol::H2Connect => crate::h2_connect::connect(wire, target, self.username.as_deref().zip(self.password.as_deref())).await,
             }
         }).await.map_err(|_| anyhow!("upstream proxy handshake timed out"))?
     }
     async fn socks(&self, mut wire: BoxStream, target: &Target) -> Result<BoxStream> {
+        self.socks_command(&mut wire, 1, target).await?;
+        Ok(wire)
+    }
+    async fn socks_command(&self, wire: &mut BoxStream, command: u8, target: &Target) -> Result<Target> {
         let method = if self.username.is_some() { 2 } else { 0 };
         wire.write_all(&[5, 1, method]).await?;
         wire.flush().await?;
@@ -47,13 +52,45 @@ impl Upstream {
             wire.read_exact(&mut reply).await?;
             if reply != [1, 0] { bail!("SOCKS5 authentication failed"); }
         }
-        let mut request = vec![5, 1, 0]; target.write_socks_addr(&mut request)?;
+        let mut request = vec![5, command, 0]; target.write_socks_addr(&mut request)?;
         wire.write_all(&request).await?; wire.flush().await?;
         let mut response = [0; 3]; wire.read_exact(&mut response).await?;
         if response[0] != 5 || response[2] != 0 { bail!("invalid SOCKS5 connect response"); }
         if response[1] != 0 { bail!("SOCKS5 connect rejected (status {})", response[1]); }
-        crate::udp::read_socks_addr(&mut wire).await.context("SOCKS5 bound address")?;
-        Ok(wire)
+        crate::udp::read_socks_addr(wire).await.context("SOCKS5 bound address")
+    }
+    pub async fn open_udp<F, Fut>(&self, server: &Target, path: F) -> Result<crate::udp::UdpPipe>
+    where F: FnOnce(Target) -> Fut, Fut: std::future::Future<Output = Result<crate::udp::UdpPipe>> {
+        if !matches!(self.protocol, Protocol::Socks5) { bail!("HTTP CONNECT cannot carry UDP"); }
+        let mut control = self.transport.connect().await?;
+        let mut relay = tokio::time::timeout(std::time::Duration::from_secs(10), self.socks_command(&mut control, 3, &Target::new("0.0.0.0", 0))).await??;
+        if matches!(relay.host, crate::util::Host::Ip(ip) if ip.is_unspecified()) { relay.host = server.host.clone(); }
+        if relay.port == 0 { bail!("SOCKS5 returned an invalid UDP relay port"); }
+        let mut network = path(relay.clone()).await?;
+        let (app, mut side) = crate::udp::pipe_pair();
+        tokio::spawn(async move {
+            let mut control_byte = [0u8; 1];
+            loop { tokio::select! {
+                _ = side.tx.closed() => break,
+                _ = control.read(&mut control_byte) => break,
+                packet = side.rx.recv() => match packet {
+                    Some(packet) => {
+                        let mut data = vec![0, 0, 0];
+                        if packet.addr.write_socks_addr(&mut data).is_err() { continue; }
+                        data.extend_from_slice(&packet.data);
+                        if network.tx.send(crate::udp::Packet { addr: relay.clone(), data }).await.is_err() { break; }
+                    }, None => break,
+                },
+                packet = network.rx.recv() => match packet {
+                    Some(packet) => {
+                        if !packet.data.starts_with(&[0, 0, 0]) { continue; }
+                        let Some((addr, offset)) = crate::udp::parse_socks_addr(&packet.data[3..]) else { continue; };
+                        if side.tx.send(crate::udp::Packet { addr, data: packet.data[3 + offset..].to_vec() }).await.is_err() { break; }
+                    }, None => break,
+                },
+            } }
+        });
+        Ok(app)
     }
     async fn http(&self, mut wire: BoxStream, target: &Target) -> Result<BoxStream> {
         let authority = target.to_string();

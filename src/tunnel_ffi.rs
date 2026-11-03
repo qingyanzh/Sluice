@@ -1,0 +1,167 @@
+//! C ABI for NEPacketTunnelProvider. The descriptor carries framed IP packets.
+use anyhow::{bail, Context, Result};
+use std::{
+    ffi::{c_char, CStr},
+    os::fd::FromRawFd,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::oneshot;
+
+struct Running {
+    stop: Option<oneshot::Sender<()>>,
+    worker: std::thread::JoinHandle<()>,
+}
+static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
+static ERROR: Mutex<String> = Mutex::new(String::new());
+
+/// Takes ownership of fd even on failure. Only one embedded runtime may run at a time.
+/// # Safety
+/// path and dns must be NUL-terminated UTF-8; fd must be an owned Unix stream socket.
+#[no_mangle]
+pub unsafe extern "C" fn sluice_tunnel_start(
+    fd: i32,
+    path: *const c_char,
+    dns: *const c_char,
+) -> i32 {
+    let wire = std::os::unix::net::UnixStream::from_raw_fd(fd);
+    let result = (|| -> Result<()> {
+        let mut running = RUNNING.lock().unwrap();
+        if running.is_some() {
+            bail!("packet tunnel is already running");
+        }
+        if path.is_null() || dns.is_null() {
+            bail!("missing tunnel configuration");
+        }
+        let path = CStr::from_ptr(path).to_str()?.to_owned();
+        let upstream = CStr::from_ptr(dns)
+            .to_str()?
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(|s| s.parse().map(|ip| std::net::SocketAddr::new(ip, 53)))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let (stop_tx, stop_rx) = oneshot::channel();
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let worker = std::thread::spawn(move || {
+            let result = (|| -> Result<()> {
+                let runtime = tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build()?;
+                runtime.block_on(async move {
+                    let start = tokio::time::timeout(Duration::from_secs(40), async {
+                        crate::util::set_egress(crate::util::Egress { if_index: None, dns: upstream });
+                        let cfg = crate::reload::read_config(&path)?;
+                        let (cfg, router) = crate::reload::build(cfg, &path, false).await?;
+                        let mtu = cfg.general.tun_mtu.unwrap_or(1500);
+                        let range = cfg.general.fake_ip_range.as_deref().unwrap_or("198.18.0.0/15");
+                        let (net, prefix) = range.split_once('/').context("invalid fake-ip-range")?;
+                        let fake = Arc::new(crate::dns::FakeDns::new(net.parse()?, prefix.parse()?, crate::util::egress_dns()));
+                        wire.set_nonblocking(true)?;
+                        let wire = tokio::net::UnixStream::from_std(wire)?;
+                        let reloader = crate::reload::Reloader::start(router, &cfg, &path);
+                        reloader.spawn_triggers()?;
+                        let mut tasks = tokio::task::JoinSet::new();
+                        for (name, address) in [("HTTP", cfg.general.http_listen), ("SOCKS5", cfg.general.socks5_listen)] {
+                            if let Some(address) = address {
+                                let listener = crate::util::listen_tcp(&address, Duration::ZERO).await?;
+                                let handle = reloader.handle.clone();
+                                tasks.spawn(async move {
+                                    loop {
+                                        let (socket, _) = listener.accept().await?; let router = handle.current();
+                                        tokio::spawn(async move { let _ = if name == "HTTP" { crate::inbound::http_conn(socket, router).await } else { crate::inbound::socks5_conn(socket, router).await }; });
+                                    }
+                                    #[allow(unreachable_code)] Ok::<_, anyhow::Error>(())
+                                });
+                            }
+                        }
+                        if let Some(address) = cfg.general.api_listen {
+                            let listener = crate::util::listen_tcp(&address, Duration::ZERO).await?;
+                            tasks.spawn(crate::api::serve_listener(listener, reloader.clone()));
+                        }
+                        tasks.spawn(crate::tun::serve(crate::packet_bridge::PacketBridge::new(wire), mtu, reloader.handle.clone(), fake));
+                        reloader.mark_ready();
+                        Ok::<_, anyhow::Error>(tasks)
+                    }).await.unwrap_or_else(|_| Err(anyhow::anyhow!("tunnel startup exceeded 40 seconds")));
+                    match start {
+                        Ok(mut tasks) => {
+                            let _ = ready_tx.send(Ok(()));
+                            tokio::select! { _ = stop_rx => {}, result = tasks.join_next() => {
+                                match result {
+                                    Some(Ok(Err(error))) => *ERROR.lock().unwrap() = format!("{error:#}"),
+                                    Some(Err(error)) => *ERROR.lock().unwrap() = error.to_string(),
+                                    _ => {},
+                                }
+                            } }
+                            tasks.abort_all();
+                        }
+                        Err(error) => { let _ = ready_tx.send(Err(format!("{error:#}"))); }
+                    }
+                });
+                runtime.shutdown_timeout(Duration::from_secs(2));
+                Ok(())
+            })();
+            if let Err(error) = result {
+                *ERROR.lock().unwrap() = format!("{error:#}");
+            }
+        });
+        match ready_rx.recv_timeout(Duration::from_secs(45)) {
+            Ok(Ok(())) => {
+                *running = Some(Running {
+                    stop: Some(stop_tx),
+                    worker,
+                });
+                Ok(())
+            }
+            response => {
+                let _ = stop_tx.send(());
+                let _ = worker.join();
+                bail!("tunnel startup failed: {response:?}")
+            }
+        }
+    })();
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            *ERROR.lock().unwrap() = format!("{error:#}");
+            -1
+        }
+    }
+}
+
+pub fn request_stop() -> bool {
+    let mut running = RUNNING.lock().unwrap();
+    if let Some(running) = running.as_mut() {
+        if let Some(stop) = running.stop.take() {
+            let _ = stop.send(());
+        }
+        true
+    } else {
+        false
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn sluice_tunnel_stop() {
+    let running = RUNNING.lock().unwrap().take();
+    if let Some(mut running) = running {
+        if let Some(stop) = running.stop.take() {
+            let _ = stop.send(());
+        }
+        let _ = running.worker.join();
+    }
+}
+
+/// # Safety
+/// buffer must have capacity writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn sluice_tunnel_error(buffer: *mut c_char, capacity: usize) -> usize {
+    let error = ERROR.lock().unwrap();
+    let bytes = error.as_bytes();
+    if capacity == 0 || buffer.is_null() {
+        return bytes.len();
+    }
+    let count = bytes.len().min(capacity - 1);
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.cast(), count);
+    *buffer.add(count) = 0;
+    count
+}

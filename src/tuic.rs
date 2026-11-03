@@ -1,0 +1,463 @@
+//! TUIC v5, per-session authenticated QUIC with TCP and full-cone UDP.
+use crate::{
+    udp::{pipe_pair, Packet, UdpPipe},
+    util::{BoxStream, Host, Target},
+};
+use anyhow::{anyhow, bail, Result};
+use bytes::Bytes;
+use std::{
+    collections::HashMap,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    sync::Arc,
+    time::Duration,
+};
+
+#[derive(Clone, Debug)]
+pub struct Tuic {
+    pub server: String,
+    pub port: u16,
+    uuid: [u8; 16],
+    password: String,
+    sni: Option<String>,
+    skip: bool,
+    stream_udp: bool,
+}
+impl Tuic {
+    pub fn parse(server: String, port: u16, options: &mut HashMap<String, String>) -> Result<Self> {
+        let uuid = crate::vless::parse_uuid(
+            &options
+                .remove("uuid")
+                .ok_or_else(|| anyhow!("TUIC needs uuid"))?,
+        )?;
+        let password = options
+            .remove("password")
+            .ok_or_else(|| anyhow!("TUIC needs password"))?;
+        let mode = options
+            .remove("udp-relay-mode")
+            .unwrap_or_else(|| "native".into());
+        if !matches!(mode.as_str(), "native" | "quic") {
+            bail!("TUIC udp-relay-mode must be native or quic");
+        }
+        Ok(Self {
+            server,
+            port,
+            uuid,
+            password,
+            sni: options.remove("sni"),
+            skip: matches!(
+                options.remove("skip-cert-verify").as_deref(),
+                Some("true" | "1")
+            ),
+            stream_udp: mode == "quic",
+        })
+    }
+    pub fn parts(&self) -> Vec<String> {
+        let uuid = hex::encode(self.uuid);
+        let mut parts = vec![
+            "tuic".into(),
+            self.server.clone(),
+            self.port.to_string(),
+            format!("uuid={uuid}"),
+            format!("password={}", self.password),
+            format!(
+                "udp-relay-mode={}",
+                if self.stream_udp { "quic" } else { "native" }
+            ),
+        ];
+        if let Some(sni) = &self.sni {
+            parts.push(format!("sni={sni}"));
+        }
+        if self.skip {
+            parts.push("skip-cert-verify=true".into());
+        }
+        parts
+    }
+    async fn dial(&self) -> Result<(quinn::Endpoint, quinn::Connection)> {
+        let peer = crate::util::resolve(&self.server, self.port)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow!("no TUIC server address"))?;
+        let endpoint = match crate::quic_pipe::take()? {
+            Some(pipe) => quinn::Endpoint::new_with_abstract_socket(
+                quinn::EndpointConfig::default(),
+                None,
+                crate::quic_pipe::DatagramSocket::new(
+                    pipe,
+                    peer,
+                    Target::new(&self.server, self.port),
+                ),
+                Arc::new(quinn::TokioRuntime),
+            )?,
+            None => quinn::Endpoint::new(
+                quinn::EndpointConfig::default(),
+                None,
+                crate::util::udp_socket_std(&peer)?,
+                Arc::new(quinn::TokioRuntime),
+            )?,
+        };
+        let tls = crate::trojan::quic_tls_config(self.skip, b"h3")?;
+        let mut client = quinn::ClientConfig::new(Arc::new(
+            quinn::crypto::rustls::QuicClientConfig::try_from(tls)?,
+        ));
+        let mut transport = quinn::TransportConfig::default();
+        transport.keep_alive_interval(Some(Duration::from_secs(10)));
+        transport.max_idle_timeout(Some(Duration::from_secs(30).try_into()?));
+        client.transport_config(Arc::new(transport));
+        let connection = tokio::time::timeout(
+            Duration::from_secs(10),
+            endpoint.connect_with(client, peer, self.sni.as_deref().unwrap_or(&self.server))?,
+        )
+        .await??;
+        let mut token = [0; 32];
+        connection
+            .export_keying_material(&mut token, &self.uuid, self.password.as_bytes())
+            .map_err(|_| anyhow!("TUIC TLS exporter failed"))?;
+        let mut auth = connection.open_uni().await?;
+        let mut command = vec![5, 0];
+        command.extend_from_slice(&self.uuid);
+        command.extend_from_slice(&token);
+        auth.write_all(&command).await?;
+        auth.finish()?;
+        let heartbeat = connection.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(10));
+            loop {
+                tokio::select! {
+                    _ = heartbeat.closed() => break,
+                    _ = interval.tick() => { if heartbeat.send_datagram(Bytes::from_static(&[5,4])).is_err() { break; } },
+                }
+            }
+        });
+        Ok((endpoint, connection))
+    }
+    pub async fn connect(&self, target: &Target) -> Result<BoxStream> {
+        let (endpoint, connection) = self.dial().await?;
+        let (mut send, recv) = connection.open_bi().await?;
+        let mut header = vec![5, 1];
+        encode_address(target, &mut header)?;
+        send.write_all(&header).await?;
+        Ok(crate::util::keep_stream(
+            Box::new(tokio::io::join(recv, send)),
+            (endpoint, connection),
+        ))
+    }
+    pub async fn open_udp(&self) -> Result<UdpPipe> {
+        let (endpoint, connection) = self.dial().await?;
+        let (app, mut side) = pipe_pair();
+        let stream_mode = self.stream_udp;
+        tokio::spawn(async move {
+            let _endpoint = endpoint;
+            let association = rand::random::<u16>();
+            let mut packet_id = rand::random::<u16>();
+            let mut partial = HashMap::<u16, Assembly>::new();
+            loop {
+                let raw = tokio::select! {
+                    _ = side.tx.closed() => break,
+                    _ = connection.closed() => break,
+                    packet = side.rx.recv() => {
+                        let Some(packet) = packet else { break };
+                        let max = if stream_mode { 65535 } else { connection.max_datagram_size().unwrap_or(1200) };
+                        let Ok(frames) = fragment(association, packet_id, &packet, max) else { continue };
+                        packet_id = packet_id.wrapping_add(1);
+                        let mut failed = false;
+                        for frame in frames {
+                            if stream_mode {
+                                match connection.open_uni().await {
+                                    Ok(mut stream) => { if stream.write_all(&frame).await.is_err() || stream.finish().is_err() { failed = true; break; } },
+                                    Err(_) => { failed = true; break; }
+                                }
+                            } else if connection.send_datagram(Bytes::from(frame)).is_err() { failed = true; break; }
+                        }
+                        if failed { break; } continue;
+                    },
+                    frame = connection.read_datagram() => match frame { Ok(frame) => frame.to_vec(), Err(_) => break },
+                    stream = connection.accept_uni() => match stream {
+                        Ok(mut stream) => match tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(65535 + 300)).await { Ok(Ok(frame)) => frame, _ => continue },
+                        Err(_) => break,
+                    },
+                };
+                if let Some(packet) = reassemble(&raw, association, &mut partial) {
+                    if side.tx.send(packet).await.is_err() {
+                        break;
+                    }
+                }
+                partial.retain(|_, value| value.started.elapsed() < Duration::from_secs(10));
+            }
+            if let Ok(mut stream) = connection.open_uni().await {
+                let mut data = vec![5, 3];
+                data.extend_from_slice(&association.to_be_bytes());
+                let _ = stream.write_all(&data).await;
+                let _ = stream.finish();
+            }
+            connection.close(0u32.into(), b"association closed");
+        });
+        Ok(app)
+    }
+}
+fn encode_address(target: &Target, output: &mut Vec<u8>) -> Result<()> {
+    match &target.host {
+        Host::Domain(name) => {
+            if name.len() > 255 {
+                bail!("TUIC domain too long");
+            }
+            output.extend_from_slice(&[0, name.len() as u8]);
+            output.extend_from_slice(name.as_bytes());
+        }
+        Host::Ip(IpAddr::V4(ip)) => {
+            output.push(1);
+            output.extend_from_slice(&ip.octets());
+        }
+        Host::Ip(IpAddr::V6(ip)) => {
+            output.push(2);
+            output.extend_from_slice(&ip.octets());
+        }
+    }
+    output.extend_from_slice(&target.port.to_be_bytes());
+    Ok(())
+}
+fn decode_address(input: &[u8]) -> Option<(Option<Target>, usize)> {
+    let (host, size) = match *input.first()? {
+        0xff => return Some((None, 1)),
+        0 => {
+            let len = *input.get(1)? as usize;
+            (
+                Host::Domain(std::str::from_utf8(input.get(2..2 + len)?).ok()?.into()),
+                2 + len,
+            )
+        }
+        1 => (
+            Host::Ip(IpAddr::V4(Ipv4Addr::from(
+                <[u8; 4]>::try_from(input.get(1..5)?).ok()?,
+            ))),
+            5,
+        ),
+        2 => (
+            Host::Ip(IpAddr::V6(Ipv6Addr::from(
+                <[u8; 16]>::try_from(input.get(1..17)?).ok()?,
+            ))),
+            17,
+        ),
+        _ => return None,
+    };
+    Some((
+        Some(Target {
+            host,
+            port: u16::from_be_bytes(input.get(size..size + 2)?.try_into().ok()?),
+        }),
+        size + 2,
+    ))
+}
+fn fragment(association: u16, id: u16, packet: &Packet, max: usize) -> Result<Vec<Vec<u8>>> {
+    if packet.data.len() > 65507 {
+        bail!("TUIC UDP payload too large");
+    }
+    let mut address = Vec::new();
+    encode_address(&packet.addr, &mut address)?;
+    let room = max
+        .checked_sub(10 + address.len())
+        .filter(|room| *room > 0)
+        .ok_or_else(|| anyhow!("TUIC datagram capacity too small"))?;
+    let total = packet.data.len().div_ceil(room).max(1);
+    if total > 255 {
+        bail!("too many TUIC fragments");
+    }
+    let mut output = Vec::new();
+    for index in 0..total {
+        let part = &packet.data
+            [(index * room).min(packet.data.len())..((index + 1) * room).min(packet.data.len())];
+        let mut frame = vec![5, 2];
+        frame.extend_from_slice(&association.to_be_bytes());
+        frame.extend_from_slice(&id.to_be_bytes());
+        frame.extend_from_slice(&[total as u8, index as u8]);
+        frame.extend_from_slice(&(part.len() as u16).to_be_bytes());
+        if index == 0 {
+            frame.extend_from_slice(&address);
+        } else {
+            frame.push(0xff);
+        }
+        frame.extend_from_slice(part);
+        output.push(frame);
+    }
+    Ok(output)
+}
+struct Assembly {
+    started: std::time::Instant,
+    address: Option<Target>,
+    parts: Vec<Option<Vec<u8>>>,
+    size: usize,
+}
+fn reassemble(
+    raw: &[u8],
+    association: u16,
+    partial: &mut HashMap<u16, Assembly>,
+) -> Option<Packet> {
+    partial.retain(|_, value| value.started.elapsed() < Duration::from_secs(10));
+    if raw.get(..2)? != [5, 2] || u16::from_be_bytes(raw.get(2..4)?.try_into().ok()?) != association
+    {
+        return None;
+    }
+    let id = u16::from_be_bytes(raw.get(4..6)?.try_into().ok()?);
+    let (total, index) = (*raw.get(6)? as usize, *raw.get(7)? as usize);
+    if total == 0 || index >= total {
+        return None;
+    }
+    let size = u16::from_be_bytes(raw.get(8..10)?.try_into().ok()?) as usize;
+    let (address, consumed) = decode_address(raw.get(10..)?)?;
+    let payload = raw.get(10 + consumed..)?;
+    if size != payload.len() || (index == 0) != address.is_some() {
+        return None;
+    }
+    if partial.len() >= 128 && !partial.contains_key(&id) {
+        return None;
+    }
+    let state = partial.entry(id).or_insert_with(|| Assembly {
+        started: std::time::Instant::now(),
+        address: None,
+        parts: vec![None; total],
+        size: 0,
+    });
+    if state.parts.len() != total || state.parts[index].is_some() {
+        return None;
+    }
+    state.size += size;
+    if state.size > 65507 {
+        partial.remove(&id);
+        return None;
+    }
+    if address.is_some() {
+        state.address = address;
+    }
+    state.parts[index] = Some(payload.to_vec());
+    if state.parts.iter().any(Option::is_none) {
+        return None;
+    }
+    let state = partial.remove(&id)?;
+    Some(Packet {
+        addr: state.address?,
+        data: state.parts.into_iter().flatten().flatten().collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[tokio::test]
+    async fn quic_peer_verifies_exporter_auth_and_relays_tcp_udp_over_a_udp_path() {
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let key = rustls::pki_types::PrivateKeyDer::Pkcs8(
+            rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()),
+        );
+        let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert.cert.der().clone()], key)
+        .unwrap();
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+        let config = quinn::ServerConfig::with_crypto(Arc::new(
+            quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap(),
+        ));
+        let endpoint = quinn::Endpoint::server(config, "127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = endpoint.local_addr().unwrap().port();
+        let peer = tokio::spawn(async move {
+            for udp in [false, true] {
+                let connection = endpoint.accept().await.unwrap().await.unwrap();
+                let mut auth = connection.accept_uni().await.unwrap();
+                let mut bytes = [0; 50];
+                auth.read_exact(&mut bytes).await.unwrap();
+                assert_eq!(&bytes[..2], &[5, 0]);
+                assert_eq!(&bytes[2..18], &[1; 16]);
+                let mut expected = [0; 32];
+                connection
+                    .export_keying_material(&mut expected, &[1; 16], b"secret")
+                    .unwrap();
+                assert_eq!(&bytes[18..], &expected);
+                if udp {
+                    loop {
+                        let data = connection.read_datagram().await.unwrap();
+                        if data.get(..2) == Some(&[5, 2]) {
+                            connection.send_datagram(data).unwrap();
+                            break;
+                        }
+                    }
+                } else {
+                    let (mut send, mut recv) = connection.accept_bi().await.unwrap();
+                    let mut bytes = vec![0; 2 + 1 + 1 + 11 + 2 + 4];
+                    recv.read_exact(&mut bytes).await.unwrap();
+                    assert_eq!(&bytes[..2], &[5, 1]);
+                    assert_eq!(&bytes[4..15], b"example.com");
+                    assert_eq!(&bytes[17..], b"ping");
+                    send.write_all(b"pong").await.unwrap();
+                    send.finish().unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        });
+        let node = Tuic {
+            server: "127.0.0.1".into(),
+            port,
+            uuid: [1; 16],
+            password: "secret".into(),
+            sni: Some("localhost".into()),
+            skip: true,
+            stream_udp: false,
+        };
+        let mut wire = crate::quic_pipe::through(
+            crate::udp::direct(),
+            node.connect(&Target::new("example.com", 443)),
+        )
+        .await
+        .unwrap();
+        wire.write_all(b"ping").await.unwrap();
+        let mut bytes = [0; 4];
+        tokio::time::timeout(Duration::from_secs(3), wire.read_exact(&mut bytes))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&bytes, b"pong");
+        let mut pipe = crate::quic_pipe::through(crate::udp::direct(), node.open_udp())
+            .await
+            .unwrap();
+        pipe.tx
+            .send(Packet {
+                addr: Target::new("example.com", 5353),
+                data: b"udp".to_vec(),
+            })
+            .await
+            .unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(3), pipe.rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply.addr.to_string(), "example.com:5353");
+        assert_eq!(reply.data, b"udp");
+        peer.await.unwrap();
+    }
+    #[test]
+    fn fragmented_datagrams_reassemble_out_of_order_and_validate_sessions() {
+        let packet = Packet {
+            addr: Target::new("example.com", 5353),
+            data: (0..5000).map(|i| i as u8).collect(),
+        };
+        let frames = fragment(7, 9, &packet, 1200).unwrap();
+        assert!(frames.len() > 1);
+        assert!(frames.iter().all(|v| v.len() <= 1200));
+        let mut partial = HashMap::new();
+        assert!(reassemble(&frames[0], 8, &mut partial).is_none());
+        for frame in frames.iter().skip(1).rev() {
+            assert!(reassemble(frame, 7, &mut partial).is_none());
+        }
+        assert!(reassemble(&frames[1], 7, &mut partial).is_none());
+        let reply = reassemble(&frames[0], 7, &mut partial).unwrap();
+        assert_eq!(reply.data, packet.data);
+        assert_eq!(reply.addr.to_string(), packet.addr.to_string());
+        assert!(partial.is_empty());
+        let mut bad = frames[0].clone();
+        bad[6] = 0;
+        assert!(reassemble(&bad, 7, &mut partial).is_none());
+    }
+}

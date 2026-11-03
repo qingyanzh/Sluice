@@ -581,9 +581,18 @@ A2 分组明细：菜单及子菜单 34 项（M-001…M-034），显示设置与
 - `ApplicationVisibilityTests`: default menu/Dock entries, persistence, switching the last entry to the other one and recovery from externally edited settings that hide both.
 
 - Standard upstream proxy tests use real loopback sockets: authenticated HTTP CONNECT → SOCKS5 chain with an IPv6 destination, early CONNECT tunnel payload retention, oversized/407 header rejection, SOCKS authentication downgrade rejection, HTTPS certificate rejection by default and explicit fixture TLS acceptance.
-- Import tests cover SOCKS/HTTP/HTTPS native, Clash YAML and share-link credential/TLS/default-port round trips. Relay UDP requires a Trojan, VLESS, VMess or UDP-enabled AnyTLS exit; unsupported exits remain rejected rather than bypassing the chain.
+- Import tests cover SOCKS/HTTP/HTTPS native, Clash YAML and share-link credential/TLS/default-port round trips. Relay TCP/UDP now recursively composes all implemented protocols according to each hop's transport capabilities; see [native networking](native-networking.md). Missing UDP support fails instead of bypassing the chain.
 - IP tests verify independent service fallback on failure or stalled primary, strict family matching and the 30-second failed / 300-second successful freshness policy. A live standalone DIRECT check returned IPv4; local physical IPv6 was not assigned and both IPv6 probes were unreachable.
 - The chain-node editor uses stable hop UUIDs and local handle drag reordering, including empty rows. Chains are managed on the homepage/Nodes page and treated as a single strategy candidate. Save/edit/rename do not alter FINAL or routing mode; referenced deletion and nesting of strategy groups/chains are rejected.
 - `ProxyChainTests` verifies multiple independent chains, rename reference preservation, deletion protection, separate strategy/chain catalogs and composed latency through a selected chain. The loopback router test selects Chain through a manual group and verifies both real Shadowsocks handshakes in order.
 
 - Native chain-node review (isolated loopback profile): strategy type picker contains only select / URL-test / fallback / load-balance; chain candidates display as 链路节点 and can be saved as a group member; Nodes page shows both independent chains. A live chain selected at a non-default member position was renamed through the editor; Root and the referencing group retained the renamed selection, and FINAL remained Root.
+
+### Native Network Extension and protocol expansion (2026-11-03)
+
+- Rust library/staticlib split enables the same native core in the macOS Packet Tunnel provider. Swift source typecheck and executable static link pass; signed activation and real route/VPN/sleep/wake tests remain pending.
+- Local peers exercise H2 CONNECT auth/status/flow-control/half-close; TUIC TLS exporter auth and TCP/UDP over an abstract datagram path; WireGuard peer encryption and TCP/UDP/ICMP; Shadowsocks two-hop UDP; MASQUE HTTP/2 address assignment and actual IP/UDP capsules.
+- Unit tests exercise Snell authenticated framing for versions 1-4/v5 compatibility, packet bridge segmentation and truncation, Map Local data sources and invalid framing headers, persistent target hashing and failed-node exclusion, and always-real-ip normalization.
+- Layout regressions uncovered by the Swift suite were corrected: menu speed/testing states reserve stable column widths, and settings descriptions have a shrinkable ideal width. The corresponding 11 focused tests pass, including 620/1200-point content fitting.
+
+- Final checks for this change: `cargo test --all-targets` 272 passed; `cargo clippy --all-targets -- -D warnings` passed; `swift test --package-path apps/macos` 281 tests, 1 skipped, 0 failures; `SluiceTunnel` executable linked against the rebuilt Rust staticlib with macOS 14 deployment target. The russh dependency emits a future Rust compatibility notice.

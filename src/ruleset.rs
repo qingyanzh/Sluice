@@ -98,6 +98,8 @@ impl SetData {
         self.exact.len() + self.suffix.len() + self.keyword.len() + self.regex.len() + self.cidr.len() + self.others.len()
     }
 
+    pub fn is_empty(&self) -> bool { self.len() == 0 }
+
     pub fn others(&self) -> Arc<Vec<Matcher>> {
         self.others.clone()
     }

@@ -159,6 +159,12 @@ impl Transport {
         Ok(Transport { server, port, tls, reality, layer, default_host, #[cfg(test)] test_wire: None })
     }
 
+    pub fn http2(server: String, port: u16, tls: bool, sni: Option<String>, skip: bool) -> Result<Self> {
+        let mut transport = Self::new(server.clone(), port, false, sni.clone(), skip, None)?;
+        if tls { transport.tls = Some(tls_client_config(&server, sni, skip, &[b"h2"])?); }
+        Ok(transport)
+    }
+
     /// AnyTLS always runs directly over TLS; ALPN is optional.
     pub fn anytls(server: String, port: u16, sni: Option<String>, skip: bool, alpn: &[String], tfo: bool, fingerprint: Option<&str>) -> Result<Self> {
         let protocols: Vec<&[u8]> = alpn.iter().map(|p| p.as_bytes()).collect();
@@ -192,7 +198,13 @@ impl Transport {
         let tcp: BoxStream = dial_stream(&self.server, self.port).await?;
         let stream: BoxStream = match (&self.reality, &self.tls) {
             (Some(r), _) => crate::reality::connect(tcp, r).await?,
-            (None, Some((config, sni))) => Box::new(TlsConnector::from(config.clone()).connect(sni.clone(), tcp).await?),
+            (None, Some((config, sni))) => {
+                let stream = TlsConnector::from(config.clone()).connect(sni.clone(), tcp).await?;
+                if config.alpn_protocols == [b"h2".to_vec()] && stream.get_ref().1.alpn_protocol() != Some(b"h2") {
+                    bail!("proxy server did not negotiate HTTP/2");
+                }
+                Box::new(stream)
+            },
             (None, None) => tcp,
         };
         match &self.layer {
@@ -944,7 +956,9 @@ pub async fn dial_stream(server: &str, port: u16) -> Result<BoxStream> {
     }
 }
 
-pub async fn through<F: std::future::Future<Output = Result<BoxStream>>>(wire: BoxStream, handshake: F) -> Result<BoxStream> {
+pub fn supplied() -> bool { RELAY_WIRE.try_with(|_| ()).is_ok() }
+
+pub async fn through<T, F: std::future::Future<Output = Result<T>>>(wire: BoxStream, handshake: F) -> Result<T> {
     RELAY_WIRE.scope(std::sync::Mutex::new(Some(wire)), async {
         let result = handshake.await?;
         if RELAY_WIRE.with(|wire| wire.lock().unwrap().is_some()) { bail!("relay handshake did not use the supplied connection"); }
