@@ -119,8 +119,11 @@ struct MenuLatencyBadge {
         let name = L(name), detail = detail.map(L)
         let nameWidth = (name as NSString).size(withAttributes: [.font: font]).width
         var detailWidth = detail.map { ($0 as NSString).size(withAttributes: [.font: detailFont]).width } ?? 0
-        if let latency = MenuLatencyBadge(detail) {
-            detailWidth = max(latency.size.width, MenuLatencyBadge("99999 ms")!.size.width)
+        if MenuLatencyBadge(detail) != nil || detail == L("测试中…") || detail == "测试中…" {
+            let testingWidth = (L("测试中…") as NSString).size(withAttributes: [.font: detailFont]).width
+            detailWidth = max(detailWidth, MenuLatencyBadge("99999 ms")!.size.width, testingWidth)
+        } else if let detail, detail.hasSuffix("B/s") {
+            detailWidth = max(detailWidth, ("999 KB/s" as NSString).size(withAttributes: [.font: detailFont]).width)
         }
         if badge != nil { detailWidth = MenuModeBadge.size.width }
         return ceil(leadingInset + imageInset(item) + nameWidth + (detail == nil && badge == nil ? 0 : columnGap + detailWidth) + trailingInset(reservesArrow: reservesArrow))
