@@ -271,10 +271,11 @@ struct MainView: View {
             .toolbarBackground(.hidden, for: .windowToolbar)
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 8) {
-                    TogglePill(title: "系统代理", icon: "network", on: core.systemProxyOn,
-                               warning: core.systemProxyOn && core.state != .running && core.state != .starting) { core.setSystemProxy(!core.systemProxyOn) }
+                    TogglePill(title: "系统代理", icon: "network", on: core.displayedSystemProxyOn,
+                               pending: core.pendingTakeover?.control == .systemProxy,
+                               warning: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running && core.state != .starting) { core.setSystemProxy(!core.displayedSystemProxyOn) }
                         .disabled(!core.canToggleTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-                        .help(core.systemProxyOn && core.state != .running ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
+                        .help(core.takeoverProgress ?? (core.systemProxyOn && core.state != .running ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice"))
                     EnhancedModePill()
                 }
                 .padding(.trailing, DS.gutter + chromeInset).padding(.top, 6)
@@ -412,6 +413,7 @@ struct TogglePill: View {
     let title: String
     var icon = "circle"
     let on: Bool
+    var pending = false
     /// On, but not doing its job (e.g. system proxy set while the core is stopped).
     var warning = false
     let action: () -> Void
@@ -425,7 +427,8 @@ struct TogglePill: View {
                 Image(systemName: icon).font(.system(size: 12, weight: .semibold))
                     .symbolEffect(.bounce, value: on)
                 Text(title).font(DS.smallStrong)
-                Circle().fill(on || warning ? tone : DS.ink3.opacity(0.5)).frame(width: 6, height: 6)
+                if pending { ProgressView().controlSize(.mini).frame(width: 10, height: 10) }
+                else { Circle().fill(on || warning ? tone : DS.ink3.opacity(0.5)).frame(width: 6, height: 6).frame(width: 10, height: 10) }
             }
             .foregroundStyle(on || warning ? tone : DS.ink)
             .padding(.horizontal, 10).frame(height: DS.compactControlHeight)
@@ -433,7 +436,7 @@ struct TogglePill: View {
                         in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
                 .strokeBorder(on || warning ? tone.opacity(0.35) : DS.stroke.opacity(0.6), lineWidth: 0.5))
-            .opacity(enabled ? 1 : 0.5)
+            .opacity(enabled || pending ? 1 : 0.5)
             .contentShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             .animation(DS.spring, value: on)
             .animation(.easeOut(duration: 0.15), value: hovering)
@@ -446,16 +449,12 @@ struct TogglePill: View {
 
 struct EnhancedModePill: View {
     @EnvironmentObject var core: Core
-    @State private var busy = false
     var body: some View {
-        TogglePill(title: "增强模式", icon: "shield.lefthalf.filled", on: core.enhancedModeOn) {
-            busy = true
-            Task {
-                if let err = await core.setEnhancedMode(!core.enhancedModeOn) { core.lastActionError = "增强模式没有切换\n\(err)" }
-                busy = false
-            }
+        TogglePill(title: "增强模式", icon: "shield.lefthalf.filled", on: core.displayedEnhancedModeOn,
+                   pending: core.pendingTakeover?.control == .enhancedMode) {
+            core.requestEnhancedMode(!core.displayedEnhancedModeOn)
         }
-        .disabled(busy || !core.canToggleTakeover)
+        .disabled(!core.canToggleTakeover)
         .help("增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）")
     }
 }
@@ -487,11 +486,11 @@ struct StatusFooter: View {
 struct SystemProxyButton: View {
     @EnvironmentObject var core: Core
     var body: some View {
-        Button { core.setSystemProxy(!core.systemProxyOn) } label: {
-            Label(core.systemProxyOn ? "关闭代理" : "开启系统代理", systemImage: core.systemProxyOn ? "power" : "network")
+        Button { core.setSystemProxy(!core.displayedSystemProxyOn) } label: {
+            Label(core.displayedSystemProxyOn ? "关闭代理" : "开启系统代理", systemImage: core.displayedSystemProxyOn ? "power" : "network")
         }
         .disabled(!core.canToggleTakeover)
-        .help(core.systemProxyOn ? "关闭代理并停止接管" : "开启系统代理，自动启动代理服务")
+        .help(core.displayedSystemProxyOn ? "关闭系统代理" : "开启系统代理，自动启动代理服务")
     }
 }
 
@@ -1069,7 +1068,6 @@ extension String {
 
 struct OverviewView: View {
     @EnvironmentObject var core: Core
-    @State private var enhancedBusy = false
 
 
     var body: some View {
@@ -1079,25 +1077,24 @@ struct OverviewView: View {
                     SettingsGroup(title: "网络接管") {
                         FeatureCard(icon: "network", title: "系统代理",
                                     detail: "接管遵循系统代理设置的应用，适合日常使用",
-                                    isOn: Binding(get: { core.systemProxyOn }, set: { core.setSystemProxy($0) }),
-                                    status: core.systemProxyOn
+                                    isOn: Binding(get: { core.displayedSystemProxyOn }, set: { core.setSystemProxy($0) }),
+                                    status: core.pendingTakeover?.control == .systemProxy
+                                        ? (core.displayedSystemProxyOn ? "正在开启系统代理…" : "正在关闭系统代理…") : core.systemProxyOn
                                         ? (core.state == .running ? "系统代理正在接管" : "已开启，内核未运行")
                                         : (core.otherSystemProxy ?? "未设置为系统代理"),
-                                    statusOn: core.systemProxyOn && core.state == .running,
+                                    statusOn: core.displayedSystemProxyOn && core.state == .running,
+                                    pending: core.pendingTakeover?.control == .systemProxy,
                                     statusTone: core.systemProxyOn && core.state != .running ? DS.warn : nil)
                             .disabled(!core.canToggleTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
                         FeatureCard(icon: "shield.lefthalf.filled", title: "增强模式",
                                     detail: "同时接管不遵循系统代理的应用，需要管理员授权",
-                                    isOn: Binding(get: { core.enhancedModeOn }, set: { on in
-                                        enhancedBusy = true
-                                        Task {
-                                            if let err = await core.setEnhancedMode(on) { core.lastActionError = "增强模式没有切换\n\(err)" }
-                                            enhancedBusy = false
-                                        }
-                                    }),
-                                    status: core.enhancedModeOn ? "增强模式与系统代理已激活" : "未启用",
-                                    statusOn: core.enhancedModeOn)
-                            .disabled(enhancedBusy || !core.canToggleTakeover)
+                                    isOn: Binding(get: { core.displayedEnhancedModeOn }, set: { core.requestEnhancedMode($0) }),
+                                    status: core.pendingTakeover?.control == .enhancedMode
+                                        ? (core.displayedEnhancedModeOn ? "正在开启增强模式…" : "正在关闭增强模式…")
+                                        : (core.enhancedModeOn ? "增强模式与系统代理已激活" : "未启用"),
+                                    statusOn: core.displayedEnhancedModeOn,
+                                    pending: core.pendingTakeover?.control == .enhancedMode)
+                            .disabled(!core.canToggleTakeover)
                         HelperSettingsCard()
                     }.entrance(0)
                     SettingsGroup(title: "代理服务") {
@@ -1180,6 +1177,7 @@ struct FeatureCard: View {
     var isOn: Binding<Bool>?
     let status: String
     let statusOn: Bool
+    var pending = false
     var statusTone: Color? = nil
     /// Small actions shown before the switch (e.g. copy buttons).
     var accessory: AnyView?
@@ -1187,8 +1185,9 @@ struct FeatureCard: View {
     var body: some View {
         SettingsRow(icon: icon, title: title, detail: detail) {
             HStack(spacing: 12) {
-                StatusBadge(text: status, tone: statusTone ?? (statusOn ? DS.ok : .secondary))
-                    .frame(maxWidth: 210, alignment: .trailing).help(status)
+                if isOn != nil { ProgressView().controlSize(.small).frame(width: 14, height: 14).opacity(pending ? 1 : 0) }
+                StatusBadge(text: status, tone: pending ? DS.accent : (statusTone ?? (statusOn ? DS.ok : .secondary)))
+                    .frame(width: 210, alignment: .trailing).help(status)
                 if let accessory { accessory }
                 if let isOn { Toggle(title, isOn: isOn).toggleStyle(.switch).labelsHidden().tint(DS.accent) }
             }

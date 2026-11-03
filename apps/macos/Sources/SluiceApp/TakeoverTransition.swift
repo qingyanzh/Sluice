@@ -2,6 +2,14 @@ import Foundation
 
 enum TakeoverMode: String { case off, system, enhanced }
 
+enum TakeoverControl: Equatable { case systemProxy, enhancedMode }
+
+struct PendingTakeover: Equatable {
+    let id: UUID
+    let control: TakeoverControl
+    let target: TakeoverMode
+}
+
 struct TakeoverSnapshot {
     let config: String
     let running: Bool

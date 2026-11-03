@@ -124,16 +124,26 @@ enum CompatibilityHelper {
         guard bundle.deletingLastPathComponent().path == "/Applications" else {
             throw APIError(message: "请先将新版 Sluice 安装到「应用程序」文件夹，再安装兼容辅助程序")
         }
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        // Signature verification of the app, helper and embedded core can be slow.
+        // Finish that file work off the main actor before asking for authorization.
+        let (temp, command) = try await Task.detached(priority: .userInitiated) { () throws -> (URL, String) in
+            let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            do {
+                let plist = temp.appendingPathComponent("helper.plist")
+                let plan = try Plan(bundle: bundle, helperHash: hash(bundle.appendingPathComponent("Contents/MacOS/SluiceHelper")),
+                                    coreHash: hash(bundle.appendingPathComponent("Contents/Resources/sluice")),
+                                    clientHash: hash(bundle.appendingPathComponent("Contents/MacOS/Sluice")), plistFile: plist)
+                try plan.plist.write(to: plist, options: .atomic)
+                return (temp, plan.command)
+            } catch {
+                try? FileManager.default.removeItem(at: temp)
+                throw error
+            }
+        }.value
         defer { try? FileManager.default.removeItem(at: temp) }
-        let plist = temp.appendingPathComponent("helper.plist")
-        let plan = try Plan(bundle: bundle, helperHash: hash(bundle.appendingPathComponent("Contents/MacOS/SluiceHelper")),
-                            coreHash: hash(bundle.appendingPathComponent("Contents/Resources/sluice")),
-                            clientHash: hash(bundle.appendingPathComponent("Contents/MacOS/Sluice")), plistFile: plist)
-        try plan.plist.write(to: plist, options: .atomic)
         try await HelperClient.unregisterManagedService()
-        _ = try await Privileged.run(plan.command)
+        _ = try await Privileged.run(command)
         try await HelperClient.checkReady()
     }
 

@@ -258,9 +258,13 @@ final class Core: ObservableObject {
     @Published private(set) var settingSystemProxy = false
     @Published private(set) var settingEnhancedMode = false
     @Published private(set) var takeoverProgress: String?
-    var takeoverBusy: Bool { settingSystemProxy || settingEnhancedMode }
-    var canToggleTakeover: Bool { !discovering && !takeoverBusy && !restarting && !reloading && !validatingStart && state != .starting && !updatingProxyChain && !changingMode && !changingGlobalRoute && switchingProfile == nil }
+    @Published private(set) var pendingTakeover: PendingTakeover?
+    var takeoverBusy: Bool { pendingTakeover != nil || settingSystemProxy || settingEnhancedMode }
+    private var canBeginTakeover: Bool { !discovering && !settingSystemProxy && !settingEnhancedMode && !restarting && !reloading && !validatingStart && state != .starting && !updatingProxyChain && !changingMode && !changingGlobalRoute && switchingProfile == nil }
+    var canToggleTakeover: Bool { canBeginTakeover && pendingTakeover == nil }
     var enhancedModeOn: Bool { state == .running && (runningSummary ?? summary).enhancedMode && privileged && systemProxyOn }
+    var displayedSystemProxyOn: Bool { pendingTakeover.map { $0.target != .off } ?? systemProxyOn }
+    var displayedEnhancedModeOn: Bool { pendingTakeover.map { $0.target == .enhanced } ?? enhancedModeOn }
     @Published private(set) var validatingStart = false
     @Published private(set) var otherSystemProxy: String?
     @Published private(set) var privileged = false
@@ -2129,18 +2133,47 @@ final class Core: ObservableObject {
         await changeTakeover(to: on ? .enhanced : (systemProxyOn || isActive ? .system : .off))
     }
 
+    @discardableResult
+    func requestEnhancedMode(_ on: Bool, actions: TakeoverActions? = nil,
+                             system: TakeoverSystem? = nil) -> Task<Void, Never>? {
+        let target: TakeoverMode = on ? .enhanced : (systemProxyOn || isActive ? .system : .off)
+        return requestTakeover(target, control: .enhancedMode, actions: actions, system: system)
+    }
+
+    private func requestTakeover(_ target: TakeoverMode, control: TakeoverControl, keepCoreOnDisable: Bool = false,
+                                 actions: TakeoverActions? = nil, system: TakeoverSystem? = nil) -> Task<Void, Never>? {
+        guard canToggleTakeover else { return nil }
+        let pending = PendingTakeover(id: UUID(), control: control, target: target)
+        pendingTakeover = pending
+        takeoverProgress = switch control {
+        case .enhancedMode: target == .enhanced ? "正在开启增强模式…" : "正在关闭增强模式…"
+        case .systemProxy: target == .off ? "正在关闭系统代理…" : "正在开启系统代理…"
+        }
+        lastActionError = nil
+        return Task {
+            let error = await changeTakeover(to: target, keepCoreOnDisable: keepCoreOnDisable,
+                                             reservation: pending.id, actions: actions, system: system)
+            // A preflight guard can fail before the transaction's defer runs.
+            if pendingTakeover?.id == pending.id { pendingTakeover = nil; takeoverProgress = nil }
+            if let error, lastActionError == nil { lastActionError = error }
+        }
+    }
+
     /// A single transaction owns configuration, process lifetime and proxy state.
-    /// Views reflect confirmed runtime state rather than the config being edited.
+    /// Pending presentation is separate from confirmed runtime state and rolls back
+    /// when the transaction fails.
     func changeTakeover(to target: TakeoverMode, forceRestart: Bool = false, keepCoreOnDisable: Bool = false,
-                        actions injected: TakeoverActions? = nil, system injectedSystem: TakeoverSystem? = nil) async -> String? {
+                        reservation: UUID? = nil, actions injected: TakeoverActions? = nil,
+                        system injectedSystem: TakeoverSystem? = nil) async -> String? {
         guard attachment == nil else { return "界面预览模式不能修改本机代理" }
-        guard canToggleTakeover else { return "正在切换代理模式，请稍后再试" }
+        guard canBeginTakeover, pendingTakeover?.id == reservation else { return "正在切换代理模式，请稍后再试" }
         cancelAutomaticLatencyTests()
         settingSystemProxy = true
         settingEnhancedMode = target == .enhanced || (isActive && (runningSummary ?? summary).enhancedMode)
         systemProxyRefreshID = UUID()
         defer {
             settingSystemProxy = false; settingEnhancedMode = false; takeoverProgress = nil
+            if pendingTakeover?.id == reservation { pendingTakeover = nil }
             refreshSystemProxy()
             scheduleAutomaticLatencyTests()
         }
@@ -2393,7 +2426,7 @@ final class Core: ObservableObject {
     func setSystemProxy(_ on: Bool) {
         let target: TakeoverMode = on ? (enhancedModeOn ? .enhanced : .system) : .off
         let keepCore = !on && isActive && !(runningSummary ?? summary).enhancedMode
-        Task { _ = await changeTakeover(to: target, keepCoreOnDisable: keepCore) }
+        _ = requestTakeover(target, control: .systemProxy, keepCoreOnDisable: keepCore)
     }
 
     /// A TUN core pins its physical interface and upstream DNS at startup. After
