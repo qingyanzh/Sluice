@@ -549,29 +549,24 @@ A2 分组明细：菜单及子菜单 34 项（M-001…M-034），显示设置与
 
 全部结果待执行后填写；本文没有把扫描、编译或帮助命令检查记为功能通过。
 
-## 执行结果（2026-10-30，本机 loopback，DIRECT/REJECT 与 file:// 订阅）
+## 持续回归检查
 
-- CLI（C-001…C-031）：全部本地执行通过；`diag export` 包内 `._*` AppleDouble 文件（F1）已修复。
-- API（A-001…A-035）：全部本地执行通过；A-023 默认测速 URL 需外网。观察：`DELETE /v1/connections/<id>` 返回 closed 后该连接仍在 `/active` 中约 3 秒。
-- GUI：各页面主要按钮、表单、对话框、右键菜单、Picker、快捷键 ⌘1…⌘9/⌘S 均已点击验证。
+以下覆盖范围归并自早期修复记录；具体实现以当前源码为准，不沿用旧记录中的临时日志路径、性能耗时或测试总数。
 
-| 编号 | 问题 | 涉及行 | 状态 |
-| --- | --- | --- | --- |
-| F1 | 诊断 zip 含 `._*` 文件 | C-027, A-031, G-052 | 已修复并复测 |
-| F3 | 订阅行"复制服务器"复制占位文字 | G-073, G-089 | 已修复并复测 |
-| F4 | 规则页"在配置中编辑"未打开规则编辑器 | G-131 | 已修复并复测 |
-| F5 | 添加时弹窗标题为"编辑…"；错误提示不消失 | G-181, G-182 | 已修复并复测 |
-| F6 | 确认对话框取消按钮为英文 Cancel | G-157, G-161, G-164 | 已修复并复测 |
-| F7 | 活动连接右键菜单动作失效 | G-107…G-110 | 已修复并复测 |
-| F8 | 菜单栏子菜单（出站模式/组选项/测试延迟）选择无效、菜单自动关闭 | G-211…G-215, G-221…G-223 | 已提交修复，待无 Surge 机器复测 |
+- 菜单布局：`MenuColumnLayoutTests`、`MenuPresentationTests` 和 `MenuLatencyControlTests` 覆盖右列及箭头对齐、不同长度延迟与测速状态的稳定宽度、连续刷新不重复追加快捷键、复用行视图、右列实际像素、禁用项不触发和叶子动作只触发一次。AppKit 菜单追踪及键盘子菜单需结合隔离原生菜单夹具检查。
+- 页面布局：搜索框检查 160/200/240/360 pt 宽度；请求和设置页检查窄窗内容适配，日志与规则表格检查列宽调整、选中项和滚动位置保留。
+- 性能：`AppPerformanceTests` 用 200 个组、20,000 个选项、2,001 条规则比较索引与完整扫描的结果及顺序；500 条日志批量发布时保持内容完整，清除待发布日志后不回流，错误立即发布。
+- 大列表：`RulesLogsPageTests` 覆盖 10,002 条规则的后台解析与缓存失效，以及 2,000 行日志的可见单元格复用、末尾定位、窗口变化和完整内容复制。这些合成用例不代表应用帧率或端到端性能。
+- 测速与状态：隔离 HTTP/HTTPS 夹具核验 HEAD 的 2xx 成功、重定向及错误状态失败、实际出站与测试地址；覆盖嵌套组解析、别名去重、每批最多 4 个、成功 5 分钟/失败 1 分钟缓存、跨配置隔离及停止后结果保留。
+- 接管事务：临时配置和回环端口核验连续启停、失败回滚、控制 API 独立于系统代理、辅助程序握手与安装计划校验；系统网络写入由测试边界替代。这不等于管理员安装、真实 TUN 或生产代理服务器验证。
 
-需无 Surge 机器（见 `~/Desktop/Sluice实测说明-全按钮清单.md`）：G-005…G-008, G-039…G-041, G-046, G-047, G-062, G-071, G-090, G-216, G-217, G-229, G-233, A-023，以及各行中标注的系统代理/TUN/公网节点分支；另有 G-011, G-021, G-219, G-224…G-228 等少数按钮因时间转交清单第八节。
+系统代理、管理员安装、真实增强模式接管和公网节点分支应在相应环境中另行执行，并记录环境及结果；未执行的条目保持未验证。
 
 ## Global tests, IPv6, proxy chains and IP details
 
 - `GlobalNodeTestTests`: 17 real loopback HTTP probes, 16 occupied slots, early completion published in `.eventTracking` mode, control API remains responsive in a separate connection pool, all pending states clear after completion.
 - `NetworkFeatureTests`: per-profile IPv6 default and round-trip, relay uses its composed latency and retains ordered hops, invalid batch relay conversion is atomic, IPv6 public-IP/location decoding.
-- Rust router tests: two actual Shadowsocks AEAD hops forward a request to a deliberately non-resolvable destination, proving entry/exit order; an incompatible UDP exit is rejected. A Shadowsocks entry and VLESS exit carry addressed UDP packets through the relay. Invalid relay members, cycles and invalid saved/inherited hop choices cannot bypass the chain.
+- Rust router tests: two actual Shadowsocks AEAD hops forward a request to a deliberately non-resolvable destination, proving entry/exit order; a hop without the required UDP transport is rejected. A Shadowsocks entry and VLESS exit carry addressed UDP packets through the relay. Invalid relay members, cycles and invalid saved/inherited hop choices cannot bypass the chain.
 - Rust DNS tests: IPv6 off returns no AAAA answers while A remains usable; IPv6 on returns both static families. Literal IPv6 outbound targets are rejected when disabled.
 - Native UI review: homepage IP/location/local-address card and IPv6 switch, global status submenu test entry, chain-node editor and ordered member list. Uses loopback API fixtures; it does not change the user's proxy configuration.
 - Live provider check: HTTPS direct CLI lookup returned valid IP, country, region, city and ISP fields. Public addresses are not included in test logs.
@@ -581,7 +576,7 @@ A2 分组明细：菜单及子菜单 34 项（M-001…M-034），显示设置与
 - `ApplicationVisibilityTests`: default menu/Dock entries, persistence, switching the last entry to the other one and recovery from externally edited settings that hide both.
 
 - Standard upstream proxy tests use real loopback sockets: authenticated HTTP CONNECT → SOCKS5 chain with an IPv6 destination, early CONNECT tunnel payload retention, oversized/407 header rejection, SOCKS authentication downgrade rejection, HTTPS certificate rejection by default and explicit fixture TLS acceptance.
-- Import tests cover SOCKS/HTTP/HTTPS native, Clash YAML and share-link credential/TLS/default-port round trips. Relay TCP/UDP now recursively composes all implemented protocols according to each hop's transport capabilities; see [native networking](native-networking.md). Missing UDP support fails instead of bypassing the chain.
+- Import tests cover SOCKS/HTTP/HTTPS native, Clash YAML and share-link credential/TLS/default-port round trips. Relay TCP/UDP now recursively composes all implemented protocols according to each hop's transport capabilities; see [protocol guide](user-guide.md#协议与链式能力). Missing UDP support fails instead of bypassing the chain.
 - IP tests verify independent service fallback on failure or stalled primary, strict family matching and the 30-second failed / 300-second successful freshness policy. A live standalone DIRECT check returned IPv4; local physical IPv6 was not assigned and both IPv6 probes were unreachable.
 - The chain-node editor uses stable hop UUIDs and local handle drag reordering, including empty rows. Chains are managed on the homepage/Nodes page and treated as a single strategy candidate. Save/edit/rename do not alter FINAL or routing mode; referenced deletion and nesting of strategy groups/chains are rejected.
 - `ProxyChainTests` verifies multiple independent chains, rename reference preservation, deletion protection, separate strategy/chain catalogs and composed latency through a selected chain. The loopback router test selects Chain through a manual group and verifies both real Shadowsocks handshakes in order.
@@ -595,4 +590,5 @@ A2 分组明细：菜单及子菜单 34 项（M-001…M-034），显示设置与
 - Unit tests exercise Snell authenticated framing for versions 1-4/v5 compatibility, packet bridge segmentation and truncation, Map Local data sources and invalid framing headers, persistent target hashing and failed-node exclusion, and always-real-ip normalization.
 - Layout regressions uncovered by the Swift suite were corrected: menu speed/testing states reserve stable column widths, and settings descriptions have a shrinkable ideal width. The corresponding 11 focused tests pass, including 620/1200-point content fitting.
 
-- Final checks for this change: `cargo test --all-targets` 272 passed; `cargo clippy --all-targets -- -D warnings` passed; `swift test --package-path apps/macos` 281 tests, 1 skipped, 0 failures; `SluiceTunnel` executable linked against the rebuilt Rust staticlib with macOS 14 deployment target. The russh dependency emits a future Rust compatibility notice.
+- Recorded checks on 2026-11-03 (not rerun for documentation-only changes): `cargo test --all-targets` 272 passed; `cargo clippy --all-targets -- -D warnings` passed; `swift test --package-path apps/macos` 281 tests, 1 skipped, 0 failures; `SluiceTunnel` executable linked against the rebuilt Rust staticlib with macOS 14 deployment target. The russh dependency emits a future Rust compatibility notice.
+- Editor follow-up on 2026-11-03: supplied `SLUICE_E2E_CONFIG` with an isolated temporary profile and ran `StructuredEditorRoundTripTests`; all 3 tests passed with no skips, including the previously skipped `testEditCIProfile`. The core also accepted the edited file with `sluice check`. This verifies editing and saving locally; the complete CI reload/routing/restoration workflow was not run.

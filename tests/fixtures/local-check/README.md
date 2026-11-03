@@ -14,11 +14,14 @@ resolution disabled. Install/cache dependencies separately before running.
 Every check has a disposable HOME, including Foundation preferences and build
 tool caches. App/DMG builds use the host architecture and ad-hoc signing.
 
-`links.txt` covers every scheme supported by `subscription::parse_link`: SS,
-VMess, VLESS (TLS and Reality), Trojan, Hysteria2 (both spellings), and AnyTLS.
-The credentials are fake and all endpoints are loopback. SSR, TUIC, WireGuard,
-and SOCKS/HTTP share links are currently unsupported. `clash.yaml` and
-`surge.conf` exercise file subscription imports through CLI `check` and `route`.
+`links.txt` covers a subset of supported share-link schemes: SS, VMess,
+VLESS (TLS and Reality), Trojan, Hysteria2 (both spellings), and AnyTLS.
+The credentials are fake and all endpoints are loopback. The parser also supports
+TUIC and SOCKS/HTTP share links; this fixture is not a complete protocol matrix.
+WireGuard is imported through native configuration or Clash YAML; SSR remains
+unsupported. See the [protocol guide](../../../docs/user-guide.md#协议与链式能力).
+`clash.yaml` and `surge.conf` exercise file subscription imports through CLI
+`check` and `route`.
 
 `rules.conf` and `routes.json` assert each rule's name, policy and outbound,
 including connection context supplied by the new optional `route` flags

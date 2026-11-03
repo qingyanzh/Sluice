@@ -2,7 +2,7 @@
 
 Sluice 是采用 Surge 风格配置的规则代理，包含命令行内核和 macOS 应用。普通模式提供 HTTP、SOCKS5 代理；增强模式通过 TUN 接管不遵循系统代理设置的应用。
 
-本文依据当前仓库的[示例配置](../examples/sluice.conf)、[增强模式示例](../examples/tun-test.conf)、[配置解析器](../src/config.rs)及相关实现编写。Surge 风格不代表兼容 Surge 的全部配置；功能和参数以当前源码为准，主要差别见[与 Surge 的功能差距](surge-comparison.md)。当前支持通过 `[MITM]` 解密指定主机的 HTTPS，并进行 URL、Header 和 Body 重写；启用前需生成并信任 CA，详见[MITM 与证书信任](#7-mitm-与证书信任)。普通转发和仅开启增强模式不需要安装 CA。
+本文依据当前仓库的[示例配置](../examples/sluice.conf)、[增强模式示例](../examples/tun-test.conf)、[配置解析器](../src/config.rs)及相关实现编写。Surge 风格不代表兼容 Surge 的全部配置；功能和参数以当前源码为准，主要差别见[兼容范围与未实现功能](#10-兼容范围与未实现功能)。当前支持通过 `[MITM]` 解密指定主机的 HTTPS，并进行 URL、Header 和 Body 重写；启用前需生成并信任 CA，详见[MITM 与证书信任](#7-mitm-与证书信任)。普通转发和仅开启增强模式不需要安装 CA。
 
 首次使用可依次阅读[安装](#1-安装)、[首次运行](#2-首次运行)、[节点](#3-添加节点)或[订阅](#4-添加和更新订阅)。需要调整分流时阅读[规则](#5-规则与出站模式)；需要接管不遵循系统代理的应用时阅读[增强模式](#6-增强模式tun)。遇到问题可直接查看[故障排查](#9-故障排查)。
 
@@ -151,15 +151,54 @@ Spread = load-balance, HK-SS, JP-Trojan
 | `select` | 在“策略”或菜单栏手动选择选项；新启动时默认第一项 |
 | `url-test` | 按健康检查延迟选择；`tolerance` 为切换所需的延迟改善值，单位毫秒 |
 | `fallback` | 按配置顺序选择第一个健康选项 |
-| `load-balance` | 每个新连接在健康选项中随机选择 |
+| `load-balance` | 默认每个新连接在健康选项中随机选择；`persistent=true` 按目标主机稳定选择 |
 
-组可以嵌套。被当前路由方案引用的自动组按 `interval` 秒探测，默认 600 秒，最小 10 秒；`select` 只沿当前选项继续查找，切换到新的自动组后会及时探测。规则模式从所有规则入口查找，全局模式从选定的全局出口查找，直接连接模式不安排内核后台组探测。默认测试地址为 `https://www.gstatic.com/generate_204`。探测地址支持 `http://` 和 `https://`；HTTPS 会正常校验证书。可在“策略”点“测试”或“测试全部”，主动测试不受引用关系限制；这里测的是经节点访问测试地址的 HTTP HEAD 响应耗时，包含连接、代理握手（HTTPS 还包括目标 TLS 握手），不是 ICMP Ping 或带宽。只有 HTTP 2xx 响应计为成功，重定向及错误响应显示失败。节点详情可查看实际出站、测试地址和 HTTP 状态。
+`load-balance` 的 `persistent=true` 使用目标主机与节点名的稳定哈希，节点顺序变化不会重新分配目标；失败节点会从候选池排除，全部失败时重新尝试完整池。
+
+组可以嵌套。被当前路由方案引用的自动组按 `interval` 秒探测，默认 600 秒，最小 10 秒；`select` 只沿当前选项继续查找，切换到新的自动组后会及时探测。规则模式从所有规则入口查找，全局模式从选定的全局出口查找，直接连接模式不安排内核后台组探测。默认测试地址为 `https://www.gstatic.com/generate_204`。探测地址支持 `http://` 和 `https://`；HTTPS 会正常校验证书。可在“策略”点“测试”或“测试全部”，主动测试不受引用关系限制；这里测的是经节点访问测试地址的 HTTP HEAD 响应耗时，包含连接、代理握手（HTTPS 还包括目标 TLS 握手），不是 ICMP Ping 或带宽。只有 HTTP 2xx 响应计为成功，重定向及错误响应显示失败。节点详情可查看实际出站、测试地址和 HTTP 状态。AnyTLS 等协议可能复用已建立的会话，后续测速不保证重新完成代理 TLS 握手；节点名称也不能证明实际出口国家。
 
 macOS 应用会另外自动补齐当前配置的节点延迟，优先测试当前出口，去除同一节点的重复别名，每次最多并发 4 个。成功结果保留 5 分钟，失败结果 1 分钟后可以重试；打开菜单或后台刷新时补测过期项。此功能在未开启代理时也可运行，不会启动接管服务。菜单显示嵌套组当前选中节点的延迟，测速期间保持菜单和选项位置。关闭系统代理后保留节点、策略组和测速结果，图标按实际接管状态置灰（可在菜单栏显示设置中关闭置灰）。
 
 自动组不会保证所有连接成功。`url-test`、`fallback` 全部探测失败时保留原选择；`load-balance` 把未测试的选项视为可用，全部失败时仍会从原有选项中尝试。可在“策略”和日志中确认当前选项及探测结果。
 
-新增 HTTP/2 CONNECT、SSH、TUIC、WireGuard、Snell、TrustTunnel 和 MASQUE 的配置与链路限制见[原生网络功能](native-networking.md)。
+### 协议与链式能力
+
+所有出站均在 Rust 进程内实现，不依赖外置代理内核。以下是 Sluice 的配置语法，不代表兼容其他客户端的所有同名参数。
+
+| 协议 | TCP | UDP | 后续跳需要的通道 | 当前限制 |
+| --- | --- | --- | --- | --- |
+| SOCKS5 / SOCKS5-TLS | 支持 | UDP ASSOCIATE | TCP 控制连接及 UDP 数据通道 | 服务端须开放 UDP relay |
+| HTTP(S) / HTTP2 CONNECT | 支持 | 无 | TCP | 标准 CONNECT 没有 UDP 功能 |
+| SSH | direct-tcpip | 无 | TCP | 校验 SHA256 主机指纹或 known_hosts，不自动接受未知主机 |
+| Shadowsocks | 支持 | 支持 | 分别使用 TCP / UDP | SIP004 AEAD 与已有插件范围 |
+| Trojan / VLESS / VMess / AnyTLS | 支持 | 使用各自流式 UDP 协议 | TCP | 保留各协议已有的目标地址、UDP 开关限制 |
+| Hysteria2 | 支持 | 支持 | UDP | 后续跳目前不能使用端口跳跃；单独/入口节点保留端口跳跃 |
+| TUIC v5 | 支持 | 原生 datagram 或 QUIC stream | UDP | ALPN h3，UUID + TLS exporter 认证；未实现拥塞控制参数切换 |
+| WireGuard | 支持 | 支持 | UDP | BoringTun + 进程内 IP 栈；支持 ICMP Echo；显式指定每个 IP 家族的本地地址 |
+| Snell | v1–v4 | v3/v4 | TCP | 支持 http/tls obfs；version=5 使用服务端 v4 兼容模式，无连接池复用 |
+| TrustTunnel | 支持 | HTTP/2 `_udp2` | TCP | 未实现 QUIC 和 ICMP 通道 |
+| MASQUE | CONNECT-IP 内的 TCP | CONNECT-IP 内的 UDP | TCP / TLS / HTTP2 | RFC 9484 + DATAGRAM Capsule；固定地址须获服务端分配；无 HTTP/3、Cloudflare mTLS 或动态地址采用 |
+
+`relay` 最多 16 跳，按顺序建立嵌套通道。TCP 协议可承载后续 TCP 握手，支持 UDP 的通道可承载后续 QUIC/WireGuard。SOCKS5 的 UDP 后续跳需要同时建立 TCP 控制路径和 UDP 路径。任何必需通道不可用都会报错，不会绕过链路直连目标。例如 `HTTP → TUIC` 缺少 UDP 通道，会失败；`Shadowsocks → TUIC → SSH` 可以建立所需通道。
+
+```ini
+[Proxy]
+H2 = http2,h2.example,443,username=user,password=secret
+SSH = ssh,ssh.example,22,username=user,private-key=keys/id_ed25519,host-key=SHA256:REPLACE
+TUIC = tuic,tuic.example,443,uuid=11111111-1111-1111-1111-111111111111,password=secret
+WG = wireguard,wg.example,51820,private-key=BASE64_32_BYTES,public-key=BASE64_32_BYTES,local-address=10.7.0.2/32|fd00:7::2/128
+Snell = snell,snell.example,443,psk=secret,version=4,obfs=tls,obfs-host=www.bing.com
+Trust = trust-tunnel,trust.example,443,username=user,password=secret
+Masque = masque,masque.example,443,path=/connect-ip,local-address=10.8.0.2/32,username=user,password=secret
+
+[Proxy Group]
+Chain = relay,TUIC,SSH
+Pool = load-balance,H2,SSH,persistent=true
+```
+
+WireGuard 可选 `preshared-key`、`reserved=0|0|0`、`keepalive=25`、`mtu=1420`。TUIC 可设 `udp-relay-mode=native|quic`。SSH 私钥和 known-hosts 的相对路径按配置目录解析。TLS 默认校验证书，`skip-cert-verify=true` 仅用于明确接受的测试环境。Clash YAML 和原生配置可导入新增节点，TUIC 分享链接也可导入；并非支持每种协议的所有分享格式。
+
+Tailscale 的注册、控制面、节点发现与 DERP 仍未实现；普通 WireGuard 配置不能代替 Tailscale 登录。
 
 其他参数如 REALITY、gRPC、XHTTP、Vision 和 Hysteria2 端口跳跃，在当前解析器和对应协议实现中已有支持。高级组合应按服务端参数核对 [config.rs](../src/config.rs) 和[互通脚本](../scripts/ci/interop.sh)；**本文未验证你的服务端组合是否兼容**，不要仅凭协议名称套用其他客户端的参数。
 
@@ -341,7 +380,7 @@ DOMAIN-SET,https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/gf
 
 ## 6. 增强模式（TUN）
 
-增强模式适合接管不遵循系统代理设置的应用或 UDP 流量。默认 helper 后端直接创建 `utun` 并调整路由和 DNS，需要 root；可选 `enhanced-backend=network-extension` 使用应用内的 Rust Packet Tunnel，构建与签名要求见[原生网络功能](native-networking.md)。应用通过 [特权辅助程序](helper.md)启动和停止 root 内核；首次安装或批准后，日常切换复用辅助程序，不会每次弹出管理员密码框。命令行独立运行增强模式仍需 `sudo`。
+增强模式适合接管不遵循系统代理设置的应用或 UDP 流量。默认 helper 后端直接创建 `utun` 并调整路由和 DNS，需要 root；可选 `enhanced-backend=network-extension` 使用应用内的 Rust Packet Tunnel，构建与签名要求见[发布流程](release.md#network-extension-构建与签名)。应用通过 [特权辅助程序](helper.md)启动和停止 root 内核；首次安装或批准后，日常切换复用辅助程序，不会每次弹出管理员密码框。命令行独立运行增强模式仍需 `sudo`。
 
 ### 开启与关闭
 
@@ -368,7 +407,27 @@ sudo ./target/release/sluice run "$HOME/Library/Application Support/Sluice/sluic
 
 切勿同时让应用和命令行启动同一套监听端口或两套增强模式内核。
 
+### Network Extension 与 ICMP
+
+包含系统扩展的应用可配置：
+
+```ini
+[General]
+enhanced-mode = true
+enhanced-backend = network-extension
+tun-mtu = 1500
+tun-excluded-routes = 10.0.0.0/8, 192.168.0.0/16
+```
+
+Provider 管理 NE 路由和 DNS，使用有长度前缀的 Unix socket 桥接 IP 数据。睡眠会停止 Rust runtime，唤醒或物理 Wi-Fi/以太网路径变化后重建；重建前读取物理服务 DNS，避免将自身 fake DNS 当作上游。重新打开应用会识别已连接的 provider。`includeAllNetworks=false`、`enforceRoutes=false` 允许系统按其他 VPN 和排除路由共同选路，不保证任意 VPN 组合都可同时激活。后端、MTU、DNS 与路由设置变化需要重启。
+
+ICMP 当前转发 IPv4/IPv6 Echo，经 DIRECT 使用内核 ping socket，经 WireGuard 使用真实隧道 IP 包；WireGuard 也可作为链路 ICMP 出口。其他 TCP/UDP 协议不伪造 ping 成功，不支持的 ICMP 类型暂丢弃。
+
+Swift provider 已完成类型检查和 Rust 静态库链接；签名激活、真实路由接管、VPN 共存及睡眠唤醒尚未验证。构建检查不能替代这些实际部署验证。
+
 ### 网络与 DNS 行为
+
+以下路由和系统 DNS 恢复说明以默认 helper 后端为主；Network Extension 后端由 provider 管理对应设置。
 
 - IPv4 的 `0.0.0.0/1`、`128.0.0.0/1` 路由进入 TUN；默认 TUN 地址为 `198.18.0.1`，系统各网络服务的 DNS 指向 `198.18.0.2`。
 - `tun-included-routes` 可将更具体的 CIDR（例如本地网段）加入 TUN；`tun-excluded-routes` 可将 CIDR 指向物理默认网关以绕过代理。使用前确认路由与其他 VPN 不冲突。
@@ -382,6 +441,7 @@ sudo ./target/release/sluice run "$HOME/Library/Application Support/Sluice/sluic
 ```ini
 [General]
 encrypted-dns-server = https://1.1.1.1/dns-query, tls://8.8.8.8
+always-real-ip = *.lan, game.example
 
 [Host]
 sluice-static.test = 10.9.8.7
@@ -391,6 +451,8 @@ wikipedia.org = server:quic://dns.adguard-dns.com
 ```
 
 `encrypted-dns-server` 支持 DoH（`https://`）、DoT（`tls://`）、DoQ（`quic://`），用于解析器的真实查询；普通 A 查询仍可走 fake-IP 流程。应按实际网络选择可达的上游；配置了加密 DNS 也不代表所有 DNS 请求都不会回退到普通上游。
+
+`always-real-ip` 支持 `*`/`?` 域名匹配，忽略大小写与末尾点；匹配后查询真实上游，不返回 fake IP，配置重载后对新查询生效。
 
 若使用 `dns-server`，按 `examples/sluice.conf` 的注释填写裸 IP 地址，以逗号分隔；增强模式启动时不接受在这里写 DoH URL 或 `IP:端口`。加密上游应填写在 `encrypted-dns-server` 或 `[Host]` 的 `server:` 项中。
 
@@ -481,6 +543,19 @@ curl --proxy http://127.0.0.1:6252 \
 ```
 
 预期响应头包含 `X-Sluice-Rewrite: ok`，正文中的 `Example Domain` 变成 `Sluice Domain`。也可参考仓库的 [MITM 检查脚本](../scripts/ci/mitm.sh)和 [TUN 检查脚本](../scripts/ci/tun.sh)。
+
+### Map Local 本地响应
+
+`[Map Local]` 在 URL 重写后匹配完整 URL，返回配置的文本、文件或 Base64 数据。HTTPS 请求需要配置 MITM 并让客户端信任 CA。
+
+```ini
+[Map Local]
+^https://example\.com/api/status data-type=text, data="ready", status-code=200, header="Content-Type:text/plain"
+^https://example\.com/api/config data-type=file, data=responses/config.json
+^https://example\.com/icon data-type=base64, data=aGVsbG8=
+```
+
+文件相对配置目录加载；文本、文件和 Base64 响应上限为 8 MiB，不允许覆盖消息定界头。
 
 ### 信任范围与限制
 
@@ -574,3 +649,18 @@ scripts/tun-check.sh after
 如果崩溃后 DNS 残留，可先重新启动增强模式，再正常停止，让内核尝试恢复备份。如仍无法恢复，在 macOS 当前网络服务的 DNS 设置中，恢复你原来的服务器；原来使用自动 DNS 的，应移除残留的 fake-IP DNS。避免在不知道原配置时覆盖手动 DNS。
 
 需要反馈问题时，提供相关错误、出站模式、是否使用增强模式、复现步骤及脱敏后的配置。请遮去订阅 URL 中的令牌、节点密码、UUID 等凭据。
+
+## 10. 兼容范围与未实现功能
+
+Sluice 使用 Surge 风格的配置语法，功能范围以本指南和当前实现为准。对照 [Surge Mac 官方手册](https://manual.nssurge.com/)，当前仍有以下差异：
+
+| 范围 | 当前边界 |
+| --- | --- |
+| 配置导入 | 未知节、未知 `[General]` 选项及未支持的节点、策略组参数会报错；整份配置导入会拒绝将被丢弃的活动节。导入器只转换受支持的节点、组和规则，不承诺完整配置无损导入。 |
+| 自动策略 | 支持 `select`、`url-test`、`fallback`、`load-balance` 和 `relay`；未实现 `smart` 或按 SSID/网络环境选择的 `subnet`。 |
+| HTTP 自动化 | 支持 MITM、静态重写和 Map Local；未实现 `[Script]` 的 JavaScript 请求、响应、规则、DNS、事件及定时钩子，也没有 Module 配置叠加机制。 |
+| DNS 环境切换 | 支持加密 DNS、`[Host]` 和 `always-real-ip`；未实现按 Wi-Fi/子网覆盖 DNS 设置。 |
+| 局域网设备 | 没有三层网关模式、DHCP 服务、按设备名/MAC 分流及相应设备视图。其他设备使用 HTTP/SOCKS5 监听口不等于三层网关。 |
+| 平台与远程管理 | 当前提供 macOS 应用和命令行内核；没有 iOS/tvOS 客户端、Ponte 或远程设备管理产品。 |
+
+协议参数和传输限制见[协议与链式能力](#协议与链式能力)，系统扩展的验证边界见 [Network Extension 与 ICMP](#network-extension-与-icmp)。未进行两款产品的同机速度、稳定性或功耗对比测试。
