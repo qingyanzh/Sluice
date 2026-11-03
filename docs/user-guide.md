@@ -19,13 +19,13 @@ open dist/Sluice.app
 
 脚本会构建 Rust 内核和 SwiftUI 界面，将内核嵌入 `dist/Sluice.app`。可把该应用复制到“应用程序”目录后使用。
 
-如果需要拖放安装的磁盘映像：
+构建拖放安装包会一次生成三种架构的 DMG：Apple 芯片版（arm64）、Intel 版（x86_64）和通用版（arm64 + x86_64）：
 
 ```sh
 scripts/build-dmg.sh
 ```
 
-产物为 `dist/Sluice-<Cargo.toml 中的版本号>.dmg`，打开后将 Sluice 拖入 Applications。
+产物分别为 `dist/Sluice-<版本>-apple-silicon.dmg`、`dist/Sluice-<版本>-intel.dmg` 和 `dist/Sluice-<版本>-universal.dmg`。通用版可在 Apple 芯片和 Intel Mac 上运行。打开对应 DMG 后将 Sluice 拖入 Applications。
 
 本地构建默认使用临时签名（ad hoc），不自动公证。仓库的 [Release 工作流](release.md)可在配置 Developer ID 和 Apple 凭据后签名、公证并发布通用版 DMG；未配置这些凭据时发布产物仍是临时签名。
 

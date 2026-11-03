@@ -6,6 +6,7 @@
 #   VERSION=1.2.3          CFBundleShortVersionString (default: Cargo.toml version; a leading "v" is dropped)
 #   BUILD_NUMBER=42        CFBundleVersion (default: VERSION); Sparkle compares this
 #   UNIVERSAL=1            build arm64 + x86_64 instead of the host architecture
+#   BUILD_ARCH=arm64|x86_64|universal  explicit target architecture (for build-dmgs.sh)
 #   SIGN_IDENTITY="Developer ID Application: …"   sign with hardened runtime (default: ad-hoc "-")
 #   SPARKLE_ED_PUBLIC_KEY  SUPublicEDKey for verifying updates
 #   SPARKLE_FEED_URL       SUFeedURL (default: the latest GitHub release's appcast.xml)
@@ -17,6 +18,7 @@ version=${version#v}
 build=${BUILD_NUMBER:-$version}
 identity=${SIGN_IDENTITY:--}
 network_extension=${NETWORK_EXTENSION:-0}
+build_arch=${BUILD_ARCH:-host}
 if [[ $network_extension == 1 ]]; then
   if [[ $identity == - || -z ${TEAM_ID:-} || -z ${APP_PROVISIONING_PROFILE:-} || -z ${TUNNEL_PROVISIONING_PROFILE:-} ]]; then
     echo "Network Extension packaging requires SIGN_IDENTITY, TEAM_ID, APP_PROVISIONING_PROFILE and TUNNEL_PROVISIONING_PROFILE. Use the default helper build for ad-hoc installation." >&2
@@ -30,7 +32,23 @@ export SLUICE_BUILD_EXTENSION=$network_extension
 export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
 feed=${SPARKLE_FEED_URL:-https://github.com/qingyanzh/Sluice/releases/latest/download/appcast.xml}
 
-if [[ ${UNIVERSAL:-0} == 1 ]]; then
+if [[ ${UNIVERSAL:-0} == 1 ]]; then build_arch=universal; fi
+case $build_arch in
+arm64)
+  rustup target add aarch64-apple-darwin >/dev/null
+  cargo build --release --target aarch64-apple-darwin
+  export SLUICE_CORE_LIB_DIR="$PWD/target/aarch64-apple-darwin/release"
+  core=target/aarch64-apple-darwin/release/sluice
+  swift_args=(-c release --arch arm64)
+  ;;
+x86_64)
+  rustup target add x86_64-apple-darwin >/dev/null
+  cargo build --release --target x86_64-apple-darwin
+  export SLUICE_CORE_LIB_DIR="$PWD/target/x86_64-apple-darwin/release"
+  core=target/x86_64-apple-darwin/release/sluice
+  swift_args=(-c release --arch x86_64)
+  ;;
+universal)
   rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
   cargo build --release --target aarch64-apple-darwin
   cargo build --release --target x86_64-apple-darwin
@@ -41,12 +59,15 @@ if [[ ${UNIVERSAL:-0} == 1 ]]; then
   export SLUICE_CORE_LIB_DIR="$PWD/target/universal"
   core=target/universal/sluice
   swift_args=(-c release --arch arm64 --arch x86_64)
-else
+  ;;
+host)
   cargo build --release
   export SLUICE_CORE_LIB_DIR="$PWD/target/release"
   core=target/release/sluice
   swift_args=(-c release)
-fi
+  ;;
+*) echo "Unsupported BUILD_ARCH: $build_arch (use arm64, x86_64, or universal)" >&2; exit 2 ;;
+esac
 (cd apps/macos && swift build "${swift_args[@]}")
 bin=$(cd apps/macos && swift build "${swift_args[@]}" --show-bin-path)
 bin=apps/macos/${bin#"$PWD/apps/macos/"}
