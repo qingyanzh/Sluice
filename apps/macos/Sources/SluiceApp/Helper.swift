@@ -175,25 +175,32 @@ enum HelperClient {
     }
 
     @MainActor private static var compatibilityInstallAttempted = false
+    @MainActor private static var recentlyReady = false
     @MainActor static func ensureReady() async throws {
         guard bundled else { throw APIError(message: "请从已安装的 Sluice.app 运行") }
+        if recentlyReady {
+            do { try await checkReady(); return }
+            catch { recentlyReady = false }
+        }
         let compatibility = await Task.detached(priority: .userInitiated) {
             (needed: CompatibilityHelper.needed, installed: CompatibilityHelper.installed,
              managed: service.status == .enabled)
         }.value
         if compatibility.needed || compatibility.installed {
             if compatibility.installed || compatibility.managed {
-                do { try await checkReady(); return } catch {}
+                do { try await checkReady(); recentlyReady = true; return } catch {}
             }
             guard !compatibilityInstallAttempted else {
                 throw APIError(message: "兼容辅助程序安装未完成或仍不可用，请在设置的「代理辅助程序」中点击修复")
             }
             compatibilityInstallAttempted = true
             try await CompatibilityHelper.install()
+            recentlyReady = true
             return
         }
         try await requireReady()
         try await HelperRecovery.ensure(check: checkReady, repair: repairRegistration)
+        recentlyReady = true
     }
 
     @MainActor static func repairRegistration() async throws {
@@ -205,6 +212,7 @@ enum HelperClient {
     }
 
     @MainActor static func unregisterManagedService() async throws {
+        recentlyReady = false
         resetConnection()
         if service.status == .enabled || service.status == .requiresApproval {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in

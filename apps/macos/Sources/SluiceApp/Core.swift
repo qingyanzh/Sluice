@@ -259,9 +259,13 @@ final class Core: ObservableObject {
     @Published private(set) var settingEnhancedMode = false
     private(set) var takeoverProgress: String?
     @Published private(set) var pendingTakeover: PendingTakeover?
+    private var takeoverWorker: Task<Void, Never>?
+    private var requestedTakeoverActions: TakeoverActions?
+    private var requestedTakeoverSystem: TakeoverSystem?
     var takeoverBusy: Bool { pendingTakeover != nil || settingSystemProxy || settingEnhancedMode }
     private var canBeginTakeover: Bool { !discovering && !settingSystemProxy && !settingEnhancedMode && !restarting && !reloading && !validatingStart && state != .starting && !updatingProxyChain && !changingMode && !changingGlobalRoute && switchingProfile == nil }
     var canToggleTakeover: Bool { canBeginTakeover && pendingTakeover == nil }
+    var canRequestTakeover: Bool { attachment == nil && (takeoverWorker != nil || canToggleTakeover) }
     var enhancedModeOn: Bool { state == .running && (runningSummary ?? summary).enhancedMode && privileged && systemProxyOn }
     var displayedSystemProxyOn: Bool { pendingTakeover.map { $0.target != .off } ?? systemProxyOn }
     var displayedEnhancedModeOn: Bool { pendingTakeover.map { $0.target == .enhanced } ?? enhancedModeOn }
@@ -1179,7 +1183,7 @@ final class Core: ObservableObject {
             }
             tick += 1
             // Low-frequency policy/stats maintenance; live activity uses SSE.
-            try? await Task.sleep(for: .seconds(state == .starting ? 0.3 : 1))
+            try? await Task.sleep(for: .seconds(state == .starting ? 0.1 : 1))
         }
     }
 
@@ -1924,7 +1928,7 @@ final class Core: ObservableObject {
     private func stopAndWait() async throws {
         stop()
         let deadline = ContinuousClock.now + .seconds(20)
-        while isActive, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        while isActive, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
         guard !isActive else { throw APIError(message: "旧内核停止超时，当前配置未切换") }
     }
 
@@ -2146,22 +2150,40 @@ final class Core: ObservableObject {
 
     private func requestTakeover(_ target: TakeoverMode, control: TakeoverControl, keepCoreOnDisable: Bool = false,
                                  actions: TakeoverActions? = nil, system: TakeoverSystem? = nil) -> Task<Void, Never>? {
-        guard canToggleTakeover else { return nil }
+        guard canRequestTakeover else { return nil }
         let pending = PendingTakeover(id: UUID(), control: control, target: target,
                                       keepCoreOnDisable: keepCoreOnDisable)
         pendingTakeover = pending
+        requestedTakeoverActions = actions
+        requestedTakeoverSystem = system
         takeoverProgress = switch control {
         case .enhancedMode: target == .enhanced ? "正在开启增强模式…" : "正在关闭增强模式…"
         case .systemProxy: target == .off ? "正在关闭系统代理…" : "正在开启系统代理…"
         }
         lastActionError = nil
-        return Task {
-            let error = await changeTakeover(to: target, keepCoreOnDisable: keepCoreOnDisable,
-                                             reservation: pending.id, actions: actions, system: system)
-            // A preflight guard can fail before the transaction's defer runs.
-            if pendingTakeover?.id == pending.id { pendingTakeover = nil; takeoverProgress = nil }
-            if let error, lastActionError == nil { lastActionError = error }
+        if let takeoverWorker { return takeoverWorker }
+        let worker = Task {
+            while let requested = pendingTakeover {
+                let actions = requestedTakeoverActions
+                let system = requestedTakeoverSystem
+                // Decide whether a normal core can stay warm when this request
+                // actually runs; the mode may have changed since the click.
+                let keepCore = requested.control == .systemProxy && requested.target == .off &&
+                    isActive && !(runningSummary ?? summary).enhancedMode
+                let error = await changeTakeover(to: requested.target, keepCoreOnDisable: keepCore,
+                                                 reservation: requested.id, actions: actions, system: system)
+                // A preflight guard can fail before the transaction's defer runs.
+                if pendingTakeover?.id == requested.id {
+                    pendingTakeover = nil; takeoverProgress = nil
+                    if let error, lastActionError == nil { lastActionError = error }
+                }
+            }
+            requestedTakeoverActions = nil
+            requestedTakeoverSystem = nil
+            takeoverWorker = nil
         }
+        takeoverWorker = worker
+        return worker
     }
 
     /// A single transaction owns configuration, process lifetime and proxy state.
@@ -2201,7 +2223,9 @@ final class Core: ObservableObject {
                 let config = ConfigSummary(text: text)
                 guard config.apiPort != nil else { throw APIError(message: "配置中缺少 api-listen，无法控制代理服务") }
                 guard config.httpListen != nil || config.socksListen != nil else { throw APIError(message: "配置中没有 http-listen 或 socks5-listen") }
-                if let error = await self.validate(text) { throw APIError(message: error) }
+                // A takeover changes only enhanced-mode. Full strict checks may
+                // download subscriptions; the core itself must reach API readiness
+                // before this transaction enables the system proxy.
             },
             save: { text, expected in
                 guard self.configPath == path, self.readConfig() == expected else { throw APIError(message: "配置已被其他操作修改，请重试") }
@@ -2213,14 +2237,16 @@ final class Core: ObservableObject {
             proxy: { on in try await self.writeSystemProxy(on, using: system) },
             progress: { self.takeoverProgress = $0 })
         do {
-            try await TakeoverTransition.run(from: before, to: target, forceRestart: forceRestart,
-                                             keepCoreOnDisable: keepCoreOnDisable, using: actions)
+            let applied = try await TakeoverTransition.run(from: before, to: target, forceRestart: forceRestart,
+                                                           keepCoreOnDisable: keepCoreOnDisable,
+                                                           isCurrent: { reservation == nil || self.pendingTakeover?.id == reservation },
+                                                           using: actions)
             lastActionError = nil
-            if target != .off { preferences.set(target.rawValue, forKey: "takeover.lastMode") }
+            if applied && target != .off { preferences.set(target.rawValue, forKey: "takeover.lastMode") }
             return nil
         } catch {
             let message = "代理模式没有切换：\(error.localizedDescription)"
-            lastActionError = message
+            if reservation == nil || pendingTakeover?.id == reservation { lastActionError = message }
             appendLog(level: "ERROR", message: message)
             return message
         }
@@ -2232,12 +2258,12 @@ final class Core: ObservableObject {
         let deadline = ContinuousClock.now + .seconds(30)
         while discovering || restarting || validatingStart || (stopping && isActive) {
             guard ContinuousClock.now < deadline else { throw APIError(message: "等待内核就绪超时") }
-            try await Task.sleep(for: .milliseconds(100))
+            try await Task.sleep(for: .milliseconds(50))
         }
         if state != .running, state != .starting { await startValidated(check: { _, _ in nil }) }
         while state == .starting || restarting {
             guard ContinuousClock.now < deadline else { throw APIError(message: "内核启动超时，系统代理未开启") }
-            try await Task.sleep(for: .milliseconds(100))
+            try await Task.sleep(for: .milliseconds(50))
         }
         if case .failed(let why) = state { throw APIError(message: why) }
         guard state == .running else { throw APIError(message: lastActionError ?? "内核未能启动：\(state.label)") }
@@ -2429,9 +2455,14 @@ final class Core: ObservableObject {
     }
 
     func setSystemProxy(_ on: Bool) {
-        let target: TakeoverMode = on ? (enhancedModeOn ? .enhanced : .system) : .off
-        let keepCore = !on && isActive && !(runningSummary ?? summary).enhancedMode
-        _ = requestTakeover(target, control: .systemProxy, keepCoreOnDisable: keepCore)
+        _ = requestSystemProxy(on)
+    }
+
+    @discardableResult
+    func requestSystemProxy(_ on: Bool, system: TakeoverSystem? = nil) -> Task<Void, Never>? {
+        let target: TakeoverMode = on ? (displayedEnhancedModeOn ? .enhanced : .system) : .off
+        let keepCore = !on && !displayedEnhancedModeOn && isActive
+        return requestTakeover(target, control: .systemProxy, keepCoreOnDisable: keepCore, system: system)
     }
 
     /// A TUN core pins its physical interface and upstream DNS at startup. After

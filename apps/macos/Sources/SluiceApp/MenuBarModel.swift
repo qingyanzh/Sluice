@@ -31,7 +31,7 @@ struct MenuBarState: Equatable {
         globalRoute = core.menuGlobalRoute
         testingGroups = core.testingGroups
         systemProxyOn = core.displayedSystemProxyOn
-        canSetSystemProxy = core.canToggleTakeover && (core.summary.httpListen != nil || core.summary.socksListen != nil)
+        canSetSystemProxy = core.canRequestTakeover && (core.summary.httpListen != nil || core.summary.socksListen != nil)
         enhancedMode = core.displayedEnhancedModeOn
         reloading = core.reloading || core.takeoverBusy
         displayMode = core.preferences.string(forKey: "menuBarDisplayMode")

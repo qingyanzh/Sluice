@@ -44,21 +44,28 @@ struct TakeoverSnapshot {
 }
 
 @MainActor enum TakeoverTransition {
+    @discardableResult
     static func run(from before: TakeoverSnapshot, to target: TakeoverMode, forceRestart: Bool = false,
-                    keepCoreOnDisable: Bool = false, using actions: TakeoverActions) async throws {
-        if target == .off && !before.running && !before.proxy { return }
-        if !forceRestart, target != .off, before.running, before.proxy, before.proxyComplete, before.enhanced == (target == .enhanced) { return }
+                    keepCoreOnDisable: Bool = false, isCurrent: () -> Bool = { true },
+                    using actions: TakeoverActions) async throws -> Bool {
+        guard isCurrent() else { return false }
+        if target == .off && !before.running && !before.proxy { return true }
+        if !forceRestart, target != .off, before.running, before.proxy, before.proxyComplete, before.enhanced == (target == .enhanced) { return true }
         actions.progress("正在检查辅助程序…")
         try await actions.prepare()
+        guard isCurrent() else { return false }
         let enhanced = target == .enhanced
         let next = target == .off ? before.config : ConfigText.setGeneral("enhanced-mode", enhanced ? "true" : "false", in: before.config)
         // A restart must work even when the old upstream DNS is unavailable.
-        // Validate before changing the saved configuration; runtime startup checks
-        // an unchanged configuration before the system proxy is re-enabled.
+        // Check required listener settings before saving the mode; runtime startup
+        // must succeed before the system proxy is re-enabled.
         if target != .off && next != before.config {
             actions.progress("正在检查配置…")
             try await actions.validate(next)
         }
+        // A newer click may have arrived while checking the helper or config.
+        // Skip this request before it changes any network state.
+        guard isCurrent() else { return false }
         var configSaved = false
         var coreTouched = false
         var proxyTouched = false
@@ -69,11 +76,12 @@ struct TakeoverSnapshot {
                     proxyTouched = true
                     try await actions.proxy(false)
                 }
+                guard isCurrent() else { return false }
                 if !keepCoreOnDisable {
                     coreTouched = before.running
                     try await actions.stop()
                 }
-                return
+                return true
             }
             let restart = before.running && (before.enhanced != enhanced || forceRestart)
             if restart {
@@ -84,14 +92,17 @@ struct TakeoverSnapshot {
                     proxyTouched = true
                     try await actions.proxy(false)
                 }
+                guard isCurrent() else { return false }
                 coreTouched = true
                 try await actions.stop()
+                guard isCurrent() else { return false }
             }
             if !before.running && before.proxy {
                 // An orphaned system proxy must stop sending traffic to a dead
                 // listener while the replacement core starts.
                 proxyTouched = true
                 try await actions.proxy(false)
+                guard isCurrent() else { return false }
             }
             if next != before.config { try actions.save(next, before.config); configSaved = true }
             if !before.running || restart {
@@ -99,9 +110,14 @@ struct TakeoverSnapshot {
                 coreTouched = true
                 try await actions.start()
             }
+            // A later click may have arrived while the replacement core started.
+            // Let the worker reconcile that request without briefly enabling the
+            // obsolete proxy mode.
+            guard isCurrent() else { return false }
             actions.progress("正在应用系统代理…")
             proxyTouched = true
             try await actions.proxy(true)
+            return true
         } catch {
             let originalError = error.localizedDescription
             actions.progress("切换失败，正在恢复…")

@@ -126,6 +126,34 @@ import XCTest
                                          to: .enhanced, forceRestart: true, using: f.actions)
         XCTAssertEqual(f.events, ["prepare", "proxy-off", "stop", "start", "proxy-on"])
     }
+    func testSupersededModeSwitchStopsBeforeRestartOnlyWhenStillRequested() async throws {
+        let f = Fixture(normal)
+        var current = true
+        var actions = f.actions
+        actions.proxy = { on in
+            try f.step(on ? "proxy-on" : "proxy-off")
+            if !on { current = false }
+        }
+        let applied = try await TakeoverTransition.run(
+            from: .init(config: normal, running: true, enhanced: false, proxy: true),
+            to: .enhanced, isCurrent: { current }, using: actions)
+        XCTAssertFalse(applied)
+        XCTAssertEqual(f.events, ["prepare", "validate", "proxy-off"])
+    }
+    func testSupersededStartupDoesNotEnableOldProxyMode() async throws {
+        let f = Fixture(normal)
+        var current = true
+        var actions = f.actions
+        actions.start = {
+            try f.step("start")
+            current = false
+        }
+        let applied = try await TakeoverTransition.run(
+            from: .init(config: normal, running: false, enhanced: false, proxy: false),
+            to: .enhanced, isCurrent: { current }, using: actions)
+        XCTAssertFalse(applied)
+        XCTAssertEqual(f.events, ["prepare", "validate", "save", "start"])
+    }
     func testStaleProxyIsReleasedBeforeRestartingStoppedCore() async throws {
         let f = Fixture(normal)
         try await TakeoverTransition.run(from: .init(config: normal, running: false, enhanced: false, proxy: true),

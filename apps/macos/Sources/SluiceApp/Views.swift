@@ -272,10 +272,8 @@ struct MainView: View {
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 8) {
                     TogglePill(title: "系统代理", icon: "network", on: core.displayedSystemProxyOn,
-                               pending: core.pendingTakeover?.control == .systemProxy,
                                warning: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running && core.state != .starting) { core.setSystemProxy(!core.displayedSystemProxyOn) }
-                        .disabled((!core.canToggleTakeover && core.pendingTakeover == nil) || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-                        .allowsHitTesting(core.pendingTakeover == nil)
+                        .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
                         .help(core.systemProxyOn && core.pendingTakeover == nil && core.state != .running ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
                     EnhancedModePill()
                 }
@@ -414,7 +412,6 @@ struct TogglePill: View {
     let title: String
     var icon = "circle"
     let on: Bool
-    var pending = false
     /// On, but not doing its job (e.g. system proxy set while the core is stopped).
     var warning = false
     let action: () -> Void
@@ -436,7 +433,7 @@ struct TogglePill: View {
                         in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
                 .strokeBorder(on || warning ? tone.opacity(0.35) : DS.stroke.opacity(0.6), lineWidth: 0.5))
-            .opacity(enabled || pending ? 1 : 0.5)
+            .opacity(enabled ? 1 : 0.5)
             .contentShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             .animation(DS.spring, value: on)
             .animation(.easeOut(duration: 0.15), value: hovering)
@@ -450,12 +447,10 @@ struct TogglePill: View {
 struct EnhancedModePill: View {
     @EnvironmentObject var core: Core
     var body: some View {
-        TogglePill(title: "增强模式", icon: "shield.lefthalf.filled", on: core.displayedEnhancedModeOn,
-                   pending: core.pendingTakeover?.control == .enhancedMode) {
+        TogglePill(title: "增强模式", icon: "shield.lefthalf.filled", on: core.displayedEnhancedModeOn) {
             core.requestEnhancedMode(!core.displayedEnhancedModeOn)
         }
-        .disabled(!core.canToggleTakeover && core.pendingTakeover == nil)
-        .allowsHitTesting(core.pendingTakeover == nil)
+        .disabled(!core.canRequestTakeover)
         .help("增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）")
     }
 }
@@ -490,7 +485,7 @@ struct SystemProxyButton: View {
         Button { core.setSystemProxy(!core.displayedSystemProxyOn) } label: {
             Label(core.displayedSystemProxyOn ? "关闭代理" : "开启系统代理", systemImage: core.displayedSystemProxyOn ? "power" : "network")
         }
-        .disabled(!core.canToggleTakeover)
+        .disabled(!core.canRequestTakeover)
         .help(core.displayedSystemProxyOn ? "关闭系统代理" : "开启系统代理，自动启动代理服务")
     }
 }
@@ -1085,15 +1080,13 @@ struct OverviewView: View {
                                         : (core.otherSystemProxy ?? "未设置为系统代理"),
                                     statusOn: core.displayedSystemProxyOn && core.displayedCoreState == .running,
                                     statusTone: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running ? DS.warn : nil)
-                            .disabled((!core.canToggleTakeover && core.pendingTakeover == nil) || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-                            .allowsHitTesting(core.pendingTakeover == nil)
+                            .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
                         FeatureCard(icon: "shield.lefthalf.filled", title: "增强模式",
                                     detail: "同时接管不遵循系统代理的应用，需要管理员授权",
                                     isOn: Binding(get: { core.displayedEnhancedModeOn }, set: { core.requestEnhancedMode($0) }),
                                     status: core.displayedEnhancedModeOn ? "增强模式与系统代理已激活" : "未启用",
                                     statusOn: core.displayedEnhancedModeOn)
-                            .disabled(!core.canToggleTakeover && core.pendingTakeover == nil)
-                            .allowsHitTesting(core.pendingTakeover == nil)
+                            .disabled(!core.canRequestTakeover)
                         HelperSettingsCard()
                     }.entrance(0)
                     SettingsGroup(title: "代理服务") {
