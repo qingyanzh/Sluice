@@ -1,4 +1,4 @@
-//! Clash / Mihomo YAML subscriptions: the `proxies:` list, mapped onto Sluice's proxy types.
+//! YAML subscriptions: the `proxies:` list, mapped onto Sluice's proxy types.
 
 use anyhow::{anyhow, bail, Result};
 use serde_yaml::Value;
@@ -6,7 +6,7 @@ use serde_yaml::Value;
 use crate::config::ProxyDef;
 use crate::transport::{Layer, WsOpts, XhttpMode, XhttpOpts};
 
-/// Whether `text` looks like a Clash config (a top-level `proxies:` key).
+/// Whether `text` looks like a YAML config (a top-level `proxies:` key).
 pub fn looks_like(text: &str) -> bool {
     text.lines().any(|l| l.trim_end() == "proxies:" || l.starts_with("proxies: "))
 }
@@ -38,7 +38,7 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
             let path = opts.and_then(|o| s(o, "path")).unwrap_or_else(|| "/".into());
             let host = opts.and_then(|o| o.get("headers")).and_then(|h| s(h, "Host").or_else(|| s(h, "host")));
             let opts_ws = WsOpts { path, host, headers: Vec::new() };
-            // Mihomo marks Xray's httpupgrade as a ws variant.
+            // YAML profiles mark Xray's httpupgrade as a ws variant.
             if opts.is_some_and(|o| flag(o, "v2ray-http-upgrade")) {
                 return Ok(Some(Layer::HttpUpgrade(opts_ws)));
             }
@@ -220,8 +220,8 @@ pub fn parse(text: &str) -> Result<(Nodes, Vec<String>)> {
 }
 
 pub fn parse_with_metadata(text: &str, local_source: bool) -> Result<(Nodes, Vec<String>, Vec<String>)> {
-    let doc: Value = serde_yaml::from_str(text).map_err(|e| anyhow!("Clash YAML: {e}"))?;
-    let list = doc.get("proxies").and_then(Value::as_sequence).ok_or_else(|| anyhow!("Clash YAML has no proxies list"))?;
+    let doc: Value = serde_yaml::from_str(text).map_err(|e| anyhow!("YAML: {e}"))?;
+    let list = doc.get("proxies").and_then(Value::as_sequence).ok_or_else(|| anyhow!("YAML has no proxies list"))?;
     let (mut nodes, mut skipped, mut notices) = (Vec::new(), Vec::new(), Vec::new());
     for item in list {
         if let (Some(name), Some(server), Some(port)) = (s(item, "name"), s(item, "server"), s(item, "port").and_then(|p| p.parse().ok())) {

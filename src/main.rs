@@ -88,7 +88,7 @@ async fn start_tun(
     let (tun_ip, dns_ip) = (fake.addr(1), fake.addr(2));
     if let Some(other) = sysnet::interface_with_address(&tun_ip.to_string()) {
         bail!(
-            "{tun_ip} is already used by {other}, probably another proxy app's TUN (Surge, Clash...). \
+            "{tun_ip} is already used by {other}, probably another proxy app's TUN. \
              Quit it first, or pick another fake-ip-range"
         );
     }

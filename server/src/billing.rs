@@ -29,7 +29,7 @@ pub const CURRENCY: &str = "CNY";
 pub fn price(seats: i64) -> Option<i64> {
     match seats {
         1 => Some(6000),
-        2 => Some(9000),
+        2 => Some(10000),
         3 => Some(12000),
         _ => None,
     }
@@ -144,7 +144,7 @@ async fn create_order(State(s): State<AppState>, headers: HeaderMap, body: Bytes
         return Err(ApiError::new(StatusCode::CONFLICT, "too_many_orders", lang));
     }
     let now = crate::now();
-    let id = format!("SL{}{:08X}", iso(now)[..10].replace('-', ""), rand::random::<u32>());
+    let id = new_order_id(now);
     s.store.create_order(&id, account.id, req.seats, amount, CURRENCY, now).map_err(|e| ApiError::internal(lang, e))?;
     let (order, _) = s.store.order(&id).map_err(|e| ApiError::internal(lang, e))?.expect("created order");
     Ok((StatusCode::CREATED, Json(json!({ "order": order_json(&order), "payment_note": s.config.payment_note }))).into_response())
@@ -163,6 +163,11 @@ async fn cancel_order(State(s): State<AppState>, headers: HeaderMap, Path(id): P
         return Err(ApiError::new(StatusCode::CONFLICT, "order_state", lang));
     }
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `SL` + the UTC date + 8 random hex digits, e.g. `SL202611059DCE01A2`.
+pub fn new_order_id(now: i64) -> String {
+    format!("SL{}{:08X}", iso(now)[..10].replace('-', ""), rand::random::<u32>())
 }
 
 /// Applies a paid order: a year from the later of now and the current paid expiry, with the

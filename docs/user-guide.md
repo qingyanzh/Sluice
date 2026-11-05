@@ -122,7 +122,7 @@ macOS 应用通过 `127.0.0.1` 上的 API 管理内核，应保留示例中的 `
 AnyTLS = anytls, proxy.example.com, 443, password=change-me, sni=proxy.example.com, udp=true
 ```
 
-可选 `skip-cert-verify=true`、`alpn=h2|http/1.1`；默认校验证书、不发送 ALPN，并启用 UDP。`udp=false` 禁用 UDP。`tfo` 会保留配置值，但当前仍使用普通 TCP 连接。Clash YAML 的 `type: anytls` 也可导入，`client-fingerprint` 接受但忽略（使用 rustls）。分享链接示例：`anytls://password@proxy.example.com:443?sni=proxy.example.com&insecure=1#Name`，其中 `insecure=1` 表示跳过证书验证，密码和名称可使用百分号编码。
+可选 `skip-cert-verify=true`、`alpn=h2|http/1.1`；默认校验证书、不发送 ALPN，并启用 UDP。`udp=false` 禁用 UDP。`tfo` 会保留配置值，但当前仍使用普通 TCP 连接。YAML 的 `type: anytls` 也可导入，`client-fingerprint` 接受但忽略（使用 rustls）。分享链接示例：`anytls://password@proxy.example.com:443?sni=proxy.example.com&insecure=1#Name`，其中 `insecure=1` 表示跳过证书验证，密码和名称可使用百分号编码。
 
 ### 手动编辑配置
 
@@ -219,7 +219,7 @@ Chain = relay,TUIC,SSH
 Pool = load-balance,H2,SSH,persistent=true
 ```
 
-WireGuard 可选 `preshared-key`、`reserved=0|0|0`、`keepalive=25`、`mtu=1420`。TUIC 可设 `udp-relay-mode=native|quic`。SSH 私钥和 known-hosts 的相对路径按配置目录解析。TLS 默认校验证书，`skip-cert-verify=true` 仅用于明确接受的测试环境。Clash YAML 和原生配置可导入新增节点，TUIC 分享链接也可导入；并非支持每种协议的所有分享格式。
+WireGuard 可选 `preshared-key`、`reserved=0|0|0`、`keepalive=25`、`mtu=1420`。TUIC 可设 `udp-relay-mode=native|quic`。SSH 私钥和 known-hosts 的相对路径按配置目录解析。TLS 默认校验证书，`skip-cert-verify=true` 仅用于明确接受的测试环境。YAML 和原生配置可导入新增节点，TUIC 分享链接也可导入；并非支持每种协议的所有分享格式。
 
 TUIC 使用 `congestion-controller=cubic|new_reno|bbr`（默认 `cubic`），也接受 `congestion-control` 别名。Snell 的 `reuse=true` 启用有界 TCP 连接池，支持 v2/v4/v5；v2 固定复用。v5 可用 `udp-port` 指定 QUIC 代理端口。链路内不会复用绕过前缀的直连会话。
 
@@ -306,7 +306,7 @@ Proxy = select, @Airport-A/group/Main, DIRECT
 
 - 分享链接列表，明文或整体 Base64 编码。
 - Surge 风格的代理行，或完整的 Surge 托管配置；支持导入 `[Proxy]` 和 `[Proxy Group]`。
-- 含 `proxies:` 的 Clash / Mihomo YAML，可同时导入 `proxy-groups:` 中的策略组；不会将其中的规则、DNS 或监听设置覆盖到当前配置。
+- 含 `proxies:` 的 YAML，可同时导入 `proxy-groups:` 中的策略组；不会将其中的规则、DNS 或监听设置覆盖到当前配置。
 
 手写配置也支持旧式订阅组。以下片段继续兼容，将 `policy-path` 替换为实际地址：
 
@@ -697,7 +697,7 @@ Sluice 使用 Surge 风格的配置语法，功能范围以本指南和当前实
 
 | 范围 | 当前边界 |
 | --- | --- |
-| 配置导入 | 原生配置及受支持的 Surge DNS/Host/MITM/重写、Clash DNS/hosts 均可保留或转换；未知活动功能明确拒绝。脚本、Module、供应商专有功能仍需相应执行引擎，不能承诺任意其他客户端配置都可完整无损运行。 |
+| 配置导入 | 原生配置及受支持的 Surge DNS/Host/MITM/重写、YAML DNS/hosts 均可保留或转换；未知活动功能明确拒绝。脚本、Module、供应商专有功能仍需相应执行引擎，不能承诺任意其他客户端配置都可完整无损运行。 |
 | 自动策略 | 支持 `select`、`url-test`、`fallback`、`load-balance`、`relay`、`smart` 和 `subnet`。智能评分采用本地首响应/失败历史模型，不采集系统重传比例；网络环境读取当前以 macOS 为准，不支持运营商条件与按网络覆盖 DNS。 |
 | HTTP 自动化 | 支持 MITM、静态重写和 Map Local；未实现 `[Script]` 的 JavaScript 请求、响应、规则、DNS、事件及定时钩子，也没有 Module 配置叠加机制。 |
 | DNS 环境切换 | 支持加密 DNS、`[Host]` 和 `always-real-ip`；未实现按 Wi-Fi/子网覆盖 DNS 设置。 |

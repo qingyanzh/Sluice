@@ -106,6 +106,9 @@ async fn headers(req: Request, next: Next, https: bool) -> Response {
     if !h.contains_key(header::CACHE_CONTROL) {
         let cache = if path.starts_with("/api/") {
             "no-store"
+        } else if path.ends_with("/appcast.xml") || path.ends_with("/SHA256SUMS") {
+            // The update feed and checksums change in place with each release.
+            "no-cache"
         } else if path.starts_with("/assets/") || path.starts_with("/downloads/") {
             "public, max-age=86400"
         } else {

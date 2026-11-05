@@ -177,7 +177,7 @@
       case "POST /v1/orders": {
         const a = accounts[session.get("sluice.demo.email")];
         if (!a) throw new ApiError("unauthorized", T("err.session"));
-        const order = { id: "DEMO" + Date.now().toString(36).toUpperCase(), seats: body.seats, amount: { 1: 6000, 2: 9000, 3: 12000 }[body.seats], currency: "CNY", status: "pending", created: new Date().toISOString() };
+        const order = { id: "DEMO" + Date.now().toString(36).toUpperCase(), seats: body.seats, amount: { 1: 6000, 2: 10000, 3: 12000 }[body.seats], currency: "CNY", status: "pending", created: new Date().toISOString() };
         a.orders = [order, ...(a.orders || [])]; demo.save(accounts);
         return { order, payment_note: "" };
       }
@@ -242,6 +242,18 @@
   // ---------- UI helpers ----------
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+
+  /** A short confirmation that slides in at the bottom and fades away. */
+  function toast(text, kind = "ok") {
+    let host = document.querySelector(".toasts");
+    if (!host) { host = document.createElement("div"); host.className = "toasts"; host.setAttribute("aria-live", "polite"); document.body.appendChild(host); }
+    const t = document.createElement("div");
+    t.className = `toast ${kind}`;
+    t.textContent = text;
+    host.appendChild(t);
+    requestAnimationFrame(() => t.classList.add("in"));
+    setTimeout(() => { t.classList.remove("in"); setTimeout(() => t.remove(), 300); }, 3200);
+  }
 
   function showAlert(container, kind, title, text) {
     container.innerHTML = "";
@@ -494,7 +506,8 @@
       const field = $("[data-field=confirm]", root), value = $("input", field).value.trim();
       if (value.toLowerCase() !== account.email.toLowerCase()) return setInvalid(field, T("err.confirm"));
       setInvalid(field, null);
-      if (!confirm(T("account.deleteFinal"))) return;
+      const paid = account.license?.status === "active";
+      if (!confirm(paid ? T("account.deleteFinalPaid", { d: date(account.license.expires) }) : T("account.deleteFinal"))) return;
       await busy($("button[type=submit]", e.target), async () => {
         try {
           await SluiceAPI.deleteAccount(value);
@@ -515,7 +528,7 @@
 
   function orderStatus(s) { return `<span class="badge ${s === "paid" ? "ok" : s === "pending" ? "warn" : ""}">${esc(T("order." + s))}</span>`; }
 
-  async function renderLicense(root, l, date, alertBox) {
+  function paintLicense(root, l, date) {
     const info = licenseText(l, date);
     const badge = $("[data-lic-badge]", root);
     badge.textContent = info.badge; badge.className = "badge " + info.cls;
@@ -523,6 +536,13 @@
     const total = l?.kind === "trial" ? 14 : 365;
     $("[data-lic-bar]", root).style.width = l ? Math.min(100, (l.days_left / total) * 100) + "%" : "0";
     $("[data-lic-days]", root).textContent = l ? T("lic.daysLeft", { n: l.days_left }) : "";
+    const plan = $("[data-account-plan]", root);
+    if (plan && l) plan.textContent = info.badge;
+  }
+
+  async function renderLicense(root, l, date, alertBox) {
+    paintLicense(root, l, date);
+    let current = l, poll = null;
     const want = new URLSearchParams(location.search).get("buy");
     if (want) { const r = $(`[data-plans] input[value="${CSS.escape(want)}"]`, root); if (r) r.checked = true; setTimeout(() => $("#license")?.scrollIntoView({ behavior: "smooth" }), 100); }
     const note = $("[data-pay-note]", root);
@@ -543,6 +563,18 @@
       }));
       const pending = data.orders.find((o) => o.status === "pending");
       if (pending && note.hidden) showNote(pending, data.payment_note);
+      if (!pending) note.hidden = true;
+      // While an order waits for payment, check every 20 s so the page updates by itself.
+      clearInterval(poll); poll = null;
+      if (pending) poll = setInterval(async () => {
+        if (document.hidden) return;
+        try {
+          const fresh = (await SluiceAPI.account()).license;
+          if (fresh && (fresh.expires !== current?.expires || fresh.seats !== current?.seats)) {
+            current = fresh; paintLicense(root, fresh, date); toast(T("lic.activated"), "ok"); await load();
+          }
+        } catch { /* try again next time */ }
+      }, 20000);
     };
     $("[data-buy]", root).onclick = async (e) => {
       const seats = Number($("[data-plans] input:checked", root)?.value || 1);
@@ -573,7 +605,7 @@
     }
     $("[data-admin]", root).hidden = false;
     const fail = (err) => showAlert(alertBox, "fail", err.message);
-    const ok = (t) => showAlert(alertBox, "ok", t);
+    const ok = (t) => { showAlert(alertBox, ""); toast(t, "ok"); };
 
     // tabs
     $$("[data-tab]", root).forEach((t) => (t.onclick = () => {
@@ -674,6 +706,13 @@
           <button class="btn btn-secondary" type="button" data-end-sessions>${esc(T("admin.endSessions"))}</button>
           <button class="btn ${a.disabled ? "btn-secondary" : "btn-danger"}" type="button" data-toggle-disabled>${esc(T(a.disabled ? "admin.enable" : "admin.disable"))}</button>
         </form>
+        <h3 class="sub">${esc(T("admin.record"))}</h3>
+        <form class="detail-form" data-record-form>
+          <label>${esc(T("order.plan"))}<select name="seats"><option value="1">${esc(T("lic.seatsPlan", { n: 1 }))} · ¥60</option><option value="2">${esc(T("lic.seatsPlan", { n: 2 }))} · ¥100</option><option value="3">${esc(T("lic.seatsPlan", { n: 3 }))} · ¥120</option></select></label>
+          <label>${esc(T("order.method"))}<input name="method" value="bank" style="width:110px"></label>
+          <label>${esc(T("admin.note"))}<input name="note" style="width:200px"></label>
+          <button class="btn btn-primary" type="submit">${esc(T("admin.recordButton"))}</button>
+        </form>
         <h3 class="sub">${esc(T("account.devices"))}</h3>
         <ul class="devices">${a.devices.filter((d) => d.kind !== "browser").map((d) => `<li><span class="badge ok">Mac</span><span class="grow"><b>${esc(d.name)}</b><small>${esc(T("account.lastSeen", { d: date(d.last) }))}</small></span><button class="btn btn-secondary" data-device="${esc(d.id)}">${esc(T("account.revoke"))}</button></li>`).join("") || `<li><span class="grow" style="color:var(--ink3)">${esc(T("account.noDevices"))}</span></li>`}</ul>
         <h3 class="sub">${esc(T("lic.orders"))}</h3>
@@ -691,6 +730,17 @@
         const days = Number(b.dataset.plus);
         save({ kind: days >= 365 ? "paid" : l.kind, seats: Number(new FormData(form).get("seats")), expires: Math.floor(base / 1000) + days * 86400 });
       }));
+      $("[data-record-form]", box).onsubmit = async (e) => {
+        e.preventDefault();
+        const f = new FormData(e.target);
+        if (!confirm(T("admin.recordConfirm", { e: email }))) return;
+        await busy($("button[type=submit]", e.target), async () => {
+          try {
+            const r = await A("POST", `/accounts/${encodeURIComponent(email)}/orders`, { seats: Number(f.get("seats")), method: f.get("method"), note: f.get("note") });
+            ok(T("admin.recordDone", { id: r.order_id })); await openAccount(email); loadAccounts(); refreshStats();
+          } catch (err) { fail(err); }
+        });
+      };
       $("[data-end-sessions]", form).onclick = async () => {
         if (!confirm(T("admin.endSessionsConfirm", { e: email }))) return;
         try { await A("DELETE", `/accounts/${encodeURIComponent(email)}/sessions`); ok(T("admin.endSessionsDone")); } catch (err) { fail(err); }
@@ -751,6 +801,15 @@
       session.del("sluice.token");
       location.href = "index.html";
     }));
+    // Cards rise into place as they scroll into view (skipped when motion is reduced).
+    if ("IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const seen = new IntersectionObserver((entries) => entries.forEach((e) => {
+        if (e.isIntersecting) { e.target.classList.add("shown"); seen.unobserve(e.target); }
+      }), { rootMargin: "0px 0px -40px 0px" });
+      document.querySelectorAll(".feature, .download, .steps li, .help-grid > div, .help-body details, .section-head, .stats > div").forEach((el, i) => {
+        el.classList.add("reveal"); el.style.setProperty("--delay", `${(i % 6) * 45}ms`); seen.observe(el);
+      });
+    }
     const page = document.body.dataset.page;
     const root = document.querySelector("main");
     ({ signup: signupPage, signin: signinPage, recover: recoverPage, account: accountPage, admin: adminPage })[page]?.(root);

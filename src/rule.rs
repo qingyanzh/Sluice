@@ -356,7 +356,7 @@ pub struct Rule {
 }
 
 impl Rule {
-    /// Parses a Surge-style rule line, e.g. `DOMAIN-SUFFIX,google.com,Proxy` or
+    /// Parses a INI-style rule line, e.g. `DOMAIN-SUFFIX,google.com,Proxy` or
     /// `AND,((DOMAIN,a.com),(DST-PORT,443)),Proxy`.
     pub fn parse(line: &str) -> Result<Self> {
         let parts = split_top(line);

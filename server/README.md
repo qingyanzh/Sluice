@@ -37,7 +37,7 @@ account service's log. The website notices the gateway and stops using demo mode
 | `DATABASE_PATH` | `sluice-accounts.db` | SQLite file. Back it up. |
 | `SERVER_SECRET` | random per start | At least 32 characters. Keys the MACs of codes and tokens; changing it ends every session. Required in production. |
 | `SMTP_URL` | empty (log only) | `smtps://user:pass@smtp.example.com:465`, or `smtp://…:587` for STARTTLS. |
-| `MAIL_FROM` | `Sluice <no-reply@sluice.app>` | |
+| `MAIL_FROM` | `Sluice <no-reply@sluice.top>` | |
 | `COOKIE_SECURE` | `1` | `0` only for plain-HTTP development. |
 
 `sluice-gateway`

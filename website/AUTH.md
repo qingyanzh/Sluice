@@ -110,7 +110,7 @@ content to a server origin, for example `https://api.sluice.app`, to call that i
 ## Licenses, orders and the admin API
 
 Every account gets a 14-day trial for one Mac (`TRIAL_DAYS`). Paid plans last 365 days:
-1 Mac ¥60, 2 Macs ¥90, 3 Macs ¥120. Renewing while a paid license is active adds the year
+1 Mac ¥60, 2 Macs ¥100, 3 Macs ¥120. Renewing while a paid license is active adds the year
 to its current end date; the seats become the order's.
 
 | Call | Who | Notes |

@@ -107,7 +107,7 @@ impl Mailer {
             tracing::warn!("SMTP_URL is not set: mail is written to the log only");
             return Ok(Mailer::Log);
         }
-        let from: Mailbox = crate::env("MAIL_FROM", "Sluice <no-reply@sluice.app>").parse().context("MAIL_FROM")?;
+        let from: Mailbox = crate::env("MAIL_FROM", "Sluice <no-reply@sluice.top>").parse().context("MAIL_FROM")?;
         let transport = AsyncSmtpTransport::<Tokio1Executor>::from_url(&url).context("SMTP_URL")?.build();
         Ok(Mailer::Smtp { transport, from })
     }

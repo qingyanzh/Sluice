@@ -30,7 +30,7 @@ pub struct WsOpts {
 }
 
 impl WsOpts {
-    /// Builds options from Surge-style `ws-path` and `ws-headers=Host:a.com|User-Agent:x`.
+    /// Builds options from INI-style `ws-path` and `ws-headers=Host:a.com|User-Agent:x`.
     pub fn from_params(path: Option<String>, headers: Option<String>) -> Self {
         let mut opts = WsOpts { path: path.unwrap_or_else(|| "/".to_string()), ..Default::default() };
         for h in headers.iter().flat_map(|h| h.split('|')) {
@@ -940,7 +940,7 @@ mod tests {
     }
 
     #[test]
-    fn surge_headers() {
+    fn ini_headers() {
         let o = WsOpts::from_params(Some("/ray".into()), Some("Host:\"cdn.example.com\"|User-Agent:x".into()));
         assert_eq!(o.path, "/ray");
         assert_eq!(o.host.as_deref(), Some("cdn.example.com"));

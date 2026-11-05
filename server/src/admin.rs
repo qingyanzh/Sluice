@@ -24,6 +24,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/admin/accounts/{email}/disabled", post(set_disabled))
         .route("/v1/admin/accounts/{email}/devices/{id}", delete(remove_device))
         .route("/v1/admin/accounts/{email}/sessions", delete(end_sessions))
+        .route("/v1/admin/accounts/{email}/orders", post(record_payment))
         .route("/v1/admin/orders.csv", get(orders_csv))
         .route("/v1/admin/orders", get(orders))
         .route("/v1/admin/orders/{id}/paid", post(mark_paid))
@@ -138,6 +139,35 @@ async fn remove_device(State(s): State<AppState>, headers: HeaderMap, Path((emai
     }
     log(&s, &me, "device.remove", &a.email, &id, lang)?;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[derive(Deserialize)]
+struct RecordBody {
+    seats: i64,
+    #[serde(default)] method: String,
+    #[serde(default)] note: String,
+}
+
+/// Records a payment taken outside the site (bank transfer, cash) as a paid order and
+/// applies it, so it shows in the books and the user's order list like any other.
+async fn record_payment(State(s): State<AppState>, headers: HeaderMap, Path(email): Path<String>, body: Bytes) -> ApiResult {
+    let lang = lang(&headers);
+    let me = admin(&s, &headers, lang)?;
+    let req: RecordBody = parse(&body, lang)?;
+    let amount = billing::price(req.seats).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "seats_invalid", lang))?;
+    let a = target(&s, &email, lang)?;
+    let now = crate::now();
+    let id = billing::new_order_id(now);
+    let method: String = req.method.chars().take(40).collect();
+    let note: String = req.note.chars().take(200).collect();
+    s.store.create_order(&id, a.id, req.seats, amount, billing::CURRENCY, now).map_err(|e| ApiError::internal(lang, e))?;
+    s.store.update_order(&id, "pending", "paid", Some(now), &method, &note).map_err(|e| ApiError::internal(lang, e))?;
+    let license = billing::apply_payment(&s, a.id, req.seats, now).map_err(|e| ApiError::internal(lang, e))?;
+    log(&s, &me, "order.record", &a.email, &format!("{id} {amount} {method}"), lang)?;
+    if let Err(e) = s.mailer.send(&a.email, billing::paid_notice(&license), lang).await {
+        tracing::warn!("license notice failed: {e:#}");
+    }
+    Ok((StatusCode::CREATED, Json(json!({ "order_id": id, "license": billing::license_json(&s, a.id, lang)? }))).into_response())
 }
 
 async fn end_sessions(State(s): State<AppState>, headers: HeaderMap, Path(email): Path<String>) -> ApiResult {

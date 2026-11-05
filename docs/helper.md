@@ -53,7 +53,7 @@ ad-hoc 构建优先复用已能正常握手的辅助程序；不可用时使用�
 
 ## ad-hoc 签名下 SMAppService 是否可用
 
-本机实测（macOS 27，ad-hoc 构建）：`register()` 成功，状态变为 `requiresApproval`，`unregister()` 也正常。也就是说，**注册本身不需要 Developer ID**。本机没有点击批准（这台机器运行 Surge，不在本机启用 TUN），所以「批准后 launchd 能否拉起 ad-hoc 签名的 daemon」没有在本机验证。已知 macOS 会对后台项做签名和 Gatekeeper 评估：未公证或被隔离（quarantine）的下载版可能被拒绝，或者每次构建后需要重新批准，因为 cdhash 会变。这种情况下 XPC 调用失败，App 提示修复或重新批准辅助程序，不再反复请求密码。
+本机实测（macOS 27，ad-hoc 构建）：`register()` 成功，状态变为 `requiresApproval`，`unregister()` 也正常。也就是说，**注册本身不需要 Developer ID**。本机没有点击批准（这台机器同时运行其他代理软件，不在本机启用 TUN），所以「批准后 launchd 能否拉起 ad-hoc 签名的 daemon」没有在本机验证。已知 macOS 会对后台项做签名和 Gatekeeper 评估：未公证或被隔离（quarantine）的下载版可能被拒绝，或者每次构建后需要重新批准，因为 cdhash 会变。这种情况下 XPC 调用失败，App 提示修复或重新批准辅助程序，不再反复请求密码。
 
 结论：开发构建可以用 ad-hoc；面向用户分发时，App 和 Helper 都应使用同一个 Developer ID 签名，并启用 hardened runtime 和公证。签名后 Helper 自动切换到代码签名校验，无需改代码。
 

@@ -192,7 +192,7 @@ enum ListenConflict {
     }
 }
 
-/// Line-level edits to a Surge-style config, kept as text so comments survive.
+/// Line-level edits to a INI-style config, kept as text so comments survive.
 enum ConfigText {
     /// Appends `line` at the end of `[section]`, creating the section if needed.
     static func insert(_ line: String, into section: String, of text: String) -> String {

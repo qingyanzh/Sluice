@@ -21,7 +21,7 @@ use log::{debug, warn};
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(30);
 const MIN_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Parses `20000-50000`, `443,8443,20000-30000` (`;` also separates, as in Surge) into a
+/// Parses `20000-50000`, `443,8443,20000-30000` (`;` also separates, as in common INI profiles) into a
 /// de-duplicated port list.
 pub fn parse_ports(spec: &str) -> Result<Vec<u16>> {
     let mut ports = Vec::new();

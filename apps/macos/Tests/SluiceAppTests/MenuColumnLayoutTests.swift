@@ -152,7 +152,7 @@ final class MenuColumnLayoutTests: XCTestCase {
             try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
         }
     }
-    @MainActor func testLatencyBadgeRendersSurgeGreenWithWhiteDigits() throws {
+    @MainActor func testLatencyBadgeRendersGreenWithWhiteDigits() throws {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
                 for (value, expected) in [("287 ms", (93.0, 214.0, 0.0)), ("303 ms", (255.0, 161.0, 0.0))] {

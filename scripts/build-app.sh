@@ -96,7 +96,6 @@ cp resources/README.md "$app/Contents/Resources/geoip-NOTICE.md"
 cp apps/macos/Icon/Sluice.icns "$app/Contents/Resources/Sluice.icns"
 # Interface languages: Chinese source text is the key; en.lproj holds the translations.
 cp -R apps/macos/Localization/en.lproj apps/macos/Localization/zh-Hans.lproj "$app/Contents/Resources/"
-cp apps/macos/Icon/SluiceMenuBarIcon.png "$app/Contents/Resources/SluiceMenuBarIcon.png"
 public_key=""
 sparkle_key=${SPARKLE_ED_PUBLIC_KEY:-$(cat resources/sparkle-public-key.txt)}
 [[ -n $sparkle_key ]] && public_key="<key>SUPublicEDKey</key><string>$sparkle_key</string>"

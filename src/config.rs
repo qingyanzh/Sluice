@@ -451,7 +451,7 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
             port,
             method: take("encrypt-method").ok_or_else(|| anyhow!("ss needs encrypt-method"))?,
             password: take("password").ok_or_else(|| anyhow!("ss needs password"))?,
-            // Surge's `obfs=http|tls, obfs-host, obfs-uri`, or SIP003 `plugin` + `plugin-opts`.
+            // the INI `obfs=http|tls, obfs-host, obfs-uri`, or SIP003 `plugin` + `plugin-opts`.
             plugin: match (take("obfs"), take("plugin")) {
                 (Some(mode), _) => {
                     let opts = [("obfs", Some(mode)), ("obfs-host", take("obfs-host")), ("obfs-uri", take("obfs-uri"))];
@@ -1049,7 +1049,7 @@ mod tests {
 
     #[test]
     fn subscription_user_agent_roundtrip() {
-        for agent in [None, Some("Surge/5.0"), Some("Custom agent/1.0 (a, b) token=123")] {
+        for agent in [None, Some("Other/5.0"), Some("Custom agent/1.0 (a, b) token=123")] {
             let mut line = "Sub = url-test, DIRECT, policy-path=https://example.invalid/sub, policy-regex-filter=HK|JP, tolerance=50".to_string();
             if let Some(agent) = agent { line.push_str(&format!(", user-agent=\"{agent}\"")); }
             let original = parse_group(&line).unwrap();
@@ -1121,7 +1121,7 @@ example.com = 1.2.3.4, ::1
     }
 
     #[test]
-    fn unsupported_surge_settings_are_rejected_instead_of_silently_ignored() {
+    fn unsupported_ini_settings_are_rejected_instead_of_silently_ignored() {
         for (text, reason) in [
             ("[General]\nunknown-dns-option = *.example.com\n", "line 2: unsupported [General] option"),
             ("[Script]\nscript = type=cron\n", "line 1: unsupported section [Script]"),

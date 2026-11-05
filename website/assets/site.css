@@ -374,3 +374,19 @@ html[lang="en"] [data-lang="zh"], html:not([lang="en"]) [data-lang="en"] { displ
 .help-body details p { margin: 0; padding: 0 18px 16px; color: var(--ink2); line-height: 1.7; font-size: 14.5px; }
 @media (max-width: 760px) { .help-layout { grid-template-columns: 1fr; gap: 16px; } .help-toc { position: static; flex-direction: row; flex-wrap: wrap; } }
 [hidden] { display: none !important; }
+
+/* ---------- motion ---------- */
+.reveal { opacity: 0; transform: translateY(10px); transition: opacity .5s ease var(--delay, 0ms), transform .5s cubic-bezier(.2,.7,.2,1) var(--delay, 0ms); }
+.reveal.shown { opacity: 1; transform: none; }
+.feature, .download, .help-grid > div, .stats > div, .panel { transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease; }
+.feature:hover, .download:hover, .help-grid > div:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(20,23,31,.04), 0 14px 32px rgba(20,23,31,.08); }
+.btn { transition: transform .12s ease, background-color .2s ease, box-shadow .2s ease, opacity .2s ease; }
+.btn:active:not([disabled]) { transform: scale(.97); }
+.table tr { transition: background-color .15s ease; }
+.alert { animation: rise .3s ease; }
+.toasts { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); display: grid; gap: 8px; z-index: 100; pointer-events: none; }
+.toast { padding: 11px 18px; border-radius: 999px; background: var(--ink); color: var(--page); font-size: 14px; font-weight: 500; box-shadow: 0 10px 30px rgba(0,0,0,.18); opacity: 0; transform: translateY(12px) scale(.98); transition: opacity .25s ease, transform .3s cubic-bezier(.2,.8,.2,1); }
+.toast.in { opacity: 1; transform: none; }
+.toast.ok::before { content: "✓"; margin-right: 8px; color: var(--ok); }
+.toast.fail::before { content: "!"; margin-right: 8px; color: var(--fail); font-weight: 700; }
+@media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; transition: none; } .feature:hover, .download:hover, .help-grid > div:hover { transform: none; } .toast { transition: opacity .2s; transform: none; } }

@@ -17,7 +17,7 @@ services:
       ACCOUNT_LISTEN: 0.0.0.0:8081
       SERVER_SECRET: ${SERVER_SECRET:?set SERVER_SECRET in deploy/.env}
       SMTP_URL: ${SMTP_URL:-}
-      MAIL_FROM: ${MAIL_FROM:-Sluice <no-reply@sluice.app>}
+      MAIL_FROM: ${MAIL_FROM:-Sluice <no-reply@sluice.top>}
       LICENSE_SIGNING_KEY: ${LICENSE_SIGNING_KEY:?set LICENSE_SIGNING_KEY in deploy/.env}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       PAYMENT_INSTRUCTIONS: ${PAYMENT_INSTRUCTIONS:-}

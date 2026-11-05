@@ -1,4 +1,4 @@
-//! External rule lists: `RULE-SET` (Surge rule lines without policy) and `DOMAIN-SET`
+//! External rule lists: `RULE-SET` (text rule lines without policy) and `DOMAIN-SET`
 //! (one domain per line, `.example.com` meaning the domain and its subdomains).
 //! Lists are loaded from a file or URL, cached on disk and refreshed periodically.
 
@@ -85,7 +85,7 @@ impl SetData {
         let mut d = SetData::default();
         let mut skipped = 0;
         for raw in text.lines() {
-            // Also accepts Clash `payload:` lists: `  - '+.example.com'` / `- DOMAIN,a.com`.
+            // Also accepts YAML `payload:` lists: `  - '+.example.com'` / `- DOMAIN,a.com`.
             let line = raw.trim().trim_start_matches("- ").trim().trim_matches(|c| c == '\'' || c == '"');
             if line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") || line == "payload:" {
                 continue;
@@ -653,11 +653,11 @@ mod tests {
             socket.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await.unwrap();
             head.clear();
             while !head.ends_with(b"\r\n\r\n") { head.push(socket.read_u8().await.unwrap()); }
-            assert!(head.starts_with(b"GET /subscription?type=clash HTTP/1.1\r\n"));
+            assert!(head.starts_with(b"GET /subscription?type=yaml HTTP/1.1\r\n"));
             assert!(String::from_utf8(head).unwrap().contains("User-Agent: Fixture/1\r\n"));
             socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nSubscription-Userinfo: total=100\r\n\r\nnodes").await.unwrap();
         });
-        let (status, headers, body) = http_exchange(&url::Url::parse("http://download.invalid/subscription?type=clash").unwrap(), "Fixture/1", 0, Some(proxy)).await.unwrap();
+        let (status, headers, body) = http_exchange(&url::Url::parse("http://download.invalid/subscription?type=yaml").unwrap(), "Fixture/1", 0, Some(proxy)).await.unwrap();
         assert_eq!(status, 200);
         assert_eq!(headers["subscription-userinfo"], "total=100");
         assert_eq!(body, "nodes");
@@ -935,8 +935,8 @@ mod tests {
                 encoder.finish().unwrap()
             };
             let (url, server) = mock_http(vec![response("201 Created", &format!("Content-Encoding: deflate\r\nContent-Length: {}\r\n", body.len()), &body)]).await;
-            assert_eq!(http_get(&url, Some("Surge/5.0")).await.unwrap().text, "nodes");
-            assert!(server.await.unwrap()[0].contains("User-Agent: Surge/5.0\r\n"));
+            assert_eq!(http_get(&url, Some("Other/5.0")).await.unwrap().text, "nodes");
+            assert!(server.await.unwrap()[0].contains("User-Agent: Other/5.0\r\n"));
         }
     }
 
@@ -1018,7 +1018,7 @@ mod tests {
     }
 
     #[test]
-    fn domain_list_and_clash_payload() {
+    fn domain_list_and_yaml_payload() {
         let (d, _) = SetData::parse("apple.com\n.icloud.com\n", SetKind::Domains);
         assert!(d.match_domain("apple.com") && !d.match_domain("www.apple.com"));
         assert!(d.match_domain("icloud.com") && d.match_domain("p1.icloud.com"));

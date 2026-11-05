@@ -1,4 +1,4 @@
-//! `[URL Rewrite]`, `[Header Rewrite]` and `[Body Rewrite]`: Surge-style HTTP rewriting,
+//! `[URL Rewrite]`, `[Header Rewrite]` and `[Body Rewrite]`: INI-style HTTP rewriting,
 //! applied to plain HTTP and to HTTPS that [`mitm`](crate::mitm) decrypts.
 //!
 //! ```text

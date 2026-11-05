@@ -3,7 +3,7 @@ pub mod h2_connect;
 pub mod h3_tunnel;
 pub mod map_local;
 pub mod api;
-pub mod clash;
+pub mod yaml_nodes;
 pub mod config;
 pub mod conns;
 pub mod diag;

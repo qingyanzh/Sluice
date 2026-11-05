@@ -17,9 +17,9 @@ final class SystemTests: XCTestCase {
         XCTAssertFalse(SystemProxy.parseStatus(proxy("HTTP", "127.0.0.1", 6252, enabled: false), http: nil, socks: nil).isSluice)
     }
 
-    func testSurgeAndSamePortOnAnotherHostAreOtherProxies() {
-        let surge = proxy("HTTP", "127.0.0.1", 6152) + proxy("HTTPS", "127.0.0.1", 6152) + proxy("SOCKS", "127.0.0.1", 6153)
-        let status = SystemProxy.parseStatus(surge, http: nil, socks: nil)
+    func testOtherProxyAppAndSamePortOnAnotherHostAreOtherProxies() {
+        let other = proxy("HTTP", "127.0.0.1", 6152) + proxy("HTTPS", "127.0.0.1", 6152) + proxy("SOCKS", "127.0.0.1", 6153)
+        let status = SystemProxy.parseStatus(other, http: nil, socks: nil)
         XCTAssertFalse(status.isSluice)
         XCTAssertEqual(status.otherProxy, "其他代理 (127.0.0.1:6152, 127.0.0.1:6153)")
 
@@ -44,28 +44,28 @@ final class SystemTests: XCTestCase {
     func testLsofParserDeduplicatesIPv4AndIPv6Owners() {
         let output = """
         COMMAND    PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME
-        Surge     1234 user   12u  IPv4 0x123       0t0  TCP 127.0.0.1:6252 (LISTEN)
-        Surge     1234 user   13u  IPv6 0x456       0t0  TCP [::1]:6252 (LISTEN)
+        ProxyApp  1234 user   12u  IPv4 0x123       0t0  TCP 127.0.0.1:6252 (LISTEN)
+        ProxyApp  1234 user   13u  IPv6 0x456       0t0  TCP [::1]:6252 (LISTEN)
         sluice    5678 user   14u  IPv6 0x789       0t0  TCP *:6252 (LISTEN)
         curl      9012 user   15u  IPv4 0xabc       0t0  TCP 127.0.0.1:6252 (ESTABLISHED)
         malformed
         """
         XCTAssertEqual(ListenConflict.parseOwners(output), [
-            .init(process: "Surge", pid: 1234), .init(process: "sluice", pid: 5678)
+            .init(process: "ProxyApp", pid: 1234), .init(process: "sluice", pid: 5678)
         ])
-        XCTAssertEqual(ListenConflict.parseOwners(output).first?.message(port: 6252), "端口 6252 已被 Surge(1234) 占用")
+        XCTAssertEqual(ListenConflict.parseOwners(output).first?.message(port: 6252), "端口 6252 已被 ProxyApp(1234) 占用")
         XCTAssertTrue(ListenConflict.parseOwners("").isEmpty)
         XCTAssertTrue(ListenConflict.parseOwners("lsof: permission denied").isEmpty)
     }
 
     func testStoppedCoreRecognizesAnotherOwnerOfConfiguredListener() {
         let proxies = proxy("HTTP", "127.0.0.1", 6152) + proxy("HTTPS", "127.0.0.1", 6152)
-        let lsof = "Surge 1234 user 12u IPv4 0x123 0t0 TCP 127.0.0.1:6152 (LISTEN)\n"
+        let lsof = "ProxyApp 1234 user 12u IPv4 0x123 0t0 TCP 127.0.0.1:6152 (LISTEN)\n"
         let status = SystemProxy.parseStatus(proxies, http: "127.0.0.1:6152", socks: nil,
                                             coreRunning: false, listenerOutput: [6152: lsof])
         XCTAssertFalse(status.isSluice)
         XCTAssertEqual(status.otherAddresses, ["127.0.0.1:6152"])
-        XCTAssertEqual(status.otherProxy, "其他代理 (Surge, 127.0.0.1:6152)")
+        XCTAssertEqual(status.otherProxy, "其他代理 (ProxyApp, 127.0.0.1:6152)")
 
         let running = SystemProxy.parseStatus(proxies, http: "127.0.0.1:6152", socks: nil,
                                              coreRunning: true, listenerOutput: [6152: lsof])
@@ -85,12 +85,12 @@ final class SystemTests: XCTestCase {
     }
 
     func testStoppedCoreChecksSOCKSAndPreservesMixedProxyStatus() {
-        let lsof = "Surge 1234 user 12u IPv6 0x123 0t0 TCP [::1]:6153 (LISTEN)\n"
+        let lsof = "ProxyApp 1234 user 12u IPv6 0x123 0t0 TCP [::1]:6153 (LISTEN)\n"
         let proxies = proxy("HTTP", "127.0.0.1", 6252) + proxy("SOCKS", "::1", 6153)
         let status = SystemProxy.parseStatus(proxies, http: nil, socks: "[::1]:6153",
                                             coreRunning: false, listenerOutput: [6153: lsof])
         XCTAssertFalse(status.isSluice)
-        XCTAssertEqual(status.otherProxy, "其他代理 (Surge, [::1]:6153)")
+        XCTAssertEqual(status.otherProxy, "其他代理 (ProxyApp, [::1]:6153)")
         let unrelated = SystemProxy.parseStatus(proxy("HTTP", "127.0.0.1", 6252), http: nil, socks: nil,
                                                coreRunning: false, listenerOutput: [6153: lsof])
         XCTAssertTrue(unrelated.isSluice)

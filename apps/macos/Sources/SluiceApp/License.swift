@@ -368,6 +368,8 @@ struct AccountSettingsCard: View {
                     .padding(.leading, 64).padding(.trailing, 20).padding(.bottom, 14)
             }
         }
+        .animation(DS.spring, value: license.status)
+        .animation(DS.spring, value: license.syncError)
         .confirmationDialog("反激活这台 Mac？", isPresented: $confirmDeactivate, titleVisibility: .visible) {
             Button("反激活", role: .destructive) { deactivate() }
             Button("取消", role: .cancel) {}
@@ -381,8 +383,12 @@ struct AccountSettingsCard: View {
         SettingsRow(icon: "person.crop.circle.badge.checkmark", title: c?.email ?? "Sluice", detail: statusLine) {
             HStack(spacing: 10) {
                 StatusBadge(text: badge.0, tone: badge.1).fixedSize()
-                Button { Task { await license.refresh() } } label: { Image(systemName: "arrow.clockwise") }
-                    .glassButton().disabled(license.syncing).help("立即同步授权")
+                Button { Task { await license.refresh() } } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .rotationEffect(.degrees(license.syncing ? 360 : 0))
+                        .animation(license.syncing ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default, value: license.syncing)
+                }
+                .glassButton().disabled(license.syncing).help("立即同步授权")
                 Button(isLapsed ? "续费…" : "管理账户") { NSWorkspace.shared.open(license.website.appendingPathComponent("account.html")) }
                     .glassButton(prominent: isLapsed)
             }

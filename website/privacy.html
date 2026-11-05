@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>隐私政策 · Sluice</title>
   <link rel="icon" href="assets/favicon.png">
-  <link rel="stylesheet" href="assets/site.css?v=20261105212000">
-  <script src="assets/i18n.js?v=20261105212000" defer></script>
-  <script src="assets/site.js?v=20261105212000" defer></script>
+  <link rel="stylesheet" href="assets/site.css?v=20261105233000">
+  <script src="assets/i18n.js?v=20261105233000" defer></script>
+  <script src="assets/site.js?v=20261105233000" defer></script>
 </head>
 <body data-page="legal" data-title="title.privacy">
   <header class="site-header">
@@ -37,6 +37,9 @@
           <li><b>账户密钥的哈希值</b>：我们只保存经过 argon2id 处理的哈希和末尾 4 位字符，无法还原出密钥本身。</li>
           <li><b>会话与设备</b>：登录时间、最近使用时间；在 Sluice 应用中登录时，还有你设定的设备名称、Mac 型号和系统版本。</li>
           <li><b>验证码</b>：以哈希形式保存，10 分钟后或使用一次后即删除。</li>
+          <li><b>授权与订单</b>：方案、设备名额、有效期，以及订单号、金额、付款方式和备注，用于开通授权和对账。</li>
+          <li><b>设备标识</b>：由 Mac 硬件信息经单向哈希生成的标识，用于计算设备名额和每台 Mac 一次的试用，无法还原出硬件序列号。</li>
+          <li><b>访问记录</b>：为防止滥用，服务器会短时间保留请求的 IP 地址用于频率限制，不与你的网络活动关联。</li>
         </ul>
 
         <h2>我们不收集的信息</h2>
@@ -56,7 +59,7 @@
         <p>所有通信通过 HTTPS 加密；会话 Cookie 设置为 HttpOnly 与 Secure；登录、验证码请求均有频率限制。请妥善保管你的账户密钥——拿到邮箱和密钥的人即可登录你的账户。</p>
 
         <h2>你的权利</h2>
-        <p>你可以查看账户信息、签发新密钥、移除设备或删除账户。如需导出数据或有其他请求，请联系 <a href="mailto:privacy@sluice.app">privacy@sluice.app</a>。</p>
+        <p>你可以查看账户信息、签发新密钥、移除设备或删除账户。如需导出数据或有其他请求，请联系 <a href="mailto:privacy@sluice.top">privacy@sluice.top</a>。</p>
 
         <h2>政策变更</h2>
         <p>本政策如有重要变更，我们会在网站上公布，并通过邮件通知注册用户。</p>
@@ -76,6 +79,9 @@
           <li><b>A hash of your account key</b>: we keep only an argon2id hash and the last four characters; the key cannot be recovered from them.</li>
           <li><b>Sessions and devices</b>: sign-in and last-use times; when you sign in from the Sluice app, also the device name you set, the Mac model and macOS version.</li>
           <li><b>Verification codes</b>: stored hashed and deleted after 10 minutes or one use.</li>
+          <li><b>Licenses and orders</b>: plan, seats and expiry, plus order number, amount, payment method and note, to activate licenses and keep the books.</li>
+          <li><b>Device identifier</b>: a one-way hash of your Mac's hardware ID, used for seats and the one-trial-per-Mac rule; it can't be turned back into a serial number.</li>
+          <li><b>Request records</b>: request IP addresses are kept briefly for rate limiting and are never linked to your network activity.</li>
         </ul>
 
         <h2>What we don't collect</h2>
@@ -95,7 +101,7 @@
         <p>All traffic uses HTTPS; the session cookie is HttpOnly and Secure; sign-in and code requests are rate limited. Keep your account key safe — anyone with your email and key can sign in.</p>
 
         <h2>Your rights</h2>
-        <p>You can view your account, issue a new key, remove devices or delete the account. For a data export or any other request, write to <a href="mailto:privacy@sluice.app">privacy@sluice.app</a>.</p>
+        <p>You can view your account, issue a new key, remove devices or delete the account. For a data export or any other request, write to <a href="mailto:privacy@sluice.top">privacy@sluice.top</a>.</p>
 
         <h2>Changes</h2>
         <p>We announce significant changes on this site and email registered users.</p>
