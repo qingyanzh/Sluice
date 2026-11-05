@@ -84,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         NSApp.activate(ignoringOtherApps: true)
         _ = Updater.shared
+        if E2ELaunch.current == nil { MainActor.assumeIsolated { LicenseManager.shared.start() } }
     }
 
     @MainActor private func applyVisibility(preferences: UserDefaults) {

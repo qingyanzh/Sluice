@@ -468,6 +468,13 @@ final class Core: ObservableObject {
             lastActionError = "无法载入配置列表：\(error.localizedDescription)"
         }
         refreshSummary()
+        if attachment == nil {
+            // An expired or revoked license turns the proxy off.
+            LicenseManager.shared.onLapse = { [weak self] in
+                guard let self, self.isActive || self.displayedSystemProxyOn || self.displayedEnhancedModeOn else { return }
+                _ = self.requestTakeover(.off, control: .systemProxy)
+            }
+        }
         if attachment == nil && discoverExisting {
             // Discovery has its own flag and prevents launching until reconciliation
             // finishes. It is not a start/apply operation: idle profiles remain editable.
@@ -1764,7 +1771,7 @@ final class Core: ObservableObject {
     // MARK: config editing
 
     func requestAutoStart() {
-        guard !discovering, autoStart, !autoStarted, !isActive else { return }
+        guard !discovering, autoStart, !autoStarted, !isActive, attachment != nil || LicenseManager.shared.allowsUse else { return }
         autoStarted = true
         let previous = preferences.string(forKey: "takeover.lastMode").flatMap(TakeoverMode.init(rawValue:))
         Task { _ = await changeTakeover(to: previous == .enhanced || (previous == nil && summary.enhancedMode) ? .enhanced : .system) }
@@ -2239,6 +2246,10 @@ final class Core: ObservableObject {
     private func requestTakeover(_ target: TakeoverMode, control: TakeoverControl, keepCoreOnDisable: Bool = false,
                                  actions: TakeoverActions? = nil, system: TakeoverSystem? = nil) -> Task<Void, Never>? {
         guard canRequestTakeover else { return nil }
+        if target != .off, attachment == nil, !LicenseManager.shared.allowsUse {
+            LicenseManager.shared.explainBlocked()
+            return nil
+        }
         recentProblems = [:]
         let pending = PendingTakeover(id: UUID(), control: control, target: target,
                                       keepCoreOnDisable: keepCoreOnDisable)

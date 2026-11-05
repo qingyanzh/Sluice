@@ -2,6 +2,8 @@
 //! website/AUTH.md) and the edge gateway that serves the website and fronts the API.
 
 pub mod account;
+pub mod admin;
+pub mod billing;
 pub mod crypto;
 pub mod gateway;
 pub mod limit;

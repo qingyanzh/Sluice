@@ -19,7 +19,7 @@ fn service() -> Arc<Service> {
         store: Store::open(":memory:").unwrap(),
         mailer: Mailer::Memory(Mutex::new(Vec::new())),
         limits: Limiter::default(),
-        config: Config { secret: b"test-secret-test-secret-test-secret!".to_vec(), code_ttl: 600, code_attempts: 5, web_session_ttl: 86400, secure_cookie: false },
+        config: Config::test(),
     })
 }
 
@@ -340,4 +340,180 @@ fn backups_are_complete_copies() {
     assert!(store.backup(copy.to_str().unwrap()).is_err(), "never overwrites");
     let restored = Store::open(copy.to_str().unwrap()).unwrap();
     assert_eq!(restored.account("b@example.com").unwrap().unwrap().key_tail, "TAIL");
+}
+
+// ---------- licenses, orders and the admin API ----------
+
+async fn device_sign_in(s: &Arc<Service>, email: &str, key: &str, id: &str) -> Reply {
+    post(s, "/v1/auth/session", json!({ "email": email, "key": key, "device": { "id": id, "name": format!("Mac {id}") } })).await
+}
+
+async fn get(s: &Arc<Service>, path: &str, token: &str) -> Reply { call(s, "GET", path, None, Some(token), "en").await }
+
+#[tokio::test]
+async fn trial_seats_deactivation_and_signed_tokens() {
+    use base64::Engine;
+    use ed25519_dalek::Verifier;
+    let s = service();
+    let key = sign_up(&s, "lin@example.com").await;
+
+    // A new account has a 14-day trial for one Mac.
+    let first = device_sign_in(&s, "lin@example.com", &key, "mac-1").await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.json);
+    let token = first.json["token"].as_str().unwrap().to_string();
+    let lic = get(&s, "/v1/license", &token).await;
+    assert_eq!((lic.json["status"].as_str(), lic.json["seats"].as_i64(), lic.json["used"].as_i64()), (Some("trial"), Some(1), Some(1)));
+    assert_eq!(lic.json["days_left"], 14);
+
+    // The token verifies with the public key and names this Mac.
+    let pk = call(&s, "GET", "/v1/license/public-key", None, None, "en").await.json["key"].as_str().unwrap().to_string();
+    let pk: [u8; 32] = base64::engine::general_purpose::STANDARD.decode(pk).unwrap().try_into().unwrap();
+    let pk = ed25519_dalek::VerifyingKey::from_bytes(&pk).unwrap();
+    let (payload, sig) = lic.json["token"].as_str().unwrap().split_once('.').unwrap();
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let payload = b64.decode(payload).unwrap();
+    let sig: [u8; 64] = b64.decode(sig).unwrap().try_into().unwrap();
+    pk.verify(&payload, &ed25519_dalek::Signature::from_bytes(&sig)).unwrap();
+    let claims: Value = serde_json::from_slice(&payload).unwrap();
+    assert_eq!((claims["device"].as_str(), claims["kind"].as_str()), (Some("mac-1"), Some("trial")));
+
+    // A second Mac doesn't fit; the same Mac signing in again does.
+    let second = device_sign_in(&s, "lin@example.com", &key, "mac-2").await;
+    assert_eq!((second.status, second.json["error"].as_str()), (StatusCode::FORBIDDEN, Some("seats_full")));
+    assert_eq!(device_sign_in(&s, "lin@example.com", &key, "mac-1").await.status, StatusCode::OK);
+
+    // Deactivating frees the seat and ends the token.
+    assert_eq!(call(&s, "POST", "/v1/license/deactivate", None, Some(&token), "en").await.status, StatusCode::NO_CONTENT);
+    assert_eq!(get(&s, "/v1/license", &token).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(device_sign_in(&s, "lin@example.com", &key, "mac-2").await.status, StatusCode::OK);
+
+    // A web session can't deactivate; it has no device.
+    let web = sign_in(&s, "lin@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    assert_eq!(call(&s, "POST", "/v1/license/deactivate", None, Some(&web), "en").await.json["error"], "device_only");
+}
+
+#[tokio::test]
+async fn orders_paid_by_an_admin_extend_the_license_and_refunds_take_it_back() {
+    let s = service();
+    let key = sign_up(&s, "kai@example.com").await;
+    let user = sign_in(&s, "kai@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    let admin_key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
+
+    let plans = call(&s, "GET", "/v1/plans", None, None, "en").await.json;
+    assert_eq!(plans["plans"].as_array().unwrap().iter().map(|p| p["amount"].as_i64().unwrap()).collect::<Vec<_>>(), vec![6000, 9000, 12000]);
+    assert_eq!(plans["trial_days"], 14);
+
+    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 4 })), Some(&user), "en").await.json["error"], "seats_invalid");
+    let order = call(&s, "POST", "/v1/orders", Some(json!({ "seats": 2 })), Some(&user), "en").await;
+    assert_eq!(order.status, StatusCode::CREATED);
+    assert_eq!((order.json["order"]["amount"].as_i64(), order.json["order"]["status"].as_str()), (Some(9000), Some("pending")));
+    let id = order.json["order"]["id"].as_str().unwrap().to_string();
+
+    // Users can't reach the admin API.
+    assert_eq!(get(&s, "/v1/admin/stats", &user).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(call(&s, "POST", &format!("/v1/admin/orders/{id}/paid"), Some(json!({})), Some(&user), "en").await.status, StatusCode::FORBIDDEN);
+
+    let pending = get(&s, "/v1/admin/orders?status=pending", &admin).await;
+    assert_eq!(pending.json["orders"][0]["id"], id.as_str());
+    let paid = call(&s, "POST", &format!("/v1/admin/orders/{id}/paid"), Some(json!({ "method": "alipay", "note": "tx 1" })), Some(&admin), "en").await;
+    assert_eq!(paid.status, StatusCode::OK, "{}", paid.json);
+    assert_eq!((paid.json["status"].as_str(), paid.json["seats"].as_i64(), paid.json["days_left"].as_i64()), (Some("active"), Some(2), Some(365)));
+    assert!(s.mailer.sent().iter().any(|(to, n)| to == "kai@example.com" && matches!(n, Notice::LicensePaid { seats: 2, .. })));
+    // Paying twice is refused.
+    assert_eq!(call(&s, "POST", &format!("/v1/admin/orders/{id}/paid"), Some(json!({})), Some(&admin), "en").await.status, StatusCode::CONFLICT);
+
+    // Renewing stacks another year on the paid one.
+    let renew = call(&s, "POST", "/v1/orders", Some(json!({ "seats": 2 })), Some(&user), "en").await.json["order"]["id"].as_str().unwrap().to_string();
+    let after = call(&s, "POST", &format!("/v1/admin/orders/{renew}/paid"), None, Some(&admin), "en").await;
+    assert_eq!(after.json["days_left"], 730);
+
+    let stats = get(&s, "/v1/admin/stats", &admin).await.json;
+    assert_eq!((stats["paid_active"].as_i64(), stats["revenue_total"].as_i64(), stats["accounts"].as_i64()), (Some(1), Some(18000), Some(2)));
+
+    let refunded = call(&s, "POST", &format!("/v1/admin/orders/{renew}/refund"), Some(json!({ "note": "asked" })), Some(&admin), "en").await;
+    assert_eq!(refunded.json["days_left"], 365);
+
+    let detail = get(&s, "/v1/admin/accounts/kai@example.com", &admin).await.json;
+    assert_eq!(detail["orders"].as_array().unwrap().len(), 2);
+    let audit = get(&s, "/v1/admin/audit", &admin).await.json;
+    assert_eq!(audit["entries"][0]["action"], "order.refund");
+    assert_eq!(get(&s, "/v1/admin/accounts?q=kai", &admin).await.json["accounts"].as_array().unwrap().len(), 1);
+
+    // A pending order can be canceled by its owner, once.
+    let extra = call(&s, "POST", "/v1/orders", Some(json!({ "seats": 1 })), Some(&user), "en").await.json["order"]["id"].as_str().unwrap().to_string();
+    assert_eq!(call(&s, "POST", &format!("/v1/orders/{extra}/cancel"), None, Some(&user), "en").await.status, StatusCode::NO_CONTENT);
+    assert_eq!(call(&s, "POST", &format!("/v1/orders/{extra}/cancel"), None, Some(&user), "en").await.status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn admins_set_licenses_and_disable_accounts() {
+    let s = service();
+    let key = sign_up(&s, "mo@example.com").await;
+    let admin_key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
+    let user = sign_in(&s, "mo@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+
+    let until = sluice_server::now() + 30 * 86400;
+    let set = call(&s, "POST", "/v1/admin/accounts/mo@example.com/license", Some(json!({ "kind": "paid", "seats": 3, "expires": until })), Some(&admin), "en").await;
+    assert_eq!((set.json["seats"].as_i64(), set.json["status"].as_str()), (Some(3), Some("active")));
+
+    let off = call(&s, "POST", "/v1/admin/accounts/mo@example.com/disabled", Some(json!({ "disabled": true })), Some(&admin), "en").await;
+    assert_eq!(off.status, StatusCode::NO_CONTENT);
+    assert_eq!(get(&s, "/v1/account", &user).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(sign_in(&s, "mo@example.com", &key).await.json["error"], "account_disabled");
+    call(&s, "POST", "/v1/admin/accounts/mo@example.com/disabled", Some(json!({ "disabled": false })), Some(&admin), "en").await;
+    assert_eq!(sign_in(&s, "mo@example.com", &key).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn code_requests_are_limited_per_client_ip() {
+    let s = service();
+    for i in 0..10 {
+        let r = call_ip(&s, "/v1/auth/recover/start", json!({ "email": format!("u{i}@example.com") }), "203.0.113.9").await;
+        assert_eq!(r, StatusCode::OK);
+    }
+    assert_eq!(call_ip(&s, "/v1/auth/recover/start", json!({ "email": "u11@example.com" }), "203.0.113.9").await, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(call_ip(&s, "/v1/auth/recover/start", json!({ "email": "u11@example.com" }), "203.0.113.10").await, StatusCode::OK);
+}
+
+async fn call_ip(s: &Arc<Service>, path: &str, body: Value, ip: &str) -> StatusCode {
+    let req = Request::builder().method("POST").uri(path).header(header::CONTENT_TYPE, "application/json").header("x-forwarded-for", ip)
+        .body(Body::from(body.to_string())).unwrap();
+    account::router(s.clone()).oneshot(req).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn turnstile_guards_code_requests_when_configured() {
+    use axum::routing::post as route_post;
+    let verifier = axum::Router::new().route("/verify", route_post(|body: String| async move {
+        axum::Json(json!({ "success": body.contains("response=good") }))
+    }));
+    let addr = spawn(verifier).await;
+    let mut config = Config::test();
+    config.turnstile = Some(account::Turnstile { site_key: "site".into(), secret: "shh".into(), verify_url: format!("http://{addr}/verify") });
+    let s = Arc::new(Service { store: Store::open(":memory:").unwrap(), mailer: Mailer::Memory(Mutex::new(Vec::new())), limits: Limiter::default(), config });
+
+    assert_eq!(call(&s, "GET", "/v1/config", None, None, "en").await.json["turnstile_site_key"], "site");
+    assert_eq!(post(&s, "/v1/auth/signup/start", json!({ "email": "t@example.com" })).await.json["error"], "human_check");
+    assert_eq!(post(&s, "/v1/auth/signup/start", json!({ "email": "t@example.com", "captcha": "bad" })).await.json["error"], "human_check");
+    assert_eq!(post(&s, "/v1/auth/signup/start", json!({ "email": "t@example.com", "captcha": "good" })).await.status, StatusCode::OK);
+}
+
+#[test]
+fn databases_from_the_first_release_upgrade_in_place() {
+    let path = std::env::temp_dir().join(format!("sluice-migrate-{}.db", rand_suffix()));
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE accounts (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, plan TEXT NOT NULL DEFAULT 'beta', key_hash TEXT NOT NULL, key_tail TEXT NOT NULL, key_issued INTEGER NOT NULL);
+            INSERT INTO accounts (email, created, key_hash, key_tail, key_issued) VALUES ('old@example.com', 1, 'h', 't', 1);").unwrap();
+    }
+    let store = Store::open(path.to_str().unwrap()).unwrap();
+    let old = store.account("old@example.com").unwrap().unwrap();
+    assert!(!old.disabled);
+    assert_eq!(store.ensure_license(old.id, 100, 50).unwrap().expires, 150);
+    drop(store);
+    // Opening again doesn't rerun the migration.
+    assert!(Store::open(path.to_str().unwrap()).unwrap().license(old.id).unwrap().is_some());
+    let _ = std::fs::remove_file(path);
 }

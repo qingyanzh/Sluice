@@ -106,3 +106,26 @@ content to a server origin, for example `https://api.sluice.app`, to call that i
 1. Terms of Service and Privacy Policy pages, linked from sign-up.
 2. App: Settings › Account to sign in with email and key, store the device token in the
    Keychain, and show the signed-in account.
+
+## Licenses, orders and the admin API
+
+Every account gets a 14-day trial for one Mac (`TRIAL_DAYS`). Paid plans last 365 days:
+1 Mac ¥60, 2 Macs ¥90, 3 Macs ¥120. Renewing while a paid license is active adds the year
+to its current end date; the seats become the order's.
+
+| Call | Who | Notes |
+| --- | --- | --- |
+| `GET /v1/config` | anyone | `{turnstile_site_key}`; when set, code requests need `captcha` |
+| `GET /v1/plans` | anyone | plans in fen, `trial_days`, `payment_note` |
+| `GET /v1/license` | signed in | status, seats, used, expires; a device session also gets `token` |
+| `GET /v1/license/public-key` | anyone | base64 Ed25519 key the app embeds |
+| `POST /v1/license/deactivate` | device | frees this Mac's seat and ends its token |
+| `GET/POST /v1/orders`, `POST /v1/orders/{id}/cancel` | signed in | `{seats}` → pending order |
+| `/v1/admin/*` | `ADMIN_EMAILS` | stats, accounts, license edits, disable, devices, orders paid/refund, audit |
+
+A device sign-in for a Mac new to the account fails with `seats_full` (403) when every seat
+is taken. The license token is `base64url(json).base64url(ed25519 signature)`; the JSON has
+`v, email, device, kind, seats, expires, issued, valid_until` (Unix seconds), and
+`valid_until` is at most seven days ahead, which bounds offline use. Code requests are also
+limited per client IP (`CODES_PER_IP_HOUR`, default 10). Payments are confirmed by an admin
+in `admin.html`; no payment provider is integrated yet.

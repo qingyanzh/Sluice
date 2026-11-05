@@ -47,6 +47,44 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS sessions_account ON sessions(account_id);
 "#;
 
+/// Schema changes after the first release, applied in order; `PRAGMA user_version` records
+/// how many have run, so an existing database upgrades in place at start.
+const MIGRATIONS: &[&str] = &[
+    // 1: licenses, orders, the admin audit log, and disabling accounts.
+    r#"
+    ALTER TABLE accounts ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE licenses (
+        account_id  INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+        kind        TEXT NOT NULL,
+        seats       INTEGER NOT NULL,
+        expires     INTEGER NOT NULL,
+        updated     INTEGER NOT NULL
+    );
+    CREATE TABLE orders (
+        id          TEXT PRIMARY KEY,
+        account_id  INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        seats       INTEGER NOT NULL,
+        amount      INTEGER NOT NULL,
+        currency    TEXT NOT NULL,
+        status      TEXT NOT NULL,
+        created     INTEGER NOT NULL,
+        paid_at     INTEGER,
+        method      TEXT NOT NULL DEFAULT '',
+        note        TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX orders_account ON orders(account_id);
+    CREATE INDEX orders_status ON orders(status, created);
+    CREATE TABLE audit (
+        id          INTEGER PRIMARY KEY,
+        at          INTEGER NOT NULL,
+        admin       TEXT NOT NULL,
+        action      TEXT NOT NULL,
+        target      TEXT NOT NULL,
+        detail      TEXT NOT NULL DEFAULT ''
+    );
+    "#,
+];
+
 #[derive(Debug, Clone)]
 pub struct Account {
     pub id: i64,
@@ -56,6 +94,60 @@ pub struct Account {
     pub key_hash: String,
     pub key_tail: String,
     pub key_issued: i64,
+    pub disabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct License {
+    /// "trial" or "paid".
+    pub kind: String,
+    pub seats: i64,
+    pub expires: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Order {
+    pub id: String,
+    pub email: String,
+    pub seats: i64,
+    pub amount: i64,
+    pub currency: String,
+    pub status: String,
+    pub created: i64,
+    pub paid_at: Option<i64>,
+    pub method: String,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AccountRow {
+    pub email: String,
+    pub created: i64,
+    pub disabled: bool,
+    pub kind: Option<String>,
+    pub seats: Option<i64>,
+    pub expires: Option<i64>,
+    pub devices: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AuditEntry {
+    pub at: i64,
+    pub admin: String,
+    pub action: String,
+    pub target: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Stats {
+    pub accounts: i64,
+    pub trials_active: i64,
+    pub paid_active: i64,
+    pub expired: i64,
+    pub orders_pending: i64,
+    pub revenue_30d: i64,
+    pub revenue_total: i64,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -89,6 +181,10 @@ impl Store {
     pub fn open(path: &str) -> Result<Self> {
         let db = if path == ":memory:" { Connection::open_in_memory()? } else { Connection::open(path)? };
         db.execute_batch(SCHEMA)?;
+        let version: usize = db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
+        for (i, migration) in MIGRATIONS.iter().enumerate().skip(version) {
+            db.execute_batch(&format!("BEGIN; {migration} PRAGMA user_version = {}; COMMIT;", i + 1))?;
+        }
         Ok(Store { db: Mutex::new(db) })
     }
 
@@ -98,7 +194,7 @@ impl Store {
 
     pub fn account(&self, email: &str) -> Result<Option<Account>> {
         Ok(self.db().query_row(
-            "SELECT id, email, created, plan, key_hash, key_tail, key_issued FROM accounts WHERE email = ?1",
+            "SELECT id, email, created, plan, key_hash, key_tail, key_issued, disabled FROM accounts WHERE email = ?1",
             [email],
             row_account,
         ).optional()?)
@@ -106,7 +202,7 @@ impl Store {
 
     pub fn account_by_id(&self, id: i64) -> Result<Option<Account>> {
         Ok(self.db().query_row(
-            "SELECT id, email, created, plan, key_hash, key_tail, key_issued FROM accounts WHERE id = ?1",
+            "SELECT id, email, created, plan, key_hash, key_tail, key_issued, disabled FROM accounts WHERE id = ?1",
             [id],
             row_account,
         ).optional()?)
@@ -266,6 +362,128 @@ impl Store {
         Ok(())
     }
 
+    // ----- licenses -----
+
+    pub fn license(&self, account_id: i64) -> Result<Option<License>> {
+        Ok(self.db().query_row("SELECT kind, seats, expires FROM licenses WHERE account_id = ?1", [account_id],
+            |r| Ok(License { kind: r.get(0)?, seats: r.get(1)?, expires: r.get(2)? })).optional()?)
+    }
+
+    /// The account's license, starting a trial the first time one is asked for.
+    pub fn ensure_license(&self, account_id: i64, now: i64, trial_seconds: i64) -> Result<License> {
+        if let Some(license) = self.license(account_id)? { return Ok(license); }
+        self.set_license(account_id, &License { kind: "trial".into(), seats: 1, expires: now + trial_seconds }, now)?;
+        Ok(self.license(account_id)?.expect("inserted license"))
+    }
+
+    pub fn set_license(&self, account_id: i64, license: &License, now: i64) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO licenses (account_id, kind, seats, expires, updated) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(account_id) DO UPDATE SET kind = excluded.kind, seats = excluded.seats, expires = excluded.expires, updated = excluded.updated",
+            params![account_id, license.kind, license.seats, license.expires, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn device_count(&self, account_id: i64) -> Result<i64> {
+        Ok(self.db().query_row("SELECT COUNT(*) FROM devices WHERE account_id = ?1", [account_id], |r| r.get(0))?)
+    }
+
+    pub fn has_device(&self, account_id: i64, id: &str) -> Result<bool> {
+        Ok(self.db().query_row("SELECT 1 FROM devices WHERE account_id = ?1 AND id = ?2", params![account_id, id], |_| Ok(true)).optional()?.unwrap_or(false))
+    }
+
+    /// Disables or re-enables an account; disabling ends every session.
+    pub fn set_disabled(&self, account_id: i64, disabled: bool) -> Result<()> {
+        let db = self.db();
+        db.execute("UPDATE accounts SET disabled = ?2 WHERE id = ?1", params![account_id, disabled as i64])?;
+        if disabled { db.execute("DELETE FROM sessions WHERE account_id = ?1", [account_id])?; }
+        Ok(())
+    }
+
+    // ----- orders -----
+
+    pub fn create_order(&self, id: &str, account_id: i64, seats: i64, amount: i64, currency: &str, now: i64) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO orders (id, account_id, seats, amount, currency, status, created) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6)",
+            params![id, account_id, seats, amount, currency, now],
+        )?;
+        Ok(())
+    }
+
+    const ORDER_SELECT: &'static str = "SELECT o.id, a.email, o.seats, o.amount, o.currency, o.status, o.created, o.paid_at, o.method, o.note, o.account_id FROM orders o JOIN accounts a ON a.id = o.account_id";
+
+    /// An order and the account it belongs to.
+    pub fn order(&self, id: &str) -> Result<Option<(Order, i64)>> {
+        Ok(self.db().query_row(&format!("{} WHERE o.id = ?1", Self::ORDER_SELECT), [id], |r| Ok((row_order(r)?, r.get(10)?))).optional()?)
+    }
+
+    pub fn orders_for(&self, account_id: i64) -> Result<Vec<Order>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!("{} WHERE o.account_id = ?1 ORDER BY o.created DESC LIMIT 50", Self::ORDER_SELECT))?;
+        let rows = stmt.query_map([account_id], row_order)?.collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn list_orders(&self, status: Option<&str>, limit: i64, offset: i64) -> Result<Vec<Order>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!("{} WHERE (?1 IS NULL OR o.status = ?1) ORDER BY o.created DESC LIMIT ?2 OFFSET ?3", Self::ORDER_SELECT))?;
+        let rows = stmt.query_map(params![status, limit, offset], row_order)?.collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn update_order(&self, id: &str, status: &str, paid_at: Option<i64>, method: &str, note: &str) -> Result<()> {
+        self.db().execute(
+            "UPDATE orders SET status = ?2, paid_at = COALESCE(?3, paid_at), method = ?4, note = ?5 WHERE id = ?1",
+            params![id, status, paid_at, method, note],
+        )?;
+        Ok(())
+    }
+
+    // ----- admin -----
+
+    pub fn audit(&self, admin: &str, action: &str, target: &str, detail: &str, now: i64) -> Result<()> {
+        self.db().execute("INSERT INTO audit (at, admin, action, target, detail) VALUES (?1, ?2, ?3, ?4, ?5)", params![now, admin, action, target, detail])?;
+        Ok(())
+    }
+
+    pub fn audit_log(&self, limit: i64) -> Result<Vec<AuditEntry>> {
+        let db = self.db();
+        let mut stmt = db.prepare("SELECT at, admin, action, target, detail FROM audit ORDER BY id DESC LIMIT ?1")?;
+        let rows = stmt.query_map([limit], |r| Ok(AuditEntry { at: r.get(0)?, admin: r.get(1)?, action: r.get(2)?, target: r.get(3)?, detail: r.get(4)? }))?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Accounts matching `query` (part of the email), newest first.
+    pub fn list_accounts(&self, query: &str, limit: i64, offset: i64) -> Result<Vec<AccountRow>> {
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT a.email, a.created, a.disabled, l.kind, l.seats, l.expires, (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id)
+             FROM accounts a LEFT JOIN licenses l ON l.account_id = a.id
+             WHERE a.email LIKE '%' || ?1 || '%' ESCAPE '\\' ORDER BY a.created DESC LIMIT ?2 OFFSET ?3",
+        )?;
+        let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let rows = stmt.query_map(params![escaped, limit, offset], |r| Ok(AccountRow {
+            email: r.get(0)?, created: r.get(1)?, disabled: r.get::<_, i64>(2)? != 0, kind: r.get(3)?, seats: r.get(4)?, expires: r.get(5)?, devices: r.get(6)?,
+        }))?.collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn stats(&self, now: i64) -> Result<Stats> {
+        let db = self.db();
+        let one = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Result<i64> { Ok(db.query_row(sql, p, |r| r.get::<_, Option<i64>>(0))?.unwrap_or(0)) };
+        Ok(Stats {
+            accounts: one("SELECT COUNT(*) FROM accounts", &[])?,
+            trials_active: one("SELECT COUNT(*) FROM licenses WHERE kind = 'trial' AND expires >= ?1", &[&now])?,
+            paid_active: one("SELECT COUNT(*) FROM licenses WHERE kind = 'paid' AND expires >= ?1", &[&now])?,
+            expired: one("SELECT COUNT(*) FROM licenses WHERE expires < ?1", &[&now])?,
+            orders_pending: one("SELECT COUNT(*) FROM orders WHERE status = 'pending'", &[])?,
+            revenue_30d: one("SELECT SUM(amount) FROM orders WHERE status = 'paid' AND paid_at >= ?1", &[&(now - 30 * 86400)])?,
+            revenue_total: one("SELECT SUM(amount) FROM orders WHERE status = 'paid'", &[])?,
+        })
+    }
+
     /// Drops expired codes and sessions.
     pub fn sweep(&self, now: i64) -> Result<()> {
         let db = self.db();
@@ -275,6 +493,10 @@ impl Store {
     }
 }
 
+fn row_order(r: &rusqlite::Row<'_>) -> rusqlite::Result<Order> {
+    Ok(Order { id: r.get(0)?, email: r.get(1)?, seats: r.get(2)?, amount: r.get(3)?, currency: r.get(4)?, status: r.get(5)?, created: r.get(6)?, paid_at: r.get(7)?, method: r.get(8)?, note: r.get(9)? })
+}
+
 fn row_account(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
-    Ok(Account { id: r.get(0)?, email: r.get(1)?, created: r.get(2)?, plan: r.get(3)?, key_hash: r.get(4)?, key_tail: r.get(5)?, key_issued: r.get(6)? })
+    Ok(Account { id: r.get(0)?, email: r.get(1)?, created: r.get(2)?, plan: r.get(3)?, key_hash: r.get(4)?, key_tail: r.get(5)?, key_issued: r.get(6)?, disabled: r.get::<_, i64>(7)? != 0 })
 }

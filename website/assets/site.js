@@ -107,7 +107,7 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         // Server messages follow Accept-Language; prefer the site's own wording when it has one.
-        const own = { email_taken: "err.emailTaken", code_invalid: "err.code", code_expired: "err.code", credentials_invalid: "err.credentials", unauthorized: "err.session", email_invalid: "err.email", confirm_mismatch: "err.confirm" }[data.error];
+        const own = { email_taken: "err.emailTaken", code_invalid: "err.code", code_expired: "err.code", credentials_invalid: "err.credentials", unauthorized: "err.session", email_invalid: "err.email", confirm_mismatch: "err.confirm", human_check: "err.human" }[data.error];
         throw new ApiError(data.error || "server_error", own ? T(own) : (data.message || T("err.server")));
       }
       return data;
@@ -144,7 +144,10 @@
       case "GET /v1/account": {
         const a = accounts[session.get("sluice.demo.email")];
         if (!a) throw new ApiError("unauthorized", T("err.session"));
-        return { email: a.email, created: a.created, key: { tail: a.keyTail, issued: a.keyIssued }, devices: a.devices, plan: "beta" };
+        const expires = new Date(new Date(a.created).getTime() + 14 * 86400000);
+        const left = Math.max(0, Math.ceil((expires - Date.now()) / 86400000));
+        return { email: a.email, created: a.created, key: { tail: a.keyTail, issued: a.keyIssued }, devices: a.devices, plan: "beta",
+          license: { status: left ? "trial" : "expired", kind: "trial", seats: 1, used: a.devices.filter((d) => d.kind !== "browser").length, expires: expires.toISOString(), days_left: left } };
       }
       case "POST /v1/account/key/rotate": {
         const a = accounts[session.get("sluice.demo.email")];
@@ -165,7 +168,27 @@
       case "DELETE /v1/auth/session":
         session.del("sluice.demo.email");
         return {};
+      case "GET /v1/config":
+        return { turnstile_site_key: null };
+      case "GET /v1/orders": {
+        const a = accounts[session.get("sluice.demo.email")];
+        return { orders: a?.orders || [], payment_note: "" };
+      }
+      case "POST /v1/orders": {
+        const a = accounts[session.get("sluice.demo.email")];
+        if (!a) throw new ApiError("unauthorized", T("err.session"));
+        const order = { id: "DEMO" + Date.now().toString(36).toUpperCase(), seats: body.seats, amount: { 1: 6000, 2: 9000, 3: 12000 }[body.seats], currency: "CNY", status: "pending", created: new Date().toISOString() };
+        a.orders = [order, ...(a.orders || [])]; demo.save(accounts);
+        return { order, payment_note: "" };
+      }
       default:
+        if (method === "POST" && /^\/v1\/orders\/[^/]+\/cancel$/.test(path)) {
+          const a = accounts[session.get("sluice.demo.email")];
+          const o = a?.orders?.find((x) => x.id === path.split("/")[3]);
+          if (o) { o.status = "canceled"; demo.save(accounts); }
+          return {};
+        }
+        if (path.startsWith("/v1/admin/")) throw new ApiError("forbidden", T("admin.needServer"));
         if (method === "DELETE" && path.startsWith("/v1/account/devices/")) {
           const a = accounts[session.get("sluice.demo.email")];
           if (a) { a.devices = a.devices.filter((d) => d.id !== path.split("/").pop()); demo.save(accounts); }
@@ -175,10 +198,12 @@
     }
   }
 
+  const tok = () => session.get("sluice.token");
   const SluiceAPI = {
-    signupStart: (email) => call("POST", "/v1/auth/signup/start", { email }),
+    config: () => call("GET", "/v1/config"),
+    signupStart: (email, captcha) => call("POST", "/v1/auth/signup/start", { email, captcha }),
     signupVerify: (email, code) => call("POST", "/v1/auth/signup/verify", { email, code }),
-    recoverStart: (email) => call("POST", "/v1/auth/recover/start", { email }),
+    recoverStart: (email, captcha) => call("POST", "/v1/auth/recover/start", { email, captcha }),
     recoverVerify: (email, code) => call("POST", "/v1/auth/recover/verify", { email, code }),
     signIn: (email, key) => call("POST", "/v1/auth/session", { email, key: formatKey(key) }),
     signOut: () => call("DELETE", "/v1/auth/session", null, session.get("sluice.token")),
@@ -186,7 +211,33 @@
     rotateKey: () => call("POST", "/v1/account/key/rotate", null, session.get("sluice.token")),
     deleteAccount: (confirmEmail) => call("DELETE", "/v1/account", { confirm_email: confirmEmail }, session.get("sluice.token")),
     revokeDevice: (id) => call("DELETE", `/v1/account/devices/${encodeURIComponent(id)}`, null, session.get("sluice.token")),
+    orders: () => call("GET", "/v1/orders", null, tok()),
+    createOrder: (seats) => call("POST", "/v1/orders", { seats }, tok()),
+    cancelOrder: (id) => call("POST", `/v1/orders/${encodeURIComponent(id)}/cancel`, null, tok()),
+    admin: (method, path, body) => call(method, "/v1/admin" + path, body, tok()),
   };
+
+  // ---------- human check (Cloudflare Turnstile, only when the server enables it) ----------
+  async function humanCheck(form) {
+    let siteKey = null;
+    try { if (!DEMO) siteKey = (await SluiceAPI.config()).turnstile_site_key; } catch { /* off */ }
+    if (!siteKey) return { token: () => undefined, reset() {} };
+    const box = document.createElement("div");
+    box.className = "captcha";
+    form.querySelector("button[type=submit]").before(box);
+    await new Promise((resolve) => {
+      const s = document.createElement("script");
+      s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+      s.onload = resolve; s.onerror = resolve;
+      document.head.appendChild(s);
+    });
+    if (!window.turnstile) return { token: () => undefined, reset() {} };
+    const id = window.turnstile.render(box, { sitekey: siteKey, language: lang === "en" ? "en" : "zh-cn" });
+    return { token: () => window.turnstile.getResponse(id) || undefined, reset: () => window.turnstile.reset(id) };
+  }
+
+  const money = (fen) => "¥" + (fen / 100).toFixed(fen % 100 ? 2 : 0);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   // ---------- UI helpers ----------
   const $ = (s, r = document) => r.querySelector(s);
@@ -280,7 +331,9 @@
     const emailField = $("[data-field=email]", root), emailInput = $("input", emailField);
     let email = "";
     const code = codeBoxes($("[data-code]", root));
-    const resend = resendTimer($("[data-resend]", root), 60, () => SluiceAPI.signupStart(email).catch(() => {}));
+    const resend = resendTimer($("[data-resend]", root), 60, () => SluiceAPI.signupStart(email, captcha.token()).catch(() => {}));
+    let captcha = { token: () => undefined, reset() {} };
+    humanCheck($("[data-form=email]", root)).then((c) => (captcha = c));
 
     $("[data-form=email]", root).addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -290,11 +343,11 @@
       setInvalid(emailField, null);
       await busy(e.submitter || $("button[type=submit]", e.target), async () => {
         try {
-          await SluiceAPI.signupStart(email);
+          await SluiceAPI.signupStart(email, captcha.token());
           showAlert(alertBox, "");
           $$("[data-email-echo]", root).forEach((el) => (el.textContent = email));
           goTo(root, "code"); resend.start();
-        } catch (err) { showAlert(alertBox, "fail", err.message, err.code === "email_taken" ? T("err.emailTakenHint") : ""); }
+        } catch (err) { captcha.reset(); showAlert(alertBox, "fail", err.message, err.code === "email_taken" ? T("err.emailTakenHint") : ""); }
       });
     });
     $("[data-code]", root).addEventListener("codechange", () => { if (code.value().length === 6) $("[data-form=code] button[type=submit]", root).click(); });
@@ -321,7 +374,9 @@
     const emailField = $("[data-field=email]", root), emailInput = $("input", emailField);
     let email = "";
     const code = codeBoxes($("[data-code]", root));
-    const resend = resendTimer($("[data-resend]", root), 60, () => SluiceAPI.recoverStart(email).catch(() => {}));
+    const resend = resendTimer($("[data-resend]", root), 60, () => SluiceAPI.recoverStart(email, captcha.token()).catch(() => {}));
+    let captcha = { token: () => undefined, reset() {} };
+    humanCheck($("[data-form=email]", root)).then((c) => (captcha = c));
     $("[data-form=email]", root).addEventListener("submit", async (e) => {
       e.preventDefault();
       email = emailInput.value.trim();
@@ -329,11 +384,11 @@
       setInvalid(emailField, null);
       await busy($("button[type=submit]", e.target), async () => {
         try {
-          await SluiceAPI.recoverStart(email);
+          await SluiceAPI.recoverStart(email, captcha.token());
           $$("[data-email-echo]", root).forEach((el) => (el.textContent = email));
           showAlert(alertBox, "info", T("recover.sentTitle"), T("recover.sentText"));
           goTo(root, "code"); resend.start();
-        } catch (err) { showAlert(alertBox, "fail", err.message); }
+        } catch (err) { captcha.reset(); showAlert(alertBox, "fail", err.message); }
       });
     });
     $("[data-code]", root).addEventListener("codechange", () => { if (code.value().length === 6) $("[data-form=code] button[type=submit]", root).click(); });
@@ -387,7 +442,7 @@
     const date = (iso) => new Date(iso).toLocaleDateString(lang === "en" ? "en-US" : "zh-CN", { year: "numeric", month: "long", day: "numeric" });
     $("[data-account-email]", root).textContent = account.email;
     $("[data-account-created]", root).textContent = date(account.created);
-    $("[data-account-plan]", root).textContent = T("account.plan." + account.plan);
+    $("[data-account-plan]", root).textContent = account.license ? licenseText(account.license, date).badge : T("account.plan." + account.plan);
     $("[data-key-tail]", root).textContent = `SLC-…-${account.key.tail}`;
     $("[data-key-issued]", root).textContent = date(account.key.issued);
     const list = $("[data-devices]", root);
@@ -410,6 +465,8 @@
       }
     };
     renderDevices(account.devices);
+    if (account.admin) $("[data-admin-link]", root).hidden = false;
+    renderLicense(root, account.license, date, alertBox);
     $("[data-rotate]", root).addEventListener("click", async (e) => {
       if (!confirm(T("account.rotateConfirm"))) return;
       await busy(e.target, async () => {
@@ -446,6 +503,181 @@
     });
   }
 
+  function licenseText(l, date) {
+    if (!l) return { badge: "", cls: "", text: "—" };
+    const seats = T("lic.seats", { used: l.used, seats: l.seats });
+    if (l.status === "trial") return { badge: T("lic.trial"), cls: "warn", text: T("lic.trialText", { d: date(l.expires), n: l.days_left }) + " · " + seats };
+    if (l.status === "active") return { badge: T("lic.active"), cls: "ok", text: T("lic.activeText", { d: date(l.expires) }) + " · " + seats };
+    return { badge: T("lic.expired"), cls: "fail", text: T("lic.expiredText", { d: date(l.expires) }) };
+  }
+
+  function orderStatus(s) { return `<span class="badge ${s === "paid" ? "ok" : s === "pending" ? "warn" : ""}">${esc(T("order." + s))}</span>`; }
+
+  async function renderLicense(root, l, date, alertBox) {
+    const info = licenseText(l, date);
+    const badge = $("[data-lic-badge]", root);
+    badge.textContent = info.badge; badge.className = "badge " + info.cls;
+    $("[data-lic-summary]", root).textContent = info.text;
+    const total = l?.kind === "trial" ? 14 : 365;
+    $("[data-lic-bar]", root).style.width = l ? Math.min(100, (l.days_left / total) * 100) + "%" : "0";
+    $("[data-lic-days]", root).textContent = l ? T("lic.daysLeft", { n: l.days_left }) : "";
+    const want = new URLSearchParams(location.search).get("buy");
+    if (want) { const r = $(`[data-plans] input[value="${CSS.escape(want)}"]`, root); if (r) r.checked = true; setTimeout(() => $("#license")?.scrollIntoView({ behavior: "smooth" }), 100); }
+    const note = $("[data-pay-note]", root);
+    const table = $("[data-my-orders]", root);
+    const showNote = (order, text) => {
+      note.hidden = false;
+      note.innerHTML = `<b>${esc(T("lic.orderMade", { id: order.id, amount: money(order.amount) }))}</b>\n${esc(text || T("lic.payDefault"))}`;
+    };
+    const load = async () => {
+      let data;
+      try { data = await SluiceAPI.orders(); } catch (err) { table.innerHTML = `<tr><td class="empty">${esc(err.message)}</td></tr>`; return; }
+      if (!data.orders.length) { table.innerHTML = `<tr><td class="empty">${esc(T("lic.noOrders"))}</td></tr>`; return; }
+      table.innerHTML = `<tr><th>${esc(T("order.id"))}</th><th>${esc(T("order.plan"))}</th><th>${esc(T("order.amount"))}</th><th>${esc(T("order.created"))}</th><th>${esc(T("order.status"))}</th><th></th></tr>` +
+        data.orders.map((o) => `<tr><td class="mono">${esc(o.id)}</td><td>${esc(T("lic.seatsPlan", { n: o.seats }))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td><td>${o.status === "pending" ? `<button class="btn btn-secondary" data-cancel="${esc(o.id)}">${esc(T("order.cancel"))}</button>` : ""}</td></tr>`).join("");
+      $$("[data-cancel]", table).forEach((b) => (b.onclick = async () => {
+        await busy(b, async () => { try { await SluiceAPI.cancelOrder(b.dataset.cancel); note.hidden = true; await load(); } catch (err) { showAlert(alertBox, "fail", err.message); } });
+      }));
+      const pending = data.orders.find((o) => o.status === "pending");
+      if (pending && note.hidden) showNote(pending, data.payment_note);
+    };
+    $("[data-buy]", root).onclick = async (e) => {
+      const seats = Number($("[data-plans] input:checked", root)?.value || 1);
+      await busy(e.target, async () => {
+        try { const r = await SluiceAPI.createOrder(seats); showNote(r.order, r.payment_note); await load(); }
+        catch (err) { showAlert(alertBox, "fail", err.message); }
+      });
+    };
+    await load();
+  }
+
+  async function adminPage(root) {
+    const alertBox = $("[data-alert]", root);
+    if (!session.get("sluice.token")) { location.replace("signin.html"); return; }
+    const date = (iso) => iso ? new Date(iso).toLocaleDateString(lang === "en" ? "en-US" : "zh-CN", { year: "numeric", month: "short", day: "numeric" }) : "—";
+    const A = SluiceAPI.admin;
+    try {
+      const st = await A("GET", "/stats");
+      $("[data-stats]", root).innerHTML = [["accounts", st.accounts], ["trials", st.trials_active], ["paid", st.paid_active], ["expired", st.expired], ["pending", st.orders_pending], ["rev30", money(st.revenue_30d)], ["revAll", money(st.revenue_total)]]
+        .map(([k, v]) => `<div><small>${esc(T("admin.stat." + k))}</small><b>${esc(v)}</b></div>`).join("");
+    } catch (err) {
+      if (err.code === "unauthorized") { session.del("sluice.token"); location.replace("signin.html"); return; }
+      showAlert(alertBox, "fail", err.code === "forbidden" ? T("admin.forbidden") : err.message);
+      return;
+    }
+    $("[data-admin]", root).hidden = false;
+    const fail = (err) => showAlert(alertBox, "fail", err.message);
+    const ok = (t) => showAlert(alertBox, "ok", t);
+
+    // tabs
+    $$("[data-tab]", root).forEach((t) => (t.onclick = () => {
+      $$("[data-tab]", root).forEach((x) => x.setAttribute("aria-selected", String(x === t)));
+      $$("[data-pane]", root).forEach((p) => (p.hidden = p.dataset.pane !== t.dataset.tab));
+      ({ orders: loadOrders, accounts: loadAccounts, audit: loadAudit })[t.dataset.tab]();
+    }));
+
+    const statusSel = $("[data-order-status]", root);
+    statusSel.onchange = () => loadOrders();
+    async function loadOrders() {
+      const table = $("[data-orders]", root);
+      try {
+        const { orders } = await A("GET", "/orders?status=" + encodeURIComponent(statusSel.value));
+        if (!orders.length) { table.innerHTML = `<tr><td class="empty">${esc(T("admin.none"))}</td></tr>`; return; }
+        table.innerHTML = `<tr><th>${esc(T("order.id"))}</th><th>${esc(T("field.email"))}</th><th>${esc(T("order.plan"))}</th><th>${esc(T("order.amount"))}</th><th>${esc(T("order.created"))}</th><th>${esc(T("order.status"))}</th><th>${esc(T("order.method"))}</th><th></th></tr>` +
+          orders.map((o) => `<tr><td class="mono">${esc(o.id)}</td><td>${esc(o.email)}</td><td>${esc(T("lic.seatsPlan", { n: o.seats }))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td><td>${esc([o.method, o.note].filter(Boolean).join(" · "))}</td><td>${
+            o.status === "pending" ? `<button class="btn btn-primary" data-paid="${esc(o.id)}">${esc(T("admin.markPaid"))}</button>` :
+            o.status === "paid" ? `<button class="btn btn-secondary" data-refund="${esc(o.id)}">${esc(T("admin.refund"))}</button>` : ""}</td></tr>`).join("");
+        $$("[data-paid]", table).forEach((b) => (b.onclick = async () => {
+          const method = prompt(T("admin.methodPrompt"), "alipay"); if (method === null) return;
+          const note = prompt(T("admin.notePrompt"), "") ?? "";
+          await busy(b, async () => { try { await A("POST", `/orders/${encodeURIComponent(b.dataset.paid)}/paid`, { method, note }); ok(T("admin.paidDone", { id: b.dataset.paid })); await loadOrders(); } catch (err) { fail(err); } });
+        }));
+        $$("[data-refund]", table).forEach((b) => (b.onclick = async () => {
+          if (!confirm(T("admin.refundConfirm", { id: b.dataset.refund }))) return;
+          const note = prompt(T("admin.notePrompt"), "") ?? "";
+          await busy(b, async () => { try { await A("POST", `/orders/${encodeURIComponent(b.dataset.refund)}/refund`, { note }); ok(T("admin.refundDone")); await loadOrders(); } catch (err) { fail(err); } });
+        }));
+      } catch (err) { fail(err); }
+    }
+
+    $("[data-form=search]", root).onsubmit = (e) => { e.preventDefault(); loadAccounts(); };
+    async function loadAccounts() {
+      const table = $("[data-accounts]", root);
+      try {
+        const { accounts } = await A("GET", "/accounts?q=" + encodeURIComponent($("[data-search]", root).value.trim()));
+        if (!accounts.length) { table.innerHTML = `<tr><td class="empty">${esc(T("admin.none"))}</td></tr>`; return; }
+        const now = Date.now();
+        table.innerHTML = `<tr><th>${esc(T("field.email"))}</th><th>${esc(T("account.created"))}</th><th>${esc(T("admin.license"))}</th><th>${esc(T("admin.expires"))}</th><th>${esc(T("admin.devices"))}</th><th></th></tr>` +
+          accounts.map((a) => {
+            const live = a.expires && new Date(a.expires).getTime() >= now;
+            const kind = !a.kind ? "—" : !live ? T("lic.expired") : a.kind === "paid" ? T("lic.active") : T("lic.trial");
+            return `<tr class="click" data-email="${esc(a.email)}"><td>${esc(a.email)}</td><td>${esc(date(a.created))}</td><td>${esc(kind)}</td><td>${esc(date(a.expires))}</td><td>${esc(a.devices)} / ${esc(a.seats ?? "—")}</td><td>${a.disabled ? `<span class="badge fail">${esc(T("admin.disabled"))}</span>` : ""}</td></tr>`;
+          }).join("");
+        $$("tr[data-email]", table).forEach((tr) => (tr.onclick = () => openAccount(tr.dataset.email)));
+      } catch (err) { fail(err); }
+    }
+
+    async function openAccount(email) {
+      const box = $("[data-detail]", root);
+      let a;
+      try { a = await A("GET", "/accounts/" + encodeURIComponent(email)); } catch (err) { return fail(err); }
+      const l = a.license;
+      const exp = new Date(l.expires);
+      const ymd = new Date(exp.getTime() - exp.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+      box.hidden = false;
+      box.className = "detail";
+      box.innerHTML = `<h3 style="margin:0 0 4px">${esc(a.email)}</h3>
+        <p style="color:var(--ink3);margin:0 0 8px;font-size:14px">${esc(licenseText(l, date).text)} · ${esc(T("account.current"))} SLC-…-${esc(a.key.tail)}</p>
+        <form class="detail-form" data-lic-form>
+          <label>${esc(T("admin.kind"))}<select name="kind"><option value="trial"${l.kind === "trial" ? " selected" : ""}>${esc(T("lic.trial"))}</option><option value="paid"${l.kind === "paid" ? " selected" : ""}>${esc(T("lic.paid"))}</option></select></label>
+          <label>${esc(T("admin.seats"))}<input name="seats" type="number" min="1" max="20" value="${esc(l.seats)}" style="width:80px"></label>
+          <label>${esc(T("admin.expires"))}<input name="expires" type="date" value="${esc(ymd)}"></label>
+          <button class="btn btn-primary" type="submit">${esc(T("admin.save"))}</button>
+          <button class="btn btn-secondary" type="button" data-plus="365">${esc(T("admin.plusYear"))}</button>
+          <button class="btn btn-secondary" type="button" data-plus="14">${esc(T("admin.plusTrial"))}</button>
+          <button class="btn ${a.disabled ? "btn-secondary" : "btn-danger"}" type="button" data-toggle-disabled>${esc(T(a.disabled ? "admin.enable" : "admin.disable"))}</button>
+        </form>
+        <h3 class="sub">${esc(T("account.devices"))}</h3>
+        <ul class="devices">${a.devices.filter((d) => d.kind !== "browser").map((d) => `<li><span class="badge ok">Mac</span><span class="grow"><b>${esc(d.name)}</b><small>${esc(T("account.lastSeen", { d: date(d.last) }))}</small></span><button class="btn btn-secondary" data-device="${esc(d.id)}">${esc(T("account.revoke"))}</button></li>`).join("") || `<li><span class="grow" style="color:var(--ink3)">${esc(T("account.noDevices"))}</span></li>`}</ul>
+        <h3 class="sub">${esc(T("lic.orders"))}</h3>
+        <div class="table-wrap"><table class="table">${a.orders.map((o) => `<tr><td class="mono">${esc(o.id)}</td><td>${esc(T("lic.seatsPlan", { n: o.seats }))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td></tr>`).join("") || `<tr><td class="empty">${esc(T("lic.noOrders"))}</td></tr>`}</table></div>`;
+      const form = $("[data-lic-form]", box);
+      const save = async (body) => { try { await A("POST", `/accounts/${encodeURIComponent(email)}/license`, body); ok(T("admin.saved")); await openAccount(email); loadAccounts(); } catch (err) { fail(err); } };
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        const f = new FormData(form);
+        const end = new Date(f.get("expires") + "T23:59:59");
+        save({ kind: f.get("kind"), seats: Number(f.get("seats")), expires: Math.floor(end.getTime() / 1000) });
+      };
+      $$("[data-plus]", form).forEach((b) => (b.onclick = () => {
+        const base = Math.max(Date.now(), new Date(l.expires).getTime());
+        const days = Number(b.dataset.plus);
+        save({ kind: days >= 365 ? "paid" : l.kind, seats: Number(new FormData(form).get("seats")), expires: Math.floor(base / 1000) + days * 86400 });
+      }));
+      $("[data-toggle-disabled]", form).onclick = async () => {
+        if (!a.disabled && !confirm(T("admin.disableConfirm", { e: email }))) return;
+        try { await A("POST", `/accounts/${encodeURIComponent(email)}/disabled`, { disabled: !a.disabled }); await openAccount(email); loadAccounts(); } catch (err) { fail(err); }
+      };
+      $$("[data-device]", box).forEach((b) => (b.onclick = async () => {
+        if (!confirm(T("admin.removeDevice"))) return;
+        try { await A("DELETE", `/accounts/${encodeURIComponent(email)}/devices/${encodeURIComponent(b.dataset.device)}`); await openAccount(email); } catch (err) { fail(err); }
+      }));
+      box.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    async function loadAudit() {
+      const table = $("[data-audit]", root);
+      try {
+        const { entries } = await A("GET", "/audit");
+        const time = (iso) => new Date(iso).toLocaleString(lang === "en" ? "en-US" : "zh-CN");
+        table.innerHTML = entries.length ? `<tr><th>${esc(T("admin.time"))}</th><th>${esc(T("admin.admin"))}</th><th>${esc(T("admin.action"))}</th><th>${esc(T("admin.target"))}</th><th>${esc(T("admin.detail"))}</th></tr>` +
+          entries.map((e) => `<tr><td>${esc(time(e.at))}</td><td>${esc(e.admin)}</td><td class="mono">${esc(e.action)}</td><td>${esc(e.target)}</td><td>${esc(e.detail)}</td></tr>`).join("")
+          : `<tr><td class="empty">${esc(T("admin.none"))}</td></tr>`;
+      } catch (err) { fail(err); }
+    }
+    loadOrders();
+  }
+
   // ---------- boot ----------
   document.addEventListener("DOMContentLoaded", async () => {
     document.querySelectorAll("[data-theme-toggle]").forEach((b) => b.addEventListener("click", () => {
@@ -475,7 +707,7 @@
     }
     const page = document.body.dataset.page;
     const root = document.querySelector("main");
-    ({ signup: signupPage, signin: signinPage, recover: recoverPage, account: accountPage })[page]?.(root);
+    ({ signup: signupPage, signin: signinPage, recover: recoverPage, account: accountPage, admin: adminPage })[page]?.(root);
   });
 
   window.SluiceAPI = SluiceAPI;
