@@ -9,7 +9,10 @@
 #   BUILD_ARCH=arm64|x86_64|universal  explicit target architecture (for build-dmgs.sh)
 #   SIGN_IDENTITY="Developer ID Application: …"   sign with hardened runtime (default: ad-hoc "-")
 #   SPARKLE_ED_PUBLIC_KEY  SUPublicEDKey for verifying updates
-#   SPARKLE_FEED_URL       SUFeedURL (default: the latest GitHub release's appcast.xml)
+#   SPARKLE_FEED_URL       SUFeedURL (default: https://sluice.top/downloads/appcast.xml)
+#   LICENSE_PUBLIC_KEY     base64 Ed25519 key the app verifies licenses with
+#                          (GET https://sluice.top/api/v1/license/public-key). Empty = no license checks.
+#   SLUICE_API_URL         account API (default: https://sluice.top/api)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -30,7 +33,7 @@ if [[ $network_extension == 1 ]]; then
 fi
 export SLUICE_BUILD_EXTENSION=$network_extension
 export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
-feed=${SPARKLE_FEED_URL:-https://github.com/qingyanzh/Sluice/releases/latest/download/appcast.xml}
+feed=${SPARKLE_FEED_URL:-https://sluice.top/downloads/appcast.xml}
 
 if [[ ${UNIVERSAL:-0} == 1 ]]; then build_arch=universal; fi
 case $build_arch in
@@ -96,6 +99,10 @@ cp -R apps/macos/Localization/en.lproj apps/macos/Localization/zh-Hans.lproj "$a
 cp apps/macos/Icon/SluiceMenuBarIcon.png "$app/Contents/Resources/SluiceMenuBarIcon.png"
 public_key=""
 [[ -n ${SPARKLE_ED_PUBLIC_KEY:-} ]] && public_key="<key>SUPublicEDKey</key><string>$SPARKLE_ED_PUBLIC_KEY</string>"
+license_key=""
+[[ -n ${LICENSE_PUBLIC_KEY:-} ]] && license_key="<key>SluiceLicensePublicKey</key><string>$LICENSE_PUBLIC_KEY</string>"
+[[ -z ${LICENSE_PUBLIC_KEY:-} ]] && echo "warning: LICENSE_PUBLIC_KEY is not set; this build does not check licenses" >&2
+api_url=${SLUICE_API_URL:-https://sluice.top/api}
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -117,6 +124,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>SUEnableAutomaticChecks</key><true/>
   <key>SUScheduledCheckInterval</key><integer>86400</integer>
   $public_key
+  $license_key
+  <key>SluiceAPIURL</key><string>$api_url</string>
 </dict>
 </plist>
 PLIST

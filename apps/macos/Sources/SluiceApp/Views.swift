@@ -1076,6 +1076,9 @@ struct OverviewView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.sectionGap) {
+                    SettingsGroup(title: "账户与授权") {
+                        AccountSettingsCard()
+                    }.entrance(0)
                     SettingsGroup(title: "网络接管") {
                         FeatureCard(icon: "network", title: "系统代理",
                                     detail: "接管遵循系统代理设置的应用，适合日常使用",

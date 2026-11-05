@@ -18,6 +18,13 @@ services:
       SERVER_SECRET: ${SERVER_SECRET:?set SERVER_SECRET in deploy/.env}
       SMTP_URL: ${SMTP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-Sluice <no-reply@sluice.app>}
+      LICENSE_SIGNING_KEY: ${LICENSE_SIGNING_KEY:?set LICENSE_SIGNING_KEY in deploy/.env}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      PAYMENT_INSTRUCTIONS: ${PAYMENT_INSTRUCTIONS:-}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}
+      CODES_PER_IP_HOUR: ${CODES_PER_IP_HOUR:-10}
+      TRIAL_DAYS: ${TRIAL_DAYS:-14}
     volumes:
       - accounts:/data
     healthcheck:

@@ -28,6 +28,44 @@ pub struct Config {
     pub web_session_ttl: i64,
     /// Set the cookie's Secure flag (off only for plain-HTTP development).
     pub secure_cookie: bool,
+    /// Code requests one client IP may make an hour (the gateway sets X-Forwarded-For).
+    pub codes_per_ip_hour: usize,
+    /// How long the free trial lasts.
+    pub trial_seconds: i64,
+    /// Signs license tokens the app verifies offline.
+    pub license_key: ed25519_dalek::SigningKey,
+    /// Addresses that may use the admin API.
+    pub admin_emails: Vec<String>,
+    /// Cloudflare Turnstile on code requests, when configured.
+    pub turnstile: Option<Turnstile>,
+    /// Shown with a new order: how to pay.
+    pub payment_note: String,
+}
+
+#[derive(Clone)]
+pub struct Turnstile {
+    pub site_key: String,
+    pub secret: String,
+    pub verify_url: String,
+}
+
+impl Config {
+    /// Settings for tests: a fixed secret, a fixed license key and one admin.
+    pub fn test() -> Config {
+        Config {
+            secret: b"test-secret-test-secret-test-secret!".to_vec(),
+            code_ttl: 600,
+            code_attempts: 5,
+            web_session_ttl: 86400,
+            secure_cookie: false,
+            codes_per_ip_hour: 10,
+            trial_seconds: 14 * 86400,
+            license_key: ed25519_dalek::SigningKey::from_bytes(&[7; 32]),
+            admin_emails: vec!["admin@example.com".into()],
+            turnstile: None,
+            payment_note: String::new(),
+        }
+    }
 }
 
 impl Config {
@@ -40,12 +78,37 @@ impl Config {
             anyhow::ensure!(secret.len() >= 32, "SERVER_SECRET must be at least 32 characters");
             secret.into_bytes()
         };
+        let license_key = match crate::env("LICENSE_SIGNING_KEY", "") {
+            k if k.is_empty() => {
+                tracing::warn!("LICENSE_SIGNING_KEY is not set: using a random key, so issued licenses stop verifying at restart");
+                ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng)
+            }
+            k => {
+                use base64::Engine;
+                let bytes = base64::engine::general_purpose::STANDARD.decode(k.trim())?;
+                let seed: [u8; 32] = bytes.try_into().map_err(|_| anyhow::anyhow!("LICENSE_SIGNING_KEY must be 32 bytes, base64"))?;
+                ed25519_dalek::SigningKey::from_bytes(&seed)
+            }
+        };
+        let site_key = crate::env("TURNSTILE_SITE_KEY", "");
+        let turnstile_secret = crate::env("TURNSTILE_SECRET", "");
+        let turnstile = (!site_key.is_empty() && !turnstile_secret.is_empty()).then(|| Turnstile {
+            site_key,
+            secret: turnstile_secret,
+            verify_url: crate::env("TURNSTILE_VERIFY_URL", "https://challenges.cloudflare.com/turnstile/v0/siteverify"),
+        });
         Ok(Config {
             secret,
             code_ttl: 600,
             code_attempts: 5,
             web_session_ttl: 30 * 86400,
             secure_cookie: crate::env("COOKIE_SECURE", "1") != "0",
+            codes_per_ip_hour: crate::env("CODES_PER_IP_HOUR", "10").parse().unwrap_or(10),
+            trial_seconds: crate::env("TRIAL_DAYS", "14").parse::<i64>().unwrap_or(14) * 86400,
+            license_key,
+            admin_emails: crate::env("ADMIN_EMAILS", "").split(',').map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()).collect(),
+            turnstile,
+            payment_note: crate::env("PAYMENT_INSTRUCTIONS", ""),
         })
     }
 }
@@ -70,6 +133,9 @@ pub fn router(service: AppState) -> Router {
         .route("/v1/account", get(account).delete(delete_account))
         .route("/v1/account/key/rotate", post(rotate_key))
         .route("/v1/account/devices/{id}", delete(revoke_device))
+        .route("/v1/config", get(public_config))
+        .merge(crate::billing::routes())
+        .merge(crate::admin::routes())
         .fallback(|headers: HeaderMap| async move { ApiError::new(StatusCode::NOT_FOUND, "not_found", lang(&headers)) })
         .with_state(service)
 }
@@ -96,10 +162,10 @@ pub struct ApiError {
 }
 
 impl ApiError {
-    fn new(status: StatusCode, code: &'static str, lang: Lang) -> Self {
+    pub(crate) fn new(status: StatusCode, code: &'static str, lang: Lang) -> Self {
         ApiError { status, code, lang, retry_after: None }
     }
-    fn internal(lang: Lang, e: impl std::fmt::Display) -> Self {
+    pub(crate) fn internal(lang: Lang, e: impl std::fmt::Display) -> Self {
         tracing::error!("internal error: {e}");
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "server_error", lang)
     }
@@ -121,6 +187,14 @@ fn message(code: &str, lang: Lang) -> &'static str {
         "bad_request" => ("请求格式不正确", "The request is malformed"),
         "confirm_mismatch" => ("输入的邮箱与账户不一致", "The email you typed does not match the account"),
         "not_found" => ("找不到这个资源", "Not found"),
+        "account_disabled" => ("这个账户已被停用，请联系支持", "This account is disabled; contact support"),
+        "seats_full" => ("授权的设备数已用完，请先在其他设备上反激活，或升级方案", "Every device seat is in use; deactivate another Mac or upgrade your plan"),
+        "seats_invalid" => ("请选择 1 到 3 台设备的方案", "Choose a plan for 1 to 3 devices"),
+        "order_state" => ("这个订单的状态不允许此操作", "The order's status does not allow this"),
+        "too_many_orders" => ("待支付的订单太多，请先取消不需要的订单", "Too many unpaid orders; cancel the ones you don't need"),
+        "device_only" => ("只能在应用中进行此操作", "This can only be done from the app"),
+        "forbidden" => ("没有权限进行此操作", "You don't have permission for this"),
+        "human_check" => ("人机验证未通过，请重试", "The human check failed; try again"),
         _ => ("服务暂时不可用，请稍后再试", "The service is unavailable; try again later"),
     };
     if lang == Lang::Zh { zh } else { en }
@@ -136,17 +210,17 @@ impl IntoResponse for ApiError {
     }
 }
 
-type ApiResult = Result<Response, ApiError>;
+pub(crate) type ApiResult = Result<Response, ApiError>;
 
-fn lang(headers: &HeaderMap) -> Lang {
+pub(crate) fn lang(headers: &HeaderMap) -> Lang {
     Lang::from_accept_language(headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()))
 }
 
-fn parse<T: DeserializeOwned>(body: &Bytes, lang: Lang) -> Result<T, ApiError> {
+pub(crate) fn parse<T: DeserializeOwned>(body: &Bytes, lang: Lang) -> Result<T, ApiError> {
     serde_json::from_slice(body).map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad_request", lang))
 }
 
-fn normalize_email(raw: &str, lang: Lang) -> Result<String, ApiError> {
+pub(crate) fn normalize_email(raw: &str, lang: Lang) -> Result<String, ApiError> {
     let email = raw.trim().to_lowercase();
     let valid = email.len() <= 254
         && email.split_once('@').is_some_and(|(local, domain)| {
@@ -197,7 +271,7 @@ impl Service {
     }
 
     /// The session behind a bearer token or the session cookie, and its token MAC.
-    fn session(&self, headers: &HeaderMap, lang: Lang) -> Result<(crate::store::Session, String), ApiError> {
+    pub(crate) fn session(&self, headers: &HeaderMap, lang: Lang) -> Result<(crate::store::Session, String), ApiError> {
         let token = bearer(headers).or_else(|| cookie(headers, COOKIE)).ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", lang))?;
         let mac = self.token_mac(&token);
         let session = self.store.touch_session(&mac, crate::now(), self.config.web_session_ttl)
@@ -206,10 +280,43 @@ impl Service {
         Ok((session, mac))
     }
 
+    /// The signed-in account; a disabled one counts as signed out.
+    pub(crate) fn signed_in(&self, headers: &HeaderMap, lang: Lang) -> Result<(crate::store::Session, crate::store::Account), ApiError> {
+        let (session, _) = self.session(headers, lang)?;
+        let account = self.store.account_by_id(session.account_id).map_err(|e| ApiError::internal(lang, e))?
+            .filter(|a| !a.disabled)
+            .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", lang))?;
+        Ok((session, account))
+    }
+
+    /// Limits code requests per client IP, and runs the human check when one is configured.
+    async fn guard_codes(&self, headers: &HeaderMap, captcha: Option<&str>, lang: Lang) -> Result<(), ApiError> {
+        let ip = client_ip(headers);
+        if let Some(ip) = &ip {
+            self.limits.check(&format!("code-ip:{ip}"), self.config.codes_per_ip_hour, Duration::from_secs(3600))
+                .map_err(|w| ApiError::rate_limited(lang, w))?;
+        }
+        let Some(t) = &self.config.turnstile else { return Ok(()) };
+        let failed = || ApiError::new(StatusCode::BAD_REQUEST, "human_check", lang);
+        let response = captcha.filter(|c| !c.is_empty() && c.len() <= 2048).ok_or_else(failed)?;
+        let mut form = vec![("secret", t.secret.as_str()), ("response", response)];
+        if let Some(ip) = &ip { form.push(("remoteip", ip.as_str())); }
+        let reply = reqwest::Client::new().post(&t.verify_url).timeout(Duration::from_secs(10)).form(&form).send().await
+            .map_err(|e| ApiError::internal(lang, e))?;
+        let body: Value = reply.json().await.map_err(|e| ApiError::internal(lang, e))?;
+        if body["success"].as_bool() == Some(true) { Ok(()) } else { Err(failed()) }
+    }
+
     fn session_cookie(&self, token: &str, max_age: i64) -> HeaderValue {
         let secure = if self.config.secure_cookie { "; Secure" } else { "" };
         HeaderValue::from_str(&format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}")).expect("cookie header")
     }
+}
+
+/// The client address the gateway put in X-Forwarded-For (its last entry).
+fn client_ip(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get("x-forwarded-for")?.to_str().ok()?;
+    value.rsplit(',').next().map(|ip| ip.trim().to_string()).filter(|ip| !ip.is_empty())
 }
 
 fn bearer(headers: &HeaderMap) -> Option<String> {
@@ -253,7 +360,15 @@ pub fn iso(secs: i64) -> String {
 // ---------- handlers ----------
 
 #[derive(Deserialize)]
-struct EmailBody { email: String }
+struct EmailBody {
+    email: String,
+    /// The Turnstile response, when the human check is on.
+    #[serde(default)] captcha: Option<String>,
+}
+
+async fn public_config(State(s): State<AppState>) -> Json<Value> {
+    Json(json!({ "turnstile_site_key": s.config.turnstile.as_ref().map(|t| t.site_key.clone()) }))
+}
 
 #[derive(Deserialize)]
 struct CodeBody { email: String, code: String }
@@ -280,6 +395,7 @@ async fn signup_start(State(s): State<AppState>, headers: HeaderMap, body: Bytes
     if s.store.account(&email).map_err(|e| ApiError::internal(lang, e))?.is_some() {
         return Err(ApiError::new(StatusCode::CONFLICT, "email_taken", lang));
     }
+    s.guard_codes(&headers, req.captcha.as_deref(), lang).await?;
     s.limit_codes(&email, "signup", lang)?;
     s.issue_code(&email, "signup", lang).await?;
     Ok(Json(json!({ "sent": true, "expires_in": s.config.code_ttl })).into_response())
@@ -298,6 +414,7 @@ async fn signup_verify(State(s): State<AppState>, headers: HeaderMap, body: Byte
     let hash = hash_key(normalized.clone(), lang).await?;
     let account = s.store.create_account(&email, &hash, &normalized[12..], crate::now())
         .map_err(|e| ApiError::internal(lang, e))?;
+    s.store.ensure_license(account.id, crate::now(), s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
     if let Err(e) = s.mailer.send(&email, Notice::KeyIssued, lang).await {
         tracing::warn!("welcome mail failed: {e:#}");
     }
@@ -308,6 +425,7 @@ async fn recover_start(State(s): State<AppState>, headers: HeaderMap, body: Byte
     let lang = lang(&headers);
     let req: EmailBody = parse(&body, lang)?;
     let email = normalize_email(&req.email, lang)?;
+    s.guard_codes(&headers, req.captcha.as_deref(), lang).await?;
     s.limit_codes(&email, "recover", lang)?;
     // The same answer whether or not the address is registered.
     if s.store.account(&email).map_err(|e| ApiError::internal(lang, e))?.is_some() {
@@ -352,6 +470,9 @@ async fn sign_in(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> 
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "credentials_invalid", lang));
     };
     s.limits.reset(&limit_key);
+    if account.disabled {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled", lang));
+    }
 
     let now = crate::now();
     let token = crypto::new_token();
@@ -365,6 +486,13 @@ async fn sign_in(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> 
             }
             let model: String = device.model.chars().take(80).collect();
             let os: String = device.os.chars().take(80).collect();
+            // A Mac new to the account takes a seat of its license.
+            if !s.store.has_device(account.id, &id).map_err(|e| ApiError::internal(lang, e))? {
+                let license = s.store.ensure_license(account.id, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
+                if s.store.device_count(account.id).map_err(|e| ApiError::internal(lang, e))? >= license.seats {
+                    return Err(ApiError::new(StatusCode::FORBIDDEN, "seats_full", lang));
+                }
+            }
             let new = s.store.upsert_device(account.id, &id, &name, &model, &os, now).map_err(|e| ApiError::internal(lang, e))?;
             // Device tokens last until revoked or the key changes.
             s.store.create_session(&mac, account.id, Some(&id), now, now + 10 * 365 * 86400).map_err(|e| ApiError::internal(lang, e))?;
@@ -396,9 +524,8 @@ async fn sign_out(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
 
 async fn account(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
     let lang = lang(&headers);
-    let (session, _) = s.session(&headers, lang)?;
-    let account = s.store.account_by_id(session.account_id).map_err(|e| ApiError::internal(lang, e))?
-        .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", lang))?;
+    let (_, account) = s.signed_in(&headers, lang)?;
+    let license = crate::billing::license_json(&s, account.id, lang)?;
     let devices: Vec<Value> = s.store.devices(account.id, crate::now()).map_err(|e| ApiError::internal(lang, e))?
         .into_iter()
         .map(|d| json!({ "id": d.id, "name": d.name, "kind": d.kind, "last": iso(d.last) }))
@@ -409,6 +536,8 @@ async fn account(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
         "plan": account.plan,
         "key": { "tail": account.key_tail, "issued": iso(account.key_issued) },
         "devices": devices,
+        "license": license,
+        "admin": s.config.admin_emails.contains(&account.email),
     })).into_response())
 }
 

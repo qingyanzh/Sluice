@@ -30,6 +30,8 @@ pub enum Notice {
     KeyRecovered,
     NewDevice { name: String },
     AccountDeleted,
+    /// A paid license took effect; `until` is a date like 2027-11-05.
+    LicensePaid { seats: i64, until: String },
 }
 
 impl Notice {
@@ -69,6 +71,11 @@ impl Notice {
                     ("Your Sluice account key changed".into(), format!("{how}. The old key no longer works; sign in again on each Mac with the new one.{footer}"))
                 }
             }
+            Notice::LicensePaid { seats, until } => if zh {
+                ("Sluice 授权已生效".into(), format!("感谢购买！你的 Sluice 授权可用于 {seats} 台设备，有效期至 {until}。\n— Sluice"))
+            } else {
+                ("Your Sluice license is active".into(), format!("Thank you! Your Sluice license covers {seats} Mac(s) and is valid until {until}.\n— Sluice"))
+            },
             Notice::AccountDeleted => if zh {
                 ("Sluice 账户已删除".into(), "你的 Sluice 账户和相关数据已删除，账户密钥随之失效。\n\n如果这不是你本人的操作，请回复这封邮件联系我们。\n— Sluice".into())
             } else {

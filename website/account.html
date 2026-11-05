@@ -6,9 +6,9 @@
   <title>我的账户 · Sluice</title>
   <meta name="sluice-api" content="">
   <link rel="icon" href="assets/favicon.png">
-  <link rel="stylesheet" href="assets/site.css?v=5">
-  <script src="assets/i18n.js?v=5" defer></script>
-  <script src="assets/site.js?v=5" defer></script>
+  <link rel="stylesheet" href="assets/site.css?v=6">
+  <script src="assets/i18n.js?v=6" defer></script>
+  <script src="assets/site.js?v=6" defer></script>
 </head>
 <body data-page="account" data-auth data-title="title.account">
   <header class="site-header">
@@ -29,7 +29,8 @@
   <main class="auth" style="padding-top:48px">
     <div class="wrap" style="max-width:880px">
       <h1 style="font-size:30px;margin:0 0 6px" data-i18n="account.title">我的账户</h1>
-      <p style="color:var(--ink2);margin:0 0 24px" data-i18n="account.sub">管理账户密钥和已登录的设备。</p>
+      <p style="color:var(--ink2);margin:0 0 24px" data-i18n="account.sub">管理授权、账户密钥和已登录的设备。</p>
+      <p data-admin-link hidden style="margin:-12px 0 20px"><a href="admin.html" data-i18n="account.admin">打开管理后台 →</a></p>
       <div data-alert aria-live="polite"></div>
       <div class="account-grid">
         <section class="panel">
@@ -56,6 +57,25 @@
             </div>
           </div>
         </section>
+        <section class="panel full" id="license">
+          <h2 data-i18n="lic.title">授权</h2>
+          <div class="license-head">
+            <span class="badge" data-lic-badge>—</span>
+            <b data-lic-summary>—</b>
+          </div>
+          <div class="usage"><div class="bar"><span data-lic-bar style="width:0"></span></div><small data-lic-days></small></div>
+          <h3 class="sub" data-i18n="lic.buyTitle">购买或续费</h3>
+          <div class="plan-pick" data-plans>
+            <label><input type="radio" name="seats" value="1"><span><b data-i18n="price.one">1 台设备</b><small>¥60 / 年</small></span></label>
+            <label><input type="radio" name="seats" value="2" checked><span><b data-i18n="price.two">2 台设备</b><small>¥90 / 年</small></span></label>
+            <label><input type="radio" name="seats" value="3"><span><b data-i18n="price.three">3 台设备</b><small>¥120 / 年</small></span></label>
+          </div>
+          <p style="color:var(--ink2);font-size:14px;margin:12px 0" data-i18n="lic.buyText">在有效期内续费，新的一年从当前到期日顺延。付款确认后授权立即生效，并会发邮件通知你。</p>
+          <button class="btn btn-primary" type="button" data-buy data-i18n="lic.buy">创建订单</button>
+          <div class="pay-note" data-pay-note hidden></div>
+          <h3 class="sub" data-i18n="lic.orders">订单</h3>
+          <div class="table-wrap"><table class="table" data-my-orders></table></div>
+        </section>
         <section class="panel full">
           <h2 data-i18n="account.devices">已登录的设备</h2>
           <ul class="devices" data-devices></ul>
@@ -75,7 +95,7 @@
         <section class="panel full">
           <h2 data-i18n="account.app">在 Sluice 中登录</h2>
           <ol class="steps">
-            <li><div><b data-i18n="account.a1">打开 Sluice 的「设置 › 账户」</b><span data-i18n="account.a1t">应用中的账户入口会在下一版本加入。</span></div></li>
+            <li><div><b data-i18n="account.a1">打开 Sluice 的「设置 › 账户」</b><span data-i18n="account.a1t">每台登录的 Mac 占用一个授权名额；在应用中反激活即可释放。</span></div></li>
             <li><div><b data-i18n="account.a2">输入邮箱与账户密钥</b><span data-i18n="account.a2t">与网页登录使用同一把密钥。</span></div></li>
           </ol>
         </section>

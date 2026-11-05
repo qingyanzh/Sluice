@@ -1,0 +1,505 @@
+import AppKit
+import CryptoKit
+import Foundation
+import IOKit
+import Security
+import SwiftUI
+
+/// The Sluice account on this Mac and its license.
+///
+/// Signing in registers this Mac as a device (it takes one of the license's seats) and keeps
+/// a device token in the Keychain. The server answers GET /v1/license with an Ed25519-signed
+/// token naming this Mac; the app checks it against the public key in Info.plist
+/// (`SluiceLicensePublicKey`), so it keeps working offline until the token's `valid_until`
+/// (at most seven days after the last sync). Deactivating frees the seat.
+///
+/// Builds without a public key (development, tests) don't check licenses at all.
+@MainActor
+final class LicenseManager: ObservableObject {
+    static let shared = LicenseManager()
+
+    struct Claims: Codable, Equatable {
+        let v: Int
+        let email: String
+        let device: String
+        let kind: String
+        let seats: Int
+        let expires: Int64
+        let issued: Int64
+        let validUntil: Int64
+
+        enum CodingKeys: String, CodingKey {
+            case v, email, device, kind, seats, expires, issued
+            case validUntil = "valid_until"
+        }
+    }
+
+    enum Status: Equatable {
+        /// This build doesn't check licenses.
+        case unchecked
+        case signedOut
+        case trial(Claims)
+        case active(Claims)
+        case expired(Claims)
+        /// Signed in, but the license hasn't synced for too long.
+        case stale(Claims)
+    }
+
+    @Published private(set) var status: Status = .signedOut
+    @Published private(set) var used: Int?
+    @Published private(set) var lastSync: Date?
+    @Published private(set) var syncing = false
+    @Published var syncError: String?
+
+    /// Called when the license stops allowing use while the proxy may be on.
+    var onLapse: (() -> Void)?
+
+    let apiBase: URL
+    let website: URL
+    private let publicKey: Curve25519.Signing.PublicKey?
+    private let defaults = UserDefaults.standard
+    private var timer: Timer?
+
+    private init() {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let base = (info["SluiceAPIURL"] as? String).flatMap(URL.init(string:)) ?? URL(string: "https://sluice.top/api")!
+        apiBase = base
+        website = (info["SluiceWebsiteURL"] as? String).flatMap(URL.init(string:)) ?? URL(string: "https://sluice.top")!
+        publicKey = (info["SluiceLicensePublicKey"] as? String)
+            .flatMap { Data(base64Encoded: $0.trimmingCharacters(in: .whitespaces)) }
+            .flatMap { try? Curve25519.Signing.PublicKey(rawRepresentation: $0) }
+        if let t = defaults.object(forKey: "license.lastSync") as? Date { lastSync = t }
+        used = defaults.object(forKey: "license.used") as? Int
+        recompute()
+    }
+
+    var isChecked: Bool { publicKey != nil }
+    var isSignedIn: Bool { Keychain.read(Self.tokenAccount) != nil }
+
+    /// Whether the proxy may be turned on.
+    var allowsUse: Bool {
+        switch status {
+        case .unchecked, .trial, .active: true
+        case .signedOut, .expired, .stale: false
+        }
+    }
+
+    var claims: Claims? {
+        switch status {
+        case .trial(let c), .active(let c), .expired(let c), .stale(let c): c
+        case .unchecked, .signedOut: nil
+        }
+    }
+
+    /// Starts the daily sync. Call once at launch.
+    func start() {
+        guard isChecked else { return }
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in
+            Task { @MainActor in await LicenseManager.shared.refresh() }
+        }
+        // Re-evaluate expiry each minute without the network.
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
+            Task { @MainActor in LicenseManager.shared.recompute() }
+        }
+        Task { await refresh() }
+    }
+
+    // MARK: device identity
+
+    /// Stable across reinstalls: derived from the hardware UUID, never sent in the clear.
+    nonisolated static let deviceID: String = {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+        defer { IOObjectRelease(service) }
+        let uuid = IORegistryEntryCreateCFProperty(service, "IOPlatformUUID" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? String
+        let seed = uuid ?? {
+            if let saved = UserDefaults.standard.string(forKey: "license.deviceSeed") { return saved }
+            let fresh = UUID().uuidString
+            UserDefaults.standard.set(fresh, forKey: "license.deviceSeed")
+            return fresh
+        }()
+        let digest = SHA256.hash(data: Data("sluice-device:\(seed)".utf8))
+        return "mac-" + digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+    }()
+
+    static var deviceName: String { Host.current().localizedName ?? "Mac" }
+
+    static var deviceModel: String {
+        var size = 0
+        sysctlbyname("hw.model", nil, &size, nil, 0)
+        var buffer = [CChar](repeating: 0, count: max(size, 1))
+        sysctlbyname("hw.model", &buffer, &size, nil, 0)
+        return String(cString: buffer)
+    }
+
+    // MARK: actions
+
+    func signIn(email: String, key: String) async throws {
+        let body: [String: Any] = [
+            "email": email.trimmingCharacters(in: .whitespacesAndNewlines),
+            "key": key.trimmingCharacters(in: .whitespacesAndNewlines),
+            "device": [
+                "id": Self.deviceID, "name": Self.deviceName, "model": Self.deviceModel,
+                "os": "macOS " + ProcessInfo.processInfo.operatingSystemVersionString,
+            ],
+        ]
+        let reply = try await request("POST", "/v1/auth/session", body: body, token: nil)
+        guard let token = reply["token"] as? String else { throw LicenseError.message(L("服务暂时不可用，请稍后再试")) }
+        Keychain.write(Self.tokenAccount, token)
+        await refresh()
+        if let syncError { throw LicenseError.message(syncError) }
+    }
+
+    /// Frees this Mac's seat and forgets the account here.
+    func deactivate() async throws {
+        if let token = Keychain.read(Self.tokenAccount) {
+            do {
+                _ = try await request("POST", "/v1/license/deactivate", body: nil, token: token)
+            } catch LicenseError.unauthorized {
+                // Already removed elsewhere.
+            }
+        }
+        clear()
+    }
+
+    func refresh() async {
+        guard isChecked, let token = Keychain.read(Self.tokenAccount) else { recompute(); return }
+        syncing = true
+        defer { syncing = false }
+        do {
+            let reply = try await request("GET", "/v1/license", body: nil, token: token)
+            guard let signed = reply["token"] as? String, verify(signed) != nil else {
+                throw LicenseError.message(L("授权信息无法验证，请稍后再试"))
+            }
+            defaults.set(signed, forKey: "license.token")
+            used = reply["used"] as? Int
+            defaults.set(used, forKey: "license.used")
+            lastSync = Date()
+            defaults.set(lastSync, forKey: "license.lastSync")
+            syncError = nil
+        } catch LicenseError.unauthorized {
+            // The Mac was deactivated from the website, or the key changed.
+            clear()
+            syncError = L("这台 Mac 已退出登录，请重新登录")
+        } catch {
+            syncError = (error as? LicenseError)?.text ?? L("无法连接授权服务器，将在稍后重试")
+        }
+        recompute()
+    }
+
+    func recompute() {
+        let before = allowsUse
+        status = computeStatus(now: Date())
+        if before && !allowsUse { onLapse?() }
+    }
+
+    private func clear() {
+        Keychain.delete(Self.tokenAccount)
+        defaults.removeObject(forKey: "license.token")
+        defaults.removeObject(forKey: "license.used")
+        used = nil
+        recompute()
+    }
+
+    // MARK: verification
+
+    func computeStatus(now: Date) -> Status {
+        guard isChecked else { return .unchecked }
+        guard isSignedIn, let token = defaults.string(forKey: "license.token"), let c = verify(token) else { return .signedOut }
+        let t = Int64(now.timeIntervalSince1970)
+        if c.expires < t { return .expired(c) }
+        if c.validUntil < t { return .stale(c) }
+        return c.kind == "paid" ? .active(c) : .trial(c)
+    }
+
+    /// The claims of a token signed by the license key for this Mac, or nil.
+    func verify(_ token: String) -> Claims? {
+        guard let publicKey else { return nil }
+        return Self.verify(token, key: publicKey, device: Self.deviceID)
+    }
+
+    nonisolated static func verify(_ token: String, key: Curve25519.Signing.PublicKey, device: String) -> Claims? {
+        let parts = token.split(separator: ".")
+        guard parts.count == 2, let payload = base64URL(parts[0]), let signature = base64URL(parts[1]),
+              key.isValidSignature(signature, for: payload),
+              let claims = try? JSONDecoder().decode(Claims.self, from: payload),
+              claims.v == 1, claims.device == device else { return nil }
+        return claims
+    }
+
+    nonisolated static func base64URL<S: StringProtocol>(_ s: S) -> Data? {
+        var text = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while text.count % 4 != 0 { text += "=" }
+        return Data(base64Encoded: text)
+    }
+
+    // MARK: network
+
+    enum LicenseError: Error {
+        case unauthorized
+        case message(String)
+        var text: String {
+            switch self {
+            case .unauthorized: L("登录已过期，请重新登录")
+            case .message(let m): m
+            }
+        }
+    }
+
+    private static let tokenAccount = "device-token"
+
+    private func request(_ method: String, _ path: String, body: [String: Any]?, token: String?) async throws -> [String: Any] {
+        var req = URLRequest(url: apiBase.appendingPathComponent(String(path.dropFirst())), timeoutInterval: 20)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(Localization.isEnglish ? "en" : "zh-CN", forHTTPHeaderField: "Accept-Language")
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let body { req.httpBody = try JSONSerialization.data(withJSONObject: body) }
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: req)
+        } catch {
+            throw LicenseError.message(L("无法连接授权服务器，请检查网络"))
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        if status == 401, token != nil { throw LicenseError.unauthorized }
+        guard (200..<300).contains(status) else {
+            throw LicenseError.message(json["message"] as? String ?? L("服务暂时不可用，请稍后再试"))
+        }
+        return json
+    }
+
+    // MARK: prompting
+
+    /// Explains why the proxy can't start and offers to sign in or buy.
+    func explainBlocked() {
+        let alert = NSAlert()
+        switch status {
+        case .expired:
+            alert.messageText = L("授权已到期")
+            alert.informativeText = L("续费后即可继续使用代理功能。订阅、规则和配置都会保留。")
+        case .stale:
+            alert.messageText = L("需要同步授权")
+            alert.informativeText = L("这台 Mac 已超过 7 天未连接授权服务器。连接网络后会自动同步。")
+        default:
+            alert.messageText = L("登录以开始使用")
+            alert.informativeText = L("注册 Sluice 账户即可免费试用 14 天，无需付款信息。")
+        }
+        alert.addButton(withTitle: isSignedIn ? L("续费…") : L("登录…"))
+        alert.addButton(withTitle: L("取消"))
+        if !isSignedIn { alert.addButton(withTitle: L("注册账户")) }
+        NSApp.activate(ignoringOtherApps: true)
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            if isSignedIn { NSWorkspace.shared.open(website.appendingPathComponent("account.html")) } else { AccountWindow.show() }
+        case .alertThirdButtonReturn:
+            NSWorkspace.shared.open(website.appendingPathComponent("signup.html"))
+        default:
+            break
+        }
+        if case .stale = status { Task { await refresh() } }
+    }
+}
+
+/// The device token, in the login Keychain.
+enum Keychain {
+    private static let service = "top.sluice.account"
+
+    static func read(_ account: String) -> String? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                    kSecAttrAccount as String: account, kSecReturnData as String: true]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func write(_ account: String, _ value: String) {
+        delete(account)
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                    kSecAttrAccount as String: account, kSecValueData as String: Data(value.utf8),
+                                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        SecItemAdd(query as CFDictionary, nil)
+    }
+
+    static func delete(_ account: String) {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                    kSecAttrAccount as String: account]
+        SecItemDelete(query as CFDictionary)
+    }
+}
+
+// MARK: - settings
+
+struct AccountSettingsCard: View {
+    @ObservedObject private var license = LicenseManager.shared
+    @State private var signingIn = false
+    @State private var confirmDeactivate = false
+    @State private var working = false
+    @State private var actionError: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            switch license.status {
+            case .unchecked:
+                SettingsRow(icon: "person.crop.circle", title: "账户与授权", detail: "此构建未启用授权验证") { EmptyView() }
+            case .signedOut:
+                SettingsRow(icon: "person.crop.circle", title: "登录 Sluice 账户",
+                            detail: "注册即可免费试用 14 天；每台登录的 Mac 占用一个授权名额") {
+                    HStack(spacing: 10) {
+                        Button("注册账户") { NSWorkspace.shared.open(license.website.appendingPathComponent("signup.html")) }
+                            .glassButton()
+                        Button("登录…") { signingIn = true }.glassButton(prominent: true)
+                    }
+                }
+            default:
+                signedIn
+            }
+            if let message = actionError ?? license.syncError {
+                Text(message).font(DS.caption).foregroundStyle(DS.warn)
+                    .padding(.leading, 64).padding(.trailing, 20).padding(.bottom, 14)
+            }
+        }
+        .sheet(isPresented: $signingIn) { AccountSignInView { signingIn = false } }
+        .confirmationDialog("反激活这台 Mac？", isPresented: $confirmDeactivate, titleVisibility: .visible) {
+            Button("反激活", role: .destructive) { deactivate() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("这台 Mac 会退出账户并释放一个授权名额，之后可以在另一台 Mac 上登录。系统代理和增强模式会关闭。")
+        }
+    }
+
+    @ViewBuilder private var signedIn: some View {
+        let c = license.claims
+        SettingsRow(icon: "person.crop.circle.badge.checkmark", title: c?.email ?? "Sluice", detail: statusLine) {
+            HStack(spacing: 10) {
+                StatusBadge(text: badge.0, tone: badge.1).fixedSize()
+                Button { Task { await license.refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                    .glassButton().disabled(license.syncing).help("立即同步授权")
+                Button(isLapsed ? "续费…" : "管理账户") { NSWorkspace.shared.open(license.website.appendingPathComponent("account.html")) }
+                    .glassButton(prominent: isLapsed)
+            }
+        }
+        SettingsRow(icon: "laptopcomputer", title: "此设备", detail: deviceLine) {
+            Button("反激活此设备", role: .destructive) { confirmDeactivate = true }
+                .glassButton().foregroundStyle(DS.fail).disabled(working)
+        }
+    }
+
+    private var isLapsed: Bool {
+        if case .expired = license.status { return true }
+        return false
+    }
+
+    private var badge: (String, Color) {
+        switch license.status {
+        case .trial: (L("试用中"), DS.warn)
+        case .active: (L("已授权"), DS.ok)
+        case .expired: (L("已到期"), DS.fail)
+        case .stale: (L("需要同步"), DS.warn)
+        default: ("", .secondary)
+        }
+    }
+
+    private var statusLine: String {
+        guard let c = license.claims else { return "" }
+        let date = Date(timeIntervalSince1970: TimeInterval(c.expires)).formatted(date: .abbreviated, time: .omitted)
+        let seats = license.used.map { String(format: L("已用 %lld / %lld 台设备"), $0, c.seats) } ?? String(format: L("%lld 台设备"), c.seats)
+        switch license.status {
+        case .trial: return String(format: L("免费试用至 %@"), date) + " · " + seats
+        case .expired: return String(format: L("已于 %@ 到期"), date)
+        default: return String(format: L("有效期至 %@"), date) + " · " + seats
+        }
+    }
+
+    private var deviceLine: String {
+        let sync = license.lastSync.map { String(format: L("上次同步：%@"), $0.formatted(date: .abbreviated, time: .shortened)) } ?? L("尚未同步")
+        return LicenseManager.deviceName + " · " + sync
+    }
+
+    private func deactivate() {
+        working = true
+        actionError = nil
+        Task {
+            do { try await license.deactivate() } catch { actionError = (error as? LicenseManager.LicenseError)?.text ?? error.localizedDescription }
+            working = false
+        }
+    }
+}
+
+/// Email + account key, as on the website.
+struct AccountSignInView: View {
+    var done: () -> Void
+    @State private var email = ""
+    @State private var key = ""
+    @State private var error: String?
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("登录 Sluice 账户").font(.title2.weight(.semibold))
+            Text("使用注册时获得的账户密钥登录。这台 Mac 会占用一个授权名额。")
+                .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("邮箱").font(DS.labelStrong)
+                TextField("name@example.com", text: $email).textFieldStyle(.roundedBorder).textContentType(.emailAddress)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("账户密钥").font(DS.labelStrong)
+                TextField("SLC-XXXX-XXXX-XXXX-XXXX", text: $key).textFieldStyle(.roundedBorder).font(.body.monospaced())
+            }
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle.fill").font(DS.small).foregroundStyle(DS.fail)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Button("找回密钥") { NSWorkspace.shared.open(LicenseManager.shared.website.appendingPathComponent("recover.html")) }
+                    .buttonStyle(.link)
+                Spacer()
+                Button("取消", role: .cancel) { done() }.keyboardShortcut(.cancelAction)
+                Button(busy ? "正在登录…" : "登录") { submit() }
+                    .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                    .disabled(busy || !email.contains("@") || key.filter(\.isLetter).count + key.filter(\.isNumber).count < 16)
+            }
+        }
+        .padding(24).frame(width: 420)
+    }
+
+    private func submit() {
+        busy = true
+        error = nil
+        Task {
+            do {
+                try await LicenseManager.shared.signIn(email: email, key: key)
+                done()
+            } catch {
+                self.error = (error as? LicenseManager.LicenseError)?.text ?? error.localizedDescription
+            }
+            busy = false
+        }
+    }
+}
+
+/// A standalone window for signing in when the proxy is switched on from the menu bar.
+@MainActor
+enum AccountWindow {
+    private static var window: NSWindow?
+
+    static func show() {
+        if let window { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
+        let w = NSWindow(contentViewController: NSHostingController(rootView: AccountSignInView { AccountWindow.close() }))
+        w.title = L("登录 Sluice 账户")
+        w.styleMask = [.titled, .closable]
+        w.isReleasedWhenClosed = false
+        w.center()
+        window = w
+        w.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    static func close() {
+        window?.close()
+        window = nil
+    }
+}
