@@ -530,7 +530,7 @@
     const showNote = (order, text) => {
       note.hidden = false;
       const instructions = text || T("lic.payDefault");
-      note.innerHTML = `<b>${esc(T("lic.orderMade", { id: order.id, amount: money(order.amount) }))}</b>\n${esc(instructions)}<img class="payment-qr" src="assets/payment-alipay.png" alt="支付宝收款二维码">`;
+      note.innerHTML = `<b>${esc(T("lic.orderMade", { id: order.id, amount: money(order.amount) }))}</b>\n${esc(instructions)}<img class="payment-qr" src="assets/payment-alipay.png?v=4" alt="支付宝收款二维码">`;
     };
     const load = async () => {
       let data;
