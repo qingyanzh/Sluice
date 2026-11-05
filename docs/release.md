@@ -2,14 +2,14 @@
 
 推送 `v*` tag 会触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)：
 
-1. 用 `scripts/build-dmg.sh`（`UNIVERSAL=1`）构建 arm64 + x86_64 通用版 Rust 内核与 Sluice.app，版本号取自 tag（`v1.2.3` → `CFBundleShortVersionString=1.2.3`），`CFBundleVersion` 取 workflow 的 run number（Sparkle 用它比较新旧）；
+1. 用 `scripts/build-dmg.sh`（`UNIVERSAL=1`）构建 arm64 + x86_64 通用版 Rust 内核与 Sluice.app，版本号取自 tag（`v1.2.3` → `CFBundleShortVersionString=1.2.3`），`CFBundleVersion` 取 UTC 时间戳（Sparkle 用它比较新旧）；
 2. 有证书 secrets 时用 Developer ID 签名（hardened runtime，见 `apps/macos/Entitlements/`），否则 ad-hoc 签名；
 3. 有 Apple ID secrets 时 `notarytool submit --wait` 公证并 `stapler staple`；
 4. 生成 `appcast.xml`，有 `SPARKLE_ED_PRIVATE_KEY` 时用 EdDSA 签名；
 5. 创建 GitHub Release，附上 DMG 与 appcast，release notes 自动生成，并注明签名/公证状态。
 
-tag 中带 `-`（如 `v1.0.0-beta1`）会被标为 pre-release。App 的 `SUFeedURL` 指向
-`https://github.com/qingyanzh/Sluice/releases/latest/download/appcast.xml`，`latest` 不包含 pre-release，所以测试版不会推送给用户。
+tag 中带 `-`（如 `v1.0.0-beta1`）会被标为 pre-release。App 的 `SUFeedURL` 默认指向
+`https://sluice.top/downloads/appcast.xml`；GitHub Release 附件不会自动同步到该站点，网站发布需运行 `scripts/site-release.sh` 并同步下载目录。测试版不要同步到正式更新源。
 App 每天自动检查一次更新，也可以通过应用菜单或菜单栏的「检查更新…」手动检查。
 
 所有 secrets 都是可选的：缺哪一组就跳过对应步骤，构建本身总能完成。
@@ -40,8 +40,28 @@ cd apps/macos && swift package resolve
 .build/artifacts/sparkle/Sparkle/bin/generate_keys -x sparkle_private.key   # 导出私钥
 ```
 
-公钥会写进 Info.plist 的 `SUPublicEDKey`；私钥只放进 GitHub secret，导出后删掉本地文件（钥匙串里仍有一份，妥善备份）。
+当前项目使用的 Sparkle 公钥记录在 [`resources/sparkle-public-key.txt`](../resources/sparkle-public-key.txt)，构建脚本会自动写入 Info.plist 的 `SUPublicEDKey`。如需轮换密钥，先生成新密钥并更新该文件，再重新发布应用；已经安装的旧版本仍只能验证旧公钥签名的更新。
+私钥只保存在发布机的钥匙串或受保护的 CI Secret 中。导出文件应设为 `600`，不要提交到 Git、网站服务器或安装包。服务器上的 `LICENSE_SIGNING_KEY` 是授权令牌密钥，与 Sparkle 密钥无关。
 **私钥丢失后已安装的版本将无法再验证更新**，只能让用户手动下载新版。
+
+本机发布示例：
+
+```bash
+install -d -m 700 ~/.config/sluice
+apps/macos/.build/artifacts/sparkle/Sparkle/bin/generate_keys -x ~/.config/sluice/sparkle_private.key
+chmod 600 ~/.config/sluice/sparkle_private.key
+SPARKLE_ED_KEY_FILE=~/.config/sluice/sparkle_private.key scripts/site-release.sh
+```
+
+### 当前密钥记录（2026-11-05）
+
+- Sparkle 公钥：`tJAxk0C8nykMC9auPvoBStvcz8K9nIV9bwNnuwOz+TY=`。
+- 发布机：当前 Mac，登录钥匙串账户 `ed25519`（由 Sparkle `generate_keys` 管理）。
+- 本机私钥备份：`/Users/aurora/.config/sluice/sparkle_private.key`，文件权限 `600`、父目录权限 `700`。文档只记录路径，不记录私钥内容。
+- 首次嵌入该公钥的版本：`0.1.1`，构建号 `2026110501`。此前未嵌入公钥的安装包需要用户手动下载新版，之后才能验证签名更新。
+- 该密钥用于 Sparkle 安装包签名，独立于服务器 `/root/sluice-secrets/license-signing-key.env` 中的授权签名密钥。
+
+`scripts/site-release.sh` 按环境变量 `SPARKLE_ED_PRIVATE_KEY`、文件 `SPARKLE_ED_KEY_FILE`、本机钥匙串的顺序选择签名方式。缺少密钥或签名失败时停止发布，不再生成未签名的 appcast。更新源构建号默认读取已打包应用，后续构建默认使用 UTC 时间戳，保证版本比较递增。
 
 ## 4. 在 GitHub 中配置
 
@@ -58,7 +78,7 @@ cd apps/macos && swift package resolve
 | Variable | `SPARKLE_ED_PUBLIC_KEY` | `generate_keys` 打印的公钥 |
 
 只设证书两项：签名但不公证；再加 Apple 三项：签名 + 公证；什么都不设：ad-hoc 签名，release notes 会提示用户右键打开。
-没有 `SPARKLE_ED_PUBLIC_KEY` 的构建里 Sparkle 无法验证更新，等于没有自动更新。
+`SPARKLE_ED_PUBLIC_KEY` 可以覆盖仓库公钥；未设置时使用 `resources/sparkle-public-key.txt`。GitHub Actions 仍需要单独配置私钥 Secret。
 
 ## 5. 发布新版本
 

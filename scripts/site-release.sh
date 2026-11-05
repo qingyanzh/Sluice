@@ -8,10 +8,10 @@
 #
 # Build the DMGs first with scripts/build-dmgs.sh. Environment:
 #   VERSION                     overrides the Cargo.toml version
-#   BUILD_NUMBER                CFBundleVersion of the build (default: VERSION)
+#   BUILD_NUMBER                CFBundleVersion (default: the built app's Info.plist)
 #   SITE_URL                    default https://sluice.top
-#   SPARKLE_ED_PRIVATE_KEY      EdDSA private key (base64, from Sparkle's generate_keys -x);
-#                               without it the appcast is unsigned and Sparkle rejects it
+#   SPARKLE_ED_PRIVATE_KEY      EdDSA private key (base64, from Sparkle's generate_keys -x)
+#   SPARKLE_ED_KEY_FILE         protected private key file; otherwise uses the macOS Keychain
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -30,16 +30,18 @@ done
 
 # Sparkle appcast. One feed serves every Mac, so updates use the universal DMG.
 site=${SITE_URL:-https://sluice.top}
-build=${BUILD_NUMBER:-$version}
+build=${BUILD_NUMBER:-$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" dist/Sluice.app/Contents/Info.plist)}
 update="Sluice-$version-universal.dmg"
 sign_update=$(ls apps/macos/.build/artifacts/sparkle/Sparkle/bin/sign_update 2>/dev/null || true)
-if [[ -n ${SPARKLE_ED_PRIVATE_KEY:-} && -x $sign_update ]]; then
+[[ -x $sign_update ]] || { echo "Sparkle sign_update is missing; build the app first" >&2; exit 1; }
+if [[ -n ${SPARKLE_ED_PRIVATE_KEY:-} ]]; then
   keyfile=$(mktemp); trap 'rm -f "$keyfile"' EXIT
   printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$keyfile"
   enclosure=$("$sign_update" --ed-key-file "$keyfile" "$target/$update")
+elif [[ -n ${SPARKLE_ED_KEY_FILE:-} ]]; then
+  enclosure=$("$sign_update" --ed-key-file "$SPARKLE_ED_KEY_FILE" "$target/$update")
 else
-  echo "warning: SPARKLE_ED_PRIVATE_KEY not set (or sign_update missing); appcast.xml is unsigned and the app will refuse it" >&2
-  enclosure="length=\"$(stat -f %z "$target/$update")\""
+  enclosure=$("$sign_update" "$target/$update")
 fi
 cat > "$target/appcast.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
@@ -59,9 +61,9 @@ cat > "$target/appcast.xml" <<XML
 </rss>
 XML
 
-python3 -I - "$version" "$target" <<'PY'
-import os, re, sys
-version, target = sys.argv[1], sys.argv[2]
+python3 -I - "$version" "$target" "$build" <<'PY'
+import glob, os, re, sys
+version, target, build = sys.argv[1:]
 def size(arch):
     return round(os.path.getsize(os.path.join(target, f"Sluice-{version}-{arch}.dmg")) / 1e6)
 def edit(path, fn):
@@ -81,6 +83,9 @@ def versions(text):
 edit("website/download.html", downloads)
 edit("website/index.html", versions)
 edit("website/assets/i18n.js", versions)
+for path in glob.glob("website/*.html"):
+    edit(path, lambda text: re.sub(r'(assets/(?:site\.css|site\.js|i18n\.js))\?v=[^"\s]+',
+                                  lambda m: f'{m.group(1)}?v={build}', text))
 PY
 echo "published Sluice $version (build $build) to $target, with appcast.xml:"
 cat "$target/SHA256SUMS"

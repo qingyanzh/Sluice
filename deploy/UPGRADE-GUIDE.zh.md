@@ -170,6 +170,14 @@ curl -fsSI https://sluice.top/downloads/appcast.xml | head -1   # 若已运行 s
 
 ## 8. 交付给所有者
 
+### 下单返回“付费购买暂未开放，请勿转账”时
+
+该提示可能来自生产服务器 `/etc/caddy/Caddyfile` 中独立于仓库的 `@payments_disabled` 规则：它直接拦截 `POST /api/v1/orders` 并返回 `503 payments_disabled`，请求不会到达账户服务。`GET /api/v1/plans` 正常不代表下单已开放；管理员身份也不会触发此限制。
+
+2026-11-05 已按所有者开放购买的要求移除该拦截，原配置备份为服务器 `/etc/caddy/Caddyfile.pre-purchases-20261105-171350`。仓库 `deploy/Caddyfile` 原本不包含该规则。后续部署应检查服务器实际配置，修改前备份，运行 `caddy validate --config /etc/caddy/Caddyfile`，通过后 `systemctl reload caddy`。
+
+不携带登录凭据请求 `POST /api/v1/orders` 应返回账户服务的 `401 unauthorized`，不能返回 `503 payments_disabled`。此检查不会创建订单。已登录用户再通过账户页创建待付款订单，扫码后由管理员确认收款生效。
+
 完成后向所有者报告：
 
 1. 当前部署的提交号（`git log --oneline -1`）。
