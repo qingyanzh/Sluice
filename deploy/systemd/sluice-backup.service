@@ -1,0 +1,12 @@
+[Unit]
+Description=Back up the Sluice account database
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/sluice/sluice.env
+Environment=DATABASE_PATH=/var/lib/sluice/accounts.db
+User=sluice
+Group=sluice
+StateDirectory=sluice
+# Keep 14 daily copies in /var/lib/sluice/backups.
+ExecStart=/bin/sh -c 'mkdir -p /var/lib/sluice/backups && /usr/local/bin/sluice-account backup /var/lib/sluice/backups/accounts-$(date +%%Y%%m%%d-%%H%%M%%S).db && ls -1t /var/lib/sluice/backups/accounts-*.db | tail -n +15 | xargs -r rm --'

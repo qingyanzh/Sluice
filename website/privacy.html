@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>隐私政策 · Sluice</title>
+  <link rel="icon" href="assets/favicon.png">
+  <link rel="stylesheet" href="assets/site.css?v=5">
+  <script src="assets/i18n.js?v=5" defer></script>
+  <script src="assets/site.js?v=5" defer></script>
+</head>
+<body data-page="legal" data-title="title.privacy">
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="index.html"><img src="assets/favicon.png" alt="">Sluice</a>
+      <div class="header-actions">
+        <button class="icon-btn" data-lang-toggle aria-label="切换语言">EN</button>
+        <button class="icon-btn" data-theme-toggle aria-label="切换外观">◐</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="legal">
+    <div class="wrap">
+      <!-- Before launch: confirm the operator, contact address and dates with legal counsel. -->
+      <article data-lang="zh">
+        <h1>隐私政策</h1>
+        <p class="updated">生效日期：2026 年 11 月 5 日</p>
+        <p>Sluice 是一款在你的 Mac 上本地运行的网络代理应用。本政策说明 Sluice 账户服务收集哪些信息、如何使用，以及你拥有的权利。</p>
+
+        <h2>我们不接触你的网络流量</h2>
+        <p>Sluice 应用在你的 Mac 上完成规则判定和代理连接。你访问的网站、使用的节点和订阅地址都只保存在本机，不会发送到 Sluice 的服务器。</p>
+
+        <h2>我们收集的信息</h2>
+        <ul>
+          <li><b>邮箱地址</b>：用于识别账户、发送验证码和安全通知。</li>
+          <li><b>账户密钥的哈希值</b>：我们只保存经过 argon2id 处理的哈希和末尾 4 位字符，无法还原出密钥本身。</li>
+          <li><b>会话与设备</b>：登录时间、最近使用时间；在 Sluice 应用中登录时，还有你设定的设备名称、Mac 型号和系统版本。</li>
+          <li><b>验证码</b>：以哈希形式保存，10 分钟后或使用一次后即删除。</li>
+        </ul>
+
+        <h2>我们不收集的信息</h2>
+        <ul>
+          <li>不使用第三方统计、广告或跟踪脚本，不设置除登录会话以外的 Cookie。</li>
+          <li>IP 地址只在内存中短暂用于限制请求频率，不写入数据库。</li>
+          <li>服务器日志只记录请求路径、状态和耗时，不记录邮箱、密钥、验证码或会话令牌。</li>
+        </ul>
+
+        <h2>信息的用途</h2>
+        <p>上述信息只用于提供账户服务：验证身份、保持登录、在密钥变更或新设备登录时提醒你。我们不出售、出租或与第三方共享你的信息，法律要求的情形除外。邮件通过我们选用的邮件发送服务送达，该服务只接收发送所需的收件地址和邮件内容。</p>
+
+        <h2>保存期限与删除</h2>
+        <p>账户信息在你使用账户期间保存。你可以随时在「我的账户」页删除账户，删除会立即清除账户、会话、设备记录和未使用的验证码，密钥随之失效。数据库备份会在备份周期结束后自然覆盖。</p>
+
+        <h2>安全</h2>
+        <p>所有通信通过 HTTPS 加密；会话 Cookie 设置为 HttpOnly 与 Secure；登录、验证码请求均有频率限制。请妥善保管你的账户密钥——拿到邮箱和密钥的人即可登录你的账户。</p>
+
+        <h2>你的权利</h2>
+        <p>你可以查看账户信息、签发新密钥、移除设备或删除账户。如需导出数据或有其他请求，请联系 <a href="mailto:privacy@sluice.app">privacy@sluice.app</a>。</p>
+
+        <h2>政策变更</h2>
+        <p>本政策如有重要变更，我们会在网站上公布，并通过邮件通知注册用户。</p>
+      </article>
+
+      <article data-lang="en">
+        <h1>Privacy Policy</h1>
+        <p class="updated">Effective 5 November 2026</p>
+        <p>Sluice is a network proxy app that runs locally on your Mac. This policy explains what the Sluice account service collects, how it is used, and your rights.</p>
+
+        <h2>We never see your traffic</h2>
+        <p>The Sluice app routes and proxies connections on your Mac. The sites you visit, the nodes you use and your subscription URLs stay on your Mac and are never sent to Sluice's servers.</p>
+
+        <h2>What we collect</h2>
+        <ul>
+          <li><b>Email address</b>: identifies your account and receives codes and security notices.</li>
+          <li><b>A hash of your account key</b>: we keep only an argon2id hash and the last four characters; the key cannot be recovered from them.</li>
+          <li><b>Sessions and devices</b>: sign-in and last-use times; when you sign in from the Sluice app, also the device name you set, the Mac model and macOS version.</li>
+          <li><b>Verification codes</b>: stored hashed and deleted after 10 minutes or one use.</li>
+        </ul>
+
+        <h2>What we don't collect</h2>
+        <ul>
+          <li>No third-party analytics, advertising or tracking scripts, and no cookies other than the sign-in session.</li>
+          <li>IP addresses are held briefly in memory for rate limiting and never written to the database.</li>
+          <li>Server logs record paths, status codes and timings, never email addresses, keys, codes or session tokens.</li>
+        </ul>
+
+        <h2>How we use it</h2>
+        <p>Only to run your account: to verify you, keep you signed in, and alert you when your key changes or a new device signs in. We do not sell, rent or share your information, except where the law requires it. Mail is delivered through our email provider, which receives only the recipient and the message.</p>
+
+        <h2>Retention and deletion</h2>
+        <p>Your account information is kept while you use the account. You can delete the account at any time on the My account page; this immediately removes the account, its sessions, devices and unused codes, and the key stops working. Database backups roll over at the end of their cycle.</p>
+
+        <h2>Security</h2>
+        <p>All traffic uses HTTPS; the session cookie is HttpOnly and Secure; sign-in and code requests are rate limited. Keep your account key safe — anyone with your email and key can sign in.</p>
+
+        <h2>Your rights</h2>
+        <p>You can view your account, issue a new key, remove devices or delete the account. For a data export or any other request, write to <a href="mailto:privacy@sluice.app">privacy@sluice.app</a>.</p>
+
+        <h2>Changes</h2>
+        <p>We announce significant changes on this site and email registered users.</p>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <span>© 2026 Sluice</span>
+      <nav>
+        <a href="index.html" data-i18n="nav.home">首页</a>
+        <a href="terms.html" data-i18n="nav.terms">服务条款</a>
+        <a href="privacy.html" data-i18n="nav.privacy">隐私政策</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

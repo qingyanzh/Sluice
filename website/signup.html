@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>注册 Sluice 账户</title>
+  <!-- Empty = demo mode. Set to the account server, e.g. https://api.sluice.app -->
+  <meta name="sluice-api" content="">
+  <link rel="icon" href="assets/favicon.png">
+  <link rel="stylesheet" href="assets/site.css?v=5">
+  <script src="assets/i18n.js?v=5" defer></script>
+  <script src="assets/site.js?v=5" defer></script>
+</head>
+<body data-page="signup" data-auth data-title="title.signup">
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="index.html"><img src="assets/favicon.png" alt="">Sluice</a>
+      <div class="header-actions">
+        <button class="icon-btn" data-lang-toggle aria-label="切换语言">EN</button>
+        <button class="icon-btn" data-theme-toggle aria-label="切换外观">◐</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="auth">
+    <div class="narrow">
+      <div class="auth-card">
+        <div class="progress" aria-hidden="true"><i class="on"></i><i></i><i></i></div>
+        <div data-alert aria-live="polite"></div>
+
+        <section class="step active" data-step="email">
+          <img class="auth-icon" src="assets/icon.png" alt="">
+          <h1 data-i18n="signup.title">创建 Sluice 账户</h1>
+          <p class="sub" data-i18n="signup.sub">只需要一个邮箱。我们会发送验证码，验证后为你生成账户密钥，用它代替密码登录。</p>
+          <form data-form="email" novalidate>
+            <div class="field" data-field="email">
+              <label for="email" data-i18n="field.email">邮箱</label>
+              <input id="email" type="email" autocomplete="email" inputmode="email" required placeholder="name@example.com">
+              <span class="error"></span>
+            </div>
+            <label class="check"><input type="checkbox" data-terms><span data-i18n="signup.terms">我已阅读并同意<a href="terms.html" target="_blank">《服务条款》</a>与<a href="privacy.html" target="_blank">《隐私政策》</a></span></label>
+            <button class="btn btn-primary btn-lg btn-block" type="submit" data-i18n="signup.send">发送验证码</button>
+          </form>
+          <p class="auth-foot"><span data-i18n="signup.haveAccount">已有账户？</span> <a href="signin.html" data-i18n="nav.signin">登录</a></p>
+        </section>
+
+        <section class="step" data-step="code">
+          <h1 data-i18n="code.title">输入验证码</h1>
+          <p class="sub"><span data-i18n="code.sentTo">验证码已发送至</span> <b data-email-echo></b><span data-i18n="code.valid">，10 分钟内有效。</span></p>
+          <form data-form="code" novalidate>
+            <div class="field">
+              <label data-i18n="field.code">6 位验证码</label>
+              <div class="code-input" data-code>
+                <input inputmode="numeric" autocomplete="one-time-code" maxlength="1" aria-label="1">
+                <input inputmode="numeric" maxlength="1" aria-label="2">
+                <input inputmode="numeric" maxlength="1" aria-label="3">
+                <input inputmode="numeric" maxlength="1" aria-label="4">
+                <input inputmode="numeric" maxlength="1" aria-label="5">
+                <input inputmode="numeric" maxlength="1" aria-label="6">
+              </div>
+            </div>
+            <button class="btn btn-primary btn-lg btn-block" type="submit" data-i18n="code.verify">验证并生成密钥</button>
+          </form>
+          <p class="auth-foot"><button class="link-btn" type="button" data-resend>重新发送</button> · <button class="link-btn" type="button" data-back data-i18n="code.change">更换邮箱</button></p>
+        </section>
+
+        <section class="step" data-step="key">
+          <h1 data-i18n="key.title">这是你的账户密钥</h1>
+          <p class="sub" data-i18n="key.sub">登录网页和 Sluice 应用都需要它。密钥只显示这一次，我们不会保存明文，也无法再次查看。</p>
+          <div class="keybox"><code data-key-value></code></div>
+          <div class="row-actions" style="margin-bottom:18px">
+            <button class="btn btn-secondary" type="button" data-copy-key data-i18n="key.copy">复制密钥</button>
+            <button class="btn btn-secondary" type="button" data-download-key data-i18n="key.download">下载为文件</button>
+          </div>
+          <div class="alert warn"><span class="dot">!</span><div><strong data-i18n="key.warnTitle">请妥善保存</strong><p data-i18n="key.warnText">建议存入密码管理器。丢失后可以用邮箱重新签发，旧密钥会随之失效。</p></div></div>
+          <label class="check"><input type="checkbox" data-saved><span data-i18n="key.saved">我已保存好这把密钥</span></label>
+          <button class="btn btn-primary btn-lg btn-block" type="button" data-finish disabled data-i18n="key.continue">继续登录</button>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

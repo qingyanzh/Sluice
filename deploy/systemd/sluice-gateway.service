@@ -1,0 +1,34 @@
+[Unit]
+Description=Sluice gateway (website and API)
+After=network-online.target sluice-account.service
+Wants=network-online.target
+
+[Service]
+Environment=GATEWAY_LISTEN=127.0.0.1:8080
+Environment=ACCOUNT_UPSTREAM=http://127.0.0.1:8081
+Environment=SITE_DIR=/srv/sluice/website
+Environment=DOWNLOADS_DIR=/srv/sluice/downloads
+# Caddy on this host terminates HTTPS and sets X-Forwarded-For.
+Environment=HTTPS=1
+Environment=TRUST_FORWARDED=1
+ExecStart=/usr/local/bin/sluice-gateway
+Restart=on-failure
+RestartSec=2
+User=sluice
+Group=sluice
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

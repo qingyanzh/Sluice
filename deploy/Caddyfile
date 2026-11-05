@@ -1,0 +1,18 @@
+# HTTPS in front of sluice-gateway. Caddy obtains and renews certificates for SITE_DOMAIN.
+# Docker: UPSTREAM=gateway:8080 (compose.yaml). Bare host: UPSTREAM=127.0.0.1:8080.
+{
+	email {$ACME_EMAIL}
+}
+
+{$SITE_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy {$UPSTREAM:127.0.0.1:8080} {
+		# The gateway reads the client address from the last X-Forwarded-For entry.
+		header_up X-Forwarded-For {remote_host}
+	}
+}
+
+# Redirect www to the bare domain.
+www.{$SITE_DOMAIN} {
+	redir https://{$SITE_DOMAIN}{uri} permanent
+}

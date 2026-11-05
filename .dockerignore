@@ -1,0 +1,6 @@
+# Only server/ and website/ go into the image (deploy/Dockerfile).
+*
+!server/
+!website/
+server/target/
+server/*.db*
