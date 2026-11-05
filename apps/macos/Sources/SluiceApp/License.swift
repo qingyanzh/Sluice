@@ -99,8 +99,19 @@ final class LicenseManager: ObservableObject {
     func start() {
         guard isChecked else { return }
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in
+        // Hourly, so a Mac removed or an account disabled on the server stops soon after.
+        timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
             Task { @MainActor in await LicenseManager.shared.refresh() }
+        }
+        // Also when the Mac wakes or Sluice comes to the front, at most every ten minutes.
+        for (center, name) in [(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
+                               (NotificationCenter.default, NSApplication.didBecomeActiveNotification)] {
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                Task { @MainActor in
+                    let manager = LicenseManager.shared
+                    if manager.lastSync.map({ Date().timeIntervalSince($0) > 600 }) ?? true { await manager.refresh() }
+                }
+            }
         }
         // Re-evaluate expiry each minute without the network.
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
@@ -164,7 +175,7 @@ final class LicenseManager: ObservableObject {
         if let token = Keychain.read(Self.tokenAccount) {
             do {
                 _ = try await request("POST", "/v1/license/deactivate", body: nil, token: token)
-            } catch LicenseError.unauthorized {
+            } catch LicenseError.unauthorized, LicenseError.disabled {
                 // Already removed elsewhere.
             }
         }
@@ -190,6 +201,9 @@ final class LicenseManager: ObservableObject {
             // The Mac was deactivated from the website, or the key changed.
             clear()
             syncError = L("这台 Mac 已退出登录，请重新登录")
+        } catch LicenseError.disabled(let message) {
+            clear()
+            syncError = message
         } catch {
             syncError = (error as? LicenseError)?.text ?? L("无法连接授权服务器，将在稍后重试")
         }
@@ -246,11 +260,13 @@ final class LicenseManager: ObservableObject {
 
     enum LicenseError: Error {
         case unauthorized
+        /// The account was disabled by an administrator.
+        case disabled(String)
         case message(String)
         var text: String {
             switch self {
             case .unauthorized: L("登录已过期，请重新登录")
-            case .message(let m): m
+            case .disabled(let m), .message(let m): m
             }
         }
     }
@@ -273,6 +289,9 @@ final class LicenseManager: ObservableObject {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         if status == 401, token != nil { throw LicenseError.unauthorized }
+        if status == 403, json["error"] as? String == "account_disabled" {
+            throw LicenseError.disabled(json["message"] as? String ?? L("这个账户已被停用，请联系支持"))
+        }
         guard (200..<300).contains(status) else {
             throw LicenseError.message(json["message"] as? String ?? L("服务暂时不可用，请稍后再试"))
         }

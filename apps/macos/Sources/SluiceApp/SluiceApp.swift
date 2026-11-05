@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         applyVisibility(preferences: core.preferences)
         observeNetworkChanges()
+        SingleInstance.onShowRequest { [weak self] in self?.openMainWindow?() }
         guard menuBar == nil else { return }
         menuBar = MenuBarStatusItem(core: core, showDashboard: {
             openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true)
@@ -114,10 +115,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    /// Clicking the Dock icon after the window was closed brings the window back.
+    /// Opening Sluice again (Dock, Finder, Spotlight) always brings the main window forward,
+    /// even when only another window such as the sign-in window is showing.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { MainActor.assumeIsolated { openMainWindow?() } }
-        return true
+        MainActor.assumeIsolated { openMainWindow?() }
+        return false
     }
 }
 
@@ -130,6 +132,7 @@ struct SluiceApp: App {
         // `Sluice --helper status|register|unregister|hello` manages the helper without the UI.
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--helper") { exit(HelperClient.command(args.count > i + 1 ? args[i + 1] : "")) }
+        SingleInstance.handOffIfRunning()
     }
 
     var body: some Scene {
@@ -181,4 +184,29 @@ private struct MenuBarInstaller: View {
     let install: (OpenWindowAction) -> Void
 
     var body: some View { Color.clear.onAppear { install(openWindow) } }
+}
+
+/// One Sluice at a time. Opening another copy (from a DMG, Downloads or a second folder)
+/// would start a second core fighting over the same ports and system proxy settings; the
+/// newcomer asks the running copy to show its main window and quits before doing anything.
+enum SingleInstance {
+    private static let showMain = Notification.Name("dev.sluice.Sluice.showMainWindow")
+    nonisolated(unsafe) private static var observer: NSObjectProtocol?
+
+    static func handOffIfRunning() {
+        guard E2ELaunch.current == nil, let id = Bundle.main.bundleIdentifier else { return }
+        let me = ProcessInfo.processInfo.processIdentifier
+        guard let other = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .first(where: { $0.processIdentifier != me && !$0.isTerminated }) else { return }
+        DistributedNotificationCenter.default().postNotificationName(showMain, object: nil, userInfo: nil, deliverImmediately: true)
+        other.activate()
+        exit(0)
+    }
+
+    @MainActor static func onShowRequest(_ show: @escaping @MainActor () -> Void) {
+        guard observer == nil else { return }
+        observer = DistributedNotificationCenter.default().addObserver(forName: showMain, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { show(); NSApp.activate(ignoringOtherApps: true) }
+        }
+    }
 }

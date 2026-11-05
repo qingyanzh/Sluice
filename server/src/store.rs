@@ -477,24 +477,37 @@ impl Store {
         Ok(())
     }
 
-    pub fn audit_log(&self, limit: i64) -> Result<Vec<AuditEntry>> {
+    /// The newest entries, optionally only those whose target, admin, action or detail
+    /// contains `query`.
+    pub fn audit_log(&self, query: &str, limit: i64) -> Result<Vec<AuditEntry>> {
         let db = self.db();
-        let mut stmt = db.prepare("SELECT at, admin, action, target, detail FROM audit ORDER BY id DESC LIMIT ?1")?;
-        let rows = stmt.query_map([limit], |r| Ok(AuditEntry { at: r.get(0)?, admin: r.get(1)?, action: r.get(2)?, target: r.get(3)?, detail: r.get(4)? }))?
+        let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let mut stmt = db.prepare("SELECT at, admin, action, target, detail FROM audit
+            WHERE ?2 = '' OR (target || ' ' || admin || ' ' || action || ' ' || detail) LIKE '%' || ?2 || '%' ESCAPE '\\'
+            ORDER BY id DESC LIMIT ?1")?;
+        let rows = stmt.query_map(params![limit, escaped], |r| Ok(AuditEntry { at: r.get(0)?, admin: r.get(1)?, action: r.get(2)?, target: r.get(3)?, detail: r.get(4)? }))?
             .collect::<Result<_, _>>()?;
         Ok(rows)
     }
 
     /// Accounts matching `query` (part of the email), newest first.
-    pub fn list_accounts(&self, query: &str, limit: i64, offset: i64) -> Result<Vec<AccountRow>> {
+    /// `filter`: "" (all), "trial", "paid", "expired" or "disabled".
+    pub fn list_accounts(&self, query: &str, filter: &str, now: i64, limit: i64, offset: i64) -> Result<Vec<AccountRow>> {
+        let condition = match filter {
+            "trial" => "l.kind = 'trial' AND l.expires >= ?4 AND a.disabled = 0",
+            "paid" => "l.kind = 'paid' AND l.expires >= ?4 AND a.disabled = 0",
+            "expired" => "l.expires < ?4 AND a.disabled = 0",
+            "disabled" => "a.disabled = 1 AND ?4 = ?4",
+            _ => "?4 = ?4",
+        };
         let db = self.db();
-        let mut stmt = db.prepare(
+        let mut stmt = db.prepare(&format!(
             "SELECT a.email, a.created, a.disabled, l.kind, l.seats, l.expires, (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id)
              FROM accounts a LEFT JOIN licenses l ON l.account_id = a.id
-             WHERE a.email LIKE '%' || ?1 || '%' ESCAPE '\\' ORDER BY a.created DESC LIMIT ?2 OFFSET ?3",
-        )?;
+             WHERE a.email LIKE '%' || ?1 || '%' ESCAPE '\\' AND {condition} ORDER BY a.created DESC LIMIT ?2 OFFSET ?3",
+        ))?;
         let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
-        let rows = stmt.query_map(params![escaped, limit, offset], |r| Ok(AccountRow {
+        let rows = stmt.query_map(params![escaped, limit, offset, now], |r| Ok(AccountRow {
             email: r.get(0)?, created: r.get(1)?, disabled: r.get::<_, i64>(2)? != 0, kind: r.get(3)?, seats: r.get(4)?, expires: r.get(5)?, devices: r.get(6)?,
         }))?.collect::<Result<_, _>>()?;
         Ok(rows)

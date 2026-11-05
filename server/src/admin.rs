@@ -64,7 +64,8 @@ async fn stats(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
 async fn accounts(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<ListQuery>) -> ApiResult {
     let lang = lang(&headers);
     admin(&s, &headers, lang)?;
-    let rows = s.store.list_accounts(q.q.trim(), 51, q.offset.max(0)).map_err(|e| ApiError::internal(lang, e))?;
+    let filter = q.status.as_deref().unwrap_or("");
+    let rows = s.store.list_accounts(q.q.trim(), filter, crate::now(), 51, q.offset.max(0)).map_err(|e| ApiError::internal(lang, e))?;
     let more = rows.len() > 50;
     let rows: Vec<Value> = rows.into_iter().map(|r| json!({
         "email": r.email, "created": iso(r.created), "disabled": r.disabled, "kind": r.kind, "seats": r.seats,
@@ -258,10 +259,10 @@ async fn refund(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<St
     Ok(Json(billing::license_json(&s, account_id, lang)?).into_response())
 }
 
-async fn audit(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
+async fn audit(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<ListQuery>) -> ApiResult {
     let lang = lang(&headers);
     admin(&s, &headers, lang)?;
-    let entries = s.store.audit_log(200).map_err(|e| ApiError::internal(lang, e))?;
+    let entries = s.store.audit_log(q.q.trim(), 200).map_err(|e| ApiError::internal(lang, e))?;
     let entries: Vec<Value> = entries.into_iter().map(|e| json!({ "at": iso(e.at), "admin": e.admin, "action": e.action, "target": e.target, "detail": e.detail })).collect();
     Ok(Json(json!({ "entries": entries })).into_response())
 }

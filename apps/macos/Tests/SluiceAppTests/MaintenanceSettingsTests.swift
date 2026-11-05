@@ -60,6 +60,7 @@ final class MaintenanceSettingsTests: XCTestCase {
         XCTAssertEqual(UpdateInfo(info: info, feedURL: official).channel, "稳定版")
         XCTAssertEqual(UpdateInfo(info: info, feedURL: URL(string: "https://updates.example.com/beta.xml")).channel, "自定义")
         XCTAssertEqual(UpdateInfo(info: info, feedURL: URL(string: "https://github.com/other/project/releases/latest/download/appcast.xml")).channel, "自定义")
+        XCTAssertEqual(UpdateInfo(info: info, feedURL: URL(string: "https://sluice.top/downloads/appcast.xml")).channel, "稳定版")
         XCTAssertEqual(UpdateInfo(info: [:], feedURL: nil).channel, "未配置")
         XCTAssertEqual(UpdateInfo(info: [:], feedURL: nil).version, "开发版本")
         XCTAssertEqual(UpdateInfo(info: ["CFBundleShortVersionString": "1.0"], feedURL: official).version, "1.0")

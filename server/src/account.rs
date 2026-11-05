@@ -285,8 +285,11 @@ impl Service {
     pub(crate) fn signed_in(&self, headers: &HeaderMap, lang: Lang) -> Result<(crate::store::Session, crate::store::Account), ApiError> {
         let (session, _) = self.session(headers, lang)?;
         let account = self.store.account_by_id(session.account_id).map_err(|e| ApiError::internal(lang, e))?
-            .filter(|a| !a.disabled)
             .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", lang))?;
+        // Disabling ends sessions; a token that slipped through still gets a clear answer.
+        if account.disabled {
+            return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled", lang));
+        }
         Ok((session, account))
     }
 
@@ -429,8 +432,8 @@ async fn recover_start(State(s): State<AppState>, headers: HeaderMap, body: Byte
     let email = normalize_email(&req.email, lang)?;
     s.guard_codes(&headers, req.captcha.as_deref(), lang).await?;
     s.limit_codes(&email, "recover", lang)?;
-    // The same answer whether or not the address is registered.
-    if s.store.account(&email).map_err(|e| ApiError::internal(lang, e))?.is_some() {
+    // The same answer whether or not the address is registered (or disabled).
+    if s.store.account(&email).map_err(|e| ApiError::internal(lang, e))?.is_some_and(|a| !a.disabled) {
         s.issue_code(&email, "recover", lang).await?;
     }
     Ok(Json(json!({ "sent": true, "expires_in": s.config.code_ttl })).into_response())
@@ -443,6 +446,9 @@ async fn recover_verify(State(s): State<AppState>, headers: HeaderMap, body: Byt
     s.check_code(&email, "recover", &req.code, lang)?;
     let account = s.store.account(&email).map_err(|e| ApiError::internal(lang, e))?
         .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "code_invalid", lang))?;
+    if account.disabled {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled", lang));
+    }
     let key = crypto::new_key();
     let normalized = crypto::normalize_key(&key).expect("generated key is valid");
     let hash = hash_key(normalized.clone(), lang).await?;

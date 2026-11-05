@@ -1306,3 +1306,28 @@
 "免费试用 14 天" = "14-day free trial";
 "按设备授权" = "Per-Mac license";
 "离线可用 7 天" = "7 days offline";
+"这个账户已被停用，请联系支持" = "This account is disabled; contact support";
+
+/* Software update */
+"正在检查更新…" = "Checking for Updates…";
+"Sluice %@ 可用" = "Sluice %@ Is Available";
+"正在下载更新…" = "Downloading Update…";
+"正在准备安装…" = "Preparing to Install…";
+"更新已准备好" = "Update Ready";
+"正在安装…" = "Installing…";
+"已是最新版本" = "You're Up to Date";
+"无法完成更新" = "Update Couldn't Finish";
+"更新完成" = "Update Complete";
+"正在连接 sluice.top" = "Contacting sluice.top";
+"当前版本 %@" = "Current version %@";
+"下载 %@" = "%@ download";
+"可以继续使用 Sluice，完成后会提示你安装" = "Keep using Sluice; you'll be asked to install when it's ready";
+"安装时 Sluice 会退出并自动重新打开，代理会短暂断开" = "Sluice quits and reopens to install; the proxy pauses briefly";
+"Sluice 会在安装后重新打开" = "Sluice reopens after installing";
+"Sluice %@ 是目前的最新版本" = "Sluice %@ is the latest version";
+"现在运行的是 Sluice %@" = "You're now running Sluice %@";
+"更新内容" = "What's New";
+"跳过此版本" = "Skip This Version";
+"下载并安装" = "Download and Install";
+"安装并重新打开" = "Install and Relaunch";
+"好" = "OK";

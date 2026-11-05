@@ -12,10 +12,11 @@ struct UpdateInfo: Equatable {
             build.map { "\(version) (\($0))" } ?? version
         } ?? "开发版本"
         if let feedURL {
-            channel = feedURL.scheme == "https"
-                && feedURL.host == "github.com"
-                && feedURL.path == "/qingyanzh/Sluice/releases/latest/download/appcast.xml"
-                && feedURL.query == nil ? "稳定版" : "自定义"
+            // The official feed on sluice.top (or the older GitHub releases feed).
+            let official = feedURL.scheme == "https" && feedURL.query == nil
+                && ((feedURL.host == "sluice.top" && feedURL.path == "/downloads/appcast.xml")
+                    || (feedURL.host == "github.com" && feedURL.path == "/qingyanzh/Sluice/releases/latest/download/appcast.xml"))
+            channel = official ? "稳定版" : "自定义"
         } else {
             channel = "未配置"
         }
@@ -28,29 +29,32 @@ struct UpdateInfo: Equatable {
 final class Updater: ObservableObject {
     static let shared = Updater()
 
-    private let controller: SPUStandardUpdaterController?
+    private let updater: SPUUpdater?
+    /// Kept alive here: SPUUpdater holds its user driver weakly.
+    private let driver = SluiceUpdateDriver()
     @Published private(set) var canCheck = false
     @Published private(set) var lastCheck: Date?
     @Published private(set) var sessionInProgress = false
 
-    var isAvailable: Bool { controller != nil }
+    var isAvailable: Bool { updater != nil }
     var info: UpdateInfo {
-        UpdateInfo(info: Bundle.main.infoDictionary ?? [:], feedURL: controller?.updater.feedURL)
+        UpdateInfo(info: Bundle.main.infoDictionary ?? [:], feedURL: updater?.feedURL)
     }
 
     private init() {
         guard E2ELaunch.current == nil, Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil else {
-            controller = nil
+            updater = nil
             return
         }
-        let controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
-        self.controller = controller
-        controller.updater.publisher(for: \.canCheckForUpdates).assign(to: &$canCheck)
-        controller.updater.publisher(for: \.lastUpdateCheckDate).assign(to: &$lastCheck)
-        controller.updater.publisher(for: \.sessionInProgress).assign(to: &$sessionInProgress)
+        let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: nil)
+        self.updater = updater
+        do { try updater.start() } catch { NSLog("Sluice: updater failed to start: \(error)") }
+        updater.publisher(for: \.canCheckForUpdates).assign(to: &$canCheck)
+        updater.publisher(for: \.lastUpdateCheckDate).assign(to: &$lastCheck)
+        updater.publisher(for: \.sessionInProgress).assign(to: &$sessionInProgress)
     }
 
-    func checkForUpdates() { controller?.checkForUpdates(nil) }
+    func checkForUpdates() { updater?.checkForUpdates() }
 }
 
 struct CheckForUpdatesButton: View {

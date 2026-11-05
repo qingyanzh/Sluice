@@ -43,7 +43,7 @@ struct MenuBarLayout {
         speedWidth = ceil(["KB", "MB", "GB", "TB"].map { unit in "999 \(unit)/s" }.map {
             ($0 as NSString).size(withAttributes: [.font: font]).width
         }.max() ?? 0)
-        speedX = mode.showsIcon ? 25 : 0
+        speedX = mode.showsIcon ? 23 : 0
         let width = mode.showsSpeed ? speedX + speedWidth : 23
         imageSize = NSSize(width: width, height: 22)
         // NSStatusBarButton's image has six points of horizontal inset per side.
@@ -57,7 +57,6 @@ func menuBarStatusItemWidth(mode: MenuBarDisplayMode, font: NSFont) -> CGFloat {
     MenuBarLayout(mode: mode, font: font).statusItemLength
 }
 
-/// The five-bar geometry of the app icon, rendered in the system menu-bar tint.
 /// Sluice's mark for the menu bar: a trunk, a small gap, then two branches from one point,
 /// with the proportions of the app icon (Icon/make-icon.swift, small variant).
 struct SluiceMark: Shape {
@@ -89,21 +88,25 @@ enum MenuBarLabel {
                       modeMark: String, showsMode: Bool, dark: Bool, ink: NSColor) -> NSImage {
         return NSImage(size: layout.imageSize, flipped: false) { _ in
             if layout.mode.showsIcon {
-                let iconRect = NSRect(x: 1, y: 3, width: 15, height: 15)
-                ink.setFill()
-                NSGraphicsContext.current?.cgContext.addPath(SluiceMark().path(in: iconRect).cgPath)
-                NSGraphicsContext.current?.cgContext.fillPath()
-                if showsMode {
-                    let badge = NSRect(x: 14, y: 2, width: 8, height: 8)
-                    (dark ? NSColor.white : NSColor.black).withAlphaComponent((dark ? 1 : 0.7) * ink.alphaComponent).setFill()
-                    NSBezierPath(roundedRect: badge, xRadius: 2, yRadius: 2).fill()
+                let context = NSGraphicsContext.current?.cgContext
+                if showsMode, !modeMark.isEmpty {
+                    // The outbound mode's letter (R, G or D) knocked out of a rounded tile.
+                    let tile = NSRect(x: 1, y: 2.5, width: 17, height: 17)
+                    ink.setFill()
+                    NSBezierPath(roundedRect: tile, xRadius: 4.5, yRadius: 4.5).fill()
+                    context?.saveGState()
+                    context?.setBlendMode(.destinationOut)
                     let centered = NSMutableParagraphStyle()
                     centered.alignment = .center
-                    (modeMark as NSString).draw(in: NSRect(x: 14, y: 1.5, width: 8, height: 8), withAttributes: [
-                        .font: NSFont.menuBarFont(ofSize: 6),
-                        .foregroundColor: (dark ? NSColor.black : NSColor.white).withAlphaComponent(ink.alphaComponent),
-                        .paragraphStyle: centered,
-                    ])
+                    let font = NSFont.systemFont(ofSize: 11.5, weight: .heavy)
+                    let size = (modeMark as NSString).size(withAttributes: [.font: font])
+                    (modeMark as NSString).draw(in: NSRect(x: tile.minX, y: tile.midY - size.height / 2 + 0.5, width: tile.width, height: size.height),
+                                                withAttributes: [.font: font, .foregroundColor: NSColor.black, .paragraphStyle: centered])
+                    context?.restoreGState()
+                } else {
+                    ink.setFill()
+                    context?.addPath(SluiceMark().path(in: NSRect(x: 1, y: 3, width: 15, height: 15)).cgPath)
+                    context?.fillPath()
                 }
             }
             if layout.mode.showsSpeed {
