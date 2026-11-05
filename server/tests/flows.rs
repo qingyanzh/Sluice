@@ -468,8 +468,19 @@ async fn admins_set_licenses_and_disable_accounts() {
     assert_eq!(off.status, StatusCode::NO_CONTENT);
     assert_eq!(get(&s, "/v1/account", &user).await.status, StatusCode::UNAUTHORIZED);
     assert_eq!(sign_in(&s, "mo@example.com", &key).await.json["error"], "account_disabled");
+    // No recovery codes or new keys while disabled.
+    let sent = s.mailer.sent().len();
+    assert_eq!(post(&s, "/v1/auth/recover/start", json!({ "email": "mo@example.com" })).await.status, StatusCode::OK);
+    assert_eq!(s.mailer.sent().len(), sent);
     call(&s, "POST", "/v1/admin/accounts/mo@example.com/disabled", Some(json!({ "disabled": false })), Some(&admin), "en").await;
     assert_eq!(sign_in(&s, "mo@example.com", &key).await.status, StatusCode::OK);
+    // Filters: mo is paid; admin is on a trial.
+    let ids = |r: Reply| r.json["accounts"].as_array().unwrap().iter().map(|a| a["email"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(ids(get(&s, "/v1/admin/accounts?status=paid", &admin).await), vec!["mo@example.com"]);
+    assert_eq!(ids(get(&s, "/v1/admin/accounts?status=trial", &admin).await), vec!["admin@example.com"]);
+    assert!(ids(get(&s, "/v1/admin/accounts?status=disabled", &admin).await).is_empty());
+    let audit = get(&s, "/v1/admin/audit?q=account.disable", &admin).await.json;
+    assert_eq!(audit["entries"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]

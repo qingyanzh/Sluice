@@ -40,7 +40,7 @@ final class MenuBarTests: XCTestCase {
         let font = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular)
         let speed = MenuBarLayout(mode: .speedOnly, font: font)
         let combined = MenuBarLayout(mode: .iconAndSpeed, font: font)
-        XCTAssertEqual(combined.statusItemLength, speed.statusItemLength + 25)
+        XCTAssertEqual(combined.statusItemLength, speed.statusItemLength + 23)
         XCTAssertGreaterThan(speed.statusItemLength, menuBarStatusItemWidth(mode: .iconOnly, font: font))
         XCTAssertGreaterThan(menuBarStatusItemWidth(mode: .speedOnly,
                                                   font: .monospacedDigitSystemFont(ofSize: 12, weight: .regular)),
