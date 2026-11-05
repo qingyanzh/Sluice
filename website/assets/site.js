@@ -232,7 +232,7 @@
       document.head.appendChild(s);
     });
     if (!window.turnstile) return { token: () => undefined, reset() {} };
-    const id = window.turnstile.render(box, { sitekey: siteKey, language: lang === "en" ? "en" : "zh-cn" });
+    const id = window.turnstile.render(box, { sitekey: siteKey, size: "flexible", language: lang === "en" ? "en" : "zh-cn" });
     return { token: () => window.turnstile.getResponse(id) || undefined, reset: () => window.turnstile.reset(id) };
   }
 
@@ -503,11 +503,6 @@
         } catch (err) { showAlert(alertBox, "fail", err.message); }
       });
     });
-    $("[data-signout]").addEventListener("click", async () => {
-      await SluiceAPI.signOut().catch(() => {});
-      session.del("sluice.token");
-      location.href = "index.html";
-    });
   }
 
   function licenseText(l, date) {
@@ -564,10 +559,13 @@
     if (!session.get("sluice.token")) { location.replace("signin.html"); return; }
     const date = (iso) => iso ? new Date(iso).toLocaleDateString(lang === "en" ? "en-US" : "zh-CN", { year: "numeric", month: "short", day: "numeric" }) : "—";
     const A = SluiceAPI.admin;
-    try {
+    async function refreshStats() {
       const st = await A("GET", "/stats");
       $("[data-stats]", root).innerHTML = [["accounts", st.accounts], ["trials", st.trials_active], ["paid", st.paid_active], ["expired", st.expired], ["pending", st.orders_pending], ["rev30", money(st.revenue_30d)], ["revAll", money(st.revenue_total)]]
-        .map(([k, v]) => `<div><small>${esc(T("admin.stat." + k))}</small><b>${esc(v)}</b></div>`).join("");
+        .map(([k, v]) => `<div${k === "pending" && st.orders_pending ? ' class="hot"' : ""}><small>${esc(T("admin.stat." + k))}</small><b>${esc(v)}</b></div>`).join("");
+    }
+    try {
+      await refreshStats();
     } catch (err) {
       if (err.code === "unauthorized") { session.del("sluice.token"); location.replace("signin.html"); return; }
       showAlert(alertBox, "fail", err.code === "forbidden" ? T("admin.forbidden") : err.message);
@@ -585,34 +583,64 @@
     }));
 
     const statusSel = $("[data-order-status]", root);
+    const orderSearch = $("[data-order-search]", root);
+    let orderRows = [], orderOffset = 0;
     statusSel.onchange = () => loadOrders();
-    async function loadOrders() {
+    let searchTimer;
+    orderSearch.oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => loadOrders(), 300); };
+    $("[data-refresh]", root).onclick = () => { loadOrders(); refreshStats(); };
+    $("[data-more-orders]", root).onclick = () => loadOrders(true);
+    $("[data-export]", root).onclick = async (e) => {
+      await busy(e.target, async () => {
+        try {
+          const res = await fetch(`${API_BASE}/v1/admin/orders.csv?status=${encodeURIComponent(statusSel.value)}&q=${encodeURIComponent(orderSearch.value.trim())}`,
+            { headers: { Authorization: `Bearer ${tok()}` }, credentials: "include" });
+          if (!res.ok) throw new Error(T("err.server"));
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(await res.blob());
+          a.download = `sluice-orders-${new Date().toISOString().slice(0, 10)}.csv`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        } catch (err) { fail(err); }
+      });
+    };
+    async function loadOrders(append = false) {
       const table = $("[data-orders]", root);
+      if (!append) { orderRows = []; orderOffset = 0; }
       try {
-        const { orders } = await A("GET", "/orders?status=" + encodeURIComponent(statusSel.value));
-        if (!orders.length) { table.innerHTML = `<tr><td class="empty">${esc(T("admin.none"))}</td></tr>`; return; }
+        const { orders, more } = await A("GET", `/orders?status=${encodeURIComponent(statusSel.value)}&q=${encodeURIComponent(orderSearch.value.trim())}&offset=${orderOffset}`);
+        orderRows = orderRows.concat(orders); orderOffset += orders.length;
+        $("[data-more-orders]", root).hidden = !more;
+        if (!orderRows.length) { table.innerHTML = `<tr><td class="empty">${esc(T("admin.none"))}</td></tr>`; return; }
         table.innerHTML = `<tr><th>${esc(T("order.id"))}</th><th>${esc(T("field.email"))}</th><th>${esc(T("order.plan"))}</th><th>${esc(T("order.amount"))}</th><th>${esc(T("order.created"))}</th><th>${esc(T("order.status"))}</th><th>${esc(T("order.method"))}</th><th></th></tr>` +
-          orders.map((o) => `<tr><td class="mono">${esc(o.id)}</td><td>${esc(o.email)}</td><td>${esc(T("lic.seatsPlan", { n: o.seats }))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td><td>${esc([o.method, o.note].filter(Boolean).join(" · "))}</td><td>${
+          orderRows.map((o) => `<tr><td class="mono">${esc(o.id)}</td><td><a href="#" data-open="${esc(o.email)}">${esc(o.email)}</a></td><td>${esc(T("lic.seatsPlan", { n: o.seats }))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td><td>${esc([o.method, o.note].filter(Boolean).join(" · "))}</td><td>${
             o.status === "pending" ? `<button class="btn btn-primary" data-paid="${esc(o.id)}">${esc(T("admin.markPaid"))}</button>` :
             o.status === "paid" ? `<button class="btn btn-secondary" data-refund="${esc(o.id)}">${esc(T("admin.refund"))}</button>` : ""}</td></tr>`).join("");
+        $$("[data-open]", table).forEach((l) => (l.onclick = (e) => { e.preventDefault(); $('[data-tab="accounts"]', root).click(); openAccount(l.dataset.open); }));
         $$("[data-paid]", table).forEach((b) => (b.onclick = async () => {
           const method = prompt(T("admin.methodPrompt"), "alipay"); if (method === null) return;
           const note = prompt(T("admin.notePrompt"), "") ?? "";
-          await busy(b, async () => { try { await A("POST", `/orders/${encodeURIComponent(b.dataset.paid)}/paid`, { method, note }); ok(T("admin.paidDone", { id: b.dataset.paid })); await loadOrders(); } catch (err) { fail(err); } });
+          await busy(b, async () => { try { await A("POST", `/orders/${encodeURIComponent(b.dataset.paid)}/paid`, { method, note }); ok(T("admin.paidDone", { id: b.dataset.paid })); await loadOrders(); refreshStats(); } catch (err) { fail(err); } });
         }));
         $$("[data-refund]", table).forEach((b) => (b.onclick = async () => {
           if (!confirm(T("admin.refundConfirm", { id: b.dataset.refund }))) return;
           const note = prompt(T("admin.notePrompt"), "") ?? "";
-          await busy(b, async () => { try { await A("POST", `/orders/${encodeURIComponent(b.dataset.refund)}/refund`, { note }); ok(T("admin.refundDone")); await loadOrders(); } catch (err) { fail(err); } });
+          await busy(b, async () => { try { await A("POST", `/orders/${encodeURIComponent(b.dataset.refund)}/refund`, { note }); ok(T("admin.refundDone")); await loadOrders(); refreshStats(); } catch (err) { fail(err); } });
         }));
       } catch (err) { fail(err); }
     }
 
     $("[data-form=search]", root).onsubmit = (e) => { e.preventDefault(); loadAccounts(); };
-    async function loadAccounts() {
+    let accountRows = [];
+    $("[data-more-accounts]", root).onclick = () => loadAccounts(true);
+    async function loadAccounts(append = false) {
       const table = $("[data-accounts]", root);
+      if (!append) accountRows = [];
       try {
-        const { accounts } = await A("GET", "/accounts?q=" + encodeURIComponent($("[data-search]", root).value.trim()));
+        const page = await A("GET", `/accounts?q=${encodeURIComponent($("[data-search]", root).value.trim())}&offset=${accountRows.length}`);
+        accountRows = accountRows.concat(page.accounts);
+        $("[data-more-accounts]", root).hidden = !page.more;
+        const accounts = accountRows;
         if (!accounts.length) { table.innerHTML = `<tr><td class="empty">${esc(T("admin.none"))}</td></tr>`; return; }
         const now = Date.now();
         table.innerHTML = `<tr><th>${esc(T("field.email"))}</th><th>${esc(T("account.created"))}</th><th>${esc(T("admin.license"))}</th><th>${esc(T("admin.expires"))}</th><th>${esc(T("admin.devices"))}</th><th></th></tr>` +
@@ -643,6 +671,7 @@
           <button class="btn btn-primary" type="submit">${esc(T("admin.save"))}</button>
           <button class="btn btn-secondary" type="button" data-plus="365">${esc(T("admin.plusYear"))}</button>
           <button class="btn btn-secondary" type="button" data-plus="14">${esc(T("admin.plusTrial"))}</button>
+          <button class="btn btn-secondary" type="button" data-end-sessions>${esc(T("admin.endSessions"))}</button>
           <button class="btn ${a.disabled ? "btn-secondary" : "btn-danger"}" type="button" data-toggle-disabled>${esc(T(a.disabled ? "admin.enable" : "admin.disable"))}</button>
         </form>
         <h3 class="sub">${esc(T("account.devices"))}</h3>
@@ -662,6 +691,10 @@
         const days = Number(b.dataset.plus);
         save({ kind: days >= 365 ? "paid" : l.kind, seats: Number(new FormData(form).get("seats")), expires: Math.floor(base / 1000) + days * 86400 });
       }));
+      $("[data-end-sessions]", form).onclick = async () => {
+        if (!confirm(T("admin.endSessionsConfirm", { e: email }))) return;
+        try { await A("DELETE", `/accounts/${encodeURIComponent(email)}/sessions`); ok(T("admin.endSessionsDone")); } catch (err) { fail(err); }
+      };
       $("[data-toggle-disabled]", form).onclick = async () => {
         if (!a.disabled && !confirm(T("admin.disableConfirm", { e: email }))) return;
         try { await A("POST", `/accounts/${encodeURIComponent(email)}/disabled`, { disabled: !a.disabled }); await openAccount(email); loadAccounts(); } catch (err) { fail(err); }
@@ -713,6 +746,11 @@
       document.querySelector("main")?.prepend(box);
       showAlert(box, "ok", T("account.deletedTitle"), T("account.deletedText"));
     }
+    document.querySelectorAll("[data-signout]").forEach((b) => b.addEventListener("click", async () => {
+      await SluiceAPI.signOut().catch(() => {});
+      session.del("sluice.token");
+      location.href = "index.html";
+    }));
     const page = document.body.dataset.page;
     const root = document.querySelector("main");
     ({ signup: signupPage, signin: signinPage, recover: recoverPage, account: accountPage, admin: adminPage })[page]?.(root);

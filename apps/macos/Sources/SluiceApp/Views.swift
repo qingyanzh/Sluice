@@ -855,14 +855,16 @@ struct PressableStyle: ButtonStyle {
 struct PrimaryCapsuleStyle: ButtonStyle {
     /// The page's main action (start/stop on the home page) is one size up.
     var large = false
+    /// Stretch to the container's width (a form's main action).
+    var fill = false
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(large ? DS.labelStrong : DS.smallStrong)
-            .lineLimit(1).fixedSize()
+            .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
             .foregroundStyle(.white)
             .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
-            .frame(minHeight: large ? DS.largeControlHeight : DS.controlHeight)
+            .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
             .background(DS.accentSolid.opacity(enabled ? 1 : 0.4), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             .opacity(configuration.isPressed ? 0.8 : 1)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)

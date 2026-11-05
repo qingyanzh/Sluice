@@ -144,7 +144,7 @@ async fn create_order(State(s): State<AppState>, headers: HeaderMap, body: Bytes
         return Err(ApiError::new(StatusCode::CONFLICT, "too_many_orders", lang));
     }
     let now = crate::now();
-    let id = format!("SL{}{:04X}", iso(now)[..10].replace('-', ""), rand::random::<u16>());
+    let id = format!("SL{}{:08X}", iso(now)[..10].replace('-', ""), rand::random::<u32>());
     s.store.create_order(&id, account.id, req.seats, amount, CURRENCY, now).map_err(|e| ApiError::internal(lang, e))?;
     let (order, _) = s.store.order(&id).map_err(|e| ApiError::internal(lang, e))?.expect("created order");
     Ok((StatusCode::CREATED, Json(json!({ "order": order_json(&order), "payment_note": s.config.payment_note }))).into_response())
@@ -159,7 +159,9 @@ async fn cancel_order(State(s): State<AppState>, headers: HeaderMap, Path(id): P
     if order.status != "pending" {
         return Err(ApiError::new(StatusCode::CONFLICT, "order_state", lang));
     }
-    s.store.update_order(&id, "canceled", None, &order.method, &order.note).map_err(|e| ApiError::internal(lang, e))?;
+    if !s.store.update_order(&id, "pending", "canceled", None, &order.method, &order.note).map_err(|e| ApiError::internal(lang, e))? {
+        return Err(ApiError::new(StatusCode::CONFLICT, "order_state", lang));
+    }
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

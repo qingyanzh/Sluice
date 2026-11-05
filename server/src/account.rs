@@ -189,6 +189,7 @@ fn message(code: &str, lang: Lang) -> &'static str {
         "not_found" => ("找不到这个资源", "Not found"),
         "account_disabled" => ("这个账户已被停用，请联系支持", "This account is disabled; contact support"),
         "seats_full" => ("授权的设备数已用完，请先在其他设备上反激活，或升级方案", "Every device seat is in use; deactivate another Mac or upgrade your plan"),
+        "trial_used" => ("这台 Mac 已经使用过免费试用，请购买方案后继续使用", "This Mac has already used its free trial; buy a plan to continue"),
         "seats_invalid" => ("请选择 1 到 3 台设备的方案", "Choose a plan for 1 to 3 devices"),
         "order_state" => ("这个订单的状态不允许此操作", "The order's status does not allow this"),
         "too_many_orders" => ("待支付的订单太多，请先取消不需要的订单", "Too many unpaid orders; cancel the ones you don't need"),
@@ -392,10 +393,11 @@ async fn signup_start(State(s): State<AppState>, headers: HeaderMap, body: Bytes
     let lang = lang(&headers);
     let req: EmailBody = parse(&body, lang)?;
     let email = normalize_email(&req.email, lang)?;
+    // The human check and IP limit come first, so the "taken" answer can't be farmed.
+    s.guard_codes(&headers, req.captcha.as_deref(), lang).await?;
     if s.store.account(&email).map_err(|e| ApiError::internal(lang, e))?.is_some() {
         return Err(ApiError::new(StatusCode::CONFLICT, "email_taken", lang));
     }
-    s.guard_codes(&headers, req.captcha.as_deref(), lang).await?;
     s.limit_codes(&email, "signup", lang)?;
     s.issue_code(&email, "signup", lang).await?;
     Ok(Json(json!({ "sent": true, "expires_in": s.config.code_ttl })).into_response())
@@ -491,6 +493,13 @@ async fn sign_in(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> 
                 let license = s.store.ensure_license(account.id, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
                 if s.store.device_count(account.id).map_err(|e| ApiError::internal(lang, e))? >= license.seats {
                     return Err(ApiError::new(StatusCode::FORBIDDEN, "seats_full", lang));
+                }
+                // One free trial per Mac: a fresh account can't restart it on the same machine.
+                if license.kind == "trial" {
+                    if s.store.trial_used_elsewhere(&id, account.id).map_err(|e| ApiError::internal(lang, e))? {
+                        return Err(ApiError::new(StatusCode::FORBIDDEN, "trial_used", lang));
+                    }
+                    s.store.note_trial_device(&id, account.id, now).map_err(|e| ApiError::internal(lang, e))?;
                 }
             }
             let new = s.store.upsert_device(account.id, &id, &name, &model, &os, now).map_err(|e| ApiError::internal(lang, e))?;

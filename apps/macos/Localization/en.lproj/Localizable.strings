@@ -1301,3 +1301,8 @@
 "这台 Mac 已超过 7 天未连接授权服务器。连接网络后会自动同步。" = "This Mac hasn't reached the license server for over 7 days. It syncs automatically once online.";
 "登录以开始使用" = "Sign in to get started";
 "注册 Sluice 账户即可免费试用 14 天，无需付款信息。" = "Create a Sluice account for a free 14-day trial. No payment details needed.";
+"稍后" = "Later";
+"还没有账户？" = "No account yet?";
+"免费试用 14 天" = "14-day free trial";
+"按设备授权" = "Per-Mac license";
+"离线可用 7 天" = "7 days offline";
