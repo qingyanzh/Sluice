@@ -1,0 +1,3 @@
+# Secrets and published binaries stay out of git.
+.env
+downloads/

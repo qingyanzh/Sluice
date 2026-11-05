@@ -1,0 +1,203 @@
+//! The edge gateway: the only public listener. It serves the website and the DMGs, and
+//! forwards `/api/*` to the account service on localhost with per-IP limits, a body cap,
+//! a timeout, request IDs and security headers.
+
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::{Body, Bytes};
+use axum::extract::{ConnectInfo, Path, Request, State};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::any;
+use axum::{Json, Router};
+use serde_json::json;
+use tower_http::services::{ServeDir, ServeFile};
+
+use crate::limit::Limiter;
+
+pub const MAX_BODY: usize = 16 * 1024;
+const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+
+pub struct Config {
+    pub site_dir: PathBuf,
+    pub downloads_dir: PathBuf,
+    /// The account service, e.g. `http://127.0.0.1:8081`.
+    pub upstream: String,
+    /// Read the client address from X-Forwarded-For (only behind a trusted proxy).
+    pub trust_forwarded: bool,
+    /// Sends HSTS; set when the gateway or a proxy in front of it serves HTTPS.
+    pub https: bool,
+    pub auth_per_minute: usize,
+    pub api_per_minute: usize,
+}
+
+impl Config {
+    pub fn from_env() -> Config {
+        Config {
+            site_dir: crate::env("SITE_DIR", "../website").into(),
+            downloads_dir: crate::env("DOWNLOADS_DIR", "../dist").into(),
+            upstream: crate::env("ACCOUNT_UPSTREAM", "http://127.0.0.1:8081").trim_end_matches('/').to_string(),
+            trust_forwarded: crate::env("TRUST_FORWARDED", "0") == "1",
+            https: !crate::env("TLS_CERT", "").is_empty() || crate::env("HTTPS", "0") == "1",
+            auth_per_minute: crate::env("AUTH_PER_MINUTE", "20").parse().unwrap_or(20),
+            api_per_minute: crate::env("API_PER_MINUTE", "120").parse().unwrap_or(120),
+        }
+    }
+}
+
+pub struct Gateway {
+    config: Config,
+    client: reqwest::Client,
+    limits: Limiter,
+}
+
+pub fn router(config: Config) -> Router {
+    let site = ServeDir::new(&config.site_dir)
+        .append_index_html_on_directories(true)
+        .not_found_service(ServeFile::new(config.site_dir.join("index.html")));
+    let downloads = ServeDir::new(&config.downloads_dir);
+    let https = config.https;
+    let gateway = Arc::new(Gateway {
+        client: reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("http client"),
+        limits: Limiter::default(),
+        config,
+    });
+    Router::new()
+        .route("/api/{*path}", any(proxy))
+        // Liveness of the gateway itself, for load balancers and container health checks.
+        .route("/healthz", axum::routing::get(|| async { "ok" }))
+        .nest_service("/downloads", downloads)
+        .fallback_service(site)
+        .with_state(gateway)
+        .layer(middleware::from_fn(move |req, next| headers(req, next, https)))
+}
+
+/// Request IDs, security headers and caching for every response.
+async fn headers(req: Request, next: Next, https: bool) -> Response {
+    let id = req.headers().get(&REQUEST_ID).and_then(|v| v.to_str().ok())
+        .filter(|v| v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::crypto::new_token()[..16].to_string());
+    let path = req.uri().path().to_string();
+    let method = req.method().clone();
+    let started = std::time::Instant::now();
+    let mut response = next.run(req).await;
+    let h = response.headers_mut();
+    h.insert(REQUEST_ID.clone(), HeaderValue::from_str(&id).expect("ascii id"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
+    h.insert(HeaderName::from_static("permissions-policy"), HeaderValue::from_static("camera=(), microphone=(), geolocation=()"));
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; \
+         frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
+    ));
+    if https {
+        h.insert(header::STRICT_TRANSPORT_SECURITY, HeaderValue::from_static("max-age=31536000; includeSubDomains"));
+    }
+    if !h.contains_key(header::CACHE_CONTROL) {
+        let cache = if path.starts_with("/api/") {
+            "no-store"
+        } else if path.starts_with("/assets/") || path.starts_with("/downloads/") {
+            "public, max-age=86400"
+        } else {
+            "no-cache"
+        };
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    }
+    tracing::info!(%method, path, status = response.status().as_u16(), ms = started.elapsed().as_millis() as u64, id, "request");
+    response
+}
+
+fn gateway_error(status: StatusCode, code: &str, message: &str) -> Response {
+    (status, Json(json!({ "error": code, "message": message }))).into_response()
+}
+
+/// The client address. Behind a trusted proxy it is the last X-Forwarded-For entry: the
+/// one that proxy appended. Earlier entries come from the client and can be forged.
+pub fn client_ip(headers: &HeaderMap, peer: SocketAddr, trust_forwarded: bool) -> IpAddr {
+    if trust_forwarded {
+        let last = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(',')).filter_map(|v| v.trim().parse::<IpAddr>().ok()).next_back();
+        if let Some(ip) = last {
+            return ip;
+        }
+    }
+    peer.ip()
+}
+
+/// Forwards `/api/<path>` to the account service as `/<path>`.
+async fn proxy(
+    State(g): State<Arc<Gateway>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(path): Path<String>,
+    method: Method,
+    headers: HeaderMap,
+    req: Request,
+) -> Response {
+    if !matches!(method, Method::GET | Method::POST | Method::DELETE) {
+        return gateway_error(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", "Method not allowed");
+    }
+    if path.contains("..") || path.contains("//") {
+        return gateway_error(StatusCode::BAD_REQUEST, "bad_request", "Bad path");
+    }
+    let ip = client_ip(&headers, peer, g.config.trust_forwarded);
+    let auth = path.starts_with("v1/auth/");
+    let (bucket, max) = if auth { ("auth", g.config.auth_per_minute) } else { ("api", g.config.api_per_minute) };
+    if let Err(wait) = g.limits.check(&format!("{bucket}:{ip}"), max, Duration::from_secs(60)) {
+        let mut response = gateway_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Too many requests; try again later");
+        response.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(wait.as_secs().max(1)));
+        return response;
+    }
+    let query = req.uri().query().map(str::to_string);
+    let body: Bytes = match axum::body::to_bytes(req.into_body(), MAX_BODY).await {
+        Ok(b) => b,
+        Err(_) => return gateway_error(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "Request body too large"),
+    };
+    if method == Method::POST && !body.is_empty()
+        && !headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("application/json"))
+    {
+        return gateway_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "bad_request", "Send JSON");
+    }
+
+    let url = match query {
+        Some(q) => format!("{}/{}?{}", g.config.upstream, path, q),
+        None => format!("{}/{}", g.config.upstream, path),
+    };
+    let mut upstream = g.client.request(method, url).body(body);
+    for name in [header::CONTENT_TYPE, header::ACCEPT_LANGUAGE, header::AUTHORIZATION, header::COOKIE] {
+        if let Some(v) = headers.get(&name) {
+            upstream = upstream.header(name, v);
+        }
+    }
+    upstream = upstream.header("x-forwarded-for", ip.to_string());
+    if let Some(id) = headers.get(&REQUEST_ID) {
+        upstream = upstream.header(REQUEST_ID, id);
+    }
+    let reply = match upstream.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!("account service unreachable: {e}");
+            return gateway_error(StatusCode::BAD_GATEWAY, "server_error", "The account service is unavailable; try again later");
+        }
+    };
+    let status = reply.status();
+    let mut out = Response::builder().status(status.as_u16());
+    for name in [header::CONTENT_TYPE, header::SET_COOKIE, header::RETRY_AFTER] {
+        for v in reply.headers().get_all(&name) {
+            out = out.header(&name, v);
+        }
+    }
+    match reply.bytes().await {
+        Ok(bytes) => out.body(Body::from(bytes)).unwrap_or_else(|_| gateway_error(StatusCode::BAD_GATEWAY, "server_error", "Bad upstream reply")),
+        Err(_) => gateway_error(StatusCode::BAD_GATEWAY, "server_error", "The account service is unavailable; try again later"),
+    }
+}

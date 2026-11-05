@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 Sluice</title>
+  <meta name="sluice-api" content="">
+  <link rel="icon" href="assets/favicon.png">
+  <link rel="stylesheet" href="assets/site.css?v=5">
+  <script src="assets/i18n.js?v=5" defer></script>
+  <script src="assets/site.js?v=5" defer></script>
+</head>
+<body data-page="signin" data-auth data-title="title.signin">
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="index.html"><img src="assets/favicon.png" alt="">Sluice</a>
+      <div class="header-actions">
+        <button class="icon-btn" data-lang-toggle aria-label="切换语言">EN</button>
+        <button class="icon-btn" data-theme-toggle aria-label="切换外观">◐</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="auth">
+    <div class="narrow">
+      <div class="auth-card">
+        <img class="auth-icon" src="assets/icon.png" alt="">
+        <h1 data-i18n="signin.title">登录 Sluice</h1>
+        <p class="sub" data-i18n="signin.sub">使用注册邮箱和账户密钥登录。</p>
+        <div data-alert aria-live="polite"></div>
+        <form data-form="signin" novalidate>
+          <div class="field" data-field="email">
+            <label for="email" data-i18n="field.email">邮箱</label>
+            <input id="email" type="email" autocomplete="username" inputmode="email" required placeholder="name@example.com">
+            <span class="error"></span>
+          </div>
+          <div class="field" data-field="key">
+            <label for="key" data-i18n="field.key">账户密钥</label>
+            <input id="key" class="mono" type="password" autocomplete="current-password" required placeholder="SLC-XXXX-XXXX-XXXX-XXXX" spellcheck="false">
+            <span class="hint" data-i18n="signin.keyHint">注册时生成的密钥，大小写不敏感，可直接粘贴。</span>
+            <span class="error"></span>
+          </div>
+          <button class="btn btn-primary btn-lg btn-block" type="submit" data-i18n="nav.signin">登录</button>
+        </form>
+        <p class="auth-foot"><a href="recover.html" data-i18n="signin.lost">找不到密钥？</a> · <span data-i18n="signin.noAccount">还没有账户？</span> <a href="signup.html" data-i18n="nav.signup">注册</a></p>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

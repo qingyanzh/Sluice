@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>找回 Sluice 密钥</title>
+  <meta name="sluice-api" content="">
+  <link rel="icon" href="assets/favicon.png">
+  <link rel="stylesheet" href="assets/site.css?v=5">
+  <script src="assets/i18n.js?v=5" defer></script>
+  <script src="assets/site.js?v=5" defer></script>
+</head>
+<body data-page="recover" data-auth data-title="title.recover">
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="index.html"><img src="assets/favicon.png" alt="">Sluice</a>
+      <div class="header-actions">
+        <button class="icon-btn" data-lang-toggle aria-label="切换语言">EN</button>
+        <button class="icon-btn" data-theme-toggle aria-label="切换外观">◐</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="auth">
+    <div class="narrow">
+      <div class="auth-card">
+        <div class="progress" aria-hidden="true"><i class="on"></i><i></i><i></i></div>
+        <div data-alert aria-live="polite"></div>
+
+        <section class="step active" data-step="email">
+          <h1 data-i18n="recover.title">找回账户密钥</h1>
+          <p class="sub" data-i18n="recover.sub">输入注册邮箱，验证后会签发一把新密钥。旧密钥立即失效，已登录的 Mac 需要用新密钥重新登录。</p>
+          <form data-form="email" novalidate>
+            <div class="field" data-field="email">
+              <label for="email" data-i18n="field.email">邮箱</label>
+              <input id="email" type="email" autocomplete="email" inputmode="email" required placeholder="name@example.com">
+              <span class="error"></span>
+            </div>
+            <button class="btn btn-primary btn-lg btn-block" type="submit" data-i18n="signup.send">发送验证码</button>
+          </form>
+          <p class="auth-foot"><a href="signin.html" data-i18n="recover.back">返回登录</a></p>
+        </section>
+
+        <section class="step" data-step="code">
+          <h1 data-i18n="code.title">输入验证码</h1>
+          <p class="sub"><span data-i18n="recover.ifExists">如果</span> <b data-email-echo></b> <span data-i18n="recover.ifExists2">已注册，验证码会在一分钟内送达。</span></p>
+          <form data-form="code" novalidate>
+            <div class="field">
+              <label data-i18n="field.code">6 位验证码</label>
+              <div class="code-input" data-code>
+                <input inputmode="numeric" autocomplete="one-time-code" maxlength="1" aria-label="1">
+                <input inputmode="numeric" maxlength="1" aria-label="2">
+                <input inputmode="numeric" maxlength="1" aria-label="3">
+                <input inputmode="numeric" maxlength="1" aria-label="4">
+                <input inputmode="numeric" maxlength="1" aria-label="5">
+                <input inputmode="numeric" maxlength="1" aria-label="6">
+              </div>
+            </div>
+            <button class="btn btn-primary btn-lg btn-block" type="submit" data-i18n="recover.issue">验证并签发新密钥</button>
+          </form>
+          <p class="auth-foot"><button class="link-btn" type="button" data-resend>重新发送</button> · <button class="link-btn" type="button" data-back data-i18n="code.change">更换邮箱</button></p>
+        </section>
+
+        <section class="step" data-step="key">
+          <h1 data-i18n="recover.newKey">你的新密钥</h1>
+          <p class="sub" data-i18n="key.sub">登录网页和 Sluice 应用都需要它。密钥只显示这一次，我们不会保存明文，也无法再次查看。</p>
+          <div class="keybox"><code data-key-value></code></div>
+          <div class="row-actions" style="margin-bottom:18px">
+            <button class="btn btn-secondary" type="button" data-copy-key data-i18n="key.copy">复制密钥</button>
+            <button class="btn btn-secondary" type="button" data-download-key data-i18n="key.download">下载为文件</button>
+          </div>
+          <a class="btn btn-primary btn-lg btn-block" href="signin.html" data-i18n="key.continue">继续登录</a>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

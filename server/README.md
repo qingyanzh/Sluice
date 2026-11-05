@@ -1,0 +1,78 @@
+# Sluice server
+
+The account service and the edge gateway for the Sluice website. It is a standalone Rust
+project, not part of the core's build. The API contract is in
+[`../website/AUTH.md`](../website/AUTH.md).
+
+```
+browser ──HTTPS──▶ sluice-gateway ──┬── website/ and dist/ (static)
+                   (public)          └── /api/* ──HTTP──▶ sluice-account ──▶ SQLite
+                                                         (127.0.0.1 only)    SMTP
+```
+
+| Binary | Role |
+|---|---|
+| `sluice-account` | Email + key accounts: codes, keys, sessions, devices, notices. Listens on localhost. |
+| `sluice-gateway` | The only public listener: serves the site and DMGs, forwards `/api/*`, limits per IP, caps bodies at 16 KB, adds request IDs and security headers (CSP, HSTS, `nosniff`, frame denial). Optional HTTPS. |
+
+## Run locally
+
+```bash
+cd server
+cargo build --release
+COOKIE_SECURE=0 ./target/release/sluice-account &
+./target/release/sluice-gateway
+```
+
+Open <http://localhost:8080>. Without `SMTP_URL`, mail (including codes) is written to the
+account service's log. The website notices the gateway and stops using demo mode.
+
+## Configuration
+
+`sluice-account`
+
+| Variable | Default | |
+|---|---|---|
+| `ACCOUNT_LISTEN` | `127.0.0.1:8081` | Keep it on localhost; only the gateway should reach it. |
+| `DATABASE_PATH` | `sluice-accounts.db` | SQLite file. Back it up. |
+| `SERVER_SECRET` | random per start | At least 32 characters. Keys the MACs of codes and tokens; changing it ends every session. Required in production. |
+| `SMTP_URL` | empty (log only) | `smtps://user:pass@smtp.example.com:465`, or `smtp://…:587` for STARTTLS. |
+| `MAIL_FROM` | `Sluice <no-reply@sluice.app>` | |
+| `COOKIE_SECURE` | `1` | `0` only for plain-HTTP development. |
+
+`sluice-gateway`
+
+| Variable | Default | |
+|---|---|---|
+| `GATEWAY_LISTEN` | `0.0.0.0:8080` | |
+| `SITE_DIR` / `DOWNLOADS_DIR` | `../website` / `../dist` | Served at `/` and `/downloads/`. |
+| `ACCOUNT_UPSTREAM` | `http://127.0.0.1:8081` | |
+| `TLS_CERT` / `TLS_KEY` | empty | PEM files; when set, the gateway serves HTTPS and sends HSTS. |
+| `HTTPS` | `0` | Set `1` when a proxy in front terminates TLS, so HSTS is still sent. |
+| `TRUST_FORWARDED` | `0` | `1` only behind a proxy you control: rate limits then use `X-Forwarded-For`. |
+| `AUTH_PER_MINUTE` / `API_PER_MINUTE` | `20` / `120` | Per client IP. |
+
+## Production checklist
+
+- Set `SERVER_SECRET` from a secret store, and `SMTP_URL` / `MAIL_FROM` for a domain with
+  SPF, DKIM and DMARC.
+- Serve HTTPS: give the gateway a certificate, or put Caddy/nginx in front with
+  `HTTPS=1 TRUST_FORWARDED=1`.
+- Run both as services (systemd or launchd) with restart on failure; keep the database on
+  a backed-up volume.
+- Rate limits live in memory, so run one account service instance. Several instances need
+  a shared limiter and a shared database.
+
+## Tests
+
+```bash
+cargo test
+```
+
+Unit tests cover key format and normalisation, code and token shapes, rate limiting and
+date formatting. `tests/flows.rs` drives the API end to end with an in-memory database and
+mailer: sign-up, sign-in, rotation, recovery, sign-out, devices and their notices,
+single-use and expiring codes, attempt and request limits, identical answers for unknown
+addresses, and both languages; and the gateway against a live account service: static
+files, headers, proxying with cookies, body and method limits, per-IP limits and a dead
+upstream.

@@ -1,0 +1,64 @@
+# Sluice website, account service and HTTPS in one stack.
+#   cp deploy/.env.example deploy/.env    # then fill it in
+#   docker compose -f deploy/compose.yaml up -d --build
+#
+# Caddy terminates HTTPS (certificates are obtained automatically for SITE_DOMAIN) and is
+# the only service with published ports. The gateway and account service stay internal.
+
+name: sluice
+
+services:
+  account:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    image: sluice-server
+    command: ["sluice-account"]
+    restart: unless-stopped
+    environment:
+      ACCOUNT_LISTEN: 0.0.0.0:8081
+      SERVER_SECRET: ${SERVER_SECRET:?set SERVER_SECRET in deploy/.env}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-Sluice <no-reply@sluice.app>}
+    volumes:
+      - accounts:/data
+    healthcheck:
+      test: ["CMD", "sluice-account", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  gateway:
+    image: sluice-server
+    command: ["sluice-gateway"]
+    restart: unless-stopped
+    depends_on:
+      account: { condition: service_healthy }
+    environment:
+      GATEWAY_LISTEN: 0.0.0.0:8080
+      ACCOUNT_UPSTREAM: http://account:8081
+      HTTPS: "1"
+      TRUST_FORWARDED: "1"
+    volumes:
+      # DMGs and SHA256SUMS, filled by scripts/site-release.sh.
+      - ./downloads:/srv/downloads:ro
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [gateway]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in deploy/.env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
+      UPSTREAM: gateway:8080
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  accounts:
+  caddy-data:
+  caddy-config:
