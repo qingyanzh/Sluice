@@ -517,3 +517,42 @@ fn databases_from_the_first_release_upgrade_in_place() {
     assert!(Store::open(path.to_str().unwrap()).unwrap().license(old.id).unwrap().is_some());
     let _ = std::fs::remove_file(path);
 }
+
+#[tokio::test]
+async fn one_trial_per_mac_and_admin_tools() {
+    let s = service();
+    let a = sign_up(&s, "first@example.com").await;
+    let b = sign_up(&s, "second@example.com").await;
+    let admin_key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
+
+    let first = device_sign_in(&s, "first@example.com", &a, "mac-x").await;
+    assert_eq!(first.status, StatusCode::OK);
+    call(&s, "POST", "/v1/license/deactivate", None, first.json["token"].as_str(), "en").await;
+    // A second account can't start another trial on the same Mac...
+    let again = device_sign_in(&s, "second@example.com", &b, "mac-x").await;
+    assert_eq!((again.status, again.json["error"].as_str()), (StatusCode::FORBIDDEN, Some("trial_used")));
+    // ...but the first account can come back, and a paid plan works anywhere.
+    assert_eq!(device_sign_in(&s, "first@example.com", &a, "mac-x").await.status, StatusCode::OK);
+    let until = sluice_server::now() + 86400;
+    call(&s, "POST", "/v1/admin/accounts/second@example.com/license", Some(json!({ "kind": "paid", "seats": 1, "expires": until })), Some(&admin), "en").await;
+    let paid = device_sign_in(&s, "second@example.com", &b, "mac-x").await;
+    assert_eq!(paid.status, StatusCode::OK);
+
+    // Order search, CSV export and ending sessions.
+    let user = sign_in(&s, "second@example.com", &b).await.json["token"].as_str().unwrap().to_string();
+    let id = call(&s, "POST", "/v1/orders", Some(json!({ "seats": 3 })), Some(&user), "en").await.json["order"]["id"].as_str().unwrap().to_string();
+    assert_eq!(id.len(), 18);
+    let found = get(&s, &format!("/v1/admin/orders?status=&q={}", &id[10..]), &admin).await.json;
+    assert_eq!(found["orders"].as_array().unwrap().len(), 1);
+    assert_eq!(get(&s, "/v1/admin/orders?status=&q=nobody", &admin).await.json["orders"].as_array().unwrap().len(), 0);
+    let req = Request::builder().uri("/v1/admin/orders.csv?status=").header(header::AUTHORIZATION, format!("Bearer {admin}")).body(Body::empty()).unwrap();
+    let res = account::router(s.clone()).oneshot(req).await.unwrap();
+    assert!(res.headers()[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/csv"));
+    let csv = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(csv.contains(&id) && csv.contains("\"120.00\""));
+
+    assert_eq!(call(&s, "DELETE", "/v1/admin/accounts/second@example.com/sessions", None, Some(&admin), "en").await.status, StatusCode::NO_CONTENT);
+    assert_eq!(get(&s, "/v1/account", &user).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(get(&s, "/v1/license", paid.json["token"].as_str().unwrap()).await.status, StatusCode::UNAUTHORIZED);
+}

@@ -121,10 +121,10 @@ to its current end date; the seats become the order's.
 | `GET /v1/license/public-key` | anyone | base64 Ed25519 key the app embeds |
 | `POST /v1/license/deactivate` | device | frees this Mac's seat and ends its token |
 | `GET/POST /v1/orders`, `POST /v1/orders/{id}/cancel` | signed in | `{seats}` → pending order |
-| `/v1/admin/*` | `ADMIN_EMAILS` | stats, accounts, license edits, disable, devices, orders paid/refund, audit |
+| `/v1/admin/*` | `ADMIN_EMAILS` | stats, accounts (`q`, `offset`, `more`), license edits, disable, devices, end sessions, orders (`status`, `q`, `offset`), `orders.csv`, paid/refund, audit |
 
 A device sign-in for a Mac new to the account fails with `seats_full` (403) when every seat
-is taken. The license token is `base64url(json).base64url(ed25519 signature)`; the JSON has
+is taken, and with `trial_used` when the account is on a trial and that Mac already used a trial under another account. Order state changes are atomic: confirming or refunding twice returns `order_state` (409). The license token is `base64url(json).base64url(ed25519 signature)`; the JSON has
 `v, email, device, kind, seats, expires, issued, valid_until` (Unix seconds), and
 `valid_until` is at most seven days ahead, which bounds offline use. Code requests are also
 limited per client IP (`CODES_PER_IP_HOUR`, default 10). Payments are confirmed by an admin

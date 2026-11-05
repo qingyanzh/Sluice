@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>帮助 · Sluice</title>
+  <link rel="icon" href="assets/favicon.png">
+  <link rel="stylesheet" href="assets/site.css?v=20261105201000">
+  <script src="assets/i18n.js?v=20261105201000" defer></script>
+  <script src="assets/site.js?v=20261105201000" defer></script>
+</head>
+<body data-page="help" data-title="title.help">
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="index.html"><img src="assets/favicon.png" alt="">Sluice</a>
+      <nav class="nav" aria-label="主导航">
+        <a href="index.html#features" data-i18n="nav.features">功能</a>
+        <a href="index.html#how" data-i18n="nav.how">工作方式</a>
+        <a href="download.html" data-i18n="nav.download">下载</a>
+        <a href="pricing.html" data-i18n="nav.pricing">价格</a>
+        <a href="help.html" aria-current="page" data-i18n="nav.help">帮助</a>
+        <a href="index.html#account" data-i18n="nav.accountIntro">账户</a>
+      </nav>
+      <div class="header-actions">
+        <button class="icon-btn" data-lang-toggle aria-label="切换语言">EN</button>
+        <button class="icon-btn" data-theme-toggle aria-label="切换外观">◐</button>
+        <a class="btn btn-secondary" href="signin.html" data-auth-link data-i18n="nav.signin">登录</a>
+        <a class="btn btn-primary" href="signup.html" data-i18n="nav.signup">注册</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" style="padding-bottom:16px">
+      <div class="wrap">
+        <h1 data-i18n="help.title">使用帮助</h1>
+        <p class="lead" data-i18n="help.lead">从安装到日常使用的教程、各页面功能说明，以及常见问题的解决方法。</p>
+      </div>
+    </section>
+    <section class="block" style="padding-top:8px">
+      <div class="wrap help-layout">
+        <nav class="help-toc" aria-label="目录">
+          <a href="#start" data-i18n="help.tocStart">快速上手</a>
+          <a href="#features" data-i18n="help.tocFeatures">功能说明</a>
+          <a href="#license" data-i18n="help.tocLicense">账户与授权</a>
+          <a href="#faq" data-i18n="help.tocFaq">常见问题</a>
+        </nav>
+        <div class="help-body">
+      <div data-lang="zh">
+        <section id="start">
+          <h2>快速上手</h2>
+          <ol class="steps">
+            <li><div><b>下载并安装</b><span>在<a href="download.html">下载页</a>选择与你的 Mac 相符的版本，打开 DMG 后把 Sluice 拖进「应用程序」。首次打开时，如果 macOS 提示无法验证开发者，请右键点击 Sluice 选择「打开」。</span></div></li>
+            <li><div><b>注册并登录</b><span>在<a href="signup.html">注册页</a>输入邮箱和验证码，保存好生成的账户密钥（<code>SLC-</code> 开头）。打开 Sluice 时会弹出登录窗口，输入邮箱和密钥即可开始 14 天免费试用。</span></div></li>
+            <li><div><b>添加订阅</b><span>打开「订阅」页，点击添加，粘贴服务商提供的订阅地址。Sluice 只导入其中的节点以及流量、到期日等信息，不会覆盖你的策略和规则。订阅会定期自动更新，节点有变动时会提示你。</span></div></li>
+            <li><div><b>编写策略组</b><span>在「策略」页新建策略组，从一个或多个订阅中挑选节点，选择手动选择、自动测速、故障转移等类型。规则把流量分配到这些策略组。</span></div></li>
+            <li><div><b>开启系统代理</b><span>在「设置 › 网络接管」中打开「系统代理」，或在菜单栏中一键开启。需要接管不遵循系统代理的应用时，再开启「增强模式」。</span></div></li>
+          </ol>
+        </section>
+
+        <section id="features">
+          <h2>功能说明</h2>
+          <div class="help-grid">
+            <div><h3>活动</h3><p>运行状态、实时上下行速度，以及每个订阅每天消耗的流量。</p></div>
+            <div><h3>请求</h3><p>每一个连接的去向：命中的规则、使用的策略和节点、耗时与流量。右侧详情可以拖动调整宽度。</p></div>
+            <div><h3>策略</h3><p>出站模式（规则、全局、直连）与策略组。在这里切换节点、测速，或编辑策略组。</p></div>
+            <div><h3>订阅</h3><p>管理订阅地址、更新周期，查看已用流量和到期日。订阅只提供节点，不带入策略组。</p></div>
+            <div><h3>节点</h3><p>浏览所有订阅与手动添加的节点，按地区、协议筛选并测试延迟。</p></div>
+            <div><h3>规则</h3><p>按域名、IP、应用等条件决定流量走向，支持远程规则集。规则从上到下匹配，第一条命中的生效。</p></div>
+            <div><h3>配置</h3><p>多套独立配置（Profile），可以导入完整配置或自行新建，并在配置之间切换。高级用户可以直接编辑文本。</p></div>
+            <div><h3>DNS 缓存与日志</h3><p>查看域名解析结果、清除缓存，以及运行日志。排查问题时可以在设置中导出诊断信息。</p></div>
+            <div><h3>系统代理与增强模式</h3><p>系统代理接管遵循系统代理设置的应用；增强模式通过系统扩展接管所有应用，包括终端和游戏，首次需要管理员授权。</p></div>
+            <div><h3>菜单栏</h3><p>不打开主窗口即可切换出站模式、节点和接管方式，并显示实时速度。显示内容可在设置中调整。</p></div>
+          </div>
+        </section>
+
+        <section id="license">
+          <h2>账户与授权</h2>
+          <ul class="help-list">
+            <li><b>试用</b>：每个账户注册后可免费试用 14 天，可用于 1 台 Mac。每台 Mac 只能试用一次。</li>
+            <li><b>方案</b>：年费 1 台 ¥60、2 台 ¥90、3 台 ¥120，详见<a href="pricing.html">价格</a>。有效期内续费从当前到期日顺延。</li>
+            <li><b>购买</b>：在<a href="account.html#license">我的账户</a>选择方案并创建订单，按页面上的说明扫码付款并在备注填写订单号。付款确认后授权立即生效，并会发邮件通知你。</li>
+            <li><b>设备名额</b>：每台登录的 Mac 占用一个名额。换电脑时在旧 Mac 的「设置 › 账户与授权」点击「反激活此设备」，或在网站账户页移除它。</li>
+            <li><b>离线使用</b>：应用每天自动同步授权，断网时最多可离线使用 7 天。</li>
+            <li><b>到期</b>：授权到期后代理功能暂停，订阅、规则和配置都会保留，续费后立即恢复。不会自动扣费。</li>
+          </ul>
+        </section>
+
+        <section id="faq">
+          <h2>常见问题与解决方案</h2>
+          <details><summary>打开时提示「无法验证开发者」或「已损坏」</summary><p>在「应用程序」中右键点击 Sluice，选择「打开」，再在对话框中确认。如果仍提示已损坏，在「终端」中运行 <code>xattr -dr com.apple.quarantine /Applications/Sluice.app</code> 后重新打开。</p></details>
+          <details><summary>开启系统代理后无法上网</summary><p>先在「策略」页对当前节点测速，换一个可用的节点；在「订阅」页手动更新订阅，确认订阅没有过期或流量用尽。仍不行时查看「日志」中的第一条错误，或在设置中导出诊断信息。</p></details>
+          <details><summary>退出 Sluice 后电脑无法上网</summary><p>正常退出会自动恢复网络设置。如果 Sluice 被强制退出，重新打开 Sluice 再正常退出即可；也可以在「系统设置 › 网络 › 详细信息 › 代理」中关闭 HTTP、HTTPS 和 SOCKS 代理。</p></details>
+          <details><summary>某些应用（终端、游戏等）不走代理</summary><p>这些应用不读取系统代理设置。请开启「增强模式」，首次开启时按提示在「系统设置 › 通用 › 登录项与扩展」中允许 Sluice 的网络扩展。</p></details>
+          <details><summary>增强模式无法开启</summary><p>确认 Sluice 位于「应用程序」文件夹中；在设置的「代理辅助程序」一栏点击安装或修复；如果系统要求批准扩展，请在「系统设置」中允许。其他代理或 VPN 软件的增强模式可能冲突，请先关闭它们。</p></details>
+          <details><summary>订阅更新失败</summary><p>检查订阅地址是否完整、是否已过期；部分服务商需要通过代理才能访问订阅地址，可在开启代理后重试。更新失败不会清空已有节点。</p></details>
+          <details><summary>节点测速全部超时</summary><p>可能是本地网络或订阅服务商的问题。尝试切换网络、更新订阅，或换用其他地区的节点。测速使用的地址可以在策略组设置中修改。</p></details>
+          <details><summary>登录时提示「授权的设备数已用完」</summary><p>你的方案名额已被其他 Mac 占用。在不再使用的 Mac 上点击「反激活此设备」，或在<a href="account.html">我的账户</a>的设备列表中移除它，然后重新登录；也可以升级到更多设备的方案。</p></details>
+          <details><summary>提示「这台 Mac 已经使用过免费试用」</summary><p>每台 Mac 只能试用一次。请用原来的账户登录，或购买方案后继续使用。</p></details>
+          <details><summary>提示「需要同步授权」</summary><p>这台 Mac 超过 7 天没有连接到授权服务器。连接网络后在「设置 › 账户与授权」点击刷新按钮即可恢复。</p></details>
+          <details><summary>付款后授权还没有生效</summary><p>付款需要人工确认，通常会在当天处理。请确认付款备注中填写了订单号；如超过 24 小时仍未生效，请联系我们并提供订单号。</p></details>
+          <details><summary>收不到验证码邮件</summary><p>检查垃圾邮件文件夹，并等待 1 分钟后重新发送。同一邮箱每小时最多发送 5 次验证码。</p></details>
+          <details><summary>账户密钥丢失了</summary><p>在<a href="recover.html">找回密钥</a>页面通过邮箱验证即可签发新密钥。旧密钥会立即失效，各台 Mac 需要用新密钥重新登录。</p></details>
+          <details><summary>如何收到应用更新</summary><p>Sluice 会每天自动检查更新，也可以在「设置 › 通用 › 软件更新」中手动检查。早期版本可能需要从<a href="download.html">下载页</a>手动安装一次新版。</p></details>
+        </section>
+      </div>
+
+      <div data-lang="en">
+        <section id="start">
+          <h2>Getting started</h2>
+          <ol class="steps">
+            <li><div><b>Download and install</b><span>Pick the build for your Mac on the <a href="download.html">download page</a>, open the DMG and drag Sluice into Applications. If macOS can't verify the developer the first time, right-click Sluice and choose Open.</span></div></li>
+            <li><div><b>Sign up and sign in</b><span>Create an account on the <a href="signup.html">sign-up page</a> and keep the account key it gives you (it starts with <code>SLC-</code>). Sluice asks you to sign in when it opens; your 14-day free trial starts right away.</span></div></li>
+            <li><div><b>Add a subscription</b><span>In Subscriptions, add the URL your provider gave you. Sluice imports only its nodes plus traffic and expiry details, never your policies or rules. Subscriptions refresh on their own and tell you when nodes change.</span></div></li>
+            <li><div><b>Build policy groups</b><span>In Policies, create groups from nodes of one or more subscriptions, as manual select, auto speed test, fallback and more. Rules send traffic to these groups.</span></div></li>
+            <li><div><b>Turn on the system proxy</b><span>Switch on System Proxy in Settings › Network, or from the menu bar. Turn on Enhanced Mode for apps that ignore the system proxy.</span></div></li>
+          </ol>
+        </section>
+        <section id="features">
+          <h2>Features</h2>
+          <div class="help-grid">
+            <div><h3>Activity</h3><p>Status, live speeds, and the traffic each subscription used per day.</p></div>
+            <div><h3>Requests</h3><p>Where each connection went: the rule it matched, its policy and node, timing and traffic.</p></div>
+            <div><h3>Policies</h3><p>Outbound mode (rule, global, direct) and policy groups: switch nodes, test speed, edit groups.</p></div>
+            <div><h3>Subscriptions</h3><p>Subscription URLs, refresh intervals, traffic used and expiry. Subscriptions bring nodes only.</p></div>
+            <div><h3>Nodes</h3><p>Every node from subscriptions and manual entries, filtered by region or protocol, with latency tests.</p></div>
+            <div><h3>Rules</h3><p>Route by domain, IP, app and more, including remote rule sets. The first matching rule wins.</p></div>
+            <div><h3>Configurations</h3><p>Separate profiles you can import or build yourself and switch between; edit the text directly if you like.</p></div>
+            <div><h3>DNS cache and logs</h3><p>Resolved names, cache clearing and the run log. Export diagnostics from Settings when troubleshooting.</p></div>
+            <div><h3>System proxy and Enhanced Mode</h3><p>The system proxy covers apps that honor it; Enhanced Mode uses a system extension to cover every app and needs approval once.</p></div>
+            <div><h3>Menu bar</h3><p>Switch mode, nodes and takeover without the main window, with live speeds.</p></div>
+          </div>
+        </section>
+        <section id="license">
+          <h2>Account and license</h2>
+          <ul class="help-list">
+            <li><b>Trial</b>: every account gets 14 free days on one Mac. Each Mac can use one trial.</li>
+            <li><b>Plans</b>: yearly, 1 Mac ¥60, 2 Macs ¥90, 3 Macs ¥120 — see <a href="pricing.html">pricing</a>. Renewing early adds the year after your current end date.</li>
+            <li><b>Buying</b>: choose a plan under <a href="account.html#license">My account</a>, pay as shown and put the order number in the payment note. The license activates once payment is confirmed, and we email you.</li>
+            <li><b>Seats</b>: each signed-in Mac takes one seat. When you switch Macs, choose “Deactivate This Mac” in Settings › Account & License on the old one, or remove it on the website.</li>
+            <li><b>Offline</b>: the app syncs daily and works offline for up to 7 days.</li>
+            <li><b>Expiry</b>: proxying pauses; subscriptions, rules and configurations are kept. Nothing renews automatically.</li>
+          </ul>
+        </section>
+        <section id="faq">
+          <h2>Troubleshooting</h2>
+          <details><summary>“Can't verify the developer” or “damaged” when opening</summary><p>Right-click Sluice in Applications and choose Open. If it still says damaged, run <code>xattr -dr com.apple.quarantine /Applications/Sluice.app</code> in Terminal and open it again.</p></details>
+          <details><summary>No internet with the system proxy on</summary><p>Test the current node in Policies and switch to one that works; refresh the subscription and check it hasn't expired or run out of traffic. Then check the first error in Logs, or export diagnostics.</p></details>
+          <details><summary>No internet after quitting Sluice</summary><p>A normal quit restores network settings. After a force quit, open Sluice and quit it normally, or turn off the proxies in System Settings › Network › Details › Proxies.</p></details>
+          <details><summary>Some apps (Terminal, games) bypass the proxy</summary><p>They ignore the system proxy. Turn on Enhanced Mode and allow Sluice's network extension in System Settings › General › Login Items & Extensions.</p></details>
+          <details><summary>Enhanced Mode won't turn on</summary><p>Make sure Sluice is in Applications, install or repair the proxy helper in Settings, and approve the extension if asked. Other VPN or proxy apps may conflict; quit them first.</p></details>
+          <details><summary>A subscription fails to refresh</summary><p>Check the URL and its expiry. Some providers only answer through a proxy, so retry with the proxy on. A failed refresh keeps your existing nodes.</p></details>
+          <details><summary>Every node times out</summary><p>Try another network, refresh the subscription or pick another region. The test URL can be changed in the policy group settings.</p></details>
+          <details><summary>“Every device seat is in use” when signing in</summary><p>Deactivate a Mac you no longer use, or remove it from the device list under <a href="account.html">My account</a>, then sign in again — or move to a plan with more Macs.</p></details>
+          <details><summary>“This Mac has already used its free trial”</summary><p>Each Mac gets one trial. Sign in with your original account, or buy a plan.</p></details>
+          <details><summary>“License sync needed”</summary><p>The Mac hasn't reached the license server for 7 days. Go online and press refresh in Settings › Account & License.</p></details>
+          <details><summary>I paid but the license isn't active</summary><p>Payments are confirmed by hand, usually the same day. Make sure the payment note has your order number; contact us with it if 24 hours have passed.</p></details>
+          <details><summary>The code email doesn't arrive</summary><p>Check spam and resend after a minute. An address can get 5 codes an hour.</p></details>
+          <details><summary>I lost my account key</summary><p>Use <a href="recover.html">key recovery</a> to verify your email and get a new key. The old key stops working; sign in again on each Mac.</p></details>
+          <details><summary>How do I get updates?</summary><p>Sluice checks daily; you can also check in Settings › General › Software Update. Early builds may need one manual install from the <a href="download.html">download page</a>.</p></details>
+        </section>
+      </div>
+
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <span>© 2026 Sluice</span>
+      <nav>
+        <a href="index.html" data-i18n="nav.home">首页</a>
+        <a href="signup.html" data-i18n="nav.signup">注册</a>
+        <a href="signin.html" data-i18n="nav.signin">登录</a>
+        <a href="pricing.html" data-i18n="nav.pricing">价格</a>
+        <a href="help.html" data-i18n="nav.help">帮助</a>
+        <a href="terms.html" data-i18n="nav.terms">服务条款</a>
+        <a href="privacy.html" data-i18n="nav.privacy">隐私政策</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

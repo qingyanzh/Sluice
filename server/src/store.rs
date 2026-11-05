@@ -83,6 +83,15 @@ const MIGRATIONS: &[&str] = &[
         detail      TEXT NOT NULL DEFAULT ''
     );
     "#,
+    // 2: Macs that have used a free trial, so a new account doesn't restart it on the same Mac.
+    // Not tied to the account row: it outlives deleted accounts on purpose.
+    r#"
+    CREATE TABLE trial_devices (
+        device_id   TEXT PRIMARY KEY,
+        account_id  INTEGER NOT NULL,
+        at          INTEGER NOT NULL
+    );
+    "#,
 ];
 
 #[derive(Debug, Clone)]
@@ -425,19 +434,40 @@ impl Store {
         Ok(rows)
     }
 
-    pub fn list_orders(&self, status: Option<&str>, limit: i64, offset: i64) -> Result<Vec<Order>> {
+    /// Moves an order from `from` to `status`; false when it was no longer in `from`, so two
+    /// admins confirming the same payment apply it once.
+    pub fn update_order(&self, id: &str, from: &str, status: &str, paid_at: Option<i64>, method: &str, note: &str) -> Result<bool> {
+        Ok(self.db().execute(
+            "UPDATE orders SET status = ?3, paid_at = COALESCE(?4, paid_at), method = ?5, note = ?6 WHERE id = ?1 AND status = ?2",
+            params![id, from, status, paid_at, method, note],
+        )? == 1)
+    }
+
+    /// Orders matching `query` (order number or part of the email), newest first.
+    pub fn search_orders(&self, status: Option<&str>, query: &str, limit: i64, offset: i64) -> Result<Vec<Order>> {
         let db = self.db();
-        let mut stmt = db.prepare(&format!("{} WHERE (?1 IS NULL OR o.status = ?1) ORDER BY o.created DESC LIMIT ?2 OFFSET ?3", Self::ORDER_SELECT))?;
-        let rows = stmt.query_map(params![status, limit, offset], row_order)?.collect::<Result<_, _>>()?;
+        let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let mut stmt = db.prepare(&format!(
+            "{} WHERE (?1 IS NULL OR o.status = ?1) AND (?2 = '' OR o.id LIKE '%' || ?2 || '%' ESCAPE '\\' OR a.email LIKE '%' || ?2 || '%' ESCAPE '\\')
+             ORDER BY o.created DESC LIMIT ?3 OFFSET ?4", Self::ORDER_SELECT))?;
+        let rows = stmt.query_map(params![status, escaped, limit, offset], row_order)?.collect::<Result<_, _>>()?;
         Ok(rows)
     }
 
-    pub fn update_order(&self, id: &str, status: &str, paid_at: Option<i64>, method: &str, note: &str) -> Result<()> {
-        self.db().execute(
-            "UPDATE orders SET status = ?2, paid_at = COALESCE(?3, paid_at), method = ?4, note = ?5 WHERE id = ?1",
-            params![id, status, paid_at, method, note],
-        )?;
+    /// Whether `device` already ran a trial under another account.
+    pub fn trial_used_elsewhere(&self, device: &str, account_id: i64) -> Result<bool> {
+        Ok(self.db().query_row("SELECT 1 FROM trial_devices WHERE device_id = ?1 AND account_id != ?2", params![device, account_id], |_| Ok(true)).optional()?.unwrap_or(false))
+    }
+
+    /// Remembers that `device` used a trial, keeping the first account.
+    pub fn note_trial_device(&self, device: &str, account_id: i64, now: i64) -> Result<()> {
+        self.db().execute("INSERT OR IGNORE INTO trial_devices (device_id, account_id, at) VALUES (?1, ?2, ?3)", params![device, account_id, now])?;
         Ok(())
+    }
+
+    /// Ends every session of the account (web and Macs); devices stay registered.
+    pub fn end_sessions(&self, account_id: i64) -> Result<usize> {
+        Ok(self.db().execute("DELETE FROM sessions WHERE account_id = ?1", [account_id])?)
     }
 
     // ----- admin -----

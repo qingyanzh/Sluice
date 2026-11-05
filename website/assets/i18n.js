@@ -26,6 +26,7 @@ window.SLUICE_ZH = {
   "account.deleteFinal": "确定永久删除这个账户吗？此操作无法撤销。",
   "account.deletedTitle": "账户已删除", "account.deletedText": "你的账户和相关数据已清除。",
   "err.human": "人机验证未通过，请重试",
+  "admin.endSessions": "结束所有会话", "admin.endSessionsConfirm": "让 {e} 在所有网页和 Mac 上退出登录？设备记录会保留。", "admin.endSessionsDone": "已结束该账户的所有会话",
   "field.email": "邮箱", "account.created": "注册时间", "account.current": "当前密钥", "account.devices": "已登录的设备", "lic.orders": "订单",
   "lic.trial": "试用中", "lic.active": "已授权", "lic.expired": "已过期", "lic.paid": "付费",
   "lic.trialText": "免费试用至 {d}（剩余 {n} 天）", "lic.activeText": "有效期至 {d}", "lic.expiredText": "已于 {d} 到期，购买后立即恢复",
@@ -189,4 +190,9 @@ Object.assign(window.SLUICE_EN, {
   "admin.enable": "Enable account", "admin.disable": "Disable account", "admin.disableConfirm": "Disable {e}? All of its sessions end immediately.",
   "admin.removeDevice": "Remove this Mac and free its seat?", "admin.saved": "License updated",
   "admin.time": "Time", "admin.admin": "Admin", "admin.action": "Action", "admin.target": "Target", "admin.detail": "Detail",
+  "admin.orderSearch": "Order number or email", "admin.refresh": "Refresh", "admin.export": "Export CSV", "admin.more": "Load more",
+  "admin.endSessions": "End all sessions", "admin.endSessionsConfirm": "Sign {e} out on every browser and Mac? Device records stay.", "admin.endSessionsDone": "All sessions of this account ended",
+  "nav.help": "Help",
+  "title.help": "Help · Sluice", "help.title": "Help", "help.lead": "Tutorials from install to daily use, what each page does, and fixes for common problems.",
+  "help.tocStart": "Getting started", "help.tocFeatures": "Features", "help.tocLicense": "Account & license", "help.tocFaq": "Troubleshooting",
 });

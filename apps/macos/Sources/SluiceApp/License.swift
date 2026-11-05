@@ -61,7 +61,11 @@ final class LicenseManager: ObservableObject {
     private var timer: Timer?
 
     private init() {
-        let info = Bundle.main.infoDictionary ?? [:]
+        // Info.plist in release builds; the environment lets a development run use a test server.
+        var info = Bundle.main.infoDictionary ?? [:]
+        let env = ProcessInfo.processInfo.environment
+        for (key, name) in [("SluiceAPIURL", "SLUICE_API_URL"), ("SluiceWebsiteURL", "SLUICE_WEBSITE_URL"), ("SluiceLicensePublicKey", "SLUICE_LICENSE_PUBLIC_KEY")]
+        where info[key] == nil { if let v = env[name], !v.isEmpty { info[key] = v } }
         let base = (info["SluiceAPIURL"] as? String).flatMap(URL.init(string:)) ?? URL(string: "https://sluice.top/api")!
         apiBase = base
         website = (info["SluiceWebsiteURL"] as? String).flatMap(URL.init(string:)) ?? URL(string: "https://sluice.top")!
@@ -102,7 +106,11 @@ final class LicenseManager: ObservableObject {
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
             Task { @MainActor in LicenseManager.shared.recompute() }
         }
-        Task { await refresh() }
+        Task {
+            await refresh()
+            // Not signed in: ask right away instead of when the proxy is first switched on.
+            if status == .signedOut { AccountWindow.show() }
+        }
     }
 
     // MARK: device identity
@@ -334,7 +342,6 @@ enum Keychain {
 
 struct AccountSettingsCard: View {
     @ObservedObject private var license = LicenseManager.shared
-    @State private var signingIn = false
     @State private var confirmDeactivate = false
     @State private var working = false
     @State private var actionError: String?
@@ -350,7 +357,7 @@ struct AccountSettingsCard: View {
                     HStack(spacing: 10) {
                         Button("注册账户") { NSWorkspace.shared.open(license.website.appendingPathComponent("signup.html")) }
                             .glassButton()
-                        Button("登录…") { signingIn = true }.glassButton(prominent: true)
+                        Button("登录…") { AccountWindow.show() }.glassButton(prominent: true)
                     }
                 }
             default:
@@ -361,7 +368,6 @@ struct AccountSettingsCard: View {
                     .padding(.leading, 64).padding(.trailing, 20).padding(.bottom, 14)
             }
         }
-        .sheet(isPresented: $signingIn) { AccountSignInView { signingIn = false } }
         .confirmationDialog("反激活这台 Mac？", isPresented: $confirmDeactivate, titleVisibility: .visible) {
             Button("反激活", role: .destructive) { deactivate() }
             Button("取消", role: .cancel) {}
@@ -428,42 +434,105 @@ struct AccountSettingsCard: View {
     }
 }
 
-/// Email + account key, as on the website.
+/// Email + account key, as on the website, in the app's own card style.
 struct AccountSignInView: View {
     var done: () -> Void
     @State private var email = ""
     @State private var key = ""
     @State private var error: String?
     @State private var busy = false
+    @FocusState private var focus: Field?
+
+    private enum Field { case email, key }
+    private var website: URL { LicenseManager.shared.website }
+    private var canSubmit: Bool {
+        !busy && email.contains("@") && key.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count >= 16
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("登录 Sluice 账户").font(.title2.weight(.semibold))
-            Text("使用注册时获得的账户密钥登录。这台 Mac 会占用一个授权名额。")
-                .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("邮箱").font(DS.labelStrong)
-                TextField("name@example.com", text: $email).textFieldStyle(.roundedBorder).textContentType(.emailAddress)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("账户密钥").font(DS.labelStrong)
-                TextField("SLC-XXXX-XXXX-XXXX-XXXX", text: $key).textFieldStyle(.roundedBorder).font(.body.monospaced())
-            }
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill").font(DS.small).foregroundStyle(DS.fail)
+        VStack(spacing: 0) {
+            VStack(spacing: 10) {
+                Image(nsImage: NSApplication.shared.applicationIconImage ?? NSImage(named: NSImage.applicationIconName)!).resizable().frame(width: 64, height: 64)
+                Text("登录 Sluice 账户").font(DS.title).foregroundStyle(DS.ink)
+                Text("使用注册时获得的账户密钥登录。这台 Mac 会占用一个授权名额。")
+                    .font(DS.small).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                Button("找回密钥") { NSWorkspace.shared.open(LicenseManager.shared.website.appendingPathComponent("recover.html")) }
-                    .buttonStyle(.link)
-                Spacer()
-                Button("取消", role: .cancel) { done() }.keyboardShortcut(.cancelAction)
-                Button(busy ? "正在登录…" : "登录") { submit() }
-                    .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
-                    .disabled(busy || !email.contains("@") || key.filter(\.isLetter).count + key.filter(\.isNumber).count < 16)
+            .padding(.top, 28).padding(.bottom, 22)
+
+            VStack(alignment: .leading, spacing: 14) {
+                field("邮箱", icon: "envelope", focused: .email) {
+                    TextField("name@example.com", text: $email).textContentType(.emailAddress)
+                        .focused($focus, equals: .email).onSubmit { focus = .key }
+                }
+                field("账户密钥", icon: "key", focused: .key) {
+                    TextField("SLC-XXXX-XXXX-XXXX-XXXX", text: $key).font(.system(size: 13.5, design: .monospaced))
+                        .focused($focus, equals: .key).onSubmit { if canSubmit { submit() } }
+                }
+                if let error {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(DS.fail)
+                        Text(error).font(DS.small).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(DS.fail.opacity(0.1), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.fail.opacity(0.35), lineWidth: 0.5))
+                    .transition(.opacity)
+                }
+                Button { submit() } label: {
+                    Text(busy ? "正在登录…" : "登录")
+                }
+                .buttonStyle(PrimaryCapsuleStyle(large: true, fill: true))
+                .keyboardShortcut(.defaultAction).disabled(!canSubmit)
             }
+            .padding(20)
+            .glass()
+
+            VStack(spacing: 10) {
+                HStack(spacing: 18) {
+                    benefit("gift", "免费试用 14 天")
+                    benefit("laptopcomputer", "按设备授权")
+                    benefit("wifi.slash", "离线可用 7 天")
+                }
+                HStack(spacing: 6) {
+                    Text("还没有账户？").foregroundStyle(DS.ink3)
+                    Button("注册账户") { NSWorkspace.shared.open(website.appendingPathComponent("signup.html")) }
+                    Text("·").foregroundStyle(DS.ink3)
+                    Button("找回密钥") { NSWorkspace.shared.open(website.appendingPathComponent("recover.html")) }
+                    Text("·").foregroundStyle(DS.ink3)
+                    Button("稍后") { done() }.keyboardShortcut(.cancelAction)
+                }
+                .buttonStyle(.link).font(DS.small)
+            }
+            .padding(.top, 18).padding(.bottom, 22)
         }
-        .padding(24).frame(width: 420)
+        .padding(.horizontal, 28)
+        .frame(width: 440)
+        .background(DS.page)
+        .animation(DS.spring, value: error)
+        .onAppear { focus = .email }
+    }
+
+    private func field<F: View>(_ title: String, icon: String, focused: Field, @ViewBuilder _ content: () -> F) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L(title)).font(DS.smallStrong).foregroundStyle(DS.ink2)
+            HStack(spacing: 8) {
+                Image(systemName: icon).font(.system(size: 13)).foregroundStyle(DS.ink3).frame(width: 16)
+                content().textFieldStyle(.plain).font(.system(size: 14))
+            }
+            .padding(.horizontal, 12).frame(height: DS.largeControlHeight)
+            .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+                .strokeBorder(focus == focused ? DS.accent.opacity(0.85) : DS.wellStrong, lineWidth: focus == focused ? 1.5 : 0.5))
+        }
+    }
+
+    private func benefit(_ icon: String, _ title: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon).foregroundStyle(DS.accent)
+            Text(L(title)).foregroundStyle(DS.ink2)
+        }.font(DS.caption)
     }
 
     private func submit() {
@@ -481,16 +550,22 @@ struct AccountSignInView: View {
     }
 }
 
-/// A standalone window for signing in when the proxy is switched on from the menu bar.
+/// A standalone window for signing in: at launch when signed out, or when the proxy is
+/// switched on from the menu bar.
 @MainActor
 enum AccountWindow {
     private static var window: NSWindow?
 
     static func show() {
         if let window { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
-        let w = NSWindow(contentViewController: NSHostingController(rootView: AccountSignInView { AccountWindow.close() }))
+        let host = NSHostingController(rootView: AccountSignInView { AccountWindow.close() }.foregroundStyle(DS.ink))
+        let w = NSWindow(contentViewController: host)
         w.title = L("登录 Sluice 账户")
-        w.styleMask = [.titled, .closable]
+        w.styleMask = [.titled, .closable, .fullSizeContentView]
+        w.titlebarAppearsTransparent = true
+        w.titleVisibility = .hidden
+        w.isMovableByWindowBackground = true
+        w.backgroundColor = NSColor(DS.page)
         w.isReleasedWhenClosed = false
         w.center()
         window = w

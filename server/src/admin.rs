@@ -23,6 +23,8 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/admin/accounts/{email}/license", post(set_license))
         .route("/v1/admin/accounts/{email}/disabled", post(set_disabled))
         .route("/v1/admin/accounts/{email}/devices/{id}", delete(remove_device))
+        .route("/v1/admin/accounts/{email}/sessions", delete(end_sessions))
+        .route("/v1/admin/orders.csv", get(orders_csv))
         .route("/v1/admin/orders", get(orders))
         .route("/v1/admin/orders/{id}/paid", post(mark_paid))
         .route("/v1/admin/orders/{id}/refund", post(refund))
@@ -61,12 +63,13 @@ async fn stats(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
 async fn accounts(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<ListQuery>) -> ApiResult {
     let lang = lang(&headers);
     admin(&s, &headers, lang)?;
-    let rows = s.store.list_accounts(q.q.trim(), 50, q.offset.max(0)).map_err(|e| ApiError::internal(lang, e))?;
+    let rows = s.store.list_accounts(q.q.trim(), 51, q.offset.max(0)).map_err(|e| ApiError::internal(lang, e))?;
+    let more = rows.len() > 50;
     let rows: Vec<Value> = rows.into_iter().map(|r| json!({
         "email": r.email, "created": iso(r.created), "disabled": r.disabled, "kind": r.kind, "seats": r.seats,
         "expires": r.expires.map(iso), "devices": r.devices,
-    })).collect();
-    Ok(Json(json!({ "accounts": rows })).into_response())
+    })).take(50).collect();
+    Ok(Json(json!({ "accounts": rows, "more": more })).into_response())
 }
 
 async fn account(State(s): State<AppState>, headers: HeaderMap, Path(email): Path<String>) -> ApiResult {
@@ -137,12 +140,44 @@ async fn remove_device(State(s): State<AppState>, headers: HeaderMap, Path((emai
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+async fn end_sessions(State(s): State<AppState>, headers: HeaderMap, Path(email): Path<String>) -> ApiResult {
+    let lang = lang(&headers);
+    let me = admin(&s, &headers, lang)?;
+    let a = target(&s, &email, lang)?;
+    let n = s.store.end_sessions(a.id).map_err(|e| ApiError::internal(lang, e))?;
+    log(&s, &me, "sessions.end", &a.email, &n.to_string(), lang)?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Every order matching the filter, as CSV for bookkeeping.
+async fn orders_csv(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<ListQuery>) -> ApiResult {
+    let lang = lang(&headers);
+    admin(&s, &headers, lang)?;
+    let status = q.status.filter(|v| !v.is_empty());
+    let orders = s.store.search_orders(status.as_deref(), q.q.trim(), 100_000, 0).map_err(|e| ApiError::internal(lang, e))?;
+    let cell = |v: &str| {
+        // Quote, and defuse spreadsheet formulas.
+        let v = if v.starts_with(['=', '+', '-', '@']) { format!("'{v}") } else { v.to_string() };
+        format!("\"{}\"", v.replace('"', "\"\""))
+    };
+    let mut out = String::from("\u{feff}order,email,seats,amount_yuan,currency,status,created,paid_at,method,note\n");
+    for o in &orders {
+        let row = [o.id.clone(), o.email.clone(), o.seats.to_string(), format!("{:.2}", o.amount as f64 / 100.0), o.currency.clone(), o.status.clone(),
+                   iso(o.created), o.paid_at.map(iso).unwrap_or_default(), o.method.clone(), o.note.clone()];
+        out += &row.iter().map(|v| cell(v)).collect::<Vec<_>>().join(",");
+        out.push('\n');
+    }
+    Ok(([(axum::http::header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+         (axum::http::header::CONTENT_DISPOSITION, "attachment; filename=\"sluice-orders.csv\"")], out).into_response())
+}
+
 async fn orders(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<ListQuery>) -> ApiResult {
     let lang = lang(&headers);
     admin(&s, &headers, lang)?;
     let status = q.status.filter(|v| !v.is_empty());
-    let orders = s.store.list_orders(status.as_deref(), 50, q.offset.max(0)).map_err(|e| ApiError::internal(lang, e))?;
-    Ok(Json(json!({ "orders": billing::orders_json(&orders) })).into_response())
+    let orders = s.store.search_orders(status.as_deref(), q.q.trim(), 51, q.offset.max(0)).map_err(|e| ApiError::internal(lang, e))?;
+    let more = orders.len() > 50;
+    Ok(Json(json!({ "orders": billing::orders_json(&orders[..orders.len().min(50)]), "more": more })).into_response())
 }
 
 #[derive(Deserialize, Default)]
@@ -163,7 +198,9 @@ async fn mark_paid(State(s): State<AppState>, headers: HeaderMap, Path(id): Path
     let now = crate::now();
     let method: String = req.method.chars().take(40).collect();
     let note: String = req.note.chars().take(200).collect();
-    s.store.update_order(&id, "paid", Some(now), &method, &note).map_err(|e| ApiError::internal(lang, e))?;
+    if !s.store.update_order(&id, "pending", "paid", Some(now), &method, &note).map_err(|e| ApiError::internal(lang, e))? {
+        return Err(ApiError::new(StatusCode::CONFLICT, "order_state", lang));
+    }
     let license = billing::apply_payment(&s, account_id, order.seats, now).map_err(|e| ApiError::internal(lang, e))?;
     log(&s, &me, "order.paid", &order.email, &format!("{id} {} {}", order.amount, method), lang)?;
     if let Err(e) = s.mailer.send(&order.email, billing::paid_notice(&license), lang).await {
@@ -183,7 +220,9 @@ async fn refund(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<St
     }
     let now = crate::now();
     let note: String = req.note.chars().take(200).collect();
-    s.store.update_order(&id, "refunded", None, &order.method, &note).map_err(|e| ApiError::internal(lang, e))?;
+    if !s.store.update_order(&id, "paid", "refunded", None, &order.method, &note).map_err(|e| ApiError::internal(lang, e))? {
+        return Err(ApiError::new(StatusCode::CONFLICT, "order_state", lang));
+    }
     billing::revert_payment(&s, account_id, now).map_err(|e| ApiError::internal(lang, e))?;
     log(&s, &me, "order.refund", &order.email, &id, lang)?;
     Ok(Json(billing::license_json(&s, account_id, lang)?).into_response())
