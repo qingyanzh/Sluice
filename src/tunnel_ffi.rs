@@ -51,7 +51,7 @@ pub unsafe extern "C" fn sluice_tunnel_start(
                     let start = tokio::time::timeout(Duration::from_secs(40), async {
                         crate::util::set_egress(crate::util::Egress { if_index: None, dns: upstream });
                         let cfg = crate::reload::read_config(&path)?;
-                        let (cfg, router) = crate::reload::build(cfg, &path, false).await?;
+                        let (cfg, router, refresh) = crate::reload::build_for_startup(cfg, &path).await?;
                         let mtu = cfg.general.tun_mtu.unwrap_or(1500);
                         let range = cfg.general.fake_ip_range.as_deref().unwrap_or("198.18.0.0/15");
                         let (net, prefix) = range.split_once('/').context("invalid fake-ip-range")?;
@@ -80,6 +80,7 @@ pub unsafe extern "C" fn sluice_tunnel_start(
                         }
                         tasks.spawn(crate::tun::serve(crate::packet_bridge::PacketBridge::new(wire), mtu, reloader.handle.clone(), fake));
                         reloader.mark_ready();
+                        if refresh { reloader.spawn_startup_refresh(); }
                         Ok::<_, anyhow::Error>(tasks)
                     }).await.unwrap_or_else(|_| Err(anyhow::anyhow!("tunnel startup exceeded 40 seconds")));
                     match start {

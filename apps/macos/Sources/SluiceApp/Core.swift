@@ -138,7 +138,11 @@ final class Core: ObservableObject {
         }
     }
 
-    @Published private(set) var state: State = .stopped
+    @Published private(set) var state: State = .stopped {
+        didSet {
+            if case .failed(let reason) = state { reportProblem(reason) }
+        }
+    }
     @Published private(set) var groups: [PolicyGroup] = []
     @Published private(set) var logs: [LogLine] = []
     @Published private(set) var connections: [Connection] = []
@@ -255,7 +259,34 @@ final class Core: ObservableObject {
     }
 
     @Published private(set) var summary = ConfigSummary(text: "")
-    @Published var lastActionError: String?
+    @Published var lastActionError: String? {
+        didSet { if let message = lastActionError, message != oldValue { reportProblem(message) } }
+    }
+    @Published var problemNotice: ProblemNotice?
+    private var recentProblems: [String: Date] = [:]
+    private var resourceUpdateNoticeShown = false
+
+    private func reportResourceUpdateProblem(_ message: String) {
+        // This belongs to the profile activation, not to a core process or the
+        // general error cooldown. Starting/restarting the proxy must not reset it.
+        guard !resourceUpdateNoticeShown,
+              preferences.string(forKey: "notices.resourceFailureProfile") != configPath else { return }
+        resourceUpdateNoticeShown = true
+        preferences.set(configPath, forKey: "notices.resourceFailureProfile")
+        reportProblem(message)
+    }
+
+    func reportProblem(_ message: String, now: Date = Date()) {
+        let error = FriendlyError.explain(message)
+        // Enrich an open notice instead of stacking the inner error and the
+        // takeover transaction's wrapped version in two separate popups.
+        if problemNotice?.error.headline != error.headline,
+           let previous = recentProblems[error.headline], now.timeIntervalSince(previous) < 60 { return }
+        if problemNotice?.error == error { return }
+        recentProblems = recentProblems.filter { now.timeIntervalSince($0.value) < 60 }
+        recentProblems[error.headline] = now
+        problemNotice = ProblemNotice(id: problemNotice?.id ?? UUID(), error: error)
+    }
     @Published private(set) var systemProxyOn = false
     @Published private(set) var settingSystemProxy = false
     @Published private(set) var settingEnhancedMode = false
@@ -334,6 +365,7 @@ final class Core: ObservableObject {
     private let attachment: E2ELaunch?
     private var process: Process?
     private var profileStore: ProfileStore?
+    private var profileDirectoryMonitor: ProfileDirectoryMonitor?
     /// Root core (enhanced mode), started by the helper or the admin prompt; followed via its log file.
     private var rootPID: Int32?
     private var rootViaHelper = false
@@ -429,6 +461,9 @@ final class Core: ObservableObject {
             profileStore = store
             profileNames = try store.names()
             configPath = store.url(for: store.activeName).path
+            profileDirectoryMonitor = ProfileDirectoryMonitor(directory: store.baseDirectory) { [weak self] in
+                self?.refreshProfiles()
+            }
         } catch {
             lastActionError = "无法载入配置列表：\(error.localizedDescription)"
         }
@@ -591,8 +626,9 @@ final class Core: ObservableObject {
 
     static let logDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Sluice")
 
-    func start() {
+    func start(resetProblemHistory: Bool = true) {
         guard !discovering, !isActive else { return }
+        if resetProblemHistory { recentProblems = [:] }
         refreshSummary()
         guard FileManager.default.fileExists(atPath: configPath) else {
             state = .failed("Config file not found: \(configPath)")
@@ -1733,8 +1769,10 @@ final class Core: ObservableObject {
         Task { _ = await changeTakeover(to: previous == .enhanced || (previous == nil && summary.enhancedMode) ? .enhanced : .system) }
     }
 
-    func startValidated(check: (URL?, String) async -> String? = ConfigValidation.check) async {
+    func startValidated(resetProblemHistory: Bool = true, check: (URL?, String) async -> String? = ConfigValidation.check) async {
         guard !isActive, !validatingStart else { return }
+        if resetProblemHistory { recentProblems = [:] }
+        lastActionError = nil
         validatingStart = true
         defer { validatingStart = false }
         let path = configPath
@@ -1747,7 +1785,7 @@ final class Core: ObservableObject {
             return
         }
         lastActionError = nil
-        start()
+        start(resetProblemHistory: false)
     }
 
     /// Copy the editor contents to the selected destination, never to the source.
@@ -1977,6 +2015,9 @@ final class Core: ObservableObject {
         guard configPath != path else { return }
         savePresentation(); cancelAutomaticLatencyTests()
         configPath = path
+        resourceUpdateNoticeShown = false
+        preferences.removeObject(forKey: "notices.resourceFailureProfile")
+        recentProblems = [:]
         catalogRevision = UUID(); catalogError = nil; loadingCatalog = false; catalogLoadedAt = nil
         cancelBatchNodeTest()
         nodeTestTokens = [:]; testingNodes = []
@@ -2174,19 +2215,30 @@ final class Core: ObservableObject {
     }
 
     func setEnhancedMode(_ on: Bool) async -> String? {
-        await changeTakeover(to: on ? .enhanced : (systemProxyOn || isActive ? .system : .off))
+        await changeTakeover(to: on ? .enhanced : enhancedModeReturnTarget, restoreFromEnhanced: !on)
+    }
+
+    static let enhancedModeReturnKey = "takeover.beforeEnhanced"
+    var enhancedModeReturnTarget: TakeoverMode {
+        if let saved = preferences.string(forKey: Self.enhancedModeReturnKey).flatMap(TakeoverMode.init(rawValue:)), saved != .enhanced {
+            return saved
+        }
+        // Older installations did not record the prior mode. Do not turn the
+        // system proxy on merely because an enhanced core is still alive.
+        return isActive && !(runningSummary ?? summary).enhancedMode && systemProxyOn ? .system : .off
     }
 
     @discardableResult
     func requestEnhancedMode(_ on: Bool, actions: TakeoverActions? = nil,
                              system: TakeoverSystem? = nil) -> Task<Void, Never>? {
-        let target: TakeoverMode = on ? .enhanced : (systemProxyOn || isActive ? .system : .off)
+        let target: TakeoverMode = on ? .enhanced : enhancedModeReturnTarget
         return requestTakeover(target, control: .enhancedMode, actions: actions, system: system)
     }
 
     private func requestTakeover(_ target: TakeoverMode, control: TakeoverControl, keepCoreOnDisable: Bool = false,
                                  actions: TakeoverActions? = nil, system: TakeoverSystem? = nil) -> Task<Void, Never>? {
         guard canRequestTakeover else { return nil }
+        recentProblems = [:]
         let pending = PendingTakeover(id: UUID(), control: control, target: target,
                                       keepCoreOnDisable: keepCoreOnDisable)
         pendingTakeover = pending
@@ -2207,7 +2259,8 @@ final class Core: ObservableObject {
                 let keepCore = requested.control == .systemProxy && requested.target == .off &&
                     isActive && !(runningSummary ?? summary).enhancedMode
                 let error = await changeTakeover(to: requested.target, keepCoreOnDisable: keepCore,
-                                                 reservation: requested.id, actions: actions, system: system)
+                                                 reservation: requested.id, restoreFromEnhanced: requested.control == .enhancedMode && requested.target != .enhanced,
+                                                 actions: actions, system: system)
                 // A preflight guard can fail before the transaction's defer runs.
                 if pendingTakeover?.id == requested.id {
                     pendingTakeover = nil; takeoverProgress = nil
@@ -2226,7 +2279,7 @@ final class Core: ObservableObject {
     /// Pending presentation is separate from confirmed runtime state and rolls back
     /// when the transaction fails.
     func changeTakeover(to target: TakeoverMode, forceRestart: Bool = false, keepCoreOnDisable: Bool = false,
-                        reservation: UUID? = nil, actions injected: TakeoverActions? = nil,
+                        reservation: UUID? = nil, restoreFromEnhanced: Bool = false, actions injected: TakeoverActions? = nil,
                         system injectedSystem: TakeoverSystem? = nil) async -> String? {
         guard attachment == nil else { return "界面预览模式不能修改本机代理" }
         guard canBeginTakeover, pendingTakeover?.id == reservation else { return "正在切换代理模式，请稍后再试" }
@@ -2253,6 +2306,9 @@ final class Core: ObservableObject {
         }
         let before = TakeoverSnapshot(config: readConfig(), running: isActive,
                                       enhanced: isActive && (runningSummary ?? summary).enhancedMode, proxy: systemProxyOn, proxyComplete: proxyComplete)
+        if target == .enhanced, !before.enhanced, preferences.object(forKey: Self.enhancedModeReturnKey) == nil {
+            preferences.set((before.running && before.proxy ? TakeoverMode.system : .off).rawValue, forKey: Self.enhancedModeReturnKey)
+        }
         let actions = injected ?? TakeoverActions(
             prepare: {
                 if target == .enhanced, self.summary.networkExtension { try await NetworkExtensionController.shared.prepare() }
@@ -2278,10 +2334,14 @@ final class Core: ObservableObject {
         do {
             let applied = try await TakeoverTransition.run(from: before, to: target, forceRestart: forceRestart,
                                                            keepCoreOnDisable: keepCoreOnDisable,
+                                                           clearEnhancedModeOnStop: restoreFromEnhanced,
                                                            isCurrent: { reservation == nil || self.pendingTakeover?.id == reservation },
                                                            using: actions)
             lastActionError = nil
-            if applied && target != .off { preferences.set(target.rawValue, forKey: "takeover.lastMode") }
+            if applied {
+                if target != .enhanced { preferences.removeObject(forKey: Self.enhancedModeReturnKey) }
+                if target != .off || restoreFromEnhanced { preferences.set(target.rawValue, forKey: "takeover.lastMode") }
+            }
             return nil
         } catch {
             let message = "代理模式没有切换：\(error.localizedDescription)"
@@ -2299,7 +2359,7 @@ final class Core: ObservableObject {
             guard ContinuousClock.now < deadline else { throw APIError(message: "等待内核就绪超时") }
             try await Task.sleep(for: .milliseconds(50))
         }
-        if state != .running, state != .starting { await startValidated(check: { _, _ in nil }) }
+        if state != .running, state != .starting { await startValidated(resetProblemHistory: false, check: { _, _ in nil }) }
         while state == .starting || restarting {
             guard ContinuousClock.now < deadline else { throw APIError(message: "内核启动超时，系统代理未开启") }
             try await Task.sleep(for: .milliseconds(50))
@@ -2651,6 +2711,13 @@ final class Core: ObservableObject {
 
     @discardableResult
     func appendLog(time: String? = nil, level: String, message: String, coalesce: Bool = false) -> LogLine {
+        // Both child-process output and SSE logs pass here. A failed background
+        // refresh must remain visible even after startup has already completed.
+        if level == "WARN", message.contains("using stale cache") || message.contains("using stale database cache") {
+            reportResourceUpdateProblem(message)
+        } else if level == "WARN", message.contains("startup cache refresh failed") {
+            reportResourceUpdateProblem("后台更新未完成\n" + message)
+        }
         nextID += 1
         let t = time.map(Core.shortTime) ?? Core.clock.string(from: Date())
         let line = LogLine(id: nextID, time: t, level: level, message: message)

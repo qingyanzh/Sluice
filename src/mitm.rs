@@ -45,6 +45,12 @@ use crate::util::{AsyncStream, BoxStream, Host, Target};
 
 type Body = BoxBody<Bytes, hyper::Error>;
 
+#[path = "mitm_h3.rs"]
+mod http3;
+pub use http3::serve as serve_quic;
+#[path = "quic_sni.rs"]
+pub mod quic_sni;
+
 /// Largest body buffered for a `[Body Rewrite]`; bigger ones pass through unchanged.
 const MAX_REWRITE_BODY: usize = 8 * 1024 * 1024;
 
@@ -300,6 +306,10 @@ impl Mitm {
         !self.exclude.iter().any(|p| p.matches(&host, port)) && self.include.iter().any(on)
     }
 
+    pub fn may_match_port(&self, port: u16) -> bool {
+        self.include.iter().any(|p| p.port.unwrap_or(443) == port)
+    }
+
     /// TLS server config presenting a leaf for `host`, cached per host.
     pub fn server_config(&self, host: &str) -> Result<Arc<ServerConfig>> {
         if let Some(c) = self.certs.lock().unwrap().get(host) {
@@ -320,6 +330,48 @@ impl Mitm {
         certs.insert(host.to_string(), cfg.clone());
         Ok(cfg)
     }
+
+    pub(crate) fn quic_server_config(&self, host: &str) -> Result<quinn::ServerConfig> {
+        let mut tls = (*self.server_config(host)?).clone();
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+        let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls)?;
+        let mut config = quinn::ServerConfig::with_crypto(Arc::new(crypto));
+        let mut transport = quinn::TransportConfig::default();
+        transport.max_idle_timeout(Some(std::time::Duration::from_secs(60).try_into()?));
+        // A TUN flow cannot fragment arbitrary UDP replies. 1200-byte QUIC
+        // datagrams fit both IP families at the supported 1280-byte minimum MTU.
+        transport.mtu_discovery_config(None);
+        config.transport = Arc::new(transport);
+        Ok(config)
+    }
+}
+
+/// Read only the bounded ClientHello needed for SNI. No TLS response is sent;
+/// callers replay every consumed byte when the name is excluded or absent.
+pub async fn sniff_tls<S: AsyncRead + Unpin>(stream: &mut S) -> (Vec<u8>, Option<String>) {
+    use tokio::io::AsyncReadExt;
+    let mut bytes = Vec::new();
+    let sniff = async {
+        let mut acceptor = rustls::server::Acceptor::default();
+        let mut buffer = [0u8; 4096];
+        while bytes.len() < 65536 {
+            let available = buffer.len().min(65536 - bytes.len());
+            let count = stream.read(&mut buffer[..available]).await.ok()?;
+            if count == 0 { return None; }
+            bytes.extend_from_slice(&buffer[..count]);
+            if bytes[0] != 22 { return None; }
+            let mut input = std::io::Cursor::new(&buffer[..count]);
+            acceptor.read_tls(&mut input).ok()?;
+            match acceptor.accept() {
+                Ok(Some(hello)) => return hello.client_hello().server_name().map(String::from),
+                Ok(None) => {},
+                Err(_) => return None,
+            }
+        }
+        None
+    };
+    let name = tokio::time::timeout(std::time::Duration::from_secs(3), sniff).await.ok().flatten();
+    (bytes, name)
 }
 
 /// How an inbound should treat a TCP flow to `target`, before plain relaying.
@@ -357,7 +409,7 @@ where
 {
     let svc = hyper::service::service_fn(move |req| {
         let s = session.clone();
-        async move { Ok::<_, Infallible>(s.handle(req).await) }
+        async move { Ok::<_, Infallible>(s.handle(req.map(|body: Incoming| body.boxed())).await) }
     });
     if h2 {
         hyper::server::conn::http2::Builder::new(TokioExecutor::new()).serve_connection(io, svc).await?;
@@ -419,7 +471,7 @@ impl Session {
         Session { router, base, scheme, default, pool: Mutex::new(HashMap::new()) }
     }
 
-    async fn handle(&self, req: Request<Incoming>) -> Response<Body> {
+    pub(crate) async fn handle(&self, req: Request<Body>) -> Response<Body> {
         match self.forward(req).await {
             Ok(r) => r,
             Err(e) => {
@@ -430,7 +482,7 @@ impl Session {
     }
 
     /// The full URL a request names: absolute-form, `:authority`, `Host`, or the flow's target.
-    fn url_of(&self, req: &Request<Incoming>) -> String {
+    fn url_of(&self, req: &Request<Body>) -> String {
         let authority = req
             .uri()
             .authority()
@@ -444,7 +496,7 @@ impl Session {
         format!("{scheme}://{authority}{path}")
     }
 
-    async fn forward(&self, mut req: Request<Incoming>) -> Result<Response<Body>> {
+    async fn forward(&self, mut req: Request<Body>) -> Result<Response<Body>> {
         let rw: Arc<Rewrites> = self.router.rewrites().clone();
         let mut url = self.url_of(&req);
         match rw.rewrite_url(&url) {
@@ -724,6 +776,143 @@ mod tests {
             }
         });
         port
+    }
+
+    #[tokio::test]
+    async fn sni_sniff_preserves_client_hello_and_plaintext() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mitm = Mitm::with_ca(&cfg("matched.test"), test_ca()).unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(mitm.ca.cert_der.clone()).unwrap();
+        let cc = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth();
+        let (client, mut server) = tokio::io::duplex(65536);
+        let client = tokio::spawn(async move {
+            let mut tls = tokio_rustls::TlsConnector::from(Arc::new(cc))
+                .connect("matched.test".try_into().unwrap(), client).await.unwrap();
+            tls.write_all(b"hello").await.unwrap();
+            let mut ack = [0];
+            tls.read_exact(&mut ack).await.unwrap();
+        });
+        let (prefix, name) = sniff_tls(&mut server).await;
+        assert_eq!(name.as_deref(), Some("matched.test"));
+        let mut tls = tokio_rustls::TlsAcceptor::from(mitm.server_config("matched.test").unwrap())
+            .accept(Prefixed::new(prefix, server)).await.unwrap();
+        let mut text = [0; 5];
+        tls.read_exact(&mut text).await.unwrap();
+        assert_eq!(&text, b"hello");
+        tls.write_all(b"!").await.unwrap();
+        client.await.unwrap();
+        let (mut sender, mut receiver) = tokio::io::duplex(64);
+        sender.write_all(b"not tls").await.unwrap();
+        let (prefix, name) = sniff_tls(&mut receiver).await;
+        assert!(name.is_none());
+        assert_eq!(prefix, b"not tls");
+    }
+
+    #[tokio::test]
+    async fn http3_decrypts_verified_quic_and_applies_rewrites_and_url_rules() {
+        use bytes::Buf;
+        let port = origin().await;
+        let dir = std::env::temp_dir().join(format!("sluice-h3-mitm-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (cert, key) = Ca::generate().unwrap();
+        std::fs::write(dir.join("ca.crt"), &cert).unwrap();
+        std::fs::write(dir.join("ca.key"), &key).unwrap();
+        let config = crate::config::Config::parse(&format!(
+            "[MITM]\nhostname=127.0.0.1:{port}\nca-cert={d}/ca.crt\nca-key={d}/ca.key\nskip-server-cert-verify=true\n\
+             [Header Rewrite]\nhttp-request ^https://127\\.0\\.0\\.1 header-add X-Sluice yes\nhttp-response ^https://127\\.0\\.0\\.1 header-del Server\n\
+             [Body Rewrite]\nhttp-response ^https://127\\.0\\.0\\.1 Example Sluice\n\
+             [Rule]\nURL-REGEX,^https://127\\.0\\.0\\.1:\\d+/blocked,REJECT\nFINAL,DIRECT\n", d=dir.display())).unwrap();
+        let router = Arc::new(Router::new(&config).unwrap());
+        let (client_pipe, server_pipe) = crate::udp::pipe_pair();
+        let client_addr: std::net::SocketAddr = "127.0.0.1:32001".parse().unwrap();
+        let server_addr: std::net::SocketAddr = "127.0.0.1:443".parse().unwrap();
+        let service = tokio::spawn(serve_quic(server_pipe, client_addr, router.clone(), Target::new("127.0.0.1", port), ConnInfo::new(Proto::Quic, Some(client_addr), None, port)));
+        let socket = crate::quic_pipe::DatagramSocket::new(client_pipe, server_addr, server_addr.into());
+        let mut endpoint = quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, socket, Arc::new(quinn::TokioRuntime)).unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(CertificateDer::from(pem_block(&cert, "CERTIFICATE").unwrap())).unwrap();
+        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth();
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+        endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(tls).unwrap())));
+        let connection = tokio::time::timeout(std::time::Duration::from_secs(5), endpoint.connect(server_addr, "127.0.0.1").unwrap()).await.unwrap().unwrap();
+        let (mut driver, mut sender) = h3::client::new(h3_quinn::Connection::new(connection)).await.unwrap();
+        let driver = tokio::spawn(async move { driver.wait_idle().await });
+        for (path, status, expected) in [("/new", StatusCode::OK, Some("Sluice yes /new")), ("/blocked", StatusCode::FORBIDDEN, None)] {
+            let mut request = sender.send_request(Request::get(format!("https://127.0.0.1:{port}{path}")).body(()).unwrap()).await.unwrap();
+            request.finish().await.unwrap();
+            let response = tokio::time::timeout(std::time::Duration::from_secs(5), request.recv_response()).await.unwrap().unwrap();
+            assert_eq!(response.status(), status);
+            assert!(!response.headers().contains_key("server"));
+            let mut body = Vec::new();
+            while let Some(mut data) = request.recv_data().await.unwrap() { body.extend_from_slice(&data.copy_to_bytes(data.remaining())); }
+            if let Some(expected) = expected { assert_eq!(body, expected.as_bytes()); }
+        }
+        drop(sender);
+        endpoint.close(0u32.into(), b"done");
+        driver.abort();
+        service.abort();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn http3_early_response_survives_a_streaming_post_and_receive_backpressure() {
+        use bytes::Buf;
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("sluice-h3-early-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (cert, key) = Ca::generate().unwrap();
+        std::fs::write(dir.join("ca.crt"), &cert).unwrap();
+        std::fs::write(dir.join("ca.key"), key).unwrap();
+        let response_body = "x".repeat(512 * 1024);
+        let config = crate::config::Config::parse(&format!(
+            "[MITM]\nhostname=early.test\nca-cert={d}/ca.crt\nca-key={d}/ca.key\n\
+             [Map Local]\n^https://early.test/early data-type=text, data={response_body}\n\
+             [Rule]\nFINAL,DIRECT\n", d=dir.display())).unwrap();
+        let router = Arc::new(Router::new(&config).unwrap());
+        let (client_pipe, server_pipe) = crate::udp::pipe_pair();
+        let client_addr = "127.0.0.1:32002".parse().unwrap();
+        let server_addr = "127.0.0.1:443".parse().unwrap();
+        let service = tokio::spawn(serve_quic(server_pipe, client_addr, router,
+            Target::new("early.test", 443), ConnInfo::new(Proto::Quic, Some(client_addr), None, 443)));
+        let socket = crate::quic_pipe::DatagramSocket::new(client_pipe, server_addr, server_addr.into());
+        let mut endpoint = quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, socket, Arc::new(quinn::TokioRuntime)).unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(CertificateDer::from(pem_block(&cert, "CERTIFICATE").unwrap())).unwrap();
+        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth();
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+        let mut client = quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(tls).unwrap()));
+        let mut transport = quinn::TransportConfig::default();
+        transport.stream_receive_window(65536u32.into());
+        client.transport_config(Arc::new(transport));
+        endpoint.set_default_client_config(client);
+        let connection = endpoint.connect(server_addr, "early.test").unwrap().await.unwrap();
+        let (mut driver, mut sender) = h3::client::new(h3_quinn::Connection::new(connection)).await.unwrap();
+        let driver = tokio::spawn(async move { driver.wait_idle().await });
+        let mut request = sender.send_request(Request::post("https://early.test/early").body(()).unwrap()).await.unwrap();
+        // An early local response must not depend on the client finishing its
+        // upload. Its body exceeds the receive window so sending remains pending.
+        let response = tokio::time::timeout(Duration::from_secs(2), request.recv_response()).await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_LENGTH], response_body.len().to_string());
+        // The peer may stop this unneeded upload; either outcome is valid.
+        let _ = request.send_data(Bytes::from(vec![b'p'; 32000])).await;
+        let _ = request.finish().await;
+        let body = tokio::time::timeout(Duration::from_secs(2), async {
+            let mut body = Vec::new();
+            while let Some(mut data) = request.recv_data().await.unwrap() {
+                body.extend_from_slice(&data.copy_to_bytes(data.remaining()));
+            }
+            body
+        }).await.unwrap();
+        assert_eq!(body, response_body.as_bytes(), "Closing an unused upload must not truncate the response");
+        endpoint.close(0u32.into(), b"done");
+        driver.abort();
+        service.abort();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

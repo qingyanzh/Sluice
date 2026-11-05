@@ -21,6 +21,33 @@ pub struct Tuic {
     sni: Option<String>,
     skip: bool,
     stream_udp: bool,
+    congestion: Congestion,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Congestion { Cubic, NewReno, Bbr }
+
+impl Congestion {
+    fn parse(value: &str) -> Result<Self> {
+        match value.to_ascii_lowercase().replace('-', "_").as_str() {
+            "cubic" => Ok(Self::Cubic),
+            "new_reno" => Ok(Self::NewReno),
+            "bbr" => Ok(Self::Bbr),
+            _ => bail!("TUIC congestion-controller must be cubic, new_reno or bbr"),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self { Self::Cubic => "cubic", Self::NewReno => "new_reno", Self::Bbr => "bbr" }
+    }
+
+    fn factory(self) -> Arc<dyn quinn::congestion::ControllerFactory + Send + Sync> {
+        match self {
+            Self::Cubic => Arc::new(quinn::congestion::CubicConfig::default()),
+            Self::NewReno => Arc::new(quinn::congestion::NewRenoConfig::default()),
+            Self::Bbr => Arc::new(quinn::congestion::BbrConfig::default()),
+        }
+    }
 }
 impl Tuic {
     pub fn parse(server: String, port: u16, options: &mut HashMap<String, String>) -> Result<Self> {
@@ -38,6 +65,14 @@ impl Tuic {
         if !matches!(mode.as_str(), "native" | "quic") {
             bail!("TUIC udp-relay-mode must be native or quic");
         }
+        let congestion = options.remove("congestion-controller");
+        let alias = options.remove("congestion-control");
+        if let (Some(preferred), Some(alias)) = (&congestion, &alias) {
+            if Congestion::parse(preferred)? != Congestion::parse(alias)? {
+                bail!("conflicting TUIC congestion control parameters");
+            }
+        }
+        let congestion = Congestion::parse(congestion.or(alias).as_deref().unwrap_or("cubic"))?;
         Ok(Self {
             server,
             port,
@@ -49,6 +84,7 @@ impl Tuic {
                 Some("true" | "1")
             ),
             stream_udp: mode == "quic",
+            congestion,
         })
     }
     pub fn parts(&self) -> Vec<String> {
@@ -59,6 +95,7 @@ impl Tuic {
             self.port.to_string(),
             format!("uuid={uuid}"),
             format!("password={}", self.password),
+            format!("congestion-controller={}", self.congestion.name()),
             format!(
                 "udp-relay-mode={}",
                 if self.stream_udp { "quic" } else { "native" }
@@ -101,6 +138,7 @@ impl Tuic {
             quinn::crypto::rustls::QuicClientConfig::try_from(tls)?,
         ));
         let mut transport = quinn::TransportConfig::default();
+        transport.congestion_controller_factory(self.congestion.factory());
         transport.keep_alive_interval(Some(Duration::from_secs(10)));
         transport.max_idle_timeout(Some(Duration::from_secs(30).try_into()?));
         client.transport_config(Arc::new(transport));
@@ -343,6 +381,30 @@ fn reassemble(
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[test]
+    fn congestion_controllers_are_real_quinn_factories_and_roundtrip_all_import_formats() {
+        for name in ["cubic", "new_reno", "bbr"] {
+            let line = format!("T=tuic,localhost,443,uuid=01010101-0101-0101-0101-010101010101,password=secret,congestion-controller={name}");
+            let (_, proxy) = crate::config::parse_proxy(&line).unwrap();
+            let crate::config::ProxyDef::Tuic(node) = proxy else { panic!() };
+            let factory = node.congestion.factory();
+            let controller = factory.build(std::time::Instant::now(), 1200);
+            assert!(controller.initial_window() > 0);
+            let controller = controller.into_any();
+            assert!(match name { "cubic" => controller.is::<quinn::congestion::Cubic>(), "new_reno" => controller.is::<quinn::congestion::NewReno>(), _ => controller.is::<quinn::congestion::Bbr>() });
+            assert!(node.parts().contains(&format!("congestion-controller={name}")));
+            let link = format!("tuic://01010101-0101-0101-0101-010101010101:secret@localhost:443?congestion_control={name}");
+            let (_, crate::config::ProxyDef::Tuic(imported)) = crate::subscription::parse_link(&link).unwrap() else { panic!() };
+            assert_eq!(imported.congestion, node.congestion);
+            let yaml = format!("proxies:\n - name: T\n   type: tuic\n   server: tuic.example\n   port: 443\n   uuid: 01010101-0101-0101-0101-010101010101\n   password: secret\n   congestion-controller: {name}\n");
+            let (nodes, skipped) = crate::clash::parse(&yaml).unwrap();
+            assert!(skipped.is_empty());
+            let crate::config::ProxyDef::Tuic(imported) = &nodes[0].1 else { panic!() };
+            assert_eq!(imported.congestion, node.congestion);
+        }
+        assert!(crate::config::parse_proxy("T=tuic,localhost,443,uuid=01010101-0101-0101-0101-010101010101,password=p,congestion-controller=unknown").is_err());
+        assert!(crate::config::parse_proxy("T=tuic,localhost,443,uuid=01010101-0101-0101-0101-010101010101,password=p,congestion-controller=bbr,congestion-control=cubic").is_err());
+    }
     #[tokio::test]
     async fn quic_peer_verifies_exporter_auth_and_relays_tcp_udp_over_a_udp_path() {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
@@ -405,6 +467,7 @@ mod tests {
             sni: Some("localhost".into()),
             skip: true,
             stream_udp: false,
+            congestion: Congestion::Cubic,
         };
         let mut wire = crate::quic_pipe::through(
             crate::udp::direct(),

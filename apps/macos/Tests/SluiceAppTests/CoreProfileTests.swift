@@ -194,6 +194,10 @@ extension CoreProfileTests {
         XCTAssertEqual(core.lastActionError, "启动失败：error: line 7: unknown policy Missing")
         XCTAssertEqual(core.logs.last?.level, "ERROR")
         XCTAssertEqual(core.logs.last?.message, core.lastActionError)
+        XCTAssertEqual(core.problemNotice?.error.headline, "配置第 7 行有误")
+        core.problemNotice = nil
+        await core.startValidated { _, _ in "error: line 7: unknown policy Missing" }
+        XCTAssertNotNil(core.problemNotice, "An explicit validation retry must report its failure again")
     }
 
     @MainActor
@@ -275,5 +279,16 @@ extension CoreProfileTests {
         XCTAssertNil(core.pendingTakeover)
         XCTAssertFalse(core.takeoverBusy)
         XCTAssertNil(core.lastActionError)
+    }
+
+    @MainActor func testEnhancedDisableUsesPersistedPriorModeAndDefaultsToOff() throws {
+        let core = Core(defaults: defaults, profilesDirectory: directory.appendingPathComponent("profiles"), discoverExisting: false)
+        XCTAssertEqual(core.enhancedModeReturnTarget, .off)
+        defaults.set(TakeoverMode.system.rawValue, forKey: Core.enhancedModeReturnKey)
+        XCTAssertEqual(core.enhancedModeReturnTarget, .system)
+        defaults.set(TakeoverMode.off.rawValue, forKey: Core.enhancedModeReturnKey)
+        XCTAssertEqual(core.enhancedModeReturnTarget, .off)
+        defaults.set(TakeoverMode.enhanced.rawValue, forKey: Core.enhancedModeReturnKey)
+        XCTAssertEqual(core.enhancedModeReturnTarget, .off, "A damaged prior-mode preference must not re-enable enhanced mode")
     }
 }

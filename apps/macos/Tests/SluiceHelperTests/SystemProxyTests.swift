@@ -20,14 +20,100 @@ final class HelperSystemProxyTests: XCTestCase {
             XCTAssertThrowsError(try HelperSystemProxy.apply(enabled: true, httpHost: host, httpPort: port, socksHost: "", socksPort: 0))
         }
     }
-    func testDisableTurnsOffAllProtocolsAndRetainsEndpointsAndExceptions() {
+    func testLegacyDisableOnlyTouchesMatchingEndpoints() {
         let original: [String: Any] = ["HTTPEnable": 1, "HTTPSEnable": 1, "SOCKSEnable": 1,
                                         "HTTPProxy": "127.0.0.1", "HTTPPort": 6252, "ExceptionsList": ["*.local"]]
-        let off = HelperSystemProxy.configuration(original, enabled: false, httpHost: "", httpPort: 0, socksHost: "", socksPort: 0)
-        for key in ["HTTPEnable", "HTTPSEnable", "SOCKSEnable"] { XCTAssertEqual(off[key] as? Int, 0) }
+        let off = HelperSystemProxy.configuration(original, enabled: false, httpHost: "127.0.0.1", httpPort: 6252, socksHost: "", socksPort: 0)
+        XCTAssertEqual(off["HTTPEnable"] as? Int, 0)
+        for key in ["HTTPSEnable", "SOCKSEnable"] { XCTAssertEqual(off[key] as? Int, 1) }
         XCTAssertEqual(off["HTTPPort"] as? Int, 6252)
         XCTAssertEqual(off["ExceptionsList"] as? [String], ["*.local"])
         let httpOnly = HelperSystemProxy.configuration(original, enabled: true, httpHost: "127.0.0.1", httpPort: 6252, socksHost: "", socksPort: 0)
         XCTAssertEqual(httpOnly["SOCKSEnable"] as? Int, 0)
+    }
+
+    private func plan(_ values: [String: Any], snapshots: [String: HelperSystemProxy.Snapshot] = [:], enabled: Bool) -> HelperSystemProxy.Plan {
+        HelperSystemProxy.plan(services: [.init(id: "wifi", enabled: true, configuration: values)], snapshots: snapshots,
+                               enabled: enabled, httpHost: "127.0.0.1", httpPort: 6252, socksHost: "127.0.0.1", socksPort: 6253)
+    }
+
+    func testTakeoverRestoresOriginalProxyPACAndAbsentFieldsAfterRepeatedEnable() throws {
+        for original: [String: Any] in [[:], ["HTTPEnable": 1, "HTTPProxy": "old.example", "HTTPPort": 8080,
+             "ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": "https://example.test/proxy.pac", "ProxyAutoDiscoveryEnable": 1,
+             "ExceptionsList": ["*.local"]]] {
+            let enabled = plan(original, enabled: true)
+            let current = try XCTUnwrap(enabled.updates["wifi"])
+            XCTAssertEqual(current["ProxyAutoConfigEnable"] as? Int, 0)
+            let repeated = plan(current, snapshots: enabled.snapshots, enabled: true)
+            let restored = plan(current, snapshots: repeated.snapshots, enabled: false)
+            XCTAssertTrue(NSDictionary(dictionary: try XCTUnwrap(restored.updates["wifi"])).isEqual(to: original))
+            XCTAssertTrue(restored.snapshots.isEmpty)
+        }
+    }
+
+    func testRestorationPreservesExternalChangesAndUnownedProxies() throws {
+        let original: [String: Any] = ["HTTPEnable": 1, "HTTPProxy": "old.example", "HTTPPort": 8080]
+        XCTAssertTrue(plan(original, enabled: false).updates.isEmpty)
+        let enabled = plan(original, enabled: true)
+        var changed = try XCTUnwrap(enabled.updates["wifi"])
+        changed["HTTPProxy"] = "new.example"
+        changed["HTTPPort"] = 9999
+        changed["ExceptionsList"] = ["new.local"]
+        let restored = try XCTUnwrap(plan(changed, snapshots: enabled.snapshots, enabled: false).updates["wifi"])
+        XCTAssertEqual(restored["HTTPProxy"] as? String, "new.example")
+        XCTAssertEqual(restored["HTTPPort"] as? Int, 9999)
+        XCTAssertEqual(restored["ExceptionsList"] as? [String], ["new.local"])
+        XCTAssertNil(restored["SOCKSEnable"])
+    }
+
+    func testFailedApplyRollsBackNetworkAndJournal() throws {
+        let original: [String: Any] = ["HTTPEnable": 0]
+        var config = original
+        var journal: [String: HelperSystemProxy.Snapshot] = [:]
+        var attempts = 0
+        XCTAssertThrowsError(try HelperSystemProxy.transact(services: [.init(id: "wifi", enabled: true, configuration: original)],
+            enabled: true, httpHost: "127.0.0.1", httpPort: 6252, socksHost: "", socksPort: 0,
+            load: { journal }, save: { journal = $0 }, set: { _, next in config = next }, commit: {}, apply: {
+                attempts += 1
+                if attempts == 1 { throw NSError(domain: "fixture", code: 1) }
+            }))
+        XCTAssertTrue(NSDictionary(dictionary: config).isEqual(to: original))
+        XCTAssertTrue(journal.isEmpty)
+    }
+
+    func testJournalSurvivesReopeningAndRejectsSymlink() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProxyStateStore(directory: root, owner: getuid())
+        let snapshots = plan(["HTTPEnable": 0], enabled: true).snapshots
+        try store.save(snapshots)
+        XCTAssertEqual(try ProxyStateStore(directory: root, owner: getuid()).load().count, 1)
+        try store.save([:])
+        XCTAssertTrue(try store.load().isEmpty)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("system-proxy.plist"), withDestinationURL: root.appendingPathComponent("elsewhere"))
+        XCTAssertThrowsError(try store.load())
+        XCTAssertThrowsError(try store.save(snapshots))
+    }
+
+    func testFailedRestoreRetainsJournalAndCanBeRetried() throws {
+        let original: [String: Any] = ["HTTPEnable": 1, "HTTPProxy": "old.example", "HTTPPort": 8080]
+        let takeover = plan(original, enabled: true)
+        let applied = try XCTUnwrap(takeover.updates["wifi"])
+        var config = applied
+        var journal = takeover.snapshots
+        var fail = true
+        func restore() throws {
+            try HelperSystemProxy.transact(services: [.init(id: "wifi", enabled: true, configuration: config)],
+                enabled: false, httpHost: "127.0.0.1", httpPort: 6252, socksHost: "127.0.0.1", socksPort: 6253,
+                load: { journal }, save: { journal = $0 }, set: { _, next in config = next }, commit: {}, apply: {
+                    if fail { fail = false; throw NSError(domain: "fixture", code: 1) }
+                })
+        }
+        XCTAssertThrowsError(try restore())
+        XCTAssertEqual(journal.count, 1)
+        XCTAssertTrue(NSDictionary(dictionary: config).isEqual(to: applied))
+        try restore()
+        XCTAssertTrue(journal.isEmpty)
+        XCTAssertTrue(NSDictionary(dictionary: config).isEqual(to: original))
     }
 }

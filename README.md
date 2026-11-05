@@ -16,7 +16,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 ## Current features
 
 - Inbound: HTTP proxy (CONNECT and plain HTTP), SOCKS5 (CONNECT and UDP ASSOCIATE, no auth)
-- Outbound: DIRECT, REJECT, SOCKS5/SOCKS5-TLS, HTTP/HTTPS/HTTP2 CONNECT, SSH, TUIC v5, WireGuard, Snell, TrustTunnel (HTTP/2), MASQUE (HTTP/2 CONNECT-IP), Shadowsocks, Trojan, AnyTLS, VLESS (including REALITY and Vision), VMess (AEAD and legacy), and Hysteria2 (including Salamander and port hopping). Exact parameters and supported combinations are defined in `src/config.rs`.
+- Outbound: DIRECT, REJECT, SOCKS5/SOCKS5-TLS, HTTP/HTTPS/HTTP2 CONNECT, SSH, TUIC v5, WireGuard, Snell (including v5 QUIC and reusable TCP), TrustTunnel (HTTP/2 or HTTP/3), MASQUE (HTTP/2 or HTTP/3 CONNECT-IP, dynamic addresses and mTLS), Shadowsocks, Trojan, AnyTLS, VLESS (including REALITY and Vision), VMess (AEAD and legacy), and Hysteria2 (including Salamander and port hopping through UDP-capable relay prefixes). Exact parameters and supported combinations are defined in `src/config.rs`.
 - Transports for VMess / VLESS / Trojan: TCP, TLS, WebSocket, HTTP Upgrade, gRPC, and XHTTP. Shadowsocks supports built-in obfuscation and selected SIP003 plugins.
 - UDP over supported outbounds:
   - DIRECT and SOCKS5 UDP ASSOCIATE
@@ -84,6 +84,10 @@ http-response ^https://example\.com/ "Example Domain" "Sluice Domain"
 Decryption covers the HTTP and SOCKS5 inbounds and enhanced mode. Rewrites also apply to
 plain HTTP. Each decrypted request is routed separately, so URL-REGEX rules see the full
 `https://` URL. In `/v1/connections` these requests show up with `url` and `"mitm": true`.
+Enhanced mode also decrypts HTTP/3 over QUIC v1 for matched hosts, sharing the same CA,
+rewrites and per-request routing. Bounded ClientHello/Initial inspection supports SNI
+matching for real-IP destinations; unmatched flows retain their original bytes.
+ECH-hidden SNI and native QUIC v2 termination remain outside this support.
 
 ## macOS app
 
@@ -123,6 +127,10 @@ New connections use the new config, and existing ones finish on the old one. A c
 errors is rejected and the running one is kept. Manual choices in groups, and health-check
 results, carry over wherever the group and option still exist. Listen addresses and
 enhanced-mode settings only apply after a restart.
+Startup uses existing remote-resource caches immediately, including expired ones, then
+refreshes them after readiness using the active route. Downloads do not block control
+operations; an obsolete refresh cannot overwrite a newly selected profile. Missing caches
+still require an initial download, and manual updates retain their normal fetch behavior.
 Enhanced mode changes made in the app restart the core through the helper, waiting for
 network cleanup before starting in the new mode. Manual select-group choices are saved
 in `<config>.selections.json` and shared by user/root cores. Listen/TUN changes are

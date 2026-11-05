@@ -165,6 +165,12 @@ impl Transport {
         Ok(transport)
     }
 
+    pub fn http2_identity(server: String, port: u16, sni: Option<String>, skip: bool, identity: &crate::h3_tunnel::ClientIdentity) -> Result<Self> {
+        let mut transport = Self::http2(server, port, true, sni, skip)?;
+        if let Some((config, _)) = &mut transport.tls { identity.apply(Arc::make_mut(config))?; }
+        Ok(transport)
+    }
+
     /// AnyTLS always runs directly over TLS; ALPN is optional.
     pub fn anytls(server: String, port: u16, sni: Option<String>, skip: bool, alpn: &[String], tfo: bool, fingerprint: Option<&str>) -> Result<Self> {
         let protocols: Vec<&[u8]> = alpn.iter().map(|p| p.as_bytes()).collect();

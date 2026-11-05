@@ -100,6 +100,24 @@ import XCTest
         try await TakeoverTransition.run(from: .init(config: normal, running: false, enhanced: false, proxy: false), to: .off, using: f.actions)
         XCTAssertTrue(f.events.isEmpty)
     }
+
+    func testDisablingEnhancedRestoresOffAndSavesNormalModeWithoutStartingAnotherCore() async throws {
+        let enhanced = ConfigText.setGeneral("enhanced-mode", "true", in: normal)
+        let f = Fixture(enhanced)
+        try await TakeoverTransition.run(from: .init(config: enhanced, running: true, enhanced: true, proxy: true),
+                                         to: .off, clearEnhancedModeOnStop: true, using: f.actions)
+        XCTAssertEqual(f.events, ["prepare", "proxy-off", "stop", "save"])
+        XCTAssertFalse(ConfigSummary(text: f.config).enhancedMode)
+    }
+
+    func testDisablingFailedEnhancedModeClearsSavedSettingWithoutHelperAuthorization() async throws {
+        let enhanced = ConfigText.setGeneral("enhanced-mode", "true", in: normal)
+        let f = Fixture(enhanced)
+        try await TakeoverTransition.run(from: .init(config: enhanced, running: false, enhanced: false, proxy: false),
+                                         to: .off, clearEnhancedModeOnStop: true, using: f.actions)
+        XCTAssertEqual(f.events, ["save"])
+        XCTAssertFalse(ConfigSummary(text: f.config).enhancedMode)
+    }
     func testFailedRecoveryProxyReleaseKeepsTheListenerAlive() async {
         let f = Fixture(normal)
         f.failures["proxy-on"] = 1

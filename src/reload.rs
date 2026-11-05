@@ -22,15 +22,19 @@ impl RouterHandle {
 }
 
 pub fn read_config(path: &str) -> Result<Config> {
+    Ok(read_config_snapshot(path)?.0)
+}
+
+fn read_config_snapshot(path: &str) -> Result<(Config, String)> {
     let text = std::fs::read_to_string(path).with_context(|| format!("read {path}"))?;
     let cfg = Config::parse(&text)?;
     if let Some(migrated) = migrate_app_config(&text, &cfg) {
         let cfg = Config::parse(&migrated)?;
-        std::fs::write(path, migrated).with_context(|| format!("migrate {path}"))?;
+        std::fs::write(path, &migrated).with_context(|| format!("migrate {path}"))?;
         info!("migrated app config {path}: listener ports 6152/6153 -> 6252/6253 and default direct rules");
-        return Ok(cfg);
+        return Ok((cfg, migrated));
     }
-    Ok(cfg)
+    Ok((cfg, text))
 }
 
 const APP_DIRECT_RULES: &[&str] = &[
@@ -109,14 +113,23 @@ fn subscription_interval(cfg: &Config) -> Option<Duration> {
 
 /// Expands subscriptions, builds the router and fills rule sets. With `strict` off,
 /// unreachable subscriptions and rule sets only warn.
-pub async fn build(mut cfg: Config, path: &str, strict: bool) -> Result<(Config, Router)> {
+pub async fn build(cfg: Config, path: &str, strict: bool) -> Result<(Config, Router)> {
+    build_with_dns(cfg, path, strict, true).await
+}
+
+async fn build_with_dns(mut cfg: Config, path: &str, strict: bool, install_dns: bool) -> Result<(Config, Router)> {
     for map in &mut cfg.rewrites.local { map.load(config_dir(path)).await?; }
     subscription::expand(&mut cfg, config_dir(path), strict).await?;
     for (_, proxy) in &mut cfg.proxies {
-        if let crate::config::ProxyDef::Ssh(config) = proxy { config.resolve_paths(config_dir(path)); }
+        match proxy {
+            crate::config::ProxyDef::Ssh(config) => config.resolve_paths(config_dir(path)),
+            crate::config::ProxyDef::Masque(config) => config.resolve_paths(config_dir(path)),
+            _ => {},
+        }
     }
     let router = Router::new(&cfg)?;
-    crate::dns::install(crate::dns::Resolver::new(&cfg)?);
+    let resolver = crate::dns::Resolver::new(&cfg)?;
+    if install_dns { crate::dns::install(resolver); }
     for set in router.rule_sets() {
         if let Err(e) = ruleset::load(&set, config_dir(path), rule_set_interval(&cfg)).await {
             if strict {
@@ -126,6 +139,14 @@ pub async fn build(mut cfg: Config, path: &str, strict: bool) -> Result<(Config,
         }
     }
     Ok((cfg, router))
+}
+
+/// Start immediately from cached remote resources, even when expired. Only this
+/// build gets that policy; a ready core refreshes expired resources off to the side.
+pub async fn build_for_startup(cfg: Config, path: &str) -> Result<(Config, Router, bool)> {
+    let (result, refresh) = ruleset::with_startup_cache(build(cfg, path, false)).await;
+    let (cfg, router) = result?;
+    Ok((cfg, router, refresh))
 }
 
 /// A sibling file is shared by user and helper cores, independent of HOME/uid.
@@ -286,7 +307,45 @@ impl Reloader {
 
     pub fn mark_ready(&self) { self.ready.store(true, std::sync::atomic::Ordering::Release); }
 
+    /// The CLI and Packet Tunnel call this after listeners/TUN are ready, so
+    /// downloads use the active outbound and cannot delay initial readiness.
+    pub fn spawn_startup_refresh(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                let Some(me) = weak.upgrade() else { return };
+                if me.ready() {
+                    if let Err(error) = me.refresh_startup_cache().await {
+                        warn!("startup cache refresh failed, keeping the current config: {error:#}");
+                    }
+                    return;
+                }
+                drop(me);
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+    }
+
     pub fn ready(&self) -> bool { self.ready.load(std::sync::atomic::Ordering::Acquire) }
+
+    async fn refresh_startup_cache(&self) -> Result<()> {
+        let path = self.path();
+        let (cfg, text) = read_config_snapshot(&path)?;
+        if Fixed::of(&cfg.general) != self.fixed {
+            bail!("listen or enhanced-mode settings changed; restart required");
+        }
+        let generation = *self.last.lock().unwrap();
+        // Network I/O must not hold the control lock: users can still change
+        // selections or profiles while a slow subscription server responds.
+        let (cfg, router) = build_with_dns(cfg, &path, false, false).await?;
+        let _one_at_a_time = self.lock.lock().await;
+        if self.path() != path || *self.last.lock().unwrap() != generation || std::fs::read_to_string(&path)? != text {
+            info!("startup cache refresh superseded by a newer configuration; ignoring its router");
+            return Ok(());
+        }
+        self.install(cfg, router, &path, "startup cache refresh", true)?;
+        Ok(())
+    }
 
     pub fn enhanced_mode(&self) -> bool {
         self.fixed.enhanced
@@ -315,9 +374,15 @@ impl Reloader {
             bail!("listen or enhanced-mode settings changed; restart required");
         }
         let (cfg, router) = build(cfg, path, false).await?;
+        self.install(cfg, router, path, reason, false)
+    }
+
+    fn install(&self, cfg: Config, router: Router, path: &str, reason: &str, install_dns: bool) -> Result<String> {
+        let resolver = install_dns.then(|| crate::dns::Resolver::new(&cfg)).transpose()?;
         let router = Arc::new(router);
         self.carry_choices(&router, path);
         save_selections(&router, path)?;
+        if let Some(resolver) = resolver { crate::dns::install(resolver); }
         activate(&router, &cfg);
         *self.handle.0.write().unwrap() = router;
         let mut subscriptions = cfg.subscriptions.clone();
@@ -391,10 +456,207 @@ impl Reloader {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn expired_cache_serves_traffic_before_background_subscription_and_rule_refresh() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let root = std::env::temp_dir().join(format!("sluice-startup-refresh-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&root).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let sub = format!("{origin}/sub");
+        let rules = format!("{origin}/rules");
+        let sub_cache = ruleset::cache_path(&sub, None);
+        let rules_cache = ruleset::cache_path(&rules, None);
+        std::fs::create_dir_all(sub_cache.parent().unwrap()).unwrap();
+        std::fs::write(&sub_cache, "Old = trojan, old.example, 443, password=fixture\n").unwrap();
+        std::fs::write(&rules_cache, "cached.example\n").unwrap();
+        for path in [&sub_cache, &rules_cache] {
+            std::fs::File::open(path).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        }
+        let path = write(&root, "start.conf", &format!("[Subscription]\nAir = policy-path={sub}\n[Proxy Group]\nMain = select, DIRECT, REJECT, use=Air\n[Rule]\nDOMAIN-SET,{rules},REJECT\nFINAL,DIRECT\n"));
+        let (request_tx, mut request_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+            assert!(request.starts_with(b"GET /sub "));
+            request_tx.send(()).unwrap();
+            release_rx.await.unwrap();
+            let body = "Old = trojan, old.example, 443, password=fixture\nNew = trojan, new.example, 443, password=fixture\n";
+            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+            let (mut socket, _) = listener.accept().await.unwrap();
+            request.clear();
+            while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+            assert!(request.starts_with(b"GET /rules "));
+            let body = "updated.example\n";
+            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        });
+        let (cfg, router, refresh) = tokio::time::timeout(Duration::from_millis(500), build_for_startup(read_config(&path).unwrap(), &path)).await.unwrap().unwrap();
+        assert!(refresh);
+        assert_eq!(cfg.subscriptions[0].node_count, 1);
+        assert!(cfg.subscriptions[0].last_error.is_none());
+        let core = Reloader::start(router, &cfg, &path);
+        core.select("Main", "REJECT").await.unwrap();
+        core.spawn_startup_refresh();
+        assert!(tokio::time::timeout(Duration::from_millis(80), &mut request_rx).await.is_err(), "Refresh must wait for readiness");
+        core.mark_ready();
+        tokio::time::timeout(Duration::from_secs(2), request_rx).await.unwrap().unwrap();
+        assert!(core.ready());
+        assert_eq!(core.subscriptions.read().unwrap()[0].node_count, 1, "An in-flight refresh must leave cached nodes available");
+        tokio::time::timeout(Duration::from_millis(200), core.select("Main", "DIRECT")).await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_millis(200), core.select("Main", "REJECT")).await.unwrap().unwrap();
+        let target = crate::util::Target::new("cached.example", 443);
+        assert_eq!(core.handle.current().decide(&target).await.unwrap().policy, "REJECT");
+        // The control API must stay responsive while a download is deliberately stalled.
+        let api_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api_address = api_listener.local_addr().unwrap();
+        let api = tokio::spawn(crate::api::serve_listener(api_listener, core.clone()));
+        let mut client = tokio::net::TcpStream::connect(api_address).await.unwrap();
+        client.write_all(b"GET /v1/status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await.unwrap();
+        let mut response = String::new();
+        tokio::time::timeout(Duration::from_millis(500), client.read_to_string(&mut response)).await.unwrap().unwrap();
+        assert!(response.contains("\"ready\":true"), "{response}");
+        release_tx.send(()).unwrap();
+        server.await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while core.subscriptions.read().unwrap()[0].node_count != 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+        assert_eq!(core.handle.current().resolve("Main").unwrap(), "REJECT", "Refresh must preserve the user's selection");
+        assert_eq!(core.handle.current().decide(&crate::util::Target::new("updated.example", 443)).await.unwrap().policy, "REJECT");
+        assert_eq!(core.handle.current().decide(&target).await.unwrap().policy, "DIRECT");
+        api.abort();
+        for path in [&sub_cache, &rules_cache] {
+            let _ = std::fs::remove_file(path);
+            let _ = std::fs::remove_file(path.with_extension("meta.json"));
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     fn write(dir: &Path, name: &str, text: &str) -> String {
         let p = dir.join(name);
         std::fs::write(&p, text).unwrap();
         std::fs::canonicalize(p).unwrap().to_string_lossy().into_owned()
+    }
+
+    async fn expired_subscription_fixture() -> (std::path::PathBuf, String, std::path::PathBuf, tokio::net::TcpListener) {
+        let root = std::env::temp_dir().join(format!("sluice-refresh-failure-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&root).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let source = format!("http://{}/sub", listener.local_addr().unwrap());
+        let cache = ruleset::cache_path(&source, None);
+        std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        std::fs::write(&cache, "Old = trojan, old.example, 443, password=fixture\n").unwrap();
+        std::fs::File::open(&cache).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        let path = write(&root, "start.conf", &format!("[Subscription]\nAir=policy-path={source}\n[Proxy Group]\nMain=select,DIRECT,use=Air\n[Rule]\nFINAL,DIRECT\n"));
+        (root, path, cache, listener)
+    }
+
+    #[tokio::test]
+    async fn failed_background_update_keeps_cached_nodes_and_exposes_the_failure() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (root, path, cache, listener) = expired_subscription_fixture().await;
+        let original = std::fs::read(&cache).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+            socket.write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+        });
+        let (cfg, router, refresh) = build_for_startup(read_config(&path).unwrap(), &path).await.unwrap();
+        assert!(refresh);
+        let core = Reloader::start(router, &cfg, &path);
+        core.mark_ready();
+        core.refresh_startup_cache().await.unwrap();
+        server.await.unwrap();
+        let sources = core.subscriptions.read().unwrap();
+        assert_eq!(sources[0].node_count, 1);
+        assert!(sources[0].last_error.as_ref().unwrap().contains("503"));
+        assert!(core.ready());
+        assert_eq!(std::fs::read(&cache).unwrap(), original);
+        std::fs::remove_file(cache).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn invalid_http_200_subscription_does_not_replace_cached_nodes_or_bytes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (root, path, cache, listener) = expired_subscription_fixture().await;
+        let original = std::fs::read(&cache).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+            let body = "<html>Captive portal login</html>";
+            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        });
+        let (cfg, router, refresh) = build_for_startup(read_config(&path).unwrap(), &path).await.unwrap();
+        assert!(refresh);
+        let core = Reloader::start(router, &cfg, &path);
+        core.mark_ready();
+        core.refresh_startup_cache().await.unwrap();
+        server.await.unwrap();
+        assert_eq!(core.subscriptions.read().unwrap()[0].node_count, 1);
+        assert!(core.subscriptions.read().unwrap()[0].last_error.as_ref().unwrap().contains("invalid"));
+        assert_eq!(std::fs::read(&cache).unwrap(), original);
+        assert!(core.ready());
+        std::fs::remove_file(cache).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn startup_refresh_rejects_changed_listener_or_tun_settings_before_downloading() {
+        let (root, path, cache, listener) = expired_subscription_fixture().await;
+        let original = std::fs::read_to_string(&path).unwrap();
+        let (cfg, router, _) = build_for_startup(read_config(&path).unwrap(), &path).await.unwrap();
+        let core = Reloader::start(router, &cfg, &path);
+        let previous = core.handle.current();
+        core.mark_ready();
+        for setting in ["api-listen=127.0.0.1:44001", "enhanced-mode=true"] {
+            std::fs::write(&path, format!("[General]\n{setting}\n{original}")).unwrap();
+            let error = tokio::time::timeout(Duration::from_millis(200), core.refresh_startup_cache()).await.unwrap().unwrap_err();
+            assert!(error.to_string().contains("restart required"));
+            assert!(Arc::ptr_eq(&core.handle.current(), &previous));
+        }
+        assert!(tokio::time::timeout(Duration::from_millis(30), listener.accept()).await.is_err());
+        std::fs::remove_file(cache).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn background_refresh_cannot_overwrite_a_profile_selected_during_download() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (root, path, cache, listener) = expired_subscription_fixture().await;
+        let (request_tx, request_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+            request_tx.send(()).unwrap();
+            release_rx.await.unwrap();
+            let body = "New = trojan, new.example, 443, password=fixture\n";
+            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        });
+        let (cfg, router, _) = build_for_startup(read_config(&path).unwrap(), &path).await.unwrap();
+        let core = Reloader::start(router, &cfg, &path);
+        core.mark_ready();
+        let worker = { let core = core.clone(); tokio::spawn(async move { core.refresh_startup_cache().await }) };
+        tokio::time::timeout(Duration::from_secs(2), request_rx).await.unwrap().unwrap();
+        let next = write(&root, "next.conf", "[Rule]\nFINAL,REJECT\n");
+        tokio::time::timeout(Duration::from_millis(500), core.switch_profile(&next)).await.unwrap().unwrap();
+        let selected = core.handle.current();
+        release_tx.send(()).unwrap();
+        worker.await.unwrap().unwrap();
+        server.await.unwrap();
+        assert_eq!(core.path(), next);
+        assert!(Arc::ptr_eq(&core.handle.current(), &selected));
+        assert!(core.subscriptions.read().unwrap().is_empty());
+        std::fs::remove_file(cache.with_extension("meta.json")).unwrap();
+        std::fs::remove_file(cache).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

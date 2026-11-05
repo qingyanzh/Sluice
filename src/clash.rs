@@ -88,11 +88,11 @@ fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
         kind @ ("tuic" | "wireguard" | "snell" | "ssh" | "trusttunnel" | "trust-tunnel" | "masque") => {
             let mut params = std::collections::HashMap::new();
             let keys: &[&str] = match kind {
-                "tuic" => &["uuid", "password", "sni", "skip-cert-verify", "udp-relay-mode"],
+                "tuic" => &["uuid", "password", "sni", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control"],
                 "wireguard" => &["private-key", "public-key", "pre-shared-key", "mtu", "keepalive"],
-                "snell" => &["psk", "version"],
+                "snell" => &["psk", "version", "reuse", "udp-port"],
                 "ssh" => &["username", "password", "private-key", "host-key", "known-hosts"],
-                _ => &["username", "password", "sni", "skip-cert-verify", "path", "mtu"],
+                _ => &["username", "password", "sni", "skip-cert-verify", "path", "mtu", "http-version", "local-address", "client-cert", "client-key", "ca-cert"],
             };
             for key in keys { if let Some(value) = s(v, key) { params.insert(if *key == "pre-shared-key" { "preshared-key".into() } else { key.to_string() }, value); } }
             if let Some(sni) = sni { params.insert("sni".into(), sni); }

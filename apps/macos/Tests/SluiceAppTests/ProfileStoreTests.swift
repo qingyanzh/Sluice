@@ -152,6 +152,33 @@ final class ProfileStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
     }
 
+    func testUppercaseConfigurationExtensionKeepsActualPathForEveryOperation() throws {
+        let store = try makeStore()
+        let added = store.baseDirectory.appendingPathComponent("Travel.CONF")
+        let original = "[Rule]\nFINAL,DIRECT\n"
+        try original.write(to: added, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try store.names(), ["Default", "Travel"])
+        XCTAssertEqual(store.url(for: "Travel").lastPathComponent, "Travel.CONF")
+        XCTAssertEqual(try store.read("Travel"), original)
+        try store.replace("Travel", contents: "[Rule]\nFINAL,REJECT\n", expected: original)
+        try store.activate("Travel")
+        XCTAssertEqual(try makeStore().activeName, "Travel")
+        try store.rename("Travel", to: "Trip")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: added.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.url(for: "Trip").path))
+        try store.activate("Default")
+        try store.delete("Trip")
+        XCTAssertEqual(try store.names(), ["Default"])
+    }
+
+    func testFolderDropDoesNotTreatForeignFormatsOrBackupFilesAsNativeConfigurations() throws {
+        let store = try makeStore()
+        for filename in ["foreign.yaml", "foreign.yml", "backup.conf.bak", "notes.config", ".hidden.conf"] {
+            try "proxies: []".write(to: store.baseDirectory.appendingPathComponent(filename), atomically: true, encoding: .utf8)
+        }
+        XCTAssertEqual(try store.names(), ["Default"])
+    }
+
     func testMissingSavedSelectionFallsBackToExistingProfile() throws {
         let store = try makeStore()
         try store.create(name: "Work", contents: "work")

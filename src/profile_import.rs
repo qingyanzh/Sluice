@@ -27,8 +27,13 @@ fn section(text: &str, wanted: &str) -> Vec<String> {
     }).collect()
 }
 
-/// Whole-profile conversion copies nodes, groups and rules only. Reject active
-/// sections that would otherwise disappear without any indication to the user.
+const PORTABLE_GENERAL: &[&str] = &[
+    "geoip-db", "geosite-db", "asn-db", "loglevel", "ipv6", "rule-set-update-interval",
+    "dns-server", "encrypted-dns-server", "encrypted-dns-follow-outbound-mode", "always-real-ip",
+];
+
+/// Preserve every section understood by the native engine. An unsupported active
+/// section must fail, rather than producing a successful but incomplete import.
 fn reject_unimported_sections(text: &str) -> Result<()> {
     let mut section = "";
     for (index, raw) in text.lines().enumerate() {
@@ -38,12 +43,96 @@ fn reject_unimported_sections(text: &str) -> Result<()> {
             continue;
         }
         if line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") { continue; }
-        if !matches!(section, "[General]" | "[Proxy]" | "[Proxy Group]" | "[Rule]") {
+        if !matches!(section, "[General]" | "[Proxy]" | "[Proxy Group]" | "[Rule]" |
+            "[Host]" | "[MITM]" | "[URL Rewrite]" | "[Header Rewrite]" | "[Body Rewrite]" | "[Map Local]") {
             bail!("line {}: section {} is not converted by profile import; remove it or recreate it manually in Sluice", index + 1,
                 if section.is_empty() { "outside a section" } else { section });
         }
     }
     Ok(())
+}
+
+fn replace_general(lines: &mut Vec<String>, key: &str, value: &str) -> Result<()> {
+    // Validate the translated setting before it reaches disk.
+    Config::parse(&format!("[General]\n{key} = {value}\n"))?;
+    let line = format!("{key} = {value}");
+    if let Some(index) = lines.iter().position(|l| l.split_once('=').is_some_and(|(k, _)| k.trim() == key)) {
+        lines[index] = line;
+    } else { lines.push(line); }
+    Ok(())
+}
+
+fn portable_settings(body: &str, yaml: Option<&serde_yaml::Value>, lines: &mut Vec<String>) -> Result<Vec<String>> {
+    let mut hosts = Vec::new();
+    if let Some(yaml) = yaml {
+        let map = yaml.as_mapping().ok_or_else(|| anyhow!("Clash profile must be a mapping"))?;
+        // Device listeners/controller/UI stay local; all other active features
+        // must either be translated below or explicitly rejected.
+        for key in map.keys() {
+            let key = key.as_str().ok_or_else(|| anyhow!("Clash keys must be text"))?;
+            if !matches!(key, "proxies" | "proxy-groups" | "rules" | "rule-providers" | "dns" | "hosts" | "ipv6" | "log-level" |
+                "port" | "socks-port" | "mixed-port" | "redir-port" | "tproxy-port" | "allow-lan" | "bind-address" |
+                "external-controller" | "external-ui" | "secret" | "tun") {
+                bail!("Clash setting {key:?} cannot be converted without changing its behavior");
+            }
+        }
+        if let Some(ipv6) = yaml.get("ipv6") { replace_general(lines, "ipv6", if ipv6.as_bool().ok_or_else(|| anyhow!("ipv6 must be true or false"))? { "true" } else { "false" })?; }
+        if let Some(level) = yaml.get("log-level").and_then(serde_yaml::Value::as_str) { replace_general(lines, "loglevel", if level == "warning" { "warn" } else { level })?; }
+        if let Some(dns) = yaml.get("dns") {
+            let dns_map = dns.as_mapping().ok_or_else(|| anyhow!("Clash dns must be a mapping"))?;
+            for key in dns_map.keys() {
+                let key = key.as_str().ok_or_else(|| anyhow!("DNS keys must be text"))?;
+                if !matches!(key, "enable" | "listen" | "ipv6" | "nameserver" | "fake-ip-filter" | "respect-rules") {
+                    bail!("Clash DNS setting {key:?} cannot be converted without changing its behavior");
+                }
+            }
+            if dns.get("enable").and_then(serde_yaml::Value::as_bool) == Some(false) {
+                bail!("Clash dns.enable=false cannot be combined with Sluice's enhanced-mode DNS service");
+            }
+            if let Some(values) = dns.get("nameserver") {
+                let values = values.as_sequence().ok_or_else(|| anyhow!("DNS nameserver must be a list"))?;
+                let (mut plain, mut encrypted) = (Vec::new(), Vec::new());
+                for value in values {
+                    let value = value.as_str().ok_or_else(|| anyhow!("DNS server must be text"))?;
+                    if value.parse::<std::net::IpAddr>().is_ok() { plain.push(value); }
+                    else if value.starts_with("https://") || value.starts_with("tls://") || value.starts_with("quic://") { encrypted.push(value); }
+                    else { bail!("DNS server format cannot be converted: use an IP address or https/tls/quic URL"); }
+                }
+                replace_general(lines, "dns-server", &plain.join(", "))?;
+                replace_general(lines, "encrypted-dns-server", &encrypted.join(", "))?;
+            }
+            if let Some(values) = dns.get("fake-ip-filter") {
+                let values = values.as_sequence().ok_or_else(|| anyhow!("fake-ip-filter must be a list"))?.iter()
+                    .map(|v| v.as_str().ok_or_else(|| anyhow!("fake-ip-filter entries must be text"))).collect::<Result<Vec<_>>>()?;
+                replace_general(lines, "always-real-ip", &values.join(", "))?;
+            }
+            if let Some(value) = dns.get("respect-rules") { replace_general(lines, "encrypted-dns-follow-outbound-mode", if value.as_bool().ok_or_else(|| anyhow!("respect-rules must be true or false"))? { "true" } else { "false" })?; }
+            if let Some(value) = dns.get("ipv6") { replace_general(lines, "ipv6", if value.as_bool().ok_or_else(|| anyhow!("dns.ipv6 must be true or false"))? { "true" } else { "false" })?; }
+        }
+        if let Some(values) = yaml.get("hosts") {
+            for (name, value) in values.as_mapping().ok_or_else(|| anyhow!("hosts must be a mapping"))? {
+                let name = name.as_str().ok_or_else(|| anyhow!("Host name must be text"))?;
+                let values = if let Some(value) = value.as_str() { vec![value] } else {
+                    value.as_sequence().ok_or_else(|| anyhow!("Host value must be text or a list"))?.iter()
+                        .map(|v| v.as_str().ok_or_else(|| anyhow!("Host address must be text"))).collect::<Result<Vec<_>>>()?
+                };
+                hosts.push(format!("{name} = {}", values.join(", ")));
+            }
+        }
+    } else {
+        for line in section(body, "[General]") {
+            let (key, value) = line.split_once('=').ok_or_else(|| anyhow!("General entries require key=value"))?;
+            let (key, value) = (key.trim(), value.trim());
+            if PORTABLE_GENERAL.contains(&key) { replace_general(lines, key, value)?; }
+            else if !matches!(key, "http-listen" | "socks5-listen" | "api-listen" | "enhanced-mode" | "enhanced-backend" |
+                "tun-mtu" | "fake-ip-range" | "hijack-dns" | "tun-included-routes" | "tun-excluded-routes" |
+                "http-port" | "socks-port" | "allow-wifi-access" | "wifi-access-http-port" | "wifi-access-socks5-port" |
+                "external-controller-access" | "external-controller-tls") {
+                bail!("Surge General setting {key:?} cannot be converted without changing its behavior");
+            }
+        }
+    }
+    Ok(hosts)
 }
 
 fn absolute_reference(source: &str, reference: &str) -> Result<String> {
@@ -52,12 +141,158 @@ fn absolute_reference(source: &str, reference: &str) -> Result<String> {
     Ok(origin.join(reference)?.to_string())
 }
 
+fn resource_reference(source: &str, reference: &str, remote: bool) -> Result<String> {
+    if reference.starts_with("builtin:") || reference.starts_with("~/") { return Ok(reference.into()); }
+    let reference = absolute_reference(source, reference)?;
+    if let Ok(url) = url::Url::parse(&reference) {
+        if url.scheme() == "file" { return Ok(url.to_file_path().map_err(|_| anyhow!("invalid local resource URL"))?.to_string_lossy().into_owned()); }
+        if !remote { bail!("a certificate/key resource is remote; import a local profile with its referenced files, or embed the CA as ca-p12"); }
+    }
+    Ok(reference)
+}
+
+/// References remain relative to the source profile, rather than silently
+/// changing meaning when the app saves it into its own profiles directory.
+fn rebase_resources(body: &str, source: &str) -> Result<String> {
+    let options = regex::Regex::new(r#"(?P<prefix>(?:^|,)\s*(?:private-key|known-hosts|client-cert|client-key|ca-cert)\s*=\s*)(?:"(?P<quoted>[^"]*)"|(?P<plain>[^,]*))"#)?;
+    let identity_options = regex::Regex::new(r#"(?P<prefix>(?:^|,)\s*(?:client-cert|client-key|ca-cert)\s*=\s*)(?:"(?P<quoted>[^"]*)"|(?P<plain>[^,]*))"#)?;
+    let map_data = regex::Regex::new(r#"(?P<prefix>(?:^|,)\s*data\s*=\s*)(?:"(?P<quoted>[^"]*)"|(?P<plain>[^,]*))"#)?;
+    let policy_path = regex::Regex::new(r#"(?P<prefix>\bpolicy-path\s*=\s*)(?:"(?P<quoted>[^"]*)"|(?P<plain>[^,]*))"#)?;
+    let mut current = "";
+    let mut output = Vec::new();
+    for raw in body.split('\n') {
+        let line = raw.trim();
+        if line.starts_with('[') && line.ends_with(']') { current = line; }
+        if line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") { output.push(raw.to_string()); continue; }
+        let mut rewritten = raw.to_string();
+        if matches!(current, "[General]" | "[MITM]") {
+            if let Some((key, value)) = line.split_once('=') {
+                let (key, value) = (key.trim(), value.trim());
+                let binary_db = current == "[General]" && matches!(key, "geoip-db" | "geosite-db" | "asn-db");
+                let certificate = current == "[MITM]" && (matches!(key, "ca-cert" | "ca-key") || (key == "ca-p12" && base64::engine::general_purpose::STANDARD.decode(value).is_err()));
+                if binary_db || certificate { rewritten = format!("{key} = {}", resource_reference(source, value, binary_db)?); }
+            }
+        } else if current == "[Rule]" {
+            let mut fields: Vec<String> = crate::rule::split_top(line).into_iter().map(String::from).collect();
+            if fields.len() > 1 && matches!(fields[0].as_str(), "RULE-SET" | "DOMAIN-SET") {
+                fields[1] = resource_reference(source, &fields[1], true)?;
+                rewritten = fields.join(",");
+            }
+        } else if matches!(current, "[Proxy]" | "[Subscription]" | "[Proxy Group]") || (current == "[Map Local]" && line.replace(' ', "").contains("data-type=file")) {
+            let ssh = line.split_once('=').is_some_and(|(_, value)| value.split(',').next().is_some_and(|kind| kind.trim().eq_ignore_ascii_case("ssh")));
+            let regex = match current {
+                "[Proxy]" => if ssh { &options } else { &identity_options },
+                "[Subscription]" | "[Proxy Group]" => &policy_path,
+                _ => &map_data,
+            };
+            let mut error = None;
+            rewritten = regex.replace_all(raw, |capture: &regex::Captures<'_>| {
+                let value = capture.name("quoted").or_else(|| capture.name("plain")).unwrap().as_str().trim();
+                match resource_reference(source, value, current != "[Proxy]") {
+                    Ok(value) => format!("{}\"{value}\"", &capture["prefix"]),
+                    Err(e) => { error = Some(e); capture[0].to_string() }
+                }
+            }).into_owned();
+            if let Some(error) = error { return Err(error); }
+        }
+        output.push(rewritten);
+    }
+    Ok(output.join("\n"))
+}
+
+fn validate_group_members(body: &str, nodes: &HashSet<&str>) -> Result<()> {
+    let groups: Vec<(String, Vec<String>)> = if crate::clash::looks_like(body) {
+        let yaml: serde_yaml::Value = serde_yaml::from_str(body)?;
+        let mut groups = Vec::new();
+        if let Some(items) = yaml.get("proxy-groups") {
+            for item in items.as_sequence().ok_or_else(|| anyhow!("proxy-groups must be a list"))? {
+                let map = item.as_mapping().ok_or_else(|| anyhow!("proxy group must be a mapping"))?;
+                for key in map.keys() {
+                    let key = key.as_str().ok_or_else(|| anyhow!("group keys must be text"))?;
+                    if !matches!(key, "name" | "type" | "proxies" | "url" | "interval" | "tolerance") {
+                        bail!("Clash group option {key:?} cannot be converted without changing its behavior");
+                    }
+                }
+                let name = item.get("name").and_then(serde_yaml::Value::as_str).ok_or_else(|| anyhow!("group requires name"))?;
+                let members = item.get("proxies").and_then(serde_yaml::Value::as_sequence).ok_or_else(|| anyhow!("group {name:?} requires a proxies list"))?
+                    .iter().map(|v| v.as_str().map(String::from).ok_or_else(|| anyhow!("group member must be text"))).collect::<Result<_>>()?;
+                groups.push((name.into(), members));
+            }
+        }
+        groups
+    } else {
+        section(body, "[Proxy Group]").iter().map(|line| {
+            let group = crate::config::parse_group(line)?;
+            Ok((group.name, group.options))
+        }).collect::<Result<_>>()?
+    };
+    let names: HashSet<_> = groups.iter().map(|(name, _)| name.as_str()).collect();
+    for (name, members) in &groups {
+        for member in members {
+            if !matches!(member.as_str(), "DIRECT" | "REJECT") && !names.contains(member.as_str()) && !nodes.contains(member.as_str()) {
+                bail!("group {name:?} refers to unavailable member {member:?}; no partial profile was imported");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_clash_node_options(body: &str) -> Result<()> {
+    if !crate::clash::looks_like(body) { return Ok(()); }
+    let yaml: serde_yaml::Value = serde_yaml::from_str(body)?;
+    let nodes = yaml.get("proxies").and_then(serde_yaml::Value::as_sequence).ok_or_else(|| anyhow!("proxies must be a list"))?;
+    for node in nodes {
+        let kind = node.get("type").and_then(serde_yaml::Value::as_str).ok_or_else(|| anyhow!("node requires type"))?;
+        let specific: &[&str] = match kind {
+            "ss" => &["cipher", "password", "plugin", "plugin-opts"],
+            "trojan" => &["password", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "grpc-opts", "xhttp-opts"],
+            "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "grpc-opts", "xhttp-opts"],
+            "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "grpc-opts", "xhttp-opts"],
+            "anytls" => &["password", "sni", "servername", "skip-cert-verify", "tfo", "alpn", "client-fingerprint", "udp"],
+            "hysteria2" => &["password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval"],
+            "tuic" => &["uuid", "password", "sni", "servername", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control"],
+            "wireguard" => &["private-key", "public-key", "pre-shared-key", "mtu", "keepalive", "ip", "ipv6", "reserved"],
+            "snell" => &["psk", "version", "reuse", "udp-port", "obfs-opts"],
+            "ssh" => &["username", "password", "private-key", "host-key", "known-hosts"],
+            "trusttunnel" | "trust-tunnel" => &["username", "password", "sni", "servername", "skip-cert-verify", "http-version"],
+            "masque" => &["username", "password", "sni", "servername", "skip-cert-verify", "http-version", "path", "mtu", "local-address", "ip", "ipv6", "client-cert", "client-key", "ca-cert"],
+            "socks5" | "http" | "https" => &["username", "password", "tls", "sni", "servername", "skip-cert-verify"],
+            _ => bail!("unsupported Clash proxy type {kind:?}"),
+        };
+        for key in node.as_mapping().ok_or_else(|| anyhow!("node must be a mapping"))?.keys() {
+            let key = key.as_str().ok_or_else(|| anyhow!("node option keys must be text"))?;
+            if !matches!(key, "name" | "type" | "server" | "port") && !specific.contains(&key) {
+                bail!("Clash node option {key:?} cannot be converted without changing its behavior; no partial profile was imported");
+            }
+        }
+        for (name, allowed) in [
+            ("ws-opts", &["path", "headers", "v2ray-http-upgrade"][..]),
+            ("grpc-opts", &["grpc-service-name"][..]),
+            ("xhttp-opts", &["path", "host", "mode", "x-padding-bytes"][..]),
+            ("reality-opts", &["public-key", "short-id"][..]),
+            ("obfs-opts", &["mode", "host"][..]),
+        ] {
+            if let Some(options) = node.get(name) {
+                for key in options.as_mapping().ok_or_else(|| anyhow!("{name} must be a mapping"))?.keys() {
+                    if !key.as_str().is_some_and(|key| allowed.contains(&key)) { bail!("unsupported Clash node {name} option"); }
+                }
+            }
+        }
+        if let Some(headers) = node.get("ws-opts").and_then(|value| value.get("headers")) {
+            for key in headers.as_mapping().ok_or_else(|| anyhow!("WS headers must be a mapping"))?.keys() {
+                if !key.as_str().is_some_and(|key| key.eq_ignore_ascii_case("host")) { bail!("WebSocket headers other than Host cannot be converted without changing behavior"); }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn convert(body: &str, source: &str, local: &str) -> Result<String> {
     convert_named(body, source, local, "导入来源")
 }
 
 pub fn convert_named(body: &str, source: &str, local: &str, source_name: &str) -> Result<String> {
-    let body = decoded(body);
+    let body = rebase_resources(&decoded(body), source)?;
     if body.lines().any(|line| line.trim() == "[Subscription]") || section(&body, "[General]").iter().any(|l| l.split('=').next().is_some_and(|k| k.trim() == "api-listen")) {
         Config::parse(&body)?;
         return Ok(body);
@@ -70,8 +305,12 @@ pub fn convert_named(body: &str, source: &str, local: &str, source_name: &str) -
         || source_name.starts_with(['#', ';', '[', '@']) || source_name.starts_with("//") || matches!(source_name, "DIRECT" | "REJECT") {
         bail!("invalid subscription name");
     }
-    let (nodes, _, _) = crate::subscription::parse_with_metadata(&body, source);
+    validate_clash_node_options(&body)?;
+    let (nodes, skipped, _) = crate::subscription::parse_with_metadata(&body, source);
+    if !skipped.is_empty() { bail!("profile has {} unsupported node entry/entries; no partial profile was imported: {}", skipped.len(), skipped.join("; ")); }
     let node_names: HashSet<_> = nodes.iter().map(|(name, _)| name.as_str()).collect();
+    if node_names.len() != nodes.len() { bail!("profile contains duplicate node names"); }
+    validate_group_members(&body, &node_names)?;
     let mut topology = Config { subscription_nodes: nodes.iter().map(|(name, _)| crate::subscription::SubscriptionNode {
         id: node_reference(source_name, name), name: name.clone(), source: source_name.into(),
         kind: String::new(), server: String::new(), port: 0, aliases: Vec::new(),
@@ -111,10 +350,10 @@ pub fn convert_named(body: &str, source: &str, local: &str, source_name: &str) -
         }
         converted.push(fields.join(","));
     }
-    let general = section(local, "[General]");
-    let general = if general.is_empty() {
-        "http-listen = 127.0.0.1:6252\nsocks5-listen = 127.0.0.1:6253\napi-listen = 127.0.0.1:6170".into()
-    } else { general.join("\n") };
+    let mut general = section(local, "[General]");
+    if general.is_empty() { general = vec!["http-listen = 127.0.0.1:6252".into(), "socks5-listen = 127.0.0.1:6253".into(), "api-listen = 127.0.0.1:6170".into()]; }
+    let hosts = portable_settings(&body, yaml.as_ref(), &mut general)?;
+    let general = general.join("\n");
     let mut output = format!("# Imported profile: local device settings retained; groups and rules copied as editable local entries.\n[General]\n{general}\n\n[Subscription]\n{source_name} = policy-path=\"{source}\"\n");
     let mut groups: Vec<String> = topology.groups.iter().map(|g| group_line(g, &own)).collect();
     if !has_final {
@@ -124,6 +363,11 @@ pub fn convert_named(body: &str, source: &str, local: &str, source_name: &str) -
     }
     if !groups.is_empty() { output.push_str(&format!("\n[Proxy Group]\n{}\n", groups.join("\n"))); }
     output.push_str(&format!("\n[Rule]\n{}\n", converted.join("\n")));
+    if !hosts.is_empty() { output.push_str(&format!("\n[Host]\n{}\n", hosts.join("\n"))); }
+    for name in ["Host", "MITM", "URL Rewrite", "Header Rewrite", "Body Rewrite", "Map Local"] {
+        let lines = section(&body, &format!("[{name}]"));
+        if !lines.is_empty() { output.push_str(&format!("\n[{name}]\n{}\n", lines.join("\n"))); }
+    }
     Config::parse(&output)?;
     Ok(output)
 }
@@ -182,6 +426,85 @@ mod tests {
     use super::*;
     const BASE: &str = "[General]\napi-listen = 127.0.0.1:6170\nenhanced-mode = false\n[Rule]\nFINAL,DIRECT\n";
     const SOURCE: &str = "proxies:\n  - {name: HK, type: trojan, server: hk.example, port: 443, password: fixture}\nproxy-groups:\n  - {name: Main, type: select, proxies: [HK, DIRECT]}\nrules:\n  - DOMAIN-SUFFIX,office.test,Main\n  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - MATCH,Main\n";
+
+    #[tokio::test]
+    async fn imported_live_local_source_keeps_ssh_and_mtls_assets_relative_to_that_source() {
+        let root = std::env::temp_dir().join(format!("sluice-import-assets-{}", rand::random::<u64>()));
+        let source_dir = root.join("source");
+        let profiles = root.join("profiles");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        std::fs::create_dir_all(&profiles).unwrap();
+        std::fs::create_dir_all(source_dir.join("keys")).unwrap();
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["localhost".into()]).unwrap().self_signed(&key).unwrap();
+        std::fs::write(source_dir.join("keys/client.pem"), cert.pem()).unwrap();
+        std::fs::write(source_dir.join("keys/client.key"), key.serialize_pem()).unwrap();
+        std::fs::write(source_dir.join("keys/ca.pem"), cert.pem()).unwrap();
+        let body = "[Proxy]\nSSH = ssh,127.0.0.1,22,username=user,private-key=keys/id,known-hosts=keys/known_hosts\nMasque = masque,127.0.0.1,443,local-address=auto,client-cert=keys/client.pem,client-key=keys/client.key,ca-cert=keys/ca.pem\n[Proxy Group]\nMain = select,SSH,Masque\n[Rule]\nFINAL,Main\n";
+        let source = source_dir.join("original.conf");
+        std::fs::write(&source, body).unwrap();
+        let source = url::Url::from_file_path(source).unwrap();
+        let converted = convert(body, source.as_str(), BASE).unwrap();
+        let target = profiles.join("imported.conf");
+        std::fs::write(&target, &converted).unwrap();
+        let (cfg, _) = crate::reload::build(Config::parse(&converted).unwrap(), target.to_str().unwrap(), false).await.unwrap();
+        for (name, proxy) in &cfg.proxies {
+            let line = proxy.to_line(name);
+            assert!(line.contains(source_dir.to_str().unwrap()), "{line}");
+            assert!(!line.contains(profiles.to_str().unwrap()), "{line}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn preserves_surge_dns_host_mitm_and_rewrites_in_whole_profile() {
+        let source = "[General]\ndns-server = 1.1.1.1\nipv6 = false\nhttp-port = 9999\n[Proxy]\nHK = trojan, hk.example, 443, password=fixture\n[Proxy Group]\nMain = select, HK, DIRECT\n[Host]\ninternal.example = 10.0.0.1\n[MITM]\nhostname = *.example.com\nca-p12 = Zml4dHVyZQ==\nh2 = true\n[URL Rewrite]\n^https://example.com/old https://example.com/new 302\n[Header Rewrite]\nhttp-request ^https://example.com/ header-add X-Test yes\n[Body Rewrite]\nhttp-response ^https://example.com/ old new\n[Map Local]\n^https://example.com/local data-type=text, data=fixture\n[Rule]\nFINAL,Main\n";
+        let imported = convert(source, "https://example.test/config", BASE).unwrap();
+        let cfg = Config::parse(&imported).unwrap();
+        assert_eq!(cfg.general.dns_server, ["1.1.1.1"]);
+        assert_eq!(cfg.general.ipv6, Some(false));
+        assert_eq!(cfg.general.api_listen.as_deref(), Some("127.0.0.1:6170"));
+        assert_eq!(cfg.hosts, [("internal.example".into(), "10.0.0.1".into())]);
+        assert_eq!(cfg.mitm.ca_p12.as_deref(), Some("Zml4dHVyZQ=="));
+        assert_eq!(cfg.rewrites.url.len(), 1);
+        assert_eq!(cfg.rewrites.header.len(), 1);
+        assert_eq!(cfg.rewrites.body.len(), 1);
+        assert_eq!(cfg.rewrites.local.len(), 1);
+        assert!(!imported.contains("http-port = 9999"));
+    }
+
+    #[test]
+    fn preserves_clash_dns_hosts_and_rejects_untranslatable_active_features() {
+        let source = format!("{SOURCE}\nipv6: false\nlog-level: warning\nhosts:\n  internal.example: 10.0.0.1\ndns:\n  enable: true\n  nameserver: [1.1.1.1, 'https://dns.example/query']\n  fake-ip-filter: ['*.local']\n  respect-rules: true\n");
+        let cfg = Config::parse(&convert(&source, "https://example.test/profile", BASE).unwrap()).unwrap();
+        assert_eq!(cfg.general.dns_server, ["1.1.1.1"]);
+        assert_eq!(cfg.general.encrypted_dns_server, ["https://dns.example/query"]);
+        assert!(cfg.general.encrypted_dns_follow_outbound_mode);
+        assert_eq!(cfg.general.always_real_ip, ["*.local"]);
+        assert_eq!(cfg.general.ipv6, Some(false));
+        assert_eq!(cfg.hosts.len(), 1);
+        for unsupported in [format!("{SOURCE}\nscript: {{code: 'something'}}\n"),
+            format!("{SOURCE}\ndns: {{nameserver-policy: {{}}}}\n"),
+            SOURCE.replace("proxies: [HK, DIRECT]", "proxies: [HK, Missing]"),
+            SOURCE.replace("type: trojan", "type: unsupported") ] {
+            assert!(convert(&unsupported, "https://example.test/profile", BASE).is_err(), "{unsupported}");
+        }
+        for option in ["dialer-proxy: Other", "smux: {enabled: true}", "interface-name: en1", "routing-mark: 42"] {
+            let unsupported = SOURCE.replace("password: fixture", &format!("password: fixture, {option}"));
+            assert!(convert(&unsupported, "https://example.test/profile", BASE).unwrap_err().to_string().contains("cannot be converted"));
+        }
+    }
+
+    #[test]
+    fn native_import_rebases_resources_without_modifying_wireguard_inline_keys() {
+        let text = format!("{BASE}[General]\ngeosite-db = ./geo.dat\n[Subscription]\nAir = policy-path=../subs/nodes.txt\n[MITM]\nca-cert = ./ca.crt\nca-key = ./ca.key\n[Map Local]\n^https://example.com/ data-type=file, data=assets/body.bin\n[Proxy]\nWG=wireguard,wg.example,51820,private-key=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=,public-key=CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=,local-address=10.7.0.2/32\n");
+        let imported = convert(&text, "file:///tmp/source/config.conf", "").unwrap();
+        assert!(imported.contains("geosite-db = /tmp/source/geo.dat"));
+        assert!(imported.contains("policy-path=\"/tmp/subs/nodes.txt\""));
+        assert!(imported.contains("ca-cert = /tmp/source/ca.crt"));
+        assert!(imported.contains("data=\"/tmp/source/assets/body.bin\""));
+        assert!(imported.contains("private-key=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="));
+    }
 
     #[test]
     fn rejects_surge_sections_that_would_be_lost_on_import() {
