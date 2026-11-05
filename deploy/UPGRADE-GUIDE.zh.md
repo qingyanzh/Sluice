@@ -2,6 +2,40 @@
 
 > 本文档写给执行部署的人或 AI 助手（例如 ChatGPT）。请**逐步执行、每步核对输出**，遇到与预期不符的情况就停下来报告，不要猜测或跳过。
 
+## 当前要做的：增量升级到 `6cf484d`
+
+线上已经运行授权与付费版本（`dddf802`，0.1.2）。如果服务器已经部署过 `dddf802`（`/api/v1/license/public-key` 能正常返回），**只需按本节操作**，不需要重新生成任何密钥，也没有新增环境变量；第 0–9 节是首次上线授权版本时的完整流程，供参考和回滚使用。
+
+本次包含的提交：`cb1f511`（帮助页、管理后台增强、审计修复）和 `6cf484d`（新的付款二维码）。
+
+- 账户服务：每台 Mac 只能免费试用一次（新表 `trial_devices`，启动时自动迁移）；订单状态变更改为原子操作，重复确认收款会返回 409；订单号变为 8 位随机码；注册时先做人机验证与限流，再判断邮箱是否已注册。
+- 管理接口：订单搜索与分页（`/api/v1/admin/orders?q=&offset=`）、导出 `/api/v1/admin/orders.csv`、结束账户所有会话（`DELETE /api/v1/admin/accounts/{email}/sessions`）。
+- 网站：新增 `help.html`；管理后台新增搜索、刷新、导出 CSV、加载更多、结束会话；修复手机上验证码框超出页面；付款二维码换为 `assets/payment-alipay.png` 新图。
+
+步骤（命令细节与第 2–7 节相同，按服务器实际的部署方式 A 或 B 执行）：
+
+1. 按第 2 节确认部署方式和 `$REPO`。
+2. 按第 3 节**备份数据库**，文件名用 `backup-pre-6cf484d-$(date +%F).db`，确认大小大于 0。
+3. 拉取代码：`cd $REPO && git status --short`（有未提交改动先报告），然后 `git pull --ff-only origin main`，`git log --oneline -1` 应为 `6cf484d` 或更新。
+4. **不要修改** `.env` / `sluice.env`，本次没有新变量。
+5. 按第 6 节重新构建并重启（Compose：`docker compose -f deploy/compose.yaml up -d --build`；systemd：重新 `cargo build --release`、安装二进制，并 `rsync` 整个 `website/` 目录后重启）。
+6. 检查服务器上 `website/assets/payment-alipay.png` 的权限为可读（`ls -l`，应为 `-rw-r--r--`），否则网关读不到图片。
+7. 验证：
+
+   ```bash
+   curl -fsS https://sluice.top/api/v1/health                       # {"ok":true}
+   curl -fsS https://sluice.top/api/v1/license/public-key           # key 与升级前相同
+   curl -fsSI https://sluice.top/help.html | head -1                # 200
+   curl -fsSI 'https://sluice.top/assets/payment-alipay.png?v=4' | head -1   # 200
+   curl -s -o /dev/null -w '%{http_code}\n' https://sluice.top/api/v1/admin/orders.csv   # 401（未登录）
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://sluice.top/api/v1/orders -H 'content-type: application/json' -d '{"seats":1}'   # 401，不能是 503
+   ```
+
+   账户服务日志中不应出现迁移错误。浏览器中由所有者确认：帮助页中英文正常；账户页创建订单后显示新的二维码（无蓝色边框）；管理后台的搜索、导出 CSV 可用。
+8. 向所有者报告：部署的提交号、备份位置、第 7 步每项结果、`public-key` 是否与升级前一致。
+
+回滚：`git checkout dddf802` 后按同样方式重新构建。新加的 `trial_devices` 表不影响旧版本运行，一般不需要恢复数据库。
+
 ## 0. 背景
 
 - 线上站点：`https://sluice.top`，部署在一台香港 Ubuntu 服务器上，已经在运行旧版本（网站 + 账户服务 + 网关 + Caddy）。
