@@ -4,11 +4,11 @@
 #
 # Environment (all optional):
 #   VERSION=1.2.3          CFBundleShortVersionString (default: Cargo.toml version; a leading "v" is dropped)
-#   BUILD_NUMBER=42        CFBundleVersion (default: VERSION); Sparkle compares this
+#   BUILD_NUMBER=42        CFBundleVersion (default: UTC timestamp); Sparkle compares this
 #   UNIVERSAL=1            build arm64 + x86_64 instead of the host architecture
 #   BUILD_ARCH=arm64|x86_64|universal  explicit target architecture (for build-dmgs.sh)
 #   SIGN_IDENTITY="Developer ID Application: …"   sign with hardened runtime (default: ad-hoc "-")
-#   SPARKLE_ED_PUBLIC_KEY  SUPublicEDKey for verifying updates
+#   SPARKLE_ED_PUBLIC_KEY  override resources/sparkle-public-key.txt for verifying updates
 #   SPARKLE_FEED_URL       SUFeedURL (default: https://sluice.top/downloads/appcast.xml)
 #   LICENSE_PUBLIC_KEY     base64 Ed25519 key the app verifies licenses with
 #                          (GET https://sluice.top/api/v1/license/public-key). Empty = no license checks.
@@ -18,7 +18,7 @@ cd "$(dirname "$0")/.."
 
 version=${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
 version=${version#v}
-build=${BUILD_NUMBER:-$version}
+build=${BUILD_NUMBER:-$(date -u +%Y%m%d%H%M%S)}
 identity=${SIGN_IDENTITY:--}
 network_extension=${NETWORK_EXTENSION:-0}
 build_arch=${BUILD_ARCH:-host}
@@ -98,7 +98,8 @@ cp apps/macos/Icon/Sluice.icns "$app/Contents/Resources/Sluice.icns"
 cp -R apps/macos/Localization/en.lproj apps/macos/Localization/zh-Hans.lproj "$app/Contents/Resources/"
 cp apps/macos/Icon/SluiceMenuBarIcon.png "$app/Contents/Resources/SluiceMenuBarIcon.png"
 public_key=""
-[[ -n ${SPARKLE_ED_PUBLIC_KEY:-} ]] && public_key="<key>SUPublicEDKey</key><string>$SPARKLE_ED_PUBLIC_KEY</string>"
+sparkle_key=${SPARKLE_ED_PUBLIC_KEY:-$(cat resources/sparkle-public-key.txt)}
+[[ -n $sparkle_key ]] && public_key="<key>SUPublicEDKey</key><string>$sparkle_key</string>"
 license_key=""
 [[ -n ${LICENSE_PUBLIC_KEY:-} ]] && license_key="<key>SluiceLicensePublicKey</key><string>$LICENSE_PUBLIC_KEY</string>"
 [[ -z ${LICENSE_PUBLIC_KEY:-} ]] && echo "warning: LICENSE_PUBLIC_KEY is not set; this build does not check licenses" >&2

@@ -49,7 +49,7 @@ jobs:
         run: |
           tag=${GITHUB_REF_NAME}
           echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
-          echo "BUILD_NUMBER=${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$(date -u +%Y%m%d%H%M%S)" >> "$GITHUB_ENV"
           [[ $tag == *-* ]] && echo "PRERELEASE=--prerelease" >> "$GITHUB_ENV" || true
 
       - name: Import Developer ID certificate

@@ -279,8 +279,15 @@
     const boxes = $$("input", root);
     boxes.forEach((box, i) => {
       box.addEventListener("input", () => {
-        box.value = box.value.replace(/\D/g, "").slice(-1);
-        if (box.value && boxes[i + 1]) boxes[i + 1].focus();
+        const digits = box.value.replace(/\D/g, "");
+        // iOS and password managers may fill the complete OTP into the first box.
+        if (digits.length > 1) {
+          boxes.forEach((b, j) => { b.value = digits[j] || ""; });
+          boxes[Math.min(digits.length, boxes.length) - 1].focus();
+        } else {
+          box.value = digits;
+          if (box.value && boxes[i + 1]) boxes[i + 1].focus();
+        }
         root.dispatchEvent(new Event("codechange"));
       });
       box.addEventListener("keydown", (e) => { if (e.key === "Backspace" && !box.value && boxes[i - 1]) boxes[i - 1].focus(); });
@@ -527,7 +534,8 @@
     const table = $("[data-my-orders]", root);
     const showNote = (order, text) => {
       note.hidden = false;
-      note.innerHTML = `<b>${esc(T("lic.orderMade", { id: order.id, amount: money(order.amount) }))}</b>\n${esc(text || T("lic.payDefault"))}`;
+      const instructions = text || T("lic.payDefault");
+      note.innerHTML = `<b>${esc(T("lic.orderMade", { id: order.id, amount: money(order.amount) }))}</b>\n${esc(instructions)}<img class="payment-qr" src="assets/payment-alipay.png" alt="支付宝收款二维码">`;
     };
     const load = async () => {
       let data;
