@@ -23,6 +23,34 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const MAX_BODY: usize = 32 << 20;
 
+tokio::task_local! {
+    // Only the startup build may ignore cache age. Manual updates, validation
+    // and concurrent requests keep their usual fetch policy.
+    static STARTUP_CACHE: std::cell::Cell<bool>;
+}
+
+pub(crate) async fn with_startup_cache<T>(future: impl std::future::Future<Output = T>) -> (T, bool) {
+    STARTUP_CACHE.scope(std::cell::Cell::new(false), async {
+        let result = future.await;
+        (result, STARTUP_CACHE.with(|used| used.get()))
+    }).await
+}
+
+fn startup_cache_enabled() -> bool { STARTUP_CACHE.try_with(|_| ()).is_ok() }
+
+fn used_startup_cache(source: &str) {
+    let _ = STARTUP_CACHE.try_with(|used| used.set(true));
+    info!("{source}: using expired cache for startup; refresh scheduled after readiness");
+}
+
+fn write_cache(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() { std::fs::create_dir_all(parent)?; }
+    let temporary = path.with_extension(format!("{}.tmp", rand::random::<u64>()));
+    let result = std::fs::write(&temporary, bytes).and_then(|_| std::fs::rename(&temporary, path));
+    if result.is_err() { let _ = std::fs::remove_file(temporary); }
+    result
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SetKind {
     Rules,
@@ -53,11 +81,14 @@ impl SetData {
             }
             let ok = match kind {
                 SetKind::Domains => {
-                    match line.strip_prefix("+.").or_else(|| line.strip_prefix('.')) {
-                        Some(s) => d.suffix.insert(s.to_ascii_lowercase()),
-                        None => d.exact.insert(line.to_ascii_lowercase()),
-                    };
-                    true
+                    if line.contains(['<', '>', '/', ',']) || line.chars().any(char::is_whitespace) { false }
+                    else {
+                        match line.strip_prefix("+.").or_else(|| line.strip_prefix('.')) {
+                            Some(s) => d.suffix.insert(s.to_ascii_lowercase()),
+                            None => d.exact.insert(line.to_ascii_lowercase()),
+                        };
+                        true
+                    }
                 }
                 SetKind::Rules => d.add_rule(line),
             };
@@ -221,6 +252,12 @@ fn age(path: &Path) -> Option<Duration> {
 
 /// Reads a file or HTTP(S) source, with a disk cache and stale fallback on errors.
 pub async fn fetch(source: &str, base: &Path, max_age: Duration, user_agent: Option<&str>) -> Result<FetchResult> {
+    fetch_validated(source, base, max_age, user_agent, |_| Ok(())).await
+}
+
+/// A successful HTTP status does not prove a resource is usable. Validate before
+/// replacing its last-known-good disk cache, and validate cached fallbacks too.
+pub async fn fetch_validated(source: &str, base: &Path, max_age: Duration, user_agent: Option<&str>, validate: impl Fn(&str) -> Result<()>) -> Result<FetchResult> {
     if !(source.starts_with("http://") || source.starts_with("https://")) {
         let path = if source.starts_with("file://") {
             url::Url::parse(source)?.to_file_path().map_err(|_| anyhow!("invalid local file URL"))?
@@ -228,27 +265,41 @@ pub async fn fetch(source: &str, base: &Path, max_age: Duration, user_agent: Opt
             base.join(source)
         };
         let text = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        validate(&text)?;
         return Ok(FetchResult { text, from: "file", metadata: FetchMetadata::default(), last_error: None });
     }
-    fetch_cached(source, max_age, user_agent, &cache_path(source, user_agent)).await
+    fetch_cached_validated(source, max_age, user_agent, &cache_path(source, user_agent), validate).await
 }
 
+#[cfg(test)]
 async fn fetch_cached(source: &str, max_age: Duration, user_agent: Option<&str>, cache: &Path) -> Result<FetchResult> {
+    fetch_cached_validated(source, max_age, user_agent, cache, |_| Ok(())).await
+}
+
+async fn fetch_cached_validated(source: &str, max_age: Duration, user_agent: Option<&str>, cache: &Path, validate: impl Fn(&str) -> Result<()>) -> Result<FetchResult> {
     let sidecar = cache.with_extension("meta.json");
     let cached_metadata = || {
         std::fs::read(&sidecar).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
     };
-    if age(cache).is_some_and(|a| a < max_age) {
+    let fresh = age(cache).is_some_and(|a| a < max_age);
+    if fresh || startup_cache_enabled() {
         if let Ok(text) = std::fs::read_to_string(cache) {
-            return Ok(FetchResult { text, from: "cache", metadata: cached_metadata(), last_error: None });
+            if validate(&text).is_ok() {
+                if !fresh { used_startup_cache(source); }
+                return Ok(FetchResult { text, from: if fresh { "cache" } else { "startup cache" }, metadata: cached_metadata(), last_error: None });
+            }
         }
     }
-    match http_get(source, user_agent).await {
+    let downloaded = async {
+        let result = http_get(source, user_agent).await?;
+        validate(&result.text).context("downloaded resource is invalid")?;
+        Ok::<_, anyhow::Error>(result)
+    }.await;
+    match downloaded {
         Ok(result) => {
             let write_cache = || -> Result<()> {
-                if let Some(parent) = cache.parent() { std::fs::create_dir_all(parent)?; }
-                std::fs::write(cache, &result.text)?;
-                std::fs::write(&sidecar, serde_json::to_vec(&result.metadata)?)?;
+                write_cache(cache, result.text.as_bytes())?;
+                write_cache(&sidecar, &serde_json::to_vec(&result.metadata)?)?;
                 Ok(())
             };
             if let Err(e) = write_cache() {
@@ -256,7 +307,7 @@ async fn fetch_cached(source: &str, max_age: Duration, user_agent: Option<&str>,
             }
             Ok(result)
         }
-        Err(e) => match std::fs::read_to_string(cache) {
+        Err(e) => match std::fs::read_to_string(cache).map_err(anyhow::Error::from).and_then(|text| { validate(&text)?; Ok(text) }) {
             Ok(text) => {
                 warn!("{source}: download failed ({e:#}); using stale cache");
                 Ok(FetchResult { text, from: "stale cache", metadata: cached_metadata(), last_error: Some(format!("{e:#}")) })
@@ -283,9 +334,20 @@ async fn fetch_binary<T>(source: &str, base: &Path, max_age: Duration, parse: im
     fetch_binary_cached(source, max_age, &cache_path(source, None).with_extension("dat"), parse).await
 }
 
+pub async fn fetch_bytes(source: &str, base: &Path, max_age: Duration, max_size: usize) -> Result<Vec<u8>> {
+    fetch_binary(source, base, max_age, |bytes| {
+        if bytes.len() > max_size { bail!("resource exceeds size limit ({max_size} bytes)"); }
+        Ok(bytes.to_vec())
+    }).await
+}
+
 async fn fetch_binary_cached<T>(source: &str, max_age: Duration, cache: &Path, parse: impl Fn(&[u8]) -> Result<T>) -> Result<T> {
-    if age(cache).is_some_and(|a| a < max_age) {
-        if let Ok(data) = read_binary(cache).and_then(|bytes| parse(&bytes)) { return Ok(data); }
+    let fresh = age(cache).is_some_and(|a| a < max_age);
+    if fresh || startup_cache_enabled() {
+        if let Ok(data) = read_binary(cache).and_then(|bytes| parse(&bytes)) {
+            if !fresh { used_startup_cache(source); }
+            return Ok(data);
+        }
     }
     let downloaded = async {
         let result = http_get_bytes(source, None).await?;
@@ -294,16 +356,7 @@ async fn fetch_binary_cached<T>(source: &str, max_age: Duration, cache: &Path, p
     }.await;
     match downloaded {
         Ok((bytes, data)) => {
-            let write = || -> Result<()> {
-                if let Some(parent) = cache.parent() { std::fs::create_dir_all(parent)?; }
-                // Atomic replacement: a helper/app refresh must not expose partial data.
-                let temporary = cache.with_extension(format!("{}.tmp", rand::random::<u64>()));
-                let result = std::fs::write(&temporary, &bytes).and_then(|_| std::fs::rename(&temporary, cache));
-                if result.is_err() { let _ = std::fs::remove_file(&temporary); }
-                result?;
-                Ok(())
-            };
-            if let Err(e) = write() { warn!("{source}: cannot write binary cache: {e:#}"); }
+            if let Err(e) = write_cache(cache, &bytes) { warn!("{source}: cannot write binary cache: {e:#}"); }
             Ok(data)
         }
         Err(e) => match read_binary(cache).and_then(|bytes| parse(&bytes)) {
@@ -325,7 +378,13 @@ pub async fn load(set: &RuleSet, base: &Path, max_age: Duration) -> Result<usize
         info!("GEOSITE {tag}: {n} entries from {}", set.source);
         return Ok(n);
     }
-    let result = fetch(&set.source, base, max_age, None).await.with_context(|| format!("rule set {}", set.source))?;
+    let result = fetch_validated(&set.source, base, max_age, None, |text| {
+        let (data, skipped) = SetData::parse(text, set.kind);
+        if skipped > 0 && data.is_empty() {
+            bail!("rule list contains no supported entries");
+        }
+        Ok(())
+    }).await.with_context(|| format!("rule set {}", set.source))?;
     Ok(set.install(&result.text, result.from))
 }
 
@@ -615,6 +674,94 @@ mod tests {
         server.await.unwrap();
         assert!(!retryable_download(&anyhow!("HTTP 403: Forbidden")));
         assert!(!retryable_download(&anyhow!("bad certificate")));
+    }
+
+    #[tokio::test]
+    async fn invalid_rule_downloads_keep_good_cache_and_allow_explicit_empty_or_partial_lists() {
+        for (kind, good, partial) in [
+            (SetKind::Domains, "cached.example\n", "new.example\n<html>bad</html>\n"),
+            (SetKind::Rules, "DOMAIN,cached.example\n", "DOMAIN,new.example\nUNSUPPORTED,value\n"),
+        ] {
+            let (url, server) = mock_http(vec![
+                response("200 OK", "", b"<html>Login required</html>"),
+                response("200 OK", "", partial.as_bytes()),
+                response("200 OK", "", b"# empty on purpose\npayload:\n"),
+            ]).await;
+            let cache = cache_path(&url, None);
+            std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+            std::fs::write(&cache, good).unwrap();
+            let set = RuleSet::new(&url, kind);
+            assert_eq!(load(&set, Path::new("."), Duration::ZERO).await.unwrap(), 1);
+            assert!(set.data.read().unwrap().match_domain("cached.example"));
+            assert_eq!(std::fs::read_to_string(&cache).unwrap(), good);
+            assert_eq!(load(&set, Path::new("."), Duration::ZERO).await.unwrap(), 1);
+            assert!(set.data.read().unwrap().match_domain("new.example"));
+            assert_eq!(load(&set, Path::new("."), Duration::ZERO).await.unwrap(), 0);
+            assert!(set.data.read().unwrap().is_empty());
+            server.await.unwrap();
+            std::fs::remove_file(cache.with_extension("meta.json")).unwrap();
+            std::fs::remove_file(cache).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn startup_uses_expired_text_without_contacting_server_and_refresh_keeps_normal_policy() {
+        let (url, server) = mock_http(vec![response("200 OK", "Subscription-Userinfo: total=200\r\n", b"new nodes")]).await;
+        let cache = std::env::temp_dir().join(format!("sluice-startup-{}.txt", rand::random::<u64>()));
+        std::fs::write(&cache, "cached nodes").unwrap();
+        let sidecar = cache.with_extension("meta.json");
+        std::fs::write(&sidecar, br#"{"total":100,"last_fetch":1}"#).unwrap();
+        let (result, refresh) = tokio::time::timeout(Duration::from_millis(200),
+            with_startup_cache(fetch_cached(&url, Duration::ZERO, None, &cache))).await.unwrap();
+        let result = result.unwrap();
+        assert_eq!(result.text, "cached nodes");
+        assert_eq!(result.from, "startup cache");
+        assert_eq!(result.metadata.total, Some(100));
+        assert_eq!(result.metadata.last_fetch, Some(1));
+        assert!(result.last_error.is_none(), "An old cache is not a failed update");
+        assert!(refresh);
+        assert!(!server.is_finished());
+        let fresh = fetch_cached(&url, Duration::ZERO, None, &cache).await.unwrap();
+        assert_eq!(fresh.text, "new nodes");
+        assert_eq!(fresh.metadata.total, Some(200));
+        assert_eq!(server.await.unwrap().len(), 1, "Only the refresh may contact the server");
+        std::fs::remove_file(cache).unwrap();
+        std::fs::remove_file(sidecar).unwrap();
+    }
+
+    #[tokio::test]
+    async fn startup_downloads_missing_cache_but_does_not_refresh_fresh_cache_again() {
+        let (url, server) = mock_http(vec![response("200 OK", "", b"first nodes")]).await;
+        let cache = std::env::temp_dir().join(format!("sluice-startup-miss-{}.txt", rand::random::<u64>()));
+        let (result, refresh) = with_startup_cache(fetch_cached(&url, Duration::from_secs(3600), None, &cache)).await;
+        assert_eq!(result.unwrap().text, "first nodes");
+        assert!(!refresh);
+        server.await.unwrap();
+        let (result, refresh) = with_startup_cache(fetch_cached(&url, Duration::from_secs(3600), None, &cache)).await;
+        assert_eq!(result.unwrap().from, "cache");
+        assert!(!refresh);
+        std::fs::remove_file(cache.with_extension("meta.json")).unwrap();
+        std::fs::remove_file(cache).unwrap();
+    }
+
+    #[tokio::test]
+    async fn startup_reuses_only_valid_binary_cache() {
+        let bytes = crate::geosite::tests::fixture();
+        let (url, server) = mock_http(vec![response("200 OK", "", &bytes)]).await;
+        let cache = std::env::temp_dir().join(format!("sluice-startup-binary-{}.dat", rand::random::<u64>()));
+        std::fs::write(&cache, &bytes).unwrap();
+        let parse = |b: &[u8]| crate::geosite::parse(b, "category-ads-all");
+        let (result, refresh) = with_startup_cache(fetch_binary_cached(&url, Duration::ZERO, &cache, parse)).await;
+        assert_eq!(result.unwrap().len(), 4);
+        assert!(refresh);
+        assert!(!server.is_finished());
+        std::fs::write(&cache, b"corrupt database").unwrap();
+        let (result, refresh) = with_startup_cache(fetch_binary_cached(&url, Duration::ZERO, &cache, parse)).await;
+        assert_eq!(result.unwrap().len(), 4);
+        assert!(!refresh, "A corrupt cache must be replaced through the normal download path");
+        server.await.unwrap();
+        assert_eq!(std::fs::read(&cache).unwrap(), bytes);
+        std::fs::remove_file(cache).unwrap();
     }
 
     #[tokio::test]

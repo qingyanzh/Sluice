@@ -32,6 +32,7 @@ pub struct DatagramSocket {
     tx: tokio::sync::mpsc::Sender<Packet>,
     rx: Mutex<tokio::sync::mpsc::Receiver<Packet>>,
     peer: SocketAddr,
+    preserve_port: bool,
     writers: Arc<Mutex<Vec<Waker>>>,
 }
 impl fmt::Debug for DatagramSocket {
@@ -42,7 +43,17 @@ impl fmt::Debug for DatagramSocket {
     }
 }
 impl DatagramSocket {
-    pub fn new(mut pipe: UdpPipe, peer: SocketAddr, target: Target) -> Arc<Self> {
+    pub fn new(pipe: UdpPipe, peer: SocketAddr, target: Target) -> Arc<Self> {
+        Self::with_ports(pipe, peer, target, false)
+    }
+
+    /// Keep the server host pinned to the relay target while allowing QUIC's
+    /// hopping wrapper to select a different port for every outgoing datagram.
+    pub fn hopping(pipe: UdpPipe, peer: SocketAddr, target: Target) -> Arc<Self> {
+        Self::with_ports(pipe, peer, target, true)
+    }
+
+    fn with_ports(mut pipe: UdpPipe, peer: SocketAddr, target: Target, preserve_port: bool) -> Arc<Self> {
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Packet>(256);
         let writers = Arc::new(Mutex::new(Vec::<Waker>::new()));
         let wake = writers.clone();
@@ -53,7 +64,9 @@ impl DatagramSocket {
                     for waker in wake.lock().unwrap().drain(..) {
                         waker.wake();
                     }
+                    let port = packet.addr.port;
                     packet.addr = target.clone();
+                    if preserve_port { packet.addr.port = port; }
                     if pipe.tx.send(packet).await.is_err() {
                         break;
                     }
@@ -76,6 +89,7 @@ impl DatagramSocket {
             tx,
             rx: Mutex::new(received),
             peer,
+            preserve_port,
             writers,
         })
     }
@@ -108,7 +122,7 @@ impl quinn::AsyncUdpSocket for DatagramSocket {
     fn try_send(&self, packet: &quinn::udp::Transmit<'_>) -> io::Result<()> {
         self.tx
             .try_send(Packet {
-                addr: Target::new(&self.peer.ip().to_string(), self.peer.port()),
+                addr: Target::new(&self.peer.ip().to_string(), if self.preserve_port { packet.destination.port() } else { self.peer.port() }),
                 data: packet.contents.to_vec(),
             })
             .map_err(|error| match error {
@@ -131,7 +145,7 @@ impl quinn::AsyncUdpSocket for DatagramSocket {
         }
         buffers[0][..packet.data.len()].copy_from_slice(&packet.data);
         meta[0] = quinn::udp::RecvMeta {
-            addr: self.peer,
+            addr: SocketAddr::new(self.peer.ip(), if self.preserve_port { packet.addr.port } else { self.peer.port() }),
             len: packet.data.len(),
             stride: packet.data.len(),
             ecn: None,
@@ -147,5 +161,37 @@ impl quinn::AsyncUdpSocket for DatagramSocket {
         }
         .parse()
         .unwrap())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quinn::AsyncUdpSocket;
+
+    #[tokio::test]
+    async fn hopping_a_relay_changes_addressed_destination_and_normalizes_replies() {
+        let (app, mut relay) = crate::udp::pipe_pair();
+        let peer: SocketAddr = "127.0.0.1:443".parse().unwrap();
+        let socket = DatagramSocket::hopping(app, peer, Target::new("relay-target.example", 443));
+        let make: crate::udphop::MakeSocket = Box::new(move || Ok(socket.clone()));
+        let hop = crate::udphop::UdpHop::new(make, peer, vec![8443, 9443], std::time::Duration::from_secs(1)).unwrap();
+        let send = || hop.try_send(&quinn::udp::Transmit { destination: peer, ecn: None, contents: b"quic", segment_size: None, src_ip: None });
+        send().unwrap();
+        let first = relay.rx.recv().await.unwrap();
+        assert_eq!(first.addr.host_str(), "relay-target.example");
+        assert!([8443, 9443].contains(&first.addr.port));
+        tokio::time::sleep(std::time::Duration::from_millis(1010)).await;
+        send().unwrap();
+        let second = relay.rx.recv().await.unwrap();
+        assert_ne!(first.addr.port, second.addr.port);
+        relay.tx.send(Packet { addr: Target::new("127.0.0.1", first.addr.port), data: b"old-path reply".to_vec() }).await.unwrap();
+        let mut bytes = [0; 64];
+        let mut buffers = [IoSliceMut::new(&mut bytes)];
+        let mut meta = [quinn::udp::RecvMeta::default()];
+        let count = std::future::poll_fn(|cx| hop.poll_recv(cx, &mut buffers, &mut meta)).await.unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(meta[0].addr, peer);
+        assert_eq!(&buffers[0][..meta[0].len], b"old-path reply");
     }
 }

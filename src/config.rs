@@ -399,11 +399,11 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
     };
     let def = match parts[0].to_ascii_lowercase().as_str() {
         "masque" => {
-            if layer.is_some() { bail!("MASQUE uses HTTP/2 CONNECT-IP transport"); }
+            if layer.is_some() { bail!("MASQUE uses HTTP/2 or HTTP/3 CONNECT-IP transport"); }
             ProxyDef::Masque(crate::masque::Config::parse(server, port, &mut params)?)
         },
         "trust-tunnel" | "trusttunnel" => {
-            if layer.is_some() { bail!("TrustTunnel uses HTTP/2 transport"); }
+            if layer.is_some() { bail!("TrustTunnel uses HTTP/2 or HTTP/3 transport"); }
             ProxyDef::TrustTunnel(crate::trust_tunnel::Config::parse(server, port, &mut params)?)
         },
         "snell" => {
@@ -678,6 +678,9 @@ impl Config {
                 "Rule" => cfg.rules.push(Rule::parse(line).with_context(ctx)?),
                 "MITM" => {
                     let (k, v) = split_kv(line).with_context(ctx)?;
+                    if !matches!(k, "hostname" | "ca-p12" | "ca-passphrase" | "ca-cert" | "ca-key" | "skip-server-cert-verify" | "h2") {
+                        bail!("line {}: unsupported [MITM] option {k:?}", i + 1);
+                    }
                     cfg.mitm.set(k, v);
                 }
                 "Map Local" => cfg.rewrites.local.push(crate::map_local::MapLocal::parse(line).with_context(ctx)?),
@@ -706,7 +709,9 @@ mod tests {
             "WG=wireguard,h.example,51820,private-key=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=,public-key=CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=,local-address=10.7.0.2/32|fd00::2/128,reserved=1|2|3",
             "Snell=snell,h.example,443,psk=secret,version=4,obfs=tls,obfs-host=www.example.com",
             "Trust=trust-tunnel,h.example,443,username=user,password=pass",
+            "TrustH3=trust-tunnel,h.example,443,username=user,password=pass,http-version=h3",
             "Masque=masque,h.example,443,local-address=10.8.0.2/32,path=/connect-ip",
+            "MasqueH3=masque,h.example,443,local-address=auto,path=/connect-ip,http-version=h3,client-cert=client.pem,client-key=client.key,ca-cert=ca.pem",
         ] {
             let (name,first)=parse_proxy(line).unwrap();let rendered=first.to_line(&name);let (_,second)=parse_proxy(&rendered).unwrap();assert_eq!(first.to_line(&name),second.to_line(&name));
             assert!(parse_proxy(&format!("{line},unknown-option=true")).is_err());

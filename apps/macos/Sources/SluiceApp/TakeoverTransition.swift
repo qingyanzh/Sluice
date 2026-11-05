@@ -46,16 +46,22 @@ struct TakeoverSnapshot {
 @MainActor enum TakeoverTransition {
     @discardableResult
     static func run(from before: TakeoverSnapshot, to target: TakeoverMode, forceRestart: Bool = false,
-                    keepCoreOnDisable: Bool = false, isCurrent: () -> Bool = { true },
+                    keepCoreOnDisable: Bool = false, clearEnhancedModeOnStop: Bool = false, isCurrent: () -> Bool = { true },
                     using actions: TakeoverActions) async throws -> Bool {
         guard isCurrent() else { return false }
-        if target == .off && !before.running && !before.proxy { return true }
+        if target == .off && !before.running && !before.proxy {
+            if clearEnhancedModeOnStop && ConfigSummary(text: before.config).enhancedMode {
+                let next = ConfigText.setGeneral("enhanced-mode", "false", in: before.config)
+                if next != before.config { try actions.save(next, before.config) }
+            }
+            return true
+        }
         if !forceRestart, target != .off, before.running, before.proxy, before.proxyComplete, before.enhanced == (target == .enhanced) { return true }
         actions.progress("正在检查辅助程序…")
         try await actions.prepare()
         guard isCurrent() else { return false }
         let enhanced = target == .enhanced
-        let next = target == .off ? before.config : ConfigText.setGeneral("enhanced-mode", enhanced ? "true" : "false", in: before.config)
+        let next = target == .off && !(clearEnhancedModeOnStop && ConfigSummary(text: before.config).enhancedMode) ? before.config : ConfigText.setGeneral("enhanced-mode", enhanced ? "true" : "false", in: before.config)
         // A restart must work even when the old upstream DNS is unavailable.
         // Check required listener settings before saving the mode; runtime startup
         // must succeed before the system proxy is re-enabled.
@@ -81,6 +87,8 @@ struct TakeoverSnapshot {
                     coreTouched = before.running
                     try await actions.stop()
                 }
+                guard isCurrent() else { return false }
+                if next != before.config { try actions.save(next, before.config); configSaved = true }
                 return true
             }
             let restart = before.running && (before.enhanced != enhanced || forceRestart)

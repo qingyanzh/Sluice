@@ -43,14 +43,16 @@ final class SubscriptionRenameTests: XCTestCase {
         XCTAssertEqual(doc.rules[0].value.policy, "New")
     }
 
-    @MainActor func testStoppedRenamePreservesSelectionsAndUnknownSourceSettings() async throws {
+    @MainActor func testStoppedRenamePreservesSelectionsAndSourceSettings() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let nodes = root.appendingPathComponent("nodes.txt")
         try "HK = trojan, hk.example, 443, password=fixture\n".write(to: nodes, atomically: true, encoding: .utf8)
         let config = root.appendingPathComponent("base.conf")
-        let text = "[General]\napi-listen=127.0.0.1:0\n[Subscription]\nA = policy-path=\"\(nodes.absoluteString)\", import-groups=false, future=yes\n[Proxy Group]\nMain = select, DIRECT, @A/HK, use=A\n[Rule]\nFINAL,Main\n"
+        // This integration invokes the strict core catalog. Unknown-field text
+        // preservation is covered by the two pure editing tests above.
+        let text = "[General]\napi-listen=127.0.0.1:0\n[Subscription]\nA = policy-path=\"\(nodes.absoluteString)\", import-groups=false, update-interval=3600\n[Proxy Group]\nMain = select, DIRECT, @A/HK, use=A\n[Rule]\nFINAL,Main\n"
         try text.write(to: config, atomically: true, encoding: .utf8)
         let suite = "SubscriptionRename.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -68,7 +70,7 @@ final class SubscriptionRenameTests: XCTestCase {
         XCTAssertEqual(core.subscriptionTraffic.today("工作"), 12345)
         XCTAssertEqual(core.subscriptionTraffic.sources(), ["工作"])
         XCTAssertEqual(StructuredConfig(core.readConfig()).groups[0].value.sources, ["工作"])
-        XCTAssertTrue(core.readConfig().contains("import-groups=false, future=yes"))
+        XCTAssertTrue(core.readConfig().contains("import-groups=false, update-interval=3600"))
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(contentsOf: selections)), ["Main": "@工作/HK"])
         // The rename finishes before the background catalog refresh.
         let deadline = Date().addingTimeInterval(4)

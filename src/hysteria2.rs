@@ -209,12 +209,23 @@ impl Hy2Server {
         Arc::new(Self { server: self.server.clone(), port: self.port, password: self.password.clone(), sni: self.sni.clone(), obfs: self.obfs.clone(), hop: self.hop.clone(), client_config: self.client_config.clone(), live: Mutex::new(None) })
     }
 
+    pub fn hopping(&self) -> bool { self.hop.is_some() }
+
     async fn dial(&self) -> Result<Live> {
         let addr = *resolve(&self.server, self.port).await?.first().ok_or_else(|| anyhow!("{}: no address", self.server))?;
         let supplied = crate::quic_pipe::take()?;
         let endpoint = if let Some(pipe) = supplied {
-            if self.hop.is_some() { bail!("Hysteria2 port hopping cannot be combined with a fixed relay UDP path"); }
-            let mut socket: Arc<dyn quinn::AsyncUdpSocket> = crate::quic_pipe::DatagramSocket::new(pipe, addr, Target::new(&self.server, self.port));
+            let mut socket: Arc<dyn quinn::AsyncUdpSocket> = match &self.hop {
+                None => crate::quic_pipe::DatagramSocket::new(pipe, addr, Target::new(&self.server, self.port)),
+                Some((ports, interval)) => {
+                    // A relay association addresses each packet independently.
+                    // Unlike a physical UDP socket, it keeps one receive queue
+                    // while each destination-port change creates a new relay flow.
+                    let socket = crate::quic_pipe::DatagramSocket::hopping(pipe, addr, Target::new(&self.server, self.port));
+                    let make: crate::udphop::MakeSocket = Box::new(move || Ok(socket.clone()));
+                    Arc::new(crate::udphop::UdpHop::new(make, addr, ports.clone(), *interval)?)
+                }
+            };
             if let Some(password) = &self.obfs { socket = Arc::new(crate::salamander::Salamander::new(socket, password)); }
             quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, socket, Arc::new(quinn::TokioRuntime))?
         } else if self.obfs.is_none() && self.hop.is_none() {

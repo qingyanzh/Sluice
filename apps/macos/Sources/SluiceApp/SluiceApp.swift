@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private var menuBar: MenuBarStatusItem?
     private var openMainWindow: (() -> Void)?
     private var visibilityObserver: AnyCancellable?
+    private var problemObserver: AnyCancellable?
     private var wakeObserver: NSObjectProtocol?
     private var pathMonitors: [NWPathMonitor] = []
     private var physicalPaths: [String: String] = [:]
@@ -18,6 +19,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     func installMenuBar(core: Core, openWindow: OpenWindowAction) {
         self.core = core
         openMainWindow = { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
+        if problemObserver == nil {
+            problemObserver = core.$problemNotice.compactMap { $0?.id }.removeDuplicates()
+                .receive(on: DispatchQueue.main).sink { [weak self] _ in
+                    self?.openMainWindow?()
+                }
+        }
         if visibilityObserver == nil {
             visibilityObserver = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
                 .receive(on: DispatchQueue.main).sink { [weak self, weak core] _ in

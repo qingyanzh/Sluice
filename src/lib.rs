@@ -1,5 +1,6 @@
 pub mod anytls;
 pub mod h2_connect;
+pub mod h3_tunnel;
 pub mod map_local;
 pub mod api;
 pub mod clash;

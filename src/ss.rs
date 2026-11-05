@@ -305,6 +305,109 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn hysteria2_relay_hops_ports_after_real_http3_auth_without_losing_udp_session() {
+        use std::collections::{HashMap, HashSet};
+        use std::net::SocketAddr;
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+        use tokio::net::UdpSocket;
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let key = rustls::pki_types::PrivateKeyDer::Pkcs8(cert.key_pair.serialize_der().into());
+        let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().unwrap().with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], key).unwrap();
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+        let config = quinn::ServerConfig::with_crypto(Arc::new(quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap()));
+        let endpoint = quinn::Endpoint::server(config, "127.0.0.1:0".parse().unwrap()).unwrap();
+        let server_address = endpoint.local_addr().unwrap();
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+        let peer = tokio::spawn(async move {
+            let connection = endpoint.accept().await.unwrap().await.unwrap();
+            let mut http3 = h3::server::Connection::<_, bytes::Bytes>::new(h3_quinn::Connection::new(connection.clone())).await.unwrap();
+            let auth = async {
+                let resolver = http3.accept().await.unwrap().unwrap();
+                let (request, mut stream) = resolver.resolve_request().await.unwrap();
+                assert_eq!(request.method(), "POST");
+                assert_eq!(request.uri().path(), "/auth");
+                assert_eq!(request.headers()["Hysteria-Auth"], "fixture-password");
+                while stream.recv_data().await.unwrap().is_some() {}
+                stream.send_response(http::Response::builder().status(233).header("Hysteria-UDP", "true").body(()).unwrap()).await.unwrap();
+                stream.finish().await.unwrap();
+                loop { if http3.accept().await.unwrap().is_none() { break; } }
+            };
+            let packets = async {
+                loop {
+                    let packet = connection.read_datagram().await.unwrap();
+                    assert!(packet.len() >= 9);
+                    assert_eq!(&packet[6..8], &[0, 1]);
+                    connection.send_datagram(packet).unwrap();
+                }
+            };
+            tokio::select! { _ = auth => panic!("HTTP/3 closed before test completion"), _ = packets => {}, _ = stop_rx => {} }
+        });
+        // Each SS association acts like a NAT redirect to a single HY2 server.
+        // Different addressed ports use distinct physical forwarding sockets,
+        // exercising actual QUIC path migration rather than a metadata-only hop.
+        let entry = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let entry_port = entry.local_addr().unwrap().port();
+        let ports = [32001u16, 32002];
+        let observed = Arc::new(Mutex::new(HashSet::new()));
+        let observations = observed.clone();
+        let relay = tokio::spawn(async move {
+            let method = Method::Aes128Gcm;
+            let key = evp_bytes_to_key(b"prefix-secret", method.key_len());
+            let mut paths = HashMap::<(SocketAddr, u16), tokio::sync::mpsc::Sender<Vec<u8>>>::new();
+            let mut bytes = vec![0; 65535];
+            loop {
+                let (count, client) = entry.recv_from(&mut bytes).await.unwrap();
+                let plain = udp_open(method, &key, &bytes[..count]).unwrap();
+                let (target, offset) = parse_socks_addr(&plain).unwrap();
+                assert_eq!(target.host_str(), "127.0.0.1");
+                assert!(ports.contains(&target.port));
+                observations.lock().unwrap().insert(target.port);
+                let path = (client, target.port);
+                if let std::collections::hash_map::Entry::Vacant(slot) = paths.entry(path) {
+                    let forward = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+                    forward.connect(server_address).await.unwrap();
+                    let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(256);
+                    slot.insert(tx);
+                    let entry = entry.clone(); let key = key.clone();
+                    tokio::spawn(async move {
+                        let mut response = vec![0; 65535];
+                        loop {
+                            tokio::select! {
+                                packet = rx.recv() => match packet { Some(packet) => { forward.send(&packet).await.unwrap(); }, None => break },
+                                received = forward.recv(&mut response) => {
+                                    let Ok(count) = received else { break };
+                                    let mut plain = Vec::new();
+                                    target.write_socks_addr(&mut plain).unwrap();
+                                    plain.extend_from_slice(&response[..count]);
+                                    if entry.send_to(&udp_seal(method, &key, &plain), client).await.is_err() { break; }
+                                }
+                            }
+                        }
+                    });
+                }
+                paths[&path].send(plain[offset..].to_vec()).await.unwrap();
+            }
+        });
+        let config = crate::config::Config::parse(&format!("[Proxy]\nPrefix=ss,127.0.0.1,{entry_port},encrypt-method=aes-128-gcm,password=prefix-secret\nExit=hysteria2,127.0.0.1,32001,password=fixture-password,sni=localhost,skip-cert-verify=true,port-hopping=32001;32002,hop-interval=1\n[Proxy Group]\nChain=relay,Prefix,Exit\n[Rule]\nFINAL,Chain\n")).unwrap();
+        let router = crate::router::Router::new(&config).unwrap();
+        let target = Target::new("destination.invalid", 5353);
+        let mut pipe = tokio::time::timeout(Duration::from_secs(3), router.open_udp("Chain", &target)).await.unwrap().unwrap();
+        for payload in [b"before-hop".to_vec(), b"after-hop".to_vec()] {
+            pipe.tx.send(Packet { addr: target.clone(), data: payload.clone() }).await.unwrap();
+            let received = tokio::time::timeout(Duration::from_secs(3), pipe.rx.recv()).await.unwrap().unwrap();
+            assert_eq!(received.addr.to_string(), target.to_string());
+            assert_eq!(received.data, payload);
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+        }
+        assert_eq!(*observed.lock().unwrap(), HashSet::from(ports));
+        stop_tx.send(()).unwrap();
+        peer.await.unwrap(); relay.abort();
+    }
+
+    #[tokio::test]
     async fn udp_relay_encrypts_every_hop_and_preserves_reply_source() {
         let entry=tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let exit=tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();

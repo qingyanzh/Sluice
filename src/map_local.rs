@@ -103,6 +103,11 @@ impl MapLocal {
 
     pub async fn load(&mut self, base: &Path) -> Result<()> {
         if let Some(path) = &self.file {
+            let source = path.to_string_lossy();
+            if source.starts_with("http://") || source.starts_with("https://") || source.starts_with("file://") {
+                self.body = crate::ruleset::fetch_bytes(&source, base, std::time::Duration::from_secs(86400), MAX_BODY as usize).await?;
+                return Ok(());
+            }
             let path = base.join(path);
             use tokio::io::AsyncReadExt;
             let file = tokio::fs::File::open(&path)
@@ -125,6 +130,41 @@ impl MapLocal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn remote_files_keep_binary_bytes_and_reject_oversized_replacements() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let source = format!("{origin}/binary");
+        let uncached = format!("{origin}/oversized");
+        let bytes = vec![0, 0xff, 0x80, 1, 2];
+        let server_bytes = bytes.clone();
+        let server = tokio::spawn(async move {
+            for index in 0..3 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") { head.push(stream.read_u8().await.unwrap()); }
+                let body = if index == 0 { server_bytes.clone() } else { vec![b'x'; MAX_BODY as usize + 1] };
+                stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes()).await.unwrap();
+                stream.write_all(&body).await.unwrap();
+            }
+        });
+        let mut map = MapLocal::parse(&format!(".* data-type=file,data={source}")).unwrap();
+        map.load(Path::new(".")).await.unwrap();
+        assert_eq!(map.body, bytes);
+        let cache = crate::ruleset::cache_path(&source, None).with_extension("dat");
+        std::fs::File::open(&cache).unwrap().set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+        map.load(Path::new(".")).await.unwrap();
+        assert_eq!(map.body, bytes, "An oversized refresh must use the last valid body");
+        assert_eq!(std::fs::read(&cache).unwrap(), bytes);
+        let mut oversized = MapLocal::parse(&format!(".* data-type=file,data={uncached}")).unwrap();
+        let error = oversized.load(Path::new(".")).await.unwrap_err();
+        assert!(format!("{error:#}").contains("resource exceeds"), "{error:#}");
+        assert!(oversized.body.is_empty());
+        server.await.unwrap();
+        std::fs::remove_file(cache).unwrap();
+    }
+
     #[tokio::test]
     async fn quoted_text_headers_and_relative_files() {
         let map = MapLocal::parse(r#"^https://example\.com/test data-type=text, data="hello, world", status-code=201, header="Content-Type:text/plain|X-Test:yes""#).unwrap();

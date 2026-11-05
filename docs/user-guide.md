@@ -172,12 +172,12 @@ macOS 应用会另外自动补齐当前配置的节点延迟，优先测试当�
 | SSH | direct-tcpip | 无 | TCP | 校验 SHA256 主机指纹或 known_hosts，不自动接受未知主机 |
 | Shadowsocks | 支持 | 支持 | 分别使用 TCP / UDP | SIP004 AEAD 与已有插件范围 |
 | Trojan / VLESS / VMess / AnyTLS | 支持 | 使用各自流式 UDP 协议 | TCP | 保留各协议已有的目标地址、UDP 开关限制 |
-| Hysteria2 | 支持 | 支持 | UDP | 后续跳目前不能使用端口跳跃；单独/入口节点保留端口跳跃 |
-| TUIC v5 | 支持 | 原生 datagram 或 QUIC stream | UDP | ALPN h3，UUID + TLS exporter 认证；未实现拥塞控制参数切换 |
+| Hysteria2 | 支持 | 支持 | UDP | 支持入口及后续跳端口跳跃；前缀须提供 UDP 通道 |
+| TUIC v5 | 支持 | 原生 datagram 或 QUIC stream | UDP | ALPN h3，UUID + TLS exporter 认证；可选 Cubic、NewReno、BBR 拥塞控制 |
 | WireGuard | 支持 | 支持 | UDP | BoringTun + 进程内 IP 栈；支持 ICMP Echo；显式指定每个 IP 家族的本地地址 |
-| Snell | v1–v4 | v3/v4 | TCP | 支持 http/tls obfs；version=5 使用服务端 v4 兼容模式，无连接池复用 |
-| TrustTunnel | 支持 | HTTP/2 `_udp2` | TCP | 未实现 QUIC 和 ICMP 通道 |
-| MASQUE | CONNECT-IP 内的 TCP | CONNECT-IP 内的 UDP | TCP / TLS / HTTP2 | RFC 9484 + DATAGRAM Capsule；固定地址须获服务端分配；无 HTTP/3、Cloudflare mTLS 或动态地址采用 |
+| Snell | v1–v5 | v3/v4 UDP；v5 QUIC 代理 | TCP；v5 QUIC 另需 UDP | 支持 http/tls obfs、v2/v4/v5 TCP 复用；v5 使用原生 QUIC 首包封装 |
+| TrustTunnel | 支持 | `_udp2` | HTTP/2 用 TCP；HTTP/3 用 UDP | 支持 HTTP/2、HTTP/3 和官方 `_icmp` Echo 通道 |
+| MASQUE | CONNECT-IP 内的 TCP | CONNECT-IP 内的 UDP | HTTP/2 用 TCP；HTTP/3 用 UDP | RFC 9484、Capsule/QUIC DATAGRAM；支持动态地址、客户端 mTLS 和隧道 ICMP |
 
 `relay` 最多 16 跳，按顺序建立嵌套通道。TCP 协议可承载后续 TCP 握手，支持 UDP 的通道可承载后续 QUIC/WireGuard。SOCKS5 的 UDP 后续跳需要同时建立 TCP 控制路径和 UDP 路径。任何必需通道不可用都会报错，不会绕过链路直连目标。例如 `HTTP → TUIC` 缺少 UDP 通道，会失败；`Shadowsocks → TUIC → SSH` 可以建立所需通道。
 
@@ -197,6 +197,18 @@ Pool = load-balance,H2,SSH,persistent=true
 ```
 
 WireGuard 可选 `preshared-key`、`reserved=0|0|0`、`keepalive=25`、`mtu=1420`。TUIC 可设 `udp-relay-mode=native|quic`。SSH 私钥和 known-hosts 的相对路径按配置目录解析。TLS 默认校验证书，`skip-cert-verify=true` 仅用于明确接受的测试环境。Clash YAML 和原生配置可导入新增节点，TUIC 分享链接也可导入；并非支持每种协议的所有分享格式。
+
+TUIC 使用 `congestion-controller=cubic|new_reno|bbr`（默认 `cubic`），也接受 `congestion-control` 别名。Snell 的 `reuse=true` 启用有界 TCP 连接池，支持 v2/v4/v5；v2 固定复用。v5 可用 `udp-port` 指定 QUIC 代理端口。链路内不会复用绕过前缀的直连会话。
+
+TrustTunnel 和 MASQUE 默认使用 HTTP/2，设置 `http-version=h3` 切换到 QUIC/HTTP/3；链路前缀也必须支持 UDP。MASQUE 的 `local-address=auto` 或省略该项时采用服务端分配的地址；显式地址仍须获服务端分配。mTLS 使用 PEM 格式的 `client-cert`、`client-key`，可用 `ca-cert` 增加代理服务端的可信 CA，路径相对配置文件解析。例如：
+
+```ini
+[Proxy]
+Trust = trust-tunnel,trust.example,443,username=user,password=secret,http-version=h3
+Masque = masque,masque.example,443,path=/connect-ip,http-version=h3,local-address=auto,client-cert=keys/client.pem,client-key=keys/client.key,ca-cert=keys/ca.pem
+```
+
+上述 mTLS、动态地址和 QUIC 数据报经过本地真实客户端/服务端测试；尚未使用真实 Cloudflare 账户、设备证书验证其特定服务端，不应把通用 mTLS 支持当作该服务已完成互通。
 
 Tailscale 的注册、控制面、节点发现与 DERP 仍未实现；普通 WireGuard 配置不能代替 Tailscale 登录。
 
@@ -292,6 +304,8 @@ Airport = url-test, policy-path=https://example.com/your-subscription, policy-re
 “节点”页显示配置中的独立节点和订阅入口；订阅展开后的节点在“策略”页查看和选择。要修改订阅地址、过滤条件，或删除节点和订阅，在“配置”中编辑相应定义，并同步删除组和规则中对它们的引用，再检查和保存。
 
 远程订阅与规则集共用磁盘缓存，位置按内核进程的 `$HOME` 为 `Library/Caches/Sluice`，普通用户运行通常是 `~/Library/Caches/Sluice`。增强模式以 root 运行时，不应假定仍使用同一缓存目录。
+
+启动内核时优先读取已有缓存，即使缓存已过期，也不会先等待远程下载超时。控制 API 与监听服务就绪后，后台按当前路由更新过期订阅、规则和域名库；完成后热加载并保留手动选择。下载期间仍可切换节点和配置；已切换到新配置时，旧后台任务不会覆盖它。更新失败保留缓存并记录错误。没有缓存的资源仍需首次下载；损坏的二进制域名库会重新下载。此策略同时用于普通模式和 Network Extension，手动更新和 `check` 的行为保持原有语义。
 
 “重新载入配置”会重新构建配置，但缓存未过期时不保证重新下载订阅；“节点”页的“刷新列表”只更新显示。下载失败且有旧缓存时会回退到旧缓存，因此看到旧节点不一定是重新载入失败。请结合日志判断。
 
@@ -421,7 +435,7 @@ tun-excluded-routes = 10.0.0.0/8, 192.168.0.0/16
 
 Provider 管理 NE 路由和 DNS，使用有长度前缀的 Unix socket 桥接 IP 数据。睡眠会停止 Rust runtime，唤醒或物理 Wi-Fi/以太网路径变化后重建；重建前读取物理服务 DNS，避免将自身 fake DNS 当作上游。重新打开应用会识别已连接的 provider。`includeAllNetworks=false`、`enforceRoutes=false` 允许系统按其他 VPN 和排除路由共同选路，不保证任意 VPN 组合都可同时激活。后端、MTU、DNS 与路由设置变化需要重启。
 
-ICMP 当前转发 IPv4/IPv6 Echo，经 DIRECT 使用内核 ping socket，经 WireGuard 使用真实隧道 IP 包；WireGuard 也可作为链路 ICMP 出口。其他 TCP/UDP 协议不伪造 ping 成功，不支持的 ICMP 类型暂丢弃。
+ICMP 支持 IPv4 Echo、Timestamp、Information、Address Mask 查询及 IPv6 Echo。DIRECT 使用内核 ping/raw socket，WireGuard、MASQUE 使用真实隧道 IP 包；TrustTunnel 使用官方 `_icmp` Echo 通道，均可作为满足前缀通道要求的链路出口。查询相关的真实 Unreachable、Time Exceeded、Parameter Problem 和 IPv6 Packet Too Big 会保留错误并修正引用包与校验和，不会伪造成功。raw socket 可能需要 root。当前转发查询的 TTL 为 64，返回的外层来源沿用原目标或 fake-IP，不是完整的 traceroute 或中间路由器来源透传。仅提供 TCP/UDP 的协议没有通用 ICMP 承载，邻居发现和其他未支持类型不作虚假转发。
 
 Swift provider 已完成类型检查和 Rust 静态库链接；签名激活、真实路由接管、VPN 共存及睡眠唤醒尚未验证。构建检查不能替代这些实际部署验证。
 
@@ -561,9 +575,9 @@ curl --proxy http://127.0.0.1:6252 \
 
 客户端对 Sluice CA 的信任与内核对真实网站、代理节点的证书校验是两回事。`[MITM]` 的 `skip-server-cert-verify` 默认 `false`，控制解密后连接真实网站时的证书校验；`[Proxy]` 的 `tls=true`、`sni=...`、`skip-cert-verify` 属于代理节点连接参数。不要用跳过服务端验证来解决客户端不信任 Sluice CA 的问题。
 
-内核的普通 TLS/QUIC 校验使用依赖内置的公共根证书集合，见 [trojan.rs](../src/trojan.rs)，不读取 macOS 钥匙串。`ca-cert` / `ca-key` 用于签发解密证书，不是添加上游可信根；在钥匙串中信任一个私有 CA，不会自动让内核接受它签发的网站或节点证书。
+内核的普通 TLS/QUIC 校验使用依赖内置的公共根证书集合，见 [trojan.rs](../src/trojan.rs)，不读取 macOS 钥匙串。`[MITM]` 的 `ca-cert` / `ca-key` 用于签发解密证书，不是添加上游可信根；在钥匙串中信任一个私有 CA，不会自动让内核接受它签发的网站或节点证书。MASQUE `[Proxy]` 的 `ca-cert` 则专门用于增加代理服务端可信根，与 MITM 的同名选项作用不同。
 
-当前 MITM 解密 TCP 上的 HTTPS，不解密 HTTP/3 / QUIC（UDP）。采用证书固定（certificate pinning）的应用也可能拒绝动态证书；可用 `-hostname` 排除该主机。TUN 按目标主机匹配，通常依赖 fake-IP 映射恢复域名；直接以真实 IP 进入时不会自动按 TLS SNI 匹配域名列表。
+MITM 支持 TCP HTTPS 和 QUIC v1 上的 HTTP/3，共用 CA、逐请求路由以及 URL/Header/Body 重写。TUN 中真实 IP 连接也会有界读取 TLS ClientHello 或 QUIC Initial 中的 SNI，并按主机列表判断是否解密；排除、不匹配或非 HTTP/3 流量原样转发。QUIC Initial 嗅探识别 v1/v2，但当前 QUIC 解密传输使用 v1，v2 客户端需版本协商回退；不绕过 ECH 隐藏的 SNI。采用证书固定（certificate pinning）的应用仍可能拒绝动态证书，可用 `-hostname` 排除该主机。
 
 ## 8. 保存、检查与重新载入
 
@@ -591,9 +605,11 @@ HTTP/SOCKS5/API 监听地址，以及增强模式开关、`tun-mtu`、`fake-ip-r
 
 点击“新建组”选择类型、固定成员和多个订阅来源，可选择只保存、设为默认出口或关联专用规则。订阅导入组由来源维护；用“复制为我的组”建立可编辑副本，再调整成员、筛选及测速参数。复制后的上游组引用仍会跟随订阅更新，自己的组定义保存在当前配置中。保存先校验引用及循环，失败时保留表单；外部文件变化时拒绝覆盖。
 
-“导入独立配置”与“添加节点来源”分开：前者创建新的完整方案，后者只给当前方案增加节点和策略组。独立导入原生 Sluice 配置保留其设置；支持的 Surge / Clash 输入会复制规则快照、导入节点与策略组，并沿用当前设备的 `[General]` 设置。无法转换的规则或组会报错，不保存部分结果。规则快照需自行维护，节点与导入组随来源更新。原生配置的相对资源需要在新配置目录中有效。导入完成不会自动启用。
+“导入独立配置”与“添加节点来源”分开：前者创建新的完整方案，后者只给当前方案增加节点和策略组。原生 Sluice 配置保留其设置；Surge 输入同时保留受支持的 DNS、Host、MITM、URL/Header/Body Rewrite 和 Map Local，Clash 输入转换受支持的 DNS、hosts、IPv6 及日志设置。监听端口、增强模式和本机接管设置仍沿用当前配置。相对订阅、规则、证书、SSH 密钥与 Map Local 文件路径按来源配置的位置解析；远程配置引用的私钥或证书文件须改为本地配置/资源，或用内嵌 `ca-p12`。Map Local 可使用缓存的远程二进制文件。无法转换的活动选项、规则、组成员或节点会明确报错，不保存静默删减的配置。规则与其他功能配置是可编辑快照，节点随来源更新；导入完成不会自动启用。
 
 一份本地配置是一套独立方案，包含订阅、固定节点、策略组及规则。“本地配置”列表切换时整体替换这套方案，不会把上一份配置的同名策略组选择带过去。该配置以前保存过的手动选择会从 `<配置名>.conf.selections.json` 恢复；第一次使用则采用配置中的默认成员。只有同一份配置重新载入时才继承现有选择。
+
+将原生配置放入本地 `profiles` 文件夹后，列表会自动刷新；支持 `.conf` 扩展名大小写。外部重命名或删除也会更新列表，不会自动切换当前配置或启动代理。其他格式应使用“导入配置”转换后保存。
 
 例如，工作配置可包含“工作订阅 / 办公策略 / 工作规则”，旅行配置包含“旅行订阅 / 地区优选 / 旅行规则”。即使两份文件都叫 `Proxy` 组，其选择也互相独立。复制配置时复制选择快照，之后分别保存；重命名会一并迁移选择文件，删除配置会清理其选择文件。
 
@@ -602,6 +618,8 @@ HTTP/SOCKS5/API 监听地址，以及增强模式开关、`tun-mtu`、`fake-ip-r
 ## 9. 故障排查
 
 先查看“日志”的第一条具体错误，再核对“请求”中的规则和实际出站。普通模式的内核输出显示在应用日志页或运行它的终端；应用启动的增强模式内核还写入 `~/Library/Logs/Sluice/core.log`。
+
+启动、停止或切换代理失败时，应用会自动打开主窗口，弹窗说明原因和对应的排查步骤；可直接“查看日志”或“复制详情”。网络未就绪、DNS 解析失败、下载超时、端口占用、其他代理的虚拟网卡冲突和辅助程序异常会分别提示处理方法。远程资源自动更新失败时，每次切换配置后仅弹窗提醒一次；同一配置下重复开启、重启代理或切换模式不重复提醒，后续错误仍记录在日志及订阅状态中。其他操作错误保留原有提示行为。
 
 | 现象 | 排查与处理 |
 | --- | --- |
@@ -656,7 +674,7 @@ Sluice 使用 Surge 风格的配置语法，功能范围以本指南和当前实
 
 | 范围 | 当前边界 |
 | --- | --- |
-| 配置导入 | 未知节、未知 `[General]` 选项及未支持的节点、策略组参数会报错；整份配置导入会拒绝将被丢弃的活动节。导入器只转换受支持的节点、组和规则，不承诺完整配置无损导入。 |
+| 配置导入 | 原生配置及受支持的 Surge DNS/Host/MITM/重写、Clash DNS/hosts 均可保留或转换；未知活动功能明确拒绝。脚本、Module、供应商专有功能仍需相应执行引擎，不能承诺任意其他客户端配置都可完整无损运行。 |
 | 自动策略 | 支持 `select`、`url-test`、`fallback`、`load-balance` 和 `relay`；未实现 `smart` 或按 SSID/网络环境选择的 `subnet`。 |
 | HTTP 自动化 | 支持 MITM、静态重写和 Map Local；未实现 `[Script]` 的 JavaScript 请求、响应、规则、DNS、事件及定时钩子，也没有 Module 配置叠加机制。 |
 | DNS 环境切换 | 支持加密 DNS、`[Host]` 和 `always-real-ip`；未实现按 Wi-Fi/子网覆盖 DNS 设置。 |

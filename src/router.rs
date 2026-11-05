@@ -46,6 +46,7 @@ pub struct Router {
     outbounds: HashMap<String, Outbound>,
     groups: Vec<GroupDef>,
     proxy_targets: HashMap<String, Target>,
+    proxy_defs: Vec<(String, ProxyDef)>,
     ipv6: bool,
     selected: RwLock<HashMap<String, String>>,
     /// Last health-check result and full error chain per option name.
@@ -273,6 +274,7 @@ impl Router {
             groups: cfg.groups.clone(),
             ipv6: cfg.general.ipv6.unwrap_or(true),
             proxy_targets: cfg.proxies.iter().map(|(name, def)| (name.clone(), def.endpoint())).collect(),
+            proxy_defs: cfg.proxies.clone(),
             selected: RwLock::new(selected),
             latency: RwLock::new(HashMap::new()),
             mode: RwLock::new(Mode::Rule),
@@ -325,7 +327,7 @@ impl Router {
             let outbound = &self.outbounds[last];
             let result = match outbound {
                 Outbound::Hysteria2(node) => {
-                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let path = if node.hopping() { self.hopping_udp_prefix(prefix)? } else { self.nodes_udp(prefix, endpoint).await? };
                     let isolated = node.isolated();
                     let wire = crate::quic_pipe::through(path, isolated.connect(target)).await?;
                     Ok(crate::util::keep_stream(wire, isolated))
@@ -335,6 +337,14 @@ impl Router {
                     crate::quic_pipe::through(path, node.connect(target)).await
                 },
                 Outbound::WireGuard(node) => {
+                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    crate::quic_pipe::through(path, node.connect(target)).await
+                },
+                Outbound::Masque(node) if node.requires_udp() => {
+                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    crate::quic_pipe::through(path, node.connect(target)).await
+                },
+                Outbound::TrustTunnel(node) if node.requires_udp() => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
                     crate::quic_pipe::through(path, node.connect(target)).await
                 },
@@ -366,6 +376,52 @@ impl Router {
         self.nodes_udp(&nodes, first).await
     }
 
+    /// Keep each hopping destination in its own nested association, including
+    /// prefixes whose UDP transport pins the initial target or remote flow.
+    fn hopping_udp_prefix(&self, nodes: &[String]) -> Result<crate::udp::UdpPipe> {
+        let cfg = Config {
+            proxies: self.proxy_defs.iter().filter(|(name, _)| nodes.contains(name)).cloned().collect(),
+            rules: vec![Rule::parse("FINAL,DIRECT")?],
+            general: crate::config::General { ipv6: Some(self.ipv6), ..Default::default() },
+            ..Default::default()
+        };
+        let router = Arc::new(Router::new(&cfg)?);
+        let nodes = nodes.to_vec();
+        let (app, mut side) = crate::udp::pipe_pair();
+        tokio::spawn(async move {
+            let mut paths = HashMap::<String, (tokio::sync::mpsc::Sender<crate::udp::Packet>, Instant)>::new();
+            while let Some(packet) = side.rx.recv().await {
+                let key = packet.addr.to_string();
+                paths.retain(|_, (tx, used)| !tx.is_closed() && used.elapsed() < Duration::from_secs(120));
+                if !paths.contains_key(&key) {
+                    let pipe = match router.nodes_udp(&nodes, &packet.addr).await {
+                        Ok(pipe) => pipe,
+                        Err(error) => { warn!("port-hopping relay path to {}: {error:#}", packet.addr); continue; }
+                    };
+                    if paths.len() >= 16 {
+                        if let Some(oldest) = paths.iter().min_by_key(|(_, (_, used))| *used).map(|(key, _)| key.clone()) { paths.remove(&oldest); }
+                    }
+                    paths.insert(key.clone(), (pipe.tx, Instant::now()));
+                    let mut rx = pipe.rx;
+                    let back = side.tx.clone();
+                    tokio::spawn(async move {
+                        loop {
+                            tokio::select! {
+                                _ = back.closed() => break,
+                                packet = rx.recv() => match packet {
+                                    Some(packet) => if back.send(packet).await.is_err() { break; },
+                                    None => break,
+                                }
+                            }
+                        }
+                    });
+                }
+                if let Some((tx, used)) = paths.get_mut(&key) { *used = Instant::now(); let _ = tx.send(packet).await; }
+            }
+        });
+        Ok(app)
+    }
+
     fn nodes_udp<'a>(&'a self, nodes: &'a [String], first: &'a Target) -> Pin<Box<dyn Future<Output = Result<crate::udp::UdpPipe>> + Send + 'a>> {
         Box::pin(async move {
             let (last, prefix) = nodes.split_last().ok_or_else(|| anyhow!("empty relay"))?;
@@ -389,10 +445,18 @@ impl Router {
                     crate::quic_pipe::through(path, node.open_udp()).await
                 },
                 Outbound::Hysteria2(node) => {
-                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let path = if node.hopping() { self.hopping_udp_prefix(prefix)? } else { self.nodes_udp(prefix, endpoint).await? };
                     let isolated = node.isolated();
                     let pipe = crate::quic_pipe::through(path, isolated.open_udp()).await?;
                     Ok(crate::udp::keep_pipe(pipe, isolated))
+                },
+                Outbound::Masque(node) if node.requires_udp() => {
+                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    crate::quic_pipe::through(path, node.open_udp()).await
+                },
+                Outbound::TrustTunnel(node) if node.requires_udp() => {
+                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    crate::quic_pipe::through(path, node.open_udp()).await
                 },
                 Outbound::Masque(_) | Outbound::TrustTunnel(_) | Outbound::Snell(_) | Outbound::Trojan(_) | Outbound::Vless(_) | Outbound::Vmess(_) | Outbound::AnyTls(_) => {
                     let wire = self.nodes_tcp(prefix, endpoint).await?;
@@ -735,12 +799,35 @@ impl Router {
     pub async fn echo(&self, outbound: &str, destination: IpAddr, payload: &[u8]) -> Result<Vec<u8>> {
         match self.outbounds.get(outbound) {
             Some(Outbound::WireGuard(node)) => node.echo(destination, payload).await,
+            Some(Outbound::Masque(node)) => node.echo(destination, payload).await,
+            Some(Outbound::TrustTunnel(node)) => node.echo(destination, payload).await,
             Some(Outbound::Relay) => {
                 let nodes = self.relay_nodes(outbound, &mut Vec::new())?;
                 let (last, prefix) = nodes.split_last().ok_or_else(|| anyhow!("empty relay"))?;
-                let Some(Outbound::WireGuard(node)) = self.outbounds.get(last) else { bail!("ICMP relay exit must be a packet tunnel"); };
-                let path = self.nodes_udp(prefix, &self.proxy_targets[last]).await?;
-                crate::quic_pipe::through(path, node.echo(destination, payload)).await
+                let endpoint = &self.proxy_targets[last];
+                match self.outbounds.get(last) {
+                    Some(Outbound::WireGuard(node)) => {
+                        let path = self.nodes_udp(prefix, endpoint).await?;
+                        crate::quic_pipe::through(path, node.echo(destination, payload)).await
+                    },
+                    Some(Outbound::Masque(node)) if node.requires_udp() => {
+                        let path = self.nodes_udp(prefix, endpoint).await?;
+                        crate::quic_pipe::through(path, node.echo(destination, payload)).await
+                    },
+                    Some(Outbound::TrustTunnel(node)) if node.requires_udp() => {
+                        let path = self.nodes_udp(prefix, endpoint).await?;
+                        crate::quic_pipe::through(path, node.echo(destination, payload)).await
+                    },
+                    Some(Outbound::Masque(node)) => {
+                        let path = self.nodes_tcp(prefix, endpoint).await?;
+                        crate::transport::through(path, node.echo(destination, payload)).await
+                    },
+                    Some(Outbound::TrustTunnel(node)) => {
+                        let path = self.nodes_tcp(prefix, endpoint).await?;
+                        crate::transport::through(path, node.echo(destination, payload)).await
+                    },
+                    _ => bail!("ICMP relay exit must carry ICMP (WireGuard, MASQUE or TrustTunnel)"),
+                }
             },
             _ => bail!("outbound {outbound:?} does not carry ICMP"),
         }
@@ -1081,6 +1168,38 @@ mod tests {
 
     fn router(text: &str) -> Router {
         Router::new(&Config::parse(text).unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn port_hopping_prefix_builds_independent_vless_associations_per_port() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let peer = tokio::spawn(async move {
+            for expected in [8443u16, 9443] {
+                let (mut wire, _) = listener.accept().await.unwrap();
+                let mut head = [0; 19];
+                wire.read_exact(&mut head).await.unwrap();
+                assert_eq!(head[18], 3, "VLESS XUDP command");
+                wire.write_all(&[0, 0]).await.unwrap();
+                let meta_length = wire.read_u16().await.unwrap() as usize;
+                let mut metadata = vec![0; meta_length];
+                wire.read_exact(&mut metadata).await.unwrap();
+                assert_eq!(u16::from_be_bytes([metadata[5], metadata[6]]), expected);
+                let size = wire.read_u16().await.unwrap() as usize;
+                let mut payload = vec![0; size];
+                wire.read_exact(&mut payload).await.unwrap();
+                wire.write_all(&crate::udp::xudp_frame(false, &Target::new("127.0.0.1", expected), &payload).unwrap()).await.unwrap();
+            }
+        });
+        let router = router(&format!("[Proxy]\nPrefix=vless,127.0.0.1,{port},uuid=01010101-0101-0101-0101-010101010101\n[Rule]\nFINAL,DIRECT\n"));
+        let mut pipe = router.hopping_udp_prefix(&["Prefix".into()]).unwrap();
+        for port in [8443, 9443] {
+            pipe.tx.send(crate::udp::Packet { addr: Target::new("127.0.0.1", port), data: b"quic".to_vec() }).await.unwrap();
+            let reply = tokio::time::timeout(Duration::from_secs(1), pipe.rx.recv()).await.unwrap().unwrap();
+            assert_eq!(reply.addr.port, port);
+            assert_eq!(reply.data, b"quic");
+        }
+        peer.await.unwrap();
     }
 
     #[test]

@@ -199,7 +199,12 @@ async fn run() -> Result<()> {
         ["import-profile", source, base, names @ ..] if names.len() <= 1 => {
             let base_text = std::fs::read_to_string(base)?;
             let parent = std::path::Path::new(base).parent().unwrap_or(std::path::Path::new("."));
-            let result = ruleset::fetch(source, parent, std::time::Duration::ZERO, None).await?;
+            let result = ruleset::fetch_validated(source, parent, std::time::Duration::ZERO, None, |body| {
+                match names.first() {
+                    Some(name) => profile_import::convert_named(body, source, &base_text, name).map(|_| ()),
+                    None => profile_import::convert(body, source, &base_text).map(|_| ()),
+                }
+            }).await?;
             let converted = match names.first() {
                 Some(name) => profile_import::convert_named(&result.text, source, &base_text, name)?,
                 None => profile_import::convert(&result.text, source, &base_text)?,
@@ -275,7 +280,7 @@ async fn run() -> Result<()> {
             diag::set_crash_config(path);
             diag::init_logging(cfg.general.loglevel.as_deref().unwrap_or("info"));
             sysnet::raise_fd_limit();
-            let (cfg, router) = build(cfg, path, false).await?;
+            let (cfg, router, refresh) = reload::build_for_startup(cfg, path).await?;
             let reloader = reload::Reloader::start(router, &cfg, path);
             reloader.spawn_triggers()?;
             let handle = reloader.handle.clone();
@@ -297,6 +302,7 @@ async fn run() -> Result<()> {
                 None
             };
             reloader.mark_ready();
+            if refresh { reloader.spawn_startup_refresh(); }
             if tasks.is_empty() {
                 bail!("nothing to listen on: set http-listen, socks5-listen or enhanced-mode in [General]");
             }

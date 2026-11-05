@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::api::percent_decode;
 use crate::config::{parse_proxy, Config, ProxyDef};
-use crate::ruleset::fetch;
+use crate::ruleset::fetch_validated;
 use crate::transport::{Layer, WsOpts, XhttpMode, XhttpOpts};
 
 /// One entry per named source, shared with control API readers by the reloader.
@@ -483,7 +483,8 @@ pub fn parse_link(line: &str) -> Result<(Option<String>, ProxyDef)> {
             let (uuid,password) = link.user.as_deref().ok_or_else(|| anyhow!("TUIC link requires userinfo"))?.split_once(':').ok_or_else(|| anyhow!("TUIC link requires uuid:password"))?;
             params.insert("uuid".into(),uuid.into()); params.insert("password".into(),password.into());
             for (key,value) in &link.query { match key.as_str() {
-                "sni" | "udp-relay-mode" => {params.insert(key.clone(),value.clone());},
+                "sni" | "udp-relay-mode" | "congestion-controller" | "congestion-control" => {params.insert(key.clone(),value.clone());},
+                "congestion_control" | "congestion_controller" => {params.insert("congestion-controller".into(),value.clone());},
                 "allow_insecure" | "allow-insecure" | "insecure" => {params.insert("skip-cert-verify".into(),value.clone());},
                 "alpn" if value=="h3" => {},
                 _ => bail!("unsupported TUIC URL option {key}"),
@@ -578,6 +579,43 @@ pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, Pro
 /// Set before a reload to download every subscription now instead of using a fresh cache.
 pub static REFRESH_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+fn validate_download(text: &str, source: &str) -> Result<()> {
+    let (nodes, skipped, notices) = parse_with_metadata(text, source);
+    if !nodes.is_empty() || !notices.is_empty() { return Ok(()); }
+    let decoded = b64_str(text);
+    let content = decoded.as_deref().filter(|_| !text.contains(',') && !text.contains("://") && !crate::clash::looks_like(text)).unwrap_or(text);
+    if content.lines().all(|line| { let line = line.trim(); line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") }) {
+        return Ok(());
+    }
+    if crate::clash::looks_like(content) {
+        if serde_yaml::from_str::<serde_yaml::Value>(content).ok().and_then(|v| v.get("proxies").and_then(serde_yaml::Value::as_sequence).map(Vec::is_empty)) == Some(true) {
+            return Ok(());
+        }
+    } else if skipped.is_empty() && content.lines().any(|line| line.trim().eq_ignore_ascii_case("[Proxy]")) {
+        return Ok(());
+    }
+    bail!("subscription has no usable nodes or valid empty proxy list ({} invalid entries)", skipped.len())
+}
+
+fn resolve_source_paths(nodes: &mut [(String, ProxyDef)], source: &str, base: &Path) -> Result<()> {
+    let origin = match url::Url::parse(source) {
+        Ok(url) if url.scheme() == "file" => Some(url.to_file_path().map_err(|_| anyhow!("invalid local subscription URL"))?),
+        Ok(_) => None,
+        Err(_) => Some(base.join(source)),
+    };
+    // Local source files own their relative assets. Remote subscriptions can
+    // still refer to credentials intentionally stored beside the user's config.
+    let directory = origin.as_deref().and_then(Path::parent).unwrap_or(base);
+    for (_, node) in nodes {
+        match node {
+            ProxyDef::Ssh(config) => config.resolve_paths(directory),
+            ProxyDef::Masque(config) => config.resolve_paths(directory),
+            _ => {},
+        }
+    }
+    Ok(())
+}
+
 pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     let refresh_now = REFRESH_NOW.swap(false, std::sync::atomic::Ordering::AcqRel);
     let max_age = |secs: u64| if refresh_now { Duration::ZERO } else { Duration::from_secs(secs) };
@@ -600,7 +638,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         let mut note = String::new();
         if !imported.contains_key(&key) {
             let max_age = max_age(cfg.groups[gi].update_interval_secs);
-            let (text, metadata, last_error) = match fetch(&source, base, max_age, user_agent.as_deref()).await {
+            let (text, metadata, last_error) = match fetch_validated(&source, base, max_age, user_agent.as_deref(), |text| validate_download(text, &source)).await {
                 Ok(result) => (result.text, result.metadata, result.last_error),
                 Err(e) if strict => return Err(e.context(format!("subscription for group {:?}", cfg.groups[gi].name))),
                 Err(e) => {
@@ -608,7 +646,8 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
                     (String::new(), Default::default(), Some(format!("{e:#}")))
                 }
             };
-            let (nodes, skipped, notices) = parse_with_metadata(&text, &source);
+            let (mut nodes, skipped, notices) = parse_with_metadata(&text, &source);
+            resolve_source_paths(&mut nodes, &source, base)?;
             note = summarize(&skipped);
             let mut names = Vec::new();
             for (name, def) in nodes {
@@ -643,13 +682,14 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         if cfg.groups[gi].import_groups { import_groups(cfg, &group_name, text)?; }
     }
     for provider in cfg.providers.clone() {
-        let result = fetch(&provider.path, base, max_age(provider.update_interval_secs), provider.user_agent.as_deref()).await;
+        let result = fetch_validated(&provider.path, base, max_age(provider.update_interval_secs), provider.user_agent.as_deref(), |text| validate_download(text, &provider.path)).await;
         let (text, metadata, last_error) = match result {
             Ok(r) => (r.text, r.metadata, r.last_error),
             Err(e) if strict => return Err(e.context(format!("subscription {:?}", provider.name))),
             Err(e) => (String::new(), Default::default(), Some(format!("{e:#}"))),
         };
         let (mut nodes, skipped, notices) = parse_with_metadata(&text, &provider.path);
+        resolve_source_paths(&mut nodes, &provider.path, base)?;
         let filter = provider.filter.as_deref().map(regex::Regex::new).transpose()?;
         nodes.retain(|(name, _)| filter.as_ref().is_none_or(|re| re.is_match(name)));
         info!("{}", expansion_summary(&provider.name, nodes.len(), &provider.path, &summarize(&skipped)));

@@ -314,7 +314,8 @@
 "实际出站" = "Actual Outbound";
 "容差需要填写非负整数毫秒" = "Tolerance must be a non-negative whole number of milliseconds";
 "容差（毫秒）" = "Tolerance (ms)";
-"导入完整的 Surge 或 Clash 配置：节点、策略组和规则" = "Import a full Surge or Clash profile: nodes, groups and rules";
+"导入配置文件或地址，创建一份新的本地配置" = "Import a configuration file or URL to create a new local profile";
+"文件夹中的 .conf 配置会自动加入列表；其他格式请使用「导入配置」。切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启" = "Files with a .conf extension appear automatically; use Import Profile for other formats. Switching restores that profile's node selections and restarts the core if listener or enhanced-mode settings change";
 "导入的订阅默认使用相同名称；之后可在订阅页修改，原生配置保留已有订阅名称" = "Imported subscriptions use the same name by default; rename them on the Subscriptions page. Native profiles keep their subscription names";
 "导入节点、策略组和规则，生成一份新配置，当前配置保持不变" = "Imports nodes, groups and rules into a new profile; the current profile stays unchanged";
 "导入配置" = "Import Profile";
@@ -1223,3 +1224,35 @@
 "引用：" = "References: ";
 
 "%lld 跳" = "%lld hops";
+
+/* Startup and operation troubleshooting */
+"监听端口和增强模式沿用本机；DNS、Host、重写设置随配置导入" = "Keep local listener ports and enhanced mode; import DNS, Host and rewrite settings from the profile";
+"远程资源更新失败，已使用缓存" = "Remote resources could not be updated; using cached content";
+"当前先使用已下载的订阅或规则，内容可能不是最新。\n确认网络可以上网；如该地址需要代理，先启动已有配置，再到「订阅」中重试更新。具体下载失败原因见下方详情。" = "Previously downloaded subscriptions or rules are being used and may be out of date.\nCheck your internet connection. If this address requires a proxy, start a working profile first, then retry the subscription update. See the details below for the download error.";
+"网络尚未就绪，增强模式无法启动" = "The network is not ready for enhanced mode";
+"检查 Wi-Fi、网线或热点是否已连接，并用浏览器确认可以上网。\n切换网络或唤醒后，等待网络恢复再开启增强模式；仍失败时，到系统网络设置检查是否已获取 IP 地址和路由。" = "Check your Wi-Fi, Ethernet or hotspot connection and confirm you can browse the web.\nAfter waking or switching networks, wait for the connection to recover before enabling enhanced mode. If it still fails, check that the network has an IP address and a route in System Settings.";
+"增强模式与其他代理的虚拟网卡冲突" = "Enhanced mode conflicts with another proxy tunnel";
+"关闭 Surge、Clash 或其他 VPN 的增强模式，等待其虚拟网卡释放后重试。\n如需同时运行多个代理，请让其他代理保持普通模式，只由一个程序开启增强模式。" = "Disable enhanced mode in Surge, Clash or another VPN, wait for its virtual interface to close, then try again.\nIf you run multiple proxies, keep the others in normal mode and enable enhanced mode in only one app.";
+"找不到当前配置文件" = "The current configuration file could not be found";
+"在「配置」中重新选择或导入配置，确认文件没有被移动或删除，再启动。" = "Select or import a configuration again in Configuration. Check that the file has not been moved or deleted, then start again.";
+"无法启动 Sluice 内核" = "The Sluice core could not be started";
+"重新安装完整的 Sluice.app，并从「应用程序」文件夹打开。\n若系统阻止运行，请在系统设置的「隐私与安全性」中查看提示；仍失败时导出诊断信息。" = "Reinstall the complete Sluice.app and open it from Applications.\nIf macOS blocks it, check Privacy & Security in System Settings. If it still fails, export diagnostics.";
+"配置缺少必要的监听设置" = "Required listener settings are missing";
+"在「配置 · 文本」的 [General] 中设置 api-listen，并设置 http-listen 或 socks5-listen；保存并重新启动。" = "Set api-listen and either http-listen or socks5-listen in the [General] section under Configuration · Text, save, then restart.";
+"内核未能及时就绪" = "The core did not become ready in time";
+"在「日志」中查看启动期间的第一条下载、DNS 或监听错误。\n确认网络可用；订阅或规则下载超时时，使用已有可用配置启动，再更新远程资源。" = "Check Logs for the first download, DNS or listener error during startup.\nConfirm your internet connection works. If subscription or rule downloads time out, start a working profile first, then update remote resources.";
+"内核未能正常停止" = "The core did not stop normally";
+"稍等片刻后重试；若仍无法停止，先关闭系统代理，再退出并重新打开 Sluice。\n如网络仍异常，检查系统代理和 DNS 是否恢复，并导出诊断信息。" = "Wait a moment and try again. If it still cannot stop, disable the system proxy, then quit and reopen Sluice.\nIf the network still fails, check that system proxy and DNS settings were restored, and export diagnostics.";
+"订阅或规则下载超时" = "A subscription or rule download timed out";
+"确认当前网络能够访问下载地址，必要时更换网络。\n如该地址需要代理，先启动已有可用配置，再更新订阅或规则；已有缓存时可继续使用缓存。" = "Check that the download address is reachable on your network, or try another network.\nIf the address requires a proxy, start a working profile first, then update subscriptions or rules. Cached content can still be used when available.";
+"查看错误详情中的端口和程序名称，退出占用该端口的程序，或在「配置 · 常规」中更换对应的监听端口，然后重启内核。" = "Check the port and process name in the error details. Quit the process using that port, or change the corresponding listener port under Configuration · General, then restart the core.";
+"确认 Wi-Fi、网线或热点已联网，并检查地址拼写。\n在系统网络设置中检查 DNS；切换网络后等待连接恢复再试，避免 DNS 指向已退出的代理。" = "Check that your Wi-Fi, Ethernet or hotspot has internet access and that the address is spelled correctly.\nCheck DNS in system network settings. After switching networks, wait for connectivity to recover and ensure DNS does not point to a proxy that has stopped.";
+"代理辅助程序尚不可用" = "The proxy helper is not available yet";
+"从「应用程序」文件夹运行 Sluice，在设置的「代理辅助程序」中查看状态并修复，按系统提示完成授权。\n若提示等待批准，前往系统设置的「通用 → 登录项与扩展」允许 Sluice 后重试。" = "Run Sluice from Applications. Check and repair the Proxy Helper in Settings, and complete any authorization prompts.\nIf approval is pending, allow Sluice under General → Login Items & Extensions in System Settings, then try again.";
+"排查与解决" = "Troubleshooting and solutions";
+"错误详情" = "Error details";
+"知道了" = "OK";
+"在「配置 · 文本」中检查该行及其引用的节点、策略组；保存并校验通过后重试。" = "Check this line and its node or policy group references under Configuration · Text. Save and validate the configuration, then try again.";
+"在「日志」中查看本次操作的错误；按提示检查配置或网络后重试。仍无法解决时，可在设置中导出诊断信息。" = "Check the error for this operation in Logs, correct the configuration or network issue, then try again. If it persists, export diagnostics in Settings.";
+"请查看下方错误详情，并在「日志」中查看本次操作的第一条错误；仍无法解决时，可在设置中导出诊断信息。" = "Check the error details below and the first error for this operation in Logs. If it persists, export diagnostics in Settings.";
+"请查看日志中的具体错误，或在设置中导出诊断信息。" = "Check the specific error in Logs, or export diagnostics in Settings.";

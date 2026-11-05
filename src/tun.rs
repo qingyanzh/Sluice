@@ -47,10 +47,19 @@ fn to_target(dst: SocketAddr, fake: &FakeDns) -> Option<Target> {
 }
 
 async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<FakeDns>) {
-    let Some(target) = to_target(tcp.peer_addr(), &fake) else {
+    let Some(mut target) = to_target(tcp.peer_addr(), &fake) else {
         return;
     };
     let (src, port) = (tcp.local_addr(), tcp.peer_addr().port());
+    let mut prefix = Vec::new();
+    if matches!(target.host, Host::Ip(_)) && router.mitm().is_some_and(|m| m.may_match_port(port)) {
+        let (read, name) = crate::mitm::sniff_tls(&mut tcp).await;
+        prefix = read;
+        if let Some(name) = name.filter(|name| router.mitm().is_some_and(|m| m.matches(name, port))) {
+            target = Target::new(&name, port);
+        }
+    }
+    let mut tcp = crate::mitm::Prefixed::new(prefix, tcp);
     if let Some(kind) = crate::mitm::intercept_for(&router, &target) {
         let r = match kind {
             crate::mitm::Intercept::Tls => crate::mitm::serve_tls(tcp, router, target.clone(), ConnInfo::new(Proto::Https, Some(src), None, port)).await,
@@ -106,9 +115,60 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
         }
     }
 
-    let Some(target) = to_target(dst, &fake) else {
+    let Some(mut target) = to_target(dst, &fake) else {
         return Ok(());
     };
+    let mut initial = Vec::new();
+    let mut decrypt_quic = false;
+    if let Some(mitm) = router.mitm().filter(|m| m.may_match_port(dst.port())) {
+        let count = udp.read(&mut buf).await?;
+        if count == 0 { return Ok(()); }
+        initial.push(buf[..count].to_vec());
+        if crate::mitm::quic_sni::is_initial(&initial[0]) {
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+            loop {
+                if let Some(hello) = crate::mitm::quic_sni::inspect(&initial) {
+                    let name = hello.server_name.as_deref().unwrap_or_else(|| match &target.host {
+                        Host::Domain(name) => name,
+                        Host::Ip(_) => "",
+                    });
+                    if hello.http3 && mitm.matches(name, dst.port()) {
+                        target = Target::new(name, dst.port());
+                        decrypt_quic = true;
+                    }
+                    break;
+                }
+                if initial.len() >= 8 || initial.iter().map(Vec::len).sum::<usize>() >= 65536 { break; }
+                let Ok(read) = tokio::time::timeout_at(deadline, udp.read(&mut buf)).await else { break; };
+                let count = read?;
+                if count == 0 { break; }
+                initial.push(buf[..count].to_vec());
+            }
+        }
+    }
+    if decrypt_quic {
+        let peer = udp.local_addr();
+        let ctx = ConnInfo::new(Proto::Quic, Some(peer), None, dst.port());
+        let (pipe, mut bridge) = crate::udp::pipe_pair();
+        let service = crate::mitm::serve_quic(pipe, peer, router, target.clone(), ctx);
+        let io = async {
+            for data in initial { bridge.tx.send(Packet { addr: peer.into(), data }).await.map_err(|_| anyhow!("MITM QUIC service closed"))?; }
+            loop {
+                tokio::select! {
+                    read = udp.read(&mut buf) => {
+                        let count = read?;
+                        if count == 0 { return Ok::<_, anyhow::Error>(()); }
+                        if bridge.tx.send(Packet { addr: peer.into(), data: buf[..count].to_vec() }).await.is_err() { return Ok(()); }
+                    },
+                    reply = bridge.rx.recv() => match reply {
+                        Some(reply) => write_reply(&mut udp, &reply, mtu).await?,
+                        None => return Ok(()),
+                    },
+                }
+            }
+        };
+        return tokio::select! { result = service => result, result = io => result };
+    }
     let proto = if dst.port() == 443 { Proto::Quic } else { Proto::Udp };
     let ctx = ConnInfo::new(proto, Some(udp.local_addr()), None, dst.port());
     let Some(decision) = router.route_udp_decision_with(&target, &ctx).await? else {
@@ -122,6 +182,13 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     // ipstack stream is one 5-tuple, so replies from other sources are answered as if
     // from `dst` (the app sees a restricted cone, as before).
     let result = async {
+        for data in initial {
+            let length = data.len();
+            pipe.tx.send(Packet { addr: target.clone(), data }).await.map_err(|_| anyhow!("UDP outbound closed"))?;
+            sent += 1;
+            crate::stats::add_up(length);
+            live.add(length, 0);
+        }
         loop {
             if live.is_closed() { break Ok(()); }
             tokio::select! {

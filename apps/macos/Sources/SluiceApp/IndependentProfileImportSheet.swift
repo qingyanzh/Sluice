@@ -30,7 +30,7 @@ struct IndependentProfileImportSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 importPoint("link", "节点作为订阅导入，随来源自动更新")
                 importPoint("square.stack.3d.up", "策略组和规则复制为你自己的，可以随意编辑")
-                importPoint("gearshape", "监听端口等本机设置沿用当前配置")
+                importPoint("gearshape", "监听端口和增强模式沿用本机；DNS、Host、重写设置随配置导入")
             }
             if let prepared {
                 HStack(spacing: 20) {

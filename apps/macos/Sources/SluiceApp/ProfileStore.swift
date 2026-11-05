@@ -1,6 +1,7 @@
 import Foundation
 
-/// File names are profile names plus `.conf`. All file operations stay in this directory.
+/// File names are profile names plus `.conf` (case-insensitive). All file
+/// operations stay in this directory; existing extension spelling is preserved.
 final class ProfileStore {
     static let activeNameKey = "activeProfileName"
     let baseDirectory: URL
@@ -51,20 +52,28 @@ final class ProfileStore {
               name.rangeOfCharacter(from: forbidden) == nil else { throw StoreError.invalidName }
     }
 
-    func names() throws -> [String] {
+    private func profileFiles() throws -> [URL] {
         try files.contentsOfDirectory(at: baseDirectory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             .filter { url in
-                guard url.pathExtension == "conf",
+                guard url.pathExtension.lowercased() == "conf",
                       (try? Self.validateName(url.deletingPathExtension().lastPathComponent)) != nil else { return false }
                 let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                 return values.isRegularFile == true && values.isSymbolicLink != true
             }
-            .map { $0.deletingPathExtension().lastPathComponent }
+            .sorted {
+                if ($0.pathExtension == "conf") != ($1.pathExtension == "conf") { return $0.pathExtension == "conf" }
+                return $0.lastPathComponent < $1.lastPathComponent
+            }
+    }
+
+    func names() throws -> [String] {
+        Array(Set(try profileFiles().map { $0.deletingPathExtension().lastPathComponent }))
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     func url(for name: String) -> URL {
-        baseDirectory.appendingPathComponent(name).appendingPathExtension("conf")
+        let filename = (try? profileFiles())?.first { $0.deletingPathExtension().lastPathComponent == name }?.lastPathComponent
+        return baseDirectory.appendingPathComponent(filename ?? name + ".conf")
     }
 
     func selectionsURL(for name: String) -> URL { url(for: name).appendingPathExtension("selections.json") }

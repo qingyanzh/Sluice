@@ -410,11 +410,7 @@ impl WireGuard {
                 let Some(reply) = bytes.get(offset..) else {
                     continue;
                 };
-                if reply.len() >= 8
-                    && reply[0] == if destination.is_ipv4() { 0 } else { 129 }
-                    && reply[1] == 0
-                    && reply[4..] == echo[4..]
-                {
+                if crate::icmp::matches_response(&echo, reply, destination) {
                     return Ok::<_, anyhow::Error>(reply.to_vec());
                 }
             }
@@ -552,10 +548,12 @@ mod tests {
             .unwrap();
         let echo = tokio::spawn(async move {
             let mut bytes = vec![0; 1500];
+            for kind in [8, 13] {
             let count = raw.recv(&mut bytes).await.unwrap();
-            bytes.truncate(count);
-            assert_eq!(bytes[20], 8);
-            bytes[20] = 0;
+            let mut bytes = bytes[..count].to_vec();
+            assert_eq!(bytes[20], kind);
+            bytes[20] = if kind == 8 { 0 } else { 14 };
+            if kind == 13 { bytes[32..40].copy_from_slice(&[0, 0, 0, 1, 0, 0, 0, 2]); }
             for offset in 0..4 {
                 bytes.swap(12 + offset, 16 + offset);
             }
@@ -568,6 +566,7 @@ mod tests {
             let sum = crate::icmp::checksum(&bytes[..20]);
             bytes[10..12].copy_from_slice(&sum.to_be_bytes());
             raw.send(&bytes).await.unwrap();
+            }
             tokio::time::sleep(Duration::from_millis(100)).await;
         });
         let reply = client
@@ -579,6 +578,10 @@ mod tests {
             .unwrap();
         assert_eq!(reply[0], 0);
         assert_eq!(&reply[4..], &[0x12, 0x34, 0, 1, 7, 8, 9]);
+        let reply = client.echo("10.77.0.2".parse().unwrap(), &[13, 0, 0, 0, 0x12, 0x34, 0, 2, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0]).await.unwrap();
+        assert_eq!(reply[0], 14);
+        assert_eq!(&reply[8..12], &[0, 0, 0, 9]);
+        assert_eq!(&reply[12..20], &[0, 0, 0, 1, 0, 0, 0, 2]);
         echo.await.unwrap();
     }
 }
