@@ -1,0 +1,200 @@
+# Sluice 服务器升级部署指南（授权与付费版本）
+
+> 本文档写给执行部署的人或 AI 助手（例如 ChatGPT）。请**逐步执行、每步核对输出**，遇到与预期不符的情况就停下来报告，不要猜测或跳过。
+
+## 0. 背景
+
+- 线上站点：`https://sluice.top`，部署在一台香港 Ubuntu 服务器上，已经在运行旧版本（网站 + 账户服务 + 网关 + Caddy）。
+- 本次要上线提交 `5b7e485`（GitHub 私有仓库 `qingyanzh/Sluice` 的 `main` 分支），新增：
+  - 授权与付费：14 天试用、年费方案（1 台 ¥60 / 2 台 ¥90 / 3 台 ¥120）、设备名额、Ed25519 签名的授权令牌、反激活
+  - 订单与管理后台（`/admin.html`，以及 `/api/v1/admin/*`）
+  - 按 IP 限制验证码发送次数，可选 Cloudflare Turnstile 人机验证
+  - 应用更新源改为 `https://sluice.top/downloads/appcast.xml`
+- 数据库会**自动迁移**（启动时根据 `PRAGMA user_version` 增加新表和字段），旧账户保留，并在第一次使用时自动获得试用期。
+- 架构：
+
+```
+互联网 ─▶ Caddy :443 ─▶ sluice-gateway :8080 ─┬─ website/、downloads/
+                                               └─ /api ─▶ sluice-account :8081 ─▶ SQLite、SMTP
+```
+
+## 1. 安全规则（必须遵守）
+
+1. **不要**把任何密钥（`SERVER_SECRET`、`LICENSE_SIGNING_KEY`、SMTP 密码、Turnstile 密钥）打印到聊天、日志或提交到 Git。只写进服务器上的 `.env` / `sluice.env`，权限设为 `600`。
+2. **升级前先备份数据库**（第 3 步），备份成功后才能继续。
+3. **不要**修改或重新生成已有的 `SERVER_SECRET`：改了会让所有人退出登录。
+4. `LICENSE_SIGNING_KEY` 生成一次后**永久保持不变**，并另外安全保存一份（例如密码管理器）。丢失或更换后，已发布的应用全部无法验证授权。
+5. 不要删除 Docker volume（`accounts`、`caddy-data`），不要执行 `docker compose down -v`、`docker system prune --volumes`。
+6. 只有一个账户服务实例（限流数据存在内存中）。
+
+## 2. 确认当前部署方式
+
+登录服务器后执行：
+
+```bash
+docker compose ls 2>/dev/null; docker ps --format '{{.Names}}\t{{.Image}}' 2>/dev/null
+systemctl list-units 'sluice-*' --no-pager 2>/dev/null
+```
+
+- 能看到 `account`、`gateway`、`caddy` 容器 → 按 **A. Docker Compose** 执行。
+- 能看到 `sluice-account.service`、`sluice-gateway.service` → 按 **B. systemd** 执行。
+- 两者都没有 → 停下来报告。
+
+找到仓库所在目录（下文称 `$REPO`），例如：
+
+```bash
+find / -maxdepth 4 -name compose.yaml -path '*deploy*' 2>/dev/null
+```
+
+## 3. 备份数据库
+
+**A. Docker Compose：**
+
+```bash
+cd $REPO
+docker compose -f deploy/compose.yaml exec account sluice-account backup /data/backup-pre-license-$(date +%F).db
+docker compose -f deploy/compose.yaml cp account:/data/backup-pre-license-$(date +%F).db ~/
+ls -lh ~/backup-pre-license-*.db
+```
+
+**B. systemd：**
+
+```bash
+sudo -u sluice /usr/local/bin/sluice-account backup /var/lib/sluice/backup-pre-license-$(date +%F).db
+sudo cp /var/lib/sluice/backup-pre-license-$(date +%F).db ~/ && ls -lh ~/backup-pre-license-*.db
+```
+
+（如果 `DATABASE_PATH` 不同，先看 `/etc/sluice/sluice.env` 或 systemd 单元里的路径。）备份文件大小应大于 0。
+
+## 4. 获取新代码
+
+仓库是私有的。任选一种：
+
+- 服务器上已有 Git 仓库且能拉取：
+
+  ```bash
+  cd $REPO && git fetch origin && git status --short
+  ```
+
+  如果 `git status` 显示服务器上有未提交的本地改动（`deploy/.env` 被 `.gitignore` 忽略，不算），先报告，不要覆盖。然后：
+
+  ```bash
+  git checkout main && git pull --ff-only origin main
+  git log --oneline -1    # 应为 5b7e485 或更新
+  ```
+
+- 服务器无法访问 GitHub 私有仓库：请仓库所有者在自己的电脑上执行
+  `rsync -az --exclude target --exclude .build --exclude deploy/.env ./ 服务器:$REPO/`，或提供一个只读的 GitHub Deploy Key。**不要**索要所有者的 GitHub 密码。
+
+## 5. 更新配置（新增变量）
+
+生成授权签名私钥（只生成一次）：
+
+```bash
+openssl rand -base64 32
+```
+
+**A. Docker Compose**：编辑 `$REPO/deploy/.env`（已有的变量保持不变），追加：
+
+```ini
+# 授权签名私钥：上一步生成的值，永久不变，另外安全保存一份
+LICENSE_SIGNING_KEY=<生成的值>
+# 可以打开管理后台的邮箱，逗号分隔（这些邮箱需要先在网站注册账户）
+ADMIN_EMAILS=<所有者提供的邮箱>
+# 用户创建订单后看到的付款说明，例如：支付宝转账至 xxx，备注填写订单号
+PAYMENT_INSTRUCTIONS=<所有者提供的文字>
+# 可选：Cloudflare Turnstile，两个都留空表示关闭
+TURNSTILE_SITE_KEY=
+TURNSTILE_SECRET=
+CODES_PER_IP_HOUR=10
+TRIAL_DAYS=14
+```
+
+```bash
+chmod 600 $REPO/deploy/.env
+```
+
+注意：新的 `compose.yaml` 要求必须设置 `LICENSE_SIGNING_KEY`，否则 `docker compose` 会直接报错退出，这是预期行为。
+
+**B. systemd**：把同样的变量追加到 `/etc/sluice/sluice.env`（`sudo chmod 600`）。
+
+`ADMIN_EMAILS`、`PAYMENT_INSTRUCTIONS` 的内容需要向仓库所有者确认，不要自己编。
+
+## 6. 构建并重启
+
+**A. Docker Compose：**
+
+```bash
+cd $REPO
+docker compose -f deploy/compose.yaml config >/dev/null && echo config-ok
+docker compose -f deploy/compose.yaml up -d --build
+docker compose -f deploy/compose.yaml ps
+docker compose -f deploy/compose.yaml logs --tail=50 account gateway
+```
+
+构建 Rust 需要几分钟。日志里**不应**出现 `LICENSE_SIGNING_KEY is not set`；如果出现，说明变量没有传进容器，检查 `.env`。
+
+**B. systemd：**
+
+```bash
+cd $REPO/server && cargo build --release
+sudo install -m 0755 target/release/sluice-account target/release/sluice-gateway /usr/local/bin/
+sudo rsync -a --delete $REPO/website/ /srv/sluice/website/
+sudo systemctl restart sluice-account sluice-gateway
+sudo systemctl status sluice-account sluice-gateway --no-pager
+sudo journalctl -u sluice-account -n 50 --no-pager
+```
+
+（网站目录以服务器上 `SITE_DIR` 的实际值为准。）
+
+## 7. 验证
+
+```bash
+curl -fsS https://sluice.top/healthz                    # ok
+curl -fsS https://sluice.top/api/v1/health              # {"ok":true}
+curl -fsS https://sluice.top/api/v1/plans               # 三个方案：6000 / 9000 / 12000（单位：分），trial_days 14
+curl -fsS https://sluice.top/api/v1/config              # turnstile_site_key 为 null 或你设置的值
+curl -fsS https://sluice.top/api/v1/license/public-key  # {"alg":"Ed25519","key":"..."}
+curl -fsSI https://sluice.top/pricing.html | head -1    # 200
+curl -fsSI https://sluice.top/admin.html | head -1      # 200
+curl -fsSI https://sluice.top/downloads/appcast.xml | head -1   # 若已运行 site-release.sh 则为 200
+```
+
+在浏览器中检查（可让所有者操作）：
+
+1. 打开 `https://sluice.top/pricing.html`，三个方案正常显示。
+2. 用旧账户登录 → 我的账户：应显示「试用中」和剩余天数，「购买或续费」区域可以创建订单，订单下方显示付款说明。
+3. 用 `ADMIN_EMAILS` 中的账户登录 → 我的账户 → 「打开管理后台」：能看到统计、订单、账户、操作日志。对测试订单点「确认收款」后，该账户授权应变为「已授权」、有效期 365 天，并收到邮件。测试完可以在后台对该订单「退款」恢复。
+
+**重启服务后再执行一次 `public-key` 请求，确认返回的 key 不变**（变了说明签名私钥没有正确配置）。
+
+## 8. 交付给所有者
+
+完成后向所有者报告：
+
+1. 当前部署的提交号（`git log --oneline -1`）。
+2. 备份文件的位置。
+3. `GET /api/v1/license/public-key` 返回的 `key` 值（这是**公钥**，可以公开）。所有者打包应用时需要：
+   `LICENSE_PUBLIC_KEY=<这个值> scripts/build-app.sh`
+   不设置的话，打出来的应用不会验证授权。
+4. 提醒所有者另外安全保存 `LICENSE_SIGNING_KEY`（私钥，不要发在聊天里）。
+5. 第 7 步每项检查的结果。
+
+## 9. 出问题时回滚
+
+```bash
+cd $REPO && git checkout 995da0e   # 上一个版本
+```
+
+然后把第 3 步的备份恢复为数据库（新版本的迁移加了表和字段，旧版本也能读取，一般不需要恢复；只有数据损坏时才恢复）：
+
+- Compose：`docker compose -f deploy/compose.yaml stop account`，把备份复制进 `accounts` volume 替换 `/data` 下的数据库文件（文件名以 `DATABASE_PATH` 为准），再 `up -d --build`。旧版 `compose.yaml` 不需要 `LICENSE_SIGNING_KEY`。
+- systemd：停止 `sluice-account`，用备份替换 `/var/lib/sluice/accounts.db`，用旧代码重新构建安装后启动。
+
+回滚后再次执行第 7 步前两项检查，并报告原因和日志。
+
+## 附：仍需人工完成的事
+
+- 支付渠道尚未接入：用户付款后，由管理员在后台「确认收款」开通授权。
+- 已安装旧版应用的用户需要手动下载安装一次新版（之后的更新会自动推送）。
+- 发布新版应用时，在仓库所有者的 Mac 上运行打包和 `scripts/site-release.sh`，再把 `deploy/downloads` 同步到服务器。
