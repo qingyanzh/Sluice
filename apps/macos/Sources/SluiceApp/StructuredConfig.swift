@@ -50,7 +50,7 @@ struct StructuredConfig {
     }
 
     struct Group: Equatable {
-        static let strategyTypes = ["select", "url-test", "fallback", "load-balance"]
+        static let strategyTypes = ["select", "url-test", "fallback", "load-balance", "smart", "subnet"]
         // relay remains an internal wire representation of a reusable chain node
         static let types = strategyTypes + ["relay"]
         var name = ""
@@ -58,7 +58,8 @@ struct StructuredConfig {
         var members: [String] = []
         // Keep all parameters, including subscription/filter/tolerance and future keys.
         var parameters: [String] = []
-        var isAutomatic: Bool { ["url-test", "fallback", "load-balance"].contains(type.lowercased()) }
+        var isAutomatic: Bool { ["url-test", "fallback", "load-balance", "smart"].contains(type.lowercased()) }
+        var isSubnet: Bool { ["subnet", "ssid"].contains(type.lowercased()) }
         var isRelay: Bool { type.lowercased() == "relay" }
         var url: String {
             get { parameter("url") ?? "" }
@@ -80,6 +81,82 @@ struct StructuredConfig {
             get { parameter("import-groups") == "true" }
             set { setParameter("import-groups", to: newValue ? "true" : "false") }
         }
+        var defaultPolicy: String {
+            get { parameter("default") ?? "" }
+            set { setParameter("default", to: newValue) }
+        }
+        struct NetworkMapping: Equatable {
+            static let kinds = ["SSID", "BSSID", "ROUTER", "TYPE", "IP-CIDR"]
+            var kind = "SSID"
+            var pattern = ""
+            var policy = "DIRECT"
+            var legacySSID = false
+            init() {}
+            init?(parameter: String) {
+                guard let eq = parameter.firstIndex(of: "=") else { return nil }
+                let key = StructuredConfig.trim(String(parameter[..<eq]))
+                if let colon = key.firstIndex(of: ":") {
+                    guard Self.kinds.contains(String(key[..<colon]).uppercased()) else { return nil }
+                    kind = String(key[..<colon]).uppercased()
+                    pattern = StructuredConfig.trim(String(key[key.index(after: colon)...]))
+                } else {
+                    guard !["default", "url", "interval", "tolerance", "policy-priority", "policy-path", "use", "node-filter", "import-groups", "update-interval", "policy-regex-filter", "user-agent"].contains(key.lowercased()) else { return nil }
+                    pattern = key
+                    legacySSID = true
+                }
+                policy = StructuredConfig.trim(String(parameter[parameter.index(after: eq)...]))
+                if policy.count >= 2, policy.first == "\"", policy.last == "\"" { policy = String(policy.dropFirst().dropLast()) }
+            }
+            var serialised: String { "\(legacySSID && kind == "SSID" ? pattern : "\(kind):\(pattern)")=\(policy)" }
+        }
+        var networkMappings: [NetworkMapping] {
+            get { parameters.compactMap(NetworkMapping.init(parameter:)) }
+            set {
+                let insertion = parameters.firstIndex { NetworkMapping(parameter: $0) != nil } ?? parameters.endIndex
+                parameters.removeAll { NetworkMapping(parameter: $0) != nil }
+                parameters.insert(contentsOf: newValue.map(\.serialised), at: min(insertion, parameters.count))
+            }
+        }
+        /// Every policy reference, including ordered network conditions.
+        var referencedPolicies: [String] {
+            members + (isSubnet ? ([defaultPolicy] + networkMappings.map(\.policy)).filter { !$0.isEmpty } : [])
+        }
+        mutating func renamePolicy(from old: String, to new: String) {
+            members = members.map { $0 == old ? new : $0 }
+            if isSubnet {
+                if defaultPolicy == old { defaultPolicy = new }
+                for index in parameters.indices {
+                    if var mapping = NetworkMapping(parameter: parameters[index]), mapping.policy == old {
+                        mapping.policy = new
+                        parameters[index] = mapping.serialised
+                    }
+                }
+            }
+        }
+        var strategyValidationError: String? {
+            if isSubnet {
+                guard !defaultPolicy.isEmpty else { return "网络环境策略需要设置默认出口" }
+                guard members.isEmpty, sources.isEmpty, parameter("policy-path") == nil else { return "网络环境策略请使用条件出口，不支持普通成员或订阅来源" }
+                for mapping in networkMappings {
+                    guard !mapping.pattern.isEmpty, !mapping.policy.isEmpty,
+                          !mapping.pattern.contains(where: { ",=\r\n\"".contains($0) }),
+                          !mapping.policy.contains(where: { ",=\r\n\"".contains($0) }) else { return "请填写有效的网络条件和出口" }
+                    if mapping.kind == "TYPE", !["WIFI", "WIRED", "CELLULAR"].contains(mapping.pattern.uppercased()) { return "网络类型只能是 WIFI、WIRED 或 CELLULAR" }
+                }
+                if referencedPolicies.contains(name) { return "网络环境策略不能引用自身" }
+            }
+            if type.lowercased() == "smart" {
+                if members.contains(where: { ["DIRECT", "REJECT"].contains($0) }) { return "智能策略仅支持实际代理节点，请移除直连或拒绝出口" }
+                if let priority = parameter("policy-priority"), !priority.isEmpty {
+                    for item in priority.split(separator: ";", omittingEmptySubsequences: false) {
+                        guard let colon = item.lastIndex(of: ":"), colon != item.startIndex,
+                              let factor = Double(item[item.index(after: colon)...]), factor.isFinite, factor > 0,
+                              (try? NSRegularExpression(pattern: String(item[..<colon]))) != nil else { return "策略优先级格式为 正则:正数，多项用分号分隔" }
+                    }
+                }
+            }
+            return nil
+        }
 
         init() {}
         init?(line: String) {
@@ -90,7 +167,7 @@ struct StructuredConfig {
                 if $0 == "\"" { quoted.toggle() }
                 return $0 == "," && !quoted
             }.map { StructuredConfig.trim(String($0)) }.filter { !$0.isEmpty }
-            guard !name.isEmpty, let kind = parts.first, Self.types.contains(kind.lowercased()) else { return nil }
+            guard !name.isEmpty, let kind = parts.first, Self.types.contains(kind.lowercased()) || kind.lowercased() == "ssid" else { return nil }
             type = kind
             members = parts.dropFirst().filter { !$0.contains("=") }
             parameters = parts.dropFirst().filter { $0.contains("=") }

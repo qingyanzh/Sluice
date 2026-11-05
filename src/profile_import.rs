@@ -209,7 +209,7 @@ fn validate_group_members(body: &str, nodes: &HashSet<&str>) -> Result<()> {
                 let map = item.as_mapping().ok_or_else(|| anyhow!("proxy group must be a mapping"))?;
                 for key in map.keys() {
                     let key = key.as_str().ok_or_else(|| anyhow!("group keys must be text"))?;
-                    if !matches!(key, "name" | "type" | "proxies" | "url" | "interval" | "tolerance") {
+                    if !matches!(key, "name" | "type" | "proxies" | "url" | "interval" | "tolerance" | "policy-priority") {
                         bail!("Clash group option {key:?} cannot be converted without changing its behavior");
                     }
                 }
@@ -405,11 +405,20 @@ fn unescape(value: &str) -> String {
 
 /// A local `[Proxy Group]` line; members that are imported groups use their local names.
 fn group_line(group: &GroupDef, local: &dyn Fn(&str) -> String) -> String {
+    if let GroupKind::Subnet { default, entries } = &group.kind {
+        let mut parts = vec!["subnet".to_string(), format!("default={}", local(default))];
+        parts.extend(entries.iter().map(|(condition, policy)| format!("{condition}={}", local(policy))));
+        return format!("{} = {}", local(&group.name), parts.join(", "));
+    }
     let mut parts = vec![match group.kind {
         GroupKind::Select => "select", GroupKind::UrlTest { .. } => "url-test",
         GroupKind::Fallback => "fallback", GroupKind::LoadBalance => "load-balance", GroupKind::Relay => "relay",
+        GroupKind::Smart { .. } => "smart", GroupKind::Subnet { .. } => unreachable!(),
     }.to_string()];
     parts.extend(group.options.iter().map(|o| local(o)));
+    if let GroupKind::Smart { priorities } = &group.kind {
+        if !priorities.is_empty() { parts.push(format!("policy-priority=\"{}\"", priorities.iter().map(|(pattern, factor)| format!("{pattern}:{factor}")).collect::<Vec<_>>().join(";"))); }
+    }
     if group.persistent { parts.push("persistent=true".into()); }
     if !matches!(group.kind, GroupKind::Select) || group.url != crate::config::DEFAULT_TEST_URL {
         parts.push(format!("url=\"{}\"", group.url));
@@ -454,6 +463,20 @@ mod tests {
             assert!(!line.contains(profiles.to_str().unwrap()), "{line}");
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn whole_profile_keeps_smart_priority_and_ordered_subnet_mappings() {
+        let source = "[Proxy]\nHK = trojan,hk.example,443,password=fixture\nJP = trojan,jp.example,443,password=fixture\n[Proxy Group]\nSmart = smart,HK,JP,policy-priority=\"^HK$:0.8\"\nNetwork = subnet,SSID:Office-*=Smart,TYPE:WIFI=JP,default=DIRECT\n[Rule]\nFINAL,Network\n";
+        let converted = convert(source, "https://example.test/profile", BASE).unwrap();
+        let cfg = Config::parse(&converted).unwrap();
+        let smart = cfg.groups.iter().find(|g| g.name == "Smart").unwrap();
+        assert!(matches!(&smart.kind, GroupKind::Smart { priorities } if priorities == &vec![("^HK$".into(), 0.8)]));
+        let network = cfg.groups.iter().find(|g| g.name == "Network").unwrap();
+        let GroupKind::Subnet { default, entries } = &network.kind else { panic!() };
+        assert_eq!(default, "DIRECT");
+        assert_eq!(entries[0], ("SSID:Office-*".into(), "Smart".into()));
+        assert!(entries[1].1.ends_with("/JP"));
     }
 
     #[test]

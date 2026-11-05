@@ -360,12 +360,12 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
                         })
                         .collect();
                     format!(
-                        "{{\"group\":{},\"type\":\"{}\",\"selected\":{},\"url\":{},\"interval\":{},\"tolerance\":{},\"options\":[{}]}}",
+                        "{{\"group\":{},\"type\":\"{}\",\"selected\":{},\"url\":{},\"interval\":{},\"tolerance\":{},\"parameters\":{},\"options\":[{}]}}",
                         json_str(&g.name),
                         g.kind,
                         json_str(&g.selected),
                         json_str(&g.url), g.interval, g.tolerance.map_or("null".into(), |v| v.to_string()),
-                        opts.join(",")
+                        serde_json::to_string(&g.parameters).unwrap(), opts.join(",")
                     )
                 })
                 .collect();

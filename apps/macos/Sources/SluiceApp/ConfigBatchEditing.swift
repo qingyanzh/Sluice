@@ -14,12 +14,13 @@ extension StructuredConfig {
     }
 
     enum BatchError: LocalizedError {
-        case invalidSelection, invalidFields, referencedGroups
+        case invalidSelection, invalidFields, referencedGroups, networkStrategy
         var errorDescription: String? {
             switch self {
             case .invalidSelection: "选择已失效，请重新选择"
             case .invalidFields: "请填写有效字段；字段不能包含换行，测试间隔必须为非负整数"
             case .referencedGroups: "所选策略组仍被规则或其他策略组引用，请先修改引用"
+            case .networkStrategy: "网络环境策略请单独编辑，设置默认出口和匹配条件"
             }
         }
     }
@@ -44,13 +45,15 @@ extension StructuredConfig {
             guard entries.count == ids.count else { throw BatchError.invalidSelection }
             let updates = try entries.compactMap { entry -> (Int, String)? in
                 var group = entry.value
+                if group.isSubnet && (patch.groupType != nil || patch.url != nil || patch.interval != nil) { throw BatchError.networkStrategy }
+                if patch.groupType == "subnet" { throw BatchError.networkStrategy }
                 if let type = patch.groupType { group.type = type }
                 if let url = patch.url { group.url = Self.trim(url) }
                 if let interval = patch.interval { group.interval = Self.trim(interval) }
                 guard Group.strategyTypes.contains(group.type.lowercased()),
                       !group.serialised.contains("\r"), !group.serialised.contains("\n"), !group.url.contains(","),
                       group.interval.isEmpty || UInt64(group.interval) != nil,
-                      Group(line: group.serialised) == group else { throw BatchError.invalidFields }
+                      Group(line: group.serialised) == group, group.strategyValidationError == nil else { throw BatchError.invalidFields }
                 return group == entry.value ? nil : (entry.id, group.serialised)
             }
             replaceEntries(updates)
@@ -64,7 +67,7 @@ extension StructuredConfig {
         if section != "Rule" {
             let names = Set(groups.filter { ids.contains($0.id) }.map { $0.value.name })
             guard !rules.contains(where: { names.contains($0.value.policy) }),
-                  !groups.contains(where: { !ids.contains($0.id) && !names.isDisjoint(with: $0.value.members) })
+                  !groups.contains(where: { !ids.contains($0.id) && !names.isDisjoint(with: $0.value.referencedPolicies) })
             else { throw BatchError.referencedGroups }
         }
         removeEntries(at: ids)

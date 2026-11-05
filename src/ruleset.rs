@@ -27,7 +27,18 @@ tokio::task_local! {
     // Only the startup build may ignore cache age. Manual updates, validation
     // and concurrent requests keep their usual fetch policy.
     static STARTUP_CACHE: std::cell::Cell<bool>;
+    // A cache fallback is a successful build, but still needs a short retry.
+    static REFRESH_FAILED: std::cell::Cell<bool>;
 }
+
+pub(crate) async fn with_refresh_status<T>(future: impl std::future::Future<Output = T>) -> (T, bool) {
+    REFRESH_FAILED.scope(std::cell::Cell::new(false), async {
+        let result = future.await;
+        (result, REFRESH_FAILED.with(|failed| failed.get()))
+    }).await
+}
+
+fn refresh_failed() { let _ = REFRESH_FAILED.try_with(|failed| failed.set(true)); }
 
 pub(crate) async fn with_startup_cache<T>(future: impl std::future::Future<Output = T>) -> (T, bool) {
     STARTUP_CACHE.scope(std::cell::Cell::new(false), async {
@@ -295,6 +306,7 @@ async fn fetch_cached_validated(source: &str, max_age: Duration, user_agent: Opt
         validate(&result.text).context("downloaded resource is invalid")?;
         Ok::<_, anyhow::Error>(result)
     }.await;
+    if downloaded.is_err() { refresh_failed(); }
     match downloaded {
         Ok(result) => {
             let write_cache = || -> Result<()> {
@@ -354,6 +366,7 @@ async fn fetch_binary_cached<T>(source: &str, max_age: Duration, cache: &Path, p
         let data = parse(&result.bytes)?;
         Ok::<_, anyhow::Error>((result.bytes, data))
     }.await;
+    if downloaded.is_err() { refresh_failed(); }
     match downloaded {
         Ok((bytes, data)) => {
             if let Err(e) = write_cache(cache, &bytes) { warn!("{source}: cannot write binary cache: {e:#}"); }
@@ -802,9 +815,13 @@ mod tests {
         assert_eq!(fetch_binary_cached(&url, Duration::ZERO, &cache, parse).await.unwrap().len(), 4);
         assert_eq!(std::fs::read(&cache).unwrap(), bytes);
         // A fresh category view is read without a second network request.
-        assert_eq!(fetch_binary_cached(&url, Duration::from_secs(3600), &cache, parse).await.unwrap().len(), 4);
+        let (fresh, failed) = with_refresh_status(fetch_binary_cached(&url, Duration::from_secs(3600), &cache, parse)).await;
+        assert_eq!(fresh.unwrap().len(), 4);
+        assert!(!failed);
         // HTTP 200 with corrupt data must leave the previous valid cache intact.
-        assert_eq!(fetch_binary_cached(&url, Duration::ZERO, &cache, parse).await.unwrap().len(), 4);
+        let (fallback, failed) = with_refresh_status(fetch_binary_cached(&url, Duration::ZERO, &cache, parse)).await;
+        assert_eq!(fallback.unwrap().len(), 4);
+        assert!(failed, "A valid stale fallback must still schedule a deferred retry");
         assert_eq!(std::fs::read(&cache).unwrap(), bytes);
         server.await.unwrap();
         // Offline refresh still uses the valid database, including non-UTF-8 fields.

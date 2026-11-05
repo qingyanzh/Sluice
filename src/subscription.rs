@@ -112,7 +112,8 @@ pub(crate) fn import_groups(cfg: &mut Config, source: &str, text: &str) -> Resul
             if item.get("use").and_then(serde_yaml::Value::as_sequence).is_some_and(|v| !v.is_empty()) {
                 bail!("subscription group {name:?}: external proxy-providers are not imported; supply a config with inline proxies");
             }
-            let mut group = crate::config::parse_group(&format!("Temporary = {kind}, REJECT"))?;
+            let priority = value("policy-priority").map(|value| format!(", policy-priority=\"{value}\"")).unwrap_or_default();
+            let mut group = crate::config::parse_group(&format!("Temporary = {kind}, REJECT{priority}"))?;
             group.name = name.into();
             group.options = item.get("proxies").and_then(serde_yaml::Value::as_sequence).map(|items| {
                 items.iter().map(|v| v.as_str().map(String::from).ok_or_else(|| anyhow!("group {name:?}: member must be a name"))).collect::<Result<Vec<_>>>()
@@ -152,6 +153,16 @@ pub(crate) fn import_groups(cfg: &mut Config, source: &str, text: &str) -> Resul
             else if nodes.contains(name) { Some(node_reference(source, name)) }
             else { warn!("subscription {source:?}: unavailable member {name:?} skipped"); None }
         }).collect();
+        if let crate::config::GroupKind::Subnet { default, entries } = &mut group.kind {
+            let remap = |name: &str| -> Result<String> {
+                if matches!(name, "DIRECT" | "REJECT") { Ok(name.to_string()) }
+                else if names.contains(name) { Ok(group_reference(source, name)) }
+                else if nodes.contains(name) { Ok(node_reference(source, name)) }
+                else { bail!("subscription subnet group has unavailable policy {name:?}"); }
+            };
+            *default = remap(default)?;
+            for (_, policy) in entries { *policy = remap(policy)?; }
+        }
         if group.options.is_empty() { group.options.push("REJECT".into()); }
         cfg.groups.push(group);
     }
@@ -574,10 +585,13 @@ pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, Pro
     (nodes, skipped, notices)
 }
 
-/// Downloads each group's `policy-path`, adds its nodes as proxies and group options.
-/// With `strict` off, a subscription that can't be fetched leaves its group empty.
-/// Set before a reload to download every subscription now instead of using a fresh cache.
-pub static REFRESH_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+tokio::task_local! { static FORCE_REFRESH: bool; }
+
+/// A manual update owns its force-download policy; concurrent background builds
+/// must neither consume that request nor inherit it.
+pub async fn with_refresh<T>(force: bool, future: impl std::future::Future<Output = T>) -> T {
+    FORCE_REFRESH.scope(force, future).await
+}
 
 fn validate_download(text: &str, source: &str) -> Result<()> {
     let (nodes, skipped, notices) = parse_with_metadata(text, source);
@@ -617,7 +631,7 @@ fn resolve_source_paths(nodes: &mut [(String, ProxyDef)], source: &str, base: &P
 }
 
 pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
-    let refresh_now = REFRESH_NOW.swap(false, std::sync::atomic::Ordering::AcqRel);
+    let refresh_now = FORCE_REFRESH.try_with(|force| *force).unwrap_or(false);
     let max_age = |secs: u64| if refresh_now { Duration::ZERO } else { Duration::from_secs(secs) };
     let mut source_names = HashSet::new();
     for name in cfg.providers.iter().map(|p| &p.name).chain(cfg.groups.iter().filter(|g| g.policy_path.is_some()).map(|g| &g.name)) {
@@ -763,6 +777,20 @@ mod tests {
             match i { 8 => "127.0.0.1", 9 => "0.0.0.0", 10 => "1.1.1.1", _ => "node.example.com" },
             match i { 11 => 1, 12 => 0, _ => 443 },
         )).collect()
+    }
+
+    #[test]
+    fn imports_smart_and_subnet_with_namespaced_mapping_targets_and_order() {
+        let mut cfg = Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
+        let nodes = parse("HK = trojan, hk.example, 443, password=p\nJP = trojan, jp.example, 443, password=p\n").0;
+        register_nodes(&mut cfg, "Airport", &nodes).unwrap();
+        import_groups(&mut cfg, "Airport", "[Proxy Group]\nSmart = smart,HK,JP,policy-priority=\"^HK$:0.8\"\nNetwork = subnet,SSID:Home=Smart,TYPE:WIFI=JP,default=DIRECT\n").unwrap();
+        let crate::config::GroupKind::Subnet { default, entries } = &cfg.groups[1].kind else { panic!() };
+        assert_eq!(default, "DIRECT");
+        assert_eq!(entries, &[("SSID:Home".into(), "@Airport/group/Smart".into()), ("TYPE:WIFI".into(), "@Airport/JP".into())]);
+        let router = crate::router::Router::new(&cfg).unwrap();
+        router.set_network_environment(crate::policy::NetworkEnvironment { ssid: Some("Home".into()), ..Default::default() });
+        assert_eq!(router.resolve("@Airport/group/Network").unwrap(), "@Airport/HK");
     }
 
     #[test]

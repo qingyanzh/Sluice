@@ -15,7 +15,7 @@ enum ProxyChainChanges {
     }
     static func references(to name: String, in text: String, globalSelection: String? = nil) -> [String] {
         let document = StructuredConfig(text)
-        return document.groups.filter { $0.value.members.contains(name) }.map { $0.value.name }
+        return document.groups.filter { $0.value.referencedPolicies.contains(name) }.map { $0.value.name }
             + document.rules.filter { $0.value.policy == name }.map { $0.value.isFinal ? "FINAL" : "\($0.value.type) \($0.value.value)" }
             + (globalSelection == name ? [L("全局出口")] : [])
     }

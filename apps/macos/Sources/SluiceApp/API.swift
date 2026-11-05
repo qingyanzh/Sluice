@@ -104,9 +104,15 @@ struct PolicyGroup: Decodable, Identifiable, Hashable {
     var url: String? = nil
     var interval: UInt64? = nil
     var tolerance: UInt64? = nil
+    /// Ordered strategy-specific parameters; optional for older cores.
+    var parameters: [String]? = nil
 
     var id: String { group }
     var isSelectable: Bool { type == "select" }
+    var selectionDescription: String {
+        let name = subscriptionShortLabel(selected)
+        return type == "smart" ? "按站点自动选择 · 参考出口：\(name)" : "当前：\(name)"
+    }
     func updated(selected: String? = nil, options: [GroupOption]? = nil) -> Self {
         var copy = self
         if let selected { copy.selected = selected }

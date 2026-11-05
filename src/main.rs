@@ -212,14 +212,14 @@ async fn run() -> Result<()> {
             print!("{converted}");
         }
         ["catalog", path, rest @ ..] if rest.is_empty() || rest == ["--refresh"] => {
-            if rest == ["--refresh"] { subscription::REFRESH_NOW.store(true, std::sync::atomic::Ordering::Release); }
             let mut cfg = config::Config::parse(&std::fs::read_to_string(path)?)?;
             let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
-            subscription::expand(&mut cfg, base, false).await?;
+            subscription::with_refresh(rest == ["--refresh"], subscription::expand(&mut cfg, base, false)).await?;
             let router = router::Router::new(&cfg)?;
             reload::restore_selections(&router, path);
+            router.refresh_network_environment().await;
             let groups: Vec<_> = router.groups().into_iter().map(|g| serde_json::json!({
-                "group":g.name, "type":g.kind, "selected":g.selected,"url":g.url,"interval":g.interval,"tolerance":g.tolerance,
+                "group":g.name, "type":g.kind, "selected":g.selected,"url":g.url,"interval":g.interval,"tolerance":g.tolerance,"parameters":g.parameters,
                 "options":g.options.into_iter().map(|o| serde_json::json!({"name":o.name,"latency_ms":null})).collect::<Vec<_>>()
             })).collect();
             let warnings: Vec<_> = cfg.subscriptions.iter().filter_map(|s| s.last_error.as_ref()

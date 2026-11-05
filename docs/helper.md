@@ -26,8 +26,8 @@ ad-hoc 构建优先复用已能正常握手的辅助程序；不可用时使用�
 1. 首次打开增强模式时，App 调用 `SMAppService.daemon(plistName:).register()`，系统提示用户到「系统设置 › 通用 › 登录项与扩展」允许 Sluice。在用户批准之前，App 打开该设置页并提示完成首次批准，不再自动回退到反复弹出的密码框。
 2. 批准后，App 通过 Mach 服务 `dev.sluice.Sluice.helper`（`NSXPCConnection`，`.privileged`）发送 `start(config:appPID:)`。Helper 将 `Contents/Resources/sluice` 复制到受保护的暂存目录，校验副本签名后，以 root 运行副本的 `run <config>`。核心路径由 Helper 自己决定，调用方不能指定要执行的程序。核心输出写到 `/Library/Logs/Sluice/core.log`（root 拥有，0644），App 跟读这个文件。
 3. 停止时调用 `stop`：Helper 发送 SIGINT，核心恢复路由和 DNS；如果 10 秒内没退出就 SIGKILL（utun 随进程关闭，DNS 备份在下次启动时恢复）。
-4. **App 崩溃保护**：Helper 用 `DispatchSource.makeProcessSource(.exit)` 监视 App 的 PID，App 一退出（包括崩溃、被强杀）就停掉核心，TUN/DNS 不会残留。
-5. 系统代理也通过同一个 Helper 的 `setSystemProxy` XPC 接口设置：仅接受本机回环地址和有效端口，通过 SystemConfiguration 在持锁事务中更新网络服务。首次接管前，将各服务的 HTTP/HTTPS/SOCKS/PAC/WPAD 原设置保存到 root 所有、仅所有者可读写的 `/Library/Application Support/Sluice/ProxyState/system-proxy.plist`；重复开启不会用 Sluice 自己的设置覆盖原值。关闭时按协议组恢复仍由 Sluice 接管的字段，保留其他程序后来改动的代理以及例外列表；恢复失败保留备份。辅助程序协议版本为 4，旧版需更新后才能使用新流程。没有备份的旧安装只能安全解除匹配的 Sluice 代理，无法重建从未记录的原设置。辅助程序不可用时明确提示批准或修复。
+4. **App 崩溃保护**：Helper 用 `DispatchSource.makeProcessSource(.exit)` 监视 App 的 PID，App 一退出（包括崩溃、被强杀）就停掉增强模式核心，并恢复仍由 Sluice 接管的系统代理。普通系统代理同样绑定实际开启代理的 App 进程和 XPC 连接；无关的状态查询连接断开不会触发恢复。代理租约独立于核心重启。
+5. 系统代理也通过同一个 Helper 的 `setSystemProxy` XPC 接口设置：仅接受本机回环地址和有效端口，通过 SystemConfiguration 在持锁事务中更新网络服务。首次接管前，将各服务的 HTTP/HTTPS/SOCKS/PAC/WPAD 原设置保存到 root 所有、仅所有者可读写的 `/Library/Application Support/Sluice/ProxyState/system-proxy.plist`；重复开启不会用 Sluice 自己的设置覆盖原值。关闭时按协议组恢复仍由 Sluice 接管的字段，保留其他程序后来改动的代理以及例外列表；恢复失败保留备份。正常退出时先同步请求恢复代理，再关闭内核监听；崩溃或所属连接断开时由 Helper 恢复。Helper 重启会恢复残留备份，恢复失败按 1、2、4、8、16、30 秒退避重试（此后保持 30 秒），新的接管会取消旧恢复任务。辅助程序协议版本为 5，旧版需更新后才能使用新流程。没有备份的旧安装只能安全解除匹配的 Sluice 代理，无法重建从未记录的原设置。辅助程序不可用时明确提示批准或修复。
 6. 点击系统代理会先等待内核控制 API 就绪，再设置系统代理；验证或启动失败时不修改代理。开启增强模式时记录此前是否已启用 Sluice 普通系统代理：关闭增强模式后，仅此前已启用时回到普通代理，否则退出接管并恢复原系统代理。关闭系统代理也会退出增强模式。
 7. 模式重启前先解除系统代理，等待旧内核清理后启动新内核，确认就绪再接回系统代理。恢复失败时不让代理指向未就绪的监听端口。TUN 退出先并行恢复各网络服务 DNS，再删除路由，减少退出时残留假 IP DNS 的风险。
 

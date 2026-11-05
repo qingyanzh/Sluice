@@ -1341,6 +1341,8 @@ struct GroupSection: View {
         case "url-test": "自动测试"
         case "fallback": "故障转移"
         case "load-balance": "负载均衡"
+        case "smart": "智能策略"
+        case "subnet", "ssid": "网络环境"
         default: type
         }
     }
@@ -1351,6 +1353,8 @@ struct GroupSection: View {
         case "url-test": "bolt"
         case "fallback": "arrow.uturn.down"
         case "load-balance": "scale.3d"
+        case "smart": "sparkles"
+        case "subnet", "ssid": "network"
         default: "square.stack"
         }
     }
@@ -1377,7 +1381,7 @@ struct GroupSection: View {
                                         .background(DS.wellStrong, in: Capsule())
                                 }
                             }
-                            Text(group.isSelectable ? "\(Self.kindLabel(group.type)) · \(!interactive ? "只读预览" : core.state == .running ? "点击选项切换" : "点击选项测速")" : "\(Self.kindLabel(group.type)) · 当前：\(subscriptionShortLabel(group.selected))")
+                            Text(group.isSelectable ? "\(Self.kindLabel(group.type)) · \(!interactive ? "只读预览" : core.state == .running ? "点击选项切换" : "点击选项测速")" : "\(Self.kindLabel(group.type)) · \(group.selectionDescription)")
                                 .font(DS.caption).foregroundStyle(DS.ink2)
                             if group.isSelectable && !expanded.wrappedValue {
                                 Text("当前：\(subscriptionShortLabel(group.selected)) · \(group.options.count) 个选项")

@@ -52,6 +52,11 @@ enum HelperSystemProxy {
         try applyPreferences(enabled: enabled, httpHost: httpHost, httpPort: httpPort, socksHost: socksHost, socksPort: socksPort)
     }
 
+    /// Journal-only recovery: no guessed ports and no changes to unrelated proxies.
+    static func restore() throws {
+        try apply(enabled: false, httpHost: "", httpPort: 0, socksHost: "", socksPort: 0)
+    }
+
     /// Preserve unrelated proxy settings and commit every enabled service together.
     /// Avoid launching 6 networksetup processes per service on every toggle.
     static func configuration(_ original: [String: Any], enabled: Bool, httpHost: String, httpPort: Int,

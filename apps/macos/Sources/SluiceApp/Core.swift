@@ -834,7 +834,6 @@ final class Core: ObservableObject {
 
     /// Synchronous stop used when the app quits, so the child never outlives it.
     func stopForQuit() {
-        if networkExtensionActive { NetworkExtensionController.shared.stop(); return }
         if let attachment {
             defaults.removePersistentDomain(forName: attachment.preferenceDomain)
             pollTask?.cancel()
@@ -843,6 +842,8 @@ final class Core: ObservableObject {
             eventRefreshTask?.cancel()
             return
         }
+        HelperClient.restoreSystemProxySynchronously(ifNeeded: systemProxyOn)
+        if networkExtensionActive { NetworkExtensionController.shared.stop(); return }
         if let pid = rootPID {
             if rootViaHelper {
                 HelperClient.stopSynchronously()
