@@ -1,4 +1,4 @@
-//! Import a whole Surge/Clash profile as a local profile the user owns.
+//! Import a whole INI/YAML profile as a local profile the user owns.
 //!
 //! Nodes stay live: the source becomes a nodes-only `[Subscription]`. Policy groups
 //! and rules are copied once as ordinary local groups and rules, so the result
@@ -65,29 +65,29 @@ fn replace_general(lines: &mut Vec<String>, key: &str, value: &str) -> Result<()
 fn portable_settings(body: &str, yaml: Option<&serde_yaml::Value>, lines: &mut Vec<String>) -> Result<Vec<String>> {
     let mut hosts = Vec::new();
     if let Some(yaml) = yaml {
-        let map = yaml.as_mapping().ok_or_else(|| anyhow!("Clash profile must be a mapping"))?;
+        let map = yaml.as_mapping().ok_or_else(|| anyhow!("YAML profile must be a mapping"))?;
         // Device listeners/controller/UI stay local; all other active features
         // must either be translated below or explicitly rejected.
         for key in map.keys() {
-            let key = key.as_str().ok_or_else(|| anyhow!("Clash keys must be text"))?;
+            let key = key.as_str().ok_or_else(|| anyhow!("YAML keys must be text"))?;
             if !matches!(key, "proxies" | "proxy-groups" | "rules" | "rule-providers" | "dns" | "hosts" | "ipv6" | "log-level" |
                 "port" | "socks-port" | "mixed-port" | "redir-port" | "tproxy-port" | "allow-lan" | "bind-address" |
                 "external-controller" | "external-ui" | "secret" | "tun") {
-                bail!("Clash setting {key:?} cannot be converted without changing its behavior");
+                bail!("YAML setting {key:?} cannot be converted without changing its behavior");
             }
         }
         if let Some(ipv6) = yaml.get("ipv6") { replace_general(lines, "ipv6", if ipv6.as_bool().ok_or_else(|| anyhow!("ipv6 must be true or false"))? { "true" } else { "false" })?; }
         if let Some(level) = yaml.get("log-level").and_then(serde_yaml::Value::as_str) { replace_general(lines, "loglevel", if level == "warning" { "warn" } else { level })?; }
         if let Some(dns) = yaml.get("dns") {
-            let dns_map = dns.as_mapping().ok_or_else(|| anyhow!("Clash dns must be a mapping"))?;
+            let dns_map = dns.as_mapping().ok_or_else(|| anyhow!("YAML dns must be a mapping"))?;
             for key in dns_map.keys() {
                 let key = key.as_str().ok_or_else(|| anyhow!("DNS keys must be text"))?;
                 if !matches!(key, "enable" | "listen" | "ipv6" | "nameserver" | "fake-ip-filter" | "respect-rules") {
-                    bail!("Clash DNS setting {key:?} cannot be converted without changing its behavior");
+                    bail!("YAML DNS setting {key:?} cannot be converted without changing its behavior");
                 }
             }
             if dns.get("enable").and_then(serde_yaml::Value::as_bool) == Some(false) {
-                bail!("Clash dns.enable=false cannot be combined with Sluice's enhanced-mode DNS service");
+                bail!("YAML dns.enable=false cannot be combined with Sluice's enhanced-mode DNS service");
             }
             if let Some(values) = dns.get("nameserver") {
                 let values = values.as_sequence().ok_or_else(|| anyhow!("DNS nameserver must be a list"))?;
@@ -128,7 +128,7 @@ fn portable_settings(body: &str, yaml: Option<&serde_yaml::Value>, lines: &mut V
                 "tun-mtu" | "fake-ip-range" | "hijack-dns" | "tun-included-routes" | "tun-excluded-routes" |
                 "http-port" | "socks-port" | "allow-wifi-access" | "wifi-access-http-port" | "wifi-access-socks5-port" |
                 "external-controller-access" | "external-controller-tls") {
-                bail!("Surge General setting {key:?} cannot be converted without changing its behavior");
+                bail!("[General] setting {key:?} cannot be converted without changing its behavior");
             }
         }
     }
@@ -201,7 +201,7 @@ fn rebase_resources(body: &str, source: &str) -> Result<String> {
 }
 
 fn validate_group_members(body: &str, nodes: &HashSet<&str>) -> Result<()> {
-    let groups: Vec<(String, Vec<String>)> = if crate::clash::looks_like(body) {
+    let groups: Vec<(String, Vec<String>)> = if crate::yaml_nodes::looks_like(body) {
         let yaml: serde_yaml::Value = serde_yaml::from_str(body)?;
         let mut groups = Vec::new();
         if let Some(items) = yaml.get("proxy-groups") {
@@ -210,7 +210,7 @@ fn validate_group_members(body: &str, nodes: &HashSet<&str>) -> Result<()> {
                 for key in map.keys() {
                     let key = key.as_str().ok_or_else(|| anyhow!("group keys must be text"))?;
                     if !matches!(key, "name" | "type" | "proxies" | "url" | "interval" | "tolerance" | "policy-priority") {
-                        bail!("Clash group option {key:?} cannot be converted without changing its behavior");
+                        bail!("YAML group option {key:?} cannot be converted without changing its behavior");
                     }
                 }
                 let name = item.get("name").and_then(serde_yaml::Value::as_str).ok_or_else(|| anyhow!("group requires name"))?;
@@ -237,8 +237,8 @@ fn validate_group_members(body: &str, nodes: &HashSet<&str>) -> Result<()> {
     Ok(())
 }
 
-fn validate_clash_node_options(body: &str) -> Result<()> {
-    if !crate::clash::looks_like(body) { return Ok(()); }
+fn validate_yaml_node_options(body: &str) -> Result<()> {
+    if !crate::yaml_nodes::looks_like(body) { return Ok(()); }
     let yaml: serde_yaml::Value = serde_yaml::from_str(body)?;
     let nodes = yaml.get("proxies").and_then(serde_yaml::Value::as_sequence).ok_or_else(|| anyhow!("proxies must be a list"))?;
     for node in nodes {
@@ -257,12 +257,12 @@ fn validate_clash_node_options(body: &str) -> Result<()> {
             "trusttunnel" | "trust-tunnel" => &["username", "password", "sni", "servername", "skip-cert-verify", "http-version"],
             "masque" => &["username", "password", "sni", "servername", "skip-cert-verify", "http-version", "path", "mtu", "local-address", "ip", "ipv6", "client-cert", "client-key", "ca-cert"],
             "socks5" | "http" | "https" => &["username", "password", "tls", "sni", "servername", "skip-cert-verify"],
-            _ => bail!("unsupported Clash proxy type {kind:?}"),
+            _ => bail!("unsupported YAML proxy type {kind:?}"),
         };
         for key in node.as_mapping().ok_or_else(|| anyhow!("node must be a mapping"))?.keys() {
             let key = key.as_str().ok_or_else(|| anyhow!("node option keys must be text"))?;
             if !matches!(key, "name" | "type" | "server" | "port") && !specific.contains(&key) {
-                bail!("Clash node option {key:?} cannot be converted without changing its behavior; no partial profile was imported");
+                bail!("YAML node option {key:?} cannot be converted without changing its behavior; no partial profile was imported");
             }
         }
         for (name, allowed) in [
@@ -274,7 +274,7 @@ fn validate_clash_node_options(body: &str) -> Result<()> {
         ] {
             if let Some(options) = node.get(name) {
                 for key in options.as_mapping().ok_or_else(|| anyhow!("{name} must be a mapping"))?.keys() {
-                    if !key.as_str().is_some_and(|key| allowed.contains(&key)) { bail!("unsupported Clash node {name} option"); }
+                    if !key.as_str().is_some_and(|key| allowed.contains(&key)) { bail!("unsupported YAML node {name} option"); }
                 }
             }
         }
@@ -297,7 +297,7 @@ pub fn convert_named(body: &str, source: &str, local: &str, source_name: &str) -
         Config::parse(&body)?;
         return Ok(body);
     }
-    if !crate::clash::looks_like(&body) && body.lines().any(|line| {
+    if !crate::yaml_nodes::looks_like(&body) && body.lines().any(|line| {
         let line = line.trim(); line.starts_with('[') && line.ends_with(']')
     }) { reject_unimported_sections(&body)?; }
     if source.contains(['"', '\r', '\n']) { bail!("source address contains unsupported quotes or newlines"); }
@@ -305,7 +305,7 @@ pub fn convert_named(body: &str, source: &str, local: &str, source_name: &str) -
         || source_name.starts_with(['#', ';', '[', '@']) || source_name.starts_with("//") || matches!(source_name, "DIRECT" | "REJECT") {
         bail!("invalid subscription name");
     }
-    validate_clash_node_options(&body)?;
+    validate_yaml_node_options(&body)?;
     let (nodes, skipped, _) = crate::subscription::parse_with_metadata(&body, source);
     if !skipped.is_empty() { bail!("profile has {} unsupported node entry/entries; no partial profile was imported: {}", skipped.len(), skipped.join("; ")); }
     let node_names: HashSet<_> = nodes.iter().map(|(name, _)| name.as_str()).collect();
@@ -321,7 +321,7 @@ pub fn convert_named(body: &str, source: &str, local: &str, source_name: &str) -
     let owned = owned_names(&topology.groups, source_name);
     let group_ids: HashSet<_> = owned.values().cloned().collect();
     let own = |reference: &str| owned.get(reference).cloned().unwrap_or_else(|| reference.to_string());
-    let yaml: Option<serde_yaml::Value> = if crate::clash::looks_like(&body) { Some(serde_yaml::from_str(&body)?) } else { None };
+    let yaml: Option<serde_yaml::Value> = if crate::yaml_nodes::looks_like(&body) { Some(serde_yaml::from_str(&body)?) } else { None };
     let rules: Vec<String> = if let Some(yaml) = &yaml {
         yaml.get("rules").and_then(serde_yaml::Value::as_sequence).map(|items| items.iter().map(|v| {
             v.as_str().map(String::from).ok_or_else(|| anyhow!("each imported rule must be text"))
@@ -480,7 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn preserves_surge_dns_host_mitm_and_rewrites_in_whole_profile() {
+    fn preserves_ini_dns_host_mitm_and_rewrites_in_whole_profile() {
         let source = "[General]\ndns-server = 1.1.1.1\nipv6 = false\nhttp-port = 9999\n[Proxy]\nHK = trojan, hk.example, 443, password=fixture\n[Proxy Group]\nMain = select, HK, DIRECT\n[Host]\ninternal.example = 10.0.0.1\n[MITM]\nhostname = *.example.com\nca-p12 = Zml4dHVyZQ==\nh2 = true\n[URL Rewrite]\n^https://example.com/old https://example.com/new 302\n[Header Rewrite]\nhttp-request ^https://example.com/ header-add X-Test yes\n[Body Rewrite]\nhttp-response ^https://example.com/ old new\n[Map Local]\n^https://example.com/local data-type=text, data=fixture\n[Rule]\nFINAL,Main\n";
         let imported = convert(source, "https://example.test/config", BASE).unwrap();
         let cfg = Config::parse(&imported).unwrap();
@@ -497,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn preserves_clash_dns_hosts_and_rejects_untranslatable_active_features() {
+    fn preserves_yaml_dns_hosts_and_rejects_untranslatable_active_features() {
         let source = format!("{SOURCE}\nipv6: false\nlog-level: warning\nhosts:\n  internal.example: 10.0.0.1\ndns:\n  enable: true\n  nameserver: [1.1.1.1, 'https://dns.example/query']\n  fake-ip-filter: ['*.local']\n  respect-rules: true\n");
         let cfg = Config::parse(&convert(&source, "https://example.test/profile", BASE).unwrap()).unwrap();
         assert_eq!(cfg.general.dns_server, ["1.1.1.1"]);
@@ -530,7 +530,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_surge_sections_that_would_be_lost_on_import() {
+    fn rejects_ini_sections_that_would_be_lost_on_import() {
         let source = "[Proxy]\nP = trojan, host, 443, password=x\n[Rule]\nFINAL,P\n[Script]\ncron = type=cron,script-path=test.js\n";
         let error = convert(source, "https://example.test/profile", BASE).unwrap_err().to_string();
         assert!(error.contains("line 6: section [Script] is not converted"), "{error}");
@@ -600,7 +600,7 @@ mod tests {
     }
 
     #[test]
-    fn clash_network_conditions_import_as_protocol_matches() {
+    fn yaml_network_conditions_import_as_protocol_matches() {
         let source = SOURCE.replace("  - MATCH,Main", "  - AND,((NETWORK,udp),(DST-PORT,443)),REJECT\n  - MATCH,Main");
         let imported = convert(&source, "https://example.test/config", BASE).unwrap();
         assert!(imported.contains("AND,((NETWORK,udp),(DST-PORT,443)),REJECT"));

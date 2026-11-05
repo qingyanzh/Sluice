@@ -829,9 +829,9 @@ mod tests {
     }
 
     #[test]
-    fn http3_and_client_identity_survive_clash_import_and_native_roundtrip() {
+    fn http3_and_client_identity_survive_yaml_import_and_native_roundtrip() {
         let yaml = "proxies:\n - name: Masque\n   type: masque\n   server: example.test\n   port: 443\n   http-version: h3\n   local-address: auto\n   client-cert: client.pem\n   client-key: client.key\n   ca-cert: ca.pem\n";
-        let (nodes, skipped) = crate::clash::parse(yaml).unwrap();
+        let (nodes, skipped) = crate::yaml_nodes::parse(yaml).unwrap();
         assert!(skipped.is_empty());
         let line = nodes[0].1.to_line(&nodes[0].0);
         for field in ["http-version=h3", "local-address=auto", "client-cert=client.pem", "client-key=client.key", "ca-cert=ca.pem"] {

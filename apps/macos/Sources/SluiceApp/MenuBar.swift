@@ -58,24 +58,23 @@ func menuBarStatusItemWidth(mode: MenuBarDisplayMode, font: NSFont) -> CGFloat {
 }
 
 /// The five-bar geometry of the app icon, rendered in the system menu-bar tint.
+/// Sluice's mark for the menu bar: a trunk, a small gap, then two branches from one point,
+/// with the proportions of the app icon (Icon/make-icon.swift, small variant).
 struct SluiceMark: Shape {
     func path(in rect: CGRect) -> Path {
-        let bars: [(x: CGFloat, top: CGFloat, height: CGFloat)] = [
-            (0.000, 0.593, 0.250),
-            (0.214, 0.407, 0.593),
-            (0.436, 0.093, 0.807),
-            (0.657, 0.000, 0.593),
-            (0.871, 0.157, 0.250),
-        ]
-        var path = Path()
-        for bar in bars {
-            let frame = CGRect(x: rect.minX + rect.width * bar.x,
-                               y: rect.minY + rect.height * bar.top,
-                               width: rect.width * 0.129,
-                               height: rect.height * bar.height)
-            path.addRoundedRect(in: frame, cornerSize: CGSize(width: frame.width / 2, height: frame.width / 2))
-        }
-        return path
+        // App-icon units: line width, gap, trunk length and branch reach.
+        let line: CGFloat = 70, gap: CGFloat = 32, trunk: CGFloat = 170
+        let reach = CGSize(width: 176, height: 152)
+        let extent = CGSize(width: trunk + line + gap + reach.width + line, height: reach.height * 2 + line)
+        let scale = min(rect.width / extent.width, rect.height / extent.height)
+        let origin = CGPoint(x: rect.midX - extent.width * scale / 2 + line * scale / 2, y: rect.midY)
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: origin.x + x * scale, y: origin.y + y * scale) }
+        let split = trunk + line + gap
+        var strokes = Path()
+        strokes.move(to: p(0, 0)); strokes.addLine(to: p(trunk, 0))
+        strokes.move(to: p(split, 0)); strokes.addLine(to: p(split + reach.width, -reach.height))
+        strokes.move(to: p(split, 0)); strokes.addLine(to: p(split + reach.width, reach.height))
+        return strokes.strokedPath(StrokeStyle(lineWidth: line * scale, lineCap: .round, lineJoin: .round))
     }
 }
 
@@ -86,34 +85,14 @@ enum MenuBarLabel {
         mode.showsSpeed ? [upload, download] : []
     }
 
-    private static let statusIcon: NSImage? = {
-        guard let url = Bundle.main.url(forResource: "SluiceMenuBarIcon", withExtension: "png"),
-              let image = NSImage(contentsOf: url) else { return nil }
-        image.isTemplate = true
-        image.size = NSSize(width: 15, height: 15)
-        return image
-    }()
-
     static func image(layout: MenuBarLayout, upload: String, download: String,
                       modeMark: String, showsMode: Bool, dark: Bool, ink: NSColor) -> NSImage {
-        let icon = statusIcon
         return NSImage(size: layout.imageSize, flipped: false) { _ in
             if layout.mode.showsIcon {
                 let iconRect = NSRect(x: 1, y: 3, width: 15, height: 15)
-                if let icon {
-                    icon.draw(in: iconRect)
-                    if let context = NSGraphicsContext.current?.cgContext {
-                        context.setBlendMode(.sourceAtop)
-                        context.setFillColor(ink.cgColor)
-                        context.fill(iconRect)
-                        context.setBlendMode(.normal)
-                    }
-                } else {
-                    ink.setFill()
-                    let path = SluiceMark().path(in: iconRect).cgPath
-                    NSGraphicsContext.current?.cgContext.addPath(path)
-                    NSGraphicsContext.current?.cgContext.fillPath()
-                }
+                ink.setFill()
+                NSGraphicsContext.current?.cgContext.addPath(SluiceMark().path(in: iconRect).cgPath)
+                NSGraphicsContext.current?.cgContext.fillPath()
                 if showsMode {
                     let badge = NSRect(x: 14, y: 2, width: 8, height: 8)
                     (dark ? NSColor.white : NSColor.black).withAlphaComponent((dark ? 1 : 0.7) * ink.alphaComponent).setFill()
@@ -291,7 +270,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         }
     }
 
-    /// Same order as Surge's menu: main window; outbound mode; one row per policy group
+    /// Menu order: main window; outbound mode; one row per policy group
     /// (current choice on the right); network quality; busiest processes; takeover
     /// switches and the terminal proxy command; a features submenu; profiles and
     /// reload; quit. Takeover state is represented by the two proxy switches.
@@ -731,7 +710,7 @@ enum MenuPalette {
     static let direct = proxy
     static let latencyBackground = dynamic(0xD7D9DD, 0x666B73)
     static let latencyForeground = dynamic(0x50545C, 0xF3F4F6)
-    // Sampled from the supplied Surge status-menu screenshot (287 ms / 303 ms).
+    // Badge size and spacing, measured for two-digit and three-digit values (287 ms / 303 ms).
     // Keep these opaque badge fills stable across menu appearances.
     static let latencyGood = dynamic(0x5DD600, 0x5DD600)
     static let latencyMedium = dynamic(0xFFA100, 0xFFA100)

@@ -22,7 +22,7 @@ enum MenuModeBadge: String {
     }
 }
 
-/// Compact Surge-style latency badges. The entire value
+/// Compact INI-style latency badges. The entire value
 /// remains in the trailing column, including its background and padding.
 struct MenuLatencyBadge {
     static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)

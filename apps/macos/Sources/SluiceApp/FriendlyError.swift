@@ -35,7 +35,7 @@ struct FriendlyError: Equatable {
     private static let rules: [([String], String, String)] = [
         (["using stale cache", "using stale database cache"], "远程资源更新失败，已使用缓存", "当前先使用已下载的订阅或规则，内容可能不是最新。\n确认网络可以上网；如该地址需要代理，先启动已有配置，再到「订阅」中重试更新。具体下载失败原因见下方详情。"),
         (["no default route", "are you online?"], "网络尚未就绪，增强模式无法启动", "检查 Wi-Fi、网线或热点是否已连接，并用浏览器确认可以上网。\n切换网络或唤醒后，等待网络恢复再开启增强模式；仍失败时，到系统网络设置检查是否已获取 IP 地址和路由。"),
-        (["already used by", "another proxy app's tun"], "增强模式与其他代理的虚拟网卡冲突", "关闭 Surge、Clash 或其他 VPN 的增强模式，等待其虚拟网卡释放后重试。\n如需同时运行多个代理，请让其他代理保持普通模式，只由一个程序开启增强模式。"),
+        (["already used by", "another proxy app's tun"], "增强模式与其他代理的虚拟网卡冲突", "关闭其他代理或 VPN 软件的增强模式，等待其虚拟网卡释放后重试。\n如需同时运行多个代理，请让其他代理保持普通模式，只由一个程序开启增强模式。"),
         (["config file not found"], "找不到当前配置文件", "在「配置」中重新选择或导入配置，确认文件没有被移动或删除，再启动。"),
         (["core binary not found", "找不到 sluice 内核", "couldn't launch the core"], "无法启动 Sluice 内核", "重新安装完整的 Sluice.app，并从「应用程序」文件夹打开。\n若系统阻止运行，请在系统设置的「隐私与安全性」中查看提示；仍失败时导出诊断信息。"),
         (["缺少 api-listen", "add `api-listen", "没有 http-listen 或 socks5-listen"], "配置缺少必要的监听设置", "在「配置 · 文本」的 [General] 中设置 api-listen，并设置 http-listen 或 socks5-listen；保存并重新启动。"),

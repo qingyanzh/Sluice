@@ -442,7 +442,7 @@ final class Core: ObservableObject {
         IP-CIDR6,fe80::/10,DIRECT,no-resolve
         GEOIP,CN,DIRECT
         # Optional CN domains (downloads a remote rule set when enabled):
-        # RULE-SET,https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/ruleset/direct.txt,DIRECT
+        # RULE-SET,https://example.com/rules/direct.list,DIRECT
         FINAL,Proxy
         """
 
@@ -2388,7 +2388,7 @@ final class Core: ObservableObject {
         return name
     }
 
-    /// Adds a node from a share link or a Surge `[Proxy]` line; returns an error or nil.
+    /// Adds a node from a share link or a INI `[Proxy]` line; returns an error or nil.
     func addNode(_ input: String) async -> String? {
         var line = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty else { return "请先粘贴分享链接或代理行" }

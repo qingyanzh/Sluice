@@ -689,7 +689,7 @@
 "管理订阅…" = "Manage Subscriptions…";
 "管理配置…" = "Manage Profiles…";
 "类型" = "Type";
-"粘贴分享链接（ss、vmess、vless、trojan、hysteria2），或一行 Surge 风格的代理配置" = "Paste a share link (ss, vmess, vless, trojan, hysteria2), or one Surge-style proxy line";
+"粘贴分享链接（ss、vmess、vless、trojan、hysteria2），或一行代理配置（名称 = 协议, 服务器, 端口, 参数）" = "Paste a share link (ss, vmess, vless, trojan, hysteria2), or one proxy line (Name = protocol, server, port, options)";
 "精确域名" = "Exact Domain";
 "系统代理" = "System Proxy";
 "系统代理与增强模式共用辅助程序，首次批准后，切换模式无需重复输入管理员密码" = "System proxy and enhanced mode share one helper. After the first approval, switching modes needs no administrator password";
@@ -1232,7 +1232,7 @@
 "网络尚未就绪，增强模式无法启动" = "The network is not ready for enhanced mode";
 "检查 Wi-Fi、网线或热点是否已连接，并用浏览器确认可以上网。\n切换网络或唤醒后，等待网络恢复再开启增强模式；仍失败时，到系统网络设置检查是否已获取 IP 地址和路由。" = "Check your Wi-Fi, Ethernet or hotspot connection and confirm you can browse the web.\nAfter waking or switching networks, wait for the connection to recover before enabling enhanced mode. If it still fails, check that the network has an IP address and a route in System Settings.";
 "增强模式与其他代理的虚拟网卡冲突" = "Enhanced mode conflicts with another proxy tunnel";
-"关闭 Surge、Clash 或其他 VPN 的增强模式，等待其虚拟网卡释放后重试。\n如需同时运行多个代理，请让其他代理保持普通模式，只由一个程序开启增强模式。" = "Disable enhanced mode in Surge, Clash or another VPN, wait for its virtual interface to close, then try again.\nIf you run multiple proxies, keep the others in normal mode and enable enhanced mode in only one app.";
+"关闭其他代理或 VPN 软件的增强模式，等待其虚拟网卡释放后重试。\n如需同时运行多个代理，请让其他代理保持普通模式，只由一个程序开启增强模式。" = "Disable enhanced mode in other proxy or VPN apps, wait for its virtual interface to close, then try again.\nIf you run multiple proxies, keep the others in normal mode and enable enhanced mode in only one app.";
 "找不到当前配置文件" = "The current configuration file could not be found";
 "在「配置」中重新选择或导入配置，确认文件没有被移动或删除，再启动。" = "Select or import a configuration again in Configuration. Check that the file has not been moved or deleted, then start again.";
 "无法启动 Sluice 内核" = "The Sluice core could not be started";

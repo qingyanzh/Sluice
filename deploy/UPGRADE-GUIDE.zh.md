@@ -40,7 +40,7 @@
 
 - 线上站点：`https://sluice.top`，部署在一台香港 Ubuntu 服务器上，已经在运行旧版本（网站 + 账户服务 + 网关 + Caddy）。
 - 本次要上线提交 `5b7e485`（GitHub 私有仓库 `qingyanzh/Sluice` 的 `main` 分支），新增：
-  - 授权与付费：14 天试用、年费方案（1 台 ¥60 / 2 台 ¥90 / 3 台 ¥120）、设备名额、Ed25519 签名的授权令牌、反激活
+  - 授权与付费：14 天试用、年费方案（1 台 ¥60 / 2 台 ¥100 / 3 台 ¥120）、设备名额、Ed25519 签名的授权令牌、反激活
   - 订单与管理后台（`/admin.html`，以及 `/api/v1/admin/*`）
   - 按 IP 限制验证码发送次数，可选 Cloudflare Turnstile 人机验证
   - 应用更新源改为 `https://sluice.top/downloads/appcast.xml`
@@ -186,7 +186,7 @@ sudo journalctl -u sluice-account -n 50 --no-pager
 ```bash
 curl -fsS https://sluice.top/healthz                    # ok
 curl -fsS https://sluice.top/api/v1/health              # {"ok":true}
-curl -fsS https://sluice.top/api/v1/plans               # 三个方案：6000 / 9000 / 12000（单位：分），trial_days 14
+curl -fsS https://sluice.top/api/v1/plans               # 三个方案：6000 / 10000 / 12000（单位：分），trial_days 14
 curl -fsS https://sluice.top/api/v1/config              # turnstile_site_key 为 null 或你设置的值
 curl -fsS https://sluice.top/api/v1/license/public-key  # {"alg":"Ed25519","key":"..."}
 curl -fsSI https://sluice.top/pricing.html | head -1    # 200

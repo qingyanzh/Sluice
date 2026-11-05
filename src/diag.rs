@@ -303,7 +303,7 @@ fn private_host(host: &str) -> String {
 
 fn proxy_servers(text: &str) -> Vec<String> {
     static RE: OnceLock<Regex> = OnceLock::new();
-    // Surge lines and Clash/JSON server fields, even in incomplete configs.
+    // INI lines and YAML/JSON server fields, even in incomplete configs.
     let re = RE.get_or_init(|| Regex::new(
         r#"(?im)^\s*[^\n=]+?=\s*(?:ss|trojan|vmess|vless|hysteria2|hy2|anytls)\s*,\s*([^,\s]+)|["']?\bserver["']?\s*:\s*["']?([^\s,"'}]+)"#
     ).unwrap());
@@ -636,7 +636,7 @@ mod tests {
     fn subscription_urls() {
         let cases = [
             ("policy-path=https://sub.example.com/api/v1/client/subscribe?token=abcdef123456", "abcdef123456"),
-            ("policy-path=https://sub.example.com/link/AbC9xYz8QwE7?clash=1", "AbC9xYz8QwE7"),
+            ("policy-path=https://sub.example.com/link/AbC9xYz8QwE7?format=yaml", "AbC9xYz8QwE7"),
             ("fetching https://user:pw123@sub.example.com/s/xyz", "pw123"),
             ("GET https://sub.example.com/sub/8f3e2a1b9c7d6e5f", "8f3e2a1b9c7d6e5f"),
             ("url=https://example.com/s#frag-token", "frag-token"),
@@ -653,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn clash_yaml_and_json() {
+    fn yaml_yaml_and_json() {
         let yaml = format!(
             "proxies:\n  - {{name: a, type: ss, server: 1.2.3.4, port: 1, cipher: aes-128-gcm, password: yamlpw}}\n  - name: b\n    type: vless\n    uuid: {UUID}\n    reality-opts:\n      public-key: pkvalue\n      short-id: sid9\n    auth-str: authval\n"
         );

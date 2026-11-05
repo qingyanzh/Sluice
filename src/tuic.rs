@@ -397,7 +397,7 @@ mod tests {
             let (_, crate::config::ProxyDef::Tuic(imported)) = crate::subscription::parse_link(&link).unwrap() else { panic!() };
             assert_eq!(imported.congestion, node.congestion);
             let yaml = format!("proxies:\n - name: T\n   type: tuic\n   server: tuic.example\n   port: 443\n   uuid: 01010101-0101-0101-0101-010101010101\n   password: secret\n   congestion-controller: {name}\n");
-            let (nodes, skipped) = crate::clash::parse(&yaml).unwrap();
+            let (nodes, skipped) = crate::yaml_nodes::parse(&yaml).unwrap();
             assert!(skipped.is_empty());
             let crate::config::ProxyDef::Tuic(imported) = &nodes[0].1 else { panic!() };
             assert_eq!(imported.congestion, node.congestion);

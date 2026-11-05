@@ -53,7 +53,7 @@ enum Pane: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Sidebar sections, Surge-style: an untitled top group, then titled groups.
+    /// Sidebar sections, INI-style: an untitled top group, then titled groups.
     static let sections: [(String?, [Pane])] = [
         (nil, [.activity]),
         ("代理", [.requests, .policy, .subscriptions, .nodes, .rule]),
@@ -65,7 +65,7 @@ enum Pane: String, CaseIterable, Identifiable {
     static let ordered: [Pane] = sections.flatMap(\.1) + [pinned]
 }
 
-/// Outbound modes, in the order Surge shows them.
+/// Outbound modes, in display order.
 enum OutboundMode: String, CaseIterable, Identifiable {
     case direct, global, rule
     var id: String { rawValue }
@@ -413,7 +413,7 @@ struct StatusBadge: View {
     }
 }
 
-/// Toolbar capsule with a status dot, like Surge's System Proxy / Enhanced Mode buttons.
+/// Toolbar capsule with a status dot, for the System Proxy / Enhanced Mode buttons.
 struct TogglePill: View {
     let title: String
     var icon = "circle"
@@ -895,7 +895,7 @@ struct SecondaryCapsuleStyle: ButtonStyle {
     }
 }
 
-/// Big pane title with optional trailing controls, as at the top of every Surge pane.
+/// Big pane title with optional trailing controls, at the top of every pane.
 struct PaneHeader<Trailing: View>: View {
     let title: String
     var subtitle: String?
@@ -2259,7 +2259,7 @@ struct RuleView: View {
     }
 }
 
-/// Offline rule matching for the common Surge rule types, used while the core is stopped.
+/// Offline rule matching for the common rule types, used while the core is stopped.
 /// Types it can't judge without the core (GEOIP, PROCESS-NAME, …) are skipped.
 enum RuleMatcher {
     static func match(_ target: String, in rules: [RuleRow]) -> RuleRow? {

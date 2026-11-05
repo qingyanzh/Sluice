@@ -240,6 +240,7 @@ fn site_dir() -> std::path::PathBuf {
     std::fs::create_dir_all(dir.join("downloads")).unwrap();
     std::fs::write(dir.join("index.html"), "<h1>home</h1>").unwrap();
     std::fs::write(dir.join("downloads/Sluice.dmg"), "dmg").unwrap();
+    std::fs::write(dir.join("downloads/appcast.xml"), "<rss/>").unwrap();
     dir
 }
 
@@ -259,7 +260,12 @@ async fn gateway_serves_the_site_and_proxies_the_api() {
         assert!(home.headers().contains_key(h), "{h}");
     }
     assert_eq!(home.text().await.unwrap(), "<h1>home</h1>");
-    assert_eq!(client.get(format!("http://{gw}/downloads/Sluice.dmg")).send().await.unwrap().text().await.unwrap(), "dmg");
+    let dmg = client.get(format!("http://{gw}/downloads/Sluice.dmg")).send().await.unwrap();
+    assert_eq!(dmg.headers()["cache-control"], "public, max-age=86400");
+    assert_eq!(dmg.text().await.unwrap(), "dmg");
+    // The update feed must not be cached, or new releases reach people a day late.
+    let feed = client.get(format!("http://{gw}/downloads/appcast.xml")).send().await.unwrap();
+    assert_eq!(feed.headers()["cache-control"], "no-cache");
 
     // A full sign-up and sign-in through the gateway; the session cookie comes back.
     let health = client.get(format!("http://{gw}/api/v1/health")).send().await.unwrap();
@@ -401,13 +407,13 @@ async fn orders_paid_by_an_admin_extend_the_license_and_refunds_take_it_back() {
     let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
 
     let plans = call(&s, "GET", "/v1/plans", None, None, "en").await.json;
-    assert_eq!(plans["plans"].as_array().unwrap().iter().map(|p| p["amount"].as_i64().unwrap()).collect::<Vec<_>>(), vec![6000, 9000, 12000]);
+    assert_eq!(plans["plans"].as_array().unwrap().iter().map(|p| p["amount"].as_i64().unwrap()).collect::<Vec<_>>(), vec![6000, 10000, 12000]);
     assert_eq!(plans["trial_days"], 14);
 
     assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 4 })), Some(&user), "en").await.json["error"], "seats_invalid");
     let order = call(&s, "POST", "/v1/orders", Some(json!({ "seats": 2 })), Some(&user), "en").await;
     assert_eq!(order.status, StatusCode::CREATED);
-    assert_eq!((order.json["order"]["amount"].as_i64(), order.json["order"]["status"].as_str()), (Some(9000), Some("pending")));
+    assert_eq!((order.json["order"]["amount"].as_i64(), order.json["order"]["status"].as_str()), (Some(10000), Some("pending")));
     let id = order.json["order"]["id"].as_str().unwrap().to_string();
 
     // Users can't reach the admin API.
@@ -429,7 +435,7 @@ async fn orders_paid_by_an_admin_extend_the_license_and_refunds_take_it_back() {
     assert_eq!(after.json["days_left"], 730);
 
     let stats = get(&s, "/v1/admin/stats", &admin).await.json;
-    assert_eq!((stats["paid_active"].as_i64(), stats["revenue_total"].as_i64(), stats["accounts"].as_i64()), (Some(1), Some(18000), Some(2)));
+    assert_eq!((stats["paid_active"].as_i64(), stats["revenue_total"].as_i64(), stats["accounts"].as_i64()), (Some(1), Some(20000), Some(2)));
 
     let refunded = call(&s, "POST", &format!("/v1/admin/orders/{renew}/refund"), Some(json!({ "note": "asked" })), Some(&admin), "en").await;
     assert_eq!(refunded.json["days_left"], 365);
@@ -551,6 +557,13 @@ async fn one_trial_per_mac_and_admin_tools() {
     assert!(res.headers()[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/csv"));
     let csv = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
     assert!(csv.contains(&id) && csv.contains("\"120.00\""));
+
+    let recorded = call(&s, "POST", "/v1/admin/accounts/first@example.com/orders", Some(json!({ "seats": 2, "method": "bank", "note": "transfer 42" })), Some(&admin), "en").await;
+    assert_eq!(recorded.status, StatusCode::CREATED, "{}", recorded.json);
+    assert_eq!((recorded.json["license"]["kind"].as_str(), recorded.json["license"]["seats"].as_i64()), (Some("paid"), Some(2)));
+    let theirs = get(&s, "/v1/admin/accounts/first@example.com", &admin).await.json;
+    assert_eq!(theirs["orders"][0]["status"], "paid");
+    assert_eq!(get(&s, "/v1/admin/audit", &admin).await.json["entries"][0]["action"], "order.record");
 
     assert_eq!(call(&s, "DELETE", "/v1/admin/accounts/second@example.com/sessions", None, Some(&admin), "en").await.status, StatusCode::NO_CONTENT);
     assert_eq!(get(&s, "/v1/account", &user).await.status, StatusCode::UNAUTHORIZED);

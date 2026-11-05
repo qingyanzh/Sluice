@@ -546,14 +546,14 @@ pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, Pro
     };
     let decoded;
     let text = text.trim_start_matches('\u{feff}');
-    let text = if text.contains("://") || text.contains(',') || crate::clash::looks_like(text) || text.trim_start().starts_with("#!MANAGED-CONFIG") || text.lines().any(|l| l.trim().eq_ignore_ascii_case("[Proxy]")) {
+    let text = if text.contains("://") || text.contains(',') || crate::yaml_nodes::looks_like(text) || text.trim_start().starts_with("#!MANAGED-CONFIG") || text.lines().any(|l| l.trim().eq_ignore_ascii_case("[Proxy]")) {
         text
     } else {
         decoded = b64_str(text).unwrap_or_default();
         &decoded
     };
-    if crate::clash::looks_like(text) {
-        return crate::clash::parse_with_metadata(text, local_source).unwrap_or_else(|e| (Vec::new(), vec![format!("{e:#}")], Vec::new()));
+    if crate::yaml_nodes::looks_like(text) {
+        return crate::yaml_nodes::parse_with_metadata(text, local_source).unwrap_or_else(|e| (Vec::new(), vec![format!("{e:#}")], Vec::new()));
     }
     let profile = text.starts_with("#!MANAGED-CONFIG") || text.lines().any(|l| l.trim().eq_ignore_ascii_case("[Proxy]"));
     let mut in_proxy = !profile;
@@ -597,11 +597,11 @@ fn validate_download(text: &str, source: &str) -> Result<()> {
     let (nodes, skipped, notices) = parse_with_metadata(text, source);
     if !nodes.is_empty() || !notices.is_empty() { return Ok(()); }
     let decoded = b64_str(text);
-    let content = decoded.as_deref().filter(|_| !text.contains(',') && !text.contains("://") && !crate::clash::looks_like(text)).unwrap_or(text);
+    let content = decoded.as_deref().filter(|_| !text.contains(',') && !text.contains("://") && !crate::yaml_nodes::looks_like(text)).unwrap_or(text);
     if content.lines().all(|line| { let line = line.trim(); line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") }) {
         return Ok(());
     }
-    if crate::clash::looks_like(content) {
+    if crate::yaml_nodes::looks_like(content) {
         if serde_yaml::from_str::<serde_yaml::Value>(content).ok().and_then(|v| v.get("proxies").and_then(serde_yaml::Value::as_sequence).map(Vec::is_empty)) == Some(true) {
             return Ok(());
         }
@@ -830,9 +830,9 @@ mod tests {
         assert_eq!(cfg.general.http_listen.as_deref(), Some("127.0.0.1:12345"));
         assert_eq!(cfg.rules[0].policy, "DIRECT");
         crate::router::Router::new(&cfg).unwrap();
-        let surge = "[General]\nhttp-listen=0.0.0.0:9999\n[Proxy Group]\nAuto = fallback, HK, JP, url=http://127.0.0.1/\nMain = select, Auto, DIRECT\n[Rule]\nFINAL,REJECT\n";
+        let ini = "[General]\nhttp-listen=0.0.0.0:9999\n[Proxy Group]\nAuto = fallback, HK, JP, url=http://127.0.0.1/\nMain = select, Auto, DIRECT\n[Rule]\nFINAL,REJECT\n";
         register_nodes(&mut cfg, "Other", &nodes).unwrap();
-        import_groups(&mut cfg, "Other", &STANDARD.encode(surge)).unwrap();
+        import_groups(&mut cfg, "Other", &STANDARD.encode(ini)).unwrap();
         assert_eq!(cfg.groups[3].name, "@Other/group/Main");
         assert_eq!(cfg.groups[3].options, ["@Other/group/Auto", "DIRECT"]);
         crate::router::Router::new(&cfg).unwrap();
@@ -966,18 +966,18 @@ mod tests {
 
     #[test]
     fn notices_are_metadata_in_every_subscription_format() {
-        let mut surge = String::from("[Proxy]\n");
+        let mut ini = String::from("[Proxy]\n");
         let mut yaml = String::from("proxies:\n");
         let mut links = String::new();
         let mut vmess = String::new();
         for (name, server, port) in pseudo_nodes().into_iter().chain([("🇭🇰 Hong Kong丨01", "hk.example.com", 443)]) {
-            surge.push_str(&format!("{name} = trojan, {server}, {port}, password=p\n"));
+            ini.push_str(&format!("{name} = trojan, {server}, {port}, password=p\n"));
             yaml.push_str(&format!("- {{name: '{name}', type: trojan, server: {server}, port: {port}, password: p}}\n"));
             links.push_str(&format!("trojan://p@{server}:{port}#{name}\n"));
             let json = serde_json::json!({"ps":name, "add":server, "port":port, "id":"test"});
             vmess.push_str(&format!("vmess://{}\n", STANDARD.encode(json.to_string())));
         }
-        for body in [surge, yaml, links, vmess] {
+        for body in [ini, yaml, links, vmess] {
             for body in [body.clone(), STANDARD.encode(&body)] {
                 let (nodes, skipped, notices) = parse_with_metadata(&body, "https://airport.example/sub");
                 assert!(skipped.is_empty(), "{skipped:?}");
@@ -989,7 +989,7 @@ mod tests {
 
     #[test]
     fn local_subscriptions_keep_loopback_nodes() {
-        let mut surge = String::from("[Proxy]\n");
+        let mut ini = String::from("[Proxy]\n");
         let mut yaml = String::from("proxies:\n");
         let mut links = String::new();
         let real = ["AnyTLS-A", "AnyTLS-B", "IPv4", "IPv6", "Localhost"];
@@ -997,16 +997,16 @@ mod tests {
             (real[0], "127.0.0.1", 19460), (real[1], "127.0.0.1", 19461),
             (real[2], "127.42.0.2", 19460), (real[3], "::1", 19460), (real[4], "localhost", 19460),
         ]) {
-            surge.push_str(&format!("{name} = anytls, {server}, {port}, password=p\n"));
+            ini.push_str(&format!("{name} = anytls, {server}, {port}, password=p\n"));
             yaml.push_str(&format!("- {{name: '{name}', type: anytls, server: '{server}', port: {port}, password: p}}\n"));
             let host = if server.contains(':') { format!("[{server}]") } else { server.into() };
             links.push_str(&format!("anytls://p@{host}:{port}#{name}\n"));
         }
         let expected: Vec<_> = NOTICES.iter().copied().filter(|n| *n != "Placeholder").collect();
-        let lines = surge.strip_prefix("[Proxy]\n").unwrap().to_string();
-        for body in [yaml, links, surge, lines] {
+        let lines = ini.strip_prefix("[Proxy]\n").unwrap().to_string();
+        for body in [yaml, links, ini, lines] {
             for body in [body.clone(), STANDARD.encode(body)] {
-                for source in ["http://127.0.0.1:16580/clash", "http://127.42.0.2/sub", "http://[::1]/sub", "http://LOCALHOST./sub", "/tmp/nodes", "./nodes.yaml", "file:///tmp/nodes"] {
+                for source in ["http://127.0.0.1:16580/yaml", "http://127.42.0.2/sub", "http://[::1]/sub", "http://LOCALHOST./sub", "/tmp/nodes", "./nodes.yaml", "file:///tmp/nodes"] {
                     let (nodes, skipped, notices) = parse_with_metadata(&body, source);
                     assert!(skipped.is_empty(), "{source}: {skipped:?}");
                     assert_eq!(nodes.iter().map(|n| n.0.as_str()).collect::<Vec<_>>(), real, "{source}");
@@ -1059,10 +1059,10 @@ mod tests {
     #[test]
     fn expansion_log_redacts_subscription_secrets() {
         let message = expansion_summary("Subscription", 30,
-            "https://user:secret@host/api/v1/client/subscribe?token=private-token&format=clash", "");
+            "https://user:secret@host/api/v1/client/subscribe?token=private-token&format=yaml", "");
         assert!(message.starts_with("group Subscription: 30 nodes from https://"));
         assert!(message.contains("/api/v1/client/subscribe?[REDACTED]"));
-        for secret in ["user", "secret", "private-token", "format=clash"] {
+        for secret in ["user", "secret", "private-token", "format=yaml"] {
             assert!(!message.contains(secret), "{message}");
         }
     }
@@ -1103,7 +1103,7 @@ mod tests {
     }
 
     #[test]
-    fn surge_managed_profile_extracts_only_proxies() {
+    fn ini_managed_profile_extracts_only_proxies() {
         let body = "[General]\nhttp-listen = 8080\n[Proxy]\n# comment\n; comment\n// comment\n\nDIRECT = direct\nREJECT = reject\nBad = future-protocol, h, 443\nHK = trojan, h, 443, password=p\nJP = ss, h, 8388, encrypt-method=aes-128-gcm, password=p\n[Proxy Group]\nAuto = select, HK, JP\n[Rule]\nFINAL,Auto\n";
         for prefix in ["", "#!MANAGED-CONFIG https://example.invalid/sub interval=86400\n"] {
             let text = format!("{prefix}{body}");
@@ -1305,11 +1305,11 @@ mod tests {
             assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
         }
         let yaml = "proxies:\n  - {name: YAML, type: trojan, server: h, port: 443, password: p}\n";
-        assert_eq!(format!("{:?}", parse(yaml)), format!("{:?}", crate::clash::parse(yaml).unwrap()));
+        assert_eq!(format!("{:?}", parse(yaml)), format!("{:?}", crate::yaml_nodes::parse(yaml).unwrap()));
         let (nodes, skipped) = parse("proxies: [");
         assert!(nodes.is_empty());
         assert_eq!(skipped.len(), 1);
-        assert!(skipped[0].contains("Clash YAML"));
+        assert!(skipped[0].contains("YAML"));
         assert!(parse("").0.is_empty());
     }
 

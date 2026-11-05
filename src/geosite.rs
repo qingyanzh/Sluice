@@ -102,7 +102,7 @@ fn add_domain(data: &mut SetData, bytes: &[u8], filters: &[&str]) -> Result<()> 
             _ => {}
         }
     }
-    // Attribute matching follows Mihomo: all named attribute keys must exist.
+    // Attribute matching follows the common geosite convention: all named attribute keys must exist.
     if !filters.iter().all(|filter| attrs.iter().any(|a| a == filter)) { return Ok(()); }
     if value.is_empty() { bail!("empty geosite.dat domain"); }
     match kind {

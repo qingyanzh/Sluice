@@ -18,7 +18,7 @@ final class ProblemNoticeTests: XCTestCase {
         let cases: [(String, String, String)] = [
             ("download failed after 3 attempt(s): TLS handshake with download server timed out", "订阅或规则下载超时", "已有可用配置"),
             ("resolve download server: failed to lookup address information", "无法解析服务器地址", "DNS"),
-            ("198.18.0.1 is already used by utun6, probably another proxy app's TUN (Surge, Clash...)", "增强模式与其他代理的虚拟网卡冲突", "Surge"),
+            ("198.18.0.1 is already used by utun6, probably another proxy app's TUN", "增强模式与其他代理的虚拟网卡冲突", "VPN 软件"),
             ("兼容辅助程序安装未完成或仍不可用", "代理辅助程序尚不可用", "登录项与扩展"),
             ("端口 6252 已被 Example(123) 占用", "端口已被其他程序占用", "监听端口"),
             ("Config file not found: /tmp/missing.conf", "找不到当前配置文件", "重新选择"),
