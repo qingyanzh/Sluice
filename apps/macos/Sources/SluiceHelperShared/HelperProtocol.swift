@@ -13,6 +13,8 @@ import Foundation
     /// Only loopback listeners and bounded ports are accepted by the helper.
     func setSystemProxy(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int,
                         reply: @escaping (_ error: String?) -> Void)
+    /// Restores only the helper's recorded proxy changes, independent of core lifetime.
+    func restoreSystemProxy(reply: @escaping (_ error: String?) -> Void)
     /// PID of the running core, or 0.
     func status(reply: @escaping (_ pid: Int32) -> Void)
 }
@@ -20,7 +22,7 @@ import Foundation
 public enum SluiceHelperInfo {
     public static let machService = "dev.sluice.Sluice.helper"
     public static let plistName = "dev.sluice.Sluice.helper.plist"
-    public static let version = "4"
+    public static let version = "5"
     public static let logPath = "/Library/Logs/Sluice/core.log"
 
     public static func pinnedRequirement(_ hash: String) -> String? {

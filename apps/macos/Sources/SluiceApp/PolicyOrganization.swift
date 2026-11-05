@@ -123,6 +123,7 @@ struct PolicyOrganization {
             guard let group = byName[name] else { return [name] }
             let visited = seen.union([name])
             if group.type == "load-balance" { return [name, "按连接分配"] }
+            if group.type == "smart" { return [name, "按目标站点智能选择"] }
             if group.type == "relay" {
                 return [name] + group.options.flatMap { walk($0.name, seen: visited) }
             }
@@ -163,6 +164,8 @@ struct PolicyOrganization {
         copy.url = group.url ?? ""
         copy.interval = group.interval.map(String.init) ?? ""
         if let tolerance = group.tolerance { copy.parameters.append("tolerance=\(tolerance)") }
+        copy.parameters += group.parameters ?? []
+        if copy.isSubnet { copy.members = [] }
         return copy
     }
 }
@@ -224,6 +227,7 @@ enum PolicyChanges {
     static func upsert(_ group: StructuredConfig.Group, originalName: String?, usage: PolicyGroupUse,
                        in text: String, knownGroups: [PolicyGroup]) throws -> String {
         try validateName(group.name)
+        if let failure = group.strategyValidationError { throw APIError(message: failure) }
         var document = StructuredConfig(text)
         let original = originalName.flatMap { name in document.groups.first { $0.value.name == name } }
         if originalName != nil && original == nil { throw APIError(message: "原策略组已被删除，请刷新后重试") }
@@ -259,7 +263,7 @@ enum PolicyChanges {
     private static func renameReferences(from old: String, to new: String, in document: inout StructuredConfig, except skipped: Int?) {
         for entry in document.groups where entry.id != skipped {
             var value = entry.value
-            value.members = value.members.map { $0 == old ? new : $0 }
+            value.renamePolicy(from: old, to: new)
             if value != entry.value { document.setGroup(value, at: entry.id) }
         }
         for entry in document.rules where entry.value.policy == old {
@@ -273,7 +277,7 @@ enum PolicyChanges {
     private static func rejectCycles(from root: String, in document: StructuredConfig, knownGroups: [PolicyGroup], removed: String?) throws {
         var members = Dictionary(knownGroups.map { ($0.group, $0.options.map(\.name)) }, uniquingKeysWith: { first, _ in first })
         if let removed { members.removeValue(forKey: removed) }
-        for entry in document.groups { members[entry.value.name] = entry.value.members }
+        for entry in document.groups { members[entry.value.name] = entry.value.referencedPolicies }
 
         var visiting: Set<String> = []
         var finished: Set<String> = []

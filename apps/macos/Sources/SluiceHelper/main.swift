@@ -45,13 +45,26 @@ func executablePath(of pid: pid_t) -> String? {
 
 // MARK: daemon
 
-final class CoreRunner: NSObject, SluiceHelperProtocol {
+final class CoreRunner: NSObject {
     private let queue = DispatchQueue(label: "core")
     private let proxyQueue = DispatchQueue(label: "system-proxy")
+    private lazy var proxyLease = ProxyLease(watch: { [unowned self] pid, onExit in
+        guard let watch = ProcessWatch(pid: pid, queue: self.proxyQueue, onExit: onExit) else { return nil }
+        return { watch.cancel() }
+    }, restore: {
+        try HelperSystemProxy.restore()
+    }, schedule: { [unowned self] delay, action in
+        self.proxyQueue.asyncAfter(deadline: .now() + delay, execute: action)
+    }, report: log)
     private var process: Process?
     private var appWatch: ProcessWatch?
     private var owner: UUID?
     private var stopReplies: [(String?) -> Void] = []
+
+    override init() {
+        super.init()
+        proxyQueue.async { self.proxyLease.recoverOrphanedState() }
+    }
 
     func hello(reply: @escaping (String, Int32) -> Void) {
         reply(SluiceHelperInfo.version, Int32(bitPattern: getuid()))
@@ -61,12 +74,23 @@ final class CoreRunner: NSObject, SluiceHelperProtocol {
         queue.async { reply(self.process.flatMap { $0.isRunning ? $0.processIdentifier : nil } ?? 0) }
     }
 
-    func setSystemProxy(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int,
-                        reply: @escaping (String?) -> Void) {
+    func setSystemProxyOwned(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int,
+                             owner: UUID, pid: Int32, reply: @escaping (String?) -> Void) {
         proxyQueue.async {
             do {
-                try HelperSystemProxy.apply(enabled: enabled, httpHost: httpHost, httpPort: httpPort,
-                                            socksHost: socksHost, socksPort: socksPort)
+                try self.proxyLease.change(enabled: enabled, owner: owner, pid: pid) {
+                    try HelperSystemProxy.apply(enabled: enabled, httpHost: httpHost, httpPort: httpPort,
+                                                socksHost: socksHost, socksPort: socksPort)
+                }
+                reply(nil)
+            } catch { reply(error.localizedDescription) }
+        }
+    }
+
+    func restoreSystemProxy(reply: @escaping (String?) -> Void) {
+        proxyQueue.async {
+            do {
+                try self.proxyLease.restoreExplicitly()
                 reply(nil)
             } catch { reply(error.localizedDescription) }
         }
@@ -139,6 +163,7 @@ final class CoreRunner: NSObject, SluiceHelperProtocol {
     }
 
     func connectionEnded(_ id: UUID) {
+        proxyQueue.async { self.proxyLease.connectionEnded(id) }
         queue.async {
             guard self.owner == id else { return }
             log("owner connection invalidated; stopping the core")
@@ -189,10 +214,12 @@ final class ClientSession: NSObject, SluiceHelperProtocol {
     func hello(reply: @escaping (String, Int32) -> Void) { runner.hello(reply: reply) }
     func status(reply: @escaping (Int32) -> Void) { runner.status(reply: reply) }
     func stop(reply: @escaping (String?) -> Void) { runner.stop(reply: reply) }
+    func restoreSystemProxy(reply: @escaping (String?) -> Void) { runner.restoreSystemProxy(reply: reply) }
     func setSystemProxy(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int,
                         reply: @escaping (String?) -> Void) {
-        runner.setSystemProxy(enabled: enabled, httpHost: httpHost, httpPort: httpPort,
-                              socksHost: socksHost, socksPort: socksPort, reply: reply)
+        runner.setSystemProxyOwned(enabled: enabled, httpHost: httpHost, httpPort: httpPort,
+                                   socksHost: socksHost, socksPort: socksPort,
+                                   owner: id, pid: pid, reply: reply)
     }
     func start(config: String, appPID: Int32, reply: @escaping (Int32, String, String?) -> Void) {
         // CLI can explicitly watch a separate test process; normal apps own the XPC lease.

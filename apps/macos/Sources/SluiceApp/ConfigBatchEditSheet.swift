@@ -49,6 +49,7 @@ struct ConfigBatchEditSheet: View {
                                 Text("自动测速").tag("url-test")
                                 Text("故障转移").tag("fallback")
                                 Text("负载均衡").tag("load-balance")
+                                Text("智能策略").tag("smart")
                             }.labelsHidden()
                         }
                         field("修改测速地址", enabled: $changeURL) {

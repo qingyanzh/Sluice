@@ -1,0 +1,380 @@
+//! Adaptive policy quality and a read-only snapshot of the outgoing network.
+use std::{collections::HashMap, io, net::IpAddr, pin::Pin, sync::{Arc, Mutex}, task::{Context, Poll}, time::{Duration, Instant}};
+use anyhow::{bail, Result};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use crate::util::{BoxStream, Target};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NetworkEnvironment {
+    pub interface: String,
+    pub kind: String,
+    pub ssid: Option<String>,
+    pub bssid: Option<String>,
+    pub router: Option<IpAddr>,
+    pub addresses: Vec<IpAddr>,
+}
+
+pub fn validate_condition(condition: &str) -> Result<()> {
+    if condition.is_empty() { bail!("empty subnet condition"); }
+    if let Some((prefix, value)) = condition.split_once(':') {
+        if value.is_empty() { bail!("empty subnet condition value"); }
+        match prefix.to_ascii_uppercase().as_str() {
+            "SSID" | "BSSID" => {},
+            "ROUTER" => { value.parse::<IpAddr>().map_err(|_| anyhow::anyhow!("ROUTER requires an IP address"))?; },
+            "IP-CIDR" => { value.parse::<ipnet::IpNet>().map_err(|_| anyhow::anyhow!("IP-CIDR requires a network range"))?; },
+            "TYPE" if matches!(value.to_ascii_uppercase().as_str(), "WIFI" | "WIRED" | "CELLULAR") => {},
+            _ => bail!("unsupported subnet condition {prefix:?}; use SSID, BSSID, ROUTER, TYPE or IP-CIDR"),
+        }
+    } else if condition.contains('=') || matches!(condition.to_ascii_lowercase().as_str(), "url" | "interval" | "use" | "policy-path" | "cellular" | "policy-priority" | "tolerance" | "persistent" | "update-interval" | "node-filter" | "policy-regex-filter" | "user-agent" | "import-groups") {
+        bail!("unsupported subnet condition");
+    }
+    Ok(())
+}
+
+fn wildcard(pattern: &str, value: &str) -> bool {
+    let (pattern, value): (Vec<char>, Vec<char>) = (pattern.chars().collect(), value.chars().collect());
+    let (mut p, mut v, mut star, mut resume) = (0, 0, None, 0);
+    while v < value.len() {
+        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == value[v]) { p += 1; v += 1; }
+        else if p < pattern.len() && pattern[p] == '*' { star = Some(p); p += 1; resume = v; }
+        else if let Some(index) = star { resume += 1; v = resume; p = index + 1; }
+        else { return false; }
+    }
+    while p < pattern.len() && pattern[p] == '*' { p += 1; }
+    p == pattern.len()
+}
+
+/// Validation prewarms this cache while loading config, outside the quality lock.
+/// Runtime selections clone an Arc instead of recompiling each expression per node.
+pub(crate) fn priority_regex(pattern: &str) -> Result<Arc<regex::Regex>> {
+    static CACHE: std::sync::OnceLock<std::sync::RwLock<HashMap<String, Arc<regex::Regex>>>> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(compiled) = cache.read().unwrap().get(pattern) { return Ok(compiled.clone()); }
+    let compiled = Arc::new(regex::Regex::new(pattern)?);
+    cache.write().unwrap().insert(pattern.to_string(), compiled.clone());
+    Ok(compiled)
+}
+
+impl NetworkEnvironment {
+    pub fn matches(&self, condition: &str) -> bool {
+        let (prefix, value) = condition.split_once(':').unwrap_or(("LEGACY", condition));
+        match prefix.to_ascii_uppercase().as_str() {
+            "SSID" => self.ssid.as_deref().filter(|s| visible_wifi(s)).is_some_and(|s| wildcard(value, s)),
+            "BSSID" => self.bssid.as_deref().filter(|s| visible_wifi(s)).is_some_and(|s| wildcard(&value.to_lowercase(), &s.to_lowercase())),
+            "ROUTER" => value.parse::<IpAddr>().ok().is_some_and(|ip| Some(ip) == self.router),
+            "TYPE" => self.kind.eq_ignore_ascii_case(value),
+            "IP-CIDR" => value.parse::<ipnet::IpNet>().ok().is_some_and(|net| self.addresses.iter().any(|ip| net.contains(ip))),
+            "LEGACY" => self.ssid.as_deref().filter(|s| visible_wifi(s)).is_some_and(|s| wildcard(value, s)) || self.bssid.as_deref().filter(|s| visible_wifi(s)).is_some_and(|s| s.eq_ignore_ascii_case(value)) || self.router.is_some_and(|ip| ip.to_string() == value),
+            _ => false,
+        }
+    }
+
+    /// Uses SystemConfiguration's physical primary service, unaffected by our TUN's routes.
+    /// SSID/BSSID may be withheld by macOS location privacy; missing data never matches.
+    pub fn capture() -> Self {
+        let mut global = command("/usr/sbin/scutil", &[], Some("show State:/Network/Global/IPv4\nquit\n"));
+        if field(&global, "PrimaryInterface").is_none() { global = command("/usr/sbin/scutil", &[], Some("show State:/Network/Global/IPv6\nquit\n")); }
+        let mut env = Self { interface: field(&global, "PrimaryInterface").unwrap_or_default(), router: field(&global, "Router").and_then(|v| v.parse().ok()), ..Self::default() };
+        if env.interface.is_empty() { return env; }
+        let airport = command("/usr/sbin/scutil", &[], Some(&format!("show State:/Network/Interface/{}/AirPort\nquit\n", env.interface)));
+        env.ssid = field(&airport, "SSID_STR").or_else(|| field(&airport, "SSID"));
+        env.bssid = field(&airport, "BSSID").filter(|value| visible_wifi(value));
+        env.ssid = env.ssid.filter(|value| visible_wifi(value));
+        let ports = command("/usr/sbin/networksetup", &["-listallhardwareports"], None);
+        let wifi = ports.split("\n\n").any(|block| (block.contains("Hardware Port: Wi-Fi") || block.contains("Hardware Port: AirPort")) && block.lines().any(|l| l.trim() == format!("Device: {}", env.interface)));
+        env.kind = if wifi { "WIFI" } else if env.interface.starts_with("pdp_ip") { "CELLULAR" } else if env.interface.starts_with("en") { "WIRED" } else { "" }.into();
+        if wifi && env.ssid.is_none() {
+            let name = command("/usr/sbin/networksetup", &["-getairportnetwork", &env.interface], None);
+            env.ssid = name.trim().strip_prefix("Current Wi-Fi Network: ").filter(|value| visible_wifi(value)).map(String::from);
+        }
+        let addresses = command("/sbin/ifconfig", &[&env.interface], None);
+        env.addresses = addresses.lines().filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            match parts.next()? { "inet" | "inet6" => parts.next()?.split('%').next()?.parse().ok(), _ => None }
+        }).collect();
+        env
+    }
+}
+fn visible_wifi(value: &str) -> bool { !value.trim().is_empty() && !value.contains(['<', '>']) && !matches!(value.to_ascii_lowercase().as_str(), "unknown" | "(null)" | "n/a" | "redacted") }
+fn field(text: &str, key: &str) -> Option<String> {
+    text.lines().find_map(|line| { let (k, v) = line.trim().split_once(" : ")?; (k == key && !v.is_empty()).then(|| v.to_string()) })
+}
+fn command(path: &str, args: &[&str], input: Option<&str>) -> String {
+    use std::{io::{Read, Write}, process::{Command, Stdio}};
+    let Ok(mut child) = Command::new(path).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return String::new() };
+    if let Some(mut stdin) = child.stdin.take() { if let Some(input) = input { let _ = stdin.write_all(input.as_bytes()); } }
+    let mut stdout = child.stdout.take().unwrap();
+    let reader = std::thread::spawn(move || { let mut out = String::new(); let _ = stdout.read_to_string(&mut out); out });
+    let start = Instant::now();
+    loop {
+        match child.try_wait() { Ok(Some(_)) => break, Ok(None) if start.elapsed() < Duration::from_millis(500) => std::thread::sleep(Duration::from_millis(5)), _ => { let _ = child.kill(); let _ = child.wait(); break; } }
+    }
+    reader.join().unwrap_or_default()
+}
+
+#[derive(Clone)]
+struct Quality { average: f64, failure: f64, updated: Instant, failed_until: Option<Instant> }
+#[derive(Clone)]
+struct Site { node: String, success: bool, updated: Instant }
+#[derive(Clone, Default)]
+pub struct QualityHistory { nodes: HashMap<String, Quality>, sites: HashMap<(String, String), Site> }
+impl QualityHistory {
+    /// Only carry observations for surviving proxy identities into a new router.
+    pub(crate) fn retained(&self, allowed: &std::collections::HashSet<String>) -> Self {
+        Self {
+            nodes: self.nodes.iter().filter(|(node, _)| allowed.contains(*node)).map(|(node, quality)| (node.clone(), quality.clone())).collect(),
+            sites: self.sites.iter().filter(|((_, node), _)| allowed.contains(node)).map(|(key, site)| (key.clone(), site.clone())).collect(),
+        }
+    }
+
+    pub fn record(&mut self, node: &str, host: Option<&str>, latency: Option<u64>) {
+        let now = Instant::now();
+        let q = self.nodes.entry(node.to_string()).or_insert(Quality { average: 300.0, failure: 0.0, updated: now, failed_until: None });
+        let weight = (1.0 - (-q.updated.elapsed().as_secs_f64() / 300.0).exp()).clamp(0.2, 0.8);
+        match latency {
+            Some(ms) => { q.average += weight * (ms as f64 - q.average); q.failure *= 0.5; q.failed_until = None; },
+            None => { q.failure = (q.failure + 1.0).min(8.0); q.failed_until = Some(now + Duration::from_secs(30)); },
+        }
+        q.updated = now;
+        if let Some(host) = host {
+            self.sites.retain(|_, site| site.updated.elapsed() < Duration::from_secs(3600));
+            // Bound memory even when clients connect to many distinct destinations.
+            if self.sites.len() >= 4096 { if let Some(key) = self.sites.iter().min_by_key(|(_, s)| s.updated).map(|(k, _)| k.clone()) { self.sites.remove(&key); } }
+            self.sites.insert((host.to_string(), node.to_string()), Site { node: node.to_string(), success: latency.is_some(), updated: now });
+        }
+    }
+    fn score(&self, node: &str, host: Option<&str>, priorities: &[(String, f64)]) -> f64 {
+        let mut score = self.nodes.get(node).map_or(300.0, |q| {
+            // Old failures gradually lose influence; stale successful observations can be retested.
+            let decay = (-q.updated.elapsed().as_secs_f64() / 300.0).exp();
+            q.average + q.failure * decay * 2000.0 + if q.failed_until.is_some_and(|until| until > Instant::now()) { 10000.0 } else { 0.0 }
+        });
+        if let Some(site) = host.and_then(|host| self.sites.get(&(host.to_string(), node.to_string()))).filter(|s| s.updated.elapsed() < Duration::from_secs(3600)) {
+            debug_assert_eq!(site.node, node);
+            score = if site.success { score * 0.85 } else { score + 5000.0 };
+        }
+        let display_name = if node.starts_with('@') { original_name(node.rsplit('/').next().unwrap_or(node)) } else { node.to_string() };
+        score * priorities.iter().find(|(pattern, _)| priority_regex(pattern).is_ok_and(|re| re.is_match(&display_name))).map_or(1.0, |(_, factor)| *factor)
+    }
+    pub fn candidates(&self, options: &[String], current: &str, host: Option<&str>, priorities: &[(String, f64)]) -> Vec<String> {
+        let mut ranked: Vec<_> = options.iter().map(|name| (name.clone(), self.score(name, host, priorities))).collect();
+        ranked.sort_by(|a, b| a.1.total_cmp(&b.1));
+        // Preserve a known working per-site candidate unless the current option is
+        // also known to work there; general hysteresis must not erase site memory.
+        let known_good = |node: &str| host.and_then(|host| self.sites.get(&(host.to_string(), node.to_string()))).is_some_and(|site| site.success && site.updated.elapsed() < Duration::from_secs(3600));
+        let honor_site = ranked.first().is_some_and(|(node, _)| known_good(node)) && !known_good(current);
+        // Hysteresis avoids oscillation between similarly performing proxies.
+        if let Some(best) = ranked.first().filter(|_| !honor_site).map(|v| v.1) {
+            if let Some(i) = ranked.iter().position(|(name, score)| name == current && *score <= best * 1.15 + 30.0) { let stable = ranked.remove(i); ranked.insert(0, stable); }
+        }
+        ranked.into_iter().map(|(name, _)| name).collect()
+    }
+}
+
+fn original_name(component: &str) -> String {
+    let bytes = component.as_bytes(); let mut decoded = Vec::with_capacity(bytes.len()); let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(a), Some(b)) = ((bytes[i + 1] as char).to_digit(16), (bytes[i + 2] as char).to_digit(16)) { decoded.push((a * 16 + b) as u8); i += 3; continue; }
+        }
+        decoded.push(bytes[i]); i += 1;
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+pub type SharedHistory = Arc<Mutex<QualityHistory>>;
+pub fn observed_stream(inner: BoxStream, history: SharedHistory, node: &str, target: &Target, start: Instant) -> BoxStream {
+    Box::new(ObservedStream { inner, history, node: node.into(), host: target.host_str(), start, wrote: false, finished: false })
+}
+struct ObservedStream { inner: BoxStream, history: SharedHistory, node: String, host: String, start: Instant, wrote: bool, finished: bool }
+impl ObservedStream {
+    fn finish(&mut self, success: bool) { if !self.finished { self.finished = true; self.history.lock().unwrap().record(&self.node, Some(&self.host), success.then(|| self.start.elapsed().as_millis() as u64)); } }
+}
+impl AsyncRead for ObservedStream {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        let before = buf.filled().len();
+        let result = Pin::new(&mut self.inner).poll_read(cx, buf);
+        if let Poll::Ready(ref result) = result { if result.is_err() || buf.filled().len() > before || (self.wrote && buf.remaining() > 0) { self.finish(result.is_ok() && buf.filled().len() > before); } }
+        result
+    }
+}
+impl AsyncWrite for ObservedStream {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> { let result = Pin::new(&mut self.inner).poll_write(cx, buf); match &result { Poll::Ready(Ok(n)) if *n > 0 => self.wrote = true, Poll::Ready(Err(_)) => self.finish(false), _ => {} }; result }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> { Pin::new(&mut self.inner).poll_flush(cx) }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> { Pin::new(&mut self.inner).poll_shutdown(cx) }
+}
+
+/// Observe each UDP destination's first reply; a sent datagram with no reply within
+/// three seconds penalizes the node for later associations, without replaying payloads.
+pub fn observed_udp(mut inner: crate::udp::UdpPipe, history: SharedHistory, node: &str) -> crate::udp::UdpPipe {
+    let (client, mut observer) = crate::udp::pipe_pair();
+    let node = node.to_string();
+    tokio::spawn(async move {
+        let waiting = Arc::new(Mutex::new(HashMap::<String, Instant>::new()));
+        let up_waiting = waiting.clone(); let down_waiting = waiting.clone();
+        let up_history = history.clone(); let down_history = history.clone();
+        let up_node = node.clone(); let down_node = node.clone();
+        // Poll both pumps independently: a full receive channel must never prevent
+        // draining the opposite direction of a busy QUIC/UDP association.
+        let upload = async move {
+            while let Some(packet) = observer.rx.recv().await {
+                let host = packet.addr.host_str();
+                let permit = match inner.tx.reserve().await {
+                    Ok(permit) => permit,
+                    Err(_) => { up_history.lock().unwrap().record(&up_node, Some(&host), None); break; }
+                };
+                {
+                    let mut waiting = up_waiting.lock().unwrap();
+                    if waiting.len() >= 4096 { if let Some(oldest) = waiting.iter().min_by_key(|(_, start)| *start).map(|(host, _)| host.clone()) { waiting.remove(&oldest); } }
+                    waiting.entry(host.clone()).or_insert_with(Instant::now);
+                }
+                // Start the response clock only after outbound capacity is reserved;
+                // a full local channel is not evidence of a remote response failure.
+                permit.send(packet);
+            }
+        };
+        let download = async move {
+            loop {
+                let packet = tokio::select! { packet = inner.rx.recv() => packet, _ = observer.tx.closed() => break };
+                let Some(packet) = packet else { break };
+                let host = packet.addr.host_str();
+                let response = {
+                    let mut waiting = down_waiting.lock().unwrap();
+                    // Some protocols return a resolved IP instead of the original host.
+                    let key = if waiting.contains_key(&host) { Some(host) } else if waiting.len() == 1 { waiting.keys().next().cloned() } else { None };
+                    key.and_then(|host| waiting.remove(&host).map(|start| (host, start)))
+                };
+                if let Some((host, start)) = response { down_history.lock().unwrap().record(&down_node, Some(&host), Some(start.elapsed().as_millis() as u64)); }
+                if observer.tx.send(packet).await.is_err() { break; }
+            }
+        };
+        let timeout = async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
+            loop {
+                tick.tick().await;
+                let expired = {
+                    let mut waiting = waiting.lock().unwrap();
+                    let expired: Vec<_> = waiting.iter().filter(|(_, start)| start.elapsed() >= Duration::from_secs(3)).map(|(host, _)| host.clone()).collect();
+                    for host in &expired { waiting.remove(host); }
+                    expired
+                };
+                for host in expired { history.lock().unwrap().record(&node, Some(&host), None); }
+            }
+        };
+        tokio::select! { _ = upload => {}, _ = download => {}, _ = timeout => {} }
+    });
+    client
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn network_conditions_match_the_outgoing_environment_and_preserve_case() {
+        let env = NetworkEnvironment { interface: "en0".into(), kind: "WIFI".into(), ssid: Some("Office-East".into()), bssid: Some("AA:BB:CC:00:11:22".into()), router: Some("192.168.7.1".parse().unwrap()), addresses: vec!["192.168.7.10".parse().unwrap(), "fd00::8".parse().unwrap()] };
+        for condition in ["SSID:Office-*", "BSSID:aa:bb:cc:*", "ROUTER:192.168.7.1", "TYPE:wifi", "IP-CIDR:192.168.7.0/24", "IP-CIDR:fd00::/64", "Office-East"] { assert!(env.matches(condition), "{condition}"); }
+        for condition in ["SSID:office-*", "ROUTER:192.168.8.1", "TYPE:WIRED", "IP-CIDR:10.0.0.0/8"] { assert!(!env.matches(condition), "{condition}"); }
+        assert!(!NetworkEnvironment::default().matches("SSID:*"));
+        for value in ["<redacted>", "", "(null)", "unknown"] { assert!(!visible_wifi(value)); }
+    }
+    #[test]
+    fn retained_history_removes_deleted_nodes_and_their_site_memory() {
+        let mut history = QualityHistory::default();
+        history.record("Keep", Some("keep.test"), Some(20));
+        history.record("Removed", Some("removed.test"), None);
+        history.record("Changed", Some("changed.test"), Some(10));
+        let retained = history.retained(&["Keep".to_string()].into_iter().collect());
+        assert_eq!(retained.nodes.len(), 1);
+        assert_eq!(retained.sites.len(), 1);
+        assert!(retained.nodes.contains_key("Keep"));
+        assert!(retained.sites.contains_key(&("keep.test".into(), "Keep".into())));
+        assert_eq!(history.nodes.len(), 3, "the active old router's history is unaffected");
+    }
+
+    #[test]
+    fn smart_quality_penalizes_failures_has_hysteresis_and_expires_site_memory() {
+        let mut history = QualityHistory::default();
+        let options = vec!["Fast".into(), "Stable".into()];
+        for _ in 0..12 { history.record("Fast", None, Some(100)); history.record("Stable", None, Some(110)); }
+        assert_eq!(history.candidates(&options, "Stable", None, &[])[0], "Stable", "similar scores keep current choice");
+        history.record("Fast", Some("working.test"), Some(100));
+        assert_eq!(history.candidates(&options, "Stable", Some("working.test"), &[])[0], "Fast", "a recent working site route wins among similarly healthy nodes");
+        history.record("Stable", Some("site.test"), None);
+        assert_eq!(history.candidates(&options, "Stable", Some("site.test"), &[])[0], "Fast");
+        for _ in 0..15 { history.record("Stable", None, Some(1)); }
+        assert_eq!(history.candidates(&options, "Stable", Some("site.test"), &[])[0], "Fast", "site failure is remembered after global recovery");
+        history.sites.get_mut(&("site.test".into(), "Stable".into())).unwrap().updated = Instant::now() - Duration::from_secs(3601);
+        assert_eq!(history.candidates(&options, "Stable", Some("site.test"), &[])[0], "Stable");
+        assert_eq!(history.candidates(&options, "Stable", None, &[("Stable".into(), 100.0)])[0], "Fast", "priority scales observed scores");
+    }
+    #[tokio::test]
+    async fn stream_observation_distinguishes_first_response_eof_and_cancellation() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let history = Arc::new(Mutex::new(QualityHistory::default()));
+        let target = Target::new("first.test", 443);
+        let (client, mut server) = tokio::io::duplex(64);
+        let mut stream = observed_stream(Box::new(client), history.clone(), "Good", &target, Instant::now());
+        stream.write_all(b"hello").await.unwrap();
+        let mut data = [0; 5]; server.read_exact(&mut data).await.unwrap();
+        server.write_all(b"ok").await.unwrap();
+        let mut reply = [0; 2]; stream.read_exact(&mut reply).await.unwrap();
+        assert!(history.lock().unwrap().sites[&("first.test".into(), "Good".into())].success);
+        let (client, server) = tokio::io::duplex(64);
+        let mut stream = observed_stream(Box::new(client), history.clone(), "Bad", &target, Instant::now());
+        stream.write_all(b"hello").await.unwrap(); drop(server);
+        assert_eq!(stream.read(&mut reply).await.unwrap(), 0);
+        assert!(!history.lock().unwrap().sites[&("first.test".into(), "Bad".into())].success);
+        let (client, _server) = tokio::io::duplex(64);
+        let mut stream = observed_stream(Box::new(client), history.clone(), "Cancelled", &target, Instant::now());
+        stream.write_all(b"hello").await.unwrap(); drop(stream);
+        assert!(!history.lock().unwrap().nodes.contains_key("Cancelled"), "client cancellation is not evidence of proxy failure");
+    }
+    #[tokio::test]
+    async fn udp_observer_keeps_each_direction_moving_when_the_other_is_saturated() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        for congested_download in [true, false] {
+            let history = Arc::new(Mutex::new(QualityHistory::default()));
+            let (inner, mut remote) = crate::udp::pipe_pair();
+            let mut client = observed_udp(inner, history, "UDP");
+            let count = Arc::new(AtomicUsize::new(0));
+            let sending = if congested_download { remote.tx.clone() } else { client.tx.clone() };
+            let progress = count.clone();
+            let producer = tokio::spawn(async move { for _ in 0..600 { sending.send(crate::udp::Packet { addr: Target::new("busy.test", 443), data: vec![1] }).await.unwrap(); progress.fetch_add(1, Ordering::SeqCst); } });
+            tokio::time::timeout(Duration::from_secs(2), async { while count.load(Ordering::SeqCst) < 512 { tokio::task::yield_now().await; } }).await.unwrap();
+            let packet = crate::udp::Packet { addr: Target::new("independent.test", 443), data: vec![9] };
+            let received = if congested_download {
+                client.tx.send(packet).await.unwrap();
+                tokio::time::timeout(Duration::from_secs(1), remote.rx.recv()).await.unwrap().unwrap()
+            } else {
+                remote.tx.send(packet).await.unwrap();
+                tokio::time::timeout(Duration::from_secs(1), client.rx.recv()).await.unwrap().unwrap()
+            };
+            assert_eq!(received.data, vec![9]);
+            producer.abort();
+        }
+        // Keep the outbound channel full before the observer sees this packet.
+        // No response timer should start for payload that has not been enqueued.
+        let history = Arc::new(Mutex::new(QualityHistory::default()));
+        let (inner, _remote) = crate::udp::pipe_pair();
+        for _ in 0..256 { inner.tx.send(crate::udp::Packet { addr: Target::new("queued.test", 443), data: vec![1] }).await.unwrap(); }
+        let observed = observed_udp(inner, history.clone(), "Blocked");
+        observed.tx.send(crate::udp::Packet { addr: Target::new("not-sent.test", 443), data: vec![2] }).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(4100)).await;
+        assert!(!history.lock().unwrap().nodes.contains_key("Blocked"), "outbound queue backpressure must not count as missing remote replies");
+    }
+
+    #[tokio::test]
+    async fn udp_observation_tracks_real_channel_response_and_silent_failure() {
+        let history = Arc::new(Mutex::new(QualityHistory::default()));
+        let (inner, mut remote) = crate::udp::pipe_pair();
+        let mut observed = observed_udp(inner, history.clone(), "UDP");
+        observed.tx.send(crate::udp::Packet { addr: Target::new("one.test", 53), data: vec![1] }).await.unwrap();
+        let packet = remote.rx.recv().await.unwrap();
+        remote.tx.send(packet).await.unwrap();
+        assert_eq!(observed.rx.recv().await.unwrap().data, vec![1]);
+        assert!(history.lock().unwrap().sites[&("one.test".into(), "UDP".into())].success);
+        observed.tx.send(crate::udp::Packet { addr: Target::new("silent.test", 53), data: vec![2] }).await.unwrap();
+        remote.rx.recv().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async { loop { if history.lock().unwrap().sites.get(&("silent.test".into(), "UDP".into())).is_some_and(|site| !site.success) { break; } tokio::time::sleep(Duration::from_millis(25)).await; } }).await.unwrap();
+    }
+}

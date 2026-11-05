@@ -360,6 +360,22 @@ enum HelperClient {
         _ = done.wait(timeout: .now() + 15)
     }
 
+    /// Restore before closing listeners. Replies run off the main actor, including
+    /// while applicationWillTerminate is waiting synchronously.
+    static func restoreSystemProxySynchronously(ifNeeded: Bool) {
+        connectionLock.lock()
+        let existing = connection
+        connectionLock.unlock()
+        guard existing != nil || ifNeeded else { return }
+        let c = existing ?? liveConnection()
+        let done = DispatchSemaphore(value: 0)
+        let proxy = c.remoteObjectProxyWithErrorHandler { _ in done.signal() } as! SluiceHelperProtocol
+        proxy.restoreSystemProxy { _ in done.signal() }
+        _ = done.wait(timeout: .now() + 5)
+        // If restore timed out, connection invalidation/process exit still makes
+        // the helper retry from its durable journal after this process exits.
+    }
+
     static func hello() async throws -> (String, Int32) {
         try await call { p, done in p.hello { done(($0, $1)) } }
     }

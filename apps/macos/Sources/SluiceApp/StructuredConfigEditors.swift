@@ -125,7 +125,7 @@ struct StructuredConfigEditors: View {
         editorTable(headers: ["名称", "类型", "成员 / 自动测试"], weights: [0.18, 0.22, 0.60],
                     rows: document.strategyGroups.map { item in
                         let group = item.value
-                        var detail = Self.memberPreview(group.members)
+                        var detail = group.isSubnet ? "默认：\(group.defaultPolicy) · \(group.networkMappings.count) 个有序条件" : Self.memberPreview(group.members)
                         if !group.sources.isEmpty { detail += (detail.isEmpty ? "" : "\n") + "订阅节点：" + group.sources.joined(separator: "、") }
                         if !group.nodeFilter.isEmpty { detail += "\n节点过滤：" + group.nodeFilter }
                         // Subscription groups have no fixed members: say where their nodes come from.

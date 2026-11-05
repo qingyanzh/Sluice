@@ -263,6 +263,10 @@ pub enum GroupKind {
     Fallback,
     /// Spreads connections randomly over healthy options.
     LoadBalance,
+    /// Adaptive quality from real connection first responses, tests and failures.
+    Smart { priorities: Vec<(String, f64)> },
+    /// First matching condition of the current outgoing network, otherwise default.
+    Subnet { default: String, entries: Vec<(String, String)> },
     /// Ordered TCP proxy hops, entry first and exit last.
     Relay,
 }
@@ -309,8 +313,18 @@ impl GroupDef {
             GroupKind::Fallback => "fallback",
             GroupKind::LoadBalance => "load-balance",
             GroupKind::Relay => "relay",
+            GroupKind::Smart { .. } => "smart",
+            GroupKind::Subnet { .. } => "subnet",
         };
+        if let GroupKind::Subnet { default, entries } = &self.kind {
+            let mut parts = vec!["subnet".to_string(), format!("default={default}")];
+            parts.extend(entries.iter().map(|(condition, policy)| format!("{condition}={policy}")));
+            return format!("{} = {}", self.name, parts.join(", "));
+        }
         let mut parts = vec![kind.to_string()];
+        if let GroupKind::Smart { priorities } = &self.kind {
+            if !priorities.is_empty() { parts.push(format!("policy-priority=\"{}\"", priorities.iter().map(|(re, factor)| format!("{re}:{factor}")).collect::<Vec<_>>().join(";"))); }
+        }
         parts.extend(self.options.iter().cloned());
         if self.persistent { parts.push("persistent=true".into()); }
         parts.push(format!("url=\"{}\"", self.url));
@@ -537,6 +551,26 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         c == ',' && !quoted
     }).map(str::trim).filter(|p| !p.is_empty());
     let kind = parts.next().ok_or_else(|| anyhow!("empty group"))?.to_ascii_lowercase();
+    if matches!(kind.as_str(), "subnet" | "ssid") {
+        let mut default = None;
+        let mut entries = Vec::new();
+        for part in parts {
+            let (condition, policy) = part.split_once('=').ok_or_else(|| anyhow!("subnet entries require condition=policy"))?;
+            let (condition, policy) = (condition.trim(), unquote(policy.trim()));
+            if policy.is_empty() { bail!("empty subnet policy"); }
+            if condition.eq_ignore_ascii_case("default") {
+                if default.replace(policy.to_string()).is_some() { bail!("duplicate subnet default"); }
+            } else {
+                crate::policy::validate_condition(condition)?;
+                entries.push((condition.to_string(), policy.to_string()));
+            }
+        }
+        let default = default.ok_or_else(|| anyhow!("subnet requires default=policy"))?;
+        let mut group = parse_group(&format!("{name} = select, {default}"))?;
+        for (_, policy) in &entries { if !group.options.contains(policy) { group.options.push(policy.clone()); } }
+        group.kind = GroupKind::Subnet { default, entries };
+        return Ok(group);
+    }
     let (mut options, mut params) = (Vec::new(), HashMap::new());
     for p in parts {
         match p.split_once('=') {
@@ -555,7 +589,20 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         "fallback" => GroupKind::Fallback,
         "load-balance" => GroupKind::LoadBalance,
         "relay" => GroupKind::Relay,
-        other => bail!("unsupported group type {other:?} (supported: select, url-test, fallback, load-balance, relay)"),
+        "smart" => {
+            let mut priorities = Vec::new();
+            if let Some(value) = params.get("policy-priority") {
+                for part in value.split(';') {
+                    let (pattern, factor) = part.rsplit_once(':').ok_or_else(|| anyhow!("policy-priority requires regex:factor pairs"))?;
+                    crate::policy::priority_regex(pattern).context("bad policy-priority regex")?;
+                    let factor: f64 = factor.parse().context("bad policy-priority factor")?;
+                    if !factor.is_finite() || factor <= 0.0 { bail!("policy-priority factor must be positive and finite"); }
+                    priorities.push((pattern.to_string(), factor));
+                }
+            }
+            GroupKind::Smart { priorities }
+        },
+        other => bail!("unsupported group type {other:?} (supported: select, url-test, fallback, load-balance, relay, smart, subnet)"),
     };
     let policy_path = params.get("policy-path").cloned();
     let sources: Vec<String> = params.get("use").map(|v| v.split('|').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default();
@@ -572,7 +619,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         regex::Regex::new(re).map_err(|e| anyhow!("bad policy-regex-filter: {e}"))?;
     }
     let supported = ["policy-path", "use", "node-filter", "user-agent", "policy-regex-filter",
-        "url", "interval", "update-interval", "import-groups", "tolerance", "persistent"];
+        "url", "interval", "update-interval", "import-groups", "tolerance", "persistent", "policy-priority"];
     let mut unknown: Vec<_> = params.keys().filter(|key| !supported.contains(&key.as_str())).map(String::as_str).collect();
     unknown.sort_unstable();
     if !unknown.is_empty() { bail!("unsupported group parameter(s): {}", unknown.join(", ")); }
@@ -580,6 +627,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         None | Some("false" | "0") => false, Some("true" | "1") => true,
         _ => bail!("persistent must be true or false"),
     };
+    if params.contains_key("policy-priority") && !matches!(kind, GroupKind::Smart { .. }) { bail!("policy-priority requires a smart group"); }
     if persistent && kind != GroupKind::LoadBalance { bail!("persistent requires a load-balance group"); }
     Ok(GroupDef {
         name: name.to_string(),
@@ -699,6 +747,18 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smart_and_subnet_round_trip_order_case_and_validation() {
+        let smart = parse_group("Smart = smart, HK, JP, policy-priority=\"HK:0.9;JP:1.2\"").unwrap();
+        assert_eq!(parse_group(&smart.to_line()).unwrap().kind, smart.kind);
+        let group = parse_group("Network = subnet, SSID:Office-*=HK, TYPE:WIFI=JP, default=DIRECT, IP-CIDR:10.0.0.0/8=HK").unwrap();
+        let GroupKind::Subnet { default, entries } = &group.kind else { panic!() };
+        assert_eq!(default, "DIRECT"); assert_eq!(entries[0].0, "SSID:Office-*"); assert_eq!(entries[1].0, "TYPE:WIFI");
+        assert_eq!(parse_group(&group.to_line()).unwrap().kind, group.kind);
+        assert!(matches!(parse_group("N = ssid, default=DIRECT").unwrap().kind, GroupKind::Subnet { .. }));
+        for line in ["N = subnet, TYPE:WIFI=DIRECT", "N = subnet, default=DIRECT, TYPE:INVALID=DIRECT", "N = subnet, default=DIRECT, ROUTER:wrong=DIRECT", "N = subnet, default=DIRECT, IP-CIDR:no=DIRECT", "S = smart, HK, policy-priority=\"HK:0\"", "S = smart, HK, policy-priority=\"HK:NaN\""] { assert!(parse_group(line).is_err(), "{line}"); }
+    }
 
     #[test]
     fn native_protocol_definitions_roundtrip_and_reject_unknown_options() {
@@ -1090,7 +1150,7 @@ example.com = 1.2.3.4, ::1
         }
         assert!(matches!(&cfg.proxies[5].1, ProxyDef::Vless { tls: true, .. }));
         assert!(matches!(&cfg.proxies[1].1, ProxyDef::Trojan { skip_cert_verify: false, .. }));
-        assert_eq!(cfg.groups[0].options, vec!["Auto", "HK-SS", "JP-Trojan", "US-VLESS", "DIRECT"]);
+        assert_eq!(cfg.groups[0].options, vec!["Auto", "Adaptive", "Network", "HK-SS", "JP-Trojan", "US-VLESS", "DIRECT"]);
         assert_eq!(cfg.groups[1].kind, GroupKind::UrlTest { tolerance_ms: 50 });
         assert_eq!(cfg.groups[1].interval_secs, 300);
         assert!(cfg.rules.len() >= 5);

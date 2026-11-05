@@ -43,6 +43,7 @@ struct GroupConfigSheet: View {
     private static let kinds: [(String, String, String)] = [
         ("select", "手动选择", "hand.tap"), ("url-test", "自动测速", "bolt"),
         ("fallback", "故障转移", "arrow.triangle.branch"), ("load-balance", "负载均衡", "scale.3d"),
+        ("smart", "智能策略", "sparkles"), ("subnet", "网络环境", "network"),
     ]
 
     var body: some View {
@@ -50,10 +51,14 @@ struct GroupConfigSheet: View {
             header.padding(24)
             Divider()
             GeometryReader { geometry in
-                HStack(spacing: 0) {
-                    library.frame(width: max(260, geometry.size.width * 0.42))
-                    Divider()
-                    members.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if group.isSubnet {
+                    networkConditions
+                } else {
+                    HStack(spacing: 0) {
+                        library.frame(width: max(260, geometry.size.width * 0.42))
+                        Divider()
+                        members.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
             }
             .frame(minHeight: 260, maxHeight: .infinity)
@@ -82,7 +87,7 @@ struct GroupConfigSheet: View {
                 SheetField(label: "名称", prompt: "例如 Proxy", text: $group.name).frame(width: 220)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("类型").font(DS.caption).foregroundStyle(DS.ink2)
-                    Picker("类型", selection: Binding(get: { group.type.lowercased() }, set: { group.type = $0 })) {
+                    Picker("类型", selection: Binding(get: { group.isSubnet ? "subnet" : group.type.lowercased() }, set: { changeType($0) })) {
                         ForEach(Self.kinds, id: \.0) { kind in Label(kind.1, systemImage: kind.2).tag(kind.0) }
                     }.labelsHidden().pickerStyle(.menu).controlSize(.large)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -99,11 +104,19 @@ struct GroupConfigSheet: View {
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
+            if group.type.lowercased() == "smart" {
+                SheetField(label: "策略优先级（可选）", prompt: "HK:0.9;JP:1.2", text: Binding(
+                    get: { group.parameter("policy-priority") ?? "" },
+                    set: { group.setParameter("policy-priority", to: $0.isEmpty ? "" : "\"\($0)\"") }))
+                Text("根据连接质量、失败记录和目标站点历史自动选择实际代理节点；优先级使用正数，较小值更优，支持正则匹配。")
+                    .font(DS.caption).foregroundStyle(DS.ink2)
+            }
         }
         .animation(DS.spring, value: group.isAutomatic)
     }
 
     private var summary: String {
+        if group.isSubnet { return "\(group.networkMappings.count) 个网络条件 · 按顺序匹配" }
         let count = group.members.count
         return group.sources.isEmpty ? "\(count) 个成员" : "\(count) 个成员 · 动态包含 \(group.sources.count) 个订阅"
     }
@@ -133,7 +146,105 @@ struct GroupConfigSheet: View {
 
     private var visibleCandidates: [Candidate] {
         let query = search.trimmingCharacters(in: .whitespaces)
-        return candidates.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.detail.localizedCaseInsensitiveContains(query) }
+        return candidates.filter { candidate in
+            let allowed = group.type.lowercased() != "smart" || !(["DIRECT", "REJECT"].contains(candidate.id) || localGroups.contains(candidate.id) || chains.contains(candidate.id))
+            return allowed && (query.isEmpty || candidate.title.localizedCaseInsensitiveContains(query) || candidate.detail.localizedCaseInsensitiveContains(query))
+        }
+    }
+
+    private var networkPolicies: [String] {
+        var seen: Set<String> = []
+        return (policies + nodes.map(\.id) + group.referencedPolicies)
+            .filter { !$0.isEmpty && $0 != group.name && seen.insert($0).inserted }
+    }
+
+    private var networkConditions: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("默认出口").font(DS.heading)
+                policyPicker("默认出口", selection: $group.defaultPolicy)
+                Spacer()
+                Button("添加条件") {
+                    var conditions = group.networkMappings
+                    var condition = StructuredConfig.Group.NetworkMapping()
+                    condition.policy = group.defaultPolicy.isEmpty ? "DIRECT" : group.defaultPolicy
+                    conditions.append(condition)
+                    group.networkMappings = conditions
+                }.glassButton()
+            }
+            Text("从上到下使用第一个命中的出口；没有匹配项或无法读取网络信息时使用默认出口。SSID/BSSID 支持 * 和 ?；TYPE 为 WIFI、WIRED 或 CELLULAR。")
+                .font(DS.small).foregroundStyle(DS.ink2)
+            List {
+                ForEach(Array(group.networkMappings.enumerated()), id: \.offset) { index, _ in
+                    networkConditionRow(index)
+                }
+                .onMove { from, to in
+                    var conditions = group.networkMappings
+                    conditions.move(fromOffsets: from, toOffset: to)
+                    group.networkMappings = conditions
+                }
+            }.listStyle(.plain).scrollContentBackground(.hidden)
+            Text("系统可能要求定位权限才能提供 Wi-Fi 名称。读取不到的条件不会匹配；可用路由器地址或本地 IP 网段作为替代条件。")
+                .font(DS.caption).foregroundStyle(DS.ink3)
+        }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func policyPicker(_ title: String, selection: Binding<String>) -> some View {
+        Picker(title, selection: selection) {
+            if selection.wrappedValue.isEmpty { Text("选择出口").tag("") }
+            ForEach(networkPolicies, id: \.self) { Text(subscriptionNodeLabel($0)).tag($0) }
+        }.labelsHidden().frame(minWidth: 140)
+    }
+
+    private func mappingBinding(_ index: Int, _ keyPath: WritableKeyPath<StructuredConfig.Group.NetworkMapping, String>) -> Binding<String> {
+        Binding(get: {
+            let conditions = group.networkMappings
+            return conditions.indices.contains(index) ? conditions[index][keyPath: keyPath] : ""
+        }, set: { value in
+            var conditions = group.networkMappings
+            guard conditions.indices.contains(index) else { return }
+            conditions[index][keyPath: keyPath] = value
+            group.networkMappings = conditions
+        })
+    }
+
+    private func networkConditionRow(_ index: Int) -> some View {
+        HStack(spacing: 10) {
+            Text("\(index + 1)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 20)
+            Picker("条件类型", selection: mappingBinding(index, \.kind)) {
+                ForEach(StructuredConfig.Group.NetworkMapping.kinds, id: \.self) { Text($0).tag($0) }
+            }.labelsHidden().frame(width: 120)
+            TextField("例如 Home-* / 192.168.1.1 / 10.0.0.0/8", text: mappingBinding(index, \.pattern))
+                .textFieldStyle(.roundedBorder).accessibilityLabel("网络条件值")
+            policyPicker("匹配出口", selection: mappingBinding(index, \.policy)).frame(width: 170)
+            Button {
+                var conditions = group.networkMappings
+                conditions.remove(at: index)
+                group.networkMappings = conditions
+            } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless).help("移除条件")
+        }.padding(.vertical, 4)
+    }
+
+    private func changeType(_ type: String) {
+        let wasSubnet = group.isSubnet
+        let previousPolicies = group.referencedPolicies
+        group.type = type
+        if type == "subnet" {
+            if group.defaultPolicy.isEmpty { group.defaultPolicy = group.members.first ?? "DIRECT" }
+            group.members = []
+            for key in ["url", "interval", "tolerance", "policy-priority", "policy-path", "use", "node-filter", "import-groups", "update-interval", "policy-regex-filter", "user-agent"] {
+                group.setParameter(key, to: "")
+            }
+        } else if wasSubnet {
+            var seen: Set<String> = []
+            group.members = previousPolicies.filter { seen.insert($0).inserted }
+            group.networkMappings = []
+            group.defaultPolicy = ""
+        }
+        if type == "smart" {
+            group.members.removeAll { ["DIRECT", "REJECT"].contains($0) || localGroups.contains($0) || chains.contains($0) }
+            group.importsGroups = false
+        }
     }
 
     private var library: some View {
@@ -370,6 +481,7 @@ struct GroupConfigSheet: View {
     private func submit() {
         var group = group
         group.name = StructuredConfig.trim(group.name)
+        if group.isSubnet { group.type = "subnet" }
         guard !group.name.isEmpty, !group.name.contains(where: { ",=\r\n".contains($0) }),
               !["#", ";", "//", "["].contains(where: group.name.hasPrefix) else {
             error = "请填写有效名称，不能包含逗号或等号"; return
@@ -377,7 +489,7 @@ struct GroupConfigSheet: View {
         guard StructuredConfig.Group.strategyTypes.contains(group.type.lowercased()) else {
             error = "请选择有效的策略组类型，链路节点请在首页或节点页管理"; return
         }
-        guard !group.members.isEmpty || !group.sources.isEmpty || group.parameter("policy-path") != nil else {
+        guard group.isSubnet || !group.members.isEmpty || !group.sources.isEmpty || group.parameter("policy-path") != nil else {
             error = "至少添加一个成员或订阅"; return
         }
         guard !group.serialised.contains("\r"), !group.serialised.contains("\n"), !group.url.contains(","),
@@ -386,6 +498,10 @@ struct GroupConfigSheet: View {
         }
         if !group.interval.isEmpty, UInt64(group.interval) == nil { error = "间隔需要填写非负整数秒"; return }
         if let tolerance = group.parameter("tolerance"), UInt64(tolerance) == nil { error = "容差需要填写非负整数毫秒"; return }
+        if let failure = group.strategyValidationError { error = failure; return }
+        if group.type.lowercased() == "smart", group.members.contains(where: { localGroups.contains($0) || chains.contains($0) }) {
+            error = "智能策略仅支持实际代理节点，请移除策略组或链路节点"; return
+        }
         if !group.nodeFilter.isEmpty, (try? NSRegularExpression(pattern: group.nodeFilter)) == nil {
             error = "节点过滤不是有效的正则表达式"; return
         }
