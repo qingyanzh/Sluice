@@ -88,6 +88,24 @@ jobs:
           name: e2e-screenshots
           path: ci-logs/e2e/screenshots
 
+  # The account service and gateway deploy on Linux; test them there.
+  server:
+    if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'tun' && inputs.suite != 'network')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
+
   interop:
     if: github.event_name == 'workflow_dispatch' && inputs.suite == 'all'
     needs: build

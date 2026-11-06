@@ -629,3 +629,57 @@ async fn admins_see_each_macs_model_and_macos_version() {
     assert_eq!((row["mac"].as_str(), row["lifetime"].as_bool()), (Some("Mac15,3 · macOS 26.1"), Some(false)));
     assert!(row["last_seen"].as_str().is_some());
 }
+
+#[tokio::test]
+async fn orders_are_bounded_owned_and_tokens_cannot_be_forged() {
+    use base64::Engine;
+    use ed25519_dalek::Verifier;
+    let s = service();
+    let key = sign_up(&s, "ming@example.com").await;
+    let user = sign_in(&s, "ming@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    let other_key = sign_up(&s, "other@example.com").await;
+    let other = sign_in(&s, "other@example.com", &other_key).await.json["token"].as_str().unwrap().to_string();
+    let admin_key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
+
+    // Unknown plans and seat counts have no price.
+    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 1, "plan": "month" })), Some(&user), "en").await.json["error"], "seats_invalid");
+    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 0 })), Some(&user), "en").await.json["error"], "seats_invalid");
+
+    // At most three orders wait for payment at once.
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let r = call(&s, "POST", "/v1/orders", Some(json!({ "seats": 1 })), Some(&user), "en").await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+        ids.push(r.json["order"]["id"].as_str().unwrap().to_string());
+    }
+    let fourth = call(&s, "POST", "/v1/orders", Some(json!({ "seats": 1 })), Some(&user), "en").await;
+    assert_eq!((fourth.status, fourth.json["error"].as_str()), (StatusCode::CONFLICT, Some("too_many_orders")));
+
+    // Someone else's order looks like no order at all.
+    assert_eq!(call(&s, "POST", &format!("/v1/orders/{}/cancel", ids[0]), None, Some(&other), "en").await.status, StatusCode::NOT_FOUND);
+    assert!(get(&s, "/v1/orders", &other).await.json["orders"].as_array().unwrap().is_empty());
+
+    // A canceled order frees a slot and can no longer be marked paid.
+    assert_eq!(call(&s, "POST", &format!("/v1/orders/{}/cancel", ids[0]), None, Some(&user), "en").await.status, StatusCode::NO_CONTENT);
+    assert_eq!(call(&s, "POST", &format!("/v1/admin/orders/{}/paid", ids[0]), Some(json!({})), Some(&admin), "en").await.status, StatusCode::CONFLICT);
+    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 1 })), Some(&user), "en").await.status, StatusCode::CREATED);
+
+    // A device token works offline for at most seven days and never past the license.
+    let device = device_sign_in(&s, "ming@example.com", &key, "mac-9").await.json["token"].as_str().unwrap().to_string();
+    let token = get(&s, "/v1/license", &device).await.json["token"].as_str().unwrap().to_string();
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let (payload, sig) = token.split_once('.').unwrap();
+    let claims: Value = serde_json::from_slice(&b64.decode(payload).unwrap()).unwrap();
+    let (issued, until, expires) = (claims["issued"].as_i64().unwrap(), claims["valid_until"].as_i64().unwrap(), claims["expires"].as_i64().unwrap());
+    assert!(until <= issued + 7 * 86400 && until <= expires);
+
+    // Changing the payload breaks the signature.
+    let pk = call(&s, "GET", "/v1/license/public-key", None, None, "en").await.json["key"].as_str().unwrap().to_string();
+    let pk: [u8; 32] = base64::engine::general_purpose::STANDARD.decode(pk).unwrap().try_into().unwrap();
+    let pk = ed25519_dalek::VerifyingKey::from_bytes(&pk).unwrap();
+    let sig: [u8; 64] = b64.decode(sig).unwrap().try_into().unwrap();
+    let mut forged = claims.clone();
+    forged["seats"] = json!(3);
+    assert!(pk.verify(&serde_json::to_vec(&forged).unwrap(), &ed25519_dalek::Signature::from_bytes(&sig)).is_err());
+}
