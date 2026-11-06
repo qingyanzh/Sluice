@@ -51,6 +51,7 @@ pub enum ProxyDef {
     H2Connect { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
     HttpConnect { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
     Shadowsocks { server: String, port: u16, method: String, password: String, plugin: Option<SsPlugin> },
+    Ssr(crate::ssr::Config),
     Trojan { server: String, port: u16, password: String, sni: Option<String>, skip_cert_verify: bool, layer: Option<Layer> },
     AnyTls {
         server: String, port: u16, password: String, sni: Option<String>,
@@ -105,6 +106,7 @@ impl ProxyDef {
             Self::WireGuard(config) => (&config.server, &config.port),
             Self::Tuic(config) => (&config.server, &config.port),
             Self::Ssh(config) => (&config.server, &config.port),
+            Self::Ssr(config) => (&config.server, &config.port),
             Self::H2Connect { server, port, .. } | Self::Socks5 { server, port, .. } | Self::HttpConnect { server, port, .. }
             | Self::Shadowsocks { server, port, .. } | Self::Trojan { server, port, .. }
             | Self::AnyTls { server, port, .. } | Self::Vless { server, port, .. }
@@ -178,6 +180,11 @@ impl ProxyDef {
                         parts.push(format!("obfs-host={host}"));
                         parts.push(format!("obfs-uri={uri}"));
                     }
+                    Some(SsPlugin::ShadowTls(o)) => {
+                        parts.push(format!("shadow-tls-password={}", o.password));
+                        parts.push(format!("shadow-tls-sni={}", o.sni));
+                        parts.push("shadow-tls-version=3".into());
+                    }
                     Some(p) => {
                         let (name, opts) = p.to_sip003();
                         parts.push(format!("plugin={name}"));
@@ -186,6 +193,7 @@ impl ProxyDef {
                     None => {}
                 }
             }
+            ProxyDef::Ssr(c) => c.to_line(&mut parts),
             ProxyDef::Trojan { server, port, password, sni, skip_cert_verify, layer } => {
                 parts.extend(["trojan".into(), server.clone(), port.to_string(), format!("password={password}")]);
                 tls_bits(&mut parts, sni, *skip_cert_verify);
@@ -455,16 +463,27 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
             method: take("encrypt-method").ok_or_else(|| anyhow!("ss needs encrypt-method"))?,
             password: take("password").ok_or_else(|| anyhow!("ss needs password"))?,
             // the INI `obfs=http|tls, obfs-host, obfs-uri`, or SIP003 `plugin` + `plugin-opts`.
-            plugin: match (take("obfs"), take("plugin")) {
-                (Some(mode), _) => {
+            plugin: match (take("shadow-tls-password"), take("obfs"), take("plugin")) {
+                // Surge: `shadow-tls-password=..., shadow-tls-sni=..., shadow-tls-version=3`.
+                (Some(stls), None, None) => Some(SsPlugin::ShadowTls(crate::shadowtls::ShadowTlsOpts::new(
+                    &stls,
+                    &take("shadow-tls-sni").ok_or_else(|| anyhow!("shadow-tls-password needs shadow-tls-sni"))?,
+                    take("shadow-tls-version").as_deref(),
+                )?)),
+                (Some(_), _, _) => bail!("shadow-tls cannot be combined with obfs or another plugin"),
+                (None, Some(mode), _) => {
                     let opts = [("obfs", Some(mode)), ("obfs-host", take("obfs-host")), ("obfs-uri", take("obfs-uri"))];
                     let opts: Vec<String> = opts.iter().filter_map(|(k, v)| Some(format!("{k}={}", v.as_ref()?))).collect();
                     Some(SsPlugin::parse("obfs-local", &opts.join(";"))?)
                 }
-                (None, Some(name)) => Some(SsPlugin::parse(&name, &take("plugin-opts").unwrap_or_default())?),
-                (None, None) => None,
+                (None, None, Some(name)) => Some(SsPlugin::parse(&name, &take("plugin-opts").unwrap_or_default())?),
+                (None, None, None) => None,
             },
         },
+        "ssr" | "shadowsocksr" => {
+            if layer.is_some() { bail!("SSR uses its own obfs, not ws/grpc/xhttp transports"); }
+            ProxyDef::Ssr(crate::ssr::Config::parse(server, port, &mut params)?)
+        }
         "trojan" => { let _ = take("tls"); ProxyDef::Trojan {
             server,
             port,
@@ -536,7 +555,7 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
                 None => None,
             },
         }},
-        other => bail!("unsupported proxy type {other:?} (supported: socks5, http, https, ss, trojan, anytls, vless, vmess, hysteria2)"),
+        other => bail!("unsupported proxy type {other:?} (supported: socks5, http, https, http2, ssh, ss, ssr, trojan, anytls, vless, vmess, hysteria2, tuic, wireguard, snell, trust-tunnel, masque)"),
     };
     if !params.is_empty() {
         let mut unknown: Vec<_> = params.keys().map(String::as_str).collect();

@@ -33,6 +33,7 @@ pub enum Outbound {
     Direct,
     Reject,
     Shadowsocks(SsServer),
+    Ssr(crate::ssr::SsrServer),
     Trojan(TrojanServer),
     AnyTls(crate::anytls::AnyTlsServer),
     Vless(VlessServer),
@@ -194,6 +195,9 @@ impl Router {
 
                 ProxyDef::Shadowsocks { server, port, method, password, plugin } => {
                     Outbound::Shadowsocks(SsServer::new(server, port, &method, &password, plugin)?)
+                }
+                ProxyDef::Ssr(config) => {
+                    Outbound::Ssr(crate::ssr::SsrServer::new(config)?)
                 }
                 ProxyDef::AnyTls { server, port, password, sni, skip_cert_verify, tfo, alpn, udp, client_fingerprint } => {
                     let transport = Transport::anytls(server, port, sni, skip_cert_verify, &alpn, tfo, client_fingerprint.as_deref())?;
@@ -378,6 +382,7 @@ impl Router {
                             Outbound::Snell(node) => node.connect(target).await,
                             Outbound::Ssh(node) => node.connect(target).await,
                             Outbound::Shadowsocks(node) => node.connect(target).await,
+                            Outbound::Ssr(node) => node.connect(target).await,
                             Outbound::Trojan(node) => node.connect(target).await,
                             Outbound::Vless(node) => node.connect(target).await,
                             Outbound::Vmess(node) => node.connect(target).await,
@@ -866,6 +871,7 @@ impl Router {
             Outbound::Relay => self.open_relay_udp(outbound, first).await?,
             Outbound::Direct => crate::udp::direct(),
             Outbound::Shadowsocks(s) => s.open_udp().await?,
+            Outbound::Ssr(_) => bail!("SSR UDP is not supported"),
             Outbound::Trojan(t) => t.open_udp(first).await?,
             Outbound::AnyTls(a) => a.open_udp().await?,
             Outbound::Vless(v) => v.open_udp(first),
@@ -963,6 +969,7 @@ impl Router {
             Outbound::Tuic(s) => s.connect(target).await?,
             Outbound::WireGuard(s) => s.connect(target).await?,
             Outbound::Shadowsocks(s) => s.connect(target).await?,
+            Outbound::Ssr(s) => s.connect(target).await?,
             Outbound::Trojan(t) => t.connect(target).await?,
             Outbound::AnyTls(a) => a.connect(target).await?,
             Outbound::Vless(v) => v.connect(target).await?,

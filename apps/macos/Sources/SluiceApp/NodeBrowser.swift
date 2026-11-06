@@ -49,6 +49,7 @@ struct NodeRecord: Identifiable {
         }
         let layer = parameters["grpc"] == "true" ? "gRPC" : parameters["ws"] == "true" ? "WebSocket" : "TCP"
         transport = ["hysteria2", "hy2", "tuic"].contains(parts.first?.lowercased() ?? "") ? "QUIC / TLS" :
+            parameters["shadow-tls-password"] != nil ? "TCP / ShadowTLS" :
             layer + (parameters["reality-public-key"] != nil ? " / REALITY" : (parameters["tls"] == "true" || ["https", "socks5-tls", "trojan", "anytls", "http2", "trust-tunnel", "trusttunnel", "masque"].contains(parts.first?.lowercased() ?? "")) ? " / TLS" : "")
         filter = parameters["policy-regex-filter"] ?? "不过滤"
         interval = humanInterval(Int(parameters["update-interval"] ?? "") ?? 86400)

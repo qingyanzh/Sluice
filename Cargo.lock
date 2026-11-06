@@ -398,6 +398,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cfb-mode"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "738b8d467867f80a71351933f70461f5b56f24d5c93e0cf216e59229c968d330"
+dependencies = [
+ "cipher",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2309,6 +2318,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rc4"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0f1256e23efe6097f27aa82d6ca6889361c001586ae0f6917cbad072f05eb275"
+dependencies = [
+ "cipher",
+]
+
+[[package]]
 name = "rcgen"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2748,8 +2766,12 @@ dependencies = [
  "blake2",
  "boringtun",
  "bytes",
+ "cfb-mode",
+ "chacha20 0.9.1",
  "chacha20poly1305",
+ "cipher",
  "crc32fast",
+ "ctr",
  "env_logger",
  "flate2",
  "futures-util",
@@ -2773,6 +2795,7 @@ dependencies = [
  "p12-keystore",
  "quinn",
  "rand 0.8.8",
+ "rc4",
  "rcgen",
  "regex",
  "russh",

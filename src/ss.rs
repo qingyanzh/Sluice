@@ -237,6 +237,7 @@ impl SsServer {
         let tcp = crate::transport::dial_stream(&self.server, self.port).await?;
         Ok(match &self.plugin {
             Some(SsPlugin::Obfs { tls, host, uri }) => crate::obfs::simple_obfs(tcp, *tls, host, uri, self.port),
+            Some(SsPlugin::ShadowTls(opts)) => crate::shadowtls::connect(tcp, opts).await?,
             _ => tcp,
         })
     }

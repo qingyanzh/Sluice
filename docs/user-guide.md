@@ -194,6 +194,8 @@ macOS 从系统主网络服务读取物理接口，增强模式的 TUN 路由不
 | HTTP(S) / HTTP2 CONNECT | 支持 | 无 | TCP | 标准 CONNECT 没有 UDP 功能 |
 | SSH | direct-tcpip | 无 | TCP | 校验 SHA256 主机指纹或 known_hosts，不自动接受未知主机 |
 | Shadowsocks | 支持 | 支持 | 分别使用 TCP / UDP | SIP004 AEAD 与已有插件范围 |
+| ShadowsocksR | 支持 | 无 | TCP | 协议 origin、auth_aes128_md5/sha1、auth_chain_a；混淆 plain、http_simple、http_post、tls1.2_ticket_auth |
+| Shadowsocks + ShadowTLS v3 | 支持 | 直连服务端 UDP 端口 | TCP | 只支持 v3；TCP 外层为真实 TLS 1.3 握手，UDP 不经过 ShadowTLS |
 | Trojan / VLESS / VMess / AnyTLS | 支持 | 使用各自流式 UDP 协议 | TCP | 保留各协议已有的目标地址、UDP 开关限制 |
 | Hysteria2 | 支持 | 支持 | UDP | 支持入口及后续跳端口跳跃；前缀须提供 UDP 通道 |
 | TUIC v5 | 支持 | 原生 datagram 或 QUIC stream | UDP | ALPN h3，UUID + TLS exporter 认证；可选 Cubic、NewReno、BBR 拥塞控制 |
@@ -234,6 +236,35 @@ Masque = masque,masque.example,443,path=/connect-ip,http-version=h3,local-addres
 上述 mTLS、动态地址和 QUIC 数据报经过本地真实客户端/服务端测试；尚未使用真实 Cloudflare 账户、设备证书验证其特定服务端，不应把通用 mTLS 支持当作该服务已完成互通。
 
 Tailscale 的注册、控制面、节点发现与 DERP 仍未实现；普通 WireGuard 配置不能代替 Tailscale 登录。
+
+#### ShadowTLS
+
+ShadowTLS v3 作为 Shadowsocks 的外层，写在 `ss` 代理行上：
+
+```ini
+[Proxy]
+HK = ss, hk.example, 443, encrypt-method=aes-128-gcm, password=ss-pass, shadow-tls-password=stls-pass, shadow-tls-sni=www.apple.com, shadow-tls-version=3
+```
+
+- `shadow-tls-sni` 是服务端配置的握手服务器域名，必须与服务端一致；`shadow-tls-version` 可省略，只接受 `3`。不能与 `obfs` 或其他插件同时使用。
+- 订阅中的 SIP002 链接 `plugin=shadow-tls;host=...;password=...;version=3` 和 Clash YAML 的 `plugin: shadow-tls`（`plugin-opts` 含 `host`、`password`、`version`）都会导入为同样的节点。
+- 握手服务器的证书不按 CA 校验，改由 ShadowTLS 服务端用密码给每条握手记录打 HMAC 标签来证明身份；密码错误、服务端不是 v3 或连接被劫持时会拒绝连接，并在日志中说明。
+- 只有 TCP 经过 ShadowTLS。Shadowsocks 的 UDP 仍按原端口直连服务端，服务端未开放 UDP 时 UDP 不可用。
+- 与 sing-box 的 ShadowTLS v3 服务端（严格模式）互通测试在 CI 的 interop 套件中，需手动触发。
+
+#### ShadowsocksR
+
+```ini
+[Proxy]
+JP = ssr, jp.example, 8388, encrypt-method=aes-256-cfb, password=pw, protocol=auth_chain_a, protocol-param=12:key, obfs=tls1.2_ticket_auth, obfs-param=cdn.example
+```
+
+- 加密：`none`、`aes-128/192/256-cfb`、`aes-128/192/256-ctr`、`chacha20`、`chacha20-ietf`、`rc4-md5`。协议：`origin`、`auth_aes128_md5`、`auth_aes128_sha1`、`auth_chain_a`。混淆：`plain`、`http_simple`、`http_post`、`tls1.2_ticket_auth`；名称带 `_compatible` 后缀时按不带后缀处理。
+- `protocol-param` 写 `用户ID:密钥` 时按多用户方式认证，留空时使用节点密码。`obfs-param` 是混淆用的主机名，多个主机用 `|` 分隔（订阅里的逗号会自动转换），每次连接随机选一个；`http_simple` / `http_post` 的参数可带 `#` 加自定义请求头。
+- 订阅中的 `ssr://` 链接和 Clash YAML 的 `type: ssr` 都可导入。
+- 只支持 TCP，UDP 请求会报错；也不支持 `auth_chain_b` 及更新的协议、`random_head` 混淆和 salsa20 等其他加密。
+- SSR 的流加密没有完整性保护，仅为兼容旧订阅提供，新部署应使用 Shadowsocks AEAD 等协议。
+- 与原版 Python 服务端（shadowsocksr akkariiin/dev）的互通测试在 CI 的 interop 套件中，需手动触发。
 
 其他参数如 REALITY、gRPC、XHTTP、Vision 和 Hysteria2 端口跳跃，在当前解析器和对应协议实现中已有支持。高级组合应按服务端参数核对 [config.rs](../src/config.rs) 和[互通脚本](../scripts/ci/interop.sh)；**本文未验证你的服务端组合是否兼容**，不要仅凭协议名称套用其他客户端的参数。
 
