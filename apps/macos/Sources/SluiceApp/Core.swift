@@ -863,7 +863,8 @@ final class Core: ObservableObject {
                 try? await Core.stopRoot(pid: pid, viaHelper: viaHelper)
                 sema.signal()
             }
-            _ = sema.wait(timeout: .now() + 60)
+            // Quitting must stay quick even if the root core hangs: give it 8 s, then go.
+            _ = sema.wait(timeout: .now() + 8)
             return
         }
         guard let p = process else { return }
@@ -872,7 +873,8 @@ final class Core: ObservableObject {
         let deadline = Date().addingTimeInterval(2)
         while p.isRunning && Date() < deadline { usleep(50_000) }
         if p.isRunning { p.terminate() }
-        let termDeadline = Date().addingTimeInterval(10)
+        // SIGINT 2 s, SIGTERM 3 s, SIGKILL: quitting never waits more than ~7 s on a stuck core.
+        let termDeadline = Date().addingTimeInterval(3)
         while p.isRunning && Date() < termDeadline { usleep(50_000) }
         if p.isRunning { kill(p.processIdentifier, SIGKILL) }
         let killDeadline = Date().addingTimeInterval(2)

@@ -134,7 +134,7 @@ struct ProfileNameSheet: View {
             SheetFooter(error: error, primary: "保存", enabled: !name.isEmpty && !busy,
                         cancel: { dismiss() }, action: save)
         }
-        .padding(28).resizableSheet(width: 460, minHeight: 260, idealHeight: 320)
+        .padding(28).fittedSheet(width: 460)
         .onAppear { focused = true }
     }
 

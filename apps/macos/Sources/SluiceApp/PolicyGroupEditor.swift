@@ -193,7 +193,7 @@ struct GroupConfigSheet: View {
         Picker(title, selection: selection) {
             if selection.wrappedValue.isEmpty { Text("选择出口").tag("") }
             ForEach(networkPolicies, id: \.self) { Text(subscriptionNodeLabel($0)).tag($0) }
-        }.labelsHidden().frame(minWidth: 140)
+        }.labelsHidden().flexibleWidth().frame(minWidth: 140)
     }
 
     private func mappingBinding(_ index: Int, _ keyPath: WritableKeyPath<StructuredConfig.Group.NetworkMapping, String>) -> Binding<String> {
@@ -213,10 +213,10 @@ struct GroupConfigSheet: View {
             Text("\(index + 1)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 20)
             Picker("条件类型", selection: mappingBinding(index, \.kind)) {
                 ForEach(StructuredConfig.Group.NetworkMapping.kinds, id: \.self) { Text($0).tag($0) }
-            }.labelsHidden().frame(width: 120)
+            }.labelsHidden().flexibleWidth().frame(width: 120)
             TextField("例如 Home-* / 192.168.1.1 / 10.0.0.0/8", text: mappingBinding(index, \.pattern))
                 .textFieldStyle(.roundedBorder).accessibilityLabel("网络条件值")
-            policyPicker("匹配出口", selection: mappingBinding(index, \.policy)).frame(width: 170)
+            policyPicker("匹配出口", selection: mappingBinding(index, \.policy)).flexibleWidth().frame(width: 170)
             Button {
                 var conditions = group.networkMappings
                 conditions.remove(at: index)
@@ -258,7 +258,7 @@ struct GroupConfigSheet: View {
                     ForEach(sourceNames, id: \.self) { Text("订阅 · \($0)").tag(Library.subscription($0)) }
                 }
                 .labelsHidden().flexibleWidth()
-                SearchField(prompt: "搜索节点", text: $search).frame(maxWidth: .infinity)
+                SearchField(prompt: "搜索节点", text: $search, width: nil)
             }
             if case .subscription(let name) = source { dynamicToggle(name) }
             if loadingNodes { ProgressView().controlSize(.small).frame(maxWidth: .infinity) }

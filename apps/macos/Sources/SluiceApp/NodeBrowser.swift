@@ -138,6 +138,8 @@ struct NodesView: View {
                         }
                     }
                 }
+                // Nodes added, removed or filtered fade in and out instead of jumping.
+                .animation(DS.spring, value: visible.count)
                 .padding(.horizontal, DS.gutter)
                 .pageScrollContent()
             }.fadeScrollTop()
@@ -346,7 +348,7 @@ struct NodeDetailSheet: View {
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).glassButton(prominent: true)
             }
         }
-        .padding(24).resizableSheet(width: 480, minHeight: 360, idealHeight: 480)
+        .padding(24).fittedSheet(width: 480)
         .confirmationDialog(node.isSubscription ? "删除订阅「\(node.name)」？" : "删除节点「\(node.name)」？",
                             isPresented: $confirmDelete, titleVisibility: .visible) {
             Button(node.isSubscription ? "删除订阅" : "删除节点", role: .destructive) {

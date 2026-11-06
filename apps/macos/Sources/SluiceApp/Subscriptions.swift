@@ -147,6 +147,7 @@ struct SubscriptionsView: View {
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
                 .animation(DS.spring, value: core.subscriptionNotices)
+                .animation(DS.spring, value: sources.count)
             }.fadeScrollTop()
             .overlay {
                 if sources.isEmpty {
