@@ -161,10 +161,23 @@ sing-box run -c "$work/shadowtls.json" > "$work/shadowtls.log" 2>&1 &
 ssr_commit=b365980a82d7309f4ed368c6bd958ee080cdd37b
 git clone -q https://github.com/shadowsocksrr/shadowsocksr.git "$work/ssr-src" && git -C "$work/ssr-src" checkout -q $ssr_commit
 export DYLD_LIBRARY_PATH="$(brew --prefix openssl@3)/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+# RC4 (rc4-md5, and auth_chain_a's own cipher) lives in OpenSSL 3's legacy provider.
+cat > "$work/openssl-legacy.cnf" <<'CNF'
+openssl_conf = openssl_init
+[openssl_init]
+providers = provider_sect
+[provider_sect]
+default = default_sect
+legacy = legacy_sect
+[default_sect]
+activate = 1
+[legacy_sect]
+activate = 1
+CNF
 ssr_nodes=""
 ssr_names=""
 while read -r name port method protocol obfs; do
-    python3 "$work/ssr-src/shadowsocks/server.py" -s 127.0.0.1 -p "$port" -k ssr-ci -m "$method" -O "$protocol" -o "$obfs" \
+    OPENSSL_CONF="$work/openssl-legacy.cnf" python3 "$work/ssr-src/shadowsocks/server.py" -s 127.0.0.1 -p "$port" -k ssr-ci -m "$method" -O "$protocol" -o "$obfs" \
         > "$work/ssr-$name.log" 2>&1 &
     ssr_nodes+="$name = ssr, 127.0.0.1, $port, encrypt-method=$method, password=ssr-ci, protocol=$protocol, obfs=$obfs, obfs-param=cdn.example\n"
     ssr_names+=", $name"
