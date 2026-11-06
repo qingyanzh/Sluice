@@ -101,20 +101,27 @@ struct Sidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    ForEach(Pane.sections, id: \.1) { title, panes in
-                        VStack(alignment: .leading, spacing: 4) {
-                            if let title {
-                                Text(title).font(DS.smallStrong).foregroundStyle(DS.ink3)
-                                    .padding(.leading, 14).padding(.bottom, 6)
-                            }
-                            ForEach(panes) { row($0) }
+            // The system sidebar list (native glass sidebar, collapsing, resizing), with Sluice's
+            // own rows: same icons, type, spacing and sliding selection pill as before.
+            List {
+                ForEach(Pane.sections, id: \.1) { title, panes in
+                    Section {
+                        ForEach(panes) { p in
+                            row(p)
+                                .listRowInsets(EdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4))
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        }
+                    } header: {
+                        if let title {
+                            Text(title).font(DS.smallStrong).foregroundStyle(DS.ink3)
+                                .padding(.leading, 10).padding(.top, 14).padding(.bottom, 2)
                         }
                     }
                 }
-                .padding(.horizontal, 14).padding(.top, 58).padding(.bottom, 24)
             }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
             .scrollIndicators(.never)
             Button { openWindow(id: "dashboard") } label: {
                 HStack(spacing: 10) {
@@ -128,9 +135,7 @@ struct Sidebar: View {
             row(Pane.pinned).padding(.horizontal, 14).padding(.bottom, 8)
             StatusFooter().padding(.horizontal, 14).padding(.bottom, 14)
         }
-        .frame(width: DS.sidebarWidth)
-        // No panel of its own: the sidebar sits on the same backdrop as the pages, so the
-        // window reads as one surface. Only the selected row is marked.
+        .padding(.top, 4)
     }
 
     @State private var hovered: Pane?
@@ -229,9 +234,24 @@ struct MainView: View {
     @AppStorage("appearance") private var appearance = Appearance.system
     @AppStorage(GlassAmount.key) private var glassAmount = GlassAmount.standard
 
+    /// System Proxy and Enhanced Mode, in their own glass pill group.
+    private var topPills: some View {
+                HStack(spacing: 8) {
+                    TogglePill(title: "系统代理", icon: "network", on: core.displayedSystemProxyOn,
+                               warning: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running && core.state != .starting) { core.setSystemProxy(!core.displayedSystemProxyOn) }
+                        .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
+                        .help(core.systemProxyOn && core.pendingTakeover == nil && core.state != .running ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
+                    EnhancedModePill()
+                }
+                .fixedSize()
+                .padding(3)
+                .liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius + 3, style: .continuous))
+    }
+
     var body: some View {
-        HStack(spacing: 0) {
+        NavigationSplitView {
             Sidebar(pane: $pane)
+                .navigationSplitViewColumnWidth(min: DS.sidebarWidth, ideal: DS.sidebarWidth, max: DS.sidebarWidth + 40)
                 .background {
                     // ⌘1…⌘9 jump to panes in sidebar order.
                     ForEach(Array(Pane.ordered.prefix(9).enumerated()), id: \.element) { i, p in
@@ -243,6 +263,7 @@ struct MainView: View {
                         .keyboardShortcut(",", modifiers: .command)
                         .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
                 }
+        } detail: {
             VStack(spacing: 0) {
                 if let err = core.lastActionError {
                     ErrorBanner(message: err) { core.lastActionError = nil }
@@ -304,28 +325,24 @@ struct MainView: View {
                 // page out over the new one; the swap itself is never animated.
                 .transaction { $0.animation = nil }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .padding(.top, 40)
-            .toolbarBackground(.hidden, for: .windowToolbar)
-            .overlay(alignment: .topTrailing) {
-                HStack(spacing: 8) {
-                    TogglePill(title: "系统代理", icon: "network", on: core.displayedSystemProxyOn,
-                               warning: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running && core.state != .starting) { core.setSystemProxy(!core.displayedSystemProxyOn) }
-                        .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-                        .help(core.systemProxyOn && core.pendingTakeover == nil && core.state != .running ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
-                    EnhancedModePill()
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+            .clipped()
+            .background(Backdrop().ignoresSafeArea())
+            // The window toolbar holds only System Proxy and Enhanced Mode, in their own pill
+            // style; no system title, and no extra shared toolbar capsule around them.
+            .removingToolbarTitle()
+            .toolbar {
+                if #available(macOS 26, *) {
+                    // Pushed to the trailing edge, where they sat before.
+                    ToolbarSpacer(.flexible)
+                    ToolbarItem(placement: .primaryAction) { topPills }.sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .primaryAction) { topPills }
                 }
-                .fixedSize()
-                .padding(3)
-                .liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius + 3, style: .continuous))
-                .padding(.trailing, DS.gutter + chromeInset).padding(.top, 4)
             }
             .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
         }
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
-        .background(Backdrop())
-        .ignoresSafeArea(.container, edges: .top)
-        .navigationTitle("")
         .preferredColorScheme(appearance.scheme)
         .tint(DS.accent)
         .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
@@ -796,16 +813,89 @@ struct Backdrop: View {
     }
 }
 
+/// Keeps every scroll view in its window on thin overlay scrollers, even with a mouse attached:
+/// the always-visible legacy scroller draws its own grey track down the side of the page.
+final class OverlayScrollerHost: NSView {
+    var vivid = true
+    private var observer: NSObjectProtocol?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
+        guard let window else { return }
+        // Configure the window the moment the view joins it, before it is first drawn, so it never
+        // flashes the system's opaque white background.
+        Self.configure(window, vivid: vivid)
+        observer = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) { [weak window] _ in
+            MainActor.assumeIsolated {
+                guard let root = window?.contentView?.superview else { return }
+                Self.apply(root)
+            }
+        }
+        Self.apply(window.contentView?.superview ?? self)
+    }
+    static func configure(_ window: NSWindow, vivid: Bool) {
+        // A sheet's frame draws the system's opaque sheet frost under its content; hide it so
+        // the sheet's own glass (see SheetSurface) is what shows.
+        if vivid, window.isSheet, let frame = window.contentView?.superview {
+            for case let effect as NSVisualEffectView in frame.subviews { effect.isHidden = true }
+        }
+        if window.isOpaque == vivid { window.isOpaque = !vivid }
+        let background: NSColor = vivid ? .clear : .windowBackgroundColor
+        if window.backgroundColor != background { window.backgroundColor = background }
+    }
+    private static func apply(_ view: NSView) {
+        if let scroll = view as? NSScrollView, scroll.scrollerStyle != .overlay {
+            // Switching the scroller style relays out the clip view; keep the reading position.
+            let origin = scroll.contentView.bounds.origin
+            scroll.scrollerStyle = .overlay
+            scroll.autohidesScrollers = true
+            scroll.contentView.scroll(to: origin)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        for child in view.subviews { apply(child) }
+    }
+    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+}
+
 /// Makes the hosting window transparent for the vivid glass style, opaque otherwise.
 struct WindowGlass: NSViewRepresentable {
     var vivid: Bool
-    func makeNSView(context: Context) -> NSView { NSView() }
-    func updateNSView(_ view: NSView, context: Context) {
-        DispatchQueue.main.async {
-            guard let window = view.window else { return }
-            window.isOpaque = !vivid
-            window.backgroundColor = vivid ? .clear : .windowBackgroundColor
+    func makeNSView(context: Context) -> OverlayScrollerHost {
+        let host = OverlayScrollerHost(); host.vivid = vivid; return host
+    }
+    func updateNSView(_ view: OverlayScrollerHost, context: Context) {
+        view.vivid = vivid
+        if let window = view.window { OverlayScrollerHost.configure(window, vivid: vivid) }
+    }
+}
+
+
+
+
+
+extension View {
+    /// A page's scroll area fades out over its top few points, so content scrolling up under
+    /// the page header melts away instead of stopping on a hard line.
+    func fadeScrollTop(_ height: CGFloat = 18) -> some View { modifier(FadeScrollTop(height: height)) }
+}
+
+struct FadeScrollTop: ViewModifier {
+    let height: CGFloat
+    func body(content: Content) -> some View {
+        content.mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom).frame(height: height)
+                Color.black
+            }
         }
+    }
+}
+
+extension View {
+    /// No system window title in the toolbar (macOS 15+); pages carry their own titles.
+    @ViewBuilder
+    func removingToolbarTitle() -> some View {
+        if #available(macOS 15, *) { toolbar(removing: .title) } else { navigationTitle("") }
     }
 }
 
@@ -1087,6 +1177,7 @@ struct PaneHeader<Trailing: View>: View {
                 heading
                 HStack(spacing: 8) { trailing }.glassButton()
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, DS.gutter).padding(.top, 18).padding(.bottom, 22)
         .alignedWithPageScroll()
@@ -1314,7 +1405,7 @@ struct OverviewView: View {
                 .scrollTargetLayout()
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
-            }
+            }.fadeScrollTop()
             .scrollPosition(id: $section, anchor: .top)
             .paneHeader {
                 VStack(alignment: .leading, spacing: 0) {
@@ -1622,8 +1713,10 @@ struct FeatureCard: View {
         SettingsRow(icon: icon, title: title, detail: detail) {
             HStack(spacing: 12) {
                 StatusBadge(text: status, tone: statusTone ?? (statusOn ? DS.ok : .secondary))
-                    .frame(width: 210, alignment: .trailing).help(status)
-                if let accessory { accessory }
+                    // Shrinks (and truncates) before the buttons beside it do, so narrow windows
+                    // never push the row's controls off the card.
+                    .frame(minWidth: 60, maxWidth: 210, alignment: .trailing).layoutPriority(-1).help(status)
+                if let accessory { accessory.fixedSize() }
                 if let isOn { Toggle(title, isOn: isOn).toggleStyle(.switch).labelsHidden().tint(DS.accent) }
             }
         }
@@ -2446,7 +2539,7 @@ struct RequestDetail: View {
                                          ("目标", AnyView(Text(c.target).textSelection(.enabled)))])
                 }
                 .padding(20)
-            }
+            }.fadeScrollTop()
             .id(c.id)
             .transition(.opacity)
         } else {
@@ -2537,7 +2630,7 @@ struct RuleView: View {
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
-            }
+            }.fadeScrollTop()
         }
         .paneHeader {
             PaneHeader(title: "规则", subtitle: Pane.rule.subtitle) {
@@ -2819,48 +2912,57 @@ struct ConfigFlow: View {
     var body: some View {
         let rules = document.rules.filter { !$0.value.isFinal }.count
         let fallback = document.rules.first { $0.value.isFinal }?.value.policy
-        GeometryReader { geometry in
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    step("订阅", icon: "link", value: "\(document.subscriptionNames.count) 个", note: "提供节点", tab: "订阅")
-                    arrow
-                    step("策略组", icon: "square.stack.3d.up", value: "\(document.strategyGroups.count) 个", note: "挑选节点", tab: "策略组")
-                    arrow
-                    step("规则", icon: "list.bullet", value: "\(rules) 条", note: "分配流量", tab: "规则")
-                    arrow
-                    step("默认出口", icon: "flag.checkered", value: fallback.map(subscriptionShortLabel) ?? "未设置", note: "未命中规则时", tab: "规则")
-                    Spacer(minLength: 12)
-                    Button { withAnimation(DS.spring) { selection = "文本" } } label: {
-                        Label("文本", systemImage: "doc.plaintext")
-                    }
-                    .glassButton(prominent: false)
-                    .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(selection == "文本" ? DS.accent : .clear, lineWidth: 1.5))
-                    .help("直接编辑整个配置文件")
-                }.frame(minWidth: geometry.size.width, alignment: .leading)
-            }.scrollIndicators(.hidden)
-        }.frame(height: 48)
+        // Always one row that fits the pane: steps share the width, and when it runs short the
+        // icon tiles drop away and labels truncate, instead of the row scrolling sideways.
+        ViewThatFits(in: .horizontal) {
+            row(rules: rules, fallback: fallback, compact: false)
+            row(rules: rules, fallback: fallback, compact: true)
+        }
+        .frame(height: 48)
+    }
+
+    private func row(rules: Int, fallback: String?, compact: Bool) -> some View {
+        HStack(spacing: compact ? 4 : 6) {
+            step("订阅", icon: "link", value: "\(document.subscriptionNames.count) 个", note: "提供节点", tab: "订阅", compact: compact)
+            arrow
+            step("策略组", icon: "square.stack.3d.up", value: "\(document.strategyGroups.count) 个", note: "挑选节点", tab: "策略组", compact: compact)
+            arrow
+            step("规则", icon: "list.bullet", value: "\(rules) 条", note: "分配流量", tab: "规则", compact: compact)
+            arrow
+            step("默认出口", icon: "flag.checkered", value: fallback.map(subscriptionShortLabel) ?? "未设置", note: "未命中规则时", tab: "规则", compact: compact)
+            Spacer(minLength: compact ? 6 : 12)
+            Button { withAnimation(DS.spring) { selection = "文本" } } label: {
+                Label("文本", systemImage: "doc.plaintext")
+            }
+            .glassButton(prominent: false)
+            .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(selection == "文本" ? DS.accent : .clear, lineWidth: 1.5))
+            .help("直接编辑整个配置文件")
+            .fixedSize()
+        }
     }
 
     private var arrow: some View {
         Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(DS.ink3)
     }
 
-    private func step(_ title: String, icon: String, value: String, note: String, tab: String) -> some View {
+    private func step(_ title: String, icon: String, value: String, note: String, tab: String, compact: Bool) -> some View {
         let on = selection == tab && (title != "默认出口")
         return Button { withAnimation(DS.spring) { selection = tab } } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(on ? .white : DS.accent)
-                    .frame(width: 28, height: 28)
-                    .background(on ? DS.accent : DS.accentFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                if !compact {
+                    Image(systemName: icon).font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(on ? .white : DS.accent)
+                        .frame(width: 28, height: 28)
+                        .background(on ? DS.accent : DS.accentFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(DS.caption).foregroundStyle(DS.ink2)
                     Text(value).font(DS.labelStrong.monospacedDigit()).lineLimit(1).truncationMode(.middle)
                 }
             }
             .padding(.horizontal, 10).frame(height: 44)
-            .frame(minWidth: 118, alignment: .leading)
-            .background(on ? DS.accentWash : DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .frame(minWidth: compact ? 72 : 118, maxWidth: compact ? .infinity : nil, alignment: .leading)
+            .wellSurface(on ? DS.accentWash : DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(on ? DS.accent.opacity(0.4) : .clear, lineWidth: 1))
             .contentShape(Rectangle())
         }
@@ -2902,7 +3004,7 @@ struct ConfigView: View {
                     HStack {
                         Picker("当前配置", selection: Binding(get: { core.activeProfileName ?? core.profileNames.first ?? "" }, set: requestSwitch)) {
                             ForEach(core.profileNames, id: \.self) { Text($0).tag($0) }
-                        }.frame(maxWidth: 280)
+                        }.fixedSize()
                         Button("管理配置…") { managingProfiles = true }.glassButton()
                         Spacer(minLength: 0)
                     }.padding(.horizontal, DS.gutter).padding(.bottom, 12)

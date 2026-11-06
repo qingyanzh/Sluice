@@ -106,7 +106,7 @@ struct NodesView: View {
                 GlassSegmented(options: [(0, "全部", nil), (1, "手动添加", nil), (2, "来自订阅", nil), (3, "链路节点", nil)], selection: $category)
                     .frame(width: 320)
                 Spacer(minLength: 8)
-                Text("\(visible.count) 项").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
+                Text("\(visible.count) 项").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
                 SearchField(prompt: "名称、协议或服务器", text: $search)
             }
             .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
@@ -140,7 +140,7 @@ struct NodesView: View {
                 }
                 .padding(.horizontal, DS.gutter)
                 .pageScrollContent()
-            }
+            }.fadeScrollTop()
             .overlay {
                 if !loaded && loadError == nil {
                     ProgressView("正在加载节点…").font(DS.small)

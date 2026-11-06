@@ -250,7 +250,7 @@ struct PolicyView: View {
             }
             .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
-        }
+        }.fadeScrollTop()
         .paneHeader {
             PaneHeader(title: "策略", subtitle: "\(activeName) · \(core.strategyGroups.count) 个策略组") {
                 SearchField(prompt: "搜索策略组或节点", text: $filter, width: 200)

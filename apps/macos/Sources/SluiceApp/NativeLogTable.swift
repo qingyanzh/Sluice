@@ -11,12 +11,13 @@ struct NativeLogTable: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
+        // The message column fills the width and wraps nothing sideways: no horizontal bar.
+        scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         let table = LogTableView()
         table.headerView = NSTableHeaderView()
-        table.autosaveName = "SluiceLogs.Columns.v1"
+        table.autosaveName = "SluiceLogs.Columns.v2"
         table.autosaveTableColumns = true
         table.rowHeight = 28
         table.intercellSpacing = NSSize(width: 10, height: 0)
@@ -24,7 +25,7 @@ struct NativeLogTable: NSViewRepresentable {
         table.allowsMultipleSelection = true
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.autoresizingMask = [.width]
-        for (name, width) in [("time", CGFloat(70)), ("level", 64), ("message", 600)] {
+        for (name, width) in [("time", CGFloat(70)), ("level", 64), ("message", 300)] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(name))
             column.title = name == "time" ? "时间" : name == "level" ? "级别" : "内容"
             column.width = width

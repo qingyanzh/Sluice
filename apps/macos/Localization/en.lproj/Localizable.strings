@@ -1369,3 +1369,8 @@
 "查看更新" = "See What's New";
 "暂不提示这个版本" = "Don't remind me about this version";
 "更新到 Sluice %@…" = "Update to Sluice %@…";
+"液态玻璃" = "Liquid Glass";
+"窗口、卡片和控件呈液态玻璃质感，文字保持清晰" = "Window, cards and controls are Liquid Glass; text stays crisp";
+"标准外观，界面不透明" = "Standard, opaque appearance";
+"系统代理被占用" = "System proxy in use";
+"%@ 正在使用系统代理；开启 Sluice 的系统代理会替换它" = "%@ is using the system proxy; turning on Sluice's system proxy replaces it";
