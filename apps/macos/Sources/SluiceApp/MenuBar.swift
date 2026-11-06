@@ -77,6 +77,34 @@ struct SluiceMark: Shape {
     }
 }
 
+/// A bold capital drawn as a row of vertical bars: the glyph outline clips evenly spaced
+/// strokes, so R, G and D read as letters made of light bars. No tile behind it.
+enum ModeLetter {
+    static func draw(_ letter: String, in rect: NSRect, ink: NSColor, context: CGContext) {
+        let font = CTFontCreateWithName("SFProRounded-Black" as CFString, rect.height * 1.12, nil)
+        let fallback = NSFont.systemFont(ofSize: rect.height * 1.12, weight: .black) as CTFont
+        let use = CTFontCopyFamilyName(font) as String == "SF Pro Rounded" ? font : fallback
+        var unichars = Array(letter.utf16.prefix(1)), glyphs = [CGGlyph](repeating: 0, count: 1)
+        guard CTFontGetGlyphsForCharacters(use, &unichars, &glyphs, 1), let glyph = CTFontCreatePathForGlyph(use, glyphs[0], nil) else { return }
+        let box = glyph.boundingBoxOfPath
+        let scale = min(rect.width / box.width, rect.height / box.height)
+        var transform = CGAffineTransform(translationX: rect.midX - box.midX * scale, y: rect.midY - box.midY * scale).scaledBy(x: scale, y: scale)
+        guard let path = glyph.copy(using: &transform) else { return }
+        let bounds = path.boundingBoxOfPath
+        context.saveGState()
+        context.addPath(path)
+        context.clip()
+        context.setFillColor(ink.cgColor)
+        let bar: CGFloat = 1.5, gap: CGFloat = 1
+        var x = bounds.minX
+        while x < bounds.maxX {
+            context.fill(CGRect(x: x, y: bounds.minY - 1, width: bar, height: bounds.height + 2))
+            x += bar + gap
+        }
+        context.restoreGState()
+    }
+}
+
 /// Two rows drawn inside a cached rectangle; changing either rate only changes ink.
 enum MenuBarLabel {
     /// Drawing order is top to bottom: upload, then download.
@@ -90,19 +118,8 @@ enum MenuBarLabel {
             if layout.mode.showsIcon {
                 let context = NSGraphicsContext.current?.cgContext
                 if showsMode, !modeMark.isEmpty {
-                    // The outbound mode's letter (R, G or D) knocked out of a rounded tile.
-                    let tile = NSRect(x: 1, y: 2.5, width: 17, height: 17)
-                    ink.setFill()
-                    NSBezierPath(roundedRect: tile, xRadius: 4.5, yRadius: 4.5).fill()
-                    context?.saveGState()
-                    context?.setBlendMode(.destinationOut)
-                    let centered = NSMutableParagraphStyle()
-                    centered.alignment = .center
-                    let font = NSFont.systemFont(ofSize: 11.5, weight: .heavy)
-                    let size = (modeMark as NSString).size(withAttributes: [.font: font])
-                    (modeMark as NSString).draw(in: NSRect(x: tile.minX, y: tile.midY - size.height / 2 + 0.5, width: tile.width, height: size.height),
-                                                withAttributes: [.font: font, .foregroundColor: NSColor.black, .paragraphStyle: centered])
-                    context?.restoreGState()
+                    // The outbound mode's letter (R, G or D), built from vertical bars.
+                    if let context { ModeLetter.draw(modeMark, in: NSRect(x: 1, y: 3, width: 18, height: 16), ink: ink, context: context) }
                 } else {
                     ink.setFill()
                     context?.addPath(SluiceMark().path(in: NSRect(x: 1, y: 3, width: 15, height: 15)).cgPath)

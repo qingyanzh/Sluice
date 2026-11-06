@@ -407,7 +407,7 @@ async fn orders_paid_by_an_admin_extend_the_license_and_refunds_take_it_back() {
     let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
 
     let plans = call(&s, "GET", "/v1/plans", None, None, "en").await.json;
-    assert_eq!(plans["plans"].as_array().unwrap().iter().map(|p| p["amount"].as_i64().unwrap()).collect::<Vec<_>>(), vec![6000, 10000, 12000]);
+    assert_eq!(plans["plans"].as_array().unwrap().iter().map(|p| p["amount"].as_i64().unwrap()).collect::<Vec<_>>(), vec![6000, 10000, 12000, 12000, 20000, 24000]);
     assert_eq!(plans["trial_days"], 14);
 
     assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 4 })), Some(&user), "en").await.json["error"], "seats_invalid");
@@ -479,6 +479,12 @@ async fn admins_set_licenses_and_disable_accounts() {
     assert_eq!(ids(get(&s, "/v1/admin/accounts?status=paid", &admin).await), vec!["mo@example.com"]);
     assert_eq!(ids(get(&s, "/v1/admin/accounts?status=trial", &admin).await), vec!["admin@example.com"]);
     assert!(ids(get(&s, "/v1/admin/accounts?status=disabled", &admin).await).is_empty());
+    // Notes and the expiring filter (mo's license ends in 30 days, so not "expiring").
+    assert_eq!(call(&s, "POST", "/v1/admin/accounts/mo@example.com/note", Some(json!({ "note": "  VIP, pays by bank  " })), Some(&admin), "en").await.status, StatusCode::NO_CONTENT);
+    assert_eq!(get(&s, "/v1/admin/accounts/mo@example.com", &admin).await.json["note"], "VIP, pays by bank");
+    assert!(ids(get(&s, "/v1/admin/accounts?status=expiring", &admin).await).is_empty());
+    let stats = get(&s, "/v1/admin/stats", &admin).await.json;
+    assert_eq!((stats["new_7d"].as_i64(), stats["expiring_7d"].as_i64()), (Some(2), Some(0)));
     let audit = get(&s, "/v1/admin/audit?q=account.disable", &admin).await.json;
     assert_eq!(audit["entries"].as_array().unwrap().len(), 1);
 }
@@ -579,4 +585,44 @@ async fn one_trial_per_mac_and_admin_tools() {
     assert_eq!(call(&s, "DELETE", "/v1/admin/accounts/second@example.com/sessions", None, Some(&admin), "en").await.status, StatusCode::NO_CONTENT);
     assert_eq!(get(&s, "/v1/account", &user).await.status, StatusCode::UNAUTHORIZED);
     assert_eq!(get(&s, "/v1/license", paid.json["token"].as_str().unwrap()).await.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn lifetime_plans_never_expire_and_refunds_restore_the_previous_license() {
+    let s = service();
+    let key = sign_up(&s, "life@example.com").await;
+    let user = sign_in(&s, "life@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    let admin_key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
+
+    let order = call(&s, "POST", "/v1/orders", Some(json!({ "seats": 2, "plan": "lifetime" })), Some(&user), "en").await.json;
+    assert_eq!((order["order"]["amount"].as_i64(), order["order"]["plan"].as_str()), (Some(20000), Some("lifetime")));
+    let id = order["order"]["id"].as_str().unwrap().to_string();
+    let paid = call(&s, "POST", &format!("/v1/admin/orders/{id}/paid"), Some(json!({})), Some(&admin), "en").await.json;
+    assert_eq!((paid["lifetime"].as_bool(), paid["seats"].as_i64(), paid["status"].as_str()), (Some(true), Some(2), Some("active")));
+    assert!(s.mailer.sent().iter().any(|(to, n)| to == "life@example.com" && matches!(n, Notice::LicensePaid { until, .. } if until == "lifetime")));
+
+    // A yearly plan or the same seats again makes no sense on top of lifetime; more seats do.
+    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 3 })), Some(&user), "en").await.json["error"], "already_lifetime");
+    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 2, "plan": "lifetime" })), Some(&user), "en").await.json["error"], "already_lifetime");
+    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 3, "plan": "lifetime" })), Some(&user), "en").await.status, StatusCode::CREATED);
+    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 4, "plan": "lifetime" })), Some(&user), "en").await.json["error"], "seats_invalid");
+
+    // Refunding brings back the trial it replaced.
+    let back = call(&s, "POST", &format!("/v1/admin/orders/{id}/refund"), Some(json!({})), Some(&admin), "en").await.json;
+    assert_eq!((back["kind"].as_str(), back["seats"].as_i64(), back["lifetime"].as_bool()), (Some("trial"), Some(1), Some(false)));
+}
+
+#[tokio::test]
+async fn admins_see_each_macs_model_and_macos_version() {
+    let s = service();
+    let key = sign_up(&s, "mac@example.com").await;
+    let admin_key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
+    let r = post(&s, "/v1/auth/session", json!({ "email": "mac@example.com", "key": key, "device": { "id": "mac-m", "name": "Studio", "model": "Mac15,3", "os": "macOS 26.1" } })).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let detail = get(&s, "/v1/admin/accounts/mac@example.com", &admin).await.json;
+    let mac = &detail["devices"].as_array().unwrap()[0];
+    assert_eq!((mac["model"].as_str(), mac["os"].as_str(), mac["name"].as_str()), (Some("Mac15,3"), Some("macOS 26.1"), Some("Studio")));
+    assert!(mac["created"].as_str().unwrap().ends_with('Z'));
 }

@@ -190,6 +190,7 @@ fn message(code: &str, lang: Lang) -> &'static str {
         "account_disabled" => ("这个账户已被停用，请联系支持", "This account is disabled; contact support"),
         "seats_full" => ("授权的设备数已用完，请先在其他设备上反激活，或升级方案", "Every device seat is in use; deactivate another Mac or upgrade your plan"),
         "trial_used" => ("这台 Mac 已经使用过免费试用，请购买方案后继续使用", "This Mac has already used its free trial; buy a plan to continue"),
+        "already_lifetime" => ("你已拥有终身授权，无需再次购买", "You already have a lifetime license"),
         "seats_invalid" => ("请选择 1 到 3 台设备的方案", "Choose a plan for 1 to 3 devices"),
         "order_state" => ("这个订单的状态不允许此操作", "The order's status does not allow this"),
         "too_many_orders" => ("待支付的订单太多，请先取消不需要的订单", "Too many unpaid orders; cancel the ones you don't need"),
@@ -543,7 +544,7 @@ async fn account(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
     let license = crate::billing::license_json(&s, account.id, lang)?;
     let devices: Vec<Value> = s.store.devices(account.id, crate::now()).map_err(|e| ApiError::internal(lang, e))?
         .into_iter()
-        .map(|d| json!({ "id": d.id, "name": d.name, "kind": d.kind, "last": iso(d.last) }))
+        .map(|d| json!({ "id": d.id, "name": d.name, "kind": d.kind, "last": iso(d.last), "model": d.model, "os": d.os, "created": iso(d.created) }))
         .collect();
     Ok(Json(json!({
         "email": account.email,

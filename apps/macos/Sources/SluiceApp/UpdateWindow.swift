@@ -268,25 +268,35 @@ struct UpdateView: View {
         }
     }
 
+    /// Dialog actions: full-width, equal buttons, the main one on the right.
     @ViewBuilder private var buttons: some View {
-        HStack(spacing: 10) {
+        let primary = PrimaryCapsuleStyle(large: true, fill: true)
+        let secondary = SecondaryCapsuleStyle(large: true, fill: true)
+        VStack(spacing: 12) {
             switch driver.phase {
             case .found:
-                Button("跳过此版本") { driver.skip() }.buttonStyle(.link).font(DS.small)
-                Spacer()
-                Button("稍后") { driver.later() }.glassButton().keyboardShortcut(.cancelAction)
-                Button("下载并安装") { driver.install() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
+                HStack(spacing: 10) {
+                    Button("稍后") { driver.later() }.buttonStyle(secondary).keyboardShortcut(.cancelAction)
+                    Button("下载并安装") { driver.install() }.buttonStyle(primary).keyboardShortcut(.defaultAction)
+                }
+                Button("跳过此版本") { driver.skip() }.buttonStyle(.link).font(DS.small).foregroundStyle(DS.ink3)
             case .checking, .downloading:
-                Spacer()
-                Button("取消") { driver.cancelDownload() }.glassButton().keyboardShortcut(.cancelAction)
+                Button("取消") { driver.cancelDownload() }.buttonStyle(secondary).keyboardShortcut(.cancelAction)
             case .ready:
-                Spacer()
-                Button("稍后") { driver.later() }.glassButton().keyboardShortcut(.cancelAction)
-                Button("安装并重新打开") { driver.install() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
-            case .upToDate, .failed, .installed:
-                Spacer()
-                Button("好") { driver.done() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
-                Spacer()
+                HStack(spacing: 10) {
+                    Button("稍后") { driver.later() }.buttonStyle(secondary).keyboardShortcut(.cancelAction)
+                    Button("安装并重新打开") { driver.install() }.buttonStyle(primary).keyboardShortcut(.defaultAction)
+                }
+            case .upToDate, .installed:
+                Button("完成") { driver.done() }.buttonStyle(primary).keyboardShortcut(.defaultAction)
+            case .failed:
+                HStack(spacing: 10) {
+                    Button("关闭") { driver.done() }.buttonStyle(secondary).keyboardShortcut(.cancelAction)
+                    Button("前往下载页") {
+                        NSWorkspace.shared.open(LicenseManager.shared.website.appendingPathComponent("download.html"))
+                        driver.done()
+                    }.buttonStyle(primary).keyboardShortcut(.defaultAction)
+                }
             case .extracting, .installing:
                 EmptyView()
             }

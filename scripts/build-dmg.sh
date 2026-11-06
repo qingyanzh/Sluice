@@ -24,12 +24,51 @@ else
   dmg="dist/Sluice-$version-$arch_label.dmg"
 fi
 stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
+trap 'rm -rf "$stage" "$stage.rw.dmg"' EXIT
 
 ditto dist/Sluice.app "$stage/Sluice.app"
 ln -s /Applications "$stage/Applications"
 
+# Window background: drag arrow and the first-open guide (apps/macos/Icon/make-dmg-background.swift).
+mkdir -p "$stage/.background"
+swift apps/macos/Icon/make-dmg-background.swift "$stage/.background/bg.png" "$stage/.background/bg@2x.png" >/dev/null
+tiffutil -cathidpicheck "$stage/.background/bg.png" "$stage/.background/bg@2x.png" -out "$stage/.background/background.tiff" >/dev/null
+rm "$stage/.background/bg.png" "$stage/.background/bg@2x.png"
+
 rm -f "$dmg"
-hdiutil create -volname "Sluice $version" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg" >/dev/null
+volume="Sluice $version"
+rw="$stage.rw.dmg"
+hdiutil create -volname "$volume" -srcfolder "$stage" -fs HFS+ -format UDRW -ov "$rw" >/dev/null
+mount=$(hdiutil attach -readwrite -noverify -noautoopen "$rw" | awk -F'\t' '/\/Volumes\//{print $NF; exit}')
+# Lay out the Finder window: 128-point icons, the app on the left, Applications on the right.
+if ! osascript <<APPLESCRIPT >/dev/null 2>&1
+tell application "Finder"
+  tell disk "$(basename "$mount")"
+    open
+    set current view of container window to icon view
+    set toolbar visible of container window to false
+    set statusbar visible of container window to false
+    set the bounds of container window to {200, 120, 860, 608}
+    set opts to the icon view options of container window
+    set arrangement of opts to not arranged
+    set icon size of opts to 128
+    set text size of opts to 13
+    set background picture of opts to file ".background:background.tiff"
+    set position of item "Sluice.app" of container window to {170, 170}
+    set position of item "Applications" of container window to {490, 170}
+    update without registering applications
+    delay 1
+    close
+  end tell
+end tell
+APPLESCRIPT
+then
+  echo "warning: Finder could not lay out the DMG window (allow Terminal to control Finder); using the default layout" >&2
+fi
+chflags hidden "$mount/.background" 2>/dev/null || true
+sync
+hdiutil detach "$mount" -quiet || hdiutil detach "$mount" -force -quiet
+hdiutil convert "$rw" -format UDZO -imagekey zlib-level=9 -ov -o "$dmg" >/dev/null
+rm -f "$rw"
 [[ ${SIGN_IDENTITY:--} != - ]] && codesign --force --timestamp --sign "$SIGN_IDENTITY" "$dmg"
 echo "built $dmg"

@@ -2250,6 +2250,16 @@ final class Core: ObservableObject {
             LicenseManager.shared.explainBlocked()
             return nil
         }
+        // The helper switches system proxy and enhanced mode. Ask for it up front instead of
+        // failing halfway with "proxy not switched"; the switch retries once it's ready.
+        if target != .off, attachment == nil, actions == nil, system == nil,
+           !(target == .enhanced && summary.networkExtension), HelperClient.bundled,
+           let state = HelperPrompt.blockingState() {
+            HelperPrompt.ask(state) { [weak self] in
+                _ = self?.requestTakeover(target, control: control, keepCoreOnDisable: keepCoreOnDisable)
+            }
+            return nil
+        }
         recentProblems = [:]
         let pending = PendingTakeover(id: UUID(), control: control, target: target,
                                       keepCoreOnDisable: keepCoreOnDisable)

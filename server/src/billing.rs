@@ -25,14 +25,25 @@ pub const YEAR: i64 = 365 * 86400;
 pub const TOKEN_TTL: i64 = 7 * 86400;
 pub const CURRENCY: &str = "CNY";
 
-/// The yearly price, in fen, of a plan for `seats` Macs.
-pub fn price(seats: i64) -> Option<i64> {
-    match seats {
-        1 => Some(6000),
-        2 => Some(10000),
-        3 => Some(12000),
+/// A lifetime license is a paid one ending on 2100-01-01: apps that predate lifetime plans
+/// read it as an ordinary paid license.
+pub const LIFETIME_EXPIRES: i64 = 4_102_444_800;
+
+/// The price, in fen, of a plan for `seats` Macs: "year" or "lifetime".
+pub fn price(plan: &str, seats: i64) -> Option<i64> {
+    match (plan, seats) {
+        ("year", 1) => Some(6000),
+        ("year", 2) => Some(10000),
+        ("year", 3) => Some(12000),
+        ("lifetime", 1) => Some(12000),
+        ("lifetime", 2) => Some(20000),
+        ("lifetime", 3) => Some(24000),
         _ => None,
     }
+}
+
+pub fn is_lifetime(license: &License) -> bool {
+    license.kind == "paid" && license.expires >= LIFETIME_EXPIRES
 }
 
 pub fn routes() -> Router<AppState> {
@@ -61,6 +72,7 @@ pub fn license_json(s: &Service, account_id: i64, lang: Lang) -> Result<Value, A
         "used": used,
         "expires": iso(license.expires),
         "days_left": ((license.expires - now).max(0) + 86399) / 86400,
+        "lifetime": is_lifetime(&license),
     }))
 }
 
@@ -72,7 +84,9 @@ pub fn sign_token(s: &Service, payload: &Value) -> String {
 }
 
 async fn plans(State(s): State<AppState>) -> Json<Value> {
-    let plans: Vec<Value> = (1..=3).map(|n| json!({ "seats": n, "amount": price(n), "currency": CURRENCY, "days": 365 })).collect();
+    let plans: Vec<Value> = ["year", "lifetime"].iter().flat_map(|plan| (1..=3).map(move |n| json!({
+        "plan": plan, "seats": n, "amount": price(plan, n), "currency": CURRENCY, "days": if *plan == "year" { json!(365) } else { Value::Null },
+    }))).collect();
     Json(json!({ "plans": plans, "trial_days": s.config.trial_seconds / 86400, "payment_note": s.config.payment_note }))
 }
 
@@ -114,12 +128,17 @@ async fn deactivate(State(s): State<AppState>, headers: HeaderMap) -> ApiResult 
 }
 
 #[derive(Deserialize)]
-struct OrderBody { seats: i64 }
+struct OrderBody {
+    seats: i64,
+    #[serde(default = "default_plan")] plan: String,
+}
+
+pub(crate) fn default_plan() -> String { "year".into() }
 
 fn order_json(o: &crate::store::Order) -> Value {
     json!({
         "id": o.id, "email": o.email, "seats": o.seats, "amount": o.amount, "currency": o.currency, "status": o.status,
-        "created": iso(o.created), "paid_at": o.paid_at.map(iso), "method": o.method, "note": o.note,
+        "created": iso(o.created), "paid_at": o.paid_at.map(iso), "method": o.method, "note": o.note, "plan": o.plan,
     })
 }
 
@@ -138,14 +157,19 @@ async fn create_order(State(s): State<AppState>, headers: HeaderMap, body: Bytes
     let lang = lang(&headers);
     let (_, account) = s.signed_in(&headers, lang)?;
     let req: OrderBody = parse(&body, lang)?;
-    let amount = price(req.seats).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "seats_invalid", lang))?;
+    let amount = price(&req.plan, req.seats).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "seats_invalid", lang))?;
+    // Nothing to buy on top of a lifetime license, except more seats for life.
+    let license = s.store.ensure_license(account.id, crate::now(), s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
+    if is_lifetime(&license) && (req.plan != "lifetime" || req.seats <= license.seats) {
+        return Err(ApiError::new(StatusCode::CONFLICT, "already_lifetime", lang));
+    }
     let pending = s.store.orders_for(account.id).map_err(|e| ApiError::internal(lang, e))?.iter().filter(|o| o.status == "pending").count();
     if pending >= 3 {
         return Err(ApiError::new(StatusCode::CONFLICT, "too_many_orders", lang));
     }
     let now = crate::now();
     let id = new_order_id(now);
-    s.store.create_order(&id, account.id, req.seats, amount, CURRENCY, now).map_err(|e| ApiError::internal(lang, e))?;
+    s.store.create_order(&id, account.id, &req.plan, req.seats, amount, CURRENCY, now).map_err(|e| ApiError::internal(lang, e))?;
     let (order, _) = s.store.order(&id).map_err(|e| ApiError::internal(lang, e))?.expect("created order");
     Ok((StatusCode::CREATED, Json(json!({ "order": order_json(&order), "payment_note": s.config.payment_note }))).into_response())
 }
@@ -170,24 +194,35 @@ pub fn new_order_id(now: i64) -> String {
     format!("SL{}{:08X}", iso(now)[..10].replace('-', ""), rand::random::<u32>())
 }
 
-/// Applies a paid order: a year from the later of now and the current paid expiry, with the
-/// order's seats.
-pub fn apply_payment(s: &Service, account_id: i64, seats: i64, now: i64) -> anyhow::Result<License> {
+/// Applies a paid order. A year runs from the later of now and the current paid expiry; a
+/// lifetime plan never ends. The order's seats replace the license's. The license it replaced
+/// is kept on the order so a refund can put it back.
+pub fn apply_payment(s: &Service, order_id: &str, account_id: i64, plan: &str, seats: i64, now: i64) -> anyhow::Result<License> {
     let current = s.store.ensure_license(account_id, now, s.config.trial_seconds)?;
-    let base = if current.kind == "paid" && current.expires > now { current.expires } else { now };
-    let license = License { kind: "paid".into(), seats, expires: base + YEAR };
+    s.store.set_order_previous(order_id, &current)?;
+    let license = if plan == "lifetime" {
+        License { kind: "paid".into(), seats, expires: LIFETIME_EXPIRES }
+    } else {
+        let base = if current.kind == "paid" && current.expires > now { current.expires } else { now };
+        License { kind: "paid".into(), seats, expires: (base + YEAR).min(LIFETIME_EXPIRES) }
+    };
     s.store.set_license(account_id, &license, now)?;
     Ok(license)
 }
 
-/// Takes back a refunded order's year.
-pub fn revert_payment(s: &Service, account_id: i64, now: i64) -> anyhow::Result<License> {
+/// Takes back a refunded order: restores the license it replaced, or for orders paid before
+/// that was recorded, removes the year it added.
+pub fn revert_payment(s: &Service, order_id: &str, account_id: i64, now: i64) -> anyhow::Result<License> {
     let current = s.store.ensure_license(account_id, now, s.config.trial_seconds)?;
-    let license = License { expires: current.expires - YEAR, ..current };
+    let license = match s.store.order_previous(order_id)? {
+        Some(previous) => previous,
+        None => License { expires: current.expires - YEAR, ..current },
+    };
     s.store.set_license(account_id, &license, now)?;
     Ok(license)
 }
 
 pub fn paid_notice(license: &License) -> Notice {
-    Notice::LicensePaid { seats: license.seats, until: iso(license.expires)[..10].to_string() }
+    let until = if is_lifetime(license) { "lifetime".to_string() } else { iso(license.expires)[..10].to_string() };
+    Notice::LicensePaid { seats: license.seats, until }
 }
