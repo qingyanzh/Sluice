@@ -309,7 +309,6 @@ struct MainView: View {
             .background(Backdrop().ignoresSafeArea())
             // The window toolbar holds only System Proxy and Enhanced Mode, in their own pill
             // style; no system title, and no extra shared toolbar capsule around them.
-            .removingToolbarTitle()
             .toolbar {
                 if #available(macOS 26, *) {
                     // Pushed to the trailing edge, where they sat before.
@@ -322,6 +321,7 @@ struct MainView: View {
             .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
         }
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
+        .hidingSystemToolbarTitle()
         .preferredColorScheme(appearance.scheme)
         .tint(DS.accent)
         .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
@@ -721,13 +721,6 @@ struct FadeScrollTop: ViewModifier {
     }
 }
 
-extension View {
-    /// No system window title in the toolbar (macOS 15+); pages carry their own titles.
-    @ViewBuilder
-    func removingToolbarTitle() -> some View {
-        if #available(macOS 15, *) { toolbar(removing: .title) } else { navigationTitle("") }
-    }
-}
 
 
 
@@ -904,21 +897,42 @@ struct PaneHeader<Trailing: View>: View {
                 HStack(spacing: 8) { trailing }.glassButton()
             }.padding(.horizontal, 14).padding(.vertical, 10)
         } else {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 16) {
-                heading
-                Spacer(minLength: 12)
-                HStack(spacing: 8) { trailing }.glassButton().fixedSize()
+            // The title and subtitle sit in the window toolbar, beside the sidebar button; the
+            // page keeps only its actions, as its first row.
+            Group {
+                if Trailing.self != EmptyView.self {
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        HStack(spacing: 8) { trailing }.glassButton().fixedSize()
+                    }
+                    .padding(.horizontal, DS.gutter).padding(.top, 14).padding(.bottom, 14)
+                    .alignedWithPageScroll()
+                } else {
+                    Color.clear.frame(height: 10)
+                }
             }
-            VStack(alignment: .leading, spacing: 12) {
-                heading
-                HStack(spacing: 8) { trailing }.glassButton()
+            // The window keeps the title for Mission Control and the Window menu; the toolbar shows
+            // Sluice's own, larger title in its place.
+            .navigationTitle(L(title))
+            .toolbar {
+                if #available(macOS 26, *) {
+                    ToolbarItem(placement: .navigation) { toolbarTitle }.sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .navigation) { toolbarTitle }
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, DS.gutter).padding(.top, 18).padding(.bottom, 22)
-        .alignedWithPageScroll()
+    }
+
+    private var toolbarTitle: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(L(title)).font(DS.toolbarTitle).foregroundStyle(DS.ink).lineLimit(1)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle).font(DS.caption).monospacedDigit().foregroundStyle(DS.ink2).lineLimit(1)
+            }
         }
+        .fixedSize()
+        .padding(.leading, 4)
     }
 
     private var heading: some View {
@@ -1154,7 +1168,7 @@ struct OverviewView: View {
                     SettingsJumpBar(current: atBottom ? SettingsSection.allCases.last : section) { target in
                         withAnimation(.smooth(duration: 0.45)) { section = target }
                     }
-                    .padding(.horizontal, DS.gutter).padding(.top, -10).padding(.bottom, 12)
+                    .padding(.horizontal, DS.gutter).padding(.top, 4).padding(.bottom, 12)
                 }
             }
             .task {
@@ -1798,22 +1812,23 @@ struct RequestsView: View {
         let applications = RequestApplicationGroup.group(rows, process: { $0.process })
         let filtering = kind != .all || !filter.isEmpty || selectedApplication != nil
         VStack(spacing: 0) {
-            PaneHeader(title: "请求", subtitle: activity ? "\(core.activeConnections.count) 个活动连接" : filtering ? "显示 \(rows.count) / \(source.count) 个请求" : "\(source.count) 个请求") {
-                GlassSegmented(options: [(false, "最近", nil), (true, "活动", nil)], selection: $activity)
-                    .frame(width: 140)
-            }
+            // 最近 / 活动 leads the page's one control row, so there is no row for it alone.
+            let modeSwitch = GlassSegmented(options: [(false, "最近", nil), (true, "活动", nil)], selection: $activity)
+                .frame(width: 140)
+            PaneHeader(title: "请求", subtitle: activity ? "\(core.activeConnections.count) 个活动连接" : filtering ? "显示 \(rows.count) / \(source.count) 个请求" : "\(source.count) 个请求")
             if activity {
-                ActiveRequestsView()
+                ActiveRequestsView(leading: AnyView(modeSwitch))
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
+                        modeSwitch
                         kindPicker
                         ApplicationRequestPicker(processes: source.map(\.process), selection: $selectedApplication)
                         SearchField(prompt: "目标、进程、策略或出站", text: $filter, width: 200)
                         recentActions
                     }
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack { kindPicker; Spacer(); recentActions }
+                        HStack(spacing: 12) { modeSwitch; kindPicker; Spacer(); recentActions }
                         HStack(spacing: 12) {
                             ApplicationRequestPicker(processes: source.map(\.process), selection: $selectedApplication)
                             SearchField(prompt: "目标、进程、策略或出站", text: $filter, width: 240)
@@ -1821,6 +1836,7 @@ struct RequestsView: View {
                     }
                 }
                 .glassButton()
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, DS.gutter).padding(.bottom, 12)
                 HStack(spacing: DS.gap) {
                     VStack(spacing: 0) {
@@ -1988,6 +2004,11 @@ struct RequestDestinationIcon: View {
 
 
 extension View {
+    /// The system draws no title in the toolbar (macOS 15+); pages draw their own.
+    @ViewBuilder func hidingSystemToolbarTitle() -> some View {
+        if #available(macOS 15, *) { toolbar(removing: .title) } else { self }
+    }
+
     /// Reports whether a scroll view is scrolled to (within a few points of) its end (macOS 15+).
     @ViewBuilder func onScrollAtBottomChange(_ action: @escaping (Bool) -> Void) -> some View {
         if #available(macOS 15, *) {
