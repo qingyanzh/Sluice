@@ -257,9 +257,9 @@ struct MainView: View {
                             .font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
                     }
                     .padding(.horizontal, 12).frame(height: 28)
-                    .background(DS.warn.opacity(0.10), in: Capsule())
-                    .overlay(Capsule().strokeBorder(DS.warn.opacity(0.28), lineWidth: 0.5))
-                    .liquidGlass(in: Capsule())
+                    // The warning level of the one alert style, in a compact capsule.
+                    .background { ZStack { Capsule().fill(DS.surface); Capsule().fill(DS.warn.opacity(0.07)) } }
+                    .overlay(Capsule().strokeBorder(DS.warn.opacity(0.24), lineWidth: 0.75))
                     .help("开启 Sluice 的系统代理会替换它")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, DS.gutter).padding(.top, 8)
@@ -436,22 +436,6 @@ struct IconTile: View {
     }
 }
 
-/// The one status chip used everywhere: a dot and a short label in a tinted capsule.
-struct StatusBadge: View {
-    let text: String
-    var tone: Color = .secondary
-    var body: some View {
-        HStack(spacing: 5) {
-            Circle().fill(tone).frame(width: 6, height: 6)
-            Text(text).font(DS.caption).lineLimit(1).truncationMode(.middle)
-                .contentTransition(.opacity)
-        }
-        .foregroundStyle(tone == .secondary ? DS.ink2 : tone)
-        .padding(.horizontal, 9).frame(height: 22)
-        .background(tone.opacity(tone == .secondary ? 0.08 : 0.10), in: Capsule())
-        .animation(.easeOut(duration: 0.2), value: text)
-    }
-}
 
 /// Toolbar capsule with a status dot, for the System Proxy / Enhanced Mode buttons.
 struct TogglePill: View {
@@ -548,32 +532,6 @@ struct AnyLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View { make(configuration) }
 }
 
-struct ErrorBanner: View {
-    let message: String
-    let dismiss: () -> Void
-    var body: some View {
-        let error = FriendlyError.explain(message)
-        HStack(alignment: .center, spacing: 12) {
-            AlertBadge(tone: DS.fail, icon: "exclamationmark")
-            VStack(alignment: .leading, spacing: 2) {
-                Text(error.headline).font(DS.labelStrong).foregroundStyle(DS.ink)
-                if let hint = error.hint { Text(hint).font(DS.small).foregroundStyle(DS.ink2) }
-            }
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-            .help(error.detail ?? "")
-            if let detail = error.detail {
-                Button("复制详情") { copyText(detail) }.buttonStyle(.link).font(DS.small)
-            }
-            Button(action: dismiss) { Image(systemName: "xmark") }
-                .buttonStyle(RoundIconStyle())
-                .accessibilityLabel("关闭")
-        }
-        .padding(.vertical, 10).padding(.leading, 18).padding(.trailing, 10)
-        .modifier(AlertSurface(tone: DS.fail))
-        .padding(.horizontal, DS.gutter).padding(.top, 8)
-        .transition(.move(edge: .top).combined(with: .opacity))
-    }
-}
 
 func latencyStyle(_ latency: Int?) -> (String, Color) {
     let color: Color
@@ -629,129 +587,6 @@ struct TestAllLatencyButton: View {
     }
 }
 
-/// Shared layout, colour, type and motion tokens for the macOS interface.
-/// See docs/design-language.md for the rules that use them.
-enum DS {
-    static let gutter: CGFloat = 28
-    static let gap: CGFloat = 16
-    static let cardPadding: CGFloat = 20
-    static let sectionGap: CGFloat = 24
-    static let sidebarWidth: CGFloat = 212
-    static let navigationRowHeight: CGFloat = 44
-    static let dashboardCardHeight: CGFloat = 224
-    static let radius: CGFloat = 16
-    static let smallRadius: CGFloat = 11
-    /// Buttons, fields and segmented controls: macOS-style rounded rectangles.
-    static let controlRadius: CGFloat = 9
-    /// Control heights: fields, segmented tabs and buttons share one height per size,
-    /// so controls standing in a row line up and none reads as squashed.
-    static let controlHeight: CGFloat = 34
-    static let compactControlHeight: CGFloat = 28
-    static let largeControlHeight: CGFloat = 36
-    static let spring = Animation.spring(response: 0.32, dampingFraction: 0.82)
-    /// Entrance: cards rise into place one after another.
-    static let entrance = Animation.spring(response: 0.5, dampingFraction: 0.86)
-
-    // MARK: Sapphire palette
-    //
-    // One brand blue taken from the app icon, cool-tinted neutrals in fixed steps, and
-    // muted state colours tuned to sit beside it. Every colour has a light and a dark value.
-    //
-    //   layer      light      dark
-    //   page       #F8F9FB    #111318   window background
-    //   surface    #FDFDFE    #1B1E25   cards, lists, sheets
-    //   well       ink 4%     ink 5%    tiles and fields inside a card
-    //   ink        #14171F    #F2F4F8   titles, labels, important text
-    //   ink2       #3E4555    #C9CED9   supporting text
-    //   ink3       #7A8294    #8E95A3   hints, placeholders
-    //   accent     #2F5BD3    #6C9BFF   action, selection, current page, proxy traffic
-    //   solid      #2F5BD3    #3D6FE0   accent fills under white text
-    //   ok         #2E8A63    #5BC795   working, direct
-    //   warn       #B86E00    #F5AA32   amber warning, readable on light and dark surfaces
-    //   fail       #C24A52    #F07A80   failure, reject
-    //   info       #1F7F99    #5CC6DB   informational, distinct from the accent
-    //
-    // State colours are muted so they sit beside the accent instead of competing with it;
-    // they colour text and dots, and fill a surface only for a real alert.
-
-    private static func dynamic(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {
-        Color(nsColor: NSColor(name: nil) { a in
-            let c = a.bestMatch(from: [.darkAqua]) == .darkAqua ? dark : light
-            return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
-        })
-    }
-    private static func hex(_ v: UInt32) -> (CGFloat, CGFloat, CGFloat) {
-        (CGFloat((v >> 16) & 0xFF) / 255, CGFloat((v >> 8) & 0xFF) / 255, CGFloat(v & 0xFF) / 255)
-    }
-
-    /// Sapphire from the app icon, for text, icons and selection.
-    static let accent = dynamic(light: hex(0x2F5BD3), dark: hex(0x6C9BFF))
-    /// The accent as a solid fill under white text (primary buttons, badges): the dark-mode
-    /// accent is bright for text on black, too light to carry white text.
-    static let accentSolid = dynamic(light: hex(0x2F5BD3), dark: hex(0x3D6FE0))
-    /// Text inks: ink is titles, labels and every important word — a deep ink, not the
-    /// system's translucent label colour; ink2 is helper text; ink3 is the faintest text
-    /// allowed (placeholders, hints).
-    static let ink = dynamic(light: hex(0x14171F), dark: hex(0xF2F4F8))
-    static let ink2 = dynamic(light: hex(0x3E4555), dark: hex(0xC9CED9))
-    static let ink3 = dynamic(light: hex(0x7A8294), dark: hex(0x8E95A3))
-    /// Border of secondary buttons and fields: visible enough to read as clickable.
-    static let stroke = Color.primary.opacity(0.14)
-
-    /// State colour grammar. Blue (accent) is action, selection, current page and proxy
-    /// traffic; green is confirmed working or direct; orange is attention; red is failure
-    /// or reject; grey is off, unconfigured or no data.
-    static let ok = dynamic(light: hex(0x2E8A63), dark: hex(0x5BC795))
-    static let warningColor = NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 245 / 255, green: 170 / 255, blue: 50 / 255, alpha: 1)
-            : NSColor(srgbRed: 184 / 255, green: 110 / 255, blue: 0, alpha: 1)
-    }
-    static let warn = Color(nsColor: warningColor)
-    static let fail = dynamic(light: hex(0xC24A52), dark: hex(0xF07A80))
-    static let off = ink2
-    /// L2 inset fills inside a card: one quiet well for tiles and fields, one stronger for
-    /// hover and pressed. Solid, so they read the same on every card.
-    static let well = dynamic(light: hex(0xF3F4F6), dark: hex(0x272A31))
-    static let wellStrong = dynamic(light: hex(0xE9EBEF), dark: hex(0x30343C))
-    /// Accent backgrounds: a wash behind guidance and selection, a fill behind icons and chips.
-    static let accentWash = accent.opacity(0.07)
-    static let accentFill = accent.opacity(0.12)
-    /// Informational tone: a calm blue-grey, distinct from the sapphire action colour.
-    static let info = dynamic(light: hex(0x4A6585), dark: hex(0x9DB3CF))
-
-    /// Colour levels. L0 the window, L1 cards, L2 wells inside cards (`well`), L3 the
-    /// system's own controls.
-    static let page = dynamic(light: hex(0xF5F6F8), dark: hex(0x16181D))
-    static let pageDeep = page
-    static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x1F2228))
-    /// The card edge: a hairline, darker on light, lighter on dark.
-    static let hairline = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.06)
-    })
-    static let rimTop = hairline
-    /// The selected sidebar row: the card colour on the page.
-    static let selection = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor.white
-    })
-
-    /// Typography hierarchy: semibold titles, medium emphasis, regular body and
-    /// supporting text. Views choose a role instead of overriding its weight.
-    static let title = Font.system(size: 22, weight: .semibold)
-    static let sheetTitle = Font.system(size: 18, weight: .semibold)
-    static let display = Font.system(size: 20, weight: .semibold)
-    static let heading = Font.system(size: 15, weight: .semibold)
-    static let navigation = Font.system(size: 14, weight: .medium)
-    static let navigationSelected = Font.system(size: 14, weight: .semibold)
-    static let label = Font.system(size: 14, weight: .regular)
-    static let labelStrong = Font.system(size: 14, weight: .medium)
-    static let small = Font.system(size: 13, weight: .regular)
-    static let smallStrong = Font.system(size: 13, weight: .medium)
-    static let caption = Font.system(size: 12, weight: .regular)
-    static let code = Font.system(size: 12, weight: .regular, design: .monospaced)
-    static let codeStrong = Font.system(size: 12, weight: .medium, design: .monospaced)
-    static func figure(_ size: CGFloat) -> Font { .system(size: size, weight: .medium).monospacedDigit() }
-}
 
 /// Solid page colour: a quiet off-white in light mode, deep graphite in dark mode.
 /// The window background: the page colour lit by two very soft glows, so glass surfaces
@@ -783,6 +618,7 @@ final class OverlayScrollerHost: NSView {
     var vivid = true
     private var observer: NSObjectProtocol?
     private var lastWalk: CFTimeInterval = 0
+    private var trailingWalk = false
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
@@ -796,7 +632,20 @@ final class OverlayScrollerHost: NSView {
                 // a walk at most every half second is plenty and keeps typing and scrolling light.
                 guard let self, let root = window?.contentView?.superview else { return }
                 let now = CACurrentMediaTime()
-                guard now - self.lastWalk > 0.5 else { return }
+                guard now - self.lastWalk > 0.5 else {
+                    // Skipped: walk once more just after the window settles, so a page that
+                    // appeared in between never shows the legacy scroller.
+                    if !self.trailingWalk {
+                        self.trailingWalk = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self, weak window] in
+                            guard let self else { return }
+                            self.trailingWalk = false
+                            self.lastWalk = CACurrentMediaTime()
+                            if let root = window?.contentView?.superview { Self.apply(root) }
+                        }
+                    }
+                    return
+                }
                 self.lastWalk = now
                 Self.apply(root)
             }
@@ -876,7 +725,8 @@ struct SearchField: View {
     @FocusState private var focused: Bool
     let prompt: String
     @Binding var text: String
-    var width: CGFloat = 240
+    /// Fixed width; nil fills the available width.
+    var width: CGFloat? = 240
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(DS.ink2)
@@ -897,6 +747,7 @@ struct SearchField: View {
         .font(DS.label)
         .padding(.horizontal, 12)
         .frame(width: width, height: DS.controlHeight)
+        .frame(maxWidth: width == nil ? .infinity : nil)
         .liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         // While it filters, a ring says the list is narrowed.
         .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
@@ -982,8 +833,8 @@ extension View {
     }
 
     /// Apple's clear Liquid Glass tinted with `tint` (a plain fill before macOS 26).
-    func liquidSurface<S: Shape>(_ shape: S, tint: Color, interactive: Bool = false) -> some View {
-        modifier(LiquidSurface(shape: shape, tint: tint, interactive: interactive))
+    func solidSurface<S: Shape>(_ shape: S, tint: Color, interactive: Bool = false) -> some View {
+        modifier(SolidSurface(shape: shape, tint: tint, interactive: interactive))
     }
 
     /// A solid surface (panel, thumb, bar) whose fill follows the glass slider.
@@ -1023,80 +874,9 @@ extension View {
 }
 
 
-/// A 26pt round icon button: accent when it starts something, quiet grey otherwise.
-struct RoundIconStyle: ButtonStyle {
-    var prominent = false
-    @State private var hovering = false
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(prominent ? Color.white : DS.ink2)
-            .frame(width: 30, height: 30)
-            .background(prominent ? AnyShapeStyle(DS.accent.gradient) : AnyShapeStyle(Color.primary.opacity(hovering ? 0.13 : 0.08)), in: Circle())
-            .scaleEffect(configuration.isPressed ? 0.9 : hovering ? 1.06 : 1)
-            .animation(DS.spring, value: configuration.isPressed)
-            .animation(DS.spring, value: hovering)
-            .onHover { hovering = $0 }
-    }
-}
 
-/// Every plain, tappable surface (rows, tiles, segments) sinks slightly while pressed.
-struct PressableStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(DS.spring, value: configuration.isPressed)
-    }
-}
 
-/// The one filled button: a soft accent capsule with white text.
-struct PrimaryCapsuleStyle: ButtonStyle {
-    /// The page's main action (start/stop on the home page) is one size up.
-    var large = false
-    /// Stretch to the container's width (a form's main action).
-    var fill = false
-    @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(large ? DS.labelStrong : DS.smallStrong)
-            .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
-            .foregroundStyle(.white)
-            .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
-            .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
-            .background(DS.accentSolid.opacity(enabled ? 1 : 0.4), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
-            .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), tint: enabled ? DS.accentSolid : nil, interactive: enabled)
-            .opacity(configuration.isPressed ? 0.8 : 1)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(DS.spring, value: configuration.isPressed)
-    }
-}
 
-/// The secondary button: surface fill, a visible border and full-strength text, so it
-/// reads as clickable next to helper text. Disabled is clearly faded (say why in `.help`).
-struct SecondaryCapsuleStyle: ButtonStyle {
-    var large = false
-    /// Stretch to the container's width (dialog actions).
-    var fill = false
-    @Environment(\.isEnabled) private var enabled
-    @State private var hovering = false
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(large ? DS.labelStrong : DS.smallStrong)
-            .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
-            .foregroundStyle(DS.ink)
-            .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
-            .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
-            .liquidSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous),
-                           tint: hovering && enabled ? DS.well : DS.surface, interactive: enabled)
-            .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.stroke, lineWidth: 1))
-            .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled)
-            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.55)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(DS.spring, value: configuration.isPressed)
-            .onHover { hovering = $0 }
-    }
-}
 
 /// Big pane title with optional trailing controls, at the top of every pane.
 struct PaneHeader<Trailing: View>: View {
@@ -1282,6 +1062,7 @@ struct OverviewView: View {
 
     /// The group at the top of the viewport; setting it scrolls there.
     @State private var section: SettingsSection?
+    @State private var atBottom = false
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -1353,10 +1134,13 @@ struct OverviewView: View {
                 .pageScrollContent()
             }.fadeScrollTop()
             .scrollPosition(id: $section, anchor: .top)
+            // The last groups are too short to reach the top; at the bottom the jump bar marks
+            // the last one instead of staying on whatever group is still above.
+            .onScrollAtBottomChange { atBottom = $0 }
             .paneHeader {
                 VStack(alignment: .leading, spacing: 0) {
                     PaneHeader(title: Pane.overview.title, subtitle: Pane.overview.subtitle)
-                    SettingsJumpBar(current: section) { target in
+                    SettingsJumpBar(current: atBottom ? SettingsSection.allCases.last : section) { target in
                         withAnimation(.smooth(duration: 0.45)) { section = target }
                     }
                     .padding(.horizontal, DS.gutter).padding(.top, -10).padding(.bottom, 12)
@@ -1390,65 +1174,10 @@ extension OverviewView {
     }
 }
 
-/// How strong Sluice's Liquid Glass is, from 0 to 1, set with the slider in Settings › Appearance.
-/// Every property follows the slider linearly, so the change is even across its whole range:
-///   0  flat — cards are the page colour, no rim, no shadow; the window is opaque.
-///   1  glass — the window is clear frosted glass over the desktop, and cards and every other
-///      component are transparent Liquid Glass on it.
-/// A card on the glass curve. Low on the slider it is the page colour itself, so cards and
-/// background are one surface; going up its fill thins out and Liquid Glass, a light rim and a
-/// soft shadow take over, until at the top it is clear glass on the glass window. Hovering
-/// brightens the rim and lifts it a little; highlighted cards get an accent glow.
-private struct CardSurface: ViewModifier {
-    let radius: CGFloat
-    let highlighted: Bool
-    let material: Bool
-    @Environment(\.colorScheme) private var scheme
 
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let dark = scheme == .dark
-        content
-            // L1: the one card surface, white on the grey page.
-            .background(DS.surface, in: shape)
-            // Content such as table headers keeps to the card's rounded corners.
-            .clipShape(shape)
-            .overlay {
-                shape.strokeBorder(DS.hairline, lineWidth: 0.5)
-                if highlighted {
-                    shape.strokeBorder(DS.accent.opacity(0.7), lineWidth: 1.5)
-                }
-            }
-            .shadow(color: .black.opacity(dark ? 0.28 : 0.045), radius: dark ? 8 : 6, y: 1)
-    }
-}
 
-/// A solid surface in `tint` (the name is kept for the call sites).
-private struct LiquidSurface<S: Shape>: ViewModifier {
-    let shape: S
-    let tint: Color
-    var interactive = false
-    func body(content: Content) -> some View { content.background(tint, in: shape) }
-}
 
-/// Any solid surface: panel, thumb, bar.
-private struct SurfaceFill<S: Shape>: ViewModifier {
-    let color: Color
-    let shape: S
-    func body(content: Content) -> some View { content.background(color, in: shape) }
-}
 
-private struct PlainFill: ViewModifier {
-    let color: Color
-    func body(content: Content) -> some View { content.background(color) }
-}
-
-/// L2: wells, tiles and selections inside a card.
-private struct WellSurface<S: Shape>: ViewModifier {
-    let fill: Color
-    let shape: S
-    func body(content: Content) -> some View { content.background(fill, in: shape) }
-}
 
 /// A new version found in the background, said once at the top of the window: glass pill,
 /// a button to see what's new, and a close button that hides it until the next version.
@@ -1686,7 +1415,7 @@ struct MenuBarSettingsCard: View {
             SettingsRow(icon: "menubar.rectangle", title: "显示内容", detail: "选择顶部状态栏显示的内容") {
                 Picker("菜单栏显示", selection: $displayMode) {
                     ForEach(MenuBarDisplayMode.allCases) { Text($0.title).tag($0) }
-                }.labelsHidden().controlSize(.large).frame(width: 220)
+                }.labelsHidden().controlSize(.large).flexibleWidth().frame(width: 220)
             }
             Divider().padding(.leading, 64)
             SettingsRow(icon: "arrow.triangle.branch", title: "出站模式", detail: "显示当前的出站模式") {
@@ -2246,22 +1975,16 @@ struct RequestDestinationIcon: View {
     }
 }
 
-/// An inline call-out: what is wrong or missing, why it matters, and the fix.
-/// The one alert surface: a light wash of the state colour, a matching hairline, a 4 pt
-/// leading bar and the icon in a solid badge — clearly an alert, never a slab of colour.
-struct AlertSurface: ViewModifier {
-    let tone: Color
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: DS.radius, style: .continuous)
-        content
-            // A card (L1) washed with the state colour, edged in it, with a 3 pt leading bar.
-            .background { ZStack { shape.fill(DS.surface); shape.fill(tone.opacity(0.07)) } }
-            .overlay(alignment: .leading) {
-                UnevenRoundedRectangle(topLeadingRadius: DS.radius, bottomLeadingRadius: DS.radius, style: .continuous)
-                    .fill(tone).frame(width: 3)
-            }
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(tone.opacity(0.24), lineWidth: 0.75))
+
+extension View {
+    /// Reports whether a scroll view is scrolled to (within a few points of) its end (macOS 15+).
+    @ViewBuilder func onScrollAtBottomChange(_ action: @escaping (Bool) -> Void) -> some View {
+        if #available(macOS 15, *) {
+            onScrollGeometryChange(for: Bool.self) { g in
+                g.contentSize.height > g.containerSize.height
+                    && g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 8
+            } action: { _, bottom in action(bottom) }
+        } else { self }
     }
 }
 
@@ -2280,116 +2003,9 @@ extension View {
     }
 }
 
-/// The state icon in a solid round badge, white glyph.
-struct AlertBadge: View {
-    let tone: Color
-    let icon: String
-    var body: some View {
-        Image(systemName: icon).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
-            .frame(width: 28, height: 28)
-            .background(tone, in: Circle())
-    }
-}
 
-struct Notice<Actions: View>: View {
-    let tone: Color
-    let icon: String
-    let title: String
-    let detail: String
-    @ViewBuilder var actions: Actions
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            AlertBadge(tone: tone, icon: icon.replacingOccurrences(of: ".triangle.fill", with: "").replacingOccurrences(of: ".fill", with: ""))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(DS.heading).foregroundStyle(DS.ink)
-                Text(detail).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 12)
-            HStack(spacing: 8) { actions }
-        }
-        .padding(.vertical, 12).padding(.leading, 18).padding(.trailing, 14)
-        .modifier(AlertSurface(tone: tone))
-        .transition(.opacity.combined(with: .move(edge: .top)))
-    }
-}
 
-/// A failure told the way people need it: the first line says what went wrong in plain
-/// Chinese; any lines after it are the core's own message, folded under 详细信息.
-/// Format errors also show a correct example to copy.
-struct ErrorText: View {
-    let raw: String
-    var example: String?
-    @State private var open = false
-    var body: some View {
-        let error = FriendlyError.explain(raw)
-        VStack(alignment: .leading, spacing: 6) {
-            Label(error.headline, systemImage: "exclamationmark.triangle.fill")
-                .font(DS.smallStrong).foregroundStyle(DS.fail)
-                .fixedSize(horizontal: false, vertical: true)
-            if let hint = error.hint {
-                Text(hint).font(DS.small).foregroundStyle(DS.ink2).padding(.leading, 22)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let example, raw.contains("格式不正确") {
-                HStack(spacing: 8) {
-                    Text(example).font(DS.code).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(example, forType: .string)
-                    } label: { Image(systemName: "doc.on.doc") }
-                        .buttonStyle(RoundIconStyle()).help("复制示例").accessibilityLabel("复制示例")
-                }
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-            if let detail = error.detail, detail != error.headline {
-                DisclosureGroup("详细信息", isExpanded: $open) {
-                    Text(detail).font(DS.code).foregroundStyle(DS.ink2)
-                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .font(DS.caption).foregroundStyle(DS.ink2).padding(.leading, 22)
-            }
-        }
-    }
-}
 
-/// The one empty-state component: an illustration, what is missing and why, one primary
-/// action (and at most one secondary). Used by every empty pane and list.
-struct EmptyState: View {
-    let icon: String
-    let title: String
-    var detail: String = ""
-    /// Optional next step, e.g. enabling the system proxy.
-    var action: (String, () -> Void)?
-    var secondary: (String, () -> Void)?
-    var body: some View {
-        VStack(spacing: 8) {
-            ZStack {
-                Circle().fill(DS.well).frame(width: 56, height: 56)
-                Image(systemName: icon).font(.system(size: 22, weight: .regular)).foregroundStyle(DS.ink3)
-            }
-            .padding(.bottom, 6)
-            .accessibilityHidden(true)
-            Text(title).font(DS.heading).foregroundStyle(DS.ink)
-                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            if !detail.isEmpty {
-                Text(detail).font(DS.small).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
-                    .frame(maxWidth: 360).fixedSize(horizontal: false, vertical: true)
-            }
-            if action != nil || secondary != nil {
-                HStack(spacing: 8) {
-                    if let action { Button(action.0, action: action.1).glassButton(prominent: true) }
-                    if let secondary { Button(secondary.0, action: secondary.1).glassButton() }
-                }
-                .padding(.top, 8)
-            }
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
 
 struct RequestDetail: View {
     let connection: Connection?
@@ -2494,7 +2110,8 @@ struct RuleView: View {
                                 ProgressView("正在加载规则…").font(DS.small).frame(height: 180)
                             } else if rulesLoaded && rows.isEmpty {
                                 EmptyState(icon: "line.3.horizontal.decrease.circle", title: rules.isEmpty ? "没有规则" : "没有匹配的规则",
-                                           detail: rules.isEmpty ? "在配置的 [Rule] 中添加规则" : "")
+                                           detail: rules.isEmpty ? "规则决定流量交给哪个策略组；在配置中添加第一条规则" : "试试其他关键词，或清除搜索查看全部规则",
+                                           action: rules.isEmpty ? ("在配置中添加", { draft.editorMode = "规则"; pane = .profile }) : ("清除搜索", { filter = "" }))
                                     .frame(height: 180)
                             }
                             ForEach(rows) { rule in

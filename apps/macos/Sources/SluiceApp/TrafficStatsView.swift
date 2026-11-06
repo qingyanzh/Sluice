@@ -44,7 +44,7 @@ struct TrafficStatsView: View {
                     HStack {
                         CardTitle(text: core.statsFallback ? "总体流量" : "策略流量", icon: "chart.xyaxis.line")
                         Spacer(minLength: 16)
-                        policyPicker.frame(width: 240)
+                        policyPicker.flexibleWidth().frame(width: 240)
                     }
                     VStack(alignment: .leading, spacing: 12) {
                         CardTitle(text: core.statsFallback ? "总体流量" : "策略流量", icon: "chart.xyaxis.line")

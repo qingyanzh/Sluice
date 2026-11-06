@@ -43,7 +43,7 @@ struct IndependentProfileImportSheet: View {
             SheetFooter(error: error, primary: busy ? "处理中…" : prepared == nil ? "读取并检查" : "创建配置", enabled: !busy && !source.isEmpty && !name.isEmpty,
                         cancel: { dismiss() }, action: submit)
         }
-        .padding(28).resizableSheet(width: 600, minHeight: 420, idealHeight: 560).disabled(busy).interactiveDismissDisabled(busy)
+        .padding(28).fittedSheet(width: 600).disabled(busy).interactiveDismissDisabled(busy)
         .onChange(of: source) { prepared = nil; error = nil }
         .onChange(of: name) { prepared = nil; error = nil }
     }

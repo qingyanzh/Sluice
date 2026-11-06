@@ -103,7 +103,7 @@ struct ActivityView: View {
                 }
             }
             if !core.summary.hasNodes {
-                Notice(tone: DS.accent, icon: "globe.asia.australia", title: "尚未添加代理节点",
+                Notice(tone: DS.info, icon: "globe.asia.australia", title: "尚未添加代理节点",
                        detail: "当前所有流量都会直连，添加订阅可以批量导入，也可以粘贴单个节点链接") {
                     Button("添加节点") { nodesIntent = .node; pane = .nodes }.glassButton()
                     Button("添加订阅") { nodesIntent = .subscription; pane = .nodes }.glassButton(prominent: true)
