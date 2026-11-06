@@ -8,13 +8,13 @@
 
 | 命令 | 范围 |
 | --- | --- |
-| `cargo test` | 内核单元与本地套接字测试：配置解析、规则与路由、DNS（含 IPv6 开关）、各协议握手与 UDP 转发（Shadowsocks、VLESS、VMess、Trojan、AnyTLS、TUIC、Hysteria2、Snell、WireGuard、TrustTunnel、MASQUE、H2 CONNECT）、链式代理、订阅与规则集缓存、热重载、MITM（含 HTTP/3 重写）、ICMP、整份配置导入。 |
+| `cargo test` | 内核单元与本地套接字测试：配置解析、规则与路由、DNS（含 IPv6 开关）、各协议握手与 UDP 转发（Shadowsocks、VLESS、VMess、Trojan、AnyTLS、TUIC、Hysteria2、Snell、WireGuard、TrustTunnel、MASQUE、H2 CONNECT），ShadowTLS v3 与 ShadowsocksR 的帧格式和本地模拟服务端、链式代理、订阅与规则集缓存、热重载、MITM（含 HTTP/3 重写）、ICMP、整份配置导入。 |
 | `cargo clippy --all-targets -- -D warnings` | 内核静态检查。 |
 | `cd apps/macos && swift test` | 应用逻辑：接管事务（`TakeoverTransitionTests`、`TakeoverLifecycleTests`、`TakeoverInteractionTests`）、系统代理状态（`SystemTests`）、辅助程序提示与恢复（`HelperPromptTests`、`HelperRecoveryTests`）、菜单布局与测速状态（`MenuColumnLayoutTests`、`MenuPresentationTests`、`MenuLatencyControlTests`、`MenuBarTests`）、配置编辑与往返（`StructuredConfigTests`、`StructuredEditorRoundTripTests`、`ConfigBatchEditingTests`）、本地配置管理（`ProfileStoreTests`、`ProfileDirectoryMonitorTests`）、订阅与策略组、链式节点（`ProxyChainTests`）、IP 检测与 IPv6（`NetworkFeatureTests`）、应用可见性、许可证、问题提示、性能与大列表（`AppPerformanceTests`、`RulesLogsPageTests`）。 |
 | `cd server && cargo test` | 账户服务与网关：注册登录、验证码、设备与席位、许可证令牌签名、订单与退款、管理后台、限流、数据库升级。 |
 | `scripts/local-check.sh` | 离线综合检查，依赖须已缓存；`--help` 列出各项。 |
 
-CI（`.github/workflows/ci.yml`）每次推送运行内核测试、clippy、`scripts/ci/api_security.py`、`swift test` 和 server 测试。手动触发时可运行 `scripts/ci/` 下的 e2e（API 与界面截图）、interop（与 shadowsocks-rust、xray、hysteria、sing-box、mihomo 等参考实现互通）、tun、helper、rules、mitm、subscription 套件。
+CI（`.github/workflows/ci.yml`）每次推送运行内核测试、clippy、`scripts/ci/api_security.py`、`swift test` 和 server 测试。手动触发时可运行 `scripts/ci/` 下的 e2e（API 与界面截图）、interop（与 shadowsocks-rust、xray、hysteria、sing-box、mihomo 等参考实现互通，含 sing-box 的 ShadowTLS v3 和原版 Python ShadowsocksR 服务端）、tun、helper、rules、mitm、subscription 套件。
 
 自动化测试中的系统网络写入由测试边界替代，不等于管理员安装、真实 TUN 接管或生产代理服务器验证；这些见第 3 节。
 

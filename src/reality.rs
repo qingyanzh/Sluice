@@ -459,7 +459,7 @@ fn verify_reality_cert(cert: &[u8], auth_key: &[u8; 32]) -> Result<()> {
 
 // ---------------------------------------------------------------- handshake
 
-async fn read_record<R: AsyncRead + Unpin>(r: &mut R) -> Result<([u8; 5], Vec<u8>)> {
+pub(crate) async fn read_record<R: AsyncRead + Unpin>(r: &mut R) -> Result<([u8; 5], Vec<u8>)> {
     let mut header = [0u8; 5];
     r.read_exact(&mut header).await.context("reading TLS record")?;
     let len = u16::from_be_bytes([header[3], header[4]]) as usize;
@@ -531,17 +531,42 @@ impl crate::vision::RecordLayer for RealityRecords {
 
 /// Runs the REALITY handshake over `stream`, leaving it right after the client Finished.
 pub async fn handshake(stream: &mut BoxStream, opts: &RealityOpts) -> Result<RealityRecords> {
+    Ok(tls13_handshake(stream, &opts.server_name, Auth::Reality(opts)).await?.records)
+}
+
+/// How the server is authenticated, which also decides the session ID.
+pub(crate) enum Auth<'a> {
+    /// REALITY: the session ID carries sealed REALITY data and the certificate is REALITY's.
+    Reality(&'a RealityOpts),
+    /// ShadowTLS v3: the session ID carries an HMAC of the hello, and the server proves the
+    /// password by tagging every encrypted handshake record (see `crate::shadowtls`). The
+    /// handshake server's certificate is not checked: that proof replaces it.
+    ShadowTls(&'a mut crate::shadowtls::HandshakeAuth),
+}
+
+pub(crate) struct Established {
+    pub records: RealityRecords,
+}
+
+/// A TLS 1.3 handshake with a Chrome-shaped hello, ending right after the client Finished.
+pub(crate) async fn tls13_handshake(stream: &mut BoxStream, server_name: &str, mut auth: Auth<'_>) -> Result<Established> {
     let secret = StaticSecret::random_from_rng(rand::thread_rng());
     let public = PublicKey::from(&secret);
     let mut random = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut random);
 
     let (mlkem_dk, mlkem_ek) = MlKem768::generate(&mut rand::thread_rng());
-    let mut hello = client_hello(&random, public.as_bytes(), mlkem_ek.as_bytes().as_slice(), &opts.server_name);
-    let auth_shared = secret.diffie_hellman(&PublicKey::from(opts.public_key));
-    let auth_key = reality_auth_key(auth_shared.as_bytes(), &random);
-    let unix = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32);
-    seal_session_id(&mut hello, &random, &auth_key, &opts.short_id, unix);
+    let mut hello = client_hello(&random, public.as_bytes(), mlkem_ek.as_bytes().as_slice(), server_name);
+    let mut auth_key = [0u8; 32];
+    match &mut auth {
+        Auth::Reality(opts) => {
+            let auth_shared = secret.diffie_hellman(&PublicKey::from(opts.public_key));
+            auth_key = reality_auth_key(auth_shared.as_bytes(), &random);
+            let unix = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32);
+            seal_session_id(&mut hello, &random, &auth_key, &opts.short_id, unix);
+        }
+        Auth::ShadowTls(st) => st.sign_hello(&mut hello, SESSION_ID_AT),
+    }
 
     let mut record = vec![0x16, 0x03, 0x01];
     record.extend_from_slice(&(hello.len() as u16).to_be_bytes());
@@ -571,6 +596,9 @@ pub async fn handshake(stream: &mut BoxStream, opts: &RealityOpts) -> Result<Rea
         bail!("expected ServerHello");
     }
     let (suite_id, group, server_share) = parse_server_hello(&server_hello[4..])?;
+    if let Auth::ShadowTls(st) = &mut auth {
+        st.server_random(server_hello.get(6..38).ok_or_else(short)?.try_into().unwrap());
+    }
     let suite = Suite::from_id(suite_id)?;
     let hash = suite.hash();
     transcript.extend_from_slice(&server_hello);
@@ -598,12 +626,16 @@ pub async fn handshake(stream: &mut BoxStream, opts: &RealityOpts) -> Result<Rea
     // EncryptedExtensions, Certificate, CertificateVerify, Finished.
     let mut verified_cert = false;
     loop {
-        let (header, body) = read_record(stream).await?;
+        let (mut header, mut body) = read_record(stream).await?;
         match header[0] {
             0x14 => continue,
             0x15 => bail!("server alert during handshake ({})", alert_text(&body)),
             0x17 => {}
             other => bail!("unexpected TLS record type {other} during handshake"),
+        }
+        if let Auth::ShadowTls(st) = &mut auth {
+            body = st.unwrap_handshake_record(&body)?;
+            header[3..5].copy_from_slice(&(body.len() as u16).to_be_bytes());
         }
         let (ty, plain) = server_cipher.open(&header, &body)?;
         if ty != 0x16 {
@@ -619,7 +651,7 @@ pub async fn handshake(stream: &mut BoxStream, opts: &RealityOpts) -> Result<Rea
                     let p = 1 + ctx + 3;
                     let len = u32::from_be_bytes([0, *b.get(p).ok_or_else(short)?, b[p + 1], b[p + 2]]) as usize;
                     let cert = b.get(p + 3..p + 3 + len).ok_or_else(short)?;
-                    verify_reality_cert(cert, &auth_key)?;
+                    if let Auth::Reality(_) = auth { verify_reality_cert(cert, &auth_key)?; }
                     verified_cert = true;
                 }
                 20 => {
@@ -657,12 +689,12 @@ pub async fn handshake(stream: &mut BoxStream, opts: &RealityOpts) -> Result<Rea
     out.extend(client_cipher.seal(0x16, &fin));
     stream.write_all(&out).await?;
     stream.flush().await?;
-    debug!("REALITY handshake with {} done ({suite:?}, group {group:#06x})", opts.server_name);
+    debug!("TLS 1.3 handshake with {server_name} done ({suite:?}, group {group:#06x})");
 
     if !hs_buf.is_empty() {
-        debug!("REALITY: {} stray handshake bytes after Finished", hs_buf.len());
+        debug!("TLS: {} stray handshake bytes after Finished", hs_buf.len());
     }
-    Ok(RealityRecords { rx: RecordCipher::new(suite, &s_ap), tx: RecordCipher::new(suite, &c_ap) })
+    Ok(Established { records: RealityRecords { rx: RecordCipher::new(suite, &s_ap), tx: RecordCipher::new(suite, &c_ap) } })
 }
 
 /// Bridges the TLS application-data records to a plain byte stream.

@@ -130,6 +130,11 @@ fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
             };
             ProxyDef::Shadowsocks { server, port, method: need(v, "cipher")?, password: need(v, "password")?, plugin }
         }
+        "ssr" => ProxyDef::Ssr(crate::ssr::Config::new(
+            server, port, &need(v, "cipher")?, &need(v, "password")?,
+            &s(v, "protocol").unwrap_or_default(), &s(v, "protocol-param").unwrap_or_default(),
+            &s(v, "obfs").unwrap_or_default(), &s(v, "obfs-param").unwrap_or_default(),
+        )?),
         "vmess" => {
             ProxyDef::Vmess {
                 server,

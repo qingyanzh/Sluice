@@ -17,7 +17,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 
 - Inbound: HTTP proxy (CONNECT and plain HTTP), SOCKS5 (CONNECT and UDP ASSOCIATE, no auth)
 - Outbound: DIRECT, REJECT, SOCKS5/SOCKS5-TLS, HTTP/HTTPS/HTTP2 CONNECT, SSH, TUIC v5, WireGuard, Snell (including v5 QUIC and reusable TCP), TrustTunnel (HTTP/2 or HTTP/3), MASQUE (HTTP/2 or HTTP/3 CONNECT-IP, dynamic addresses and mTLS), Shadowsocks, Trojan, AnyTLS, VLESS (including REALITY and Vision), VMess (AEAD and legacy), and Hysteria2 (including Salamander and port hopping through UDP-capable relay prefixes). Exact parameters and supported combinations are defined in `src/config.rs`.
-- Transports for VMess / VLESS / Trojan: TCP, TLS, WebSocket, HTTP Upgrade, gRPC, and XHTTP. Shadowsocks supports built-in obfuscation and selected SIP003 plugins.
+- Transports for VMess / VLESS / Trojan: TCP, TLS, WebSocket, HTTP Upgrade, gRPC, and XHTTP. Shadowsocks supports built-in obfuscation, selected SIP003 plugins and ShadowTLS v3. ShadowsocksR (TCP; origin, auth_aes128_md5/sha1 and auth_chain_a with plain, http_simple, http_post or tls1.2_ticket_auth obfs) is supported for older subscriptions.
 - UDP over supported outbounds:
   - DIRECT and SOCKS5 UDP ASSOCIATE
   - TUIC v5 (QUIC datagrams or streams), WireGuard, Snell v3/v4, TrustTunnel, MASQUE

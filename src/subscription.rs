@@ -503,6 +503,7 @@ pub fn parse_link(line: &str) -> Result<(Option<String>, ProxyDef)> {
             Ok((link.name,ProxyDef::Tuic(crate::tuic::Tuic::parse(link.host,link.port,&mut params)?)))
         },
         "ss" => parse_ss(body),
+        "ssr" => crate::ssr::parse_link(line).map(|(name, c)| (name, ProxyDef::Ssr(c))),
         "vmess" => parse_vmess(body),
         "vless" => parse_vless(body),
         "trojan" => parse_trojan(body),

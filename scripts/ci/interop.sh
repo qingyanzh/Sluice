@@ -3,7 +3,7 @@
 # VLESS / Trojan incl. WebSocket, gRPC, XHTTP (Xray) and Hysteria2 (official server). For each node it checks
 # HTTPS, a 10 MB download, UDP DNS (public targets) and full-cone UDP (two local ports on one
 # association) through Sluice's SOCKS5 inbound, then the control API (scripts/ci/api_check.py).
-# Shadowsocks plugins (obfs-server, v2ray-plugin) and legacy VMess (v2fly's v2ray, alterId > 0) too.
+# Shadowsocks plugins (obfs-server, v2ray-plugin), ShadowTLS v3 (sing-box), ShadowsocksR (original Python server) and legacy VMess (v2fly's v2ray, alterId > 0) too.
 # Needs: ssserver, obfs-server, v2ray-plugin, v2ray, xray, hysteria on PATH and a built ./target/release/sluice.
 set -u
 cd "$(dirname "$0")/../.."
@@ -129,6 +129,63 @@ for i, line in enumerate(lines):
 path.write_text("\n".join(lines) + "\n")
 PY
 sing-box run -c "$work/anytls.json" > "$work/anytls.log" 2>&1 &
+
+# ShadowTLS v3 (sing-box, strict mode) in front of a Shadowsocks inbound. The handshake
+# server is a real site, so the TLS 1.3 handshake is genuine. TCP only: no UDP checks.
+cat > "$work/shadowtls.json" <<EOF
+{"log":{"level":"warn"},
+ "inbounds":[
+  {"type":"shadowtls","listen":"127.0.0.1","listen_port":19470,"version":3,"strict_mode":true,
+   "users":[{"password":"stls-ci"}],"handshake":{"server":"www.apple.com","server_port":443},"detour":"ss-in"},
+  {"type":"shadowsocks","tag":"ss-in","listen":"127.0.0.1","listen_port":19471,"method":"aes-256-gcm","password":"ss"}],
+ "outbounds":[{"type":"direct"}]}
+EOF
+python3 - "$work/sluice.conf" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+nodes = ("SS-ShadowTLS = ss, 127.0.0.1, 19470, encrypt-method=aes-256-gcm, password=ss, shadow-tls-password=stls-ci, shadow-tls-sni=www.apple.com, shadow-tls-version=3\n"
+         "ShadowTLS-WrongPw = ss, 127.0.0.1, 19470, encrypt-method=aes-256-gcm, password=ss, shadow-tls-password=wrong, shadow-tls-sni=www.apple.com\n")
+text = path.read_text().replace("[Proxy Group]\n", nodes + "[Proxy Group]\n", 1)
+lines = text.splitlines()
+for i, line in enumerate(lines):
+    if line.startswith("P = select,"):
+        lines[i] = line + ", SS-ShadowTLS, ShadowTLS-WrongPw"
+path.write_text("\n".join(lines) + "\n")
+PY
+sing-box run -c "$work/shadowtls.json" > "$work/shadowtls.log" 2>&1 &
+
+# ShadowsocksR: the original Python server (akkariiin/dev, Python 3 and OpenSSL 3 ready),
+# pinned. One server per protocol, each with a different obfs and cipher. TCP only.
+ssr_commit=b365980a82d7309f4ed368c6bd958ee080cdd37b
+git clone -q https://github.com/shadowsocksrr/shadowsocksr.git "$work/ssr-src" && git -C "$work/ssr-src" checkout -q $ssr_commit
+export DYLD_LIBRARY_PATH="$(brew --prefix openssl@3)/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+ssr_nodes=""
+ssr_names=""
+while read -r name port method protocol obfs; do
+    python3 "$work/ssr-src/shadowsocks/server.py" -s 127.0.0.1 -p "$port" -k ssr-ci -m "$method" -O "$protocol" -o "$obfs" \
+        > "$work/ssr-$name.log" 2>&1 &
+    ssr_nodes+="$name = ssr, 127.0.0.1, $port, encrypt-method=$method, password=ssr-ci, protocol=$protocol, obfs=$obfs, obfs-param=cdn.example\n"
+    ssr_names+=", $name"
+done <<'NODES'
+SSR-Origin 19480 aes-256-cfb origin plain
+SSR-AES128MD5 19481 aes-128-ctr auth_aes128_md5 http_simple
+SSR-AES128SHA1 19482 rc4-md5 auth_aes128_sha1 http_post
+SSR-ChainA 19483 aes-256-cfb auth_chain_a tls1.2_ticket_auth
+NODES
+python3 - "$work/sluice.conf" "$ssr_nodes" "$ssr_names" <<'PY'
+from pathlib import Path
+import sys
+
+path, nodes, names = Path(sys.argv[1]), sys.argv[2].replace("\\n", "\n"), sys.argv[3]
+text = path.read_text().replace("[Proxy Group]\n", nodes + "[Proxy Group]\n", 1)
+lines = text.splitlines()
+for i, line in enumerate(lines):
+    if line.startswith("P = select,"):
+        lines[i] = line + names
+path.write_text("\n".join(lines) + "\n")
+PY
 
 # Reference and mihomo deliberately publish different non-default schemes. Each
 # Sluice node must receive UpdatePaddingScheme before its second traffic round.
@@ -345,6 +402,35 @@ for node in AnyTLS-SingBox AnyTLS-SingBox-Chrome AnyTLS-Go AnyTLS-Go-Chrome AnyT
         fi
     done
 done
+
+# SSR: HTTPS and 10 MB per protocol/obfs/cipher combination.
+for node in SSR-Origin SSR-AES128MD5 SSR-AES128SHA1 SSR-ChainA; do
+    api_curl 16170 -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=$node" > /dev/null
+    https=$(curl -s -m 15 -o /dev/null -w '%{http_code}' --socks5-hostname 127.0.0.1:16153 https://example.com/)
+    size=$(curl -s -m 60 -o /dev/null -w '%{size_download}' --socks5-hostname 127.0.0.1:16153 \
+        'https://speed.cloudflare.com/__down?bytes=10000000')
+    ok=yes; [ "$https" = 200 ] && [ "$size" = 10000000 ] || ok=no
+    if [ $ok != yes ]; then fails=$((fails + 1)); tail -20 "$work/ssr-$node.log"; fi
+    printf '%-20s %-6s %-12s %s\n' "$node" "$https" "$size" "$([ $ok = yes ] && echo PASS || echo FAIL)"
+done
+
+# ShadowTLS: HTTPS and 10 MB through the real handshake; a wrong password must be refused
+# because the server can't tag the handshake records with it.
+api_curl 16170 -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=SS-ShadowTLS" > /dev/null
+https=$(curl -s -m 15 -o /dev/null -w '%{http_code}' --socks5-hostname 127.0.0.1:16153 https://example.com/)
+size=$(curl -s -m 60 -o /dev/null -w '%{size_download}' --socks5-hostname 127.0.0.1:16153 \
+    'https://speed.cloudflare.com/__down?bytes=10000000')
+ok=yes; [ "$https" = 200 ] && [ "$size" = 10000000 ] || ok=no
+[ $ok = yes ] || fails=$((fails + 1))
+printf '%-20s %-6s %-12s %s\n' SS-ShadowTLS "$https" "$size" "$([ $ok = yes ] && echo PASS || echo FAIL)"
+api_curl 16170 -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=ShadowTLS-WrongPw" > /dev/null
+log_lines=$(wc -l < "$work/sluice.log")
+wrong=$(curl -s -m 15 -o /dev/null -w '%{http_code}' --socks5-hostname 127.0.0.1:16153 https://example.com/)
+if [ "$wrong" = 000 ] && tail -n +$((log_lines + 1)) "$work/sluice.log" | grep -q "did not prove the password"; then
+    echo "ShadowTLS-WrongPw  refused PASS"
+else
+    echo "ShadowTLS-WrongPw  HTTP $wrong, expected refusal FAIL"; fails=$((fails + 1)); tail -20 "$work/shadowtls.log"
+fi
 
 # A wrong REALITY key must not connect: the client has to refuse the real site's certificate.
 api_curl 16170 -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=REALITY-WrongKey" > /dev/null
