@@ -409,6 +409,8 @@ private final class Once: @unchecked Sendable {
 /// it, then retries what the user asked for.
 @MainActor
 enum HelperPrompt {
+    private static var presenting = false
+
     /// The helper's state when it would stop a takeover; nil when it's ready.
     static func blockingState() -> HelperStatus? {
         if CompatibilityHelper.needed || CompatibilityHelper.installed {
@@ -421,7 +423,11 @@ enum HelperPrompt {
         }
     }
 
-    static func ask(_ state: HelperStatus, retry: @escaping @MainActor () -> Void) {
+    static func ask(_ state: HelperStatus, detail: String? = nil, retry: @escaping @MainActor () -> Void) {
+        // One dialog at a time: repeated failures while it's open just wait for it.
+        guard !presenting else { return }
+        presenting = true
+        defer { presenting = false }
         let alert = NSAlert()
         alert.icon = NSApp.applicationIconImage
         switch state {
@@ -431,7 +437,8 @@ enum HelperPrompt {
             alert.addButton(withTitle: L("打开系统设置"))
         case .failed(let message):
             alert.messageText = L("代理辅助程序需要修复")
-            alert.informativeText = message
+            alert.informativeText = L("辅助程序已安装，但现在无法响应，常见原因是更新 Sluice 后旧的辅助程序仍在运行。点「修复」重新安装，macOS 会请求一次管理员授权。")
+                + "\n\n" + (detail ?? message)
             alert.addButton(withTitle: L("修复"))
         default:
             alert.messageText = L("需要安装代理辅助程序")
@@ -445,6 +452,7 @@ enum HelperPrompt {
         Task { @MainActor in
             do {
                 if case .failed = state { try await HelperClient.repairRegistration() } else { try await HelperClient.ensureReady() }
+                if blockingState() == nil { try await HelperClient.checkReady() }
                 if blockingState() == .needsApproval { ask(.needsApproval, retry: retry); return }
                 retry()
             } catch {
@@ -456,5 +464,42 @@ enum HelperPrompt {
                 failure.runModal()
             }
         }
+    }
+}
+
+/// The helper is missing, unapproved, outdated, not running as root or not answering.
+/// Thrown in place of the raw error wherever a takeover needs the helper, so the UI offers
+/// the fix (install, approve, repair) instead of reporting that the proxy didn't switch.
+struct HelperUnavailable: LocalizedError {
+    let state: HelperStatus
+    let underlying: String
+    var errorDescription: String? { underlying }
+
+    /// Whether `message` came from the helper or its registration.
+    nonisolated static func isHelperMessage(_ message: String) -> Bool {
+        let text = message.lowercased()
+        return ["helper:", "辅助程序", "requiresapproval", "登录项与扩展", "xpc", "launchd"].contains { text.contains($0) }
+    }
+
+    /// `error` as HelperUnavailable when it came from the helper; otherwise unchanged.
+    @MainActor static func wrap(_ error: Error) -> Error {
+        if error is HelperUnavailable { return error }
+        let message = error.localizedDescription
+        guard isHelperMessage(message) else { return error }
+        return HelperUnavailable(state: HelperPrompt.blockingState() ?? .failed(message), underlying: message)
+    }
+}
+
+extension HelperPrompt {
+    /// Shows the fix for a helper failure and returns true; false for any other error.
+    /// The dialog appears after the current transaction has unwound.
+    @discardableResult
+    static func handle(_ error: Error, retry: @escaping @MainActor () -> Void) -> Bool {
+        guard let failure = HelperUnavailable.wrap(error) as? HelperUnavailable else { return false }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            ask(failure.state, detail: failure.underlying, retry: retry)
+        }
+        return true
     }
 }

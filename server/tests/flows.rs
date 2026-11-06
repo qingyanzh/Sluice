@@ -625,4 +625,7 @@ async fn admins_see_each_macs_model_and_macos_version() {
     let mac = &detail["devices"].as_array().unwrap()[0];
     assert_eq!((mac["model"].as_str(), mac["os"].as_str(), mac["name"].as_str()), (Some("Mac15,3"), Some("macOS 26.1"), Some("Studio")));
     assert!(mac["created"].as_str().unwrap().ends_with('Z'));
+    let row = &get(&s, "/v1/admin/accounts?q=mac@", &admin).await.json["accounts"][0];
+    assert_eq!((row["mac"].as_str(), row["lifetime"].as_bool()), (Some("Mac15,3 · macOS 26.1"), Some(false)));
+    assert!(row["last_seen"].as_str().is_some());
 }

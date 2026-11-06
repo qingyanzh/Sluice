@@ -215,7 +215,7 @@ private struct SubscriptionNoticeBanner: View {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(DS.accentWash, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+        .wellSurface(DS.accentWash, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.accent.opacity(0.25), lineWidth: 0.5))
     }
 
@@ -354,7 +354,7 @@ private struct SubscriptionCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(DS.accentWash, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .wellSurface(DS.accentWash, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
     }
 
     private func tile(_ title: String, value: String, note: String, tone: Color = .primary) -> some View {
@@ -366,7 +366,7 @@ private struct SubscriptionCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, minHeight: 98, alignment: .topLeading)
-        .background(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
     }
 }
 
@@ -562,6 +562,6 @@ struct GuideStrip: View {
             if let action { Button(action.0, action: action.1).buttonStyle(.link).font(DS.smallStrong) }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(DS.accentWash, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .wellSurface(DS.accentWash, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
     }
 }

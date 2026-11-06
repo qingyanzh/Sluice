@@ -71,6 +71,8 @@ async fn accounts(State(s): State<AppState>, headers: HeaderMap, Query(q): Query
     let rows: Vec<Value> = rows.into_iter().map(|r| json!({
         "email": r.email, "created": iso(r.created), "disabled": r.disabled, "kind": r.kind, "seats": r.seats,
         "expires": r.expires.map(iso), "devices": r.devices,
+        "lifetime": r.kind.as_deref() == Some("paid") && r.expires.is_some_and(|e| e >= billing::LIFETIME_EXPIRES),
+        "last_seen": r.last_seen.map(iso), "mac": r.mac.map(|m| m.trim_matches([' ', '·']).to_string()).filter(|m| !m.is_empty()),
     })).take(50).collect();
     Ok(Json(json!({ "accounts": rows, "more": more })).into_response())
 }

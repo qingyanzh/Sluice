@@ -551,7 +551,7 @@ struct AccountSignInView: View {
                 content().textFieldStyle(.plain).font(.system(size: 14))
             }
             .padding(.horizontal, 12).frame(height: DS.largeControlHeight)
-            .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+            .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
                 .strokeBorder(focus == focused ? DS.accent.opacity(0.85) : DS.wellStrong, lineWidth: focus == focused ? 1.5 : 0.5))
         }

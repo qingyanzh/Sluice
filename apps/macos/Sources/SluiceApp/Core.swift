@@ -722,9 +722,10 @@ final class Core: ObservableObject {
                 rootStarted(pid: pid, log: log, viaHelper: true)
             } catch {
                 let message = "增强模式启动失败：\(error.localizedDescription)"
+                appendLog(level: "ERROR", message: message)
+                if HelperPrompt.handle(error, retry: { self.start() }) { state = .stopped; return }
                 state = .failed(message)
                 lastActionError = message
-                appendLog(level: "ERROR", message: message)
             }
         }
     }
@@ -1974,7 +1975,9 @@ final class Core: ObservableObject {
         case .restart:
             if let error = await validate(snapshot.text) { throw APIError(message: error) }
             if next.enhancedMode, next.networkExtension { try await NetworkExtensionController.shared.prepare() }
-            else if next.enhancedMode { try await HelperClient.ensureReady() }
+            else if next.enhancedMode {
+                do { try await HelperClient.ensureReady() } catch { throw HelperUnavailable.wrap(error) }
+            }
             try await stopAndWait()
             do {
                 try activate(name, in: store)
@@ -2366,9 +2369,13 @@ final class Core: ObservableObject {
             }
             return nil
         } catch {
+            appendLog(level: "ERROR", message: "代理模式没有切换：\(error.localizedDescription)")
+            // A helper problem gets its fix, then the same switch again, not an error banner.
+            if injected == nil, injectedSystem == nil, HelperPrompt.handle(error, retry: { [weak self] in
+                _ = self?.requestTakeover(target, control: target == .enhanced || restoreFromEnhanced ? .enhancedMode : .systemProxy)
+            }) { return nil }
             let message = "代理模式没有切换：\(error.localizedDescription)"
             if reservation == nil || pendingTakeover?.id == reservation { lastActionError = message }
-            appendLog(level: "ERROR", message: message)
             return message
         }
     }

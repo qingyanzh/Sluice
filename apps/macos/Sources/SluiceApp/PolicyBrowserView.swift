@@ -114,8 +114,8 @@ private struct GlobalOutboundPicker: View {
                 }
                 .padding(.horizontal, 12).frame(height: 38)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius))
-                .overlay(RoundedRectangle(cornerRadius: DS.smallRadius).strokeBorder(DS.stroke))
+                .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.stroke))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).frame(maxWidth: 420)
@@ -134,7 +134,7 @@ private struct GlobalOutboundPicker: View {
                     Spacer()
                     Text("\(options.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
                         .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(DS.well, in: Capsule())
+                        .wellSurface(DS.well, in: Capsule())
                 }
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(DS.ink3)
@@ -145,7 +145,7 @@ private struct GlobalOutboundPicker: View {
                     }
                 }
                 .font(DS.label).padding(.horizontal, 12).frame(height: 38)
-                .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius))
+                .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                 Divider().overlay(DS.wellStrong)
                 ScrollView {
                     LazyVStack(spacing: 4) {
@@ -176,7 +176,7 @@ private struct GlobalOutboundOption: View {
                 Image(systemName: name == "DIRECT" ? "arrow.up.right" : "globe.asia.australia")
                     .font(DS.label).foregroundStyle(selected ? DS.accent : DS.ink3)
                     .frame(width: 28, height: 28)
-                    .background(selected ? DS.accentFill : DS.well, in: RoundedRectangle(cornerRadius: 8))
+                    .background(selected ? DS.accentFill : DS.well, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 Text(MenuPolicyPresentation.optionLabel(name)).font(selected ? DS.labelStrong : DS.label)
                     .foregroundStyle(DS.ink).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
@@ -186,7 +186,7 @@ private struct GlobalOutboundOption: View {
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .background(selected ? DS.accentWash : hovering ? DS.well : Color.clear,
-                        in: RoundedRectangle(cornerRadius: DS.controlRadius))
+                        in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hovering = $0 }

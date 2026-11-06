@@ -89,7 +89,7 @@ struct ConfigProfileList: View {
                         }
                         .padding(.horizontal, 10).padding(.vertical, 12)
                         .background(active ? DS.accentWash : .clear,
-                                    in: RoundedRectangle(cornerRadius: DS.smallRadius))
+                                    in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                     }
                 }
             }

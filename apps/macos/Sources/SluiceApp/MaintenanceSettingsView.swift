@@ -6,16 +6,31 @@ struct UpdateSettingsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsRow(icon: "arrow.down.circle", title: "软件更新",
-                        detail: "\(updater.info.version) · \(L(updater.info.channel))") { checkButton }
+            SettingsRow(icon: updater.availableVersion == nil ? "arrow.down.circle" : "arrow.down.circle.fill", title: "软件更新",
+                        detail: "\(updater.info.version) · \(L(updater.info.channel))") {
+                HStack(spacing: 10) {
+                    if let version = updater.availableVersion {
+                        StatusBadge(text: updater.availableReady ? String(format: L("%@ 已下载"), version) : String(format: L("新版本 %@"), version), tone: DS.accent)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                    checkButton
+                }
+            }
             if updater.lastCheck != nil || updater.sessionInProgress {
                 lastCheck.padding(.leading, 64).padding(.trailing, 20).padding(.bottom, 14)
             }
+            Divider().padding(.leading, 64).opacity(0.6)
+            SettingsRow(icon: "arrow.triangle.2.circlepath", title: "自动更新",
+                        detail: updater.automaticUpdates ? "在后台下载新版本，下次退出 Sluice 时自动安装" : "发现新版本时在应用内提示，由你决定何时安装") {
+                Toggle("自动更新", isOn: $updater.automaticUpdates).labelsHidden().toggleStyle(.switch).tint(DS.accent)
+                    .disabled(!updater.isAvailable)
+            }
         }
+        .animation(DS.spring, value: updater.availableVersion)
     }
 
     private var checkButton: some View {
-        Button("检查更新…", systemImage: "arrow.down.circle") { updater.checkForUpdates() }
+        Button(updater.availableVersion == nil ? "检查更新…" : "查看更新…", systemImage: "arrow.down.circle") { updater.checkForUpdates() }
             .glassButton(prominent: true)
             .disabled(!updater.canCheck)
             .help(updater.isAvailable ? "打开软件更新窗口" : "此构建未配置软件更新")

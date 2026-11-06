@@ -34,7 +34,8 @@ struct RequestApplicationHeader: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DS.surface)
+            // Pinned while scrolling, so it rounds its own corners to sit inside the panel.
+            .surfaceFill(DS.surface, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .overlay(alignment: .bottom) { Divider().opacity(0.5) }
             .contentShape(Rectangle())
         }
