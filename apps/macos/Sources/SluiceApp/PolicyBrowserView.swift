@@ -222,7 +222,7 @@ struct PolicyView: View {
                 GuideStrip(icon: "info.circle", text: "规则把流量交给策略组，策略组决定使用哪个节点；未命中规则的流量走默认出口",
                            action: ("查看规则", { core.requestedPane = .rule }))
                 executionCard(organization)
-                if let error = core.catalogError { ErrorText(raw: error) }
+                if let error = core.catalogError { ErrorText(raw: error).alertCard(tone: DS.fail) }
                 if core.loadingCatalog && core.strategyGroups.isEmpty {
                     ProgressView("正在读取策略组…").font(DS.small).frame(maxWidth: .infinity).padding(.vertical, 40)
                 } else if groups.isEmpty {

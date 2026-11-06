@@ -193,7 +193,7 @@ struct ProxyChainEditor: View {
                                     if !hop.node.isEmpty, !choices.contains(where: { $0.id == hop.node }) {
                                         Text(subscriptionNodeLabel(hop.node)).tag(hop.node)
                                     }
-                                }.labelsHidden().controlSize(.large).frame(maxWidth: .infinity)
+                                }.labelsHidden().controlSize(.large).flexibleWidth()
                                 Button { hops.removeAll { $0.id == hop.id } } label: { Image(systemName: "minus.circle") }
                                     .buttonStyle(.borderless).foregroundStyle(DS.ink2).disabled(hops.count <= 2).help("移除节点")
                             }.padding(.vertical, 10).padding(.horizontal, 16)

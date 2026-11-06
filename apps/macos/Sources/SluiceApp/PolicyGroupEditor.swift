@@ -257,7 +257,7 @@ struct GroupConfigSheet: View {
                     if !sourceNames.isEmpty { Divider() }
                     ForEach(sourceNames, id: \.self) { Text("订阅 · \($0)").tag(Library.subscription($0)) }
                 }
-                .labelsHidden().frame(maxWidth: .infinity)
+                .labelsHidden().flexibleWidth()
                 SearchField(prompt: "搜索节点", text: $search).frame(maxWidth: .infinity)
             }
             if case .subscription(let name) = source { dynamicToggle(name) }

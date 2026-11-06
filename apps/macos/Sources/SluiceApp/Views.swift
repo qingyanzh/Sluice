@@ -174,26 +174,6 @@ struct Sidebar: View {
     }
 }
 
-/// The sidebar's surface: translucent glass with a light rim and a soft drop shadow.
-struct SidebarPanel: View {
-    @Environment(\.colorScheme) private var scheme
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let dark = scheme == .dark
-        Group {
-            if #available(macOS 26, *) {
-                // Tinted toward the page so the panel shares the window's tone; the rim and the
-                // shadow, not a brighter fill, set it apart.
-                shape.fill(DS.page.opacity(dark ? 0.55 : 0.72))
-                    .glassEffect(.regular.tint(DS.page.opacity(0.35)), in: shape)
-            } else {
-                shape.fill(.regularMaterial)
-            }
-        }
-        .overlay(shape.strokeBorder(LinearGradient(colors: [DS.rimTop, DS.rimBottom], startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
-        .shadow(color: .black.opacity(dark ? 0.35 : 0.06), radius: 14, y: 4)
-    }
-}
 
 /// The app's own appearance setting, independent of the system's.
 enum Appearance: String, CaseIterable {
@@ -730,38 +710,30 @@ enum DS {
     static let warn = Color(nsColor: warningColor)
     static let fail = dynamic(light: hex(0xC24A52), dark: hex(0xF07A80))
     static let off = ink2
-    /// Inset fills: one quiet well for tiles and fields, one stronger for hover and pressed.
-    static let well = Color.primary.opacity(0.045)
-    static let wellStrong = Color.primary.opacity(0.08)
+    /// L2 inset fills inside a card: one quiet well for tiles and fields, one stronger for
+    /// hover and pressed. Solid, so they read the same on every card.
+    static let well = dynamic(light: hex(0xF3F4F6), dark: hex(0x272A31))
+    static let wellStrong = dynamic(light: hex(0xE9EBEF), dark: hex(0x30343C))
     /// Accent backgrounds: a wash behind guidance and selection, a fill behind icons and chips.
     static let accentWash = accent.opacity(0.07)
     static let accentFill = accent.opacity(0.12)
-    /// Informational accents: a calm cyan, distinct from the sapphire action colour.
-    static let info = dynamic(light: hex(0x1F7F99), dark: hex(0x5CC6DB))
-    /// Logic and port rules: a rose tint, kept apart from the orange of attention.
-    static let amber = dynamic(light: hex(0xC2417F), dark: hex(0xFF8CC0))
-    /// Rule-family tints, so a list of rules reads at a glance.
-    static let violet = dynamic(light: hex(0x6B44B8), dark: hex(0xB89CFF))
+    /// Informational tone: a calm blue-grey, distinct from the sapphire action colour.
+    static let info = dynamic(light: hex(0x4A6585), dark: hex(0x9DB3CF))
 
-    static let page = dynamic(light: hex(0xF9FAFB), dark: hex(0x17191E))
-    /// Under a card's glass: a hair lighter than the page, so cards differ by depth, not colour.
-    static let cardTint = dynamic(light: hex(0xFCFCFD), dark: hex(0x1E2026))
-    /// The bottom of the window backdrop: a touch deeper than `page`.
-    static let pageDeep = dynamic(light: hex(0xF5F6F8), dark: hex(0x141619))
-    /// The light edge along the top of glass surfaces.
-    static let rim = dynamic(light: (1, 1, 1), dark: (1, 1, 1))
-    /// How strong that edge is: crisp on light glass, faint on dark.
-    static let rimTop = Color(nsColor: NSColor(name: nil) { a in
-        NSColor.white.withAlphaComponent(a.bestMatch(from: [.darkAqua]) == .darkAqua ? 0.16 : 0.75)
+    /// Colour levels. L0 the window, L1 cards, L2 wells inside cards (`well`), L3 the
+    /// system's own controls.
+    static let page = dynamic(light: hex(0xF5F6F8), dark: hex(0x16181D))
+    static let pageDeep = page
+    static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x1F2228))
+    /// The card edge: a hairline, darker on light, lighter on dark.
+    static let hairline = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.06)
     })
-    static let rimBottom = Color(nsColor: NSColor(name: nil) { a in
-        NSColor.white.withAlphaComponent(a.bestMatch(from: [.darkAqua]) == .darkAqua ? 0.03 : 0.15)
-    })
-    /// The selected sidebar row: a white card on light, a lifted tint on dark.
+    static let rimTop = hairline
+    /// The selected sidebar row: the card colour on the page.
     static let selection = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.10) : NSColor(srgbRed: 0.992, green: 0.992, blue: 0.996, alpha: 1)
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor.white
     })
-    static let surface = dynamic(light: hex(0xFDFDFE), dark: hex(0x1B1E25))
 
     /// Typography hierarchy: semibold titles, medium emphasis, regular body and
     /// supporting text. Views choose a role instead of overriding its weight.
@@ -810,6 +782,7 @@ struct Backdrop: View {
 final class OverlayScrollerHost: NSView {
     var vivid = true
     private var observer: NSObjectProtocol?
+    private var lastWalk: CFTimeInterval = 0
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
@@ -817,9 +790,14 @@ final class OverlayScrollerHost: NSView {
         // Configure the window the moment the view joins it, before it is first drawn, so it never
         // flashes the system's opaque white background.
         Self.configure(window, vivid: vivid)
-        observer = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) { [weak window] _ in
+        observer = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated {
-                guard let root = window?.contentView?.superview else { return }
+                // didUpdate fires on every event; new scroll views only appear with new pages, so
+                // a walk at most every half second is plenty and keeps typing and scrolling light.
+                guard let self, let root = window?.contentView?.superview else { return }
+                let now = CACurrentMediaTime()
+                guard now - self.lastWalk > 0.5 else { return }
+                self.lastWalk = now
                 Self.apply(root)
             }
         }
@@ -891,30 +869,7 @@ extension View {
     }
 }
 
-/// Apple's GlassEffectContainer around a page: its glass surfaces render together, so they
-/// share one sampling of the backdrop and blend where they meet (macOS 26; plain before).
-struct GlassGroup<Content: View>: View {
-    @ViewBuilder var content: Content
-    var body: some View {
-        if #available(macOS 26, *) {
-            GlassEffectContainer(spacing: 16) { content }
-        } else {
-            content
-        }
-    }
-}
 
-/// The window's own frosted glass over the desktop and other windows.
-struct BehindWindowBlur: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.blendingMode = .behindWindow
-        view.material = .underWindowBackground
-        view.state = .followsWindowActiveState
-        return view
-    }
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}
 
 /// A search field shaped like the other glass controls.
 struct SearchField: View {
@@ -1124,7 +1079,6 @@ struct SecondaryCapsuleStyle: ButtonStyle {
     /// Stretch to the container's width (dialog actions).
     var fill = false
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.glassAmount) private var amount
     @State private var hovering = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -1134,7 +1088,7 @@ struct SecondaryCapsuleStyle: ButtonStyle {
             .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
             .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
             .liquidSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous),
-                           tint: (hovering && enabled ? DS.wellStrong : DS.surface).opacity(GlassAmount.tint(amount)), interactive: enabled)
+                           tint: hovering && enabled ? DS.well : DS.surface, interactive: enabled)
             .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.stroke, lineWidth: 1))
             .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled)
             .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.55)
@@ -1207,25 +1161,26 @@ extension View {
 
 /// A page fades and rises a few points into place when it opens.
 struct PaneAppear: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
     func body(content: Content) -> some View {
+        // A page fades in; its cards add the only movement (Entrance).
         content
-            .opacity(shown ? 1 : 0)
-            .offset(y: shown ? 0 : 8)
-            .scaleEffect(shown ? 1 : 0.992, anchor: .top)
-            .onAppear { withAnimation(.smooth(duration: 0.2)) { shown = true } }
+            .opacity(shown || reduceMotion ? 1 : 0)
+            .onAppear { withAnimation(.easeOut(duration: 0.18)) { shown = true } }
     }
 }
 
 /// Content rises into place when a pane opens, each piece a beat after the last.
 struct Entrance: ViewModifier {
     let index: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
     func body(content: Content) -> some View {
         content
-            .opacity(shown ? 1 : 0)
-            .offset(y: shown ? 0 : 14)
-            .onAppear { withAnimation(DS.entrance.delay(Double(min(index, 12)) * 0.045)) { shown = true } }
+            .opacity(shown || reduceMotion ? 1 : 0)
+            .offset(y: shown || reduceMotion ? 0 : 6)
+            .onAppear { withAnimation(DS.entrance.delay(Double(min(index, 6)) * 0.035)) { shown = true } }
     }
 }
 
@@ -1440,31 +1395,6 @@ extension OverviewView {
 ///   0  flat — cards are the page colour, no rim, no shadow; the window is opaque.
 ///   1  glass — the window is clear frosted glass over the desktop, and cards and every other
 ///      component are transparent Liquid Glass on it.
-/// The surfaces' design constants. The window is always opaque; Liquid Glass comes only from
-/// the system's own rendering of glass controls, never from an adjustable transparency.
-enum GlassAmount {
-    static let standard = 0.0
-
-    /// Every surface's tint over its glass, and the page colour over the desktop: both run
-    /// from solid at 0 to a thin veil at 1 along the same straight line, so the whole window
-    /// changes together.
-    static func tint(_ a: Double) -> Double { 1 - 0.88 * a }
-    static func windowWash(_ a: Double) -> Double { 1 - a }
-    /// The window's own blur of the desktop: full at 0, half at 1.
-    static func windowBlur(_ a: Double) -> Double { 1 - 0.5 * a }
-    /// Rim highlight and drop shadow.
-    static func depth(_ a: Double) -> Double { 0.12 + 0.88 * a }
-    static func label(_ a: Double) -> String { a < 0.34 ? "清晰" : a < 0.67 ? "通透" : "玻璃" }
-}
-
-private struct GlassAmountKey: EnvironmentKey { static let defaultValue = GlassAmount.standard }
-extension EnvironmentValues {
-    var glassAmount: Double {
-        get { self[GlassAmountKey.self] }
-        set { self[GlassAmountKey.self] = newValue }
-    }
-}
-
 /// A card on the glass curve. Low on the slider it is the page colour itself, so cards and
 /// background are one surface; going up its fill thins out and Liquid Glass, a light rim and a
 /// soft shadow take over, until at the top it is clear glass on the glass window. Hovering
@@ -1473,90 +1403,52 @@ private struct CardSurface: ViewModifier {
     let radius: CGFloat
     let highlighted: Bool
     let material: Bool
-    @Environment(\.glassAmount) private var amount
     @Environment(\.colorScheme) private var scheme
-    @State private var hovering = false
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let dark = scheme == .dark
-        // Long scrolling tables keep a floor of tint so rows stay readable.
-        let tint = material ? GlassAmount.tint(amount) : max(0.6, GlassAmount.tint(amount))
-        let depth = GlassAmount.depth(amount)
         content
-            // The page's own colour, so at the flat end card and page are one tone.
-            // At the flat end a layer of the page colour sits over the glass, so the card is the
-            // page tone exactly (tinted glass alone renders a shade darker); it fades as the
-            // slider rises and the glass shows through.
-            .background(DS.page.opacity(material ? GlassAmount.windowWash(amount) : 0), in: shape)
+            // L1: the one card surface, white on the grey page.
+            .background(DS.surface, in: shape)
             // Content such as table headers keeps to the card's rounded corners.
             .clipShape(shape)
-            .liquidSurface(shape, tint: DS.page.opacity(tint))
             .overlay {
-                // Specular rim: bright along the top, fading down the sides.
-                shape.strokeBorder(LinearGradient(colors: [DS.rimTop.opacity(depth * (hovering ? 1.2 : 1)), DS.rimBottom.opacity(depth)],
-                                                  startPoint: .top, endPoint: .bottom), lineWidth: 0.9)
+                shape.strokeBorder(DS.hairline, lineWidth: 0.5)
                 if highlighted {
-                    shape.strokeBorder(DS.accent.opacity(0.75), lineWidth: 1.5)
-                        .shadow(color: DS.accent.opacity(0.3), radius: 8)
+                    shape.strokeBorder(DS.accent.opacity(0.7), lineWidth: 1.5)
                 }
             }
-            .shadow(color: .black.opacity((dark ? 0.32 : 0.07) * depth + (hovering ? 0.025 : 0)),
-                    radius: 3 + 11 * depth + (hovering ? 4 : 0), y: 1 + 2.5 * depth)
-            .scaleEffect(hovering ? 1.002 : 1)
-            .onHover { inside in withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { hovering = inside } }
+            .shadow(color: .black.opacity(dark ? 0.28 : 0.045), radius: dark ? 8 : 6, y: 1)
     }
 }
 
-/// Apple's Liquid Glass surface: one clear glass layer tinted with the surface's own colour.
-/// The glass keeps its lensing, edge highlights and press response at every slider position;
-/// only the tint thins out, so transparency changes without the material changing kind.
-/// Before macOS 26 the tint is drawn as a plain fill.
+/// A solid surface in `tint` (the name is kept for the call sites).
 private struct LiquidSurface<S: Shape>: ViewModifier {
     let shape: S
     let tint: Color
     var interactive = false
-    func body(content: Content) -> some View {
-        if #available(macOS 26, *) {
-            content.glassEffect(interactive ? Glass.clear.tint(tint).interactive() : Glass.clear.tint(tint), in: shape)
-        } else {
-            content.background(tint, in: shape)
-        }
-    }
+    func body(content: Content) -> some View { content.background(tint, in: shape) }
 }
 
-/// Any solid surface — panel, thumb, bar — on the same curve, as tinted glass.
+/// Any solid surface: panel, thumb, bar.
 private struct SurfaceFill<S: Shape>: ViewModifier {
     let color: Color
     let shape: S
-    @Environment(\.glassAmount) private var amount
-    func body(content: Content) -> some View {
-        content.liquidSurface(shape, tint: color.opacity(GlassAmount.tint(amount)))
-    }
+    func body(content: Content) -> some View { content.background(color, in: shape) }
 }
 
 private struct PlainFill: ViewModifier {
     let color: Color
-    @Environment(\.glassAmount) private var amount
-    func body(content: Content) -> some View {
-        content.background(color.opacity(GlassAmount.tint(amount)))
-    }
+    func body(content: Content) -> some View { content.background(color) }
 }
 
-/// Wells, tiles and selections: their own colour as the glass tint, on the same curve, with a
-/// fine highlight along the edge.
+/// L2: wells, tiles and selections inside a card.
 private struct WellSurface<S: Shape>: ViewModifier {
     let fill: Color
     let shape: S
-    @Environment(\.glassAmount) private var amount
-    func body(content: Content) -> some View {
-        content
-            .liquidSurface(shape, tint: fill.opacity(GlassAmount.tint(amount)))
-            .overlay(shape.stroke(DS.rimTop.opacity(0.25 + 0.45 * amount), lineWidth: 0.6))
-    }
+    func body(content: Content) -> some View { content.background(fill, in: shape) }
 }
-
-/// Glass strength: a slider from calm to the window itself turning to glass.
 
 /// A new version found in the background, said once at the top of the window: glass pill,
 /// a button to see what's new, and a close button that hides it until the next version.
@@ -2359,19 +2251,32 @@ struct RequestDestinationIcon: View {
 /// leading bar and the icon in a solid badge — clearly an alert, never a slab of colour.
 struct AlertSurface: ViewModifier {
     let tone: Color
-    @Environment(\.glassAmount) private var amount
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: DS.radius, style: .continuous)
         content
-            .background { shape.fill(tone.opacity(0.09)) }
-            .liquidSurface(shape, tint: DS.cardTint.opacity(GlassAmount.tint(amount)))
+            // A card (L1) washed with the state colour, edged in it, with a 3 pt leading bar.
+            .background { ZStack { shape.fill(DS.surface); shape.fill(tone.opacity(0.07)) } }
             .overlay(alignment: .leading) {
                 UnevenRoundedRectangle(topLeadingRadius: DS.radius, bottomLeadingRadius: DS.radius, style: .continuous)
-                    .fill(tone).frame(width: 4)
+                    .fill(tone).frame(width: 3)
             }
             .clipShape(shape)
-            .overlay(shape.strokeBorder(tone.opacity(0.32), lineWidth: 1))
-            .shadow(color: tone.opacity(0.10), radius: 8, y: 2)
+            .overlay(shape.strokeBorder(tone.opacity(0.24), lineWidth: 0.75))
+    }
+}
+
+extension View {
+    /// A pop-up or button that fills its row. On macOS 26 system controls keep their intrinsic
+    /// width inside a wider frame, so they are asked to size flexibly.
+    @ViewBuilder func flexibleWidth() -> some View {
+        if #available(macOS 26, *) { buttonSizing(.flexible).frame(maxWidth: .infinity) } else { frame(maxWidth: .infinity) }
+    }
+
+    /// A page-level alert: the content on the one alert surface (error, warning or info tone).
+    func alertCard(tone: Color) -> some View {
+        padding(.vertical, 12).padding(.leading, 16).padding(.trailing, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(AlertSurface(tone: tone))
     }
 }
 
@@ -3155,10 +3060,12 @@ final class LineNumberRuler: NSRulerView {
         super.init(scrollView: textView.enclosingScrollView, orientation: .verticalRuler)
         clientView = textView
         ruleThickness = 40
-        NotificationCenter.default.addObserver(forName: NSText.didChangeNotification, object: textView, queue: .main) { [weak self] _ in
+        changeObserver = NotificationCenter.default.addObserver(forName: NSText.didChangeNotification, object: textView, queue: .main) { [weak self] _ in
             self?.needsDisplay = true
         }
     }
+    private var changeObserver: NSObjectProtocol?
+    deinit { if let changeObserver { NotificationCenter.default.removeObserver(changeObserver) } }
     required init(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }

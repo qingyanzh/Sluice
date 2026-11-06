@@ -383,7 +383,7 @@ struct SubscriptionIntervalPicker: View {
                     Text(value % 24 == 0 ? "每 \(value / 24) 天" : "每 \(value) 小时").tag(value)
                 }
             }
-            .labelsHidden().frame(maxWidth: .infinity, minHeight: 34)
+            .labelsHidden().flexibleWidth().frame(minHeight: 34)
         }
     }
 }
@@ -556,12 +556,13 @@ struct GuideStrip: View {
     var action: (String, () -> Void)? = nil
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: icon).foregroundStyle(DS.accent)
+            Image(systemName: icon).foregroundStyle(DS.info)
             Text(text).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if let action { Button(action.0, action: action.1).buttonStyle(.link).font(DS.smallStrong) }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .wellSurface(DS.accentWash, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .padding(.vertical, 10).padding(.leading, 16).padding(.trailing, 14)
+        // The 提示 level of the one alert style: info tone, no badge.
+        .modifier(AlertSurface(tone: DS.info))
     }
 }

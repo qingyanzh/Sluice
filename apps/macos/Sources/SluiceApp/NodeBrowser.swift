@@ -115,7 +115,7 @@ struct NodesView: View {
                 .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
             if core.loadingCatalog { ProgressView("正在读取订阅节点…").font(DS.small).padding(.bottom, 8) }
             if let loadError = loadError ?? core.catalogError {
-                ErrorText(raw: loadError).padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
+                ErrorText(raw: loadError).alertCard(tone: DS.fail).padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
             }
             ScrollView {
                 // One card per source: nodes added by hand first, then each subscription.
