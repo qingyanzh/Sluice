@@ -17,6 +17,8 @@ import SwiftUI
 @MainActor
 final class LicenseManager: ObservableObject {
     static let shared = LicenseManager()
+    /// Lifetime licenses are paid ones ending on 2100-01-01 (server/src/billing.rs).
+    nonisolated static let lifetimeExpires: Int64 = 4_102_444_800
 
     struct Claims: Codable, Equatable {
         let v: Int
@@ -426,7 +428,7 @@ struct AccountSettingsCard: View {
     private var badge: (String, Color) {
         switch license.status {
         case .trial: (L("试用中"), DS.warn)
-        case .active: (L("已授权"), DS.ok)
+        case .active(let c): (c.expires >= LicenseManager.lifetimeExpires ? L("终身授权") : L("已授权"), DS.ok)
         case .expired: (L("已到期"), DS.fail)
         case .stale: (L("需要同步"), DS.warn)
         default: ("", .secondary)
@@ -440,7 +442,9 @@ struct AccountSettingsCard: View {
         switch license.status {
         case .trial: return String(format: L("免费试用至 %@"), date) + " · " + seats
         case .expired: return String(format: L("已于 %@ 到期"), date)
-        default: return String(format: L("有效期至 %@"), date) + " · " + seats
+        default:
+            if c.expires >= LicenseManager.lifetimeExpires { return L("永久有效") + " · " + seats }
+            return String(format: L("有效期至 %@"), date) + " · " + seats
         }
     }
 

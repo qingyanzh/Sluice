@@ -49,4 +49,18 @@ final class SignInSnapshot: XCTestCase {
         let rep = NSBitmapImageRep(cgImage: try XCTUnwrap(r.cgImage))
         try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out.replacingOccurrences(of: ".png", with: "-update.png")))
     }
+
+    @MainActor func testRenderJumpBarAndUpdateButtons() throws {
+        guard let out = ProcessInfo.processInfo.environment["SNAPSHOT_OUT"] else { throw XCTSkip("set SNAPSHOT_OUT") }
+        let driver = SluiceUpdateDriver()
+        driver.previewPhase(.upToDate)
+        let view = VStack(spacing: 20) {
+            SettingsJumpBar { _ in }.frame(width: 760)
+            UpdateView(driver: driver)
+        }.padding(20).background(DS.page).foregroundStyle(DS.ink)
+        let r = ImageRenderer(content: view)
+        r.scale = 2
+        let rep = NSBitmapImageRep(cgImage: try XCTUnwrap(r.cgImage))
+        try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out.replacingOccurrences(of: ".png", with: "-jump.png")))
+    }
 }

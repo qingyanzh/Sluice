@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import ServiceManagement
@@ -401,5 +402,59 @@ private final class Once: @unchecked Sendable {
     func run(_ f: () -> Void) {
         lock.lock(); defer { lock.unlock() }
         if !done { done = true; f() }
+    }
+}
+
+/// Explains a missing, unapproved or broken helper in a dialog with the one action that fixes
+/// it, then retries what the user asked for.
+@MainActor
+enum HelperPrompt {
+    /// The helper's state when it would stop a takeover; nil when it's ready.
+    static func blockingState() -> HelperStatus? {
+        if CompatibilityHelper.needed || CompatibilityHelper.installed {
+            return CompatibilityHelper.installed ? nil : .notInstalled
+        }
+        switch HelperClient.service.status {
+        case .enabled: return nil
+        case .requiresApproval: return .needsApproval
+        default: return .notInstalled
+        }
+    }
+
+    static func ask(_ state: HelperStatus, retry: @escaping @MainActor () -> Void) {
+        let alert = NSAlert()
+        alert.icon = NSApp.applicationIconImage
+        switch state {
+        case .needsApproval:
+            alert.messageText = L("请允许 Sluice 在后台运行")
+            alert.informativeText = L("在「系统设置 › 通用 › 登录项与扩展」中打开 Sluice 的开关，然后回到 Sluice 再试一次。")
+            alert.addButton(withTitle: L("打开系统设置"))
+        case .failed(let message):
+            alert.messageText = L("代理辅助程序需要修复")
+            alert.informativeText = message
+            alert.addButton(withTitle: L("修复"))
+        default:
+            alert.messageText = L("需要安装代理辅助程序")
+            alert.informativeText = L("系统代理和增强模式通过辅助程序切换网络设置。安装时 macOS 会请求一次管理员授权，之后切换不再需要输入密码。")
+            alert.addButton(withTitle: L("安装"))
+        }
+        alert.addButton(withTitle: L("取消"))
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if state == .needsApproval { SMAppService.openSystemSettingsLoginItems(); return }
+        Task { @MainActor in
+            do {
+                if case .failed = state { try await HelperClient.repairRegistration() } else { try await HelperClient.ensureReady() }
+                if blockingState() == .needsApproval { ask(.needsApproval, retry: retry); return }
+                retry()
+            } catch {
+                if blockingState() == .needsApproval { ask(.needsApproval, retry: retry); return }
+                let failure = NSAlert()
+                failure.messageText = L("辅助程序未能安装")
+                failure.informativeText = error.localizedDescription
+                failure.addButton(withTitle: L("好"))
+                failure.runModal()
+            }
+        }
     }
 }

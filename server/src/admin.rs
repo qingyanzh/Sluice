@@ -24,6 +24,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/admin/accounts/{email}/disabled", post(set_disabled))
         .route("/v1/admin/accounts/{email}/devices/{id}", delete(remove_device))
         .route("/v1/admin/accounts/{email}/sessions", delete(end_sessions))
+        .route("/v1/admin/accounts/{email}/note", post(set_note))
         .route("/v1/admin/accounts/{email}/orders", post(record_payment))
         .route("/v1/admin/orders.csv", get(orders_csv))
         .route("/v1/admin/orders", get(orders))
@@ -80,11 +81,12 @@ async fn account(State(s): State<AppState>, headers: HeaderMap, Path(email): Pat
     let a = target(&s, &email, lang)?;
     let now = crate::now();
     let devices: Vec<Value> = s.store.devices(a.id, now).map_err(|e| ApiError::internal(lang, e))?
-        .into_iter().map(|d| json!({ "id": d.id, "name": d.name, "kind": d.kind, "last": iso(d.last) })).collect();
+        .into_iter().map(|d| json!({ "id": d.id, "name": d.name, "kind": d.kind, "last": iso(d.last), "model": d.model, "os": d.os, "created": iso(d.created) })).collect();
     let orders = s.store.orders_for(a.id).map_err(|e| ApiError::internal(lang, e))?;
     Ok(Json(json!({
         "email": a.email, "created": iso(a.created), "disabled": a.disabled,
         "key": { "tail": a.key_tail, "issued": iso(a.key_issued) },
+        "note": s.store.note(a.id).map_err(|e| ApiError::internal(lang, e))?,
         "license": billing::license_json(&s, a.id, lang)?,
         "devices": devices,
         "orders": billing::orders_json(&orders),
@@ -143,8 +145,24 @@ async fn remove_device(State(s): State<AppState>, headers: HeaderMap, Path((emai
 }
 
 #[derive(Deserialize)]
+struct NoteBody { note: String }
+
+/// A private note about the account, visible only in the console.
+async fn set_note(State(s): State<AppState>, headers: HeaderMap, Path(email): Path<String>, body: Bytes) -> ApiResult {
+    let lang = lang(&headers);
+    let me = admin(&s, &headers, lang)?;
+    let req: NoteBody = parse(&body, lang)?;
+    let a = target(&s, &email, lang)?;
+    let note: String = req.note.chars().filter(|c| !c.is_control() || *c == '\n').take(500).collect();
+    s.store.set_note(a.id, note.trim()).map_err(|e| ApiError::internal(lang, e))?;
+    log(&s, &me, "account.note", &a.email, "", lang)?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[derive(Deserialize)]
 struct RecordBody {
     seats: i64,
+    #[serde(default = "billing::default_plan")] plan: String,
     #[serde(default)] method: String,
     #[serde(default)] note: String,
 }
@@ -155,15 +173,15 @@ async fn record_payment(State(s): State<AppState>, headers: HeaderMap, Path(emai
     let lang = lang(&headers);
     let me = admin(&s, &headers, lang)?;
     let req: RecordBody = parse(&body, lang)?;
-    let amount = billing::price(req.seats).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "seats_invalid", lang))?;
+    let amount = billing::price(&req.plan, req.seats).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "seats_invalid", lang))?;
     let a = target(&s, &email, lang)?;
     let now = crate::now();
     let id = billing::new_order_id(now);
     let method: String = req.method.chars().take(40).collect();
     let note: String = req.note.chars().take(200).collect();
-    s.store.create_order(&id, a.id, req.seats, amount, billing::CURRENCY, now).map_err(|e| ApiError::internal(lang, e))?;
+    s.store.create_order(&id, a.id, &req.plan, req.seats, amount, billing::CURRENCY, now).map_err(|e| ApiError::internal(lang, e))?;
     s.store.update_order(&id, "pending", "paid", Some(now), &method, &note).map_err(|e| ApiError::internal(lang, e))?;
-    let license = billing::apply_payment(&s, a.id, req.seats, now).map_err(|e| ApiError::internal(lang, e))?;
+    let license = billing::apply_payment(&s, &id, a.id, &req.plan, req.seats, now).map_err(|e| ApiError::internal(lang, e))?;
     log(&s, &me, "order.record", &a.email, &format!("{id} {amount} {method}"), lang)?;
     if let Err(e) = s.mailer.send(&a.email, billing::paid_notice(&license), lang).await {
         tracing::warn!("license notice failed: {e:#}");
@@ -191,9 +209,9 @@ async fn orders_csv(State(s): State<AppState>, headers: HeaderMap, Query(q): Que
         let v = if v.starts_with(['=', '+', '-', '@']) { format!("'{v}") } else { v.to_string() };
         format!("\"{}\"", v.replace('"', "\"\""))
     };
-    let mut out = String::from("\u{feff}order,email,seats,amount_yuan,currency,status,created,paid_at,method,note\n");
+    let mut out = String::from("\u{feff}order,email,plan,seats,amount_yuan,currency,status,created,paid_at,method,note\n");
     for o in &orders {
-        let row = [o.id.clone(), o.email.clone(), o.seats.to_string(), format!("{:.2}", o.amount as f64 / 100.0), o.currency.clone(), o.status.clone(),
+        let row = [o.id.clone(), o.email.clone(), o.plan.clone(), o.seats.to_string(), format!("{:.2}", o.amount as f64 / 100.0), o.currency.clone(), o.status.clone(),
                    iso(o.created), o.paid_at.map(iso).unwrap_or_default(), o.method.clone(), o.note.clone()];
         out += &row.iter().map(|v| cell(v)).collect::<Vec<_>>().join(",");
         out.push('\n');
@@ -232,7 +250,7 @@ async fn mark_paid(State(s): State<AppState>, headers: HeaderMap, Path(id): Path
     if !s.store.update_order(&id, "pending", "paid", Some(now), &method, &note).map_err(|e| ApiError::internal(lang, e))? {
         return Err(ApiError::new(StatusCode::CONFLICT, "order_state", lang));
     }
-    let license = billing::apply_payment(&s, account_id, order.seats, now).map_err(|e| ApiError::internal(lang, e))?;
+    let license = billing::apply_payment(&s, &id, account_id, &order.plan, order.seats, now).map_err(|e| ApiError::internal(lang, e))?;
     log(&s, &me, "order.paid", &order.email, &format!("{id} {} {}", order.amount, method), lang)?;
     if let Err(e) = s.mailer.send(&order.email, billing::paid_notice(&license), lang).await {
         tracing::warn!("license notice failed: {e:#}");
@@ -254,7 +272,7 @@ async fn refund(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<St
     if !s.store.update_order(&id, "paid", "refunded", None, &order.method, &note).map_err(|e| ApiError::internal(lang, e))? {
         return Err(ApiError::new(StatusCode::CONFLICT, "order_state", lang));
     }
-    billing::revert_payment(&s, account_id, now).map_err(|e| ApiError::internal(lang, e))?;
+    billing::revert_payment(&s, &id, account_id, now).map_err(|e| ApiError::internal(lang, e))?;
     log(&s, &me, "order.refund", &order.email, &id, lang)?;
     Ok(Json(billing::license_json(&s, account_id, lang)?).into_response())
 }

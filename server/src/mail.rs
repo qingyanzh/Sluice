@@ -71,6 +71,11 @@ impl Notice {
                     ("Your Sluice account key changed".into(), format!("{how}. The old key no longer works; sign in again on each Mac with the new one.{footer}"))
                 }
             }
+            Notice::LicensePaid { seats, until } if until == "lifetime" => if zh {
+                ("Sluice 终身授权已生效".into(), format!("感谢购买！你的 Sluice 终身授权可用于 {seats} 台设备，永久有效。\n— Sluice"))
+            } else {
+                ("Your Sluice lifetime license is active".into(), format!("Thank you! Your lifetime Sluice license covers {seats} Mac(s) and never expires.\n— Sluice"))
+            },
             Notice::LicensePaid { seats, until } => if zh {
                 ("Sluice 授权已生效".into(), format!("感谢购买！你的 Sluice 授权可用于 {seats} 台设备，有效期至 {until}。\n— Sluice"))
             } else {

@@ -765,6 +765,7 @@ struct GlassSegmented<T: Hashable>: View {
                         if on {
                             RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous).fill(DS.surface)
                                 .shadow(color: .black.opacity(0.08), radius: 1.5, y: 0.5)
+                                .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
                                 .matchedGeometryEffect(id: "thumb", in: ns)
                         }
                     }
@@ -775,6 +776,7 @@ struct GlassSegmented<T: Hashable>: View {
         }
         .padding(2)
         .background(DS.wellStrong, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+        .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
     }
 }
 
@@ -784,13 +786,23 @@ extension View {
         VStack(spacing: 0) { header(); self }.alignPageScrollContent()
     }
 
-    /// Content surface: a crisp card on the page colour, with a hairline and a soft shadow.
-    func glass(radius: CGFloat = DS.radius, highlighted: Bool = false) -> some View {
-        background(DS.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(highlighted ? DS.accent.opacity(0.8) : DS.wellStrong,
-                              lineWidth: highlighted ? 1.5 : 0.5))
-            .shadow(color: .black.opacity(0.015), radius: 3, y: 1)
+    /// Content surface. On macOS 26 a Liquid Glass card over a light surface tint, so text keeps
+    /// its contrast; before that a crisp card with a hairline and a soft shadow. `material: false`
+    /// keeps the plain card for long scrolling tables, where live glass would cost frames.
+    @ViewBuilder
+    func glass(radius: CGFloat = DS.radius, highlighted: Bool = false, material: Bool = true) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if #available(macOS 26, *), material {
+            background(DS.surface.opacity(0.72), in: shape)
+                .glassEffect(.regular, in: shape)
+                .overlay(shape.strokeBorder(highlighted ? DS.accent.opacity(0.8) : Color.white.opacity(0.0),
+                                            lineWidth: highlighted ? 1.5 : 0))
+        } else {
+            background(DS.surface, in: shape)
+                .overlay(shape.strokeBorder(highlighted ? DS.accent.opacity(0.8) : DS.wellStrong,
+                                            lineWidth: highlighted ? 1.5 : 0.5))
+                .shadow(color: .black.opacity(0.015), radius: 3, y: 1)
+        }
     }
 
     /// Liquid Glass for the control layer (macOS 26+), frosted material before that.
@@ -800,6 +812,19 @@ extension View {
             glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
         } else {
             background(.regularMaterial, in: shape)
+        }
+    }
+
+    /// Liquid Glass behind a control that already draws its own fill (macOS 26); nothing before.
+    /// The fill stays underneath, so the control keeps its colour and contrast while the glass
+    /// adds the refraction, highlight and press response.
+    @ViewBuilder
+    func glassSurface<S: Shape>(_ shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
+        if #available(macOS 26, *) {
+            let base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+            glassEffect(interactive ? base.interactive() : base, in: shape)
+        } else {
+            self
         }
     }
 
@@ -817,7 +842,7 @@ extension View {
     func glassPanel() -> some View {
         scrollContentBackground(.hidden)
             .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-            .glass()
+            .glass(material: false)
             .entrance(0)
             .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
     }
@@ -866,6 +891,7 @@ struct PrimaryCapsuleStyle: ButtonStyle {
             .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
             .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
             .background(DS.accentSolid.opacity(enabled ? 1 : 0.4), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+            .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), tint: enabled ? DS.accentSolid : nil, interactive: enabled)
             .opacity(configuration.isPressed ? 0.8 : 1)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(DS.spring, value: configuration.isPressed)
@@ -876,18 +902,21 @@ struct PrimaryCapsuleStyle: ButtonStyle {
 /// reads as clickable next to helper text. Disabled is clearly faded (say why in `.help`).
 struct SecondaryCapsuleStyle: ButtonStyle {
     var large = false
+    /// Stretch to the container's width (dialog actions).
+    var fill = false
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(large ? DS.labelStrong : DS.smallStrong)
-            .lineLimit(1).fixedSize()
+            .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
             .foregroundStyle(DS.ink)
             .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
-            .frame(minHeight: large ? DS.largeControlHeight : DS.controlHeight)
+            .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
             .background(hovering && enabled ? DS.wellStrong : DS.surface.opacity(0.9),
                         in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.stroke, lineWidth: 1))
+            .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled)
             .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.55)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(DS.spring, value: configuration.isPressed)
@@ -1080,7 +1109,7 @@ struct OverviewView: View {
                 VStack(alignment: .leading, spacing: DS.sectionGap) {
                     SettingsGroup(title: "账户与授权") {
                         AccountSettingsCard()
-                    }.entrance(0)
+                    }.id(SettingsSection.account).entrance(0)
                     SettingsGroup(title: "网络接管") {
                         FeatureCard(icon: "network", title: "系统代理",
                                     detail: "接管遵循系统代理设置的应用，适合日常使用",
@@ -1099,7 +1128,7 @@ struct OverviewView: View {
                                     statusOn: core.displayedEnhancedModeOn)
                             .disabled(!core.canRequestTakeover)
                         HelperSettingsCard()
-                    }.entrance(0)
+                    }.id(SettingsSection.network).entrance(0)
                     SettingsGroup(title: "代理服务") {
                         FeatureCard(icon: "server.rack", title: "HTTP & SOCKS5 代理",
                                     detail: "为其他应用提供本机 HTTP 和 SOCKS5 代理",
@@ -1116,7 +1145,7 @@ struct OverviewView: View {
                             Button("显示文件") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
                                 .glassButton().help(core.configPath)
                         }
-                    }.entrance(2)
+                    }.id(SettingsSection.service).entrance(2)
                     SettingsGroup(title: "通用") {
                         FeatureCard(icon: "power", title: "打开应用时开启代理",
                                     detail: "自动开启上次使用的系统代理或增强模式",
@@ -1124,29 +1153,37 @@ struct OverviewView: View {
                                     status: core.autoStart ? "已启用" : "已禁用", statusOn: core.autoStart)
                         LoginItemCard()
                         UpdateSettingsCard()
-                    }.id("maintenance").entrance(2)
+                    }.id(SettingsSection.general).entrance(2)
                     SettingsGroup(title: "外观与语言") {
                         AppearanceCard()
                         LanguageCard()
-                    }.entrance(3)
+                    }.id(SettingsSection.appearance).entrance(3)
                     SettingsGroup(title: "应用入口") {
                         ApplicationVisibilitySettingsCard()
-                    }
+                    }.id(SettingsSection.entry)
                     SettingsGroup(title: "菜单栏") {
                         MenuBarSettingsCard()
-                    }.entrance(4)
+                    }.id(SettingsSection.menuBar).entrance(4)
                     SettingsGroup(title: "诊断") {
                         DiagnosticsSettingsCard()
-                    }.entrance(5)
+                    }.id(SettingsSection.diagnostics).entrance(5)
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
             }
-            .paneHeader { PaneHeader(title: Pane.overview.title, subtitle: Pane.overview.subtitle) }
+            .paneHeader {
+                VStack(alignment: .leading, spacing: 0) {
+                    PaneHeader(title: Pane.overview.title, subtitle: Pane.overview.subtitle)
+                    SettingsJumpBar { section in
+                        withAnimation(DS.spring) { scroll.scrollTo(section, anchor: .top) }
+                    }
+                    .padding(.horizontal, DS.gutter).padding(.top, -10).padding(.bottom, 14)
+                }
+            }
             .task {
                 if E2ELaunch.current?.destination == "settings-maintenance" {
                     try? await Task.sleep(for: .seconds(2))
-                    scroll.scrollTo("maintenance", anchor: .top)
+                    scroll.scrollTo(SettingsSection.general, anchor: .top)
                 }
             }
         }
@@ -1167,6 +1204,71 @@ extension OverviewView {
                     Label("SOCKS5", systemImage: "doc.on.doc")
                 }.glassButton().help("复制 SOCKS5 代理地址")
             }
+        }
+    }
+}
+
+/// The groups of the settings page, in order, for the jump bar.
+enum SettingsSection: String, CaseIterable, Hashable {
+    case account, network, service, general, appearance, entry, menuBar, diagnostics
+    var title: String {
+        switch self {
+        case .account: "账户"
+        case .network: "网络接管"
+        case .service: "代理服务"
+        case .general: "通用"
+        case .appearance: "外观"
+        case .entry: "应用入口"
+        case .menuBar: "菜单栏"
+        case .diagnostics: "诊断"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .account: "person.crop.circle"
+        case .network: "network"
+        case .service: "server.rack"
+        case .general: "gearshape"
+        case .appearance: "paintbrush"
+        case .entry: "dock.rectangle"
+        case .menuBar: "menubar.rectangle"
+        case .diagnostics: "stethoscope"
+        }
+    }
+}
+
+/// A row of capsules on Liquid Glass (macOS 26; frosted before) that jumps to a settings group.
+struct SettingsJumpBar: View {
+    var jump: (SettingsSection) -> Void
+    @State private var selected: SettingsSection?
+    @Namespace private var highlight
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(SettingsSection.allCases, id: \.self) { section in
+                    Button {
+                        selected = section
+                        jump(section)
+                    } label: {
+                        Label(L(section.title), systemImage: section.icon)
+                            .font(DS.smallStrong)
+                            .foregroundStyle(selected == section ? DS.accent : DS.ink2)
+                            .padding(.horizontal, 11).frame(height: 28)
+                            .background {
+                                if selected == section {
+                                    Capsule().fill(DS.accent.opacity(0.13)).matchedGeometryEffect(id: "selection", in: highlight)
+                                }
+                            }
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L(section.title))
+                }
+            }
+            .padding(4)
+            .liquidGlass(in: Capsule(), interactive: true)
+            .animation(DS.spring, value: selected)
         }
     }
 }

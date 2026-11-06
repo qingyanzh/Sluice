@@ -92,6 +92,17 @@ const MIGRATIONS: &[&str] = &[
         at          INTEGER NOT NULL
     );
     "#,
+    // 3: a private admin note per account.
+    r#"
+    ALTER TABLE accounts ADD COLUMN note TEXT NOT NULL DEFAULT '';
+    "#,
+    // 4: lifetime plans; what a paid order replaced, so a refund can restore it.
+    r#"
+    ALTER TABLE orders ADD COLUMN plan TEXT NOT NULL DEFAULT 'year';
+    ALTER TABLE orders ADD COLUMN prev_kind TEXT;
+    ALTER TABLE orders ADD COLUMN prev_seats INTEGER;
+    ALTER TABLE orders ADD COLUMN prev_expires INTEGER;
+    "#,
 ];
 
 #[derive(Debug, Clone)]
@@ -126,6 +137,8 @@ pub struct Order {
     pub paid_at: Option<i64>,
     pub method: String,
     pub note: String,
+    /// "year" or "lifetime".
+    pub plan: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -157,6 +170,8 @@ pub struct Stats {
     pub orders_pending: i64,
     pub revenue_30d: i64,
     pub revenue_total: i64,
+    pub new_7d: i64,
+    pub expiring_7d: i64,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -165,6 +180,10 @@ pub struct Device {
     pub name: String,
     pub kind: String,
     pub last: i64,
+    /// Mac model identifier (e.g. Mac15,3) and macOS version, as the app reported them.
+    pub model: String,
+    pub os: String,
+    pub created: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -332,9 +351,9 @@ impl Store {
     /// Devices (Macs) and, when any web session is live, one "Web" entry.
     pub fn devices(&self, account_id: i64, now: i64) -> Result<Vec<Device>> {
         let db = self.db();
-        let mut stmt = db.prepare("SELECT id, name, last_seen FROM devices WHERE account_id = ?1 ORDER BY last_seen DESC")?;
+        let mut stmt = db.prepare("SELECT id, name, last_seen, model, os, created FROM devices WHERE account_id = ?1 ORDER BY last_seen DESC")?;
         let mut devices: Vec<Device> = stmt
-            .query_map([account_id], |r| Ok(Device { id: r.get(0)?, name: r.get(1)?, kind: "mac".into(), last: r.get(2)? }))?
+            .query_map([account_id], |r| Ok(Device { id: r.get(0)?, name: r.get(1)?, kind: "mac".into(), last: r.get(2)?, model: r.get(3)?, os: r.get(4)?, created: r.get(5)? }))?
             .collect::<Result<_, _>>()?;
         let web: Option<i64> = db.query_row(
             "SELECT MAX(last_seen) FROM sessions WHERE account_id = ?1 AND device_id IS NULL AND expires >= ?2",
@@ -342,7 +361,7 @@ impl Store {
             |r| r.get(0),
         )?;
         if let Some(last) = web {
-            devices.insert(0, Device { id: "web".into(), name: "Web".into(), kind: "browser".into(), last });
+            devices.insert(0, Device { id: "web".into(), name: "Web".into(), kind: "browser".into(), last, model: String::new(), os: String::new(), created: last });
         }
         Ok(devices)
     }
@@ -402,6 +421,15 @@ impl Store {
         Ok(self.db().query_row("SELECT 1 FROM devices WHERE account_id = ?1 AND id = ?2", params![account_id, id], |_| Ok(true)).optional()?.unwrap_or(false))
     }
 
+    pub fn note(&self, account_id: i64) -> Result<String> {
+        Ok(self.db().query_row("SELECT note FROM accounts WHERE id = ?1", [account_id], |r| r.get(0))?)
+    }
+
+    pub fn set_note(&self, account_id: i64, note: &str) -> Result<()> {
+        self.db().execute("UPDATE accounts SET note = ?2 WHERE id = ?1", params![account_id, note])?;
+        Ok(())
+    }
+
     /// Disables or re-enables an account; disabling ends every session.
     pub fn set_disabled(&self, account_id: i64, disabled: bool) -> Result<()> {
         let db = self.db();
@@ -412,15 +440,16 @@ impl Store {
 
     // ----- orders -----
 
-    pub fn create_order(&self, id: &str, account_id: i64, seats: i64, amount: i64, currency: &str, now: i64) -> Result<()> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_order(&self, id: &str, account_id: i64, plan: &str, seats: i64, amount: i64, currency: &str, now: i64) -> Result<()> {
         self.db().execute(
-            "INSERT INTO orders (id, account_id, seats, amount, currency, status, created) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6)",
-            params![id, account_id, seats, amount, currency, now],
+            "INSERT INTO orders (id, account_id, seats, amount, currency, status, created, plan) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7)",
+            params![id, account_id, seats, amount, currency, now, plan],
         )?;
         Ok(())
     }
 
-    const ORDER_SELECT: &'static str = "SELECT o.id, a.email, o.seats, o.amount, o.currency, o.status, o.created, o.paid_at, o.method, o.note, o.account_id FROM orders o JOIN accounts a ON a.id = o.account_id";
+    const ORDER_SELECT: &'static str = "SELECT o.id, a.email, o.seats, o.amount, o.currency, o.status, o.created, o.paid_at, o.method, o.note, o.account_id, o.plan FROM orders o JOIN accounts a ON a.id = o.account_id";
 
     /// An order and the account it belongs to.
     pub fn order(&self, id: &str) -> Result<Option<(Order, i64)>> {
@@ -441,6 +470,23 @@ impl Store {
             "UPDATE orders SET status = ?3, paid_at = COALESCE(?4, paid_at), method = ?5, note = ?6 WHERE id = ?1 AND status = ?2",
             params![id, from, status, paid_at, method, note],
         )? == 1)
+    }
+
+    /// Records the license a paid order replaced.
+    pub fn set_order_previous(&self, id: &str, previous: &License) -> Result<()> {
+        self.db().execute("UPDATE orders SET prev_kind = ?2, prev_seats = ?3, prev_expires = ?4 WHERE id = ?1",
+            params![id, previous.kind, previous.seats, previous.expires])?;
+        Ok(())
+    }
+
+    /// The license a paid order replaced, when it was recorded.
+    pub fn order_previous(&self, id: &str) -> Result<Option<License>> {
+        Ok(self.db().query_row("SELECT prev_kind, prev_seats, prev_expires FROM orders WHERE id = ?1", [id], |r| {
+            Ok(match (r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<i64>>(2)?) {
+                (Some(kind), Some(seats), Some(expires)) => Some(License { kind, seats, expires }),
+                _ => None,
+            })
+        })?)
     }
 
     /// Orders matching `query` (order number or part of the email), newest first.
@@ -498,6 +544,7 @@ impl Store {
             "paid" => "l.kind = 'paid' AND l.expires >= ?4 AND a.disabled = 0",
             "expired" => "l.expires < ?4 AND a.disabled = 0",
             "disabled" => "a.disabled = 1 AND ?4 = ?4",
+            "expiring" => "l.expires >= ?4 AND l.expires < ?4 + 7 * 86400 AND a.disabled = 0",
             _ => "?4 = ?4",
         };
         let db = self.db();
@@ -524,6 +571,8 @@ impl Store {
             orders_pending: one("SELECT COUNT(*) FROM orders WHERE status = 'pending'", &[])?,
             revenue_30d: one("SELECT SUM(amount) FROM orders WHERE status = 'paid' AND paid_at >= ?1", &[&(now - 30 * 86400)])?,
             revenue_total: one("SELECT SUM(amount) FROM orders WHERE status = 'paid'", &[])?,
+            new_7d: one("SELECT COUNT(*) FROM accounts WHERE created >= ?1", &[&(now - 7 * 86400)])?,
+            expiring_7d: one("SELECT COUNT(*) FROM licenses l JOIN accounts a ON a.id = l.account_id WHERE a.disabled = 0 AND l.expires >= ?1 AND l.expires < ?2", &[&now, &(now + 7 * 86400)])?,
         })
     }
 
@@ -537,7 +586,7 @@ impl Store {
 }
 
 fn row_order(r: &rusqlite::Row<'_>) -> rusqlite::Result<Order> {
-    Ok(Order { id: r.get(0)?, email: r.get(1)?, seats: r.get(2)?, amount: r.get(3)?, currency: r.get(4)?, status: r.get(5)?, created: r.get(6)?, paid_at: r.get(7)?, method: r.get(8)?, note: r.get(9)? })
+    Ok(Order { id: r.get(0)?, email: r.get(1)?, seats: r.get(2)?, amount: r.get(3)?, currency: r.get(4)?, status: r.get(5)?, created: r.get(6)?, paid_at: r.get(7)?, method: r.get(8)?, note: r.get(9)?, plan: r.get(11)? })
 }
 
 fn row_account(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {

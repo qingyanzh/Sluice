@@ -212,7 +212,7 @@
     deleteAccount: (confirmEmail) => call("DELETE", "/v1/account", { confirm_email: confirmEmail }, session.get("sluice.token")),
     revokeDevice: (id) => call("DELETE", `/v1/account/devices/${encodeURIComponent(id)}`, null, session.get("sluice.token")),
     orders: () => call("GET", "/v1/orders", null, tok()),
-    createOrder: (seats) => call("POST", "/v1/orders", { seats }, tok()),
+    createOrder: (seats, plan = "year") => call("POST", "/v1/orders", { seats, plan }, tok()),
     cancelOrder: (id) => call("POST", `/v1/orders/${encodeURIComponent(id)}/cancel`, null, tok()),
     admin: (method, path, body) => call(method, "/v1/admin" + path, body, tok()),
   };
@@ -236,6 +236,9 @@
     return { token: () => window.turnstile.getResponse(id) || undefined, reset: () => window.turnstile.reset(id) };
   }
 
+  /** Prices in fen: yearly and lifetime, by number of Macs. */
+  const PRICES = { year: { 1: 6000, 2: 10000, 3: 12000 }, lifetime: { 1: 12000, 2: 20000, 3: 24000 } };
+  const planLabel = (plan, seats) => `${T("lic.seatsPlan", { n: seats })} · ${T(plan === "lifetime" ? "price.lifetime" : "price.yearly")}`;
   const money = (fen) => "¥" + (fen / 100).toFixed(fen % 100 ? 2 : 0);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -253,6 +256,47 @@
     host.appendChild(t);
     requestAnimationFrame(() => t.classList.add("in"));
     setTimeout(() => { t.classList.remove("in"); setTimeout(() => t.remove(), 300); }, 3200);
+  }
+
+  /**
+   * A centred dialog. `actions` are buttons [{ label, value, kind }]; resolves with the value
+   * of the one pressed, or null when dismissed (Esc, backdrop, ✕).
+   */
+  function openDialog({ title, body = "", actions = [], wide = false, onOpen }) {
+    const d = document.createElement("dialog");
+    d.className = `modal${wide ? " wide" : ""}`;
+    d.innerHTML = `<form method="dialog"><div class="modal-head"><h3></h3><button class="icon-btn modal-x" value="" aria-label="×">✕</button></div>
+      <div class="modal-body">${body}</div><div class="modal-actions"></div></form>`;
+    $("h3", d).textContent = title;
+    const bar = $(".modal-actions", d);
+    document.body.appendChild(d);
+    // Resolve from the click itself rather than the dialog's "close" event, which browsers
+    // may hold until the next rendering frame.
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (value) => {
+        if (done) return;
+        done = true;
+        if (d.open) d.close(value ?? "");
+        setTimeout(() => d.remove(), 200);
+        resolve(value || null);
+      };
+      for (const a of actions) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `btn ${a.kind === "primary" ? "btn-primary" : a.kind === "danger" ? "btn-danger" : "btn-secondary"}`;
+        b.textContent = a.label;
+        b.onclick = () => finish(a.value);
+        bar.appendChild(b);
+      }
+      $(".modal-x", d).type = "button";
+      $(".modal-x", d).onclick = () => finish(null);
+      d.addEventListener("cancel", (e) => { e.preventDefault(); finish(null); });
+      d.addEventListener("click", (e) => { if (e.target === d) finish(null); });
+      d.addEventListener("close", () => finish(d.returnValue || null), { once: true });
+      d.showModal();
+      onOpen?.(d);
+    });
   }
 
   function showAlert(container, kind, title, text) {
@@ -535,6 +579,7 @@
     if (!l) return { badge: "", cls: "", text: "—" };
     const seats = T("lic.seats", { used: l.used, seats: l.seats });
     if (l.status === "trial") return { badge: T("lic.trial"), cls: "warn", text: T("lic.trialText", { d: date(l.expires), n: l.days_left }) + " · " + seats };
+    if (l.status === "active" && l.lifetime) return { badge: T("lic.lifetimeBadge"), cls: "ok", text: T("lic.lifetimeText") + " · " + seats };
     if (l.status === "active") return { badge: T("lic.active"), cls: "ok", text: T("lic.activeText", { d: date(l.expires) }) + " · " + seats };
     return { badge: T("lic.expired"), cls: "fail", text: T("lic.expiredText", { d: date(l.expires) }) };
   }
@@ -547,8 +592,8 @@
     badge.textContent = info.badge; badge.className = "badge " + info.cls;
     $("[data-lic-summary]", root).textContent = info.text;
     const total = l?.kind === "trial" ? 14 : 365;
-    $("[data-lic-bar]", root).style.width = l ? Math.min(100, (l.days_left / total) * 100) + "%" : "0";
-    $("[data-lic-days]", root).textContent = l ? T("lic.daysLeft", { n: l.days_left }) : "";
+    $("[data-lic-bar]", root).style.width = !l ? "0" : l.lifetime ? "100%" : Math.min(100, (l.days_left / total) * 100) + "%";
+    $("[data-lic-days]", root).textContent = !l ? "" : l.lifetime ? T("lic.forever") : T("lic.daysLeft", { n: l.days_left });
     const plan = $("[data-account-plan]", root);
     if (plan && l) plan.textContent = info.badge;
   }
@@ -560,26 +605,56 @@
     if (want) { const r = $(`[data-plans] input[value="${CSS.escape(want)}"]`, root); if (r) r.checked = true; setTimeout(() => $("#license")?.scrollIntoView({ behavior: "smooth" }), 100); }
     const note = $("[data-pay-note]", root);
     const table = $("[data-my-orders]", root);
-    const showNote = (order, text) => {
-      note.hidden = false;
-      const instructions = text || T("lic.payDefault");
-      note.innerHTML = `<b>${esc(T("lic.orderMade", { id: order.id, amount: money(order.amount) }))}</b>\n${esc(instructions)}<img class="payment-qr" src="assets/payment-alipay.png?v=4" alt="支付宝收款二维码">`;
+    note.hidden = true;
+    let paymentNote = "";
+    // Orders the buyer said they paid, waiting for an admin; kept in this browser only.
+    const claimed = (id) => store.get("sluice.paid." + id) === "1";
+    const claim = (id) => store.set("sluice.paid." + id, "1");
+    let payDialog = null;
+    const showPayment = async (order) => {
+      const body = `
+        <div class="pay">
+          <img class="payment-qr" src="assets/payment-alipay.png?v=4" alt="${esc(T("lic.qrAlt"))}">
+          <div class="pay-info">
+            <div class="pay-amount">${money(order.amount)}</div>
+            <div class="pay-plan">${esc(planLabel(order.plan, order.seats))}</div>
+            <div class="pay-id"><span>${esc(T("order.id"))}</span><button type="button" class="mono link-btn" data-copy-id>${esc(order.id)}</button></div>
+            <ol class="pay-steps">
+              <li>${esc(T("lic.payStep1"))}</li>
+              <li>${esc(T("lic.payStep2", { id: order.id }))}</li>
+              <li>${esc(T("lic.payStep3"))}</li>
+            </ol>
+            ${paymentNote ? `<p class="pay-extra">${esc(paymentNote)}</p>` : ""}
+          </div>
+        </div>`;
+      const result = await openDialog({ title: T("lic.payTitle"), wide: true, body,
+        actions: [{ label: T("lic.payLater"), value: "later" }, { label: T("lic.paidButton"), value: "paid", kind: "primary" }],
+        onOpen: (d) => { payDialog = d; $("[data-copy-id]", d).onclick = async (e) => { e.preventDefault(); try { await navigator.clipboard.writeText(order.id); toast(T("admin.copied", { v: order.id }), "ok"); } catch { /* not allowed */ } }; } });
+      payDialog = null;
+      if (result === "paid") { claim(order.id); toast(T("lic.claimed"), "ok"); await load(); }
     };
     const load = async () => {
       let data;
       try { data = await SluiceAPI.orders(); } catch (err) { table.innerHTML = `<tr><td class="empty">${esc(err.message)}</td></tr>`; return; }
       if (!data.orders.length) { table.innerHTML = `<tr><td class="empty">${esc(T("lic.noOrders"))}</td></tr>`; return; }
+      paymentNote = data.payment_note || "";
+      const state = (o) => o.status !== "pending" ? orderStatus(o.status)
+        : claimed(o.id) ? `<span class="badge info">${esc(T("order.confirming"))}</span>` : `<span class="badge warn">${esc(T("order.unpaid"))}</span>`;
       table.innerHTML = `<tr><th>${esc(T("order.id"))}</th><th>${esc(T("order.plan"))}</th><th>${esc(T("order.amount"))}</th><th>${esc(T("order.created"))}</th><th>${esc(T("order.status"))}</th><th></th></tr>` +
-        data.orders.map((o) => `<tr><td><button class="mono link-btn" data-copy-order="${esc(o.id)}" title="${esc(T("admin.copy"))}">${esc(o.id)}</button></td><td>${esc(T("lic.seatsPlan", { n: o.seats }))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td><td>${o.status === "pending" ? `<button class="btn btn-secondary" data-cancel="${esc(o.id)}">${esc(T("order.cancel"))}</button>` : ""}</td></tr>`).join("");
+        data.orders.map((o) => `<tr><td><button class="mono link-btn" data-copy-order="${esc(o.id)}" title="${esc(T("admin.copy"))}">${esc(o.id)}</button></td><td>${esc(planLabel(o.plan, o.seats))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${state(o)}</td><td class="actions">${o.status === "pending"
+          ? `<button class="btn ${claimed(o.id) ? "btn-secondary" : "btn-primary"}" data-pay="${esc(o.id)}">${esc(T(claimed(o.id) ? "lic.viewQr" : "lic.payNow"))}</button> <button class="btn btn-secondary" data-cancel="${esc(o.id)}">${esc(T("order.cancel"))}</button>` : ""}</td></tr>`).join("");
+      $$("[data-pay]", table).forEach((b) => (b.onclick = () => showPayment(data.orders.find((o) => o.id === b.dataset.pay))));
       $$("[data-copy-order]", table).forEach((b) => (b.onclick = async () => {
         try { await navigator.clipboard.writeText(b.dataset.copyOrder); toast(T("admin.copied", { v: b.dataset.copyOrder }), "ok"); } catch { /* not allowed */ }
       }));
       $$("[data-cancel]", table).forEach((b) => (b.onclick = async () => {
-        await busy(b, async () => { try { await SluiceAPI.cancelOrder(b.dataset.cancel); note.hidden = true; await load(); } catch (err) { showAlert(alertBox, "fail", err.message); } });
+        const id = b.dataset.cancel;
+        const sure = await openDialog({ title: T("lic.cancelTitle"), body: `<p>${esc(T(claimed(id) ? "lic.cancelPaid" : "lic.cancelText", { id }))}</p>`,
+          actions: [{ label: T("lic.keep"), value: "keep" }, { label: T("order.cancel"), value: "cancel", kind: "danger" }] });
+        if (sure !== "cancel") return;
+        await busy(b, async () => { try { await SluiceAPI.cancelOrder(id); toast(T("lic.canceled"), "ok"); await load(); } catch (err) { toast(err.message, "fail"); } });
       }));
       const pending = data.orders.find((o) => o.status === "pending");
-      if (pending && note.hidden) showNote(pending, data.payment_note);
-      if (!pending) note.hidden = true;
       // While an order waits for payment, check every 20 s so the page updates by itself.
       clearInterval(poll); poll = null;
       if (pending) poll = setInterval(async () => {
@@ -587,16 +662,41 @@
         try {
           const fresh = (await SluiceAPI.account()).license;
           if (fresh && (fresh.expires !== current?.expires || fresh.seats !== current?.seats)) {
-            current = fresh; paintLicense(root, fresh, date); toast(T("lic.activated"), "ok"); await load();
+            current = fresh; paintLicense(root, fresh, date); payDialog?.close(""); toast(T("lic.activated"), "ok"); await load();
           }
         } catch { /* try again next time */ }
       }, 20000);
     };
+    let plan = new URLSearchParams(location.search).get("plan") === "lifetime" ? "lifetime" : "year";
+    const paintPlans = () => {
+      $$("[data-plan-switch] [data-plan]", root).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.plan === plan)));
+      $$("[data-price]", root).forEach((el) => { el.textContent = `${money(PRICES[plan][el.dataset.price])} ${T(plan === "lifetime" ? "price.once" : "price.year")}`; });
+      $("[data-buy-hint]", root)?.remove();
+      if (current?.lifetime) {
+        $("[data-buy]", root).disabled = plan === "year";
+        $("[data-plans]", root).insertAdjacentHTML("afterend", `<p class="hint-line" data-buy-hint>${esc(T("lic.haveLifetime"))}</p>`);
+      }
+    };
+    $$("[data-plan-switch] [data-plan]", root).forEach((b) => (b.onclick = () => { plan = b.dataset.plan; paintPlans(); }));
+    paintPlans();
     $("[data-buy]", root).onclick = async (e) => {
       const seats = Number($("[data-plans] input:checked", root)?.value || 1);
+      const price = PRICES[plan][seats];
+      // Renewing a live paid license adds the year after its end date; lifetime never ends.
+      const base = current?.status === "active" && !current.lifetime ? new Date(current.expires) : new Date();
+      const until = plan === "lifetime" ? null : new Date(base.getTime() + 365 * 86400000);
+      const ok = await openDialog({ title: T("lic.confirmTitle"), body: `
+        <dl class="kv compact confirm">
+          <dt>${esc(T("order.plan"))}</dt><dd>${esc(planLabel(plan, seats))}</dd>
+          <dt>${esc(T("order.amount"))}</dt><dd class="price-strong">${money(price)}</dd>
+          <dt>${esc(T("lic.validUntil"))}</dt><dd>${esc(until ? date(until.toISOString()) : T("lic.forever"))}</dd>
+        </dl>
+        <p class="muted">${esc(T("lic.confirmText"))}</p>`,
+        actions: [{ label: T("admin.cancel"), value: "no" }, { label: T("lic.confirmButton"), value: "yes", kind: "primary" }] });
+      if (ok !== "yes") return;
       await busy(e.target, async () => {
-        try { const r = await SluiceAPI.createOrder(seats); showNote(r.order, r.payment_note); await load(); }
-        catch (err) { showAlert(alertBox, "fail", err.message); }
+        try { const r = await SluiceAPI.createOrder(seats, plan); paymentNote = r.payment_note || paymentNote; await load(); showPayment(r.order); }
+        catch (err) { toast(err.message, "fail"); }
       });
     };
     await load();
@@ -628,10 +728,17 @@
       modal.returnValue = "";
       modal.showModal();
       $("input, select", modal)?.focus();
-      return new Promise((resolve) => modal.addEventListener("close", () => {
-        if (modal.returnValue !== "ok") return resolve(null);
-        resolve(Object.fromEntries(new FormData($("[data-modal-form]", modal))));
-      }, { once: true }));
+      return new Promise((resolve) => {
+        const form = $("[data-modal-form]", modal);
+        const finish = (ok) => {
+          form.onsubmit = null; modal.oncancel = null;
+          const value = ok ? Object.fromEntries(new FormData(form)) : null;
+          if (modal.open) modal.close();
+          resolve(value);
+        };
+        form.onsubmit = (e) => { e.preventDefault(); finish(e.submitter?.value === "ok"); };
+        modal.oncancel = (e) => { e.preventDefault(); finish(false); };
+      });
     }
 
     // ----- stats (click a card to jump to its list) -----
@@ -640,7 +747,7 @@
       const st = await A("GET", "/stats");
       pendingCount = st.orders_pending;
       const cards = [["accounts", st.accounts, "accounts", ""], ["trials", st.trials_active, "accounts", "trial"], ["paid", st.paid_active, "accounts", "paid"],
-        ["expired", st.expired, "accounts", "expired"], ["pending", st.orders_pending, "orders", "pending"], ["rev30", money(st.revenue_30d), "orders", "paid"], ["revAll", money(st.revenue_total), "orders", "paid"]];
+        ["expiring", st.expiring_7d, "accounts", "expiring"], ["expired", st.expired, "accounts", "expired"], ["new7", st.new_7d, "accounts", ""], ["pending", st.orders_pending, "orders", "pending"], ["rev30", money(st.revenue_30d), "orders", "paid"], ["revAll", money(st.revenue_total), "orders", "paid"]];
       $("[data-stats]", root).innerHTML = cards.map(([k, v, tab, filter]) =>
         `<button type="button" class="stat${k === "pending" && st.orders_pending ? " hot" : ""}" data-go="${tab}" data-filter="${filter}"><small>${esc(T("admin.stat." + k))}</small><b>${esc(v)}</b></button>`).join("");
       $$("[data-go]", root).forEach((b) => (b.onclick = () => go(b.dataset.go, b.dataset.filter)));
@@ -705,7 +812,7 @@
         table.innerHTML = head("order.id", "field.email", "order.plan", "order.amount", "order.created", "order.status", "order.method", "") + (orderRows.length ? orderRows.map((o) =>
           `<tr><td><button class="mono link-btn" data-copy="${esc(o.id)}" title="${esc(T("admin.copy"))}">${esc(o.id)}</button></td>
            <td><button class="link-btn" data-open="${esc(o.email)}">${esc(o.email)}</button></td>
-           <td>${esc(T("lic.seatsPlan", { n: o.seats }))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td>
+           <td>${esc(planLabel(o.plan, o.seats))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td>
            <td class="muted">${esc([o.method, o.note].filter(Boolean).join(" · "))}</td>
            <td class="actions">${o.status === "pending" ? `<button class="btn btn-primary" data-paid="${esc(o.id)}">${esc(T("admin.markPaid"))}</button>`
              : o.status === "paid" ? `<button class="btn btn-secondary" data-refund="${esc(o.id)}">${esc(T("admin.refund"))}</button>` : ""}</td></tr>`).join("") : empty(8));
@@ -751,8 +858,10 @@
 
     // ----- account drawer -----
     const drawer = $("[data-drawer]", root), scrim = $("[data-scrim]", root);
+    // Overlays live on <body> so no page container's stacking context can bury them.
+    document.body.append(drawer, scrim);
     const closeDrawer = () => { drawer.classList.remove("open"); drawer.setAttribute("aria-hidden", "true"); scrim.hidden = true; };
-    $("[data-drawer-close]", root).onclick = closeDrawer;
+    $("[data-drawer-close]", drawer).onclick = closeDrawer;
     scrim.onclick = closeDrawer;
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && drawer.classList.contains("open") && !modal.open) closeDrawer(); });
 
@@ -762,14 +871,14 @@
     }
 
     async function openAccount(email) {
-      const box = $("[data-detail]", root);
+      const box = $("[data-detail]", drawer);
       let a;
       try { a = await A("GET", "/accounts/" + encodeURIComponent(email)); } catch (err) { return fail(err); }
       const l = a.license;
       const exp = new Date(l.expires);
       const ymd = new Date(exp.getTime() - exp.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
       const info = licenseText(l, date);
-      $("[data-drawer-title]", root).textContent = a.email;
+      $("[data-drawer-title]", drawer).textContent = a.email;
       box.innerHTML = `
         <div class="drawer-summary">
           <span class="badge ${a.disabled ? "fail" : info.cls}">${esc(a.disabled ? T("admin.disabled") : info.badge)}</span>
@@ -780,6 +889,11 @@
           <dt>${esc(T("account.current"))}</dt><dd class="mono">SLC-…-${esc(a.key.tail)}</dd>
           <dt>${esc(T("admin.devices"))}</dt><dd>${esc(l.used)} / ${esc(l.seats)}</dd>
         </dl>
+        <form class="note-form" data-note-form>
+          <label for="admin-note">${esc(T("admin.noteLabel"))}</label>
+          <textarea id="admin-note" name="note" rows="2" maxlength="500" placeholder="${esc(T("admin.notePrivate"))}">${esc(a.note || "")}</textarea>
+          <button class="btn btn-secondary" type="submit">${esc(T("admin.saveNote"))}</button>
+        </form>
         <h3 class="sub">${esc(T("admin.license"))}</h3>
         <form class="detail-form" data-lic-form>
           <label>${esc(T("admin.kind"))}<select name="kind"><option value="trial"${l.kind === "trial" ? " selected" : ""}>${esc(T("lic.trial"))}</option><option value="paid"${l.kind === "paid" ? " selected" : ""}>${esc(T("lic.paid"))}</option></select></label>
@@ -790,12 +904,13 @@
         <div class="row-actions">
           <button class="btn btn-secondary" type="button" data-plus="365">${esc(T("admin.plusYear"))}</button>
           <button class="btn btn-secondary" type="button" data-plus="14">${esc(T("admin.plusTrial"))}</button>
+          <button class="btn btn-secondary" type="button" data-lifetime>${esc(T("admin.makeLifetime"))}</button>
           <button class="btn btn-secondary" type="button" data-record>${esc(T("admin.record"))}</button>
         </div>
         <h3 class="sub">${esc(T("account.devices"))}</h3>
-        <ul class="devices">${a.devices.filter((d) => d.kind !== "browser").map((d) => `<li><span class="badge ok">Mac</span><span class="grow"><b>${esc(d.name)}</b><small>${esc(T("account.lastSeen", { d: date(d.last) }))}</small></span><button class="btn btn-secondary" data-device="${esc(d.id)}" data-name="${esc(d.name)}">${esc(T("account.revoke"))}</button></li>`).join("") || `<li><span class="grow muted">${esc(T("account.noDevices"))}</span></li>`}</ul>
+        <ul class="devices">${a.devices.filter((d) => d.kind !== "browser").map((d) => `<li><span class="badge ok">Mac</span><span class="grow"><b>${esc(d.name)}</b><small>${esc([macModel(d.model), d.os].filter(Boolean).join(" · ") || T("admin.unknownModel"))}</small><small>${esc(T("admin.deviceDates", { a: date(d.created), b: date(d.last) }))}</small></span><button class="btn btn-secondary" data-device="${esc(d.id)}" data-name="${esc(d.name)}">${esc(T("account.revoke"))}</button></li>`).join("") || `<li><span class="grow muted">${esc(T("account.noDevices"))}</span></li>`}</ul>
         <h3 class="sub">${esc(T("lic.orders"))}</h3>
-        <div class="table-wrap"><table class="table">${a.orders.map((o) => `<tr><td><button class="mono link-btn" data-copy="${esc(o.id)}">${esc(o.id)}</button></td><td>${esc(T("lic.seatsPlan", { n: o.seats }))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td></tr>`).join("") || empty(5)}</table></div>
+        <div class="table-wrap"><table class="table">${a.orders.map((o) => `<tr><td><button class="mono link-btn" data-copy="${esc(o.id)}">${esc(o.id)}</button></td><td>${esc(planLabel(o.plan, o.seats))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td></tr>`).join("") || empty(5)}</table></div>
         <h3 class="sub danger-title">${esc(T("admin.danger"))}</h3>
         <div class="row-actions">
           <button class="btn btn-secondary" type="button" data-end-sessions>${esc(T("admin.endSessions"))}</button>
@@ -804,6 +919,10 @@
       drawer.classList.add("open"); drawer.setAttribute("aria-hidden", "false"); scrim.hidden = false; drawer.focus();
       wireCommon(box);
       const refreshAll = async () => { await openAccount(email); loadAccounts(); refreshStats().catch(() => {}); };
+      $("[data-note-form]", box).onsubmit = async (e) => {
+        e.preventDefault();
+        try { await A("POST", `/accounts/${encodeURIComponent(email)}/note`, { note: new FormData(e.target).get("note") }); ok(T("admin.noteSaved")); } catch (err) { fail(err); }
+      };
       const form = $("[data-lic-form]", box);
       const save = async (body) => { try { await A("POST", `/accounts/${encodeURIComponent(email)}/license`, body); ok(T("admin.saved")); await refreshAll(); } catch (err) { fail(err); } };
       form.onsubmit = (e) => {
@@ -816,9 +935,14 @@
         const days = Number(b.dataset.plus);
         save({ kind: days >= 365 ? "paid" : l.kind, seats: Number(new FormData(form).get("seats")), expires: Math.floor(base / 1000) + days * 86400 });
       }));
+      $("[data-lifetime]", box).onclick = async () => {
+        if (!await ask({ title: T("admin.makeLifetime"), text: T("admin.makeLifetimeText", { e: email }), ok: T("admin.makeLifetime") })) return;
+        save({ kind: "paid", seats: Number(new FormData(form).get("seats")), expires: 4102444800 });
+      };
       $("[data-record]", box).onclick = async () => {
         const r = await ask({ title: T("admin.record"), text: T("admin.recordConfirm", { e: email }), ok: T("admin.recordButton"),
-          fields: [{ name: "seats", label: T("order.plan"), options: [["1", `${T("lic.seatsPlan", { n: 1 })} · ¥60`], ["2", `${T("lic.seatsPlan", { n: 2 })} · ¥100`], ["3", `${T("lic.seatsPlan", { n: 3 })} · ¥120`]] },
+          fields: [{ name: "plan", label: T("admin.planType"), options: [["year", T("price.yearly")], ["lifetime", T("price.lifetime")]] },
+                   { name: "seats", label: T("order.plan"), options: [1, 2, 3].map((n) => [String(n), `${T("lic.seatsPlan", { n })} · ${money(PRICES.year[n])} / ${money(PRICES.lifetime[n])}`]) },
                    { name: "method", label: T("order.method"), options: [["bank", T("pay.bank")], ["alipay", T("pay.alipay")], ["wechat", T("pay.wechat")], ["other", T("pay.other")]] },
                    { name: "note", label: T("admin.note"), placeholder: T("admin.notePlaceholder") }] });
         if (!r) return;
@@ -857,6 +981,53 @@
     loadOrders();
     // Keep the numbers fresh while the console is open.
     setInterval(() => { if (!document.hidden) refreshStats().catch(() => {}); }, 60000);
+  }
+
+  /** Mac model identifiers to names people know; anything else shows as reported. */
+  function macModel(id) {
+    if (!id) return "";
+    const names = { MacBookAir: "MacBook Air", MacBookPro: "MacBook Pro", iMac: "iMac", Macmini: "Mac mini", MacPro: "Mac Pro", Mac: "Mac" };
+    const m = /^([A-Za-z]+)(\d+),(\d+)$/.exec(id);
+    return m && names[m[1]] && m[1] !== "Mac" ? `${names[m[1]]} (${id})` : id;
+  }
+
+  function pricingPage() {
+    const per = { year: { 1: "price.oneText", 2: "price.twoText", 3: "price.threeText" }, lifetime: { 1: "price.oneLife", 2: "price.twoLife", 3: "price.threeLife" } };
+    const paint = (plan) => {
+      $$("[data-plan-switch] [data-plan]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.plan === plan)));
+      $$("[data-plan-cards] [data-seats]").forEach((card) => {
+        const n = card.dataset.seats;
+        $("[data-amount]", card).textContent = money(PRICES[plan][n]);
+        $("[data-unit]", card).textContent = T(plan === "lifetime" ? "price.once" : "price.year");
+        $("[data-per]", card).textContent = T(per[plan][n]);
+        $("[data-buy-link]", card).href = `account.html?buy=${n}${plan === "lifetime" ? "&plan=lifetime" : ""}#license`;
+        card.classList.remove("swap"); void card.offsetWidth; card.classList.add("swap");
+      });
+    };
+    $$("[data-plan-switch] [data-plan]").forEach((b) => (b.onclick = () => paint(b.dataset.plan)));
+  }
+
+  /** Release notes from the update feed (downloads/appcast.xml), newest first. */
+  async function showChangelog() {
+    const box = $("[data-changelog]");
+    if (!box) return;
+    try {
+      const res = await fetch("downloads/appcast.xml", { cache: "no-cache" });
+      if (!res.ok) throw new Error();
+      const xml = new DOMParser().parseFromString(await res.text(), "application/xml");
+      const items = [...xml.querySelectorAll("item")].slice(0, 6);
+      if (!items.length) throw new Error();
+      box.innerHTML = items.map((item) => {
+        const version = item.getElementsByTagNameNS("*", "shortVersionString")[0]?.textContent || item.querySelector("title")?.textContent || "";
+        const when = item.querySelector("pubDate")?.textContent;
+        const html = item.querySelector("description")?.textContent || "";
+        // Notes are authored by us, but render them as text all the same.
+        const text = new DOMParser().parseFromString(html, "text/html").body.textContent.trim();
+        const lines = text.split(/\n+/).map((l) => l.replace(/^[-·•*\s]+/, "").trim()).filter(Boolean);
+        return `<article class="release"><header><b>Sluice ${esc(version)}</b>${when ? `<time>${esc(new Date(when).toLocaleDateString(lang === "en" ? "en-US" : "zh-CN", { year: "numeric", month: "long", day: "numeric" }))}</time>` : ""}</header>
+          ${lines.length ? `<ul>${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : `<p class="muted">${esc(T("dl.noNotes"))}</p>`}</article>`;
+      }).join("");
+    } catch { box.innerHTML = `<p class="muted">${esc(T("dl.noChangelog"))}</p>`; }
   }
 
   /** Marks the download that matches this Mac (Apple silicon or Intel) as recommended. */
@@ -928,7 +1099,8 @@
         el.classList.add("reveal"); el.style.setProperty("--delay", `${(i % 6) * 45}ms`); seen.observe(el);
       });
     }
-    if (document.body.dataset.page === "download") recommendBuild();
+    if (document.body.dataset.page === "download") { recommendBuild(); showChangelog(); }
+    if (document.body.dataset.page === "pricing") pricingPage();
     const page = document.body.dataset.page;
     const root = document.querySelector("main");
     ({ signup: signupPage, signin: signinPage, recover: recoverPage, account: accountPage, admin: adminPage })[page]?.(root);

@@ -1331,3 +1331,17 @@
 "下载并安装" = "Download and Install";
 "安装并重新打开" = "Install and Relaunch";
 "好" = "OK";
+
+/* Helper prompt, update buttons */
+"请允许 Sluice 在后台运行" = "Allow Sluice to Run in the Background";
+"在「系统设置 › 通用 › 登录项与扩展」中打开 Sluice 的开关，然后回到 Sluice 再试一次。" = "Turn on Sluice in System Settings › General › Login Items & Extensions, then come back and try again.";
+"代理辅助程序需要修复" = "The Proxy Helper Needs Repair";
+"修复" = "Repair";
+"需要安装代理辅助程序" = "Install the Proxy Helper";
+"系统代理和增强模式通过辅助程序切换网络设置。安装时 macOS 会请求一次管理员授权，之后切换不再需要输入密码。" = "The system proxy and enhanced mode change network settings through a helper. macOS asks for an administrator once when it's installed; switching never asks again.";
+"安装" = "Install";
+"辅助程序未能安装" = "The Helper Couldn't Be Installed";
+"前往下载页" = "Open Download Page";
+"账户" = "Account";
+"终身授权" = "Lifetime";
+"永久有效" = "Never expires";

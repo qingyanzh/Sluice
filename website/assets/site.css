@@ -57,7 +57,7 @@ code, .mono { font-family: var(--mono); font-size: 0.92em; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 
 .wrap { width: min(1120px, 100% - 32px); margin-inline: auto; }
-.narrow { width: min(460px, 100% - 32px); margin-inline: auto; }
+.narrow { width: min(500px, 100% - 32px); margin-inline: auto; }
 
 /* Header */
 .site-header {
@@ -436,6 +436,55 @@ html[lang="en"] [data-lang="zh"], html:not([lang="en"]) [data-lang="en"] { displ
 @media (prefers-reduced-motion: reduce) { .drawer { transition: none; } .modal[open] { animation: none; } }
 
 .input-with-action { position: relative; }
-.input-with-action input { padding-right: 64px; }
+.input-with-action input { width: 100%; box-sizing: border-box; padding-right: 64px; }
 .reveal-btn { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: 0; background: var(--well); color: var(--ink2); font: inherit; font-size: 12.5px; padding: 4px 10px; border-radius: 7px; cursor: pointer; }
 .reveal-btn:hover { color: var(--ink); }
+
+/* ---------- dialogs and payment ---------- */
+.modal.wide { width: min(620px, calc(100vw - 32px)); }
+.modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.modal-x { width: 30px; height: 30px; font-size: 13px; }
+.modal-body { display: grid; gap: 12px; }
+.modal-body > p { margin: 0; color: var(--ink2); line-height: 1.65; }
+.modal .kv.confirm { grid-template-columns: 96px 1fr; gap: 10px 14px; font-size: 15px; }
+.price-strong { font-size: 22px; font-weight: 700; color: var(--ink); }
+.pay { display: grid; grid-template-columns: 220px 1fr; gap: 22px; align-items: center; }
+.pay .payment-qr { width: 220px; margin: 0; }
+.pay-amount { font-size: 34px; font-weight: 700; letter-spacing: -0.02em; color: var(--ink); }
+.pay-plan { color: var(--ink2); margin-top: 2px; }
+.pay-id { display: flex; gap: 8px; align-items: center; margin: 12px 0 4px; font-size: 13.5px; color: var(--ink3); }
+.pay-steps { margin: 10px 0 0; padding-left: 18px; display: grid; gap: 6px; color: var(--ink2); font-size: 14px; line-height: 1.55; }
+.pay-extra { margin: 10px 0 0; font-size: 13px; color: var(--ink3); }
+.badge.info { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+@media (max-width: 560px) { .pay { grid-template-columns: 1fr; justify-items: center; text-align: center; } .pay-steps { text-align: left; } }
+
+/* Account view as a centred dialog rather than a side drawer. */
+.drawer { top: 50%; left: 50%; right: auto; bottom: auto; width: min(760px, calc(100vw - 32px)); max-height: min(86vh, 900px);
+  border: 1px solid var(--stroke); border-radius: 18px; box-shadow: 0 30px 80px rgba(0,0,0,.28);
+  transform: translate(-50%, -48%) scale(.97); opacity: 0; pointer-events: none; transition: transform .26s cubic-bezier(.2,.8,.2,1), opacity .2s ease; }
+.drawer.open { transform: translate(-50%, -50%); opacity: 1; pointer-events: auto; }
+.drawer-head { border-radius: 18px 18px 0 0; }
+.drawer-body { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 28px; align-content: start; }
+.drawer-body > * { grid-column: 1 / -1; }
+.note-form { display: grid; gap: 6px; margin: 4px 0 6px; }
+.note-form label { font-size: 12.5px; color: var(--ink3); }
+.note-form textarea { font: inherit; font-size: 14px; padding: 9px 12px; border: 1px solid var(--stroke); border-radius: 10px; background: var(--surface); color: var(--ink); resize: vertical; }
+.note-form .btn { justify-self: start; }
+.changelog { display: grid; gap: 12px; }
+.release { background: var(--surface); border: 1px solid var(--stroke); border-radius: var(--radius); padding: 16px 20px; }
+.release header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.release time { color: var(--ink3); font-size: 13px; }
+.release ul { margin: 8px 0 0; padding-left: 18px; color: var(--ink2); line-height: 1.7; font-size: 14.5px; }
+@media (prefers-reduced-motion: reduce) { .drawer { transition: opacity .15s; } }
+
+/* ---------- yearly / lifetime switch ---------- */
+.plan-switch { display: inline-flex; gap: 4px; padding: 4px; margin: 0 auto 26px; border-radius: 999px; background: var(--well); border: 1px solid var(--stroke); position: relative; left: 50%; transform: translateX(-50%); }
+.plan-switch.small { left: auto; transform: none; margin: 0 0 12px; }
+.plan-switch button { border: 0; background: transparent; color: var(--ink2); font: inherit; font-size: 14.5px; font-weight: 600; padding: 8px 18px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; transition: background-color .2s ease, color .2s ease, box-shadow .2s ease; }
+.plan-switch button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(20,23,31,.08), 0 4px 12px rgba(20,23,31,.06); }
+.plan-switch .save { font-size: 11.5px; font-weight: 700; color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); padding: 2px 7px; border-radius: 999px; }
+.plans .download.swap .price b { animation: swap .35s cubic-bezier(.2,.8,.2,1); }
+@keyframes swap { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.hint-line { margin: 10px 0 0; font-size: 13.5px; color: var(--accent); }
+.devices small + small { display: block; color: var(--ink3); }
+@media (prefers-reduced-motion: reduce) { .plans .download.swap .price b { animation: none; } }
