@@ -911,8 +911,8 @@ struct PaneHeader<Trailing: View>: View {
                     Color.clear.frame(height: 10)
                 }
             }
-            // The window keeps the title for Mission Control and the Window menu; the toolbar shows
-            // Sluice's own, larger title in its place.
+            // The window keeps the title for Mission Control and the Window menu; the toolbar
+            // shows it at 20 pt, the subtitle beside it on the same line.
             .navigationTitle(L(title))
             .toolbar {
                 if #available(macOS 26, *) {
@@ -925,15 +925,19 @@ struct PaneHeader<Trailing: View>: View {
     }
 
     private var toolbarTitle: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(L(title)).font(DS.toolbarTitle).foregroundStyle(DS.ink).lineLimit(1)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(L(title)).font(.system(size: 18, weight: .semibold)).foregroundStyle(DS.ink)
+                .lineLimit(1).fixedSize()
             if let subtitle, !subtitle.isEmpty {
-                Text(subtitle).font(DS.caption).monospacedDigit().foregroundStyle(DS.ink2).lineLimit(1)
+                // Always shown; it gives way (truncates) before the title when space runs short.
+                Text(subtitle).font(DS.small).monospacedDigit().foregroundStyle(DS.ink2)
+                    .lineLimit(1).truncationMode(.tail)
             }
         }
-        .fixedSize()
-        .padding(.leading, 4)
+        // Lines up with the page content below (the gutter), not with the sidebar's edge.
+        .padding(.leading, 24)
     }
+
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -2004,10 +2008,6 @@ struct RequestDestinationIcon: View {
 
 
 extension View {
-    /// The system draws no title in the toolbar (macOS 15+); pages draw their own.
-    @ViewBuilder func hidingSystemToolbarTitle() -> some View {
-        if #available(macOS 15, *) { toolbar(removing: .title) } else { self }
-    }
 
     /// Reports whether a scroll view is scrolled to (within a few points of) its end (macOS 15+).
     @ViewBuilder func onScrollAtBottomChange(_ action: @escaping (Bool) -> Void) -> some View {
@@ -2916,5 +2916,12 @@ struct ResizablePane<Content: View>: View {
                     .onTapGesture(count: 2) { withAnimation(DS.spring) { stored = Double(defaultWidth) } }
                     .help(L("拖动调整宽度，双击恢复默认"))
             }
+    }
+}
+
+extension View {
+    /// The system draws no title in the toolbar (macOS 15+); pages draw their own.
+    @ViewBuilder func hidingSystemToolbarTitle() -> some View {
+        if #available(macOS 15, *) { toolbar(removing: .title) } else { self }
     }
 }
