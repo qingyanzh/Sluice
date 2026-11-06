@@ -318,7 +318,7 @@ struct RuleConfigSheet: View {
                     if let failure = apply(rule) { error = failure } else { dismiss() }
                 }.keyboardShortcut(.defaultAction).glassButton(prominent: true)
             }.glassButton()
-        }.font(DS.label).padding(28).resizableSheet(width: 560, minHeight: 360, idealHeight: 460)
+        }.font(DS.label).padding(28).fittedSheet(width: 560)
         .onChange(of: rule) { error = nil }
     }
 }

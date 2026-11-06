@@ -2120,7 +2120,7 @@ struct AddNodeSheet: View {
                 }
             }
         }
-        .padding(28).resizableSheet(width: 540, minHeight: 420, idealHeight: 560)
+        .padding(28).fittedSheet(width: 540)
     }
 }
 
@@ -2156,7 +2156,7 @@ struct AddSubscriptionSheet: View {
                 }
             }
         }
-        .padding(28).resizableSheet(width: 560, minHeight: 480, idealHeight: 620)
+        .padding(28).fittedSheet(width: 560)
     }
 }
 
