@@ -96,6 +96,8 @@ impl Notice {
 }
 
 /// Where mail goes.
+// One Mailer lives for the whole service, so the SMTP variant's size doesn't matter.
+#[allow(clippy::large_enum_variant)]
 pub enum Mailer {
     /// Real delivery over SMTP (`smtps://user:pass@host:465` or `smtp://…:587` with STARTTLS).
     Smtp { transport: AsyncSmtpTransport<Tokio1Executor>, from: Mailbox },

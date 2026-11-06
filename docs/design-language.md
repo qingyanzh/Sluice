@@ -3,7 +3,7 @@
 Sluice presents the connection state first, then the route, then live activity.
 Keep the interface quiet, readable, and consistent across light and dark mode.
 Shared layout, colour, and type tokens live in `DS` in
-`apps/macos/Sources/SluiceApp/Views.swift`.
+`apps/macos/Sources/SluiceApp/DesignSystem.swift`.
 
 ## Layout
 

@@ -1,0 +1,171 @@
+import AppKit
+import Charts
+import ServiceManagement
+import SwiftUI
+
+/// A policy group with every option laid out, so the current choice, latency and
+/// availability compare at a glance. Manual groups switch by clicking an option.
+struct GroupSection: View {
+    @EnvironmentObject var core: Core
+    let group: PolicyGroup
+    var expanded: Binding<Bool> = .constant(true)
+    var filter = ""
+    var interactive = true
+    var usage: String? = nil
+    var onEdit: (() -> Void)? = nil
+    var onCopy: (() -> Void)? = nil
+    var onDefault: (() -> Void)? = nil
+    var onRule: (() -> Void)? = nil
+    var onReferences: (() -> Void)? = nil
+
+    static func kindLabel(_ type: String) -> String {
+        switch type {
+        case "select": "手动选择"
+        case "url-test": "自动测试"
+        case "fallback": "故障转移"
+        case "load-balance": "负载均衡"
+        case "smart": "智能策略"
+        case "subnet", "ssid": "网络环境"
+        default: type
+        }
+    }
+
+    private var kindIcon: String {
+        switch group.type {
+        case "select": "hand.tap"
+        case "url-test": "bolt"
+        case "fallback": "arrow.uturn.down"
+        case "load-balance": "scale.3d"
+        case "smart": "sparkles"
+        case "subnet", "ssid": "network"
+        default: "square.stack"
+        }
+    }
+
+    var body: some View {
+        let failed = group.options.filter { ($0.latencyMs ?? 0) < 0 }.count
+        let tested = group.options.filter { $0.latencyMs != nil }.count
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Button {
+                    withAnimation(DS.spring) { expanded.wrappedValue.toggle() }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "chevron.right")
+                            .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
+                            .font(DS.caption).foregroundStyle(DS.ink2)
+                        IconTile(symbol: kindIcon, size: 28)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Text(subscriptionShortLabel(group.group)).font(DS.heading).lineLimit(1)
+                                if let source = PolicyOrganization.importedSource(of: group.group) {
+                                    Text(source).font(DS.caption).foregroundStyle(DS.ink2)
+                                        .padding(.horizontal, 7).frame(height: 18)
+                                        .wellSurface(DS.wellStrong, in: Capsule())
+                                }
+                            }
+                            Text(group.isSelectable ? "\(Self.kindLabel(group.type)) · \(!interactive ? "只读预览" : core.state == .running ? "点击选项切换" : "点击选项测速")" : "\(Self.kindLabel(group.type)) · \(group.selectionDescription)")
+                                .font(DS.caption).foregroundStyle(DS.ink2)
+                            if group.isSelectable && !expanded.wrappedValue {
+                                Text("当前：\(subscriptionShortLabel(group.selected)) · \(group.options.count) 个选项")
+                                    .font(DS.caption).foregroundStyle(DS.accent).lineLimit(1)
+                            }
+                            if let usage { Text(usage).font(DS.caption).foregroundStyle(usage.contains("默认出口") ? DS.accent : DS.ink3) }
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(expanded.wrappedValue ? "折叠" : "展开")策略组 \(subscriptionNodeLabel(group.group))")
+                .help(expanded.wrappedValue ? "折叠成员列表" : "展开成员列表")
+                Spacer(minLength: 8)
+                if onEdit != nil || onCopy != nil || onDefault != nil || onRule != nil || onReferences != nil {
+                    Menu {
+                        if let onEdit { Button("编辑策略组", action: onEdit) }
+                        if let onCopy { Button("复制为我的组…", action: onCopy) }
+                        if let onDefault { Button("设为默认出口", action: onDefault) }
+                        if let onRule { Button("关联专用规则…", action: onRule) }
+                        if let onReferences { Divider(); Button("查看引用与执行链", action: onReferences) }
+                    } label: { Image(systemName: "ellipsis") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("\(subscriptionNodeLabel(group.group)) 的操作")
+                }
+                if tested > 0 {
+                    Text(failed == 0 ? "\(tested) 个可用" : "\(tested - failed) 个可用 · \(failed) 个失败")
+                        .font(DS.caption).monospacedDigit().foregroundStyle(failed == 0 ? DS.ink2 : failed == tested ? DS.fail : DS.warn)
+                }
+                if interactive && core.testingGroups.contains(group.group) { ProgressView().controlSize(.small).accessibilityLabel("正在测试") }
+                Button(interactive && core.testingGroups.contains(group.group) ? "测试中…" : "测试") { core.test(group: group.group) }.glassButton()
+                    .disabled(!interactive || !core.canTestNodes || !core.testingNodes.isEmpty || core.testingGroups.contains(group.group))
+                    .help("测试这个策略组里每个选项的延迟")
+            }
+            if expanded.wrappedValue {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 8)], spacing: 8) {
+                    ForEach(group.options.filter { filter.isEmpty || subscriptionNodeLabel(group.group).localizedCaseInsensitiveContains(filter) || subscriptionNodeLabel($0.name).localizedCaseInsensitiveContains(filter) }, id: \.name) { OptionChip(group: group, option: $0, interactive: interactive) }
+                }
+            }
+        }
+        .padding(DS.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glass()
+    }
+}
+
+/// A node's latency and current selection; automatic groups remain read-only.
+struct OptionChip: View {
+    @EnvironmentObject var core: Core
+    let group: PolicyGroup
+    let option: GroupOption
+    var interactive = true
+    @State private var hovering = false
+
+    var body: some View {
+        optionContent.contextMenu {
+            Button(core.testingNodes.contains(option.name) ? "测试中…" : "测试节点") { core.test(node: option.name) }
+                .disabled(!interactive || !core.canTestNodes || core.testingNodes.contains(option.name))
+        }
+    }
+
+    @ViewBuilder private var optionContent: some View {
+        if !interactive { content }
+        else if core.state != .running {
+            Button { core.test(node: option.name) } label: { content }
+                .buttonStyle(PressableStyle()).disabled(!core.canTestNodes || core.isTesting(node: option.name))
+                .help(option.error ?? "点击测试节点；启动代理后可切换选择")
+        } else if group.isSelectable {
+            Button {
+                if group.selected != option.name { core.select(group: group.group, option: option.name) }
+            } label: { content }
+            .buttonStyle(PressableStyle())
+            .disabled(core.reloading || core.restarting)
+            .help(option.error ?? (group.selected == option.name ? "当前选择" : "切换到 \(subscriptionNodeLabel(option.name))"))
+        } else {
+            content
+                .help(option.error ?? "自动选择 · 当前：\(subscriptionNodeLabel(group.selected))")
+        }
+    }
+
+    private var content: some View {
+        let chosen = group.selected == option.name
+        return HStack(spacing: 8) {
+            if chosen { Image(systemName: "checkmark").font(DS.caption).foregroundStyle(DS.accent) }
+            Text(subscriptionShortLabel(option.name)).font((chosen ? DS.labelStrong : DS.label))
+                .lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 4)
+            LatencyBadge(latency: option.latencyMs, testing: interactive && (core.testingGroups.contains(group.group) || core.testingNodes.contains(option.name)))
+        }
+        .padding(.horizontal, 12).frame(height: 36)
+        .background(chosen ? DS.accentWash : hovering && group.isSelectable ? DS.wellStrong : DS.well,
+                    in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .overlay {
+            if chosen {
+                RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.accent.opacity(0.35), lineWidth: 1)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .animation(DS.spring, value: chosen)
+    }
+}
+
+// MARK: nodes

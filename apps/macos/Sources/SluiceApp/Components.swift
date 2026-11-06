@@ -1,0 +1,793 @@
+import AppKit
+import Charts
+import ServiceManagement
+import SwiftUI
+
+struct StatusDot: View {
+    let state: Core.State
+    var color: Color { state.tone }
+    var body: some View {
+        Circle().fill(color).frame(width: 8, height: 8)
+            .background {
+                // A soft halo breathes while the core is running.
+                if state == .running {
+                    Circle().fill(color.opacity(0.35)).frame(width: 8, height: 8)
+                        .phaseAnimator([1.0, 2.2]) { v, scale in v.scaleEffect(scale).opacity(2.4 - scale) }
+                            animation: { _ in .easeInOut(duration: 1.4) }
+                }
+            }
+            .animation(.smooth, value: color)
+    }
+}
+
+extension Core.State {
+    /// The state colour grammar applied to the core: green running, orange starting, grey stopped, red failed.
+    var tone: Color {
+        switch self {
+        case .running: DS.ok
+        case .starting: DS.warn
+        case .stopped: DS.off
+        case .failed: DS.fail
+        }
+    }
+}
+
+/// The hero status mark: a soft tinted disc holding a symbol, with a breathing
+/// ring while running.
+struct StatusOrb: View {
+    let state: Core.State
+    private var color: Color { state.tone }
+    private var symbol: String {
+        switch state {
+        case .running: "checkmark"
+        case .starting: "ellipsis"
+        case .stopped: "power"
+        case .failed: "exclamationmark"
+        }
+    }
+    var body: some View {
+        ZStack {
+            Circle().fill(color.opacity(0.12))
+            if state == .running {
+                Circle().strokeBorder(color.opacity(0.35), lineWidth: 1.5)
+                    .phaseAnimator([1.0, 1.35]) { v, k in v.scaleEffect(k).opacity(1.6 - k) } animation: { _ in .easeInOut(duration: 1.6) }
+            }
+            Image(systemName: symbol).font(.system(size: 15, weight: .bold)).foregroundStyle(color)
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .frame(width: 44, height: 44)
+        .animation(DS.spring, value: symbol)
+    }
+}
+
+/// The one icon container used everywhere (sidebar, cards, rows): an SF Symbol in a
+/// continuous rounded square. At rest it is a quiet grey tile; when on, it fills with
+/// the accent and the glyph turns white and filled.
+struct IconTile: View {
+    let symbol: String
+    var on = false
+    var size: CGFloat = 30
+    /// Fill when on; the accent unless the tile marks a warning or an error.
+    var tone: Color = DS.accentSolid
+    var body: some View {
+        Color.clear
+            .wellSurface(on ? tone : DS.wellStrong, in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+            .overlay {
+                Image(systemName: symbol)
+                    .symbolVariant(on ? .fill : .none)
+                    .font(.system(size: size * 0.5, weight: .medium))
+                    .foregroundStyle(on ? Color.white : DS.ink2)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .frame(width: size, height: size)
+            .animation(DS.spring, value: on)
+            // Decorative: the label next to it already says what it is.
+            .accessibilityHidden(true)
+    }
+}
+
+
+/// Toolbar capsule with a status dot, for the System Proxy / Enhanced Mode buttons.
+struct TogglePill: View {
+    let title: String
+    var icon = "circle"
+    let on: Bool
+    /// On, but not doing its job (e.g. system proxy set while the core is stopped).
+    var warning = false
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        let tone: Color = warning ? DS.warn : on ? DS.ok : DS.ink2
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+                    .symbolEffect(.bounce, value: on)
+                Text(title).font(DS.smallStrong)
+                Circle().fill(on || warning ? tone : DS.ink3.opacity(0.5)).frame(width: 6, height: 6).frame(width: 10, height: 10)
+            }
+            .foregroundStyle(on || warning ? tone : DS.ink)
+            .padding(.horizontal, 10).frame(height: DS.compactControlHeight)
+            .background(on || warning ? tone.opacity(hovering ? 0.18 : 0.12) : Color.primary.opacity(hovering ? 0.08 : 0.05),
+                        in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+                .strokeBorder(on || warning ? tone.opacity(0.35) : DS.stroke.opacity(0.6), lineWidth: 0.5))
+            .opacity(enabled ? 1 : 0.5)
+            .contentShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+            .animation(DS.spring, value: on)
+            .animation(.easeOut(duration: 0.15), value: hovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+struct EnhancedModePill: View {
+    @EnvironmentObject var core: Core
+    var body: some View {
+        TogglePill(title: "增强模式", icon: "shield.lefthalf.filled", on: core.displayedEnhancedModeOn) {
+            core.requestEnhancedMode(!core.displayedEnhancedModeOn)
+        }
+        .disabled(!core.canRequestTakeover)
+        .help("增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）")
+    }
+}
+
+struct StatusFooter: View {
+    @EnvironmentObject var core: Core
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 26, height: 26)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    Text("Sluice").font(DS.labelStrong).lineLimit(1)
+                    if core.displayedEnhancedModeOn {
+                        Image(systemName: "shield.lefthalf.filled").font(DS.caption).foregroundStyle(DS.accent)
+                            .help("增强模式").accessibilityLabel("增强模式")
+                    }
+                }
+                HStack(spacing: 4) {
+                    StatusDot(state: core.displayedCoreState)
+                    Text(core.displayedCoreState.label).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
+                }.fixedSize(horizontal: true, vertical: false)
+            }.frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 12)
+        .wellSurface(DS.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+    }
+}
+
+struct SystemProxyButton: View {
+    @EnvironmentObject var core: Core
+    var body: some View {
+        Button { core.setSystemProxy(!core.displayedSystemProxyOn) } label: {
+            Label(core.displayedSystemProxyOn ? "关闭代理" : "开启系统代理", systemImage: core.displayedSystemProxyOn ? "power" : "network")
+        }
+        .disabled(!core.canRequestTakeover)
+        .help(core.displayedSystemProxyOn ? "关闭系统代理" : "开启系统代理，自动启动代理服务")
+    }
+}
+
+struct AnyButtonStyle: ButtonStyle {
+    private let make: (Configuration) -> AnyView
+    init<S: ButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
+    func makeBody(configuration: Configuration) -> some View { make(configuration) }
+}
+
+struct AnyLabelStyle: LabelStyle {
+    private let make: (Configuration) -> AnyView
+    init<S: LabelStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
+    func makeBody(configuration: Configuration) -> some View { make(configuration) }
+}
+
+
+func latencyStyle(_ latency: Int?) -> (String, Color) {
+    let color: Color
+    switch LatencyClassification(milliseconds: latency) {
+    case .untested: color = DS.ink3
+    case .good: color = DS.ok
+    case .ok: color = DS.warn
+    case .slow, .timeout: color = DS.fail
+    }
+    return (latencyText(latency), color)
+}
+
+/// Latency as quiet text: a small dot and the figure in the state colour, no fill.
+/// Untested reads as a faint dash so a grid of untested nodes stays calm.
+struct LatencyBadge: View {
+    let latency: Int?
+    var testing = false
+    var body: some View {
+        let (text, color) = latencyStyle(latency)
+        let untested = latency == nil
+        HStack(spacing: 5) {
+            if !untested { Circle().fill(color).frame(width: 5, height: 5) }
+            Text(untested ? "—" : text).font(DS.caption.monospacedDigit())
+                .foregroundStyle(untested ? DS.ink3.opacity(0.7) : color)
+                .contentTransition(.numericText())
+        }
+        .animation(.smooth(duration: 0.4), value: text)
+        .frame(width: 64, alignment: .trailing)
+        .opacity(testing ? 0.5 : 1)
+        .accessibilityLabel(testing ? "\(text)，正在重新测试" : text)
+    }
+}
+
+/// Both panes share the same test state, including progress across pane changes.
+struct TestAllLatencyButton: View {
+    @EnvironmentObject private var core: Core
+
+    var body: some View {
+        Button { core.testAll() } label: {
+            HStack(spacing: 6) {
+                if core.isMeasuringLatency {
+                    ProgressView().controlSize(.small)
+                    Text(core.automaticLatencyTotal > 0 ? "测试中… \(core.automaticLatencyTotal - core.automaticLatencyRemaining)/\(core.automaticLatencyTotal)" : "测试中…")
+                        .monospacedDigit().frame(minWidth: 100, alignment: .trailing)
+                } else {
+                    Label("测试全部", systemImage: "speedometer")
+                }
+            }
+        }
+        .glassButton()
+        .disabled(!core.canTestNodes || core.isMeasuringLatency)
+        .help("测试当前配置的节点延迟，每次最多同时测试 4 个节点")
+    }
+}
+
+
+/// Solid page colour: a quiet off-white in light mode, deep graphite in dark mode.
+/// The window background: the page colour lit by two very soft glows, so glass surfaces
+/// have something to refract and the layers read apart. Static, so it costs nothing to draw.
+struct Backdrop: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        // Always the opaque page; nothing of the desktop shows through.
+        solid.ignoresSafeArea()
+    }
+
+    private var solid: some View {
+        let dark = scheme == .dark
+        return LinearGradient(colors: [DS.page, DS.pageDeep], startPoint: .top, endPoint: .bottom)
+            .overlay {
+                // The faintest trace of the accent at the top, spread across the whole window.
+                GeometryReader { g in
+                    RadialGradient(colors: [DS.accent.opacity(dark ? 0.035 : 0.02), .clear], center: UnitPoint(x: 0.5, y: 0),
+                                   startRadius: 0, endRadius: max(g.size.width, g.size.height))
+                }
+            }
+            .ignoresSafeArea()
+    }
+}
+
+/// Keeps every scroll view in its window on thin overlay scrollers, even with a mouse attached:
+/// the always-visible legacy scroller draws its own grey track down the side of the page.
+final class OverlayScrollerHost: NSView {
+    var vivid = true
+    private var observer: NSObjectProtocol?
+    private var lastWalk: CFTimeInterval = 0
+    private var trailingWalk = false
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
+        guard let window else { return }
+        // Configure the window the moment the view joins it, before it is first drawn, so it never
+        // flashes the system's opaque white background.
+        Self.configure(window, vivid: vivid)
+        observer = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) { [weak self, weak window] _ in
+            MainActor.assumeIsolated {
+                // didUpdate fires on every event; new scroll views only appear with new pages, so
+                // a walk at most every half second is plenty and keeps typing and scrolling light.
+                guard let self, let root = window?.contentView?.superview else { return }
+                let now = CACurrentMediaTime()
+                guard now - self.lastWalk > 0.5 else {
+                    // Skipped: walk once more just after the window settles, so a page that
+                    // appeared in between never shows the legacy scroller.
+                    if !self.trailingWalk {
+                        self.trailingWalk = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self, weak window] in
+                            guard let self else { return }
+                            self.trailingWalk = false
+                            self.lastWalk = CACurrentMediaTime()
+                            if let root = window?.contentView?.superview { Self.apply(root) }
+                        }
+                    }
+                    return
+                }
+                self.lastWalk = now
+                Self.apply(root)
+            }
+        }
+        Self.apply(window.contentView?.superview ?? self)
+    }
+    static func configure(_ window: NSWindow, vivid: Bool) {
+        // A sheet's frame draws the system's opaque sheet frost under its content; hide it so
+        // the sheet's own glass (see SheetSurface) is what shows.
+        if vivid, window.isSheet, let frame = window.contentView?.superview {
+            for case let effect as NSVisualEffectView in frame.subviews { effect.isHidden = true }
+        }
+        if window.isOpaque == vivid { window.isOpaque = !vivid }
+        let background: NSColor = vivid ? .clear : .windowBackgroundColor
+        if window.backgroundColor != background { window.backgroundColor = background }
+    }
+    private static func apply(_ view: NSView) {
+        if let scroll = view as? NSScrollView, scroll.scrollerStyle != .overlay {
+            // Switching the scroller style relays out the clip view; keep the reading position.
+            let origin = scroll.contentView.bounds.origin
+            scroll.scrollerStyle = .overlay
+            scroll.autohidesScrollers = true
+            scroll.contentView.scroll(to: origin)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        for child in view.subviews { apply(child) }
+    }
+    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+}
+
+/// Makes the hosting window transparent for the vivid glass style, opaque otherwise.
+struct WindowGlass: NSViewRepresentable {
+    var vivid: Bool
+    func makeNSView(context: Context) -> OverlayScrollerHost {
+        let host = OverlayScrollerHost(); host.vivid = vivid; return host
+    }
+    func updateNSView(_ view: OverlayScrollerHost, context: Context) {
+        view.vivid = vivid
+        if let window = view.window { OverlayScrollerHost.configure(window, vivid: vivid) }
+    }
+}
+
+
+
+
+
+extension View {
+    /// A page's scroll area fades out over its top few points, so content scrolling up under
+    /// the page header melts away instead of stopping on a hard line.
+    func fadeScrollTop(_ height: CGFloat = 18) -> some View { modifier(FadeScrollTop(height: height)) }
+}
+
+struct FadeScrollTop: ViewModifier {
+    let height: CGFloat
+    /// Only once the content has moved up: at rest the first row is never covered.
+    @State private var scrolled = false
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            content
+                .mask {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.black.opacity(scrolled ? 0 : 1), .black], startPoint: .top, endPoint: .bottom)
+                            .frame(height: height)
+                        Color.black
+                    }
+                }
+                .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 4 } action: { _, now in
+                    withAnimation(.easeOut(duration: 0.15)) { scrolled = now }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+
+
+
+/// A search field shaped like the other glass controls.
+struct SearchField: View {
+    @FocusState private var focused: Bool
+    let prompt: String
+    @Binding var text: String
+    /// Fixed width; nil fills the available width.
+    var width: CGFloat? = 240
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(DS.ink2)
+            ZStack(alignment: .leading) {
+                if text.isEmpty { Text(prompt).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail).allowsHitTesting(false) }
+                TextField("", text: $text).textFieldStyle(.plain)
+                    .focused($focused).accessibilityLabel(L(prompt))
+                    .onExitCommand { text = ""; focused = false }
+            }
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }
+                    .buttonStyle(.plain).accessibilityLabel("清除搜索")
+            }
+        }
+        .background {
+            Button("") { focused = true }.keyboardShortcut("f").hidden().accessibilityHidden(true)
+        }
+        .font(DS.label)
+        .padding(.horizontal, 12)
+        .frame(width: width, height: DS.controlHeight)
+        .frame(maxWidth: width == nil ? .infinity : nil)
+        .liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+        // While it filters, a ring says the list is narrowed.
+        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+            .strokeBorder(!text.isEmpty ? DS.accent.opacity(0.7) : focused ? DS.accent.opacity(0.45) : Color.clear, lineWidth: 1.5))
+        .animation(DS.spring, value: text.isEmpty)
+        .animation(.easeOut(duration: 0.18), value: focused)
+    }
+}
+
+/// Segmented control: a Liquid Glass track whose selected segment is a tinted glass
+/// thumb that slides between options.
+struct GlassSegmented<T: Hashable>: View {
+    let options: [(T, String, String?)]
+    @Binding var selection: T
+    @Namespace private var ns
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.0) { value, title, icon in
+                let on = value == selection
+                Button { withAnimation(DS.spring) { selection = value } } label: {
+                    HStack(spacing: 5) {
+                        if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
+                        Text(title)
+                    }
+                    .font((on ? DS.smallStrong : DS.small))
+                    .foregroundStyle(on ? DS.accent : DS.ink)
+                    .frame(maxWidth: .infinity).frame(height: DS.controlHeight - 4)
+                    .background {
+                        if on {
+                            Color.clear.wellSurface(DS.surface, in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
+                                .shadow(color: .black.opacity(0.08), radius: 1.5, y: 0.5)
+                                .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
+                                .matchedGeometryEffect(id: "thumb", in: ns)
+                        }
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
+                }
+                .buttonStyle(PressableStyle())
+            }
+        }
+        .padding(2)
+        .wellSurface(DS.wellStrong, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+        .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+    }
+}
+
+extension View {
+    /// Header above the pane's content; content scrolls under nothing, so headers stay crisp on glass.
+    func paneHeader<H: View>(@ViewBuilder _ header: () -> H) -> some View {
+        VStack(spacing: 0) { header(); self }.alignPageScrollContent()
+    }
+
+    /// Content surface. On macOS 26 a Liquid Glass card over a light surface tint, so text keeps
+    /// its contrast; before that a crisp card with a hairline and a soft shadow. `material: false`
+    /// keeps the plain card for long scrolling tables, where live glass would cost frames.
+    func glass(radius: CGFloat = DS.radius, highlighted: Bool = false, material: Bool = true) -> some View {
+        modifier(CardSurface(radius: radius, highlighted: highlighted, material: material))
+    }
+
+    /// Liquid Glass for the control layer (macOS 26+), frosted material before that.
+    @ViewBuilder
+    func liquidGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
+        if #available(macOS 26, *) {
+            glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        } else {
+            background(.regularMaterial, in: shape)
+        }
+    }
+
+    /// Liquid Glass behind a control that already draws its own fill (macOS 26); nothing before.
+    /// The fill stays underneath, so the control keeps its colour and contrast while the glass
+    /// adds the refraction, highlight and press response.
+    @ViewBuilder
+    func glassSurface<S: Shape>(_ shape: S, tint: Color? = nil, interactive: Bool = false, enabled: Bool = true, clear: Bool = false) -> some View {
+        if #available(macOS 26, *), enabled {
+            // `clear` is the see-through variant, for surfaces on the glass window itself.
+            let kind = clear ? Glass.clear : Glass.regular
+            let base = tint.map { kind.tint($0) } ?? kind
+            glassEffect(interactive ? base.interactive() : base, in: shape)
+        } else {
+            self
+        }
+    }
+
+    /// Apple's clear Liquid Glass tinted with `tint` (a plain fill before macOS 26).
+    func solidSurface<S: Shape>(_ shape: S, tint: Color, interactive: Bool = false) -> some View {
+        modifier(SolidSurface(shape: shape, tint: tint, interactive: interactive))
+    }
+
+    /// A solid surface (panel, thumb, bar) whose fill follows the glass slider.
+    func surfaceFill<S: Shape>(_ color: Color, in shape: S) -> some View {
+        modifier(SurfaceFill(color: color, shape: shape))
+    }
+    /// A rectangular fill inside a rounded card (table headers, panels). Plain colour on the
+    /// slider's curve rather than glass: glass renders outside its parent's clip, so it would
+    /// poke square corners out of the card it sits in.
+    func surfaceFill(_ color: Color) -> some View {
+        modifier(PlainFill(color: color))
+    }
+
+    /// A well, tile or selection fill that follows the glass slider.
+    func wellSurface<S: Shape>(_ fill: Color, in shape: S) -> some View {
+        modifier(WellSurface(fill: fill, shape: shape))
+    }
+
+    /// Glass push button; `prominent` tints it with the accent colour.
+    @ViewBuilder
+    func glassButton(prominent: Bool = false) -> some View {
+        if #available(macOS 26, *) {
+            if prominent { buttonStyle(PrimaryCapsuleStyle()) } else { buttonStyle(SecondaryCapsuleStyle()) }
+        } else {
+            if prominent { buttonStyle(PrimaryCapsuleStyle()) } else { buttonStyle(SecondaryCapsuleStyle()) }
+        }
+    }
+
+    /// A glass container for tables, lists and editors, inset by the gutter.
+    func glassPanel() -> some View {
+        scrollContentBackground(.hidden)
+            .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+            .glass(material: false)
+            .entrance(0)
+            .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
+    }
+}
+
+
+
+
+
+
+/// Big pane title with optional trailing controls, at the top of every pane.
+struct PaneHeader<Trailing: View>: View {
+    let title: String
+    var subtitle: String?
+    var compact = false
+    @ViewBuilder var trailing: Trailing
+    var body: some View {
+        if compact {
+            HStack(spacing: 12) {
+                Text(title).font(DS.labelStrong)
+                if let subtitle { Text(subtitle).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1) }
+                Spacer(minLength: 8)
+                HStack(spacing: 8) { trailing }.glassButton()
+            }.padding(.horizontal, 14).padding(.vertical, 10)
+        } else {
+            // The title and subtitle sit in the window toolbar, beside the sidebar button; the
+            // page keeps only its actions, as its first row.
+            Group {
+                if Trailing.self != EmptyView.self {
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        HStack(spacing: 8) { trailing }.glassButton().fixedSize()
+                    }
+                    .padding(.horizontal, DS.gutter).padding(.top, 14).padding(.bottom, 14)
+                    .alignedWithPageScroll()
+                } else {
+                    Color.clear.frame(height: 10)
+                }
+            }
+            // The window keeps the title for Mission Control and the Window menu; the toolbar
+            // shows it at 20 pt, the subtitle beside it on the same line.
+            .navigationTitle(L(title))
+            .toolbar {
+                if #available(macOS 26, *) {
+                    ToolbarItem(placement: .navigation) { toolbarTitle }.sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .navigation) { toolbarTitle }
+                }
+            }
+        }
+    }
+
+    private var toolbarTitle: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(L(title)).font(.system(size: 18, weight: .semibold)).foregroundStyle(DS.ink)
+                .lineLimit(1).fixedSize()
+            if let subtitle, !subtitle.isEmpty {
+                // Always shown; it gives way (truncates) before the title when space runs short.
+                Text(subtitle).font(DS.small).monospacedDigit().foregroundStyle(DS.ink2)
+                    .lineLimit(1).truncationMode(.tail)
+            }
+        }
+        // Lines up with the page content below (the gutter), not with the sidebar's edge.
+        .padding(.leading, 24)
+    }
+
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(DS.title).tracking(-0.3)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle).font(DS.small).monospacedDigit().foregroundStyle(DS.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+        }
+    }
+}
+
+extension PaneHeader where Trailing == EmptyView {
+    init(title: String, subtitle: String? = nil, compact: Bool = false) { self.init(title: title, subtitle: subtitle, compact: compact) { EmptyView() } }
+}
+
+/// Rounded card on the pane background.
+struct CardModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(DS.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .glass()
+    }
+}
+
+extension View {
+    func card() -> some View { modifier(CardModifier()) }
+}
+
+/// A page fades and rises a few points into place when it opens.
+struct PaneAppear: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+    func body(content: Content) -> some View {
+        // A page fades in; its cards add the only movement (Entrance).
+        content
+            .opacity(shown || reduceMotion ? 1 : 0)
+            .onAppear { withAnimation(.easeOut(duration: 0.18)) { shown = true } }
+    }
+}
+
+/// Content rises into place when a pane opens, each piece a beat after the last.
+struct Entrance: ViewModifier {
+    let index: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown || reduceMotion ? 1 : 0)
+            .offset(y: shown || reduceMotion ? 0 : 6)
+            .onAppear { withAnimation(DS.entrance.delay(Double(min(index, 6)) * 0.035)) { shown = true } }
+    }
+}
+
+extension View {
+    func entrance(_ index: Int) -> some View { modifier(Entrance(index: index)) }
+}
+
+
+/// Card caption with a tinted symbol, e.g. "↑ 上传".
+struct CardTitle: View {
+    let text: String
+    let icon: String
+    var body: some View {
+        Label {
+            Text(text).font(DS.heading).foregroundStyle(DS.ink2)
+        } icon: {
+            Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
+        }
+        .labelStyle(BadgeLabelStyle())
+    }
+}
+
+struct BadgeLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 7) { configuration.icon; configuration.title }
+    }
+}
+
+/// Section heading in the System Settings manner: small, secondary, above a group of cards.
+struct SectionTitle: View {
+    let text: String
+    var color: Color = .secondary
+    var body: some View {
+        Text(text).font(DS.heading).monospacedDigit().foregroundStyle(DS.ink2)
+            .padding(.top, 8).padding(.bottom, 2).padding(.leading, 1)
+    }
+}
+
+/// A figure with its unit set right after it ("9.3 MB/s"). The pair reserves `width`
+/// so neighbours don't shift as digits change, but the unit always hugs the number.
+struct BigNumber: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let value: String
+    var unit: String = ""
+    var width: CGFloat = 120
+    var size: CGFloat = 24
+    var body: some View {
+        // Figure and unit stay within a 3:2 size ratio so the unit reads as part of the value.
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            AnimatedMetricNumber(value: Double(value) ?? 0, decimals: value.split(separator: ".", omittingEmptySubsequences: false).dropFirst().first?.count ?? 0)
+                .id(unit).font(DS.figure(size)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.65)
+            if !unit.isEmpty {
+                Text(unit).font(DS.labelStrong).foregroundStyle(DS.ink2).fixedSize()
+            }
+        }
+        .frame(width: width, alignment: .leading)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.65), value: value)
+    }
+}
+
+/// The displayed number interpolates between samples. A unit change starts a new
+/// number view, so KB and MB are never interpolated as if they were the same unit.
+struct AnimatedMetricNumber: View, Animatable {
+    var value: Double
+    var decimals = 0
+    var animatableData: Double {
+        get { value }
+        set { value = newValue }
+    }
+    var body: some View {
+        Text(String(format: "%.*f", max(0, min(decimals, 2)), value.isFinite ? max(0, value) : 0))
+    }
+}
+
+/// "12.3 KB/s" split into number and unit for big displays.
+func splitRate(_ bytes: Double) -> (String, String) {
+    let s = formatBytes(bytes)
+    let parts = s.split(separator: " ")
+    return (String(parts.first ?? ""), parts.count > 1 ? "\(parts[1])/s" : "KB/s")
+}
+
+func splitBytes(_ bytes: Double) -> (String, String) {
+    let parts = formatBytes(bytes).split(separator: " ")
+    return (String(parts.first ?? ""), parts.count > 1 ? String(parts[1]) : "KB")
+}
+
+// MARK: activity
+
+extension String {
+    func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
+}
+
+// MARK: overview
+
+/// A pane whose width the user drags from its leading or trailing edge; the width is
+/// remembered per `key`. Double-click the handle to restore the default.
+struct ResizablePane<Content: View>: View {
+    let key: String
+    let defaultWidth: CGFloat
+    let range: ClosedRange<CGFloat>
+    /// The edge the handle sits on, i.e. the side facing the neighbouring pane.
+    var edge: HorizontalEdge = .leading
+    @ViewBuilder var content: Content
+    @AppStorage private var stored: Double
+    @State private var dragStart: CGFloat?
+    @State private var hovering = false
+
+    init(key: String, defaultWidth: CGFloat, range: ClosedRange<CGFloat>, edge: HorizontalEdge = .leading, @ViewBuilder content: () -> Content) {
+        self.key = key; self.defaultWidth = defaultWidth; self.range = range; self.edge = edge
+        self.content = content()
+        _stored = AppStorage(wrappedValue: Double(defaultWidth), "pane.width.\(key)")
+    }
+
+    var body: some View {
+        let width = min(max(CGFloat(stored), range.lowerBound), range.upperBound)
+        content
+            .frame(width: width)
+            .overlay(alignment: edge == .leading ? .leading : .trailing) {
+                Color.clear.frame(width: 10)
+                    .contentShape(Rectangle())
+                    .overlay {
+                        Capsule().fill(DS.accent.opacity(hovering || dragStart != nil ? 0.55 : 0))
+                            .frame(width: 3).padding(.vertical, 24)
+                    }
+                    // Centred in the gap between this pane and its neighbour.
+                    .offset(x: edge == .leading ? -DS.gap / 2 - 5 : DS.gap / 2 + 5)
+                    .onHover { inside in
+                        hovering = inside
+                        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                    }
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { value in
+                            let start = dragStart ?? width
+                            if dragStart == nil { dragStart = width }
+                            let delta = edge == .leading ? -value.translation.width : value.translation.width
+                            stored = Double(min(max(start + delta, range.lowerBound), range.upperBound))
+                        }
+                        .onEnded { _ in dragStart = nil })
+                    .onTapGesture(count: 2) { withAnimation(DS.spring) { stored = Double(defaultWidth) } }
+                    .help(L("拖动调整宽度，双击恢复默认"))
+            }
+    }
+}
+
+extension View {
+    /// The system draws no title in the toolbar (macOS 15+); pages draw their own.
+    @ViewBuilder func hidingSystemToolbarTitle() -> some View {
+        if #available(macOS 15, *) { toolbar(removing: .title) } else { self }
+    }
+}
