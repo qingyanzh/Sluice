@@ -114,7 +114,6 @@ enum DS {
     /// supporting text. Views choose a role instead of overriding its weight.
     static let title = Font.system(size: 22, weight: .semibold)
     /// The page title in the window toolbar.
-    static let toolbarTitle = Font.system(size: 18, weight: .semibold)
     static let sheetTitle = Font.system(size: 18, weight: .semibold)
     static let display = Font.system(size: 20, weight: .semibold)
     static let heading = Font.system(size: 15, weight: .semibold)
