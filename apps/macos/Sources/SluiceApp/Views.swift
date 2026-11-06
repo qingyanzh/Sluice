@@ -232,7 +232,6 @@ struct MainView: View {
     @State private var chromeInset: CGFloat = 0
     @State private var nodesIntent: NodesIntent?
     @AppStorage("appearance") private var appearance = Appearance.system
-    @AppStorage(GlassAmount.key) private var glassAmount = GlassAmount.standard
 
     /// System Proxy and Enhanced Mode, in their own glass pill group.
     private var topPills: some View {
@@ -347,8 +346,7 @@ struct MainView: View {
         .tint(DS.accent)
         .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
         .frame(minWidth: 900, minHeight: 640)
-        .background(WindowGlass(vivid: true))
-        .environment(\.glassAmount, glassAmount)
+        .background(WindowGlass(vivid: false))
         .onAppear {
             if let requested = core.requestedPane {
                 pane = requested
@@ -788,15 +786,9 @@ enum DS {
 /// have something to refract and the layers read apart. Static, so it costs nothing to draw.
 struct Backdrop: View {
     @Environment(\.colorScheme) private var scheme
-    @AppStorage(GlassAmount.key) private var amount = GlassAmount.standard
     var body: some View {
-        // The desktop under the window's blur, under a wash of the page: opaque at 0; at 1 the
-        // wash is gone and the blur is half strength, so the desktop shows clearly.
-        ZStack {
-            BehindWindowBlur().opacity(GlassAmount.windowBlur(amount))
-            solid.opacity(GlassAmount.windowWash(amount))
-        }
-        .ignoresSafeArea()
+        // Always the opaque page; nothing of the desktop shows through.
+        solid.ignoresSafeArea()
     }
 
     private var solid: some View {
@@ -1389,7 +1381,6 @@ struct OverviewView: View {
                     }.entrance(2).id(SettingsSection.general)
                     SettingsGroup(title: "外观与语言") {
                         AppearanceCard()
-                        GlassStyleCard()
                         LanguageCard()
                     }.entrance(3).id(SettingsSection.appearance)
                     SettingsGroup(title: "应用入口") {
@@ -1449,9 +1440,10 @@ extension OverviewView {
 ///   0  flat — cards are the page colour, no rim, no shadow; the window is opaque.
 ///   1  glass — the window is clear frosted glass over the desktop, and cards and every other
 ///      component are transparent Liquid Glass on it.
+/// The surfaces' design constants. The window is always opaque; Liquid Glass comes only from
+/// the system's own rendering of glass controls, never from an adjustable transparency.
 enum GlassAmount {
-    static let key = "glassAmount"
-    static let standard = 0.5
+    static let standard = 0.0
 
     /// Every surface's tint over its glass, and the page colour over the desktop: both run
     /// from solid at 0 to a thin veil at 1 along the same straight line, so the whole window
@@ -1565,26 +1557,6 @@ private struct WellSurface<S: Shape>: ViewModifier {
 }
 
 /// Glass strength: a slider from calm to the window itself turning to glass.
-struct GlassStyleCard: View {
-    @AppStorage(GlassAmount.key) private var amount = GlassAmount.standard
-    var body: some View {
-        SettingsRow(icon: "drop.circle", title: "玻璃效果",
-                    detail: amount >= 0.67 ? "窗口和卡片都是透明玻璃，透出桌面" : amount >= 0.34 ? "卡片和控件呈半透明玻璃质感" : "卡片与背景融为一体，最清晰") {
-            HStack(spacing: 10) {
-                Image(systemName: "square.fill").font(.system(size: 11)).foregroundStyle(DS.ink3)
-                Slider(value: $amount, in: 0...1)
-                    .frame(width: 180)
-                    .tint(DS.accent)
-                Image(systemName: "drop.halffull").font(.system(size: 13)).foregroundStyle(DS.accent)
-                Text(L(GlassAmount.label(amount))).font(DS.smallStrong).foregroundStyle(DS.ink2)
-                    .frame(width: 34, alignment: .leading)
-                    .contentTransition(.opacity)
-                    .animation(.easeOut(duration: 0.15), value: GlassAmount.label(amount))
-            }
-            .frame(width: 260)
-        }
-    }
-}
 
 /// A new version found in the background, said once at the top of the window: glass pill,
 /// a button to see what's new, and a close button that hides it until the next version.
