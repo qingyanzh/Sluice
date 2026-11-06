@@ -1243,7 +1243,7 @@ impl Router {
     /// Only reachable automatic groups probe in the background. A newly selected
     /// group is checked on the next tick instead of waiting a full probe interval.
     pub fn spawn_health_checks(self: &Arc<Self>) {
-        if self.groups.iter().any(|g| matches!(g.kind, GroupKind::Subnet { .. })) {
+        if self.watches_network() {
             let weak = Arc::downgrade(self);
             tokio::spawn(async move {
                 loop {
@@ -1278,12 +1278,17 @@ impl Router {
         });
     }
 
+    /// `subnet` groups and `[Network DNS]` both follow the outgoing network.
+    fn watches_network(&self) -> bool {
+        self.groups.iter().any(|g| matches!(g.kind, GroupKind::Subnet { .. })) || crate::dns::resolver().follows_network()
+    }
+
     pub async fn refresh_network_environment(&self) { self.update_network_environment(true).await; }
 
     async fn update_network_environment(&self, force: bool) {
         let _singleflight = self.network_refresh.lock().await;
         if !force && self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { return; }
-        if !self.groups.iter().any(|g| matches!(g.kind, GroupKind::Subnet { .. })) { self.network_initialized.store(true, std::sync::atomic::Ordering::Release); return; }
+        if !self.watches_network() { self.network_initialized.store(true, std::sync::atomic::Ordering::Release); return; }
         if let Ok(network) = tokio::task::spawn_blocking(crate::policy::NetworkEnvironment::capture).await { self.set_network_environment(network); }
     }
 
@@ -1294,6 +1299,7 @@ impl Router {
             info!("outgoing network environment changed on {}", environment.interface);
             *network = environment;
         }
+        crate::dns::set_network(&network);
         self.network_initialized.store(true, std::sync::atomic::Ordering::Release);
     }
 

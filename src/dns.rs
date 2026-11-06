@@ -722,6 +722,17 @@ pub struct Resolver {
     follow_outbound: bool,
     /// `hijack-dns`: (address or any, port).
     hijack: Vec<(Option<IpAddr>, u16)>,
+    /// `[Network DNS]`, in order; the first entry matching the current network replaces
+    /// `dns-server` / `encrypted-dns-server`.
+    networks: Vec<NetworkDns>,
+    /// Index into `networks` of the entry for the current network.
+    network: RwLock<Option<usize>>,
+}
+
+struct NetworkDns {
+    condition: String,
+    plain: Vec<Arc<Upstream>>,
+    encrypted: Vec<Arc<Upstream>>,
 }
 
 fn parse_hijack(s: &str) -> Result<(Option<IpAddr>, u16)> {
@@ -743,6 +754,13 @@ impl Resolver {
         if let Some(u) = encrypted.iter().find(|u| !u.server.is_encrypted()) {
             bail!("encrypted-dns-server {} is not https://, tls:// or quic://", u.server);
         }
+        let mut networks = Vec::new();
+        for (condition, list) in &cfg.network_dns {
+            let list: Vec<String> = list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            let (encrypted, plain): (Vec<_>, Vec<_>) = servers(&list).with_context(|| format!("[Network DNS] {condition}"))?
+                .into_iter().partition(|u| u.server.is_encrypted());
+            networks.push(NetworkDns { condition: condition.clone(), plain, encrypted });
+        }
         let hosts = Hosts::parse(&cfg.hosts)?;
         let mut per_domain = HashMap::new();
         for v in hosts.exact.values().chain(hosts.patterns.iter().map(|(_, v)| v)) {
@@ -761,7 +779,26 @@ impl Resolver {
             per_domain,
             follow_outbound: g.encrypted_dns_follow_outbound_mode,
             hijack: g.hijack_dns.iter().map(|s| parse_hijack(s)).collect::<Result<_>>()?,
+            networks,
+            network: RwLock::new(None),
         })
+    }
+
+    /// Whether `[Network DNS]` is configured, so the network needs watching.
+    pub fn follows_network(&self) -> bool { !self.networks.is_empty() }
+
+    /// Picks the `[Network DNS]` entry for `env`. Returns true when that changed.
+    pub fn apply_network(&self, env: &crate::policy::NetworkEnvironment) -> bool {
+        let next = self.networks.iter().position(|n| env.matches(&n.condition));
+        let mut current = self.network.write().unwrap();
+        if *current == next { return false; }
+        *current = next;
+        true
+    }
+
+    /// The `[Network DNS]` condition in effect, if any.
+    pub fn network_condition(&self) -> Option<String> {
+        (*self.network.read().unwrap()).map(|i| self.networks[i].condition.clone())
     }
 
     fn always_real(&self, name: &str) -> bool {
@@ -779,18 +816,28 @@ impl Resolver {
             per_domain: HashMap::new(),
             follow_outbound: false,
             hijack: Vec::new(),
+            networks: Vec::new(),
+            network: RwLock::new(None),
         }
     }
 
     /// Whether anything is configured beyond the system resolver.
     fn is_configured(&self) -> bool {
-        !self.ipv6 || !self.plain.is_empty() || !self.encrypted.is_empty() || !self.hosts.is_empty()
+        !self.ipv6 || !self.plain.is_empty() || !self.encrypted.is_empty() || !self.hosts.is_empty() || !self.networks.is_empty()
     }
 
     /// The servers for a query about `name`, and whether they came from `[Host]`.
     fn upstreams_for(&self, name: &str) -> Vec<Arc<Upstream>> {
         if let Some(HostValue::Server(list)) = self.hosts.lookup(name) {
             return list.iter().filter_map(|s| self.per_domain.get(&s.to_string()).cloned()).collect();
+        }
+        if let Some(network) = (*self.network.read().unwrap()).map(|i| &self.networks[i]) {
+            if !network.encrypted.is_empty() && !bootstrapping() {
+                return network.encrypted.clone();
+            }
+            if !network.plain.is_empty() {
+                return network.plain.clone();
+            }
         }
         if !self.encrypted.is_empty() && !bootstrapping() {
             return self.encrypted.clone();
@@ -911,10 +958,28 @@ async fn ask(up: Arc<Upstream>, wire: Arc<[u8]>, follow: bool) -> Result<Vec<u8>
 static RESOLVER: RwLock<Option<Arc<Resolver>>> = RwLock::new(None);
 static ROUTER: RwLock<Option<std::sync::Weak<RouterHandle>>> = RwLock::new(None);
 
+/// The last network seen, so a reloaded resolver starts on the right `[Network DNS]` entry.
+static NETWORK: RwLock<Option<crate::policy::NetworkEnvironment>> = RwLock::new(None);
+
 /// Makes `r` the active resolver; the cache is flushed since upstreams may have changed.
 pub fn install(r: Resolver) {
+    if let Some(env) = NETWORK.read().unwrap().as_ref() { r.apply_network(env); }
     *RESOLVER.write().unwrap() = Some(Arc::new(r));
     flush_cache();
+}
+
+/// Tells the resolver the current network. Answers from the previous network's servers
+/// are flushed when that changes which servers are used.
+pub fn set_network(env: &crate::policy::NetworkEnvironment) {
+    *NETWORK.write().unwrap() = Some(env.clone());
+    let r = resolver();
+    if r.apply_network(env) {
+        let flushed = flush_cache();
+        match r.network_condition() {
+            Some(condition) => log::info!("DNS now uses [Network DNS] {condition}; {flushed} cached answers flushed"),
+            None => log::info!("DNS back to the [General] servers; {flushed} cached answers flushed"),
+        }
+    }
 }
 
 /// Gives the resolver the router, for `encrypted-dns-follow-outbound-mode`.
@@ -1110,5 +1175,57 @@ mod tests {
         let r = Resolver::new(&cfg).unwrap();
         assert_eq!(r.lookup_v4("Static.Test").await.unwrap(), vec![v("10.9.8.7")]);
         assert!(r.is_configured());
+    }
+
+    #[test]
+    fn network_dns_follows_the_current_network() {
+        use crate::policy::NetworkEnvironment;
+        let cfg = Config::parse("[General]\ndns-server = 223.5.5.5\n[Network DNS]\nSSID:Home-* = 192.168.1.1, https://1.1.1.1/dns-query\nTYPE:WIRED = 10.0.0.53\nIP-CIDR:10.20.0.0/16 = tls://8.8.8.8\n").unwrap();
+        let r = Resolver::new(&cfg).unwrap();
+        assert!(r.follows_network() && r.is_configured());
+        let names = |r: &Resolver| r.upstreams_for("example.com").iter().map(|u| u.server.to_string()).collect::<Vec<_>>();
+        let general = names(&r);
+
+        // First match wins; encrypted servers are preferred, as in [General].
+        let home = NetworkEnvironment { kind: "WIFI".into(), ssid: Some("Home-5G".into()), ..Default::default() };
+        assert!(r.apply_network(&home));
+        assert_eq!(r.network_condition().as_deref(), Some("SSID:Home-*"));
+        assert_eq!(names(&r).len(), 1);
+        assert!(names(&r)[0].contains("1.1.1.1"));
+        // While an encrypted server's own name is looked up, its network's plain servers answer.
+        let boot = BOOTSTRAP.sync_scope((), || names(&r));
+        assert!(boot.len() == 1 && boot[0].contains("192.168.1.1"), "{boot:?}");
+        assert!(!r.apply_network(&home), "same network, no change");
+
+        let wired = NetworkEnvironment { kind: "WIRED".into(), addresses: vec!["10.20.1.2".parse().unwrap()], ..Default::default() };
+        assert!(r.apply_network(&wired));
+        assert_eq!(r.network_condition().as_deref(), Some("TYPE:WIRED"));
+        assert!(names(&r)[0].contains("10.0.0.53"));
+
+        // No match: back to [General].
+        assert!(r.apply_network(&NetworkEnvironment { kind: "WIFI".into(), ssid: Some("Cafe".into()), ..Default::default() }));
+        assert_eq!(r.network_condition(), None);
+        assert_eq!(names(&r), general);
+        // [Host] servers still win over the network's.
+        let cfg = Config::parse("[Network DNS]\nTYPE:WIRED = 10.0.0.53\n[Host]\n*.lan = server:192.168.1.1\n").unwrap();
+        let r = Resolver::new(&cfg).unwrap();
+        r.apply_network(&wired);
+        assert!(r.upstreams_for("nas.lan")[0].server.to_string().contains("192.168.1.1"));
+    }
+
+    #[test]
+    fn network_dns_rejects_bad_lines() {
+        for (text, reason) in [
+            ("[Network DNS]\nHome = 1.1.1.1\n", "needs a condition"),
+            ("[Network DNS]\nCARRIER:46000 = 1.1.1.1\n", "unsupported subnet condition"),
+            ("[Network DNS]\nROUTER:home = 1.1.1.1\n", "ROUTER requires an IP address"),
+            ("[Network DNS]\nTYPE:WIRED = , \n", "lists no DNS server"),
+            ("[Network DNS]\nTYPE:WIRED\n", "expected `key = value`"),
+        ] {
+            let err = format!("{:#}", Config::parse(text).unwrap_err());
+            assert!(err.contains(reason), "{text:?}: {err}");
+        }
+        let cfg = Config::parse("[Network DNS]\nTYPE:WIRED = not a server!\n").unwrap();
+        assert!(Resolver::new(&cfg).is_err());
     }
 }
