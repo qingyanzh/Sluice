@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct ActiveRequestsView: View {
+    /// Shown first in the control row (the Requests page's 最近 / 活动 switch).
+    var leading: AnyView? = nil
     @EnvironmentObject var core: Core
     @State private var filter = ""
     @State private var selectedApplication: String?
@@ -18,10 +20,10 @@ struct ActiveRequestsView: View {
         let applications = RequestApplicationGroup.group(rows, process: { $0.process })
         VStack(spacing: 12) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { filters; Spacer(minLength: 0); actions }
+                HStack(spacing: 12) { leading; filters; Spacer(minLength: 0); actions }
                 VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) { leading; Spacer(); actions }
                     filters
-                    HStack { Spacer(); actions }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
