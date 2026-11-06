@@ -16,6 +16,16 @@ extension View {
     }
 }
 
+extension View {
+    /// A form sheet that is exactly as tall as its fields and buttons: no empty band under the
+    /// footer. Width stays resizable.
+    @ViewBuilder func fittedSheet(width: CGFloat) -> some View {
+        let content = frame(minWidth: min(width, 480), idealWidth: width, maxWidth: .infinity, alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: true)
+        if #available(macOS 15.0, *) { content.presentationSizing(.fitted) } else { content }
+    }
+}
+
 struct SheetResizeObserver: NSViewRepresentable {
     let minimum: NSSize
     func makeNSView(context: Context) -> ResizeView { ResizeView(minimum: minimum) }

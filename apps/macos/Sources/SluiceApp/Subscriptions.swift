@@ -420,7 +420,7 @@ private struct SubscriptionEditSheet: View {
                 }
             }
         }
-        .padding(28).resizableSheet(width: 600, minHeight: 480, idealHeight: 600).disabled(busy).interactiveDismissDisabled(busy)
+        .padding(28).fittedSheet(width: 600).disabled(busy).interactiveDismissDisabled(busy)
         .onAppear {
             name = source.name
             path = core.configPath
@@ -452,7 +452,7 @@ private struct SubscriptionRenameSheet: View {
                     if error == nil { dismiss() }
                 }
             }
-        }.padding(28).resizableSheet(width: 540, minHeight: 280, idealHeight: 360).disabled(busy).interactiveDismissDisabled(busy)
+        }.padding(28).fittedSheet(width: 540).disabled(busy).interactiveDismissDisabled(busy)
             .onAppear { name = source.name; path = core.configPath }
     }
 }

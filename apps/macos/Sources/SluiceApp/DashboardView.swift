@@ -216,7 +216,7 @@ private struct DashboardRequestsView: View {
             TableColumn("时间", value: \.time).width(min: 65, ideal: 75)
             TableColumn("编号", value: \.number) { Text("\($0.number)").monospacedDigit() }.width(min: 40, ideal: 45)
         }
-        .font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds(.enabled)
+        .font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let row = rows.first(where: { $0.id == id }) {
                 Button("复制目标") { copyText(row.target) }
@@ -281,7 +281,7 @@ private struct DashboardTrafficView: View {
                 TableColumn("策略") { Text(subscriptionNodeLabel($0.name)) }
                 TableColumn("上传") { Text(formatBytes(Double($0.up))).monospacedDigit() }
                 TableColumn("下载") { Text(formatBytes(Double($0.down))).monospacedDigit() }
-            }.font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds(.enabled)
+            }.font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds((core.stats?.policies ?? []).isEmpty ? .disabled : .enabled)
                 .overlay { if core.stats?.policies.isEmpty != false { EmptyState(icon: "tablecells", title: "暂无流量统计", detail: "经过策略的流量会显示在这里") } }.glassPanel()
         }
     }
@@ -306,7 +306,7 @@ private struct DashboardClientsView: View {
                 TableColumn("活动连接") { Text("\($0.count)").monospacedDigit() }
                 TableColumn("上传") { Text(formatBytes(Double($0.up))).monospacedDigit() }
                 TableColumn("下载") { Text(formatBytes(Double($0.down))).monospacedDigit() }
-            }.font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds(.enabled)
+            }.font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds(clients.isEmpty ? .disabled : .enabled)
                 .overlay { if clients.isEmpty { EmptyState(icon: "desktopcomputer", title: "没有活动客户端", detail: "建立连接后会按来源地址显示在这里") } }.glassPanel()
         }
         .onAppear { core.observeActiveConnections(true, source: "dashboard") }
