@@ -1,0 +1,403 @@
+import AppKit
+import Charts
+import ServiceManagement
+import SwiftUI
+
+struct OverviewView: View {
+    @EnvironmentObject var core: Core
+
+
+    /// The group at the top of the viewport; setting it scrolls there.
+    @State private var section: SettingsSection?
+    @State private var atBottom = false
+
+    var body: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.sectionGap) {
+                    SettingsGroup(title: "账户与授权") {
+                        AccountSettingsCard()
+                    }.entrance(0).id(SettingsSection.account)
+                    SettingsGroup(title: "网络接管") {
+                        FeatureCard(icon: "network", title: "系统代理",
+                                    detail: "接管遵循系统代理设置的应用，适合日常使用",
+                                    isOn: Binding(get: { core.displayedSystemProxyOn }, set: { core.setSystemProxy($0) }),
+                                    status: core.pendingTakeover != nil
+                                        ? (core.displayedSystemProxyOn ? "系统代理正在接管" : "未设置为系统代理") : core.systemProxyOn
+                                        ? (core.state == .running ? "系统代理正在接管" : "已开启，内核未运行")
+                                        : (core.otherSystemProxy ?? "未设置为系统代理"),
+                                    statusOn: core.displayedSystemProxyOn && core.displayedCoreState == .running,
+                                    statusTone: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running ? DS.warn : nil)
+                            .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
+                        FeatureCard(icon: "shield.lefthalf.filled", title: "增强模式",
+                                    detail: "同时接管不遵循系统代理的应用，需要管理员授权",
+                                    isOn: Binding(get: { core.displayedEnhancedModeOn }, set: { core.requestEnhancedMode($0) }),
+                                    status: core.displayedEnhancedModeOn ? "增强模式与系统代理已激活" : "未启用",
+                                    statusOn: core.displayedEnhancedModeOn)
+                            .disabled(!core.canRequestTakeover)
+                        HelperSettingsCard()
+                    }.entrance(0).id(SettingsSection.network)
+                    SettingsGroup(title: "代理服务") {
+                        FeatureCard(icon: "server.rack", title: "HTTP & SOCKS5 代理",
+                                    detail: "为其他应用提供本机 HTTP 和 SOCKS5 代理",
+                                    status: [core.summary.httpListen.map { "HTTP :\(SystemProxy.split($0).map { String($0.1) } ?? $0)" },
+                                         core.summary.socksListen.map { "SOCKS5 :\(SystemProxy.split($0).map { String($0.1) } ?? $0)" }]
+                                        .compactMap { $0 }.joined(separator: " · ").ifEmpty("已禁用"),
+                                    statusOn: core.state == .running && (core.summary.httpListen != nil || core.summary.socksListen != nil),
+                                    accessory: AnyView(copyAddressButtons))
+                        FeatureCard(icon: "terminal", title: "控制 API",
+                                    detail: "用于切换策略、读取流量和测试规则",
+                                    status: core.summary.apiPort.map { "127.0.0.1:\($0)" } ?? "未配置（应用需要它）",
+                                    statusOn: core.state == .running && core.summary.apiPort != nil)
+                        SettingsRow(icon: "doc.text", title: "当前配置", detail: core.activeProfileName ?? URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent) {
+                            Button("显示文件") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
+                                .glassButton().help(core.configPath)
+                        }
+                    }.entrance(2).id(SettingsSection.service)
+                    SettingsGroup(title: "通用") {
+                        FeatureCard(icon: "power", title: "打开应用时开启代理",
+                                    detail: "自动开启上次使用的系统代理或增强模式",
+                                    isOn: $core.autoStart,
+                                    status: core.autoStart ? "已启用" : "已禁用", statusOn: core.autoStart)
+                        LoginItemCard()
+                        UpdateSettingsCard()
+                    }.entrance(2).id(SettingsSection.general)
+                    SettingsGroup(title: "外观与语言") {
+                        AppearanceCard()
+                        LanguageCard()
+                    }.entrance(3).id(SettingsSection.appearance)
+                    SettingsGroup(title: "应用入口") {
+                        ApplicationVisibilitySettingsCard()
+                    }.id(SettingsSection.entry)
+                    SettingsGroup(title: "菜单栏") {
+                        MenuBarSettingsCard()
+                    }.entrance(4).id(SettingsSection.menuBar)
+                    SettingsGroup(title: "诊断") {
+                        DiagnosticsSettingsCard()
+                    }.entrance(5).id(SettingsSection.diagnostics)
+                }
+                .scrollTargetLayout()
+                .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
+                .pageScrollContent()
+            }.fadeScrollTop()
+            .scrollPosition(id: $section, anchor: .top)
+            // The last groups are too short to reach the top; at the bottom the jump bar marks
+            // the last one instead of staying on whatever group is still above.
+            .onScrollAtBottomChange { atBottom = $0 }
+            .paneHeader {
+                VStack(alignment: .leading, spacing: 0) {
+                    PaneHeader(title: Pane.overview.title, subtitle: Pane.overview.subtitle)
+                    SettingsJumpBar(current: atBottom ? SettingsSection.allCases.last : section) { target in
+                        withAnimation(.smooth(duration: 0.45)) { section = target }
+                    }
+                    .padding(.horizontal, DS.gutter).padding(.top, 4).padding(.bottom, 12)
+                }
+            }
+            .task {
+                if E2ELaunch.current?.destination == "settings-maintenance" {
+                    try? await Task.sleep(for: .seconds(2))
+                    section = .general
+                }
+            }
+        }
+    }
+}
+
+extension OverviewView {
+    /// Icon buttons that copy the proxy addresses for use in other apps.
+    @ViewBuilder var copyAddressButtons: some View {
+        HStack(spacing: 6) {
+            if let listen = core.summary.httpListen, let (host, port) = SystemProxy.split(listen) {
+                Button { copyText("http://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(port)") } label: {
+                    Label("HTTP", systemImage: "doc.on.doc")
+                }.glassButton().help("复制 HTTP 代理地址")
+            }
+            if let listen = core.summary.socksListen, let (host, port) = SystemProxy.split(listen) {
+                Button { copyText("socks5://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(port)") } label: {
+                    Label("SOCKS5", systemImage: "doc.on.doc")
+                }.glassButton().help("复制 SOCKS5 代理地址")
+            }
+        }
+    }
+}
+
+
+
+
+
+
+/// A new version found in the background, said once at the top of the window: glass pill,
+/// a button to see what's new, and a close button that hides it until the next version.
+struct UpdateAvailableBanner: View {
+    @ObservedObject private var updater = Updater.shared
+    @AppStorage("update.dismissedVersion") private var dismissed = ""
+    var body: some View {
+        if let version = updater.availableVersion, version != dismissed {
+            HStack(spacing: 9) {
+                Image(systemName: "sparkles").foregroundStyle(DS.accent)
+                    .symbolEffect(.bounce, value: version)
+                Text(updater.availableReady ? String(format: L("Sluice %@ 已下载，退出时自动安装"), version) : String(format: L("Sluice %@ 已发布"), version))
+                    .font(DS.smallStrong).foregroundStyle(DS.ink)
+                Button(updater.availableReady ? "立即安装" : "查看更新") { updater.showAvailable() }
+                    .glassButton(prominent: true).controlSize(.small)
+                Button { withAnimation(DS.spring) { dismissed = version } } label: {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.ink3)
+                }
+                .buttonStyle(.plain).help("暂不提示这个版本")
+            }
+            .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 4)
+            .background(DS.accent.opacity(0.08), in: Capsule())
+            .overlay(Capsule().strokeBorder(DS.accent.opacity(0.25), lineWidth: 0.5))
+            .liquidGlass(in: Capsule())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DS.gutter).padding(.top, 8)
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+}
+
+/// The groups of the settings page, in order, for the jump bar.
+enum SettingsSection: String, CaseIterable, Hashable {
+    case account, network, service, general, appearance, entry, menuBar, diagnostics
+    var title: String {
+        switch self {
+        case .account: "账户"
+        case .network: "网络接管"
+        case .service: "代理服务"
+        case .general: "通用"
+        case .appearance: "外观"
+        case .entry: "应用入口"
+        case .menuBar: "菜单栏"
+        case .diagnostics: "诊断"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .account: "person.crop.circle"
+        case .network: "network"
+        case .service: "server.rack"
+        case .general: "gearshape"
+        case .appearance: "paintbrush"
+        case .entry: "dock.rectangle"
+        case .menuBar: "menubar.rectangle"
+        case .diagnostics: "stethoscope"
+        }
+    }
+}
+
+/// Jumps to a settings group and shows which one is on screen. The capsules sit on Liquid
+/// Glass (macOS 26; frosted before); the highlight slides between them.
+struct SettingsJumpBar: View {
+    /// The group currently at the top of the page.
+    var current: SettingsSection?
+    var jump: (SettingsSection) -> Void
+    @Namespace private var highlight
+
+    var body: some View {
+        // Full names when they fit, icons alone (with tooltips) in a narrow window.
+        ViewThatFits(in: .horizontal) {
+            bar(labels: true)
+            bar(labels: false)
+        }
+    }
+
+    private func bar(labels: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(SettingsSection.allCases, id: \.self) { section in
+                let on = (current ?? .account) == section
+                Button { jump(section) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: section.icon).font(.system(size: 11.5, weight: .semibold))
+                        if labels { Text(L(section.title)).lineLimit(1).fixedSize() }
+                    }
+                    .font(on ? DS.smallStrong : DS.small)
+                    .foregroundStyle(on ? DS.accent : DS.ink2)
+                    .padding(.horizontal, labels ? 11 : 9).frame(height: 28)
+                    .background {
+                        if on {
+                            Capsule().fill(DS.accent.opacity(0.12))
+                                .overlay(Capsule().strokeBorder(DS.accent.opacity(0.22), lineWidth: 0.5))
+                                .matchedGeometryEffect(id: "selection", in: highlight)
+                        }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(PressableStyle())
+                .help(L(section.title))
+                .accessibilityLabel(L(section.title))
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .surfaceFill(DS.surface.opacity(0.6), in: Capsule())
+        .liquidGlass(in: Capsule())
+        .animation(DS.spring, value: current)
+        .fixedSize()
+    }
+}
+
+/// One settings row: icon, title and one-line explanation on the left; status, actions and
+/// the switch on the right. Rows sit in a SettingsGroup, like macOS System Settings.
+struct FeatureCard: View {
+    var icon: String = "circle"
+    let title: String
+    let detail: String
+    var isOn: Binding<Bool>?
+    let status: String
+    let statusOn: Bool
+    var statusTone: Color? = nil
+    /// Small actions shown before the switch (e.g. copy buttons).
+    var accessory: AnyView?
+
+    var body: some View {
+        SettingsRow(icon: icon, title: title, detail: detail) {
+            HStack(spacing: 12) {
+                StatusBadge(text: status, tone: statusTone ?? (statusOn ? DS.ok : .secondary))
+                    // Shrinks (and truncates) before the buttons beside it do, so narrow windows
+                    // never push the row's controls off the card.
+                    .frame(minWidth: 60, maxWidth: 210, alignment: .trailing).layoutPriority(-1).help(status)
+                if let accessory { accessory.fixedSize() }
+                if let isOn { Toggle(title, isOn: isOn).toggleStyle(.switch).labelsHidden().tint(DS.accent) }
+            }
+        }
+    }
+}
+
+/// A single alignment system for every settings group. Descriptions wrap on the
+/// left; switches, pickers and actions keep their trailing edge on the right.
+struct SettingsRow<Controls: View>: View {
+    let icon: String
+    let title: String
+    let detail: String
+    @ViewBuilder var controls: Controls
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            IconTile(symbol: icon, size: 30)
+                .scaleEffect(hovering ? 1.06 : 1)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(DS.labelStrong)
+                if !detail.isEmpty {
+                    Text(detail).font(DS.small).foregroundStyle(DS.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }.frame(minWidth: 130, idealWidth: 130, maxWidth: .infinity, alignment: .leading)
+            controls
+        }
+        .padding(.horizontal, DS.cardPadding).padding(.vertical, 16)
+        .frame(minHeight: 80)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        // A quiet hover wash marks the row under the pointer, so it's clear which control
+        // belongs to which explanation.
+        .background {
+            RoundedRectangle(cornerRadius: DS.radius - 4, style: .continuous)
+                .fill(DS.well.opacity(hovering ? 1 : 0))
+                .padding(4)
+        }
+        .onHover { inside in withAnimation(.easeOut(duration: 0.16)) { hovering = inside } }
+    }
+}
+
+/// A titled card of settings rows with hairlines between them.
+struct SettingsGroup<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(DS.heading).foregroundStyle(DS.ink2).padding(.leading, 4)
+            VStack(spacing: 0) {
+                _VariadicView.Tree(DividedRows()) { content }
+            }
+            .glass()
+        }
+    }
+}
+
+private struct DividedRows: _VariadicView_MultiViewRoot {
+    func body(children: _VariadicView.Children) -> some View {
+        let last = children.last?.id
+        ForEach(children) { child in
+            child
+            if child.id != last { Divider().padding(.leading, DS.cardPadding + 40).opacity(0.6) }
+        }
+    }
+}
+
+struct AppearanceCard: View {
+    @AppStorage("appearance") private var appearance = Appearance.system
+    var body: some View {
+        SettingsRow(icon: appearance.icon, title: "外观", detail: "Sluice 窗口使用的颜色模式") {
+            GlassSegmented(options: Appearance.allCases.map { ($0, $0.title, $0.icon) }, selection: $appearance)
+                .frame(width: 260)
+        }
+    }
+}
+
+/// Interface language. Applying it relaunches Sluice so every window and menu switches.
+struct LanguageCard: View {
+    @State private var pending: AppLanguage?
+    private let current = AppLanguage.current
+    var body: some View {
+        SettingsRow(icon: "globe", title: "语言", detail: "界面语言，切换后重新打开 Sluice") {
+            GlassSegmented(options: AppLanguage.allCases.map { ($0, $0.title, nil) },
+                           selection: Binding(get: { pending ?? current }, set: { if $0 != current { pending = $0 } }))
+                .frame(width: 260)
+        }
+        .confirmationDialog("切换语言需要重新打开 Sluice", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+                            titleVisibility: .visible) {
+            Button("立即重新打开") { pending?.apply() }
+            Button("取消", role: .cancel) { pending = nil }
+        } message: { Text("代理会短暂断开；重新打开后，按「打开应用时开启代理」的设置恢复") }
+    }
+}
+
+struct MenuBarSettingsCard: View {
+    @AppStorage("menuBarDisplayMode") private var displayMode = MenuBarDisplayMode.iconAndSpeed
+    @AppStorage("menuBarShowOutboundMode") private var showOutboundMode = true
+    @AppStorage("menuBarDimWhenNotProxying") private var dimWhenNotProxying = true
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SettingsRow(icon: "menubar.rectangle", title: "显示内容", detail: "选择顶部状态栏显示的内容") {
+                Picker("菜单栏显示", selection: $displayMode) {
+                    ForEach(MenuBarDisplayMode.allCases) { Text($0.title).tag($0) }
+                }.labelsHidden().controlSize(.large).flexibleWidth().frame(width: 220)
+            }
+            Divider().padding(.leading, 64)
+            SettingsRow(icon: "arrow.triangle.branch", title: "出站模式", detail: "显示当前的出站模式") {
+                Toggle("显示当前的出站模式", isOn: $showOutboundMode).labelsHidden().toggleStyle(.switch)
+            }
+            Divider().padding(.leading, 64)
+            SettingsRow(icon: "circle.lefthalf.filled", title: "停用时变灰", detail: "未启用系统代理和增强模式时，将图标显示为灰色") {
+                Toggle("未启用系统代理和增强模式时，将图标显示为灰色", isOn: $dimWhenNotProxying)
+                    .labelsHidden().toggleStyle(.switch).disabled(!displayMode.showsIcon)
+            }
+        }.tint(DS.accent)
+    }
+}
+
+/// "Open at login" via SMAppService; only works for the bundled app (dist/Sluice.app).
+struct LoginItemCard: View {
+    @State private var enabled = SMAppService.mainApp.status == .enabled
+    @State private var error: String?
+    var body: some View {
+        FeatureCard(icon: "person.crop.circle", title: "登录时打开",
+                    detail: SMAppService.mainApp.status == .requiresApproval
+                        ? "请在 系统设置 › 通用 › 登录项 中允许 Sluice" : "登录 macOS 时自动打开 Sluice",
+                    isOn: Binding(get: { enabled }, set: set),
+                    status: error ?? (enabled ? "已启用" : "已禁用"), statusOn: enabled,
+                    statusTone: error == nil ? nil : DS.fail)
+    }
+    private func set(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+        enabled = SMAppService.mainApp.status == .enabled
+    }
+}
+
+// MARK: policy

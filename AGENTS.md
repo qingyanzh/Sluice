@@ -1,3 +1,57 @@
 # 工作约定
 
 - 只有用户明确要求打包时，才运行应用包或 DMG 打包脚本。修复代码、合并分支后不要自动打包；正常的构建检查和测试可以执行。
+- 行为变化时同步更新 `README.md` 和 `docs/` 中已有的文档；不要新建按日期或按改动划分的报告。
+- 提交前跑与改动相关的测试（见下文）。界面文案以中文为主，英文放在 `apps/macos/Localization/`。
+
+# 开发说明
+
+## 仓库结构
+
+| 路径 | 内容 |
+| --- | --- |
+| `src/` | Rust 内核（crate `sluice`）：入站、各出站协议、规则与路由、DNS、TUN、MITM、订阅、控制 API。`main.rs` 是命令行入口，`api.rs` 顶部注释列出全部 API 端点，`config.rs` 是配置解析的唯一依据。 |
+| `apps/macos/` | SwiftUI 应用（Swift Package）。`SluiceApp` 是界面，`SluiceHelper` 是特权辅助程序（系统代理、root 内核），`SluiceTunnel` 是 Network Extension，`SluiceHelperShared` 是两者共用的 XPC 协议。 |
+| `server/` | 独立 Rust 项目：账户服务 `sluice-account` 与网关 `sluice-gateway`（许可证、订单、管理后台）。不参与内核构建。 |
+| `website/` | 官网，纯 HTML/CSS/JS，无构建步骤。API 约定见 `website/AUTH.md`。 |
+| `deploy/` | 服务器部署（Docker、Caddy、systemd）与升级手册。 |
+| `scripts/` | 打包、发布、本地检查和 CI 脚本（`scripts/ci/`）。 |
+| `vendor/h3/` | 打过补丁的 h3，补丁说明见 `SLUICE-PATCH.md`。 |
+| `resources/` | 内置 GeoIP 数据库与 Sparkle 公钥，来源和校验值见 `resources/README.md`。 |
+| `docs/` | 用户指南、Helper、发布、测试矩阵、设计语言。 |
+
+## macOS 应用代码分布（`apps/macos/Sources/SluiceApp/`）
+
+- `Core.swift`：应用状态核心（`Core` 类），负责内核进程、Helper、系统代理与增强模式接管、配置切换。接管流程的状态机在 `TakeoverTransition.swift`。
+- `Views.swift`：`Pane` 侧栏枚举、`Sidebar`、`MainView`。各页面分在 `ActivityView`、`RequestsView`、`PolicyBrowserView`、`Subscriptions`、`NodeBrowser`、`RuleView`、`LogsView`、`DNSView`、`ConfigView`、`SettingsViews` 等文件。
+- `Components.swift`：通用控件（状态点、按钮样式、`PaneHeader`、卡片、数字格式化、`ResizablePane`）。`Sheets.swift` 是表单公共部件，`DesignSystem.swift` 里的 `DS` 是布局、颜色和字体令牌（规范见 `docs/design-language.md`）。
+- `API.swift` / `LiveAPI.swift`：控制 API 客户端与 SSE 事件流。`License.swift` 是许可证校验，`Updater.swift` 是 Sparkle 更新。
+
+## 构建与测试
+
+```bash
+cargo build --release                 # 内核
+cargo test                            # 内核单元测试
+cargo clippy --all-targets -- -D warnings
+(cd apps/macos && swift build)        # 应用
+(cd apps/macos && swift test)         # 应用测试
+(cd server && cargo test && cargo clippy --all-targets -- -D warnings)
+scripts/local-check.sh --help         # 离线综合检查（依赖须已缓存）
+```
+
+- 网站预览：`.claude/launch.json` 里的 `website` 配置（端口 8765），或在 `server/` 运行网关以连接真实 API。
+- `scripts/build-app.sh` 和 `scripts/build-dmg.sh` 属于打包，按上面的约定，用户要求时才运行。
+- CI（`.github/workflows/ci.yml`）每次推送都跑 `build`（内核测试、clippy、安全检查、`swift test`）和 `server`。`e2e`、`interop`、`tun`、`helper`、`rules`、`mitm`、`subscription` 只在手动触发时运行。
+- 系统代理、Helper 安装和真实 TUN 接管会改动本机网络，只在没有其他代理软件的机器上测试。用例和验证边界见 `docs/test-matrix.md`。
+
+## 版本与发布
+
+- 版本号以根目录 `Cargo.toml` 为准；`apps/macos/Tunnel/Info.plist` 要与它一致。打包时 `VERSION` 环境变量可以覆盖。
+- 发布流程见 `docs/release.md`。`scripts/site-release.sh` 会更新网站版本号、下载链接和 appcast；部署和升级见 `deploy/UPGRADE-GUIDE.zh.md`。
+
+## 已知的未完成项
+
+- 发布包目前只有 ad-hoc 签名，没有公证；配置 Developer ID 的方法见 `docs/release.md`。
+- 订单靠管理员在后台手动确认付款（`server/src/admin.rs` 的 `mark_paid`），没有接入支付回调。
+- 不支持的功能（脚本、Module、按网络切换 DNS、局域网网关等）列在 `docs/user-guide.md` 第 10 节。
+- `docs/test-matrix.md` 的用例结果栏全部待执行。它的源码列只写“文件 · 符号”，不写行号；移动或重命名代码时同步更新对应符号。
