@@ -1,6 +1,6 @@
 [package]
 name = "sluice"
-version = "0.1.2"
+version = "0.1.7"
 edition = "2021"
 description = "Rule-based network proxy"
 

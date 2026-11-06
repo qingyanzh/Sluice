@@ -95,17 +95,19 @@ ECH-hidden SNI and native QUIC v2 termination remain outside this support.
 runs the core as a child process; enhanced mode uses a privileged helper. The app controls both
 through the loopback control API, so the config needs `api-listen`.
 
-- **Overview**: start, stop and restart Sluice, reload the config, switch the system proxy and
-  enhanced mode, and see listen addresses. The switches use the same installed helper and remain
-  clickable while a previous switch is completing. First helper installation or approval requires
-  a one-time macOS authorization.
-- **Policies**: switch `select` groups, see latency, and run health checks.
-- **Nodes**: add a node from a share link or proxy line, or add a subscription (URL plus an
-  optional name filter). New nodes and subscriptions join the group FINAL points at.
-- **Connections** and **Logs**: live, with filtering.
-- **Route Test**: show which rule and outbound a host would use.
-- **Config**: edit the file. Changes are validated with `sluice check` before saving, then applied
-  by hot reload.
+- **Activity**: running state, live traffic, start/stop, and listen addresses.
+- **Settings**: system proxy and enhanced-mode takeover, helper status, launch at login,
+  app visibility and appearance. The switches use the same installed helper and remain
+  clickable while a previous switch is completing. First helper installation or approval
+  requires a one-time macOS authorization.
+- **Requests**: recent routing decisions and live connections, with filtering.
+- **Policy**: routing mode, `select` groups, latency and health checks.
+- **Subscriptions** and **Nodes**: add sources, share links or proxy lines; see usage and
+  expiry.
+- **Rules**: the ordered rule list, top to bottom, first match wins.
+- **Logs** and **DNS Cache**: core output and cached resolutions.
+- **Profile**: edit the file. Changes are validated with `sluice check` before saving, then
+  applied by hot reload.
 - **Menu bar**: status, start and stop, group selection, and the system proxy toggle.
 - **Enhanced mode**: the app runs the core as root through the approved helper and follows its
   log in `~/Library/Logs/Sluice`. The optional Network Extension build embeds the Rust core
@@ -137,7 +139,7 @@ in `<config>.selections.json` and shared by user/root cores. Listen/TUN changes 
 rejected by hot reload and require a restart. `SIGINT`, `SIGTERM`, and `SIGHUP` shut down
 the core and restore routes/DNS; shutdown is bounded to eight seconds.
 
-## Enhanced mode (M2, macOS)
+## Enhanced mode (macOS)
 
 Set `enhanced-mode = true` and run with `sudo`. Sluice creates a utun device and routes
 `0.0.0.0/1` and `128.0.0.0/1` into it. It also points every network service's DNS at a fake-IP
@@ -189,8 +191,9 @@ Shadowsocks, Trojan, AnyTLS, VLESS and VMess hops. SOCKS5 and CONNECT nodes supp
 optional username/password authentication. TLS verifies certificates by default.
 Chains now establish TCP and UDP paths recursively for all implemented protocols. A hop must support the transport needed by the next hop; HTTP CONNECT and SSH have no standard UDP relay. Hysteria2, TUIC and WireGuard can run after a UDP-capable prefix. See the [protocol matrix](docs/user-guide.md#协议与链式能力) for option limits and validation status.
 
-The homepage detects IPv4 and IPv6 exit addresses independently using `api.ipify.org`
-and the IPv6-only `api6.ipify.org`, through the selected default outbound. Location
+The homepage detects IPv4 and IPv6 exit addresses independently through the selected
+default outbound, racing ipify (`api.ipify.org` / `api6.ipify.org`) and ident.me
+(`4.ident.me` / `6.ident.me`). Location
 and ISP details come from `ipwho.is` over HTTPS, using `lang=zh-CN` in Chinese mode
 and `lang=en` in English mode. Country/region flags use the returned ISO code.
 It also lists local addresses with their actual Wi-Fi/Ethernet interface type;
@@ -208,16 +211,13 @@ The homepage has a dedicated proxy-chain card and editor. Choose explicit nodes
 across subscriptions, drag rows using their left handle to order entry → intermediate
 → exit, then save or save and enable. Enabling uses the chain as the default exit;
 disabling restores the previous default and retains the saved chain. Specific rules
-keep their own configured policies. Standard proxy nodes can be imported from YAML
-YAML or `socks5://`, `http://`, `https://` share links, or native `[Proxy]` lines.
+keep their own configured policies. Standard proxy nodes can be imported from YAML or `socks5://`, `http://`, `https://` share links, or native `[Proxy]` lines.
 
-IP detection races two independent family-specific HTTPS services (ipify and
-ident.me). A failed service cannot hide a successful detection. Failed lookups retry
+A failed service cannot hide a successful detection. Failed lookups retry
 after 30 seconds while successful results stay cached for five minutes. Refresh errors
 on the same route retain the previous address, marked as a previous result. Standalone
 DIRECT checks bind their probe sockets to the default interface and exclude fake-IP
 DNS, avoiding re-entry into an already running Sluice tunnel. No OS settings change.
-The IPv6 switch is in the homepage IPv6 tile; it is no longer duplicated in Settings.
 
 ## Documentation
 
