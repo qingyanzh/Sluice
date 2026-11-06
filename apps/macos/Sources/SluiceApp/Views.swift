@@ -700,12 +700,23 @@ extension View {
 
 struct FadeScrollTop: ViewModifier {
     let height: CGFloat
+    /// Only once the content has moved up: at rest the first row is never covered.
+    @State private var scrolled = false
     func body(content: Content) -> some View {
-        content.mask {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom).frame(height: height)
-                Color.black
-            }
+        if #available(macOS 15, *) {
+            content
+                .mask {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.black.opacity(scrolled ? 0 : 1), .black], startPoint: .top, endPoint: .bottom)
+                            .frame(height: height)
+                        Color.black
+                    }
+                }
+                .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 4 } action: { _, now in
+                    withAnimation(.easeOut(duration: 0.15)) { scrolled = now }
+                }
+        } else {
+            content
         }
     }
 }
