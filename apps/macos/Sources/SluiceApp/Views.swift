@@ -129,6 +129,8 @@ struct Sidebar: View {
             StatusFooter().padding(.horizontal, 14).padding(.bottom, 14)
         }
         .frame(width: DS.sidebarWidth)
+        // No panel of its own: the sidebar sits on the same backdrop as the pages, so the
+        // window reads as one surface. Only the selected row is marked.
     }
 
     @State private var hovered: Pane?
@@ -150,8 +152,10 @@ struct Sidebar: View {
             .padding(.leading, 12).padding(.trailing, 14).frame(height: DS.navigationRowHeight)
             .background {
                 if on {
-                    RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).fill(DS.surface)
-                        .shadow(color: .black.opacity(0.035), radius: 2, y: 1)
+                    Color.clear
+                        .wellSurface(DS.selection, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.rimTop, lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.05), radius: 3, y: 1)
                         .matchedGeometryEffect(id: "selection", in: ns)
                 } else if hovered == p {
                     RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).fill(DS.well)
@@ -162,6 +166,27 @@ struct Sidebar: View {
         .buttonStyle(PressableStyle())
         .help(p == .overview ? "设置  ⌘," : "\(p.title)  ⌘\((Pane.ordered.firstIndex(of: p) ?? 0) + 1)")
         .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovered = inside ? p : (hovered == p ? nil : hovered) } }
+    }
+}
+
+/// The sidebar's surface: translucent glass with a light rim and a soft drop shadow.
+struct SidebarPanel: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let dark = scheme == .dark
+        Group {
+            if #available(macOS 26, *) {
+                // Tinted toward the page so the panel shares the window's tone; the rim and the
+                // shadow, not a brighter fill, set it apart.
+                shape.fill(DS.page.opacity(dark ? 0.55 : 0.72))
+                    .glassEffect(.regular.tint(DS.page.opacity(0.35)), in: shape)
+            } else {
+                shape.fill(.regularMaterial)
+            }
+        }
+        .overlay(shape.strokeBorder(LinearGradient(colors: [DS.rimTop, DS.rimBottom], startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
+        .shadow(color: .black.opacity(dark ? 0.35 : 0.06), radius: 14, y: 4)
     }
 }
 
@@ -202,6 +227,7 @@ struct MainView: View {
     @State private var chromeInset: CGFloat = 0
     @State private var nodesIntent: NodesIntent?
     @AppStorage("appearance") private var appearance = Appearance.system
+    @AppStorage(GlassAmount.key) private var glassAmount = GlassAmount.standard
 
     var body: some View {
         HStack(spacing: 0) {
@@ -221,10 +247,23 @@ struct MainView: View {
                 if let err = core.lastActionError {
                     ErrorBanner(message: err) { core.lastActionError = nil }
                 }
-                if let other = core.otherSystemProxy {
-                    Text("系统代理：\(other)")
-                        .font(DS.small).foregroundStyle(DS.ink2)
-                        .padding(.horizontal, DS.gutter).padding(.top, 8)
+                UpdateAvailableBanner()
+                if let other = core.otherSystemProxy, !core.displayedSystemProxyOn {
+                    HStack(spacing: 7) {
+                        Image(systemName: "exclamationmark.circle.fill").foregroundStyle(DS.warn)
+                        Text("系统代理正由其他程序使用").font(DS.smallStrong).foregroundStyle(DS.ink)
+                        // "其他代理 (Surge, 127.0.0.1:6152)" -> "Surge, 127.0.0.1:6152"
+                        Text(other.replacingOccurrences(of: "其他代理", with: "").trimmingCharacters(in: CharacterSet(charactersIn: " ()（）")))
+                            .font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                    }
+                    .padding(.horizontal, 12).frame(height: 28)
+                    .background(DS.warn.opacity(0.10), in: Capsule())
+                    .overlay(Capsule().strokeBorder(DS.warn.opacity(0.28), lineWidth: 0.5))
+                    .liquidGlass(in: Capsule())
+                    .help("开启 Sluice 的系统代理会替换它")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, DS.gutter).padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 if let progress = core.switchingProfile.map({ "正在切换到「\($0)」…" }) {
                     HStack(spacing: 8) {
@@ -267,7 +306,6 @@ struct MainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.top, 40)
-            .background(Backdrop())
             .toolbarBackground(.hidden, for: .windowToolbar)
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 8) {
@@ -277,7 +315,10 @@ struct MainView: View {
                         .help(core.systemProxyOn && core.pendingTakeover == nil && core.state != .running ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
                     EnhancedModePill()
                 }
-                .padding(.trailing, DS.gutter + chromeInset).padding(.top, 6)
+                .fixedSize()
+                .padding(3)
+                .liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius + 3, style: .continuous))
+                .padding(.trailing, DS.gutter + chromeInset).padding(.top, 4)
             }
             .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
         }
@@ -289,6 +330,8 @@ struct MainView: View {
         .tint(DS.accent)
         .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
         .frame(minWidth: 900, minHeight: 640)
+        .background(WindowGlass(vivid: true))
+        .environment(\.glassAmount, glassAmount)
         .onAppear {
             if let requested = core.requestedPane {
                 pane = requested
@@ -382,8 +425,8 @@ struct IconTile: View {
     /// Fill when on; the accent unless the tile marks a warning or an error.
     var tone: Color = DS.accentSolid
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-            .fill(on ? AnyShapeStyle(tone) : AnyShapeStyle(DS.wellStrong))
+        Color.clear
+            .wellSurface(on ? tone : DS.wellStrong, in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
             .overlay {
                 Image(systemName: symbol)
                     .symbolVariant(on ? .fill : .none)
@@ -406,10 +449,12 @@ struct StatusBadge: View {
         HStack(spacing: 5) {
             Circle().fill(tone).frame(width: 6, height: 6)
             Text(text).font(DS.caption).lineLimit(1).truncationMode(.middle)
+                .contentTransition(.opacity)
         }
         .foregroundStyle(tone == .secondary ? DS.ink2 : tone)
         .padding(.horizontal, 9).frame(height: 22)
         .background(tone.opacity(tone == .secondary ? 0.08 : 0.10), in: Capsule())
+        .animation(.easeOut(duration: 0.2), value: text)
     }
 }
 
@@ -481,7 +526,7 @@ struct StatusFooter: View {
             }.frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
         }
         .padding(.horizontal, 12).padding(.vertical, 12)
-        .background(DS.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+        .wellSurface(DS.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
     }
 }
 
@@ -599,10 +644,10 @@ enum DS {
     static let sidebarWidth: CGFloat = 212
     static let navigationRowHeight: CGFloat = 44
     static let dashboardCardHeight: CGFloat = 224
-    static let radius: CGFloat = 12
-    static let smallRadius: CGFloat = 8
+    static let radius: CGFloat = 16
+    static let smallRadius: CGFloat = 11
     /// Buttons, fields and segmented controls: macOS-style rounded rectangles.
-    static let controlRadius: CGFloat = 8
+    static let controlRadius: CGFloat = 9
     /// Control heights: fields, segmented tabs and buttons share one height per size,
     /// so controls standing in a row line up and none reads as squashed.
     static let controlHeight: CGFloat = 34
@@ -683,7 +728,24 @@ enum DS {
     /// Rule-family tints, so a list of rules reads at a glance.
     static let violet = dynamic(light: hex(0x6B44B8), dark: hex(0xB89CFF))
 
-    static let page = dynamic(light: hex(0xF8F9FB), dark: hex(0x111318))
+    static let page = dynamic(light: hex(0xF9FAFB), dark: hex(0x17191E))
+    /// Under a card's glass: a hair lighter than the page, so cards differ by depth, not colour.
+    static let cardTint = dynamic(light: hex(0xFCFCFD), dark: hex(0x1E2026))
+    /// The bottom of the window backdrop: a touch deeper than `page`.
+    static let pageDeep = dynamic(light: hex(0xF5F6F8), dark: hex(0x141619))
+    /// The light edge along the top of glass surfaces.
+    static let rim = dynamic(light: (1, 1, 1), dark: (1, 1, 1))
+    /// How strong that edge is: crisp on light glass, faint on dark.
+    static let rimTop = Color(nsColor: NSColor(name: nil) { a in
+        NSColor.white.withAlphaComponent(a.bestMatch(from: [.darkAqua]) == .darkAqua ? 0.16 : 0.75)
+    })
+    static let rimBottom = Color(nsColor: NSColor(name: nil) { a in
+        NSColor.white.withAlphaComponent(a.bestMatch(from: [.darkAqua]) == .darkAqua ? 0.03 : 0.15)
+    })
+    /// The selected sidebar row: a white card on light, a lifted tint on dark.
+    static let selection = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.10) : NSColor(srgbRed: 0.992, green: 0.992, blue: 0.996, alpha: 1)
+    })
     static let surface = dynamic(light: hex(0xFDFDFE), dark: hex(0x1B1E25))
 
     /// Typography hierarchy: semibold titles, medium emphasis, regular body and
@@ -705,8 +767,71 @@ enum DS {
 }
 
 /// Solid page colour: a quiet off-white in light mode, deep graphite in dark mode.
+/// The window background: the page colour lit by two very soft glows, so glass surfaces
+/// have something to refract and the layers read apart. Static, so it costs nothing to draw.
 struct Backdrop: View {
-    var body: some View { DS.page.ignoresSafeArea() }
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage(GlassAmount.key) private var amount = GlassAmount.standard
+    var body: some View {
+        // The desktop under the window's blur, under a wash of the page: opaque at 0; at 1 the
+        // wash is gone and the blur is half strength, so the desktop shows clearly.
+        ZStack {
+            BehindWindowBlur().opacity(GlassAmount.windowBlur(amount))
+            solid.opacity(GlassAmount.windowWash(amount))
+        }
+        .ignoresSafeArea()
+    }
+
+    private var solid: some View {
+        let dark = scheme == .dark
+        return LinearGradient(colors: [DS.page, DS.pageDeep], startPoint: .top, endPoint: .bottom)
+            .overlay {
+                // The faintest trace of the accent at the top, spread across the whole window.
+                GeometryReader { g in
+                    RadialGradient(colors: [DS.accent.opacity(dark ? 0.035 : 0.02), .clear], center: UnitPoint(x: 0.5, y: 0),
+                                   startRadius: 0, endRadius: max(g.size.width, g.size.height))
+                }
+            }
+            .ignoresSafeArea()
+    }
+}
+
+/// Makes the hosting window transparent for the vivid glass style, opaque otherwise.
+struct WindowGlass: NSViewRepresentable {
+    var vivid: Bool
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async {
+            guard let window = view.window else { return }
+            window.isOpaque = !vivid
+            window.backgroundColor = vivid ? .clear : .windowBackgroundColor
+        }
+    }
+}
+
+/// Apple's GlassEffectContainer around a page: its glass surfaces render together, so they
+/// share one sampling of the backdrop and blend where they meet (macOS 26; plain before).
+struct GlassGroup<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        if #available(macOS 26, *) {
+            GlassEffectContainer(spacing: 16) { content }
+        } else {
+            content
+        }
+    }
+}
+
+/// The window's own frosted glass over the desktop and other windows.
+struct BehindWindowBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.blendingMode = .behindWindow
+        view.material = .underWindowBackground
+        view.state = .followsWindowActiveState
+        return view
+    }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
 /// A search field shaped like the other glass controls.
@@ -738,8 +863,9 @@ struct SearchField: View {
         .liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         // While it filters, a ring says the list is narrowed.
         .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
-            .strokeBorder(text.isEmpty ? Color.clear : DS.accent.opacity(0.7), lineWidth: 1.5))
+            .strokeBorder(!text.isEmpty ? DS.accent.opacity(0.7) : focused ? DS.accent.opacity(0.45) : Color.clear, lineWidth: 1.5))
         .animation(DS.spring, value: text.isEmpty)
+        .animation(.easeOut(duration: 0.18), value: focused)
     }
 }
 
@@ -763,7 +889,7 @@ struct GlassSegmented<T: Hashable>: View {
                     .frame(maxWidth: .infinity).frame(height: DS.controlHeight - 4)
                     .background {
                         if on {
-                            RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous).fill(DS.surface)
+                            Color.clear.wellSurface(DS.surface, in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
                                 .shadow(color: .black.opacity(0.08), radius: 1.5, y: 0.5)
                                 .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
                                 .matchedGeometryEffect(id: "thumb", in: ns)
@@ -775,7 +901,7 @@ struct GlassSegmented<T: Hashable>: View {
             }
         }
         .padding(2)
-        .background(DS.wellStrong, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+        .wellSurface(DS.wellStrong, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
     }
 }
@@ -789,20 +915,8 @@ extension View {
     /// Content surface. On macOS 26 a Liquid Glass card over a light surface tint, so text keeps
     /// its contrast; before that a crisp card with a hairline and a soft shadow. `material: false`
     /// keeps the plain card for long scrolling tables, where live glass would cost frames.
-    @ViewBuilder
     func glass(radius: CGFloat = DS.radius, highlighted: Bool = false, material: Bool = true) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if #available(macOS 26, *), material {
-            background(DS.surface.opacity(0.72), in: shape)
-                .glassEffect(.regular, in: shape)
-                .overlay(shape.strokeBorder(highlighted ? DS.accent.opacity(0.8) : Color.white.opacity(0.0),
-                                            lineWidth: highlighted ? 1.5 : 0))
-        } else {
-            background(DS.surface, in: shape)
-                .overlay(shape.strokeBorder(highlighted ? DS.accent.opacity(0.8) : DS.wellStrong,
-                                            lineWidth: highlighted ? 1.5 : 0.5))
-                .shadow(color: .black.opacity(0.015), radius: 3, y: 1)
-        }
+        modifier(CardSurface(radius: radius, highlighted: highlighted, material: material))
     }
 
     /// Liquid Glass for the control layer (macOS 26+), frosted material before that.
@@ -819,13 +933,36 @@ extension View {
     /// The fill stays underneath, so the control keeps its colour and contrast while the glass
     /// adds the refraction, highlight and press response.
     @ViewBuilder
-    func glassSurface<S: Shape>(_ shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
-        if #available(macOS 26, *) {
-            let base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+    func glassSurface<S: Shape>(_ shape: S, tint: Color? = nil, interactive: Bool = false, enabled: Bool = true, clear: Bool = false) -> some View {
+        if #available(macOS 26, *), enabled {
+            // `clear` is the see-through variant, for surfaces on the glass window itself.
+            let kind = clear ? Glass.clear : Glass.regular
+            let base = tint.map { kind.tint($0) } ?? kind
             glassEffect(interactive ? base.interactive() : base, in: shape)
         } else {
             self
         }
+    }
+
+    /// Apple's clear Liquid Glass tinted with `tint` (a plain fill before macOS 26).
+    func liquidSurface<S: Shape>(_ shape: S, tint: Color, interactive: Bool = false) -> some View {
+        modifier(LiquidSurface(shape: shape, tint: tint, interactive: interactive))
+    }
+
+    /// A solid surface (panel, thumb, bar) whose fill follows the glass slider.
+    func surfaceFill<S: Shape>(_ color: Color, in shape: S) -> some View {
+        modifier(SurfaceFill(color: color, shape: shape))
+    }
+    /// A rectangular fill inside a rounded card (table headers, panels). Plain colour on the
+    /// slider's curve rather than glass: glass renders outside its parent's clip, so it would
+    /// poke square corners out of the card it sits in.
+    func surfaceFill(_ color: Color) -> some View {
+        modifier(PlainFill(color: color))
+    }
+
+    /// A well, tile or selection fill that follows the glass slider.
+    func wellSurface<S: Shape>(_ fill: Color, in shape: S) -> some View {
+        modifier(WellSurface(fill: fill, shape: shape))
     }
 
     /// Glass push button; `prominent` tints it with the accent colour.
@@ -905,6 +1042,7 @@ struct SecondaryCapsuleStyle: ButtonStyle {
     /// Stretch to the container's width (dialog actions).
     var fill = false
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.glassAmount) private var amount
     @State private var hovering = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -913,8 +1051,8 @@ struct SecondaryCapsuleStyle: ButtonStyle {
             .foregroundStyle(DS.ink)
             .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
             .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
-            .background(hovering && enabled ? DS.wellStrong : DS.surface.opacity(0.9),
-                        in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+            .liquidSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous),
+                           tint: (hovering && enabled ? DS.wellStrong : DS.surface).opacity(GlassAmount.tint(amount)), interactive: enabled)
             .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.stroke, lineWidth: 1))
             .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled)
             .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.55)
@@ -990,7 +1128,8 @@ struct PaneAppear: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(shown ? 1 : 0)
-            .offset(y: shown ? 0 : 6)
+            .offset(y: shown ? 0 : 8)
+            .scaleEffect(shown ? 1 : 0.992, anchor: .top)
             .onAppear { withAnimation(.smooth(duration: 0.2)) { shown = true } }
     }
 }
@@ -1103,13 +1242,16 @@ struct OverviewView: View {
     @EnvironmentObject var core: Core
 
 
+    /// The group at the top of the viewport; setting it scrolls there.
+    @State private var section: SettingsSection?
+
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.sectionGap) {
                     SettingsGroup(title: "账户与授权") {
                         AccountSettingsCard()
-                    }.id(SettingsSection.account).entrance(0)
+                    }.entrance(0).id(SettingsSection.account)
                     SettingsGroup(title: "网络接管") {
                         FeatureCard(icon: "network", title: "系统代理",
                                     detail: "接管遵循系统代理设置的应用，适合日常使用",
@@ -1128,7 +1270,7 @@ struct OverviewView: View {
                                     statusOn: core.displayedEnhancedModeOn)
                             .disabled(!core.canRequestTakeover)
                         HelperSettingsCard()
-                    }.id(SettingsSection.network).entrance(0)
+                    }.entrance(0).id(SettingsSection.network)
                     SettingsGroup(title: "代理服务") {
                         FeatureCard(icon: "server.rack", title: "HTTP & SOCKS5 代理",
                                     detail: "为其他应用提供本机 HTTP 和 SOCKS5 代理",
@@ -1145,7 +1287,7 @@ struct OverviewView: View {
                             Button("显示文件") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
                                 .glassButton().help(core.configPath)
                         }
-                    }.id(SettingsSection.service).entrance(2)
+                    }.entrance(2).id(SettingsSection.service)
                     SettingsGroup(title: "通用") {
                         FeatureCard(icon: "power", title: "打开应用时开启代理",
                                     detail: "自动开启上次使用的系统代理或增强模式",
@@ -1153,37 +1295,40 @@ struct OverviewView: View {
                                     status: core.autoStart ? "已启用" : "已禁用", statusOn: core.autoStart)
                         LoginItemCard()
                         UpdateSettingsCard()
-                    }.id(SettingsSection.general).entrance(2)
+                    }.entrance(2).id(SettingsSection.general)
                     SettingsGroup(title: "外观与语言") {
                         AppearanceCard()
+                        GlassStyleCard()
                         LanguageCard()
-                    }.id(SettingsSection.appearance).entrance(3)
+                    }.entrance(3).id(SettingsSection.appearance)
                     SettingsGroup(title: "应用入口") {
                         ApplicationVisibilitySettingsCard()
                     }.id(SettingsSection.entry)
                     SettingsGroup(title: "菜单栏") {
                         MenuBarSettingsCard()
-                    }.id(SettingsSection.menuBar).entrance(4)
+                    }.entrance(4).id(SettingsSection.menuBar)
                     SettingsGroup(title: "诊断") {
                         DiagnosticsSettingsCard()
-                    }.id(SettingsSection.diagnostics).entrance(5)
+                    }.entrance(5).id(SettingsSection.diagnostics)
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
             }
+            .scrollPosition(id: $section, anchor: .top)
             .paneHeader {
                 VStack(alignment: .leading, spacing: 0) {
                     PaneHeader(title: Pane.overview.title, subtitle: Pane.overview.subtitle)
-                    SettingsJumpBar { section in
-                        withAnimation(DS.spring) { scroll.scrollTo(section, anchor: .top) }
+                    SettingsJumpBar(current: section) { target in
+                        withAnimation(.smooth(duration: 0.45)) { section = target }
                     }
-                    .padding(.horizontal, DS.gutter).padding(.top, -10).padding(.bottom, 14)
+                    .padding(.horizontal, DS.gutter).padding(.top, -10).padding(.bottom, 12)
                 }
             }
             .task {
                 if E2ELaunch.current?.destination == "settings-maintenance" {
                     try? await Task.sleep(for: .seconds(2))
-                    scroll.scrollTo(SettingsSection.general, anchor: .top)
+                    section = .general
                 }
             }
         }
@@ -1204,6 +1349,178 @@ extension OverviewView {
                     Label("SOCKS5", systemImage: "doc.on.doc")
                 }.glassButton().help("复制 SOCKS5 代理地址")
             }
+        }
+    }
+}
+
+/// How strong Sluice's Liquid Glass is, from 0 to 1, set with the slider in Settings › Appearance.
+/// Every property follows the slider linearly, so the change is even across its whole range:
+///   0  flat — cards are the page colour, no rim, no shadow; the window is opaque.
+///   1  glass — the window is clear frosted glass over the desktop, and cards and every other
+///      component are transparent Liquid Glass on it.
+enum GlassAmount {
+    static let key = "glassAmount"
+    static let standard = 0.5
+
+    /// Every surface's tint over its glass, and the page colour over the desktop: both run
+    /// from solid at 0 to a thin veil at 1 along the same straight line, so the whole window
+    /// changes together.
+    static func tint(_ a: Double) -> Double { 1 - 0.88 * a }
+    static func windowWash(_ a: Double) -> Double { 1 - a }
+    /// The window's own blur of the desktop: full at 0, half at 1.
+    static func windowBlur(_ a: Double) -> Double { 1 - 0.5 * a }
+    /// Rim highlight and drop shadow.
+    static func depth(_ a: Double) -> Double { 0.12 + 0.88 * a }
+    static func label(_ a: Double) -> String { a < 0.34 ? "清晰" : a < 0.67 ? "通透" : "玻璃" }
+}
+
+private struct GlassAmountKey: EnvironmentKey { static let defaultValue = GlassAmount.standard }
+extension EnvironmentValues {
+    var glassAmount: Double {
+        get { self[GlassAmountKey.self] }
+        set { self[GlassAmountKey.self] = newValue }
+    }
+}
+
+/// A card on the glass curve. Low on the slider it is the page colour itself, so cards and
+/// background are one surface; going up its fill thins out and Liquid Glass, a light rim and a
+/// soft shadow take over, until at the top it is clear glass on the glass window. Hovering
+/// brightens the rim and lifts it a little; highlighted cards get an accent glow.
+private struct CardSurface: ViewModifier {
+    let radius: CGFloat
+    let highlighted: Bool
+    let material: Bool
+    @Environment(\.glassAmount) private var amount
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let dark = scheme == .dark
+        // Long scrolling tables keep a floor of tint so rows stay readable.
+        let tint = material ? GlassAmount.tint(amount) : max(0.6, GlassAmount.tint(amount))
+        let depth = GlassAmount.depth(amount)
+        content
+            // The page's own colour, so at the flat end card and page are one tone.
+            // At the flat end a layer of the page colour sits over the glass, so the card is the
+            // page tone exactly (tinted glass alone renders a shade darker); it fades as the
+            // slider rises and the glass shows through.
+            .background(DS.page.opacity(material ? GlassAmount.windowWash(amount) : 0), in: shape)
+            // Content such as table headers keeps to the card's rounded corners.
+            .clipShape(shape)
+            .liquidSurface(shape, tint: DS.page.opacity(tint))
+            .overlay {
+                // Specular rim: bright along the top, fading down the sides.
+                shape.strokeBorder(LinearGradient(colors: [DS.rimTop.opacity(depth * (hovering ? 1.2 : 1)), DS.rimBottom.opacity(depth)],
+                                                  startPoint: .top, endPoint: .bottom), lineWidth: 0.9)
+                if highlighted {
+                    shape.strokeBorder(DS.accent.opacity(0.75), lineWidth: 1.5)
+                        .shadow(color: DS.accent.opacity(0.3), radius: 8)
+                }
+            }
+            .shadow(color: .black.opacity((dark ? 0.32 : 0.07) * depth + (hovering ? 0.025 : 0)),
+                    radius: 3 + 11 * depth + (hovering ? 4 : 0), y: 1 + 2.5 * depth)
+            .scaleEffect(hovering ? 1.002 : 1)
+            .onHover { inside in withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { hovering = inside } }
+    }
+}
+
+/// Apple's Liquid Glass surface: one clear glass layer tinted with the surface's own colour.
+/// The glass keeps its lensing, edge highlights and press response at every slider position;
+/// only the tint thins out, so transparency changes without the material changing kind.
+/// Before macOS 26 the tint is drawn as a plain fill.
+private struct LiquidSurface<S: Shape>: ViewModifier {
+    let shape: S
+    let tint: Color
+    var interactive = false
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) {
+            content.glassEffect(interactive ? Glass.clear.tint(tint).interactive() : Glass.clear.tint(tint), in: shape)
+        } else {
+            content.background(tint, in: shape)
+        }
+    }
+}
+
+/// Any solid surface — panel, thumb, bar — on the same curve, as tinted glass.
+private struct SurfaceFill<S: Shape>: ViewModifier {
+    let color: Color
+    let shape: S
+    @Environment(\.glassAmount) private var amount
+    func body(content: Content) -> some View {
+        content.liquidSurface(shape, tint: color.opacity(GlassAmount.tint(amount)))
+    }
+}
+
+private struct PlainFill: ViewModifier {
+    let color: Color
+    @Environment(\.glassAmount) private var amount
+    func body(content: Content) -> some View {
+        content.background(color.opacity(GlassAmount.tint(amount)))
+    }
+}
+
+/// Wells, tiles and selections: their own colour as the glass tint, on the same curve, with a
+/// fine highlight along the edge.
+private struct WellSurface<S: Shape>: ViewModifier {
+    let fill: Color
+    let shape: S
+    @Environment(\.glassAmount) private var amount
+    func body(content: Content) -> some View {
+        content
+            .liquidSurface(shape, tint: fill.opacity(GlassAmount.tint(amount)))
+            .overlay(shape.stroke(DS.rimTop.opacity(0.25 + 0.45 * amount), lineWidth: 0.6))
+    }
+}
+
+/// Glass strength: a slider from calm to the window itself turning to glass.
+struct GlassStyleCard: View {
+    @AppStorage(GlassAmount.key) private var amount = GlassAmount.standard
+    var body: some View {
+        SettingsRow(icon: "drop.circle", title: "玻璃效果",
+                    detail: amount >= 0.67 ? "窗口和卡片都是透明玻璃，透出桌面" : amount >= 0.34 ? "卡片和控件呈半透明玻璃质感" : "卡片与背景融为一体，最清晰") {
+            HStack(spacing: 10) {
+                Image(systemName: "square.fill").font(.system(size: 11)).foregroundStyle(DS.ink3)
+                Slider(value: $amount, in: 0...1)
+                    .frame(width: 180)
+                    .tint(DS.accent)
+                Image(systemName: "drop.halffull").font(.system(size: 13)).foregroundStyle(DS.accent)
+                Text(L(GlassAmount.label(amount))).font(DS.smallStrong).foregroundStyle(DS.ink2)
+                    .frame(width: 34, alignment: .leading)
+                    .contentTransition(.opacity)
+                    .animation(.easeOut(duration: 0.15), value: GlassAmount.label(amount))
+            }
+            .frame(width: 260)
+        }
+    }
+}
+
+/// A new version found in the background, said once at the top of the window: glass pill,
+/// a button to see what's new, and a close button that hides it until the next version.
+struct UpdateAvailableBanner: View {
+    @ObservedObject private var updater = Updater.shared
+    @AppStorage("update.dismissedVersion") private var dismissed = ""
+    var body: some View {
+        if let version = updater.availableVersion, version != dismissed {
+            HStack(spacing: 9) {
+                Image(systemName: "sparkles").foregroundStyle(DS.accent)
+                    .symbolEffect(.bounce, value: version)
+                Text(updater.availableReady ? String(format: L("Sluice %@ 已下载，退出时自动安装"), version) : String(format: L("Sluice %@ 已发布"), version))
+                    .font(DS.smallStrong).foregroundStyle(DS.ink)
+                Button(updater.availableReady ? "立即安装" : "查看更新") { updater.showAvailable() }
+                    .glassButton(prominent: true).controlSize(.small)
+                Button { withAnimation(DS.spring) { dismissed = version } } label: {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.ink3)
+                }
+                .buttonStyle(.plain).help("暂不提示这个版本")
+            }
+            .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 4)
+            .background(DS.accent.opacity(0.08), in: Capsule())
+            .overlay(Capsule().strokeBorder(DS.accent.opacity(0.25), lineWidth: 0.5))
+            .liquidGlass(in: Capsule())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DS.gutter).padding(.top, 8)
+            .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 }
@@ -1237,39 +1554,54 @@ enum SettingsSection: String, CaseIterable, Hashable {
     }
 }
 
-/// A row of capsules on Liquid Glass (macOS 26; frosted before) that jumps to a settings group.
+/// Jumps to a settings group and shows which one is on screen. The capsules sit on Liquid
+/// Glass (macOS 26; frosted before); the highlight slides between them.
 struct SettingsJumpBar: View {
+    /// The group currently at the top of the page.
+    var current: SettingsSection?
     var jump: (SettingsSection) -> Void
-    @State private var selected: SettingsSection?
     @Namespace private var highlight
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(SettingsSection.allCases, id: \.self) { section in
-                    Button {
-                        selected = section
-                        jump(section)
-                    } label: {
-                        Label(L(section.title), systemImage: section.icon)
-                            .font(DS.smallStrong)
-                            .foregroundStyle(selected == section ? DS.accent : DS.ink2)
-                            .padding(.horizontal, 11).frame(height: 28)
-                            .background {
-                                if selected == section {
-                                    Capsule().fill(DS.accent.opacity(0.13)).matchedGeometryEffect(id: "selection", in: highlight)
-                                }
-                            }
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help(L(section.title))
-                }
-            }
-            .padding(4)
-            .liquidGlass(in: Capsule(), interactive: true)
-            .animation(DS.spring, value: selected)
+        // Full names when they fit, icons alone (with tooltips) in a narrow window.
+        ViewThatFits(in: .horizontal) {
+            bar(labels: true)
+            bar(labels: false)
         }
+    }
+
+    private func bar(labels: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(SettingsSection.allCases, id: \.self) { section in
+                let on = (current ?? .account) == section
+                Button { jump(section) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: section.icon).font(.system(size: 11.5, weight: .semibold))
+                        if labels { Text(L(section.title)).lineLimit(1).fixedSize() }
+                    }
+                    .font(on ? DS.smallStrong : DS.small)
+                    .foregroundStyle(on ? DS.accent : DS.ink2)
+                    .padding(.horizontal, labels ? 11 : 9).frame(height: 28)
+                    .background {
+                        if on {
+                            Capsule().fill(DS.accent.opacity(0.12))
+                                .overlay(Capsule().strokeBorder(DS.accent.opacity(0.22), lineWidth: 0.5))
+                                .matchedGeometryEffect(id: "selection", in: highlight)
+                        }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(PressableStyle())
+                .help(L(section.title))
+                .accessibilityLabel(L(section.title))
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .surfaceFill(DS.surface.opacity(0.6), in: Capsule())
+        .liquidGlass(in: Capsule())
+        .animation(DS.spring, value: current)
+        .fixedSize()
     }
 }
 
@@ -1305,10 +1637,12 @@ struct SettingsRow<Controls: View>: View {
     let title: String
     let detail: String
     @ViewBuilder var controls: Controls
+    @State private var hovering = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
             IconTile(symbol: icon, size: 30)
+                .scaleEffect(hovering ? 1.06 : 1)
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(DS.labelStrong)
                 if !detail.isEmpty {
@@ -1321,6 +1655,14 @@ struct SettingsRow<Controls: View>: View {
         .padding(.horizontal, DS.cardPadding).padding(.vertical, 16)
         .frame(minHeight: 80)
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        // A quiet hover wash marks the row under the pointer, so it's clear which control
+        // belongs to which explanation.
+        .background {
+            RoundedRectangle(cornerRadius: DS.radius - 4, style: .continuous)
+                .fill(DS.well.opacity(hovering ? 1 : 0))
+                .padding(4)
+        }
+        .onHover { inside in withAnimation(.easeOut(duration: 0.16)) { hovering = inside } }
     }
 }
 
@@ -1485,7 +1827,7 @@ struct GroupSection: View {
                                 if let source = PolicyOrganization.importedSource(of: group.group) {
                                     Text(source).font(DS.caption).foregroundStyle(DS.ink2)
                                         .padding(.horizontal, 7).frame(height: 18)
-                                        .background(DS.wellStrong, in: Capsule())
+                                        .wellSurface(DS.wellStrong, in: Capsule())
                                 }
                             }
                             Text(group.isSelectable ? "\(Self.kindLabel(group.type)) · \(!interactive ? "只读预览" : core.state == .running ? "点击选项切换" : "点击选项测速")" : "\(Self.kindLabel(group.type)) · \(group.selectionDescription)")
@@ -1636,7 +1978,7 @@ struct SheetField: View {
             .textFieldStyle(.plain)
             .font(DS.label)
             .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.wellStrong, lineWidth: 0.5))
         }
     }
@@ -1878,7 +2220,7 @@ struct OutboundTag: View {
             Text(subscriptionShortLabel(name)).font(DS.caption).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
         }
         .padding(.horizontal, 9).frame(height: 22)
-        .background(DS.well, in: Capsule())
+        .wellSurface(DS.well, in: Capsule())
         .help(subscriptionNodeLabel(name))
     }
 }
@@ -1952,18 +2294,18 @@ struct RequestDestinationIcon: View {
 /// leading bar and the icon in a solid badge — clearly an alert, never a slab of colour.
 struct AlertSurface: ViewModifier {
     let tone: Color
+    @Environment(\.glassAmount) private var amount
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DS.radius, style: .continuous)
         content
-            .background {
-                ZStack { DS.surface; tone.opacity(0.09) }
-                    .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-            }
+            .background { shape.fill(tone.opacity(0.09)) }
+            .liquidSurface(shape, tint: DS.cardTint.opacity(GlassAmount.tint(amount)))
             .overlay(alignment: .leading) {
                 UnevenRoundedRectangle(topLeadingRadius: DS.radius, bottomLeadingRadius: DS.radius, style: .continuous)
                     .fill(tone).frame(width: 4)
             }
-            .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(tone.opacity(0.32), lineWidth: 1))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(tone.opacity(0.32), lineWidth: 1))
             .shadow(color: tone.opacity(0.10), radius: 8, y: 2)
     }
 }
@@ -2030,7 +2372,7 @@ struct ErrorText: View {
                         .buttonStyle(RoundIconStyle()).help("复制示例").accessibilityLabel("复制示例")
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(DS.well, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             if let detail = error.detail, detail != error.headline {
                 DisclosureGroup("详细信息", isExpanded: $open) {
@@ -2127,7 +2469,7 @@ struct RequestDetail: View {
                 }
             }
             .padding(.horizontal, 12)
-            .background(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         }
     }
 }
@@ -2237,7 +2579,10 @@ struct RuleView: View {
                         }
                 }
             }.padding(.horizontal, 16).frame(height: 36)
-        }.frame(height: 36).background(DS.surface)
+        }.frame(height: 36)
+        // A pinned header draws on its own layer, outside the card's clip, so it carries the
+        // card's rounded top corners itself.
+        .surfaceFill(DS.surface, in: UnevenRoundedRectangle(topLeadingRadius: DS.radius, topTrailingRadius: DS.radius, style: .continuous))
     }
 
     private func ruleRow(_ rule: RuleRow) -> some View {
@@ -2251,7 +2596,7 @@ struct RuleView: View {
                 Text(rule.type.uppercased()).font(DS.codeStrong)
                     .foregroundStyle(DS.ink2).lineLimit(1)
                     .padding(.horizontal, 8).frame(height: 22)
-                    .background(DS.well, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .frame(width: width * ruleColumns[1], alignment: .leading).clipped()
                 VStack(alignment: .leading, spacing: 2) {
                     Text(rule.value.ifEmpty("其余所有请求")).font((hit ? DS.labelStrong : DS.label))
@@ -2281,7 +2626,7 @@ struct RuleView: View {
                         .accessibilityLabel("测试主机")
                 }
                     .padding(.horizontal, 10).frame(height: DS.controlHeight)
-                    .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+                    .surfaceFill(DS.surface, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.stroke, lineWidth: 1))
                     .frame(minWidth: 180, maxWidth: .infinity)
                 Button(testing ? "测试中…" : "测试", action: check).glassButton(prominent: true).disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || testing)
@@ -2489,7 +2834,7 @@ struct ConfigFlow: View {
                         Label("文本", systemImage: "doc.plaintext")
                     }
                     .glassButton(prominent: false)
-                    .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).strokeBorder(selection == "文本" ? DS.accent : .clear, lineWidth: 1.5))
+                    .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(selection == "文本" ? DS.accent : .clear, lineWidth: 1.5))
                     .help("直接编辑整个配置文件")
                 }.frame(minWidth: geometry.size.width, alignment: .leading)
             }.scrollIndicators(.hidden)

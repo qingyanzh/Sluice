@@ -385,7 +385,7 @@ struct GroupConfigSheet: View {
                     }
                 }
                 .padding(10)
-                .background(DS.accentWash, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                .wellSurface(DS.accentWash, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 .transition(.opacity)
             }
             List {
@@ -532,7 +532,7 @@ private struct FlowChips: View {
                     }
                     .padding(.horizontal, 8).frame(height: 22)
                     .foregroundStyle(DS.accent)
-                    .background(DS.accentFill, in: Capsule())
+                    .wellSurface(DS.accentFill, in: Capsule())
                 }
             }
         }

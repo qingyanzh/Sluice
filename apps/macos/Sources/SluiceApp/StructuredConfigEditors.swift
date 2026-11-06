@@ -196,7 +196,7 @@ struct StructuredConfigEditors: View {
                             .padding(.vertical, 9).padding(.horizontal, 8)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(selection.contains(row.id) ? DS.accentFill : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: DS.smallRadius))
+                                        in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                             .contentShape(Rectangle())
                             .onTapGesture(count: 2) { selection = [row.id]; anchor = row.id; edit(row.id) }
                             .onTapGesture { selectRow(row.id) }
@@ -399,6 +399,6 @@ struct SubscriptionsEditor: View {
                 .glassButton()
         }
         .padding(12)
-        .background(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
     }
 }

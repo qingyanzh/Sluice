@@ -152,7 +152,7 @@ private struct DashboardRequestsView: View {
                         requestsTable(rows)
                         Divider()
                         footer(count: rows.count)
-                    }.frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity).background(DS.surface)
+                    }.frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity).surfaceFill(DS.surface)
                     if showDetails && selection != nil {
                         ResizablePane(key: "dashboard.inspector", defaultWidth: 280,
                                       range: 240...max(240, min(400, geometry.size.width * 0.32))) {
@@ -201,7 +201,7 @@ private struct DashboardRequestsView: View {
             }
             .foregroundStyle(selected ? DS.accent : DS.ink2)
             .padding(.horizontal, 8).frame(height: 34)
-            .background(selected ? DS.accentWash : .clear, in: RoundedRectangle(cornerRadius: DS.smallRadius))
+            .background(selected ? DS.accentWash : .clear, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -256,7 +256,7 @@ private struct DashboardRequestDetail: View {
                     fields("流量", [("上传", formatBytes(Double(row.up))), ("下载", formatBytes(Double(row.down)))])
                     if active { Button("断开连接", role: .destructive) { core.closeConnection(row.number) }.glassButton() }
                 }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            }.background(DS.surface)
+            }.surfaceFill(DS.surface)
         } else { EmptyState(icon: "sidebar.right", title: "未选择请求", detail: "选择左侧的请求查看详情") }
     }
     private func fields(_ title: String, _ values: [(String, String)]) -> some View {

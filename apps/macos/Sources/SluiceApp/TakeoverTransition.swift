@@ -26,8 +26,13 @@ struct TakeoverSnapshot {
     var set: (Bool, (String, Int)?, (String, Int)?) async throws -> Void
     var status: (String?, String?, Bool) async -> SystemProxy.Status
     static var live: Self {
-        Self(prepare: { try await HelperClient.ensureReady() },
-             set: { try await SystemProxy.set(enabled: $0, http: $1, socks: $2) }, status: SystemProxy.status)
+        Self(prepare: {
+                do { try await HelperClient.ensureReady() } catch { throw HelperUnavailable.wrap(error) }
+             },
+             set: { enabled, http, socks in
+                do { try await SystemProxy.set(enabled: enabled, http: http, socks: socks) } catch { throw HelperUnavailable.wrap(error) }
+             },
+             status: SystemProxy.status)
     }
 }
 

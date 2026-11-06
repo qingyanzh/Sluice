@@ -488,3 +488,8 @@ html[lang="en"] [data-lang="zh"], html:not([lang="en"]) [data-lang="en"] { displ
 .hint-line { margin: 10px 0 0; font-size: 13.5px; color: var(--accent); }
 .devices small + small { display: block; color: var(--ink3); }
 @media (prefers-reduced-motion: reduce) { .plans .download.swap .price b { animation: none; } }
+
+.history { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13.5px; }
+.history li { display: grid; grid-template-columns: 118px auto 1fr; gap: 10px; align-items: baseline; }
+.history .when { color: var(--ink3); font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) { .history li { grid-template-columns: 1fr; gap: 2px; } }

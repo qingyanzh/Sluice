@@ -77,6 +77,44 @@ struct SluiceMark: Shape {
     }
 }
 
+/// The status item: Sluice's -< mark as a bare monochrome glyph in the menu bar's ink (white
+/// on dark menu bars, black on light), like other status icons. The outbound mode is a small
+/// badge at the lower right, clear of the glyph. Dimmed when not proxying.
+enum MenuBarIcon {
+    static func draw(mode: String, dimmed: Bool, failed: Bool, dark: Bool, ink: NSColor, in rect: NSRect, context: CGContext) {
+        let badged = !mode.isEmpty || failed
+        // The bare -< glyph in the menu bar's ink, no tile behind it.
+        let markRect = badged ? NSRect(x: rect.minX, y: rect.minY + 7, width: 15.5, height: 13)
+                              : NSRect(x: rect.minX + 0.5, y: rect.minY + 4, width: 17, height: 14)
+        context.saveGState()
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        ink.setFill()
+        context.addPath(SluiceMark().path(in: markRect).cgPath)
+        context.fillPath()
+        if badged {
+            // A small solid badge under the lower branch, cut free of the glyph by a thin gap.
+            // A small rounded-square tile, like the app icon's, with the letter cut out.
+            let size: CGFloat = 9
+            let badge = NSRect(x: markRect.maxX - 2.8, y: rect.minY + 1.2, width: size, height: size)
+            func tile(_ r: NSRect, _ radius: CGFloat) -> CGPath { CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil) }
+            context.setBlendMode(.clear)
+            context.addPath(tile(badge.insetBy(dx: -1.2, dy: -1.2), 3.2)); context.fillPath()
+            context.setBlendMode(.normal)
+            ink.setFill()
+            context.addPath(tile(badge, 2.4)); context.fillPath()
+            context.setBlendMode(.clear)
+            let text = NSAttributedString(string: failed ? "!" : mode, attributes: [
+                .font: NSFont.systemFont(ofSize: 6.8, weight: .heavy), .foregroundColor: NSColor.black,
+            ])
+            let t = text.size()
+            text.draw(at: NSPoint(x: badge.midX - t.width / 2, y: badge.midY - t.height / 2 + 0.25))
+        }
+        context.setBlendMode(.normal)
+        context.endTransparencyLayer()
+        context.restoreGState()
+    }
+}
+
 /// A bold capital drawn as a row of vertical bars: the glyph outline clips evenly spaced
 /// strokes, so R, G and D read as letters made of light bars. No tile behind it.
 enum ModeLetter {
@@ -113,18 +151,11 @@ enum MenuBarLabel {
     }
 
     static func image(layout: MenuBarLayout, upload: String, download: String,
-                      modeMark: String, showsMode: Bool, dark: Bool, ink: NSColor) -> NSImage {
+                      modeMark: String, showsMode: Bool, dark: Bool, ink: NSColor, failed: Bool = false) -> NSImage {
         return NSImage(size: layout.imageSize, flipped: false) { _ in
-            if layout.mode.showsIcon {
-                let context = NSGraphicsContext.current?.cgContext
-                if showsMode, !modeMark.isEmpty {
-                    // The outbound mode's letter (R, G or D), built from vertical bars.
-                    if let context { ModeLetter.draw(modeMark, in: NSRect(x: 1, y: 3, width: 18, height: 16), ink: ink, context: context) }
-                } else {
-                    ink.setFill()
-                    context?.addPath(SluiceMark().path(in: NSRect(x: 1, y: 3, width: 15, height: 15)).cgPath)
-                    context?.fillPath()
-                }
+            if layout.mode.showsIcon, let context = NSGraphicsContext.current?.cgContext {
+                MenuBarIcon.draw(mode: showsMode ? modeMark : "", dimmed: ink.alphaComponent < 1, failed: failed,
+                                 dark: dark, ink: ink, in: NSRect(x: 0, y: 0, width: 20, height: 22), context: context)
             }
             if layout.mode.showsSpeed {
                 let aligned = NSMutableParagraphStyle()
@@ -154,6 +185,7 @@ struct MenuBarImageKey: Equatable {
     let showsMode: Bool
     let dark: Bool
     let ink: NSColor
+    var failed = false
 }
 
 struct MenuBarImageCache {
@@ -278,10 +310,10 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
                                   upload: layout.mode.showsSpeed ? core.displayedRates.up.menuText : "",
                                   download: layout.mode.showsSpeed ? core.displayedRates.down.menuText : "",
                                   modeMark: showsMode && layout.mode.showsIcon ? mark : "",
-                                  showsMode: showsMode, dark: dark, ink: ink)
+                                  showsMode: showsMode, dark: dark, ink: ink, failed: core.displayedCoreState.isFailed)
         if let image = imageCache.image(for: key, render: {
             MenuBarLabel.image(layout: layout, upload: key.upload, download: key.download,
-                               modeMark: key.modeMark, showsMode: key.showsMode, dark: dark, ink: ink)
+                               modeMark: key.modeMark, showsMode: key.showsMode, dark: dark, ink: ink, failed: key.failed)
         }) { button.image = image }
         let label = "Sluice，\(core.displayedCoreState.label)\(showsMode && layout.mode.showsIcon ? "，\(mode.title)" : "")\(layout.mode.showsSpeed ? "，上传每秒 \(core.displayedRates.up.menuText)，下载每秒 \(core.displayedRates.down.menuText)" : "")"
         if accessibilityLabel != label {
@@ -521,7 +553,11 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
                 }
             }
         }
-        add(to: features, "检查更新…", symbol: "arrow.down.circle", enabled: Updater.shared.canCheck) { Updater.shared.checkForUpdates() }
+        if let version = Updater.shared.availableVersion {
+            add(to: features, String(format: L("更新到 Sluice %@…"), version), symbol: "arrow.down.circle.fill", enabled: true) { Updater.shared.showAvailable() }
+        } else {
+            add(to: features, "检查更新…", symbol: "arrow.down.circle", enabled: Updater.shared.canCheck) { Updater.shared.checkForUpdates() }
+        }
 
         menu.addItem(.separator())
         let profiles = submenu(in: menu, title: "切换配置", enabled: !core.profileNames.isEmpty)
@@ -529,7 +565,10 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
             add(to: profiles, name, checked: name == state.profileName) { [core, name] in
                 Task {
                     do { try await core.switchProfile(to: name) }
-                    catch { core.lastActionError = "配置没有切换\n\(error.localizedDescription)" }
+                    catch {
+                        if HelperPrompt.handle(error, retry: { Task { try? await core.switchProfile(to: name) } }) { return }
+                        core.lastActionError = "配置没有切换\n\(error.localizedDescription)"
+                    }
                 }
             }
         }

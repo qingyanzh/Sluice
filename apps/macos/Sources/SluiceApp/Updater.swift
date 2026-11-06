@@ -35,6 +35,14 @@ final class Updater: ObservableObject {
     @Published private(set) var canCheck = false
     @Published private(set) var lastCheck: Date?
     @Published private(set) var sessionInProgress = false
+    /// A newer version found by a background check, waiting for the person to look at it.
+    @Published var availableVersion: String?
+    /// Whether that version is already downloaded and installs when Sluice quits.
+    @Published var availableReady = false
+    /// Download and install updates without asking (Sparkle's automatic updates).
+    @Published var automaticUpdates = false {
+        didSet { if updater?.automaticallyDownloadsUpdates != automaticUpdates { updater?.automaticallyDownloadsUpdates = automaticUpdates } }
+    }
 
     var isAvailable: Bool { updater != nil }
     var info: UpdateInfo {
@@ -44,6 +52,10 @@ final class Updater: ObservableObject {
     private init() {
         guard E2ELaunch.current == nil, Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil else {
             updater = nil
+            #if DEBUG
+            // Debug builds only: pretend a background check found this version, to review the notices.
+            availableVersion = ProcessInfo.processInfo.environment["SLUICE_PREVIEW_UPDATE"]
+            #endif
             return
         }
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: nil)
@@ -52,9 +64,24 @@ final class Updater: ObservableObject {
         updater.publisher(for: \.canCheckForUpdates).assign(to: &$canCheck)
         updater.publisher(for: \.lastUpdateCheckDate).assign(to: &$lastCheck)
         updater.publisher(for: \.sessionInProgress).assign(to: &$sessionInProgress)
+        automaticUpdates = updater.automaticallyDownloadsUpdates
+        // Daily checks are scheduled by Sparkle; also look shortly after each launch, quietly.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            guard let self, let updater = self.updater, updater.canCheckForUpdates, !updater.sessionInProgress else { return }
+            updater.checkForUpdatesInBackground()
+        }
     }
 
-    func checkForUpdates() { updater?.checkForUpdates() }
+    func checkForUpdates() {
+        // A version already found in the background opens straight away.
+        if availableVersion != nil, driver.presentPending() { return }
+        updater?.checkForUpdates()
+    }
+
+    /// Opens the waiting update found in the background.
+    func showAvailable() {
+        if !driver.presentPending() { checkForUpdates() }
+    }
 }
 
 struct CheckForUpdatesButton: View {

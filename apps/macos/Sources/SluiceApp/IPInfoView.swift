@@ -206,7 +206,7 @@ private struct IPAddressTile: View {
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .padding(16)
-        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius).strokeBorder(DS.stroke.opacity(0.7), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.stroke.opacity(0.7), lineWidth: 1))
     }
 }
 

@@ -150,6 +150,10 @@ pub struct AccountRow {
     pub seats: Option<i64>,
     pub expires: Option<i64>,
     pub devices: i64,
+    /// Latest use by any Mac or web session.
+    pub last_seen: Option<i64>,
+    /// The most recently used Mac's model and macOS version.
+    pub mac: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -549,13 +553,17 @@ impl Store {
         };
         let db = self.db();
         let mut stmt = db.prepare(&format!(
-            "SELECT a.email, a.created, a.disabled, l.kind, l.seats, l.expires, (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id)
+            "SELECT a.email, a.created, a.disabled, l.kind, l.seats, l.expires, (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id),
+                    MAX(COALESCE((SELECT MAX(last_seen) FROM devices d WHERE d.account_id = a.id), 0),
+                        COALESCE((SELECT MAX(last_seen) FROM sessions s WHERE s.account_id = a.id), 0)),
+                    (SELECT d.model || ' · ' || d.os FROM devices d WHERE d.account_id = a.id ORDER BY d.last_seen DESC LIMIT 1)
              FROM accounts a LEFT JOIN licenses l ON l.account_id = a.id
              WHERE a.email LIKE '%' || ?1 || '%' ESCAPE '\\' AND {condition} ORDER BY a.created DESC LIMIT ?2 OFFSET ?3",
         ))?;
         let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         let rows = stmt.query_map(params![escaped, limit, offset, now], |r| Ok(AccountRow {
             email: r.get(0)?, created: r.get(1)?, disabled: r.get::<_, i64>(2)? != 0, kind: r.get(3)?, seats: r.get(4)?, expires: r.get(5)?, devices: r.get(6)?,
+            last_seen: r.get::<_, i64>(7).ok().filter(|t| *t > 0), mac: r.get(8)?,
         }))?.collect::<Result<_, _>>()?;
         Ok(rows)
     }

@@ -59,6 +59,7 @@ window.SLUICE_ZH = {
   "lic.haveLifetime": "你已拥有终身授权。如需更多设备，可以购买设备数更多的终身方案。",
   "admin.planType": "类型", "admin.makeLifetime": "设为终身", "admin.makeLifetimeText": "把 {e} 的授权设为终身有效？设备数保持当前设置。",
   "admin.unknownModel": "型号未知", "admin.deviceDates": "首次登录 {a} · 最近使用 {b}",
+  "admin.lastMac": "最近使用的 Mac", "admin.lastActive": "最近活动", "admin.history": "账户记录", "admin.noHistory": "还没有管理操作记录",
   "field.email": "邮箱", "account.created": "注册时间", "account.current": "当前密钥", "account.devices": "已登录的设备", "lic.orders": "订单",
   "lic.trial": "试用中", "lic.active": "已授权", "lic.expired": "已过期", "lic.paid": "付费",
   "lic.trialText": "免费试用至 {d}（剩余 {n} 天）", "lic.activeText": "有效期至 {d}", "lic.expiredText": "已于 {d} 到期，购买后立即恢复",
@@ -93,7 +94,7 @@ window.SLUICE_EN = {
   "home.title": "Every connection,<br>right where it belongs.",
   "home.lead": "Subscriptions supply the nodes, you write the groups, and rules decide where each connection goes. Sluice lays it all out in one quiet, clear Mac app.",
   "home.download": "Download Sluice", "home.learn": "See features",
-  "home.meta": "Version 0.1.4 · Apple silicon and Intel · macOS 14 or later",
+  "home.meta": "Version 0.1.5 · Apple silicon and Intel · macOS 14 or later",
   "mock.activity": "Activity", "mock.proxy": "Proxy", "mock.requests": "Requests", "mock.policy": "Policy",
   "mock.subscriptions": "Subscriptions", "mock.nodes": "Nodes", "mock.rules": "Rules", "mock.outbound": "Outbound",
   "mock.auto": "Auto", "mock.live": "Live traffic", "mock.subTraffic": "Subscription traffic · Today",
@@ -259,4 +260,5 @@ Object.assign(window.SLUICE_EN, {
   "lic.haveLifetime": "You have a lifetime license. For more Macs, buy a lifetime plan with more seats.",
   "admin.planType": "Kind", "admin.makeLifetime": "Make lifetime", "admin.makeLifetimeText": "Make {e}'s license lifetime? Seats stay as set.",
   "admin.unknownModel": "Model unknown", "admin.deviceDates": "First signed in {a} · last used {b}",
+  "admin.lastMac": "Latest Mac", "admin.lastActive": "Last active", "admin.history": "History", "admin.noHistory": "No admin actions yet",
 });

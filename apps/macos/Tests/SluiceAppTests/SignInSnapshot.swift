@@ -32,7 +32,7 @@ final class SignInSnapshot: XCTestCase {
             for (i, image) in images.enumerated() { image.draw(at: NSPoint(x: CGFloat(i) * (layout.imageSize.width + 12), y: 0), from: .zero, operation: .sourceOver, fraction: 1) }
             return true
         }
-        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(canvas.size.width) * 4, pixelsHigh: 88, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(canvas.size.width) * 8, pixelsHigh: 176, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         rep.size = canvas.size
         NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
         canvas.draw(at: .zero, from: .zero, operation: .copy, fraction: 1)
@@ -62,5 +62,20 @@ final class SignInSnapshot: XCTestCase {
         r.scale = 2
         let rep = NSBitmapImageRep(cgImage: try XCTUnwrap(r.cgImage))
         try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out.replacingOccurrences(of: ".png", with: "-jump.png")))
+    }
+
+    @MainActor func testRenderUpdateBanner() throws {
+        guard let out = ProcessInfo.processInfo.environment["SNAPSHOT_OUT"] else { throw XCTSkip("set SNAPSHOT_OUT") }
+        UserDefaults.standard.removeObject(forKey: "update.dismissedVersion")
+        Updater.shared.availableVersion = "0.1.5"
+        let view = VStack(spacing: 12) {
+            UpdateAvailableBanner()
+            UpdateSettingsCard().glass()
+        }.frame(width: 760).padding(20).background(DS.page).foregroundStyle(DS.ink)
+        let r = ImageRenderer(content: view)
+        r.scale = 2
+        let rep = NSBitmapImageRep(cgImage: try XCTUnwrap(r.cgImage))
+        try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out.replacingOccurrences(of: ".png", with: "-updatebanner.png")))
+        Updater.shared.availableVersion = nil
     }
 }

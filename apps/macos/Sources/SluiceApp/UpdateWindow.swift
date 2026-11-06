@@ -29,11 +29,19 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
     /// For previews and snapshot tests.
     func previewPhase(_ next: Phase) { phase = next }
 
+    /// Shows an update found in the background; false when none is waiting.
+    @discardableResult
+    func presentPending() -> Bool {
+        guard choice != nil, case .found = phase else { return false }
+        present(phase)
+        return true
+    }
+
     // MARK: actions from the window
 
     func install() { reply(.install) }
     func later() { reply(.dismiss); close() }
-    func skip() { reply(.skip); close() }
+    func skip() { reply(.skip); Updater.shared.availableVersion = nil; close() }
     func cancelDownload() { cancel?(); cancel = nil; close() }
     func done() { acknowledge?(); acknowledge = nil; close() }
 
@@ -58,9 +66,20 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
         let version = appcastItem.displayVersionString
         let notes = Self.plainText(appcastItem.itemDescription)
         let length = appcastItem.contentLength
+        let background = !state.userInitiated
+        let downloaded = state.stage == .downloaded || state.stage == .installing
         MainActor.assumeIsolated {
             choice = reply
-            present(.found(version: version, notes: notes, size: length > 0 ? ByteCountFormatter.string(fromByteCount: Int64(length), countStyle: .file) : nil))
+            let found = Phase.found(version: version, notes: notes, size: length > 0 ? ByteCountFormatter.string(fromByteCount: Int64(length), countStyle: .file) : nil)
+            Updater.shared.availableVersion = version
+            Updater.shared.availableReady = downloaded
+            if background && window == nil {
+                // Found by a scheduled check: say so inside the app (banner, menu, Settings)
+                // and wait, rather than putting a window in front of whatever the person is doing.
+                phase = found
+            } else {
+                present(found)
+            }
         }
     }
 
@@ -116,7 +135,7 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
     }
 
     nonisolated func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
-        MainActor.assumeIsolated { acknowledge = acknowledgement; present(.installed) }
+        MainActor.assumeIsolated { Updater.shared.availableVersion = nil; acknowledge = acknowledgement; present(.installed) }
     }
 
     nonisolated func showUpdateInFocus() {
@@ -124,7 +143,11 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
     }
 
     nonisolated func dismissUpdateInstallation() {
-        MainActor.assumeIsolated { choice = nil; cancel = nil; close() }
+        MainActor.assumeIsolated {
+            // Keep the in-app notice only while a choice is still pending.
+            if choice == nil, window != nil { Updater.shared.availableVersion = nil }
+            choice = nil; cancel = nil; close()
+        }
     }
 
     // MARK: window

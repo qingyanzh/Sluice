@@ -239,6 +239,16 @@
   /** Prices in fen: yearly and lifetime, by number of Macs. */
   const PRICES = { year: { 1: 6000, 2: 10000, 3: 12000 }, lifetime: { 1: 12000, 2: 20000, 3: 24000 } };
   const planLabel = (plan, seats) => `${T("lic.seatsPlan", { n: seats })} · ${T(plan === "lifetime" ? "price.lifetime" : "price.yearly")}`;
+  /** "3 分钟前", "2 天前" — falls back to the date after a month. */
+  function ago(iso) {
+    const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+    const rtf = new Intl.RelativeTimeFormat(lang === "en" ? "en" : "zh-CN", { numeric: "auto" });
+    if (s < 60) return rtf.format(0, "minute");
+    if (s < 3600) return rtf.format(-Math.round(s / 60), "minute");
+    if (s < 86400) return rtf.format(-Math.round(s / 3600), "hour");
+    if (s < 30 * 86400) return rtf.format(-Math.round(s / 86400), "day");
+    return new Date(iso).toLocaleDateString(lang === "en" ? "en-US" : "zh-CN");
+  }
   const money = (fen) => "¥" + (fen / 100).toFixed(fen % 100 ? 2 : 0);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -524,7 +534,7 @@
         li.innerHTML = `<span class="badge ${d.kind === "browser" ? "" : "ok"}"></span><span class="grow"><b></b><small></small></span>`;
         li.querySelector(".badge").textContent = T(d.kind === "browser" ? "account.device.web" : "account.device.mac");
         li.querySelector("b").textContent = d.name;
-        li.querySelector("small").textContent = T("account.lastSeen", { d: date(d.last) });
+        li.querySelector("small").textContent = [d.kind !== "browser" ? [macModel(d.model), d.os].filter(Boolean).join(" · ") : "", T("account.lastSeen", { d: date(d.last) })].filter(Boolean).join(" · ");
         if (d.kind !== "browser") {
           const btn = document.createElement("button");
           btn.className = "btn btn-secondary"; btn.textContent = T("account.revoke");
@@ -847,11 +857,15 @@
         accountRows = accountRows.concat(page.accounts);
         $("[data-more-accounts]", root).hidden = !page.more;
         const now = Date.now();
-        table.innerHTML = head("field.email", "account.created", "admin.license", "admin.expires", "admin.devices") + (accountRows.length ? accountRows.map((a) => {
+        table.innerHTML = head("field.email", "account.created", "admin.license", "admin.expires", "admin.devices", "admin.lastMac", "admin.lastActive") + (accountRows.length ? accountRows.map((a) => {
           const live = a.expires && new Date(a.expires).getTime() >= now;
-          const [label, cls] = a.disabled ? [T("admin.disabled"), "fail"] : !a.kind ? ["—", ""] : !live ? [T("lic.expired"), "fail"] : a.kind === "paid" ? [T("lic.active"), "ok"] : [T("lic.trial"), "warn"];
-          return `<tr class="click" data-open="${esc(a.email)}"><td>${esc(a.email)}</td><td>${esc(date(a.created))}</td><td><span class="badge ${cls}">${esc(label)}</span></td><td>${esc(date(a.expires))}</td><td>${esc(a.devices)} / ${esc(a.seats ?? "—")}</td></tr>`;
-        }).join("") : empty(5));
+          const [label, cls] = a.disabled ? [T("admin.disabled"), "fail"] : !a.kind ? ["—", ""] : !live ? [T("lic.expired"), "fail"]
+            : a.lifetime ? [T("lic.lifetimeBadge"), "ok"] : a.kind === "paid" ? [T("lic.active"), "ok"] : [T("lic.trial"), "warn"];
+          const [model, os] = (a.mac || "").split(" · ");
+          return `<tr class="click" data-open="${esc(a.email)}"><td>${esc(a.email)}</td><td class="nowrap">${esc(date(a.created))}</td><td><span class="badge ${cls}">${esc(label)}</span></td>
+            <td class="nowrap">${esc(a.lifetime ? T("lic.forever") : date(a.expires))}</td><td>${esc(a.devices)} / ${esc(a.seats ?? "—")}</td>
+            <td class="muted">${esc([macModel(model), os].filter(Boolean).join(" · ") || "—")}</td><td class="nowrap muted">${esc(a.last_seen ? ago(a.last_seen) : "—")}</td></tr>`;
+        }).join("") : empty(7));
         wireCommon(table);
       } catch (err) { fail(err); }
     }
@@ -911,6 +925,8 @@
         <ul class="devices">${a.devices.filter((d) => d.kind !== "browser").map((d) => `<li><span class="badge ok">Mac</span><span class="grow"><b>${esc(d.name)}</b><small>${esc([macModel(d.model), d.os].filter(Boolean).join(" · ") || T("admin.unknownModel"))}</small><small>${esc(T("admin.deviceDates", { a: date(d.created), b: date(d.last) }))}</small></span><button class="btn btn-secondary" data-device="${esc(d.id)}" data-name="${esc(d.name)}">${esc(T("account.revoke"))}</button></li>`).join("") || `<li><span class="grow muted">${esc(T("account.noDevices"))}</span></li>`}</ul>
         <h3 class="sub">${esc(T("lic.orders"))}</h3>
         <div class="table-wrap"><table class="table">${a.orders.map((o) => `<tr><td><button class="mono link-btn" data-copy="${esc(o.id)}">${esc(o.id)}</button></td><td>${esc(planLabel(o.plan, o.seats))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td></tr>`).join("") || empty(5)}</table></div>
+        <h3 class="sub">${esc(T("admin.history"))}</h3>
+        <ul class="history" data-history><li class="muted">${esc(T("dl.loading"))}</li></ul>
         <h3 class="sub danger-title">${esc(T("admin.danger"))}</h3>
         <div class="row-actions">
           <button class="btn btn-secondary" type="button" data-end-sessions>${esc(T("admin.endSessions"))}</button>
@@ -918,6 +934,13 @@
         </div>`;
       drawer.classList.add("open"); drawer.setAttribute("aria-hidden", "false"); scrim.hidden = false; drawer.focus();
       wireCommon(box);
+      A("GET", "/audit?q=" + encodeURIComponent(email)).then(({ entries }) => {
+        const list = $("[data-history]", box);
+        if (!list) return;
+        const mine = entries.filter((e) => e.target === email).slice(0, 12);
+        list.innerHTML = mine.length ? mine.map((e) => `<li><span class="when">${esc(time(e.at))}</span><b>${esc(T("audit." + e.action) === "audit." + e.action ? e.action : T("audit." + e.action))}</b><span class="muted">${esc([e.detail, e.admin].filter(Boolean).join(" · "))}</span></li>`).join("")
+          : `<li class="muted">${esc(T("admin.noHistory"))}</li>`;
+      }).catch(() => {});
       const refreshAll = async () => { await openAccount(email); loadAccounts(); refreshStats().catch(() => {}); };
       $("[data-note-form]", box).onsubmit = async (e) => {
         e.preventDefault();
@@ -978,6 +1001,12 @@
       } catch (err) { fail(err); }
     }
 
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || /input|textarea|select/i.test(document.activeElement?.tagName || "") || modal.open) return;
+      const pane = $$("[data-pane]", root).find((p) => !p.hidden);
+      const field = pane && $("input[type=search]", pane);
+      if (field) { e.preventDefault(); field.focus(); field.select(); }
+    });
     loadOrders();
     // Keep the numbers fresh while the console is open.
     setInterval(() => { if (!document.hidden) refreshStats().catch(() => {}); }, 60000);
