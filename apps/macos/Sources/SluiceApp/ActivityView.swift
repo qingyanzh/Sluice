@@ -38,7 +38,7 @@ struct ActivityView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
-            }
+            }.fadeScrollTop()
             .paneHeader { PaneHeader(title: "活动", subtitle: Pane.activity.subtitle) }
             .task {
                 if E2ELaunch.current?.destination == "stats" {

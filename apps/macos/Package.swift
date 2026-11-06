@@ -16,7 +16,10 @@ let package = Package(
             dependencies: ["SluiceHelperShared", .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/SluiceApp",
             // build-app.sh embeds Sparkle.framework in Contents/Frameworks.
-            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
+            // Record the macOS 26 SDK as the build SDK (deployment stays 14): apps that report an
+            // older SDK run in the compatibility appearance and get no system Liquid Glass.
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks",
+                                           "-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", "14.0", "-Xlinker", "26.0"])]
         ),
         // Privileged launchd daemon that runs the core as root for enhanced mode (docs/helper.md).
         .executableTarget(name: "SluiceHelper", dependencies: ["SluiceHelperShared", "SluiceCoreHash"], path: "Sources/SluiceHelper"),
