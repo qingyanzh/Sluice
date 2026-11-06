@@ -178,7 +178,7 @@ Sluice 的智能策略使用时间加权的首响应延迟均值，加上逐渐�
 
 UDP 每个目标的首回复耗时参与评分，已发送报文超过 3 秒没有回复时施加启发式惩罚，以影响后续关联的选择；这也可能是服务本身不回复，不会断开现有通道或重放报文。底层协议返回解析后的 IP、且关联内同时有多个域名等待回复时，无法可靠关联的响应不会归给某个域名。当前模型不采集系统 TCP 重传比例，也不复现其他产品的私有智能模型；后台探测仍使用可配置的 `interval`，菜单显示的是通用质量偏好，特定站点实际选择可不同。
 
-`subnet` 要求 `default=策略`，可以仅写默认出口。支持 `SSID:名称`、`BSSID:地址`（均可含 `*`/`?`）、`ROUTER:网关IP`、`TYPE:WIFI` / `TYPE:WIRED` / `TYPE:CELLULAR`；`IP-CIDR:网段` 是 Sluice 扩展，匹配当前出站接口的本机地址，不匹配请求目标地址。SSID 区分大小写，BSSID 和网络类型忽略大小写；条件按声明顺序首个匹配生效，没有命中时用默认出口。旧的 `ssid` 类型及裸 SSID 条件可继续读取；不支持运营商 `MCCMNC`、弃用的 `cellular=` 参数或按网络覆盖 DNS。
+`subnet` 要求 `default=策略`，可以仅写默认出口。支持 `SSID:名称`、`BSSID:地址`（均可含 `*`/`?`）、`ROUTER:网关IP`、`TYPE:WIFI` / `TYPE:WIRED` / `TYPE:CELLULAR`；`IP-CIDR:网段` 是 Sluice 扩展，匹配当前出站接口的本机地址，不匹配请求目标地址。SSID 区分大小写，BSSID 和网络类型忽略大小写；条件按声明顺序首个匹配生效，没有命中时用默认出口。旧的 `ssid` 类型及裸 SSID 条件可继续读取；不支持运营商 `MCCMNC` 和弃用的 `cellular=` 参数。按网络切换 DNS 见[按网络切换 DNS](#按网络切换-dns)。
 
 macOS 从系统主网络服务读取物理接口，增强模式的 TUN 路由不会被当作新的家庭/办公网络；启动后异步采样，之后每 2 秒重新采样（系统命令耗时会延长周期），切换网络后新连接采用新的出口，已建立连接保持原通道。SSID/BSSID 如果因系统位置隐私被隐藏，会视为未知，继续匹配网关/类型/IP 或默认出口，不会把隐藏占位文本当作网络名称。网络条件可在“配置 → 策略组”编辑；`subnet` 不使用普通成员、订阅来源或测速参数。规则所引用的 `subnet` 只沿当前环境选中的分支安排后台测速。
 
@@ -491,6 +491,27 @@ wikipedia.org = server:quic://dns.adguard-dns.com
 
 `always-real-ip` 支持 `*`/`?` 域名匹配，忽略大小写与末尾点；匹配后查询真实上游，不返回 fake IP，配置重载后对新查询生效。
 
+#### 按网络切换 DNS
+
+`[Network DNS]` 按当前网络选择上游 DNS，例如在家用路由器的 DNS、在公司用内网 DNS：
+
+```ini
+[General]
+dns-server = 223.5.5.5
+encrypted-dns-server = https://1.1.1.1/dns-query
+
+[Network DNS]
+SSID:Home-* = 192.168.1.1
+TYPE:WIRED = 10.0.0.53, tls://10.0.0.53
+IP-CIDR:10.20.0.0/16 = 10.20.0.2
+```
+
+- 每行是“条件 = DNS 服务器列表”。条件与 `subnet` 策略组相同：`SSID:`、`BSSID:`、`ROUTER:`、`TYPE:WIFI` / `TYPE:WIRED` / `TYPE:CELLULAR`、`IP-CIDR:`，必须写前缀。按声明顺序首个匹配的行生效；都不匹配时使用 `[General]` 的 `dns-server` 和 `encrypted-dns-server`。
+- 服务器列表可混写普通地址和 `https://`、`tls://`、`quic://`。与 `[General]` 一样，有加密服务器时优先使用加密服务器，普通地址用于解析加密服务器自身的域名；只写普通地址时直接使用。
+- 匹配的行替换的是默认上游；`[Host]` 中的静态答案和 `server:` 分域服务器仍然优先。
+- 网络每 2 秒重新采样一次，与 `subnet` 组共用。切换到另一行或回到 `[General]` 时，DNS 缓存会清空，日志会记录当前使用的条件。内核启动后完成第一次采样前，查询使用 `[General]` 的设置。
+- 增强模式下系统 DNS 仍指向 fake-IP 服务器，`[Network DNS]` 只改变 Sluice 向哪里发真实查询；`dns-server` 关于裸 IP 的限制不适用于这里。
+
 若使用 `dns-server`，按 `examples/sluice.conf` 的注释填写裸 IP 地址，以逗号分隔；增强模式启动时不接受在这里写 DoH URL 或 `IP:端口`。加密上游应填写在 `encrypted-dns-server` 或 `[Host]` 的 `server:` 项中。
 
 正常停止时，内核恢复路由和原 DNS。崩溃可能留下 DNS 指向 fake-IP 服务器；下次以增强模式启动时，会尝试从 `/var/tmp/sluice-dns-backup` 恢复，再进行接管。不要在恢复前删除该备份。
@@ -698,9 +719,9 @@ Sluice 使用 Surge 风格的配置语法，功能范围以本指南和当前实
 | 范围 | 当前边界 |
 | --- | --- |
 | 配置导入 | 原生配置及受支持的 Surge DNS/Host/MITM/重写、YAML DNS/hosts 均可保留或转换；未知活动功能明确拒绝。脚本、Module、供应商专有功能仍需相应执行引擎，不能承诺任意其他客户端配置都可完整无损运行。 |
-| 自动策略 | 支持 `select`、`url-test`、`fallback`、`load-balance`、`relay`、`smart` 和 `subnet`。智能评分采用本地首响应/失败历史模型，不采集系统重传比例；网络环境读取当前以 macOS 为准，不支持运营商条件与按网络覆盖 DNS。 |
+| 自动策略 | 支持 `select`、`url-test`、`fallback`、`load-balance`、`relay`、`smart` 和 `subnet`。智能评分采用本地首响应/失败历史模型，不采集系统重传比例；网络环境读取当前以 macOS 为准，不支持运营商条件。 |
 | HTTP 自动化 | 支持 MITM、静态重写和 Map Local；未实现 `[Script]` 的 JavaScript 请求、响应、规则、DNS、事件及定时钩子，也没有 Module 配置叠加机制。 |
-| DNS 环境切换 | 支持加密 DNS、`[Host]` 和 `always-real-ip`；未实现按 Wi-Fi/子网覆盖 DNS 设置。 |
+| DNS 环境切换 | 支持加密 DNS、`[Host]`、`always-real-ip` 和按网络切换上游的 `[Network DNS]`；不支持按网络切换其他 `[General]` 设置。 |
 | 局域网设备 | 没有三层网关模式、DHCP 服务、按设备名/MAC 分流及相应设备视图。其他设备使用 HTTP/SOCKS5 监听口不等于三层网关。 |
 | 平台与远程管理 | 当前提供 macOS 应用和命令行内核；没有 iOS/tvOS 客户端、Ponte 或远程设备管理产品。 |
 

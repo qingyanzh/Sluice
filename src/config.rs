@@ -353,6 +353,9 @@ pub struct Config {
     pub rules: Vec<Rule>,
     /// `[Host]` lines: name or wildcard pattern, and its value (addresses or `server:...`).
     pub hosts: Vec<(String, String)>,
+    /// `[Network DNS]` lines: a network condition (as in `subnet` groups) and the DNS
+    /// servers to use while it matches. The first matching line wins.
+    pub network_dns: Vec<(String, String)>,
     pub mitm: crate::mitm::MitmConfig,
     pub rewrites: crate::rewrite::Rewrites,
     pub subscriptions: Vec<crate::subscription::SubscriptionInfo>,
@@ -662,7 +665,7 @@ impl Config {
             if line.starts_with('[') && line.ends_with(']') {
                 section = line[1..line.len() - 1].trim().to_string();
                 if !matches!(section.as_str(), "General" | "Proxy" | "Proxy Group" | "Subscription" |
-                    "Host" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local") {
+                    "Host" | "Network DNS" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local") {
                     bail!("line {}: unsupported section [{}]", i + 1, section);
                 }
                 continue;
@@ -722,6 +725,17 @@ impl Config {
                 "Host" => {
                     let (k, v) = split_kv(line).with_context(ctx)?;
                     cfg.hosts.push((k.to_string(), v.to_string()));
+                }
+                "Network DNS" => {
+                    let (k, v) = split_kv(line).with_context(ctx)?;
+                    if !k.contains(':') {
+                        bail!("line {}: [Network DNS] needs a condition such as SSID:Home or TYPE:WIRED", i + 1);
+                    }
+                    crate::policy::validate_condition(k).with_context(ctx)?;
+                    if v.split(',').all(|s| s.trim().is_empty()) {
+                        bail!("line {}: [Network DNS] {k} lists no DNS server", i + 1);
+                    }
+                    cfg.network_dns.push((k.to_string(), v.to_string()));
                 }
                 "Rule" => cfg.rules.push(Rule::parse(line).with_context(ctx)?),
                 "MITM" => {
