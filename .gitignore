@@ -4,3 +4,4 @@ ci-logs/
 dist/
 apps/macos/.build/
 __pycache__/
+.build/
