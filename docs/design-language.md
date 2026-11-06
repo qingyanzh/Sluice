@@ -70,8 +70,11 @@ controls may fade, while enabled supporting text should remain legible.
 
 ## Colour and surfaces
 
-- Use a near-white page (`#F8F9FB`) and soft-white content cards (`#FDFDFE`) in light mode; deep
-  graphite and slightly lighter cards in dark mode. Keep borders and shadows
+- Use a soft neutral page (`#F7F7F8`) and off-white cards (`#FCFCFD`) in light mode; deep
+  graphite (`#151618`) and lighter cards (`#1D1E21`) in dark mode. Cards are told apart by depth,
+  not by stark white: a top-lit sheen and rim, a hairline, and a contact plus a soft lift shadow.
+  The window toolbar draws no band of its own; the page colour runs up behind the title. Text is a soft
+  ink, never pure black or white, and dark-mode accents are toned down so nothing glows. Keep borders and shadows
   quiet. Glass belongs on interactive controls.
 - `DS.accent` marks the selected page, active segment, main action, and
   download traffic. Green (`DS.ok`) means working, orange (`DS.warn`) means

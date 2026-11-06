@@ -33,17 +33,17 @@ enum DS {
     // muted state colours tuned to sit beside it. Every colour has a light and a dark value.
     //
     //   layer      light      dark
-    //   page       #F8F9FB    #111318   window background
-    //   surface    #FDFDFE    #1B1E25   cards, lists, sheets
-    //   well       ink 4%     ink 5%    tiles and fields inside a card
-    //   ink        #14171F    #F2F4F8   titles, labels, important text
-    //   ink2       #3E4555    #C9CED9   supporting text
-    //   ink3       #7A8294    #8E95A3   hints, placeholders
-    //   accent     #2F5BD3    #6C9BFF   action, selection, current page, proxy traffic
-    //   solid      #2F5BD3    #3D6FE0   accent fills under white text
-    //   ok         #2E8A63    #5BC795   working, direct
-    //   warn       #B86E00    #F5AA32   amber warning, readable on light and dark surfaces
-    //   fail       #C24A52    #F07A80   failure, reject
+    //   page       #F7F7F8    #151618   window background
+    //   surface    #FCFCFD    #1D1E21   cards, lists, sheets
+    //   well       #F6F6F8    #26272B   tiles and fields inside a card
+    //   ink        #1E222A    #E6E8EC   titles, labels, important text
+    //   ink2       #565A63    #A9ACB3   supporting text
+    //   ink3       #8C8F96    #7E8188   hints, placeholders
+    //   accent     #3560D0    #6F98F0   action, selection, current page, proxy traffic
+    //   solid      #3B63CC    #3A64CC   accent fills under white text
+    //   ok         #2F8662    #56B385   working, direct
+    //   warn       #B86E00    #E9A23B   amber warning, readable on light and dark surfaces
+    //   fail       #C24A52    #E8737A   failure, reject
     //   info       #1F7F99    #5CC6DB   informational, distinct from the accent
     //
     // State colours are muted so they sit beside the accent instead of competing with it;
@@ -60,35 +60,35 @@ enum DS {
     }
 
     /// Sapphire from the app icon, for text, icons and selection.
-    static let accent = dynamic(light: hex(0x2F5BD3), dark: hex(0x6C9BFF))
+    static let accent = dynamic(light: hex(0x3560D0), dark: hex(0x6F98F0))
     /// The accent as a solid fill under white text (primary buttons, badges): the dark-mode
     /// accent is bright for text on black, too light to carry white text.
-    static let accentSolid = dynamic(light: hex(0x2F5BD3), dark: hex(0x3D6FE0))
+    static let accentSolid = dynamic(light: hex(0x3B63CC), dark: hex(0x3A64CC))
     /// Text inks: ink is titles, labels and every important word — a deep ink, not the
     /// system's translucent label colour; ink2 is helper text; ink3 is the faintest text
     /// allowed (placeholders, hints).
-    static let ink = dynamic(light: hex(0x14171F), dark: hex(0xF2F4F8))
-    static let ink2 = dynamic(light: hex(0x3E4555), dark: hex(0xC9CED9))
-    static let ink3 = dynamic(light: hex(0x7A8294), dark: hex(0x8E95A3))
+    static let ink = dynamic(light: hex(0x1E222A), dark: hex(0xE6E8EC))
+    static let ink2 = dynamic(light: hex(0x565A63), dark: hex(0xA9ACB3))
+    static let ink3 = dynamic(light: hex(0x8C8F96), dark: hex(0x7E8188))
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
 
     /// State colour grammar. Blue (accent) is action, selection, current page and proxy
     /// traffic; green is confirmed working or direct; orange is attention; red is failure
     /// or reject; grey is off, unconfigured or no data.
-    static let ok = dynamic(light: hex(0x2E8A63), dark: hex(0x5BC795))
+    static let ok = dynamic(light: hex(0x2F8662), dark: hex(0x56B385))
     static let warningColor = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 245 / 255, green: 170 / 255, blue: 50 / 255, alpha: 1)
+            ? NSColor(srgbRed: 233 / 255, green: 162 / 255, blue: 59 / 255, alpha: 1)
             : NSColor(srgbRed: 184 / 255, green: 110 / 255, blue: 0, alpha: 1)
     }
     static let warn = Color(nsColor: warningColor)
-    static let fail = dynamic(light: hex(0xC24A52), dark: hex(0xF07A80))
+    static let fail = dynamic(light: hex(0xC24A52), dark: hex(0xE8737A))
     static let off = ink2
     /// L2 inset fills inside a card: one quiet well for tiles and fields, one stronger for
     /// hover and pressed. Solid, so they read the same on every card.
-    static let well = dynamic(light: hex(0xF3F4F6), dark: hex(0x272A31))
-    static let wellStrong = dynamic(light: hex(0xE9EBEF), dark: hex(0x30343C))
+    static let well = dynamic(light: hex(0xF6F6F8), dark: hex(0x26272B))
+    static let wellStrong = dynamic(light: hex(0xEEEEF1), dark: hex(0x2E2F33))
     /// Accent backgrounds: a wash behind guidance and selection, a fill behind icons and chips.
     static let accentWash = accent.opacity(0.07)
     static let accentFill = accent.opacity(0.12)
@@ -97,9 +97,9 @@ enum DS {
 
     /// Colour levels. L0 the window, L1 cards, L2 wells inside cards (`well`), L3 the
     /// system's own controls.
-    static let page = dynamic(light: hex(0xF5F6F8), dark: hex(0x16181D))
+    static let page = dynamic(light: hex(0xF7F7F8), dark: hex(0x151618))
     static let pageDeep = page
-    static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x1F2228))
+    static let surface = dynamic(light: hex(0xFCFCFD), dark: hex(0x1D1E21))
     /// The card edge: a hairline, darker on light, lighter on dark.
     static let hairline = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.06)
@@ -148,17 +148,27 @@ struct CardSurface: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let dark = scheme == .dark
         content
-            // L1: the one card surface, white on the grey page.
-            .background(DS.surface, in: shape)
+            // L1: a card a step lighter than the page, with a faint top-lit sheen so it reads
+            // as a raised sheet rather than a flat white box.
+            .background {
+                shape.fill(DS.surface)
+                    .overlay(shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.03 : 0.55), .clear],
+                                                       startPoint: .top, endPoint: .bottom)))
+            }
             // Content such as table headers keeps to the card's rounded corners.
             .clipShape(shape)
             .overlay {
+                // Edge: a hairline all round, lit brighter along the top like light on a bevel.
                 shape.strokeBorder(DS.hairline, lineWidth: 0.5)
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.08 : 0.9), .clear],
+                                                  startPoint: .top, endPoint: .center), lineWidth: 0.5)
                 if highlighted {
                     shape.strokeBorder(DS.accent.opacity(0.7), lineWidth: 1.5)
                 }
             }
-            .shadow(color: .black.opacity(dark ? 0.28 : 0.045), radius: dark ? 8 : 6, y: 1)
+            // Two shadows: a tight contact shadow for the edge, a wide soft one for lift.
+            .shadow(color: .black.opacity(dark ? 0.28 : 0.045), radius: 0.75, y: 0.5)
+            .shadow(color: .black.opacity(dark ? 0.18 : 0.035), radius: dark ? 12 : 10, y: dark ? 4 : 3)
     }
 }
 

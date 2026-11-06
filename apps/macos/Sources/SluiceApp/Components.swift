@@ -788,6 +788,10 @@ struct ResizablePane<Content: View>: View {
 extension View {
     /// The system draws no title in the toolbar (macOS 15+); pages draw their own.
     @ViewBuilder func hidingSystemToolbarTitle() -> some View {
-        if #available(macOS 15, *) { toolbar(removing: .title) } else { self }
+        if #available(macOS 15, *) {
+            // The toolbar draws no band of its own: the page colour runs up behind the title,
+            // so the title bar and the page read as one surface.
+            toolbar(removing: .title).toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        } else { self }
     }
 }
