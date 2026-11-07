@@ -6,9 +6,9 @@
   <title>管理后台 · Sluice</title>
   <meta name="sluice-api" content="/api">
   <link rel="icon" href="assets/favicon.png">
-  <link rel="stylesheet" href="assets/site.css?v=20261107074753">
-  <script src="assets/i18n.js?v=20261107074753" defer></script>
-  <script src="assets/site.js?v=20261107074753" defer></script>
+  <link rel="stylesheet" href="assets/site.css?v=20261107080631">
+  <script src="assets/i18n.js?v=20261107080631" defer></script>
+  <script src="assets/site.js?v=20261107080631" defer></script>
 </head>
 <body data-page="admin" data-auth data-title="title.admin">
   <header class="site-header">
@@ -90,7 +90,10 @@
               <button type="button" class="chip" data-value="canceled" data-i18n="order.canceled">已取消</button>
               <button type="button" class="chip" data-value="" data-i18n="admin.all">全部</button>
             </div>
+            <span class="tool-spacer"></span>
             <input type="search" data-order-search data-i18n-placeholder="admin.orderSearch" placeholder="订单号或邮箱">
+            <button class="btn btn-secondary" type="button" data-refresh data-i18n="admin.refresh">刷新</button>
+            <button class="btn btn-secondary" type="button" data-export data-i18n="admin.export">导出 CSV</button>
           </div>
           <div class="toolbar">
             <div class="chips" data-order-period>
@@ -106,8 +109,6 @@
               <option value="year" data-i18n="price.yearly">年付</option>
               <option value="lifetime" data-i18n="price.lifetime">终身</option>
             </select>
-            <button class="btn btn-secondary" type="button" data-refresh data-i18n="admin.refresh">刷新</button>
-            <button class="btn btn-secondary" type="button" data-export data-i18n="admin.export">导出 CSV</button>
           </div>
           <div class="totals" data-order-totals></div>
           <div class="table-wrap"><table class="table" data-orders></table></div>
