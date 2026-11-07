@@ -753,6 +753,7 @@
     const ok = (t) => toast(t, "ok");
     const copy = async (text) => { try { await navigator.clipboard.writeText(text); ok(T("admin.copied", { v: text })); } catch { /* not allowed */ } };
     const empty = (n) => `<tr><td class="empty" colspan="${n}">${esc(T("admin.none"))}</td></tr>`;
+    const num = (n) => Number(n || 0).toLocaleString(lang === "en" ? "en-US" : "zh-CN");
     const head = (...keys) => `<tr>${keys.map((k) => `<th>${k ? esc(T(k)) : ""}</th>`).join("")}</tr>`;
 
     // ----- dialog: replaces prompt() and confirm() -----
@@ -783,15 +784,36 @@
     }
 
     // ----- stats (click a card to jump to its list) -----
-    let pendingCount = 0;
+    let pendingCount = 0, lastStats = null, openReports = 0;
+    /** The overview's first row: what is waiting on the admin, each opening its list. */
+    function paintTodo() {
+      const st = lastStats || {};
+      const item = (key, n, tab, filter, tone) => `<button type="button" class="todo-item${n ? " " + tone : ""}" data-todo-go="${tab}" data-filter="${filter}">
+        <b>${esc(num(n || 0))}</b><span><strong>${esc(T("admin.todo." + key))}</strong><small>${esc(T(n ? "admin.todo." + key + "Hint" : "admin.todo.none"))}</small></span><i aria-hidden="true">›</i></button>`;
+      $("[data-todo]", root).innerHTML = item("pending", st.orders_pending, "orders", "pending", "warn")
+        + item("reports", openReports, "reports", "open", "info") + item("expiring", st.expiring_7d, "accounts", "expiring", "warn");
+      $$("[data-todo-go]", root).forEach((b) => (b.onclick = () => go(b.dataset.todoGo, b.dataset.filter)));
+    }
     async function refreshStats() {
       const st = await A("GET", "/stats");
       pendingCount = st.orders_pending;
-      const cards = [["accounts", st.accounts, "accounts", ""], ["trials", st.trials_active, "accounts", "trial"], ["paid", st.paid_active, "accounts", "paid"],
-        ["expiring", st.expiring_7d, "accounts", "expiring"], ["expired", st.expired, "accounts", "expired"], ["new7", st.new_7d, "accounts", ""], ["pending", st.orders_pending, "orders", "pending"], ["rev30", money(st.revenue_30d), "orders", "paid"], ["revAll", money(st.revenue_total), "orders", "paid"]];
-      $("[data-stats]", root).innerHTML = cards.map(([k, v, tab, filter]) =>
-        `<button type="button" class="stat${k === "pending" && st.orders_pending ? " hot" : ""}" data-go="${tab}" data-filter="${filter}"><small>${esc(T("admin.stat." + k))}</small><b>${esc(v)}</b></button>`).join("");
-      $$("[data-go]", root).forEach((b) => (b.onclick = () => go(b.dataset.go, b.dataset.filter)));
+      lastStats = st;
+      // Open feedback for the sidebar badge and the to-do row, whichever page is in view.
+      A("GET", "/reports?status=open").then((r) => {
+        openReports = r.reports.length;
+        const badge = $("[data-report-count]", root);
+        badge.hidden = !openReports; badge.textContent = r.more ? `${openReports}+` : openReports;
+        paintTodo();
+      }).catch(() => {});
+      paintTodo();
+      const card = (label, value, sub, tab, filter) => `<button type="button" class="kpi" data-go="${tab}" data-filter="${filter}"><small>${esc(label)}</small><b>${esc(value)}</b><span>${esc(sub)}</span></button>`;
+      $("[data-stats]", root).innerHTML = [
+        card(T("admin.stat.accounts"), num(st.accounts), T("admin.stat.new7Sub", { n: num(st.new_7d) }) + " · " + T("admin.stat.expiredSub", { n: num(st.expired) }), "accounts", ""),
+        card(T("admin.stat.paid"), num(st.paid_active), T("admin.stat.trialsSub", { n: num(st.trials_active) }), "accounts", "paid"),
+        card(T("admin.stat.rev30"), money(st.revenue_30d), T("admin.stat.byPaidAt"), "orders", "paid"),
+        card(T("admin.stat.revAll"), money(st.revenue_total), T("admin.stat.allOrders"), "orders", "paid"),
+      ].join("");
+      $$("[data-stats] [data-go]", root).forEach((b) => (b.onclick = () => go(b.dataset.go, b.dataset.filter)));
       const badge = $("[data-pending-count]", root);
       badge.hidden = !pendingCount; badge.textContent = pendingCount;
       $("[data-updated]", root).textContent = T("admin.updated", { t: new Date().toLocaleTimeString(lang === "en" ? "en-US" : "zh-CN", { hour: "2-digit", minute: "2-digit" }) });
@@ -804,7 +826,7 @@
     $("[data-admin]", root).hidden = false;
 
     // ----- tabs and chips -----
-    const loaders = { overview: () => loadOverview(), summary: () => loadSummary(), orders: () => loadOrders(), accounts: () => loadAccounts(), devices: () => loadDevices(), reports: () => loadReports(), audit: () => loadAudit() };
+    const loaders = { overview: () => loadOverview(), system: () => loadSystem(), summary: () => loadSummary(), orders: () => loadOrders(), accounts: () => loadAccounts(), devices: () => loadDevices(), reports: () => loadReports(), audit: () => loadAudit() };
     let currentTab = "overview";
     function go(tab, filter) {
       currentTab = tab;
@@ -812,6 +834,8 @@
       $$("[data-pane]", root).forEach((p) => (p.hidden = p.dataset.pane !== tab));
       $("[data-page-title]", root).textContent = $(`[data-tab="${tab}"] span`, root)?.textContent || "";
       $("[data-crumb]", root).textContent = $("[data-page-title]", root).textContent;
+      const slot = $("[data-head-actions]", root);
+      $$("[data-actions-for]", root).forEach((a) => { if (a.dataset.actionsFor === tab) slot.append(a); else $(`[data-pane="${a.dataset.actionsFor}"]`, root).prepend(a); });
       $("[data-page-sub]", root).textContent = T("admin.sub." + tab);
       try { history.replaceState(null, "", "#" + tab); } catch { /* file:// */ }
       if (filter !== undefined) {
@@ -832,7 +856,6 @@
     const debounce = (fn) => { let t; return () => { clearTimeout(t); t = setTimeout(fn, 280); }; };
 
     // ----- overview -----
-    const num = (n) => Number(n || 0).toLocaleString(lang === "en" ? "en-US" : "zh-CN");
     const pct = (a, b) => (b ? `${Math.round((a / b) * 1000) / 10}%` : "—");
     const label = (prefix, key) => { const t = T(prefix + key); return t === prefix + key ? key : t; };
     /** Daily bars as inline SVG; each bar carries its value in a tooltip. */
@@ -861,15 +884,12 @@
         const reportBadge = $("[data-report-count]", root);
         reportBadge.hidden = !o.reports.open; reportBadge.textContent = o.reports.open;
         const kpi = (k, v, sub = "", go = "") => `<button type="button" class="kpi"${go ? ` data-kgo="${go}"` : ""}><small>${esc(T("admin.kpi." + k, { n: o.days }))}</small><b>${esc(v)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</button>`;
+        openReports = o.reports.open; paintTodo();
         $("[data-kpis]", root).innerHTML = [
-          kpi("signups", num(o.period.signups), "", "accounts"),
+          kpi("signups", num(o.period.signups), T("admin.kpiPaying", { a: num(o.funnel.paying), b: num(o.funnel.accounts) }) + " · " + pct(o.funnel.paying, o.funnel.accounts), "accounts"),
           kpi("revenue", money(o.period.revenue), T("admin.kpiOrders", { n: num(o.period.orders) }), "orders"),
-          kpi("dau", num(o.active.day.devices), T("admin.kpiAccounts", { n: num(o.active.day.accounts) }), "devices"),
-          kpi("wau", num(o.active.week.devices), T("admin.kpiAccounts", { n: num(o.active.week.accounts) }), "devices"),
-          kpi("mau", num(o.active.month.devices), T("admin.kpiAccounts", { n: num(o.active.month.accounts) }), "devices"),
-          kpi("conversion", pct(o.funnel.paying, o.funnel.accounts), T("admin.kpiPaying", { a: num(o.funnel.paying), b: num(o.funnel.accounts) }), "accounts"),
+          kpi("dau", num(o.active.day.devices), T("admin.kpiActive", { w: num(o.active.week.devices), m: num(o.active.month.devices) }), "devices"),
           kpi("crashes", num(o.reports.crashes_7d), T("admin.kpiCrashRate", { r: pct(o.reports.crashes_7d, o.active.week.devices) }), "reports"),
-          kpi("openReports", num(o.reports.open), "", "reports"),
         ].join("");
         $$("[data-kgo]", root).forEach((b) => (b.onclick = () => go(b.dataset.kgo)));
         const chart = (k, key, fmt) => `<div class="chart"><h3>${esc(T("admin.chart." + k))}<b>${esc((fmt || num)(o.series.reduce((a, p) => a + p[key], 0)))}</b></h3>${barChart(o.series, key, fmt)}</div>`;
@@ -941,6 +961,49 @@
       });
     }
 
+    // ----- manual bookkeeping and the system page -----
+    $("[data-new-order]", root).onclick = async () => {
+      const r = await ask({ title: T("admin.newOrder"), text: T("admin.newOrderText"), ok: T("admin.recordButton"),
+        fields: [{ name: "email", label: T("field.email"), placeholder: "name@example.com" },
+                 { name: "plan", label: T("admin.planType"), options: [["year", T("price.yearly")], ["lifetime", T("price.lifetime")]] },
+                 { name: "seats", label: T("order.plan"), options: [1, 2, 3].map((n) => [String(n), `${T("lic.seatsPlan", { n })} · ${money(PRICES.year[n])} / ${money(PRICES.lifetime[n])}`]) },
+                 { name: "mode", label: T("admin.mode"), options: [["add", T("admin.modeAddText")], ["upgrade", T("admin.modeUpgradeText")]] },
+                 { name: "method", label: T("order.method"), options: [["bank", T("pay.bank")], ["alipay", T("pay.alipay")], ["wechat", T("pay.wechat")], ["other", T("pay.other")]] },
+                 { name: "note", label: T("admin.note"), placeholder: T("admin.notePlaceholder") }] });
+      if (!r) return;
+      const email = (r.email || "").trim().toLowerCase();
+      if (!isEmail(email)) return fail(new Error(T("err.email")));
+      try {
+        const res = await A("POST", `/accounts/${encodeURIComponent(email)}/orders`, { plan: r.plan, mode: r.mode, seats: Number(r.seats), method: r.method, note: r.note });
+        ok(T("admin.recordDone", { id: res.order_id })); loadOrders(); refreshStats().catch(() => {}); openOrder(res.order_id);
+      } catch (err) { fail(err); }
+    };
+    async function loadSystem() {
+      const box = $("[data-system]", root);
+      let sys;
+      try { sys = await A("GET", "/system"); } catch (err) { return fail(err); }
+      const bytes = (n) => n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`;
+      const row = (k, v, hint = "") => `<div class="sys-row"><dt>${esc(T("admin.sys." + k))}</dt><dd>${v}${hint ? `<small>${esc(hint)}</small>` : ""}</dd></div>`;
+      const mail = { smtp: T("admin.sys.mailSmtp"), log: T("admin.sys.mailLog"), memory: T("admin.sys.mailMemory") }[sys.mail] || sys.mail;
+      box.innerHTML = `
+        <div class="card sys-card"><h3>${esc(T("admin.sys.service"))}</h3><dl>
+          ${row("version", `<span class="mono">${esc(sys.version)}</span>`)}
+          ${row("mail", `<span class="badge ${sys.mail === "smtp" ? "ok" : "warn"}">${esc(mail)}</span>`, sys.mail === "smtp" ? "" : T("admin.sys.mailHint"))}
+          ${row("captcha", `<span class="badge ${sys.captcha ? "ok" : ""}">${esc(T(sys.captcha ? "admin.sys.on" : "admin.sys.off"))}</span>`, T("admin.sys.captchaHint"))}
+          ${row("trial", esc(T("admin.sys.days", { n: sys.trial_days })), "TRIAL_DAYS")}
+          ${row("admins", sys.admins.map((a) => `<span class="mono">${esc(a)}</span>`).join("<br>"), "ADMIN_EMAILS")}
+          ${row("payment", esc(sys.payment_note || "—"), "PAYMENT_INSTRUCTIONS")}
+        </dl><p class="muted small">${esc(T("admin.sys.envHint"))}</p></div>
+        <div class="card sys-card"><h3>${esc(T("admin.sys.data"))}</h3><dl>
+          ${row("database", esc(bytes(sys.database_bytes)))}
+          ${row("accounts", esc(num(sys.counts.accounts)))}
+          ${row("devices", esc(num(sys.counts.devices)))}
+          ${row("orders", esc(num(sys.counts.orders)))}
+          ${row("reports", esc(`${num(sys.counts.reports)} · ${bytes(sys.counts.report_bytes)}`), T("admin.sys.reportsHint"))}
+          ${row("audit", esc(num(sys.counts.audit)))}
+        </dl></div>`;
+    }
+
     // ----- selection and batch actions -----
     const picked = { orders: new Set(), reports: new Set(), accounts: new Set(), devices: new Set() };
     const reloadList = { orders: () => loadOrders(), reports: () => loadReports(), accounts: () => loadAccounts(), devices: () => loadDevices() };
@@ -948,13 +1011,15 @@
     const batchActions = {
       orders: [["cancel", "admin.b.cancel"], ["delete", "admin.b.deleteOrders", "danger"]],
       reports: [["resolve", "admin.b.resolve"], ["ignore", "admin.b.ignore"], ["open", "admin.b.reopen"], ["delete", "admin.b.deleteReports", "danger"]],
-      accounts: [["disable", "admin.b.disable"], ["enable", "admin.b.enable"], ["end_sessions", "admin.b.endSessions"], ["delete", "admin.b.deleteAccounts", "typed"]],
+      accounts: [["extend", "admin.b.extend"], ["disable", "admin.b.disable"], ["enable", "admin.b.enable"], ["end_sessions", "admin.b.endSessions"], ["delete", "admin.b.deleteAccounts", "typed"]],
       devices: [["remove", "admin.b.removeDevices", "danger"]],
     };
     const rowKey = (tr) => tr.dataset.key || tr.dataset.order || tr.dataset.report || tr.dataset.open;
     /** Adds a checkbox column to a rendered list, remembering choices across reloads and pages. */
     function addPicks(table, kind) {
       const rows = $$("tr", table).filter((tr) => rowKey(tr));
+      const count = $(`[data-count="${kind}"]`, root);
+      if (count) count.textContent = rows.length ? T("admin.shown", { n: num(rows.length) }) : "";
       const headRow = $("tr", table);
       const cell = (tag, box) => { const c = document.createElement(tag); c.className = "pick"; c.append(box); return c; };
       const box = (key) => { const b = document.createElement("input"); b.type = "checkbox"; if (key) { b.value = key; b.checked = picked[kind].has(key); } return b; };
@@ -997,13 +1062,15 @@
       const ids = [...picked[kind]];
       const word = T("admin.b.word");
       const fields = tone === "typed" ? [{ name: "confirm", label: T("admin.b.typeToConfirm", { w: word }), placeholder: word }]
-        : kind === "orders" && action === "cancel" ? [{ name: "note", label: T("admin.note"), placeholder: T("admin.cancelReason") }] : [];
+        : kind === "orders" && action === "cancel" ? [{ name: "note", label: T("admin.note"), placeholder: T("admin.cancelReason") }]
+        : action === "extend" ? [{ name: "days", label: T("admin.b.days"), options: [["14", T("admin.b.daysN", { n: 14 })], ["30", T("admin.b.daysN", { n: 30 })], ["90", T("admin.b.daysN", { n: 90 })], ["365", T("admin.b.daysN", { n: 365 })]] },
+                                 { name: "note", label: T("admin.note"), placeholder: T("admin.notePlaceholder") }] : [];
       const r = await ask({ title: T(title), text: T(`admin.b.confirm.${kind}.${action}`, { n: ids.length }), ok: T(title), danger: !!tone, fields });
       if (!r) return;
       if (tone === "typed" && (r.confirm || "").trim() !== word) return fail(new Error(T("admin.b.notConfirmed", { w: word })));
       await busy(button, async () => {
         try {
-          const res = await A("POST", "/batch", { kind, action, ids, note: r.note || "" });
+          const res = await A("POST", "/batch", { kind, action, ids, note: r.note || "", days: Number(r.days || 0) });
           const why = [...new Set(res.skipped.map((x) => label("admin.b.why.", x.reason)))].join(lang === "en" ? ", " : "、");
           if (res.skipped.length) toast(T("admin.b.partial", { done: res.done, skipped: res.skipped.length, why }), res.done ? "ok" : "fail");
           else ok(T("admin.b.done", { n: res.done }));
@@ -1231,7 +1298,7 @@
           `<tr class="click" data-order="${esc(o.id)}"><td><button class="mono link-btn" data-copy="${esc(o.id)}" title="${esc(T("admin.copy"))}">${esc(o.id)}</button></td>
            <td><button class="link-btn" data-open="${esc(o.email)}">${esc(o.email)}</button></td>
            <td>${esc(planLabel(o.plan, o.seats))}${modeBadge(o)}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td>
-           <td class="muted">${esc([o.method, o.note].filter(Boolean).join(" · "))}</td>
+           <td class="muted">${esc([o.method && label("pay.", o.method), o.note].filter(Boolean).join(" · "))}</td>
            <td class="actions">${o.status === "pending" ? `<button class="btn btn-primary" data-paid="${esc(o.id)}">${esc(T("admin.markPaid"))}</button>`
              : o.status === "paid" ? `<button class="btn btn-secondary" data-refund="${esc(o.id)}">${esc(T("admin.refund"))}</button>` : ""}</td></tr>`).join("") : empty(8));
         addPicks(table, "orders");
@@ -1381,49 +1448,81 @@
       const ymd = new Date(exp.getTime() - exp.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
       const info = licenseText(l, date);
       $("[data-drawer-title]", drawer).textContent = a.email;
+      const macs = a.devices.filter((d) => d.kind !== "browser");
+      const tabs = [["summary", "admin.t.summary"], ["license", "admin.t.license"], ["devices", "admin.t.devices", macs.length], ["orders", "admin.t.orders", a.orders.length],
+        ["reports", "admin.t.reports", (a.reports || []).length], ["history", "admin.t.history"]];
+      const termText = l.term && l.term.seats ? `${T(l.term.kind === "trial" ? "lic.trial" : "price.yearly")} · ${T("lic.seatsPlan", { n: l.term.seats })} · ${date(l.term.expires)}${l.term.active ? "" : " · " + T("lic.expired")}` : T("admin.nil");
       box.innerHTML = `
         <div class="drawer-summary">
           <span class="badge ${a.disabled ? "fail" : info.cls}">${esc(a.disabled ? T("admin.disabled") : info.badge)}</span>
           <span>${esc(info.text)}</span>
         </div>
-        <dl class="kv compact">
-          <dt>${esc(T("account.created"))}</dt><dd>${esc(date(a.created))}</dd>
-          <dt>${esc(T("account.current"))}</dt><dd class="mono">SLC-…-${esc(a.key.tail)}</dd>
-          <dt>${esc(T("admin.devices"))}</dt><dd>${esc(l.used)} / ${esc(l.seats)}</dd>
-          <dt>${esc(T("admin.activeDays"))}</dt><dd>${esc(T("admin.activeDaysValue", { n: a.active_days_30 ?? 0 }))}</dd>
-        </dl>
-        <form class="note-form" data-note-form>
-          <label for="admin-note">${esc(T("admin.noteLabel"))}</label>
-          <textarea id="admin-note" name="note" rows="2" maxlength="500" placeholder="${esc(T("admin.notePrivate"))}">${esc(a.note || "")}</textarea>
-          <button class="btn btn-secondary" type="submit">${esc(T("admin.saveNote"))}</button>
-        </form>
-        <h3 class="sub">${esc(T("admin.license"))}</h3>
-        <form class="detail-form" data-lic-form>
-          <label>${esc(T("admin.kind"))}<select name="kind"><option value="trial"${l.kind === "trial" ? " selected" : ""}>${esc(T("lic.trial"))}</option><option value="paid"${l.kind === "paid" ? " selected" : ""}>${esc(T("lic.paid"))}</option></select></label>
-          <label>${esc(T("admin.termSeats"))}<input name="seats" type="number" min="0" max="20" value="${esc(l.term ? l.term.seats : 0)}" style="width:72px"></label>
-          <label>${esc(T("admin.expires"))}<input name="expires" type="date" value="${esc(ymd)}"></label>
-          <label>${esc(T("admin.lifetimeSeatsField"))}<input name="lifetime_seats" type="number" min="0" max="50" value="${esc(l.lifetime_seats || 0)}" style="width:72px"></label>
-          <button class="btn btn-primary" type="submit">${esc(T("admin.save"))}</button>
-        </form>
-        <div class="row-actions">
-          <button class="btn btn-secondary" type="button" data-plus="365">${esc(T("admin.plusYear"))}</button>
-          <button class="btn btn-secondary" type="button" data-plus="14">${esc(T("admin.plusTrial"))}</button>
-          <button class="btn btn-secondary" type="button" data-lifetime>${esc(T("admin.makeLifetime"))}</button>
-          <button class="btn btn-secondary" type="button" data-record>${esc(T("admin.record"))}</button>
-        </div>
-        <h3 class="sub">${esc(T("account.devices"))}</h3>
-        <ul class="devices">${a.devices.filter((d) => d.kind !== "browser").map((d) => `<li><span class="badge ok">Mac</span><span class="grow"><b>${esc(d.name)}</b><small>${esc([macModel(d.model), d.os, d.app_version && `Sluice ${d.app_version}`].filter(Boolean).join(" · ") || T("admin.unknownModel"))}</small><small>${esc(T("admin.deviceDates", { a: date(d.created), b: date(d.last) }))}</small></span><button class="btn btn-secondary" data-device="${esc(d.id)}" data-name="${esc(d.name)}">${esc(T("account.revoke"))}</button></li>`).join("") || `<li><span class="grow muted">${esc(T("account.noDevices"))}</span></li>`}</ul>
-        <h3 class="sub">${esc(T("lic.orders"))}</h3>
-        <div class="table-wrap"><table class="table">${a.orders.map((o) => `<tr><td><button class="mono link-btn" data-copy="${esc(o.id)}">${esc(o.id)}</button></td><td>${esc(planLabel(o.plan, o.seats))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td></tr>`).join("") || empty(5)}</table></div>
-        <h3 class="sub">${esc(T("admin.reports"))}</h3>
-        <div class="table-wrap"><table class="table">${(a.reports || []).map((r) => `<tr class="click" data-report="${esc(r.id)}"><td class="nowrap">${esc(time(r.created))}</td><td>${reportKind(r.kind)}</td><td class="clip">${esc(r.summary || "—")}</td><td>${reportStatus(r.status)}</td></tr>`).join("") || empty(4)}</table></div>
-        <h3 class="sub">${esc(T("admin.history"))}</h3>
-        <ul class="history" data-history><li class="muted">${esc(T("dl.loading"))}</li></ul>
-        <h3 class="sub danger-title">${esc(T("admin.danger"))}</h3>
-        <div class="row-actions">
-          <button class="btn btn-secondary" type="button" data-end-sessions>${esc(T("admin.endSessions"))}</button>
-          <button class="btn ${a.disabled ? "btn-primary" : "btn-danger"}" type="button" data-toggle-disabled>${esc(T(a.disabled ? "admin.enable" : "admin.disable"))}</button>
-        </div>`;
+        <div class="dtabs" role="tablist">${tabs.map(([k, label, n], i) => `<button type="button" role="tab" data-dtab="${k}" aria-selected="${i === 0}">${esc(T(label))}${n ? `<span class="count">${n}</span>` : ""}</button>`).join("")}</div>
+        <section data-dsec="summary">
+          <dl class="kv">
+            <dt>${esc(T("account.created"))}</dt><dd>${esc(date(a.created))}</dd>
+            <dt>${esc(T("account.current"))}</dt><dd class="mono">SLC-…-${esc(a.key.tail)}</dd>
+            <dt>${esc(T("admin.devices"))}</dt><dd>${esc(l.used)} / ${esc(l.seats)}</dd>
+            <dt>${esc(T("admin.activeDays"))}</dt><dd>${esc(T("admin.activeDaysValue", { n: a.active_days_30 ?? 0 }))}</dd>
+          </dl>
+          <form class="note-form" data-note-form>
+            <label for="admin-note">${esc(T("admin.noteLabel"))}</label>
+            <textarea id="admin-note" name="note" rows="3" maxlength="500" placeholder="${esc(T("admin.notePrivate"))}">${esc(a.note || "")}</textarea>
+            <div class="row-actions"><button class="btn btn-secondary" type="submit">${esc(T("admin.saveNote"))}</button></div>
+          </form>
+          <div class="danger-zone">
+            <h3>${esc(T("admin.danger"))}</h3>
+            <div class="row-actions">
+              <button class="btn btn-secondary" type="button" data-end-sessions>${esc(T("admin.endSessions"))}</button>
+              <button class="btn ${a.disabled ? "btn-primary" : "btn-danger"}" type="button" data-toggle-disabled>${esc(T(a.disabled ? "admin.enable" : "admin.disable"))}</button>
+            </div>
+          </div>
+        </section>
+        <section data-dsec="license" hidden>
+          <div class="lic-now">
+            <div><small>${esc(T("admin.lifetimeSeatsField"))}</small><b>${esc(l.lifetime_seats ? T("lic.seatsPlan", { n: l.lifetime_seats }) : T("admin.nil"))}</b></div>
+            <div><small>${esc(T("admin.termNow"))}</small><b>${esc(termText)}</b></div>
+          </div>
+          <h3 class="sub">${esc(T("admin.quick"))}</h3>
+          <div class="row-actions">
+            <button class="btn btn-secondary" type="button" data-plus="365">${esc(T("admin.plusYear"))}</button>
+            <button class="btn btn-secondary" type="button" data-plus="14">${esc(T("admin.plusTrial"))}</button>
+            <button class="btn btn-secondary" type="button" data-lifetime>${esc(T("admin.makeLifetime"))}</button>
+            <button class="btn btn-primary" type="button" data-record>${esc(T("admin.record"))}</button>
+          </div>
+          <h3 class="sub">${esc(T("admin.editLicense"))}</h3>
+          <form class="lic-form" data-lic-form>
+            <fieldset>
+              <legend>${esc(T("admin.termPart"))}</legend>
+              <label>${esc(T("admin.kind"))}<select name="kind"><option value="trial"${l.kind === "trial" ? " selected" : ""}>${esc(T("lic.trial"))}</option><option value="paid"${l.kind === "paid" ? " selected" : ""}>${esc(T("price.yearly"))}</option></select></label>
+              <label>${esc(T("admin.seats"))}<input name="seats" type="number" min="0" max="20" value="${esc(l.term ? l.term.seats : 0)}"></label>
+              <label>${esc(T("admin.expires"))}<input name="expires" type="date" value="${esc(ymd)}"></label>
+            </fieldset>
+            <fieldset>
+              <legend>${esc(T("admin.lifetimePart"))}</legend>
+              <label>${esc(T("admin.seats"))}<input name="lifetime_seats" type="number" min="0" max="50" value="${esc(l.lifetime_seats || 0)}"></label>
+            </fieldset>
+            <p class="muted small">${esc(T("admin.licenseHint"))}</p>
+            <div class="row-actions"><button class="btn btn-primary" type="submit">${esc(T("admin.save"))}</button></div>
+          </form>
+        </section>
+        <section data-dsec="devices" hidden>
+          <ul class="devices">${macs.map((d) => `<li><span class="badge ok">Mac</span><span class="grow"><b>${esc(d.name)}</b><small>${esc([macModel(d.model), d.os, d.app_version && `Sluice ${d.app_version}`].filter(Boolean).join(" · ") || T("admin.unknownModel"))}</small><small>${esc(T("admin.deviceDates", { a: date(d.created), b: date(d.last) }))}</small></span><button class="btn btn-secondary" data-device="${esc(d.id)}" data-name="${esc(d.name)}">${esc(T("account.revoke"))}</button></li>`).join("") || `<li><span class="grow muted">${esc(T("account.noDevices"))}</span></li>`}</ul>
+        </section>
+        <section data-dsec="orders" hidden>
+          <div class="table-wrap"><table class="table">${a.orders.map((o) => `<tr class="click" data-order="${esc(o.id)}"><td class="mono">${esc(o.id)}</td><td>${esc(planLabel(o.plan, o.seats))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td></tr>`).join("") || empty(5)}</table></div>
+        </section>
+        <section data-dsec="reports" hidden>
+          <div class="table-wrap"><table class="table">${(a.reports || []).map((r) => `<tr class="click" data-report="${esc(r.id)}"><td class="nowrap">${esc(time(r.created))}</td><td>${reportKind(r.kind)}</td><td class="clip">${esc(r.summary || "—")}</td><td>${reportStatus(r.status)}</td></tr>`).join("") || empty(4)}</table></div>
+        </section>
+        <section data-dsec="history" hidden>
+          <ul class="history" data-history><li class="muted">${esc(T("dl.loading"))}</li></ul>
+        </section>`;
+      $$("[data-dtab]", box).forEach((t) => (t.onclick = () => {
+        $$("[data-dtab]", box).forEach((x) => x.setAttribute("aria-selected", String(x === t)));
+        $$("[data-dsec]", box).forEach((sec) => (sec.hidden = sec.dataset.dsec !== t.dataset.dtab));
+      }));
+      $$("[data-order]", box).forEach((tr) => (tr.onclick = () => openOrder(tr.dataset.order)));
       drawer.classList.add("open"); drawer.setAttribute("aria-hidden", "false"); scrim.hidden = false; drawer.focus();
       wireCommon(box);
       $$("[data-report]", box).forEach((tr) => (tr.onclick = () => openReport(tr.dataset.report)));
