@@ -173,7 +173,7 @@ mod tests {
         assert_eq!(map.body, b"hello, world");
         assert_eq!(map.status, 201);
         assert_eq!(map.headers["x-test"], "yes");
-        let dir = std::env::temp_dir().join(format!("sluice-map-{}", rand::random::<u64>()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-map-{}", rand::random::<u64>())));
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("response.txt"), b"from file").unwrap();
         let mut map = MapLocal::parse(".* data-type=file,data=response.txt").unwrap();

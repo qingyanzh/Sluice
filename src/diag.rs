@@ -588,7 +588,7 @@ mod tests {
 
     #[test]
     fn subscription_node_hosts_are_removed_from_config_and_bundle_logs() {
-        let dir = std::env::temp_dir().join(format!("sluice-diag-servers-{}", std::process::id()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-diag-servers-{}", std::process::id())));
         fs::create_dir_all(dir.join("bundle/logs")).unwrap();
         let subscription = "trojan://secret@edge.private.example:443#HK\nvless://test@203.0.113.19:443#JP\ntrojan://p@[2001:db8::19]:443#SG\n";
         fs::write(dir.join("nodes.txt"), subscription).unwrap();
@@ -687,7 +687,7 @@ mod tests {
 
     #[test]
     fn log_open_replaces_symlink() {
-        let dir = std::env::temp_dir().join(format!("sluice-symlink-{}", std::process::id()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-symlink-{}", std::process::id())));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let victim = dir.join("victim.txt");
@@ -709,7 +709,7 @@ mod tests {
 
     #[test]
     fn copy_skips_symlinks() {
-        let base = std::env::temp_dir().join(format!("sluice-copy-{}", std::process::id()));
+        let base = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-copy-{}", std::process::id())));
         let _ = fs::remove_dir_all(&base);
         let (src, dst) = (base.join("src"), base.join("dst"));
         fs::create_dir_all(&src).unwrap();
@@ -723,7 +723,7 @@ mod tests {
 
     #[test]
     fn zip_excludes_resource_forks_and_extended_attributes() {
-        let base = std::env::temp_dir().join(format!("sluice-zip-{}", std::process::id()));
+        let base = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-zip-{}", std::process::id())));
         let root = base.join("diagnostics");
         fs::create_dir_all(&root).unwrap();
         let config = root.join("config.conf");
@@ -745,7 +745,7 @@ mod tests {
 
     #[test]
     fn concurrent_exports_dont_collide() {
-        let base = std::env::temp_dir().join(format!("sluice-exp-{}", std::process::id()));
+        let base = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-exp-{}", std::process::id())));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let outs: Vec<PathBuf> = (0..3).map(|i| base.join(format!("o{i}.zip"))).collect();
@@ -759,7 +759,7 @@ mod tests {
 
     #[test]
     fn rotation_caps_size_and_count() {
-        let dir = std::env::temp_dir().join(format!("sluice-rot-{}", std::process::id()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-rot-{}", std::process::id())));
         let _ = fs::remove_dir_all(&dir);
         let mut log = RotatingLog::open(&dir, 100, 2).unwrap();
         for i in 0..50 {
@@ -777,7 +777,7 @@ mod tests {
 
     #[test]
     fn crash_report_redacts_config() {
-        let dir = std::env::temp_dir().join(format!("sluice-crash-{}", std::process::id()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-crash-{}", std::process::id())));
         fs::create_dir_all(&dir).unwrap();
         let cfg = dir.join("c.conf");
         fs::write(&cfg, "[Proxy]\nA = trojan, h, 443, password=crashpw\n").unwrap();

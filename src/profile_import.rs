@@ -438,7 +438,7 @@ mod tests {
 
     #[tokio::test]
     async fn imported_live_local_source_keeps_ssh_and_mtls_assets_relative_to_that_source() {
-        let root = std::env::temp_dir().join(format!("sluice-import-assets-{}", rand::random::<u64>()));
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-import-assets-{}", rand::random::<u64>())));
         let source_dir = root.join("source");
         let profiles = root.join("profiles");
         std::fs::create_dir_all(&source_dir).unwrap();

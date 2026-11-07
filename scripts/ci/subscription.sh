@@ -15,6 +15,7 @@ cleanup() {
             echo "== $log"; tail -60 "$log"
         done
     fi
+    rm -rf "${work:-}" 2>/dev/null || true
     exit "$status"
 }
 trap cleanup EXIT

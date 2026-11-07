@@ -17,6 +17,7 @@ cleanup() {
     if (( responder > 0 )); then kill "$responder" 2>/dev/null || true; fi
     exec 1>&3 2>&1
     cat "$out"
+    rm -rf "${work:-}" 2>/dev/null || true
 }
 write_config() {
     cat > "$conf" <<EOF

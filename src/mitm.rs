@@ -814,7 +814,7 @@ mod tests {
     async fn http3_decrypts_verified_quic_and_applies_rewrites_and_url_rules() {
         use bytes::Buf;
         let port = origin().await;
-        let dir = std::env::temp_dir().join(format!("sluice-h3-mitm-{}", rand::random::<u64>()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-h3-mitm-{}", rand::random::<u64>())));
         std::fs::create_dir_all(&dir).unwrap();
         let (cert, key) = Ca::generate().unwrap();
         std::fs::write(dir.join("ca.crt"), &cert).unwrap();
@@ -861,7 +861,7 @@ mod tests {
     async fn http3_early_response_survives_a_streaming_post_and_receive_backpressure() {
         use bytes::Buf;
         use std::time::Duration;
-        let dir = std::env::temp_dir().join(format!("sluice-h3-early-{}", rand::random::<u64>()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-h3-early-{}", rand::random::<u64>())));
         std::fs::create_dir_all(&dir).unwrap();
         let (cert, key) = Ca::generate().unwrap();
         std::fs::write(dir.join("ca.crt"), &cert).unwrap();
@@ -918,7 +918,7 @@ mod tests {
     #[tokio::test]
     async fn tls_round_trip() {
         let port = origin().await;
-        let dir = std::env::temp_dir().join(format!("sluice-mitm-test-{}", std::process::id()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-mitm-test-{}", std::process::id())));
         std::fs::create_dir_all(&dir).unwrap();
         let (c, k) = Ca::generate().unwrap();
         std::fs::write(dir.join("ca.crt"), &c).unwrap();

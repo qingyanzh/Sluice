@@ -9,7 +9,7 @@ set -u
 cd "$(dirname "$0")/../.."
 source scripts/ci/api_auth.sh
 work=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null' EXIT
+trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$work"' EXIT
 unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY no_proxy
 
 uuid=b831381d-6324-4d53-ad4f-8cda48b30811

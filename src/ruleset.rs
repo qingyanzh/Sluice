@@ -720,7 +720,7 @@ mod tests {
     #[tokio::test]
     async fn startup_uses_expired_text_without_contacting_server_and_refresh_keeps_normal_policy() {
         let (url, server) = mock_http(vec![response("200 OK", "Subscription-Userinfo: total=200\r\n", b"new nodes")]).await;
-        let cache = std::env::temp_dir().join(format!("sluice-startup-{}.txt", rand::random::<u64>()));
+        let cache = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-startup-{}.txt", rand::random::<u64>())));
         std::fs::write(&cache, "cached nodes").unwrap();
         let sidecar = cache.with_extension("meta.json");
         std::fs::write(&sidecar, br#"{"total":100,"last_fetch":1}"#).unwrap();
@@ -745,7 +745,7 @@ mod tests {
     #[tokio::test]
     async fn startup_downloads_missing_cache_but_does_not_refresh_fresh_cache_again() {
         let (url, server) = mock_http(vec![response("200 OK", "", b"first nodes")]).await;
-        let cache = std::env::temp_dir().join(format!("sluice-startup-miss-{}.txt", rand::random::<u64>()));
+        let cache = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-startup-miss-{}.txt", rand::random::<u64>())));
         let (result, refresh) = with_startup_cache(fetch_cached(&url, Duration::from_secs(3600), None, &cache)).await;
         assert_eq!(result.unwrap().text, "first nodes");
         assert!(!refresh);
@@ -761,7 +761,7 @@ mod tests {
     async fn startup_reuses_only_valid_binary_cache() {
         let bytes = crate::geosite::tests::fixture();
         let (url, server) = mock_http(vec![response("200 OK", "", &bytes)]).await;
-        let cache = std::env::temp_dir().join(format!("sluice-startup-binary-{}.dat", rand::random::<u64>()));
+        let cache = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-startup-binary-{}.dat", rand::random::<u64>())));
         std::fs::write(&cache, &bytes).unwrap();
         let parse = |b: &[u8]| crate::geosite::parse(b, "category-ads-all");
         let (result, refresh) = with_startup_cache(fetch_binary_cached(&url, Duration::ZERO, &cache, parse)).await;
@@ -781,7 +781,7 @@ mod tests {
     async fn cached_download_does_not_multiply_the_retry_limit() {
         let truncated = response("200 OK", "Content-Length: 100\r\n", b"partial");
         let (url, server) = mock_http(vec![truncated.clone(), truncated.clone(), truncated, response("200 OK", "", b"fourth")]).await;
-        let cache = std::env::temp_dir().join(format!("sluice-retry-{}.txt", rand::random::<u64>()));
+        let cache = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-retry-{}.txt", rand::random::<u64>())));
         let result = fetch_cached(&url, Duration::ZERO, None, &cache).await;
         server.abort();
         let _ = server.await;
@@ -810,7 +810,7 @@ mod tests {
         let bytes = crate::geosite::tests::fixture();
         let replies = vec![response("200 OK", "", &bytes), response("200 OK", "", b"<html>not a database</html>")];
         let (url, server) = mock_http(replies).await;
-        let cache = std::env::temp_dir().join(format!("sluice-geosite-{}.dat", rand::random::<u64>()));
+        let cache = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-geosite-{}.dat", rand::random::<u64>())));
         let parse = |b: &[u8]| crate::geosite::parse(b, "category-ads-all");
         assert_eq!(fetch_binary_cached(&url, Duration::ZERO, &cache, parse).await.unwrap().len(), 4);
         assert_eq!(std::fs::read(&cache).unwrap(), bytes);
@@ -831,7 +831,7 @@ mod tests {
 
     #[tokio::test]
     async fn geosite_loads_relative_binary_file_and_retains_live_data_on_error() {
-        let root = std::env::temp_dir().join(format!("sluice-geosite-{}", rand::random::<u64>()));
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-geosite-{}", rand::random::<u64>())));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("fixture.dat");
         std::fs::write(&path, crate::geosite::tests::fixture()).unwrap();
@@ -971,7 +971,7 @@ mod tests {
             response("200 OK", "Subscription-Userinfo: download=8; total=100\r\nProfile-Update-Interval: 6\r\n", b"nodes"),
             response("403 Forbidden", "", "禁止访问".as_bytes()),
         ]).await;
-        let dir = std::env::temp_dir().join(format!("sluice-sub-cache-{}-{}", std::process::id(), url.rsplit(':').next().unwrap()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-sub-cache-{}-{}", std::process::id(), url.rsplit(':').next().unwrap())));
         let cache = dir.join("body.txt");
         let first = fetch_cached(&url, Duration::ZERO, None, &cache).await.unwrap();
         let cached = fetch_cached(&url, Duration::from_secs(3600), None, &cache).await.unwrap();

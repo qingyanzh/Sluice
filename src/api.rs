@@ -218,7 +218,42 @@ fn token_path(reloader: &Reloader, port: u16) -> Result<(PathBuf, u32)> {
     Ok((dir.join(format!("api-token-{port}")), uid))
 }
 
-fn create_token(reloader: &Reloader, port: u16) -> Result<String> {
+/// The token file of a running API. Removed when the API stops (shutdown, reload, a test
+/// ending), unless another core has since written its own token for the same port.
+struct TokenFile {
+    path: PathBuf,
+    token: String,
+}
+
+impl Drop for TokenFile {
+    fn drop(&mut self) {
+        if std::fs::read_to_string(&self.path).is_ok_and(|t| t == self.token) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Removes tokens left by cores that died without cleaning up: nothing listens on their
+/// port any more. Interrupted temporary files older than a minute go too.
+fn prune_stale_tokens(dir: &std::path::Path, own_port: u16) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(port) = name.strip_prefix("api-token-").and_then(|p| p.parse::<u16>().ok()) {
+            if port == own_port { continue; }
+            let live = ["127.0.0.1", "[::1]"].iter().any(|host| {
+                format!("{host}:{port}").parse().is_ok_and(|addr| std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(200)).is_ok())
+            });
+            if !live { let _ = std::fs::remove_file(entry.path()); }
+        } else if name.starts_with(".api-token-") {
+            let old = entry.metadata().and_then(|m| m.modified()).ok()
+                .and_then(|t| t.elapsed().ok()).is_some_and(|age| age > std::time::Duration::from_secs(60));
+            if old { let _ = std::fs::remove_file(entry.path()); }
+        }
+    }
+}
+
+fn create_token(reloader: &Reloader, port: u16) -> Result<TokenFile> {
     let (path, uid) = token_path(reloader, port)?;
     let dir = path.parent().context("API token directory missing")?;
     let dir_was_missing = !dir.exists();
@@ -247,7 +282,8 @@ fn create_token(reloader: &Reloader, port: u16) -> Result<String> {
     let result = write();
     if result.is_err() { let _ = std::fs::remove_file(&tmp); }
     result?;
-    Ok(token)
+    prune_stale_tokens(dir, port);
+    Ok(TokenFile { path, token })
 }
 
 fn authorized(req: &str, token: &str) -> bool {
@@ -573,7 +609,9 @@ pub async fn serve_listener(listener: tokio::net::TcpListener, reloader: Arc<Rel
     let socket_addr = listener.local_addr()?;
     if !socket_addr.ip().is_loopback() { bail!("control API must listen on loopback"); }
     let addr = socket_addr.to_string();
-    let token = Arc::new(create_token(&reloader, socket_addr.port())?);
+    // Held for as long as the API serves; dropping it removes the token file.
+    let token_file = create_token(&reloader, socket_addr.port())?;
+    let token = Arc::new(token_file.token.clone());
     info!("control API listening on http://{addr}");
     crate::stats::spawn_sampler();
     loop {
@@ -774,5 +812,40 @@ mod tests {
             else { assert!(body["error"].is_string()); }
         }
         assert_eq!(reloader.handle.current().groups()[0].selected, "HK Node");
+    }
+}
+
+#[cfg(test)]
+mod token_file_tests {
+    use super::*;
+
+    #[test]
+    fn stale_tokens_are_pruned_and_own_tokens_removed_on_drop() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-token-test-{}", std::process::id())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let live = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let live_port = live.local_addr().unwrap().port();
+        let dead_port = { let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); l.local_addr().unwrap().port() };
+        for name in [format!("api-token-{live_port}"), format!("api-token-{dead_port}"), "api-token-1".into(), ".api-token-9-1".into(), "unrelated.conf".into()] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        // An interrupted temporary file only goes once it is older than a minute.
+        let old = std::fs::File::options().write(true).open(dir.join(".api-token-9-1")).unwrap();
+        old.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120)).unwrap();
+        std::fs::write(dir.join(".api-token-9-2"), "x").unwrap();
+        prune_stale_tokens(&dir, 1);
+        let left: std::collections::BTreeSet<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        let want: std::collections::BTreeSet<String> = [format!("api-token-{live_port}"), "api-token-1".into(), ".api-token-9-2".into(), "unrelated.conf".into()].into_iter().collect();
+        assert_eq!(left, want, "own port, a live port, a fresh temp file and other files stay");
+
+        let path = dir.join("api-token-1");
+        std::fs::write(&path, "mine").unwrap();
+        drop(TokenFile { path: path.clone(), token: "mine".into() });
+        assert!(!path.exists(), "own token removed");
+        std::fs::write(&path, "newer core").unwrap();
+        drop(TokenFile { path: path.clone(), token: "mine".into() });
+        assert!(path.exists(), "a newer core's token is kept");
+        drop(live);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -863,7 +863,7 @@ mod tests {
 
     #[tokio::test]
     async fn independent_sources_import_only_nodes_unless_groups_are_requested() {
-        let dir = std::env::temp_dir().join(format!("sluice-import-groups-{}", rand::random::<u64>()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-import-groups-{}", rand::random::<u64>())));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("source"), "[Proxy]\nHK = trojan, hk.example, 443, password=p\n[Proxy Group]\nMain = select, HK, DIRECT\n").unwrap();
         for (flag, count) in [("", 1), (", import-groups=false", 1), (", import-groups=true", 2)] {
@@ -897,7 +897,7 @@ mod tests {
 
     #[tokio::test]
     async fn multiple_sources_flatten_and_keep_selections_after_other_sources_change() {
-        let dir = std::env::temp_dir().join(format!("sluice-source-union-{}", std::process::id()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-source-union-{}", std::process::id())));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a"), "HK = trojan, a.example, 24431, password=p\nJP = trojan, jp.example, 24433, password=p\n").unwrap();
         std::fs::write(dir.join("b"), "HK = trojan, b.example, 24432, password=p\n").unwrap();
@@ -924,7 +924,7 @@ mod tests {
 
     #[tokio::test]
     async fn removed_explicit_nodes_are_skipped_and_empty_groups_reject() {
-        let dir = std::env::temp_dir().join(format!("sluice-source-missing-{}", std::process::id()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-source-missing-{}", std::process::id())));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("nodes"), "JP = trojan, jp.example, 443, password=p\n").unwrap();
         let text = "[Subscription]\nA = policy-path=nodes\n[Proxy Group]\nOnlyGone = select, @A/HK\nHasFallback = select, @A/HK, DIRECT\nFiltered = select, use=A, node-filter=^HK$\n[Rule]\nFINAL,HasFallback\n";
@@ -943,7 +943,7 @@ mod tests {
 
     #[tokio::test]
     async fn legacy_sources_can_be_flattened_without_changing_their_existing_options() {
-        let dir = std::env::temp_dir().join(format!("sluice-source-legacy-{}", std::process::id()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-source-legacy-{}", std::process::id())));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("nodes"), "HK = trojan, hk.example, 443, password=p\nJP = trojan, jp.example, 443, password=p\n").unwrap();
         let mut cfg = Config::parse("[Proxy Group]\nOld = select, policy-path=nodes\nMix = url-test, use=Old, node-filter=HK\n[Rule]\nFINAL,Mix\n").unwrap();
@@ -957,7 +957,7 @@ mod tests {
 
     #[tokio::test]
     async fn duplicate_names_inside_a_new_source_are_rejected_instead_of_silently_retargeted() {
-        let dir = std::env::temp_dir().join(format!("sluice-source-duplicate-{}", std::process::id()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-source-duplicate-{}", std::process::id())));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("nodes"), "HK = trojan, a.example, 443, password=p\nHK = trojan, b.example, 443, password=p\n").unwrap();
         let mut cfg = Config::parse("[Subscription]\nA = policy-path=nodes\n").unwrap();
@@ -1025,7 +1025,7 @@ mod tests {
 
     #[tokio::test]
     async fn file_subscription_expansion_counts_loopback_nodes() {
-        let path = std::env::temp_dir().join(format!("sluice-loopback-sub-{}", std::process::id()));
+        let path = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-loopback-sub-{}", std::process::id())));
         let source = url::Url::from_file_path(&path).unwrap();
         std::fs::write(&path, "proxies:\n- {name: AnyTLS-A, type: anytls, server: 127.0.0.1, port: 19460, password: p}\n").unwrap();
         let mut cfg = Config::parse(&format!("[Proxy Group]\nLocal = select, policy-path={source}\n")).unwrap();
@@ -1038,7 +1038,7 @@ mod tests {
 
     #[tokio::test]
     async fn notices_never_become_selections_or_health_check_options() {
-        let dir = std::env::temp_dir().join(format!("sluice-notices-{}", std::process::id()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-notices-{}", std::process::id())));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("nodes"), "剩余流量：254.46 GB = trojan, node.example.com, 443, password=p\nHK = trojan, hk.example.com, 443, password=p\n").unwrap();
         let mut cfg = Config::parse("[Proxy Group]\nS = select, policy-path=nodes\nT = url-test, policy-path=nodes\n[Rule]\nFINAL,S\n").unwrap();
@@ -1070,7 +1070,7 @@ mod tests {
 
     #[tokio::test]
     async fn file_url_subscriptions_parse_all_fixture_formats() {
-        let dir = std::env::temp_dir().join(format!("sluice-file-sub-{}", std::process::id()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-file-sub-{}", std::process::id())));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("节点 # % ?.txt");
         let source = url::Url::from_file_path(&path).unwrap();
@@ -1121,7 +1121,7 @@ mod tests {
 
     #[tokio::test]
     async fn expansion_tracks_each_group_and_failed_subscription() {
-        let dir = std::env::temp_dir().join(format!("sluice-sub-expand-{}", std::process::id()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-sub-expand-{}", std::process::id())));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("nodes.txt"), "[Proxy]\nHK = trojan, h, 443, password=p\nJP = trojan, h, 443, password=p\n[Rule]\nFINAL,DIRECT\n").unwrap();
         let mut cfg = Config::parse("[Proxy Group]\nAll = select, policy-path=nodes.txt\nHKOnly = select, policy-path=nodes.txt, policy-regex-filter=HK\nMissing = select, policy-path=missing.txt\n").unwrap();

@@ -505,7 +505,7 @@ mod tests {
     #[tokio::test]
     async fn expired_cache_serves_traffic_before_background_subscription_and_rule_refresh() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let root = std::env::temp_dir().join(format!("sluice-startup-refresh-{}", rand::random::<u64>()));
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-startup-refresh-{}", rand::random::<u64>())));
         std::fs::create_dir_all(&root).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -587,8 +587,8 @@ mod tests {
         std::fs::canonicalize(p).unwrap().to_string_lossy().into_owned()
     }
 
-    async fn expired_subscription_fixture() -> (std::path::PathBuf, String, std::path::PathBuf, tokio::net::TcpListener) {
-        let root = std::env::temp_dir().join(format!("sluice-refresh-failure-{}", rand::random::<u64>()));
+    async fn expired_subscription_fixture() -> (crate::util::TestPath, String, std::path::PathBuf, tokio::net::TcpListener) {
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-refresh-failure-{}", rand::random::<u64>())));
         std::fs::create_dir_all(&root).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let source = format!("http://{}/sub", listener.local_addr().unwrap());
@@ -733,7 +733,7 @@ mod tests {
     #[tokio::test]
     async fn rule_only_refresh_retries_stale_fallback_and_stops_at_limit() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let root = std::env::temp_dir().join(format!("sluice-rule-retry-{}", rand::random::<u64>()));
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-rule-retry-{}", rand::random::<u64>())));
         std::fs::create_dir_all(&root).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let source = format!("http://{}/rules", listener.local_addr().unwrap());
@@ -843,7 +843,7 @@ mod tests {
 
     #[test]
     fn app_config_migration_is_persisted_and_scoped() {
-        let dir = std::env::temp_dir().join(format!("sluice-migrate-{}", std::process::id()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-migrate-{}", std::process::id())));
         std::fs::create_dir_all(&dir).unwrap();
         let body = "[General]\nhttp-listen = 6152\nsocks5-listen = 127.0.0.1:6153\napi-listen = 127.0.0.1:6170\n[Proxy Group]\nProxy = select, DIRECT\n[Rule]\nDOMAIN-SUFFIX,local,DIRECT\nIP-CIDR,10.0.0.0/8,DIRECT,no-resolve\nFINAL,Proxy\n";
         let app = format!("# Sluice config created by the app. Edit it, then press Reload.\n{body}");
@@ -901,7 +901,7 @@ mod tests {
 
     #[tokio::test]
     async fn selections_survive_new_cores_and_ignore_stale_entries() {
-        let dir = std::env::temp_dir().join(format!("sluice-selection-test-{}", rand::random::<u64>()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-selection-test-{}", rand::random::<u64>())));
         std::fs::create_dir_all(&dir).unwrap();
         let path = write(&dir, "a.conf", "[Proxy Group]\nProxy = select, DIRECT, REJECT\n[Rule]\nFINAL,Proxy\n");
         let cfg = read_config(&path).unwrap();
@@ -925,7 +925,7 @@ mod tests {
 
     #[tokio::test]
     async fn switching_profiles_restores_the_target_choices_without_inheriting_same_named_groups() {
-        let dir = std::env::temp_dir().join(format!("sluice-profile-choices-{}", rand::random::<u64>()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-profile-choices-{}", rand::random::<u64>())));
         std::fs::create_dir_all(&dir).unwrap();
         let text = "[Proxy Group]\nProxy = select, DIRECT, REJECT\n[Rule]\nFINAL,Proxy\n";
         let a = write(&dir, "a.conf", text);
@@ -947,7 +947,7 @@ mod tests {
 
     #[tokio::test]
     async fn profile_switch_expands_imported_groups_nodes_and_dynamic_sources_before_validation() {
-        let dir = std::env::temp_dir().join(format!("sluice-profile-import-switch-{}", rand::random::<u64>()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-profile-import-switch-{}", rand::random::<u64>())));
         std::fs::create_dir_all(&dir).unwrap();
         let a = write(&dir, "a.conf", "[Rule]\nFINAL,DIRECT\n");
         let source = "[Proxy]\nHK = trojan, hk.example, 443, password=fixture\n[Proxy Group]\n节点选择 = select, 自动选择, DIRECT\n自动选择 = select, HK\n[Rule]\nDOMAIN-KEYWORD,mojie,自动选择\nFINAL,节点选择\n";
@@ -983,7 +983,7 @@ mod tests {
 
     #[tokio::test]
     async fn profile_switch_validates_and_keeps_old_on_error() {
-        let dir = std::env::temp_dir().join(format!("sluice-profile-test-{}", std::process::id()));
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-profile-test-{}", std::process::id())));
         std::fs::create_dir_all(&dir).unwrap();
         let a = write(&dir, "a.conf", "[Rule]\nFINAL,DIRECT\n");
         let b = write(&dir, "b.conf", "[Proxy Group]\nG = select, DIRECT, REJECT\n[Rule]\nFINAL,G\n");
