@@ -215,6 +215,7 @@
     createOrder: (seats, plan = "year", mode = "add") => call("POST", "/v1/orders", { seats, plan, mode }, tok()),
     orderOptions: () => call("GET", "/v1/orders/options", null, tok()),
     cancelOrder: (id) => call("POST", `/v1/orders/${encodeURIComponent(id)}/cancel`, null, tok()),
+    removeOrder: (id) => call("DELETE", `/v1/orders/${encodeURIComponent(id)}`, null, tok()),
     admin: (method, path, body) => call(method, "/v1/admin" + path, body, tok()),
   };
 
@@ -509,6 +510,7 @@
         try {
           const { token } = await SluiceAPI.signIn(email, key);
           session.set("sluice.token", token);
+          session.set("sluice.email", email.trim().toLowerCase());
           location.href = "account.html";
         } catch (err) { showAlert(alertBox, "fail", err.message, T("err.credentialsHint")); }
       });
@@ -520,6 +522,8 @@
     if (!session.get("sluice.token")) { location.replace("signin.html"); return; }
     let account;
     try { account = await SluiceAPI.account(); } catch { session.del("sluice.token"); location.replace("signin.html"); return; }
+    session.set("sluice.email", account.email); session.set("sluice.admin", account.admin ? "1" : "");
+    paintAccountChip();
     const date = (iso) => new Date(iso).toLocaleDateString(lang === "en" ? "en-US" : "zh-CN", { year: "numeric", month: "long", day: "numeric" });
     $("[data-account-email]", root).textContent = account.email;
     $("[data-account-created]", root).textContent = date(account.created);
@@ -653,7 +657,16 @@
         : claimed(o.id) ? `<span class="badge info">${esc(T("order.confirming"))}</span>` : `<span class="badge warn">${esc(T("order.unpaid"))}</span>`;
       table.innerHTML = `<tr><th>${esc(T("order.id"))}</th><th>${esc(T("order.plan"))}</th><th>${esc(T("order.amount"))}</th><th>${esc(T("order.created"))}</th><th>${esc(T("order.status"))}</th><th></th></tr>` +
         data.orders.map((o) => `<tr><td><button class="mono link-btn" data-copy-order="${esc(o.id)}" title="${esc(T("admin.copy"))}">${esc(o.id)}</button></td><td>${esc(planLabel(o.plan, o.seats))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${state(o)}</td><td class="actions">${o.status === "pending"
-          ? `<button class="btn ${claimed(o.id) ? "btn-secondary" : "btn-primary"}" data-pay="${esc(o.id)}">${esc(T(claimed(o.id) ? "lic.viewQr" : "lic.payNow"))}</button> <button class="btn btn-secondary" data-cancel="${esc(o.id)}">${esc(T("order.cancel"))}</button>` : ""}</td></tr>`).join("");
+          ? `<button class="btn ${claimed(o.id) ? "btn-secondary" : "btn-primary"}" data-pay="${esc(o.id)}">${esc(T(claimed(o.id) ? "lic.viewQr" : "lic.payNow"))}</button> <button class="btn btn-secondary" data-cancel="${esc(o.id)}">${esc(T("order.cancel"))}</button>`
+          : `<button class="btn btn-secondary btn-quiet" data-remove="${esc(o.id)}" data-status="${esc(o.status)}">${esc(T("order.remove"))}</button>`}</td></tr>`).join("");
+      $$("[data-remove]", table).forEach((b) => (b.onclick = async () => {
+        const id = b.dataset.remove;
+        const kept = b.dataset.status === "paid" || b.dataset.status === "refunded";
+        const sure = await openDialog({ title: T("order.removeTitle"), body: `<p>${esc(T(kept ? "order.removeKept" : "order.removeText", { id }))}</p>`,
+          actions: [{ label: T("lic.keep"), value: "keep" }, { label: T("order.remove"), value: "remove", kind: "danger" }] });
+        if (sure !== "remove") return;
+        await busy(b, async () => { try { await SluiceAPI.removeOrder(id); toast(T("order.removed"), "ok"); await load(); } catch (err) { toast(err.message, "fail"); } });
+      }));
       $$("[data-pay]", table).forEach((b) => (b.onclick = () => showPayment(data.orders.find((o) => o.id === b.dataset.pay))));
       $$("[data-copy-order]", table).forEach((b) => (b.onclick = async () => {
         try { await navigator.clipboard.writeText(b.dataset.copyOrder); toast(T("admin.copied", { v: b.dataset.copyOrder }), "ok"); } catch { /* not allowed */ }
@@ -792,10 +805,13 @@
 
     // ----- tabs and chips -----
     const loaders = { overview: () => loadOverview(), summary: () => loadSummary(), orders: () => loadOrders(), accounts: () => loadAccounts(), devices: () => loadDevices(), reports: () => loadReports(), audit: () => loadAudit() };
+    let currentTab = "overview";
     function go(tab, filter) {
+      currentTab = tab;
       $$("[data-tab]", root).forEach((x) => x.setAttribute("aria-selected", String(x.dataset.tab === tab)));
       $$("[data-pane]", root).forEach((p) => (p.hidden = p.dataset.pane !== tab));
       $("[data-page-title]", root).textContent = $(`[data-tab="${tab}"] span`, root)?.textContent || "";
+      $("[data-crumb]", root).textContent = $("[data-page-title]", root).textContent;
       $("[data-page-sub]", root).textContent = T("admin.sub." + tab);
       try { history.replaceState(null, "", "#" + tab); } catch { /* file:// */ }
       if (filter !== undefined) {
@@ -872,6 +888,58 @@
       } catch (err) { fail(err); }
     }
     $("[data-refresh-overview]", root).onclick = () => { loadOverview(); refreshStats().catch(() => {}); };
+
+    // ----- the app shell: who is signed in, sidebar, global search, auto refresh -----
+    function shell() {
+      const me = (email) => { $("[data-me]", root).textContent = email; $("[data-me-avatar]", root).textContent = (email[0] || "?").toUpperCase(); };
+      if (session.get("sluice.email")) me(session.get("sluice.email"));
+      else SluiceAPI.account().then((a) => { session.set("sluice.email", a.email); me(a.email); }).catch(() => {});
+      const app = $("[data-admin]", root);
+      const collapsed = () => { try { return localStorage.getItem("sluice.admin.side") === "0"; } catch { return false; } };
+      app.classList.toggle("side-collapsed", collapsed());
+      $("[data-collapse-side]", root).onclick = () => {
+        const on = !app.classList.contains("side-collapsed");
+        app.classList.toggle("side-collapsed", on);
+        try { localStorage.setItem("sluice.admin.side", on ? "0" : "1"); } catch { /* private window */ }
+      };
+      // Auto refresh: the page in view and the counters, once a minute while the tab is visible.
+      let timer = null;
+      $("[data-auto-refresh]", root).onchange = (e) => {
+        clearInterval(timer); timer = null;
+        if (e.target.checked) timer = setInterval(() => { if (!document.hidden && !drawer.classList.contains("open") && !modal.open) { loaders[currentTab](); refreshStats().catch(() => {}); } }, 60000);
+      };
+      // Global search across accounts, orders and reports.
+      const input = $("[data-global-search]", root), box = $("[data-search-results]", root);
+      let seq = 0, first = null;
+      const close = () => { box.hidden = true; };
+      const search = debounce(async () => {
+        const q = input.value.trim();
+        if (q.length < 2) { close(); return; }
+        const mine = ++seq;
+        const [accounts, orders, reports] = await Promise.all([
+          A("GET", `/accounts?q=${encodeURIComponent(q)}`).then((r) => r.accounts).catch(() => []),
+          A("GET", `/orders/find?status=&q=${encodeURIComponent(q)}`).then((r) => r.orders).catch(() => []),
+          A("GET", `/reports?q=${encodeURIComponent(q)}`).then((r) => r.reports).catch(() => []),
+        ]);
+        if (mine !== seq) return;
+        const group = (title, items, row) => items.length ? `<div class="sr-group"><small>${esc(T(title))}</small>${items.slice(0, 5).map(row).join("")}</div>` : "";
+        box.innerHTML = group("admin.accounts", accounts, (a) => `<button type="button" data-sr-account="${esc(a.email)}"><b>${esc(a.email)}</b><span>${esc(date(a.created))}</span></button>`)
+          + group("admin.orders", orders, (o) => `<button type="button" data-sr-order="${esc(o.id)}"><b class="mono">${esc(o.id)}</b><span>${esc(o.email)} · ${money(o.amount)} · ${esc(T("order." + o.status))}</span></button>`)
+          + group("admin.reports", reports, (r) => `<button type="button" data-sr-report="${esc(r.id)}"><b>${esc(r.summary || r.id)}</b><span>${esc(r.contact || r.email || T("admin.anonymous"))} · ${esc(time(r.created))}</span></button>`)
+          || `<p class="sr-empty">${esc(T("admin.none"))}</p>`;
+        box.hidden = false;
+        $$("[data-sr-account]", box).forEach((b) => (b.onclick = () => { close(); openAccount(b.dataset.srAccount); }));
+        $$("[data-sr-order]", box).forEach((b) => (b.onclick = () => { close(); openOrder(b.dataset.srOrder); }));
+        $$("[data-sr-report]", box).forEach((b) => (b.onclick = () => { close(); openReport(b.dataset.srReport); }));
+        first = $("button", box);
+      });
+      input.oninput = search;
+      input.onkeydown = (e) => { if (e.key === "Enter" && first && !box.hidden) first.click(); if (e.key === "Escape") { close(); input.blur(); } };
+      document.addEventListener("click", (e) => { if (!e.target.closest(".global-search")) close(); });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "/" && !e.target.closest("input, textarea, select, [contenteditable]") && !modal.open) { e.preventDefault(); input.focus(); input.select(); }
+      });
+    }
 
     // ----- selection and batch actions -----
     const picked = { orders: new Set(), reports: new Set(), accounts: new Set(), devices: new Set() };
@@ -1247,6 +1315,27 @@
     let accountRows = [];
     accountSearch.oninput = debounce(() => loadAccounts());
     $("[data-more-accounts]", root).onclick = () => loadAccounts(true);
+    $("[data-export-accounts]", root).onclick = async (e) => {
+      await busy(e.target, async () => {
+        try {
+          const all = [];
+          for (let offset = 0; offset < 100000;) {
+            const page = await A("GET", `/accounts?q=${encodeURIComponent(accountSearch.value.trim())}&status=${encodeURIComponent(chipValue("[data-account-chips]"))}&offset=${offset}`);
+            all.push(...page.accounts); offset += page.accounts.length;
+            if (!page.more || !page.accounts.length) break;
+          }
+          const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+          const cols = ["email", "created", "kind", "seats", "lifetime_seats", "expires", "devices", "last_seen", "disabled"];
+          const csv = [cols.join(",")].concat(all.map((a) => cols.map((c) => cell(a[c])).join(","))).join("\n");
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv" }));
+          link.download = `sluice-accounts-${new Date().toISOString().slice(0, 10)}.csv`;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+          ok(T("admin.exported", { n: all.length }));
+        } catch (err) { fail(err); }
+      });
+    };
     async function loadAccounts(append = false) {
       const table = $("[data-accounts]", root);
       if (!append) accountRows = [];
@@ -1413,6 +1502,7 @@
       const field = pane && $("input[type=search]", pane);
       if (field) { e.preventDefault(); field.focus(); field.select(); }
     });
+    shell();
     go(loaders[location.hash.slice(1)] ? location.hash.slice(1) : "overview");
     // Keep the numbers fresh while the console is open.
     setInterval(() => { if (!document.hidden) refreshStats().catch(() => {}); }, 60000);
@@ -1434,7 +1524,8 @@
         const n = card.dataset.seats;
         $("[data-amount]", card).textContent = money(PRICES[plan][n]);
         $("[data-unit]", card).textContent = T(plan === "lifetime" ? "price.once" : "price.year");
-        $("[data-per]", card).textContent = T(per[plan][n]);
+        const note = $("[data-per]", card);
+        note.dataset.i18n = per[plan][n]; note.textContent = T(per[plan][n]);
         $("[data-buy-link]", card).href = `account.html?buy=${n}${plan === "lifetime" ? "&plan=lifetime" : ""}#license`;
         card.classList.remove("swap"); void card.offsetWidth; card.classList.add("swap");
       });
@@ -1493,6 +1584,40 @@
     }
   }
 
+  // ---------- signed-in header ----------
+  /** Signed in, the header shows who: the email, with the account page, the console for
+   *  admins and signing out in its menu, in place of the sign-in and sign-up buttons. */
+  function paintAccountChip() {
+    const bar = document.querySelector(".site-header .header-actions");
+    if (!bar || !session.get("sluice.token")) return;
+    const email = session.get("sluice.email") || "";
+    bar.querySelectorAll('[data-auth-link], a[href="signup.html"], [data-signout], [data-account-chip]').forEach((el) => el.remove());
+    const chip = document.createElement("div");
+    chip.className = "account-chip";
+    chip.dataset.accountChip = "";
+    chip.innerHTML = `<button type="button" class="account-button" aria-haspopup="menu" aria-expanded="false">
+        <span class="avatar" aria-hidden="true">${esc((email[0] || "?").toUpperCase())}</span>
+        <span class="who">${esc(email || T("nav.account"))}</span><span class="caret" aria-hidden="true">▾</span></button>
+      <div class="account-menu" role="menu" hidden>
+        <div class="menu-head"><small>${esc(T("nav.signedInAs"))}</small><b>${esc(email)}</b></div>
+        <a role="menuitem" href="account.html">${esc(T("nav.account"))}</a>
+        <a role="menuitem" href="account.html#license">${esc(T("nav.licenseOrders"))}</a>
+        ${session.get("sluice.admin") ? `<a role="menuitem" href="admin.html">${esc(T("nav.admin"))}</a>` : ""}
+        <button type="button" role="menuitem" data-chip-signout>${esc(T("account.signout"))}</button>
+      </div>`;
+    bar.append(chip);
+    const button = chip.querySelector(".account-button"), menu = chip.querySelector(".account-menu");
+    const open = (on) => { menu.hidden = !on; button.setAttribute("aria-expanded", String(on)); };
+    button.onclick = (e) => { e.stopPropagation(); open(menu.hidden); };
+    document.addEventListener("click", (e) => { if (!chip.contains(e.target)) open(false); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") open(false); });
+    chip.querySelector("[data-chip-signout]").onclick = async () => {
+      await SluiceAPI.signOut().catch(() => {});
+      ["sluice.token", "sluice.email", "sluice.admin"].forEach((k) => session.del(k));
+      location.href = "index.html";
+    };
+  }
+
   // ---------- boot ----------
   document.addEventListener("DOMContentLoaded", async () => {
     document.querySelectorAll("[data-theme-toggle]").forEach((b) => b.addEventListener("click", () => {
@@ -1502,11 +1627,12 @@
     document.querySelectorAll("[data-lang-toggle]").forEach((b) => b.addEventListener("click", () => {
       lang = lang === "en" ? "zh" : "en"; store.set("sluice.lang", lang); applyLanguage();
     }));
-    const signedIn = !!session.get("sluice.token");
-    document.querySelectorAll("[data-auth-link]").forEach((a) => {
-      if (signedIn) { a.href = "account.html"; a.dataset.i18n = "nav.account"; }
-    });
     applyLanguage();
+    paintAccountChip();
+    if (session.get("sluice.token") && !session.get("sluice.email")) {
+      if (document.body.dataset.auth === undefined) await detectServer();
+      SluiceAPI.account().then((a) => { session.set("sluice.email", a.email); session.set("sluice.admin", a.admin ? "1" : ""); paintAccountChip(); }).catch(() => {});
+    }
     if (document.body.dataset.auth !== undefined) await detectServer();
     if (DEMO && document.body.dataset.auth !== undefined) {
       const banner = document.createElement("div");
@@ -1522,7 +1648,7 @@
     }
     document.querySelectorAll("[data-signout]").forEach((b) => b.addEventListener("click", async () => {
       await SluiceAPI.signOut().catch(() => {});
-      session.del("sluice.token");
+      ["sluice.token", "sluice.email", "sluice.admin"].forEach((k) => session.del(k));
       location.href = "index.html";
     }));
     // Cards rise into place as they scroll into view (skipped when motion is reduced).

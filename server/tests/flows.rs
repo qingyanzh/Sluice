@@ -995,3 +995,31 @@ async fn batch_actions_check_each_row() {
     let audit = get(&s, "/v1/admin/audit?q=order.delete", &admin).await.json;
     assert_eq!(audit["entries"].as_array().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn users_remove_orders_from_their_own_list() {
+    let s = service();
+    let key = sign_up(&s, "tidy@example.com").await;
+    let user = sign_in(&s, "tidy@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    let other_key = sign_up(&s, "nosy@example.com").await;
+    let other = sign_in(&s, "nosy@example.com", &other_key).await.json["token"].as_str().unwrap().to_string();
+    let admin_key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
+    let order = |seats: i64| { let (s, user) = (s.clone(), user.clone()); async move {
+        call(&s, "POST", "/v1/orders", Some(json!({ "plan": "year", "seats": seats })), Some(&user), "en").await.json["order"]["id"].as_str().unwrap().to_string()
+    } };
+    let (pending, paid) = (order(1).await, order(2).await);
+    call(&s, "POST", &format!("/v1/admin/orders/{paid}/paid"), Some(json!({ "method": "bank" })), Some(&admin), "en").await;
+
+    // Someone else's order isn't theirs to remove.
+    assert_eq!(call(&s, "DELETE", &format!("/v1/orders/{pending}"), None, Some(&other), "en").await.status, StatusCode::NOT_FOUND);
+    // An unpaid order is canceled and leaves the list; a paid one leaves the list too.
+    for id in [&pending, &paid] {
+        assert_eq!(call(&s, "DELETE", &format!("/v1/orders/{id}"), None, Some(&user), "en").await.status, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(get(&s, "/v1/orders", &user).await.json["orders"].as_array().unwrap().len(), 0);
+    // The books keep both: the admin still sees them, the unpaid one canceled, and the license stands.
+    assert_eq!(get(&s, &format!("/v1/admin/orders/{pending}/detail"), &admin).await.json["order"]["status"], "canceled");
+    assert_eq!(get(&s, &format!("/v1/admin/orders/{paid}/detail"), &admin).await.json["order"]["status"], "paid");
+    assert_eq!(get(&s, "/v1/license", &user).await.json["seats"], 2);
+}
