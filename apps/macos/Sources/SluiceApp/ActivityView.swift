@@ -97,8 +97,11 @@ struct ActivityView: View {
                         .buttonStyle(RoundIconStyle())
                         .help(core.state == .running ? "重载配置" : "内核未运行，无法重载").accessibilityLabel("重载配置")
                         .disabled(core.state != .running || core.reloading || core.takeoverBusy)
+                    // The colour follows the same state as the label: blue while it offers to
+                    // turn the proxy on, white once it offers to turn it off. (Following the core
+                    // process instead made it flicker whenever the core started or stopped.)
                     SystemProxyButton()
-                        .buttonStyle(core.isActive ? AnyButtonStyle(SecondaryCapsuleStyle(large: true)) : AnyButtonStyle(PrimaryCapsuleStyle(large: true)))
+                        .buttonStyle(core.displayedSystemProxyOn ? AnyButtonStyle(SecondaryCapsuleStyle(large: true)) : AnyButtonStyle(PrimaryCapsuleStyle(large: true)))
                         .padding(.leading, 4)
                 }
             }

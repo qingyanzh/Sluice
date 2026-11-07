@@ -339,10 +339,27 @@ final class LicenseManager: ObservableObject {
 }
 
 /// The device token, in the login Keychain.
+///
+/// Read once per launch and kept in memory: macOS asks before an app it doesn't recognise
+/// (every ad-hoc build after an update) reads the item, and it asks again on every read.
+/// The app checks the token in many places, which used to stack up a dialog for each.
 enum Keychain {
     private static let service = "top.sluice.account"
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cache: [String: String?] = [:]
 
     static func read(_ account: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        if let cached = cache[account] { return cached }
+        let value = readFromKeychain(account)
+        cache[account] = .some(value)
+        return value
+    }
+
+    /// Tests: forget what was read.
+    static func resetCache() { lock.lock(); cache = [:]; lock.unlock() }
+
+    private static func readFromKeychain(_ account: String) -> String? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: account, kSecReturnData as String: true]
         var item: CFTypeRef?
@@ -352,6 +369,7 @@ enum Keychain {
 
     static func write(_ account: String, _ value: String) {
         delete(account)
+        lock.lock(); cache[account] = .some(value); lock.unlock()
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: account, kSecValueData as String: Data(value.utf8),
                                     kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
@@ -359,6 +377,7 @@ enum Keychain {
     }
 
     static func delete(_ account: String) {
+        lock.lock(); cache[account] = .some(nil); lock.unlock()
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: account]
         SecItemDelete(query as CFDictionary)
