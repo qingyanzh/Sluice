@@ -130,8 +130,13 @@ fn preferred_udp_addr(addrs: &[SocketAddr]) -> Option<SocketAddr> {
 }
 
 pub fn direct() -> UdpPipe {
+    direct_bound(crate::util::binding())
+}
+
+/// DIRECT UDP whose sockets and lookups use `binding` (see `util::Binding`).
+pub fn direct_bound(binding: Option<crate::util::Binding>) -> UdpPipe {
     let (app, mut side) = pipe_pair();
-    tokio::spawn(async move {
+    tokio::spawn(crate::util::with_binding(binding, async move {
         let mut socks: [Option<Arc<UdpSocket>>; 2] = [None, None];
         let mut resolved: HashMap<String, SocketAddr> = HashMap::new();
         let (back_tx, mut back_rx) = mpsc::channel::<Packet>(256);
@@ -187,7 +192,7 @@ pub fn direct() -> UdpPipe {
             }
         }
         debug!("UDP direct association closed: {sent} sent, {received} received");
-    });
+    }));
     app
 }
 

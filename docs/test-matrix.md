@@ -74,6 +74,7 @@ FINAL,REJECT
 | T-16 | 增强模式运行中强制结束内核，再次启动 | 下次启动从 `/var/tmp/sluice-dns-backup` 恢复 DNS | 否 | `src/sysnet.rs` |  |
 | T-17 | 增强模式下睡眠、唤醒，切换 Wi-Fi 和有线 | 唤醒和切网后流量恢复，不残留错误路由 | 否 | `apps/macos/Sources/SluiceApp/Core.swift` `Core.networkEnvironmentChanged` |  |
 | T-18 | 已签名构建启用 Network Extension 模式 | 系统扩展批准、VPN 配置建立和断开正常；ICMP 可用 | 否 | `apps/macos/Sources/SluiceApp/NetworkExtensionController.swift` `NetworkExtensionController` |  |
+| T-19 | 连着另一个全局 VPN（公司 VPN 或其他代理的 Network Extension）时开启增强模式，再先后反过来启动一次 | 两种顺序下 Sluice 自身连接都走物理网卡（`lsof` 看本端地址）；`direct, interface=<VPN 的 utun>, dns-follow-interface=true` 的策略经该 VPN 访问内网并用它的 DNS；退出后限定该网卡的默认路由被删除 | 否 | `src/policy.rs` `physical_network`<br>`src/direct.rs` `BoundDirect`<br>`src/sysnet.rs` `ensure_bound_scoped_default` |  |
 
 ### 应用、菜单栏与更新
 

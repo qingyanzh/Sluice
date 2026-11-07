@@ -411,6 +411,20 @@ fn bootstrapping() -> bool {
     BOOTSTRAP.try_with(|_| ()).is_ok()
 }
 
+/// A and AAAA records for `name` from `servers` only (a DIRECT policy's own interface DNS).
+pub async fn lookup_via(name: &str, servers: &[SocketAddr]) -> Result<Vec<IpAddr>> {
+    let mut ips = Vec::new();
+    let types: &[u16] = if resolver().ipv6_enabled() { &[TYPE_A, TYPE_AAAA] } else { &[TYPE_A] };
+    for &qtype in types {
+        let (id, query) = build_query(name, qtype)?;
+        if let Ok(reply) = exchange(&query, servers).await {
+            if be16(&reply, 0) == Some(id) { ips.extend(answer_ips(&reply)); }
+        }
+    }
+    if ips.is_empty() { bail!("{name}: no answer from the interface DNS {servers:?}"); }
+    Ok(ips)
+}
+
 /// Sends a raw query to each upstream in turn (over the physical interface) until one answers.
 async fn exchange(query: &[u8], upstream: &[SocketAddr]) -> Result<Vec<u8>> {
     for server in upstream {

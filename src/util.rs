@@ -171,13 +171,40 @@ pub fn set_egress(e: Egress) {
     *EGRESS.write().unwrap() = Some(e);
 }
 
-/// Pins a socket to the physical interface. Loopback is left alone: it isn't reachable
-/// through that interface, and the TUN routes never capture it anyway.
+/// A DIRECT policy pinned to one interface (`interface=`): sockets opened while it is in
+/// scope bind there instead of the physical egress, and with `dns-follow-interface` names
+/// resolve through that interface's own DNS servers.
+#[derive(Clone, Debug)]
+pub struct Binding {
+    pub if_index: NonZeroU32,
+    pub dns: Option<Vec<SocketAddr>>,
+}
+
+tokio::task_local! {
+    static BINDING: Binding;
+}
+
+pub fn binding() -> Option<Binding> {
+    BINDING.try_with(Clone::clone).ok()
+}
+
+/// Runs `f` with `binding` in scope (spawned tasks must be wrapped again).
+pub async fn with_binding<F: std::future::Future>(binding: Option<Binding>, f: F) -> F::Output {
+    match binding {
+        Some(b) => BINDING.scope(b, f).await,
+        None => f.await,
+    }
+}
+
+/// Pins a socket to the physical interface, or to the interface of the DIRECT policy in
+/// scope. Loopback is left alone: it isn't reachable through that interface, and the TUN
+/// routes never capture it anyway.
 pub(crate) fn bind_egress(sock: SockRef<'_>, dest: &SocketAddr) -> std::io::Result<()> {
     if dest.ip().is_loopback() {
         return Ok(());
     }
-    match EGRESS.read().unwrap().as_ref().and_then(|e| e.if_index) {
+    let index = binding().map(|b| b.if_index).or_else(|| EGRESS.read().unwrap().as_ref().and_then(|e| e.if_index));
+    match index {
         Some(idx) if dest.is_ipv6() => sock.bind_device_by_index_v6(Some(idx)),
         Some(idx) => sock.bind_device_by_index_v4(Some(idx)),
         None => Ok(()),
@@ -189,11 +216,20 @@ pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
         if ip.is_ipv6() && !crate::dns::resolver().ipv6_enabled() { bail!("IPv6 is disabled in the current profile"); }
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
+    if let Some(Binding { dns: Some(servers), .. }) = binding() {
+        let ips = crate::dns::lookup_via(host, &servers).await?;
+        return Ok(ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect());
+    }
     if crate::dns::active() || !egress_dns().is_empty() {
         let ips = crate::dns::resolver().lookup_ips(host).await?;
         return Ok(ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect());
     }
     Ok(tokio::net::lookup_host((host, port)).await?.collect())
+}
+
+/// The physical interface enhanced mode binds Sluice's own sockets to, if it runs.
+pub fn egress_index() -> Option<NonZeroU32> {
+    EGRESS.read().unwrap().as_ref().and_then(|e| e.if_index)
 }
 
 /// The real (pre-TUN) DNS servers, when enhanced mode has set them.
@@ -206,13 +242,13 @@ pub async fn connect_tcp(host: &str, port: u16) -> Result<TcpStream> {
     if addrs.iter().any(SocketAddr::is_ipv4) && addrs.iter().any(SocketAddr::is_ipv6) {
         let mut attempts = tokio::task::JoinSet::new();
         for (index, address) in addrs.iter().copied().take(16).enumerate() {
-            attempts.spawn(async move {
+            attempts.spawn(with_binding(binding(), async move {
                 tokio::time::sleep(Duration::from_millis(index as u64 * 200)).await;
                 let socket = if address.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
                 bind_egress(SockRef::from(&socket), &address)?;
                 tokio::time::timeout(CONNECT_TIMEOUT, socket.connect(address)).await
                     .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "connection timed out"))?
-            });
+            }));
         }
         while let Some(result) = attempts.join_next().await {
             if let Ok(Ok(socket)) = result { socket.set_nodelay(true)?; return Ok(socket); }
