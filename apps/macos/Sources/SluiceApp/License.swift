@@ -146,7 +146,7 @@ final class LicenseManager: ObservableObject {
 
     static var deviceName: String { Host.current().localizedName ?? "Mac" }
 
-    static var deviceModel: String {
+    nonisolated static var deviceModel: String {
         var size = 0
         sysctlbyname("hw.model", nil, &size, nil, 0)
         var buffer = [CChar](repeating: 0, count: max(size, 1))
@@ -275,11 +275,17 @@ final class LicenseManager: ObservableObject {
 
     private static let tokenAccount = "device-token"
 
+    /// This Mac's session token, for requests that should be linked to the account.
+    var deviceToken: String? { Keychain.read(Self.tokenAccount) }
+
+    nonisolated static var appVersion: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev" }
+
     private func request(_ method: String, _ path: String, body: [String: Any]?, token: String?) async throws -> [String: Any] {
         var req = URLRequest(url: apiBase.appendingPathComponent(String(path.dropFirst())), timeoutInterval: 20)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(Localization.isEnglish ? "en" : "zh-CN", forHTTPHeaderField: "Accept-Language")
+        req.setValue(Self.appVersion, forHTTPHeaderField: "X-Sluice-Version")
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let body { req.httpBody = try JSONSerialization.data(withJSONObject: body) }
         let (data, response): (Data, URLResponse)

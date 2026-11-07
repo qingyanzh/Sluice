@@ -121,7 +121,8 @@ to its current end date; the seats become the order's.
 | `GET /v1/license/public-key` | anyone | base64 Ed25519 key the app embeds |
 | `POST /v1/license/deactivate` | device | frees this Mac's seat and ends its token |
 | `GET/POST /v1/orders`, `POST /v1/orders/{id}/cancel` | signed in | `{seats}` → pending order |
-| `/v1/admin/*` | `ADMIN_EMAILS` | stats, accounts (`q`, `offset`, `more`), license edits, disable, devices, end sessions, orders (`status`, `q`, `offset`), `orders.csv`, paid/refund, audit |
+| `POST /v1/reports?kind=crash\|core\|diagnostics&…` | anyone (a device token links it) | the file as a raw body (≤ 8 MB); metadata in the query: `app_version`, `core_version`, `os`, `model`, `summary`, `description`, `file_name`; 20 per IP an hour, 60 per account a day → `{id}` |
+| `/v1/admin/*` | `ADMIN_EMAILS` | stats, `overview?days=` (daily series, active Macs, licence/seat/order mix, versions, macOS, models, crashes), accounts (`q`, `offset`, `more`; detail has `reports`, `history`, `active_days_30`), license edits, disable, devices, `devices` (all Macs, `q`, `version`), end sessions, orders (`status`, `q`, `offset`), `orders.csv`, paid/refund, `reports` (`kind`, `status`, `version`, `q`), `reports/{id}` (detail with a text preview; `POST {status, note}`; `DELETE`), `reports/{id}/file`, audit |
 
 A device sign-in for a Mac new to the account fails with `seats_full` (403) when every seat
 is taken, and with `trial_used` when the account is on a trial and that Mac already used a trial under another account. Order state changes are atomic: confirming or refunding twice returns `order_state` (409). The license token is `base64url(json).base64url(ed25519 signature)`; the JSON has
@@ -129,3 +130,9 @@ is taken, and with `trial_used` when the account is on a trial and that Mac alre
 `valid_until` is at most seven days ahead, which bounds offline use. Code requests are also
 limited per client IP (`CODES_PER_IP_HOUR`, default 10). Payments are confirmed by an admin
 in `admin.html`; no payment provider is integrated yet.
+
+The app sends `X-Sluice-Version` with every request; the hourly license check records the
+day's activity and the app version per Mac (the overview's active-Mac counts). Reports are
+stored in SQLite, pruned after 90 days or past 1 GB in total, and deleted with the account;
+the uploader's IP is used only for the in-memory rate limit. The gateway accepts non-JSON
+bodies up to 8 MB on `POST /api/v1/reports` only.

@@ -136,6 +136,7 @@ pub fn router(service: AppState) -> Router {
         .route("/v1/config", get(public_config))
         .merge(crate::billing::routes())
         .merge(crate::admin::routes())
+        .merge(crate::reports::routes())
         .fallback(|headers: HeaderMap| async move { ApiError::new(StatusCode::NOT_FOUND, "not_found", lang(&headers)) })
         .with_state(service)
 }
@@ -171,6 +172,10 @@ impl ApiError {
     }
     fn rate_limited(lang: Lang, wait: Duration) -> Self {
         ApiError { status: StatusCode::TOO_MANY_REQUESTS, code: "rate_limited", lang, retry_after: Some(wait.as_secs().max(1)) }
+    }
+    pub(crate) fn retry(mut self, wait: Duration) -> Self {
+        self.retry_after = Some(wait.as_secs().max(1));
+        self
     }
 }
 

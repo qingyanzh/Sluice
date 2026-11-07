@@ -101,6 +101,10 @@ async fn license(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
     let mut body = license_json(&s, account.id, lang)?;
     if let Some(device) = &session.device_id {
         let now = crate::now();
+        // The app checks in about hourly: that's the daily-activity signal, with its version.
+        let version = headers.get("x-sluice-version").and_then(|v| v.to_str().ok()).unwrap_or("");
+        let version: String = version.chars().filter(|c| c.is_ascii_graphic()).take(40).collect();
+        if let Err(e) = s.store.record_activity(account.id, device, &version, now) { tracing::warn!("activity: {e}"); }
         let license = s.store.ensure_license(account.id, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
         let token = sign_token(&s, &json!({
             "v": 1,

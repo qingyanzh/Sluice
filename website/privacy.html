@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>隐私政策 · Sluice</title>
   <link rel="icon" href="assets/favicon.png">
-  <link rel="stylesheet" href="assets/site.css?v=20261106165545">
-  <script src="assets/i18n.js?v=20261106165545" defer></script>
-  <script src="assets/site.js?v=20261106165545" defer></script>
+  <link rel="stylesheet" href="assets/site.css?v=20261107113424">
+  <script src="assets/i18n.js?v=20261107113424" defer></script>
+  <script src="assets/site.js?v=20261107113424" defer></script>
 </head>
 <body data-page="legal" data-title="title.privacy">
   <header class="site-header">
@@ -25,7 +25,7 @@
       <!-- Before launch: confirm the operator, contact address and dates with legal counsel. -->
       <article data-lang="zh">
         <h1>隐私政策</h1>
-        <p class="updated">生效日期：2026 年 11 月 5 日</p>
+        <p class="updated">生效日期：2026 年 11 月 7 日</p>
         <p>Sluice 是一款在你的 Mac 上本地运行的网络代理应用。本政策说明 Sluice 账户服务收集哪些信息、如何使用，以及你拥有的权利。</p>
 
         <h2>我们不接触你的网络流量</h2>
@@ -40,7 +40,16 @@
           <li><b>授权与订单</b>：方案、设备名额、有效期，以及订单号、金额、付款方式和备注，用于开通授权和对账。</li>
           <li><b>设备标识</b>：由 Mac 硬件信息经单向哈希生成的标识，用于计算设备名额和每台 Mac 一次的试用，无法还原出硬件序列号。</li>
           <li><b>访问记录</b>：为防止滥用，服务器会短时间保留请求的 IP 地址用于频率限制，不与你的网络活动关联。</li>
+          <li><b>使用情况</b>：Sluice 应用每小时同步一次授权时，我们记录这台 Mac 当天有过使用，以及它的应用版本，用于了解各版本的使用情况和稳定性。</li>
         </ul>
+        <h2>崩溃报告与诊断信息</h2>
+        <p>只有在你同意后，Sluice 应用才会发送以下内容：</p>
+        <ul>
+          <li><b>崩溃报告</b>：应用或内核崩溃后，下次启动时会先询问你是否发送；你也可以在「设置 › 诊断」中选择自动发送。报告包含崩溃时的调用栈、应用和 macOS 版本、Mac 型号。路径中的用户名和 macOS 的设备标识会在发送前去除。</li>
+          <li><b>内核异常退出</b>：仅在你选择自动发送崩溃报告时发送，只包含退出状态，不包含日志。</li>
+          <li><b>诊断信息</b>：只有你在「设置 › 诊断」中点击发送时才会上传，内容是你填写的问题描述和一个诊断包（日志、崩溃报告、配置摘要与网络快照）。节点密码、密钥、订阅地址和服务器地址在打包时已被遮盖，但日志中可能出现你访问过的域名，请在需要时再发送。</li>
+        </ul>
+        <p>已登录时，报告会与你的账户关联，方便我们回复你；未登录时以匿名方式发送。报告只用于排查和修复问题，保存 90 天后自动删除，删除账户时一并删除。上传时的 IP 地址只用于频率限制，不会保存。</p>
 
         <h2>我们不收集的信息</h2>
         <ul>
@@ -67,7 +76,7 @@
 
       <article data-lang="en">
         <h1>Privacy Policy</h1>
-        <p class="updated">Effective 5 November 2026</p>
+        <p class="updated">Effective 7 November 2026</p>
         <p>Sluice is a network proxy app that runs locally on your Mac. This policy explains what the Sluice account service collects, how it is used, and your rights.</p>
 
         <h2>We never see your traffic</h2>
@@ -82,7 +91,16 @@
           <li><b>Licenses and orders</b>: plan, seats and expiry, plus order number, amount, payment method and note, to activate licenses and keep the books.</li>
           <li><b>Device identifier</b>: a one-way hash of your Mac's hardware ID, used for seats and the one-trial-per-Mac rule; it can't be turned back into a serial number.</li>
           <li><b>Request records</b>: request IP addresses are kept briefly for rate limiting and are never linked to your network activity.</li>
+          <li><b>Usage</b>: when the Sluice app syncs its license (about hourly), we record that this Mac was used that day and its app version, to understand how each version is used and how stable it is.</li>
         </ul>
+        <h2>Crash reports and diagnostics</h2>
+        <p>The Sluice app sends the following only with your consent:</p>
+        <ul>
+          <li><b>Crash reports</b>: after the app or its core crashes, Sluice asks at the next launch whether to send the report, or sends it automatically if you chose that in Settings › Diagnostics. A report holds the call stack at the crash, the app and macOS versions and the Mac model. Your user name in paths and macOS's device identifiers are removed before sending.</li>
+          <li><b>Core failures</b>: sent only if you chose automatic crash reports, and only the exit status — no logs.</li>
+          <li><b>Diagnostics</b>: uploaded only when you send them from Settings › Diagnostics: your description of the problem and a diagnostics bundle (logs, crash reports, a configuration summary and a network snapshot). Node passwords, keys, subscription URLs and server addresses are masked when the bundle is made, but the logs may name sites you visited, so send it only when you need help.</li>
+        </ul>
+        <p>When you are signed in, a report is linked to your account so we can get back to you; otherwise it is sent anonymously. Reports are used only to find and fix problems, are deleted after 90 days, and are deleted with your account. The uploading IP address is used for rate limiting only and never stored.</p>
 
         <h2>What we don't collect</h2>
         <ul>

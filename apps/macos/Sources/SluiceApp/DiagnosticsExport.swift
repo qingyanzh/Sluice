@@ -41,7 +41,7 @@ final class DiagnosticsExporter: ObservableObject {
         }
     }
 
-    private nonisolated static func writeBundle(api: APIClient?, binary: URL?, configPath: String, output: URL) async throws -> URL {
+    nonisolated static func writeBundle(api: APIClient?, binary: URL?, configPath: String, output: URL) async throws -> URL {
         try await Task.detached(priority: .utility) {
             try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
             return try await collectBundle(api: api, binary: binary, configPath: configPath, output: output)

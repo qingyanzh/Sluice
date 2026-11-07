@@ -103,6 +103,43 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE orders ADD COLUMN prev_seats INTEGER;
     ALTER TABLE orders ADD COLUMN prev_expires INTEGER;
     "#,
+    // 5: crash and diagnostics reports from the app, daily activity, and the app version
+    // each Mac last reported. Deleting an account deletes its reports; `ip` stays empty
+    // (the privacy policy promises IPs are never stored).
+    r#"
+    CREATE TABLE reports (
+        id           TEXT PRIMARY KEY,
+        created      INTEGER NOT NULL,
+        kind         TEXT NOT NULL,
+        account_id   INTEGER,
+        device_id    TEXT NOT NULL DEFAULT '',
+        app_version  TEXT NOT NULL DEFAULT '',
+        core_version TEXT NOT NULL DEFAULT '',
+        os           TEXT NOT NULL DEFAULT '',
+        model        TEXT NOT NULL DEFAULT '',
+        summary      TEXT NOT NULL DEFAULT '',
+        description  TEXT NOT NULL DEFAULT '',
+        file_name    TEXT NOT NULL DEFAULT '',
+        file_size    INTEGER NOT NULL DEFAULT 0,
+        ip           TEXT NOT NULL DEFAULT '',
+        status       TEXT NOT NULL DEFAULT 'open',
+        note         TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX reports_created ON reports(created);
+    CREATE INDEX reports_account ON reports(account_id);
+    CREATE TABLE report_files (
+        id    TEXT PRIMARY KEY REFERENCES reports(id) ON DELETE CASCADE,
+        data  BLOB NOT NULL
+    );
+    CREATE TABLE activity (
+        day          INTEGER NOT NULL,
+        account_id   INTEGER NOT NULL,
+        device_id    TEXT NOT NULL,
+        app_version  TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (day, account_id, device_id)
+    );
+    ALTER TABLE devices ADD COLUMN app_version TEXT NOT NULL DEFAULT '';
+    "#,
 ];
 
 #[derive(Debug, Clone)]
@@ -220,7 +257,7 @@ impl Store {
         Ok(Store { db: Mutex::new(db) })
     }
 
-    fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -382,6 +419,8 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute("DELETE FROM codes WHERE email = ?1", [email])?;
+        tx.execute("DELETE FROM reports WHERE account_id = ?1", [account_id])?;
+        tx.execute("DELETE FROM activity WHERE account_id = ?1", [account_id])?;
         tx.execute("DELETE FROM accounts WHERE id = ?1", [account_id])?;
         tx.commit()?;
         Ok(())
@@ -589,6 +628,8 @@ impl Store {
         let db = self.db();
         db.execute("DELETE FROM codes WHERE expires < ?1", [now])?;
         db.execute("DELETE FROM sessions WHERE expires < ?1", [now])?;
+        drop(db);
+        self.sweep_reports(now)?;
         Ok(())
     }
 }
