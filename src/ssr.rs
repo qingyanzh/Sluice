@@ -41,7 +41,7 @@ pub const METHODS: &[&str] = &[
     "none", "aes-128-cfb", "aes-192-cfb", "aes-256-cfb", "aes-128-ctr", "aes-192-ctr", "aes-256-ctr",
     "chacha20", "chacha20-ietf", "rc4-md5",
 ];
-pub const PROTOCOLS: &[&str] = &["origin", "auth_aes128_md5", "auth_aes128_sha1", "auth_chain_a"];
+pub const PROTOCOLS: &[&str] = &["origin", "auth_aes128_md5", "auth_aes128_sha1", "auth_chain_a", "auth_chain_b"];
 pub const OBFS: &[&str] = &["plain", "http_simple", "http_post", "tls1.2_ticket_auth"];
 
 impl Config {
@@ -117,9 +117,9 @@ fn b64(s: &str) -> Result<Vec<u8>> {
 
 // ---------------------------------------------------------------- stream cipher
 
-type Xform = Box<dyn FnMut(&mut [u8]) + Send>;
+pub(crate) type Xform = Box<dyn FnMut(&mut [u8]) + Send>;
 
-fn key_len(method: &str) -> usize {
+pub(crate) fn key_len(method: &str) -> usize {
     match method {
         "aes-128-cfb" | "aes-128-ctr" | "rc4-md5" | "none" => 16,
         "aes-192-cfb" | "aes-192-ctr" => 24,
@@ -127,7 +127,7 @@ fn key_len(method: &str) -> usize {
     }
 }
 
-fn iv_len(method: &str) -> usize {
+pub(crate) fn iv_len(method: &str) -> usize {
     match method {
         "none" => 0,
         "chacha20" => 8,
@@ -148,7 +148,7 @@ fn rc4(key: &[u8; 16]) -> Xform {
 }
 
 /// One direction of the stream cipher, keyed with that direction's IV.
-fn stream_cipher(method: &str, key: &[u8], iv: &[u8], encrypt: bool) -> Xform {
+pub(crate) fn stream_cipher(method: &str, key: &[u8], iv: &[u8], encrypt: bool) -> Xform {
     macro_rules! cfb {
         ($aes:ty) => {
             if encrypt {
@@ -427,6 +427,46 @@ impl XorShift {
     }
 }
 
+impl XorShift {
+    fn init_from(&mut self, bin: &[u8]) {
+        self.s = [u64::from_le_bytes(bin[..8].try_into().unwrap()), u64::from_le_bytes(bin[8..16].try_into().unwrap())];
+    }
+}
+
+/// auth_chain_b's padding targets: two sorted lists of record sizes, fixed by the cipher key.
+#[derive(Clone)]
+struct SizeLists { first: Vec<usize>, second: Vec<usize> }
+
+impl SizeLists {
+    fn new(key: &[u8]) -> Self {
+        let mut rng = XorShift::default();
+        rng.init_from(key);
+        fn list(rng: &mut XorShift, n: u64) -> Vec<usize> {
+            let mut v: Vec<usize> = (0..n).map(|_| (rng.next() % 2340 % 2040 % 1440) as usize).collect();
+            v.sort_unstable();
+            v
+        }
+        let n = rng.next() % 8 + 4;
+        let first = list(&mut rng, n);
+        let n = rng.next() % 16 + 8;
+        let second = list(&mut rng, n);
+        SizeLists { first, second }
+    }
+
+    fn rand_len(&self, len: usize, hash: &[u8; 16], rng: &mut XorShift, overhead: usize) -> usize {
+        if len >= 1440 { return 0; }
+        rng.init_with_length(hash, len);
+        for list in [&self.first, &self.second] {
+            let pos = list.partition_point(|&x| x < len + overhead);
+            let fin = pos + (rng.next() % list.len() as u64) as usize;
+            if fin < list.len() { return list[fin] - len - overhead; }
+            if std::ptr::eq(list, &self.second) && fin < pos + list.len() - 1 { return 0; }
+        }
+        let m = if len > 1300 { 31 } else if len > 900 { 127 } else if len > 400 { 521 } else { 1021 };
+        (rng.next() % m) as usize
+    }
+}
+
 fn chain_rand_len(len: usize, hash: &[u8; 16], rng: &mut XorShift) -> usize {
     if len > 1440 { return 0; }
     rng.init_with_length(hash, len);
@@ -439,6 +479,8 @@ fn chain_start_pos(r: usize, rng: &mut XorShift) -> usize {
 }
 
 struct AuthChainA {
+    /// auth_chain_b: its size lists; `None` for auth_chain_a.
+    sizes: Option<SizeLists>,
     key: Vec<u8>,
     iv: Vec<u8>,
     user_id: [u8; 4],
@@ -461,6 +503,7 @@ impl AuthChainA {
     fn new(key: &[u8], iv: &[u8], param: &str, ids: ([u8; 4], u32), obfs_overhead: usize) -> Self {
         let (user_id, user_key) = user(param, key, |k| k.to_vec());
         AuthChainA {
+            sizes: None,
             key: key.to_vec(), iv: iv.to_vec(), user_id, user_key, client_id: ids.0, connection_id: ids.1,
             overhead: obfs_overhead + 4, sent_header: false, pack_id: 1, recv_id: 1,
             last_client_hash: [0; 16], last_server_hash: [0; 16],
@@ -484,7 +527,8 @@ impl AuthChainA {
         plain[4..8].copy_from_slice(&self.client_id);
         plain[8..12].copy_from_slice(&self.connection_id.to_le_bytes());
         plain[12..14].copy_from_slice(&(self.overhead as u16).to_le_bytes());
-        out.extend_from_slice(&aes_block(&format!("{}auth_chain_a", b64_std(&self.user_key)), plain));
+        let salt = if self.sizes.is_some() { "auth_chain_b" } else { "auth_chain_a" };
+        out.extend_from_slice(&aes_block(&format!("{}{salt}", b64_std(&self.user_key)), plain));
         self.last_server_hash = hmac_md5(&self.user_key, &[&out[start..]]);
         out.extend_from_slice(&self.last_server_hash[..4]);
         self.pack_data(data, out);
@@ -498,7 +542,7 @@ impl AuthChainA {
         let start = out.len();
         let len = data.len() as u16 ^ u16::from_le_bytes([self.last_client_hash[14], self.last_client_hash[15]]);
         out.extend_from_slice(&len.to_le_bytes());
-        let r = chain_rand_len(data.len(), &self.last_client_hash, &mut self.rng_client);
+        let r = self.rand_len(data.len(), true);
         if data.is_empty() {
             out.extend(random_bytes(r));
         } else if r > 0 {
@@ -511,6 +555,21 @@ impl AuthChainA {
         }
         self.last_client_hash = hmac_md5(&mac_key, &[&out[start..]]);
         out.extend_from_slice(&self.last_client_hash[..2]);
+    }
+}
+
+impl AuthChainA {
+    fn chain_b(key: &[u8], iv: &[u8], param: &str, ids: ([u8; 4], u32), obfs_overhead: usize) -> Self {
+        AuthChainA { sizes: Some(SizeLists::new(key)), ..AuthChainA::new(key, iv, param, ids, obfs_overhead) }
+    }
+
+    /// Padding for a `len`-byte frame, from the client's or the server's hash chain.
+    fn rand_len(&mut self, len: usize, client: bool) -> usize {
+        let (hash, rng) = if client { (self.last_client_hash, &mut self.rng_client) } else { (self.last_server_hash, &mut self.rng_server) };
+        match &self.sizes {
+            Some(sizes) => sizes.rand_len(len, &hash, rng, self.overhead),
+            None => chain_rand_len(len, &hash, rng),
+        }
     }
 }
 
@@ -528,7 +587,7 @@ impl Protocol for AuthChainA {
     fn decode(&mut self, buf: &mut Vec<u8>, out: &mut Vec<u8>) -> Result<()> {
         while buf.len() > 4 {
             let len = (u16::from_le_bytes([buf[0], buf[1]]) ^ u16::from_le_bytes([self.last_server_hash[14], self.last_server_hash[15]])) as usize;
-            let r = chain_rand_len(len, &self.last_server_hash, &mut self.rng_server);
+            let r = self.rand_len(len, false);
             let total = len + r;
             if total >= 4096 { bail!("SSR auth_chain_a: bad server frame (wrong password or protocol?)"); }
             if total + 4 > buf.len() { break; }
@@ -545,6 +604,90 @@ impl Protocol for AuthChainA {
             buf.drain(..total + 4);
         }
         Ok(())
+    }
+}
+
+// ---------------------------------------------------------------- UDP
+
+/// Per-packet protocol framing for UDP. Obfs never applies to UDP.
+enum UdpProtocol {
+    Origin,
+    /// `addr | payload | uid | HMAC(user key)[..4]`; replies end in HMAC(cipher key)[..4].
+    Aes128 { sha1: bool, key: Vec<u8>, user_key: Vec<u8>, user_id: [u8; 4] },
+    /// auth_chain_a and _b: RC4 per packet, random padding, a 1-byte MAC.
+    Chain { key: Vec<u8>, user_key: Vec<u8>, user_id: [u8; 4] },
+}
+
+fn udp_rand_len(hash: &[u8; 16]) -> usize {
+    let mut rng = XorShift::default();
+    rng.init_from(hash);
+    (rng.next() % 127) as usize
+}
+
+impl UdpProtocol {
+    fn new(protocol: &str, param: &str, key: &[u8]) -> Self {
+        match protocol {
+            "auth_aes128_md5" | "auth_aes128_sha1" => {
+                let sha1 = protocol.ends_with("sha1");
+                let (user_id, user_key) = user(param, key, |k| if sha1 { hmac_free_sha1(k) } else { md5(&[k]).to_vec() });
+                UdpProtocol::Aes128 { sha1, key: key.to_vec(), user_key, user_id }
+            }
+            "auth_chain_a" | "auth_chain_b" => {
+                let (user_id, user_key) = user(param, key, |k| k.to_vec());
+                UdpProtocol::Chain { key: key.to_vec(), user_key, user_id }
+            }
+            _ => UdpProtocol::Origin,
+        }
+    }
+
+    fn encode(&self, data: &[u8]) -> Vec<u8> {
+        match self {
+            UdpProtocol::Origin => data.to_vec(),
+            UdpProtocol::Aes128 { sha1, user_key, user_id, .. } => {
+                let mut out = [data, user_id].concat();
+                let tag = if *sha1 { hmac_sha1(user_key, &[&out]).to_vec() } else { hmac_md5(user_key, &[&out]).to_vec() };
+                out.extend_from_slice(&tag[..4]);
+                out
+            }
+            UdpProtocol::Chain { key, user_key, user_id } => {
+                let auth = random_bytes(3);
+                let hash = hmac_md5(key, &[&auth]);
+                let mut out = data.to_vec();
+                rc4(&md5(&[format!("{}{}", b64_std(user_key), b64_std(&hash)).as_bytes()]))(&mut out);
+                out.extend(random_bytes(udp_rand_len(&hash)));
+                out.extend_from_slice(&auth);
+                let uid = u32::from_le_bytes(*user_id) ^ u32::from_le_bytes(hash[..4].try_into().unwrap());
+                out.extend_from_slice(&uid.to_le_bytes());
+                let tag = hmac_md5(user_key, &[&out])[0];
+                out.push(tag);
+                out
+            }
+        }
+    }
+
+    fn decode(&self, mut packet: Vec<u8>) -> Result<Vec<u8>> {
+        match self {
+            UdpProtocol::Origin => Ok(packet),
+            UdpProtocol::Aes128 { sha1, key, .. } => {
+                if packet.len() < 5 { bail!("short packet"); }
+                let n = packet.len() - 4;
+                let tag = if *sha1 { hmac_sha1(key, &[&packet[..n]]).to_vec() } else { hmac_md5(key, &[&packet[..n]]).to_vec() };
+                if tag[..4] != packet[n..] { bail!("MAC mismatch (wrong password or protocol?)"); }
+                packet.truncate(n);
+                Ok(packet)
+            }
+            UdpProtocol::Chain { key, user_key, .. } => {
+                let len = packet.len();
+                if len < 9 { bail!("short packet"); }
+                if hmac_md5(user_key, &[&packet[..len - 1]])[0] != packet[len - 1] { bail!("MAC mismatch (wrong password or protocol?)"); }
+                let hash = hmac_md5(key, &[&packet[len - 8..len - 1]]);
+                let r = udp_rand_len(&hash);
+                let end = len.checked_sub(8 + r).ok_or_else(|| anyhow!("bad padding"))?;
+                packet.truncate(end);
+                rc4(&md5(&[format!("{}{}", b64_std(user_key), b64_std(&hash)).as_bytes()]))(&mut packet);
+                Ok(packet)
+            }
+        }
     }
 }
 
@@ -751,6 +894,53 @@ impl SsrServer {
         Ok(SsrServer { config, key, ids: Arc::new(Mutex::new(AuthIds::default())), tls_client_id })
     }
 
+    /// Full-cone UDP: each packet is `IV | stream(protocol(SOCKS address | payload))`.
+    pub async fn open_udp(&self) -> Result<crate::udp::UdpPipe> {
+        use crate::udp::{parse_socks_addr, pipe_pair, Packet};
+        let mut network = crate::quic_pipe::take()?.unwrap_or_else(crate::udp::direct);
+        let c = &self.config;
+        let server = Target::new(&c.server, c.port);
+        let proto = UdpProtocol::new(&c.protocol, &c.protocol_param, &self.key);
+        let (method, key) = (c.method.clone(), self.key.clone());
+        let (app, mut side) = pipe_pair();
+        tokio::spawn(async move {
+            let iv_len = iv_len(&method);
+            loop {
+                tokio::select! {
+                    _ = side.tx.closed() => break,
+                    p = side.rx.recv() => match p {
+                        Some(p) => {
+                            let mut plain = Vec::with_capacity(p.data.len() + 64);
+                            if p.addr.write_socks_addr(&mut plain).is_err() { continue }
+                            plain.extend_from_slice(&p.data);
+                            let mut body = proto.encode(&plain);
+                            let iv = random_bytes(iv_len);
+                            stream_cipher(&method, &key, &iv, true)(&mut body);
+                            if network.tx.send(Packet { addr: server.clone(), data: [iv, body].concat() }).await.is_err() { break; }
+                        }
+                        None => break,
+                    },
+                    r = network.rx.recv() => match r {
+                        Some(packet) if packet.data.len() > iv_len => {
+                            let mut body = packet.data[iv_len..].to_vec();
+                            stream_cipher(&method, &key, &packet.data[..iv_len], false)(&mut body);
+                            match proto.decode(body) {
+                                Ok(plain) => {
+                                    let Some((addr, off)) = parse_socks_addr(&plain) else { continue };
+                                    if side.tx.send(Packet { addr, data: plain[off..].to_vec() }).await.is_err() { break }
+                                }
+                                Err(e) => debug!("SSR UDP: {e:#}"),
+                            }
+                        }
+                        Some(_) => {}
+                        None => break,
+                    },
+                }
+            }
+        });
+        Ok(app)
+    }
+
     /// Returns a plaintext stream to `target`; two background tasks run the layers.
     pub async fn connect(&self, target: &Target) -> Result<BoxStream> {
         let c = &self.config;
@@ -763,6 +953,7 @@ impl SsrServer {
             "auth_aes128_md5" => Box::new(AuthAes128::new(false, &self.key, &iv, &c.protocol_param, ids, obfs_overhead)),
             "auth_aes128_sha1" => Box::new(AuthAes128::new(true, &self.key, &iv, &c.protocol_param, ids, obfs_overhead)),
             "auth_chain_a" => Box::new(AuthChainA::new(&self.key, &iv, &c.protocol_param, ids, obfs_overhead)),
+            "auth_chain_b" => Box::new(AuthChainA::chain_b(&self.key, &iv, &c.protocol_param, ids, obfs_overhead)),
             _ => Box::new(Origin),
         };
         let mut obfs = match c.obfs.as_str() {
@@ -859,7 +1050,7 @@ mod tests {
         let c = Config::new("h".into(), 1, "AES-256-CFB", "pw", "auth_aes128_md5", "", "http_simple_compatible", "a.com").unwrap();
         assert_eq!((c.method.as_str(), c.obfs.as_str()), ("aes-256-cfb", "http_simple"));
         assert!(Config::new("h".into(), 1, "aes-256-gcm", "pw", "origin", "", "plain", "").is_err());
-        assert!(Config::new("h".into(), 1, "aes-256-cfb", "pw", "auth_chain_b", "", "plain", "").is_err());
+        assert!(Config::new("h".into(), 1, "aes-256-cfb", "pw", "auth_chain_c", "", "plain", "").is_err());
         assert!(Config::new("h".into(), 1, "aes-256-cfb", "pw", "origin", "", "random_head", "").is_err());
 
         // server:port:protocol:method:obfs:base64(password)/?obfsparam=..&protoparam=..&remarks=..
@@ -1130,5 +1321,148 @@ mod config_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(nodes[0].0, "日本");
         assert!(matches!(&nodes[0].1, ProxyDef::Ssr(_)));
+    }
+}
+
+#[cfg(test)]
+mod chain_b_and_udp_tests {
+    use super::*;
+
+    #[test]
+    fn chain_b_size_lists_and_padding() {
+        let key = crate::ss::evp_bytes_to_key(b"pw", 32);
+        let a = SizeLists::new(&key);
+        let b = SizeLists::new(&key);
+        assert_eq!((a.first.clone(), a.second.clone()), (b.first.clone(), b.second.clone()), "fixed by the key");
+        assert!((4..=11).contains(&a.first.len()) && (8..=23).contains(&a.second.len()));
+        assert!(a.first.windows(2).all(|w| w[0] <= w[1]) && a.first.iter().all(|&x| x < 1440));
+        let mut rng = XorShift::default();
+        for len in [0usize, 10, 300, 900, 1400, 1439, 1440, 5000] {
+            let r = a.rand_len(len, &[3u8; 16], &mut rng, 4);
+            if len >= 1440 { assert_eq!(r, 0); }
+            // When a list entry was chosen, the padded frame lands exactly on it.
+            if a.first.contains(&(len + r + 4)) || a.second.contains(&(len + r + 4)) || r < 1021 { continue; }
+            panic!("padding {r} for {len}");
+        }
+    }
+
+    /// A server mirror decodes auth_chain_b frames with the same size lists, and the client
+    /// decodes the mirror's.
+    #[test]
+    fn chain_b_frames() {
+        let key = crate::ss::evp_bytes_to_key(b"pw", 32);
+        let iv = random_bytes(12);
+        let mut client = AuthChainA::chain_b(&key, &iv, "", ([1, 2, 3, 4], 9), 0);
+        let sizes = client.sizes.clone().unwrap();
+        let mut out = Vec::new();
+        client.encode(&[1, 1, 2, 3, 4, 0, 80], &mut out);
+        client.encode(&[7u8; 3000], &mut out);
+        let lch = hmac_md5(&[iv.as_slice(), &key].concat(), &[&out[..4]]);
+        let mut dec = rc4(&md5(&[format!("{}{}", b64_std(&key), b64_std(&lch)).as_bytes()]));
+        let (mut last, mut rng, mut id, mut pos, mut got) = (lch, XorShift::default(), 1u32, 36usize, Vec::new());
+        while pos < out.len() {
+            let len = (u16::from_le_bytes([out[pos], out[pos + 1]]) ^ u16::from_le_bytes([last[14], last[15]])) as usize;
+            let r = sizes.rand_len(len, &last, &mut rng, 4);
+            let start = if len > 0 && r > 0 { 2 + chain_start_pos(r, &mut rng) } else { 2 };
+            let hash = hmac_md5(&[key.as_slice(), &id.to_le_bytes()].concat(), &[&out[pos..pos + 2 + len + r]]);
+            assert_eq!(&hash[..2], &out[pos + 2 + len + r..pos + 4 + len + r]);
+            let mut data = out[pos + start..pos + start + len].to_vec();
+            dec(&mut data);
+            got.extend(data);
+            last = hash; id += 1; pos += 4 + len + r;
+        }
+        assert_eq!(got, [&[1u8, 1, 2, 3, 4, 0, 80][..], &[7u8; 3000]].concat());
+        // The AES header block uses the auth_chain_b salt.
+        let mut block = aes::cipher::generic_array::GenericArray::clone_from_slice(&out[16..32]);
+        let plain_key = md5(&[format!("{}auth_chain_b", b64_std(&key)).as_bytes()]);
+        aes::cipher::BlockDecrypt::decrypt_block(&aes::Aes128::new((&plain_key).into()), &mut block);
+        assert_eq!(&block[4..8], &[1, 2, 3, 4]);
+    }
+
+    /// Server-side views of each protocol's UDP packets, from the protocol description.
+    #[test]
+    fn udp_packets_both_ways() {
+        let key = crate::ss::evp_bytes_to_key(b"pw", 32);
+        let data = b"\x01\x7f\x00\x00\x01\x00\x35hello".to_vec();
+        for name in ["origin", "auth_aes128_md5", "auth_aes128_sha1", "auth_chain_a", "auth_chain_b"] {
+            let p = UdpProtocol::new(name, "7:userkey", &key);
+            let pkt = p.encode(&data);
+            let reply = match &p {
+                UdpProtocol::Origin => { assert_eq!(pkt, data); data.clone() }
+                UdpProtocol::Aes128 { sha1, key, user_key, .. } => {
+                    let n = pkt.len() - 4;
+                    let mac = |k: &[u8], d: &[u8]| if *sha1 { hmac_sha1(k, &[d]).to_vec() } else { hmac_md5(k, &[d]).to_vec() };
+                    assert_eq!(&pkt[n..], &mac(user_key, &pkt[..n])[..4]);
+                    assert_eq!(&pkt[n - 4..n], &7u32.to_le_bytes());
+                    assert_eq!(&pkt[..n - 4], &data[..]);
+                    [data.clone(), mac(key, &data)[..4].to_vec()].concat()
+                }
+                UdpProtocol::Chain { key, user_key, .. } => {
+                    assert_eq!(user_key, b"userkey");
+                    let len = pkt.len();
+                    assert_eq!(pkt[len - 1], hmac_md5(user_key, &[&pkt[..len - 1]])[0]);
+                    let hash = hmac_md5(key, &[&pkt[len - 8..len - 5]]);
+                    let uid = u32::from_le_bytes(pkt[len - 5..len - 1].try_into().unwrap()) ^ u32::from_le_bytes(hash[..4].try_into().unwrap());
+                    assert_eq!(uid, 7);
+                    let mut body = pkt[..len - 8 - udp_rand_len(&hash)].to_vec();
+                    rc4(&md5(&[format!("{}{}", b64_std(user_key), b64_std(&hash)).as_bytes()]))(&mut body);
+                    assert_eq!(body, data);
+                    // The server's reply: RC4 data, padding, 7 random bytes, 1-byte MAC.
+                    let auth = random_bytes(7);
+                    let hash = hmac_md5(key, &[&auth]);
+                    let mut out = data.clone();
+                    rc4(&md5(&[format!("{}{}", b64_std(user_key), b64_std(&hash)).as_bytes()]))(&mut out);
+                    out.extend(random_bytes(udp_rand_len(&hash)));
+                    out.extend(auth);
+                    let tag = hmac_md5(user_key, &[&out])[0];
+                    out.push(tag);
+                    out
+                }
+            };
+            assert_eq!(p.decode(reply.clone()).unwrap(), data, "{name}");
+            if !matches!(p, UdpProtocol::Origin) {
+                let mut bad = reply;
+                *bad.last_mut().unwrap() ^= 1;
+                assert!(p.decode(bad).is_err(), "{name}");
+            }
+        }
+    }
+
+    /// End to end over a local mirror: aes-256-cfb + auth_chain_b UDP through `open_udp`.
+    #[tokio::test]
+    async fn udp_round_trip_against_a_mirror() {
+        let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let port = sock.local_addr().unwrap().port();
+        let config = Config::new("127.0.0.1".into(), port, "aes-256-cfb", "pw", "auth_chain_b", "", "tls1.2_ticket_auth", "").unwrap();
+        let server = SsrServer::new(config).unwrap();
+        let key = server.key.clone();
+        let mirror = tokio::spawn(async move {
+            let mut buf = [0u8; 2048];
+            let (n, peer) = sock.recv_from(&mut buf).await.unwrap();
+            let mut body = buf[16..n].to_vec();
+            stream_cipher("aes-256-cfb", &key, &buf[..16], false)(&mut body);
+            let len = body.len();
+            let hash = hmac_md5(&key, &[&body[len - 8..len - 5]]);
+            let mut data = body[..len - 8 - udp_rand_len(&hash)].to_vec();
+            rc4(&md5(&[format!("{}{}", b64_std(&key), b64_std(&hash)).as_bytes()]))(&mut data);
+            assert_eq!(&data[..7], &[1, 10, 0, 0, 9, 0, 53]);
+            assert_eq!(&data[7..], b"query");
+            let auth = random_bytes(7);
+            let hash = hmac_md5(&key, &[&auth]);
+            let mut out = [&data[..7], b"answer"].concat();
+            rc4(&md5(&[format!("{}{}", b64_std(&key), b64_std(&hash)).as_bytes()]))(&mut out);
+            out.extend(random_bytes(udp_rand_len(&hash)));
+            out.extend(auth);
+            let tag = hmac_md5(&key, &[&out])[0];
+            out.push(tag);
+            let iv = random_bytes(16);
+            stream_cipher("aes-256-cfb", &key, &iv, true)(&mut out);
+            sock.send_to(&[iv, out].concat(), peer).await.unwrap();
+        });
+        let mut pipe = server.open_udp().await.unwrap();
+        pipe.tx.send(crate::udp::Packet { addr: Target::new("10.0.0.9", 53), data: b"query".to_vec() }).await.unwrap();
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(3), pipe.rx.recv()).await.unwrap().unwrap();
+        assert_eq!((reply.addr.to_string(), reply.data), ("10.0.0.9:53".into(), b"answer".to_vec()));
+        mirror.await.unwrap();
     }
 }

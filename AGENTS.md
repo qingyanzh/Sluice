@@ -54,5 +54,5 @@ scripts/local-check.sh --help         # 离线综合检查（依赖须已缓存�
 - 发布包目前只有 ad-hoc 签名，没有公证；配置 Developer ID 的方法见 `docs/release.md`。
 - 订单靠管理员在后台手动确认付款（`server/src/admin.rs` 的 `mark_paid`），没有接入支付回调。
 - 不支持的功能（脚本、Module、局域网网关等）列在 `docs/user-guide.md` 第 10 节。
-- ShadowsocksR 只支持 TCP；auth_aes128_sha1 和 auth_chain_a 与真实服务端的互通还没有在 CI 上跑通过（见 `scripts/ci/interop.sh` 的 SSR 部分）。
+- SSR 的 auth_aes128_sha1、auth_chain_a/b 和 SSR UDP 还没有和真实服务端互通过，只有本地模拟测试（`scripts/ci/interop.sh` 的 SSR 部分需要 CI 才能跑）。Shadowsocks 2022 多用户的 UDP 只和 Xray 验证过；shadowsocks-rust 1.25 的服务端在 UDP 上不处理多用户。
 - `docs/test-matrix.md` 的用例结果栏全部待执行。它的源码列只写“文件 · 符号”，不写行号；移动或重命名代码时同步更新对应符号。

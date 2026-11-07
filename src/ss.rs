@@ -1,5 +1,7 @@
-//! Shadowsocks AEAD client (SIP004): aes-128-gcm, aes-256-gcm, chacha20-ietf-poly1305,
-//! optionally behind simple-obfs or v2ray-plugin (UDP stays plain, as with the real plugins).
+//! Shadowsocks client: AEAD (SIP004: aes-128-gcm, aes-256-gcm, chacha20-ietf-poly1305),
+//! Shadowsocks 2022 (`crate::ss2022`) and the legacy stream ciphers (aes-*-cfb/ctr,
+//! chacha20, chacha20-ietf, rc4-md5), optionally behind simple-obfs, v2ray-plugin or
+//! ShadowTLS (UDP stays plain, as with the real plugins).
 
 use aes_gcm::aead::{generic_array::GenericArray, Aead, KeyInit};
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
@@ -202,11 +204,78 @@ fn udp_open(method: Method, key: &[u8], packet: &[u8]) -> Result<Vec<u8>> {
     AeadState::new(method, key, &packet[..kl]).open(&packet[kl..])
 }
 
+/// Which Shadowsocks construction a node uses.
+enum Mode {
+    Aead(Method, Vec<u8>),
+    S2022(crate::ss2022::Ss2022),
+    /// Legacy stream cipher: its name and EVP_BytesToKey key.
+    Stream(String, Vec<u8>),
+}
+
+/// Stream ciphers (no integrity protection; for old servers only).
+const STREAM_METHODS: &[&str] = &["aes-128-cfb", "aes-192-cfb", "aes-256-cfb", "aes-128-ctr", "aes-192-ctr", "aes-256-ctr", "chacha20", "chacha20-ietf", "rc4-md5"];
+
+type Seal = Box<dyn Fn(&[u8]) -> Vec<u8> + Send>;
+type Open = Box<dyn Fn(&[u8]) -> Result<Vec<u8>> + Send>;
+
+/// Legacy stream: `IV | E(addr | data...)`, IV once per direction.
+async fn stream_encrypt_loop<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(method: &str, key: &[u8], first: Vec<u8>, mut src: R, mut dst: W) -> Result<()> {
+    let mut iv = vec![0u8; crate::ssr::iv_len(method)];
+    rand::thread_rng().fill_bytes(&mut iv);
+    let mut enc = crate::ssr::stream_cipher(method, key, &iv, true);
+    let mut out = first;
+    enc(&mut out);
+    dst.write_all(&[iv, out].concat()).await?;
+    let mut buf = vec![0u8; 16 * 1024];
+    loop {
+        let n = src.read(&mut buf).await?;
+        if n == 0 { break; }
+        enc(&mut buf[..n]);
+        dst.write_all(&buf[..n]).await?;
+    }
+    dst.shutdown().await?;
+    Ok(())
+}
+
+async fn stream_decrypt_loop<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(method: &str, key: &[u8], mut src: R, mut dst: W) -> Result<()> {
+    let mut iv = vec![0u8; crate::ssr::iv_len(method)];
+    match src.read_exact(&mut iv).await {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(dst.shutdown().await?),
+        Err(e) => return Err(e.into()),
+    }
+    let mut dec = crate::ssr::stream_cipher(method, key, &iv, false);
+    let mut buf = vec![0u8; 16 * 1024];
+    loop {
+        let n = src.read(&mut buf).await?;
+        if n == 0 { break; }
+        dec(&mut buf[..n]);
+        dst.write_all(&buf[..n]).await?;
+    }
+    dst.shutdown().await?;
+    Ok(())
+}
+
+fn stream_udp_seal(method: &str, key: &[u8], plain: &[u8]) -> Vec<u8> {
+    let mut iv = vec![0u8; crate::ssr::iv_len(method)];
+    rand::thread_rng().fill_bytes(&mut iv);
+    let mut data = plain.to_vec();
+    crate::ssr::stream_cipher(method, key, &iv, true)(&mut data);
+    [iv, data].concat()
+}
+
+fn stream_udp_open(method: &str, key: &[u8], packet: &[u8]) -> Result<Vec<u8>> {
+    let n = crate::ssr::iv_len(method);
+    if packet.len() <= n { bail!("shadowsocks UDP packet too short"); }
+    let mut data = packet[n..].to_vec();
+    crate::ssr::stream_cipher(method, key, &packet[..n], false)(&mut data);
+    Ok(data)
+}
+
 pub struct SsServer {
     server: String,
     port: u16,
-    method: Method,
-    key: Vec<u8>,
+    mode: Mode,
     plugin: Option<SsPlugin>,
     /// v2ray-plugin's WebSocket (+TLS) transport.
     ws: Option<Transport>,
@@ -214,8 +283,17 @@ pub struct SsServer {
 
 impl SsServer {
     pub fn new(server: String, port: u16, method: &str, password: &str, plugin: Option<SsPlugin>) -> Result<Self> {
-        let method = Method::parse(method)?;
-        let key = evp_bytes_to_key(password.as_bytes(), method.key_len());
+        let lower = method.to_ascii_lowercase();
+        let mode = if let Some(kind) = crate::ss2022::Kind::parse(&lower) {
+            Mode::S2022(crate::ss2022::Ss2022::new(kind, password)?)
+        } else if STREAM_METHODS.contains(&lower.as_str()) {
+            Mode::Stream(lower.clone(), evp_bytes_to_key(password.as_bytes(), crate::ssr::key_len(&lower)))
+        } else {
+            let method = Method::parse(method).map_err(|_| anyhow!(
+                "unsupported encrypt-method {method:?} (supported: aes-128-gcm, aes-256-gcm, chacha20-ietf-poly1305, 2022-blake3-aes-128-gcm, 2022-blake3-aes-256-gcm, 2022-blake3-chacha20-poly1305, {})",
+                STREAM_METHODS.join(", ")))?;
+            Mode::Aead(method, evp_bytes_to_key(password.as_bytes(), method.key_len()))
+        };
         let ws = match &plugin {
             Some(SsPlugin::V2ray { tls, host, path, skip_cert_verify, .. }) => {
                 let layer = Layer::Ws(WsOpts { path: path.clone(), host: Some(host.clone()), headers: Vec::new() });
@@ -223,7 +301,7 @@ impl SsServer {
             }
             _ => None,
         };
-        Ok(SsServer { server, port, method, key, plugin, ws })
+        Ok(SsServer { server, port, mode, plugin, ws })
     }
 
     async fn connect_stream(&self) -> Result<BoxStream> {
@@ -246,7 +324,17 @@ impl SsServer {
     pub async fn open_udp(&self) -> Result<UdpPipe> {
         let mut network = crate::quic_pipe::take()?.unwrap_or_else(crate::udp::direct);
         let server = Target::new(&self.server, self.port);
-        let (method, key) = (self.method, self.key.clone());
+        let (seal, open): (Seal, Open) = match &self.mode {
+            Mode::S2022(s) => return Ok(s.open_udp(network, server)),
+            Mode::Aead(method, key) => {
+                let (m, k1, k2) = (*method, key.clone(), key.clone());
+                (Box::new(move |p| udp_seal(m, &k1, p)), Box::new(move |p| udp_open(m, &k2, p)))
+            }
+            Mode::Stream(name, key) => {
+                let (n1, n2, k1, k2) = (name.clone(), name.clone(), key.clone(), key.clone());
+                (Box::new(move |p| stream_udp_seal(&n1, &k1, p)), Box::new(move |p| stream_udp_open(&n2, &k2, p)))
+            }
+        };
         let (app, mut side) = pipe_pair();
         tokio::spawn(async move {
             loop {
@@ -257,12 +345,12 @@ impl SsServer {
                             let mut plain = Vec::with_capacity(p.data.len() + 32);
                             if p.addr.write_socks_addr(&mut plain).is_err() { continue }
                             plain.extend_from_slice(&p.data);
-                            if network.tx.send(Packet { addr: server.clone(), data: udp_seal(method, &key, &plain) }).await.is_err() { break; }
+                            if network.tx.send(Packet { addr: server.clone(), data: seal(&plain) }).await.is_err() { break; }
                         }
                         None => break,
                     },
                     r = network.rx.recv() => match r {
-                        Some(packet) => match udp_open(method, &key, &packet.data) {
+                        Some(packet) => match open(&packet.data) {
                             Ok(plain) => {
                                 let Some((addr, off)) = parse_socks_addr(&plain) else { continue };
                                 if side.tx.send(Packet { addr, data: plain[off..].to_vec() }).await.is_err() { break }
@@ -285,18 +373,36 @@ impl SsServer {
         let mut header = Vec::new();
         target.write_socks_addr(&mut header)?;
 
-        let (method, key) = (self.method, self.key.clone());
-        tokio::spawn(async move {
-            if let Err(e) = encrypt_loop(method, &key, header, ird, wr).await {
-                debug!("ss upstream closed: {e:#}");
+        match &self.mode {
+            Mode::Aead(method, key) => {
+                let (method, k1, k2) = (*method, key.clone(), key.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = encrypt_loop(method, &k1, header, ird, wr).await { debug!("ss upstream closed: {e:#}"); }
+                });
+                tokio::spawn(async move {
+                    if let Err(e) = decrypt_loop(method, &k2, rd, iwr).await { debug!("ss downstream closed: {e:#}"); }
+                });
             }
-        });
-        let key = self.key.clone();
-        tokio::spawn(async move {
-            if let Err(e) = decrypt_loop(method, &key, rd, iwr).await {
-                debug!("ss downstream closed: {e:#}");
+            Mode::S2022(s) => {
+                let salt = s.new_salt();
+                let (up, down, request) = (s.clone(), s.clone(), salt.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = up.encrypt_loop(header, salt, ird, wr).await { debug!("ss2022 upstream closed: {e:#}"); }
+                });
+                tokio::spawn(async move {
+                    if let Err(e) = down.decrypt_loop(&request, rd, iwr).await { debug!("ss2022 downstream closed: {e:#}"); }
+                });
             }
-        });
+            Mode::Stream(name, key) => {
+                let (n1, n2, k1, k2) = (name.clone(), name.clone(), key.clone(), key.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = stream_encrypt_loop(&n1, &k1, header, ird, wr).await { debug!("ss stream upstream closed: {e:#}"); }
+                });
+                tokio::spawn(async move {
+                    if let Err(e) = stream_decrypt_loop(&n2, &k2, rd, iwr).await { debug!("ss stream downstream closed: {e:#}"); }
+                });
+            }
+        }
         Ok(Box::new(app))
     }
 }

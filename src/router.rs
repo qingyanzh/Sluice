@@ -464,6 +464,10 @@ impl Router {
                     let path = self.nodes_udp(prefix, endpoint).await?;
                     crate::quic_pipe::through(path, node.open_udp()).await
                 },
+                Outbound::Ssr(node) => {
+                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    crate::quic_pipe::through(path, node.open_udp()).await
+                },
                 Outbound::Tuic(node) => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
                     crate::quic_pipe::through(path, node.open_udp()).await
@@ -875,7 +879,7 @@ impl Router {
             Outbound::Direct => crate::udp::direct(),
             Outbound::BoundDirect(d) => d.open_udp().await?,
             Outbound::Shadowsocks(s) => s.open_udp().await?,
-            Outbound::Ssr(_) => bail!("SSR UDP is not supported"),
+            Outbound::Ssr(s) => s.open_udp().await?,
             Outbound::Trojan(t) => t.open_udp(first).await?,
             Outbound::AnyTls(a) => a.open_udp().await?,
             Outbound::Vless(v) => v.open_udp(first),

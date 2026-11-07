@@ -193,8 +193,8 @@ macOS 从系统主网络服务读取当前网络；主服务是 VPN 或其他代
 | SOCKS5 / SOCKS5-TLS | 支持 | UDP ASSOCIATE | TCP 控制连接及 UDP 数据通道 | 服务端须开放 UDP relay |
 | HTTP(S) / HTTP2 CONNECT | 支持 | 无 | TCP | 标准 CONNECT 没有 UDP 功能 |
 | SSH | direct-tcpip | 无 | TCP | 校验 SHA256 主机指纹或 known_hosts，不自动接受未知主机 |
-| Shadowsocks | 支持 | 支持 | 分别使用 TCP / UDP | SIP004 AEAD 与已有插件范围 |
-| ShadowsocksR | 支持 | 无 | TCP | 协议 origin、auth_aes128_md5/sha1、auth_chain_a；混淆 plain、http_simple、http_post、tls1.2_ticket_auth |
+| Shadowsocks | 支持 | 支持 | 分别使用 TCP / UDP | AEAD（SIP004）、Shadowsocks 2022（含多用户身份头）和旧式流加密；插件范围见下 |
+| ShadowsocksR | 支持 | 支持（不经过混淆） | 分别使用 TCP / UDP | 协议 origin、auth_aes128_md5/sha1、auth_chain_a/b；混淆 plain、http_simple、http_post、tls1.2_ticket_auth |
 | Shadowsocks + ShadowTLS v3 | 支持 | 直连服务端 UDP 端口 | TCP | 只支持 v3；TCP 外层为真实 TLS 1.3 握手，UDP 不经过 ShadowTLS |
 | Trojan / VLESS / VMess / AnyTLS | 支持 | 使用各自流式 UDP 协议 | TCP | 保留各协议已有的目标地址、UDP 开关限制 |
 | Hysteria2 | 支持 | 支持 | UDP | 支持入口及后续跳端口跳跃；前缀须提供 UDP 通道 |
@@ -237,6 +237,20 @@ Masque = masque,masque.example,443,path=/connect-ip,http-version=h3,local-addres
 
 Tailscale 的注册、控制面、节点发现与 DERP 仍未实现；普通 WireGuard 配置不能代替 Tailscale 登录。
 
+#### Shadowsocks 加密方式
+
+```ini
+[Proxy]
+New = ss, ss.example, 443, encrypt-method=2022-blake3-aes-128-gcm, password=BASE64_KEY
+Multi = ss, ss.example, 443, encrypt-method=2022-blake3-aes-256-gcm, password=IDENTITY_KEY:USER_KEY
+Old = ss, ss.example, 8388, encrypt-method=aes-256-cfb, password=pw
+```
+
+- AEAD：`aes-128-gcm`、`aes-256-gcm`、`chacha20-ietf-poly1305`。
+- Shadowsocks 2022：`2022-blake3-aes-128-gcm`、`2022-blake3-aes-256-gcm`、`2022-blake3-chacha20-poly1305`。密码是 base64 编码的密钥本身，长度必须与加密方式一致（AES-128 为 16 字节，其余 32 字节），可用 `openssl rand -base64 32` 生成。多用户服务器写成 `身份密钥:用户密钥`（仅 AES 两种）。服务器会拒绝时间偏差超过 30 秒的请求，系统时间不准时连接会失败。
+- 旧式流加密：`aes-128/192/256-cfb`、`aes-128/192/256-ctr`、`chacha20`、`chacha20-ietf`、`rc4-md5`。它们没有完整性保护，仅为兼容旧服务器提供。
+- 订阅链接、Clash YAML 和代理行三种写法都支持以上加密方式；SIP002 链接中的 2022 密钥可以是 URL 编码的原文或 base64 userinfo。
+
 #### ShadowTLS
 
 ShadowTLS v3 作为 Shadowsocks 的外层，写在 `ss` 代理行上：
@@ -259,10 +273,10 @@ HK = ss, hk.example, 443, encrypt-method=aes-128-gcm, password=ss-pass, shadow-t
 JP = ssr, jp.example, 8388, encrypt-method=aes-256-cfb, password=pw, protocol=auth_chain_a, protocol-param=12:key, obfs=tls1.2_ticket_auth, obfs-param=cdn.example
 ```
 
-- 加密：`none`、`aes-128/192/256-cfb`、`aes-128/192/256-ctr`、`chacha20`、`chacha20-ietf`、`rc4-md5`。协议：`origin`、`auth_aes128_md5`、`auth_aes128_sha1`、`auth_chain_a`。混淆：`plain`、`http_simple`、`http_post`、`tls1.2_ticket_auth`；名称带 `_compatible` 后缀时按不带后缀处理。
+- 加密：`none`、`aes-128/192/256-cfb`、`aes-128/192/256-ctr`、`chacha20`、`chacha20-ietf`、`rc4-md5`。协议：`origin`、`auth_aes128_md5`、`auth_aes128_sha1`、`auth_chain_a`、`auth_chain_b`。混淆：`plain`、`http_simple`、`http_post`、`tls1.2_ticket_auth`；名称带 `_compatible` 后缀时按不带后缀处理。
 - `protocol-param` 写 `用户ID:密钥` 时按多用户方式认证，留空时使用节点密码。`obfs-param` 是混淆用的主机名，多个主机用 `|` 分隔（订阅里的逗号会自动转换），每次连接随机选一个；`http_simple` / `http_post` 的参数可带 `#` 加自定义请求头。
 - 订阅中的 `ssr://` 链接和 Clash YAML 的 `type: ssr` 都可导入。
-- 只支持 TCP，UDP 请求会报错；也不支持 `auth_chain_b` 及更新的协议、`random_head` 混淆和 salsa20 等其他加密。
+- UDP 按 SSR 的方式逐包加密，不经过混淆层。不支持 `auth_chain_c` 及更新的协议、`auth_sha1_v4`、`random_head` 混淆和 salsa20 等其他加密。
 - SSR 的流加密没有完整性保护，仅为兼容旧订阅提供，新部署应使用 Shadowsocks AEAD 等协议。
 - 与原版 Python 服务端（shadowsocksr akkariiin/dev）的互通测试在 CI 的 interop 套件中，需手动触发。
 

@@ -21,6 +21,7 @@ pub mod reload;
 pub mod reality;
 pub mod direct;
 pub mod shadowtls;
+pub mod ss2022;
 pub mod ssr;
 pub mod rewrite;
 pub mod router;
