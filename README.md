@@ -146,7 +146,11 @@ Set `enhanced-mode = true` and run with `sudo`. Sluice creates a utun device and
 server (`198.18.0.2`), so domain rules still work for apps that ignore proxy settings.
 
 Sluice's own connections are bound to the physical interface (`IP_BOUND_IF`) and use the
-real upstream DNS, so they never loop back into the TUN. Routes and DNS are restored on exit.
+real upstream DNS, so they never loop back into the TUN. When another VPN holds the default
+route, they still use the first physical service (its gateway and DNS) rather than that VPN's
+tunnel, whichever started first; `tun-excluded-routes` hands networks back to the system, and
+`Corp = direct, interface=utun4, dns-follow-interface=true` sends rule-matched traffic (and its
+DNS) through a chosen interface such as a corporate VPN. Routes and DNS are restored on exit.
 After a crash, the next start restores DNS from `/var/tmp/sluice-dns-backup`.
 
 If the physical interface is the primary one, Sluice adds a default route scoped to it while

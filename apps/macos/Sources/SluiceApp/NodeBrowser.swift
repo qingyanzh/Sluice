@@ -42,6 +42,8 @@ struct NodeRecord: Identifiable {
         kind = isSubscription ? "订阅" : (parts.first ?? "未知").uppercased()
         if let source = parameters["policy-path"] {
             endpoint = URL(string: source)?.host ?? "本地订阅文件"
+        } else if (parts.first ?? "").lowercased() == "direct" {
+            endpoint = parameters["interface"].map { "网卡 \($0)" } ?? "默认网络"
         } else {
             let host = parts.count > 1 ? parts[1] : ""
             let port = parts.count > 2 ? parts[2] : ""

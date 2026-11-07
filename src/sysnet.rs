@@ -78,7 +78,11 @@ pub fn connected_vpns() -> Vec<String> {
         .collect()
 }
 
+/// The interface Sluice's own connections leave by: the physical one under any VPN
+/// (see `policy::physical_network`), else whatever holds the default route.
 pub fn default_interface() -> Result<String> {
+    let physical = crate::policy::physical_network().interface;
+    if !physical.is_empty() { return Ok(physical); }
     let out = sh("route", &["-n", "get", "default"])?;
     out.lines()
         .find_map(|l| l.trim().strip_prefix("interface:").map(|s| s.trim().to_string()))
@@ -90,10 +94,16 @@ pub fn if_index(name: &str) -> Option<NonZeroU32> {
     NonZeroU32::new(unsafe { libc::if_nametoindex(c.as_ptr()) })
 }
 
-/// The DNS servers the system currently uses, skipping any inside `exclude` (our own fake DNS).
+/// The DNS servers of the physical network (not those a VPN pushes), else every resolver
+/// the system uses, skipping any inside `exclude` (our own fake DNS).
 pub fn system_dns(exclude: impl Fn(IpAddr) -> bool) -> Vec<SocketAddr> {
-    let out = sh("scutil", &["--dns"]).unwrap_or_default();
     let mut servers: Vec<SocketAddr> = Vec::new();
+    for ip in crate::policy::physical_network().dns {
+        let addr = SocketAddr::new(ip, 53);
+        if !exclude(ip) && !ip.is_loopback() && !servers.contains(&addr) { servers.push(addr); }
+    }
+    if !servers.is_empty() { return servers; }
+    let out = sh("scutil", &["--dns"]).unwrap_or_default();
     for line in out.lines() {
         let line = line.trim();
         if !line.starts_with("nameserver[") {
@@ -299,12 +309,34 @@ fn ensure_scoped_default(iface: &str) -> Result<bool> {
     if has_scoped_default(&table, iface) {
         return Ok(false);
     }
-    match default_gateway() {
+    // The physical gateway, never a VPN's: another tunnel may hold the global default.
+    let physical = crate::policy::physical_network();
+    let gateway = if physical.interface == iface { physical.router.map(|r| r.to_string()) } else { default_gateway() };
+    match gateway {
         Some(gw) => sh("route", &["-n", "add", "-ifscope", iface, "-net", "default", &gw])?,
         None => sh("route", &["-n", "add", "-ifscope", iface, "-net", "default", "-interface", iface])?,
     };
     info!("added default route scoped to {iface} for Sluice's own connections");
     Ok(true)
+}
+
+/// Interfaces given a scoped default for DIRECT policies with `interface=` while enhanced
+/// mode runs; removed with the other routes.
+static BOUND_SCOPED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Enhanced mode's /1 routes would otherwise win the lookup for a socket bound to another
+/// interface (a VPN's `utun`) and the kernel would refuse it. Adds a default route scoped to
+/// `iface` once, if it has none.
+pub fn ensure_bound_scoped_default(iface: &str) -> Result<()> {
+    let mut added = BOUND_SCOPED.lock().unwrap();
+    if added.iter().any(|i| i == iface) { return Ok(()); }
+    let table = sh("netstat", &["-rn", "-f", "inet"])?;
+    if !has_scoped_default(&table, iface) {
+        sh("route", &["-n", "add", "-ifscope", iface, "-net", "default", "-interface", iface])?;
+        info!("added default route scoped to {iface} for a DIRECT policy bound to it");
+        added.push(iface.to_string());
+    }
+    Ok(())
 }
 
 impl SystemGuard {
@@ -342,7 +374,9 @@ impl SystemGuard {
         match default_gateway6() {
             Some(gw6) => {
                 sh("ifconfig", &[tun, "inet6", TUN_ADDR6, "prefixlen", "64"])?;
-                if ensure_scoped_default6(egress, &gw6)? {
+                let physical = crate::policy::physical_network();
+                let egress_gw6 = if physical.interface == egress { physical.router6.unwrap_or_else(|| gw6.clone()) } else { gw6.clone() };
+                if ensure_scoped_default6(egress, &egress_gw6)? {
                     guard.scoped_default6 = Some(egress.to_string());
                 }
                 for net in ["::/1", "8000::/1"].into_iter().chain(plan.included6.iter().map(String::as_str)) {
@@ -390,6 +424,9 @@ impl Drop for SystemGuard {
         }
         if let Some(iface) = &self.scoped_default {
             let _ = sh("route", &["-n", "delete", "-ifscope", iface, "-net", "default"]);
+        }
+        for iface in BOUND_SCOPED.lock().unwrap().drain(..) {
+            let _ = sh("route", &["-n", "delete", "-ifscope", &iface, "-net", "default"]);
         }
         for net in &self.routes6 {
             let _ = sh("route", &["-n", "delete", "-inet6", "-net", net, "-interface", &self.tun]);

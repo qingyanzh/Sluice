@@ -52,6 +52,8 @@ pub enum ProxyDef {
     HttpConnect { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
     Shadowsocks { server: String, port: u16, method: String, password: String, plugin: Option<SsPlugin> },
     Ssr(crate::ssr::Config),
+    /// `name = direct[, interface=...]`.
+    Direct(crate::direct::Config),
     Trojan { server: String, port: u16, password: String, sni: Option<String>, skip_cert_verify: bool, layer: Option<Layer> },
     AnyTls {
         server: String, port: u16, password: String, sni: Option<String>,
@@ -107,6 +109,7 @@ impl ProxyDef {
             Self::Tuic(config) => (&config.server, &config.port),
             Self::Ssh(config) => (&config.server, &config.port),
             Self::Ssr(config) => (&config.server, &config.port),
+            Self::Direct(_) => return crate::util::Target::new("0.0.0.0", 0),
             Self::H2Connect { server, port, .. } | Self::Socks5 { server, port, .. } | Self::HttpConnect { server, port, .. }
             | Self::Shadowsocks { server, port, .. } | Self::Trojan { server, port, .. }
             | Self::AnyTls { server, port, .. } | Self::Vless { server, port, .. }
@@ -194,6 +197,7 @@ impl ProxyDef {
                 }
             }
             ProxyDef::Ssr(c) => c.to_line(&mut parts),
+            ProxyDef::Direct(c) => c.to_line(&mut parts),
             ProxyDef::Trojan { server, port, password, sni, skip_cert_verify, layer } => {
                 parts.extend(["trojan".into(), server.clone(), port.to_string(), format!("password={password}")]);
                 tls_bits(&mut parts, sni, *skip_cert_verify);
@@ -396,6 +400,20 @@ fn listen_addr(v: &str) -> String {
 pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
     let (name, rest) = split_kv(line)?;
     let parts: Vec<&str> = rest.split(',').map(str::trim).collect();
+    if parts[0].eq_ignore_ascii_case("direct") {
+        let mut params = HashMap::new();
+        for p in &parts[1..] {
+            let (k, v) = split_kv(p)?;
+            params.insert(k.to_ascii_lowercase(), unquote(v).to_string());
+        }
+        let def = ProxyDef::Direct(crate::direct::Config::parse(&mut params)?);
+        if !params.is_empty() {
+            let mut unknown: Vec<_> = params.keys().map(String::as_str).collect();
+            unknown.sort_unstable();
+            bail!("unsupported direct parameter(s): {}", unknown.join(", "));
+        }
+        return Ok((name.to_string(), def));
+    }
     if parts.len() < 3 {
         bail!("proxy needs `type, server, port, ...`");
     }

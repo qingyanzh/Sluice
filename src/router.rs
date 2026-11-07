@@ -34,6 +34,7 @@ pub enum Outbound {
     Reject,
     Shadowsocks(SsServer),
     Ssr(crate::ssr::SsrServer),
+    BoundDirect(crate::direct::BoundDirect),
     Trojan(TrojanServer),
     AnyTls(crate::anytls::AnyTlsServer),
     Vless(VlessServer),
@@ -196,6 +197,8 @@ impl Router {
                 ProxyDef::Shadowsocks { server, port, method, password, plugin } => {
                     Outbound::Shadowsocks(SsServer::new(server, port, &method, &password, plugin)?)
                 }
+                ProxyDef::Direct(config) if config.interface.is_empty() => Outbound::Direct,
+                ProxyDef::Direct(config) => Outbound::BoundDirect(crate::direct::BoundDirect::new(config)),
                 ProxyDef::Ssr(config) => {
                     Outbound::Ssr(crate::ssr::SsrServer::new(config)?)
                 }
@@ -870,6 +873,7 @@ impl Router {
             Outbound::Reject => bail!("{outbound} rejects UDP"),
             Outbound::Relay => self.open_relay_udp(outbound, first).await?,
             Outbound::Direct => crate::udp::direct(),
+            Outbound::BoundDirect(d) => d.open_udp().await?,
             Outbound::Shadowsocks(s) => s.open_udp().await?,
             Outbound::Ssr(_) => bail!("SSR UDP is not supported"),
             Outbound::Trojan(t) => t.open_udp(first).await?,
@@ -961,6 +965,7 @@ impl Router {
             Outbound::Reject => return Ok(None),
             Outbound::Relay => self.open_relay(outbound, target).await?,
             Outbound::Direct => Box::new(connect_tcp(&target.host_str(), target.port).await?),
+            Outbound::BoundDirect(d) => Box::new(d.connect(target).await?),
             Outbound::Upstream(s) => s.connect(target).await?,
             Outbound::Masque(s) => s.connect(target).await?,
             Outbound::TrustTunnel(s) => s.connect(target).await?,

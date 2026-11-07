@@ -73,7 +73,7 @@ async fn start_tun(
 
     let vpns = sysnet::connected_vpns();
     if !vpns.is_empty() {
-        log::warn!("other VPN services are connected: {vpns:?}; they may block Sluice's outgoing traffic");
+        log::warn!("other VPN services are connected: {vpns:?}; Sluice's own connections bypass them through the physical network (use tun-excluded-routes for networks that must go through them)");
     }
     let iface = sysnet::default_interface()?;
     let if_index = sysnet::if_index(&iface).ok_or_else(|| anyhow!("no index for interface {iface}"))?;

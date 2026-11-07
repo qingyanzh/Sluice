@@ -498,13 +498,34 @@ Swift provider 已完成类型检查和 Rust 静态库链接；签名激活、�
 以下路由和系统 DNS 恢复说明以默认 helper 后端为主；Network Extension 后端由 provider 管理对应设置。
 
 - IPv4 的 `0.0.0.0/1`、`128.0.0.0/1` 路由进入 TUN；默认 TUN 地址为 `198.18.0.1`，系统各网络服务的 DNS 指向 `198.18.0.2`。
-- `tun-included-routes` 可将更具体的 CIDR（例如本地网段）加入 TUN；`tun-excluded-routes` 可将 CIDR 指向物理默认网关以绕过代理。使用前确认路由与其他 VPN 不冲突。
+- `tun-included-routes` 可将更具体的 CIDR（例如本地网段）加入 TUN；`tun-excluded-routes` 把 CIDR 交还给系统默认路由，不经过 Sluice；连着其他 VPN 时，这些网段走该 VPN。
 - 普通 A 查询返回 fake IP，内核再将它映射回域名，使域名规则可用于 TUN 流量。普通 AAAA 查询返回空结果，使域名连接使用 IPv4；`[Host]` 指定的静态或分域 DNS 答案优先，不遵循这套普通 fake-IP 回答流程。
 - 系统存在 IPv6 默认路由时，也接管 `::/1` 和 `8000::/1`，处理直接连接 IPv6 地址的应用。不要将此理解为 fake-IP DNS 会生成 IPv6 地址。
 - 默认接管进入 TUN 的 UDP 53 端口 DNS 查询。应用自带的 DoH/DoT 等加密 DNS 不会因此被解密；若目标以真实 IP 进入 TUN，域名规则可能无法匹配。
-- 内核自身连接绑定物理接口，避免流量回到 TUN。其他 VPN、代理的 TUN 或网络扩展可能造成冲突，应先停止冲突的接管服务。
+- 内核自身连接（直连流量、连接代理服务器、上游 DNS 查询）绑定物理接口，避免流量回到 TUN。即使另一个 VPN 或代理的 Network Extension 占着系统默认路由，也按服务顺序选用第一个物理网络（Wi-Fi 或有线），使用它的网关和 DNS，不经过对方的隧道，与谁先启动无关。
+- 因此连着公司 VPN 时，Sluice 判为 `DIRECT` 的流量也不经过公司 VPN。需要经公司 VPN 访问的内网，用绑定网卡的直连策略，再用规则把内网分给它（见下）；也可以把内网网段写入 `tun-excluded-routes`，按 IP 访问时交给系统路由。
+- 其他代理软件的增强模式与 Sluice 同时运行仍会争抢路由和 DNS，应先停止其中一个。
 
-上游 DNS 默认复用启动时检测到的系统服务器，也可像示例配置那样设置 `dns-server`。加密 DNS 与静态域名的写法见 `examples/tun-test.conf`，例如：
+#### 绑定网卡的直连策略
+
+`[Proxy]` 中可以定义带参数的直连策略，让匹配的连接从指定网卡出去，例如经公司 VPN 访问内网：
+
+```ini
+[Proxy]
+Corp = direct, interface=utun4, allow-other-interface=true, dns-follow-interface=true
+
+[Rule]
+DOMAIN-SUFFIX,corp.example.com,Corp
+IP-CIDR,10.0.0.0/8,Corp,no-resolve
+```
+
+- `interface`：网卡名，可在终端用 `ifconfig` 或 `scutil --nwi` 查看。VPN 的 `utun` 编号可能在重新连接后变化，变化后需要改配置。
+- `allow-other-interface=true`：网卡不存在时改用默认出口；不写时连接直接失败。
+- `dns-follow-interface=true`：域名改用该网卡所属网络服务的 DNS 服务器解析（如公司 VPN 推送的内网 DNS），查询也从这个网卡发出；该网卡没有 DNS 服务器时使用正常的解析器。
+- 增强模式下，Sluice 会自动为绑定的网卡补一条限定该网卡的默认路由，退出时删除。
+- 只写 `Name = direct` 时等同于 `DIRECT`。
+
+上游 DNS 默认复用启动时检测到的物理网络的 DNS 服务器（不含 VPN 推送的服务器），也可像示例配置那样设置 `dns-server`。加密 DNS 与静态域名的写法见 `examples/tun-test.conf`，例如：
 
 ```ini
 [General]

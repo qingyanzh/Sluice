@@ -75,18 +75,8 @@ impl NetworkEnvironment {
     /// and interface-type conditions still describe the real network.
     /// SSID/BSSID may be withheld by macOS location privacy; missing data never matches.
     pub fn capture() -> Self {
-        let scutil = |key: &str| command("/usr/sbin/scutil", &[], Some(&format!("show {key}\nquit\n")));
-        let mut global = scutil("State:/Network/Global/IPv4");
-        if field(&global, "PrimaryInterface").is_none() { global = scutil("State:/Network/Global/IPv6"); }
-        let (interface, router) = match field(&global, "PrimaryInterface") {
-            Some(primary) if is_tunnel(&primary) => {
-                let order = array(&scutil("Setup:/Network/Global/IPv4"), "ServiceOrder");
-                physical_service(&order, |id| scutil(&format!("State:/Network/Service/{id}/IPv4")))
-                    .unwrap_or((primary, field(&global, "Router")))
-            }
-            primary => (primary.unwrap_or_default(), field(&global, "Router")),
-        };
-        let mut env = Self { interface, router: router.and_then(|v| v.parse().ok()), ..Self::default() };
+        let physical = physical_network();
+        let mut env = Self { interface: physical.interface, router: physical.router, ..Self::default() };
         if env.interface.is_empty() { return env; }
         let airport = command("/usr/sbin/scutil", &[], Some(&format!("show State:/Network/Interface/{}/AirPort\nquit\n", env.interface)));
         env.ssid = field(&airport, "SSID_STR").or_else(|| field(&airport, "SSID"));
@@ -107,18 +97,71 @@ impl NetworkEnvironment {
         env
     }
 }
+/// The physical network under any VPN: the interface, gateways and DNS servers of
+/// SystemConfiguration's primary service, or, when that is a tunnel (another VPN or
+/// proxy's Network Extension, including Sluice's own), of the first physical service in
+/// the user's service order. Sluice's own connections use this, so they never pass
+/// through another tunnel, whichever started first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PhysicalNetwork {
+    pub interface: String,
+    pub router: Option<IpAddr>,
+    /// IPv6 gateway, with `%interface` on link-local addresses.
+    pub router6: Option<String>,
+    pub dns: Vec<IpAddr>,
+}
+
+pub fn physical_network() -> PhysicalNetwork {
+    let scutil = |key: &str| command("/usr/sbin/scutil", &[], Some(&format!("show {key}\nquit\n")));
+    let mut global = scutil("State:/Network/Global/IPv4");
+    if field(&global, "PrimaryInterface").is_none() { global = scutil("State:/Network/Global/IPv6"); }
+    let primary = (field(&global, "PrimaryService"), field(&global, "PrimaryInterface"));
+    let service = match primary {
+        (_, Some(interface)) if is_tunnel(&interface) => {
+            let order = array(&scutil("Setup:/Network/Global/IPv4"), "ServiceOrder");
+            physical_service(&order, |id| scutil(&format!("State:/Network/Service/{id}/IPv4")))
+        }
+        (service, Some(interface)) => Some((service.unwrap_or_default(), interface)),
+        _ => None,
+    };
+    let Some((id, interface)) = service else { return PhysicalNetwork::default() };
+    let ipv4 = scutil(&format!("State:/Network/Service/{id}/IPv4"));
+    let ipv6 = scutil(&format!("State:/Network/Service/{id}/IPv6"));
+    let dns = scutil(&format!("State:/Network/Service/{id}/DNS"));
+    let router = field(&ipv4, "Router").or_else(|| (!id.is_empty() && field(&global, "PrimaryService").as_deref() == Some(&id)).then(|| field(&global, "Router")).flatten());
+    PhysicalNetwork {
+        router6: field(&ipv6, "Router").map(|r| if r.starts_with("fe80") && !r.contains('%') { format!("{r}%{interface}") } else { r }),
+        router: router.and_then(|r| r.parse().ok()),
+        dns: array(&dns, "ServerAddresses").iter().filter_map(|a| a.split('%').next()?.parse().ok()).collect(),
+        interface,
+    }
+}
+
+/// DNS servers of the network service on `interface` (a VPN's pushed servers for its
+/// `utun`), for DIRECT policies with `dns-follow-interface`.
+pub fn interface_dns(interface: &str) -> Vec<IpAddr> {
+    let scutil = |cmd: &str| command("/usr/sbin/scutil", &[], Some(&format!("{cmd}\nquit\n")));
+    let keys = scutil("list State:/Network/Service/[^/]+/IPv4");
+    keys.lines().filter_map(|l| l.split(" = ").nth(1)).map(str::trim).find_map(|key| {
+        (field(&scutil(&format!("show {key}")), "InterfaceName").as_deref() == Some(interface)).then(|| {
+            let dns = scutil(&format!("show {}", key.trim_end_matches("IPv4").to_string() + "DNS"));
+            array(&dns, "ServerAddresses").iter().filter_map(|a| a.split('%').next()?.parse().ok()).collect::<Vec<IpAddr>>()
+        })
+    }).unwrap_or_default()
+}
+
 /// Virtual interfaces that VPNs and proxies put in front of the real network.
-fn is_tunnel(interface: &str) -> bool {
+pub fn is_tunnel(interface: &str) -> bool {
     ["utun", "ipsec", "ppp", "tun", "tap", "gif", "stf"].iter().any(|p| interface.starts_with(p))
 }
 
 /// The first service, in `order`, whose IPv4 state names a non-tunnel interface with an
-/// address: `(interface, router)`.
-fn physical_service(order: &[String], ipv4: impl Fn(&str) -> String) -> Option<(String, Option<String>)> {
+/// address: `(service id, interface)`.
+fn physical_service(order: &[String], ipv4: impl Fn(&str) -> String) -> Option<(String, String)> {
     order.iter().find_map(|id| {
         let state = ipv4(id);
         let interface = field(&state, "InterfaceName")?;
-        (!is_tunnel(&interface) && !array(&state, "Addresses").is_empty()).then(|| (interface, field(&state, "Router")))
+        (!is_tunnel(&interface) && !array(&state, "Addresses").is_empty()).then(|| (id.clone(), interface))
     })
 }
 
@@ -320,7 +363,7 @@ mod tests {
             "WIFI" => "<dictionary> {\n  AdditionalRoutes : <array> {\n    0 : <dictionary> {\n      DestinationAddress : 10.0.0.9\n    }\n  }\n  Addresses : <array> {\n    0 : 10.152.68.39\n  }\n  InterfaceName : en0\n  Router : 10.152.0.1\n}\n".into(),
             _ => unreachable!(),
         };
-        assert_eq!(physical_service(&order, state), Some(("en0".into(), Some("10.152.0.1".into()))));
+        assert_eq!(physical_service(&order, state), Some(("WIFI".into(), "en0".into())));
         // Only tunnels up: nothing physical to fall back to.
         assert_eq!(physical_service(&["VPN".to_string()], state), None);
         for name in ["utun6", "ipsec0", "ppp0"] { assert!(is_tunnel(name), "{name}"); }

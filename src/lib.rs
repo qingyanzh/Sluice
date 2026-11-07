@@ -19,6 +19,7 @@ pub mod profile_import;
 pub mod obfs;
 pub mod reload;
 pub mod reality;
+pub mod direct;
 pub mod shadowtls;
 pub mod ssr;
 pub mod rewrite;
