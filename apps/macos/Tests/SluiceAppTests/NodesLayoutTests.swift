@@ -18,16 +18,12 @@ final class NodesLayoutTests: XCTestCase {
         defaults.set(config.path, forKey: "configPath")
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
         let view = NodesView(intent: .constant(nil)).environmentObject(core).foregroundStyle(DS.ink).background(DS.page)
-        let hosting = NSHostingView(rootView: view)
         for width in [900 - DS.sidebarWidth, 1000] {
-            hosting.frame = NSRect(x: 0, y: 0, width: width, height: 560)
-            hosting.layoutSubtreeIfNeeded()
-            XCTAssertLessThanOrEqual(hosting.fittingSize.width, width, "the toolbar must not need more than \(width) pt")
-            if let out = ProcessInfo.processInfo.environment["SNAPSHOT_OUT"] {
-                let rep = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
-                hosting.cacheDisplay(in: hosting.bounds, to: rep)
-                try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out.replacingOccurrences(of: ".png", with: "-nodes-\(Int(width)).png")))
-            }
+            // Offered exactly this width, the page must not come back wider.
+            let renderer = ImageRenderer(content: view.frame(height: 560))
+            renderer.proposedSize = ProposedViewSize(width: width, height: 560)
+            let image = try XCTUnwrap(renderer.cgImage)
+            XCTAssertLessThanOrEqual(CGFloat(image.width), width, "the page must fit \(width) pt")
         }
     }
 }

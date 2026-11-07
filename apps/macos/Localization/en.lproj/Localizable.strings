@@ -1392,3 +1392,6 @@
 "测试全部节点的延迟，无需启动代理" = "Test every node's latency; the proxy needn't be running";
 "把多个节点按顺序串联成一个链路节点" = "Chain several nodes, in order, into one";
 "粘贴分享链接或一行代理定义" = "Paste a share link or one proxy line";
+"手动" = "Manual";
+"链路" = "Chains";
+"新建链路：把多个节点按顺序串联成一个节点" = "New chain: link several nodes, in order, into one";
