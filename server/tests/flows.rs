@@ -1023,3 +1023,24 @@ async fn users_remove_orders_from_their_own_list() {
     assert_eq!(get(&s, &format!("/v1/admin/orders/{paid}/detail"), &admin).await.json["order"]["status"], "paid");
     assert_eq!(get(&s, "/v1/license", &user).await.json["seats"], 2);
 }
+
+#[tokio::test]
+async fn system_page_and_bulk_extension() {
+    let s = service();
+    let key = sign_up(&s, "long@example.com").await;
+    let user = sign_in(&s, "long@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    let admin_key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
+
+    let system = get(&s, "/v1/admin/system", &admin).await.json;
+    assert_eq!((system["counts"]["accounts"].as_i64(), system["mail"].as_str(), system["trial_days"].as_i64()), (Some(2), Some("memory"), Some(14)));
+    assert!(system["database_bytes"].as_i64().unwrap() > 0);
+    assert_eq!(get(&s, "/v1/admin/system", &user).await.status, StatusCode::FORBIDDEN);
+
+    // A trial gets 30 more days; a bad day count is refused.
+    let before = get(&s, "/v1/license", &user).await.json["days_left"].as_i64().unwrap();
+    let r = call(&s, "POST", "/v1/admin/batch", Some(json!({ "kind": "accounts", "action": "extend", "ids": ["long@example.com"], "days": 30 })), Some(&admin), "en").await.json;
+    assert_eq!(r["done"], 1);
+    assert_eq!(get(&s, "/v1/license", &user).await.json["days_left"].as_i64().unwrap(), before + 30);
+    assert_eq!(call(&s, "POST", "/v1/admin/batch", Some(json!({ "kind": "accounts", "action": "extend", "ids": ["long@example.com"], "days": 0 })), Some(&admin), "en").await.status, StatusCode::BAD_REQUEST);
+}

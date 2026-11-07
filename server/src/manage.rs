@@ -31,6 +31,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/admin/summary", get(summary))
         .route("/v1/admin/reports/{id}/reply", post(reply))
         .route("/v1/admin/batch", post(batch))
+        .route("/v1/admin/system", get(system))
 }
 
 fn admin(s: &Service, headers: &HeaderMap, lang: Lang) -> Result<String, ApiError> {
@@ -302,6 +303,8 @@ struct BatchBody {
     /// Order or report ids, account emails, or `email|device-id` for devices.
     ids: Vec<String>,
     #[serde(default)] note: String,
+    /// `extend`: days added to each account's yearly or trial term.
+    #[serde(default)] days: i64,
 }
 
 /// One action over many rows. Each row is checked on its own: the ones that can't take the
@@ -310,7 +313,8 @@ struct BatchBody {
 /// - orders: `cancel` (pending), `delete` (anything but paid: refund a paid order first, so
 ///   revenue keeps its record)
 /// - reports: `open`, `resolve`, `ignore`, `delete`
-/// - accounts: `disable`, `enable`, `end_sessions`, `delete` (never an admin account)
+/// - accounts: `disable`, `enable`, `end_sessions`, `delete` (never an admin account), and
+///   `extend` with `days` (1–3650) onto the yearly or trial term, from its end or from now
 /// - devices: `remove`
 async fn batch(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult {
     let lang = lang(&headers);
@@ -351,6 +355,15 @@ async fn batch(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> Ap
                 if !found { skip(id, "not_found"); continue; }
                 s.store.audit(&me, if action == "delete" { "report.delete" } else { "report.update" }, id, action, now).map_err(e)?;
             }
+            ("accounts", "extend") => {
+                if !(1..=3650).contains(&req.days) { return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", lang)); }
+                let Some(account) = s.store.account(&id.to_lowercase()).map_err(e)? else { skip(id, "not_found"); continue };
+                let Some(mut license) = s.store.license(account.id).map_err(e)? else { skip(id, "no_term"); continue };
+                if license.seats <= 0 { skip(id, "no_term"); continue; }
+                license.expires = license.expires.max(now) + req.days * 86400;
+                s.store.set_license(account.id, &license, now).map_err(e)?;
+                s.store.audit(&me, "license.extend", &account.email, &format!("+{} days {}", req.days, note), now).map_err(e)?;
+            }
             ("accounts", action @ ("disable" | "enable" | "end_sessions" | "delete")) => {
                 let email = id.to_lowercase();
                 let Some(account) = s.store.account(&email).map_err(e)? else { skip(id, "not_found"); continue };
@@ -376,4 +389,38 @@ async fn batch(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> Ap
         done += 1;
     }
     Ok(Json(json!({ "done": done, "skipped": skipped })).into_response())
+}
+
+// ---------------------------------------------------------------- system
+
+/// What the service is running with, for the console's system page. Read-only: these come
+/// from the environment (see server/README.md), so changing one means a restart.
+async fn system(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let lang = lang(&headers);
+    admin(&s, &headers, lang)?;
+    let e = |err| ApiError::internal(lang, err);
+    let db = s.store.db();
+    let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0));
+    let bytes = count("SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()").map_err(e)?;
+    let counts = json!({
+        "accounts": count("SELECT COUNT(*) FROM accounts").map_err(e)?,
+        "devices": count("SELECT COUNT(*) FROM devices").map_err(e)?,
+        "orders": count("SELECT COUNT(*) FROM orders").map_err(e)?,
+        "reports": count("SELECT COUNT(*) FROM reports").map_err(e)?,
+        "report_bytes": count("SELECT COALESCE(SUM(file_size), 0) FROM reports").map_err(e)?,
+        "audit": count("SELECT COUNT(*) FROM audit").map_err(e)?,
+    });
+    drop(db);
+    let mail = match &s.mailer { crate::mail::Mailer::Smtp { .. } => "smtp", crate::mail::Mailer::Log => "log", crate::mail::Mailer::Memory(_) => "memory" };
+    Ok(Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "admins": s.config.admin_emails,
+        "trial_days": s.config.trial_seconds / 86400,
+        "payment_note": s.config.payment_note,
+        "mail": mail,
+        "captcha": s.config.turnstile.is_some(),
+        "database_bytes": bytes,
+        "counts": counts,
+        "now": iso(crate::now()),
+    })).into_response())
 }
