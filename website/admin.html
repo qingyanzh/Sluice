@@ -6,9 +6,9 @@
   <title>管理后台 · Sluice</title>
   <meta name="sluice-api" content="/api">
   <link rel="icon" href="assets/favicon.png">
-  <link rel="stylesheet" href="assets/site.css?v=20261106165545">
-  <script src="assets/i18n.js?v=20261106165545" defer></script>
-  <script src="assets/site.js?v=20261106165545" defer></script>
+  <link rel="stylesheet" href="assets/site.css?v=20261107113424">
+  <script src="assets/i18n.js?v=20261107113424" defer></script>
+  <script src="assets/site.js?v=20261107113424" defer></script>
 </head>
 <body data-page="admin" data-auth data-title="title.admin">
   <header class="site-header">
@@ -30,17 +30,34 @@
   <main class="auth" style="padding-top:40px">
     <div class="wrap" style="max-width:1120px">
       <h1 style="font-size:30px;margin:0 0 6px" data-i18n="admin.title">管理后台</h1>
-      <p style="color:var(--ink2);margin:0 0 20px" data-i18n="admin.sub">账户、授权、设备与订单。所有修改都会记录在操作日志中。</p>
+      <p style="color:var(--ink2);margin:0 0 20px" data-i18n="admin.sub">运营数据、账户、授权、设备、订单与客户端报告。所有修改都会记录在操作日志中。</p>
       <div data-alert aria-live="polite"></div>
       <div data-admin hidden>
         <div class="stats" data-stats></div>
         <div class="tabs" role="tablist">
-          <button class="tab" data-tab="orders" aria-selected="true"><span data-i18n="admin.orders">订单</span><span class="count" data-pending-count hidden></span></button>
+          <button class="tab" data-tab="overview" aria-selected="true" data-i18n="admin.overview">概览</button>
+          <button class="tab" data-tab="orders" aria-selected="false"><span data-i18n="admin.orders">订单</span><span class="count" data-pending-count hidden></span></button>
           <button class="tab" data-tab="accounts" data-i18n="admin.accounts">账户</button>
+          <button class="tab" data-tab="devices" data-i18n="admin.devicesTab">设备</button>
+          <button class="tab" data-tab="reports"><span data-i18n="admin.reports">报告</span><span class="count" data-report-count hidden></span></button>
           <button class="tab" data-tab="audit" data-i18n="admin.audit">操作日志</button>
           <span class="tabs-hint" data-updated></span>
         </div>
-        <section class="panel" data-pane="orders">
+        <section class="panel" data-pane="overview">
+          <div class="toolbar">
+            <div class="chips" data-range-chips>
+              <button type="button" class="chip" data-value="7" data-i18n="admin.range7">近 7 天</button>
+              <button type="button" class="chip" data-value="30" aria-pressed="true" data-i18n="admin.range30">近 30 天</button>
+              <button type="button" class="chip" data-value="90" data-i18n="admin.range90">近 90 天</button>
+              <button type="button" class="chip" data-value="180" data-i18n="admin.range180">近 180 天</button>
+            </div>
+            <button class="btn btn-secondary" type="button" data-refresh-overview data-i18n="admin.refresh">刷新</button>
+          </div>
+          <div class="kpis" data-kpis></div>
+          <div class="charts" data-charts></div>
+          <div class="breakdowns" data-breakdowns></div>
+        </section>
+        <section class="panel" data-pane="orders" hidden>
           <div class="toolbar">
             <div class="chips" data-order-chips>
               <button type="button" class="chip" data-value="pending" aria-pressed="true" data-i18n="order.pending">待支付</button>
@@ -70,6 +87,33 @@
           </div>
           <div class="table-wrap"><table class="table" data-accounts></table></div>
           <button class="btn btn-secondary more" type="button" data-more-accounts hidden data-i18n="admin.more">加载更多</button>
+        </section>
+        <section class="panel" data-pane="devices" hidden>
+          <div class="toolbar">
+            <input type="search" data-device-search data-i18n-placeholder="admin.deviceSearch" placeholder="邮箱、设备名、型号或系统">
+            <input type="search" data-device-version data-i18n-placeholder="admin.versionFilter" placeholder="应用版本" style="max-width:140px">
+          </div>
+          <div class="table-wrap"><table class="table" data-devices></table></div>
+          <button class="btn btn-secondary more" type="button" data-more-devices hidden data-i18n="admin.more">加载更多</button>
+        </section>
+        <section class="panel" data-pane="reports" hidden>
+          <div class="toolbar">
+            <div class="chips" data-report-kind>
+              <button type="button" class="chip" data-value="" aria-pressed="true" data-i18n="admin.all">全部</button>
+              <button type="button" class="chip" data-value="crash" data-i18n="report.crash">应用崩溃</button>
+              <button type="button" class="chip" data-value="core" data-i18n="report.core">内核异常</button>
+              <button type="button" class="chip" data-value="diagnostics" data-i18n="report.diagnostics">诊断日志</button>
+            </div>
+            <div class="chips" data-report-status>
+              <button type="button" class="chip" data-value="open" aria-pressed="true" data-i18n="report.open">待处理</button>
+              <button type="button" class="chip" data-value="resolved" data-i18n="report.resolved">已解决</button>
+              <button type="button" class="chip" data-value="ignored" data-i18n="report.ignored">已忽略</button>
+              <button type="button" class="chip" data-value="" data-i18n="admin.all">全部</button>
+            </div>
+            <input type="search" data-report-search data-i18n-placeholder="admin.reportSearch" placeholder="编号、邮箱、摘要或型号">
+          </div>
+          <div class="table-wrap"><table class="table" data-reports></table></div>
+          <button class="btn btn-secondary more" type="button" data-more-reports hidden data-i18n="admin.more">加载更多</button>
         </section>
         <section class="panel" data-pane="audit" hidden>
           <div class="toolbar"><input type="search" data-audit-search data-i18n-placeholder="admin.auditSearch" placeholder="搜索邮箱、操作或详情"></div>

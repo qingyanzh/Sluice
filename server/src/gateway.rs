@@ -20,6 +20,8 @@ use tower_http::services::{ServeDir, ServeFile};
 use crate::limit::Limiter;
 
 pub const MAX_BODY: usize = 16 * 1024;
+/// The app's version, which the account service records with daily activity.
+const APP_VERSION: &str = "x-sluice-version";
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
 pub struct Config {
@@ -161,11 +163,14 @@ async fn proxy(
         return response;
     }
     let query = req.uri().query().map(str::to_string);
-    let body: Bytes = match axum::body::to_bytes(req.into_body(), MAX_BODY).await {
+    // Report uploads (crash reports, diagnostics bundles) are the one large, non-JSON body.
+    let report_upload = method == Method::POST && path == "v1/reports";
+    let limit = if report_upload { crate::reports::MAX_REPORT } else { MAX_BODY };
+    let body: Bytes = match axum::body::to_bytes(req.into_body(), limit).await {
         Ok(b) => b,
         Err(_) => return gateway_error(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "Request body too large"),
     };
-    if method == Method::POST && !body.is_empty()
+    if method == Method::POST && !body.is_empty() && !report_upload
         && !headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("application/json"))
     {
         return gateway_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "bad_request", "Send JSON");
@@ -181,6 +186,9 @@ async fn proxy(
             upstream = upstream.header(name, v);
         }
     }
+    if let Some(v) = headers.get(APP_VERSION) {
+        upstream = upstream.header(APP_VERSION, v);
+    }
     upstream = upstream.header("x-forwarded-for", ip.to_string());
     if let Some(id) = headers.get(&REQUEST_ID) {
         upstream = upstream.header(REQUEST_ID, id);
@@ -194,7 +202,7 @@ async fn proxy(
     };
     let status = reply.status();
     let mut out = Response::builder().status(status.as_u16());
-    for name in [header::CONTENT_TYPE, header::SET_COOKIE, header::RETRY_AFTER] {
+    for name in [header::CONTENT_TYPE, header::SET_COOKIE, header::RETRY_AFTER, header::CONTENT_DISPOSITION] {
         for v in reply.headers().get_all(&name) {
             out = out.header(&name, v);
         }

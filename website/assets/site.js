@@ -773,24 +773,182 @@
     $("[data-admin]", root).hidden = false;
 
     // ----- tabs and chips -----
-    const loaders = { orders: () => loadOrders(), accounts: () => loadAccounts(), audit: () => loadAudit() };
+    const loaders = { overview: () => loadOverview(), orders: () => loadOrders(), accounts: () => loadAccounts(), devices: () => loadDevices(), reports: () => loadReports(), audit: () => loadAudit() };
     function go(tab, filter) {
       $$("[data-tab]", root).forEach((x) => x.setAttribute("aria-selected", String(x.dataset.tab === tab)));
       $$("[data-pane]", root).forEach((p) => (p.hidden = p.dataset.pane !== tab));
       if (filter !== undefined) {
-        const chips = $(tab === "orders" ? "[data-order-chips]" : "[data-account-chips]", root);
+        const chips = $({ orders: "[data-order-chips]", accounts: "[data-account-chips]", reports: "[data-report-status]" }[tab] || "[data-none]", root);
         if (chips) $$(".chip", chips).forEach((c) => c.setAttribute("aria-pressed", String(c.dataset.value === filter)));
       }
       loaders[tab]();
     }
     $$("[data-tab]", root).forEach((t) => (t.onclick = () => go(t.dataset.tab)));
     const chipValue = (sel) => $(`${sel} .chip[aria-pressed="true"]`, root)?.dataset.value ?? "";
-    for (const [sel, load] of [["[data-order-chips]", () => loadOrders()], ["[data-account-chips]", () => loadAccounts()]]) {
+    for (const [sel, load] of [["[data-order-chips]", () => loadOrders()], ["[data-account-chips]", () => loadAccounts()], ["[data-range-chips]", () => loadOverview()],
+                               ["[data-report-kind]", () => loadReports()], ["[data-report-status]", () => loadReports()]]) {
       $$(`${sel} .chip`, root).forEach((c) => (c.onclick = () => {
         $$(`${sel} .chip`, root).forEach((x) => x.setAttribute("aria-pressed", String(x === c))); load();
       }));
     }
     const debounce = (fn) => { let t; return () => { clearTimeout(t); t = setTimeout(fn, 280); }; };
+
+    // ----- overview -----
+    const num = (n) => Number(n || 0).toLocaleString(lang === "en" ? "en-US" : "zh-CN");
+    const pct = (a, b) => (b ? `${Math.round((a / b) * 1000) / 10}%` : "—");
+    const label = (prefix, key) => { const t = T(prefix + key); return t === prefix + key ? key : t; };
+    /** Daily bars as inline SVG; each bar carries its value in a tooltip. */
+    function barChart(points, key, fmt = num) {
+      const w = 600, h = 120, max = Math.max(1, ...points.map((p) => p[key]));
+      const bw = w / points.length;
+      const bars = points.map((p, i) => {
+        const bh = Math.round((p[key] / max) * (h - 6));
+        return `<rect x="${(i * bw + 1).toFixed(1)}" y="${h - bh}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${Math.max(bh, p[key] ? 2 : 0)}" rx="1.5"><title>${esc(p.day)} · ${esc(fmt(p[key]))}</title></rect>`;
+      }).join("");
+      return `<svg class="bars" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img">${bars}<line x1="0" y1="${h - 0.5}" x2="${w}" y2="${h - 0.5}"/></svg>
+        <div class="axis"><span>${esc(points[0]?.day || "")}</span><span>${esc(points.at(-1)?.day || "")}</span></div>`;
+    }
+    /** Horizontal bars for a breakdown: label, share and count. */
+    function breakdown(title, list, labelOf = (x) => x, note = "") {
+      const total = list.reduce((a, b) => a + b.count, 0);
+      const max = Math.max(1, ...list.map((b) => b.count));
+      return `<div class="breakdown"><h3>${esc(title)}</h3>${note ? `<p class="muted small">${esc(note)}</p>` : ""}${list.length ? `<ul class="hbars">${list.map((b) =>
+        `<li><span class="name" title="${esc(labelOf(b.label))}">${esc(labelOf(b.label))}</span><span class="track"><span style="width:${(b.count / max) * 100}%"></span></span><b>${esc(num(b.count))}</b><small>${esc(pct(b.count, total))}</small></li>`).join("")}</ul>`
+        : `<p class="muted">${esc(T("admin.noData"))}</p>`}</div>`;
+    }
+    async function loadOverview() {
+      const days = chipValue("[data-range-chips]") || "30";
+      try {
+        const o = await A("GET", `/overview?days=${days}`);
+        const reportBadge = $("[data-report-count]", root);
+        reportBadge.hidden = !o.reports.open; reportBadge.textContent = o.reports.open;
+        const kpi = (k, v, sub = "", go = "") => `<button type="button" class="kpi"${go ? ` data-kgo="${go}"` : ""}><small>${esc(T("admin.kpi." + k, { n: o.days }))}</small><b>${esc(v)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</button>`;
+        $("[data-kpis]", root).innerHTML = [
+          kpi("signups", num(o.period.signups), "", "accounts"),
+          kpi("revenue", money(o.period.revenue), T("admin.kpiOrders", { n: num(o.period.orders) }), "orders"),
+          kpi("dau", num(o.active.day.devices), T("admin.kpiAccounts", { n: num(o.active.day.accounts) }), "devices"),
+          kpi("wau", num(o.active.week.devices), T("admin.kpiAccounts", { n: num(o.active.week.accounts) }), "devices"),
+          kpi("mau", num(o.active.month.devices), T("admin.kpiAccounts", { n: num(o.active.month.accounts) }), "devices"),
+          kpi("conversion", pct(o.funnel.paying, o.funnel.accounts), T("admin.kpiPaying", { a: num(o.funnel.paying), b: num(o.funnel.accounts) }), "accounts"),
+          kpi("crashes", num(o.reports.crashes_7d), T("admin.kpiCrashRate", { r: pct(o.reports.crashes_7d, o.active.week.devices) }), "reports"),
+          kpi("openReports", num(o.reports.open), "", "reports"),
+        ].join("");
+        $$("[data-kgo]", root).forEach((b) => (b.onclick = () => go(b.dataset.kgo)));
+        const chart = (k, key, fmt) => `<div class="chart"><h3>${esc(T("admin.chart." + k))}<b>${esc((fmt || num)(o.series.reduce((a, p) => a + p[key], 0)))}</b></h3>${barChart(o.series, key, fmt)}</div>`;
+        $("[data-charts]", root).innerHTML = chart("signups", "signups") + chart("revenue", "revenue", money)
+          + `<div class="chart"><h3>${esc(T("admin.chart.active"))}<b>${esc(num(o.active.month.devices))}</b></h3>${barChart(o.series, "active_devices")}</div>`
+          + chart("crashes", "crashes");
+        $("[data-breakdowns]", root).innerHTML = [
+          breakdown(T("admin.bd.licenses"), o.licenses, (k) => label("admin.lic.", k)),
+          breakdown(T("admin.bd.seats"), o.seats, (k) => T("lic.seatsPlan", { n: k })),
+          breakdown(T("admin.bd.orders"), o.funnel.orders, (k) => label("order.", k)),
+          breakdown(T("admin.bd.versions"), o.devices.versions, (k) => k === "?" ? T("admin.unknown") : k, T("admin.bd.last30")),
+          breakdown(T("admin.bd.os"), o.devices.os, (k) => k === "?" ? T("admin.unknown") : k, T("admin.bd.last30")),
+          breakdown(T("admin.bd.models"), o.devices.models, (k) => k === "?" ? T("admin.unknown") : macModel(k), T("admin.bd.last30")),
+          breakdown(T("admin.bd.crashVersions"), o.reports.by_version, (k) => k === "?" ? T("admin.unknown") : k, T("admin.bd.reports30")),
+        ].join("");
+      } catch (err) { fail(err); }
+    }
+    $("[data-refresh-overview]", root).onclick = () => { loadOverview(); refreshStats().catch(() => {}); };
+
+    // ----- devices -----
+    const deviceSearch = $("[data-device-search]", root), deviceVersion = $("[data-device-version]", root);
+    let deviceRows = [];
+    deviceSearch.oninput = debounce(() => loadDevices());
+    deviceVersion.oninput = debounce(() => loadDevices());
+    $("[data-more-devices]", root).onclick = () => loadDevices(true);
+    async function loadDevices(append = false) {
+      const table = $("[data-devices]", root);
+      if (!append) deviceRows = [];
+      try {
+        const page = await A("GET", `/devices?q=${encodeURIComponent(deviceSearch.value.trim())}&version=${encodeURIComponent(deviceVersion.value.trim())}&offset=${deviceRows.length}`);
+        deviceRows = deviceRows.concat(page.devices);
+        $("[data-more-devices]", root).hidden = !page.more;
+        table.innerHTML = head("field.email", "admin.deviceName", "admin.model", "admin.os", "admin.appVersion", "admin.firstSeen", "admin.lastActive") + (deviceRows.length ? deviceRows.map((d) =>
+          `<tr class="click" data-open="${esc(d.email)}"><td>${esc(d.email)}${d.disabled ? ` <span class="badge fail">${esc(T("admin.disabled"))}</span>` : ""}</td><td>${esc(d.name)}</td>
+           <td class="muted">${esc(macModel(d.model) || "—")}</td><td class="muted">${esc(d.os || "—")}</td><td class="mono">${esc(d.app_version || "—")}</td>
+           <td class="nowrap">${esc(date(d.created))}</td><td class="nowrap muted">${esc(ago(d.last))}</td></tr>`).join("") : empty(7));
+        wireCommon(table);
+      } catch (err) { fail(err); }
+    }
+
+    // ----- reports -----
+    const reportSearch = $("[data-report-search]", root);
+    let reportRows = [];
+    reportSearch.oninput = debounce(() => loadReports());
+    $("[data-more-reports]", root).onclick = () => loadReports(true);
+    const size = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : n ? `${n} B` : "—";
+    const reportKind = (k) => `<span class="badge ${k === "diagnostics" ? "" : "fail"}">${esc(label("report.", k))}</span>`;
+    const reportStatus = (st) => `<span class="badge ${st === "open" ? "warn" : st === "resolved" ? "ok" : ""}">${esc(label("report.", st))}</span>`;
+    async function loadReports(append = false) {
+      const table = $("[data-reports]", root);
+      if (!append) reportRows = [];
+      try {
+        const page = await A("GET", `/reports?kind=${encodeURIComponent(chipValue("[data-report-kind]"))}&status=${encodeURIComponent(chipValue("[data-report-status]"))}&q=${encodeURIComponent(reportSearch.value.trim())}&offset=${reportRows.length}`);
+        reportRows = reportRows.concat(page.reports);
+        $("[data-more-reports]", root).hidden = !page.more;
+        table.innerHTML = head("admin.time", "admin.reportKind", "admin.summary", "admin.appVersion", "admin.machine", "field.email", "admin.size", "order.status") + (reportRows.length ? reportRows.map((r) =>
+          `<tr class="click" data-report="${esc(r.id)}"><td class="nowrap">${esc(time(r.created))}</td><td>${reportKind(r.kind)}</td>
+           <td class="clip" title="${esc(r.summary)}">${esc(r.summary || "—")}</td><td class="mono">${esc(r.app_version || "—")}</td>
+           <td class="muted">${esc([macModel(r.model), r.os].filter(Boolean).join(" · ") || "—")}</td>
+           <td>${r.email ? `<button class="link-btn" data-open="${esc(r.email)}">${esc(r.email)}</button>` : `<span class="muted">${esc(T("admin.anonymous"))}</span>`}</td>
+           <td class="nowrap muted">${esc(size(r.file_size))}</td><td>${reportStatus(r.status)}</td></tr>`).join("") : empty(8));
+        wireCommon(table);
+        $$("[data-report]", table).forEach((tr) => (tr.onclick = (e) => { if (e.target.closest("[data-open]")) return; openReport(tr.dataset.report); }));
+      } catch (err) { fail(err); }
+    }
+    async function openReport(id) {
+      const box = $("[data-detail]", drawer);
+      let r;
+      try { r = await A("GET", "/reports/" + encodeURIComponent(id)); } catch (err) { return fail(err); }
+      $("[data-drawer-title]", drawer).textContent = r.id;
+      box.innerHTML = `
+        <div class="drawer-summary">${reportKind(r.kind)} ${reportStatus(r.status)}<span>${esc(time(r.created))}</span></div>
+        <dl class="kv compact">
+          <dt>${esc(T("admin.summary"))}</dt><dd>${esc(r.summary || "—")}</dd>
+          <dt>${esc(T("field.email"))}</dt><dd>${r.email ? `<button class="link-btn" data-open="${esc(r.email)}">${esc(r.email)}</button>` : esc(T("admin.anonymous"))}</dd>
+          <dt>${esc(T("admin.appVersion"))}</dt><dd class="mono">${esc([r.app_version, r.core_version && `core ${r.core_version}`].filter(Boolean).join(" · ") || "—")}</dd>
+          <dt>${esc(T("admin.machine"))}</dt><dd>${esc([macModel(r.model), r.os].filter(Boolean).join(" · ") || "—")}</dd>
+          <dt>${esc(T("admin.deviceName"))}</dt><dd class="mono">${esc(r.device_id || "—")}</dd>
+          <dt>${esc(T("admin.size"))}</dt><dd>${esc(size(r.file_size))}${r.file_name ? ` · <span class="mono">${esc(r.file_name)}</span>` : ""}</dd>
+        </dl>
+        ${r.description ? `<h3 class="sub">${esc(T("admin.userDescription"))}</h3><p class="quote">${esc(r.description)}</p>` : ""}
+        ${r.file_size ? `<div class="row-actions"><button class="btn btn-secondary" type="button" data-download>${esc(T("admin.download"))}</button></div>` : ""}
+        ${r.preview ? `<h3 class="sub">${esc(T("admin.preview"))}${r.preview_truncated ? ` <small class="muted">${esc(T("admin.truncated"))}</small>` : ""}</h3><pre class="log">${esc(r.preview)}</pre>`
+          : r.file_size ? `<p class="muted">${esc(T("admin.noPreview"))}</p>` : ""}
+        <h3 class="sub">${esc(T("admin.triage"))}</h3>
+        <form class="detail-form" data-report-form>
+          <label>${esc(T("order.status"))}<select name="status">${["open", "resolved", "ignored"].map((st) => `<option value="${st}"${r.status === st ? " selected" : ""}>${esc(label("report.", st))}</option>`).join("")}</select></label>
+          <label class="grow">${esc(T("admin.note"))}<input name="note" maxlength="1000" value="${esc(r.note || "")}" placeholder="${esc(T("admin.triageNote"))}"></label>
+          <button class="btn btn-primary" type="submit">${esc(T("admin.save"))}</button>
+        </form>
+        <h3 class="sub danger-title">${esc(T("admin.reportDanger"))}</h3>
+        <div class="row-actions"><button class="btn btn-danger" type="button" data-delete-report>${esc(T("admin.deleteReport"))}</button></div>`;
+      drawer.classList.add("open"); drawer.setAttribute("aria-hidden", "false"); scrim.hidden = false; drawer.focus();
+      wireCommon(box);
+      const dl = $("[data-download]", box);
+      if (dl) dl.onclick = async (e) => {
+        await busy(e.target, async () => {
+          try {
+            const res = await fetch(`${API_BASE}/v1/admin/reports/${encodeURIComponent(id)}/file`, { headers: { Authorization: `Bearer ${tok()}` }, credentials: "include" });
+            if (!res.ok) throw new Error(T("err.server"));
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(await res.blob());
+            a.download = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") || "")?.[1] || `${id}.bin`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+          } catch (err) { fail(err); }
+        });
+      };
+      $("[data-report-form]", box).onsubmit = async (e) => {
+        e.preventDefault();
+        try { await A("POST", `/reports/${encodeURIComponent(id)}`, Object.fromEntries(new FormData(e.target))); ok(T("admin.reportSaved")); await openReport(id); loadReports(); loadOverview(); } catch (err) { fail(err); }
+      };
+      $("[data-delete-report]", box).onclick = async () => {
+        if (!await ask({ title: T("admin.deleteReport"), text: T("admin.deleteReportConfirm", { id }), ok: T("admin.deleteReport"), danger: true })) return;
+        try { await A("DELETE", `/reports/${encodeURIComponent(id)}`); ok(T("admin.reportDeleted")); closeDrawer(); loadReports(); loadOverview(); } catch (err) { fail(err); }
+      };
+    }
 
     // ----- orders -----
     const orderSearch = $("[data-order-search]", root);
@@ -902,6 +1060,7 @@
           <dt>${esc(T("account.created"))}</dt><dd>${esc(date(a.created))}</dd>
           <dt>${esc(T("account.current"))}</dt><dd class="mono">SLC-…-${esc(a.key.tail)}</dd>
           <dt>${esc(T("admin.devices"))}</dt><dd>${esc(l.used)} / ${esc(l.seats)}</dd>
+          <dt>${esc(T("admin.activeDays"))}</dt><dd>${esc(T("admin.activeDaysValue", { n: a.active_days_30 ?? 0 }))}</dd>
         </dl>
         <form class="note-form" data-note-form>
           <label for="admin-note">${esc(T("admin.noteLabel"))}</label>
@@ -922,9 +1081,11 @@
           <button class="btn btn-secondary" type="button" data-record>${esc(T("admin.record"))}</button>
         </div>
         <h3 class="sub">${esc(T("account.devices"))}</h3>
-        <ul class="devices">${a.devices.filter((d) => d.kind !== "browser").map((d) => `<li><span class="badge ok">Mac</span><span class="grow"><b>${esc(d.name)}</b><small>${esc([macModel(d.model), d.os].filter(Boolean).join(" · ") || T("admin.unknownModel"))}</small><small>${esc(T("admin.deviceDates", { a: date(d.created), b: date(d.last) }))}</small></span><button class="btn btn-secondary" data-device="${esc(d.id)}" data-name="${esc(d.name)}">${esc(T("account.revoke"))}</button></li>`).join("") || `<li><span class="grow muted">${esc(T("account.noDevices"))}</span></li>`}</ul>
+        <ul class="devices">${a.devices.filter((d) => d.kind !== "browser").map((d) => `<li><span class="badge ok">Mac</span><span class="grow"><b>${esc(d.name)}</b><small>${esc([macModel(d.model), d.os, d.app_version && `Sluice ${d.app_version}`].filter(Boolean).join(" · ") || T("admin.unknownModel"))}</small><small>${esc(T("admin.deviceDates", { a: date(d.created), b: date(d.last) }))}</small></span><button class="btn btn-secondary" data-device="${esc(d.id)}" data-name="${esc(d.name)}">${esc(T("account.revoke"))}</button></li>`).join("") || `<li><span class="grow muted">${esc(T("account.noDevices"))}</span></li>`}</ul>
         <h3 class="sub">${esc(T("lic.orders"))}</h3>
         <div class="table-wrap"><table class="table">${a.orders.map((o) => `<tr><td><button class="mono link-btn" data-copy="${esc(o.id)}">${esc(o.id)}</button></td><td>${esc(planLabel(o.plan, o.seats))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td></tr>`).join("") || empty(5)}</table></div>
+        <h3 class="sub">${esc(T("admin.reports"))}</h3>
+        <div class="table-wrap"><table class="table">${(a.reports || []).map((r) => `<tr class="click" data-report="${esc(r.id)}"><td class="nowrap">${esc(time(r.created))}</td><td>${reportKind(r.kind)}</td><td class="clip">${esc(r.summary || "—")}</td><td>${reportStatus(r.status)}</td></tr>`).join("") || empty(4)}</table></div>
         <h3 class="sub">${esc(T("admin.history"))}</h3>
         <ul class="history" data-history><li class="muted">${esc(T("dl.loading"))}</li></ul>
         <h3 class="sub danger-title">${esc(T("admin.danger"))}</h3>
@@ -934,6 +1095,7 @@
         </div>`;
       drawer.classList.add("open"); drawer.setAttribute("aria-hidden", "false"); scrim.hidden = false; drawer.focus();
       wireCommon(box);
+      $$("[data-report]", box).forEach((tr) => (tr.onclick = () => openReport(tr.dataset.report)));
       A("GET", "/audit?q=" + encodeURIComponent(email)).then(({ entries }) => {
         const list = $("[data-history]", box);
         if (!list) return;
@@ -1007,7 +1169,7 @@
       const field = pane && $("input[type=search]", pane);
       if (field) { e.preventDefault(); field.focus(); field.select(); }
     });
-    loadOrders();
+    loadOverview();
     // Keep the numbers fresh while the console is open.
     setInterval(() => { if (!document.hidden) refreshStats().catch(() => {}); }, 60000);
   }

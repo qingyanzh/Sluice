@@ -8,6 +8,7 @@ pub mod crypto;
 pub mod gateway;
 pub mod limit;
 pub mod mail;
+pub mod reports;
 pub mod store;
 
 use std::time::{SystemTime, UNIX_EPOCH};

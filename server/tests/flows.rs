@@ -309,6 +309,15 @@ async fn gateway_serves_the_site_and_proxies_the_api() {
     assert_eq!(client.put(format!("http://{gw}/api/v1/account")).send().await.unwrap().status(), 405);
     let form = client.post(format!("http://{gw}/api/v1/auth/session")).header("content-type", "text/plain").body("x").send().await.unwrap();
     assert_eq!(form.status(), 415);
+
+    // Report uploads are the exception: large binary bodies, with the app version passed on.
+    let upload = client.post(format!("http://{gw}/api/v1/reports?kind=diagnostics&file_name=diag.zip"))
+        .header("content-type", "application/zip").header("x-sluice-version", "0.1.8").body(vec![7u8; 100_000]).send().await.unwrap();
+    assert_eq!(upload.status(), 201);
+    let other = client.post(format!("http://{gw}/api/v1/orders")).header("content-type", "application/zip").body(vec![7u8; 100_000]).send().await.unwrap();
+    assert_eq!(other.status(), 413);
+    let huge = client.post(format!("http://{gw}/api/v1/reports?kind=crash")).body(vec![0u8; sluice_server::reports::MAX_REPORT + 1]).send().await.unwrap();
+    assert_eq!(huge.status(), 413);
 }
 
 #[tokio::test]
@@ -706,4 +715,109 @@ async fn orders_are_bounded_owned_and_tokens_cannot_be_forged() {
     let mut forged = claims.clone();
     forged["seats"] = json!(3);
     assert!(pk.verify(&serde_json::to_vec(&forged).unwrap(), &ed25519_dalek::Signature::from_bytes(&sig)).is_err());
+}
+
+/// A raw (non-JSON) request, as the app uploads report files.
+async fn call_raw(s: &Arc<Service>, method: &str, path: &str, body: Vec<u8>, token: Option<&str>, headers: &[(&str, &str)]) -> (StatusCode, Vec<u8>, Option<String>) {
+    let mut req = Request::builder().method(method).uri(path).header(header::ACCEPT_LANGUAGE, "en").header("x-forwarded-for", "203.0.113.7");
+    if let Some(t) = token { req = req.header(header::AUTHORIZATION, format!("Bearer {t}")); }
+    for (k, v) in headers { req = req.header(*k, *v); }
+    let res = account::router(s.clone()).oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+    let status = res.status();
+    let disposition = res.headers().get(header::CONTENT_DISPOSITION).map(|v| v.to_str().unwrap().to_string());
+    (status, res.into_body().collect().await.unwrap().to_bytes().to_vec(), disposition)
+}
+
+#[tokio::test]
+async fn reports_activity_and_the_admin_overview() {
+    let s = service();
+    let key = sign_up(&s, "rep@example.com").await;
+    let device = device_sign_in(&s, "rep@example.com", &key, "mac-r").await.json["token"].as_str().unwrap().to_string();
+    let admin_key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
+
+    // Anonymous crash report (before sign-in) and a linked diagnostics bundle.
+    let crash = b"Sluice crash report\npanic: index out of bounds\n".to_vec();
+    let (st, body, _) = call_raw(&s, "POST", "/v1/reports?kind=crash&app_version=0.1.8&os=macOS%2015.1&model=Mac15%2C3&summary=panic%3A%20index%20out%20of%20bounds&file_name=crash.txt", crash.clone(), None, &[]).await;
+    assert_eq!(st, StatusCode::CREATED, "{}", String::from_utf8_lossy(&body));
+    let anon_id = serde_json::from_slice::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
+    let zip = [b"PK\x03\x04".as_slice(), &[0u8; 100]].concat();
+    let (st, body, _) = call_raw(&s, "POST", "/v1/reports?kind=diagnostics&app_version=0.1.8&summary=no%20internet&description=Can%27t%20open%20sites%20after%20wake&file_name=diag.zip", zip.clone(), Some(&device), &[]).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let diag_id = serde_json::from_slice::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(call_raw(&s, "POST", "/v1/reports?kind=spyware", vec![], None, &[]).await.0, StatusCode::BAD_REQUEST);
+
+    // The hourly license check records activity and the app version.
+    let lic = call_raw(&s, "GET", "/v1/license", vec![], Some(&device), &[("x-sluice-version", "0.1.8")]).await;
+    assert_eq!(lic.0, StatusCode::OK);
+
+    // Admins only.
+    let user = sign_in(&s, "rep@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    assert_eq!(get(&s, "/v1/admin/reports", &user).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(get(&s, "/v1/admin/overview", &user).await.status, StatusCode::FORBIDDEN);
+
+    let list = get(&s, "/v1/admin/reports", &admin).await.json;
+    assert_eq!(list["reports"].as_array().unwrap().len(), 2);
+    let linked = list["reports"].as_array().unwrap().iter().find(|r| r["id"] == diag_id.as_str()).unwrap();
+    assert_eq!((linked["email"].as_str(), linked["device_id"].as_str(), linked["file_size"].as_i64()), (Some("rep@example.com"), Some("mac-r"), Some(104)));
+    let anon = list["reports"].as_array().unwrap().iter().find(|r| r["id"] == anon_id.as_str()).unwrap();
+    assert!(anon["email"].is_null());
+    assert_eq!(get(&s, "/v1/admin/reports?kind=crash", &admin).await.json["reports"].as_array().unwrap().len(), 1);
+    assert_eq!(get(&s, "/v1/admin/reports?q=rep%40example", &admin).await.json["reports"].as_array().unwrap().len(), 1);
+
+    // Text previews inline; zips don't; files download with a name.
+    let detail = get(&s, &format!("/v1/admin/reports/{anon_id}"), &admin).await.json;
+    assert!(detail["preview"].as_str().unwrap().contains("index out of bounds"));
+    assert!(get(&s, &format!("/v1/admin/reports/{diag_id}"), &admin).await.json["preview"].is_null());
+    assert_eq!(get(&s, &format!("/v1/admin/reports/{diag_id}"), &admin).await.json["description"], "Can't open sites after wake");
+    let (st, file, disposition) = call_raw(&s, "GET", &format!("/v1/admin/reports/{diag_id}/file"), vec![], Some(&admin), &[]).await;
+    assert_eq!((st, file), (StatusCode::OK, zip));
+    assert!(disposition.unwrap().contains("diag.zip"));
+
+    // Triage is audited; deletion removes the file.
+    assert_eq!(call(&s, "POST", &format!("/v1/admin/reports/{anon_id}"), Some(json!({ "status": "resolved", "note": "fixed in 0.1.9" })), Some(&admin), "en").await.status, StatusCode::NO_CONTENT);
+    assert_eq!(call(&s, "POST", &format!("/v1/admin/reports/{anon_id}"), Some(json!({ "status": "weird" })), Some(&admin), "en").await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(get(&s, "/v1/admin/reports?status=open", &admin).await.json["reports"].as_array().unwrap().len(), 1);
+    assert_eq!(get(&s, "/v1/admin/audit", &admin).await.json["entries"][0]["action"], "report.update");
+
+    // Overview: activity, versions, the crash, the period's signups.
+    let o = get(&s, "/v1/admin/overview?days=7", &admin).await.json;
+    assert_eq!(o["series"].as_array().unwrap().len(), 7);
+    assert_eq!((o["active"]["day"]["accounts"].as_i64(), o["active"]["day"]["devices"].as_i64()), (Some(1), Some(1)));
+    assert_eq!(o["devices"]["versions"][0]["label"], "0.1.8");
+    assert_eq!(o["period"]["signups"], 2);
+    assert_eq!((o["period"]["crashes"].as_i64(), o["period"]["diagnostics"].as_i64()), (Some(1), Some(1)));
+    assert_eq!(o["reports"]["open"], 1);
+    assert!(o["licenses"].as_array().unwrap().iter().any(|b| b["label"] == "trial"));
+
+    // Devices across accounts, and the account detail's reports and activity.
+    let devices = get(&s, "/v1/admin/devices?version=0.1.8", &admin).await.json;
+    assert_eq!(devices["devices"][0]["email"], "rep@example.com");
+    let detail = get(&s, "/v1/admin/accounts/rep@example.com", &admin).await.json;
+    assert_eq!((detail["reports"].as_array().unwrap().len(), detail["active_days_30"].as_i64()), (1, Some(1)));
+    assert_eq!(detail["devices"].as_array().unwrap().iter().find(|d| d["id"] == "mac-r").unwrap()["app_version"], "0.1.8");
+
+    assert_eq!(call(&s, "DELETE", &format!("/v1/admin/reports/{diag_id}"), None, Some(&admin), "en").await.status, StatusCode::NO_CONTENT);
+    assert_eq!(call_raw(&s, "GET", &format!("/v1/admin/reports/{diag_id}/file"), vec![], Some(&admin), &[]).await.0, StatusCode::NOT_FOUND);
+
+    // No IP is kept; deleting the account deletes its reports.
+    assert!(s.store.report(&anon_id).unwrap().unwrap().ip.is_empty());
+    let (st, body, _) = call_raw(&s, "POST", "/v1/reports?kind=crash&summary=x", b"x".to_vec(), Some(&device), &[]).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let mine = serde_json::from_slice::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(call(&s, "DELETE", "/v1/account", Some(json!({ "confirm_email": "rep@example.com" })), Some(&user), "en").await.status, StatusCode::NO_CONTENT);
+    assert!(s.store.report(&mine).unwrap().is_none() && s.store.report_file(&mine).unwrap().is_none());
+    assert!(s.store.report(&anon_id).unwrap().is_some(), "anonymous reports stay");
+}
+
+#[test]
+fn old_reports_are_pruned() {
+    let store = Store::open(":memory:").unwrap();
+    let mut r = sluice_server::reports::Report { id: "R1".into(), created: 1_000, kind: "crash".into(), ..Default::default() };
+    store.insert_report(&r, b"old").unwrap();
+    r.id = "R2".into(); r.created = 200 * 86400;
+    store.insert_report(&r, b"new").unwrap();
+    store.sweep(200 * 86400).unwrap();
+    assert!(store.report("R1").unwrap().is_none() && store.report_file("R1").unwrap().is_none());
+    assert!(store.report("R2").unwrap().is_some());
 }

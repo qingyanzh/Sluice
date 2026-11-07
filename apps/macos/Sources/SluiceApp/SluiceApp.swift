@@ -85,7 +85,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         NSApp.activate(ignoringOtherApps: true)
         _ = Updater.shared
-        if E2ELaunch.current == nil { MainActor.assumeIsolated { LicenseManager.shared.start() } }
+        if E2ELaunch.current == nil {
+            MainActor.assumeIsolated {
+                LicenseManager.shared.start()
+                // Crash reports from the last run, sent only with the user's consent.
+                Task { await ReportCenter.shared.checkForCrashes() }
+            }
+        }
     }
 
     @MainActor private func applyVisibility(preferences: UserDefaults) {

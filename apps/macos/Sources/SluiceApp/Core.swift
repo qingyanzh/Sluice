@@ -911,6 +911,7 @@ final class Core: ObservableObject {
         } else {
             let reason = startupError ?? "the core exited with status \(code)"
             state = .failed(reason)
+            if attachment == nil { ReportCenter.shared.coreExited(status: code, reason: startupError) }
             Task {
                 guard let message = await ListenConflict.message(for: reason),
                       state == .failed(reason), !isActive else { return }

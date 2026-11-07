@@ -74,6 +74,7 @@ struct OverviewView: View {
                     }.entrance(4).id(SettingsSection.menuBar)
                     SettingsGroup(title: "诊断") {
                         DiagnosticsSettingsCard()
+                        ReportsSettingsCard()
                     }.entrance(5).id(SettingsSection.diagnostics)
                 }
                 .scrollTargetLayout()

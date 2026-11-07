@@ -12,8 +12,8 @@ browser ──HTTPS──▶ sluice-gateway ──┬── website/ and dist/ (
 
 | Binary | Role |
 |---|---|
-| `sluice-account` | Email + key accounts: codes, keys, sessions, devices, notices. Listens on localhost. |
-| `sluice-gateway` | The only public listener: serves the site and DMGs, forwards `/api/*`, limits per IP, caps bodies at 16 KB, adds request IDs and security headers (CSP, HSTS, `nosniff`, frame denial). Optional HTTPS. |
+| `sluice-account` | Email + key accounts: codes, keys, sessions, devices, notices, licenses and orders, app crash/diagnostics reports and the admin analytics. Listens on localhost. |
+| `sluice-gateway` | The only public listener: serves the site and DMGs, forwards `/api/*`, limits per IP, caps bodies at 16 KB (8 MB for `POST /api/v1/reports`), adds request IDs and security headers (CSP, HSTS, `nosniff`, frame denial). Optional HTTPS. |
 
 ## Run locally
 

@@ -85,6 +85,21 @@ async fn account(State(s): State<AppState>, headers: HeaderMap, Path(email): Pat
     let devices: Vec<Value> = s.store.devices(a.id, now).map_err(|e| ApiError::internal(lang, e))?
         .into_iter().map(|d| json!({ "id": d.id, "name": d.name, "kind": d.kind, "last": iso(d.last), "model": d.model, "os": d.os, "created": iso(d.created) })).collect();
     let orders = s.store.orders_for(a.id).map_err(|e| ApiError::internal(lang, e))?;
+    let filter = crate::reports::ReportFilter { account_id: Some(a.id), ..Default::default() };
+    let reports: Vec<Value> = s.store.list_reports(&filter, 20, 0).map_err(|e| ApiError::internal(lang, e))?
+        .iter().map(crate::reports::report_json).collect();
+    let history: Vec<Value> = s.store.audit_log(&a.email, 20).map_err(|e| ApiError::internal(lang, e))?.into_iter()
+        .filter(|e| e.target == a.email)
+        .map(|e| json!({ "at": iso(e.at), "admin": e.admin, "action": e.action, "detail": e.detail })).collect();
+    let versions: std::collections::HashMap<String, String> = s.store.db()
+        .prepare("SELECT id, app_version FROM devices WHERE account_id = ?1").and_then(|mut st| {
+            st.query_map([a.id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect()
+        }).map_err(|e| ApiError::internal(lang, e))?;
+    let devices: Vec<Value> = devices.into_iter().map(|mut d| {
+        if let Some(v) = d["id"].as_str().and_then(|id| versions.get(id)) { d["app_version"] = json!(v); }
+        d
+    }).collect();
+    let active_days = s.store.active_days(a.id, 30, now).map_err(|e| ApiError::internal(lang, e))?;
     Ok(Json(json!({
         "email": a.email, "created": iso(a.created), "disabled": a.disabled,
         "key": { "tail": a.key_tail, "issued": iso(a.key_issued) },
@@ -92,6 +107,9 @@ async fn account(State(s): State<AppState>, headers: HeaderMap, Path(email): Pat
         "license": billing::license_json(&s, a.id, lang)?,
         "devices": devices,
         "orders": billing::orders_json(&orders),
+        "reports": reports,
+        "history": history,
+        "active_days_30": active_days,
     })).into_response())
 }
 

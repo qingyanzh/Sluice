@@ -1,0 +1,285 @@
+import AppKit
+import Combine
+import Foundation
+
+/// Crash and diagnostics reports sent to the Sluice team, only with the user's consent.
+///
+/// - Crashes: at launch, macOS crash reports (`.ips`) for the app or the core and the core's
+///   own panic reports (already redacted by the core) that appeared since the last check.
+///   The user is asked each time unless they chose to send automatically.
+/// - Core failures: an abnormal core exit is reported with its exit status only (no logs:
+///   they name the sites the user visited).
+/// - Diagnostics: the redacted diagnostics bundle, sent only when the user asks, with an
+///   optional description of the problem.
+@MainActor
+final class ReportCenter: ObservableObject {
+    static let shared = ReportCenter()
+
+    enum SendState: Equatable { case idle, sending, sent(String), failed(String) }
+
+    @Published private(set) var diagnostics: SendState = .idle
+    @Published var autoSendCrashes: Bool {
+        didSet { defaults.set(autoSendCrashes, forKey: Self.autoKey) }
+    }
+
+    static let autoKey = "reports.autoSendCrashes"
+    static let lastScanKey = "reports.lastScan"
+    /// Largest crash report file sent; bigger ones are cut (the start holds the crashing thread).
+    nonisolated static let maxCrashBytes = 2 * 1024 * 1024
+
+    private let defaults: UserDefaults
+    private let uploader: Uploader
+
+    typealias Uploader = (Report, Data) async throws -> String
+
+    struct Report: Equatable {
+        var kind: String
+        var summary: String
+        var description = ""
+        var fileName = ""
+    }
+
+    init(defaults: UserDefaults = .standard, uploader: Uploader? = nil) {
+        self.defaults = defaults
+        autoSendCrashes = defaults.bool(forKey: Self.autoKey)
+        self.uploader = uploader ?? Self.upload
+    }
+
+    // MARK: crashes
+
+    /// Looks for crash reports newer than the last check. The first run only records the time.
+    func checkForCrashes(now: Date = Date(), directories: [URL] = ReportCenter.crashDirectories) async {
+        guard let last = defaults.object(forKey: Self.lastScanKey) as? Date else {
+            defaults.set(now, forKey: Self.lastScanKey)
+            return
+        }
+        defaults.set(now, forKey: Self.lastScanKey)
+        let found = Self.crashFiles(in: directories, since: last).prefix(5)
+        guard !found.isEmpty else { return }
+        if !autoSendCrashes {
+            guard askToSendCrashes(count: found.count) else { return }
+        }
+        for file in found {
+            guard let (report, data) = Self.crashReport(file) else { continue }
+            _ = try? await uploader(report, data)
+        }
+    }
+
+    nonisolated static var crashDirectories: [URL] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return [home.appendingPathComponent("Library/Logs/DiagnosticReports"), home.appendingPathComponent("Library/Logs/Sluice/crashes")]
+    }
+
+    /// Crash files for the app (`Sluice…`), the core (`sluice…`) or the core's panic reports
+    /// (`crash-…txt`), modified after `since`, newest first.
+    nonisolated static func crashFiles(in directories: [URL], since: Date) -> [URL] {
+        let fm = FileManager.default
+        var found: [(URL, Date)] = []
+        for dir in directories {
+            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { continue }
+            for url in items {
+                let name = url.lastPathComponent
+                let ours = (name.lowercased().hasPrefix("sluice") && ["ips", "crash"].contains(url.pathExtension))
+                    || (name.hasPrefix("crash-") && url.pathExtension == "txt")
+                guard ours, let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, date > since else { continue }
+                found.append((url, date))
+            }
+        }
+        return found.sorted { $0.1 > $1.1 }.map(\.0)
+    }
+
+    /// The report for one crash file: its kind, a one-line summary and the redacted bytes.
+    nonisolated static func crashReport(_ file: URL) -> (Report, Data)? {
+        guard var data = try? Data(contentsOf: file) else { return nil }
+        if data.count > maxCrashBytes { data = data.prefix(maxCrashBytes) }
+        let text = redact(String(decoding: data, as: UTF8.self))
+        let isCore = file.lastPathComponent.hasPrefix("crash-") || file.lastPathComponent.hasPrefix("sluice")
+        let report = Report(kind: isCore ? "core" : "crash", summary: summary(of: text, file: file.lastPathComponent), fileName: file.lastPathComponent)
+        return (report, Data(text.utf8))
+    }
+
+    /// macOS crash reports name the user in paths and carry a per-Mac identifier; drop both.
+    nonisolated static func redact(_ text: String) -> String {
+        var out = text
+        let user = NSUserName()
+        if !user.isEmpty {
+            out = out.replacingOccurrences(of: "/Users/\(user)/", with: "/Users/USER/")
+            out = out.replacingOccurrences(of: "/Users/\(user)\"", with: "/Users/USER\"")
+        }
+        for key in ["crashReporterKey", "sleepWakeUUID", "deviceIdentifierForVendor", "userID"] {
+            out = out.replacingOccurrences(of: "\"\(key)\"\\s*:\\s*(\"[^\"]*\"|[0-9]+)", with: "\"\(key)\":\"[REDACTED]\"", options: .regularExpression)
+            out = out.replacingOccurrences(of: "(?m)^\(key):.*$", with: "\(key): [REDACTED]", options: .regularExpression)
+        }
+        return out
+    }
+
+    /// The panic line of a core report, or the exception of an `.ips` file.
+    nonisolated static func summary(of text: String, file: String) -> String {
+        if let panic = text.split(separator: "\n").first(where: { $0.hasPrefix("panic: ") }) {
+            return String(panic.prefix(200))
+        }
+        // .ips: a JSON header line, then a JSON body with "exception" and "termination".
+        let lines = text.split(separator: "\n", maxSplits: 1)
+        if lines.count == 2, let body = try? JSONSerialization.jsonObject(with: Data(lines[1].utf8)) as? [String: Any] {
+            let exception = body["exception"] as? [String: Any]
+            let parts = [exception?["type"] as? String, exception?["signal"] as? String, (body["termination"] as? [String: Any])?["indicator"] as? String]
+            let joined = parts.compactMap { $0 }.joined(separator: " · ")
+            if !joined.isEmpty { return String(joined.prefix(200)) }
+        }
+        return "crash report \(file)"
+    }
+
+    private func askToSendCrashes(count: Int) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = L("Sluice 上次意外退出")
+        alert.informativeText = L("发送崩溃报告可以帮助我们找到并修复问题。报告只包含崩溃时的调用栈、应用和 macOS 版本、Mac 型号，不包含你的节点、密码、配置或访问记录。")
+        alert.addButton(withTitle: L("发送"))
+        alert.addButton(withTitle: L("不发送"))
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = L("以后自动发送，不再询问")
+        NSApp.activate(ignoringOtherApps: true)
+        let send = alert.runModal() == .alertFirstButtonReturn
+        if send, alert.suppressionButton?.state == .on { autoSendCrashes = true }
+        return send
+    }
+
+    // MARK: core failures
+
+    /// The core exited abnormally. Sent only when the user chose automatic crash reports.
+    func coreExited(status: Int32, reason: String?) {
+        guard autoSendCrashes else { return }
+        let report = Report(kind: "core", summary: "core exited with status \(status)" + (reason.map { ": \(Self.redact($0).prefix(120))" } ?? ""))
+        Task { _ = try? await uploader(report, Data()) }
+    }
+
+    // MARK: diagnostics
+
+    /// Packs the redacted diagnostics bundle and sends it with the user's description.
+    func sendDiagnostics(api: APIClient?, binary: URL?, configPath: String, description: String) async {
+        guard diagnostics != .sending else { return }
+        diagnostics = .sending
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent("Sluice-diag-\(UUID().uuidString.prefix(8)).zip")
+        defer { try? FileManager.default.removeItem(at: output) }
+        do {
+            let file = try await DiagnosticsExporter.writeBundle(api: api, binary: binary, configPath: configPath, output: output)
+            let data = try Data(contentsOf: file)
+            guard data.count <= 8 * 1024 * 1024 else { throw APIError(message: L("诊断信息超过 8 MB，请先导出为文件再通过邮件发送")) }
+            let summary = description.split(separator: "\n").first.map { String($0.prefix(120)) } ?? ""
+            let id = try await uploader(Report(kind: "diagnostics", summary: summary.isEmpty ? L("用户提交的诊断信息") : summary, description: description, fileName: "Sluice-diag.zip"), data)
+            diagnostics = .sent(id)
+        } catch {
+            diagnostics = .failed(error.localizedDescription)
+        }
+    }
+
+    func resetDiagnostics() { if diagnostics != .sending { diagnostics = .idle } }
+
+    // MARK: upload
+
+    /// `POST /v1/reports` with metadata in the query and the file as the body.
+    nonisolated static func request(for report: Report, data: Data, base: URL, token: String?) -> URLRequest {
+        var parts = URLComponents(url: base.appendingPathComponent("v1/reports"), resolvingAgainstBaseURL: false)!
+        let info = ProcessInfo.processInfo.operatingSystemVersion
+        parts.queryItems = [
+            URLQueryItem(name: "kind", value: report.kind),
+            URLQueryItem(name: "app_version", value: LicenseManager.appVersion),
+            URLQueryItem(name: "core_version", value: LicenseManager.appVersion),
+            URLQueryItem(name: "os", value: "macOS \(info.majorVersion).\(info.minorVersion).\(info.patchVersion)"),
+            URLQueryItem(name: "model", value: LicenseManager.deviceModel),
+            URLQueryItem(name: "summary", value: report.summary),
+            URLQueryItem(name: "description", value: report.description),
+            URLQueryItem(name: "file_name", value: report.fileName),
+        ]
+        var req = URLRequest(url: parts.url!, timeoutInterval: 60)
+        req.httpMethod = "POST"
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.setValue(LicenseManager.appVersion, forHTTPHeaderField: "X-Sluice-Version")
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = data
+        return req
+    }
+
+    private static func upload(_ report: Report, _ data: Data) async throws -> String {
+        let manager = LicenseManager.shared
+        let req = request(for: report, data: data, base: manager.apiBase, token: manager.deviceToken)
+        let (body, response) = try await URLSession.shared.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+        guard (200..<300).contains(status), let id = json["id"] as? String else {
+            throw APIError(message: json["message"] as? String ?? L("发送失败，请稍后再试"))
+        }
+        return id
+    }
+}
+
+import SwiftUI
+
+/// Settings › 诊断: automatic crash reports, and sending diagnostics to the Sluice team.
+struct ReportsSettingsCard: View {
+    @EnvironmentObject private var core: Core
+    @ObservedObject private var reports = ReportCenter.shared
+    @State private var composing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            FeatureCard(icon: "ladybug", title: "自动发送崩溃报告",
+                        detail: "Sluice 或内核崩溃后，下次启动时自动把崩溃报告发给开发者；关闭时每次都会先询问。报告不含节点、密码、配置和访问记录",
+                        isOn: $reports.autoSendCrashes,
+                        status: reports.autoSendCrashes ? "已开启" : "每次询问", statusOn: reports.autoSendCrashes)
+            Divider().padding(.horizontal, DS.cardPadding)
+            SettingsRow(icon: "paperplane", title: "发送诊断信息给开发者",
+                        detail: "遇到问题时，把已脱敏的日志和配置摘要连同你的描述一起发送，方便我们排查") {
+                Button(reports.diagnostics == .sending ? "正在发送…" : "描述问题并发送…", systemImage: "paperplane") {
+                    reports.resetDiagnostics()
+                    composing = true
+                }
+                .glassButton().disabled(reports.diagnostics == .sending)
+            }
+            switch reports.diagnostics {
+            case .sent(let id):
+                Label("已发送，编号 \(id)。如需跟进，请在邮件中附上这个编号", systemImage: "checkmark.circle.fill")
+                    .font(DS.small).foregroundStyle(DS.ok).textSelection(.enabled)
+                    .padding(.horizontal, DS.cardPadding).padding(.bottom, 14)
+            case .failed(let message):
+                Label("发送失败：\(message)", systemImage: "exclamationmark.triangle")
+                    .font(DS.small).foregroundStyle(DS.fail).textSelection(.enabled)
+                    .padding(.horizontal, DS.cardPadding).padding(.bottom, 14)
+            case .idle, .sending:
+                EmptyView()
+            }
+        }
+        .sheet(isPresented: $composing) { SendDiagnosticsSheet().environmentObject(core) }
+    }
+}
+
+struct SendDiagnosticsSheet: View {
+    @EnvironmentObject private var core: Core
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var reports = ReportCenter.shared
+    @State private var text = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            SheetHeader(icon: "paperplane", title: "发送诊断信息",
+                        detail: "会附上最近的日志、崩溃报告、已脱敏的配置与网络快照。节点密码、密钥、订阅地址和服务器地址都会被遮盖")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("遇到了什么问题？").font(DS.labelStrong)
+                TextEditor(text: $text)
+                    .font(DS.label).frame(minHeight: 110)
+                    .scrollContentBackground(.hidden).padding(8)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(DS.well))
+                Text("例如：什么时候开始、做了什么操作、哪些网站或应用受影响").font(DS.small).foregroundStyle(DS.ink3)
+            }
+            SheetFooter(error: nil, primary: reports.diagnostics == .sending ? "正在发送…" : "发送", enabled: reports.diagnostics != .sending,
+                        cancel: { dismiss() }) {
+                let description = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                Task {
+                    await reports.sendDiagnostics(api: core.state == .running ? core.api : nil, binary: core.coreBinary,
+                                                  configPath: core.configPath, description: String(description.prefix(2000)))
+                    dismiss()
+                }
+            }
+        }
+        .padding(28).fittedSheet(width: 520)
+    }
+}
