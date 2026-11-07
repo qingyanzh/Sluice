@@ -186,7 +186,30 @@ SSR-Origin 19480 aes-256-cfb origin plain
 SSR-AES128MD5 19481 aes-128-ctr auth_aes128_md5 http_simple
 SSR-AES128SHA1 19482 rc4-md5 auth_aes128_sha1 http_post
 SSR-ChainA 19483 aes-256-cfb auth_chain_a tls1.2_ticket_auth
+SSR-ChainB 19484 chacha20-ietf auth_chain_b http_simple
 NODES
+
+# Shadowsocks 2022 (shadowsocks-rust, one key each), multi-user identity headers (Xray:
+# shadowsocks-rust 1.25 does not apply its user list to UDP) and a legacy stream cipher.
+k16=$(openssl rand -base64 16); k32=$(openssl rand -base64 32); c32=$(openssl rand -base64 32)
+ik=$(openssl rand -base64 32); uk=$(openssl rand -base64 32)
+ssserver -U -s 127.0.0.1:19490 -m 2022-blake3-aes-128-gcm -k "$k16" > "$work/ss22-a128.log" 2>&1 &
+ssserver -U -s 127.0.0.1:19491 -m 2022-blake3-aes-256-gcm -k "$k32" > "$work/ss22-a256.log" 2>&1 &
+ssserver -U -s 127.0.0.1:19492 -m 2022-blake3-chacha20-poly1305 -k "$c32" > "$work/ss22-c20.log" 2>&1 &
+ssserver -U -s 127.0.0.1:19493 -m aes-256-cfb -k ss-ci > "$work/ss-cfb.log" 2>&1 &
+cat > "$work/xray-ss22.json" <<EOF
+{"log":{"loglevel":"warning"},
+ "inbounds":[{"listen":"127.0.0.1","port":19494,"protocol":"shadowsocks","settings":{"method":"2022-blake3-aes-256-gcm","password":"$ik","clients":[{"password":"$uk","email":"ci@sluice"}],"network":"tcp,udp"}}],
+ "outbounds":[{"protocol":"freedom"}]}
+EOF
+xray run -c "$work/xray-ss22.json" > "$work/xray-ss22.log" 2>&1 &
+ss_nodes="SS22-A128 = ss, 127.0.0.1, 19490, encrypt-method=2022-blake3-aes-128-gcm, password=$k16\n"
+ss_nodes+="SS22-A256 = ss, 127.0.0.1, 19491, encrypt-method=2022-blake3-aes-256-gcm, password=$k32\n"
+ss_nodes+="SS22-C20 = ss, 127.0.0.1, 19492, encrypt-method=2022-blake3-chacha20-poly1305, password=$c32\n"
+ss_nodes+="SS22-Multi = ss, 127.0.0.1, 19494, encrypt-method=2022-blake3-aes-256-gcm, password=$ik:$uk\n"
+ss_nodes+="SS-CFB = ss, 127.0.0.1, 19493, encrypt-method=aes-256-cfb, password=ss-ci\n"
+ssr_nodes+="$ss_nodes"
+ssr_names+=", SS22-A128, SS22-A256, SS22-C20, SS22-Multi, SS-CFB"
 python3 - "$work/sluice.conf" "$ssr_nodes" "$ssr_names" <<'PY'
 from pathlib import Path
 import sys
@@ -416,15 +439,16 @@ for node in AnyTLS-SingBox AnyTLS-SingBox-Chrome AnyTLS-Go AnyTLS-Go-Chrome AnyT
     done
 done
 
-# SSR: HTTPS and 10 MB per protocol/obfs/cipher combination.
-for node in SSR-Origin SSR-AES128MD5 SSR-AES128SHA1 SSR-ChainA; do
+# SSR, Shadowsocks 2022 and the legacy stream cipher: HTTPS, 10 MB and UDP DNS.
+for node in SSR-Origin SSR-AES128MD5 SSR-AES128SHA1 SSR-ChainA SSR-ChainB SS22-A128 SS22-A256 SS22-C20 SS22-Multi SS-CFB; do
     api_curl 16170 -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=$node" > /dev/null
     https=$(curl -s -m 15 -o /dev/null -w '%{http_code}' --socks5-hostname 127.0.0.1:16153 https://example.com/)
     size=$(curl -s -m 60 -o /dev/null -w '%{size_download}' --socks5-hostname 127.0.0.1:16153 \
         'https://speed.cloudflare.com/__down?bytes=10000000')
-    ok=yes; [ "$https" = 200 ] && [ "$size" = 10000000 ] || ok=no
-    if [ $ok != yes ]; then fails=$((fails + 1)); tail -20 "$work/ssr-$node.log"; fi
-    printf '%-20s %-6s %-12s %s\n' "$node" "$https" "$size" "$([ $ok = yes ] && echo PASS || echo FAIL)"
+    udp=$(python3 -I scripts/ci/udp_dns_check.py 16153 8.8.8.8,1.1.1.1 2>&1 | tail -1)
+    ok=yes; [ "$https" = 200 ] && [ "$size" = 10000000 ] && [[ "$udp" == "replies 23/23"* ]] || ok=no
+    if [ $ok != yes ]; then fails=$((fails + 1)); tail -20 "$work/ssr-$node.log" 2>/dev/null; fi
+    printf '%-20s %-6s %-12s %s %s\n' "$node" "$https" "$size" "$udp" "$([ $ok = yes ] && echo PASS || echo FAIL)"
 done
 
 # ShadowTLS: HTTPS and 10 MB through the real handshake; a wrong password must be refused
