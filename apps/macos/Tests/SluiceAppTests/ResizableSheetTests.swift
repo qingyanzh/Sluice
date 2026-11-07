@@ -10,7 +10,12 @@ final class ResizableSheetTests: XCTestCase {
         defer { panel.close() }
         let minimum = NSSize(width: 480, height: 280)
         panel.contentView = NSHostingView(rootView: Text("Edit fixture").resizableSheet(width: 560, minHeight: 280))
-        try await Task.sleep(for: .milliseconds(50))
+        // SwiftUI attaches the resize observer on a later run-loop turn; a loaded CI machine
+        // can take far longer than a fixed delay, so wait for it (up to 5 s).
+        let deadline = Date().addingTimeInterval(5)
+        while !panel.styleMask.contains(.resizable) && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertTrue(panel.styleMask.contains(.resizable))
         XCTAssertEqual(panel.contentMinSize, minimum)
         XCTAssertGreaterThan(panel.contentMaxSize.width, 1600)

@@ -69,12 +69,24 @@ impl NetworkEnvironment {
         }
     }
 
-    /// Uses SystemConfiguration's physical primary service, unaffected by our TUN's routes.
+    /// Uses SystemConfiguration's primary service. When that is a tunnel (a VPN or another
+    /// proxy's Network Extension, including Sluice's own, registers itself as primary), the
+    /// first physical service in the user's service order is used instead, so SSID, router
+    /// and interface-type conditions still describe the real network.
     /// SSID/BSSID may be withheld by macOS location privacy; missing data never matches.
     pub fn capture() -> Self {
-        let mut global = command("/usr/sbin/scutil", &[], Some("show State:/Network/Global/IPv4\nquit\n"));
-        if field(&global, "PrimaryInterface").is_none() { global = command("/usr/sbin/scutil", &[], Some("show State:/Network/Global/IPv6\nquit\n")); }
-        let mut env = Self { interface: field(&global, "PrimaryInterface").unwrap_or_default(), router: field(&global, "Router").and_then(|v| v.parse().ok()), ..Self::default() };
+        let scutil = |key: &str| command("/usr/sbin/scutil", &[], Some(&format!("show {key}\nquit\n")));
+        let mut global = scutil("State:/Network/Global/IPv4");
+        if field(&global, "PrimaryInterface").is_none() { global = scutil("State:/Network/Global/IPv6"); }
+        let (interface, router) = match field(&global, "PrimaryInterface") {
+            Some(primary) if is_tunnel(&primary) => {
+                let order = array(&scutil("Setup:/Network/Global/IPv4"), "ServiceOrder");
+                physical_service(&order, |id| scutil(&format!("State:/Network/Service/{id}/IPv4")))
+                    .unwrap_or((primary, field(&global, "Router")))
+            }
+            primary => (primary.unwrap_or_default(), field(&global, "Router")),
+        };
+        let mut env = Self { interface, router: router.and_then(|v| v.parse().ok()), ..Self::default() };
         if env.interface.is_empty() { return env; }
         let airport = command("/usr/sbin/scutil", &[], Some(&format!("show State:/Network/Interface/{}/AirPort\nquit\n", env.interface)));
         env.ssid = field(&airport, "SSID_STR").or_else(|| field(&airport, "SSID"));
@@ -95,6 +107,31 @@ impl NetworkEnvironment {
         env
     }
 }
+/// Virtual interfaces that VPNs and proxies put in front of the real network.
+fn is_tunnel(interface: &str) -> bool {
+    ["utun", "ipsec", "ppp", "tun", "tap", "gif", "stf"].iter().any(|p| interface.starts_with(p))
+}
+
+/// The first service, in `order`, whose IPv4 state names a non-tunnel interface with an
+/// address: `(interface, router)`.
+fn physical_service(order: &[String], ipv4: impl Fn(&str) -> String) -> Option<(String, Option<String>)> {
+    order.iter().find_map(|id| {
+        let state = ipv4(id);
+        let interface = field(&state, "InterfaceName")?;
+        (!is_tunnel(&interface) && !array(&state, "Addresses").is_empty()).then(|| (interface, field(&state, "Router")))
+    })
+}
+
+/// The items of a `key : <array> { 0 : a  1 : b }` value in scutil output.
+fn array(text: &str, key: &str) -> Vec<String> {
+    let mut lines = text.lines().map(str::trim).skip_while(|l| *l != format!("{key} : <array> {{"));
+    if lines.next().is_none() { return Vec::new(); }
+    lines.take_while(|l| *l != "}").filter_map(|l| {
+        let (index, value) = l.split_once(" : ")?;
+        (index.parse::<usize>().is_ok() && !value.starts_with('<')).then(|| value.to_string())
+    }).collect()
+}
+
 fn visible_wifi(value: &str) -> bool { !value.trim().is_empty() && !value.contains(['<', '>']) && !matches!(value.to_ascii_lowercase().as_str(), "unknown" | "(null)" | "n/a" | "redacted") }
 fn field(text: &str, key: &str) -> Option<String> {
     text.lines().find_map(|line| { let (k, v) = line.trim().split_once(" : ")?; (k == key && !v.is_empty()).then(|| v.to_string()) })
@@ -269,6 +306,29 @@ pub fn observed_udp(mut inner: crate::udp::UdpPipe, history: SharedHistory, node
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A VPN (here another proxy's Network Extension) is the primary service: the physical
+    /// Wi-Fi service later in the service order describes the real network.
+    #[test]
+    fn tunnels_in_front_of_the_real_network_are_skipped() {
+        let order_text = "<dictionary> {\n  ServiceOrder : <array> {\n    0 : AAAA\n    1 : WIFI\n    2 : VPN\n  }\n}\n";
+        let order = array(order_text, "ServiceOrder");
+        assert_eq!(order, ["AAAA", "WIFI", "VPN"]);
+        let state = |id: &str| match id {
+            // A configured but inactive service has no state.
+            "AAAA" => String::new(),
+            "VPN" => "<dictionary> {\n  Addresses : <array> {\n    0 : 198.18.0.1\n  }\n  InterfaceName : utun6\n  Router : 198.18.0.1\n}\n".into(),
+            "WIFI" => "<dictionary> {\n  AdditionalRoutes : <array> {\n    0 : <dictionary> {\n      DestinationAddress : 10.0.0.9\n    }\n  }\n  Addresses : <array> {\n    0 : 10.152.68.39\n  }\n  InterfaceName : en0\n  Router : 10.152.0.1\n}\n".into(),
+            _ => unreachable!(),
+        };
+        assert_eq!(physical_service(&order, state), Some(("en0".into(), Some("10.152.0.1".into()))));
+        // Only tunnels up: nothing physical to fall back to.
+        assert_eq!(physical_service(&["VPN".to_string()], state), None);
+        for name in ["utun6", "ipsec0", "ppp0"] { assert!(is_tunnel(name), "{name}"); }
+        for name in ["en0", "en7", "pdp_ip0", "bridge100"] { assert!(!is_tunnel(name), "{name}"); }
+        assert!(array("ServiceOrder : <array> {\n}\n", "ServiceOrder").is_empty());
+        assert!(array("", "ServiceOrder").is_empty());
+    }
+
     #[test]
     fn network_conditions_match_the_outgoing_environment_and_preserve_case() {
         let env = NetworkEnvironment { interface: "en0".into(), kind: "WIFI".into(), ssid: Some("Office-East".into()), bssid: Some("AA:BB:CC:00:11:22".into()), router: Some("192.168.7.1".parse().unwrap()), addresses: vec!["192.168.7.10".parse().unwrap(), "fd00::8".parse().unwrap()] };
