@@ -37,6 +37,8 @@ final class ReportCenter: ObservableObject {
         var summary: String
         var description = ""
         var fileName = ""
+        /// Where a reply should go; empty means the signed-in account's email.
+        var contact = ""
     }
 
     init(defaults: UserDefaults = .standard, uploader: Uploader? = nil) {
@@ -155,7 +157,7 @@ final class ReportCenter: ObservableObject {
     // MARK: diagnostics
 
     /// Packs the redacted diagnostics bundle and sends it with the user's description.
-    func sendDiagnostics(api: APIClient?, binary: URL?, configPath: String, description: String) async {
+    func sendDiagnostics(api: APIClient?, binary: URL?, configPath: String, description: String, contact: String = "") async {
         guard diagnostics != .sending else { return }
         diagnostics = .sending
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("Sluice-diag-\(UUID().uuidString.prefix(8)).zip")
@@ -165,7 +167,7 @@ final class ReportCenter: ObservableObject {
             let data = try Data(contentsOf: file)
             guard data.count <= 8 * 1024 * 1024 else { throw APIError(message: L("诊断信息超过 8 MB，请先导出为文件再通过邮件发送")) }
             let summary = description.split(separator: "\n").first.map { String($0.prefix(120)) } ?? ""
-            let id = try await uploader(Report(kind: "diagnostics", summary: summary.isEmpty ? L("用户提交的诊断信息") : summary, description: description, fileName: "Sluice-diag.zip"), data)
+            let id = try await uploader(Report(kind: "diagnostics", summary: summary.isEmpty ? L("用户提交的诊断信息") : summary, description: description, fileName: "Sluice-diag.zip", contact: contact), data)
             diagnostics = .sent(id)
         } catch {
             diagnostics = .failed(error.localizedDescription)
@@ -189,7 +191,7 @@ final class ReportCenter: ObservableObject {
             URLQueryItem(name: "summary", value: report.summary),
             URLQueryItem(name: "description", value: report.description),
             URLQueryItem(name: "file_name", value: report.fileName),
-        ]
+        ] + (report.contact.isEmpty ? [] : [URLQueryItem(name: "contact", value: report.contact)])
         var req = URLRequest(url: parts.url!, timeoutInterval: 60)
         req.httpMethod = "POST"
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
@@ -257,6 +259,11 @@ struct SendDiagnosticsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var reports = ReportCenter.shared
     @State private var text = ""
+    @State private var contact = LicenseManager.shared.claims?.email ?? ""
+    private var contactValid: Bool {
+        let c = contact.trimmingCharacters(in: .whitespaces)
+        return c.isEmpty || (c.contains("@") && !c.contains(" ") && c.count <= 254)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -270,12 +277,18 @@ struct SendDiagnosticsSheet: View {
                     .background(RoundedRectangle(cornerRadius: 8).fill(DS.well))
                 Text("例如：什么时候开始、做了什么操作、哪些网站或应用受影响").font(DS.small).foregroundStyle(DS.ink3)
             }
-            SheetFooter(error: nil, primary: reports.diagnostics == .sending ? "正在发送…" : "发送", enabled: reports.diagnostics != .sending,
+            VStack(alignment: .leading, spacing: 6) {
+                SheetField(label: "联系邮箱", prompt: "name@example.com", text: $contact)
+                Text(contactValid ? "我们会通过这个邮箱回复你；留空则不回复" : "邮箱格式不正确").font(DS.small)
+                    .foregroundStyle(contactValid ? DS.ink3 : DS.warn)
+            }
+            SheetFooter(error: nil, primary: reports.diagnostics == .sending ? "正在发送…" : "发送", enabled: reports.diagnostics != .sending && contactValid,
                         cancel: { dismiss() }) {
                 let description = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 Task {
                     await reports.sendDiagnostics(api: core.state == .running ? core.api : nil, binary: core.coreBinary,
-                                                  configPath: core.configPath, description: String(description.prefix(2000)))
+                                                  configPath: core.configPath, description: String(description.prefix(2000)),
+                                                  contact: contact.trimmingCharacters(in: .whitespaces).lowercased())
                     dismiss()
                 }
             }

@@ -95,6 +95,23 @@ final class ReportCenterTests: XCTestCase {
         XCTAssertEqual(req.value(forHTTPHeaderField: "Content-Type"), "application/octet-stream")
         XCTAssertNotNil(req.value(forHTTPHeaderField: "X-Sluice-Version"))
         XCTAssertEqual(req.httpBody, Data([1, 2, 3]))
+        XCTAssertNil(items["contact"], "no contact unless one was given")
         XCTAssertNil(ReportCenter.request(for: report, data: Data(), base: URL(string: "https://sluice.top/api")!, token: nil).value(forHTTPHeaderField: "Authorization"))
+        var withContact = report
+        withContact.contact = "me@example.com"
+        let url2 = try XCTUnwrap(ReportCenter.request(for: withContact, data: Data(), base: URL(string: "https://sluice.top/api")!, token: nil).url)
+        XCTAssertTrue(url2.query?.contains("contact=me@example.com") == true)
+    }
+
+    func testAnUpdateIsAnnouncedOncePerVersion() {
+        XCTAssertTrue(SluiceUpdateDriver.shouldAnnounce("1.5.0", defaults: defaults))
+        XCTAssertFalse(SluiceUpdateDriver.shouldAnnounce("1.5.0", defaults: defaults))
+        XCTAssertTrue(SluiceUpdateDriver.shouldAnnounce("1.5.1", defaults: defaults))
+    }
+
+    func testReleaseNotesBecomeHeadingsAndBullets() {
+        let lines = UpdateView.noteLines("新功能\n• 链式节点\n- 按网络切换 DNS\n修复了唤醒后无法联网的问题。")
+        XCTAssertEqual(lines.map(\.text), ["新功能", "链式节点", "按网络切换 DNS", "修复了唤醒后无法联网的问题。"])
+        XCTAssertEqual(lines.map(\.heading), [true, false, false, false])
     }
 }

@@ -1381,3 +1381,14 @@
 "会附上最近的日志、崩溃报告、已脱敏的配置与网络快照。节点密码、密钥、订阅地址和服务器地址都会被遮盖" = "Recent logs, crash reports, the redacted configuration and a network snapshot are attached. Node passwords, keys, subscription URLs and server addresses are masked.";
 "遇到了什么问题？" = "What went wrong?";
 "例如：什么时候开始、做了什么操作、哪些网站或应用受影响" = "For example: when it started, what you did, and which sites or apps are affected";
+"新版本可用" = "A New Version Is Available";
+"安装时 Sluice 会自动重新打开，代理只会短暂断开" = "Sluice reopens by itself after installing; the proxy pauses only briefly";
+"联系邮箱" = "Contact Email";
+"我们会通过这个邮箱回复你；留空则不回复" = "We'll reply to this address; leave it empty for no reply";
+"邮箱格式不正确" = "That email address doesn't look right";
+"测速" = "Test";
+"测速中…" = "Testing…";
+"重新读取节点和订阅" = "Reload nodes and subscriptions";
+"测试全部节点的延迟，无需启动代理" = "Test every node's latency; the proxy needn't be running";
+"把多个节点按顺序串联成一个链路节点" = "Chain several nodes, in order, into one";
+"粘贴分享链接或一行代理定义" = "Paste a share link or one proxy line";

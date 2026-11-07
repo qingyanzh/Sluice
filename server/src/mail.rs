@@ -32,6 +32,8 @@ pub enum Notice {
     AccountDeleted,
     /// A paid license took effect; `until` is a date like 2027-11-05.
     LicensePaid { seats: i64, until: String },
+    /// An admin's answer to a report the user sent from the app.
+    ReportReply { report: String, summary: String, message: String },
 }
 
 impl Notice {
@@ -80,6 +82,11 @@ impl Notice {
                 ("Sluice 授权已生效".into(), format!("感谢购买！你的 Sluice 授权可用于 {seats} 台设备，有效期至 {until}。\n— Sluice"))
             } else {
                 ("Your Sluice license is active".into(), format!("Thank you! Your Sluice license covers {seats} Mac(s) and is valid until {until}.\n— Sluice"))
+            },
+            Notice::ReportReply { report, summary, message } => if zh {
+                (format!("关于你的反馈（{report}）"), format!("你好，\n\n关于你在 Sluice 中提交的反馈「{summary}」：\n\n{message}\n\n如有补充，直接回复这封邮件即可。\n— Sluice"))
+            } else {
+                (format!("About your report ({report})"), format!("Hello,\n\nAbout the report you sent from Sluice, “{summary}”:\n\n{message}\n\nReply to this email if there's anything to add.\n— Sluice"))
             },
             Notice::AccountDeleted => if zh {
                 ("Sluice 账户已删除".into(), "你的 Sluice 账户和相关数据已删除，账户密钥随之失效。\n\n如果这不是你本人的操作，请回复这封邮件联系我们。\n— Sluice".into())

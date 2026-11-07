@@ -49,6 +49,8 @@ pub struct Report {
     pub ip: String,
     pub status: String,
     pub note: String,
+    /// The address the user left for a reply (or their account's).
+    pub contact: String,
 }
 
 #[derive(Default)]
@@ -65,13 +67,13 @@ fn like(q: &str) -> String {
 }
 
 const REPORT_COLUMNS: &str = "r.id, r.created, r.kind, r.account_id, a.email, r.device_id, r.app_version, r.core_version, r.os, r.model,
-    r.summary, r.description, r.file_name, r.file_size, r.ip, r.status, r.note";
+    r.summary, r.description, r.file_name, r.file_size, r.ip, r.status, r.note, r.contact";
 
 fn row_report(r: &rusqlite::Row<'_>) -> rusqlite::Result<Report> {
     Ok(Report {
         id: r.get(0)?, created: r.get(1)?, kind: r.get(2)?, account_id: r.get(3)?, email: r.get(4)?, device_id: r.get(5)?,
         app_version: r.get(6)?, core_version: r.get(7)?, os: r.get(8)?, model: r.get(9)?, summary: r.get(10)?,
-        description: r.get(11)?, file_name: r.get(12)?, file_size: r.get(13)?, ip: r.get(14)?, status: r.get(15)?, note: r.get(16)?,
+        description: r.get(11)?, file_name: r.get(12)?, file_size: r.get(13)?, ip: r.get(14)?, status: r.get(15)?, note: r.get(16)?, contact: r.get(17)?,
     })
 }
 
@@ -99,9 +101,9 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute(
-            "INSERT INTO reports (id, created, kind, account_id, device_id, app_version, core_version, os, model, summary, description, file_name, file_size, ip)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-            params![r.id, r.created, r.kind, r.account_id, r.device_id, r.app_version, r.core_version, r.os, r.model, r.summary, r.description, r.file_name, data.len() as i64, r.ip],
+            "INSERT INTO reports (id, created, kind, account_id, device_id, app_version, core_version, os, model, summary, description, file_name, file_size, ip, contact)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            params![r.id, r.created, r.kind, r.account_id, r.device_id, r.app_version, r.core_version, r.os, r.model, r.summary, r.description, r.file_name, data.len() as i64, r.ip, r.contact],
         )?;
         if !data.is_empty() {
             tx.execute("INSERT INTO report_files (id, data) VALUES (?1, ?2)", params![r.id, data])?;
@@ -115,7 +117,7 @@ impl Store {
         let mut stmt = db.prepare(&format!(
             "SELECT {REPORT_COLUMNS} FROM reports r LEFT JOIN accounts a ON a.id = r.account_id
              WHERE (?1 = '' OR r.kind = ?1) AND (?2 = '' OR r.status = ?2) AND (?3 = '' OR r.app_version = ?3)
-               AND (?4 = '' OR (r.id || ' ' || COALESCE(a.email, '') || ' ' || r.summary || ' ' || r.device_id || ' ' || r.model) LIKE '%' || ?4 || '%' ESCAPE '\\')
+               AND (?4 = '' OR (r.id || ' ' || COALESCE(a.email, '') || ' ' || r.contact || ' ' || r.summary || ' ' || r.device_id || ' ' || r.model) LIKE '%' || ?4 || '%' ESCAPE '\\')
                AND (?5 IS NULL OR r.account_id = ?5)
              ORDER BY r.created DESC LIMIT ?6 OFFSET ?7"))?;
         let rows = stmt.query_map(params![f.kind, f.status, f.version, like(f.query), f.account_id, limit, offset], row_report)?
@@ -225,13 +227,17 @@ impl Store {
     /// live paid licences.
     pub fn license_breakdown(&self, now: i64, lifetime: i64) -> anyhow::Result<(Vec<Bucket>, Vec<Bucket>)> {
         let mix = self.buckets(
-            "SELECT CASE WHEN kind = 'trial' AND expires >= ?1 THEN 'trial'
+            "SELECT CASE WHEN lifetime_seats > 0 AND kind = 'paid' AND expires >= ?1 THEN 'lifetime_year'
+                         WHEN lifetime_seats > 0 THEN 'lifetime'
+                         WHEN kind = 'trial' AND expires >= ?1 THEN 'trial'
                          WHEN kind = 'trial' THEN 'trial_expired'
-                         WHEN expires >= ?2 THEN 'lifetime'
                          WHEN expires >= ?1 THEN 'year'
                          ELSE 'paid_expired' END AS k, COUNT(*) FROM licenses GROUP BY k ORDER BY 2 DESC",
-            &[&now, &lifetime])?;
-        let seats = self.buckets("SELECT seats || '', COUNT(*) FROM licenses WHERE kind = 'paid' AND expires >= ?1 GROUP BY seats ORDER BY seats", &[&now])?;
+            &[&now])?;
+        let _ = lifetime;
+        let seats = self.buckets(
+            "SELECT (lifetime_seats + CASE WHEN kind = 'paid' AND expires >= ?1 THEN seats ELSE 0 END) || '' AS n, COUNT(*) FROM licenses
+             WHERE lifetime_seats > 0 OR (kind = 'paid' AND expires >= ?1) GROUP BY n ORDER BY CAST(n AS INTEGER)", &[&now])?;
         Ok((mix, seats))
     }
 
@@ -287,6 +293,7 @@ struct Upload {
     #[serde(default)] summary: String,
     #[serde(default)] description: String,
     #[serde(default)] file_name: String,
+    #[serde(default)] contact: String,
 }
 
 fn clip(s: &str, max: usize) -> String {
@@ -341,6 +348,9 @@ async fn upload(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<U
         summary: clip(&q.summary, 200),
         description: clip(&q.description, 2000),
         file_name: clip(&q.file_name, 120),
+        // A reply address: what the user typed, else the account's.
+        contact: Some(clip(&q.contact, 120).to_lowercase()).filter(|c| c.contains('@') && !c.contains(char::is_whitespace))
+            .or_else(|| signed.as_ref().map(|(_, a)| a.email.clone())).unwrap_or_default(),
         ..Report::default()
     };
     s.store.insert_report(&report, &body).map_err(|e| ApiError::internal(lang, e))?;
@@ -359,6 +369,7 @@ pub fn report_json(r: &Report) -> Value {
         "id": r.id, "created": iso(r.created), "kind": r.kind, "email": r.email, "account_linked": r.account_id.is_some(),
         "device_id": r.device_id, "app_version": r.app_version, "core_version": r.core_version, "os": r.os, "model": r.model,
         "summary": r.summary, "file_name": r.file_name, "file_size": r.file_size, "status": r.status, "note": r.note,
+        "contact": r.contact,
     })
 }
 
@@ -394,6 +405,7 @@ async fn admin_detail(State(s): State<AppState>, headers: HeaderMap, Path(id): P
     };
     let mut body = report_json(&r);
     body["description"] = json!(r.description);
+    body["replies"] = json!(s.store.report_replies(&id).map_err(|e| ApiError::internal(lang, e))?);
     body["preview"] = json!(preview.filter(|p| !p.is_empty()));
     body["preview_truncated"] = json!(file.len() > PREVIEW);
     Ok(Json(body).into_response())

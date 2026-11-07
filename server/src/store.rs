@@ -140,6 +140,31 @@ const MIGRATIONS: &[&str] = &[
     );
     ALTER TABLE devices ADD COLUMN app_version TEXT NOT NULL DEFAULT '';
     "#,
+    // 6: lifetime seats stack on top of a term (trial or yearly) license. Old lifetime
+    // licenses (paid, ending 2100-01-01) become lifetime seats with no term.
+    r#"
+    ALTER TABLE licenses ADD COLUMN lifetime_seats INTEGER NOT NULL DEFAULT 0;
+    UPDATE licenses SET lifetime_seats = seats, seats = 0, expires = 0, kind = 'paid' WHERE kind = 'paid' AND expires >= 4102444800;
+    ALTER TABLE orders ADD COLUMN prev_lifetime INTEGER;
+    "#,
+    // 7: a contact address on reports (anonymous users can leave one) and admin replies.
+    r#"
+    ALTER TABLE reports ADD COLUMN contact TEXT NOT NULL DEFAULT '';
+    CREATE TABLE report_replies (
+        id         INTEGER PRIMARY KEY,
+        report_id  TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+        at         INTEGER NOT NULL,
+        admin      TEXT NOT NULL,
+        sent_to    TEXT NOT NULL,
+        message    TEXT NOT NULL
+    );
+    CREATE INDEX report_replies_report ON report_replies(report_id);
+    "#,
+    // 8: how an order applies: "add" (stack seats or a year) or "upgrade" (lifetime to a
+    // target total, paying the difference over what the account already has).
+    r#"
+    ALTER TABLE orders ADD COLUMN mode TEXT NOT NULL DEFAULT 'add';
+    "#,
 ];
 
 #[derive(Debug, Clone)]
@@ -154,12 +179,45 @@ pub struct Account {
     pub disabled: bool,
 }
 
+/// A term license (trial or yearly: `kind`, `seats`, `expires`) plus lifetime seats that
+/// never end. Lifetime seats replace a trial; yearly seats add to them while they last.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct License {
-    /// "trial" or "paid".
+    /// "trial" or "paid": the term part.
     pub kind: String,
     pub seats: i64,
     pub expires: i64,
+    pub lifetime_seats: i64,
+}
+
+impl License {
+    pub fn term(kind: &str, seats: i64, expires: i64) -> Self {
+        License { kind: kind.into(), seats, expires, lifetime_seats: 0 }
+    }
+    pub fn term_active(&self, now: i64) -> bool {
+        self.expires >= now && self.seats > 0 && (self.kind == "paid" || self.lifetime_seats == 0)
+    }
+    /// Macs this license allows now.
+    pub fn seats_now(&self, now: i64) -> i64 {
+        self.lifetime_seats + if self.term_active(now) { self.seats } else { 0 }
+    }
+    /// "trial" only while nothing has been paid for.
+    pub fn kind_now(&self) -> &str {
+        if self.lifetime_seats > 0 { "paid" } else { &self.kind }
+    }
+    /// When the license stops allowing use (2100-01-01 with lifetime seats).
+    pub fn expires_now(&self) -> i64 {
+        if self.lifetime_seats > 0 { crate::billing::LIFETIME_EXPIRES } else { self.expires }
+    }
+}
+
+#[derive(Default)]
+pub struct OrderFilter<'a> {
+    pub status: Option<&'a str>,
+    pub query: &'a str,
+    pub plan: Option<&'a str>,
+    pub from: Option<i64>,
+    pub to: Option<i64>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -176,6 +234,8 @@ pub struct Order {
     pub note: String,
     /// "year" or "lifetime".
     pub plan: String,
+    /// "add" or "upgrade".
+    pub mode: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -436,22 +496,22 @@ impl Store {
     // ----- licenses -----
 
     pub fn license(&self, account_id: i64) -> Result<Option<License>> {
-        Ok(self.db().query_row("SELECT kind, seats, expires FROM licenses WHERE account_id = ?1", [account_id],
-            |r| Ok(License { kind: r.get(0)?, seats: r.get(1)?, expires: r.get(2)? })).optional()?)
+        Ok(self.db().query_row("SELECT kind, seats, expires, lifetime_seats FROM licenses WHERE account_id = ?1", [account_id],
+            |r| Ok(License { kind: r.get(0)?, seats: r.get(1)?, expires: r.get(2)?, lifetime_seats: r.get(3)? })).optional()?)
     }
 
     /// The account's license, starting a trial the first time one is asked for.
     pub fn ensure_license(&self, account_id: i64, now: i64, trial_seconds: i64) -> Result<License> {
         if let Some(license) = self.license(account_id)? { return Ok(license); }
-        self.set_license(account_id, &License { kind: "trial".into(), seats: 1, expires: now + trial_seconds }, now)?;
+        self.set_license(account_id, &License::term("trial", 1, now + trial_seconds), now)?;
         Ok(self.license(account_id)?.expect("inserted license"))
     }
 
     pub fn set_license(&self, account_id: i64, license: &License, now: i64) -> Result<()> {
         self.db().execute(
-            "INSERT INTO licenses (account_id, kind, seats, expires, updated) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(account_id) DO UPDATE SET kind = excluded.kind, seats = excluded.seats, expires = excluded.expires, updated = excluded.updated",
-            params![account_id, license.kind, license.seats, license.expires, now],
+            "INSERT INTO licenses (account_id, kind, seats, expires, updated, lifetime_seats) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(account_id) DO UPDATE SET kind = excluded.kind, seats = excluded.seats, expires = excluded.expires, updated = excluded.updated, lifetime_seats = excluded.lifetime_seats",
+            params![account_id, license.kind, license.seats, license.expires, now, license.lifetime_seats],
         )?;
         Ok(())
     }
@@ -484,15 +544,16 @@ impl Store {
     // ----- orders -----
 
     #[allow(clippy::too_many_arguments)]
-    pub fn create_order(&self, id: &str, account_id: i64, plan: &str, seats: i64, amount: i64, currency: &str, now: i64) -> Result<()> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_order(&self, id: &str, account_id: i64, plan: &str, mode: &str, seats: i64, amount: i64, currency: &str, now: i64) -> Result<()> {
         self.db().execute(
-            "INSERT INTO orders (id, account_id, seats, amount, currency, status, created, plan) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7)",
-            params![id, account_id, seats, amount, currency, now, plan],
+            "INSERT INTO orders (id, account_id, seats, amount, currency, status, created, plan, mode) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7, ?8)",
+            params![id, account_id, seats, amount, currency, now, plan, mode],
         )?;
         Ok(())
     }
 
-    const ORDER_SELECT: &'static str = "SELECT o.id, a.email, o.seats, o.amount, o.currency, o.status, o.created, o.paid_at, o.method, o.note, o.account_id, o.plan FROM orders o JOIN accounts a ON a.id = o.account_id";
+    const ORDER_SELECT: &'static str = "SELECT o.id, a.email, o.seats, o.amount, o.currency, o.status, o.created, o.paid_at, o.method, o.note, o.account_id, o.plan, o.mode FROM orders o JOIN accounts a ON a.id = o.account_id";
 
     /// An order and the account it belongs to.
     pub fn order(&self, id: &str) -> Result<Option<(Order, i64)>> {
@@ -517,16 +578,19 @@ impl Store {
 
     /// Records the license a paid order replaced.
     pub fn set_order_previous(&self, id: &str, previous: &License) -> Result<()> {
-        self.db().execute("UPDATE orders SET prev_kind = ?2, prev_seats = ?3, prev_expires = ?4 WHERE id = ?1",
-            params![id, previous.kind, previous.seats, previous.expires])?;
+        self.db().execute("UPDATE orders SET prev_kind = ?2, prev_seats = ?3, prev_expires = ?4, prev_lifetime = ?5 WHERE id = ?1",
+            params![id, previous.kind, previous.seats, previous.expires, previous.lifetime_seats])?;
         Ok(())
     }
 
     /// The license a paid order replaced, when it was recorded.
     pub fn order_previous(&self, id: &str) -> Result<Option<License>> {
-        Ok(self.db().query_row("SELECT prev_kind, prev_seats, prev_expires FROM orders WHERE id = ?1", [id], |r| {
+        Ok(self.db().query_row("SELECT prev_kind, prev_seats, prev_expires, prev_lifetime FROM orders WHERE id = ?1", [id], |r| {
             Ok(match (r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<i64>>(2)?) {
-                (Some(kind), Some(seats), Some(expires)) => Some(License { kind, seats, expires }),
+                // Orders paid before lifetime seats existed recorded a whole-license snapshot.
+                (Some(kind), Some(seats), Some(expires)) if expires >= crate::billing::LIFETIME_EXPIRES && r.get::<_, Option<i64>>(3)?.is_none() =>
+                    Some(License { kind, seats: 0, expires: 0, lifetime_seats: seats }),
+                (Some(kind), Some(seats), Some(expires)) => Some(License { kind, seats, expires, lifetime_seats: r.get::<_, Option<i64>>(3)?.unwrap_or(0) }),
                 _ => None,
             })
         })?)
@@ -534,13 +598,24 @@ impl Store {
 
     /// Orders matching `query` (order number or part of the email), newest first.
     pub fn search_orders(&self, status: Option<&str>, query: &str, limit: i64, offset: i64) -> Result<Vec<Order>> {
+        self.search_orders_in(&OrderFilter { status, query, ..Default::default() }, limit, offset)
+    }
+
+    /// Orders by status, plan, text and a creation-time range `[from, to)`, newest first.
+    pub fn search_orders_in(&self, f: &OrderFilter<'_>, limit: i64, offset: i64) -> Result<Vec<Order>> {
         let db = self.db();
-        let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let escaped = f.query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         let mut stmt = db.prepare(&format!(
             "{} WHERE (?1 IS NULL OR o.status = ?1) AND (?2 = '' OR o.id LIKE '%' || ?2 || '%' ESCAPE '\\' OR a.email LIKE '%' || ?2 || '%' ESCAPE '\\')
+               AND (?5 IS NULL OR o.plan = ?5) AND (?6 IS NULL OR o.created >= ?6) AND (?7 IS NULL OR o.created < ?7)
              ORDER BY o.created DESC LIMIT ?3 OFFSET ?4", Self::ORDER_SELECT))?;
-        let rows = stmt.query_map(params![status, escaped, limit, offset], row_order)?.collect::<Result<_, _>>()?;
+        let rows = stmt.query_map(params![f.status, escaped, limit, offset, f.plan, f.from, f.to], row_order)?.collect::<Result<_, _>>()?;
         Ok(rows)
+    }
+
+    /// Changes how an order was paid and its note, whatever its status.
+    pub fn set_order_note(&self, id: &str, method: &str, note: &str) -> Result<bool> {
+        Ok(self.db().execute("UPDATE orders SET method = ?2, note = ?3 WHERE id = ?1", params![id, method, note])? == 1)
     }
 
     /// Whether `device` already ran a trial under another account.
@@ -583,16 +658,20 @@ impl Store {
     /// `filter`: "" (all), "trial", "paid", "expired" or "disabled".
     pub fn list_accounts(&self, query: &str, filter: &str, now: i64, limit: i64, offset: i64) -> Result<Vec<AccountRow>> {
         let condition = match filter {
-            "trial" => "l.kind = 'trial' AND l.expires >= ?4 AND a.disabled = 0",
-            "paid" => "l.kind = 'paid' AND l.expires >= ?4 AND a.disabled = 0",
-            "expired" => "l.expires < ?4 AND a.disabled = 0",
+            "trial" => "l.lifetime_seats = 0 AND l.kind = 'trial' AND l.expires >= ?4 AND a.disabled = 0",
+            "paid" => "(l.lifetime_seats > 0 OR (l.kind = 'paid' AND l.expires >= ?4)) AND a.disabled = 0",
+            "expired" => "l.lifetime_seats = 0 AND l.expires < ?4 AND a.disabled = 0",
             "disabled" => "a.disabled = 1 AND ?4 = ?4",
-            "expiring" => "l.expires >= ?4 AND l.expires < ?4 + 7 * 86400 AND a.disabled = 0",
+            "expiring" => "l.lifetime_seats = 0 AND l.expires >= ?4 AND l.expires < ?4 + 7 * 86400 AND a.disabled = 0",
             _ => "?4 = ?4",
         };
         let db = self.db();
         let mut stmt = db.prepare(&format!(
-            "SELECT a.email, a.created, a.disabled, l.kind, l.seats, l.expires, (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id),
+            "SELECT a.email, a.created, a.disabled,
+                    CASE WHEN l.lifetime_seats > 0 THEN 'paid' ELSE l.kind END,
+                    l.lifetime_seats + CASE WHEN l.expires >= ?4 AND (l.kind = 'paid' OR l.lifetime_seats = 0) THEN l.seats ELSE 0 END,
+                    CASE WHEN l.lifetime_seats > 0 THEN 4102444800 ELSE l.expires END,
+                    (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id),
                     MAX(COALESCE((SELECT MAX(last_seen) FROM devices d WHERE d.account_id = a.id), 0),
                         COALESCE((SELECT MAX(last_seen) FROM sessions s WHERE s.account_id = a.id), 0)),
                     (SELECT d.model || ' · ' || d.os FROM devices d WHERE d.account_id = a.id ORDER BY d.last_seen DESC LIMIT 1)
@@ -612,14 +691,14 @@ impl Store {
         let one = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Result<i64> { Ok(db.query_row(sql, p, |r| r.get::<_, Option<i64>>(0))?.unwrap_or(0)) };
         Ok(Stats {
             accounts: one("SELECT COUNT(*) FROM accounts", &[])?,
-            trials_active: one("SELECT COUNT(*) FROM licenses WHERE kind = 'trial' AND expires >= ?1", &[&now])?,
-            paid_active: one("SELECT COUNT(*) FROM licenses WHERE kind = 'paid' AND expires >= ?1", &[&now])?,
-            expired: one("SELECT COUNT(*) FROM licenses WHERE expires < ?1", &[&now])?,
+            trials_active: one("SELECT COUNT(*) FROM licenses WHERE lifetime_seats = 0 AND kind = 'trial' AND expires >= ?1", &[&now])?,
+            paid_active: one("SELECT COUNT(*) FROM licenses WHERE lifetime_seats > 0 OR (kind = 'paid' AND expires >= ?1)", &[&now])?,
+            expired: one("SELECT COUNT(*) FROM licenses WHERE lifetime_seats = 0 AND expires < ?1", &[&now])?,
             orders_pending: one("SELECT COUNT(*) FROM orders WHERE status = 'pending'", &[])?,
             revenue_30d: one("SELECT SUM(amount) FROM orders WHERE status = 'paid' AND paid_at >= ?1", &[&(now - 30 * 86400)])?,
             revenue_total: one("SELECT SUM(amount) FROM orders WHERE status = 'paid'", &[])?,
             new_7d: one("SELECT COUNT(*) FROM accounts WHERE created >= ?1", &[&(now - 7 * 86400)])?,
-            expiring_7d: one("SELECT COUNT(*) FROM licenses l JOIN accounts a ON a.id = l.account_id WHERE a.disabled = 0 AND l.expires >= ?1 AND l.expires < ?2", &[&now, &(now + 7 * 86400)])?,
+            expiring_7d: one("SELECT COUNT(*) FROM licenses l JOIN accounts a ON a.id = l.account_id WHERE a.disabled = 0 AND l.lifetime_seats = 0 AND l.expires >= ?1 AND l.expires < ?2", &[&now, &(now + 7 * 86400)])?,
         })
     }
 
@@ -635,7 +714,7 @@ impl Store {
 }
 
 fn row_order(r: &rusqlite::Row<'_>) -> rusqlite::Result<Order> {
-    Ok(Order { id: r.get(0)?, email: r.get(1)?, seats: r.get(2)?, amount: r.get(3)?, currency: r.get(4)?, status: r.get(5)?, created: r.get(6)?, paid_at: r.get(7)?, method: r.get(8)?, note: r.get(9)?, plan: r.get(11)? })
+    Ok(Order { id: r.get(0)?, email: r.get(1)?, seats: r.get(2)?, amount: r.get(3)?, currency: r.get(4)?, status: r.get(5)?, created: r.get(6)?, paid_at: r.get(7)?, method: r.get(8)?, note: r.get(9)?, plan: r.get(11)?, mode: r.get(12)? })
 }
 
 fn row_account(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {

@@ -440,13 +440,13 @@ async fn orders_paid_by_an_admin_extend_the_license_and_refunds_take_it_back() {
     let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
 
     let plans = call(&s, "GET", "/v1/plans", None, None, "en").await.json;
-    assert_eq!(plans["plans"].as_array().unwrap().iter().map(|p| p["amount"].as_i64().unwrap()).collect::<Vec<_>>(), vec![6000, 10000, 12000, 12000, 20000, 24000]);
+    assert_eq!(plans["plans"].as_array().unwrap().iter().map(|p| p["amount"].as_i64().unwrap()).collect::<Vec<_>>(), vec![3600, 6000, 7200, 10800, 18000, 21600]);
     assert_eq!(plans["trial_days"], 14);
 
     assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 4 })), Some(&user), "en").await.json["error"], "seats_invalid");
     let order = call(&s, "POST", "/v1/orders", Some(json!({ "seats": 2 })), Some(&user), "en").await;
     assert_eq!(order.status, StatusCode::CREATED);
-    assert_eq!((order.json["order"]["amount"].as_i64(), order.json["order"]["status"].as_str()), (Some(10000), Some("pending")));
+    assert_eq!((order.json["order"]["amount"].as_i64(), order.json["order"]["status"].as_str()), (Some(6000), Some("pending")));
     let id = order.json["order"]["id"].as_str().unwrap().to_string();
 
     // Users can't reach the admin API.
@@ -468,7 +468,7 @@ async fn orders_paid_by_an_admin_extend_the_license_and_refunds_take_it_back() {
     assert_eq!(after.json["days_left"], 730);
 
     let stats = get(&s, "/v1/admin/stats", &admin).await.json;
-    assert_eq!((stats["paid_active"].as_i64(), stats["revenue_total"].as_i64(), stats["accounts"].as_i64()), (Some(1), Some(20000), Some(2)));
+    assert_eq!((stats["paid_active"].as_i64(), stats["revenue_total"].as_i64(), stats["accounts"].as_i64()), (Some(1), Some(12000), Some(2)));
 
     let refunded = call(&s, "POST", &format!("/v1/admin/orders/{renew}/refund"), Some(json!({ "note": "asked" })), Some(&admin), "en").await;
     assert_eq!(refunded.json["days_left"], 365);
@@ -606,7 +606,7 @@ async fn one_trial_per_mac_and_admin_tools() {
     let res = account::router(s.clone()).oneshot(req).await.unwrap();
     assert!(res.headers()[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/csv"));
     let csv = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
-    assert!(csv.contains(&id) && csv.contains("\"120.00\""));
+    assert!(csv.contains(&id) && csv.contains("\"72.00\""));
 
     let recorded = call(&s, "POST", "/v1/admin/accounts/first@example.com/orders", Some(json!({ "seats": 2, "method": "bank", "note": "transfer 42" })), Some(&admin), "en").await;
     assert_eq!(recorded.status, StatusCode::CREATED, "{}", recorded.json);
@@ -629,19 +629,34 @@ async fn lifetime_plans_never_expire_and_refunds_restore_the_previous_license() 
     let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
 
     let order = call(&s, "POST", "/v1/orders", Some(json!({ "seats": 2, "plan": "lifetime" })), Some(&user), "en").await.json;
-    assert_eq!((order["order"]["amount"].as_i64(), order["order"]["plan"].as_str()), (Some(20000), Some("lifetime")));
+    assert_eq!((order["order"]["amount"].as_i64(), order["order"]["plan"].as_str()), (Some(18000), Some("lifetime")));
     let id = order["order"]["id"].as_str().unwrap().to_string();
     let paid = call(&s, "POST", &format!("/v1/admin/orders/{id}/paid"), Some(json!({})), Some(&admin), "en").await.json;
     assert_eq!((paid["lifetime"].as_bool(), paid["seats"].as_i64(), paid["status"].as_str()), (Some(true), Some(2), Some("active")));
     assert!(s.mailer.sent().iter().any(|(to, n)| to == "life@example.com" && matches!(n, Notice::LicensePaid { until, .. } if until == "lifetime")));
 
-    // A yearly plan or the same seats again makes no sense on top of lifetime; more seats do.
-    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 3 })), Some(&user), "en").await.json["error"], "already_lifetime");
-    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 2, "plan": "lifetime" })), Some(&user), "en").await.json["error"], "already_lifetime");
-    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 3, "plan": "lifetime" })), Some(&user), "en").await.status, StatusCode::CREATED);
+    // Purchases add up: more lifetime seats stack; a year on top of lifetime adds seats for a
+    // year; another year with the same seats extends it.
+    let buy = |plan: &'static str, seats: i64| {
+        let (s, user, admin) = (s.clone(), user.clone(), admin.clone());
+        async move {
+            let order = call(&s, "POST", "/v1/orders", Some(json!({ "seats": seats, "plan": plan })), Some(&user), "en").await.json;
+            let id = order["order"]["id"].as_str().unwrap().to_string();
+            (id.clone(), call(&s, "POST", &format!("/v1/admin/orders/{id}/paid"), Some(json!({})), Some(&admin), "en").await.json)
+        }
+    };
+    let (_, l) = buy("lifetime", 1).await;
+    assert_eq!((l["lifetime_seats"].as_i64(), l["seats"].as_i64(), l["lifetime"].as_bool()), (Some(3), Some(3), Some(true)));
+    let (_, l) = buy("year", 1).await;
+    assert_eq!((l["lifetime_seats"].as_i64(), l["seats"].as_i64(), l["term"]["seats"].as_i64(), l["term"]["days_left"].as_i64()), (Some(3), Some(4), Some(1), Some(365)));
+    let (renew, l) = buy("year", 1).await;
+    assert_eq!((l["seats"].as_i64(), l["term"]["days_left"].as_i64()), (Some(4), Some(730)));
     assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 4, "plan": "lifetime" })), Some(&user), "en").await.json["error"], "seats_invalid");
+    // The license token counts every seat and ends with the yearly seats.
+    let back = call(&s, "POST", &format!("/v1/admin/orders/{renew}/refund"), Some(json!({})), Some(&admin), "en").await.json;
+    assert_eq!((back["seats"].as_i64(), back["term"]["days_left"].as_i64()), (Some(4), Some(365)));
 
-    // Refunding brings back the trial it replaced.
+    // Refunding the first order brings back the trial it replaced.
     let back = call(&s, "POST", &format!("/v1/admin/orders/{id}/refund"), Some(json!({})), Some(&admin), "en").await.json;
     assert_eq!((back["kind"].as_str(), back["seats"].as_i64(), back["lifetime"].as_bool()), (Some("trial"), Some(1), Some(false)));
 }
@@ -820,4 +835,114 @@ fn old_reports_are_pruned() {
     store.sweep(200 * 86400).unwrap();
     assert!(store.report("R1").unwrap().is_none() && store.report_file("R1").unwrap().is_none());
     assert!(store.report("R2").unwrap().is_some());
+}
+
+#[tokio::test]
+async fn upgrades_pay_the_difference_and_stacking_is_the_users_choice() {
+    let s = service();
+    let key = sign_up(&s, "up@example.com").await;
+    let user = sign_in(&s, "up@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    let admin_key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
+    let pay = |body: Value| {
+        let (s, user, admin) = (s.clone(), user.clone(), admin.clone());
+        async move {
+            let order = call(&s, "POST", "/v1/orders", Some(body), Some(&user), "en").await;
+            assert_eq!(order.status, StatusCode::CREATED, "{}", order.json);
+            let id = order.json["order"]["id"].as_str().unwrap().to_string();
+            (order.json["order"]["amount"].as_i64().unwrap(), call(&s, "POST", &format!("/v1/admin/orders/{id}/paid"), Some(json!({})), Some(&admin), "en").await.json)
+        }
+    };
+    let option = |opts: &Value, plan: &str, seats: i64| opts["options"].as_array().unwrap().iter().find(|o| o["plan"] == plan && o["seats"] == seats).unwrap().clone();
+
+    // On a trial there's nothing to upgrade.
+    let opts = get(&s, "/v1/orders/options", &user).await.json;
+    assert!(option(&opts, "lifetime", 1)["upgrade"].is_null());
+    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "plan": "lifetime", "seats": 1, "mode": "upgrade" })), Some(&user), "en").await.json["error"], "upgrade_nothing");
+
+    // A year for 1 Mac, then the matching lifetime for the difference.
+    let (amount, _) = pay(json!({ "plan": "year", "seats": 1 })).await;
+    assert_eq!(amount, 3600);
+    let opts = get(&s, "/v1/orders/options", &user).await.json;
+    assert_eq!(option(&opts, "lifetime", 1)["upgrade"]["amount"], 10800 - 3600);
+    assert_eq!(option(&opts, "lifetime", 1)["add"]["seats_after"], 2, "stacking adds the lifetime seat to the yearly one");
+    let (amount, l) = pay(json!({ "plan": "lifetime", "seats": 1, "mode": "upgrade" })).await;
+    assert_eq!(amount, 7200);
+    assert_eq!((l["lifetime_seats"].as_i64(), l["seats"].as_i64(), l["term"].is_null()), (Some(1), Some(1), true));
+
+    // Lifetime 1 → 2: upgrade pays the difference, adding pays in full for 3 in total.
+    let opts = get(&s, "/v1/orders/options", &user).await.json;
+    let two = option(&opts, "lifetime", 2);
+    assert_eq!((two["upgrade"]["amount"].as_i64(), two["upgrade"]["seats_after"].as_i64()), (Some(18000 - 10800), Some(2)));
+    assert_eq!((two["add"]["amount"].as_i64(), two["add"]["seats_after"].as_i64()), (Some(18000), Some(3)));
+    assert!(option(&opts, "lifetime", 1)["upgrade"].is_null(), "an upgrade can't keep or lower the seats");
+    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "plan": "lifetime", "seats": 1, "mode": "upgrade" })), Some(&user), "en").await.json["error"], "upgrade_seats");
+    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "plan": "year", "seats": 2, "mode": "upgrade" })), Some(&user), "en").await.json["error"], "bad_request");
+    let (amount, l) = pay(json!({ "plan": "lifetime", "seats": 2, "mode": "upgrade" })).await;
+    assert_eq!((amount, l["lifetime_seats"].as_i64()), (7200, Some(2)));
+    let (amount, l) = pay(json!({ "plan": "lifetime", "seats": 2 })).await;
+    assert_eq!((amount, l["lifetime_seats"].as_i64(), l["seats"].as_i64()), (18000, Some(4), Some(4)));
+    // Past 3 lifetime seats no price applies, so only stacking remains.
+    assert!(option(&get(&s, "/v1/orders/options", &user).await.json, "lifetime", 3)["upgrade"].is_null());
+    let orders = get(&s, "/v1/orders", &user).await.json;
+    assert_eq!(orders["orders"].as_array().unwrap().iter().filter(|o| o["mode"] == "upgrade").count(), 2);
+}
+
+#[tokio::test]
+async fn back_office_orders_periods_and_replies() {
+    let s = service();
+    let key = sign_up(&s, "bo@example.com").await;
+    let user = sign_in(&s, "bo@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    let admin_key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
+    let order = |body: Value| { let (s, user) = (s.clone(), user.clone()); async move {
+        call(&s, "POST", "/v1/orders", Some(body), Some(&user), "en").await.json["order"]["id"].as_str().unwrap().to_string()
+    } };
+    let paid = order(json!({ "plan": "year", "seats": 2 })).await;
+    call(&s, "POST", &format!("/v1/admin/orders/{paid}/paid"), Some(json!({ "method": "alipay" })), Some(&admin), "en").await;
+    let pending = order(json!({ "plan": "lifetime", "seats": 1 })).await;
+
+    // Orders in a period, by plan, with totals over the whole match.
+    let today = sluice_server::account::iso(sluice_server::now() + sluice_server::manage::TZ)[..10].to_string();
+    let found = get(&s, &format!("/v1/admin/orders/find?from={today}&to={today}"), &admin).await.json;
+    assert_eq!((found["totals"]["count"].as_i64(), found["totals"]["paid_amount"].as_i64(), found["totals"]["pending_amount"].as_i64()), (Some(2), Some(6000), Some(10800)));
+    assert_eq!(get(&s, &format!("/v1/admin/orders/find?plan=lifetime&from={today}&to={today}"), &admin).await.json["orders"].as_array().unwrap().len(), 1);
+    assert_eq!(get(&s, "/v1/admin/orders/find?from=2020-01-01&to=2020-12-31", &admin).await.json["totals"]["count"], 0);
+
+    // Detail shows what the payment replaced; notes can be corrected; pending orders cancel.
+    let detail = get(&s, &format!("/v1/admin/orders/{paid}/detail"), &admin).await.json;
+    assert_eq!((detail["order"]["status"].as_str(), detail["replaced"]["kind"].as_str()), (Some("paid"), Some("trial")));
+    assert_eq!(call(&s, "POST", &format!("/v1/admin/orders/{paid}/note"), Some(json!({ "method": "bank", "note": "invoice 7" })), Some(&admin), "en").await.status, StatusCode::NO_CONTENT);
+    assert_eq!(get(&s, &format!("/v1/admin/orders/{paid}/detail"), &admin).await.json["order"]["note"], "invoice 7");
+    assert_eq!(call(&s, "POST", &format!("/v1/admin/orders/{paid}/cancel"), None, Some(&admin), "en").await.status, StatusCode::CONFLICT);
+    assert_eq!(call(&s, "POST", &format!("/v1/admin/orders/{pending}/cancel"), Some(json!({ "note": "duplicate" })), Some(&admin), "en").await.status, StatusCode::NO_CONTENT);
+    assert_eq!(get(&s, &format!("/v1/admin/orders/{pending}/detail"), &admin).await.json["order"]["status"], "canceled");
+
+    // This month and this year.
+    let month = get(&s, "/v1/admin/summary?by=month&count=3", &admin).await.json;
+    assert_eq!(month["periods"].as_array().unwrap().len(), 3);
+    let now = &month["periods"][0];
+    assert_eq!((now["signups"].as_i64(), now["orders"].as_i64(), now["revenue"].as_i64(), now["revenue_year"].as_i64(), now["new_paying"].as_i64()), (Some(2), Some(1), Some(6000), Some(6000), Some(1)));
+    assert_eq!(month["periods"][1]["revenue"], 0);
+    let year = get(&s, "/v1/admin/summary?by=year&count=2", &admin).await.json;
+    assert_eq!((year["periods"][0]["period"].as_str().unwrap().len(), year["periods"][0]["revenue"].as_i64()), (4, Some(6000)));
+
+    // An anonymous report with a contact address can be answered by email; one without can't.
+    let (_, body, _) = call_raw(&s, "POST", "/v1/reports?kind=diagnostics&summary=slow&contact=Anon%40Example.com", b"log".to_vec(), None, &[]).await;
+    let with = serde_json::from_slice::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
+    let (_, body, _) = call_raw(&s, "POST", "/v1/reports?kind=crash&summary=boom&contact=not-an-email", vec![], None, &[]).await;
+    let without = serde_json::from_slice::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(get(&s, &format!("/v1/admin/reports/{with}"), &admin).await.json["contact"], "anon@example.com");
+    let r = call(&s, "POST", &format!("/v1/admin/reports/{with}/reply"), Some(json!({ "message": "Try turning off IPv6.", "status": "resolved" })), Some(&admin), "en").await;
+    assert_eq!((r.status, r.json["sent_to"].as_str()), (StatusCode::OK, Some("anon@example.com")));
+    assert!(s.mailer.sent().iter().any(|(to, n)| to == "anon@example.com" && matches!(n, Notice::ReportReply { message, .. } if message == "Try turning off IPv6.")));
+    let detail = get(&s, &format!("/v1/admin/reports/{with}"), &admin).await.json;
+    assert_eq!((detail["status"].as_str(), detail["replies"][0]["admin"].as_str()), (Some("resolved"), Some("admin@example.com")));
+    assert_eq!(call(&s, "POST", &format!("/v1/admin/reports/{without}/reply"), Some(json!({ "message": "hi" })), Some(&admin), "en").await.json["error"], "no_contact");
+    // A signed-in report defaults to the account's address.
+    let device = device_sign_in(&s, "bo@example.com", &key, "mac-bo").await.json["token"].as_str().unwrap().to_string();
+    let (_, body, _) = call_raw(&s, "POST", "/v1/reports?kind=diagnostics&summary=x", vec![], Some(&device), &[]).await;
+    let mine = serde_json::from_slice::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(get(&s, &format!("/v1/admin/reports/{mine}"), &admin).await.json["contact"], "bo@example.com");
+    assert_eq!(get(&s, "/v1/admin/audit", &admin).await.json["entries"].as_array().unwrap().iter().filter(|e| e["action"] == "report.reply" || e["action"] == "order.cancel" || e["action"] == "order.note").count(), 3);
 }
