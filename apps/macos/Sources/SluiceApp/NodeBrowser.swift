@@ -92,19 +92,10 @@ struct NodesView: View {
     @State private var selected: NodeRecord?
     @State private var chainEdit: ChainEditorRequest?
 
-    /// Category and search, with how many nodes they leave.
-    private func filters(_ count: Int) -> some View {
-        HStack(spacing: 10) {
-            GlassSegmented(options: [(0, "全部", nil), (1, "手动添加", nil), (2, "来自订阅", nil), (3, "链路节点", nil)], selection: $category)
-                .fixedSize()
-            SearchField(prompt: "名称、协议或服务器", text: $search, width: 200)
-            Text("\(count) 项").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1).fixedSize()
-        }
-    }
-
     /// Checking the list on the left, adding to it on the right, the main action last.
     private func actions(_ all: [NodeRecord]) -> some View {
         HStack(spacing: 8) {
+            SearchField(prompt: "名称、协议或服务器", text: $search, width: 200)
             HStack(spacing: 6) {
                 Button { refresh() } label: { Label("刷新列表", systemImage: "arrow.clockwise") }
                     .labelStyle(.iconOnly).help("重新读取节点和订阅")
@@ -114,15 +105,12 @@ struct NodesView: View {
                 .help("测试全部节点的延迟，无需启动代理")
                 .disabled(!core.canTestNodes || all.isEmpty || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
             }
-            .glassButton()
-            Divider().frame(height: 18).padding(.horizontal, 2)
             Button("新建链路", systemImage: "link.badge.plus") { chainEdit = .make(core: core) }
-                .glassButton().help("把多个节点按顺序串联成一个链路节点")
+                .help("把多个节点按顺序串联成一个链路节点")
                 .disabled(!core.canChangeProfile || core.updatingProxyChain)
             Button { showAddNode = true } label: { Label("添加节点", systemImage: "plus") }
                 .glassButton(prominent: true).help("粘贴分享链接或一行代理定义")
         }
-        .fixedSize()
     }
 
     var body: some View {
@@ -130,15 +118,14 @@ struct NodesView: View {
         let allRecords = records.filter { !$0.isSubscription } + core.catalogNodes.map(NodeRecord.init(subscription:))
         let visible = allRecords.filter { $0.matches(query) && (category == 0 || (category == 3 ? $0.isChain : category == 1 ? $0.canDelete && !$0.isChain : !$0.canDelete)) }
         VStack(spacing: 0) {
-            PaneHeader(title: "节点", subtitle: "\(allRecords.count) 个节点") { EmptyView() }
-            // One toolbar: what to show on the left, what to do on the right. On a narrow
-            // window the actions move above the filters instead of squeezing them.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { filters(visible.count); Spacer(minLength: 16); actions(allRecords) }
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack { Spacer(minLength: 0); actions(allRecords) }
-                    HStack(spacing: 12) { filters(visible.count); Spacer(minLength: 0) }
-                }
+            // Search and actions in the page's action row, like the Policies page; the
+            // category filter and its count on the row below.
+            PaneHeader(title: "节点", subtitle: "\(allRecords.count) 个节点") { actions(allRecords) }
+            HStack(spacing: 12) {
+                GlassSegmented(options: [(0, "全部", nil), (1, "手动添加", nil), (2, "来自订阅", nil), (3, "链路节点", nil)], selection: $category)
+                    .fixedSize()
+                Spacer(minLength: 8)
+                Text("\(visible.count) 项").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1).fixedSize()
             }
             .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
             GuideStrip(icon: "info.circle", text: "节点来自订阅或手动添加，加入策略组后才会承载流量；无需启动代理也能测速",
