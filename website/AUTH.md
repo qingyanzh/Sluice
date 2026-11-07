@@ -109,9 +109,23 @@ content to a server origin, for example `https://api.sluice.app`, to call that i
 
 ## Licenses, orders and the admin API
 
-Every account gets a 14-day trial for one Mac (`TRIAL_DAYS`). Paid plans last 365 days:
-1 Mac ¥60, 2 Macs ¥100, 3 Macs ¥120. Renewing while a paid license is active adds the year
-to its current end date; the seats become the order's.
+Every account gets a 14-day trial for one Mac (`TRIAL_DAYS`). Yearly plans last 365 days:
+1 Mac ¥36, 2 Macs ¥60, 3 Macs ¥72; lifetime costs three times as much (¥108 / ¥180 / ¥216).
+
+A license has two parts: `lifetime_seats`, which never end, and a term (trial or yearly) with
+its own seats and end date. The Macs allowed are the lifetime seats plus the term's while it is
+live. An order's `mode` decides how it stacks:
+
+- `add` (default), full price. Lifetime adds its seats to `lifetime_seats`. A year with a live
+  yearly term adds the year to its end date and the seats become the order's; otherwise it
+  starts a year from now. A trial ends when lifetime seats are bought.
+- `upgrade`, lifetime only: `lifetime_seats` becomes the order's seats and the term is
+  cleared. The price is the lifetime price minus the lifetime price of the seats already held
+  and the yearly price of a live yearly term's seats. It must raise the seats (`upgrade_seats`)
+  and needs something to upgrade (`upgrade_nothing`).
+
+`GET /v1/orders/options` lists each plan for 1–3 Macs with `add {amount, seats_after}` and,
+where allowed, `upgrade {amount, seats_after}`, so the account page can offer the choice.
 
 | Call | Who | Notes |
 | --- | --- | --- |
@@ -120,9 +134,10 @@ to its current end date; the seats become the order's.
 | `GET /v1/license` | signed in | status, seats, used, expires; a device session also gets `token` |
 | `GET /v1/license/public-key` | anyone | base64 Ed25519 key the app embeds |
 | `POST /v1/license/deactivate` | device | frees this Mac's seat and ends its token |
-| `GET/POST /v1/orders`, `POST /v1/orders/{id}/cancel` | signed in | `{seats}` → pending order |
-| `POST /v1/reports?kind=crash\|core\|diagnostics&…` | anyone (a device token links it) | the file as a raw body (≤ 8 MB); metadata in the query: `app_version`, `core_version`, `os`, `model`, `summary`, `description`, `file_name`; 20 per IP an hour, 60 per account a day → `{id}` |
-| `/v1/admin/*` | `ADMIN_EMAILS` | stats, `overview?days=` (daily series, active Macs, licence/seat/order mix, versions, macOS, models, crashes), accounts (`q`, `offset`, `more`; detail has `reports`, `history`, `active_days_30`), license edits, disable, devices, `devices` (all Macs, `q`, `version`), end sessions, orders (`status`, `q`, `offset`), `orders.csv`, paid/refund, `reports` (`kind`, `status`, `version`, `q`), `reports/{id}` (detail with a text preview; `POST {status, note}`; `DELETE`), `reports/{id}/file`, audit |
+| `GET/POST /v1/orders`, `POST /v1/orders/{id}/cancel` | signed in | `{seats, plan, mode}` → pending order |
+| `GET /v1/orders/options` | signed in | prices for stacking and upgrading, and the license |
+| `POST /v1/reports?kind=crash\|core\|diagnostics&…` | anyone (a device token links it) | the file as a raw body (≤ 8 MB); metadata in the query: `app_version`, `core_version`, `os`, `model`, `summary`, `description`, `file_name`, `contact` (an email to reply to; defaults to the account's); 20 per IP an hour, 60 per account a day → `{id}` |
+| `/v1/admin/*` | `ADMIN_EMAILS` | stats, `overview?days=` (daily series, active Macs, licence/seat/order mix, versions, macOS, models, crashes), accounts (`q`, `offset`, `more`; detail has `reports`, `history`, `active_days_30`), license edits, disable, devices, `devices` (all Macs, `q`, `version`), end sessions, orders (`status`, `q`, `offset`), `orders.csv`, paid/refund, `reports` (`kind`, `status`, `version`, `q`), `reports/{id}` (detail with a text preview; `POST {status, note}`; `DELETE`), `reports/{id}/file`, `reports/{id}/reply {message, status?}` (emails `contact` or the account; `no_contact` 409), `orders/find` (`status`, `q`, `plan`, `from`, `to` as Beijing `YYYY-MM-DD`; with `totals`), `orders/{id}/detail` (license now and before, history), `orders/{id}/cancel`, `orders/{id}/note {method, note}`, `summary?by=month\|year&count=` (Beijing-time periods: revenue by plan, upgrades, refunds, sign-ups, new paying, active, reports), audit |
 
 A device sign-in for a Mac new to the account fails with `seats_full` (403) when every seat
 is taken, and with `trial_used` when the account is on a trial and that Mac already used a trial under another account. Order state changes are atomic: confirming or refunding twice returns `order_state` (409). The license token is `base64url(json).base64url(ed25519 signature)`; the JSON has

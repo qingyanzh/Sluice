@@ -6,15 +6,16 @@
   <title>管理后台 · Sluice</title>
   <meta name="sluice-api" content="/api">
   <link rel="icon" href="assets/favicon.png">
-  <link rel="stylesheet" href="assets/site.css?v=20261107113424">
-  <script src="assets/i18n.js?v=20261107113424" defer></script>
-  <script src="assets/site.js?v=20261107113424" defer></script>
+  <link rel="stylesheet" href="assets/site.css?v=20261107074753">
+  <script src="assets/i18n.js?v=20261107074753" defer></script>
+  <script src="assets/site.js?v=20261107074753" defer></script>
 </head>
 <body data-page="admin" data-auth data-title="title.admin">
   <header class="site-header">
     <div class="wrap">
       <a class="brand" href="index.html"><img src="assets/favicon.png" alt="">Sluice</a>
       <nav class="nav" aria-label="主导航">
+        <a href="guide.html" data-i18n="nav.guide">使用方式</a>
         <a href="help.html" data-i18n="nav.help">帮助</a>
         <a href="account.html" data-i18n="nav.account">我的账户</a>
         <a href="admin.html" aria-current="page" data-i18n="admin.title">管理后台</a>
@@ -27,23 +28,31 @@
     </div>
   </header>
 
-  <main class="auth" style="padding-top:40px">
-    <div class="wrap" style="max-width:1120px">
-      <h1 style="font-size:30px;margin:0 0 6px" data-i18n="admin.title">管理后台</h1>
-      <p style="color:var(--ink2);margin:0 0 20px" data-i18n="admin.sub">运营数据、账户、授权、设备、订单与客户端报告。所有修改都会记录在操作日志中。</p>
+  <main class="console-main">
+    <div class="wrap console-wrap">
       <div data-alert aria-live="polite"></div>
-      <div data-admin hidden>
-        <div class="stats" data-stats></div>
-        <div class="tabs" role="tablist">
-          <button class="tab" data-tab="overview" aria-selected="true" data-i18n="admin.overview">概览</button>
-          <button class="tab" data-tab="orders" aria-selected="false"><span data-i18n="admin.orders">订单</span><span class="count" data-pending-count hidden></span></button>
-          <button class="tab" data-tab="accounts" data-i18n="admin.accounts">账户</button>
-          <button class="tab" data-tab="devices" data-i18n="admin.devicesTab">设备</button>
-          <button class="tab" data-tab="reports"><span data-i18n="admin.reports">报告</span><span class="count" data-report-count hidden></span></button>
-          <button class="tab" data-tab="audit" data-i18n="admin.audit">操作日志</button>
-          <span class="tabs-hint" data-updated></span>
-        </div>
+      <div class="console" data-admin hidden>
+        <nav class="console-nav" aria-label="后台导航">
+          <button class="nav-item" data-tab="overview" aria-selected="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span data-i18n="admin.overview">概览</span></button>
+          <button class="nav-item" data-tab="summary" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span data-i18n="admin.summaryTab">月度与年度报表</span></button>
+          <div class="nav-group" data-i18n="admin.navBusiness">业务</div>
+          <button class="nav-item" data-tab="orders" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12l2 4v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7z"/><path d="M4 7h16M9 11h6"/></svg><span data-i18n="admin.orders">订单</span><span class="count" data-pending-count hidden></span></button>
+          <button class="nav-item" data-tab="accounts" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span data-i18n="admin.accounts">账户</span></button>
+          <button class="nav-item" data-tab="devices" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span data-i18n="admin.devicesTab">设备</span></button>
+          <div class="nav-group" data-i18n="admin.navSupport">支持</div>
+          <button class="nav-item" data-tab="reports" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg><span data-i18n="admin.reports">反馈与报告</span><span class="count" data-report-count hidden></span></button>
+          <button class="nav-item" data-tab="audit" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg><span data-i18n="admin.audit">操作日志</span></button>
+        </nav>
+        <div class="console-body">
+          <header class="console-head">
+            <div>
+              <h1 data-page-title>概览</h1>
+              <p data-page-sub></p>
+            </div>
+            <span class="tabs-hint" data-updated></span>
+          </header>
         <section class="panel" data-pane="overview">
+          <div class="stats" data-stats></div>
           <div class="toolbar">
             <div class="chips" data-range-chips>
               <button type="button" class="chip" data-value="7" data-i18n="admin.range7">近 7 天</button>
@@ -57,6 +66,21 @@
           <div class="charts" data-charts></div>
           <div class="breakdowns" data-breakdowns></div>
         </section>
+        <section class="panel" data-pane="summary" hidden>
+          <div class="toolbar">
+            <div class="chips" data-summary-by>
+              <button type="button" class="chip" data-value="month" aria-pressed="true" data-i18n="admin.byMonth">按月</button>
+              <button type="button" class="chip" data-value="year" data-i18n="admin.byYear">按年</button>
+            </div>
+            <select data-summary-count aria-label="周期数">
+              <option value="6">6</option><option value="12" selected>12</option><option value="24">24</option><option value="36">36</option>
+            </select>
+            <button class="btn btn-secondary" type="button" data-summary-export data-i18n="admin.export">导出 CSV</button>
+          </div>
+          <div class="kpis" data-summary-kpis></div>
+          <div class="chart wide" data-summary-chart></div>
+          <div class="table-wrap"><table class="table numeric" data-summary></table></div>
+        </section>
         <section class="panel" data-pane="orders" hidden>
           <div class="toolbar">
             <div class="chips" data-order-chips>
@@ -67,9 +91,25 @@
               <button type="button" class="chip" data-value="" data-i18n="admin.all">全部</button>
             </div>
             <input type="search" data-order-search data-i18n-placeholder="admin.orderSearch" placeholder="订单号或邮箱">
+          </div>
+          <div class="toolbar">
+            <div class="chips" data-order-period>
+              <button type="button" class="chip" data-value="month" data-i18n="admin.thisMonth">本月</button>
+              <button type="button" class="chip" data-value="last" data-i18n="admin.lastMonth">上月</button>
+              <button type="button" class="chip" data-value="year" data-i18n="admin.thisYear">今年</button>
+              <button type="button" class="chip" data-value="" aria-pressed="true" data-i18n="admin.allTime">全部时间</button>
+            </div>
+            <label class="inline-field"><span data-i18n="admin.from">从</span><input type="date" data-order-from></label>
+            <label class="inline-field"><span data-i18n="admin.to">到</span><input type="date" data-order-to></label>
+            <select data-order-plan aria-label="方案">
+              <option value="" data-i18n="admin.allPlans">全部方案</option>
+              <option value="year" data-i18n="price.yearly">年付</option>
+              <option value="lifetime" data-i18n="price.lifetime">终身</option>
+            </select>
             <button class="btn btn-secondary" type="button" data-refresh data-i18n="admin.refresh">刷新</button>
             <button class="btn btn-secondary" type="button" data-export data-i18n="admin.export">导出 CSV</button>
           </div>
+          <div class="totals" data-order-totals></div>
           <div class="table-wrap"><table class="table" data-orders></table></div>
           <button class="btn btn-secondary more" type="button" data-more-orders hidden data-i18n="admin.more">加载更多</button>
         </section>
@@ -119,6 +159,7 @@
           <div class="toolbar"><input type="search" data-audit-search data-i18n-placeholder="admin.auditSearch" placeholder="搜索邮箱、操作或详情"></div>
           <div class="table-wrap"><table class="table" data-audit></table></div>
         </section>
+        </div>
       </div>
       <aside class="drawer" data-drawer aria-hidden="true" tabindex="-1">
         <div class="drawer-head"><b data-drawer-title></b><button class="icon-btn" type="button" data-drawer-close aria-label="关闭">✕</button></div>

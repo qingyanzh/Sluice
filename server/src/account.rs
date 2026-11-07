@@ -137,6 +137,7 @@ pub fn router(service: AppState) -> Router {
         .merge(crate::billing::routes())
         .merge(crate::admin::routes())
         .merge(crate::reports::routes())
+        .merge(crate::manage::routes())
         .fallback(|headers: HeaderMap| async move { ApiError::new(StatusCode::NOT_FOUND, "not_found", lang(&headers)) })
         .with_state(service)
 }
@@ -198,6 +199,9 @@ fn message(code: &str, lang: Lang) -> &'static str {
         "already_lifetime" => ("你已拥有终身授权，无需再次购买", "You already have a lifetime license"),
         "seats_invalid" => ("请选择 1 到 3 台设备的方案", "Choose a plan for 1 to 3 devices"),
         "order_state" => ("这个订单的状态不允许此操作", "The order's status does not allow this"),
+        "no_contact" => ("这份报告没有联系邮箱，无法回复", "This report has no contact address to reply to"),
+        "upgrade_nothing" => ("还没有可升级的授权，请直接购买", "There's nothing to upgrade yet; buy a plan instead"),
+        "upgrade_seats" => ("升级后的设备数必须多于现在的终身名额，且不少于现有的设备数", "An upgrade must have more Macs than your lifetime seats and no fewer than you have now"),
         "too_many_orders" => ("待支付的订单太多，请先取消不需要的订单", "Too many unpaid orders; cancel the ones you don't need"),
         "device_only" => ("只能在应用中进行此操作", "This can only be done from the app"),
         "forbidden" => ("没有权限进行此操作", "You don't have permission for this"),
@@ -503,11 +507,11 @@ async fn sign_in(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> 
             // A Mac new to the account takes a seat of its license.
             if !s.store.has_device(account.id, &id).map_err(|e| ApiError::internal(lang, e))? {
                 let license = s.store.ensure_license(account.id, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
-                if s.store.device_count(account.id).map_err(|e| ApiError::internal(lang, e))? >= license.seats {
+                if s.store.device_count(account.id).map_err(|e| ApiError::internal(lang, e))? >= license.seats_now(now) {
                     return Err(ApiError::new(StatusCode::FORBIDDEN, "seats_full", lang));
                 }
                 // One free trial per Mac: a fresh account can't restart it on the same machine.
-                if license.kind == "trial" {
+                if license.kind_now() == "trial" {
                     if s.store.trial_used_elsewhere(&id, account.id).map_err(|e| ApiError::internal(lang, e))? {
                         return Err(ApiError::new(StatusCode::FORBIDDEN, "trial_used", lang));
                     }

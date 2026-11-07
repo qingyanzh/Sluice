@@ -6,9 +6,9 @@
   <title>找回 Sluice 密钥</title>
   <meta name="sluice-api" content="/api">
   <link rel="icon" href="assets/favicon.png">
-  <link rel="stylesheet" href="assets/site.css?v=20261107113424">
-  <script src="assets/i18n.js?v=20261107113424" defer></script>
-  <script src="assets/site.js?v=20261107113424" defer></script>
+  <link rel="stylesheet" href="assets/site.css?v=20261107074753">
+  <script src="assets/i18n.js?v=20261107074753" defer></script>
+  <script src="assets/site.js?v=20261107074753" defer></script>
 </head>
 <body data-page="recover" data-auth data-title="title.recover">
   <header class="site-header">
@@ -44,6 +44,7 @@
         <section class="step" data-step="code">
           <h1 data-i18n="code.title">输入验证码</h1>
           <p class="sub"><span data-i18n="recover.ifExists">如果</span> <b data-email-echo></b> <span data-i18n="recover.ifExists2">已注册，验证码会在一分钟内送达。</span></p>
+          <p class="hint" data-i18n="code.spam">没收到？请查看垃圾邮件或“广告/推广”文件夹，并把 no-reply@sluice.top 标记为“非垃圾邮件”。</p>
           <form data-form="code" novalidate>
             <div class="field">
               <label data-i18n="field.code">6 位验证码</label>

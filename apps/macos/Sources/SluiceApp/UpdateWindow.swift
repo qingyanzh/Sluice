@@ -73,9 +73,9 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
             let found = Phase.found(version: version, notes: notes, size: length > 0 ? ByteCountFormatter.string(fromByteCount: Int64(length), countStyle: .file) : nil)
             Updater.shared.availableVersion = version
             Updater.shared.availableReady = downloaded
-            if background && window == nil {
-                // Found by a scheduled check: say so inside the app (banner, menu, Settings)
-                // and wait, rather than putting a window in front of whatever the person is doing.
+            if background && window == nil && !Self.shouldAnnounce(version) {
+                // Already announced once: say so inside the app (banner, menu, Settings) and
+                // wait, rather than putting a window in front of whatever the person is doing.
                 phase = found
             } else {
                 present(found)
@@ -178,6 +178,14 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
         window = nil
     }
 
+    static let announcedKey = "update.announcedVersion"
+    /// A version found in the background gets its window once; later checks only keep the banner.
+    static func shouldAnnounce(_ version: String, defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.string(forKey: announcedKey) != version else { return false }
+        defaults.set(version, forKey: announcedKey)
+        return true
+    }
+
     /// Release notes are HTML in the appcast; show them as plain paragraphs.
     nonisolated static func plainText(_ html: String?) -> String {
         guard let html, !html.isEmpty else { return "" }
@@ -207,27 +215,87 @@ struct UpdateView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Image(nsImage: NSApplication.shared.applicationIconImage ?? NSImage(named: NSImage.applicationIconName)!)
-                .resizable().frame(width: 64, height: 64)
-                .padding(.top, 28)
-            Text(title).font(DS.title).padding(.top, 12)
-            Text(subtitle).font(DS.small).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true).padding(.top, 6).padding(.horizontal, 12)
-            content.padding(.top, 18)
-            buttons.padding(.top, 20).padding(.bottom, 24)
+            header
+            VStack(spacing: 16) {
+                content
+                buttons
+            }
+            .padding(.horizontal, 28).padding(.top, 18).padding(.bottom, 22)
         }
-        .padding(.horizontal, 28)
-        .frame(width: 460)
+        .frame(width: 500)
         .background(DS.page)
         .animation(DS.spring, value: driver.phase)
     }
 
     private var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
 
+    /// Icon over a soft wash, the title, and what is changing.
+    private var header: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                Circle().fill(tint.opacity(0.14)).frame(width: 104, height: 104).blur(radius: 18)
+                Image(nsImage: NSApplication.shared.applicationIconImage ?? NSImage(named: NSImage.applicationIconName)!)
+                    .resizable().frame(width: 72, height: 72)
+                    .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+                if let badge {
+                    Image(systemName: badge.0).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 26, height: 26).background(badge.1, in: Circle())
+                        .overlay(Circle().strokeBorder(DS.page, lineWidth: 2.5))
+                        .offset(x: 28, y: 28)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .frame(height: 92)
+            Text(title).font(DS.title).multilineTextAlignment(.center)
+            versionLine
+            Text(subtitle).font(DS.small).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 24)
+        }
+        .padding(.top, 34).padding(.bottom, 4)
+        .frame(maxWidth: .infinity)
+        .background(LinearGradient(colors: [tint.opacity(0.10), DS.page], startPoint: .top, endPoint: .bottom))
+    }
+
+    private var tint: Color {
+        switch driver.phase {
+        case .failed: DS.warn
+        case .upToDate, .installed: DS.ok
+        default: DS.accent
+        }
+    }
+
+    private var badge: (String, Color)? {
+        switch driver.phase {
+        case .found, .ready: ("arrow.down", DS.accent)
+        case .upToDate, .installed: ("checkmark", DS.ok)
+        case .failed: ("exclamationmark", DS.warn)
+        default: nil
+        }
+    }
+
+    /// "1.4.0 → 1.5.0" for a found update, with the download size.
+    @ViewBuilder private var versionLine: some View {
+        if case .found(let v, _, let size) = driver.phase {
+            HStack(spacing: 8) {
+                chip(current, strong: false)
+                Image(systemName: "arrow.right").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.ink3)
+                chip(v, strong: true)
+                if let size { Text(size).font(DS.caption).foregroundStyle(DS.ink3).monospacedDigit() }
+            }
+        }
+    }
+
+    private func chip(_ text: String, strong: Bool) -> some View {
+        Text(text).font(.system(size: 12, weight: strong ? .semibold : .regular, design: .rounded)).monospacedDigit()
+            .foregroundStyle(strong ? DS.accent : DS.ink2)
+            .padding(.horizontal, 9).padding(.vertical, 3)
+            .background(strong ? DS.accentFill : DS.well, in: Capsule())
+    }
+
     private var title: String {
         switch driver.phase {
         case .checking: L("正在检查更新…")
-        case .found(let v, _, _): String(format: L("Sluice %@ 可用"), v)
+        case .found: L("新版本可用")
         case .downloading: L("正在下载更新…")
         case .extracting: L("正在准备安装…")
         case .ready: L("更新已准备好")
@@ -241,7 +309,7 @@ struct UpdateView: View {
     private var subtitle: String {
         switch driver.phase {
         case .checking: L("正在连接 sluice.top")
-        case .found(_, _, let size): String(format: L("当前版本 %@"), current) + (size.map { " · " + String(format: L("下载 %@"), $0) } ?? "")
+        case .found: L("安装时 Sluice 会自动重新打开，代理只会短暂断开")
         case .downloading, .extracting: L("可以继续使用 Sluice，完成后会提示你安装")
         case .ready: L("安装时 Sluice 会退出并自动重新打开，代理会短暂断开")
         case .installing: L("Sluice 会在安装后重新打开")
@@ -251,37 +319,54 @@ struct UpdateView: View {
         }
     }
 
+    /// Release notes split into lines; list markers become bullets.
+    static func noteLines(_ notes: String) -> [(heading: Bool, text: String)] {
+        notes.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.map { line in
+            for marker in ["•", "-", "*", "·", "◦"] where line.hasPrefix(marker) {
+                return (false, line.dropFirst(marker.count).trimmingCharacters(in: .whitespaces))
+            }
+            return (line.count <= 24 && !line.hasSuffix("。") && !line.hasSuffix("."), line)
+        }
+    }
+
     @ViewBuilder private var content: some View {
         switch driver.phase {
         case .found(_, let notes, _) where !notes.isEmpty:
-            VStack(alignment: .leading, spacing: 8) {
-                Text("更新内容").font(DS.smallStrong).foregroundStyle(DS.ink2)
+            VStack(alignment: .leading, spacing: 10) {
+                Label("更新内容", systemImage: "sparkles").font(DS.smallStrong).foregroundStyle(DS.ink2)
                 ScrollView {
-                    Text(notes).font(DS.small).foregroundStyle(DS.ink)
-                        .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                    VStack(alignment: .leading, spacing: 7) {
+                        ForEach(Array(Self.noteLines(notes).enumerated()), id: \.offset) { _, line in
+                            if line.heading {
+                                Text(line.text).font(DS.smallStrong).foregroundStyle(DS.ink).padding(.top, 4)
+                            } else {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Circle().fill(DS.accent).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
+                                    Text(line.text).font(DS.small).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                 }
-                .frame(maxHeight: 180)
+                .frame(maxHeight: 200)
             }
             .padding(16)
-            .glass()
+            .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.stroke, lineWidth: 0.5))
         case .downloading(let progress):
             progressBar(progress)
         case .extracting(let progress):
             progressBar(progress)
         case .checking, .installing:
-            ProgressView().controlSize(.small)
-        case .upToDate, .installed:
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 28)).foregroundStyle(DS.ok)
-                .transition(.scale.combined(with: .opacity))
-        case .failed:
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 26)).foregroundStyle(DS.warn)
+            ProgressView().controlSize(.small).padding(.vertical, 6)
         default:
             EmptyView()
         }
     }
 
     private func progressBar(_ value: Double?) -> some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 8) {
             if let value {
                 ProgressView(value: value).tint(DS.accent)
                 Text("\(Int(value * 100))%").font(DS.caption).foregroundStyle(DS.ink3).monospacedDigit()
@@ -289,13 +374,15 @@ struct UpdateView: View {
                 ProgressView().progressViewStyle(.linear).tint(DS.accent)
             }
         }
+        .padding(16)
+        .background(DS.well, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
     }
 
     /// Dialog actions: full-width, equal buttons, the main one on the right.
     @ViewBuilder private var buttons: some View {
         let primary = PrimaryCapsuleStyle(large: true, fill: true)
         let secondary = SecondaryCapsuleStyle(large: true, fill: true)
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             switch driver.phase {
             case .found:
                 HStack(spacing: 10) {

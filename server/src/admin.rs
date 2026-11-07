@@ -119,21 +119,26 @@ struct LicenseBody {
     seats: i64,
     /// Unix seconds.
     expires: i64,
+    /// Lifetime seats; kept as they are when left out.
+    #[serde(default)]
+    lifetime_seats: Option<i64>,
 }
 
 async fn set_license(State(s): State<AppState>, headers: HeaderMap, Path(email): Path<String>, body: Bytes) -> ApiResult {
     let lang = lang(&headers);
     let me = admin(&s, &headers, lang)?;
     let req: LicenseBody = parse(&body, lang)?;
-    if !matches!(req.kind.as_str(), "trial" | "paid") || !(1..=20).contains(&req.seats) || req.expires <= 0 {
+    if !matches!(req.kind.as_str(), "trial" | "paid") || !(0..=20).contains(&req.seats) || req.expires <= 0
+        || req.lifetime_seats.is_some_and(|n| !(0..=50).contains(&n)) {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", lang));
     }
     let a = target(&s, &email, lang)?;
     let now = crate::now();
     let before = s.store.ensure_license(a.id, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
-    let license = License { kind: req.kind, seats: req.seats, expires: req.expires };
+    let license = License { kind: req.kind, seats: req.seats, expires: req.expires, lifetime_seats: req.lifetime_seats.unwrap_or(before.lifetime_seats) };
     s.store.set_license(a.id, &license, now).map_err(|e| ApiError::internal(lang, e))?;
-    log(&s, &me, "license.set", &a.email, &format!("{} {}×{} → {} {}×{}", iso(before.expires), before.kind, before.seats, iso(license.expires), license.kind, license.seats), lang)?;
+    log(&s, &me, "license.set", &a.email, &format!("{} {}×{} +∞×{} → {} {}×{} +∞×{}", iso(before.expires), before.kind, before.seats, before.lifetime_seats,
+        iso(license.expires), license.kind, license.seats, license.lifetime_seats), lang)?;
     Ok(Json(billing::license_json(&s, a.id, lang)?).into_response())
 }
 
@@ -183,6 +188,7 @@ async fn set_note(State(s): State<AppState>, headers: HeaderMap, Path(email): Pa
 struct RecordBody {
     seats: i64,
     #[serde(default = "billing::default_plan")] plan: String,
+    #[serde(default = "billing::default_mode")] mode: String,
     #[serde(default)] method: String,
     #[serde(default)] note: String,
 }
@@ -193,15 +199,16 @@ async fn record_payment(State(s): State<AppState>, headers: HeaderMap, Path(emai
     let lang = lang(&headers);
     let me = admin(&s, &headers, lang)?;
     let req: RecordBody = parse(&body, lang)?;
-    let amount = billing::price(&req.plan, req.seats).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "seats_invalid", lang))?;
     let a = target(&s, &email, lang)?;
     let now = crate::now();
+    let current = s.store.ensure_license(a.id, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
+    let amount = billing::quote(&current, &req.plan, req.seats, &req.mode, now).map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code, lang))?;
     let id = billing::new_order_id(now);
     let method: String = req.method.chars().take(40).collect();
     let note: String = req.note.chars().take(200).collect();
-    s.store.create_order(&id, a.id, &req.plan, req.seats, amount, billing::CURRENCY, now).map_err(|e| ApiError::internal(lang, e))?;
+    s.store.create_order(&id, a.id, &req.plan, &req.mode, req.seats, amount, billing::CURRENCY, now).map_err(|e| ApiError::internal(lang, e))?;
     s.store.update_order(&id, "pending", "paid", Some(now), &method, &note).map_err(|e| ApiError::internal(lang, e))?;
-    let license = billing::apply_payment(&s, &id, a.id, &req.plan, req.seats, now).map_err(|e| ApiError::internal(lang, e))?;
+    let license = billing::apply_payment(&s, &id, a.id, &req.plan, &req.mode, req.seats, now).map_err(|e| ApiError::internal(lang, e))?;
     log(&s, &me, "order.record", &a.email, &format!("{id} {amount} {method}"), lang)?;
     if let Err(e) = s.mailer.send(&a.email, billing::paid_notice(&license), lang).await {
         tracing::warn!("license notice failed: {e:#}");
@@ -270,7 +277,7 @@ async fn mark_paid(State(s): State<AppState>, headers: HeaderMap, Path(id): Path
     if !s.store.update_order(&id, "pending", "paid", Some(now), &method, &note).map_err(|e| ApiError::internal(lang, e))? {
         return Err(ApiError::new(StatusCode::CONFLICT, "order_state", lang));
     }
-    let license = billing::apply_payment(&s, &id, account_id, &order.plan, order.seats, now).map_err(|e| ApiError::internal(lang, e))?;
+    let license = billing::apply_payment(&s, &id, account_id, &order.plan, &order.mode, order.seats, now).map_err(|e| ApiError::internal(lang, e))?;
     log(&s, &me, "order.paid", &order.email, &format!("{id} {} {}", order.amount, method), lang)?;
     if let Err(e) = s.mailer.send(&order.email, billing::paid_notice(&license), lang).await {
         tracing::warn!("license notice failed: {e:#}");

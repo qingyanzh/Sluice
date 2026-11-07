@@ -212,7 +212,8 @@
     deleteAccount: (confirmEmail) => call("DELETE", "/v1/account", { confirm_email: confirmEmail }, session.get("sluice.token")),
     revokeDevice: (id) => call("DELETE", `/v1/account/devices/${encodeURIComponent(id)}`, null, session.get("sluice.token")),
     orders: () => call("GET", "/v1/orders", null, tok()),
-    createOrder: (seats, plan = "year") => call("POST", "/v1/orders", { seats, plan }, tok()),
+    createOrder: (seats, plan = "year", mode = "add") => call("POST", "/v1/orders", { seats, plan, mode }, tok()),
+    orderOptions: () => call("GET", "/v1/orders/options", null, tok()),
     cancelOrder: (id) => call("POST", `/v1/orders/${encodeURIComponent(id)}/cancel`, null, tok()),
     admin: (method, path, body) => call(method, "/v1/admin" + path, body, tok()),
   };
@@ -237,7 +238,7 @@
   }
 
   /** Prices in fen: yearly and lifetime, by number of Macs. */
-  const PRICES = { year: { 1: 6000, 2: 10000, 3: 12000 }, lifetime: { 1: 12000, 2: 20000, 3: 24000 } };
+  const PRICES = { year: { 1: 3600, 2: 6000, 3: 7200 }, lifetime: { 1: 10800, 2: 18000, 3: 21600 } };
   const planLabel = (plan, seats) => `${T("lic.seatsPlan", { n: seats })} · ${T(plan === "lifetime" ? "price.lifetime" : "price.yearly")}`;
   /** "3 分钟前", "2 天前" — falls back to the date after a month. */
   function ago(iso) {
@@ -589,7 +590,7 @@
     if (!l) return { badge: "", cls: "", text: "—" };
     const seats = T("lic.seats", { used: l.used, seats: l.seats });
     if (l.status === "trial") return { badge: T("lic.trial"), cls: "warn", text: T("lic.trialText", { d: date(l.expires), n: l.days_left }) + " · " + seats };
-    if (l.status === "active" && l.lifetime) return { badge: T("lic.lifetimeBadge"), cls: "ok", text: T("lic.lifetimeText") + " · " + seats };
+    if (l.status === "active" && l.lifetime) return { badge: T("lic.lifetimeBadge"), cls: "ok", text: T("lic.lifetimeText") + (l.term?.active && l.term.kind === "paid" ? " · " + T("lic.plusYear", { n: l.term.seats, d: date(l.term.expires) }) : "") + " · " + seats };
     if (l.status === "active") return { badge: T("lic.active"), cls: "ok", text: T("lic.activeText", { d: date(l.expires) }) + " · " + seats };
     return { badge: T("lic.expired"), cls: "fail", text: T("lic.expiredText", { d: date(l.expires) }) };
   }
@@ -682,30 +683,47 @@
       $$("[data-plan-switch] [data-plan]", root).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.plan === plan)));
       $$("[data-price]", root).forEach((el) => { el.textContent = `${money(PRICES[plan][el.dataset.price])} ${T(plan === "lifetime" ? "price.once" : "price.year")}`; });
       $("[data-buy-hint]", root)?.remove();
-      if (current?.lifetime) {
-        $("[data-buy]", root).disabled = plan === "year";
-        $("[data-plans]", root).insertAdjacentHTML("afterend", `<p class="hint-line" data-buy-hint>${esc(T("lic.haveLifetime"))}</p>`);
+      const ups = options.filter((o) => o.plan === plan && o.upgrade);
+      if (current?.lifetime_seats || ups.length) {
+        $("[data-plans]", root).insertAdjacentHTML("afterend", `<p class="hint-line" data-buy-hint>${esc(T(plan === "year" ? "lic.yearOnLifetime" : ups.length ? "lic.upgradeHint" : "lic.haveLifetime", { n: current?.lifetime_seats || 0 }))}</p>`);
+      }
+      for (const o of options.filter((x) => x.plan === plan && x.upgrade)) {
+        const el = $(`[data-price="${o.seats}"]`, root);
+        if (el) el.textContent += ` · ${T("lic.upgradeFor", { m: money(o.upgrade.amount) })}`;
       }
     };
+    let options = [];
+    const loadOptions = async () => { try { options = (await SluiceAPI.orderOptions()).options; } catch { options = []; } paintPlans(); };
     $$("[data-plan-switch] [data-plan]", root).forEach((b) => (b.onclick = () => { plan = b.dataset.plan; paintPlans(); }));
     paintPlans();
+    loadOptions();
     $("[data-buy]", root).onclick = async (e) => {
       const seats = Number($("[data-plans] input:checked", root)?.value || 1);
-      const price = PRICES[plan][seats];
-      // Renewing a live paid license adds the year after its end date; lifetime never ends.
-      const base = current?.status === "active" && !current.lifetime ? new Date(current.expires) : new Date();
+      const opt = options.find((o) => o.plan === plan && o.seats === seats) || { add: { amount: PRICES[plan][seats], seats_after: seats }, upgrade: null };
+      // Renewing a live yearly license adds the year after its end date; lifetime never ends.
+      const term = current?.term;
+      const base = term?.active && term.kind === "paid" ? new Date(term.expires) : new Date();
       const until = plan === "lifetime" ? null : new Date(base.getTime() + 365 * 86400000);
+      const choice = (mode, o, title, text, checked) => `<label class="choice"><input type="radio" name="mode" value="${mode}"${checked ? " checked" : ""}>
+        <span><b>${esc(title)} · ${money(o.amount)}</b><small>${esc(text)}</small><small>${esc(T("lic.seatsAfter", { n: o.seats_after }))}</small></span></label>`;
+      const both = !!opt.upgrade;
       const ok = await openDialog({ title: T("lic.confirmTitle"), body: `
         <dl class="kv compact confirm">
           <dt>${esc(T("order.plan"))}</dt><dd>${esc(planLabel(plan, seats))}</dd>
-          <dt>${esc(T("order.amount"))}</dt><dd class="price-strong">${money(price)}</dd>
+          ${both ? "" : `<dt>${esc(T("order.amount"))}</dt><dd class="price-strong">${money(opt.add.amount)}</dd>
+          <dt>${esc(T("lic.seatsAfterLabel"))}</dt><dd>${esc(T("lic.seatsPlan", { n: opt.add.seats_after }))}</dd>`}
           <dt>${esc(T("lic.validUntil"))}</dt><dd>${esc(until ? date(until.toISOString()) : T("lic.forever"))}</dd>
         </dl>
+        ${both ? `<div class="choices" data-mode-choices>
+          ${choice("upgrade", opt.upgrade, T("lic.modeUpgrade"), T(current?.lifetime_seats ? "lic.modeUpgradeText" : "lic.modeUpgradeYear"), true)}
+          ${choice("add", opt.add, T("lic.modeAdd"), T(plan === "lifetime" ? "lic.modeAddText" : "lic.modeAddYear"), false)}
+        </div>` : ""}
         <p class="muted">${esc(T("lic.confirmText"))}</p>`,
         actions: [{ label: T("admin.cancel"), value: "no" }, { label: T("lic.confirmButton"), value: "yes", kind: "primary" }] });
+      const mode = both ? (document.querySelector("[data-mode-choices] input:checked")?.value || "upgrade") : "add";
       if (ok !== "yes") return;
       await busy(e.target, async () => {
-        try { const r = await SluiceAPI.createOrder(seats, plan); paymentNote = r.payment_note || paymentNote; await load(); showPayment(r.order); }
+        try { const r = await SluiceAPI.createOrder(seats, plan, mode); paymentNote = r.payment_note || paymentNote; await load(); loadOptions(); showPayment(r.order); }
         catch (err) { toast(err.message, "fail"); }
       });
     };
@@ -773,10 +791,13 @@
     $("[data-admin]", root).hidden = false;
 
     // ----- tabs and chips -----
-    const loaders = { overview: () => loadOverview(), orders: () => loadOrders(), accounts: () => loadAccounts(), devices: () => loadDevices(), reports: () => loadReports(), audit: () => loadAudit() };
+    const loaders = { overview: () => loadOverview(), summary: () => loadSummary(), orders: () => loadOrders(), accounts: () => loadAccounts(), devices: () => loadDevices(), reports: () => loadReports(), audit: () => loadAudit() };
     function go(tab, filter) {
       $$("[data-tab]", root).forEach((x) => x.setAttribute("aria-selected", String(x.dataset.tab === tab)));
       $$("[data-pane]", root).forEach((p) => (p.hidden = p.dataset.pane !== tab));
+      $("[data-page-title]", root).textContent = $(`[data-tab="${tab}"] span`, root)?.textContent || "";
+      $("[data-page-sub]", root).textContent = T("admin.sub." + tab);
+      try { history.replaceState(null, "", "#" + tab); } catch { /* file:// */ }
       if (filter !== undefined) {
         const chips = $({ orders: "[data-order-chips]", accounts: "[data-account-chips]", reports: "[data-report-status]" }[tab] || "[data-none]", root);
         if (chips) $$(".chip", chips).forEach((c) => c.setAttribute("aria-pressed", String(c.dataset.value === filter)));
@@ -786,7 +807,8 @@
     $$("[data-tab]", root).forEach((t) => (t.onclick = () => go(t.dataset.tab)));
     const chipValue = (sel) => $(`${sel} .chip[aria-pressed="true"]`, root)?.dataset.value ?? "";
     for (const [sel, load] of [["[data-order-chips]", () => loadOrders()], ["[data-account-chips]", () => loadAccounts()], ["[data-range-chips]", () => loadOverview()],
-                               ["[data-report-kind]", () => loadReports()], ["[data-report-status]", () => loadReports()]]) {
+                               ["[data-report-kind]", () => loadReports()], ["[data-report-status]", () => loadReports()],
+                               ["[data-summary-by]", () => loadSummary()], ["[data-order-period]", () => { setPeriod(chipValue("[data-order-period]")); loadOrders(); }]]) {
       $$(`${sel} .chip`, root).forEach((c) => (c.onclick = () => {
         $$(`${sel} .chip`, root).forEach((x) => x.setAttribute("aria-pressed", String(x === c))); load();
       }));
@@ -851,6 +873,54 @@
     }
     $("[data-refresh-overview]", root).onclick = () => { loadOverview(); refreshStats().catch(() => {}); };
 
+    // ----- monthly and yearly report -----
+    let summaryRows = [];
+    $("[data-summary-count]", root).onchange = () => loadSummary();
+    async function loadSummary() {
+      const by = chipValue("[data-summary-by]") || "month";
+      try {
+        const { periods } = await A("GET", `/summary?by=${by}&count=${$("[data-summary-count]", root).value}`);
+        summaryRows = periods;
+        const sum = (k) => periods.reduce((a, p) => a + p[k], 0);
+        const cur = periods[0] || {}, prev = periods[1] || {};
+        const delta = (k) => { if (!prev[k]) return ""; const d = Math.round(((cur[k] - prev[k]) / prev[k]) * 100); return T("admin.vsPrev", { d: (d > 0 ? "+" : "") + d + "%" }); };
+        const kpi = (k, v, sub = "") => `<div class="kpi"><small>${esc(T("admin.sum." + k))}</small><b>${esc(v)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</div>`;
+        $("[data-summary-kpis]", root).innerHTML = [
+          kpi("current", money(cur.revenue || 0), [cur.period, delta("revenue")].filter(Boolean).join(" · ")),
+          kpi("total", money(sum("revenue")), T("admin.kpiOrders", { n: num(sum("orders")) })),
+          kpi("signups", num(sum("signups")), `${cur.period || ""} · ${num(cur.signups || 0)}`),
+          kpi("paying", num(sum("new_paying")), `${cur.period || ""} · ${num(cur.new_paying || 0)}`),
+          kpi("refunds", money(sum("refund_amount")), T("admin.kpiOrders", { n: num(sum("refunds")) })),
+          kpi("active", num(cur.active_devices || 0), T("admin.kpiAccounts", { n: num(cur.active_accounts || 0) })),
+        ].join("");
+        const pts = periods.slice().reverse().map((p) => ({ ...p, day: p.period }));
+        $("[data-summary-chart]", root).innerHTML = `<h3>${esc(T(by === "year" ? "admin.chart.revenueYear" : "admin.chart.revenueMonth"))}<b>${esc(money(sum("revenue")))}</b></h3>${barChart(pts, "revenue", money)}`;
+        const cols = ["period", "revenue", "revenue_year", "revenue_lifetime", "orders", "upgrades", "refund_amount", "signups", "new_paying", "active_accounts", "active_devices", "reports", "crashes"];
+        const isMoney = (c) => c.startsWith("revenue") || c === "refund_amount";
+        $("[data-summary]", root).innerHTML = `<tr>${cols.map((c) => `<th>${esc(T("admin.col." + c))}</th>`).join("")}</tr>` + (periods.length ? periods.map((p) =>
+          `<tr>${cols.map((c) => c === "period" ? `<td><button class="link-btn" data-period="${esc(p.period)}">${esc(p.period)}</button></td>` : `<td>${esc(isMoney(c) ? money(p[c]) : num(p[c]))}</td>`).join("")}</tr>`).join("")
+          + `<tr class="total"><td>${esc(T("admin.col.total"))}</td>${cols.slice(1).map((c) => `<td>${esc(isMoney(c) ? money(sum(c)) : c.startsWith("active") ? "—" : num(sum(c)))}</td>`).join("")}</tr>` : empty(cols.length));
+        $$("[data-period]", root).forEach((b) => (b.onclick = () => {
+          const [y, m] = b.dataset.period.split("-").map(Number);
+          const last = m ? new Date(y, m, 0).getDate() : 31;
+          $("[data-order-from]", root).value = `${y}-${String(m || 1).padStart(2, "0")}-01`;
+          $("[data-order-to]", root).value = `${y}-${String(m || 12).padStart(2, "0")}-${last}`;
+          $$("[data-order-period] .chip", root).forEach((c) => c.setAttribute("aria-pressed", "false"));
+          go("orders");
+        }));
+      } catch (err) { fail(err); }
+    }
+    $("[data-summary-export]", root).onclick = () => {
+      const cols = ["period", "revenue", "revenue_year", "revenue_lifetime", "orders", "upgrades", "refunds", "refund_amount", "signups", "new_paying", "active_accounts", "active_devices", "reports", "crashes"];
+      const yuan = (c) => c.startsWith("revenue") || c === "refund_amount";
+      const csv = [cols.join(",")].concat(summaryRows.map((p) => cols.map((c) => yuan(c) ? (p[c] / 100).toFixed(2) : p[c]).join(","))).join("\n");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv" }));
+      a.download = `sluice-${chipValue("[data-summary-by]") || "month"}-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+
     // ----- devices -----
     const deviceSearch = $("[data-device-search]", root), deviceVersion = $("[data-device-version]", root);
     let deviceRows = [];
@@ -887,11 +957,11 @@
         const page = await A("GET", `/reports?kind=${encodeURIComponent(chipValue("[data-report-kind]"))}&status=${encodeURIComponent(chipValue("[data-report-status]"))}&q=${encodeURIComponent(reportSearch.value.trim())}&offset=${reportRows.length}`);
         reportRows = reportRows.concat(page.reports);
         $("[data-more-reports]", root).hidden = !page.more;
-        table.innerHTML = head("admin.time", "admin.reportKind", "admin.summary", "admin.appVersion", "admin.machine", "field.email", "admin.size", "order.status") + (reportRows.length ? reportRows.map((r) =>
+        table.innerHTML = head("admin.time", "admin.reportKind", "admin.summary", "admin.appVersion", "admin.machine", "admin.contact", "admin.size", "order.status") + (reportRows.length ? reportRows.map((r) =>
           `<tr class="click" data-report="${esc(r.id)}"><td class="nowrap">${esc(time(r.created))}</td><td>${reportKind(r.kind)}</td>
            <td class="clip" title="${esc(r.summary)}">${esc(r.summary || "—")}</td><td class="mono">${esc(r.app_version || "—")}</td>
            <td class="muted">${esc([macModel(r.model), r.os].filter(Boolean).join(" · ") || "—")}</td>
-           <td>${r.email ? `<button class="link-btn" data-open="${esc(r.email)}">${esc(r.email)}</button>` : `<span class="muted">${esc(T("admin.anonymous"))}</span>`}</td>
+           <td>${r.contact || r.email ? `${r.email ? `<button class="link-btn" data-open="${esc(r.email)}">${esc(r.contact || r.email)}</button>` : esc(r.contact)}` : `<span class="muted">${esc(T("admin.anonymous"))}</span>`}</td>
            <td class="nowrap muted">${esc(size(r.file_size))}</td><td>${reportStatus(r.status)}</td></tr>`).join("") : empty(8));
         wireCommon(table);
         $$("[data-report]", table).forEach((tr) => (tr.onclick = (e) => { if (e.target.closest("[data-open]")) return; openReport(tr.dataset.report); }));
@@ -906,7 +976,8 @@
         <div class="drawer-summary">${reportKind(r.kind)} ${reportStatus(r.status)}<span>${esc(time(r.created))}</span></div>
         <dl class="kv compact">
           <dt>${esc(T("admin.summary"))}</dt><dd>${esc(r.summary || "—")}</dd>
-          <dt>${esc(T("field.email"))}</dt><dd>${r.email ? `<button class="link-btn" data-open="${esc(r.email)}">${esc(r.email)}</button>` : esc(T("admin.anonymous"))}</dd>
+          <dt>${esc(T("admin.contact"))}</dt><dd>${r.contact ? `<a href="mailto:${esc(r.contact)}">${esc(r.contact)}</a>` : esc(T("admin.noContact"))}</dd>
+          <dt>${esc(T("admin.account"))}</dt><dd>${r.email ? `<button class="link-btn" data-open="${esc(r.email)}">${esc(r.email)}</button>` : esc(T("admin.anonymous"))}</dd>
           <dt>${esc(T("admin.appVersion"))}</dt><dd class="mono">${esc([r.app_version, r.core_version && `core ${r.core_version}`].filter(Boolean).join(" · ") || "—")}</dd>
           <dt>${esc(T("admin.machine"))}</dt><dd>${esc([macModel(r.model), r.os].filter(Boolean).join(" · ") || "—")}</dd>
           <dt>${esc(T("admin.deviceName"))}</dt><dd class="mono">${esc(r.device_id || "—")}</dd>
@@ -916,6 +987,12 @@
         ${r.file_size ? `<div class="row-actions"><button class="btn btn-secondary" type="button" data-download>${esc(T("admin.download"))}</button></div>` : ""}
         ${r.preview ? `<h3 class="sub">${esc(T("admin.preview"))}${r.preview_truncated ? ` <small class="muted">${esc(T("admin.truncated"))}</small>` : ""}</h3><pre class="log">${esc(r.preview)}</pre>`
           : r.file_size ? `<p class="muted">${esc(T("admin.noPreview"))}</p>` : ""}
+        <h3 class="sub">${esc(T("admin.replies"))}</h3>
+        <ul class="history">${(r.replies || []).map((x) => `<li><span class="when">${esc(time(x.at))}</span><b>${esc(T("admin.replyTo", { e: x.sent_to }))}</b><span class="muted">${esc(x.admin)}</span><p class="quote">${esc(x.message)}</p></li>`).join("") || `<li class="muted">${esc(T("admin.noReplies"))}</li>`}</ul>
+        ${r.contact || r.email ? `<form class="reply-form" data-reply-form>
+          <textarea name="message" rows="4" maxlength="5000" required placeholder="${esc(T("admin.replyPlaceholder", { e: r.contact || r.email }))}"></textarea>
+          <div class="row-actions"><label class="check"><input type="checkbox" name="resolve" checked> ${esc(T("admin.replyResolve"))}</label><button class="btn btn-primary" type="submit">${esc(T("admin.sendReply"))}</button></div>
+        </form>` : `<p class="muted">${esc(T("admin.noContactText"))}</p>`}
         <h3 class="sub">${esc(T("admin.triage"))}</h3>
         <form class="detail-form" data-report-form>
           <label>${esc(T("order.status"))}<select name="status">${["open", "resolved", "ignored"].map((st) => `<option value="${st}"${r.status === st ? " selected" : ""}>${esc(label("report.", st))}</option>`).join("")}</select></label>
@@ -940,6 +1017,17 @@
           } catch (err) { fail(err); }
         });
       };
+      const reply = $("[data-reply-form]", box);
+      if (reply) reply.onsubmit = async (e) => {
+        e.preventDefault();
+        const f = new FormData(reply);
+        await busy(e.submitter, async () => {
+          try {
+            const res = await A("POST", `/reports/${encodeURIComponent(id)}/reply`, { message: f.get("message"), status: f.get("resolve") ? "resolved" : undefined });
+            ok(T("admin.replySent", { e: res.sent_to })); await openReport(id); loadReports();
+          } catch (err) { fail(err); }
+        });
+      };
       $("[data-report-form]", box).onsubmit = async (e) => {
         e.preventDefault();
         try { await A("POST", `/reports/${encodeURIComponent(id)}`, Object.fromEntries(new FormData(e.target))); ok(T("admin.reportSaved")); await openReport(id); loadReports(); loadOverview(); } catch (err) { fail(err); }
@@ -959,7 +1047,7 @@
     $("[data-export]", root).onclick = async (e) => {
       await busy(e.target, async () => {
         try {
-          const res = await fetch(`${API_BASE}/v1/admin/orders.csv?status=${encodeURIComponent(chipValue("[data-order-chips]"))}&q=${encodeURIComponent(orderSearch.value.trim())}`,
+          const res = await fetch(`${API_BASE}/v1/admin/orders.csv?${orderQuery()}`,
             { headers: { Authorization: `Bearer ${tok()}` }, credentials: "include" });
           if (!res.ok) throw new Error(T("err.server"));
           const a = document.createElement("a");
@@ -970,36 +1058,101 @@
         } catch (err) { fail(err); }
       });
     };
+    const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    /** Fills the date inputs for a preset: this month, last month, this year or all time. */
+    function setPeriod(v) {
+      const now = new Date(), y = now.getFullYear(), m = now.getMonth();
+      const [from, to] = v === "month" ? [new Date(y, m, 1), new Date(y, m + 1, 0)] : v === "last" ? [new Date(y, m - 1, 1), new Date(y, m, 0)]
+        : v === "year" ? [new Date(y, 0, 1), new Date(y, 11, 31)] : [null, null];
+      $("[data-order-from]", root).value = from ? ymd(from) : "";
+      $("[data-order-to]", root).value = to ? ymd(to) : "";
+    }
+    for (const sel of ["[data-order-from]", "[data-order-to]", "[data-order-plan]"]) $(sel, root).onchange = () => {
+      if (sel !== "[data-order-plan]") $$("[data-order-period] .chip", root).forEach((c) => c.setAttribute("aria-pressed", "false"));
+      loadOrders();
+    };
+    const orderQuery = () => new URLSearchParams({ status: chipValue("[data-order-chips]"), q: orderSearch.value.trim(), plan: $("[data-order-plan]", root).value,
+      from: $("[data-order-from]", root).value, to: $("[data-order-to]", root).value }).toString();
+    const modeBadge = (o) => o.mode === "upgrade" ? ` <span class="badge">${esc(T("admin.modeUpgrade"))}</span>` : "";
     async function loadOrders(append = false) {
       const table = $("[data-orders]", root);
       if (!append) orderRows = [];
       try {
-        const { orders, more } = await A("GET", `/orders?status=${encodeURIComponent(chipValue("[data-order-chips]"))}&q=${encodeURIComponent(orderSearch.value.trim())}&offset=${orderRows.length}`);
+        const { orders, more, totals } = await A("GET", `/orders/find?${orderQuery()}&offset=${orderRows.length}`);
         orderRows = orderRows.concat(orders);
         $("[data-more-orders]", root).hidden = !more;
+        const t = (k, v, cls = "") => `<div class="total-item ${cls}"><small>${esc(T("admin.tot." + k))}</small><b>${esc(v)}</b></div>`;
+        $("[data-order-totals]", root).innerHTML = t("count", num(totals.count)) + t("paid", `${money(totals.paid_amount)} · ${num(totals.paid)}`, "ok")
+          + t("pending", `${money(totals.pending_amount)} · ${num(totals.pending)}`, totals.pending ? "warn" : "") + t("refunded", `${money(totals.refunded_amount)} · ${num(totals.refunded)}`)
+          + t("canceled", num(totals.canceled)) + t("net", money(totals.paid_amount));
         table.innerHTML = head("order.id", "field.email", "order.plan", "order.amount", "order.created", "order.status", "order.method", "") + (orderRows.length ? orderRows.map((o) =>
-          `<tr><td><button class="mono link-btn" data-copy="${esc(o.id)}" title="${esc(T("admin.copy"))}">${esc(o.id)}</button></td>
+          `<tr class="click" data-order="${esc(o.id)}"><td><button class="mono link-btn" data-copy="${esc(o.id)}" title="${esc(T("admin.copy"))}">${esc(o.id)}</button></td>
            <td><button class="link-btn" data-open="${esc(o.email)}">${esc(o.email)}</button></td>
-           <td>${esc(planLabel(o.plan, o.seats))}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td>
+           <td>${esc(planLabel(o.plan, o.seats))}${modeBadge(o)}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td>
            <td class="muted">${esc([o.method, o.note].filter(Boolean).join(" · "))}</td>
            <td class="actions">${o.status === "pending" ? `<button class="btn btn-primary" data-paid="${esc(o.id)}">${esc(T("admin.markPaid"))}</button>`
              : o.status === "paid" ? `<button class="btn btn-secondary" data-refund="${esc(o.id)}">${esc(T("admin.refund"))}</button>` : ""}</td></tr>`).join("") : empty(8));
         wireCommon(table);
-        $$("[data-paid]", table).forEach((b) => (b.onclick = async () => {
-          const order = orderRows.find((o) => o.id === b.dataset.paid);
+        $$("[data-order]", table).forEach((tr) => (tr.onclick = (e) => { if (e.target.closest("button")) return; openOrder(tr.dataset.order); }));
+        wireOrderActions(table);
+      } catch (err) { fail(err); }
+    }
+    const afterOrder = async (id) => { await loadOrders(); refreshStats().catch(() => {}); if (drawer.classList.contains("open") && $("[data-drawer-title]", drawer).textContent === id) openOrder(id); };
+    function wireOrderActions(scope) {
+        $$("[data-paid]", scope).forEach((b) => (b.onclick = async () => {
+          const order = orderRows.find((o) => o.id === b.dataset.paid) || { id: b.dataset.paid, amount: Number(b.dataset.amount), email: b.dataset.email };
           const r = await ask({ title: T("admin.markPaid"), text: T("admin.paidText", { id: order.id, amount: money(order.amount), e: order.email }), ok: T("admin.markPaid"),
             fields: [{ name: "method", label: T("order.method"), options: [["alipay", T("pay.alipay")], ["wechat", T("pay.wechat")], ["bank", T("pay.bank")], ["other", T("pay.other")]] },
                      { name: "note", label: T("admin.note"), placeholder: T("admin.notePlaceholder") }] });
           if (!r) return;
-          await busy(b, async () => { try { await A("POST", `/orders/${encodeURIComponent(order.id)}/paid`, r); ok(T("admin.paidDone", { id: order.id })); await loadOrders(); refreshStats(); } catch (err) { fail(err); } });
+          await busy(b, async () => { try { await A("POST", `/orders/${encodeURIComponent(order.id)}/paid`, r); ok(T("admin.paidDone", { id: order.id })); await afterOrder(order.id); } catch (err) { fail(err); } });
         }));
-        $$("[data-refund]", table).forEach((b) => (b.onclick = async () => {
+        $$("[data-refund]", scope).forEach((b) => (b.onclick = async () => {
           const r = await ask({ title: T("admin.refund"), text: T("admin.refundConfirm", { id: b.dataset.refund }), ok: T("admin.refund"), danger: true,
             fields: [{ name: "note", label: T("admin.note"), placeholder: T("admin.refundReason") }] });
           if (!r) return;
-          await busy(b, async () => { try { await A("POST", `/orders/${encodeURIComponent(b.dataset.refund)}/refund`, r); ok(T("admin.refundDone")); await loadOrders(); refreshStats(); } catch (err) { fail(err); } });
+          await busy(b, async () => { try { await A("POST", `/orders/${encodeURIComponent(b.dataset.refund)}/refund`, r); ok(T("admin.refundDone")); await afterOrder(b.dataset.refund); } catch (err) { fail(err); } });
         }));
-      } catch (err) { fail(err); }
+        $$("[data-cancel]", scope).forEach((b) => (b.onclick = async () => {
+          const r = await ask({ title: T("admin.cancelOrder"), text: T("admin.cancelConfirm", { id: b.dataset.cancel }), ok: T("admin.cancelOrder"), danger: true,
+            fields: [{ name: "note", label: T("admin.note"), placeholder: T("admin.cancelReason") }] });
+          if (!r) return;
+          await busy(b, async () => { try { await A("POST", `/orders/${encodeURIComponent(b.dataset.cancel)}/cancel`, r); ok(T("admin.canceled")); await afterOrder(b.dataset.cancel); } catch (err) { fail(err); } });
+        }));
+    }
+    const licSummary = (l) => !l ? "—" : [l.lifetime_seats ? T("admin.lifetimeSeats", { n: l.lifetime_seats }) : "", l.term && l.term.seats ? `${T(l.term.kind === "trial" ? "lic.trial" : "price.yearly")} ${T("lic.seatsPlan", { n: l.term.seats })} · ${date(l.term.expires)}` : ""].filter(Boolean).join(" + ") || "—";
+    async function openOrder(id) {
+      const box = $("[data-detail]", drawer);
+      let d;
+      try { d = await A("GET", `/orders/${encodeURIComponent(id)}/detail`); } catch (err) { return fail(err); }
+      const o = d.order;
+      $("[data-drawer-title]", drawer).textContent = o.id;
+      box.innerHTML = `
+        <div class="drawer-summary">${orderStatus(o.status)}${modeBadge(o)}<span>${esc(planLabel(o.plan, o.seats))} · <b>${money(o.amount)}</b></span></div>
+        <dl class="kv compact">
+          <dt>${esc(T("field.email"))}</dt><dd><button class="link-btn" data-open="${esc(o.email)}">${esc(o.email)}</button></dd>
+          <dt>${esc(T("order.created"))}</dt><dd>${esc(time(o.created))}</dd>
+          <dt>${esc(T("admin.paidAt"))}</dt><dd>${esc(o.paid_at ? time(o.paid_at) : "—")}</dd>
+          <dt>${esc(T("admin.mode"))}</dt><dd>${esc(T(o.mode === "upgrade" ? "admin.modeUpgradeText" : "admin.modeAddText"))}</dd>
+          <dt>${esc(T("admin.licenseNow"))}</dt><dd>${esc(licSummary(d.license))}</dd>
+          ${d.replaced ? `<dt>${esc(T("admin.licenseBefore"))}</dt><dd>${esc(licSummary({ lifetime_seats: d.replaced.lifetime_seats, term: d.replaced.seats ? d.replaced : null }))}</dd>` : ""}
+        </dl>
+        <div class="row-actions">${o.status === "pending" ? `<button class="btn btn-primary" data-paid="${esc(o.id)}" data-amount="${o.amount}" data-email="${esc(o.email)}">${esc(T("admin.markPaid"))}</button><button class="btn btn-secondary" data-cancel="${esc(o.id)}">${esc(T("admin.cancelOrder"))}</button>`
+          : o.status === "paid" ? `<button class="btn btn-secondary" data-refund="${esc(o.id)}">${esc(T("admin.refund"))}</button>` : ""}</div>
+        <h3 class="sub">${esc(T("admin.orderNote"))}</h3>
+        <form class="detail-form" data-order-note>
+          <label>${esc(T("order.method"))}<select name="method">${["", "alipay", "wechat", "bank", "other"].map((m) => `<option value="${m}"${(o.method || "") === m ? " selected" : ""}>${esc(m ? T("pay." + m) : "—")}</option>`).join("")}</select></label>
+          <label class="grow">${esc(T("admin.note"))}<input name="note" maxlength="500" value="${esc(o.note || "")}"></label>
+          <button class="btn btn-primary" type="submit">${esc(T("admin.save"))}</button>
+        </form>
+        <h3 class="sub">${esc(T("admin.history"))}</h3>
+        <ul class="history">${d.history.map((e) => `<li><span class="when">${esc(time(e.at))}</span><b>${esc(label("audit.", e.action))}</b><span class="muted">${esc([e.detail, e.admin].filter(Boolean).join(" · "))}</span></li>`).join("") || `<li class="muted">${esc(T("admin.noHistory"))}</li>`}</ul>`;
+      drawer.classList.add("open"); drawer.setAttribute("aria-hidden", "false"); scrim.hidden = false; drawer.focus();
+      wireCommon(box); wireOrderActions(box);
+      $("[data-order-note]", box).onsubmit = async (e) => {
+        e.preventDefault();
+        try { await A("POST", `/orders/${encodeURIComponent(id)}/note`, Object.fromEntries(new FormData(e.target))); ok(T("admin.saved")); await openOrder(id); loadOrders(); } catch (err) { fail(err); }
+      };
     }
 
     // ----- accounts -----
@@ -1047,7 +1200,7 @@
       let a;
       try { a = await A("GET", "/accounts/" + encodeURIComponent(email)); } catch (err) { return fail(err); }
       const l = a.license;
-      const exp = new Date(l.expires);
+      const exp = new Date(l.term ? l.term.expires : Date.now());
       const ymd = new Date(exp.getTime() - exp.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
       const info = licenseText(l, date);
       $("[data-drawer-title]", drawer).textContent = a.email;
@@ -1070,8 +1223,9 @@
         <h3 class="sub">${esc(T("admin.license"))}</h3>
         <form class="detail-form" data-lic-form>
           <label>${esc(T("admin.kind"))}<select name="kind"><option value="trial"${l.kind === "trial" ? " selected" : ""}>${esc(T("lic.trial"))}</option><option value="paid"${l.kind === "paid" ? " selected" : ""}>${esc(T("lic.paid"))}</option></select></label>
-          <label>${esc(T("admin.seats"))}<input name="seats" type="number" min="1" max="20" value="${esc(l.seats)}" style="width:72px"></label>
+          <label>${esc(T("admin.termSeats"))}<input name="seats" type="number" min="0" max="20" value="${esc(l.term ? l.term.seats : 0)}" style="width:72px"></label>
           <label>${esc(T("admin.expires"))}<input name="expires" type="date" value="${esc(ymd)}"></label>
+          <label>${esc(T("admin.lifetimeSeatsField"))}<input name="lifetime_seats" type="number" min="0" max="50" value="${esc(l.lifetime_seats || 0)}" style="width:72px"></label>
           <button class="btn btn-primary" type="submit">${esc(T("admin.save"))}</button>
         </form>
         <div class="row-actions">
@@ -1113,20 +1267,22 @@
       form.onsubmit = (e) => {
         e.preventDefault();
         const f = new FormData(form);
-        save({ kind: f.get("kind"), seats: Number(f.get("seats")), expires: Math.floor(new Date(f.get("expires") + "T23:59:59").getTime() / 1000) });
+        save({ kind: f.get("kind"), seats: Number(f.get("seats")), expires: Math.floor(new Date(f.get("expires") + "T23:59:59").getTime() / 1000), lifetime_seats: Number(f.get("lifetime_seats")) });
       };
       $$("[data-plus]", box).forEach((b) => (b.onclick = () => {
-        const base = Math.max(Date.now(), new Date(l.expires).getTime());
+        const base = Math.max(Date.now(), l.term ? new Date(l.term.expires).getTime() : 0);
         const days = Number(b.dataset.plus);
-        save({ kind: days >= 365 ? "paid" : l.kind, seats: Number(new FormData(form).get("seats")), expires: Math.floor(base / 1000) + days * 86400 });
+        save({ kind: days >= 365 ? "paid" : (l.term?.kind || "trial"), seats: Math.max(1, Number(new FormData(form).get("seats"))), expires: Math.floor(base / 1000) + days * 86400 });
       }));
       $("[data-lifetime]", box).onclick = async () => {
         if (!await ask({ title: T("admin.makeLifetime"), text: T("admin.makeLifetimeText", { e: email }), ok: T("admin.makeLifetime") })) return;
-        save({ kind: "paid", seats: Number(new FormData(form).get("seats")), expires: 4102444800 });
+        const f = new FormData(form);
+        save({ kind: "paid", seats: 0, expires: 0, lifetime_seats: Math.max(1, Number(f.get("lifetime_seats")) + Number(f.get("seats"))) });
       };
       $("[data-record]", box).onclick = async () => {
         const r = await ask({ title: T("admin.record"), text: T("admin.recordConfirm", { e: email }), ok: T("admin.recordButton"),
           fields: [{ name: "plan", label: T("admin.planType"), options: [["year", T("price.yearly")], ["lifetime", T("price.lifetime")]] },
+                   { name: "mode", label: T("admin.mode"), options: [["add", T("admin.modeAddText")], ["upgrade", T("admin.modeUpgradeText")]] },
                    { name: "seats", label: T("order.plan"), options: [1, 2, 3].map((n) => [String(n), `${T("lic.seatsPlan", { n })} · ${money(PRICES.year[n])} / ${money(PRICES.lifetime[n])}`]) },
                    { name: "method", label: T("order.method"), options: [["bank", T("pay.bank")], ["alipay", T("pay.alipay")], ["wechat", T("pay.wechat")], ["other", T("pay.other")]] },
                    { name: "note", label: T("admin.note"), placeholder: T("admin.notePlaceholder") }] });
@@ -1169,7 +1325,7 @@
       const field = pane && $("input[type=search]", pane);
       if (field) { e.preventDefault(); field.focus(); field.select(); }
     });
-    loadOverview();
+    go(loaders[location.hash.slice(1)] ? location.hash.slice(1) : "overview");
     // Keep the numbers fresh while the console is open.
     setInterval(() => { if (!document.hidden) refreshStats().catch(() => {}); }, 60000);
   }
