@@ -56,6 +56,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/orders", get(orders).post(create_order))
         .route("/v1/orders/options", get(order_options))
         .route("/v1/orders/{id}/cancel", post(cancel_order))
+        .route("/v1/orders/{id}", axum::routing::delete(remove_order))
 }
 
 fn status(license: &License, now: i64) -> &'static str {
@@ -187,7 +188,9 @@ pub(crate) fn orders_json(orders: &[crate::store::Order]) -> Vec<Value> {
 async fn orders(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
     let lang = lang(&headers);
     let (_, account) = s.signed_in(&headers, lang)?;
-    let orders = s.store.orders_for(account.id).map_err(|e| ApiError::internal(lang, e))?;
+    let hidden = s.store.hidden_orders(account.id).map_err(|e| ApiError::internal(lang, e))?;
+    let orders: Vec<_> = s.store.orders_for(account.id).map_err(|e| ApiError::internal(lang, e))?
+        .into_iter().filter(|o| !hidden.contains(&o.id)).collect();
     Ok(Json(json!({ "orders": orders_json(&orders), "payment_note": s.config.payment_note })).into_response())
 }
 
@@ -242,6 +245,22 @@ async fn cancel_order(State(s): State<AppState>, headers: HeaderMap, Path(id): P
     if !s.store.update_order(&id, "pending", "canceled", None, &order.method, &order.note).map_err(|e| ApiError::internal(lang, e))? {
         return Err(ApiError::new(StatusCode::CONFLICT, "order_state", lang));
     }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Removes an order from the account's own list. An unpaid one is canceled first; paid and
+/// refunded ones stay on record for the admin, since the license and the books rest on them.
+async fn remove_order(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> ApiResult {
+    let lang = lang(&headers);
+    let (_, account) = s.signed_in(&headers, lang)?;
+    let e = |err| ApiError::internal(lang, err);
+    let (order, _) = s.store.order(&id).map_err(e)?
+        .filter(|(_, owner)| *owner == account.id)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", lang))?;
+    if order.status == "pending" {
+        s.store.update_order(&id, "pending", "canceled", None, &order.method, &order.note).map_err(e)?;
+    }
+    s.store.hide_order(&id).map_err(e)?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

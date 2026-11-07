@@ -165,6 +165,10 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE orders ADD COLUMN mode TEXT NOT NULL DEFAULT 'add';
     "#,
+    // 9: users can remove orders from their own list; the record stays for the books.
+    r#"
+    ALTER TABLE orders ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];
 
 #[derive(Debug, Clone)]
@@ -614,6 +618,19 @@ impl Store {
     }
 
     /// Changes how an order was paid and its note, whatever its status.
+    /// Orders the account removed from its own list.
+    pub fn hidden_orders(&self, account_id: i64) -> Result<std::collections::HashSet<String>> {
+        let db = self.db();
+        let mut stmt = db.prepare("SELECT id FROM orders WHERE account_id = ?1 AND hidden = 1")?;
+        let rows = stmt.query_map([account_id], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn hide_order(&self, id: &str) -> Result<()> {
+        self.db().execute("UPDATE orders SET hidden = 1 WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     pub fn set_order_note(&self, id: &str, method: &str, note: &str) -> Result<bool> {
         Ok(self.db().execute("UPDATE orders SET method = ?2, note = ?3 WHERE id = ?1", params![id, method, note])? == 1)
     }
