@@ -946,3 +946,52 @@ async fn back_office_orders_periods_and_replies() {
     assert_eq!(get(&s, &format!("/v1/admin/reports/{mine}"), &admin).await.json["contact"], "bo@example.com");
     assert_eq!(get(&s, "/v1/admin/audit", &admin).await.json["entries"].as_array().unwrap().iter().filter(|e| e["action"] == "report.reply" || e["action"] == "order.cancel" || e["action"] == "order.note").count(), 3);
 }
+
+#[tokio::test]
+async fn batch_actions_check_each_row() {
+    let s = service();
+    let key = sign_up(&s, "many@example.com").await;
+    let user = sign_in(&s, "many@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    let other_key = sign_up(&s, "other@example.com").await;
+    let admin_key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
+    let order = |seats: i64| { let (s, user) = (s.clone(), user.clone()); async move {
+        call(&s, "POST", "/v1/orders", Some(json!({ "plan": "year", "seats": seats })), Some(&user), "en").await.json["order"]["id"].as_str().unwrap().to_string()
+    } };
+    let (a, b, paid) = (order(1).await, order(2).await, order(3).await);
+    call(&s, "POST", &format!("/v1/admin/orders/{paid}/paid"), Some(json!({ "method": "bank" })), Some(&admin), "en").await;
+    let batch = |body: Value| { let (s, admin) = (s.clone(), admin.clone()); async move { call(&s, "POST", "/v1/admin/batch", Some(body), Some(&admin), "en").await } };
+
+    // Cancel goes through for pending orders only; the paid one is skipped with a reason.
+    let r = batch(json!({ "kind": "orders", "action": "cancel", "ids": [a, paid], "note": "bulk" })).await.json;
+    assert_eq!((r["done"].as_i64(), r["skipped"][0]["reason"].as_str()), (Some(1), Some("order_state")));
+    // Delete removes anything but paid orders, which must be refunded first.
+    let r = batch(json!({ "kind": "orders", "action": "delete", "ids": [a, b, paid, "SL-nope"] })).await.json;
+    assert_eq!(r["done"], 2);
+    let reasons: Vec<&str> = r["skipped"].as_array().unwrap().iter().map(|x| x["reason"].as_str().unwrap()).collect();
+    assert_eq!(reasons, ["order_paid", "not_found"]);
+    assert_eq!(get(&s, "/v1/admin/orders/find?status=", &admin).await.json["totals"]["count"], 1);
+
+    // Reports: resolve several, then delete them.
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let (_, body, _) = call_raw(&s, "POST", "/v1/reports?kind=diagnostics&summary=x", b"log".to_vec(), None, &[]).await;
+        ids.push(serde_json::from_slice::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string());
+    }
+    assert_eq!(batch(json!({ "kind": "reports", "action": "resolve", "ids": ids })).await.json["done"], 2);
+    assert_eq!(get(&s, "/v1/admin/reports?status=resolved", &admin).await.json["reports"].as_array().unwrap().len(), 2);
+    assert_eq!(batch(json!({ "kind": "reports", "action": "delete", "ids": ids })).await.json["done"], 2);
+
+    // Accounts: never the admin's own; disabled accounts can't sign in; delete removes them.
+    let r = batch(json!({ "kind": "accounts", "action": "disable", "ids": ["other@example.com", "admin@example.com"] })).await.json;
+    assert_eq!((r["done"].as_i64(), r["skipped"][0]["reason"].as_str()), (Some(1), Some("admin_account")));
+    assert_ne!(sign_in(&s, "other@example.com", &other_key).await.status, StatusCode::OK);
+    assert_eq!(batch(json!({ "kind": "accounts", "action": "delete", "ids": ["other@example.com"] })).await.json["done"], 1);
+    assert_eq!(get(&s, "/v1/admin/accounts/other@example.com", &admin).await.status, StatusCode::NOT_FOUND);
+
+    // Unknown kinds or actions, and empty lists, are refused outright.
+    assert_eq!(batch(json!({ "kind": "orders", "action": "paid", "ids": ["x"] })).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(batch(json!({ "kind": "orders", "action": "delete", "ids": [] })).await.status, StatusCode::BAD_REQUEST);
+    let audit = get(&s, "/v1/admin/audit?q=order.delete", &admin).await.json;
+    assert_eq!(audit["entries"].as_array().unwrap().len(), 2);
+}

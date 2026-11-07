@@ -30,6 +30,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/admin/orders/{id}/note", post(order_note))
         .route("/v1/admin/summary", get(summary))
         .route("/v1/admin/reports/{id}/reply", post(reply))
+        .route("/v1/admin/batch", post(batch))
 }
 
 fn admin(s: &Service, headers: &HeaderMap, lang: Lang) -> Result<String, ApiError> {
@@ -289,4 +290,90 @@ mod tests {
         assert_eq!(period_labels("month", 3, now), ["2027-01", "2026-12", "2026-11"]);
         assert_eq!(period_labels("year", 2, now), ["2027", "2026"]);
     }
+}
+
+// ---------------------------------------------------------------- batch actions
+
+#[derive(Deserialize)]
+struct BatchBody {
+    /// `orders`, `reports`, `accounts` or `devices`.
+    kind: String,
+    action: String,
+    /// Order or report ids, account emails, or `email|device-id` for devices.
+    ids: Vec<String>,
+    #[serde(default)] note: String,
+}
+
+/// One action over many rows. Each row is checked on its own: the ones that can't take the
+/// action are skipped with a reason, and the rest go ahead. Every change is audited.
+///
+/// - orders: `cancel` (pending), `delete` (anything but paid: refund a paid order first, so
+///   revenue keeps its record)
+/// - reports: `open`, `resolve`, `ignore`, `delete`
+/// - accounts: `disable`, `enable`, `end_sessions`, `delete` (never an admin account)
+/// - devices: `remove`
+async fn batch(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult {
+    let lang = lang(&headers);
+    let me = admin(&s, &headers, lang)?;
+    let req: BatchBody = parse(&body, lang)?;
+    if req.ids.is_empty() || req.ids.len() > 200 {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", lang));
+    }
+    let e = |err| ApiError::internal(lang, err);
+    let now = crate::now();
+    let note: String = req.note.chars().take(200).collect();
+    let mut done = 0;
+    let mut skipped: Vec<Value> = Vec::new();
+    let mut skip = |id: &str, reason: &str| skipped.push(json!({ "id": id, "reason": reason }));
+    for id in req.ids.iter().map(|i| i.trim()).filter(|i| !i.is_empty()) {
+        match (req.kind.as_str(), req.action.as_str()) {
+            ("orders", action @ ("cancel" | "delete")) => {
+                let Some((order, _)) = s.store.order(id).map_err(e)? else { skip(id, "not_found"); continue };
+                if action == "cancel" {
+                    let note = if note.is_empty() { order.note.clone() } else { note.clone() };
+                    if order.status != "pending" || !s.store.update_order(id, "pending", "canceled", None, &order.method, &note).map_err(e)? {
+                        skip(id, "order_state"); continue;
+                    }
+                    s.store.audit(&me, "order.cancel", &order.email, &format!("{id} {note}"), now).map_err(e)?;
+                } else {
+                    if order.status == "paid" { skip(id, "order_paid"); continue; }
+                    s.store.db().execute("DELETE FROM orders WHERE id = ?1 AND status != 'paid'", [id]).map_err(|err| ApiError::internal(lang, err))?;
+                    s.store.audit(&me, "order.delete", &order.email, &format!("{id} {} {}", order.status, order.amount), now).map_err(e)?;
+                }
+            }
+            ("reports", action @ ("open" | "resolve" | "ignore" | "delete")) => {
+                let found = if action == "delete" {
+                    s.store.delete_report(id).map_err(e)?
+                } else {
+                    let status = match action { "resolve" => "resolved", "ignore" => "ignored", _ => "open" };
+                    s.store.db().execute("UPDATE reports SET status = ?2 WHERE id = ?1", params![id, status]).map_err(|err| ApiError::internal(lang, err))? > 0
+                };
+                if !found { skip(id, "not_found"); continue; }
+                s.store.audit(&me, if action == "delete" { "report.delete" } else { "report.update" }, id, action, now).map_err(e)?;
+            }
+            ("accounts", action @ ("disable" | "enable" | "end_sessions" | "delete")) => {
+                let email = id.to_lowercase();
+                let Some(account) = s.store.account(&email).map_err(e)? else { skip(id, "not_found"); continue };
+                if account.email == me || (action != "end_sessions" && action != "enable" && s.config.admin_emails.contains(&account.email)) {
+                    skip(id, "admin_account"); continue;
+                }
+                match action {
+                    "disable" | "enable" => s.store.set_disabled(account.id, action == "disable").map_err(e)?,
+                    "end_sessions" => { s.store.end_sessions(account.id).map_err(e)?; }
+                    _ => s.store.delete_account(account.id, &account.email).map_err(e)?,
+                }
+                let audit = match action { "disable" => "account.disable", "enable" => "account.enable", "end_sessions" => "sessions.end", _ => "account.delete" };
+                s.store.audit(&me, audit, &account.email, &note, now).map_err(e)?;
+            }
+            ("devices", "remove") => {
+                let Some((email, device)) = id.split_once('|') else { skip(id, "bad_request"); continue };
+                let Some(account) = s.store.account(&email.to_lowercase()).map_err(e)? else { skip(id, "not_found"); continue };
+                if !s.store.delete_device(account.id, device).map_err(e)? { skip(id, "not_found"); continue; }
+                s.store.audit(&me, "device.remove", &account.email, device, now).map_err(e)?;
+            }
+            _ => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", lang)),
+        }
+        done += 1;
+    }
+    Ok(Json(json!({ "done": done, "skipped": skipped })).into_response())
 }

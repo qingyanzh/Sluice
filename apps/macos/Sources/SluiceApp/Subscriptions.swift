@@ -267,18 +267,22 @@ private struct SubscriptionCard: View {
                     .help(source.isLegacy ? "旧式订阅请在配置文本中修改" : "修改地址、过滤条件和更新间隔")
                 menu
             }
-            trafficTile(status)
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 12) { detailTiles(status) }.frame(minWidth: 540)
-                VStack(spacing: 12) { detailTiles(status) }
+            // Usage and the three facts read as one strip, so a card stays short and
+            // several subscriptions fit on screen.
+            HStack(alignment: .center, spacing: 0) {
+                trafficTile(status).padding(.trailing, 18)
+                detailTiles(status)
             }
+            .padding(.vertical, 14).padding(.leading, 16).padding(.trailing, 4)
+            .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             if let raw = status?.lastError {
                 let error = FriendlyError.explain(raw)
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(DS.fail)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(error.headline).font(DS.smallStrong)
-                        Text((error.hint ?? "") + (status?.nodeCount ?? 0 > 0 ? "；当前继续使用上次下载的节点" : ""))
+                        Text([error.hint.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "。.")) }, status?.nodeCount ?? 0 > 0 ? L("当前继续使用上次下载的节点") : nil]
+                            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: L("；")) + L("。"))
                             .font(DS.small).foregroundStyle(DS.ink2)
                     }
                     Spacer()
@@ -318,9 +322,12 @@ private struct SubscriptionCard: View {
     }
 
     @ViewBuilder private func detailTiles(_ status: SubscriptionStatus?) -> some View {
+        Divider().frame(height: 44)
         tile("到期时间", value: status?.expiryDate.map { $0.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits)) } ?? "未提供",
-             note: status?.expiryDate.map(daysLeft) ?? "服务商未提供到期信息", tone: expiryTone(status?.expiryDate))
+             note: status?.expiryDate.map(daysLeft) ?? "", tone: expiryTone(status?.expiryDate))
+        Divider().frame(height: 44)
         tile("节点", value: status.map { "\($0.nodeCount) 个" } ?? "—", note: source.filter.isEmpty ? "未设置过滤" : "按「\(source.filter)」过滤")
+        Divider().frame(height: 44)
         tile("自动更新", value: "每 \(humanInterval(source.intervalSeconds))", note: status?.lastFetchDate.map { "上次 \(SubscriptionFormat.relative($0))" } ?? "尚未下载")
     }
 
@@ -332,42 +339,42 @@ private struct SubscriptionCard: View {
     private func trafficTile(_ status: SubscriptionStatus?) -> some View {
         let fraction = status?.usedFraction
         let tone: Color = (fraction ?? 0) > 0.9 ? DS.fail : (fraction ?? 0) > 0.75 ? DS.warn : DS.accent
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("已用流量").font(DS.smallStrong).foregroundStyle(DS.ink2)
-                Spacer()
-                if let fraction { Text("\(Int((fraction * 100).rounded()))% 已用").font(DS.small.monospacedDigit()).foregroundStyle(tone) }
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("已用流量").font(DS.caption).foregroundStyle(DS.ink2)
+                Spacer(minLength: 8)
+                if let total = status?.total, total > 0, let used = status?.used {
+                    Text(used >= total ? "已用完" : "剩余 \(SubscriptionFormat.bytes(total - used))")
+                        .font(DS.caption.monospacedDigit()).foregroundStyle(used >= total ? DS.fail : DS.ink3).lineLimit(1)
+                }
+                if let fraction { Text("\(Int((fraction * 100).rounded()))%").font(DS.caption.monospacedDigit().weight(.semibold)).foregroundStyle(tone) }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(status?.used.map(SubscriptionFormat.bytes) ?? "未提供").font(DS.figure(22)).lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(status?.used.map(SubscriptionFormat.bytes) ?? "未提供").font(DS.heading.monospacedDigit()).lineLimit(1).fixedSize()
                 if let total = status?.total, total > 0 {
-                    Text("/ \(SubscriptionFormat.bytes(total))").font(DS.label.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
+                    Text("/ \(SubscriptionFormat.bytes(total))").font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-            }.padding(.vertical, 4)
-            ProgressView(value: fraction ?? 0).progressViewStyle(.linear).tint(tone).opacity(fraction == nil ? 0.3 : 1)
-            if let total = status?.total, total > 0, let used = status?.used {
-                Text(used >= total ? "本期流量已用完" : "剩余 \(SubscriptionFormat.bytes(total - used))")
-                    .font(DS.small).foregroundStyle(DS.ink2)
+            }
+            if let fraction {
+                ProgressView(value: fraction).progressViewStyle(.linear).tint(tone)
             } else {
-                Text("服务商未提供完整流量信息").font(DS.small).foregroundStyle(DS.ink2)
+                Text("服务商未提供流量信息").font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .wellSurface(DS.accentWash, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
+        .help(status?.total == nil ? "服务商未提供完整流量信息" : "")
     }
 
     private func tile(_ title: String, value: String, note: String, tone: Color = .primary) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(DS.small).foregroundStyle(DS.ink2)
-            Text(value).font(DS.heading.monospacedDigit()).foregroundStyle(tone).lineLimit(1).minimumScaleFactor(0.85)
-            Spacer(minLength: 0)
-            Text(note).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(DS.caption).foregroundStyle(DS.ink2)
+            Text(value).font(DS.labelStrong.monospacedDigit()).foregroundStyle(tone).lineLimit(1).minimumScaleFactor(0.85)
+            Text(note.isEmpty ? " " : note).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 98, alignment: .topLeading)
-        .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .help(note)
+        .padding(.horizontal, 14)
+        .frame(width: 116, alignment: .leading)
     }
 }
 

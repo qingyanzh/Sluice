@@ -596,3 +596,17 @@ p.quote { margin: 0 0 12px; padding: 8px 12px; border-left: 3px solid var(--acce
 .console .table td.clip { white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
 .totals { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .total-item { padding: 9px 12px; }
+
+/* ----- batch selection ----- */
+.table th.pick, .table td.pick { width: 34px; padding-right: 0; }
+.table .pick input { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; vertical-align: middle; }
+.table tr.picked td { background: var(--accent-wash); }
+.batchbar { position: sticky; top: 72px; z-index: 5; display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--stroke)); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+.batchbar b { font-size: 14px; }
+.batchbar .grow { flex: 1; }
+.batchbar .btn { padding: 7px 14px; font-size: 13.5px; }
+.console .table th, .console .table td { padding-left: 10px; padding-right: 10px; }
+.console .table td.actions { text-align: right; }
+.console .table td.actions .btn { padding: 5px 11px; font-size: 13px; }
+.console .table .mono { font-size: 12.5px; }

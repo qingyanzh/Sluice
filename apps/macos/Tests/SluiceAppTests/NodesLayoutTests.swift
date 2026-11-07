@@ -26,4 +26,38 @@ final class NodesLayoutTests: XCTestCase {
             XCTAssertLessThanOrEqual(CGFloat(image.width), width, "the page must fit \(width) pt")
         }
     }
+
+    /// Every page fits the narrowest window: offered 688 pt, none comes back wider.
+    @MainActor func testEveryPageFitsTheNarrowestWindow() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = root.appendingPathComponent("base.conf")
+        try "[General]\n[Proxy]\nHK = trojan, 1.2.3.4, 443, password=x\n[Proxy Group]\nProxy = select, HK, DIRECT\n[Rule]\nFINAL,Proxy\n".write(to: config, atomically: true, encoding: .utf8)
+        let suite = "PagesLayout.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(config.path, forKey: "configPath")
+        let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
+        let draft = ConfigDraft()
+        let pages: [(String, AnyView)] = [
+            ("activity", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil)))),
+            ("settings", AnyView(OverviewView())),
+            ("requests", AnyView(RequestsView())),
+            ("policy", AnyView(PolicyView(draft: draft))),
+            ("subscriptions", AnyView(SubscriptionsView())),
+            ("nodes", AnyView(NodesView(intent: .constant(nil)))),
+            ("rules", AnyView(RuleView(pane: .constant(.rule), draft: draft))),
+            ("logs", AnyView(LogsView())),
+            ("dns", AnyView(DNSView())),
+            ("profile", AnyView(ConfigView(draft: draft))),
+        ]
+        let width = 900 - DS.sidebarWidth
+        for (name, page) in pages {
+            let renderer = ImageRenderer(content: page.environmentObject(core).frame(height: 600))
+            renderer.proposedSize = ProposedViewSize(width: width, height: 600)
+            let image = try XCTUnwrap(renderer.cgImage, name)
+            XCTAssertLessThanOrEqual(CGFloat(image.width), width, "\(name) must fit \(width) pt")
+        }
+    }
 }

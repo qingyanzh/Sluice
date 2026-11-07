@@ -260,7 +260,7 @@ struct ActivityView: View {
 private struct DashboardRouteLayout: Layout {
     private func widths(_ width: CGFloat) -> [CGFloat] {
         let available = max(0, width - 2)
-        return [available * 0.25, 1, available * 0.5, 1, available * 0.25]
+        return [available / 3, 1, available / 3, 1, available / 3]
     }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 900
