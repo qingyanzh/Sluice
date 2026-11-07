@@ -40,9 +40,8 @@ struct OverviewView: View {
                     SettingsGroup(title: "代理服务") {
                         FeatureCard(icon: "server.rack", title: "HTTP & SOCKS5 代理",
                                     detail: "为其他应用提供本机 HTTP 和 SOCKS5 代理",
-                                    status: [core.summary.httpListen.map { "HTTP :\(SystemProxy.split($0).map { String($0.1) } ?? $0)" },
-                                         core.summary.socksListen.map { "SOCKS5 :\(SystemProxy.split($0).map { String($0.1) } ?? $0)" }]
-                                        .compactMap { $0 }.joined(separator: " · ").ifEmpty("已禁用"),
+                                    // The ports are on the copy buttons; the badge appears only when both are off.
+                                    status: core.summary.httpListen == nil && core.summary.socksListen == nil ? "已禁用" : "",
                                     statusOn: core.state == .running && (core.summary.httpListen != nil || core.summary.socksListen != nil),
                                     accessory: AnyView(copyAddressButtons))
                         FeatureCard(icon: "terminal", title: "控制 API",
@@ -110,12 +109,12 @@ extension OverviewView {
         HStack(spacing: 6) {
             if let listen = core.summary.httpListen, let (host, port) = SystemProxy.split(listen) {
                 Button { copyText("http://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(port)") } label: {
-                    Label("HTTP", systemImage: "doc.on.doc")
+                    Label("HTTP :\(port)", systemImage: "doc.on.doc").monospacedDigit()
                 }.glassButton().help("复制 HTTP 代理地址")
             }
             if let listen = core.summary.socksListen, let (host, port) = SystemProxy.split(listen) {
                 Button { copyText("socks5://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(port)") } label: {
-                    Label("SOCKS5", systemImage: "doc.on.doc")
+                    Label("SOCKS5 :\(port)", systemImage: "doc.on.doc").monospacedDigit()
                 }.glassButton().help("复制 SOCKS5 代理地址")
             }
         }
@@ -213,7 +212,7 @@ struct SettingsJumpBar: View {
                     }
                     .font(on ? DS.smallStrong : DS.small)
                     .foregroundStyle(on ? DS.accent : DS.ink2)
-                    .padding(.horizontal, labels ? 11 : 9).frame(height: 28)
+                    .padding(.horizontal, labels ? 8 : 9).frame(height: 28)
                     .background {
                         if on {
                             Capsule().fill(DS.accent.opacity(0.12))
@@ -253,10 +252,12 @@ struct FeatureCard: View {
     var body: some View {
         SettingsRow(icon: icon, title: title, detail: detail) {
             HStack(spacing: 12) {
-                StatusBadge(text: status, tone: statusTone ?? (statusOn ? DS.ok : .secondary))
-                    // Shrinks (and truncates) before the buttons beside it do, so narrow windows
-                    // never push the row's controls off the card.
-                    .frame(minWidth: 60, maxWidth: 210, alignment: .trailing).layoutPriority(-1).help(status)
+                if !status.isEmpty {
+                    StatusBadge(text: status, tone: statusTone ?? (statusOn ? DS.ok : .secondary))
+                        // Shrinks (and truncates) before the buttons beside it do, so narrow windows
+                        // never push the row's controls off the card.
+                        .frame(minWidth: 60, maxWidth: 210, alignment: .trailing).layoutPriority(-1).help(status)
+                }
                 if let accessory { accessory.fixedSize() }
                 if let isOn { Toggle(title, isOn: isOn).toggleStyle(.switch).labelsHidden().tint(DS.accent) }
             }

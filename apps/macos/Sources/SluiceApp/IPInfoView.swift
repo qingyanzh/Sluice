@@ -186,8 +186,11 @@ private struct IPAddressTile: View {
                 if loading { ProgressView().controlSize(.small) }
                 else if info != nil { Label(error == nil ? "已连接" : "上次结果", systemImage: error == nil ? "checkmark.circle.fill" : "clock").font(DS.caption).foregroundStyle(error == nil ? DS.ok : DS.ink3) }
                 if let ipv6Switch {
-                    Toggle("启用 IPv6", isOn: ipv6Switch).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(DS.accent)
-                        .disabled(switchingIPv6 || !canSwitchIPv6).help("允许 IPv6 解析和出站连接")
+                    HStack(spacing: 6) {
+                        Text("启用").font(DS.caption).foregroundStyle(DS.ink2)
+                        Toggle("启用 IPv6", isOn: ipv6Switch).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(DS.accent)
+                    }
+                    .disabled(switchingIPv6 || !canSwitchIPv6).help("允许 IPv6 解析和出站连接")
                 }
             }
             Text(info?.ip ?? (disabled ? L("已关闭") : loading ? L("正在检测…") : L("未检测到地址")))
@@ -206,6 +209,8 @@ private struct IPAddressTile: View {
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .padding(16)
+        // Side by side, both tiles take the taller one's height.
+        .frame(maxHeight: .infinity, alignment: .topLeading)
         .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.stroke.opacity(0.7), lineWidth: 1))
     }
 }

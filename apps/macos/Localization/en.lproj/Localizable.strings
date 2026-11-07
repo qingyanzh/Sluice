@@ -1395,3 +1395,11 @@
 "手动" = "Manual";
 "链路" = "Chains";
 "新建链路：把多个节点按顺序串联成一个节点" = "New chain: link several nodes, in order, into one";
+"启用" = "On";
+"服务商未提供" = "Not provided";
+"已用完" = "Used up";
+"服务商未提供流量信息" = "No usage data from the provider";
+"当前继续使用上次下载的节点" = "the nodes from the last download are still in use";
+"；" = "; ";
+"。" = ".";
+"未运行" = "Not running";

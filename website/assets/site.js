@@ -873,6 +873,78 @@
     }
     $("[data-refresh-overview]", root).onclick = () => { loadOverview(); refreshStats().catch(() => {}); };
 
+    // ----- selection and batch actions -----
+    const picked = { orders: new Set(), reports: new Set(), accounts: new Set(), devices: new Set() };
+    const reloadList = { orders: () => loadOrders(), reports: () => loadReports(), accounts: () => loadAccounts(), devices: () => loadDevices() };
+    /** What each list can do to several rows at once; `danger` ones ask first, `typed` ones need a word typed. */
+    const batchActions = {
+      orders: [["cancel", "admin.b.cancel"], ["delete", "admin.b.deleteOrders", "danger"]],
+      reports: [["resolve", "admin.b.resolve"], ["ignore", "admin.b.ignore"], ["open", "admin.b.reopen"], ["delete", "admin.b.deleteReports", "danger"]],
+      accounts: [["disable", "admin.b.disable"], ["enable", "admin.b.enable"], ["end_sessions", "admin.b.endSessions"], ["delete", "admin.b.deleteAccounts", "typed"]],
+      devices: [["remove", "admin.b.removeDevices", "danger"]],
+    };
+    const rowKey = (tr) => tr.dataset.key || tr.dataset.order || tr.dataset.report || tr.dataset.open;
+    /** Adds a checkbox column to a rendered list, remembering choices across reloads and pages. */
+    function addPicks(table, kind) {
+      const rows = $$("tr", table).filter((tr) => rowKey(tr));
+      const headRow = $("tr", table);
+      const cell = (tag, box) => { const c = document.createElement(tag); c.className = "pick"; c.append(box); return c; };
+      const box = (key) => { const b = document.createElement("input"); b.type = "checkbox"; if (key) { b.value = key; b.checked = picked[kind].has(key); } return b; };
+      const all = box();
+      all.setAttribute("aria-label", T("admin.b.all"));
+      headRow.prepend(cell("th", all));
+      $$("td.empty", table).forEach((td) => (td.colSpan += 1));
+      const paint = () => {
+        const n = rows.filter((tr) => picked[kind].has(rowKey(tr))).length;
+        all.checked = rows.length > 0 && n === rows.length; all.indeterminate = n > 0 && n < rows.length;
+        all.disabled = !rows.length;
+        paintBar(kind);
+      };
+      for (const tr of rows) {
+        const b = box(rowKey(tr));
+        const td = cell("td", b);
+        td.onclick = (e) => e.stopPropagation();
+        b.onchange = () => { b.checked ? picked[kind].add(b.value) : picked[kind].delete(b.value); tr.classList.toggle("picked", b.checked); paint(); };
+        tr.classList.toggle("picked", b.checked);
+        tr.prepend(td);
+      }
+      all.onchange = () => {
+        for (const tr of rows) { all.checked ? picked[kind].add(rowKey(tr)) : picked[kind].delete(rowKey(tr)); $(".pick input", tr).checked = all.checked; tr.classList.toggle("picked", all.checked); }
+        paint();
+      };
+      paint();
+    }
+    function paintBar(kind) {
+      const bar = $(`[data-bar="${kind}"]`, root);
+      const n = picked[kind].size;
+      bar.hidden = !n;
+      if (!n) return;
+      bar.innerHTML = `<b>${esc(T("admin.b.count", { n }))}</b><button class="link-btn" type="button" data-bar-clear>${esc(T("admin.b.clear"))}</button><span class="grow"></span>`
+        + batchActions[kind].map(([action, key, tone]) => `<button class="btn ${tone ? "btn-danger" : "btn-secondary"}" type="button" data-bar-action="${action}">${esc(T(key))}</button>`).join("");
+      $("[data-bar-clear]", bar).onclick = () => { picked[kind].clear(); reloadList[kind](); };
+      $$("[data-bar-action]", bar).forEach((b) => (b.onclick = () => runBatch(kind, b.dataset.barAction, b)));
+    }
+    async function runBatch(kind, action, button) {
+      const [, title, tone] = batchActions[kind].find(([a]) => a === action);
+      const ids = [...picked[kind]];
+      const word = T("admin.b.word");
+      const fields = tone === "typed" ? [{ name: "confirm", label: T("admin.b.typeToConfirm", { w: word }), placeholder: word }]
+        : kind === "orders" && action === "cancel" ? [{ name: "note", label: T("admin.note"), placeholder: T("admin.cancelReason") }] : [];
+      const r = await ask({ title: T(title), text: T(`admin.b.confirm.${kind}.${action}`, { n: ids.length }), ok: T(title), danger: !!tone, fields });
+      if (!r) return;
+      if (tone === "typed" && (r.confirm || "").trim() !== word) return fail(new Error(T("admin.b.notConfirmed", { w: word })));
+      await busy(button, async () => {
+        try {
+          const res = await A("POST", "/batch", { kind, action, ids, note: r.note || "" });
+          const why = [...new Set(res.skipped.map((x) => label("admin.b.why.", x.reason)))].join(lang === "en" ? ", " : "、");
+          if (res.skipped.length) toast(T("admin.b.partial", { done: res.done, skipped: res.skipped.length, why }), res.done ? "ok" : "fail");
+          else ok(T("admin.b.done", { n: res.done }));
+          picked[kind] = new Set(res.skipped.map((x) => x.id));
+          reloadList[kind](); refreshStats().catch(() => {});
+        } catch (err) { fail(err); }
+      });
+    }
+
     // ----- monthly and yearly report -----
     let summaryRows = [];
     $("[data-summary-count]", root).onchange = () => loadSummary();
@@ -935,9 +1007,10 @@
         deviceRows = deviceRows.concat(page.devices);
         $("[data-more-devices]", root).hidden = !page.more;
         table.innerHTML = head("field.email", "admin.deviceName", "admin.model", "admin.os", "admin.appVersion", "admin.firstSeen", "admin.lastActive") + (deviceRows.length ? deviceRows.map((d) =>
-          `<tr class="click" data-open="${esc(d.email)}"><td>${esc(d.email)}${d.disabled ? ` <span class="badge fail">${esc(T("admin.disabled"))}</span>` : ""}</td><td>${esc(d.name)}</td>
+          `<tr class="click" data-open="${esc(d.email)}" data-key="${esc(d.email + "|" + d.id)}"><td>${esc(d.email)}${d.disabled ? ` <span class="badge fail">${esc(T("admin.disabled"))}</span>` : ""}</td><td>${esc(d.name)}</td>
            <td class="muted">${esc(macModel(d.model) || "—")}</td><td class="muted">${esc(d.os || "—")}</td><td class="mono">${esc(d.app_version || "—")}</td>
            <td class="nowrap">${esc(date(d.created))}</td><td class="nowrap muted">${esc(ago(d.last))}</td></tr>`).join("") : empty(7));
+        addPicks(table, "devices");
         wireCommon(table);
       } catch (err) { fail(err); }
     }
@@ -963,6 +1036,7 @@
            <td class="muted">${esc([macModel(r.model), r.os].filter(Boolean).join(" · ") || "—")}</td>
            <td>${r.contact || r.email ? `${r.email ? `<button class="link-btn" data-open="${esc(r.email)}">${esc(r.contact || r.email)}</button>` : esc(r.contact)}` : `<span class="muted">${esc(T("admin.anonymous"))}</span>`}</td>
            <td class="nowrap muted">${esc(size(r.file_size))}</td><td>${reportStatus(r.status)}</td></tr>`).join("") : empty(8));
+        addPicks(table, "reports");
         wireCommon(table);
         $$("[data-report]", table).forEach((tr) => (tr.onclick = (e) => { if (e.target.closest("[data-open]")) return; openReport(tr.dataset.report); }));
       } catch (err) { fail(err); }
@@ -1092,6 +1166,7 @@
            <td class="muted">${esc([o.method, o.note].filter(Boolean).join(" · "))}</td>
            <td class="actions">${o.status === "pending" ? `<button class="btn btn-primary" data-paid="${esc(o.id)}">${esc(T("admin.markPaid"))}</button>`
              : o.status === "paid" ? `<button class="btn btn-secondary" data-refund="${esc(o.id)}">${esc(T("admin.refund"))}</button>` : ""}</td></tr>`).join("") : empty(8));
+        addPicks(table, "orders");
         wireCommon(table);
         $$("[data-order]", table).forEach((tr) => (tr.onclick = (e) => { if (e.target.closest("button")) return; openOrder(tr.dataset.order); }));
         wireOrderActions(table);
@@ -1138,7 +1213,8 @@
           ${d.replaced ? `<dt>${esc(T("admin.licenseBefore"))}</dt><dd>${esc(licSummary({ lifetime_seats: d.replaced.lifetime_seats, term: d.replaced.seats ? d.replaced : null }))}</dd>` : ""}
         </dl>
         <div class="row-actions">${o.status === "pending" ? `<button class="btn btn-primary" data-paid="${esc(o.id)}" data-amount="${o.amount}" data-email="${esc(o.email)}">${esc(T("admin.markPaid"))}</button><button class="btn btn-secondary" data-cancel="${esc(o.id)}">${esc(T("admin.cancelOrder"))}</button>`
-          : o.status === "paid" ? `<button class="btn btn-secondary" data-refund="${esc(o.id)}">${esc(T("admin.refund"))}</button>` : ""}</div>
+          : o.status === "paid" ? `<button class="btn btn-secondary" data-refund="${esc(o.id)}">${esc(T("admin.refund"))}</button>` : ""}
+          ${o.status !== "paid" ? `<button class="btn btn-danger" type="button" data-delete-order>${esc(T("admin.b.deleteOrders"))}</button>` : ""}</div>
         <h3 class="sub">${esc(T("admin.orderNote"))}</h3>
         <form class="detail-form" data-order-note>
           <label>${esc(T("order.method"))}<select name="method">${["", "alipay", "wechat", "bank", "other"].map((m) => `<option value="${m}"${(o.method || "") === m ? " selected" : ""}>${esc(m ? T("pay." + m) : "—")}</option>`).join("")}</select></label>
@@ -1149,6 +1225,17 @@
         <ul class="history">${d.history.map((e) => `<li><span class="when">${esc(time(e.at))}</span><b>${esc(label("audit.", e.action))}</b><span class="muted">${esc([e.detail, e.admin].filter(Boolean).join(" · "))}</span></li>`).join("") || `<li class="muted">${esc(T("admin.noHistory"))}</li>`}</ul>`;
       drawer.classList.add("open"); drawer.setAttribute("aria-hidden", "false"); scrim.hidden = false; drawer.focus();
       wireCommon(box); wireOrderActions(box);
+      const del = $("[data-delete-order]", box);
+      if (del) del.onclick = async () => {
+        if (!await ask({ title: T("admin.b.deleteOrders"), text: T("admin.b.confirm.orders.delete", { n: 1 }), ok: T("admin.b.deleteOrders"), danger: true })) return;
+        await busy(del, async () => {
+          try {
+            const res = await A("POST", "/batch", { kind: "orders", action: "delete", ids: [id] });
+            if (!res.done) throw new Error(label("admin.b.why.", res.skipped[0]?.reason || "bad_request"));
+            ok(T("admin.b.done", { n: 1 })); closeDrawer(); loadOrders(); refreshStats().catch(() => {});
+          } catch (err) { fail(err); }
+        });
+      };
       $("[data-order-note]", box).onsubmit = async (e) => {
         e.preventDefault();
         try { await A("POST", `/orders/${encodeURIComponent(id)}/note`, Object.fromEntries(new FormData(e.target))); ok(T("admin.saved")); await openOrder(id); loadOrders(); } catch (err) { fail(err); }
@@ -1177,6 +1264,7 @@
             <td class="nowrap">${esc(a.lifetime ? T("lic.forever") : date(a.expires))}</td><td>${esc(a.devices)} / ${esc(a.seats ?? "—")}</td>
             <td class="muted">${esc([macModel(model), os].filter(Boolean).join(" · ") || "—")}</td><td class="nowrap muted">${esc(a.last_seen ? ago(a.last_seen) : "—")}</td></tr>`;
         }).join("") : empty(7));
+        addPicks(table, "accounts");
         wireCommon(table);
       } catch (err) { fail(err); }
     }
