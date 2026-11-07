@@ -297,6 +297,44 @@ pub fn keep_stream<T: Send + Unpin + 'static>(wire: BoxStream, owner: T) -> BoxS
     Box::new(Kept { wire, _owner: owner })
 }
 
+/// A test's temporary file or directory, removed when dropped (also when the test panics),
+/// together with sibling files that share its name as a prefix (`x.txt.meta` for `x.txt`).
+#[cfg(test)]
+pub struct TestPath(pub std::path::PathBuf);
+
+#[cfg(test)]
+impl TestPath {
+    pub fn new(path: std::path::PathBuf) -> Self { TestPath(path) }
+}
+
+#[cfg(test)]
+impl std::ops::Deref for TestPath {
+    type Target = std::path::PathBuf;
+    fn deref(&self) -> &std::path::PathBuf { &self.0 }
+}
+
+#[cfg(test)]
+impl AsRef<std::path::Path> for TestPath {
+    fn as_ref(&self) -> &std::path::Path { &self.0 }
+}
+
+#[cfg(test)]
+impl Drop for TestPath {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_file(&self.0);
+        let (Some(parent), Some(name)) = (self.0.parent(), self.0.file_name().and_then(|n| n.to_str())) else { return };
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            for e in entries.flatten() {
+                if e.file_name().to_str().is_some_and(|n| n.starts_with(&format!("{name}."))) {
+                    let _ = std::fs::remove_dir_all(e.path());
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

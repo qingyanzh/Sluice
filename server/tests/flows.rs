@@ -235,8 +235,32 @@ fn gateway_config(upstream: String, site: &std::path::Path, auth_per_minute: usi
     }
 }
 
-fn site_dir() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("sluice-site-{}", rand_suffix()));
+/// A test's temporary file or directory, removed on drop (also when the test panics),
+/// with siblings sharing its name as a prefix (SQLite's `-wal`/`-shm` files).
+struct TestPath(std::path::PathBuf);
+
+impl std::ops::Deref for TestPath {
+    type Target = std::path::PathBuf;
+    fn deref(&self) -> &std::path::PathBuf { &self.0 }
+}
+
+impl AsRef<std::path::Path> for TestPath {
+    fn as_ref(&self) -> &std::path::Path { &self.0 }
+}
+
+impl Drop for TestPath {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_file(&self.0);
+        let (Some(parent), Some(name)) = (self.0.parent(), self.0.file_name().and_then(|n| n.to_str())) else { return };
+        for e in std::fs::read_dir(parent).into_iter().flatten().flatten() {
+            if e.file_name().to_str().is_some_and(|n| n.starts_with(name) && n != name) { let _ = std::fs::remove_file(e.path()); }
+        }
+    }
+}
+
+fn site_dir() -> TestPath {
+    let dir = TestPath(std::env::temp_dir().join(format!("sluice-site-{}", rand_suffix())));
     std::fs::create_dir_all(dir.join("downloads")).unwrap();
     std::fs::write(dir.join("index.html"), "<h1>home</h1>").unwrap();
     std::fs::write(dir.join("downloads/Sluice.dmg"), "dmg").unwrap();
@@ -336,7 +360,7 @@ fn forwarded_client_ip_is_the_entry_the_trusted_proxy_appended() {
 
 #[test]
 fn backups_are_complete_copies() {
-    let dir = std::env::temp_dir().join(format!("sluice-backup-{}", rand_suffix()));
+    let dir = TestPath(std::env::temp_dir().join(format!("sluice-backup-{}", rand_suffix())));
     std::fs::create_dir_all(&dir).unwrap();
     let db = dir.join("live.db");
     let store = Store::open(db.to_str().unwrap()).unwrap();
@@ -525,7 +549,7 @@ async fn turnstile_guards_code_requests_when_configured() {
 
 #[test]
 fn databases_from_the_first_release_upgrade_in_place() {
-    let path = std::env::temp_dir().join(format!("sluice-migrate-{}.db", rand_suffix()));
+    let path = TestPath(std::env::temp_dir().join(format!("sluice-migrate-{}.db", rand_suffix())));
     {
         let db = rusqlite::Connection::open(&path).unwrap();
         db.execute_batch("CREATE TABLE accounts (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, plan TEXT NOT NULL DEFAULT 'beta', key_hash TEXT NOT NULL, key_tail TEXT NOT NULL, key_issued INTEGER NOT NULL);
@@ -538,7 +562,7 @@ fn databases_from_the_first_release_upgrade_in_place() {
     drop(store);
     // Opening again doesn't rerun the migration.
     assert!(Store::open(path.to_str().unwrap()).unwrap().license(old.id).unwrap().is_some());
-    let _ = std::fs::remove_file(path);
+    drop(path);
 }
 
 #[tokio::test]

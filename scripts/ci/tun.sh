@@ -32,6 +32,7 @@ cleanup() {
     fi
     exec 1>&3 2>&1
     cat "$out"
+    rm -rf "${work:-}" 2>/dev/null || true
 }
 trap cleanup EXIT
 

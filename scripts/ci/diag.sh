@@ -4,6 +4,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 uuid=$(awk -F= '/^uuid=/{print $2; exit}' scripts/ci/interop.sh)
 # interop.sh's [Proxy] lines with its real test credentials, plus a subscription and a share link.
 {
