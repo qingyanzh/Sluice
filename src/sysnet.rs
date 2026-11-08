@@ -339,6 +339,22 @@ pub fn ensure_bound_scoped_default(iface: &str) -> Result<()> {
     Ok(())
 }
 
+/// Runs every `route delete` command concurrently, so one slow command cannot
+/// delay the rest beyond the shutdown budget. Each is still bounded by `sh`'s
+/// 2 s timeout; with N routes the total is max(2 s) instead of N × 2 s.
+fn delete_routes(commands: &[Vec<String>]) {
+    std::thread::scope(|scope| {
+        for args in commands {
+            scope.spawn(move || {
+                let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                if let Err(e) = sh("route", refs.as_slice()) {
+                    warn!("route delete failed: {e:#}");
+                }
+            });
+        }
+    });
+}
+
 impl SystemGuard {
     pub fn apply(tun: &str, fake_cidr: &str, dns_ip: &str, egress: &str, plan: &RoutePlan) -> Result<Self> {
         let mut guard = SystemGuard {
@@ -416,27 +432,29 @@ impl Drop for SystemGuard {
         // DNS must stop pointing at the fake-IP listener before route cleanup,
         // which may exhaust the shutdown deadline on slow network services.
         restore_dns(&self.dns_backup);
+        let mut commands: Vec<Vec<String>> = Vec::new();
         for net in &self.routes {
-            let _ = sh("route", &["-n", "delete", "-net", net, "-interface", &self.tun]);
+            commands.push(vec!["-n".into(), "delete".into(), "-net".into(), net.clone(), "-interface".into(), self.tun.clone()]);
         }
         for net in &self.excluded_routes4 {
-            let _ = sh("route", &["-n", "delete", "-net", net]);
+            commands.push(vec!["-n".into(), "delete".into(), "-net".into(), net.clone()]);
         }
         if let Some(iface) = &self.scoped_default {
-            let _ = sh("route", &["-n", "delete", "-ifscope", iface, "-net", "default"]);
+            commands.push(vec!["-n".into(), "delete".into(), "-ifscope".into(), iface.clone(), "-net".into(), "default".into()]);
         }
         for iface in BOUND_SCOPED.lock().unwrap().drain(..) {
-            let _ = sh("route", &["-n", "delete", "-ifscope", &iface, "-net", "default"]);
+            commands.push(vec!["-n".into(), "delete".into(), "-ifscope".into(), iface, "-net".into(), "default".into()]);
         }
         for net in &self.routes6 {
-            let _ = sh("route", &["-n", "delete", "-inet6", "-net", net, "-interface", &self.tun]);
+            commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-net".into(), net.clone(), "-interface".into(), self.tun.clone()]);
         }
         for net in &self.excluded_routes6 {
-            let _ = sh("route", &["-n", "delete", "-inet6", "-net", net]);
+            commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-net".into(), net.clone()]);
         }
         if let Some(iface) = &self.scoped_default6 {
-            let _ = sh("route", &["-n", "delete", "-inet6", "-ifscope", iface, "-net", "default"]);
+            commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-ifscope".into(), iface.clone(), "-net".into(), "default".into()]);
         }
+        delete_routes(&commands);
         info!("system routes and DNS restored");
     }
 }
