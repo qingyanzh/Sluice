@@ -1228,6 +1228,9 @@
 /* Startup and operation troubleshooting */
 "监听端口和增强模式沿用本机；DNS、Host、重写设置随配置导入" = "Keep local listener ports and enhanced mode; import DNS, Host and rewrite settings from the profile";
 "远程资源更新失败，已使用缓存" = "Remote resources could not be updated; using cached content";
+"订阅更新失败" = "Subscription update failed";
+"订阅已无法使用" = "A subscription can no longer be used";
+"以下订阅已过期或流量用尽，代理可能无法正常工作。\n在「订阅」页续费、购买流量或更换订阅，然后点「全部更新」。具体订阅见下方详情。" = "The subscriptions below have expired or used up their traffic, so the proxy may not work.\nRenew, buy traffic or swap the subscription under Subscriptions, then tap Update All. See the details below.";
 "当前先使用已下载的订阅或规则，内容可能不是最新。\n确认网络可以上网；如该地址需要代理，先启动已有配置，再到「订阅」中重试更新。具体下载失败原因见下方详情。" = "Previously downloaded subscriptions or rules are being used and may be out of date.\nCheck your internet connection. If this address requires a proxy, start a working profile first, then retry the subscription update. See the details below for the download error.";
 "网络尚未就绪，增强模式无法启动" = "The network is not ready for enhanced mode";
 "检查 Wi-Fi、网线或热点是否已连接，并用浏览器确认可以上网。\n切换网络或唤醒后，等待网络恢复再开启增强模式；仍失败时，到系统网络设置检查是否已获取 IP 地址和路由。" = "Check your Wi-Fi, Ethernet or hotspot connection and confirm you can browse the web.\nAfter waking or switching networks, wait for the connection to recover before enabling enhanced mode. If it still fails, check that the network has an IP address and a route in System Settings.";
@@ -1298,7 +1301,8 @@
 "授权已到期" = "Your license has expired";
 "续费后即可继续使用代理功能。订阅、规则和配置都会保留。" = "Renew to keep using the proxy. Your subscriptions, rules and configurations are kept.";
 "需要同步授权" = "License sync needed";
-"这台 Mac 已超过 7 天未连接授权服务器。连接网络后会自动同步。" = "This Mac hasn't reached the license server for over 7 days. It syncs automatically once online.";
+"这台 Mac 已超过 7 天未连接授权服务器。请检查网络后点击重试。" = "This Mac hasn't reached the license server for over 7 days. Check your network and retry.";
+"立即重试" = "Retry Now";
 "登录以开始使用" = "Sign in to get started";
 "注册 Sluice 账户即可免费试用 14 天，无需付款信息。" = "Create a Sluice account for a free 14-day trial. No payment details needed.";
 "稍后" = "Later";
@@ -1341,6 +1345,7 @@
 "系统代理和增强模式通过辅助程序切换网络设置。安装时 macOS 会请求一次管理员授权，之后切换不再需要输入密码。" = "The system proxy and enhanced mode change network settings through a helper. macOS asks for an administrator once when it's installed; switching never asks again.";
 "安装" = "Install";
 "辅助程序未能安装" = "The Helper Couldn't Be Installed";
+"请检查网络后重试，或在「设置 › 代理辅助程序」中手动修复。" = "Check your network and retry, or repair it manually under Settings › Proxy Helper.";
 "前往下载页" = "Open Download Page";
 "账户" = "Account";
 "终身授权" = "Lifetime";

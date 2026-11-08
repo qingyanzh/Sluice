@@ -203,6 +203,8 @@ final class Core: ObservableObject {
     /// Node changes not yet dismissed on the subscription page, newest first.
     @Published private(set) var subscriptionNotices: [SubscriptionNotice] = []
     @Published private(set) var updatingSubscriptions = false
+    private var lastSubscriptionFailureAt = Date.distantPast
+    private var lastSubscriptionFailureText: String?
     /// Bytes per subscription per day, from the core's per-node totals.
     @Published private(set) var subscriptionTraffic = SubscriptionTrafficLedger()
     @Published private(set) var resettingSubscriptionTraffic = false
@@ -302,17 +304,6 @@ final class Core: ObservableObject {
     }
     @Published var problemNotice: ProblemNotice?
     private var recentProblems: [String: Date] = [:]
-    private var resourceUpdateNoticeShown = false
-
-    private func reportResourceUpdateProblem(_ message: String) {
-        // This belongs to the profile activation, not to a core process or the
-        // general error cooldown. Starting/restarting the proxy must not reset it.
-        guard !resourceUpdateNoticeShown,
-              preferences.string(forKey: "notices.resourceFailureProfile") != configPath else { return }
-        resourceUpdateNoticeShown = true
-        preferences.set(configPath, forKey: "notices.resourceFailureProfile")
-        reportProblem(message)
-    }
 
     func reportProblem(_ message: String, now: Date = Date()) {
         let error = FriendlyError.explain(message)
@@ -2067,8 +2058,6 @@ final class Core: ObservableObject {
         guard configPath != path else { return }
         savePresentation(); cancelAutomaticLatencyTests()
         configPath = path
-        resourceUpdateNoticeShown = false
-        preferences.removeObject(forKey: "notices.resourceFailureProfile")
         recentProblems = [:]
         catalogRevision = UUID(); catalogError = nil; loadingCatalog = false; catalogLoadedAt = nil
         cancelBatchNodeTest()
@@ -2291,7 +2280,21 @@ final class Core: ObservableObject {
                                  actions: TakeoverActions? = nil, system: TakeoverSystem? = nil) -> Task<Void, Never>? {
         guard canRequestTakeover else { return nil }
         if target != .off, attachment == nil, !LicenseManager.shared.allowsUse {
-            LicenseManager.shared.explainBlocked()
+            let manager = LicenseManager.shared
+            if case .stale = manager.status {
+                // A stale license only needs to sync, which the app does on its own.
+                // Refresh first; ask the user only if it still can't come back online.
+                Task { @MainActor in
+                    await manager.refresh()
+                    if manager.allowsUse {
+                        _ = self.requestTakeover(target, control: control, keepCoreOnDisable: keepCoreOnDisable, actions: actions, system: system)
+                    } else {
+                        manager.explainBlocked()
+                    }
+                }
+                return nil
+            }
+            manager.explainBlocked()
             return nil
         }
         // The helper switches system proxy and enhanced mode. Ask for it up front instead of
@@ -2590,9 +2593,43 @@ final class Core: ObservableObject {
             announced.append(SubscriptionNotice(source: status.group, change: change))
         }
         preferences.set(seen, forKey: "subscriptions.seenChanges.v1")
-        guard !announced.isEmpty else { return }
-        subscriptionNotices = (announced + subscriptionNotices).prefix(6).map { $0 }
-        for notice in announced { SystemNotice.post(title: "订阅「\(notice.source)」已更新", body: notice.summary) }
+        if !announced.isEmpty {
+            subscriptionNotices = (announced + subscriptionNotices).prefix(6).map { $0 }
+            for notice in announced { SystemNotice.post(title: "订阅「\(notice.source)」已更新", body: notice.summary) }
+        }
+        announceUnusableSubscriptions(fresh)
+    }
+
+    /// A failed subscription refresh falls back to cached nodes and retries on its own, so
+    /// it posts a system notification instead of a dialog, throttled so the same failure
+    /// doesn't repeat. Only a subscription that can no longer be used opens a dialog.
+    func noteSubscriptionUpdateFailure(_ error: String) {
+        let headline = FriendlyError.explain(error).headline
+        let now = Date()
+        if headline == lastSubscriptionFailureText, now.timeIntervalSince(lastSubscriptionFailureAt) < 300 { return }
+        lastSubscriptionFailureText = headline
+        lastSubscriptionFailureAt = now
+        SystemNotice.post(title: L("订阅更新失败"), body: headline)
+    }
+
+    /// Opens a dialog when a subscription becomes unusable (expired or traffic used up),
+    /// once per source per reason so it doesn't nag on every refresh.
+    private func announceUnusableSubscriptions(_ statuses: [SubscriptionStatus]) {
+        var seen = preferences.dictionary(forKey: "subscriptions.seenUnusable.v1") as? [String: String] ?? [:]
+        var fresh: [String] = []
+        for s in statuses {
+            let key = "\(s.group)|\(s.url)"
+            let reason: String?
+            if let date = s.expiryDate, date < Date() { reason = "已过期" }
+            else if let fraction = s.usedFraction, fraction >= 1 { reason = "流量已用完" }
+            else { reason = nil }
+            guard let reason else { seen.removeValue(forKey: key); continue }
+            if seen[key] != reason { fresh.append("「\(s.group)」\(reason)") }
+            seen[key] = reason
+        }
+        preferences.set(seen, forKey: "subscriptions.seenUnusable.v1")
+        guard !fresh.isEmpty else { return }
+        reportProblem("订阅无法使用\n" + fresh.joined(separator: "\n"))
     }
 
     /// Replaces the generic first line of a check failure with one that fits the action,
@@ -2794,13 +2831,10 @@ final class Core: ObservableObject {
 
     @discardableResult
     func appendLog(time: String? = nil, level: String, message: String, coalesce: Bool = false) -> LogLine {
-        // Both child-process output and SSE logs pass here. A failed background
-        // refresh must remain visible even after startup has already completed.
-        if level == "WARN", message.contains("using stale cache") || message.contains("using stale database cache") {
-            reportResourceUpdateProblem(message)
-        } else if level == "WARN", message.contains("startup cache refresh failed") {
-            reportResourceUpdateProblem("后台更新未完成\n" + message)
-        }
+        // A failed background refresh already falls back to the cached nodes/rules and
+        // retries on its own, so it stays in the log instead of interrupting the user
+        // with a dialog for something the app has handled. The subscription pane shows
+        // the fetch status for anyone who wants to retry it manually.
         nextID += 1
         let t = time.map(Core.shortTime) ?? Core.clock.string(from: Date())
         let line = LogLine(id: nextID, time: t, level: level, message: message)
