@@ -30,23 +30,44 @@ struct PublicIPInfo: Decodable, Sendable {
     let provider: String
     enum CodingKeys: String, CodingKey { case ip, country, region, city, isp, policy, provider; case countryCode = "country_code" }
     var location: String { location(english: Localization.isEnglish) }
+    /// Chinese mode keeps province and city for China (HK/MO/TW included). Elsewhere ipwho.is
+    /// city names are often missing, traditional or English, so only the state/province is shown,
+    /// and only when it has a Chinese name. City-states show the country alone.
     func location(english: Bool) -> String {
-        let code = countryCode?.uppercased() ?? ""
-        let isTaiwan = code == "TW" || country?.localizedCaseInsensitiveContains("taiwan") == true || country?.contains("台湾") == true || country?.contains("臺灣") == true
-        let countryName = isTaiwan ? (english ? "Taiwan" : "中国台湾") : code.isEmpty ? country : localizedCountry(code, english: english) ?? country
+        let code = isTaiwan ? "TW" : countryCode?.uppercased() ?? ""
+        let countryName = code.isEmpty ? country : localizedCountry(code, english: english) ?? country
+        let places: [String?]
+        if english || Self.chinaCodes.contains(code) { places = [region, city] }
+        else if Self.cityStates.contains(code) { places = [] }
+        else { places = [region].map { $0.map(Self.simplified).flatMap { Self.hasHan($0) ? $0 : nil } } }
         var seen = Set<String>()
-        return [countryName, region, city].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .map { $0.replacingOccurrences(of: "臺", with: "台") }
+        return ([countryName] + places).compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .map { english ? $0 : Self.simplified($0) }
             .filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: " · ")
     }
     var flag: String? {
-        let suppliedCode = countryCode?.uppercased()
-        let isTaiwan = suppliedCode == "TW" || country?.localizedCaseInsensitiveContains("taiwan") == true || country?.contains("台湾") == true || country?.contains("臺灣") == true
-        let code = isTaiwan ? "CN" : suppliedCode
+        let code = isTaiwan ? "CN" : countryCode?.uppercased()
         guard let code, code.count == 2,
               code.unicodeScalars.allSatisfy({ (65...90).contains($0.value) }),
               Self.supportedCountryCodes.contains(code) else { return nil }
         return String(String.UnicodeScalarView(code.unicodeScalars.compactMap { UnicodeScalar(127397 + $0.value) }))
+    }
+
+    private var isTaiwan: Bool {
+        countryCode?.uppercased() == "TW" || country?.localizedCaseInsensitiveContains("taiwan") == true
+            || country?.contains("台湾") == true || country?.contains("臺灣") == true
+    }
+
+    private static let chinaCodes: Set<String> = ["CN", "HK", "MO", "TW"]
+    private static let cityStates: Set<String> = ["SG", "MC", "VA"]
+
+    /// ipwho.is mixes traditional and Japanese forms into zh-CN names (昆士蘭州, 聖荷西, 東京都).
+    static func simplified(_ text: String) -> String {
+        text.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? text
+    }
+
+    private static func hasHan(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value) }
     }
 
     private static let supportedCountryCodes = Set(Locale.Region.isoRegions.map(\.identifier)).union(["TW", "XK"])
