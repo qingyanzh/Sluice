@@ -43,6 +43,45 @@ func executablePath(of pid: pid_t) -> String? {
     return URL(fileURLWithPath: String(cString: buf)).resolvingSymlinksInPath().path
 }
 
+/// The Rust core writes this file before pointing every network service's DNS at the
+/// fake-IP resolver (see `sysnet::DNS_BACKUP`). If the core is killed before its
+/// `SystemGuard` restores DNS, the settings stay pointed at a dead resolver and the
+/// Mac loses name resolution. The helper is root, so it can finish that job here.
+private let coreDNSBackup = "/var/tmp/sluice-dns-backup"
+
+/// Restores DNS from the core's backup when the core itself didn't (crash, SIGKILL).
+/// Kept idempotent: a normal core exit already removed the file, so this is a no-op.
+func restoreStaleDNS() {
+    guard let text = try? String(contentsOfFile: coreDNSBackup, encoding: .utf8), !text.isEmpty else { return }
+    var allOK = true
+    for (service, servers) in parseDNSBackup(text) {
+        if !setDNSServers(service: service, servers: servers) { allOK = false }
+    }
+    if allOK { try? FileManager.default.removeItem(atPath: coreDNSBackup) }
+    else { log("restoring DNS from the core backup failed; keeping \(coreDNSBackup)") }
+}
+
+/// The core's backup is `service<TAB>dns1<TAB>dns2…` per line. Empty DNS lists mean
+/// "back to automatic" and are restored with `networksetup … Empty`.
+func parseDNSBackup(_ text: String) -> [(service: String, servers: [String])] {
+    text.split(separator: "\n").compactMap { line in
+        let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+        guard let service = fields.first, !service.isEmpty else { return nil }
+        return (service, Array(fields.dropFirst().filter { !$0.isEmpty }))
+    }
+}
+
+private func setDNSServers(service: String, servers: [String]) -> Bool {
+    var args = ["-setdnsservers", service]
+    if servers.isEmpty { args.append("Empty") } else { args.append(contentsOf: servers) }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
+    p.arguments = args
+    p.standardOutput = FileHandle.nullDevice
+    p.standardError = FileHandle.nullDevice
+    do { try p.run(); p.waitUntilExit(); return p.terminationStatus == 0 } catch { return false }
+}
+
 // MARK: daemon
 
 final class CoreRunner: NSObject {
@@ -63,6 +102,9 @@ final class CoreRunner: NSObject {
 
     override init() {
         super.init()
+        // A previous enhanced-mode run may have left DNS pointing at the dead
+        // fake-IP resolver (core killed before restoring). Recover it up front.
+        DispatchQueue.global().async { restoreStaleDNS() }
         proxyQueue.async { self.proxyLease.recoverOrphanedState() }
     }
 
@@ -136,6 +178,9 @@ final class CoreRunner: NSObject {
             p.terminationHandler = { proc in
                 try? FileManager.default.removeItem(at: stagedCore.deletingLastPathComponent())
                 log("core \(proc.processIdentifier) exited with \(proc.terminationStatus)")
+                // The core restores DNS on a graceful exit; after a SIGKILL or crash
+                // its backup is still present and the helper (root) restores it instead.
+                DispatchQueue.global().async { restoreStaleDNS() }
                 self.queue.async {
                     if self.process === proc { self.process = nil; self.appWatch?.cancel(); self.appWatch = nil }
                 }
