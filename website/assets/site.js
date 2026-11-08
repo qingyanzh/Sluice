@@ -53,6 +53,11 @@
       document.title = lang === "en" && EN[titleKey] ? EN[titleKey] : ZH[titleKey];
     }
     document.querySelectorAll("[data-lang-toggle]").forEach((b) => { b.textContent = lang === "en" ? "中文" : "EN"; });
+    // The help page carries both languages with distinct section ids; point its
+    // table of contents at the visible set instead of the first (hidden) match.
+    document.querySelectorAll(".help-toc a[data-toc]").forEach((a) => {
+      a.setAttribute("href", "#" + a.dataset.toc + (lang === "en" ? "-en" : ""));
+    });
     applyTheme(store.get("sluice.theme") || "system");
   }
 
@@ -930,7 +935,7 @@
       };
       // Global search across accounts, orders and reports.
       const input = $("[data-global-search]", root), box = $("[data-search-results]", root);
-      let seq = 0, first = null;
+      let seq = 0;
       const close = () => { box.hidden = true; };
       const search = debounce(async () => {
         const q = input.value.trim();
@@ -951,10 +956,23 @@
         $$("[data-sr-account]", box).forEach((b) => (b.onclick = () => { close(); openAccount(b.dataset.srAccount); }));
         $$("[data-sr-order]", box).forEach((b) => (b.onclick = () => { close(); openOrder(b.dataset.srOrder); }));
         $$("[data-sr-report]", box).forEach((b) => (b.onclick = () => { close(); openReport(b.dataset.srReport); }));
-        first = $("button", box);
       });
       input.oninput = search;
-      input.onkeydown = (e) => { if (e.key === "Enter" && first && !box.hidden) first.click(); if (e.key === "Escape") { close(); input.blur(); } };
+      input.onkeydown = (e) => {
+        if (e.key === "Escape") { close(); input.blur(); return; }
+        const buttons = box.hidden ? [] : $$("button", box);
+        if (!buttons.length) return;
+        if (e.key === "Enter") {
+          e.preventDefault();
+          const idx = buttons.indexOf(document.activeElement);
+          (idx >= 0 ? buttons[idx] : buttons[0]).click();
+        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const idx = buttons.indexOf(document.activeElement);
+          const next = idx < 0 ? 0 : e.key === "ArrowDown" ? Math.min(idx + 1, buttons.length - 1) : Math.max(idx - 1, 0);
+          buttons[next].focus();
+        }
+      };
       document.addEventListener("click", (e) => { if (!e.target.closest(".global-search")) close(); });
       document.addEventListener("keydown", (e) => {
         if (e.key === "/" && !e.target.closest("input, textarea, select, [contenteditable]") && !modal.open) { e.preventDefault(); input.focus(); input.select(); }
@@ -1199,6 +1217,7 @@
         <h3 class="sub">${esc(T("admin.replies"))}</h3>
         <ul class="history">${(r.replies || []).map((x) => `<li><span class="when">${esc(time(x.at))}</span><b>${esc(T("admin.replyTo", { e: x.sent_to }))}</b><span class="muted">${esc(x.admin)}</span><p class="quote">${esc(x.message)}</p></li>`).join("") || `<li class="muted">${esc(T("admin.noReplies"))}</li>`}</ul>
         ${r.contact || r.email ? `<form class="reply-form" data-reply-form>
+          <div class="chips reply-templates"><span class="tpl-label">${esc(T("admin.tpl"))}</span>${["info", "fixed", "more", "sub", "done"].map((t) => `<button type="button" class="chip" data-tpl="${t}" title="${esc(T("admin.tpl." + t + ".body"))}">${esc(T("admin.tpl." + t))}</button>`).join("")}</div>
           <textarea name="message" rows="4" maxlength="5000" required placeholder="${esc(T("admin.replyPlaceholder", { e: r.contact || r.email }))}"></textarea>
           <div class="row-actions"><label class="check"><input type="checkbox" name="resolve" checked> ${esc(T("admin.replyResolve"))}</label><button class="btn btn-primary" type="submit">${esc(T("admin.sendReply"))}</button></div>
         </form>` : `<p class="muted">${esc(T("admin.noContactText"))}</p>`}
@@ -1227,6 +1246,10 @@
         });
       };
       const reply = $("[data-reply-form]", box);
+      $$("[data-tpl]", box).forEach((b) => (b.onclick = () => {
+        const ta = reply?.querySelector("textarea[name=message]");
+        if (ta) { ta.value = T("admin.tpl." + b.dataset.tpl + ".body"); ta.focus(); }
+      }));
       if (reply) reply.onsubmit = async (e) => {
         e.preventDefault();
         const f = new FormData(reply);
@@ -1293,7 +1316,7 @@
         const t = (k, v, cls = "") => `<div class="total-item ${cls}"><small>${esc(T("admin.tot." + k))}</small><b>${esc(v)}</b></div>`;
         $("[data-order-totals]", root).innerHTML = t("count", num(totals.count)) + t("paid", `${money(totals.paid_amount)} · ${num(totals.paid)}`, "ok")
           + t("pending", `${money(totals.pending_amount)} · ${num(totals.pending)}`, totals.pending ? "warn" : "") + t("refunded", `${money(totals.refunded_amount)} · ${num(totals.refunded)}`)
-          + t("canceled", num(totals.canceled)) + t("net", money(totals.paid_amount));
+          + t("canceled", num(totals.canceled)) + t("net", money(totals.paid_amount - totals.refunded_amount));
         table.innerHTML = head("order.id", "field.email", "order.plan", "order.amount", "order.created", "order.status", "order.method", "") + (orderRows.length ? orderRows.map((o) =>
           `<tr class="click" data-order="${esc(o.id)}"><td><button class="mono link-btn" data-copy="${esc(o.id)}" title="${esc(T("admin.copy"))}">${esc(o.id)}</button></td>
            <td><button class="link-btn" data-open="${esc(o.email)}">${esc(o.email)}</button></td>
@@ -1584,12 +1607,17 @@
 
     // ----- audit -----
     const auditSearch = $("[data-audit-search]", root);
+    let auditRows = [];
     auditSearch.oninput = debounce(() => loadAudit());
-    async function loadAudit() {
+    $("[data-more-audit]", root).onclick = () => loadAudit(true);
+    async function loadAudit(append = false) {
       const table = $("[data-audit]", root);
+      if (!append) auditRows = [];
       try {
-        const { entries } = await A("GET", "/audit?q=" + encodeURIComponent(auditSearch.value.trim()));
-        table.innerHTML = head("admin.time", "admin.admin", "admin.action", "admin.target", "admin.detail") + (entries.length ? entries.map((e) =>
+        const page = await A("GET", "/audit?q=" + encodeURIComponent(auditSearch.value.trim()) + "&offset=" + auditRows.length);
+        auditRows = auditRows.concat(page.entries);
+        $("[data-more-audit]", root).hidden = !page.more;
+        table.innerHTML = head("admin.time", "admin.admin", "admin.action", "admin.target", "admin.detail") + (auditRows.length ? auditRows.map((e) =>
           `<tr><td class="nowrap">${esc(time(e.at))}</td><td>${esc(e.admin)}</td><td><span class="badge">${esc(T("audit." + e.action) === "audit." + e.action ? e.action : T("audit." + e.action))}</span></td><td><button class="link-btn" data-open="${esc(e.target)}">${esc(e.target)}</button></td><td class="muted">${esc(e.detail)}</td></tr>`).join("") : empty(5));
         wireCommon(table);
       } catch (err) { fail(err); }
@@ -1761,6 +1789,14 @@
     }
     if (document.body.dataset.page === "download") { recommendBuild(); showChangelog(); }
     if (document.body.dataset.page === "pricing") pricingPage();
+    document.querySelectorAll("[data-faq-toggle]").forEach((btn) => {
+      btn.onclick = () => {
+        const details = btn.closest("section").querySelectorAll("details");
+        const expand = ![...details].every((d) => d.open);
+        details.forEach((d) => (d.open = expand));
+        btn.textContent = T(expand ? "help.collapseAll" : "help.expandAll");
+      };
+    });
     const page = document.body.dataset.page;
     const root = document.querySelector("main");
     ({ signup: signupPage, signin: signinPage, recover: recoverPage, account: accountPage, admin: adminPage })[page]?.(root);

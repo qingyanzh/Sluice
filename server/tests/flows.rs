@@ -523,6 +523,30 @@ async fn admins_set_licenses_and_disable_accounts() {
 }
 
 #[tokio::test]
+async fn audit_log_pages_newest_first_with_a_more_flag() {
+    let s = service();
+    let admin_key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
+    // Insert entries directly; id order is insertion order, so "entry 204" is newest.
+    for i in 0..205 {
+        s.store.audit("admin@example.com", "test.action", "target@example.com", &format!("entry {i}"), 1000 + i).unwrap();
+    }
+    let page1 = get(&s, "/v1/admin/audit", &admin).await.json;
+    assert_eq!(page1["entries"].as_array().unwrap().len(), 200);
+    assert_eq!(page1["more"].as_bool(), Some(true));
+    assert_eq!(page1["entries"][0]["detail"], "entry 204");
+    assert_eq!(page1["entries"][199]["detail"], "entry 5");
+    let page2 = get(&s, "/v1/admin/audit?offset=200", &admin).await.json;
+    assert_eq!(page2["entries"].as_array().unwrap().len(), 5);
+    assert_eq!(page2["more"].as_bool(), Some(false));
+    assert_eq!(page2["entries"][0]["detail"], "entry 4");
+    // The search narrows the whole log, not just one page.
+    let filtered = get(&s, "/v1/admin/audit?q=entry+199", &admin).await.json;
+    assert_eq!(filtered["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["entries"][0]["detail"], "entry 199");
+}
+
+#[tokio::test]
 async fn code_requests_are_limited_per_client_ip() {
     let s = service();
     for i in 0..10 {

@@ -307,7 +307,8 @@ async fn refund(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<St
 async fn audit(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<ListQuery>) -> ApiResult {
     let lang = lang(&headers);
     admin(&s, &headers, lang)?;
-    let entries = s.store.audit_log(q.q.trim(), 200).map_err(|e| ApiError::internal(lang, e))?;
-    let entries: Vec<Value> = entries.into_iter().map(|e| json!({ "at": iso(e.at), "admin": e.admin, "action": e.action, "target": e.target, "detail": e.detail })).collect();
-    Ok(Json(json!({ "entries": entries })).into_response())
+    let entries = s.store.audit_page(q.q.trim(), 201, q.offset.max(0)).map_err(|e| ApiError::internal(lang, e))?;
+    let more = entries.len() > 200;
+    let entries: Vec<Value> = entries.into_iter().take(200).map(|e| json!({ "at": iso(e.at), "admin": e.admin, "action": e.action, "target": e.target, "detail": e.detail })).collect();
+    Ok(Json(json!({ "entries": entries, "more": more })).into_response())
 }

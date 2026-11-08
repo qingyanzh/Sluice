@@ -76,6 +76,7 @@ struct HelperSettingsCard: View {
         switch helper.status {
         case .notInstalled: DS.off
         case .needsApproval: DS.warn
+        case .needsUpdate: DS.warn
         case .ready: DS.ok
         case .failed: DS.fail
         }

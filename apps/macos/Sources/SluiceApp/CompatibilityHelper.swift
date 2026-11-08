@@ -40,6 +40,19 @@ enum CompatibilityHelper {
         return installed(plist: data, plistAttributes: plistAttributes, helperAttributes: helperAttributes, coreAttributes: coreAttributes)
     }
 
+    /// Whether the installed daemon still pins this app build's cdhash. False after
+    /// an update, when the ad-hoc cdhash changed and the installed helper must be
+    /// reinstalled (one more authorization) before it accepts connections again.
+    static var clientHashMatches: Bool {
+        guard installed,
+              let data = try? Data(contentsOf: URL(fileURLWithPath: plistPath)),
+              let plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
+              let environment = plist["EnvironmentVariables"] as? [String: String],
+              let recorded = environment["SLUICE_HELPER_CLIENT_CDHASH"],
+              let current = try? hash(Bundle.main.executableURL!) else { return false }
+        return recorded == current
+    }
+
     /// These programs run as root. A successful 0500 installation deliberately
     /// is NOT executable by the app user; check ownership/type/mode instead.
     static func installed(plist data: Data, plistAttributes: [FileAttributeKey: Any],

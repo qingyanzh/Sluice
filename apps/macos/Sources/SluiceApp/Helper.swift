@@ -6,7 +6,7 @@ import SluiceHelperShared
 
 /// Presentation state is separate from whether enhanced mode is enabled in the config.
 enum HelperStatus: Equatable {
-    case notInstalled, needsApproval, ready, failed(String)
+    case notInstalled, needsApproval, needsUpdate, ready, failed(String)
 
     static func resolve(bundled: Bool, status: SMAppService.Status, error: String? = nil) -> Self {
         guard bundled else { return .failed("请从完整的 Sluice.app 运行，此构建未包含增强模式辅助程序") }
@@ -27,6 +27,7 @@ enum HelperStatus: Equatable {
         switch self {
         case .notInstalled: "未安装"
         case .needsApproval: "待批准"
+        case .needsUpdate: "需要更新"
         case .ready: "已就绪"
         case .failed: "错误"
         }
@@ -36,6 +37,7 @@ enum HelperStatus: Equatable {
         switch self {
         case .notInstalled: "安装辅助程序"
         case .needsApproval: "打开系统设置"
+        case .needsUpdate: "更新辅助程序"
         case .ready: "刷新状态"
         case .failed: "修复辅助程序"
         }
@@ -45,6 +47,7 @@ enum HelperStatus: Equatable {
         switch self {
         case .notInstalled: "系统代理与增强模式共用辅助程序，首次批准后，切换模式无需重复输入管理员密码"
         case .needsApproval: "请在系统设置 › 通用 › 登录项与扩展中允许 Sluice 在后台运行，然后返回此处"
+        case .needsUpdate: "本次更新需要重新授权一次辅助程序，之后切换模式无需重复输入密码"
         case .ready: "辅助程序已获授权，可切换系统代理和增强模式，无需重复输入密码"
         case .failed(let message): message
         }
@@ -64,7 +67,11 @@ final class HelperSettings: ObservableObject {
     }
 
     private func updateHealth() async {
-        status = CompatibilityHelper.installed ? .ready : .resolve(bundled: HelperClient.bundled, status: HelperClient.service.status, error: registrationError)
+        if CompatibilityHelper.installed {
+            status = CompatibilityHelper.clientHashMatches ? .ready : .needsUpdate
+        } else {
+            status = .resolve(bundled: HelperClient.bundled, status: HelperClient.service.status, error: registrationError)
+        }
         guard status == .ready else { return }
         registrationError = nil
         do { try await HelperClient.checkReady() }
@@ -95,7 +102,7 @@ final class HelperSettings: ObservableObject {
         switch status {
         case .needsApproval: SMAppService.openSystemSettingsLoginItems()
         case .ready: refresh()
-        case .notInstalled, .failed:
+        case .needsUpdate, .notInstalled, .failed:
             let repair: Bool
             if case .failed = status { repair = true } else { repair = false }
             busy = true
@@ -414,7 +421,10 @@ enum HelperPrompt {
     /// The helper's state when it would stop a takeover; nil when it's ready.
     static func blockingState() -> HelperStatus? {
         if CompatibilityHelper.needed || CompatibilityHelper.installed {
-            return CompatibilityHelper.installed ? nil : .notInstalled
+            if CompatibilityHelper.installed {
+                return CompatibilityHelper.clientHashMatches ? nil : .needsUpdate
+            }
+            return .notInstalled
         }
         switch HelperClient.service.status {
         case .enabled: return nil
@@ -435,6 +445,10 @@ enum HelperPrompt {
             alert.messageText = L("请允许 Sluice 在后台运行")
             alert.informativeText = L("在「系统设置 › 通用 › 登录项与扩展」中打开 Sluice 的开关，然后回到 Sluice 再试一次。")
             alert.addButton(withTitle: L("打开系统设置"))
+        case .needsUpdate:
+            alert.messageText = L("代理辅助程序需要更新")
+            alert.informativeText = L("本次更新需要重新授权一次辅助程序，之后切换代理不再需要输入密码。")
+            alert.addButton(withTitle: L("更新"))
         case .failed(let message):
             alert.messageText = L("代理辅助程序需要修复")
             alert.informativeText = L("辅助程序已安装，但现在无法响应，常见原因是更新 Sluice 后旧的辅助程序仍在运行。点「修复」重新安装，macOS 会请求一次管理员授权。")
@@ -451,7 +465,11 @@ enum HelperPrompt {
         if state == .needsApproval { SMAppService.openSystemSettingsLoginItems(); return }
         Task { @MainActor in
             do {
-                if case .failed = state { try await HelperClient.repairRegistration() } else { try await HelperClient.ensureReady() }
+                switch state {
+                case .failed: try await HelperClient.repairRegistration()
+                case .needsUpdate: try await CompatibilityHelper.install()
+                default: try await HelperClient.ensureReady()
+                }
                 if blockingState() == nil { try await HelperClient.checkReady() }
                 if blockingState() == .needsApproval { ask(.needsApproval, retry: retry); return }
                 retry()
