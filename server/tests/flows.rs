@@ -265,6 +265,8 @@ fn site_dir() -> TestPath {
     std::fs::write(dir.join("index.html"), "<h1>home</h1>").unwrap();
     std::fs::write(dir.join("downloads/Sluice.dmg"), "dmg").unwrap();
     std::fs::write(dir.join("downloads/appcast.xml"), "<rss/>").unwrap();
+    std::fs::write(dir.join("downloads/appcast-arm64.xml"), "<rss>arm64</rss>").unwrap();
+    std::fs::write(dir.join("downloads/appcast-x86_64.xml"), "<rss>x86_64</rss>").unwrap();
     dir
 }
 
@@ -290,6 +292,12 @@ async fn gateway_serves_the_site_and_proxies_the_api() {
     // The update feed must not be cached, or new releases reach people a day late.
     let feed = client.get(format!("http://{gw}/downloads/appcast.xml")).send().await.unwrap();
     assert_eq!(feed.headers()["cache-control"], "no-cache");
+    for arch in ["arm64", "x86_64"] {
+        let feed = client.get(format!("http://{gw}/downloads/appcast-{arch}.xml")).send().await.unwrap();
+        assert_eq!(feed.status(), 200);
+        assert_eq!(feed.headers()["cache-control"], "no-cache");
+        assert_eq!(feed.text().await.unwrap(), format!("<rss>{arch}</rss>"));
+    }
 
     // A full sign-up and sign-in through the gateway; the session cookie comes back.
     let health = client.get(format!("http://{gw}/api/v1/health")).send().await.unwrap();

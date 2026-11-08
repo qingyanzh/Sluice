@@ -25,6 +25,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: bash scripts/ci/test_tun_lifecycle.sh
+      - run: python3 scripts/ci/test-appcasts.py
       - if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'tun' && inputs.suite != 'network')
         run: cargo test
       - if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'tun' && inputs.suite != 'network')

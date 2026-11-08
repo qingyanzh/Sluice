@@ -28,38 +28,21 @@ for arch in apple-silicon intel universal; do
 done
 (cd "$target" && shasum -a 256 "${files[@]}" > SHA256SUMS)
 
-# Sparkle appcast. One feed serves every Mac, so updates use the universal DMG.
+# Keep the legacy universal feed and publish signed feeds for each architecture.
 site=${SITE_URL:-https://sluice.top}
 build=${BUILD_NUMBER:-$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" dist/Sluice.app/Contents/Info.plist)}
-update="Sluice-$version-universal.dmg"
-sign_update=$(ls apps/macos/.build/artifacts/sparkle/Sparkle/bin/sign_update 2>/dev/null || true)
+sign_update=apps/macos/.build/artifacts/sparkle/Sparkle/bin/sign_update
 [[ -x $sign_update ]] || { echo "Sparkle sign_update is missing; build the app first" >&2; exit 1; }
+key_args=()
 if [[ -n ${SPARKLE_ED_PRIVATE_KEY:-} ]]; then
   keyfile=$(mktemp); trap 'rm -f "$keyfile"' EXIT
+  chmod 600 "$keyfile"
   printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$keyfile"
-  enclosure=$("$sign_update" --ed-key-file "$keyfile" "$target/$update")
+  key_args=(--ed-key-file "$keyfile")
 elif [[ -n ${SPARKLE_ED_KEY_FILE:-} ]]; then
-  enclosure=$("$sign_update" --ed-key-file "$SPARKLE_ED_KEY_FILE" "$target/$update")
-else
-  enclosure=$("$sign_update" "$target/$update")
+  key_args=(--ed-key-file "$SPARKLE_ED_KEY_FILE")
 fi
-cat > "$target/appcast.xml" <<XML
-<?xml version="1.0" encoding="utf-8"?>
-<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-  <channel>
-    <title>Sluice</title>
-    <item>
-      <title>$version</title>
-      <pubDate>$(LC_ALL=C date -u "+%a, %d %b %Y %H:%M:%S +0000")</pubDate>
-      <link>$site/download.html</link>
-      <sparkle:version>$build</sparkle:version>
-      <sparkle:shortVersionString>$version</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <enclosure url="$site/downloads/$update" type="application/octet-stream" $enclosure/>
-    </item>
-  </channel>
-</rss>
-XML
+python3 -I scripts/generate-appcasts.py "$version" "$build" "$site" "$target" "$sign_update" ${key_args[@]+"${key_args[@]}"}
 
 python3 -I - "$version" "$target" "$build" <<'PY'
 import glob, os, re, sys

@@ -12,6 +12,10 @@ tag 中带 `-`（如 `v1.0.0-beta1`）会被标为 pre-release。App 的 `SUFeed
 `https://sluice.top/downloads/appcast.xml`；GitHub Release 附件不会自动同步到该站点，网站发布需运行 `scripts/site-release.sh` 并同步下载目录。测试版不要同步到正式更新源。
 App 每天自动检查一次更新，也可以通过应用菜单或菜单栏的「检查更新…」手动检查。
 
+官网发布会生成三个独立签名的更新源：`appcast-arm64.xml` 使用 Apple Silicon 包，`appcast-x86_64.xml` 使用 Intel 包，`appcast.xml` 保留通用包供旧版兼容。包含架构选择逻辑的新版应用在检查更新时根据硬件选择更新源，Intel 包在 Rosetta 下运行也选择 Apple Silicon 更新源；自定义和旧 GitHub 更新源保持原样。0.1.12 及更早的已安装版本仍使用通用包，需先升级到包含此逻辑的版本，之后才能获得分包收益。官网手动下载继续提供三种安装包。
+
+运行 `scripts/site-release.sh` 后，应将三个 `appcast*.xml`、`SHA256SUMS` 和三份 DMG 一起部署，先上传安装包，再发布更新源。三个源的版本和构建号必须一致，网关对三个更新源均返回 `Cache-Control: no-cache`。所有包签名成功后脚本才替换更新源，任一签名失败均保留原更新源。可运行 `python3 scripts/ci/test-appcasts.py` 验证分包和签名失败处理；真实发布还需核对三个包各自的 Ed25519 签名、长度和下载校验和。
+
 所有 secrets 都是可选的：缺哪一组就跳过对应步骤，构建本身总能完成。
 
 ## 1. 创建 Developer ID 证书

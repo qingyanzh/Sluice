@@ -91,6 +91,8 @@ ECH-hidden SNI and native QUIC v2 termination remain outside this support.
 
 ## macOS app
 
+Official updates select an Apple Silicon or Intel package for the Mac's hardware, including Intel builds running under Rosetta. The universal update feed remains available for older clients; they gain smaller downloads after upgrading to a version with architecture selection. Custom feeds are preserved. See [release instructions](docs/release.md) for publishing all three signed feeds.
+
 `scripts/build-app.sh` builds `dist/Sluice.app`, a SwiftUI app with the core embedded. Normal mode
 runs the core as a child process; enhanced mode uses a privileged helper. The app controls both
 through the loopback control API, so the config needs `api-listen`.
