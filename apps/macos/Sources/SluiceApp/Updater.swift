@@ -1,5 +1,42 @@
 import Sparkle
 import SwiftUI
+import Darwin
+
+enum UpdateFeed {
+    static let paths = ["/downloads/appcast.xml", "/downloads/appcast-arm64.xml", "/downloads/appcast-x86_64.xml"]
+
+    static func isOfficial(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host == "sluice.top" && url.port == nil
+            && url.user == nil && url.password == nil && url.query == nil && url.fragment == nil
+            && paths.contains(url.path)
+    }
+
+    static func selected(_ url: URL, appleSilicon: Bool) -> URL {
+        guard isOfficial(url) else { return url }
+        return url.deletingLastPathComponent().appendingPathComponent(appleSilicon ? "appcast-arm64.xml" : "appcast-x86_64.xml")
+    }
+
+    static var appleSilicon: Bool {
+        #if arch(arm64)
+        return true
+        #else
+        // Detect the hardware even when an Intel build runs under Rosetta.
+        var value: Int32 = 0
+        var size = MemoryLayout.size(ofValue: value)
+        return sysctlbyname("hw.optional.arm64", &value, &size, nil, 0) == 0 && value == 1
+        #endif
+    }
+}
+
+final class UpdateFeedDelegate: NSObject, SPUUpdaterDelegate {
+    func feedURLString(for updater: SPUUpdater) -> String? {
+        let configured = UserDefaults.standard.string(forKey: "SUFeedURL")
+            ?? Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String
+        guard let value = configured,
+              let url = URL(string: value) else { return nil }
+        return UpdateFeed.selected(url, appleSilicon: UpdateFeed.appleSilicon).absoluteString
+    }
+}
 
 struct UpdateInfo: Equatable {
     let version: String
@@ -14,7 +51,7 @@ struct UpdateInfo: Equatable {
         if let feedURL {
             // The official feed on sluice.top (or the older GitHub releases feed).
             let official = feedURL.scheme == "https" && feedURL.query == nil
-                && ((feedURL.host == "sluice.top" && feedURL.path == "/downloads/appcast.xml")
+                && (UpdateFeed.isOfficial(feedURL)
                     || (feedURL.host == "github.com" && feedURL.path == "/qingyanzh/Sluice/releases/latest/download/appcast.xml"))
             channel = official ? "稳定版" : "自定义"
         } else {
@@ -32,6 +69,8 @@ final class Updater: ObservableObject {
     private let updater: SPUUpdater?
     /// Kept alive here: SPUUpdater holds its user driver weakly.
     private let driver = SluiceUpdateDriver()
+    /// Sparkle holds its delegate weakly.
+    private let feedDelegate = UpdateFeedDelegate()
     @Published private(set) var canCheck = false
     @Published private(set) var lastCheck: Date?
     @Published private(set) var sessionInProgress = false
@@ -58,7 +97,7 @@ final class Updater: ObservableObject {
             #endif
             return
         }
-        let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: nil)
+        let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: feedDelegate)
         self.updater = updater
         do { try updater.start() } catch { NSLog("Sluice: updater failed to start: \(error)") }
         updater.publisher(for: \.canCheckForUpdates).assign(to: &$canCheck)
