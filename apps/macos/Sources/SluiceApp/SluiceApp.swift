@@ -61,8 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             monitor.pathUpdateHandler = { [weak self] path in
                 let interfaces = path.availableInterfaces.filter { $0.type == type }
                     .map { $0.name }.sorted().joined(separator: ",")
-                let gateways = path.gateways.map { String(describing: $0) }.sorted().joined(separator: ",")
-                let signature = "\(path.status):\(interfaces):\(gateways)"
+                let signature = "\(path.status):\(interfaces):\(Self.gatewaySignature(path))"
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     if let previous = self.physicalPaths[name], previous != signature {
@@ -74,6 +73,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             monitor.start(queue: DispatchQueue(label: "sluice.network-path.\(name)"))
             pathMonitors.append(monitor)
         }
+    }
+
+    /// Order-independent, stable signature of a path's default gateways. IPv6
+    /// gateways are ignored because router-advertisement churn changes them without
+    /// an upstream change; a real IPv6 path change also moves the IPv4 default route.
+    private static func gatewaySignature(_ path: NWPath) -> String {
+        var hosts: Set<String> = []
+        for endpoint in path.gateways {
+            guard case .hostPort(let host, _) = endpoint else { continue }
+            switch host {
+            case .ipv4(let address): hosts.insert(String(describing: address))
+            case .name(let name, _): hosts.insert(name)
+            case .ipv6: break
+            @unknown default: break
+            }
+        }
+        return hosts.sorted().joined(separator: ",")
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

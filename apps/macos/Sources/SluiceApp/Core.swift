@@ -2,6 +2,44 @@ import AppKit
 import Foundation
 import ServiceManagement
 
+/// Governs automatic network recovery so a flapping physical path cannot restart
+/// the core or reopen the failure popup in a tight loop. A successful recovery
+/// starts a short cooldown; each consecutive failure doubles the wait up to a
+/// ceiling. `noteSuccess` is also called from any takeover that completes, so a
+/// manual toggle resets the backoff after the network has recovered.
+struct NetworkRecoveryGate {
+    private(set) var failures = 0
+    private(set) var retryAfter = Date.distantPast
+    private(set) var cooldownUntil = Date.distantPast
+
+    mutating func noteSuccess(now: Date = Date()) {
+        failures = 0
+        retryAfter = .distantPast
+        cooldownUntil = now.addingTimeInterval(Self.cooldown)
+    }
+
+    mutating func noteFailure(now: Date = Date()) -> TimeInterval {
+        failures += 1
+        let seconds = Self.backoff(afterFailures: failures)
+        retryAfter = now.addingTimeInterval(seconds)
+        return seconds
+    }
+
+    func allowsAttempt(now: Date = Date()) -> Bool {
+        now >= retryAfter && now >= cooldownUntil
+    }
+
+    /// Success cooldown: a settled path is not restarted again within this window.
+    static let cooldown: TimeInterval = 10
+
+    /// 10s, 20s, 40s, 80s, 160s, then capped at 300s.
+    static func backoff(afterFailures failures: Int) -> TimeInterval {
+        let steps = max(failures - 1, 0)
+        let capped = min(steps, 5)          // 2^0 … 2^5 = 1 … 32
+        return min(10.0 * TimeInterval(1 << capped), 300.0)
+    }
+}
+
 struct LogLine: Identifiable, Equatable {
     let id: Int
     let time: String
@@ -375,7 +413,7 @@ final class Core: ObservableObject {
     private var pollTask: Task<Void, Never>?
     private var networkRecoveryTask: Task<Void, Never>?
     private var lastNetworkChangeAt = Date.distantPast
-    private var lastNetworkRecoveryAt = Date.distantPast
+    private var recoveryGate = NetworkRecoveryGate()
     private var eventTask: Task<Void, Never>?
     private var eventRefreshTask: Task<Void, Never>?
     private var monitoringID = UUID()
@@ -2366,6 +2404,7 @@ final class Core: ObservableObject {
                                                            isCurrent: { reservation == nil || self.pendingTakeover?.id == reservation },
                                                            using: actions)
             lastActionError = nil
+            recoveryGate.noteSuccess()
             if applied {
                 if target != .enhanced { preferences.removeObject(forKey: Self.enhancedModeReturnKey) }
                 if target != .off || restoreFromEnhanced { preferences.set(target.rawValue, forKey: "takeover.lastMode") }
@@ -2599,6 +2638,8 @@ final class Core: ObservableObject {
     /// A TUN core pins its physical interface and upstream DNS at startup. After
     /// sleep or a physical path change, restart it once the network has settled.
     /// A stale system proxy with no core is also recovered so it cannot strand the Mac.
+    /// Failures back off exponentially and successes apply a short cooldown, so a
+    /// flapping path neither restarts the core nor reopens the error popup in a loop.
     func networkEnvironmentChanged() {
         guard attachment == nil, !networkExtensionActive else { return }
         lastNetworkChangeAt = Date()
@@ -2606,31 +2647,41 @@ final class Core: ObservableObject {
         networkRecoveryTask = Task {
             defer { networkRecoveryTask = nil }
             // Debounce wake and physical-path notifications to avoid starting on
-            // a half-configured Wi-Fi/DHCP state.
-            while Date().timeIntervalSince(lastNetworkChangeAt) < 3 {
+            // a half-configured Wi-Fi/DHCP state. Cap the wait so a storm of
+            // changes cannot starve the task forever.
+            var debounceWaits = 0
+            while Date().timeIntervalSince(lastNetworkChangeAt) < 3 && debounceWaits < 40 {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                debounceWaits += 1
             }
             var waits = 0
             while !canToggleTakeover && waits < 60 {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
                 waits += 1
             }
-            guard canToggleTakeover, !Task.isCancelled else { return }
+            guard canToggleTakeover, !Task.isCancelled, recoveryGate.allowsAttempt() else { return }
             let config = isActive ? (runningSummary ?? summary) : summary
             let status = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: state == .running)
             guard status.isAvailable, status.hasSluiceProxy, !Task.isCancelled else { return }
+            let target: TakeoverMode
+            let forceRestart: Bool
+            let reason: String
             if isActive, config.enhancedMode {
-                guard Date().timeIntervalSince(lastNetworkRecoveryAt) >= 10 else { return }
-                lastNetworkRecoveryAt = Date()
-                appendLog(level: "APP", message: "network changed; restarting enhanced mode to refresh egress and DNS")
-                _ = await changeTakeover(to: .enhanced, forceRestart: true)
+                target = .enhanced
+                forceRestart = true
+                reason = "network changed; restarting enhanced mode to refresh egress and DNS"
             } else if !isActive || state != .running {
-                guard Date().timeIntervalSince(lastNetworkRecoveryAt) >= 10 else { return }
-                lastNetworkRecoveryAt = Date()
+                forceRestart = false
                 let last = preferences.string(forKey: "takeover.lastMode").flatMap(TakeoverMode.init(rawValue:))
-                let target: TakeoverMode = last == .enhanced || (last == nil && config.enhancedMode) ? .enhanced : .system
-                appendLog(level: "APP", message: "network changed; restarting stopped core with an active system proxy")
-                _ = await changeTakeover(to: target)
+                target = last == .enhanced || (last == nil && config.enhancedMode) ? .enhanced : .system
+                reason = "network changed; restarting stopped core with an active system proxy"
+            } else {
+                return
+            }
+            appendLog(level: "APP", message: reason)
+            if let error = await changeTakeover(to: target, forceRestart: forceRestart) {
+                let seconds = recoveryGate.noteFailure()
+                appendLog(level: "APP", message: "自动恢复代理失败，\(Int(seconds)) 秒后重试：\(error)")
             }
         }
     }

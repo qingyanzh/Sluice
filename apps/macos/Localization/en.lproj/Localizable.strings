@@ -1403,3 +1403,8 @@
 "；" = "; ";
 "。" = ".";
 "未运行" = "Not running";
+"需要更新" = "Update Needed";
+"更新辅助程序" = "Update Helper";
+"本次更新需要重新授权一次辅助程序，之后切换模式无需重复输入密码" = "This update needs one more helper authorization; switching modes then needs no password";
+"代理辅助程序需要更新" = "The Proxy Helper Needs an Update";
+"本次更新需要重新授权一次辅助程序，之后切换代理不再需要输入密码。" = "This update needs one more helper authorization; switching the proxy then needs no password.";

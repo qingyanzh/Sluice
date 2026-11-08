@@ -661,12 +661,17 @@ impl Store {
     /// The newest entries, optionally only those whose target, admin, action or detail
     /// contains `query`.
     pub fn audit_log(&self, query: &str, limit: i64) -> Result<Vec<AuditEntry>> {
+        self.audit_page(query, limit, 0)
+    }
+
+    /// One page of the audit log, newest first, for the console's paged view.
+    pub fn audit_page(&self, query: &str, limit: i64, offset: i64) -> Result<Vec<AuditEntry>> {
         let db = self.db();
         let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         let mut stmt = db.prepare("SELECT at, admin, action, target, detail FROM audit
-            WHERE ?2 = '' OR (target || ' ' || admin || ' ' || action || ' ' || detail) LIKE '%' || ?2 || '%' ESCAPE '\\'
-            ORDER BY id DESC LIMIT ?1")?;
-        let rows = stmt.query_map(params![limit, escaped], |r| Ok(AuditEntry { at: r.get(0)?, admin: r.get(1)?, action: r.get(2)?, target: r.get(3)?, detail: r.get(4)? }))?
+            WHERE ?3 = '' OR (target || ' ' || admin || ' ' || action || ' ' || detail) LIKE '%' || ?3 || '%' ESCAPE '\\'
+            ORDER BY id DESC LIMIT ?1 OFFSET ?2")?;
+        let rows = stmt.query_map(params![limit, offset, escaped], |r| Ok(AuditEntry { at: r.get(0)?, admin: r.get(1)?, action: r.get(2)?, target: r.get(3)?, detail: r.get(4)? }))?
             .collect::<Result<_, _>>()?;
         Ok(rows)
     }
