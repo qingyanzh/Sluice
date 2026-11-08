@@ -73,53 +73,15 @@ final class ProblemNoticeTests: XCTestCase {
         }
     }
 
-    @MainActor func testBackgroundCacheFailuresShowNoticeButNormalCacheReuseDoesNot() throws {
+    @MainActor func testBackgroundCacheFailuresStayInLogWithoutInterrupting() throws {
         try withCore { core in
             core.appendLog(level: "INFO", message: "using expired cache for startup; refresh scheduled after readiness")
             XCTAssertNil(core.problemNotice, "Using an old cache is normal startup behavior")
             core.appendLog(level: "WARN", message: "download failed (TLS handshake timed out); using stale cache")
-            XCTAssertEqual(core.problemNotice?.error.headline, "远程资源更新失败，已使用缓存")
-            core.problemNotice = nil
+            XCTAssertNil(core.problemNotice, "A failed refresh with a usable cache is self-handled and stays in the log")
             core.appendLog(level: "WARN", message: "download failed; using stale database cache")
-            XCTAssertNil(core.problemNotice, "SSE and child output share the same duplicate suppression")
-            core.appendLog(level: "WARN", message: "startup cache refresh failed, keeping the current config: unsupported group type")
-            XCTAssertNil(core.problemNotice, "All automatic update failures share one notice per profile activation")
-        }
-    }
-
-    @MainActor func testProxyRestartsDoNotRepeatUpdateWarningAndSwitchingProfileAllowsOneNewNotice() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let suite = UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
-        let file = root.appendingPathComponent("original.conf")
-        try "[Rule]\nFINAL,DIRECT\n".write(to: file, atomically: true, encoding: .utf8)
-        defaults.set(file.path, forKey: "configPath")
-        let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
-        let firstName = try XCTUnwrap(core.activeProfileName)
-        try core.createProfile(name: "Work", contents: "[Rule]\nFINAL,DIRECT\n")
-        let warning = "download failed (TLS handshake timed out); using stale cache"
-        core.appendLog(level: "WARN", message: warning)
-        XCTAssertNotNil(core.problemNotice)
-        core.problemNotice = nil
-        let reopened = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
-        reopened.appendLog(level: "WARN", message: warning)
-        XCTAssertNil(reopened.problemNotice, "Reopening the app on the same profile must not repeat the warning")
-        for _ in 0..<3 {
-            // Startup validation resets ordinary error history just as a new
-            // proxy attempt does, without launching any real process here.
-            await core.startValidated { _, _ in "fixture validation failure" }
-            core.problemNotice = nil
-            core.appendLog(level: "WARN", message: warning)
             XCTAssertNil(core.problemNotice)
-        }
-        for name in ["Work", firstName] {
-            try await core.switchProfile(to: name)
-            core.appendLog(level: "WARN", message: warning)
-            XCTAssertNotNil(core.problemNotice, "Each profile switch starts a fresh notification period")
-            core.problemNotice = nil
-            core.appendLog(level: "WARN", message: warning)
+            core.appendLog(level: "WARN", message: "startup cache refresh failed, keeping the current config: unsupported group type")
             XCTAssertNil(core.problemNotice)
         }
     }

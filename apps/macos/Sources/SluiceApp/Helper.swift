@@ -477,9 +477,13 @@ enum HelperPrompt {
                 if blockingState() == .needsApproval { ask(.needsApproval, retry: retry); return }
                 let failure = NSAlert()
                 failure.messageText = L("辅助程序未能安装")
-                failure.informativeText = error.localizedDescription
-                failure.addButton(withTitle: L("好"))
-                failure.runModal()
+                failure.informativeText = error.localizedDescription + "\n\n" + L("请检查网络后重试，或在「设置 › 代理辅助程序」中手动修复。")
+                failure.addButton(withTitle: L("重试"))
+                failure.addButton(withTitle: L("取消"))
+                NSApp.activate(ignoringOtherApps: true)
+                if failure.runModal() == .alertFirstButtonReturn {
+                    ask(state, detail: error.localizedDescription, retry: retry)
+                }
             }
         }
     }

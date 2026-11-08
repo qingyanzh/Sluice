@@ -483,7 +483,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         subscriptions.addItem(.separator())
         add(to: subscriptions, core.updatingSubscriptions ? "正在更新…" : "全部更新", symbol: "arrow.triangle.2.circlepath",
             enabled: !core.subscriptions.isEmpty && !core.updatingSubscriptions) { [core] in
-            Task { if let error = await core.updateSubscriptions() { core.lastActionError = "订阅没有更新\n\(error)" } }
+            Task { if let error = await core.updateSubscriptions() { core.noteSubscriptionUpdateFailure(error) } }
         }
         add(to: subscriptions, "管理订阅…", symbol: "link") { [showWindow] in showWindow(.subscriptions) }
 

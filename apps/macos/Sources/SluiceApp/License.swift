@@ -308,16 +308,27 @@ final class LicenseManager: ObservableObject {
 
     // MARK: prompting
 
-    /// Explains why the proxy can't start and offers to sign in or buy.
+    /// Explains why the proxy can't start and offers to sign in or buy. A stale license
+    /// is handled separately: it only needs a sync, which the app can do on its own, so the
+    /// dialog offers an immediate retry instead of sending the user to the account page.
     func explainBlocked() {
+        if case .stale = status {
+            let alert = NSAlert()
+            alert.messageText = L("需要同步授权")
+            alert.informativeText = L("这台 Mac 已超过 7 天未连接授权服务器。请检查网络后点击重试。")
+            alert.addButton(withTitle: L("立即重试"))
+            alert.addButton(withTitle: L("取消"))
+            NSApp.activate(ignoringOtherApps: true)
+            if alert.runModal() == .alertFirstButtonReturn {
+                Task { await refresh() }
+            }
+            return
+        }
         let alert = NSAlert()
         switch status {
         case .expired:
             alert.messageText = L("授权已到期")
             alert.informativeText = L("续费后即可继续使用代理功能。订阅、规则和配置都会保留。")
-        case .stale:
-            alert.messageText = L("需要同步授权")
-            alert.informativeText = L("这台 Mac 已超过 7 天未连接授权服务器。连接网络后会自动同步。")
         default:
             alert.messageText = L("登录以开始使用")
             alert.informativeText = L("注册 Sluice 账户即可免费试用 14 天，无需付款信息。")
@@ -334,7 +345,6 @@ final class LicenseManager: ObservableObject {
         default:
             break
         }
-        if case .stale = status { Task { await refresh() } }
     }
 }
 
