@@ -201,7 +201,9 @@ The homepage detects IPv4 and IPv6 exit addresses independently through the sele
 default outbound, racing ipify (`api.ipify.org` / `api6.ipify.org`) and ident.me
 (`4.ident.me` / `6.ident.me`). Location
 and ISP details come from `ipwho.is` over HTTPS, using `lang=zh-CN` in Chinese mode
-and `lang=en` in English mode. Country/region flags use the returned ISO code.
+and `lang=en` in English mode. Chinese mode shows simplified Chinese: province and city for
+mainland China, Hong Kong, Macau and Taiwan; elsewhere only the state/province (omitted when it
+has no Chinese name, and for city-states). Country/region flags use the returned ISO code.
 It also lists local addresses with their actual Wi-Fi/Ethernet interface type;
 BSD identifiers such as `en0` are available in the interface tooltip. Results
 are cached for five minutes, refreshed when the selected route or network addresses

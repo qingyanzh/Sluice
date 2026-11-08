@@ -93,6 +93,20 @@ final class NetworkFeatureTests: XCTestCase {
         let taiwanWithoutCode = try JSONDecoder().decode(PublicIPInfo.self, from: Data(#"{"ip":"203.0.113.10","country":"Taiwan","region":"臺北市","city":"臺北","policy":"DIRECT","provider":"fixture"}"#.utf8))
         XCTAssertEqual(taiwanWithoutCode.flag, "🇨🇳")
         XCTAssertEqual(taiwanWithoutCode.location(english: false), "中国台湾 · 台北市 · 台北")
+        let mixed = try JSONDecoder().decode(PublicIPInfo.self, from: Data(#"{"ip":"192.0.2.7","country":"美国","country_code":"US","region":"加利福尼亚州","city":"聖荷西","policy":"DIRECT","provider":"fixture"}"#.utf8))
+        XCTAssertEqual(mixed.location(english: false), "美国 · 加利福尼亚州", "Outside China only the state/province is shown")
+        XCTAssertEqual(mixed.location(english: true), "United States · 加利福尼亚州 · 聖荷西")
+        func place(_ code: String, _ region: String, _ city: String) throws -> String {
+            let json = #"{"ip":"192.0.2.8","country_code":"\#(code)","region":"\#(region)","city":"\#(city)","policy":"DIRECT","provider":"fixture"}"#
+            return try JSONDecoder().decode(PublicIPInfo.self, from: Data(json.utf8)).location(english: false)
+        }
+        XCTAssertEqual(try place("US", "俄勒冈州", "Boardman"), "美国 · 俄勒冈州")
+        XCTAssertEqual(try place("US", "Oregon", "Boardman"), "美国", "A state without a Chinese name is dropped")
+        XCTAssertEqual(try place("AU", "昆士蘭州", "布里斯班"), "澳大利亚 · 昆士兰州")
+        XCTAssertEqual(try place("SG", "中区社区发展理事会", "新加坡"), "新加坡")
+        XCTAssertEqual(try place("CN", "江苏省", "南京"), "中国大陆 · 江苏省 · 南京")
+        XCTAssertEqual(try place("HK", "香港", "九龍"), "香港 · 九龙", "Hong Kong keeps its city like the mainland")
+        XCTAssertEqual(PublicIPInfo.simplified("東京都"), "东京都"); XCTAssertEqual(PublicIPInfo.simplified("昆士蘭州"), "昆士兰州")
         XCTAssertEqual(LocalIPAddress(interface: "en0", address: "192.0.2.1").family, .ipv4)
         XCTAssertNotEqual(LocalIPAddress(interface: "en0", address: "192.0.2.1").displayName, "Wi-Fi", "The BSD identifier alone cannot identify Wi-Fi")
 
