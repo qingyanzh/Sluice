@@ -61,6 +61,11 @@ VERSION=0.1.14 scripts/build-dmgs.sh
 时追加 `SIGN_IDENTITY="Developer ID Application: …"`（配套 `TEAM_ID` 与两个
 `*_PROVISIONING_PROFILE`，用于 `NETWORK_EXTENSION=1`）。
 
+> `build-dmgs.sh` 会把**同一个** `BUILD_NUMBER`（UTC 时间戳，可用环境变量 `BUILD_NUMBER` 固定）写进
+> 三条 DMG；Sparkle 用这个构建号（`<sparkle:version>`）而不用「0.1.14」来比较新旧。若三条包各自
+> 取了不同构建号，安装非最后一个架构的包后 appcast 会一直高于已装构建号，出现“刚升完又提示升级
+> 同一版本”的循环。改完版本号后如果只重打包，务必用新的 `BUILD_NUMBER` 重新 `site-release`。
+
 ### 0.4 生成官网更新源（deploy/downloads + 网站版本号）
 
 ```bash
