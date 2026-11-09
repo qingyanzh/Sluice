@@ -13,7 +13,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{bail, Context, Result};
 use regex::{Captures, Regex};
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The version the core reports in crash reports, UA strings and handshakes. `build.rs`
+/// stamps `SLUICE_VERSION` from the release version (`scripts/build-app.sh`), falling back
+/// to the Cargo.toml version in a plain build, so the core always matches the shipped app.
+pub const VERSION: &str = env!("SLUICE_VERSION");
 const LOG_NAME: &str = "sluice.log";
 const LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
 const LOG_KEEP: usize = 5;
@@ -164,11 +167,19 @@ pub fn set_crash_config(path: &str) {
 pub fn install_panic_hook() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        let msg = info.to_string();
+        // `println!`/`eprintln!` panic when the output pipe is closed (the app quit,
+        // cancelled or superseded the request). A closed output pipe is a normal end,
+        // not a crash: exit quietly — no report, and no second panic from this hook's
+        // own stderr write that would otherwise abort the process (the SIGABRT dumps).
+        if msg.starts_with("failed printing to stdout") || msg.starts_with("failed printing to stderr") {
+            std::process::exit(0);
+        }
         let config = CRASH_CONFIG.get().and_then(|m| m.lock().ok()?.clone());
-        let report = crash_report(&info.to_string(), config.as_deref());
+        let report = crash_report(&msg, config.as_deref());
         match write_crash(&report) {
-            Ok(p) => eprintln!("crash report written to {}", p.display()),
-            Err(e) => eprintln!("couldn't write crash report: {e}"),
+            Ok(p) => { let mut err = io::stderr(); let _ = writeln!(err, "crash report written to {}", p.display()); }
+            Err(e) => { let mut err = io::stderr(); let _ = writeln!(err, "couldn't write crash report: {e}"); }
         }
         default(info);
     }));

@@ -18,6 +18,88 @@ App 每天自动检查一次更新，也可以通过应用菜单或菜单栏的�
 
 所有 secrets 都是可选的：缺哪一组就跳过对应步骤，构建本身总能完成。
 
+## 0. 发布一个版本的可执行清单
+
+> 供执行发布的人或 AI 助手照做；每步执行完核对输出，异常就停下来报告。
+
+一次发布依次是：**改版本号 → 本地验证 → 打包三条 DMG → 生成官网更新源 → 部署到网关**。
+
+### 0.1 改版本号并提交
+
+版本号以根目录 `Cargo.toml` 的 `version` 为准，以下两处必须一致：
+
+1. `Cargo.toml` → `version = "0.1.14"`
+2. `apps/macos/Tunnel/Info.plist` → `CFBundleShortVersionString` = `0.1.14`
+
+`scripts/build-app.sh` 会把发布版本（`VERSION` 环境变量，缺省取 `Cargo.toml`）通过
+`SLUICE_VERSION` 戳进 Rust 内核（`build.rs` 读取），因此内核的崩溃报告、`Sluice/<版本>` 请求头都会
+与应用一致，无需额外操作。随后提交并推送：
+
+```bash
+git add -A && git commit -m "Release 0.1.14" && git push origin main
+```
+
+### 0.2 本地验证
+
+```bash
+cargo test
+cargo clippy --all-targets -- -D warnings
+(cd apps/macos && swift test)
+```
+
+### 0.3 打包三条 DMG（约 20–40 分钟）
+
+需要内嵌授权公钥，否则打出的应用不校验授权：
+
+```bash
+LICENSE_PUBLIC_KEY=$(curl -fsS https://sluice.top/api/v1/license/public-key \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["key"])') \
+VERSION=0.1.14 scripts/build-dmgs.sh
+```
+
+产物：`dist/Sluice-0.1.14-{apple-silicon,intel,universal}.dmg`，默认 ad-hoc 签名；有 Developer ID
+时追加 `SIGN_IDENTITY="Developer ID Application: …"`（配套 `TEAM_ID` 与两个
+`*_PROVISIONING_PROFILE`，用于 `NETWORK_EXTENSION=1`）。
+
+### 0.4 生成官网更新源（deploy/downloads + 网站版本号）
+
+```bash
+SPARKLE_ED_KEY_FILE=~/.config/sluice/sparkle_private.key \
+VERSION=0.1.14 scripts/site-release.sh deploy/downloads
+```
+
+这一步会：把三份 DMG 拷进 `deploy/downloads/`、写 `SHA256SUMS`、生成并签名
+`appcast.xml` / `appcast-arm64.xml` / `appcast-x86_64.xml`，同时更新
+`website/download.html`、`website/index.html`、`website/assets/i18n.js` 里的版本号和 `?v=` 缓存参数。
+改动后的网页文件要一并提交推送。
+
+### 0.5 部署到网关服务器
+
+服务器用 systemd 运行 `sluice-account` / `sluice-gateway`，静态文件按请求从磁盘读取：
+
+- 网站：`/srv/sluice/website`
+- 下载目录（DMG + appcast + SHA256SUMS）：`/srv/sluice/downloads`
+
+**仅应用/内核变更时**（`server/`、`website/` 无代码变化），只需两步，无需重编服务或切库：
+
+```bash
+rsync -az --delete website/ root@SERVER:/srv/sluice/website/
+scp dist/Sluice-0.1.14-*.dmg deploy/downloads/appcast*.xml deploy/downloads/SHA256SUMS \
+    root@SERVER:/srv/sluice/downloads/
+```
+
+**当 `server/src`、`server/Cargo.toml` 变化**（账户/网关服务或数据库迁移）时，才需要按
+[`deploy/README.md`](../deploy/README.md) 的 systemd 流程重建两个二进制、备份并切换数据库后重启。
+
+### 0.6 验证
+
+```bash
+curl -fsS https://sluice.top/api/v1/health                       # {"ok":true}
+curl -fsS https://sluice.top/downloads/appcast.xml | head -5      # 版本为 0.1.14
+curl -fsSI https://sluice.top/downloads/Sluice-0.1.14-apple-silicon.dmg | head -1  # 200
+(cd dist && shasum -a 256 Sluice-0.1.14-*.dmg)                   # 与 SHA256SUMS 一致
+```
+
 ## 1. 创建 Developer ID 证书
 
 需要付费的 Apple Developer Program 账号（Account Holder 才能创建 Developer ID 证书）。
@@ -85,6 +167,11 @@ SPARKLE_ED_KEY_FILE=~/.config/sluice/sparkle_private.key scripts/site-release.sh
 `SPARKLE_ED_PUBLIC_KEY` 可以覆盖仓库公钥；未设置时使用 `resources/sparkle-public-key.txt`。GitHub Actions 仍需要单独配置私钥 Secret。
 
 ## 5. 发布新版本
+
+`scripts/build-app.sh` 会把发布版本（`VERSION` 环境变量或 tag）通过 `SLUICE_VERSION` 戳进 Rust
+内核，因此内核的崩溃报告、`Sluice/<版本>` 请求头都与应用版本一致；不设 `VERSION` 时内核回退到
+`Cargo.toml` 的 `version`。仍建议每次发布把根目录 `Cargo.toml` 的 `version` 同步到 tag，作为无
+环境变量的裸构建的兜底，避免出现应用与内核版本串不一致的情况。
 
 ```bash
 git checkout main && git pull

@@ -427,7 +427,7 @@ pub fn spawn_refresh(sets: Vec<Arc<RuleSet>>, interval: Duration) {
     });
 }
 
-pub const DEFAULT_USER_AGENT: &str = concat!("clash.meta mihomo/1.18.10 Sluice/", env!("CARGO_PKG_VERSION"));
+pub const DEFAULT_USER_AGENT: &str = concat!("clash.meta mihomo/1.18.10 Sluice/", env!("SLUICE_VERSION"));
 
 fn decode_body(body: Vec<u8>, encoding: Option<&str>) -> Result<Vec<u8>> {
     fn bounded(reader: impl Read) -> Result<Vec<u8>> {

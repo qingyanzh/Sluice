@@ -18,6 +18,10 @@ cd "$(dirname "$0")/.."
 
 version=${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
 version=${version#v}
+# Stamp the same version into the Rust core (build.rs reads SLUICE_VERSION; without it the
+# core falls back to Cargo.toml's version). This keeps the core's crash reports and UA in
+# lock-step with the app even when VERSION/tag overrides Cargo.toml.
+export SLUICE_VERSION="$version"
 build=${BUILD_NUMBER:-$(date -u +%Y%m%d%H%M%S)}
 identity=${SIGN_IDENTITY:--}
 network_extension=${NETWORK_EXTENSION:-0}
