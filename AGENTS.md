@@ -47,7 +47,8 @@ scripts/local-check.sh --help         # 离线综合检查（依赖须已缓存�
 ## 版本与发布
 
 - 版本号以根目录 `Cargo.toml` 为准；`apps/macos/Tunnel/Info.plist` 要与它一致。打包时 `VERSION` 环境变量可以覆盖。
-- 发布流程见 `docs/release.md`。`scripts/site-release.sh` 会更新网站版本号、下载链接和 appcast；部署和升级见 `deploy/UPGRADE-GUIDE.zh.md`。
+- 内核版本由 `build.rs` 从 `SLUICE_VERSION`（`scripts/build-app.sh` 打包时戳入，回退到 `Cargo.toml`）读取，崩溃报告/UA 会与应用一致——改动版本号不需要另外同步内核版本串。
+- 发布一个版本的完整可执行清单见 `docs/release.md` 第 0 节（改版本号 → 验证 → 打包三条 DMG → `site-release` → 部署到网关 → 验证）。`scripts/site-release.sh` 会更新网站版本号、下载链接和 appcast；服务器升级见 `deploy/UPGRADE-GUIDE.zh.md`。
 
 ## 已知的未完成项
 

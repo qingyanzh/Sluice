@@ -389,7 +389,7 @@ impl Session {
         let (stop, mut stopped) = watch::channel(false);
         let settings = format!(
             "v=2\nclient=sluice/{}\npadding-md5={}",
-            env!("CARGO_PKG_VERSION"),
+            env!("SLUICE_VERSION"),
             scheme.md5
         );
         let session = Arc::new(Self {
@@ -912,7 +912,7 @@ mod tests {
             String::from_utf8(settings).unwrap(),
             format!(
                 "v=2\nclient=sluice/{}\npadding-md5={}",
-                env!("CARGO_PKG_VERSION"),
+                env!("SLUICE_VERSION"),
                 original.md5
             )
         );
