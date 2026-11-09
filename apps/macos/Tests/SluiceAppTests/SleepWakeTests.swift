@@ -1,0 +1,73 @@
+import XCTest
+@testable import SluiceApp
+
+/// Covers the sleep/wake network-disconnect behaviour: a disconnect caused by
+/// system sleep must stop and resume the proxy silently, never raising the
+/// problem sheet, while a user-directed failure still reports normally.
+final class SleepWakeTests: XCTestCase {
+    private var directory: URL!
+    private var defaults: UserDefaults!
+    private var suite: String!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let source = directory.appendingPathComponent("test.conf")
+        try "[General]\napi-listen = 127.0.0.1:6170\nhttp-listen = 127.0.0.1:6252\nenhanced-mode = false\n[Rule]\nFINAL,DIRECT\n"
+            .write(to: source, atomically: true, encoding: .utf8)
+        suite = "SleepWakeTests.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suite)!
+        defaults.set(source.path, forKey: "configPath")
+    }
+
+    override func tearDownWithError() throws {
+        defaults.removePersistentDomain(forName: suite)
+        try FileManager.default.removeItem(at: directory)
+    }
+
+    @MainActor private func makeCore() -> Core {
+        Core(defaults: defaults, profilesDirectory: directory.appendingPathComponent("profiles"), discoverExisting: false)
+    }
+
+    @MainActor
+    func testSilentAutomaticRecoveryFailureStaysQuiet() async {
+        let core = makeCore()
+        let actions = TakeoverActions(prepare: { throw APIError(message: "helper unavailable") },
+                                      validate: { _ in XCTFail("validate must not run") },
+                                      save: { _, _ in XCTFail("save must not run") },
+                                      start: { XCTFail("start must not run") },
+                                      stop: { XCTFail("stop must not run") },
+                                      proxy: { _ in XCTFail("proxy must not run") })
+        let error = await core.changeTakeover(to: .system, actions: actions, silent: true)
+        XCTAssertTrue(error?.contains("helper unavailable") == true)
+        XCTAssertNil(core.lastActionError)
+        XCTAssertNil(core.problemNotice)
+    }
+
+    @MainActor
+    func testUserActionFailureStillRaisesProblemSheet() async {
+        let core = makeCore()
+        let actions = TakeoverActions(prepare: { throw APIError(message: "helper unavailable") },
+                                      validate: { _ in XCTFail("validate must not run") },
+                                      save: { _, _ in XCTFail("save must not run") },
+                                      start: { XCTFail("start must not run") },
+                                      stop: { XCTFail("stop must not run") },
+                                      proxy: { _ in XCTFail("proxy must not run") })
+        let error = await core.changeTakeover(to: .system, actions: actions)
+        XCTAssertTrue(error?.contains("helper unavailable") == true)
+        XCTAssertTrue(core.lastActionError?.contains("helper unavailable") == true)
+        XCTAssertNotNil(core.problemNotice)
+    }
+
+    @MainActor
+    func testSleepWakeAroundIdleCoreRaisesNothing() {
+        let core = makeCore()
+        XCTAssertFalse(core.isActive)
+        core.systemWillSleep()
+        XCTAssertNil(core.lastActionError)
+        XCTAssertNil(core.problemNotice)
+        core.systemDidWake()
+        XCTAssertNil(core.lastActionError)
+        XCTAssertNil(core.problemNotice)
+    }
+}

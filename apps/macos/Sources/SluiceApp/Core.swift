@@ -306,6 +306,7 @@ final class Core: ObservableObject {
     private var recentProblems: [String: Date] = [:]
 
     func reportProblem(_ message: String, now: Date = Date()) {
+        guard !suppressProblemPopup else { return }
         let error = FriendlyError.explain(message)
         // Enrich an open notice instead of stacking the inner error and the
         // takeover transaction's wrapped version in two separate popups.
@@ -405,6 +406,11 @@ final class Core: ObservableObject {
     private var networkRecoveryTask: Task<Void, Never>?
     private var lastNetworkChangeAt = Date.distantPast
     private var recoveryGate = NetworkRecoveryGate()
+    private var systemSleeping = false
+    private var resumeAfterWake: TakeoverMode? = nil
+    private var wakeGraceUntil = Date.distantPast
+    /// Automatic (silent) takeover failures must not raise the problem sheet.
+    private var suppressProblemPopup = false
     private var eventTask: Task<Void, Never>?
     private var eventRefreshTask: Task<Void, Never>?
     private var monitoringID = UUID()
@@ -1767,7 +1773,7 @@ final class Core: ObservableObject {
         let saved = preferences.string(forKey: "routing.mode." + path) ?? mode
         if OutboundMode(rawValue: saved) != nil {
             do { try await api.setMode(saved); if configPath == path { mode = saved } }
-            catch { if configPath == path { lastActionError = "恢复出站模式失败：\(error.localizedDescription)" } }
+            catch { if configPath == path { appendLog(level: "ERROR", message: "恢复出站模式失败：\(error.localizedDescription)") } }
         }
     }
 
@@ -2349,14 +2355,17 @@ final class Core: ObservableObject {
     /// when the transaction fails.
     func changeTakeover(to target: TakeoverMode, forceRestart: Bool = false, keepCoreOnDisable: Bool = false,
                         reservation: UUID? = nil, restoreFromEnhanced: Bool = false, actions injected: TakeoverActions? = nil,
-                        system injectedSystem: TakeoverSystem? = nil) async -> String? {
+                        system injectedSystem: TakeoverSystem? = nil, silent: Bool = false) async -> String? {
         guard attachment == nil else { return "界面预览模式不能修改本机代理" }
         guard canBeginTakeover, pendingTakeover?.id == reservation else { return "正在切换代理模式，请稍后再试" }
         cancelAutomaticLatencyTests()
+        let wasSuppressingPopups = suppressProblemPopup
+        if silent { suppressProblemPopup = true }
         settingSystemProxy = true
         settingEnhancedMode = target == .enhanced || (isActive && (runningSummary ?? summary).enhancedMode)
         systemProxyRefreshID = UUID()
         defer {
+            suppressProblemPopup = wasSuppressingPopups
             settingSystemProxy = false; settingEnhancedMode = false; takeoverProgress = nil
             if pendingTakeover?.id == reservation { pendingTakeover = nil }
             refreshSystemProxy()
@@ -2416,11 +2425,11 @@ final class Core: ObservableObject {
         } catch {
             appendLog(level: "ERROR", message: "代理模式没有切换：\(error.localizedDescription)")
             // A helper problem gets its fix, then the same switch again, not an error banner.
-            if injected == nil, injectedSystem == nil, HelperPrompt.handle(error, retry: { [weak self] in
+            if !silent, injected == nil, injectedSystem == nil, HelperPrompt.handle(error, retry: { [weak self] in
                 _ = self?.requestTakeover(target, control: target == .enhanced || restoreFromEnhanced ? .enhancedMode : .systemProxy)
             }) { return nil }
             let message = "代理模式没有切换：\(error.localizedDescription)"
-            if reservation == nil || pendingTakeover?.id == reservation { lastActionError = message }
+            if !silent, reservation == nil || pendingTakeover?.id == reservation { lastActionError = message }
             return message
         }
     }
@@ -2677,9 +2686,14 @@ final class Core: ObservableObject {
     /// A stale system proxy with no core is also recovered so it cannot strand the Mac.
     /// Failures back off exponentially and successes apply a short cooldown, so a
     /// flapping path neither restarts the core nor reopens the error popup in a loop.
+    /// A network loss caused by system sleep is not an error: wake resumes silently.
     func networkEnvironmentChanged() {
         guard attachment == nil, !networkExtensionActive else { return }
+        guard !systemSleeping else { return }   // wake drives the resume instead
         lastNetworkChangeAt = Date()
+        // Changes right after wake are part of the sleep/wake cycle, not a genuine
+        // disconnect, so they never reopen the error popup.
+        let silent = Date() < wakeGraceUntil
         guard networkRecoveryTask == nil else { return }
         networkRecoveryTask = Task {
             defer { networkRecoveryTask = nil }
@@ -2716,9 +2730,72 @@ final class Core: ObservableObject {
                 return
             }
             appendLog(level: "APP", message: reason)
-            if let error = await changeTakeover(to: target, forceRestart: forceRestart) {
+            if let error = await changeTakeover(to: target, forceRestart: forceRestart, silent: silent) {
                 let seconds = recoveryGate.noteFailure()
                 appendLog(level: "APP", message: "自动恢复代理失败，\(Int(seconds)) 秒后重试：\(error)")
+            }
+        }
+    }
+
+    /// The Mac is going to sleep, so the interfaces will drop. A sleep-driven
+    /// disconnect must neither restart the core nor pop up an error: remember what
+    /// to restore, stop the proxy quietly, and let `systemDidWake` bring it back.
+    func systemWillSleep() {
+        systemSleeping = true
+        networkRecoveryTask?.cancel()
+        networkRecoveryTask = nil
+        guard attachment == nil, !networkExtensionActive else { resumeAfterWake = nil; return }
+        resumeAfterWake = isActive ? ((runningSummary ?? summary).enhancedMode ? .enhanced : .system) : nil
+        guard resumeAfterWake != nil else { return }
+        appendLog(level: "APP", message: "系统即将休眠，暂停代理，唤醒后自动恢复")
+        // Best effort: sleep may cut this short, but wake always restarts anyway.
+        Task {
+            if let error = await changeTakeover(to: .off, silent: true) {
+                appendLog(level: "APP", message: "休眠前未完全停止代理，唤醒后重试：\(error)")
+            }
+        }
+    }
+
+    /// The Mac woke up. Restore the proxy that sleep stopped — silently, retrying
+    /// with backoff until the physical path is usable again.
+    func systemDidWake() {
+        systemSleeping = false
+        wakeGraceUntil = Date().addingTimeInterval(10)
+        recoveryGate = NetworkRecoveryGate()
+        defer { resumeAfterWake = nil }
+        guard let target = resumeAfterWake else {
+            networkEnvironmentChanged()
+            return
+        }
+        appendLog(level: "APP", message: "系统已唤醒，恢复代理")
+        resumeSessionProxy(target)
+    }
+
+    private func resumeSessionProxy(_ target: TakeoverMode) {
+        guard attachment == nil, !networkExtensionActive, networkRecoveryTask == nil else { return }
+        networkRecoveryTask = Task {
+            defer { networkRecoveryTask = nil }
+            // Let the physical path and DHCP settle before starting, but cap the
+            // wait so a persistently-down network cannot starve the resume.
+            var settle = 0
+            while Date().timeIntervalSince(lastNetworkChangeAt) < 3 && settle < 40 {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                settle += 1
+            }
+            while true {
+                var waits = 0
+                while !canToggleTakeover && waits < 60 {
+                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                    waits += 1
+                }
+                guard canToggleTakeover, !Task.isCancelled, recoveryGate.allowsAttempt() else { return }
+                if let error = await changeTakeover(to: target, forceRestart: target == .enhanced, silent: true) {
+                    let seconds = recoveryGate.noteFailure()
+                    appendLog(level: "APP", message: "唤醒后恢复代理失败，\(Int(seconds)) 秒后重试：\(error)")
+                    do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+                } else {
+                    return
+                }
             }
         }
     }

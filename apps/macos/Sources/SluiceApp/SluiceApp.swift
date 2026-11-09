@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private var visibilityObserver: AnyCancellable?
     private var problemObserver: AnyCancellable?
     private var wakeObserver: NSObjectProtocol?
+    private var sleepObserver: NSObjectProtocol?
     private var pathMonitors: [NWPathMonitor] = []
     private var physicalPaths: [String: String] = [:]
 
@@ -52,7 +53,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.core?.networkEnvironmentChanged() }
+            MainActor.assumeIsolated { self?.core?.systemDidWake() }
+        }
+        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.core?.systemWillSleep() }
         }
         // Monitor physical paths separately. The global path itself changes when
         // Sluice installs or removes its TUN routes, which is not an upstream change.
