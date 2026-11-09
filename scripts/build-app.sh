@@ -75,8 +75,11 @@ host)
   ;;
 *) echo "Unsupported BUILD_ARCH: $build_arch (use arm64, x86_64, or universal)" >&2; exit 2 ;;
 esac
-(cd apps/macos && swift build "${swift_args[@]}")
-bin=$(cd apps/macos && swift build "${swift_args[@]}" --show-bin-path)
+# --disable-sandbox: SwiftPM's manifest/plugin sandbox (sandbox-exec) is unavailable in
+# sandboxed/CI harnesses and fails with "sandbox_apply: Operation not permitted". The
+# Package.swift here is trusted, so building without that nested sandbox is safe.
+(cd apps/macos && swift build --disable-sandbox "${swift_args[@]}")
+bin=$(cd apps/macos && swift build --disable-sandbox "${swift_args[@]}" --show-bin-path)
 bin=apps/macos/${bin#"$PWD/apps/macos/"}
 
 app=dist/Sluice.app
