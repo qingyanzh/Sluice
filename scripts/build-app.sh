@@ -164,6 +164,13 @@ codesign "${opts[@]}" "$app/Contents/Frameworks/Sparkle.framework"
 codesign "${opts[@]}" --identifier dev.sluice.core --entitlements apps/macos/Entitlements/core.entitlements "$app/Contents/Resources/sluice"
 scripts/record-core-cdhash.sh "$app/Contents/MacOS/SluiceHelper" "$app/Contents/Resources/sluice"
 codesign "${opts[@]}" --identifier dev.sluice.Sluice.helper "$app/Contents/MacOS/SluiceHelper"
+for provider in Codex Claude; do
+  extension_binary="dist/Extensions/Sluice${provider}Extension"
+  mkdir -p dist/Extensions
+  cp "$bin/Sluice${provider}Extension" "$extension_binary"
+  codesign "${opts[@]}" --identifier "Sluice${provider}Extension" "$extension_binary"
+  codesign --verify --strict "$extension_binary"
+done
 if [[ $network_extension == 1 ]]; then
   codesign "${opts[@]}" --entitlements apps/macos/Entitlements/Tunnel.entitlements "$extension"
 fi

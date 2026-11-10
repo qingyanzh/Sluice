@@ -84,6 +84,8 @@ enum DS {
     }
     static let warn = Color(nsColor: warningColor)
     static let fail = dynamic(light: hex(0xC24A52), dark: hex(0xE8737A))
+    static let quotaCritical = dynamic(light: hex(0x9F2634), dark: hex(0xCD5664))
+    static let quotaCaution = dynamic(light: hex(0x795238), dark: hex(0xB98B64))
     static let off = ink2
     /// L2 inset fills inside a card: one quiet well for tiles and fields, one stronger for
     /// hover and pressed. Solid, so they read the same on every card.

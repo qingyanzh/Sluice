@@ -1,0 +1,187 @@
+import SwiftUI
+
+struct AccountManagementCard<Controls: View, Details: View>: View {
+    let tool: AccountTool
+    let subtitle: String
+    @ViewBuilder var controls: Controls
+    @ViewBuilder var details: Details
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                tool.icon
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(tool.title).font(DS.heading)
+                    Text(subtitle).font(DS.caption).foregroundStyle(DS.ink3)
+                }
+                Spacer(minLength: 8)
+                controls
+            }
+            details
+        }.padding(DS.cardPadding).glass()
+    }
+}
+
+struct SavedAccountsHeader: View {
+    let openTitle: LocalizedStringKey
+    let capture: () -> Void
+    let add: () -> Void
+    let refresh: () -> Void
+    let open: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Text("已保存账号").font(DS.heading).fixedSize()
+                Spacer(minLength: 8)
+                toolbar
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("已保存账号").font(DS.heading)
+                toolbar
+            }
+        }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 8) {
+            Button("保存当前账户", action: capture).glassButton()
+            Button("添加账号…", action: add).glassButton(prominent: true)
+            Button("刷新状态", action: refresh).glassButton()
+            Button(action: open) {
+                Text(openTitle).frame(minWidth: 94)
+            }.glassButton()
+        }
+    }
+}
+
+struct SavedAccountsGrid<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: DS.gap, alignment: .top),
+                            GridItem(.flexible(), alignment: .top)], spacing: DS.gap) {
+            content
+        }
+    }
+}
+
+struct SavedAccountQuota {
+    let title: String
+    let remaining: Double?
+    var resetText: String? = nil
+    var resetHelp: String? = nil
+
+    var tint: Color {
+        switch remaining {
+        case .some(..<10): DS.quotaCritical
+        case .some(20...40): DS.quotaCaution
+        default: DS.accent
+        }
+    }
+}
+
+struct SavedAccountCard: View {
+    let label: String
+    let detail: String
+    var plan: String? = nil
+    var currentBadge: String? = nil
+    let quotas: [SavedAccountQuota]
+    var usageError: String? = nil
+    var checkedAt: Date? = nil
+    var canSwitch = true
+    let refresh: () -> Void
+    let rename: () -> Void
+    let remove: () -> Void
+    let activate: () -> Void
+    var linkUsage: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(label).font(DS.labelStrong).lineLimit(1).truncationMode(.middle).help(label)
+                    Spacer(minLength: 0)
+                    if let plan, !plan.isEmpty {
+                        Text(plan.prefix(1).uppercased() + String(plan.dropFirst()))
+                            .font(DS.smallStrong).foregroundStyle(DS.accent)
+                            .lineLimit(1).layoutPriority(1)
+                            .padding(.horizontal, 10).frame(height: 24)
+                            .background(DS.accentFill, in: Capsule())
+                            .overlay(Capsule().strokeBorder(DS.accent.opacity(0.3), lineWidth: 0.75))
+                            .help(plan)
+                    }
+                    if let currentBadge { StatusBadge(text: currentBadge, tone: DS.ok).fixedSize() }
+                }.frame(minHeight: 22)
+                Text(detail).font(DS.caption).foregroundStyle(DS.ink2)
+                    .lineLimit(1, reservesSpace: true).truncationMode(.middle).textSelection(.enabled).help(detail)
+                    .accessibilityHidden(detail.isEmpty)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(quotas.enumerated()), id: \.offset) { _, quota in
+                    quotaRow(quota)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                if let usageError { Text(L(usageError)).foregroundStyle(DS.warn) }
+                if let checkedAt {
+                    Text(L("更新于：") + Self.compactDate(checkedAt)).foregroundStyle(DS.ink3)
+                        .help(checkedAt.formatted(date: .complete, time: .shortened))
+                } else { Text("用量尚未获取").foregroundStyle(DS.ink3) }
+            }.font(DS.caption)
+            HStack(spacing: 8) {
+                Button("刷新用量", action: refresh).glassButton()
+                Spacer(minLength: 0)
+                Menu("更多") {
+                    Button("修改备注…", action: rename)
+                    if let linkUsage { Button("关联 Claude Code 登录…", action: linkUsage) }
+                    Button("移除账号…", role: .destructive, action: remove)
+                }.menuStyle(.borderlessButton).fixedSize().help("账号操作")
+                if currentBadge == nil {
+                    Button("切换", action: activate).glassButton(prominent: true)
+                        .disabled(!canSwitch).help("退出并切换账号")
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glass()
+    }
+
+    private func quotaRow(_ quota: SavedAccountQuota) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(quota.title)
+                Spacer(minLength: 4)
+                if let remaining = quota.remaining {
+                    Text(String(format: L("剩余 %.0f%%"), remaining)).monospacedDigit()
+                } else {
+                    Text("未获取").foregroundStyle(DS.ink3)
+                }
+            }.font(DS.small)
+            if let remaining = quota.remaining {
+                GeometryReader { geometry in
+                    Capsule().fill(DS.wellStrong)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(quota.tint)
+                                .frame(width: geometry.size.width * min(100, max(0, remaining)) / 100)
+                        }
+                }
+                .frame(height: 6)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(quota.title)
+                .accessibilityValue(String(format: L("剩余 %.0f%%"), remaining))
+            } else {
+                Capsule().fill(DS.wellStrong).frame(height: 6).accessibilityHidden(true)
+            }
+            Text(quota.resetText ?? "").font(DS.caption).foregroundStyle(DS.ink3)
+                .lineLimit(1, reservesSpace: true)
+                .help(quota.resetHelp ?? quota.resetText ?? "")
+                .accessibilityHidden(quota.resetText == nil)
+        }
+    }
+
+    static func compactDate(_ date: Date) -> String {
+        date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
+    }
+}

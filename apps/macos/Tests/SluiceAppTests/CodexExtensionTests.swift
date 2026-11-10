@@ -118,5 +118,51 @@ final class CodexExtensionTests: XCTestCase {
                 try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: directory.appendingPathComponent(name + "-\(Int(width)).png"))
             }
         }
+        if AccountTool.claude.applicationURL != nil {
+            let suite = "ClaudePreview." + UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let profileID = UUID().uuidString
+            defaults.set(try JSONSerialization.data(withJSONObject: [["id": profileID, "label": ""]]),
+                         forKey: "claudeDesktop.profiles")
+            let sample: [String: Any] = [
+                "email": "personal@example.com", "plan": "Pro",
+                "snapshot": ["checkedAt": 800_000_000,
+                             "session": ["remaining": 100, "reset": 800_010_000],
+                             "week": ["remaining": 1, "reset": 800_500_000]],
+            ]
+            var second = sample
+            second["email"] = "work@example.com"
+            second["plan"] = "Max 5x"
+            defaults.set(try JSONSerialization.data(withJSONObject: ["default": sample, profileID: second]),
+                         forKey: "claudeDesktop.directUsage")
+            let content = ClaudeAccountsView(extensionManager: .claudePreview())
+                .defaultAppStorage(defaults)
+                .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).padding(.top, 24)
+                .frame(width: 620).background(DS.page).foregroundStyle(DS.ink)
+            let renderer = ImageRenderer(content: content)
+            renderer.scale = 2
+            let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: directory.appendingPathComponent("claude-620.png"))
+        }
+        let quotaExamples = SavedAccountsGrid {
+            ForEach([8.0, 20.0, 40.0, 70.0], id: \.self) { remaining in
+                SavedAccountCard(label: "personal@example.com", detail: "", plan: "Plus",
+                                 quotas: [SavedAccountQuota(title: L("五小时额度"), remaining: remaining),
+                                          SavedAccountQuota(title: L("周额度"), remaining: remaining)],
+                                 refresh: {}, rename: {}, remove: {}, activate: {})
+            }
+        }.padding(DS.gutter).frame(width: 820).background(DS.page).foregroundStyle(DS.ink)
+        let renderer = ImageRenderer(content: quotaExamples)
+        renderer.scale = 2
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: directory.appendingPathComponent("quota-colours.png"))
+        let tabs = GlassSegmented(options: [(AccountTool.chatGPT, "ChatGPT", nil), (.claude, "Claude", nil)],
+                                  selection: .constant(AccountTool.claude))
+            .frame(width: 248).padding(DS.gutter).background(DS.page)
+        let tabRenderer = ImageRenderer(content: tabs)
+        tabRenderer.scale = 2
+        let tabBitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(tabRenderer.cgImage))
+        try XCTUnwrap(tabBitmap.representation(using: .png, properties: [:])).write(to: directory.appendingPathComponent("provider-tabs.png"))
     }
 }
