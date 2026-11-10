@@ -118,7 +118,7 @@ window.SLUICE_EN = {
   "home.title": "Every connection,<br>right where it belongs.",
   "home.lead": "Subscriptions supply the nodes, you write the groups, and rules decide where each connection goes. Sluice lays it all out in one quiet, clear Mac app.",
   "home.download": "Download Sluice", "home.learn": "See features",
-  "home.meta": "Version 0.1.16 · Apple silicon and Intel · macOS 14 or later",
+  "home.meta": "Version 0.1.17 · Apple silicon and Intel · macOS 14 or later",
   "mock.activity": "Activity", "mock.proxy": "Proxy", "mock.requests": "Requests", "mock.policy": "Policy",
   "mock.subscriptions": "Subscriptions", "mock.nodes": "Nodes", "mock.rules": "Rules", "mock.outbound": "Outbound",
   "mock.auto": "Auto", "mock.live": "Live traffic", "mock.subTraffic": "Subscription traffic · Today",
