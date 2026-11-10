@@ -307,6 +307,7 @@ final class Core: ObservableObject {
 
     func reportProblem(_ message: String, now: Date = Date()) {
         guard !suppressProblemPopup else { return }
+        guard !systemSleeping && !wakeRecoveryPending else { return }
         let error = FriendlyError.explain(message)
         // Enrich an open notice instead of stacking the inner error and the
         // takeover transaction's wrapped version in two separate popups.
@@ -408,7 +409,8 @@ final class Core: ObservableObject {
     private var recoveryGate = NetworkRecoveryGate()
     private var systemSleeping = false
     private var resumeAfterWake: TakeoverMode? = nil
-    private var wakeGraceUntil = Date.distantPast
+    /// Remains set across retry backoff until recovery succeeds or the user acts.
+    private var wakeRecoveryPending = false
     /// Automatic (silent) takeover failures must not raise the problem sheet.
     private var suppressProblemPopup = false
     private var eventTask: Task<Void, Never>?
@@ -670,7 +672,7 @@ final class Core: ObservableObject {
 
     func start(resetProblemHistory: Bool = true) {
         guard !discovering, !isActive else { return }
-        if resetProblemHistory { recentProblems = [:] }
+        if resetProblemHistory { recentProblems = [:]; wakeRecoveryPending = false }
         refreshSummary()
         guard FileManager.default.fileExists(atPath: configPath) else {
             state = .failed("Config file not found: \(configPath)")
@@ -1818,7 +1820,7 @@ final class Core: ObservableObject {
 
     func startValidated(resetProblemHistory: Bool = true, check: (URL?, String) async -> String? = ConfigValidation.check) async {
         guard !isActive, !validatingStart else { return }
-        if resetProblemHistory { recentProblems = [:] }
+        if resetProblemHistory { recentProblems = [:]; wakeRecoveryPending = false }
         lastActionError = nil
         validatingStart = true
         defer { validatingStart = false }
@@ -1999,6 +2001,7 @@ final class Core: ObservableObject {
         try ProfileStore.validateName(name)
         guard try store.names().contains(name) else { throw ProfileStore.StoreError.missingProfile }
         reloading = true; switchingProfile = name
+        appendLog(level: "APP", message: "切换配置：\(store.activeName) → \(name)")
         defer { reloading = false; switchingProfile = nil }
         let path = store.url(for: name).path
         let snapshot = try await ProfileSnapshotLoader.shared.load(path)
@@ -2285,6 +2288,7 @@ final class Core: ObservableObject {
     private func requestTakeover(_ target: TakeoverMode, control: TakeoverControl, keepCoreOnDisable: Bool = false,
                                  actions: TakeoverActions? = nil, system: TakeoverSystem? = nil) -> Task<Void, Never>? {
         guard canRequestTakeover else { return nil }
+        wakeRecoveryPending = false
         if target != .off, attachment == nil, !LicenseManager.shared.allowsUse {
             let manager = LicenseManager.shared
             if case .stale = manager.status {
@@ -2417,6 +2421,7 @@ final class Core: ObservableObject {
                                                            using: actions)
             lastActionError = nil
             recoveryGate.noteSuccess()
+            if target != .off { wakeRecoveryPending = false }
             if applied {
                 if target != .enhanced { preferences.removeObject(forKey: Self.enhancedModeReturnKey) }
                 if target != .off || restoreFromEnhanced { preferences.set(target.rawValue, forKey: "takeover.lastMode") }
@@ -2691,9 +2696,7 @@ final class Core: ObservableObject {
         guard attachment == nil, !networkExtensionActive else { return }
         guard !systemSleeping else { return }   // wake drives the resume instead
         lastNetworkChangeAt = Date()
-        // Changes right after wake are part of the sleep/wake cycle, not a genuine
-        // disconnect, so they never reopen the error popup.
-        let silent = Date() < wakeGraceUntil
+        // Background recovery failures stay in the log, even after slow DHCP.
         guard networkRecoveryTask == nil else { return }
         networkRecoveryTask = Task {
             defer { networkRecoveryTask = nil }
@@ -2730,7 +2733,7 @@ final class Core: ObservableObject {
                 return
             }
             appendLog(level: "APP", message: reason)
-            if let error = await changeTakeover(to: target, forceRestart: forceRestart, silent: silent) {
+            if let error = await changeTakeover(to: target, forceRestart: forceRestart, silent: true) {
                 let seconds = recoveryGate.noteFailure()
                 appendLog(level: "APP", message: "自动恢复代理失败，\(Int(seconds)) 秒后重试：\(error)")
             }
@@ -2742,6 +2745,8 @@ final class Core: ObservableObject {
     /// to restore, stop the proxy quietly, and let `systemDidWake` bring it back.
     func systemWillSleep() {
         systemSleeping = true
+        wakeRecoveryPending = true
+        problemNotice = nil
         networkRecoveryTask?.cancel()
         networkRecoveryTask = nil
         guard attachment == nil, !networkExtensionActive else { resumeAfterWake = nil; return }
@@ -2760,7 +2765,7 @@ final class Core: ObservableObject {
     /// with backoff until the physical path is usable again.
     func systemDidWake() {
         systemSleeping = false
-        wakeGraceUntil = Date().addingTimeInterval(10)
+        wakeRecoveryPending = true
         recoveryGate = NetworkRecoveryGate()
         defer { resumeAfterWake = nil }
         guard let target = resumeAfterWake else {

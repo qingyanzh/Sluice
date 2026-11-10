@@ -243,6 +243,9 @@ private final class LiveAPIStub: URLProtocol {
             }
             body = #"{"selected":"HK 东京/#%+?"}"#
         case ("POST", "/v1/profile"):
+            guard request.timeoutInterval >= 120 else {
+                client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return
+            }
             guard URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "path" })?.value == "/tmp/工作 #+%.conf" else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
             }
