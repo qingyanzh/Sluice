@@ -114,7 +114,7 @@ through the loopback control API, so the config needs `api-listen`.
 - **Logs** and **DNS Cache**: core output and cached resolutions.
 - **Profile**: edit the file. Changes are validated with `sluice check` before saving, then
   applied by hot reload.
-- **Extensions**: install, disable, update or remove the separate Codex desktop account extension.
+- **Extensions › ChatGPT Accounts**: install, disable, update or remove the separate Codex desktop account extension.
   It saves ChatGPT account credentials in a dedicated Keychain service, reads quota windows,
   and switches the existing desktop app's file-based login. After confirmation, Sluice
   requests a normal Codex exit, waits, activates the account, and reopens the desktop.
@@ -122,13 +122,23 @@ through the loopback control API, so the config needs `api-listen`.
   Choose an installation folder or migrate the installed executable; account storage stays in place.
   Quotas use readable periods such as five hours and one week, based on the service response.
   Two account cards share each row, with quota windows stacked inside each card.
+  A highlighted plan badge appears beside the account name, and the desktop action is labeled Open ChatGPT.
+  Both account pages share typography, spacing, and quota tracks. Remaining quota below 10% uses deep red; 20–40% uses deep brown.
   Actions use visible text labels. The More menu holds rename and remove actions.
   Installed-extension settings are collapsed by default.
   It leaves conversations, databases and configuration untouched; cross-account continuation
   and cloud history availability still depend on Codex. Quota checks never rotate tokens;
   expired authorizations require another official login. The download feed must be published
   separately; developers can install the signed extension executable from a file. See the
-  [user guide](docs/user-guide.md#codex-账号管理扩展) and [extension release steps](docs/release.md#codex-账号扩展的独立发布).
+  [user guide](docs/user-guide.md#chatgpt账号管理) and [extension release steps](docs/release.md#codex-账号扩展的独立发布).
+- **Extensions › Claude Accounts**: download and install the separate Claude account extension, then add account cards and sign in through the existing Claude desktop app.
+  Sluice requests a normal quit and reopens Claude with the selected card's separate data folder.
+  Both extensions share online downloads, file installation, custom install folders, migration, disabling and uninstalling.
+  The default card opens Claude's standard data folder. Both account tools share the same two-column layout.
+  Quota refresh uses the matching desktop profile's existing sign-in and selected organization to fetch five-hour and weekly limits.
+  Claude account cards show the signed-in email and official plan instead of a default-profile or organization title.
+  macOS may ask for Keychain access on the first refresh. A matching Claude Code sign-in remains an optional usage source in the More menu.
+  See the [user guide](docs/user-guide.md#claude账号管理).
 - **Menu bar**: status, start and stop, group selection, and the system proxy toggle.
 - **Enhanced mode**: the app runs the core as root through the approved helper and follows its
   log in `~/Library/Logs/Sluice`. The optional Network Extension build embeds the Rust core

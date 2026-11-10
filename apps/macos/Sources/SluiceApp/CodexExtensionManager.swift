@@ -4,11 +4,14 @@ import Darwin
 import Foundation
 import Security
 import SluiceCodexShared
+import SluiceClaudeShared
 
 /// The host contains UI and an installer; the account implementation is a removable executable.
 @MainActor
 final class CodexExtensionManager: ObservableObject {
     static let shared = CodexExtensionManager()
+    static let claude = CodexExtensionManager(kind: .claude)
+    let kind: AccountExtensionKind
     static let feed = URL(string: "https://sluice.top/extensions/codex-desktop/manifest.json")!
     static let locationKey = "extensions.codex-desktop.installDirectory"
     nonisolated static var defaultDirectory: URL {
@@ -32,18 +35,20 @@ final class CodexExtensionManager: ObservableObject {
     private var downloadSession: URLSession?
     private var cancelRequested = false
     private var previewMode = false
-    private let enabledKey = "extensions.codex-desktop.enabled"
+    private var enabledKey: String { kind.enabledKey }
 
     struct Receipt: Codable {
         var version: String
         var sha256: String
         var size: Int
     }
-    init(root: URL = CodexExtensionManager.defaultDirectory,
-         defaults: UserDefaults = .standard, desktop: (any CodexDesktopSession)? = nil) {
+    init(root: URL? = nil, defaults: UserDefaults = .standard,
+         desktop: (any CodexDesktopSession)? = nil, kind: AccountExtensionKind = .codex) {
+        self.kind = kind
+        let root = root ?? kind.defaultDirectory
         defaultRoot = root; self.defaults = defaults; self.desktop = desktop ?? LocalCodexDesktopSession()
-        if let saved = defaults.string(forKey: Self.locationKey), saved.hasPrefix("/"),
-           URL(fileURLWithPath: saved).lastPathComponent == "codex-desktop" {
+        if let saved = defaults.string(forKey: kind.locationKey), saved.hasPrefix("/"),
+           URL(fileURLWithPath: saved).lastPathComponent == kind.identifier {
             installationDirectory = URL(fileURLWithPath: saved, isDirectory: true)
         } else { installationDirectory = root }
         if let receipt = try? receipt() {
@@ -64,17 +69,14 @@ final class CodexExtensionManager: ObservableObject {
         return receipt
     }
     private func executable(_ receipt: Receipt, in directory: URL? = nil) -> URL {
-        (directory ?? root).appendingPathComponent(receipt.sha256).appendingPathComponent("SluiceCodexExtension")
+        (directory ?? root).appendingPathComponent(receipt.sha256).appendingPathComponent(kind.executableName)
     }
     static func validDigest(_ value: String) -> Bool {
         value.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
     static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
     static func trustedURL(_ url: URL) -> Bool {
-        url.scheme == "https" && url.host == feed.host && (url.port == nil || url.port == 443)
-            && url.user == nil && url.password == nil && url.query == nil && url.fragment == nil
-            && url.path.hasPrefix("/extensions/codex-desktop/")
-            && !url.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
+        AccountExtensionKind.codex.trusts(url)
     }
 
     /// A dedicated child prevents uninstall from deleting files in the user's selected parent.
@@ -89,12 +91,12 @@ final class CodexExtensionManager: ObservableObject {
         defer { busy = false }
         let panel = NSOpenPanel()
         panel.title = L("扩展安装位置"); panel.prompt = L("选择位置")
-        panel.message = L("在所选文件夹内创建 codex-desktop")
+        panel.message = kind == .codex ? L("在所选文件夹内创建 codex-desktop") : L("在所选文件夹内创建 claude-desktop")
         panel.canChooseFiles = false; panel.canChooseDirectories = true
         panel.canCreateDirectories = true; panel.allowsMultipleSelection = false
         panel.directoryURL = root.deletingLastPathComponent()
         guard await panel.begin() == .OK, let parent = panel.url else { return }
-        do { try relocate(to: Self.directory(in: parent)) }
+        do { try relocate(to: kind.directory(in: parent)) }
         catch { self.error = (error as? CodexFailure)?.message ?? "位置未更改，检查文件夹权限" }
     }
 
@@ -103,7 +105,7 @@ final class CodexExtensionManager: ObservableObject {
         busy = true; error = nil; feedback = nil
         progressMessage = "更改安装位置…"
         defer { busy = false }
-        try relocate(to: Self.directory(in: parent))
+        try relocate(to: kind.directory(in: parent))
     }
 
     func restoreDefaultDirectory() {
@@ -152,8 +154,8 @@ final class CodexExtensionManager: ObservableObject {
             throw error
         }
         installationDirectory = target
-        if usesDefaultDirectory { defaults.removeObject(forKey: Self.locationKey) }
-        else { defaults.set(target.path, forKey: Self.locationKey) }
+        if usesDefaultDirectory { defaults.removeObject(forKey: kind.locationKey) }
+        else { defaults.set(target.path, forKey: kind.locationKey) }
         feedback = "安装位置已更改"
         if let record {
             do { try removeInstallation(record, in: source) }
@@ -197,7 +199,7 @@ final class CodexExtensionManager: ObservableObject {
         guard installed, !busy else { return }
         enabled = value; defaults.set(value, forKey: enabledKey)
         snapshot = nil; error = nil; feedback = nil
-        if value { Task { await perform(CodexExtensionRequest(.status)) } }
+        if value && kind == .codex { Task { await perform(CodexExtensionRequest(.status)) } }
     }
 
     func download() async {
@@ -206,7 +208,7 @@ final class CodexExtensionManager: ObservableObject {
         progressMessage = "下载扩展…"
         defer { busy = false }
         do {
-            let manifestData = try await fetch(Self.feed, limit: 65_536)
+            let manifestData = try await fetch(kind.feed, limit: 65_536)
             let manifest = try JSONDecoder().decode(CodexExtensionManifest.self, from: manifestData)
             #if arch(arm64)
             let arch = "arm64"
@@ -214,7 +216,7 @@ final class CodexExtensionManager: ObservableObject {
             let arch = "x86_64"
             #endif
             guard manifest.protocolVersion == 1, !manifest.version.isEmpty,
-                  let artifact = manifest.artifacts[arch], Self.trustedURL(artifact.url),
+                  let artifact = manifest.artifacts[arch], kind.trusts(artifact.url),
                   Self.validDigest(artifact.sha256), (1...104_857_600).contains(artifact.size) else {
                 throw CodexFailure("扩展清单不兼容或来源不可信")
             }
@@ -229,14 +231,14 @@ final class CodexExtensionManager: ObservableObject {
 
     private func fetch(_ url: URL, limit: Int) async throws -> Data {
         guard !cancelRequested else { throw CodexFailure("已取消") }
-        guard Self.trustedURL(url) else { throw CodexFailure("扩展来源不可信") }
+        guard kind.trusts(url) else { throw CodexFailure("扩展来源不可信") }
         let config = URLSessionConfiguration.ephemeral; config.timeoutIntervalForResource = 120
-        let session = URLSession(configuration: config, delegate: CodexDownloadPolicy(), delegateQueue: nil)
+        let session = URLSession(configuration: config, delegate: CodexDownloadPolicy(kind: kind), delegateQueue: nil)
         downloadSession = session
         defer { session.invalidateAndCancel(); downloadSession = nil }
         let (bytes, response) = try await session.bytes(from: url)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let finalURL = http.url, Self.trustedURL(finalURL),
+              let finalURL = http.url, kind.trusts(finalURL),
               response.expectedContentLength <= limit else { throw CodexFailure("扩展未发布或下载失败，可从文件安装") }
         var data = Data()
         for try await byte in bytes {
@@ -328,6 +330,14 @@ final class CodexExtensionManager: ObservableObject {
               let code, SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), nil) == errSecSuccess else {
             throw CodexFailure("签名校验失败，请使用官方扩展")
         }
+        if kind == .claude {
+            var info: CFDictionary?
+            guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+                  let identifier = (info as? [String: Any])?[kSecCodeInfoIdentifier as String] as? String,
+                  identifier == kind.executableName || identifier.hasPrefix(kind.executableName + "-") else {
+                throw CodexFailure("扩展类型不匹配，请选择 Claude 账号扩展")
+            }
+        }
         var host: SecCode?
         var hostStatic: SecStaticCode?
         var hostInfo: CFDictionary?, extensionInfo: CFDictionary?
@@ -343,6 +353,7 @@ final class CodexExtensionManager: ObservableObject {
     }
 
     func perform(_ request: CodexExtensionRequest) async {
+        guard kind == .codex else { return }
         if request.action == .activate, let id = request.accountID {
             await switchAccount(to: id)
             return
@@ -395,6 +406,30 @@ final class CodexExtensionManager: ObservableObject {
         }.value
     }
 
+    func executeClaude(_ request: ClaudeExtensionRequest) async throws -> ClaudeExtensionReply {
+        guard kind == .claude, installed, enabled else {
+            throw ClaudeUsage.Failure(message: "请先安装并启用 Claude 账号扩展")
+        }
+        guard !busy else { throw ClaudeUsage.Failure(message: "操作进行中，稍后重试") }
+        busy = true
+        error = nil
+        feedback = nil
+        cancelRequested = false
+        progressMessage = "处理中…"
+        defer { busy = false; worker = nil }
+        do {
+            let record = try receipt()
+            try verify(record)
+            let session = CodexWorkerSession()
+            worker = session
+            let binary = executable(record)
+            return try await Task.detached { try await session.runClaude(binary: binary, request: request) }.value
+        } catch {
+            throw ClaudeUsage.Failure(message: cancelRequested ? "已取消" : (error as? ClaudeUsage.Failure)?.message
+                                     ?? (error as? CodexFailure)?.message ?? "扩展操作失败，请检查授权或网络后重试")
+        }
+    }
+
     func cancel() {
         guard canCancel else { return }
         cancelRequested = true; worker?.cancel(); downloadSession?.invalidateAndCancel()
@@ -407,7 +442,7 @@ final class CodexExtensionManager: ObservableObject {
         defer { busy = false; worker = nil }
         do {
             let record = try receipt()
-            if eraseAccounts { _ = try await execute(CodexExtensionRequest(.erase)) }
+            if eraseAccounts && kind == .codex { _ = try await execute(CodexExtensionRequest(.erase)) }
             try removeInstallation(record, in: root)
             installed = false; enabled = false; version = nil; snapshot = nil
             defaults.removeObject(forKey: enabledKey)
@@ -423,6 +458,12 @@ final class CodexExtensionManager: ObservableObject {
     }
 
     #if DEBUG
+    static func claudePreview() -> CodexExtensionManager {
+        let manager = CodexExtensionManager(root: URL(fileURLWithPath: "/Users/example/Library/Application Support/Sluice/Extensions/claude-desktop"),
+                                            defaults: UserDefaults(suiteName: "ClaudePreview")!, kind: .claude)
+        manager.installed = true; manager.enabled = true; manager.version = "1.0.0"; manager.previewMode = true
+        return manager
+    }
     static func preview(_ snapshot: CodexSnapshot) -> CodexExtensionManager {
         let manager = CodexExtensionManager(root: URL(fileURLWithPath: "/Users/example/Library/Application Support/Sluice/Extensions/codex-desktop"))
         manager.installed = true; manager.enabled = true; manager.version = "1.0.0"; manager.snapshot = snapshot; manager.previewMode = true
@@ -432,13 +473,11 @@ final class CodexExtensionManager: ObservableObject {
 }
 
 private final class CodexDownloadPolicy: NSObject, URLSessionTaskDelegate {
+    let kind: AccountExtensionKind
+    init(kind: AccountExtensionKind) { self.kind = kind }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        let allowed = request.url.map { url in
-            url.scheme == "https" && url.host == "sluice.top" && (url.port == nil || url.port == 443)
-                && url.user == nil && url.password == nil && url.path.hasPrefix("/extensions/codex-desktop/")
-        } ?? false
-        completionHandler(allowed ? request : nil)
+        completionHandler(request.url.map(kind.trusts) == true ? request : nil)
     }
 }
 
@@ -457,12 +496,35 @@ private final class CodexWorkerSession: @unchecked Sendable {
         process = value; try value.run()
     }
     func run(binary: URL, request: CodexExtensionRequest, open: @escaping @Sendable (URL) async -> Void) async throws -> CodexSnapshot {
+        try await stream(binary: binary, request: request, timeout: request.action == .login ? 270 : 70) { (reply: CodexExtensionReply) in
+            guard reply.protocolVersion == 1 else { throw CodexFailure("扩展不兼容，请更新") }
+            if let error = reply.error { throw CodexFailure(error) }
+            if let url = reply.loginURL {
+                guard url.scheme == "https", url.user == nil, url.password == nil,
+                      ["chatgpt.com", "auth.openai.com"].contains(url.host ?? "") else { throw CodexFailure("登录地址不可信") }
+                await open(url)
+            }
+            return reply.snapshot
+        }
+    }
+
+    func runClaude(binary: URL, request: ClaudeExtensionRequest) async throws -> ClaudeExtensionReply {
+        try await stream(binary: binary, request: request, timeout: 90) { (reply: ClaudeExtensionReply) in
+            guard reply.protocolVersion == 1 else { throw CodexFailure("扩展不兼容，请更新") }
+            if let error = reply.error { throw ClaudeUsage.Failure(message: error) }
+            return reply
+        }
+    }
+
+    private func stream<Request: Encodable, Reply: Decodable, Result>(
+        binary: URL, request: Request, timeout: Int,
+        handle: (Reply) async throws -> Result?) async throws -> Result {
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = binary; process.standardInput = input; process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         try launch(process)
         let timer = DispatchSource.makeTimerSource(queue: .global())
-        timer.schedule(deadline: .now() + (request.action == .login ? 270 : 70))
+        timer.schedule(deadline: .now() + .seconds(timeout))
         timer.setEventHandler { if process.isRunning { process.terminate() } }
         timer.resume()
         defer {
@@ -476,15 +538,7 @@ private final class CodexWorkerSession: @unchecked Sendable {
         while true {
             if let end = buffer.firstIndex(of: 10) {
                 let line = buffer[..<end]; buffer.removeSubrange(...end)
-                let reply = try JSONDecoder().decode(CodexExtensionReply.self, from: line)
-                guard reply.protocolVersion == 1 else { throw CodexFailure("扩展不兼容，请更新") }
-                if let error = reply.error { throw CodexFailure(error) }
-                if let url = reply.loginURL {
-                    guard url.scheme == "https", url.user == nil, url.password == nil,
-                          ["chatgpt.com", "auth.openai.com"].contains(url.host ?? "") else { throw CodexFailure("登录地址不可信") }
-                    await open(url)
-                }
-                if let snapshot = reply.snapshot { return snapshot }
+                if let result = try await handle(JSONDecoder().decode(Reply.self, from: line)) { return result }
                 continue
             }
             let chunk = output.fileHandleForReading.availableData

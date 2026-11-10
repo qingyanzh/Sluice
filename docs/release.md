@@ -203,7 +203,7 @@ VERSION=0.2.0 scripts/build-dmg.sh
 
 ## Codex 账号扩展的独立发布
 
-Codex 账号管理是独立可执行程序，不嵌入主应用；构建应用不会自动部署扩展下载源。只有用户明确要求发布或打包时才执行本节的签名、产物准备和部署命令。普通开发可运行 `cd apps/macos && swift test --filter Codex`，不会修改个人 Codex 登录。
+“ChatGPT账号管理”使用独立的 Codex 账号扩展程序，不嵌入主应用；构建应用不会自动部署扩展下载源。只有用户明确要求发布或打包时才执行本节的签名、产物准备和部署命令。普通开发可运行 `cd apps/macos && swift test --filter Codex`，不会修改个人 Codex 登录。
 
 显式发布时，分别构建所需架构（也可构建同一个通用二进制），对 `SluiceCodexExtension` 签名。正式版本使用与 Sluice 主应用相同的 Developer ID / Team ID，并按现有发布流程完成分发所需的公证；本地开发可用 ad-hoc 签名，仅用于本地安装验证。签名后不要修改二进制，因为清单包含最终文件的 SHA-256 与大小。
 
@@ -226,6 +226,17 @@ python3 scripts/release-codex-extension.py --version 1.0.0 \
 将输出目录部署到 `https://sluice.top/extensions/codex-desktop/`，先上传带版本与摘要的二进制，再上传 `manifest.json`；保留旧文件供正在进行的下载使用。该路径必须提供静态文件，不能回退到网站首页。清单格式是 `protocolVersion: 1`、`version` 与以 `arm64` / `x86_64` 为键的 `artifacts`，每项含 `url`、`sha256`、`size`。不支持的架构会明确报错，不下载另一架构的文件。
 
 主程序仅信任此 HTTPS 主机和路径，拒绝跨来源重定向、超大内容及摘要/签名错误；正式签名的主程序还校验开发者 Team ID。安装失败保留原版本。临时签名构建的来源可信度依赖官方 HTTPS 和用户显式选择文件，不能视作正式 Developer ID 验证。上线前执行测试矩阵 T-41 至 T-45，尤其确认真实桌面重开后的账号及会话行为，不能用离线文件保留测试替代。
+
+Claude 账号扩展复用上述安装与发布流程。构建目标改为 `SluiceClaudeExtension`，发布清单使用 `--extension claude-desktop`，下载地址为 `https://sluice.top/extensions/claude-desktop/manifest.json`：
+
+```sh
+python3 scripts/release-codex-extension.py --extension claude-desktop --version 0.1.17 \
+  --arm64 /path/to/arm64/SluiceClaudeExtension \
+  --x86_64 /path/to/x86_64/SluiceClaudeExtension \
+  --output /tmp/sluice-claude-release
+```
+
+应用打包会在 `dist/Extensions/` 同时准备签名的两个账号扩展，DMG 的“扩展”文件夹提供本地安装文件。在线发布时只上传对应下载目录中的版本文件和清单，不需要更新应用下载源。
 
 ## Network Extension 构建与签名
 

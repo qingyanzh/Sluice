@@ -37,10 +37,18 @@ Editing sheets use `resizableSheet` with an initial size and minimum bounds.
 Keep forms flexible and let scrollable lists expand vertically. Never reset the
 window size when fields change; policy member/library panes share extra width.
 
-The installed Codex extension uses a compact header with settings collapsed by
-default. Show two account cards per row and stack quota windows inside each card.
-Use visible text for actions and place the More menu alongside refresh and switch
-controls. Use 14 pt card padding and 10–12 pt internal spacing.
+ChatGPT and Claude account management share the same header, toolbar, two-column
+grid, and account cards. Use the standard 20 pt padding for extension headers,
+24 pt between sections, and 16 pt between peer cards. Keep settings collapsed by
+default. Account cards use compact 14 pt padding and 10 pt internal spacing.
+Place provider tabs on the left using the shared glass segmented control and short
+ChatGPT / Claude labels. Place the plan beside the account name in an accent-filled,
+outlined badge and show the active account in green. Claude cards use the signed-in
+email as their title; organization and default-profile names stay out of the card.
+Stack quota windows and align metadata and reset rows even while data is loading.
+Use visible text for actions and place the More menu alongside refresh and switch.
+Quota tracks use deep red below 10% remaining, deep brown from 20% through 40%,
+and the standard accent otherwise, with appearance-aware colours for both themes.
 
 ## Type and contrast
 

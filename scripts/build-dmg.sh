@@ -28,6 +28,9 @@ trap 'rm -rf "$stage" "$stage.rw.dmg"' EXIT
 
 ditto dist/Sluice.app "$stage/Sluice.app"
 ln -s /Applications "$stage/Applications"
+if [[ -d dist/Extensions ]]; then
+  ditto dist/Extensions "$stage/扩展"
+fi
 
 # Window background: drag arrow and the first-open guide (apps/macos/Icon/make-dmg-background.swift).
 mkdir -p "$stage/.background"
@@ -56,6 +59,7 @@ tell application "Finder"
     set background picture of opts to file ".background:background.tiff"
     set position of item "Sluice.app" of container window to {170, 170}
     set position of item "Applications" of container window to {490, 170}
+    if exists item "扩展" of container window then set position of item "扩展" of container window to {330, 330}
     update without registering applications
     delay 1
     close

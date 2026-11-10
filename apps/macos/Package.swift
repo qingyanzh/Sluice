@@ -12,11 +12,13 @@ let package = Package(
         .target(name: "SluiceHelperShared", path: "Sources/SluiceHelperShared"),
         .target(name: "SluiceCoreHash", path: "Sources/SluiceCoreHash"),
         .target(name: "SluiceCodexShared"),
+        .target(name: "SluiceClaudeShared"),
+        .executableTarget(name: "SluiceClaudeExtension", dependencies: ["SluiceClaudeShared"]),
         .executableTarget(name: "SluiceCodexExtension", dependencies: ["SluiceCodexShared"]),
         .testTarget(name: "SluiceCodexExtensionTests", dependencies: ["SluiceCodexExtension", "SluiceCodexShared"]),
         .executableTarget(
             name: "SluiceApp",
-            dependencies: ["SluiceHelperShared", "SluiceCodexShared", .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: ["SluiceHelperShared", "SluiceCodexShared", "SluiceClaudeShared", .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/SluiceApp",
             // build-app.sh embeds Sparkle.framework in Contents/Frameworks.
             // Record the macOS 26 SDK as the build SDK (deployment stays 14): apps that report an
@@ -27,7 +29,7 @@ let package = Package(
         // Privileged launchd daemon that runs the core as root for enhanced mode (docs/helper.md).
         .executableTarget(name: "SluiceHelper", dependencies: ["SluiceHelperShared", "SluiceCoreHash"], path: "Sources/SluiceHelper"),
         .testTarget(name: "SluiceHelperTests", dependencies: ["SluiceHelper"]),
-        .testTarget(name: "SluiceAppTests", dependencies: ["SluiceApp"], resources: [.copy("Fixtures")]),
+        .testTarget(name: "SluiceAppTests", dependencies: ["SluiceApp", "SluiceClaudeExtension", "SluiceClaudeShared"], resources: [.copy("Fixtures")]),
     ] + (ProcessInfo.processInfo.environment["SLUICE_BUILD_EXTENSION"] == "1" ? [
         .executableTarget(name: "SluiceTunnel", path: "Sources/SluiceTunnel",
             linkerSettings: [.unsafeFlags(["-L", ProcessInfo.processInfo.environment["SLUICE_CORE_LIB_DIR"] ?? "../../target/release", "-lsluice", "-framework", "Security", "-framework", "SystemConfiguration", "-framework", "CoreFoundation", "-framework", "NetworkExtension"])])

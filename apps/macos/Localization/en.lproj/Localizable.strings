@@ -1423,7 +1423,7 @@
 "Codex 自身的登录、配置和对话文件保持不变。" = "Codex sign-in, configuration, and conversation files are preserved.";
 "Codex 账号接口已退出或超时，请稍后重试。" = "The Codex account service exited or timed out. Try again later.";
 "Codex 账号接口返回了不兼容的数据，请更新扩展。" = "The Codex account service returned incompatible data. Update the extension.";
-"Codex 账号管理" = "Codex Accounts";
+"ChatGPT账号管理" = "ChatGPT Accounts";
 "Codex 配置限定使用 API 密钥，不能切换 ChatGPT 账号。" = "Codex is configured to use API keys only. ChatGPT account switching is unavailable.";
 "下载扩展" = "Download Extension";
 "主要额度" = "Primary quota";
@@ -1439,7 +1439,7 @@
 "切换账号" = "Switch Account";
 "刷新用量" = "Refresh Usage";
 "剩余 %.0f%%" = "%.0f%% remaining";
-"卸载 Codex 账号管理" = "Uninstall Codex Accounts";
+"卸载 ChatGPT账号管理" = "Uninstall ChatGPT Accounts";
 "卸载…" = "Uninstall…";
 "卸载后删除扩展程序。默认保留已保存账号，重新安装后可继续使用。" = "Uninstalling removes the extension executable. Saved accounts are kept by default for reuse after reinstalling.";
 "卸载扩展" = "Uninstall Extension";
@@ -1454,7 +1454,7 @@
 "已移除 Sluice 保存的账号；Codex 当前登录和对话保持不变。" = "The account saved by Sluice was removed. The current Codex sign-in and conversations are preserved.";
 "当前仅支持 ChatGPT 账号的文件凭据，请先在 Codex 中登录。" = "Only file-based ChatGPT credentials are supported. Sign in to Codex first.";
 "所选文件不是有效的 macOS 扩展程序。" = "The selected file is not a valid macOS extension executable.";
-"打开 Codex" = "Open Codex";
+"打开 ChatGPT" = "Open ChatGPT";
 "扩展下载地址不受信任。" = "The extension download URL is not trusted.";
 "扩展下载文件为空。" = "The extension download is empty.";
 "扩展下载超过大小限制，已取消。" = "The extension download exceeded the size limit and was cancelled.";
@@ -1631,3 +1631,63 @@
 "退出并切换账号" = "Quit and switch account";
 
 "Codex CLI 或后台进程仍在运行，请先结束任务" = "Codex CLI or background processes are still running; finish those tasks first";
+
+/* Claude desktop accounts. */
+"账号工具" = "Account Tools";
+"Claude账号管理" = "Claude Accounts";
+"待获取邮箱" = "Email Pending";
+"套餐未获取" = "Plan Unavailable";
+"打开 Claude" = "Open Claude";
+"下载 Claude" = "Download Claude";
+"读取对应 Claude 桌面账户的登录并查询额度" = "Read the matching Claude desktop sign-in to query quota";
+"使用桌面登录" = "Use Desktop Sign-in";
+"未找到这个 Claude 桌面账户的登录，请在 Claude 登录后重试" = "This Claude desktop account is not signed in. Sign in through Claude and try again";
+"Claude 桌面登录已过期，请重新登录" = "Claude desktop sign-in expired. Sign in again";
+"Claude 暂时拒绝查询，请在桌面端确认登录后重试" = "Claude declined the request. Confirm your desktop sign-in and try again";
+"请先在 Claude 桌面端选择要查看的账户" = "Select the account in Claude Desktop first";
+"Claude 桌面账户已变化，请重新刷新" = "The Claude desktop account changed. Refresh again";
+"暂不支持这个 Claude 桌面版本的登录存储格式" = "This Claude desktop sign-in storage format is not supported yet";
+"请允许 Sluice 读取 Claude 桌面登录的钥匙串" = "Allow Sluice to read the Claude desktop sign-in Keychain entry";
+"请先安装 Claude 桌面端" = "Install Claude Desktop first";
+"启动失败，请从「应用程序」打开 Claude" = "Could not launch Claude. Open it from Applications";
+"请先保存工作，Sluice 会退出并重开 Claude" = "Save your work first. Sluice will quit and reopen Claude";
+"默认账户" = "Default Account";
+"当前账户" = "Current Account";
+"已保存当前账户" = "Current account saved";
+"请先打开 Claude，再保存当前账户" = "Open Claude before saving the current account";
+"添加并打开" = "Add and Open";
+"请先保存工作。Sluice 会重开 Claude，在新窗口中登录" = "Save your work first. Sluice will reopen Claude so you can sign in in the new window";
+"移除列表入口，保留登录和会话文件" = "Remove the entry and keep its sign-in and session files";
+"Claude 仍在运行，请退出后重试" = "Claude is still running. Quit and try again";
+"Claude 未退出，请保存工作后重试" = "Claude did not quit. Save your work and try again";
+"仍在等待 Claude 退出，请检查确认窗口" = "Waiting for Claude to quit. Check for a confirmation dialog";
+"无法确认 Claude 已打开目标账户，请重试" = "Could not confirm Claude opened the selected account. Try again";
+"无法打开 Claude 账户目录，请检查权限" = "Could not open the Claude account folder. Check permissions";
+"未获取" = "Unavailable";
+"关联 Claude Code 登录…" = "Link Claude Code Sign-in…";
+"关联 Claude Code 登录" = "Link Claude Code Sign-in";
+"请选择与这张桌面账号卡片相同的 Claude Code 账号" = "Select the Claude Code account that matches this desktop account card";
+"使用默认登录" = "Use Default Sign-in";
+"选择配置目录…" = "Choose Configuration Folder…";
+"关联并刷新" = "Link and Refresh";
+"未找到 Claude Code 登录" = "No Claude Code sign-in found";
+"只有账号缓存，请先在 Claude Code 登录或选择已登录的配置目录" = "Only cached account details found. Sign in to Claude Code or choose a signed-in configuration folder";
+"检查登录…" = "Checking Sign-in…";
+"Claude Code 登录格式无法识别，请重新登录" = "Unrecognized Claude Code sign-in format. Sign in again";
+"Claude Code 登录已过期，请重新登录" = "Claude Code sign-in expired. Sign in again";
+"Claude Code 账号已更换，请重新关联" = "The Claude Code account changed. Link it again";
+"未能读取 Claude 额度" = "Could not read Claude quota";
+"Claude 拒绝查询额度，请在 Claude Code 重新登录" = "Claude rejected the quota request. Sign in again in Claude Code";
+"查询太频繁，请稍后重试" = "Too many requests. Try again later";
+"无法读取 Claude Code 钥匙串，请检查授权" = "Could not read the Claude Code Keychain entry. Check permissions";
+"未能刷新 Claude 用量" = "Could not refresh Claude usage";
+
+/* Claude extension installation. */
+"在所选文件夹内创建 claude-desktop" = "Create claude-desktop inside the selected folder";
+"卸载 Claude账号管理" = "Uninstall Claude Accounts";
+"保留 Claude 登录与对话" = "Keep Claude sign-in and conversations";
+"请先安装并启用 Claude 账号扩展" = "Install and enable the Claude account extension first";
+"扩展操作失败，请检查授权或网络后重试" = "Extension operation failed. Check access and connectivity, then retry";
+"扩展类型不匹配，请选择 Claude 账号扩展" = "Extension type mismatch. Choose the Claude account extension";
+"扩展请求过大" = "Extension request is too large";
+"扩展协议不兼容，请更新扩展" = "Extension protocol is incompatible. Update the extension";
