@@ -4,7 +4,7 @@ import ServiceManagement
 import SwiftUI
 
 enum Pane: String, CaseIterable, Identifiable {
-    case activity, overview, requests, policy, subscriptions, nodes, rule, logs, dns, profile
+    case activity, overview, requests, policy, subscriptions, nodes, rule, logs, dns, profile, extensions
     var id: String { rawValue }
 
     var title: String {
@@ -19,6 +19,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .logs: "日志"
         case .dns: "DNS 缓存"
         case .profile: "配置"
+        case .extensions: "扩展"
         }
     }
 
@@ -34,6 +35,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .logs: "doc.text"
         case .dns: "network"
         case .profile: "curlybraces.square"
+        case .extensions: "puzzlepiece.extension"
         }
     }
 
@@ -50,6 +52,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .logs: "内核输出"
         case .dns: "缓存的域名解析与剩余有效期"
         case .profile: ""
+        case .extensions: "按需安装与管理功能扩展"
         }
     }
 
@@ -57,7 +60,7 @@ enum Pane: String, CaseIterable, Identifiable {
     static let sections: [(String?, [Pane])] = [
         (nil, [.activity]),
         ("代理", [.requests, .policy, .subscriptions, .nodes, .rule]),
-        ("工具", [.logs, .dns, .profile]),
+        ("工具", [.logs, .dns, .profile, .extensions]),
     ]
     /// 设置 sits apart at the bottom of the sidebar, above the status footer.
     static let pinned: Pane = .overview
@@ -293,6 +296,7 @@ struct MainView: View {
                 case .logs: LogsView()
                 case .dns: DNSView()
                 case .profile: ConfigView(draft: configDraft)
+                case .extensions: ExtensionsView()
                 }
                 }
                 .id(pane)
