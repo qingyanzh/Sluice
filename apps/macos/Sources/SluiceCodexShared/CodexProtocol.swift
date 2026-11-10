@@ -1,0 +1,80 @@
+import Foundation
+
+/// Only non-secret metadata crosses the extension's stdout boundary.
+public struct CodexAccount: Codable, Identifiable, Equatable, Sendable {
+    public var id: String
+    public var label: String
+    public var email: String
+    public var workspace: String
+    public var plan: String?
+    public var usage: [CodexQuota]
+    public var checkedAt: Date?
+    public var usageError: String?
+
+    public init(id: String, label: String, email: String, workspace: String, plan: String? = nil) {
+        self.id = id; self.label = label; self.email = email; self.workspace = workspace
+        self.plan = plan; usage = []; checkedAt = nil; usageError = nil
+    }
+}
+
+public struct CodexQuota: Codable, Equatable, Sendable {
+    public var name: String
+    public var usedPercent: Double
+    public var windowMinutes: Int?
+    public var resetsAt: Date?
+    public var remainingPercent: Double { max(0, min(100, 100 - usedPercent)) }
+
+    public init(name: String, usedPercent: Double, windowMinutes: Int?, resetsAt: Date?) {
+        self.name = name; self.usedPercent = usedPercent
+        self.windowMinutes = windowMinutes; self.resetsAt = resetsAt
+    }
+}
+
+public struct CodexSnapshot: Codable, Sendable {
+    public var accounts: [CodexAccount]
+    public var currentID: String?
+    public var desktopRunning: Bool
+    public var credentialWarning: String?
+    public init(accounts: [CodexAccount], currentID: String?, desktopRunning: Bool, credentialWarning: String?) {
+        self.accounts = accounts; self.currentID = currentID; self.desktopRunning = desktopRunning
+        self.credentialWarning = credentialWarning
+    }
+}
+
+public struct CodexExtensionRequest: Codable, Sendable {
+    public enum Action: String, Codable, Sendable { case status, capture, login, activate, rename, remove, refresh, erase }
+    public var protocolVersion: Int = 1
+    public var action: Action
+    public var accountID: String?
+    public var label: String?
+    public init(_ action: Action, accountID: String? = nil, label: String? = nil) {
+        self.action = action; self.accountID = accountID; self.label = label
+    }
+}
+
+public struct CodexExtensionReply: Codable, Sendable {
+    public var protocolVersion: Int = 1
+    public var snapshot: CodexSnapshot?
+    public var error: String?
+    public var loginURL: URL?
+    public init(snapshot: CodexSnapshot? = nil, error: String? = nil, loginURL: URL? = nil) {
+        self.snapshot = snapshot; self.error = error; self.loginURL = loginURL
+    }
+}
+
+public struct CodexExtensionManifest: Codable, Sendable {
+    public let protocolVersion: Int
+    public let version: String
+    public let artifacts: [String: Artifact]
+    public struct Artifact: Codable, Sendable {
+        public let url: URL
+        public let sha256: String
+        public let size: Int
+    }
+}
+
+public struct CodexFailure: LocalizedError, Sendable {
+    public let message: String
+    public var errorDescription: String? { message }
+    public init(_ message: String) { self.message = message }
+}

@@ -114,6 +114,21 @@ through the loopback control API, so the config needs `api-listen`.
 - **Logs** and **DNS Cache**: core output and cached resolutions.
 - **Profile**: edit the file. Changes are validated with `sluice check` before saving, then
   applied by hot reload.
+- **Extensions**: install, disable, update or remove the separate Codex desktop account extension.
+  It saves ChatGPT account credentials in a dedicated Keychain service, reads quota windows,
+  and switches the existing desktop app's file-based login. After confirmation, Sluice
+  requests a normal Codex exit, waits, activates the account, and reopens the desktop.
+  Independent CLI sessions must finish before activation.
+  Choose an installation folder or migrate the installed executable; account storage stays in place.
+  Quotas use readable periods such as five hours and one week, based on the service response.
+  Two account cards share each row, with quota windows stacked inside each card.
+  Actions use visible text labels. The More menu holds rename and remove actions.
+  Installed-extension settings are collapsed by default.
+  It leaves conversations, databases and configuration untouched; cross-account continuation
+  and cloud history availability still depend on Codex. Quota checks never rotate tokens;
+  expired authorizations require another official login. The download feed must be published
+  separately; developers can install the signed extension executable from a file. See the
+  [user guide](docs/user-guide.md#codex-账号管理扩展) and [extension release steps](docs/release.md#codex-账号扩展的独立发布).
 - **Menu bar**: status, start and stop, group selection, and the system proxy toggle.
 - **Enhanced mode**: the app runs the core as root through the approved helper and follows its
   log in `~/Library/Logs/Sluice`. The optional Network Extension build embeds the Rust core

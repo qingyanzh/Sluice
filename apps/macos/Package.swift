@@ -11,9 +11,12 @@ let package = Package(
     targets: [
         .target(name: "SluiceHelperShared", path: "Sources/SluiceHelperShared"),
         .target(name: "SluiceCoreHash", path: "Sources/SluiceCoreHash"),
+        .target(name: "SluiceCodexShared"),
+        .executableTarget(name: "SluiceCodexExtension", dependencies: ["SluiceCodexShared"]),
+        .testTarget(name: "SluiceCodexExtensionTests", dependencies: ["SluiceCodexExtension", "SluiceCodexShared"]),
         .executableTarget(
             name: "SluiceApp",
-            dependencies: ["SluiceHelperShared", .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: ["SluiceHelperShared", "SluiceCodexShared", .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/SluiceApp",
             // build-app.sh embeds Sparkle.framework in Contents/Frameworks.
             // Record the macOS 26 SDK as the build SDK (deployment stays 14): apps that report an

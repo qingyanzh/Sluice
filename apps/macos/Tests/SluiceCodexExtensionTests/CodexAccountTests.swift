@@ -1,0 +1,149 @@
+import Foundation
+import XCTest
+import SluiceCodexShared
+@testable import SluiceCodexExtension
+
+private final class MemoryVault: CodexCredentialVault {
+    var values: [String: Data] = [:]
+    var failWrite = false
+    func read(_ id: String) throws -> Data { try XCTUnwrap(values[id]) }
+    func write(_ id: String, data: Data) throws {
+        if failWrite { throw CodexFailure("vault unavailable") }
+        values[id] = data
+    }
+    func delete(_ id: String) throws { values.removeValue(forKey: id) }
+}
+
+final class CodexAccountTests: XCTestCase {
+    private var root: URL!
+    private var home: URL!
+    private var vault: MemoryVault!
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        home = root.appendingPathComponent("codex")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        vault = MemoryVault()
+    }
+    override func tearDownWithError() throws { try FileManager.default.removeItem(at: root) }
+    private func store(running: @escaping () -> Bool = { false }) throws -> CodexAccountStore {
+        try CodexAccountStore(directory: root.appendingPathComponent("store"), codexHome: home, vault: vault, running: running)
+    }
+    private func credential(_ subject: String, workspace: String = "personal", token: String = "access-secret") throws -> CodexCredential {
+        let claims: [String: Any] = ["sub": subject, "email": subject + "@example.com", "https://api.openai.com/auth": ["chatgpt_plan_type": "plus"]]
+        let encoded = try JSONSerialization.data(withJSONObject: claims).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        return try CodexCredential(JSONSerialization.data(withJSONObject: ["OPENAI_API_KEY": NSNull(), "tokens": ["id_token": "header." + encoded + ".signature", "account_id": workspace, "access_token": token, "refresh_token": "refresh-secret"]]))
+    }
+
+    func testSwitchPreservesAllConversationAndConfigurationFilesAndLatestOriginalTokens() throws {
+        let a = try credential("a", token: "new-access"), b = try credential("b")
+        try a.data.write(to: home.appendingPathComponent("auth.json"))
+        let sentinels = ["config.toml", "state_5.sqlite", "history.jsonl", "sessions/session.jsonl"]
+        for path in sentinels {
+            let file = home.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("original-\(path)".utf8).write(to: file)
+        }
+        let store = try store(); try store.capture(b)
+        try store.activate(b.id)
+        XCTAssertEqual(try Data(contentsOf: home.appendingPathComponent("auth.json")), b.data)
+        XCTAssertEqual(vault.values[a.id], a.data)
+        for path in sentinels { XCTAssertEqual(try String(contentsOf: home.appendingPathComponent(path)), "original-\(path)") }
+        let attrs = try FileManager.default.attributesOfItem(atPath: home.appendingPathComponent("auth.json").path)
+        XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+    }
+
+    func testRunningDesktopBlocksSwitchWithoutTouchingCredentials() throws {
+        let a = try credential("a"), b = try credential("b")
+        try a.data.write(to: home.appendingPathComponent("auth.json"))
+        let store = try store(running: { true }); try store.capture(b)
+        XCTAssertThrowsError(try store.activate(b.id))
+        XCTAssertEqual(try Data(contentsOf: home.appendingPathComponent("auth.json")), a.data)
+        XCTAssertNil(vault.values[a.id])
+    }
+
+    func testKeychainFailureAndInvalidTargetNeverOverwriteCurrentAuth() throws {
+        let a = try credential("a"), b = try credential("b")
+        try a.data.write(to: home.appendingPathComponent("auth.json"))
+        let store = try store(); try store.capture(b)
+        vault.failWrite = true
+        XCTAssertThrowsError(try store.activate(b.id))
+        XCTAssertEqual(try Data(contentsOf: home.appendingPathComponent("auth.json")), a.data)
+        vault.failWrite = false; vault.values[b.id] = a.data
+        XCTAssertThrowsError(try store.activate(b.id))
+        XCTAssertEqual(try Data(contentsOf: home.appendingPathComponent("auth.json")), a.data)
+    }
+
+    func testSameAccountDoesNotRestoreStaleTokens() throws {
+        let stale = try credential("a", token: "stale"), latest = try credential("a", token: "latest")
+        let store = try store(); try store.capture(stale)
+        try latest.data.write(to: home.appendingPathComponent("auth.json"))
+        try store.activate(stale.id)
+        XCTAssertEqual(try Data(contentsOf: home.appendingPathComponent("auth.json")), latest.data)
+        XCTAssertEqual(vault.values[stale.id], latest.data)
+    }
+
+    func testWorkspaceIsPartOfIdentityAndRestrictionsBlockSwitch() throws {
+        let a = try credential("a"), work = try credential("a", workspace: "work")
+        XCTAssertNotEqual(a.id, work.id)
+        let store = try store(); try store.capture(work)
+        try a.data.write(to: home.appendingPathComponent("auth.json"))
+        try "forced_chatgpt_workspace_id = 'personal'\n".write(to: home.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try store.activate(work.id))
+        XCTAssertEqual(try Data(contentsOf: home.appendingPathComponent("auth.json")), a.data)
+    }
+
+    func testNonFileModesAndUnsupportedCredentialsAreRejected() throws {
+        let store = try store()
+        for mode in ["auto", "keyring", "ephemeral"] {
+            try "cli_auth_credentials_store = \"\(mode)\"\n".write(to: home.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+            XCTAssertThrowsError(try store.validateFileMode())
+        }
+        XCTAssertThrowsError(try CodexCredential(Data("{\"OPENAI_API_KEY\":\"secret\"}".utf8)))
+        XCTAssertNil(CodexCredential.claims("not-a-jwt"))
+    }
+
+    func testAuthSymlinkIsRejectedWithoutChangingItsTarget() throws {
+        let target = root.appendingPathComponent("original.json"), a = try credential("a")
+        try a.data.write(to: target)
+        try FileManager.default.createSymbolicLink(at: home.appendingPathComponent("auth.json"), withDestinationURL: target)
+        let store = try store(); let b = try credential("b"); try store.capture(b)
+        XCTAssertThrowsError(try store.activate(b.id))
+        XCTAssertEqual(try Data(contentsOf: target), a.data)
+    }
+
+    func testCaptureDeduplicatesAndMetadataContainsNoCredentials() throws {
+        let store = try store(), a = try credential("a")
+        try store.capture(a, label: "工作账号"); try store.capture(a)
+        XCTAssertEqual(store.accounts.count, 1); XCTAssertEqual(store.accounts[0].label, "工作账号")
+        let metadata = try String(contentsOf: root.appendingPathComponent("store/accounts.json"))
+        XCTAssertFalse(metadata.contains("access-secret")); XCTAssertFalse(metadata.contains("refresh-secret"))
+        let reply = try JSONEncoder().encode(CodexExtensionReply(snapshot: store.snapshot()))
+        XCTAssertFalse(String(decoding: reply, as: UTF8.self).contains("refresh_token"))
+        try store.remove(a.id)
+        XCTAssertTrue(store.accounts.isEmpty); XCTAssertTrue(vault.values.isEmpty)
+    }
+
+    func testQuotaSupportsMultipleBucketsAndMissingOptionalWindows() throws {
+        let quotas = try CodexAccountServer.quotas(["rateLimitsByLimitId": [
+            "codex": ["primary": ["usedPercent": 25.0, "windowDurationMins": 300, "resetsAt": 1_800_000_000.0], "secondary": NSNull()],
+            "other": ["primary": ["usedPercent": 99.0]]
+        ]])
+        XCTAssertEqual(quotas.count, 2); XCTAssertEqual(quotas[0].remainingPercent, 75)
+        XCTAssertEqual(quotas[0].windowMinutes, 300); XCTAssertNil(quotas[1].resetsAt)
+        XCTAssertThrowsError(try CodexAccountServer.quotas([:]))
+    }
+
+    func testStoreLockRejectsConcurrentWritersAndCorruptionIsNotSilentlyReset() throws {
+        let first = try store(), second = try store(), a = try credential("a")
+        try first.withLock {
+            try first.capture(a)
+            XCTAssertThrowsError(try second.withLock { try second.capture(a) })
+        }
+        try second.withLock { XCTAssertEqual(second.accounts.map(\.id), [a.id]) }
+        let index = root.appendingPathComponent("store/accounts.json")
+        try Data("corrupt-index".utf8).write(to: index)
+        XCTAssertThrowsError(try first.withLock {})
+        XCTAssertEqual(try String(contentsOf: index), "corrupt-index")
+        XCTAssertEqual(vault.values[a.id], a.data)
+    }
+}

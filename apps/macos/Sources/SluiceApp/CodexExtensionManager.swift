@@ -1,0 +1,495 @@
+import AppKit
+import CryptoKit
+import Darwin
+import Foundation
+import Security
+import SluiceCodexShared
+
+/// The host contains UI and an installer; the account implementation is a removable executable.
+@MainActor
+final class CodexExtensionManager: ObservableObject {
+    static let shared = CodexExtensionManager()
+    static let feed = URL(string: "https://sluice.top/extensions/codex-desktop/manifest.json")!
+    static let locationKey = "extensions.codex-desktop.installDirectory"
+    nonisolated static var defaultDirectory: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Sluice/Extensions/codex-desktop")
+    }
+    @Published private(set) var installed = false
+    @Published private(set) var enabled = false
+    @Published private(set) var version: String?
+    @Published private(set) var busy = false
+    @Published private(set) var progressMessage = "处理中…"
+    @Published private(set) var switchPhase: CodexAccountSwitching.Phase?
+    @Published private(set) var snapshot: CodexSnapshot?
+    @Published var error: String?
+    @Published private(set) var feedback: String?
+    @Published private(set) var installationDirectory: URL
+    private var root: URL { installationDirectory }
+    private let defaultRoot: URL
+    private let defaults: UserDefaults
+    private let desktop: any CodexDesktopSession
+    private var worker: CodexWorkerSession?
+    private var downloadSession: URLSession?
+    private var cancelRequested = false
+    private var previewMode = false
+    private let enabledKey = "extensions.codex-desktop.enabled"
+
+    struct Receipt: Codable {
+        var version: String
+        var sha256: String
+        var size: Int
+    }
+    init(root: URL = CodexExtensionManager.defaultDirectory,
+         defaults: UserDefaults = .standard, desktop: (any CodexDesktopSession)? = nil) {
+        defaultRoot = root; self.defaults = defaults; self.desktop = desktop ?? LocalCodexDesktopSession()
+        if let saved = defaults.string(forKey: Self.locationKey), saved.hasPrefix("/"),
+           URL(fileURLWithPath: saved).lastPathComponent == "codex-desktop" {
+            installationDirectory = URL(fileURLWithPath: saved, isDirectory: true)
+        } else { installationDirectory = root }
+        if let receipt = try? receipt() {
+            installed = FileManager.default.isExecutableFile(atPath: executable(receipt).path)
+            version = installed ? receipt.version : nil
+        }
+        enabled = installed && defaults.bool(forKey: enabledKey)
+    }
+
+    var usesDefaultDirectory: Bool { root.resolvingSymlinksInPath().path == defaultRoot.resolvingSymlinksInPath().path }
+    var canCancel: Bool { switchPhase != .activating && switchPhase != .opening }
+    private var receiptURL: URL { receiptURL(in: root) }
+    private func receiptURL(in directory: URL) -> URL { directory.appendingPathComponent("installed.json") }
+    private func receipt() throws -> Receipt {
+        try rejectSymlinks(receiptURL)
+        let receipt = try JSONDecoder().decode(Receipt.self, from: Data(contentsOf: receiptURL))
+        guard Self.validDigest(receipt.sha256) else { throw CodexFailure("安装记录损坏，请重新安装") }
+        return receipt
+    }
+    private func executable(_ receipt: Receipt, in directory: URL? = nil) -> URL {
+        (directory ?? root).appendingPathComponent(receipt.sha256).appendingPathComponent("SluiceCodexExtension")
+    }
+    static func validDigest(_ value: String) -> Bool {
+        value.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+    static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+    static func trustedURL(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host == feed.host && (url.port == nil || url.port == 443)
+            && url.user == nil && url.password == nil && url.query == nil && url.fragment == nil
+            && url.path.hasPrefix("/extensions/codex-desktop/")
+            && !url.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
+    }
+
+    /// A dedicated child prevents uninstall from deleting files in the user's selected parent.
+    static func directory(in parent: URL) -> URL {
+        parent.lastPathComponent == "codex-desktop" ? parent : parent.appendingPathComponent("codex-desktop", isDirectory: true)
+    }
+
+    func chooseInstallationDirectory() async {
+        guard !busy else { return }
+        busy = true; error = nil; feedback = nil
+        progressMessage = "更改安装位置…"
+        defer { busy = false }
+        let panel = NSOpenPanel()
+        panel.title = L("扩展安装位置"); panel.prompt = L("选择位置")
+        panel.message = L("在所选文件夹内创建 codex-desktop")
+        panel.canChooseFiles = false; panel.canChooseDirectories = true
+        panel.canCreateDirectories = true; panel.allowsMultipleSelection = false
+        panel.directoryURL = root.deletingLastPathComponent()
+        guard await panel.begin() == .OK, let parent = panel.url else { return }
+        do { try relocate(to: Self.directory(in: parent)) }
+        catch { self.error = (error as? CodexFailure)?.message ?? "位置未更改，检查文件夹权限" }
+    }
+
+    func changeInstallationDirectory(to parent: URL) throws {
+        guard !busy else { throw CodexFailure("操作进行中，稍后重试") }
+        busy = true; error = nil; feedback = nil
+        progressMessage = "更改安装位置…"
+        defer { busy = false }
+        try relocate(to: Self.directory(in: parent))
+    }
+
+    func restoreDefaultDirectory() {
+        guard !busy else { return }
+        busy = true; error = nil; feedback = nil
+        progressMessage = "恢复安装位置…"
+        defer { busy = false }
+        do { try relocate(to: defaultRoot) }
+        catch { self.error = (error as? CodexFailure)?.message ?? "位置未更改，检查文件夹权限" }
+    }
+
+    private func relocate(to target: URL) throws {
+        let source = root
+        guard target.isFileURL else { throw CodexFailure("请选择本地文件夹") }
+        try rejectSymlinks(source); try rejectSymlinks(target)
+        let sourcePath = source.resolvingSymlinksInPath().path
+        let targetPath = target.resolvingSymlinksInPath().path
+        if sourcePath == targetPath { return }
+        guard !targetPath.hasPrefix(sourcePath + "/"), !sourcePath.hasPrefix(targetPath + "/") else {
+            throw CodexFailure("新旧位置不能相互包含")
+        }
+        let fm = FileManager.default
+        let existed = fm.fileExists(atPath: target.path)
+        if existed {
+            guard (try target.resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true,
+                  try fm.contentsOfDirectory(atPath: target.path).isEmpty else {
+                throw CodexFailure("目标目录非空，请换个位置")
+            }
+        }
+        let record = installed ? try receipt() : nil
+        if let record { try verify(record) }
+        do {
+            try fm.createDirectory(at: target, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: target.path)
+            if let record {
+                let binary = executable(record, in: target)
+                try fm.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                try fm.copyItem(at: executable(record), to: binary)
+                try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: binary.path)
+                try verify(record, in: target)
+                try writeReceipt(record, in: target)
+            }
+        } catch {
+            if let record { try? removeInstallation(record, in: target) }
+            if !existed, (try? fm.contentsOfDirectory(atPath: target.path).isEmpty) == true { try? fm.removeItem(at: target) }
+            throw error
+        }
+        installationDirectory = target
+        if usesDefaultDirectory { defaults.removeObject(forKey: Self.locationKey) }
+        else { defaults.set(target.path, forKey: Self.locationKey) }
+        feedback = "安装位置已更改"
+        if let record {
+            do { try removeInstallation(record, in: source) }
+            catch { feedback = "迁移完成，旧位置需手动清理" }
+        }
+    }
+
+    private func writeReceipt(_ record: Receipt, in directory: URL) throws {
+        let destination = receiptURL(in: directory)
+        try rejectSymlinks(destination)
+        let fm = FileManager.default, temp = directory.appendingPathComponent(".receipt-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: temp) }
+        try JSONEncoder().encode(record).write(to: temp, options: .withoutOverwriting)
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
+        guard Darwin.rename(temp.path, destination.path) == 0 else { throw CodexFailure("安装记录未保存，原扩展保留") }
+    }
+
+    /// Delete only files owned by this installation. Leave unrelated files and the chosen parent alone.
+    private func removeInstallation(_ record: Receipt, in directory: URL) throws {
+        let fm = FileManager.default
+        try removeVersion(record, in: directory)
+        let receipt = receiptURL(in: directory)
+        try rejectSymlinks(receipt)
+        if fm.fileExists(atPath: receipt.path) { try fm.removeItem(at: receipt) }
+        if fm.fileExists(atPath: directory.path), try fm.contentsOfDirectory(atPath: directory.path).isEmpty {
+            try fm.removeItem(at: directory)
+        }
+    }
+
+    private func removeVersion(_ record: Receipt, in directory: URL) throws {
+        let fm = FileManager.default, binary = executable(record, in: directory)
+        try rejectSymlinks(binary)
+        if fm.fileExists(atPath: binary.path) { try fm.removeItem(at: binary) }
+        let versionDirectory = binary.deletingLastPathComponent()
+        if fm.fileExists(atPath: versionDirectory.path), try fm.contentsOfDirectory(atPath: versionDirectory.path).isEmpty {
+            try fm.removeItem(at: versionDirectory)
+        }
+    }
+
+    func setEnabled(_ value: Bool) {
+        guard installed, !busy else { return }
+        enabled = value; defaults.set(value, forKey: enabledKey)
+        snapshot = nil; error = nil; feedback = nil
+        if value { Task { await perform(CodexExtensionRequest(.status)) } }
+    }
+
+    func download() async {
+        guard !busy else { return }
+        busy = true; error = nil; feedback = nil; cancelRequested = false
+        progressMessage = "下载扩展…"
+        defer { busy = false }
+        do {
+            let manifestData = try await fetch(Self.feed, limit: 65_536)
+            let manifest = try JSONDecoder().decode(CodexExtensionManifest.self, from: manifestData)
+            #if arch(arm64)
+            let arch = "arm64"
+            #else
+            let arch = "x86_64"
+            #endif
+            guard manifest.protocolVersion == 1, !manifest.version.isEmpty,
+                  let artifact = manifest.artifacts[arch], Self.trustedURL(artifact.url),
+                  Self.validDigest(artifact.sha256), (1...104_857_600).contains(artifact.size) else {
+                throw CodexFailure("扩展清单不兼容或来源不可信")
+            }
+            let data = try await fetch(artifact.url, limit: artifact.size)
+            guard data.count == artifact.size, Self.digest(data) == artifact.sha256 else { throw CodexFailure("文件校验失败，请重新下载") }
+            try install(data: data, version: manifest.version)
+            feedback = "扩展已安装"
+        } catch {
+            self.error = cancelRequested ? "已取消" : ((error as? CodexFailure)?.message ?? "下载失败，可从文件安装")
+        }
+    }
+
+    private func fetch(_ url: URL, limit: Int) async throws -> Data {
+        guard !cancelRequested else { throw CodexFailure("已取消") }
+        guard Self.trustedURL(url) else { throw CodexFailure("扩展来源不可信") }
+        let config = URLSessionConfiguration.ephemeral; config.timeoutIntervalForResource = 120
+        let session = URLSession(configuration: config, delegate: CodexDownloadPolicy(), delegateQueue: nil)
+        downloadSession = session
+        defer { session.invalidateAndCancel(); downloadSession = nil }
+        let (bytes, response) = try await session.bytes(from: url)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let finalURL = http.url, Self.trustedURL(finalURL),
+              response.expectedContentLength <= limit else { throw CodexFailure("扩展未发布或下载失败，可从文件安装") }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw CodexFailure("文件超出大小限制，已取消") }
+            data.append(byte)
+        }
+        guard !data.isEmpty else { throw CodexFailure("下载文件为空") }
+        return data
+    }
+
+    func installFromFile() async {
+        guard !busy else { return }
+        busy = true; error = nil; feedback = nil; cancelRequested = false
+        progressMessage = "安装扩展…"
+        defer { busy = false }
+        let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
+        panel.title = L("选择扩展文件"); panel.prompt = L("安装扩展")
+        panel.message = L("选择官方扩展文件，⌘⇧G 可输入路径")
+        guard await panel.begin() == .OK, let url = panel.url else { return }
+        do {
+            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            guard size > 0, size <= 104_857_600 else { throw CodexFailure("文件大小无效") }
+            try install(data: Data(contentsOf: url), version: "本地安装")
+            feedback = "扩展已安装"
+        } catch { self.error = (error as? CodexFailure)?.message ?? "安装失败，原扩展保留" }
+    }
+
+    /// Validate without executing. The receipt points to an immutable, content-addressed installation.
+    func install(data: Data, version: String) throws {
+        guard data.count >= 4, data.count <= 104_857_600,
+              [Data([0xcf, 0xfa, 0xed, 0xfe]), Data([0xce, 0xfa, 0xed, 0xfe]), Data([0xca, 0xfe, 0xba, 0xbe]), Data([0xca, 0xfe, 0xba, 0xbf])].contains(Data(data.prefix(4))) else {
+            throw CodexFailure("请选择 macOS 扩展文件")
+        }
+        try rejectSymlinks(root)
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        let sha = Self.digest(data), record = Receipt(version: version, sha256: sha, size: data.count)
+        let directory = root.appendingPathComponent(sha)
+        try rejectSymlinks(directory)
+        let created = !fm.fileExists(atPath: directory.path)
+        if created { try fm.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]) }
+        let binary = executable(record)
+        let addedBinary = !fm.fileExists(atPath: binary.path)
+        do {
+            if addedBinary {
+                try data.write(to: binary, options: .withoutOverwriting)
+                try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: binary.path)
+            }
+            try verify(record)
+            try writeReceipt(record, in: root)
+        } catch {
+            if created { try? fm.removeItem(at: directory) }
+            else if addedBinary { try? fm.removeItem(at: binary) }
+            throw error
+        }
+        installed = true; enabled = true; self.version = version; snapshot = nil
+        defaults.set(true, forKey: enabledKey)
+        // The previous version is removed only after a validated new receipt is committed.
+        for entry in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        where Self.validDigest(entry.lastPathComponent) && entry.lastPathComponent != sha {
+            try? removeVersion(Receipt(version: "", sha256: entry.lastPathComponent, size: 0), in: root)
+        }
+    }
+
+    private func rejectSymlinks(_ url: URL) throws {
+        var path = url
+        while path.path != "/" {
+            if let values = try? path.resourceValues(forKeys: [.isSymbolicLinkKey]), values.isSymbolicLink == true {
+                let systemAlias = ["/var": "/private/var", "/tmp": "/private/tmp"][path.path]
+                if let systemAlias, let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path.path),
+                   target == systemAlias || "/" + target == systemAlias {
+                    path.deleteLastPathComponent(); continue
+                }
+                throw CodexFailure("安装路径含符号链接，请换个位置")
+            }
+            path.deleteLastPathComponent()
+        }
+    }
+
+    private func verify(_ receipt: Receipt, in directory: URL? = nil) throws {
+        let binary = executable(receipt, in: directory)
+        try rejectSymlinks(binary)
+        let attrs = try FileManager.default.attributesOfItem(atPath: binary.path)
+        guard (attrs[.size] as? NSNumber)?.intValue == receipt.size,
+              Self.digest(try Data(contentsOf: binary)) == receipt.sha256 else { throw CodexFailure("扩展文件已更改，请重新安装") }
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(binary as CFURL, [], &code) == errSecSuccess,
+              let code, SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), nil) == errSecSuccess else {
+            throw CodexFailure("签名校验失败，请使用官方扩展")
+        }
+        var host: SecCode?
+        var hostStatic: SecStaticCode?
+        var hostInfo: CFDictionary?, extensionInfo: CFDictionary?
+        if SecCodeCopySelf([], &host) == errSecSuccess, let host,
+           SecCodeCopyStaticCode(host, [], &hostStatic) == errSecSuccess, let hostStatic,
+           SecCodeCopySigningInformation(hostStatic, SecCSFlags(rawValue: kSecCSSigningInformation), &hostInfo) == errSecSuccess,
+           let team = (hostInfo as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String {
+            guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &extensionInfo) == errSecSuccess,
+                  (extensionInfo as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String == team else {
+                throw CodexFailure("扩展开发者与 Sluice 不一致")
+            }
+        }
+    }
+
+    func perform(_ request: CodexExtensionRequest) async {
+        if request.action == .activate, let id = request.accountID {
+            await switchAccount(to: id)
+            return
+        }
+        guard enabled, !busy, !previewMode else { return }
+        busy = true; error = nil; feedback = nil; cancelRequested = false
+        progressMessage = request.action == .login ? "请在浏览器授权" : "处理中…"
+        defer { busy = false; worker = nil }
+        do {
+            snapshot = try await execute(request)
+            switch request.action {
+            case .activate: feedback = "已切换，重新打开 Codex 验证"
+            case .capture, .login: feedback = "账号已保存"
+            case .remove: feedback = "已移除保存的账号"
+            default: break
+            }
+        } catch { self.error = cancelRequested ? "已取消" : ((error as? CodexFailure)?.message ?? "操作失败，请重试") }
+    }
+
+    private func switchAccount(to id: String) async {
+        guard enabled, !busy, !previewMode else { return }
+        busy = true; error = nil; feedback = nil; cancelRequested = false
+        defer { busy = false; worker = nil; switchPhase = nil; progressMessage = "处理中…" }
+        do {
+            let result = try await CodexAccountSwitching.run(to: id, desktop: desktop,
+                status: { try await self.execute(CodexExtensionRequest(.status)) },
+                activate: { try await self.execute(CodexExtensionRequest(.activate, accountID: $0)) },
+                cancelled: { self.cancelRequested }, phase: { phase in
+                    self.switchPhase = phase
+                    switch phase {
+                    case .checking: self.progressMessage = "检查账号…"
+                    case .closing: self.progressMessage = "等待 Codex 退出…"
+                    case .activating: self.progressMessage = "切换账号…"
+                    case .opening: self.progressMessage = "打开 Codex…"
+                    }
+                })
+            snapshot = result.snapshot
+            feedback = result.alreadyCurrent ? "已是当前账号" : result.requiresManualOpen ? "账号已切换，请手动打开 Codex" : "账号已切换，Codex 已打开"
+        } catch { self.error = cancelRequested ? "已取消" : ((error as? CodexFailure)?.message ?? "切换未完成，请重试") }
+    }
+
+    private func execute(_ request: CodexExtensionRequest) async throws -> CodexSnapshot {
+        let receipt = try receipt(); try verify(receipt)
+        let binary = executable(receipt), session = CodexWorkerSession()
+        worker = session
+        return try await Task.detached {
+            try await session.run(binary: binary, request: request) { url in
+                await MainActor.run { _ = NSWorkspace.shared.open(url) }
+            }
+        }.value
+    }
+
+    func cancel() {
+        guard canCancel else { return }
+        cancelRequested = true; worker?.cancel(); downloadSession?.invalidateAndCancel()
+    }
+
+    func uninstall(eraseAccounts: Bool) async {
+        guard installed, !busy else { return }
+        busy = true; error = nil; feedback = nil
+        progressMessage = "卸载扩展…"
+        defer { busy = false; worker = nil }
+        do {
+            let record = try receipt()
+            if eraseAccounts { _ = try await execute(CodexExtensionRequest(.erase)) }
+            try removeInstallation(record, in: root)
+            installed = false; enabled = false; version = nil; snapshot = nil
+            defaults.removeObject(forKey: enabledKey)
+            feedback = eraseAccounts ? "扩展与保存的账号已删除" : "扩展已卸载，账号已保留"
+        } catch { self.error = (error as? CodexFailure)?.message ?? "卸载未完成，请重试" }
+    }
+
+    func openDesktop() {
+        Task {
+            do { try await desktop.open() }
+            catch { self.error = (error as? CodexFailure)?.message ?? "无法打开 Codex，请手动打开" }
+        }
+    }
+
+    #if DEBUG
+    static func preview(_ snapshot: CodexSnapshot) -> CodexExtensionManager {
+        let manager = CodexExtensionManager(root: URL(fileURLWithPath: "/Users/example/Library/Application Support/Sluice/Extensions/codex-desktop"))
+        manager.installed = true; manager.enabled = true; manager.version = "1.0.0"; manager.snapshot = snapshot; manager.previewMode = true
+        return manager
+    }
+    #endif
+}
+
+private final class CodexDownloadPolicy: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        let allowed = request.url.map { url in
+            url.scheme == "https" && url.host == "sluice.top" && (url.port == nil || url.port == 443)
+                && url.user == nil && url.password == nil && url.path.hasPrefix("/extensions/codex-desktop/")
+        } ?? false
+        completionHandler(allowed ? request : nil)
+    }
+}
+
+/// Blocking pipe reads stay off the main actor. Credentials never enter this protocol.
+private final class CodexWorkerSession: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    private var cancelled = false
+    func cancel() {
+        lock.lock(); cancelled = true; let process = process; lock.unlock()
+        if let process, process.isRunning { process.terminate() }
+    }
+    private func launch(_ value: Process) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard !cancelled else { throw CodexFailure("已取消") }
+        process = value; try value.run()
+    }
+    func run(binary: URL, request: CodexExtensionRequest, open: @escaping @Sendable (URL) async -> Void) async throws -> CodexSnapshot {
+        let process = Process(), input = Pipe(), output = Pipe()
+        process.executableURL = binary; process.standardInput = input; process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try launch(process)
+        let timer = DispatchSource.makeTimerSource(queue: .global())
+        timer.schedule(deadline: .now() + (request.action == .login ? 270 : 70))
+        timer.setEventHandler { if process.isRunning { process.terminate() } }
+        timer.resume()
+        defer {
+            timer.cancel(); try? input.fileHandleForWriting.close()
+            if process.isRunning { process.terminate() }
+            try? output.fileHandleForReading.close()
+        }
+        try input.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(request))
+        try input.fileHandleForWriting.close()
+        var buffer = Data()
+        while true {
+            if let end = buffer.firstIndex(of: 10) {
+                let line = buffer[..<end]; buffer.removeSubrange(...end)
+                let reply = try JSONDecoder().decode(CodexExtensionReply.self, from: line)
+                guard reply.protocolVersion == 1 else { throw CodexFailure("扩展不兼容，请更新") }
+                if let error = reply.error { throw CodexFailure(error) }
+                if let url = reply.loginURL {
+                    guard url.scheme == "https", url.user == nil, url.password == nil,
+                          ["chatgpt.com", "auth.openai.com"].contains(url.host ?? "") else { throw CodexFailure("登录地址不可信") }
+                    await open(url)
+                }
+                if let snapshot = reply.snapshot { return snapshot }
+                continue
+            }
+            let chunk = output.fileHandleForReading.availableData
+            guard !chunk.isEmpty, buffer.count + chunk.count <= 4_194_304 else { throw CodexFailure("扩展已退出或超时，请重试") }
+            buffer.append(chunk)
+        }
+    }
+}

@@ -5,6 +5,14 @@ Keep the interface quiet, readable, and consistent across light and dark mode.
 Shared layout, colour, and type tokens live in `DS` in
 `apps/macos/Sources/SluiceApp/DesignSystem.swift`.
 
+## Copy
+
+Use short Chinese phrases for labels, status messages and guidance. Omit full stops
+from titles, buttons and brief hints; separate necessary instructions with a comma
+or line break. Keep permissions, consequences and recovery actions clear. Hide
+internal identifiers unless people need them to complete an action. Name quota
+periods using the actual service window, such as “五小时额度” and “周额度”.
+
 ## Layout
 
 - The sidebar is 212 pt wide. Navigation rows are 44 pt tall, with 4 pt between
@@ -28,6 +36,11 @@ Shared layout, colour, and type tokens live in `DS` in
 Editing sheets use `resizableSheet` with an initial size and minimum bounds.
 Keep forms flexible and let scrollable lists expand vertically. Never reset the
 window size when fields change; policy member/library panes share extra width.
+
+The installed Codex extension uses a compact header with settings collapsed by
+default. Show two account cards per row and stack quota windows inside each card.
+Use visible text for actions and place the More menu alongside refresh and switch
+controls. Use 14 pt card padding and 10–12 pt internal spacing.
 
 ## Type and contrast
 

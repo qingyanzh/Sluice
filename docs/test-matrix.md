@@ -18,6 +18,8 @@ CI（`.github/workflows/ci.yml`）每次推送运行内核测试、clippy、`scr
 
 自动化测试中的系统网络写入由测试边界替代，不等于管理员安装、真实 TUN 接管或生产代理服务器验证；这些见第 3 节。
 
+Codex 扩展的离线逻辑测试：`cd apps/macos && swift test --filter Codex`。`CodexAccountTests` 使用临时目录和内存凭据存储，验证运行中拦截、凭据不匹配、钥匙串失败、同账号令牌保留、工作区限制、并发锁、损坏元数据保护、符号链接保护及会话文件逐字节保留；`CodexRPCTests` 用本地假服务验证官方登录地址限制、登录完成事件、接口错误脱敏和拒绝轮换令牌；`CodexExtensionTests` 验证下载来源限制、签名程序安装、篡改后拒绝启动、无效文件拒绝、未安装时不运行及卸载保留账号；`CodexLocationTests` 验证自定义目录持久化、迁移与恢复默认、失败保持原安装、符号链接拒绝、其他文件保留及原目录重装；`CodexQuotaPresentationTests` 验证五小时/周额度依实际周期命名，未知周期不误标。`CodexAccountSwitchingTests` 用模拟桌面验证运行中可选其他账号、正常退出→写入→重开的顺序、拒绝退出、后台退出等待、持续存活的后台/独立 CLI 拦截、取消、写入结果不匹配及打开失败。`CodexExtensionTests` 还验证双账号在常用宽度下的布局高度。测试不退出真实 Codex，不切换真实个人账号、不读取真实钥匙串，也不发起模型请求。
+
 ## 2. 执行环境与本地夹具
 
 - “需外网”表示该行指定的测试是否需要公网；“否”不表示可以在装有其他代理软件的机器上改动系统网络。“需无其他代理软件的机器”是执行条件，不能以关闭界面代替隔离机器。涉及系统代理、增强模式/TUN、辅助程序安装，或真实代理节点/公网订阅的测试必须带此标记执行。
@@ -98,9 +100,24 @@ FINAL,REJECT
 | T-33 | 首页 IP 检测，切换出口节点 | IPv4 和 IPv6 出口地址、位置、ISP 正确；切换后刷新 | 是 | `apps/macos/Sources/SluiceApp/IPInfoView.swift` `IPInfoCard` |  |
 | T-34 | 生成 CA 并在钥匙串信任，开启指定主机的 MITM | 浏览器访问目标站点无证书警告；重写规则生效；未匹配主机不解密 | 是 | `src/mitm.rs` |  |
 
+### Codex 桌面账号扩展
+
+| 编号 | 操作 | 预期 | 需外网 | 源码 | 结果（日期） |
+| --- | --- | --- | --- | --- | --- |
+| T-41 | 下载当前架构扩展；下载中断或修改包内容后安装 | 原扩展可继续使用；来源、大小、摘要或签名不匹配时拒绝安装 | 是 | `apps/macos/Sources/SluiceApp/CodexExtensionManager.swift` · `CodexExtensionManager.download`、`CodexExtensionManager.install` |  |
+| T-42 | 保存当前账号，并通过官方浏览器流程添加另一个账号 | 独立钥匙串项；桌面原登录不变；登录取消或超时有反馈 | 是 | `apps/macos/Sources/SluiceCodexExtension/Entry.swift` · `CodexExtensionMain.main` |  |
+| T-43 | 桌面运行时点击另一账号“切换”，确认退出并切换；另测独立 CLI 未结束的情况 | 正常退出桌面后保存最新原凭据，再替换登录并重开；独立 CLI 仍拦截；实际身份正确，原会话文件不变 | 是 | `apps/macos/Sources/SluiceApp/CodexAccountSwitching.swift` · `CodexAccountSwitching.run`<br>`apps/macos/Sources/SluiceCodexExtension/CodexAccounts.swift` · `CodexAccountStore.activate` |  |
+| T-44 | 跨个人、团队账号切换并打开原会话；刷新有效和过期账号用量 | 记录实际续接边界；不同工作区不混淆；按服务数据显示窗口；授权过期提示重新登录 | 是 | `apps/macos/Sources/SluiceCodexExtension/CodexServer.swift` · `CodexAccountServer.useReadOnlyToken`、`CodexAccountServer.quotas` |  |
+| T-45 | 停用；卸载后重装；勾选清除账号再卸载；拒绝钥匙串访问 | 停用不运行；默认保留账号，勾选才删除 Sluice 凭据；Codex 登录与会话保持原样；拒绝授权可重试 | 否 | `apps/macos/Sources/SluiceApp/CodexExtensionManager.swift` · `CodexExtensionManager.setEnabled`、`CodexExtensionManager.uninstall` |  |
+| T-46 | 安装前选择目录；安装后更改位置、重启应用、恢复默认；尝试非空或无写权限目录 | 安装位置正确保留，账号与凭据保持原位；迁移失败保留原安装；卸载保留其他文件；路径可截断与复制 | 否 | `apps/macos/Sources/SluiceApp/CodexExtensionManager.swift` · `CodexExtensionManager.chooseInstallationDirectory`、`CodexExtensionManager.changeInstallationDirectory`、`CodexExtensionManager.restoreDefaultDirectory` |  |
+| T-47 | 常用宽度下查看双账号卡片，展开“更多”和“扩展设置”，查看已缓存的 300/10080 分钟额度 | 每行两张账号卡片，额度纵向排列，操作有可见文字；可访问更新、路径及卸载；当前账号显示“本地登录” | 否 | `apps/macos/Sources/SluiceApp/ExtensionsView.swift` · `ExtensionsView`<br>`apps/macos/Sources/SluiceApp/CodexQuotaPresentation.swift` · `CodexQuotaPresentation` |  |
+| T-48 | 切换时拒绝桌面退出、在写入前取消；模拟重开失败 | 拒绝退出或取消不写凭据；已退出时尝试恢复桌面；写入后打开失败提示手动打开 | 否 | `apps/macos/Sources/SluiceApp/CodexAccountSwitching.swift` · `LocalCodexDesktopSession.quitAndWait`、`CodexAccountSwitching.run` |  |
+
 ## 4. 验证边界
 
 以下内容尚未验证，不能从本地测试推断：
+
+- Codex 账号扩展的正式下载源部署、真实 OAuth、钥匙串授权、真实账号用量，以及跨账号重启桌面后的实际登录与原会话续接。保留文件的离线测试不能证明原对话在另一个账号下可继续，也不能证明云端历史可用。
 
 - Network Extension 的签名激活、真实 VPN 路由、与其他 VPN 共存，以及睡眠和唤醒后的行为。
 - 与 Cloudflare 真实设备账号的 MASQUE 互通，以及官方 Snell 服务端各版本的互通；本地测试只验证了线上格式。

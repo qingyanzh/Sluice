@@ -1,0 +1,122 @@
+import AppKit
+import SwiftUI
+import XCTest
+import SluiceCodexShared
+@testable import SluiceApp
+
+final class CodexExtensionTests: XCTestCase {
+    @MainActor func testSignedWorkerInstallsAndTamperingBlocksExecution() async throws {
+        let binary = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("SluiceCodexExtension")
+        guard FileManager.default.fileExists(atPath: binary.path) else { throw XCTSkip("extension product not beside test bundle") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "CodexInstaller." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let manager = CodexExtensionManager(root: root, defaults: defaults)
+        let data = try Data(contentsOf: binary)
+        try manager.install(data: data, version: "test")
+        XCTAssertTrue(manager.installed); XCTAssertTrue(manager.enabled)
+        let receipt = try JSONDecoder().decode(CodexExtensionManager.Receipt.self, from: Data(contentsOf: root.appendingPathComponent("installed.json")))
+        XCTAssertEqual(receipt.sha256, CodexExtensionManager.digest(data))
+        let installed = root.appendingPathComponent(receipt.sha256 + "/SluiceCodexExtension")
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: installed.path)
+        try Data("tampered".utf8).write(to: installed)
+        await manager.perform(CodexExtensionRequest(.status))
+        XCTAssertNotNil(manager.error); XCTAssertNil(manager.snapshot)
+        // The worker never starts, so this test cannot inspect real Codex credentials.
+    }
+
+    @MainActor func testInstallerRejectsInvalidBinaryWithoutReplacingAnExistingInstallation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let receipt = root.appendingPathComponent("installed.json"), original = Data("existing-receipt".utf8)
+        try original.write(to: receipt)
+        let manager = CodexExtensionManager(root: root)
+        XCTAssertThrowsError(try manager.install(data: Data("#!/bin/sh\nexit 0".utf8), version: "1"))
+        XCTAssertEqual(try Data(contentsOf: receipt), original)
+        XCTAssertFalse(manager.installed)
+    }
+
+    @MainActor func testDownloadsRejectOtherOriginsCredentialsAndUnsupportedSchemes() {
+        for raw in ["http://sluice.top/extensions/codex-desktop/a", "https://sluice.top.evil.test/extensions/codex-desktop/a",
+                    "https://user:password@sluice.top/extensions/codex-desktop/a", "file:///tmp/extension",
+                    "https://sluice.top/downloads/extension", "https://sluice.top:444/extensions/codex-desktop/a",
+                    "https://sluice.top/extensions/codex-desktop/../a", "https://sluice.top/extensions/codex-desktop/a?token=secret"] {
+            XCTAssertFalse(CodexExtensionManager.trustedURL(URL(string: raw)!), raw)
+        }
+        XCTAssertTrue(CodexExtensionManager.trustedURL(CodexExtensionManager.feed))
+        XCTAssertTrue(CodexExtensionManager.validDigest(String(repeating: "a", count: 64)))
+        XCTAssertFalse(CodexExtensionManager.validDigest("../extension"))
+    }
+
+    @MainActor func testDisabledOrMissingExtensionDoesNotRunOrCreateAccountFiles() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let manager = CodexExtensionManager(root: root)
+        await manager.perform(CodexExtensionRequest(.capture))
+        XCTAssertFalse(manager.busy); XCTAssertNil(manager.snapshot); XCTAssertNil(manager.error)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+    }
+
+    @MainActor func testUninstallRemovesOnlyExtensionAndKeepsAccountStorageByDefault() async throws {
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let root = parent.appendingPathComponent("Extensions/codex-desktop"), hash = String(repeating: "a", count: 64)
+        let binary = root.appendingPathComponent(hash + "/SluiceCodexExtension")
+        try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("placeholder".utf8).write(to: binary)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: binary.path)
+        let receipt = CodexExtensionManager.Receipt(version: "1", sha256: hash, size: 11)
+        try JSONEncoder().encode(receipt).write(to: root.appendingPathComponent("installed.json"))
+        let accounts = parent.appendingPathComponent("ExtensionData/accounts.json")
+        try FileManager.default.createDirectory(at: accounts.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("saved-accounts".utf8).write(to: accounts)
+        let manager = CodexExtensionManager(root: root)
+        XCTAssertTrue(manager.installed)
+        await manager.uninstall(eraseAccounts: false)
+        XCTAssertFalse(manager.installed); XCTAssertFalse(manager.enabled); XCTAssertNil(manager.error)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+        XCTAssertEqual(try String(contentsOf: accounts), "saved-accounts")
+    }
+
+    @MainActor private func twoAccountPreview() -> CodexExtensionManager {
+        var account = CodexAccount(id: String(repeating: "a", count: 64), label: "个人账号", email: "personal@example.com", workspace: "personal", plan: "plus")
+        account.usage = [
+            CodexQuota(name: "codex · primary", usedPercent: 56, windowMinutes: 300, resetsAt: Date(timeIntervalSince1970: 1_800_000_000)),
+            CodexQuota(name: "codex · secondary", usedPercent: 9, windowMinutes: 10_080, resetsAt: Date(timeIntervalSince1970: 1_800_500_000))
+        ]
+        account.checkedAt = Date(timeIntervalSince1970: 1_799_999_000)
+        var other = CodexAccount(id: String(repeating: "b", count: 64), label: "工作账号", email: "work@example.com", workspace: "work", plan: "plus")
+        other.usage = account.usage; other.checkedAt = account.checkedAt
+        return CodexExtensionManager.preview(CodexSnapshot(accounts: [account, other], currentID: account.id, desktopRunning: true, credentialWarning: nil))
+    }
+
+    @MainActor func testTwoAccountsFitCommonPaneWidthsWithoutHorizontalOverflow() {
+        let manager = twoAccountPreview()
+        for width: CGFloat in [620, 820] {
+            let controller = NSHostingController(rootView: ExtensionsView(manager: manager).content.frame(width: width))
+            let size = controller.sizeThatFits(in: NSSize(width: width, height: 2000))
+            XCTAssertLessThanOrEqual(size.width, width + 1)
+            XCTAssertGreaterThan(size.height, 250, "The account content must be present")
+            XCTAssertLessThanOrEqual(size.height, 460, "Two accounts should fit on one row with their quotas stacked")
+        }
+    }
+
+    @MainActor func testRenderExtensionCenter() async throws {
+        guard let path = ProcessInfo.processInfo.environment["SLUICE_CODEX_SNAPSHOT_DIR"] else { throw XCTSkip("set SLUICE_CODEX_SNAPSHOT_DIR for visual review") }
+        let directory = URL(fileURLWithPath: path)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let absent = CodexExtensionManager(root: directory.appendingPathComponent("missing"))
+        let populated = twoAccountPreview()
+        for (name, manager) in [("available", absent), ("accounts", populated)] {
+            for width: CGFloat in [620, 820] {
+                let content = ExtensionsView(manager: manager).content.padding(.top, 24).frame(width: width).background(DS.page).foregroundStyle(DS.ink)
+                let renderer = ImageRenderer(content: content)
+                renderer.scale = 2
+                let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+                try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: directory.appendingPathComponent(name + "-\(Int(width)).png"))
+            }
+        }
+    }
+}

@@ -1,0 +1,158 @@
+import AppKit
+import Foundation
+import SluiceCodexShared
+
+/// Private, short-lived app-server used for auth/account RPCs. Never starts a thread or a turn.
+final class CodexAccountServer {
+    private let process = Process()
+    private let input = Pipe()
+    private let output = Pipe()
+    private var buffer = Data()
+    private var nextID = 0
+    private var timer: DispatchSourceTimer?
+
+    init(binary: URL, home: URL, timeout: TimeInterval = 45) throws {
+        process.executableURL = binary
+        process.arguments = ["app-server", "--listen", "stdio://", "-c", "cli_auth_credentials_store=\"file\""]
+        var env = ProcessInfo.processInfo.environment
+        for key in ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "CODEX_HOME"] { env.removeValue(forKey: key) }
+        env["CODEX_HOME"] = home.path
+        process.environment = env; process.currentDirectoryURL = home
+        process.standardInput = input; process.standardOutput = output; process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { throw CodexFailure("无法启动 Codex 的账号接口，请更新 Codex 后重试。") }
+        let timer = DispatchSource.makeTimerSource(queue: .global())
+        timer.schedule(deadline: .now() + timeout)
+        timer.setEventHandler { [weak process] in if let process, process.isRunning { process.terminate() } }
+        timer.resume(); self.timer = timer
+        _ = try request("initialize", params: ["clientInfo": ["name": "sluice_accounts", "title": "Sluice", "version": "1"],
+                                               "capabilities": ["experimentalApi": true]])
+        try send(["method": "initialized"])
+    }
+
+    deinit { stop() }
+    func stop() {
+        timer?.cancel(); timer = nil
+        try? input.fileHandleForWriting.close()
+        if process.isRunning { process.terminate() }
+        try? output.fileHandleForReading.close()
+    }
+
+    private func send(_ value: [String: Any]) throws {
+        var data = try JSONSerialization.data(withJSONObject: value); data.append(10)
+        try input.fileHandleForWriting.write(contentsOf: data)
+    }
+
+    private func receive() throws -> [String: Any] {
+        while true {
+            if let end = buffer.firstIndex(of: 10) {
+                let line = buffer[..<end]; buffer.removeSubrange(...end)
+                if line.isEmpty { continue }
+                guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
+                    throw CodexFailure("Codex 账号接口返回了不兼容的数据，请更新扩展。")
+                }
+                if message["method"] as? String == "account/chatgptAuthTokens/refresh" {
+                    if let id = message["id"] { try send(["id": id, "error": ["code": -32000, "message": "Reauthentication required"]]) }
+                    throw CodexFailure("账号授权已过期，请重新登录；当前桌面登录信息保持不变。")
+                }
+                return message
+            }
+            let chunk = output.fileHandleForReading.availableData
+            guard !chunk.isEmpty, buffer.count + chunk.count <= 8_388_608 else {
+                throw CodexFailure("Codex 账号接口已退出或超时，请稍后重试。")
+            }
+            buffer.append(chunk)
+        }
+    }
+
+    @discardableResult
+    func request(_ method: String, params: [String: Any] = [:]) throws -> [String: Any] {
+        nextID += 1; let id = nextID
+        try send(["id": id, "method": method, "params": params])
+        while true {
+            let message = try receive()
+            guard message["id"] as? Int == id else { continue }
+            guard message["error"] == nil, let result = message["result"] as? [String: Any] else {
+                throw CodexFailure("Codex 无法完成账号请求，请检查授权、网络和客户端版本。")
+            }
+            return result
+        }
+    }
+
+    func login(open: (URL) throws -> Void) throws {
+        let result = try request("account/login/start", params: ["type": "chatgpt"])
+        guard let raw = result["authUrl"] as? String, let url = URL(string: raw),
+              url.scheme == "https", ["chatgpt.com", "auth.openai.com"].contains(url.host ?? "") else {
+            throw CodexFailure("Codex 未返回有效的官方登录地址。")
+        }
+        try open(url)
+        while true {
+            let message = try receive()
+            guard message["method"] as? String == "account/login/completed", let params = message["params"] as? [String: Any] else { continue }
+            guard params["success"] as? Bool == true else { throw CodexFailure("登录未完成，请重试。") }
+            return
+        }
+    }
+
+    func useReadOnlyToken(_ credential: CodexCredential) throws {
+        var params: [String: Any] = ["type": "chatgptAuthTokens", "accessToken": credential.accessToken, "chatgptAccountId": credential.accountID]
+        if let plan = credential.plan { params["chatgptPlanType"] = plan }
+        try request("account/login/start", params: params)
+    }
+
+    static func quotas(_ result: [String: Any]) throws -> [CodexQuota] {
+        let buckets: [(String, [String: Any])]
+        if let map = result["rateLimitsByLimitId"] as? [String: [String: Any]], !map.isEmpty {
+            buckets = map.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+        } else if let single = result["rateLimits"] as? [String: Any] {
+            buckets = [(single["limitId"] as? String ?? "codex", single)]
+        } else { throw CodexFailure("服务未提供该账号的用量数据。") }
+        return buckets.flatMap { name, bucket in
+            ["primary", "secondary"].compactMap { key -> CodexQuota? in
+                guard let window = bucket[key] as? [String: Any],
+                      let used = number(window["usedPercent"]), used.isFinite, (0...100).contains(used) else { return nil }
+                let minutes = number(window["windowDurationMins"]).flatMap { value -> Int? in
+                    value.isFinite && value > 0 && value < Double(Int.max) && value.rounded() == value ? Int(value) : nil
+                }
+                return CodexQuota(name: (bucket["limitName"] as? String ?? name) + " · " + key,
+                                  usedPercent: used, windowMinutes: minutes,
+                                  resetsAt: number(window["resetsAt"]).flatMap { $0.isFinite ? Date(timeIntervalSince1970: $0) : nil })
+            }
+        }
+    }
+    private static func number(_ value: Any?) -> Double? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return number.doubleValue
+    }
+}
+
+enum CodexDesktop {
+    static func application() -> URL? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex")
+    }
+    static func binary() throws -> URL {
+        let applications = [application(), URL(fileURLWithPath: "/Applications/Codex.app"), URL(fileURLWithPath: "/Applications/ChatGPT.app")].compactMap { $0 }
+        for app in applications {
+            for relative in ["Contents/Resources/codex", "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"] {
+                let path = app.appendingPathComponent(relative)
+                if FileManager.default.isExecutableFile(atPath: path.path) { return path }
+            }
+        }
+        throw CodexFailure("未找到 Codex 桌面应用内的命令行组件，请先安装或更新 Codex。")
+    }
+    static func isRunning() -> Bool {
+        if !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.codex").isEmpty { return true }
+        // Block CLI sessions too: the default CLI shares the desktop's credential file.
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps"); process.arguments = ["-axo", "comm="]
+        process.standardOutput = pipe; process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()
+            guard process.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else { return true }
+            return text.components(separatedBy: .newlines).contains {
+                let name = URL(fileURLWithPath: $0.trimmingCharacters(in: .whitespaces)).lastPathComponent
+                return name == "codex" || name.hasPrefix("codex-")
+            }
+        } catch { return true }
+    }
+}
