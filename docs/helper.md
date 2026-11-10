@@ -31,6 +31,8 @@ ad-hoc 构建优先复用已能正常握手的辅助程序；不可用时使用�
 6. 点击系统代理会先等待内核控制 API 就绪，再设置系统代理；验证或启动失败时不修改代理。开启增强模式时记录此前是否已启用 Sluice 普通系统代理：关闭增强模式后，仅此前已启用时回到普通代理，否则退出接管并恢复原系统代理。关闭系统代理也会退出增强模式。
 7. 模式重启前先解除系统代理，等待旧内核清理后启动新内核，确认就绪再接回系统代理。恢复失败时不让代理指向未就绪的监听端口。TUN 退出先并行恢复各网络服务 DNS，再删除路由，减少退出时残留假 IP DNS 的风险。
 
+休眠时关闭已有错误提示，唤醒后的静默恢复持续到代理恢复成功或用户主动操作，不依赖固定 10 秒窗口。后台网络恢复失败只记录日志，用户主动启动或切换代理失败仍显示错误提示。
+
 命令行调试：`Sluice.app/Contents/MacOS/Sluice --helper status|register|unregister|hello`，以及 `SluiceHelper client hello|status|start <config> [watch-pid]|stop`。
 
 ## 调用方校验与安全性
@@ -60,3 +62,5 @@ ad-hoc 构建优先复用已能正常握手的辅助程序；不可用时使用�
 ## CI
 
 `.github/workflows/ci.yml` 的 `helper` job（`scripts/ci/helper.sh`）：CI 无法点击「批准」，所以先记录核心 cdhash 并用 `codesign -f -s -` 重新签名 Helper，再用 `launchctl bootstrap system` 加载一个等价的 plist（`Program` 指向构建出的 Helper，用环境变量指定核心路径和允许的客户端），然后用 `SluiceHelper client` 依次验证：XPC 握手以 root 运行、拒绝其他可执行文件、无 TUN 启停、将核心临时替换为 `/usr/bin/true` 后 `client start` 必须报错拒绝（随后恢复原核心）、通过 Helper 启动增强模式并通过 `tun-check.sh` 检查，再杀掉充当 App 的进程，确认 Helper 停止核心且路由/DNS 已恢复（`tun-check.sh after`）。
+
+诊断包同时收集用户日志目录与 `/Library/Logs/Sluice/core.log`，后者包含 Helper 启动的增强模式内核日志。日志统一脱敏，跳过符号链接。配置切换可能需要加载订阅和规则集，客户端为该操作保留 120 秒请求时间，普通控制请求仍使用原超时。

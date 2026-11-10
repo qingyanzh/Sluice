@@ -511,6 +511,9 @@ fn fill(root: &Path, config: Option<&str>) -> Result<()> {
     write_redacted(&root.join("version.txt"), &version)?;
 
     copy_dir_redacted(&log_dir(), &root.join("logs"), |_| true)?;
+    // Helper-owned cores write outside the invoking user's log directory. Keep
+    // the file separate and pass it through the same no-symlink/redaction path.
+    copy_dir_redacted(Path::new("/Library/Logs/Sluice"), &root.join("helper-logs"), |name| name == "core.log")?;
     copy_dir_redacted(&crash_dir(), &root.join("crashes"), |_| true)?;
     // macOS crash reports of the app (SluiceApp) and the core.
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();

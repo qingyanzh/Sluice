@@ -4,6 +4,23 @@ import XCTest
 @testable import SluiceApp
 
 final class ProblemNoticeTests: XCTestCase {
+    @MainActor func testSleepClearsNoticeAndSuppressesDelayedFailuresUntilManualStart() throws {
+        try withCore { core in
+            core.reportProblem("no default route; are you online?")
+            XCTAssertNotNil(core.problemNotice)
+            core.systemWillSleep()
+            XCTAssertNil(core.problemNotice)
+            core.reportProblem("network is unreachable", now: Date().addingTimeInterval(120))
+            XCTAssertNil(core.problemNotice)
+            core.systemDidWake()
+            core.reportProblem("no default route; are you online?", now: Date().addingTimeInterval(600))
+            XCTAssertNil(core.problemNotice, "Slow wake recovery must not expire after ten seconds")
+            try FileManager.default.removeItem(atPath: core.configPath)
+            core.start()
+            XCTAssertEqual(core.problemNotice?.error.headline, "找不到当前配置文件")
+        }
+    }
+
     func testStartupReasonsSurviveChineseWrappers() {
         for prefix in ["", "增强模式启动失败：", "代理模式没有切换：", "启动失败：\n"] {
             let raw = prefix + "error: no default route; are you online?"

@@ -317,7 +317,9 @@ struct APIClient {
     }
 
     func switchProfile(path: String) async throws {
-        _ = try await request("POST", "/v1/profile?path=\(Self.escape(path))")
+        // Switching expands subscriptions and rule sets before committing. A short
+        // control-request deadline can abandon a still-running switch in the core.
+        _ = try await request("POST", "/v1/profile?path=\(Self.escape(path))", timeout: 120)
     }
 
     /// Cancellation closes URLSession's byte stream. A quiet stream times out so the
