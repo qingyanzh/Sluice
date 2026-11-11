@@ -5,6 +5,15 @@ import SluiceCodexShared
 @testable import SluiceApp
 
 final class CodexExtensionTests: XCTestCase {
+    func testLegacyWorkerMessagesUseChatGPTDesktopNameAndKeepCodexCLIName() {
+        XCTAssertEqual(
+            ChatGPTAccountCopy.workerMessage("请先退出 Codex 桌面应用和正在运行的 Codex CLI，再切换账号。"),
+            "请先退出 ChatGPT 并结束独立的 Codex CLI 任务，再切换账号"
+        )
+        let configurationError = "无法读取 Codex 配置，请检查文件权限。"
+        XCTAssertEqual(ChatGPTAccountCopy.workerMessage(configurationError), configurationError)
+    }
+
     @MainActor func testSignedWorkerInstallsAndTamperingBlocksExecution() async throws {
         let binary = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("SluiceCodexExtension")
         guard FileManager.default.fileExists(atPath: binary.path) else { throw XCTSkip("extension product not beside test bundle") }
@@ -22,6 +31,13 @@ final class CodexExtensionTests: XCTestCase {
         let installed = root.appendingPathComponent(receipt.sha256 + "/SluiceCodexExtension")
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: installed.path)
         try Data("tampered".utf8).write(to: installed)
+        do {
+            try await manager.refreshStatus()
+            XCTFail("Manual status refresh must report that the worker could not start")
+        } catch {
+            XCTAssertFalse(manager.busy)
+            XCTAssertFalse(manager.isRefreshing)
+        }
         await manager.perform(CodexExtensionRequest(.status))
         XCTAssertNotNil(manager.error); XCTAssertNil(manager.snapshot)
         // The worker never starts, so this test cannot inspect real Codex credentials.
@@ -101,6 +117,27 @@ final class CodexExtensionTests: XCTestCase {
             XCTAssertGreaterThan(size.height, 250, "The account content must be present")
             XCTAssertLessThanOrEqual(size.height, 460, "Two accounts should fit on one row with their quotas stacked")
         }
+    }
+
+    @MainActor func testRefreshKeepsExtensionAndAccountCardHeights() throws {
+        let manager = twoAccountPreview()
+        let snapshot = try XCTUnwrap(manager.snapshot)
+        let width: CGFloat = 620
+        func height(_ view: some View, width: CGFloat) -> CGFloat {
+            NSHostingController(rootView: view.frame(width: width))
+                .sizeThatFits(in: NSSize(width: width, height: 2000)).height
+        }
+        XCTAssertEqual(height(ExtensionsView(manager: manager).content, width: width),
+                       height(ExtensionsView(manager: .preview(snapshot, refreshing: true)).content, width: width))
+        XCTAssertEqual(height(ClaudeAccountsView(extensionManager: .claudePreview()), width: width),
+                       height(ClaudeAccountsView(extensionManager: .claudePreview(refreshing: true)), width: width))
+        func accountCard(error: String?) -> some View {
+            SavedAccountCard(label: "personal@example.com", detail: "", quotas: [],
+                             usageError: error, checkedAt: Date(timeIntervalSince1970: 1_800_000_000),
+                             refresh: {}, rename: {}, remove: {}, activate: {})
+        }
+        XCTAssertEqual(height(accountCard(error: nil), width: 290),
+                       height(accountCard(error: "无法刷新用量，请检查授权和网络后重试"), width: 290))
     }
 
     @MainActor func testRenderExtensionCenter() async throws {

@@ -6,7 +6,7 @@ import SQLite3
 import SluiceClaudeShared
 
 enum ClaudeDesktopUsage {
-    struct Session: Equatable {
+    struct Session: Equatable, Sendable {
         let key: String
         let organization: String?
     }
@@ -38,14 +38,18 @@ enum ClaudeDesktopUsage {
     static func query(directory: URL,
                       readSession: @escaping @Sendable (URL) throws -> Session = { try session(in: $0) },
                       readAPI: @escaping @Sendable (URL) throws -> Result? = { try ClaudeDesktopAPI.read(in: $0) },
-                      transport: (URLRequest) async throws -> (Data, URLResponse) = { try await ClaudeUsage.send($0) }) async throws -> Result {
+                      requireDesktop: @escaping @Sendable () throws -> Void = {},
+                      transport: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await ClaudeUsage.send($0) }) async throws -> Result {
+        try requireDesktop()
         if let api = try await Task.detached(operation: { try readAPI(directory) }).value {
             try Task.checkCancellation()
             return api
         }
         let session = try await Task.detached { try readSession(directory) }.value
         try Task.checkCancellation()
-        func request(_ path: String) async throws -> Data {
+        @Sendable func request(_ path: String) async throws -> Data {
+            try Task.checkCancellation()
+            try requireDesktop()
             var request = URLRequest(url: URL(string: "https://claude.ai/api/" + path)!)
             request.setValue("sessionKey=" + session.key, forHTTPHeaderField: "Cookie")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -72,12 +76,14 @@ enum ClaudeDesktopUsage {
         guard let organization, UUID(uuidString: organization.uuid) != nil else {
             throw ClaudeUsage.Failure(message: "请先在 Claude 桌面端选择要查看的账户")
         }
-        let data = try await request("organizations/\(organization.uuid)/usage?cedar_ember=1&skip_spend=1")
+        async let quotaData = request("organizations/\(organization.uuid)/usage?cedar_ember=1&skip_spend=1")
+        async let accountReply = request("account")
+        let (data, accountData) = try await (quotaData, accountReply)
         let snapshot = try ClaudeUsage.decodeResponse(data)
-        let accountData = try await request("account")
         guard let account = try? JSONDecoder().decode(Account.self, from: accountData),
               account.email_address.contains("@") else { throw ClaudeUsage.Failure.invalidResponse }
         let after = try await Task.detached { try readSession(directory) }.value
+        try requireDesktop()
         guard session == after else {
             throw ClaudeUsage.Failure(message: "Claude 桌面账户已变化，请重新刷新")
         }

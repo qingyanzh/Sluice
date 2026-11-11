@@ -14,7 +14,7 @@ enum AccountTool: Hashable {
 
     private var bundleIdentifiers: [String] {
         switch self {
-        case .chatGPT: ["com.openai.chat", "com.openai.codex"]
+        case .chatGPT: ["com.openai.codex"]
         case .claude: ["com.anthropic.claudefordesktop"]
         }
     }
@@ -70,7 +70,7 @@ struct ExtensionsView: View {
                 switching = nil
             }
         } message: {
-            Text("先保存工作，结束独立 CLI 任务\n将退出并重开 Codex，保留本地对话文件")
+            Text("请先保存工作并结束独立的 Codex CLI 任务\nSluice 会重开 ChatGPT 并保留本地对话文件")
         }
         .alert("移除已保存账号？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("取消", role: .cancel) { removing = nil }
@@ -78,7 +78,7 @@ struct ExtensionsView: View {
                 if let account = removing { Task { await manager.perform(CodexExtensionRequest(.remove, accountID: account.id)) } }
                 removing = nil
             }
-        } message: { Text("仅移除 Sluice 保存的账号\n保留 Codex 登录与对话") }
+        } message: { Text("仅移除 Sluice 保存的账号\n保留 ChatGPT 登录与对话") }
         .sheet(item: $renaming) { account in renameSheet(account) }
     }
 
@@ -117,9 +117,10 @@ struct ExtensionsView: View {
     private var accountsSection: some View {
         VStack(alignment: .leading, spacing: DS.gap) {
             SavedAccountsHeader(openTitle: "打开 ChatGPT", addHelp: L("添加账号会重开 ChatGPT，请先保存工作"),
+                                refreshHelp: L("检查登录并刷新已保存账号的额度和重置卡"),
                                 capture: { Task { await manager.perform(CodexExtensionRequest(.capture)) } },
                                 add: { Task { await manager.perform(CodexExtensionRequest(.login)) } },
-                                refresh: { Task { await manager.perform(CodexExtensionRequest(.status)) } },
+                                refresh: { try await manager.refreshStatus(); return .refreshed },
                                 open: { manager.openDesktop() })
             if let warning = manager.snapshot?.credentialWarning {
                 Text(L(warning)).font(DS.small).foregroundStyle(DS.warn).textSelection(.enabled)
@@ -155,10 +156,10 @@ struct ExtensionsView: View {
                                 usageError: account.usesAPIKey ? nil : account.usageError, checkedAt: account.checkedAt,
                                 canSwitch: CodexAccountSwitching.canSwitch(to: account.id, in: snapshot),
                                 resetCards: account.resetCredits?.cards?.map {
-                                    .init(type: $0.type == "codexRateLimits" ? "Codex 额度重置" : "其他重置卡", title: $0.title,
+                                    .init(type: $0.type == "codexRateLimits" ? "Codex 额度重置" : "其他重置卡",
                                           expiresAt: $0.expiresAt, noExpiry: $0.noExpiry == true)
                                 }, resetCardCount: account.resetCredits?.availableCount,
-                                refresh: { Task { await manager.perform(CodexExtensionRequest(.refresh, accountID: account.id)) } },
+                                refresh: { try await manager.refreshUsage(for: account.id) },
                                 rename: { newLabel = account.label; renaming = account },
                                 remove: { removing = account },
                                 activate: { switching = account })

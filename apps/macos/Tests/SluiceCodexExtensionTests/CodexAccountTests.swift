@@ -34,6 +34,40 @@ final class CodexAccountTests: XCTestCase {
         return try CodexCredential(JSONSerialization.data(withJSONObject: ["OPENAI_API_KEY": NSNull(), "tokens": ["id_token": "header." + encoded + ".signature", "account_id": workspace, "access_token": token, "refresh_token": "refresh-secret"]]))
     }
 
+    func testBatchQuotaRefreshUpdatesAllAccountsAndKeepsCacheForFailedAccount() throws {
+        let current = try credential("current", token: "latest")
+        let other = try credential("other", token: "other-token")
+        let expired = try credential("expired", token: "expired-token")
+        try current.data.write(to: home.appendingPathComponent("auth.json"))
+        let store = try store()
+        for account in [other, expired, current] { try store.capture(account) }
+        let expiredIndex = try XCTUnwrap(store.accounts.firstIndex { $0.id == expired.id })
+        let cached = CodexQuota(name: "cached", usedPercent: 15, windowMinutes: 300, resetsAt: nil)
+        store.accounts[expiredIndex].usage = [cached]
+        vault.values[current.id] = nil
+        let quotas = [CodexQuota(name: "5h", usedPercent: 30, windowMinutes: 300, resetsAt: nil),
+                      CodexQuota(name: "week", usedPercent: 40, windowMinutes: 10_080, resetsAt: nil)]
+        let credits = CodexResetCredits(availableCount: 1, cards: [
+            .init(type: "codexRateLimits", title: nil, expiresAt: .now.addingTimeInterval(60)),
+        ])
+        var remaining: [Int] = []
+        try CodexUsageRefresh.run(in: store, indices: Array(store.accounts.indices), query: { credential in
+            if credential.id == expired.id { throw CodexFailure("expired") }
+            XCTAssertTrue(["latest", "other-token"].contains(credential.accessToken))
+            return (quotas, credits)
+        }, didUpdate: { remaining.append($0) })
+        XCTAssertEqual(remaining, [1, 0])
+        try store.load()
+        for account in store.accounts where account.id != expired.id {
+            XCTAssertEqual(account.usage, quotas)
+            XCTAssertEqual(account.resetCredits, credits)
+            XCTAssertNil(account.usageError)
+        }
+        XCTAssertEqual(store.accounts[expiredIndex].usage, [cached])
+        XCTAssertEqual(store.accounts[expiredIndex].usageError, "expired")
+        XCTAssertEqual(try Data(contentsOf: store.authFile), current.data)
+    }
+
     func testSwitchPreservesAllConversationAndConfigurationFilesAndLatestOriginalTokens() throws {
         let a = try credential("a", token: "new-access"), b = try credential("b")
         try a.data.write(to: home.appendingPathComponent("auth.json"))

@@ -21,6 +21,7 @@ final class CodexExtensionManager: ObservableObject {
     @Published private(set) var enabled = false
     @Published private(set) var version: String?
     @Published private(set) var busy = false
+    @Published private(set) var isRefreshing = false
     @Published private(set) var progressMessage = "处理中…"
     @Published private(set) var switchPhase: CodexAccountSwitching.Phase?
     @Published private(set) var waitingForDesktopLogin = false
@@ -363,19 +364,97 @@ final class CodexExtensionManager: ObservableObject {
         }
         if request.action == .login { await addDesktopAccount(); return }
         guard enabled, !busy, !previewMode else { return }
-        if request.action == .refresh, let id = request.accountID { refreshSchedule.mark(id) }
+        if request.action == .status {
+            let hadSnapshot = snapshot != nil
+            do {
+                _ = try await refresh(.init(.status))
+                if !hadSnapshot { error = nil }
+            }
+            catch {
+                if snapshot == nil { self.error = (error as? CodexFailure)?.message ?? "刷新状态失败，请重试" }
+            }
+            return
+        }
         busy = true; error = nil; feedback = nil; cancelRequested = false
         progressMessage = "处理中…"
-        defer { busy = false; worker = nil }
+        defer { busy = false; worker = nil; progressMessage = "处理中…" }
         do {
             snapshot = try await execute(request)
             switch request.action {
-            case .activate: feedback = "已切换，重新打开 Codex 验证"
             case .capture, .login: feedback = "账号已保存"
             case .remove: feedback = "已移除保存的账号"
             default: break
             }
         } catch { self.error = cancelRequested ? "已取消" : ((error as? CodexFailure)?.message ?? "操作失败，请重试") }
+    }
+
+    func refreshStatus() async throws {
+        try beginRefresh()
+        defer { endRefresh() }
+        let hadSnapshot = snapshot != nil
+        let reply = try await executeReply(.init(.status, refreshUsage: true)) { updated in
+            self.snapshot = updated
+        }
+        guard let status = reply.snapshot else { throw CodexFailure("扩展未返回账号状态，请重试") }
+        snapshot = status
+        if !hadSnapshot { error = nil }
+        let subscriptions = status.accounts.filter { !$0.usesAPIKey }
+        if reply.remainingUsageAccounts == nil {
+            // Older installed workers ignore the optional batch flag.
+            let ordered = subscriptions.filter { $0.id == status.currentID } + subscriptions.filter { $0.id != status.currentID }
+            var failures: [String: String] = [:]
+            for account in ordered {
+                try Task.checkCancellation()
+                refreshSchedule.mark(account.id)
+                do {
+                    var updated = try await execute(.init(.refresh, accountID: account.id))
+                    for index in updated.accounts.indices {
+                        if let message = failures[updated.accounts[index].id] { updated.accounts[index].usageError = message }
+                    }
+                    snapshot = updated
+                } catch {
+                    try Task.checkCancellation()
+                    let message = (error as? CodexFailure)?.message ?? "无法刷新用量，请重试"
+                    failures[account.id] = message
+                    if let index = snapshot?.accounts.firstIndex(where: { $0.id == account.id }) {
+                        snapshot?.accounts[index].usageError = message
+                    }
+                }
+            }
+        } else {
+            for account in subscriptions { refreshSchedule.mark(account.id) }
+        }
+        let errors = snapshot?.accounts.filter { !$0.usesAPIKey }.compactMap(\.usageError) ?? []
+        try AccountRefreshPartialFailure.check(total: subscriptions.count, errors: errors)
+    }
+
+    func refreshUsage(for id: String) async throws {
+        let updated = try await refresh(.init(.refresh, accountID: id))
+        if let message = updated.accounts.first(where: { $0.id == id })?.usageError {
+            throw CodexFailure(message)
+        }
+    }
+
+    private func refresh(_ request: CodexExtensionRequest, now: Date = .now) async throws -> CodexSnapshot {
+        try beginRefresh()
+        defer { endRefresh() }
+        if let id = request.accountID { refreshSchedule.mark(id, at: now) }
+        let updated = try await execute(request)
+        snapshot = updated
+        return updated
+    }
+
+    private func beginRefresh() throws {
+        guard kind == .codex, installed, enabled, !busy, !previewMode else {
+            throw CodexFailure("操作进行中，稍后重试")
+        }
+        isRefreshing = true
+        cancelRequested = false
+        busy = true
+    }
+
+    private func endRefresh() {
+        busy = false; isRefreshing = false; worker = nil
     }
 
     func refreshDueAccounts(now: Date = .now) async {
@@ -384,11 +463,8 @@ final class CodexExtensionManager: ObservableObject {
         for account in snapshot?.accounts ?? [] where !account.usesAPIKey {
             guard enabled, !busy, !Task.isCancelled else { return }
             guard refreshSchedule.isDue(account.id, checkedAt: account.checkedAt, now: now) else { continue }
-            refreshSchedule.mark(account.id, at: now)
-            busy = true
-            do { snapshot = try await execute(.init(.refresh, accountID: account.id)) }
+            do { _ = try await refresh(.init(.refresh, accountID: account.id), now: now) }
             catch { /* Keep the last quota snapshot; retry at the next interval. */ }
-            busy = false; worker = nil
         }
     }
 
@@ -412,7 +488,7 @@ final class CodexExtensionManager: ObservableObject {
                     self.snapshot = try await self.execute(CodexExtensionRequest(.activate, accountID: id))
                 }, cancelled: { self.cancelRequested }, phase: { phase in
                     switch phase {
-                    case .closing: self.switchPhase = .closing; self.progressMessage = "等待 Codex 退出…"
+                    case .closing: self.switchPhase = .closing; self.progressMessage = "等待 ChatGPT 退出…"
                     case .preparing: self.switchPhase = .activating; self.progressMessage = "准备桌面登录…"
                     case .opening: self.switchPhase = .opening; self.progressMessage = "打开 ChatGPT…"
                     case .waiting:
@@ -440,46 +516,74 @@ final class CodexExtensionManager: ObservableObject {
                     self.switchPhase = phase
                     switch phase {
                     case .checking: self.progressMessage = "检查账号…"
-                    case .closing: self.progressMessage = "等待 Codex 退出…"
+                    case .closing: self.progressMessage = "等待 ChatGPT 退出…"
                     case .activating: self.progressMessage = "切换账号…"
-                    case .opening: self.progressMessage = "打开 Codex…"
+                    case .opening: self.progressMessage = "打开 ChatGPT…"
                     }
                 })
             snapshot = result.snapshot
-            feedback = result.alreadyCurrent ? "已是当前账号" : result.requiresManualOpen ? "账号已切换，请手动打开 Codex" : "账号已切换，Codex 已打开"
+            if result.requiresManualOpen {
+                error = "账号已切换，请手动打开 ChatGPT"
+            } else {
+                feedback = result.alreadyCurrent ? "已是当前账号" : "账号已切换，ChatGPT 已打开"
+            }
         } catch { self.error = cancelRequested ? "已取消" : ((error as? CodexFailure)?.message ?? "切换未完成，请重试") }
     }
 
     private func execute(_ request: CodexExtensionRequest) async throws -> CodexSnapshot {
+        guard let snapshot = try await executeReply(request).snapshot else { throw CodexFailure("扩展未返回账号状态，请重试") }
+        return snapshot
+    }
+
+    private func executeReply(_ request: CodexExtensionRequest,
+                              onProgress: (@MainActor @Sendable (CodexSnapshot) -> Void)? = nil) async throws -> CodexExtensionReply {
         let receipt = try receipt(); try verify(receipt)
         let binary = executable(receipt), session = CodexWorkerSession()
         worker = session
         return try await withTaskCancellationHandler {
             try await Task.detached {
-                try await session.run(binary: binary, request: request) { url in
+                try await session.run(binary: binary, request: request, open: { url in
                     await MainActor.run { _ = NSWorkspace.shared.open(url) }
-                }
+                }, onProgress: onProgress)
             }.value
         } onCancel: { session.cancel() }
     }
 
-    func executeClaude(_ request: ClaudeExtensionRequest) async throws -> ClaudeExtensionReply {
+    func executeClaude(_ requested: ClaudeExtensionRequest) async throws -> ClaudeExtensionReply {
         guard kind == .claude, installed, enabled else {
             throw ClaudeUsage.Failure(message: "请先安装并启用 Claude 账号扩展")
         }
         guard !busy else { throw ClaudeUsage.Failure(message: "操作进行中，稍后重试") }
+        let queriesNetwork = [.desktopUsage, .codeUsage, .resolveSource].contains(requested.action)
+        let desktopPID = queriesNetwork ? ClaudeDesktopSession.runningPID : nil
+        if queriesNetwork && desktopPID == nil { throw ClaudeUsage.Failure.desktopNotRunning }
+        var guarded = requested
+        guarded.requiredDesktopPID = desktopPID
+        let request = guarded
+        isRefreshing = request.action == .desktopStatus || request.action == .desktopUsage
         busy = true
-        error = nil
-        feedback = nil
+        if !isRefreshing {
+            error = nil
+            feedback = nil
+        }
         cancelRequested = false
         progressMessage = "处理中…"
-        defer { busy = false; worker = nil }
+        defer { busy = false; isRefreshing = false; worker = nil }
         do {
             let record = try receipt()
             try verify(record)
             let session = CodexWorkerSession()
             worker = session
             let binary = executable(record)
+            let center = NSWorkspace.shared.notificationCenter
+            let terminationObserver = desktopPID.map { pid in
+                center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: nil) { notification in
+                    if (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier == pid {
+                        session.cancel()
+                    }
+                }
+            }
+            defer { if let terminationObserver { center.removeObserver(terminationObserver) } }
             return try await withTaskCancellationHandler {
                 if request.action != .status && compatibleClaudeDigest != record.sha256 {
                     let hello = try await Task.detached { try await session.runClaude(binary: binary, request: .init(.status)) }.value
@@ -488,10 +592,12 @@ final class CodexExtensionManager: ObservableObject {
                     }
                     compatibleClaudeDigest = record.sha256
                 }
+                if let desktopPID, desktopPID != ClaudeDesktopSession.runningPID { throw ClaudeUsage.Failure.desktopNotRunning }
                 return try await Task.detached { try await session.runClaude(binary: binary, request: request) }.value
             } onCancel: { session.cancel() }
         } catch {
             if Task.isCancelled { throw CancellationError() }
+            if let desktopPID, desktopPID != ClaudeDesktopSession.runningPID { throw ClaudeUsage.Failure.desktopNotRunning }
             throw ClaudeUsage.Failure(message: cancelRequested ? "已取消" : (error as? ClaudeUsage.Failure)?.message
                                      ?? (error as? CodexFailure)?.message ?? "扩展操作失败，请检查授权或网络后重试")
         }
@@ -519,21 +625,25 @@ final class CodexExtensionManager: ObservableObject {
 
     func openDesktop() {
         Task {
+            self.error = nil
+            self.feedback = nil
             do { try await desktop.open() }
-            catch { self.error = (error as? CodexFailure)?.message ?? "无法打开 Codex，请手动打开" }
+            catch { self.error = (error as? CodexFailure)?.message ?? "无法打开 ChatGPT，请手动打开" }
         }
     }
 
     #if DEBUG
-    static func claudePreview() -> CodexExtensionManager {
+    static func claudePreview(refreshing: Bool = false) -> CodexExtensionManager {
         let manager = CodexExtensionManager(root: URL(fileURLWithPath: "/Users/example/Library/Application Support/Sluice/Extensions/claude-desktop"),
                                             defaults: UserDefaults(suiteName: "ClaudePreview")!, kind: .claude)
         manager.installed = true; manager.enabled = true; manager.version = "1.0.0"; manager.previewMode = true
+        manager.isRefreshing = refreshing; manager.busy = refreshing
         return manager
     }
-    static func preview(_ snapshot: CodexSnapshot) -> CodexExtensionManager {
+    static func preview(_ snapshot: CodexSnapshot, refreshing: Bool = false) -> CodexExtensionManager {
         let manager = CodexExtensionManager(root: URL(fileURLWithPath: "/Users/example/Library/Application Support/Sluice/Extensions/codex-desktop"))
         manager.installed = true; manager.enabled = true; manager.version = "1.0.0"; manager.snapshot = snapshot; manager.previewMode = true
+        manager.isRefreshing = refreshing; manager.busy = refreshing
         return manager
     }
     #endif
@@ -562,16 +672,29 @@ private final class CodexWorkerSession: @unchecked Sendable {
         guard !cancelled else { throw CodexFailure("已取消") }
         process = value; try value.run()
     }
-    func run(binary: URL, request: CodexExtensionRequest, open: @escaping @Sendable (URL) async -> Void) async throws -> CodexSnapshot {
-        try await stream(binary: binary, request: request, timeout: request.action == .login ? 270 : 70) { (reply: CodexExtensionReply) in
+    func run(binary: URL, request: CodexExtensionRequest, open: @escaping @Sendable (URL) async -> Void,
+             onProgress: (@MainActor @Sendable (CodexSnapshot) -> Void)?) async throws -> CodexExtensionReply {
+        try await stream(binary: binary, request: request, timeout: request.action == .login ? 270 : 70,
+                         renewTimeoutOnProgress: request.refreshUsage == true) { (reply: CodexExtensionReply) in
             guard reply.protocolVersion == 1 else { throw CodexFailure("扩展不兼容，请更新") }
-            if let error = reply.error { throw CodexFailure(error) }
+            if let error = reply.error { throw CodexFailure(ChatGPTAccountCopy.workerMessage(error)) }
             if let url = reply.loginURL {
                 guard url.scheme == "https", url.user == nil, url.password == nil,
                       ["chatgpt.com", "auth.openai.com"].contains(url.host ?? "") else { throw CodexFailure("登录地址不可信") }
                 await open(url)
             }
-            return reply.snapshot
+            guard var snapshot = reply.snapshot else { return nil }
+            snapshot.credentialWarning = snapshot.credentialWarning.map(ChatGPTAccountCopy.workerMessage)
+            for index in snapshot.accounts.indices {
+                snapshot.accounts[index].usageError = snapshot.accounts[index].usageError.map(ChatGPTAccountCopy.workerMessage)
+            }
+            if let remaining = reply.remainingUsageAccounts, remaining > 0 {
+                await onProgress?(snapshot)
+                return nil
+            }
+            var normalized = reply
+            normalized.snapshot = snapshot
+            return normalized
         }
     }
 
@@ -584,7 +707,7 @@ private final class CodexWorkerSession: @unchecked Sendable {
     }
 
     private func stream<Request: Encodable, Reply: Decodable, Result>(
-        binary: URL, request: Request, timeout: Int,
+        binary: URL, request: Request, timeout: Int, renewTimeoutOnProgress: Bool = false,
         handle: (Reply) async throws -> Result?) async throws -> Result {
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = binary; process.standardInput = input; process.standardOutput = output
@@ -606,6 +729,7 @@ private final class CodexWorkerSession: @unchecked Sendable {
             if let end = buffer.firstIndex(of: 10) {
                 let line = buffer[..<end]; buffer.removeSubrange(...end)
                 if let result = try await handle(JSONDecoder().decode(Reply.self, from: line)) { return result }
+                if renewTimeoutOnProgress { timer.schedule(deadline: .now() + .seconds(timeout)) }
                 continue
             }
             let chunk = output.fileHandleForReading.availableData

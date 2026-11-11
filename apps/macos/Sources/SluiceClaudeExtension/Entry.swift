@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import SluiceClaudeShared
 
 @main
@@ -24,9 +25,13 @@ enum ClaudeExtensionMain {
             case .desktopUsage:
                 guard let directory = request.directory, directory.isFileURL else { throw ClaudeUsage.Failure.missing }
                 let interaction = request.allowInteraction == true
+                let pid = request.requiredDesktopPID
                 reply = try await ClaudeExtensionReply(desktopUsage: ClaudeDesktopUsage.query(directory: directory,
                     readSession: { try ClaudeDesktopUsage.session(in: $0, readPassword: { try ClaudeDesktopUsage.storagePassword(allowInteraction: interaction) }) },
-                    readAPI: { try ClaudeDesktopAPI.read(in: $0, allowInteraction: interaction) }))
+                    readAPI: { try ClaudeDesktopAPI.read(in: $0, allowInteraction: interaction) },
+                    requireDesktop: {
+                        if let pid, pid <= 0 || kill(pid, 0) != 0 { throw ClaudeUsage.Failure.desktopNotRunning }
+                    }))
             case .codeUsage:
                 guard let source = request.source else { throw ClaudeUsage.Failure.missing }
                 reply = try await ClaudeExtensionReply(usage: ClaudeUsage.query(source))

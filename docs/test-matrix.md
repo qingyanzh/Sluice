@@ -124,7 +124,7 @@ FINAL,REJECT
 
 | T-51 | 在线或从文件安装 Claude 扩展，自定义安装目录后迁移、恢复默认、停用、卸载再装 | 两个扩展安装记录和下载来源隔离；迁移与卸载保留账号数据；未安装或停用时不运行 Claude 查询进程 | 是 | `apps/macos/Sources/SluiceApp/CodexExtensionManager.swift` · `CodexExtensionManager.executeClaude`、`CodexExtensionManager.changeInstallationDirectory`<br>`apps/macos/Sources/SluiceClaudeExtension/Entry.swift` · `ClaudeExtensionMain.main` |  |
 
-| T-52 | 展开两类账号的“额度重置卡”；等待三分钟；关闭 Claude、打开登录窗口、完成登录并切换档案；拒绝钥匙串授权 | 卡片默认折叠，显示官方类型和到期时间；ChatGPT 后台刷新；Claude 只刷新当前运行且已登录档案，关闭或未登录时手动/自动均不可用；后台不弹授权窗口；失败保留缓存 | 是 | `apps/macos/Sources/SluiceApp/AccountUsageRefresh.swift` · `AccountUsageRefresh.tick`、`AccountUsageRefresh.refreshClaude`<br>`apps/macos/Sources/SluiceApp/AccountManagementComponents.swift` · `SavedAccountCard`<br>`apps/macos/Sources/SluiceCodexExtension/CodexServer.swift` · `CodexAccountServer.resetCredits`<br>`apps/macos/Sources/SluiceClaudeExtension/ClaudeDesktopUsage.swift` · `ClaudeDesktopUsage.loginStatus`、`ClaudeDesktopUsage.resetCredits` |  |
+| T-52 | 两页分别点击“刷新状态”“刷新用量”，展开“额度重置卡”；等待三分钟；关闭 Claude、打开登录窗口、完成登录并切换档案；拒绝钥匙串授权 | 手动刷新在按钮原位显示进度和结果，刷新时布局稳定；重置卡默认折叠，展开后显示类型、数量和到期时间；ChatGPT 手动刷新所有订阅账号，后台按三分钟调度；Claude 关闭或未登录时只做本机检查，已登录时手动刷新有效账号，后台仅刷新当前档案；关闭时停止联网；后台不弹授权窗口；失败保留缓存 | 是 | `apps/macos/Sources/SluiceApp/AccountUsageRefresh.swift` · `AccountUsageRefresh.tick`、`AccountUsageRefresh.refreshClaude`<br>`apps/macos/Sources/SluiceApp/AccountManagementComponents.swift` · `SavedAccountCard`<br>`apps/macos/Sources/SluiceCodexExtension/CodexServer.swift` · `CodexAccountServer.resetCredits`<br>`apps/macos/Sources/SluiceClaudeExtension/ClaudeDesktopUsage.swift` · `ClaudeDesktopUsage.loginStatus`、`ClaudeDesktopUsage.resetCredits` |  |
 
 ## 4. 验证边界
 

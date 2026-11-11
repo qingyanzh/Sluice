@@ -76,13 +76,17 @@ struct ClaudeAccountsView: View {
             if enabled && extensionManager.installed {
                 VStack(alignment: .leading, spacing: DS.gap) {
                     SavedAccountsHeader(openTitle: "打开 Claude", addHelp: L("添加账号会重开 Claude，请先保存工作"),
-                                        capture: { Task { await refreshStatus(capture: true) } },
+                                        refreshHelp: L(refresher.canRefreshSavedClaude ? "检查登录并刷新已保存账号的额度和重置卡" : "检查本机 Claude 登录状态"),
+                                        capture: { Task { await captureAccount() } },
                                         add: { Task { await addAccount() } },
-                                        refresh: { Task { await refreshStatus(capture: false) } },
+                                        refresh: { try await refreshStatus() },
                                         open: {
                                             Task {
                                                 if ClaudeDesktopSession.focusRunningApplication() {
-                                                    await refreshStatus(capture: false)
+                                                    if let active = await detectCurrent() {
+                                                        _ = try? await refresher.inspectClaude(active.storageKey, allowInteraction: true)
+                                                        current = active
+                                                    }
                                                 } else {
                                                     await openDesktop(lastDestination, replacingCurrent: false)
                                                 }
@@ -102,21 +106,24 @@ struct ClaudeAccountsView: View {
                             accountCard(destination: .saved(profile.id), profile: profile)
                         }
                     }
-                }.disabled(pendingLogin != nil || extensionManager.busy)
+                }.disabled(pendingLogin != nil || extensionManager.busy || refresher.isRefreshingSavedClaude)
             }
         }
         .disabled(opening)
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.bundleIdentifier == "com.anthropic.claudefordesktop",
+                  ClaudeDesktopSession.runningPID == nil else { return }
+            current = nil
+            refresher.desktopClosed()
+        }
         .task(id: enabled) {
             guard enabled else { return }
-            let active = await detectCurrent()
-            if !opening && !Task.isCancelled { current = active }
-            let destinations: [Destination] = (defaultLabel.isEmpty ? [] : [.standard]) + profiles.map { .saved($0.id) }
-            for destination in destinations {
-                guard enabled && !Task.isCancelled else { return }
-                if let status = try? await refresher.inspectClaude(destination.storageKey), status.loggedIn {
-                    let entry = usage[destination.storageKey]
-                    if entry?.usesCodeLogin == true || entry?.email == nil { await refreshUsage(destination) }
-                }
+            guard let active = await detectCurrent(), !opening, !Task.isCancelled else { return }
+            current = active
+            if let status = try? await refresher.inspectClaude(active.storageKey), status.loggedIn {
+                let entry = usage[active.storageKey]
+                if entry?.usesCodeLogin == true || entry?.email == nil { try? await refreshUsage(active) }
             }
         }
         .onChange(of: opening) { _, value in refresher.claudeSuspended = value || pendingLogin != nil }
@@ -193,9 +200,9 @@ struct ClaudeAccountsView: View {
                                 canRefresh: refresher.gates[destination.storageKey]?.canRefresh == true,
                                 refreshUnavailableHelp: "请打开此账号并完成登录",
                                 resetCards: entry?.resetCredits?.cards.map {
-                                    .init(type: resetType($0.type), title: $0.title, expiresAt: $0.expiresAt, count: $0.count)
+                                    .init(type: resetType($0.type), expiresAt: $0.expiresAt, count: $0.count)
                                 }, resetCardCount: entry?.resetCredits?.cards.reduce(0, { $0 + $1.count }),
-                                refresh: { Task { await refreshUsage(destination) } },
+                                refresh: { try await refreshUsage(destination) },
                                 rename: {
                                     if let profile { edit(profile) }
                                     else { self.label = defaultLabel; renamingDefault = true }
@@ -204,20 +211,22 @@ struct ClaudeAccountsView: View {
                                 activate: { switching = destination })
     }
 
-    @MainActor private func refreshStatus(capture: Bool) async {
+    @MainActor private func refreshStatus() async throws -> AccountRefreshResult {
+        defer {
+            current = refresher.activeClaudeProfile.map { key in
+                UUID(uuidString: key).map(Destination.saved) ?? .standard
+            }
+        }
+        return try await refresher.refreshSavedClaude()
+    }
+
+    @MainActor private func captureAccount() async {
         guard enabled && extensionManager.installed && !opening && !extensionManager.busy else { return }
         opening = true
         defer { opening = false }
         launchError = nil
         feedback = nil
         current = await detectCurrent()
-        guard capture else {
-            if let current {
-                opening = false
-                await refreshUsage(current)
-            }
-            return
-        }
         guard let current else {
             launchError = "请先打开 Claude，再保存当前账户"
             return
@@ -226,7 +235,7 @@ struct ClaudeAccountsView: View {
         lastOpened = current.storageKey
         feedback = "已保存当前账户"
         opening = false
-        await refreshUsage(current)
+        try? await refreshUsage(current)
     }
 
     private func quota(title: String, window: ClaudeUsage.Window?) -> SavedAccountQuota {
@@ -245,11 +254,11 @@ struct ClaudeAccountsView: View {
         }
     }
 
-    @MainActor private func refreshUsage(_ destination: Destination) async {
-        guard enabled && extensionManager.installed && !opening && !extensionManager.busy else { return }
-        opening = true
-        defer { opening = false }
-        _ = try? await refresher.refreshClaude(destination.storageKey)
+    @MainActor private func refreshUsage(_ destination: Destination) async throws {
+        guard enabled && extensionManager.installed && !opening && !extensionManager.busy else {
+            throw ClaudeUsage.Failure(message: "操作进行中，稍后重试")
+        }
+        try await refresher.refreshClaude(destination.storageKey)
     }
 
     private func edit(_ profile: Profile) {
