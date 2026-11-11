@@ -1811,11 +1811,15 @@ final class Core: ObservableObject {
 
     // MARK: config editing
 
-    func requestAutoStart() {
+    func requestAutoStart(actions: TakeoverActions? = nil) {
         guard !discovering, autoStart, !autoStarted, !isActive, attachment != nil || LicenseManager.shared.allowsUse else { return }
+        // A manual request already owns startup. Never schedule a competing
+        // unreserved transaction or replace the user's last click.
         autoStarted = true
+        guard canToggleTakeover else { return }
         let previous = preferences.string(forKey: "takeover.lastMode").flatMap(TakeoverMode.init(rawValue:))
-        Task { _ = await changeTakeover(to: previous == .enhanced || (previous == nil && summary.enhancedMode) ? .enhanced : .system) }
+        let target: TakeoverMode = previous == .enhanced || (previous == nil && summary.enhancedMode) ? .enhanced : .system
+        _ = requestTakeover(target, control: target == .enhanced ? .enhancedMode : .systemProxy, actions: actions)
     }
 
     func startValidated(resetProblemHistory: Bool = true, check: (URL?, String) async -> String? = ConfigValidation.check) async {
