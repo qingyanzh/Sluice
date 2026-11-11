@@ -4,6 +4,27 @@ import SluiceClaudeShared
 @testable import SluiceClaudeExtension
 
 final class ClaudeDesktopUsageTests: XCTestCase {
+    func testBankedResetCardsAreReadFromOfficialGrantsWithTheirOwnExpiry() throws {
+        let data = Data(#"{"cedar_ember":{"eligible":true,"grants":[{"id":"full","clears":["five_hour","seven_day"],"resets_left":2,"ends_at":"2027-01-01T10:00:00.000Z","label":"Official offer"},{"id":"weekly","clears":["seven_day"],"resets_left":1,"ends_at":"2027-01-02T10:00:00Z"},{"id":"fable","clears":["five_hour"],"gives_back_weekly":true,"resets_left":1,"ends_at":"2027-01-01T10:00:00Z"},{"id":"expired","resets_left":1,"ends_at":"2020-01-01T00:00:00Z"},{"id":"paused","resets_left":1,"paused":true,"ends_at":"2027-01-01T10:00:00Z"},{"id":"used","resets_left":0,"ends_at":"2027-01-01T10:00:00Z"}]}}"#.utf8)
+        let result = try XCTUnwrap(ClaudeDesktopUsage.resetCredits(data, now: Date(timeIntervalSince1970: 1_790_000_000)))
+        XCTAssertEqual(result.cards.map(\.type), ["full", "weekly", "fable"])
+        XCTAssertEqual(result.cards.first?.count, 2)
+        XCTAssertEqual(result.cards.first?.title, "Official offer")
+        XCTAssertEqual(result.cards.first?.expiresAt, try Date.ISO8601FormatStyle().parse("2027-01-01T10:00:00Z"))
+        XCTAssertNil(ClaudeDesktopUsage.resetCredits(Data("{}".utf8)))
+        XCTAssertEqual(ClaudeDesktopUsage.resetCredits(Data(#"{"cedar_ember":{"eligible":false}}"#.utf8))?.cards.count, 0)
+    }
+
+    func testLoginStatusUsesLocalCredentialsOnlyAndDoesNotExposeThem() throws {
+        let loggedOut = try ClaudeDesktopUsage.loginStatus(in: URL(fileURLWithPath: "/fixture"), readAPI: { _ in nil },
+            readSession: { _ in throw ClaudeUsage.Failure.desktopLoginPending })
+        XCTAssertFalse(loggedOut.loggedIn)
+        let loggedIn = try ClaudeDesktopUsage.loginStatus(in: URL(fileURLWithPath: "/fixture"), readAPI: { _ in nil },
+            readSession: { _ in .init(key: "fixture-session-secret", organization: nil) })
+        XCTAssertTrue(loggedIn.loggedIn)
+        XCTAssertEqual(loggedIn.credentialID?.count, 64)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(loggedIn), as: UTF8.self).contains("fixture-session-secret"))
+    }
     func testDecryptsDesktopCookieAndRejectsAnotherHost() throws {
         let hex = "763130cba8d8b3b813f784aae46dea9258b58b3d19f5f789dc4778df01527afd73e93e6095cf3ae71479f11c282a01ffb8bdb0"
         let bytes = stride(from: 0, to: hex.count, by: 2).map { offset -> UInt8 in
@@ -36,6 +57,13 @@ final class ClaudeDesktopUsageTests: XCTestCase {
                        .init(key: "fixture-session", organization: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"))
         XCTAssertEqual(sqlite3_exec(database, "UPDATE cookies SET expires_utc=1 WHERE host_key='.claude.ai'", nil, nil, nil), SQLITE_OK)
         XCTAssertThrowsError(try ClaudeDesktopUsage.session(in: directory))
+        XCTAssertEqual(sqlite3_exec(database, "DELETE FROM cookies WHERE name='sessionKey'; UPDATE cookies SET expires_utc=0,encrypted_value=X'76313000'", nil, nil, nil), SQLITE_OK)
+        XCTAssertThrowsError(try ClaudeDesktopUsage.session(in: directory, readPassword: {
+            XCTFail("A signed-out profile must not request Keychain access to another cookie")
+            return Data()
+        })) { error in
+            XCTAssertEqual((error as? ClaudeUsage.Failure)?.message, ClaudeUsage.Failure.desktopLoginPending.message)
+        }
     }
 
     func testQueriesTheSelectedDesktopOrganizationWithoutCodeLogin() async throws {
@@ -49,6 +77,7 @@ final class ClaudeDesktopUsageTests: XCTestCase {
             case "/api/organizations":
                 data = Data(#"[{"uuid":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","plan_display_name":"Max"},{"uuid":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","name":"Hidden organization","capabilities":["claude_pro"]}]"#.utf8)
             case "/api/organizations/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/usage":
+                XCTAssertEqual(request.url?.query, "cedar_ember=1&skip_spend=1")
                 data = Data(#"{"five_hour":{"utilization":12},"seven_day":{"utilization":34}}"#.utf8)
             case "/api/account":
                 data = Data(#"{"email_address":"person@example.test"}"#.utf8)

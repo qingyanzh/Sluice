@@ -4,18 +4,9 @@ import SluiceClaudeShared
 
 struct ClaudeAccountsView: View {
     @ObservedObject var extensionManager: CodexExtensionManager = .claude
-    private struct Profile: Codable, Identifiable {
-        let id: UUID
-        var label: String
-    }
-
-    private struct UsageEntry: Codable {
-        let source: ClaudeUsage.Source?
-        var snapshot: ClaudeUsage.Snapshot?
-        var email: String?
-        var plan: String?
-        var usesCodeLogin: Bool?
-    }
+    private typealias Profile = ClaudeAccountProfile
+    private typealias UsageEntry = ClaudeAccountUsageEntry
+    @ObservedObject var refresher: AccountUsageRefresh = .shared
 
     private enum Destination: Equatable, Identifiable {
         case standard
@@ -41,13 +32,9 @@ struct ClaudeAccountsView: View {
     @State private var editing: Profile?
     @State private var removing: Destination?
     @State private var switching: Destination?
-    @State private var linking: Destination?
-    @State private var pendingSource: ClaudeUsage.Source?
-    @State private var sourceError: String?
-    @State private var checkingSource = false
-    @State private var usageErrors: [String: String] = [:]
     @State private var renamingDefault = false
     @State private var label = ""
+    @State private var pendingLogin: UUID?
 
     private var profiles: [Profile] {
         (try? JSONDecoder().decode([Profile].self, from: storedProfiles)) ?? []
@@ -79,12 +66,18 @@ struct ClaudeAccountsView: View {
                     Button("关闭") { self.launchError = nil }.glassButton()
                 }
             }
+            if pendingLogin != nil {
+                Notice(tone: DS.info, icon: "person.crop.circle", title: L("请在 Claude 完成登录"),
+                       detail: L("登录后自动读取邮箱、套餐和额度")) {
+                    Button("取消等待") { pendingLogin = nil }.glassButton()
+                }
+            }
 
             if enabled && extensionManager.installed {
                 VStack(alignment: .leading, spacing: DS.gap) {
-                    SavedAccountsHeader(openTitle: "打开 Claude",
+                    SavedAccountsHeader(openTitle: "打开 Claude", addHelp: L("添加账号会重开 Claude，请先保存工作"),
                                         capture: { Task { await refreshStatus(capture: true) } },
-                                        add: { edit(Profile(id: UUID(), label: "")) },
+                                        add: { Task { await addAccount() } },
                                         refresh: { Task { await refreshStatus(capture: false) } },
                                         open: {
                                             Task {
@@ -109,7 +102,7 @@ struct ClaudeAccountsView: View {
                             accountCard(destination: .saved(profile.id), profile: profile)
                         }
                     }
-                }
+                }.disabled(pendingLogin != nil || extensionManager.busy)
             }
         }
         .disabled(opening)
@@ -120,14 +113,23 @@ struct ClaudeAccountsView: View {
             let destinations: [Destination] = (defaultLabel.isEmpty ? [] : [.standard]) + profiles.map { .saved($0.id) }
             for destination in destinations {
                 guard enabled && !Task.isCancelled else { return }
-                if let entry = usage[destination.storageKey], entry.snapshot != nil,
-                   entry.email == nil, entry.usesCodeLogin != true {
-                    await refreshUsage(destination)
+                if let status = try? await refresher.inspectClaude(destination.storageKey), status.loggedIn {
+                    let entry = usage[destination.storageKey]
+                    if entry?.usesCodeLogin == true || entry?.email == nil { await refreshUsage(destination) }
                 }
             }
         }
+        .onChange(of: opening) { _, value in refresher.claudeSuspended = value || pendingLogin != nil }
+        .onChange(of: pendingLogin) { _, value in refresher.claudeSuspended = opening || value != nil }
+        .onDisappear { refresher.claudeSuspended = false }
+        .task(id: pendingLogin) {
+            guard let id = pendingLogin else { return }
+            await finishLogin(id)
+        }
+        .onChange(of: enabled) { _, enabled in
+            if !enabled { pendingLogin = nil }
+        }
         .sheet(item: $editing) { profile in nameSheet(profile) }
-        .sheet(item: $linking) { destination in linkSheet(destination) }
         .sheet(isPresented: $renamingDefault) {
             let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
             VStack(alignment: .leading, spacing: 16) {
@@ -136,8 +138,8 @@ struct ClaudeAccountsView: View {
                 HStack {
                     Spacer()
                     Button("取消") { renamingDefault = false }.glassButton().keyboardShortcut(.cancelAction)
-                    Button("保存") { defaultLabel = name; renamingDefault = false }
-                        .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(name.isEmpty)
+                    Button("保存") { defaultLabel = name.isEmpty ? "默认账户" : name; renamingDefault = false }
+                        .glassButton(prominent: true).keyboardShortcut(.defaultAction)
                 }
             }.padding(DS.gutter).frame(width: 420)
         }
@@ -158,7 +160,7 @@ struct ClaudeAccountsView: View {
                 var cached = usage
                 cached.removeValue(forKey: destination.storageKey)
                 if let data = try? JSONEncoder().encode(cached) { storedUsage = data }
-                usageErrors.removeValue(forKey: destination.storageKey)
+                refresher.clearError(destination.storageKey)
                 if lastOpened == destination.storageKey { lastOpened = "" }
             }
         } message: { _ in Text("移除列表入口，保留登录和会话文件") }
@@ -166,30 +168,40 @@ struct ClaudeAccountsView: View {
 
     private func displayLabel(_ destination: Destination) -> String {
         let entry = usage[destination.storageKey]
-        return entry?.email ?? (entry?.usesCodeLogin == true ? entry?.source?.identity.emailAddress : nil) ?? L("待获取邮箱")
+        if entry?.usesCodeLogin == true { return L("待获取邮箱") }
+        if let email = entry?.email, !email.isEmpty { return email }
+        if entry?.authentication == "apiKey" { return "API Key" }
+        if entry?.authentication == "console" { return "Claude API" }
+        return L("待获取邮箱")
     }
 
     private func accountCard(destination: Destination, profile: Profile?) -> some View {
-        let entry = usage[destination.storageKey]
+        let entry = usage[destination.storageKey].flatMap { $0.usesCodeLogin == true ? nil : $0 }
         let snapshot = entry?.snapshot
         let email = displayLabel(destination)
         let remark = profile?.label ?? defaultLabel
         let detail = remark == "默认账户" || remark == "Default Account" || remark == email ? "" : remark
         return SavedAccountCard(label: email, detail: detail, plan: entry?.plan ?? L("套餐未获取"),
-                                currentBadge: current == destination ? "本地登录" : nil,
-                                quotas: [
+                                currentBadge: current == destination && refresher.gates[destination.storageKey]?.isLoggedIn == true ? "本地登录" : nil,
+                                quotas: entry?.usesAPIBilling == true ? [] : [
                                     quota(title: L("五小时额度"), window: snapshot?.session),
                                     quota(title: L("周额度"), window: snapshot?.week),
                                 ],
-                                usageError: usageErrors[destination.storageKey], checkedAt: snapshot?.checkedAt,
+                                usageNote: entry?.usesAPIBilling == true ? "API 按量计费，无五小时或周额度" : nil,
+                                usageError: refresher.errors[destination.storageKey], checkedAt: snapshot?.checkedAt,
+                                canSwitch: current != destination,
+                                canRefresh: refresher.gates[destination.storageKey]?.canRefresh == true,
+                                refreshUnavailableHelp: "请打开此账号并完成登录",
+                                resetCards: entry?.resetCredits?.cards.map {
+                                    .init(type: resetType($0.type), title: $0.title, expiresAt: $0.expiresAt, count: $0.count)
+                                }, resetCardCount: entry?.resetCredits?.cards.reduce(0, { $0 + $1.count }),
                                 refresh: { Task { await refreshUsage(destination) } },
                                 rename: {
                                     if let profile { edit(profile) }
                                     else { self.label = defaultLabel; renamingDefault = true }
                                 },
                                 remove: { removing = destination },
-                                activate: { switching = destination },
-                                linkUsage: { startLink(destination) })
+                                activate: { switching = destination })
     }
 
     @MainActor private func refreshStatus(capture: Bool) async {
@@ -199,7 +211,13 @@ struct ClaudeAccountsView: View {
         launchError = nil
         feedback = nil
         current = await detectCurrent()
-        guard capture else { return }
+        guard capture else {
+            if let current {
+                opening = false
+                await refreshUsage(current)
+            }
+            return
+        }
         guard let current else {
             launchError = "请先打开 Claude，再保存当前账户"
             return
@@ -217,111 +235,21 @@ struct ClaudeAccountsView: View {
                           resetHelp: window?.reset?.formatted(date: .complete, time: .shortened))
     }
 
-    private func startLink(_ destination: Destination) {
-        pendingSource = nil
-        sourceError = nil
-        linking = destination
-        if let source = usage[destination.storageKey]?.source {
-            Task { await selectSource(source.directory) }
-        }
-    }
-
-    private func linkSheet(_ destination: Destination) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("关联 Claude Code 登录").font(DS.heading)
-            Text("请选择与这张桌面账号卡片相同的 Claude Code 账号")
-                .font(DS.small).foregroundStyle(DS.ink2)
-            HStack {
-                Button("使用默认登录") { Task { await selectSource(ClaudeUsage.defaultDirectory) } }
-                    .glassButton().disabled(checkingSource)
-                Button("选择配置目录…") {
-                    Task {
-                        let panel = NSOpenPanel()
-                        panel.canChooseDirectories = true
-                        panel.canChooseFiles = false
-                        panel.showsHiddenFiles = true
-                        panel.directoryURL = pendingSource?.directory ?? ClaudeUsage.defaultDirectory
-                        if await panel.begin() == .OK, let url = panel.url { await selectSource(url) }
-                    }
-                }.glassButton().disabled(checkingSource)
-            }
-            if checkingSource {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("检查登录…").font(DS.small).foregroundStyle(DS.ink2)
-                }
-            }
-            if let pendingSource {
-                Text(pendingSource.identity.detail.isEmpty ? pendingSource.directory.path : pendingSource.identity.detail)
-                    .font(DS.small).textSelection(.enabled)
-            }
-            if let sourceError { Text(L(sourceError)).font(DS.small).foregroundStyle(DS.warn) }
-            HStack {
-                Button("使用桌面登录") {
-                    var updated = usage
-                    updated[destination.storageKey] = UsageEntry(source: nil)
-                    if let data = try? JSONEncoder().encode(updated) { storedUsage = data }
-                    linking = nil
-                    Task { await refreshUsage(destination) }
-                }.glassButton().disabled(checkingSource)
-                Spacer()
-                Button("取消") { linking = nil }.glassButton().keyboardShortcut(.cancelAction)
-                Button("关联并刷新") {
-                    guard let pendingSource else { return }
-                    var updated = usage
-                    if updated[destination.storageKey]?.source != pendingSource {
-                        updated[destination.storageKey] = UsageEntry(source: pendingSource)
-                    }
-                    updated[destination.storageKey]?.usesCodeLogin = true
-                    if let data = try? JSONEncoder().encode(updated) { storedUsage = data }
-                    linking = nil
-                    Task { await refreshUsage(destination) }
-                }.glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(pendingSource == nil || checkingSource)
-            }
-        }.padding(DS.gutter).frame(width: 460)
-    }
-
-    @MainActor private func selectSource(_ directory: URL) async {
-        guard !checkingSource, let destination = linking else { return }
-        checkingSource = true
-        defer { checkingSource = false }
-        pendingSource = nil
-        sourceError = nil
-        do {
-            let reply = try await extensionManager.executeClaude(ClaudeExtensionRequest(.resolveSource, directory: directory))
-            guard let source = reply.source else { throw ClaudeUsage.Failure.missing }
-            guard linking == destination else { return }
-            pendingSource = source
-        } catch {
-            guard linking == destination else { return }
-            sourceError = (error as? ClaudeUsage.Failure)?.message ?? "未找到 Claude Code 登录"
+    private func resetType(_ type: String) -> String {
+        switch type {
+        case "full": "五小时及周额度重置"
+        case "session": "五小时额度重置"
+        case "weekly": "周额度重置"
+        case "fable": "Fable 额度重置"
+        default: "其他重置卡"
         }
     }
 
     @MainActor private func refreshUsage(_ destination: Destination) async {
         guard enabled && extensionManager.installed && !opening && !extensionManager.busy else { return }
-        let key = destination.storageKey
         opening = true
         defer { opening = false }
-        usageErrors.removeValue(forKey: key)
-        do {
-            var updated = usage
-            if var entry = updated[key], entry.usesCodeLogin == true, let source = entry.source {
-                let reply = try await extensionManager.executeClaude(ClaudeExtensionRequest(.codeUsage, source: source))
-                guard let snapshot = reply.usage else { throw ClaudeUsage.Failure.invalidResponse }
-                entry.snapshot = snapshot
-                entry.email = source.identity.emailAddress
-                updated[key] = entry
-            } else {
-                let directory = try ClaudeDesktopSession.dataDirectory(profile: destination.id)
-                let reply = try await extensionManager.executeClaude(ClaudeExtensionRequest(.desktopUsage, directory: directory))
-                guard let result = reply.desktopUsage else { throw ClaudeUsage.Failure.invalidResponse }
-                updated[key] = UsageEntry(source: nil, snapshot: result.snapshot, email: result.email, plan: result.plan)
-            }
-            if let data = try? JSONEncoder().encode(updated) { storedUsage = data }
-        } catch {
-            usageErrors[key] = (error as? ClaudeUsage.Failure)?.message ?? "未能刷新 Claude 用量"
-        }
+        _ = try? await refresher.refreshClaude(destination.storageKey)
     }
 
     private func edit(_ profile: Profile) {
@@ -329,27 +257,50 @@ struct ClaudeAccountsView: View {
         editing = profile
     }
 
+    @MainActor private func addAccount() async {
+        guard enabled && extensionManager.installed && !opening && !extensionManager.busy && pendingLogin == nil else { return }
+        let profile = Profile(id: UUID(), label: "")
+        save(profiles + [profile])
+        await openDesktop(.saved(profile.id), replacingCurrent: true)
+        if current == .saved(profile.id) {
+            pendingLogin = profile.id
+        } else {
+            save(profiles.filter { $0.id != profile.id })
+        }
+    }
+
+    @MainActor private func finishLogin(_ id: UUID) async {
+        defer { if pendingLogin == id { pendingLogin = nil } }
+        do {
+            let result = try await ClaudeLoginMonitor.waitForAccount {
+                try await refresher.refreshClaude(id.uuidString)
+            }
+            guard pendingLogin == id, profiles.contains(where: { $0.id == id }) else { return }
+            refresher.record(result, for: id.uuidString)
+            current = await detectCurrent()
+            feedback = "账号已保存"
+        } catch is CancellationError {
+        } catch {
+            guard pendingLogin == id else { return }
+            launchError = (error as? ClaudeUsage.Failure)?.message ?? "未能读取登录信息，请点击刷新状态"
+        }
+    }
+
     private func nameSheet(_ profile: Profile) -> some View {
-        let existing = profiles.contains { $0.id == profile.id }
         let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 16) {
-            Text(L(existing ? "修改账号备注" : "添加账号…")).font(DS.heading)
+            Text("修改账号备注").font(DS.heading)
             TextField("账号备注", text: $label).textFieldStyle(.roundedBorder)
-            if !existing {
-                Text("请先保存工作。Sluice 会重开 Claude，在新窗口中登录")
-                    .font(DS.small).foregroundStyle(DS.ink2)
-            }
             HStack {
                 Spacer()
                 Button("取消") { editing = nil }.glassButton().keyboardShortcut(.cancelAction)
-                Button(L(existing ? "保存" : "添加并打开")) {
+                Button("保存") {
                     var updated = profiles
-                    if let index = updated.firstIndex(where: { $0.id == profile.id }) { updated[index].label = name }
-                    else { updated.append(Profile(id: profile.id, label: name)) }
+                    guard let index = updated.firstIndex(where: { $0.id == profile.id }) else { return }
+                    updated[index].label = name
                     save(updated)
                     editing = nil
-                    if !existing { Task { await openDesktop(.saved(profile.id), replacingCurrent: true) } }
-                }.glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(name.isEmpty)
+                }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
             }
         }.padding(DS.gutter).frame(width: 420)
     }

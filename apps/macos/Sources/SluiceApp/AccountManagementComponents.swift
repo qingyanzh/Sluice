@@ -24,6 +24,7 @@ struct AccountManagementCard<Controls: View, Details: View>: View {
 
 struct SavedAccountsHeader: View {
     let openTitle: LocalizedStringKey
+    var addHelp = ""
     let capture: () -> Void
     let add: () -> Void
     let refresh: () -> Void
@@ -46,7 +47,7 @@ struct SavedAccountsHeader: View {
     private var toolbar: some View {
         HStack(spacing: 8) {
             Button("保存当前账户", action: capture).glassButton()
-            Button("添加账号…", action: add).glassButton(prominent: true)
+            Button("添加账号…", action: add).glassButton(prominent: true).help(addHelp)
             Button("刷新状态", action: refresh).glassButton()
             Button(action: open) {
                 Text(openTitle).frame(minWidth: 94)
@@ -87,17 +88,22 @@ struct SavedAccountCard: View {
     var plan: String? = nil
     var currentBadge: String? = nil
     let quotas: [SavedAccountQuota]
+    var usageNote: String? = nil
     var usageError: String? = nil
     var checkedAt: Date? = nil
     var canSwitch = true
+    var canRefresh = true
+    var refreshUnavailableHelp = "请先确认账号已登录"
+    var resetCards: [SavedResetCard]? = nil
+    var resetCardCount: Int? = nil
+    @State private var resetCardsExpanded = false
     let refresh: () -> Void
     let rename: () -> Void
     let remove: () -> Void
     let activate: () -> Void
-    var linkUsage: (() -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(label).font(DS.labelStrong).lineLimit(1).truncationMode(.middle).help(label)
@@ -124,17 +130,57 @@ struct SavedAccountCard: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 if let usageError { Text(L(usageError)).foregroundStyle(DS.warn) }
-                if let checkedAt {
+                if let usageNote { Text(L(usageNote)).foregroundStyle(DS.ink2) }
+                else if let checkedAt {
                     Text(L("更新于：") + Self.compactDate(checkedAt)).foregroundStyle(DS.ink3)
                         .help(checkedAt.formatted(date: .complete, time: .shortened))
                 } else { Text("用量尚未获取").foregroundStyle(DS.ink3) }
             }.font(DS.caption)
+            if usageNote == nil {
+                DisclosureGroup(isExpanded: $resetCardsExpanded) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let resetCards {
+                            if resetCards.isEmpty {
+                                Text(L(resetCardCount == nil || resetCardCount == 0 ? "暂无可用重置卡" : "官方未提供重置卡详情"))
+                                    .foregroundStyle(DS.ink3)
+                            }
+                            ForEach(Array(resetCards.enumerated()), id: \.offset) { _, card in
+                                let name = card.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack {
+                                        Text(name.flatMap { $0.isEmpty ? nil : $0 } ?? L("额度重置卡"))
+                                            .font(DS.smallStrong).lineLimit(2)
+                                            .help(name ?? L("额度重置卡"))
+                                        Spacer(minLength: 4)
+                                        Text(String(format: L("%d 张"), card.count)).fixedSize()
+                                    }
+                                    Text(L("类型：") + L(card.type))
+                                    if let expiry = card.expiresAt {
+                                        Text(L("到期：") + expiry.formatted(date: .numeric, time: .shortened))
+                                            .help(expiry.formatted(date: .complete, time: .complete))
+                                    } else { Text(L(card.noExpiry ? "无到期限制" : "到期时间未提供")) }
+                                }.foregroundStyle(DS.ink2)
+                            }
+                        } else {
+                            Text(L(resetCardCount == nil ? "重置卡信息未获取" : resetCardCount == 0 ? "暂无可用重置卡" : "官方未提供重置卡详情"))
+                                .foregroundStyle(DS.ink3)
+                        }
+                    }.font(DS.caption).padding(.top, 6)
+                } label: {
+                    HStack {
+                        Text("额度重置卡")
+                        if let resetCardCount { Text(String(format: L("%d 张"), resetCardCount)).foregroundStyle(DS.ink3) }
+                    }.font(DS.small)
+                }
+            }
             HStack(spacing: 8) {
-                Button("刷新用量", action: refresh).glassButton()
+                if usageNote == nil {
+                    Button("刷新用量", action: refresh).glassButton().disabled(!canRefresh)
+                        .help(canRefresh ? L("刷新用量") : L(refreshUnavailableHelp))
+                }
                 Spacer(minLength: 0)
                 Menu("更多") {
                     Button("修改备注…", action: rename)
-                    if let linkUsage { Button("关联 Claude Code 登录…", action: linkUsage) }
                     Button("移除账号…", role: .destructive, action: remove)
                 }.menuStyle(.borderlessButton).fixedSize().help("账号操作")
                 if currentBadge == nil {
@@ -184,4 +230,12 @@ struct SavedAccountCard: View {
     static func compactDate(_ date: Date) -> String {
         date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
     }
+}
+
+struct SavedResetCard {
+    let type: String
+    let title: String?
+    let expiresAt: Date?
+    var count = 1
+    var noExpiry = false
 }

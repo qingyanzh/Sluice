@@ -98,8 +98,70 @@ final class CodexAccountTests: XCTestCase {
             try "cli_auth_credentials_store = \"\(mode)\"\n".write(to: home.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
             XCTAssertThrowsError(try store.validateFileMode())
         }
-        XCTAssertThrowsError(try CodexCredential(Data("{\"OPENAI_API_KEY\":\"secret\"}".utf8)))
+        XCTAssertThrowsError(try CodexCredential(Data("{\"OPENAI_API_KEY\":\"\"}".utf8)))
         XCTAssertNil(CodexCredential.claims("not-a-jwt"))
+    }
+
+    private func apiCredential(_ key: String = "test-api-secret") throws -> CodexCredential {
+        try CodexCredential(JSONSerialization.data(withJSONObject: ["auth_mode": "apikey", "OPENAI_API_KEY": key]))
+    }
+
+    func testAPIKeysCaptureSwitchRoundTripAndNeverEnterMetadata() throws {
+        let store = try store(), chat = try credential("a"), api = try apiCredential(), second = try apiCredential("second-test-secret")
+        try chat.data.write(to: store.authFile)
+        try store.capture(api); try store.capture(second); try store.capture(api)
+        XCTAssertEqual(store.accounts.count, 2)
+        XCTAssertEqual(store.accounts.map(\.label), ["API Key 1", "API Key 2"])
+        XCTAssertTrue(store.accounts.allSatisfy(\.usesAPIKey))
+        XCTAssertEqual(store.accounts[0].plan, "API")
+        try store.activate(api.id)
+        XCTAssertEqual(try Data(contentsOf: store.authFile), api.data)
+        XCTAssertEqual(vault.values[chat.id], chat.data)
+        let metadata = String(decoding: try JSONEncoder().encode(CodexExtensionReply(snapshot: store.snapshot())), as: UTF8.self)
+        XCTAssertFalse(metadata.contains("test-api-secret")); XCTAssertFalse(metadata.contains("second-test-secret"))
+        XCTAssertFalse(metadata.contains("OPENAI_API_KEY"))
+        try store.activate(chat.id)
+        XCTAssertEqual(try Data(contentsOf: store.authFile), chat.data)
+        XCTAssertEqual(vault.values[api.id], api.data)
+    }
+
+    func testAuthenticationPoliciesAllowMatchingLoginAndRejectOtherKinds() throws {
+        let store = try store(), chat = try credential("a"), api = try apiCredential()
+        try store.capture(chat); try store.capture(api)
+        let config = home.appendingPathComponent("config.toml")
+        try "forced_login_method = 'api'\n".write(to: config, atomically: true, encoding: .utf8)
+        try store.activate(api.id)
+        XCTAssertThrowsError(try store.activate(chat.id))
+        XCTAssertEqual(try Data(contentsOf: store.authFile), api.data)
+        try "forced_login_method = 'chatgpt'\n".write(to: config, atomically: true, encoding: .utf8)
+        try store.activate(chat.id)
+        XCTAssertThrowsError(try store.activate(api.id))
+        XCTAssertEqual(try Data(contentsOf: store.authFile), chat.data)
+    }
+
+    func testPreparingDesktopLoginBacksUpLatestCredentialsAndPreservesOtherFiles() throws {
+        let store = try store(), chat = try credential("a", token: "latest-access")
+        try chat.data.write(to: store.authFile)
+        let history = home.appendingPathComponent("history.jsonl")
+        try Data("unchanged-history".utf8).write(to: history)
+        try store.beginDesktopLogin()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.authFile.path))
+        XCTAssertEqual(vault.values[chat.id], chat.data)
+        XCTAssertNil(store.snapshot().currentID)
+        XCTAssertEqual(try String(contentsOf: history), "unchanged-history")
+        try store.activate(chat.id)
+        XCTAssertEqual(try Data(contentsOf: store.authFile), chat.data)
+    }
+
+    func testPreparingLoginRejectsRunningClientsAndBackupFailureWithoutRemovingAuth() throws {
+        let chat = try credential("a")
+        let running = try store(running: { true })
+        try chat.data.write(to: running.authFile)
+        XCTAssertThrowsError(try running.beginDesktopLogin())
+        XCTAssertEqual(try Data(contentsOf: running.authFile), chat.data)
+        let stopped = try store(); vault.failWrite = true
+        XCTAssertThrowsError(try stopped.beginDesktopLogin())
+        XCTAssertEqual(try Data(contentsOf: stopped.authFile), chat.data)
     }
 
     func testAuthSymlinkIsRejectedWithoutChangingItsTarget() throws {
@@ -131,6 +193,26 @@ final class CodexAccountTests: XCTestCase {
         XCTAssertEqual(quotas.count, 2); XCTAssertEqual(quotas[0].remainingPercent, 75)
         XCTAssertEqual(quotas[0].windowMinutes, 300); XCTAssertNil(quotas[1].resetsAt)
         XCTAssertThrowsError(try CodexAccountServer.quotas([:]))
+    }
+
+    func testBankedResetCardsKeepOfficialTypesAndExpiryAndDistinguishMissingDetails() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let result = try XCTUnwrap(CodexAccountServer.resetCredits(["rateLimitResetCredits": [
+            "availableCount": 3, "credits": [
+                ["resetType": "codexRateLimits", "title": "Launch offer", "status": "available", "expiresAt": 1_800_003_600],
+                ["resetType": "unknown", "status": "available", "expiresAt": NSNull()],
+                ["resetType": "codexRateLimits", "status": "redeemed", "expiresAt": 1_800_003_600],
+                ["resetType": "codexRateLimits", "status": "available", "expiresAt": 1_700_000_000]
+            ] as [[String: Any]]
+        ]], now: now))
+        XCTAssertEqual(result.availableCount, 3)
+        XCTAssertEqual(result.cards?.count, 2)
+        XCTAssertEqual(result.cards?.first?.expiresAt, now.addingTimeInterval(3600))
+        XCTAssertEqual(result.cards?.first?.type, "codexRateLimits")
+        XCTAssertEqual(result.cards?.last?.noExpiry, true)
+        XCTAssertNil(CodexAccountServer.resetCredits([:]))
+        XCTAssertNil(CodexAccountServer.resetCredits(["rateLimitResetCredits": ["availableCount": 1]])?.cards)
+        XCTAssertEqual(CodexAccountServer.resetCredits(["rateLimitResetCredits": ["availableCount": 0, "credits": []]])?.cards, [])
     }
 
     func testStoreLockRejectsConcurrentWritersAndCorruptionIsNotSilentlyReset() throws {

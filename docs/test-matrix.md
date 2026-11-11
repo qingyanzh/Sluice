@@ -18,11 +18,13 @@ CI（`.github/workflows/ci.yml`）每次推送运行内核测试、clippy、`scr
 
 自动化测试中的系统网络写入由测试边界替代，不等于管理员安装、真实 TUN 接管或生产代理服务器验证；这些见第 3 节。
 
-Codex 扩展的离线逻辑测试：`cd apps/macos && swift test --filter Codex`。`CodexAccountTests` 使用临时目录和内存凭据存储，验证运行中拦截、凭据不匹配、钥匙串失败、同账号令牌保留、工作区限制、并发锁、损坏元数据保护、符号链接保护及会话文件逐字节保留；`CodexRPCTests` 用本地假服务验证官方登录地址限制、登录完成事件、接口错误脱敏和拒绝轮换令牌；`CodexExtensionTests` 验证下载来源限制、签名程序安装、篡改后拒绝启动、无效文件拒绝、未安装时不运行及卸载保留账号；`CodexLocationTests` 验证自定义目录持久化、迁移与恢复默认、失败保持原安装、符号链接拒绝、其他文件保留及原目录重装；`CodexQuotaPresentationTests` 验证五小时/周额度依实际周期命名，未知周期不误标。`CodexAccountSwitchingTests` 用模拟桌面验证运行中可选其他账号、正常退出→写入→重开的顺序、拒绝退出、后台退出等待、持续存活的后台/独立 CLI 拦截、取消、写入结果不匹配及打开失败。`CodexExtensionTests` 还验证双账号在常用宽度下的布局高度。测试不退出真实 Codex，不切换真实个人账号、不读取真实钥匙串，也不发起模型请求。
+Codex 扩展的离线逻辑测试：`cd apps/macos && swift test --filter Codex`。`CodexAccountTests` 使用临时目录和内存凭据存储，验证 ChatGPT/API Key 往返切换、添加账号前备份与登录准备失败保护、登录方式限制、API 密钥不进入元数据、运行中拦截、凭据不匹配、钥匙串失败、同账号令牌保留、工作区限制、并发锁、损坏元数据保护、符号链接保护及会话文件逐字节保留；`CodexRPCTests` 用本地假服务验证官方登录地址限制、登录完成事件、接口错误脱敏和拒绝轮换令牌；`CodexExtensionTests` 验证下载来源限制、签名程序安装、篡改后拒绝启动、无效文件拒绝、未安装时不运行及卸载保留账号；`CodexLocationTests` 验证自定义目录持久化、迁移与恢复默认、失败保持原安装、符号链接拒绝、其他文件保留及原目录重装；`CodexQuotaPresentationTests` 验证五小时/周额度依实际周期命名，未知周期不误标。`CodexAccountSwitchingTests` 用模拟桌面验证运行中可选其他账号、正常退出→写入→重开的顺序、拒绝退出、后台退出等待、持续存活的后台/独立 CLI 拦截、取消、写入结果不匹配及打开失败。`CodexExtensionTests` 还验证双账号在常用宽度下的布局高度。`CodexAccountLoginTests` 验证正常退出→备份并准备登录→重开→自动捕获、重复登录同一账号、独立 CLI 拦截、取消等待与打开失败恢复。测试不退出真实 Codex，不切换真实个人账号、不读取真实钥匙串，也不发起模型请求。
 
 Claude 额度的离线测试运行 `cd apps/macos && swift test --filter ClaudeUsageTests`，使用临时账号资料与模拟响应验证有效登录的请求头、过期登录在请求前拦截、401 提示、账号组织变更拦截，以及五小时和全模型周额度解析。
 
-`ClaudeDesktopUsageTests` 验证桌面会话解密、Cookie 域名与有效期过滤，以及按选定组织查询额度、真实邮箱和官方套餐。测试使用临时数据库和模拟响应。
+`ClaudeDesktopUsageTests` 验证桌面会话解密、Cookie 域名与有效期过滤，以及按选定组织查询额度、真实邮箱和官方套餐。测试使用临时数据库和模拟响应。`ClaudeLoginMonitorTests` 验证等待登录后读取资料、取消轮询和权限错误直接报告。`ClaudeDesktopAPITests` 使用临时桌面配置和模拟凭据，验证 API Key/Console 识别、加密字段绑定、只读当前选定配置、忽略其他账号与未选中配置、Console 到期拦截、安全存储解密、API 账号不查询订阅 Cookie 或网络，以及密钥不进入通信元数据。
+
+`AccountUsageRefreshTests` 验证三分钟调度、手动更新延后自动查询、只刷新当前实际打开的 Claude 桌面档案、客户端关闭或未登录时手动/自动查询均被拦截、被拒绝凭据不重复请求、重新登录后恢复，以及账号操作时暂停。重置卡解析测试区分官方有效期、已使用/过期卡、缺失详情与空列表；没有兑换或消耗重置卡的请求。
 
 ## 2. 执行环境与本地夹具
 
@@ -109,18 +111,20 @@ FINAL,REJECT
 | 编号 | 操作 | 预期 | 需外网 | 源码 | 结果（日期） |
 | --- | --- | --- | --- | --- | --- |
 | T-41 | 下载当前架构扩展；下载中断或修改包内容后安装 | 原扩展可继续使用；来源、大小、摘要或签名不匹配时拒绝安装 | 是 | `apps/macos/Sources/SluiceApp/CodexExtensionManager.swift` · `CodexExtensionManager.download`、`CodexExtensionManager.install` |  |
-| T-42 | 保存当前账号，并通过官方浏览器流程添加另一个账号 | 独立钥匙串项；桌面原登录不变；登录取消或超时有反馈 | 是 | `apps/macos/Sources/SluiceCodexExtension/Entry.swift` · `CodexExtensionMain.main` |  |
+| T-42 | 保存当前账号，通过桌面官方登录页添加 ChatGPT 或 API Key；另测拒绝退出、打开失败与取消等待 | 先备份最新登录，再重开官方登录页；完成后自动保存；打开失败尝试恢复原账号；取消或超时可手动保存；本地会话文件不变 | 是 | `apps/macos/Sources/SluiceApp/CodexAccountLogin.swift` · `CodexAccountLogin.run`<br>`apps/macos/Sources/SluiceCodexExtension/CodexAccounts.swift` · `CodexAccountStore.beginDesktopLogin` |  |
 | T-43 | 桌面运行时点击另一账号“切换”，确认退出并切换；另测独立 CLI 未结束的情况 | 正常退出桌面后保存最新原凭据，再替换登录并重开；独立 CLI 仍拦截；实际身份正确，原会话文件不变 | 是 | `apps/macos/Sources/SluiceApp/CodexAccountSwitching.swift` · `CodexAccountSwitching.run`<br>`apps/macos/Sources/SluiceCodexExtension/CodexAccounts.swift` · `CodexAccountStore.activate` |  |
-| T-44 | 跨个人、团队账号切换并打开原会话；刷新有效和过期账号用量 | 记录实际续接边界；不同工作区不混淆；按服务数据显示窗口；授权过期提示重新登录 | 是 | `apps/macos/Sources/SluiceCodexExtension/CodexServer.swift` · `CodexAccountServer.useReadOnlyToken`、`CodexAccountServer.quotas` |  |
+| T-44 | 跨个人、团队、API Key 账号切换并打开原会话；刷新有效和过期订阅账号用量 | 记录实际续接边界；不同工作区不混淆；按服务数据显示窗口；API Key 仅显示按量计费；授权过期提示重新登录 | 是 | `apps/macos/Sources/SluiceCodexExtension/CodexServer.swift` · `CodexAccountServer.useReadOnlyToken`、`CodexAccountServer.quotas` |  |
 | T-45 | 停用；卸载后重装；勾选清除账号再卸载；拒绝钥匙串访问 | 停用不运行；默认保留账号，勾选才删除 Sluice 凭据；Codex 登录与会话保持原样；拒绝授权可重试 | 否 | `apps/macos/Sources/SluiceApp/CodexExtensionManager.swift` · `CodexExtensionManager.setEnabled`、`CodexExtensionManager.uninstall` |  |
 | T-46 | 安装前选择目录；安装后更改位置、重启应用、恢复默认；尝试非空或无写权限目录 | 安装位置正确保留，账号与凭据保持原位；迁移失败保留原安装；卸载保留其他文件；路径可截断与复制 | 否 | `apps/macos/Sources/SluiceApp/CodexExtensionManager.swift` · `CodexExtensionManager.chooseInstallationDirectory`、`CodexExtensionManager.changeInstallationDirectory`、`CodexExtensionManager.restoreDefaultDirectory` |  |
 | T-47 | 常用宽度下查看双账号卡片，展开“更多”和“扩展设置”，查看已缓存的 300/10080 分钟额度 | 两页共用双列卡片与层级间距；套餐位于账号名右侧；“打开 ChatGPT”文案正确；额度纵向排列，低于 10% 深红、20%–40% 深棕；当前账号显示绿色“本地登录” | 否 | `apps/macos/Sources/SluiceApp/AccountManagementComponents.swift` · `SavedAccountCard`、`SavedAccountQuota.tint`<br>`apps/macos/Sources/SluiceApp/ExtensionsView.swift` · `ExtensionsView` |  |
 | T-48 | 切换时拒绝桌面退出、在写入前取消；模拟重开失败 | 拒绝退出或取消不写凭据；已退出时尝试恢复桌面；写入后打开失败提示手动打开 | 否 | `apps/macos/Sources/SluiceApp/CodexAccountSwitching.swift` · `LocalCodexDesktopSession.quitAndWait`、`CodexAccountSwitching.run` |  |
 
-| T-49 | 在扩展页添加两个 Claude 账户，分别登录后往返切换，再切回默认账户；另测拒绝退出与未安装 | 各卡片打开自己的桌面登录和历史，默认账户打开原有登录；状态可刷新；拒绝退出或未安装时显示提示 | 是 | `apps/macos/Sources/SluiceApp/ClaudeAccountsView.swift` · `ClaudeAccountsView.openDesktop`<br>`apps/macos/Sources/SluiceApp/ClaudeDesktopSession.swift` · `ClaudeDesktopSession.open` |  |
-| T-50 | 已登录 Claude 桌面端时刷新卡片，切换组织后再次刷新；另测过期及可选的 Claude Code 关联 | 卡片标题显示真实邮箱及套餐，不显示默认账户或组织名；额度按对应桌面档案和组织查询；旧缓存自动补齐资料；过期时提示重新登录 | 是 | `apps/macos/Sources/SluiceClaudeExtension/ClaudeDesktopUsage.swift` · `ClaudeDesktopUsage.query`<br>`apps/macos/Sources/SluiceClaudeExtension/ClaudeUsage.swift` · `ClaudeUsage.query`<br>`apps/macos/Sources/SluiceApp/ClaudeAccountsView.swift` · `ClaudeAccountsView.refreshUsage` |  |
+| T-49 | 在扩展页添加两个 Claude 账户，无需备注，登录后往返切换，再切回原账户；另测取消等待、拒绝退出与未安装 | 各卡片打开自己的桌面登录和历史，原账户打开原有登录；登录完成后自动读取邮箱、套餐、额度；可选填或清空备注；拒绝退出或未安装时显示提示 | 是 | `apps/macos/Sources/SluiceApp/ClaudeAccountsView.swift` · `ClaudeAccountsView.openDesktop`、`ClaudeAccountsView.finishLogin`<br>`apps/macos/Sources/SluiceApp/ClaudeDesktopSession.swift` · `ClaudeDesktopSession.open` |  |
+| T-50 | 已登录 Claude 桌面端时刷新卡片，切换组织后再次刷新；另测 API Key/Console 登录、登录过期与旧版 Claude Code 关联缓存迁移 | 卡片标题显示真实邮箱及套餐，不显示默认账户或组织名；额度按对应桌面档案和组织查询；旧缓存自动补齐资料；旧关联改为桌面登录，无关联入口或 CLI 登录要求；API 账号显示按量计费，不显示订阅额度或缺失登录；API 模式的相邻 -3p 目录可被识别；过期时提示重新登录 | 是 | `apps/macos/Sources/SluiceClaudeExtension/ClaudeDesktopUsage.swift` · `ClaudeDesktopUsage.query`<br>`apps/macos/Sources/SluiceClaudeExtension/ClaudeDesktopAPI.swift` · `ClaudeDesktopAPI.read`<br>`apps/macos/Sources/SluiceApp/ClaudeAccountsView.swift` · `ClaudeAccountsView.refreshUsage` |  |
 
 | T-51 | 在线或从文件安装 Claude 扩展，自定义安装目录后迁移、恢复默认、停用、卸载再装 | 两个扩展安装记录和下载来源隔离；迁移与卸载保留账号数据；未安装或停用时不运行 Claude 查询进程 | 是 | `apps/macos/Sources/SluiceApp/CodexExtensionManager.swift` · `CodexExtensionManager.executeClaude`、`CodexExtensionManager.changeInstallationDirectory`<br>`apps/macos/Sources/SluiceClaudeExtension/Entry.swift` · `ClaudeExtensionMain.main` |  |
+
+| T-52 | 展开两类账号的“额度重置卡”；等待三分钟；关闭 Claude、打开登录窗口、完成登录并切换档案；拒绝钥匙串授权 | 卡片默认折叠，显示官方类型和到期时间；ChatGPT 后台刷新；Claude 只刷新当前运行且已登录档案，关闭或未登录时手动/自动均不可用；后台不弹授权窗口；失败保留缓存 | 是 | `apps/macos/Sources/SluiceApp/AccountUsageRefresh.swift` · `AccountUsageRefresh.tick`、`AccountUsageRefresh.refreshClaude`<br>`apps/macos/Sources/SluiceApp/AccountManagementComponents.swift` · `SavedAccountCard`<br>`apps/macos/Sources/SluiceCodexExtension/CodexServer.swift` · `CodexAccountServer.resetCredits`<br>`apps/macos/Sources/SluiceClaudeExtension/ClaudeDesktopUsage.swift` · `ClaudeDesktopUsage.loginStatus`、`ClaudeDesktopUsage.resetCredits` |  |
 
 ## 4. 验证边界
 

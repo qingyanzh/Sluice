@@ -94,6 +94,7 @@ final class CodexAccountServer {
     }
 
     func useReadOnlyToken(_ credential: CodexCredential) throws {
+        guard !credential.usesAPIKey else { throw CodexFailure("API 按量计费，无五小时或周额度") }
         var params: [String: Any] = ["type": "chatgptAuthTokens", "accessToken": credential.accessToken, "chatgptAccountId": credential.accountID]
         if let plan = credential.plan { params["chatgptPlanType"] = plan }
         try request("account/login/start", params: params)
@@ -118,6 +119,18 @@ final class CodexAccountServer {
                                   resetsAt: number(window["resetsAt"]).flatMap { $0.isFinite ? Date(timeIntervalSince1970: $0) : nil })
             }
         }
+    }
+    static func resetCredits(_ result: [String: Any], now: Date = .now) -> CodexResetCredits? {
+        guard let summary = result["rateLimitResetCredits"] as? [String: Any],
+              let count = summary["availableCount"] as? Int, count >= 0 else { return nil }
+        let cards = (summary["credits"] as? [[String: Any]])?.compactMap { item -> CodexResetCredits.Card? in
+            guard item["status"] as? String == "available" else { return nil }
+            let expiry = number(item["expiresAt"]).flatMap { $0.isFinite ? Date(timeIntervalSince1970: $0) : nil }
+            guard expiry == nil || expiry! > now else { return nil }
+            return .init(type: item["resetType"] as? String ?? "unknown", title: item["title"] as? String,
+                         expiresAt: expiry, noExpiry: item["expiresAt"] is NSNull)
+        }
+        return .init(availableCount: count, cards: cards)
     }
     private static func number(_ value: Any?) -> Double? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }

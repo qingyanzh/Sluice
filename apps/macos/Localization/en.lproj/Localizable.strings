@@ -1640,7 +1640,6 @@
 "打开 Claude" = "Open Claude";
 "下载 Claude" = "Download Claude";
 "读取对应 Claude 桌面账户的登录并查询额度" = "Read the matching Claude desktop sign-in to query quota";
-"使用桌面登录" = "Use Desktop Sign-in";
 "未找到这个 Claude 桌面账户的登录，请在 Claude 登录后重试" = "This Claude desktop account is not signed in. Sign in through Claude and try again";
 "Claude 桌面登录已过期，请重新登录" = "Claude desktop sign-in expired. Sign in again";
 "Claude 暂时拒绝查询，请在桌面端确认登录后重试" = "Claude declined the request. Confirm your desktop sign-in and try again";
@@ -1655,8 +1654,12 @@
 "当前账户" = "Current Account";
 "已保存当前账户" = "Current account saved";
 "请先打开 Claude，再保存当前账户" = "Open Claude before saving the current account";
-"添加并打开" = "Add and Open";
-"请先保存工作。Sluice 会重开 Claude，在新窗口中登录" = "Save your work first. Sluice will reopen Claude so you can sign in in the new window";
+"添加账号会重开 Claude，请先保存工作" = "Adding an account reopens Claude. Save your work first";
+"请在 Claude 完成登录" = "Complete Sign-in in Claude";
+"登录后自动读取邮箱、套餐和额度" = "Email, plan and quota are read automatically after sign-in";
+"取消等待" = "Stop Waiting";
+"登录尚未完成，完成后点击刷新状态" = "Sign-in is still pending. Refresh status after completing it";
+"未能读取登录信息，请点击刷新状态" = "Could not read sign-in details. Refresh status to retry";
 "移除列表入口，保留登录和会话文件" = "Remove the entry and keep its sign-in and session files";
 "Claude 仍在运行，请退出后重试" = "Claude is still running. Quit and try again";
 "Claude 未退出，请保存工作后重试" = "Claude did not quit. Save your work and try again";
@@ -1664,12 +1667,6 @@
 "无法确认 Claude 已打开目标账户，请重试" = "Could not confirm Claude opened the selected account. Try again";
 "无法打开 Claude 账户目录，请检查权限" = "Could not open the Claude account folder. Check permissions";
 "未获取" = "Unavailable";
-"关联 Claude Code 登录…" = "Link Claude Code Sign-in…";
-"关联 Claude Code 登录" = "Link Claude Code Sign-in";
-"请选择与这张桌面账号卡片相同的 Claude Code 账号" = "Select the Claude Code account that matches this desktop account card";
-"使用默认登录" = "Use Default Sign-in";
-"选择配置目录…" = "Choose Configuration Folder…";
-"关联并刷新" = "Link and Refresh";
 "未找到 Claude Code 登录" = "No Claude Code sign-in found";
 "只有账号缓存，请先在 Claude Code 登录或选择已登录的配置目录" = "Only cached account details found. Sign in to Claude Code or choose a signed-in configuration folder";
 "检查登录…" = "Checking Sign-in…";
@@ -1691,3 +1688,50 @@
 "扩展类型不匹配，请选择 Claude 账号扩展" = "Extension type mismatch. Choose the Claude account extension";
 "扩展请求过大" = "Extension request is too large";
 "扩展协议不兼容，请更新扩展" = "Extension protocol is incompatible. Update the extension";
+
+/* Official desktop sign-in and API key accounts. */
+"无法识别桌面登录，请重新登录后重试" = "Unrecognized desktop sign-in. Sign in again and retry";
+"登录类型与凭据不一致，请重新登录" = "The sign-in type does not match its credentials. Sign in again";
+"API 按量计费，无五小时或周额度" = "API usage-based billing; no five-hour or weekly quota";
+"目标登录方式与 Codex 配置限制不符，已取消切换" = "The sign-in method conflicts with Codex configuration. Switching cancelled";
+"请先退出 Codex 桌面应用和正在运行的 Codex CLI，再添加账号" = "Quit the desktop app and any running Codex CLI before adding an account";
+"Codex 已重新启动，已取消添加账号" = "Codex restarted. Adding the account was cancelled";
+"登录信息刚刚发生变化，请刷新后重试" = "Sign-in details just changed. Refresh and retry";
+"未进入桌面登录页，请更新账号扩展后重试" = "The desktop sign-in screen could not be opened. Update the account extension and retry";
+"原账号已保存，请在账号卡片中切换恢复" = "The original account is saved. Switch back using its account card";
+"登录尚未完成，完成后点击保存当前账户" = "Sign-in is not complete. Select Save Current Account when finished";
+"打开 ChatGPT…" = "Opening ChatGPT…";
+"准备桌面登录…" = "Preparing Desktop Sign-in…";
+"请在 ChatGPT 登录新账号" = "Sign in to another account in ChatGPT";
+"可选择 ChatGPT 或 API Key，登录后自动保存" = "Choose ChatGPT or API Key. Your account is saved automatically after sign-in";
+"添加账号会重开 ChatGPT，请先保存工作" = "Adding an account restarts ChatGPT. Save your work first";
+
+/* Claude desktop API accounts. */
+"Claude API 登录已过期，请在桌面端重新登录" = "Claude API sign-in expired. Sign in again in the desktop app";
+"无法识别 Claude API 登录，请在桌面端重新登录" = "Unrecognized Claude API sign-in. Sign in again in the desktop app";
+
+/* Usage reset cards and automatic refresh. */
+"额度重置卡" = "Usage Reset Cards";
+"暂无可用重置卡" = "No available reset cards";
+"官方未提供重置卡详情" = "The service did not provide reset card details";
+"%d 张" = "%d cards";
+"到期：" = "Expires: ";
+"类型：" = "Type: ";
+"到期时间未提供" = "Expiry not provided";
+"无到期限制" = "No expiry";
+"部分重置卡未提供详情" = "Details are unavailable for some reset cards";
+"重置卡信息未获取" = "Reset card information not available";
+"Codex 额度重置" = "Codex usage reset";
+"其他重置卡" = "Other reset card";
+"五小时及周额度重置" = "Five-hour and weekly reset";
+"五小时额度重置" = "Five-hour reset";
+"周额度重置" = "Weekly reset";
+"Fable 额度重置" = "Fable usage reset";
+"请先确认账号已登录" = "Confirm that this account is signed in first";
+"未登录，请先在 Claude 登录" = "Not signed in. Sign in to Claude first";
+"未能检查 Claude 登录" = "Could not check Claude sign-in";
+"请更新 Claude 账号扩展" = "Update the Claude account extension";
+"请先打开此 Claude 账号" = "Open this Claude account first";
+"请打开此账号并完成登录" = "Open this account and finish signing in";
+"Claude 扩展较旧，请从本次 DMG 的“扩展”文件夹重新安装" = "This Claude extension is outdated. Reinstall it from this DMG’s Extensions folder";
+"请求与 Claude 扩展不兼容，请更新扩展" = "This request is incompatible with the Claude extension. Update the extension";

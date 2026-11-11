@@ -12,19 +12,32 @@ struct CodexCredential {
     let accessToken: String
     let email: String
     let plan: String?
+    let usesAPIKey: Bool
 
     init(_ data: Data) throws {
         guard data.count <= 1_048_576,
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              root["OPENAI_API_KEY"] == nil || root["OPENAI_API_KEY"] is NSNull,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CodexFailure("无法识别桌面登录，请重新登录后重试")
+        }
+        if let key = root["OPENAI_API_KEY"] as? String, !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard root["auth_mode"] == nil || root["auth_mode"] as? String == "apikey" else {
+                throw CodexFailure("登录类型与凭据不一致，请重新登录")
+            }
+            self.data = data
+            id = SHA256.hash(data: Data(("apiKey:" + key).utf8)).map { String(format: "%02x", $0) }.joined()
+            accountID = ""; accessToken = ""; email = ""; plan = "API"; usesAPIKey = true
+            return
+        }
+        guard root["OPENAI_API_KEY"] == nil || root["OPENAI_API_KEY"] is NSNull,
               let tokens = root["tokens"] as? [String: Any],
               let accountID = tokens["account_id"] as? String, !accountID.isEmpty,
               let access = tokens["access_token"] as? String, !access.isEmpty,
               let idToken = tokens["id_token"] as? String,
               let claims = Self.claims(idToken), let subject = claims["sub"] as? String, !subject.isEmpty else {
-            throw CodexFailure("当前仅支持 ChatGPT 账号的文件凭据，请先在 Codex 中登录。")
+            throw CodexFailure("无法识别桌面登录，请重新登录后重试")
         }
         self.data = data; self.accountID = accountID; accessToken = access
+        usesAPIKey = false
         id = SHA256.hash(data: Data((subject + ":" + accountID).utf8)).map { String(format: "%02x", $0) }.joined()
         let profile = claims["https://api.openai.com/profile"] as? [String: Any]
         email = (claims["email"] as? String) ?? (profile?["email"] as? String) ?? "ChatGPT"
@@ -137,9 +150,6 @@ final class CodexAccountStore {
         if let store = Self.rootString("cli_auth_credentials_store", in: text), store != "file" {
             throw CodexFailure("请在 Codex 配置中设置 cli_auth_credentials_store = \"file\"；此版本不切换系统钥匙串或临时凭据。")
         }
-        if Self.rootString("forced_login_method", in: text) == "api" {
-            throw CodexFailure("Codex 配置限定使用 API 密钥，不能切换 ChatGPT 账号。")
-        }
         // System/MDM policies are still enforced by Codex on launch; never rewrite them.
     }
 
@@ -166,8 +176,12 @@ final class CodexAccountStore {
             accounts[i].email = credential.email; accounts[i].plan = credential.plan
             if let note, !note.isEmpty { accounts[i].label = String(note.prefix(80)) }
         } else {
-            accounts.append(CodexAccount(id: credential.id, label: note.flatMap { $0.isEmpty ? nil : String($0.prefix(80)) } ?? credential.email,
+            let defaultLabel = credential.usesAPIKey ? "API Key \(accounts.filter(\.usesAPIKey).count + 1)" : credential.email
+            accounts.append(CodexAccount(id: credential.id, label: note.flatMap { $0.isEmpty ? nil : String($0.prefix(80)) } ?? defaultLabel,
                                          email: credential.email, workspace: credential.accountID, plan: credential.plan))
+        }
+        if let i = accounts.firstIndex(where: { $0.id == credential.id }) {
+            accounts[i].authentication = credential.usesAPIKey ? "apiKey" : "chatgpt"
         }
         do {
             try vault.write(credential.id, data: credential.data)
@@ -188,7 +202,11 @@ final class CodexAccountStore {
         guard target.id == id else { throw CodexFailure("账号凭据与记录不一致，已取消切换。") }
         let configURL = codexHome.appendingPathComponent("config.toml")
         let config = fm.fileExists(atPath: configURL.path) ? try String(contentsOf: configURL, encoding: .utf8) : ""
-        if let workspace = Self.rootString("forced_chatgpt_workspace_id", in: config), workspace != target.accountID {
+        if let method = Self.rootString("forced_login_method", in: config),
+           method != (target.usesAPIKey ? "api" : "chatgpt") {
+            throw CodexFailure("目标登录方式与 Codex 配置限制不符，已取消切换")
+        }
+        if !target.usesAPIKey, let workspace = Self.rootString("forced_chatgpt_workspace_id", in: config), workspace != target.accountID {
             throw CodexFailure("目标账号不属于 Codex 配置指定的工作区，已取消切换。")
         }
         // Capture the latest tokens written by the desktop, not an old saved copy.
@@ -201,6 +219,19 @@ final class CodexAccountStore {
         if original?.id == id { return }
         guard fm.fileExists(atPath: codexHome.path) else { throw CodexFailure("未找到 Codex 数据目录，请先启动并登录 Codex。") }
         try Self.privateWrite(target.data, to: authFile)
+    }
+
+    /// Only signed-out state is prepared here; the desktop owns the official login UI.
+    func beginDesktopLogin() throws {
+        try validateFileMode()
+        guard !running() else { throw CodexFailure("请先退出 Codex 桌面应用和正在运行的 Codex CLI，再添加账号") }
+        let original = try currentCredential()
+        if let original { try capture(original) }
+        guard !running() else { throw CodexFailure("Codex 已重新启动，已取消添加账号") }
+        guard try currentCredential()?.data == original?.data else {
+            throw CodexFailure("登录信息刚刚发生变化，请刷新后重试")
+        }
+        if original != nil { try fm.removeItem(at: authFile) }
     }
 
     func rename(_ id: String, label: String) throws {

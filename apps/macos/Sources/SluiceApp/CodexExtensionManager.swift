@@ -23,6 +23,7 @@ final class CodexExtensionManager: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var progressMessage = "处理中…"
     @Published private(set) var switchPhase: CodexAccountSwitching.Phase?
+    @Published private(set) var waitingForDesktopLogin = false
     @Published private(set) var snapshot: CodexSnapshot?
     @Published var error: String?
     @Published private(set) var feedback: String?
@@ -35,6 +36,8 @@ final class CodexExtensionManager: ObservableObject {
     private var downloadSession: URLSession?
     private var cancelRequested = false
     private var previewMode = false
+    private var refreshSchedule = AccountRefreshSchedule()
+    private var compatibleClaudeDigest: String?
     private var enabledKey: String { kind.enabledKey }
 
     struct Receipt: Codable {
@@ -358,9 +361,11 @@ final class CodexExtensionManager: ObservableObject {
             await switchAccount(to: id)
             return
         }
+        if request.action == .login { await addDesktopAccount(); return }
         guard enabled, !busy, !previewMode else { return }
+        if request.action == .refresh, let id = request.accountID { refreshSchedule.mark(id) }
         busy = true; error = nil; feedback = nil; cancelRequested = false
-        progressMessage = request.action == .login ? "请在浏览器授权" : "处理中…"
+        progressMessage = "处理中…"
         defer { busy = false; worker = nil }
         do {
             snapshot = try await execute(request)
@@ -371,6 +376,56 @@ final class CodexExtensionManager: ObservableObject {
             default: break
             }
         } catch { self.error = cancelRequested ? "已取消" : ((error as? CodexFailure)?.message ?? "操作失败，请重试") }
+    }
+
+    func refreshDueAccounts(now: Date = .now) async {
+        guard kind == .codex, installed, enabled, !busy, !previewMode else { return }
+        if snapshot == nil { await perform(.init(.status)) }
+        for account in snapshot?.accounts ?? [] where !account.usesAPIKey {
+            guard enabled, !busy, !Task.isCancelled else { return }
+            guard refreshSchedule.isDue(account.id, checkedAt: account.checkedAt, now: now) else { continue }
+            refreshSchedule.mark(account.id, at: now)
+            busy = true
+            do { snapshot = try await execute(.init(.refresh, accountID: account.id)) }
+            catch { /* Keep the last quota snapshot; retry at the next interval. */ }
+            busy = false; worker = nil
+        }
+    }
+
+    private func addDesktopAccount() async {
+        guard enabled, !busy, !previewMode else { return }
+        busy = true; error = nil; feedback = nil; cancelRequested = false
+        progressMessage = "打开 ChatGPT…"
+        defer { busy = false; worker = nil; waitingForDesktopLogin = false; switchPhase = nil; progressMessage = "处理中…" }
+        do {
+            snapshot = try await CodexAccountLogin.run(desktop: desktop,
+                status: { try await self.execute(CodexExtensionRequest(.status)) },
+                capture: { id in
+                    let saved = try await self.execute(CodexExtensionRequest(.capture, accountID: id))
+                    self.snapshot = saved
+                    return saved
+                }, prepare: {
+                    let signedOut = try await self.execute(CodexExtensionRequest(.prepareLogin))
+                    self.snapshot = signedOut
+                    return signedOut
+                }, restore: { id in
+                    self.snapshot = try await self.execute(CodexExtensionRequest(.activate, accountID: id))
+                }, cancelled: { self.cancelRequested }, phase: { phase in
+                    switch phase {
+                    case .closing: self.switchPhase = .closing; self.progressMessage = "等待 Codex 退出…"
+                    case .preparing: self.switchPhase = .activating; self.progressMessage = "准备桌面登录…"
+                    case .opening: self.switchPhase = .opening; self.progressMessage = "打开 ChatGPT…"
+                    case .waiting:
+                        self.switchPhase = nil
+                        self.waitingForDesktopLogin = true
+                        self.progressMessage = "请在 ChatGPT 登录新账号"
+                    }
+                })
+            feedback = "账号已保存"
+        } catch {
+            self.error = cancelRequested || error is CancellationError ? "已取消" :
+                ((error as? CodexFailure)?.message ?? "登录未完成，请重试")
+        }
     }
 
     private func switchAccount(to id: String) async {
@@ -399,11 +454,13 @@ final class CodexExtensionManager: ObservableObject {
         let receipt = try receipt(); try verify(receipt)
         let binary = executable(receipt), session = CodexWorkerSession()
         worker = session
-        return try await Task.detached {
-            try await session.run(binary: binary, request: request) { url in
-                await MainActor.run { _ = NSWorkspace.shared.open(url) }
-            }
-        }.value
+        return try await withTaskCancellationHandler {
+            try await Task.detached {
+                try await session.run(binary: binary, request: request) { url in
+                    await MainActor.run { _ = NSWorkspace.shared.open(url) }
+                }
+            }.value
+        } onCancel: { session.cancel() }
     }
 
     func executeClaude(_ request: ClaudeExtensionRequest) async throws -> ClaudeExtensionReply {
@@ -423,8 +480,18 @@ final class CodexExtensionManager: ObservableObject {
             let session = CodexWorkerSession()
             worker = session
             let binary = executable(record)
-            return try await Task.detached { try await session.runClaude(binary: binary, request: request) }.value
+            return try await withTaskCancellationHandler {
+                if request.action != .status && compatibleClaudeDigest != record.sha256 {
+                    let hello = try await Task.detached { try await session.runClaude(binary: binary, request: .init(.status)) }.value
+                    guard hello.supportsDesktopAccounts else {
+                        throw ClaudeUsage.Failure(message: "Claude 扩展较旧，请从本次 DMG 的“扩展”文件夹重新安装")
+                    }
+                    compatibleClaudeDigest = record.sha256
+                }
+                return try await Task.detached { try await session.runClaude(binary: binary, request: request) }.value
+            } onCancel: { session.cancel() }
         } catch {
+            if Task.isCancelled { throw CancellationError() }
             throw ClaudeUsage.Failure(message: cancelRequested ? "已取消" : (error as? ClaudeUsage.Failure)?.message
                                      ?? (error as? CodexFailure)?.message ?? "扩展操作失败，请检查授权或网络后重试")
         }

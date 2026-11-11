@@ -33,11 +33,16 @@ enum ClaudeDesktopUsage {
 
     private struct Account: Decodable { let email_address: String }
 
-    private static let missing = ClaudeUsage.Failure(message: "未找到这个 Claude 桌面账户的登录，请在 Claude 登录后重试")
+    private static let missing = ClaudeUsage.Failure.desktopLoginPending
 
     static func query(directory: URL,
                       readSession: @escaping @Sendable (URL) throws -> Session = { try session(in: $0) },
+                      readAPI: @escaping @Sendable (URL) throws -> Result? = { try ClaudeDesktopAPI.read(in: $0) },
                       transport: (URLRequest) async throws -> (Data, URLResponse) = { try await ClaudeUsage.send($0) }) async throws -> Result {
+        if let api = try await Task.detached(operation: { try readAPI(directory) }).value {
+            try Task.checkCancellation()
+            return api
+        }
         let session = try await Task.detached { try readSession(directory) }.value
         try Task.checkCancellation()
         func request(_ path: String) async throws -> Data {
@@ -48,7 +53,7 @@ enum ClaudeDesktopUsage {
             guard let response = response as? HTTPURLResponse else { throw ClaudeUsage.Failure.invalidResponse }
             switch response.statusCode {
             case 200: return data
-            case 401: throw ClaudeUsage.Failure(message: "Claude 桌面登录已过期，请重新登录")
+            case 401: throw ClaudeUsage.Failure.desktopExpired
             case 403: throw ClaudeUsage.Failure(message: "Claude 暂时拒绝查询，请在桌面端确认登录后重试")
             case 429: throw ClaudeUsage.Failure(message: "查询太频繁，请稍后重试")
             default: throw ClaudeUsage.Failure.invalidResponse
@@ -67,7 +72,7 @@ enum ClaudeDesktopUsage {
         guard let organization, UUID(uuidString: organization.uuid) != nil else {
             throw ClaudeUsage.Failure(message: "请先在 Claude 桌面端选择要查看的账户")
         }
-        let data = try await request("organizations/\(organization.uuid)/usage")
+        let data = try await request("organizations/\(organization.uuid)/usage?cedar_ember=1&skip_spend=1")
         let snapshot = try ClaudeUsage.decodeResponse(data)
         let accountData = try await request("account")
         guard let account = try? JSONDecoder().decode(Account.self, from: accountData),
@@ -76,10 +81,52 @@ enum ClaudeDesktopUsage {
         guard session == after else {
             throw ClaudeUsage.Failure(message: "Claude 桌面账户已变化，请重新刷新")
         }
-        return Result(snapshot: snapshot, email: account.email_address, plan: organization.plan)
+        return Result(snapshot: snapshot, email: account.email_address, plan: organization.plan, resetCredits: resetCredits(data))
     }
 
-    static func session(in directory: URL) throws -> Session {
+    static func loginStatus(in directory: URL, allowInteraction: Bool = false,
+                            readAPI: ((URL) throws -> Result?)? = nil,
+                            readSession: ((URL) throws -> Session)? = nil) throws -> ClaudeDesktopLoginStatus {
+        let readAPI = readAPI ?? { try ClaudeDesktopAPI.read(in: $0, allowInteraction: allowInteraction) }
+        let readSession = readSession ?? { try session(in: $0, readPassword: { try storagePassword(allowInteraction: allowInteraction) }) }
+        do {
+            if try readAPI(directory) != nil { return .init(loggedIn: true, apiBilling: true) }
+            let value = try readSession(directory)
+            let id = SHA256.hash(data: Data((value.key + ":" + (value.organization ?? "")).utf8))
+                .map { String(format: "%02x", $0) }.joined()
+            return .init(loggedIn: true, credentialID: id)
+        } catch let error as ClaudeUsage.Failure where [missing.message, ClaudeUsage.Failure.desktopAPIExpired.message].contains(error.message) {
+            return .init(loggedIn: false)
+        }
+    }
+
+    static func resetCredits(_ data: Data, now: Date = .now) -> ClaudeResetCredits? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let summary = root["cedar_ember"] as? [String: Any], let eligible = summary["eligible"] as? Bool else { return nil }
+        guard eligible else { return .init(cards: []) }
+        guard let grants = summary["grants"] as? [[String: Any]] else { return nil }
+        let formatter = ISO8601DateFormatter()
+        func date(_ value: Any?) -> Date? {
+            guard let text = value as? String else { return nil }
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return formatter.date(from: text) ?? { formatter.formatOptions = [.withInternetDateTime]; return formatter.date(from: text) }()
+        }
+        var seen = Set<String>()
+        let cards = grants.compactMap { grant -> ClaudeResetCredits.Card? in
+            guard let id = grant["id"] as? String, seen.insert(id).inserted,
+                  grant["paused"] as? Bool != true, let count = grant["resets_left"] as? Int, count > 0,
+                  let expiry = date(grant["ends_at"]), expiry > now,
+                  date(grant["starts_at"]).map({ $0 <= now }) ?? true else { return nil }
+            let clears = Set(grant["clears"] as? [String] ?? [])
+            let type = grant["gives_back_weekly"] as? Bool == true ? "fable" :
+                clears.contains("five_hour") && clears.contains("seven_day") ? "full" :
+                clears == ["five_hour"] ? "session" : clears == ["seven_day"] ? "weekly" : "unknown"
+            return .init(type: type, title: grant["label"] as? String, expiresAt: expiry, count: count)
+        }
+        return .init(cards: cards)
+    }
+
+    static func session(in directory: URL, readPassword: () throws -> Data = { try storagePassword() }) throws -> Session {
         let file = directory.appendingPathComponent("Cookies")
         var database: OpaquePointer?
         guard sqlite3_open_v2(file.path, &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
@@ -90,6 +137,12 @@ enum ClaudeDesktopUsage {
         defer { sqlite3_close(database) }
         sqlite3_busy_timeout(database, 1_000)
         var statement: OpaquePointer?
+        let present = "SELECT 1 FROM cookies WHERE host_key IN ('claude.ai','.claude.ai') AND name='sessionKey' AND (expires_utc=0 OR expires_utc>?) AND (length(value)>0 OR length(encrypted_value)>0) LIMIT 1"
+        guard sqlite3_prepare_v2(database, present, -1, &statement, nil) == SQLITE_OK else { throw missing }
+        sqlite3_bind_double(statement, 1, (Date.now.timeIntervalSince1970 + 11_644_473_600) * 1_000_000)
+        let hasSession = sqlite3_step(statement) == SQLITE_ROW
+        sqlite3_finalize(statement); statement = nil
+        guard hasSession else { throw missing }
         guard sqlite3_prepare_v2(database, "SELECT value FROM meta WHERE key='version'", -1, &statement, nil) == SQLITE_OK else {
             throw missing
         }
@@ -115,7 +168,7 @@ enum ClaudeDesktopUsage {
                 let value: String
                 if let bytes = sqlite3_column_blob(statement, 3), sqlite3_column_bytes(statement, 3) > 0 {
                     let encrypted = Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 3)))
-                    if password == nil { password = try storagePassword() }
+                    if password == nil { password = try readPassword() }
                     value = try decrypt(encrypted, host: host, databaseVersion: Int(version), password: password!)
                 } else {
                     value = plaintext
@@ -162,14 +215,15 @@ enum ClaudeDesktopUsage {
         return value
     }
 
-    private static func storagePassword() throws -> Data {
-        let query: [String: Any] = [
+    static func storagePassword(allowInteraction: Bool = true) throws -> Data {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "Claude Safe Storage",
             kSecAttrAccount as String: "Claude Key",
             kSecMatchLimit as String: kSecMatchLimitOne,
             kSecReturnData as String: true,
         ]
+        if !allowInteraction { query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail }
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else {
             throw ClaudeUsage.Failure(message: "请允许 Sluice 读取 Claude 桌面登录的钥匙串")
