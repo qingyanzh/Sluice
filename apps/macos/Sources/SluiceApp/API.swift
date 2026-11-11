@@ -179,6 +179,7 @@ struct APIClient {
     let port: Int
     let host: String
     let session: URLSession
+    private let tokenDirectory: URL?
 
     /// Control traffic must never traverse the very proxy it is switching.
     static let controlSession: URLSession = {
@@ -198,10 +199,11 @@ struct APIClient {
     }()
     private var probeSession: URLSession { session === Self.controlSession ? Self.measurementSession : session }
 
-    init(port: Int, session: URLSession = APIClient.controlSession, host: String = "127.0.0.1") {
+    init(port: Int, session: URLSession = APIClient.controlSession, host: String = "127.0.0.1", tokenDirectory: URL? = nil) {
         self.port = port
         self.host = host
         self.session = session
+        self.tokenDirectory = tokenDirectory
     }
 
     private func url(_ path: String) -> URL {
@@ -209,22 +211,40 @@ struct APIClient {
     }
 
     private func authorize(_ request: inout URLRequest) {
-        let directory = ProcessInfo.processInfo.environment["SLUICE_API_TOKEN_DIR"]
+        let directory = tokenDirectory ?? ProcessInfo.processInfo.environment["SLUICE_API_TOKEN_DIR"]
             .map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support/Sluice", isDirectory: true)
         let file = directory.appendingPathComponent("api-token-\(port)")
-        if let token = try? String(contentsOf: file, encoding: .utf8), !token.isEmpty {
+        request.setValue(nil, forHTTPHeaderField: "Authorization")
+        if let token = (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
+    }
+
+    // A restart can rotate the token after a request was constructed. A 401
+    // guarantees the mutation was rejected, so retry once only with a new token.
+    private func refreshAuthorization(_ request: inout URLRequest) -> Bool {
+        let previous = request.value(forHTTPHeaderField: "Authorization")
+        authorize(&request)
+        let current = request.value(forHTTPHeaderField: "Authorization")
+        return current != nil && current != previous
+    }
+
+    private var authorizationError: APIError {
+        APIError(message: "无法验证内核控制凭据，请关闭并重新开启代理后重试", status: 401)
     }
 
     private func request(_ method: String, _ path: String, timeout: TimeInterval = 15, using requestSession: URLSession? = nil) async throws -> Data {
         var req = URLRequest(url: url(path), timeoutInterval: timeout)
         req.httpMethod = method
         authorize(&req)
-        let (data, response) = try await (requestSession ?? session).data(for: req)
+        var (data, response) = try await (requestSession ?? session).data(for: req)
+        if (response as? HTTPURLResponse)?.statusCode == 401, refreshAuthorization(&req) {
+            (data, response) = try await (requestSession ?? session).data(for: req)
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { throw authorizationError }
         guard (200..<300).contains(status) else {
             let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             throw APIError(message: body?["error"] as? String ?? "HTTP \(status)", status: status)
@@ -269,8 +289,12 @@ struct APIClient {
         req.httpMethod = "POST"
         authorize(&req)
         req.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
-        let (bytes, response) = try await probeSession.bytes(for: req)
+        var (bytes, response) = try await probeSession.bytes(for: req)
+        if (response as? HTTPURLResponse)?.statusCode == 401, refreshAuthorization(&req) {
+            (bytes, response) = try await probeSession.bytes(for: req)
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { throw authorizationError }
         guard status == 200 else { throw APIError(message: "测速请求失败 (HTTP \(status))", status: status) }
         let streaming = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")?.lowercased().hasPrefix("application/x-ndjson") == true
         if !streaming {

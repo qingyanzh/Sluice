@@ -1772,3 +1772,5 @@
 "请打开此账号并完成登录" = "Open this account and finish signing in";
 "Claude 扩展较旧，请从本次 DMG 的“扩展”文件夹重新安装" = "This Claude extension is outdated. Reinstall it from this DMG’s Extensions folder";
 "请求与 Claude 扩展不兼容，请更新扩展" = "This request is incompatible with the Claude extension. Update the extension";
+
+"无法验证内核控制凭据，请关闭并重新开启代理后重试" = "Unable to authenticate with the core. Turn the proxy off and back on, then try again.";

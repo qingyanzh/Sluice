@@ -151,3 +151,61 @@ private final class ControlAPIStub: URLProtocol {
 
     override func stopLoading() {}
 }
+
+extension APITests {
+    func testControlRequestsRetryOnlyAfterCredentialRotation() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let token = directory.appendingPathComponent("api-token-200")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RotatingCredentialStub.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        RotatingCredentialStub.tokenFile = token
+        let api = APIClient(port: 200, session: session, tokenDirectory: directory)
+        for streaming in [false, true] {
+            for rotates in [false, true] {
+                RotatingCredentialStub.rotates = rotates
+                RotatingCredentialStub.requests = 0
+                try "old".write(to: token, atomically: true, encoding: .utf8)
+                do {
+                    if streaming { _ = try await api.testGroupStream("P", optionCount: 1) { _ in } }
+                    else { try await api.setMode("rule") }
+                    XCTAssertTrue(rotates)
+                } catch let error as APIError {
+                    XCTAssertFalse(rotates)
+                    XCTAssertEqual(error.status, 401)
+                    XCTAssertTrue(error.message.contains("内核控制凭据"))
+                }
+                XCTAssertEqual(RotatingCredentialStub.requests, rotates ? 2 : 1)
+            }
+        }
+        try FileManager.default.removeItem(at: token)
+        RotatingCredentialStub.rotates = false
+        RotatingCredentialStub.requests = 0
+        do { try await api.setMode("rule"); XCTFail("Missing credentials must fail") }
+        catch let error as APIError { XCTAssertEqual(error.status, 401) }
+        XCTAssertEqual(RotatingCredentialStub.requests, 1)
+    }
+}
+
+private final class RotatingCredentialStub: URLProtocol {
+    static var tokenFile: URL!
+    static var rotates = false
+    static var requests = 0
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.requests += 1
+        let authorized = request.value(forHTTPHeaderField: "Authorization") == "Bearer new"
+        if Self.rotates && !authorized { try! "new\n".write(to: Self.tokenFile, atomically: true, encoding: .utf8) }
+        let response = HTTPURLResponse(url: request.url!, statusCode: authorized ? 200 : 401,
+                                       httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        let body = authorized ? #"{"tested":"P","selected":"DIRECT","results":[]}"# : #"{"error":"unauthorized"}"#
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}

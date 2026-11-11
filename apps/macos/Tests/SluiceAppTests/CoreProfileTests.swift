@@ -256,6 +256,29 @@ extension CoreProfileTests {
     }
 
     @MainActor
+    func testAutomaticStartupUsesQueueAndManualStopSupersedesIt() async throws {
+        let core = Core(defaults: defaults, profilesDirectory: directory.appendingPathComponent("profiles"), discoverExisting: false)
+        core.autoStart = true
+        var preparing = false
+        var changes = 0
+        let actions = TakeoverActions(prepare: {
+            preparing = true
+            try await Task.sleep(for: .milliseconds(60))
+        }, validate: { _ in }, save: { _, _ in changes += 1 }, start: { changes += 1 },
+           stop: { changes += 1 }, proxy: { _ in changes += 1 })
+        core.requestAutoStart(actions: actions)
+        XCTAssertNotNil(core.pendingTakeover)
+        for _ in 0..<100 where !preparing { await Task.yield() }
+        XCTAssertTrue(preparing)
+        let worker = try XCTUnwrap(core.requestEnhancedMode(false, actions: actions))
+        XCTAssertEqual(core.pendingTakeover?.target, .off)
+        await worker.value
+        XCTAssertNil(core.pendingTakeover)
+        XCTAssertNil(core.lastActionError)
+        XCTAssertEqual(changes, 0)
+    }
+
+    @MainActor
     func testLaterClickReplacesEnhancedRequestBeforeNetworkChanges() async throws {
         let core = Core(defaults: defaults, profilesDirectory: directory.appendingPathComponent("profiles"), discoverExisting: false)
         var preparing = false

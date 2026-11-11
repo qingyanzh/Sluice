@@ -96,6 +96,8 @@ ECH-hidden SNI and native QUIC v2 termination remain outside this support.
 
 The macOS diagnostics export shows the saved file with a Finder shortcut and a dismiss button; dismissing the notice keeps the ZIP file.
 
+Automatic startup shares the manual takeover queue, so a later click replaces the pending mode. Control API requests retry once after a 401 only when the local credential has rotated; missing or rejected credentials show a recovery hint.
+
 Profile switches allow up to 120 seconds for subscriptions and rule sets to load. Diagnostic bundles also include the redacted Helper core log, which lives outside the user log directory.
 
 Sleep and wake recovery stays quiet until the proxy recovers, including slow Wi-Fi/DHCP recovery and retry backoff. Background recovery failures remain in the log; explicit start and proxy actions still show actionable errors.
