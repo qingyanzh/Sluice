@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SluiceClaudeShared
 
 @MainActor
 enum ClaudeDesktopSession {
@@ -22,7 +23,9 @@ enum ClaudeDesktopSession {
             + [(nil, support.appendingPathComponent("Claude", isDirectory: true))]
         let match = await Task.detached(priority: .utility) {
             candidates.first { _, directory in
-                holdsLock(pid: pid, at: storageLock(directory.resolvingSymlinksInPath()))
+                ClaudeDesktopPaths.storageDirectories(for: directory).contains {
+                    holdsLock(pid: pid, at: storageLock($0.resolvingSymlinksInPath()))
+                }
             }
         }.value
         guard let match, !app.isTerminated else { return nil }
@@ -101,11 +104,13 @@ enum ClaudeDesktopSession {
     private static func usesProfile(_ app: NSRunningApplication, directory: URL) async throws -> Bool {
         // A live storage lock identifies the profile on both fresh and previously used directories.
         // Checking for files on disk alone would accept an old profile even if the flag was ignored.
-        let lock = storageLock(directory)
+        let locks = ClaudeDesktopPaths.storageDirectories(for: directory).map(storageLock)
         let pid = app.processIdentifier
         for _ in 0..<10 {
             guard !app.isTerminated else { return false }
-            if await Task.detached(priority: .utility, operation: { holdsLock(pid: pid, at: lock) }).value {
+            if await Task.detached(priority: .utility, operation: {
+                locks.contains { holdsLock(pid: pid, at: $0) }
+            }).value {
                 return !app.isTerminated
             }
             try await Task.sleep(for: .seconds(1))

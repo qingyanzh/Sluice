@@ -28,13 +28,19 @@ enum CodexExtensionMain {
                 case .capture:
                     try store.validateFileMode()
                     guard let credential = try store.currentCredential() else { throw CodexFailure("请先在 Codex 桌面应用中登录，再保存当前账号。") }
+                    if let expected = request.accountID, credential.id != expected {
+                        throw CodexFailure("登录信息刚刚发生变化，请刷新后重试")
+                    }
                     try store.capture(credential, label: request.label)
                 case .activate: try store.activate(try accountID(request))
                 case .rename: try store.rename(try accountID(request), label: request.label ?? "")
                 case .remove: try store.remove(try accountID(request))
                 case .erase:
                     for account in store.accounts { try store.remove(account.id) }
+                case .prepareLogin:
+                    try store.beginDesktopLogin()
                 case .login:
+                    // Retain the browser action for older hosts; current hosts use prepareLogin.
                     let scratch = try makeScratch(root)
                     defer { try? FileManager.default.removeItem(at: scratch) }
                     let server = try CodexAccountServer(binary: CodexDesktop.binary(), home: scratch, timeout: 240)
@@ -51,14 +57,22 @@ enum CodexExtensionMain {
                     let current = try? store.currentCredential()
                     let credential = try current.flatMap { $0.id == id ? $0 : nil } ?? CodexCredential(store.vault.read(id))
                     guard credential.id == id else { throw CodexFailure("账号凭据与记录不一致，已取消切换。") }
+                    if credential.usesAPIKey {
+                        store.accounts[index].usage = []; store.accounts[index].checkedAt = nil
+                        store.accounts[index].usageError = "API 按量计费，无五小时或周额度"
+                        store.accounts[index].resetCredits = nil
+                        try store.save()
+                        break
+                    }
                     do {
                         let server = try CodexAccountServer(binary: CodexDesktop.binary(), home: scratch)
                         defer { server.stop() }
                         try server.useReadOnlyToken(credential)
-                        let result = try server.request("account/rateLimits/read")
+                        let result = try server.request("account/rateLimits/read", params: ["excludeResetCreditDetails": false])
                         let quotas = try CodexAccountServer.quotas(result)
                         guard !quotas.isEmpty else { throw CodexFailure("服务未提供该账号的用量数据。") }
                         store.accounts[index].usage = quotas; store.accounts[index].checkedAt = Date(); store.accounts[index].usageError = nil
+                        store.accounts[index].resetCredits = CodexAccountServer.resetCredits(result)
                     } catch {
                         store.accounts[index].usageError = (error as? CodexFailure)?.message ?? "无法刷新用量，请检查授权和网络后重试。"
                     }

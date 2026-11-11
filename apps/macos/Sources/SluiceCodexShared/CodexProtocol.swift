@@ -7,14 +7,32 @@ public struct CodexAccount: Codable, Identifiable, Equatable, Sendable {
     public var email: String
     public var workspace: String
     public var plan: String?
+    public var authentication: String?
+    public var usesAPIKey: Bool { authentication == "apiKey" }
     public var usage: [CodexQuota]
     public var checkedAt: Date?
     public var usageError: String?
+    public var resetCredits: CodexResetCredits?
 
     public init(id: String, label: String, email: String, workspace: String, plan: String? = nil) {
         self.id = id; self.label = label; self.email = email; self.workspace = workspace
         self.plan = plan; usage = []; checkedAt = nil; usageError = nil
     }
+}
+
+public struct CodexResetCredits: Codable, Equatable, Sendable {
+    public var availableCount: Int
+    public var cards: [Card]?
+    public struct Card: Codable, Equatable, Sendable {
+        public var type: String
+        public var title: String?
+        public var expiresAt: Date?
+        public var noExpiry: Bool?
+        public init(type: String, title: String?, expiresAt: Date?, noExpiry: Bool? = nil) {
+            self.type = type; self.title = title; self.expiresAt = expiresAt; self.noExpiry = noExpiry
+        }
+    }
+    public init(availableCount: Int, cards: [Card]?) { self.availableCount = availableCount; self.cards = cards }
 }
 
 public struct CodexQuota: Codable, Equatable, Sendable {
@@ -42,7 +60,7 @@ public struct CodexSnapshot: Codable, Sendable {
 }
 
 public struct CodexExtensionRequest: Codable, Sendable {
-    public enum Action: String, Codable, Sendable { case status, capture, login, activate, rename, remove, refresh, erase }
+    public enum Action: String, Codable, Sendable { case status, capture, login, prepareLogin, activate, rename, remove, refresh, erase }
     public var protocolVersion: Int = 1
     public var action: Action
     public var accountID: String?

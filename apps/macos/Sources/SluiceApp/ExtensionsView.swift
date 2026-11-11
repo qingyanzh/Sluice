@@ -104,13 +104,19 @@ struct ExtensionsView: View {
                     Button("关闭") { manager.error = nil }.glassButton()
                 }
             }
+            if manager.waitingForDesktopLogin {
+                Notice(tone: DS.info, icon: "person.crop.circle", title: L("请在 ChatGPT 登录新账号"),
+                       detail: L("可选择 ChatGPT 或 API Key，登录后自动保存")) {
+                    Button("取消等待") { manager.cancel() }.glassButton()
+                }
+            }
             if manager.installed && manager.enabled { accountsSection }
         }
     }
 
     private var accountsSection: some View {
         VStack(alignment: .leading, spacing: DS.gap) {
-            SavedAccountsHeader(openTitle: "打开 ChatGPT",
+            SavedAccountsHeader(openTitle: "打开 ChatGPT", addHelp: L("添加账号会重开 ChatGPT，请先保存工作"),
                                 capture: { Task { await manager.perform(CodexExtensionRequest(.capture)) } },
                                 add: { Task { await manager.perform(CodexExtensionRequest(.login)) } },
                                 refresh: { Task { await manager.perform(CodexExtensionRequest(.status)) } },
@@ -134,7 +140,7 @@ struct ExtensionsView: View {
 
     private func accountCard(_ account: CodexAccount, snapshot: CodexSnapshot) -> some View {
         let detail = account.label == account.email ? "" : account.email
-        let quotas = account.usage.isEmpty ? [
+        let quotas = account.usesAPIKey ? [] : account.usage.isEmpty ? [
             SavedAccountQuota(title: L("五小时额度"), remaining: nil),
             SavedAccountQuota(title: L("周额度"), remaining: nil),
         ] : account.usage.map { quota in
@@ -145,8 +151,13 @@ struct ExtensionsView: View {
         }
         return SavedAccountCard(label: account.label, detail: detail, plan: account.plan,
                                 currentBadge: account.id == snapshot.currentID ? "本地登录" : nil,
-                                quotas: quotas, usageError: account.usageError, checkedAt: account.checkedAt,
+                                quotas: quotas, usageNote: account.usesAPIKey ? "API 按量计费，无五小时或周额度" : nil,
+                                usageError: account.usesAPIKey ? nil : account.usageError, checkedAt: account.checkedAt,
                                 canSwitch: CodexAccountSwitching.canSwitch(to: account.id, in: snapshot),
+                                resetCards: account.resetCredits?.cards?.map {
+                                    .init(type: $0.type == "codexRateLimits" ? "Codex 额度重置" : "其他重置卡", title: $0.title,
+                                          expiresAt: $0.expiresAt, noExpiry: $0.noExpiry == true)
+                                }, resetCardCount: account.resetCredits?.availableCount,
                                 refresh: { Task { await manager.perform(CodexExtensionRequest(.refresh, accountID: account.id)) } },
                                 rename: { newLabel = account.label; renaming = account },
                                 remove: { removing = account },

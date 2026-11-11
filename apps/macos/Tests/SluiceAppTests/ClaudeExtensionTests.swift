@@ -21,6 +21,9 @@ final class ClaudeExtensionTests: XCTestCase {
         let reply = try await manager.executeClaude(ClaudeExtensionRequest(.status))
         XCTAssertEqual(reply.protocolVersion, 1)
         XCTAssertNil(reply.error)
+        XCTAssertTrue(reply.supportsDesktopAccounts)
+        let status = try await manager.executeClaude(.init(.desktopStatus, directory: root.appendingPathComponent("not-signed-in")))
+        XCTAssertEqual(status.desktopStatus?.loggedIn, false)
         manager.setEnabled(false)
         try manager.changeInstallationDirectory(to: root.appendingPathComponent("custom"))
         XCTAssertEqual(manager.installationDirectory.lastPathComponent, "claude-desktop")
@@ -59,5 +62,12 @@ final class ClaudeExtensionTests: XCTestCase {
         XCTAssertFalse(AccountExtensionKind.claude.trusts(codex))
         XCTAssertFalse(AccountExtensionKind.codex.trusts(claude))
         XCTAssertFalse(AccountExtensionKind.claude.trusts(URL(string: "https://other.test/extensions/claude-desktop/file")!))
+    }
+
+    func testOldSameVersionWorkerIsNotAssumedToSupportNewDesktopRequests() throws {
+        let old = try JSONDecoder().decode(ClaudeExtensionReply.self, from: Data(#"{"protocolVersion":1}"#.utf8))
+        XCTAssertFalse(old.supportsDesktopAccounts)
+        XCTAssertFalse(ClaudeExtensionReply(capabilities: ["desktopStatus"]).supportsDesktopAccounts)
+        XCTAssertTrue(ClaudeExtensionReply(capabilities: ClaudeExtensionReply.requiredCapabilities).supportsDesktopAccounts)
     }
 }

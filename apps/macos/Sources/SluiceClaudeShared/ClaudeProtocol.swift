@@ -51,6 +51,10 @@ public enum ClaudeUsage {
         public static let expired = Failure(message: "Claude Code 登录已过期，请重新登录")
         public static let changed = Failure(message: "Claude Code 账号已更换，请重新关联")
         public static let invalidResponse = Failure(message: "未能读取 Claude 额度")
+        public static let desktopLoginPending = Failure(message: "未找到这个 Claude 桌面账户的登录，请在 Claude 登录后重试")
+        public static let desktopNotRunning = Failure(message: "请先打开此 Claude 账号")
+        public static let desktopExpired = Failure(message: "Claude 桌面登录已过期，请重新登录")
+        public static let desktopAPIExpired = Failure(message: "Claude API 登录已过期，请在桌面端重新登录")
     }
 
     public static var defaultDirectory: URL {
@@ -63,30 +67,72 @@ public struct ClaudeDesktopUsageResult: Codable, Sendable {
     public let snapshot: ClaudeUsage.Snapshot
     public let email: String
     public let plan: String?
-    public init(snapshot: ClaudeUsage.Snapshot, email: String, plan: String?) {
-        self.snapshot = snapshot; self.email = email; self.plan = plan
+    public let authentication: String?
+    public let resetCredits: ClaudeResetCredits?
+    public init(snapshot: ClaudeUsage.Snapshot, email: String, plan: String?, authentication: String? = nil, resetCredits: ClaudeResetCredits? = nil) {
+        self.snapshot = snapshot; self.email = email; self.plan = plan; self.authentication = authentication; self.resetCredits = resetCredits
+    }
+}
+
+public struct ClaudeResetCredits: Codable, Sendable {
+    public let cards: [Card]
+    public struct Card: Codable, Sendable {
+        public let type: String
+        public let title: String?
+        public let expiresAt: Date
+        public let count: Int
+        public init(type: String, title: String?, expiresAt: Date, count: Int) {
+            self.type = type; self.title = title; self.expiresAt = expiresAt; self.count = count
+        }
+    }
+    public init(cards: [Card]) { self.cards = cards }
+}
+
+public struct ClaudeDesktopLoginStatus: Codable, Sendable {
+    public let loggedIn: Bool
+    public let credentialID: String?
+    public let apiBilling: Bool
+    public init(loggedIn: Bool, credentialID: String? = nil, apiBilling: Bool = false) {
+        self.loggedIn = loggedIn; self.credentialID = credentialID; self.apiBilling = apiBilling
+    }
+}
+
+public enum ClaudeDesktopPaths {
+    /// Claude keeps its API deployment beside the subscription profile, with a -3p suffix.
+    public static func storageDirectories(for directory: URL) -> [URL] {
+        if directory.lastPathComponent.hasSuffix("-3p") { return [directory] }
+        return [directory, directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + "-3p", isDirectory: true)]
     }
 }
 
 public struct ClaudeExtensionRequest: Codable, Sendable {
-    public enum Action: String, Codable, Sendable { case status, desktopUsage, codeUsage, resolveSource }
+    public enum Action: String, Codable, Sendable { case status, desktopStatus, desktopUsage, codeUsage, resolveSource }
     public var protocolVersion = 1
     public let action: Action
     public var directory: URL?
     public var source: ClaudeUsage.Source?
-    public init(_ action: Action, directory: URL? = nil, source: ClaudeUsage.Source? = nil) {
-        self.action = action; self.directory = directory; self.source = source
+    public var allowInteraction: Bool?
+    public init(_ action: Action, directory: URL? = nil, source: ClaudeUsage.Source? = nil, allowInteraction: Bool = false) {
+        self.action = action; self.directory = directory; self.source = source; self.allowInteraction = allowInteraction
     }
 }
 
 public struct ClaudeExtensionReply: Codable, Sendable {
+    public static let requiredCapabilities = ["desktopStatus", "apiAccounts", "resetCredits", "nonInteractiveStatus"]
     public var protocolVersion = 1
     public var desktopUsage: ClaudeDesktopUsageResult?
     public var usage: ClaudeUsage.Snapshot?
     public var source: ClaudeUsage.Source?
     public var error: String?
+    public var desktopStatus: ClaudeDesktopLoginStatus?
+    public var capabilities: [String]?
+    public var supportsDesktopAccounts: Bool {
+        Set(Self.requiredCapabilities).isSubset(of: Set(capabilities ?? []))
+    }
     public init(desktopUsage: ClaudeDesktopUsageResult? = nil, usage: ClaudeUsage.Snapshot? = nil,
-                source: ClaudeUsage.Source? = nil, error: String? = nil) {
-        self.desktopUsage = desktopUsage; self.usage = usage; self.source = source; self.error = error
+                source: ClaudeUsage.Source? = nil, error: String? = nil, desktopStatus: ClaudeDesktopLoginStatus? = nil,
+                capabilities: [String]? = nil) {
+        self.desktopUsage = desktopUsage; self.usage = usage; self.source = source; self.error = error; self.desktopStatus = desktopStatus
+        self.capabilities = capabilities
     }
 }

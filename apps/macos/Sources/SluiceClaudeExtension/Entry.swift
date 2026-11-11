@@ -15,10 +15,18 @@ enum ClaudeExtensionMain {
             guard request.protocolVersion == 1 else { throw ClaudeUsage.Failure(message: "扩展协议不兼容，请更新扩展") }
             switch request.action {
             case .status:
-                reply = ClaudeExtensionReply()
+                reply = ClaudeExtensionReply(capabilities: ClaudeExtensionReply.requiredCapabilities)
+            case .desktopStatus:
+                guard let directory = request.directory, directory.isFileURL else { throw ClaudeUsage.Failure.desktopLoginPending }
+                reply = try await Task.detached {
+                    ClaudeExtensionReply(desktopStatus: try ClaudeDesktopUsage.loginStatus(in: directory, allowInteraction: request.allowInteraction == true))
+                }.value
             case .desktopUsage:
                 guard let directory = request.directory, directory.isFileURL else { throw ClaudeUsage.Failure.missing }
-                reply = try await ClaudeExtensionReply(desktopUsage: ClaudeDesktopUsage.query(directory: directory))
+                let interaction = request.allowInteraction == true
+                reply = try await ClaudeExtensionReply(desktopUsage: ClaudeDesktopUsage.query(directory: directory,
+                    readSession: { try ClaudeDesktopUsage.session(in: $0, readPassword: { try ClaudeDesktopUsage.storagePassword(allowInteraction: interaction) }) },
+                    readAPI: { try ClaudeDesktopAPI.read(in: $0, allowInteraction: interaction) }))
             case .codeUsage:
                 guard let source = request.source else { throw ClaudeUsage.Failure.missing }
                 reply = try await ClaudeExtensionReply(usage: ClaudeUsage.query(source))
@@ -28,6 +36,8 @@ enum ClaudeExtensionMain {
                 try await ClaudeUsage.validate(source)
                 reply = ClaudeExtensionReply(source: source)
             }
+        } catch is DecodingError {
+            reply = ClaudeExtensionReply(error: "请求与 Claude 扩展不兼容，请更新扩展")
         } catch {
             reply = ClaudeExtensionReply(error: (error as? ClaudeUsage.Failure)?.message ?? "扩展操作失败，请检查授权或网络后重试")
         }
