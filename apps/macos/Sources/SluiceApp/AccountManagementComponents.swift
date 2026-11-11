@@ -1,4 +1,5 @@
 import SwiftUI
+import SluiceClaudeShared
 
 struct AccountManagementCard<Controls: View, Details: View>: View {
     let tool: AccountTool
@@ -25,9 +26,10 @@ struct AccountManagementCard<Controls: View, Details: View>: View {
 struct SavedAccountsHeader: View {
     let openTitle: LocalizedStringKey
     var addHelp = ""
+    var refreshHelp: String? = nil
     let capture: () -> Void
     let add: () -> Void
-    let refresh: () -> Void
+    let refresh: () async throws -> AccountRefreshResult
     let open: () -> Void
 
     var body: some View {
@@ -48,10 +50,60 @@ struct SavedAccountsHeader: View {
         HStack(spacing: 8) {
             Button("保存当前账户", action: capture).glassButton()
             Button("添加账号…", action: add).glassButton(prominent: true).help(addHelp)
-            Button("刷新状态", action: refresh).glassButton()
+            AccountRefreshButton(title: "刷新状态", idleHelp: refreshHelp, refresh: refresh)
             Button(action: open) {
                 Text(openTitle).frame(minWidth: 94)
             }.glassButton()
+        }
+    }
+}
+
+private struct AccountRefreshButton: View {
+    let title: LocalizedStringKey
+    var idleHelp: String? = nil
+    var unavailableHelp: String? = nil
+    let refresh: () async throws -> AccountRefreshResult
+    @State private var refreshing = false
+    @State private var result: String?
+    @State private var error: String?
+
+    var body: some View {
+        Button {
+            refreshing = true
+            result = nil
+            error = nil
+            Task {
+                do {
+                    result = try await refresh() == .checkedLocally ? "已检查" : "已刷新"
+                } catch {
+                    result = error is AccountRefreshPartialFailure ? "部分成功" : "刷新失败"
+                    self.error = L((error as? ClaudeUsage.Failure)?.message ?? error.localizedDescription)
+                }
+                refreshing = false
+            }
+        } label: {
+            ZStack {
+                Text(title).hidden()
+                Text("刷新中…").hidden()
+                Text("已刷新").hidden()
+                Text("已检查").hidden()
+                Text("刷新失败").hidden()
+                Text("部分成功").hidden()
+                if refreshing { Text("刷新中…") }
+                else if let result { Text(L(result)).foregroundStyle(error == nil ? DS.ok : DS.warn) }
+                else { Text(title) }
+            }
+            .fixedSize()
+        }
+        .glassButton()
+        .disabled(refreshing || unavailableHelp != nil)
+        .help(error ?? unavailableHelp ?? idleHelp ?? "")
+        .task(id: result) {
+            guard result != nil else { return }
+            do { try await Task.sleep(for: .seconds(error == nil ? 3 : 8)) }
+            catch { return }
+            result = nil
+            error = nil
         }
     }
 }
@@ -97,7 +149,7 @@ struct SavedAccountCard: View {
     var resetCards: [SavedResetCard]? = nil
     var resetCardCount: Int? = nil
     @State private var resetCardsExpanded = false
-    let refresh: () -> Void
+    let refresh: () async throws -> Void
     let rename: () -> Void
     let remove: () -> Void
     let activate: () -> Void
@@ -118,7 +170,7 @@ struct SavedAccountCard: View {
                             .help(plan)
                     }
                     if let currentBadge { StatusBadge(text: currentBadge, tone: DS.ok).fixedSize() }
-                }.frame(minHeight: 22)
+                }.frame(minHeight: 24)
                 Text(detail).font(DS.caption).foregroundStyle(DS.ink2)
                     .lineLimit(1, reservesSpace: true).truncationMode(.middle).textSelection(.enabled).help(detail)
                     .accessibilityHidden(detail.isEmpty)
@@ -128,14 +180,17 @@ struct SavedAccountCard: View {
                     quotaRow(quota)
                 }
             }
-            VStack(alignment: .leading, spacing: 4) {
-                if let usageError { Text(L(usageError)).foregroundStyle(DS.warn) }
+            HStack(spacing: 6) {
                 if let usageNote { Text(L(usageNote)).foregroundStyle(DS.ink2) }
                 else if let checkedAt {
                     Text(L("更新于：") + Self.compactDate(checkedAt)).foregroundStyle(DS.ink3)
+                        .fixedSize()
                         .help(checkedAt.formatted(date: .complete, time: .shortened))
                 } else { Text("用量尚未获取").foregroundStyle(DS.ink3) }
-            }.font(DS.caption)
+                if let usageError {
+                    Text(L(usageError)).foregroundStyle(DS.warn).help(L(usageError))
+                }
+            }.font(DS.caption).lineLimit(1, reservesSpace: true)
             if usageNote == nil {
                 DisclosureGroup(isExpanded: $resetCardsExpanded) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -145,16 +200,12 @@ struct SavedAccountCard: View {
                                     .foregroundStyle(DS.ink3)
                             }
                             ForEach(Array(resetCards.enumerated()), id: \.offset) { _, card in
-                                let name = card.title?.trimmingCharacters(in: .whitespacesAndNewlines)
                                 VStack(alignment: .leading, spacing: 3) {
-                                    HStack {
-                                        Text(name.flatMap { $0.isEmpty ? nil : $0 } ?? L("额度重置卡"))
-                                            .font(DS.smallStrong).lineLimit(2)
-                                            .help(name ?? L("额度重置卡"))
+                                    HStack(spacing: 4) {
+                                        Text(L("类型：") + L(card.type))
                                         Spacer(minLength: 4)
                                         Text(String(format: L("%d 张"), card.count)).fixedSize()
                                     }
-                                    Text(L("类型：") + L(card.type))
                                     if let expiry = card.expiresAt {
                                         Text(L("到期：") + expiry.formatted(date: .numeric, time: .shortened))
                                             .help(expiry.formatted(date: .complete, time: .complete))
@@ -175,8 +226,9 @@ struct SavedAccountCard: View {
             }
             HStack(spacing: 8) {
                 if usageNote == nil {
-                    Button("刷新用量", action: refresh).glassButton().disabled(!canRefresh)
-                        .help(canRefresh ? L("刷新用量") : L(refreshUnavailableHelp))
+                    AccountRefreshButton(title: "刷新用量",
+                                         unavailableHelp: canRefresh ? nil : L(refreshUnavailableHelp),
+                                         refresh: { try await refresh(); return .refreshed })
                 }
                 Spacer(minLength: 0)
                 Menu("更多") {
@@ -234,7 +286,6 @@ struct SavedAccountCard: View {
 
 struct SavedResetCard {
     let type: String
-    let title: String?
     let expiresAt: Date?
     var count = 1
     var noExpiry = false

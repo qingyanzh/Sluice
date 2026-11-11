@@ -5,7 +5,7 @@ import Foundation
 import Security
 import SluiceCodexShared
 
-struct CodexCredential {
+struct CodexCredential: Sendable {
     let data: Data
     let id: String
     let accountID: String

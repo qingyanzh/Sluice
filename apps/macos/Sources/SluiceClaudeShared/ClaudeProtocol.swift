@@ -112,6 +112,7 @@ public struct ClaudeExtensionRequest: Codable, Sendable {
     public var directory: URL?
     public var source: ClaudeUsage.Source?
     public var allowInteraction: Bool?
+    public var requiredDesktopPID: Int32?
     public init(_ action: Action, directory: URL? = nil, source: ClaudeUsage.Source? = nil, allowInteraction: Bool = false) {
         self.action = action; self.directory = directory; self.source = source; self.allowInteraction = allowInteraction
     }

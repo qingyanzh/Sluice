@@ -133,4 +133,47 @@ final class AccountUsageRefreshTests: XCTestCase {
         XCTAssertEqual(queries, 1)
         XCTAssertTrue(refresh.gates["default"]?.canRefresh == true)
     }
+
+    @MainActor func testRefreshSavedClaudeUsesOnlyLocalChecksUntilDesktopSignsInAndStopsWhenClosed() async throws {
+        let name = "AccountUsageRefreshTests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let other = UUID()
+        try defaults.set(JSONEncoder().encode([ClaudeAccountProfile(id: other, label: "")]), forKey: "claudeDesktop.profiles")
+        var active: String?
+        var loggedIn = false
+        var closeOnUsage = false
+        var checked: [String] = []
+        var queried: [String] = []
+        let refresh = AccountUsageRefresh(defaults: defaults, claudeAvailable: { true }, activeClaudeKey: { active }) { request in
+            let directory = try XCTUnwrap(request.directory?.lastPathComponent)
+            if request.action == .desktopStatus {
+                checked.append(directory)
+                return .init(desktopStatus: .init(loggedIn: loggedIn, credentialID: loggedIn ? "valid" : nil))
+            }
+            queried.append(directory)
+            if closeOnUsage { active = nil }
+            return .init(desktopUsage: .init(snapshot: .init(session: nil, week: nil, checkedAt: .now),
+                                             email: "account@example.test", plan: "Pro"))
+        }
+        let closed = try await refresh.refreshSavedClaude()
+        XCTAssertEqual(closed, .checkedLocally)
+        XCTAssertTrue(checked.isEmpty)
+        active = "default"
+        let signedOut = try await refresh.refreshSavedClaude()
+        XCTAssertEqual(signedOut, .checkedLocally)
+        XCTAssertEqual(checked, ["Claude"])
+        XCTAssertTrue(queried.isEmpty)
+
+        loggedIn = true
+        let signedIn = try await refresh.refreshSavedClaude()
+        XCTAssertEqual(signedIn, .refreshed)
+        XCTAssertEqual(queried, ["Claude", other.uuidString])
+        XCTAssertEqual(Set(refresh.usage.keys), ["default", other.uuidString])
+
+        queried = []
+        closeOnUsage = true
+        do { _ = try await refresh.refreshSavedClaude(); XCTFail("Closing Claude must stop the refresh") } catch {}
+        XCTAssertEqual(queried, ["Claude"])
+    }
 }

@@ -10,6 +10,7 @@ enum ClaudeDesktopSession {
         NSRunningApplication.runningApplications(withBundleIdentifier: "com.anthropic.claudefordesktop")
             .filter { !$0.isTerminated }
     }
+    static var runningPID: pid_t? { applications.first?.processIdentifier }
 
     static func focusRunningApplication() -> Bool {
         applications.first?.activate() == true
@@ -22,11 +23,11 @@ enum ClaudeDesktopSession {
         let candidates = ids.map { (Optional($0), managedDirectory($0, support: support)) }
             + [(nil, support.appendingPathComponent("Claude", isDirectory: true))]
         let match = await Task.detached(priority: .utility) {
-            candidates.first { _, directory in
-                ClaudeDesktopPaths.storageDirectories(for: directory).contains {
-                    holdsLock(pid: pid, at: storageLock($0.resolvingSymlinksInPath()))
-                }
+            let locks = candidates.map { id, directory in
+                (id, ClaudeDesktopPaths.storageDirectories(for: directory).map { storageLock($0.resolvingSymlinksInPath()) })
             }
+            let open = openLocks(pid: pid, paths: locks.flatMap { $0.1 })
+            return locks.first { _, paths in paths.contains { open.contains($0.path) } }
         }.value
         guard let match, !app.isTerminated else { return nil }
         return (match.0, pid)
@@ -119,14 +120,21 @@ enum ClaudeDesktopSession {
     }
 
     private nonisolated static func holdsLock(pid: pid_t, at lock: URL) -> Bool {
-        guard FileManager.default.fileExists(atPath: lock.path) else { return false }
-        let process = Process()
+        openLocks(pid: pid, paths: [lock]).contains(lock.path)
+    }
+
+    private nonisolated static func openLocks(pid: pid_t, paths: [URL]) -> Set<String> {
+        let existing = paths.map(\.path).filter { FileManager.default.fileExists(atPath: $0) }
+        guard !existing.isEmpty else { return [] }
+        let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-        process.arguments = ["-nP", "-a", "-p", String(pid), "--", lock.path]
-        process.standardOutput = FileHandle.nullDevice
+        process.arguments = ["-nP", "-a", "-p", String(pid), "-Fn", "--"] + existing
+        process.standardOutput = output
         process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return false }
+        do { try process.run() } catch { return [] }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return process.terminationStatus == 0
+        return Set(String(decoding: data, as: UTF8.self).split(separator: "\n")
+            .filter { $0.first == "n" }.map { String($0.dropFirst()) })
     }
 }

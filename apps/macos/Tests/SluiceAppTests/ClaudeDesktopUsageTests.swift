@@ -110,4 +110,19 @@ final class ClaudeDesktopUsageTests: XCTestCase {
         }
         XCTAssertEqual(result.plan, "Max 5x")
     }
+
+    func testDesktopProcessGuardBlocksTransportBeforeAnyRequest() async throws {
+        do {
+            _ = try await ClaudeDesktopUsage.query(directory: URL(fileURLWithPath: "/fixture"),
+                readSession: { _ in .init(key: "fixture-session", organization: nil) },
+                readAPI: { _ in nil }, requireDesktop: { throw ClaudeUsage.Failure.desktopNotRunning },
+                transport: { _ in
+                    XCTFail("Closed Claude desktop must never reach the network")
+                    throw ClaudeUsage.Failure.invalidResponse
+                })
+            XCTFail("The closed desktop must stop quota refresh")
+        } catch {
+            XCTAssertEqual((error as? ClaudeUsage.Failure)?.message, ClaudeUsage.Failure.desktopNotRunning.message)
+        }
+    }
 }

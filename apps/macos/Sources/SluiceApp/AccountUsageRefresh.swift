@@ -27,6 +27,21 @@ struct AccountRefreshSchedule {
     }
 }
 
+struct AccountRefreshPartialFailure: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+
+    static func check(total: Int, errors: [String]) throws {
+        guard let first = errors.first else { return }
+        guard errors.count < total else { throw CodexFailure(first) }
+        throw Self(message: String(format: L("已更新 %d 个账号，%d 个账号刷新失败"), total - errors.count, errors.count))
+    }
+}
+
+enum AccountRefreshResult {
+    case refreshed, checkedLocally
+}
+
 struct ClaudeRefreshGate {
     private(set) var status: ClaudeDesktopLoginStatus?
     private var desktopRunning = false
@@ -52,6 +67,11 @@ final class AccountUsageRefresh: ObservableObject {
     static let shared = AccountUsageRefresh()
     @Published private(set) var gates: [String: ClaudeRefreshGate] = [:]
     @Published private(set) var errors: [String: String] = [:]
+    @Published private(set) var activeClaudeProfile: String?
+    @Published private(set) var isRefreshingSavedClaude = false
+    var canRefreshSavedClaude: Bool {
+        activeClaudeProfile.flatMap { gates[$0]?.isLoggedIn } == true
+    }
     var claudeSuspended = false
     private let defaults: UserDefaults
     private let claudeRequest: (ClaudeExtensionRequest) async throws -> ClaudeExtensionReply
@@ -106,16 +126,19 @@ final class AccountUsageRefresh: ObservableObject {
     }
 
     private func tickClaude(now: Date = .now) async {
-        guard !claudeSuspended, claudeAvailable() else { return }
+        guard !claudeSuspended, !isRefreshingSavedClaude, refreshing.isEmpty, claudeAvailable() else { return }
         let keys = savedClaudeKeys
-        let active = await activeClaudeKey()
+        let active = await detectClaudeProfile()
         for key in keys where key != active { markInactive(key) }
-        guard let active, keys.contains(active), !Task.isCancelled, !claudeSuspended, claudeAvailable() else { return }
+        guard let active, keys.contains(active), !Task.isCancelled, !claudeSuspended,
+              !isRefreshingSavedClaude, refreshing.isEmpty, claudeAvailable() else { return }
+        refreshing.insert(active)
+        defer { refreshing.remove(active) }
         do {
-            let status = try await inspectClaude(active)
+            let status = try await inspectClaude(active, activeProfile: active)
             guard status.loggedIn, !status.apiBilling, gates[active]?.canRefresh == true,
-                  schedule.isDue(active, checkedAt: usage[active]?.snapshot?.checkedAt, now: now) else { return }
-            _ = try await refreshClaude(active, now: now, allowInteraction: false)
+                  !claudeSuspended, schedule.isDue(active, checkedAt: usage[active]?.snapshot?.checkedAt, now: now) else { return }
+            _ = try await queryClaude(active, whileActive: active, now: now, allowInteraction: false)
         } catch { errors[active] = (error as? ClaudeUsage.Failure)?.message ?? "未能检查 Claude 登录" }
     }
 
@@ -137,12 +160,32 @@ final class AccountUsageRefresh: ObservableObject {
     }
 
     private func markInactive(_ key: String) {
-        var gate = gates[key] ?? .init(); gate.setRunning(false); gates[key] = gate
+        if let gate = gates[key], !gate.isLoggedIn { return }
+        var gate = gates[key] ?? .init()
+        gate.setRunning(false); gates[key] = gate
+    }
+
+    func desktopClosed() {
+        if let activeClaudeProfile { markInactive(activeClaudeProfile) }
+        activeClaudeProfile = nil
+    }
+
+    private func detectClaudeProfile() async -> String? {
+        let active = await activeClaudeKey()
+        if activeClaudeProfile != active {
+            if let activeClaudeProfile { markInactive(activeClaudeProfile) }
+            activeClaudeProfile = active
+        }
+        return active
     }
 
     @discardableResult func inspectClaude(_ key: String, allowInteraction: Bool = false) async throws -> ClaudeDesktopLoginStatus {
+        try await inspectClaude(key, activeProfile: detectClaudeProfile(), allowInteraction: allowInteraction)
+    }
+
+    private func inspectClaude(_ key: String, activeProfile: String?, allowInteraction: Bool = false) async throws -> ClaudeDesktopLoginStatus {
         guard claudeAvailable() else { throw ClaudeUsage.Failure(message: "操作进行中，稍后重试") }
-        guard await activeClaudeKey() == key else {
+        guard activeProfile == key else {
             markInactive(key)
             return .init(loggedIn: false)
         }
@@ -166,28 +209,63 @@ final class AccountUsageRefresh: ObservableObject {
     }
 
     @discardableResult func refreshClaude(_ key: String, now: Date = .now, allowInteraction: Bool = true) async throws -> ClaudeDesktopUsageResult {
-        guard !refreshing.contains(key), claudeAvailable() else { throw ClaudeUsage.Failure(message: "操作进行中，稍后重试") }
+        guard !isRefreshingSavedClaude, refreshing.isEmpty, claudeAvailable() else {
+            throw ClaudeUsage.Failure(message: "操作进行中，稍后重试")
+        }
         refreshing.insert(key)
         defer { refreshing.remove(key) }
-        let status = try await inspectClaude(key, allowInteraction: allowInteraction)
+        let active = await detectClaudeProfile()
+        let status = try await inspectClaude(key, activeProfile: active, allowInteraction: allowInteraction)
         guard status.loggedIn, status.apiBilling || gates[key]?.canRefresh == true else {
-            if await activeClaudeKey() != key {
+            if active != key {
                 errors[key] = ClaudeUsage.Failure.desktopNotRunning.message
                 throw ClaudeUsage.Failure.desktopNotRunning
             }
             throw ClaudeUsage.Failure.desktopLoginPending
         }
+        return try await queryClaude(key, whileActive: key, now: now, allowInteraction: allowInteraction)
+    }
+
+    func refreshSavedClaude() async throws -> AccountRefreshResult {
+        guard !isRefreshingSavedClaude, refreshing.isEmpty, claudeAvailable() else {
+            throw ClaudeUsage.Failure(message: "操作进行中，稍后重试")
+        }
+        isRefreshingSavedClaude = true
+        defer { isRefreshingSavedClaude = false }
+        guard let active = await detectClaudeProfile() else { return .checkedLocally }
+        _ = try await inspectClaude(active, activeProfile: active, allowInteraction: true)
+        guard canRefreshSavedClaude else { return .checkedLocally }
+        let keys = savedClaudeKeys
+        let ordered = keys.filter { $0 == active } + keys.filter { $0 != active }
+        var failures: [String] = []
+        for key in ordered {
+            try Task.checkCancellation()
+            do {
+                _ = try await queryClaude(key, whileActive: active, now: .now, allowInteraction: true)
+            } catch let error as ClaudeUsage.Failure {
+                if error.message == ClaudeUsage.Failure.desktopNotRunning.message { throw error }
+                failures.append(error.message)
+            } catch {
+                try Task.checkCancellation()
+                failures.append("未能刷新 Claude 用量")
+            }
+        }
+        try AccountRefreshPartialFailure.check(total: ordered.count, errors: failures)
+        return ordered.isEmpty ? .checkedLocally : .refreshed
+    }
+
+    private func queryClaude(_ key: String, whileActive active: String, now: Date, allowInteraction: Bool) async throws -> ClaudeDesktopUsageResult {
         schedule.mark(key, at: now)
         do {
-            guard await activeClaudeKey() == key else { markInactive(key); throw ClaudeUsage.Failure.desktopNotRunning }
+            guard await detectClaudeProfile() == active else { throw ClaudeUsage.Failure.desktopNotRunning }
             let reply = try await claudeRequest(.init(.desktopUsage, directory: directory(key), allowInteraction: allowInteraction))
             guard let result = reply.desktopUsage else { throw ClaudeUsage.Failure.invalidResponse }
             try Task.checkCancellation()
-            guard await activeClaudeKey() == key else { markInactive(key); throw ClaudeUsage.Failure.desktopNotRunning }
+            guard await detectClaudeProfile() == active else { throw ClaudeUsage.Failure.desktopNotRunning }
             if savedClaudeKeys.contains(key) { record(result, for: key) }
             return result
         } catch {
-            if let failure = error as? ClaudeUsage.Failure,
+            if key == active, let failure = error as? ClaudeUsage.Failure,
                [ClaudeUsage.Failure.desktopExpired.message, ClaudeUsage.Failure.desktopLoginPending.message].contains(failure.message) {
                 var gate = gates[key] ?? .init(); gate.reject(); gates[key] = gate
             }

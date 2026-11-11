@@ -18,13 +18,26 @@ enum CodexExtensionMain {
             let root = userHome.appendingPathComponent("Library/Application Support/Sluice/ExtensionData/codex-desktop")
             let store = try CodexAccountStore(directory: root, codexHome: userHome.appendingPathComponent(".codex"),
                                                vault: CodexKeychainVault(), running: CodexDesktop.isRunning)
-            let snapshot = try store.withLock {
+            let reply = try store.withLock {
                 // Remove private scratch files left by an interrupted previous worker.
                 for url in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) where url.lastPathComponent.hasPrefix("run-") {
                     try FileManager.default.removeItem(at: url)
                 }
                 switch request.action {
-                case .status: break
+                case .status:
+                    if request.refreshUsage == true {
+                        var snapshot = store.snapshot()
+                        let indices = store.accounts.indices.filter { !store.accounts[$0].usesAPIKey }
+                        if !indices.isEmpty {
+                            try emit(.init(snapshot: snapshot, remainingUsageAccounts: indices.count))
+                            try refresh(store, indices: indices) { remaining in
+                                guard remaining > 0 else { return }
+                                snapshot.accounts = store.accounts
+                                try emit(.init(snapshot: snapshot, remainingUsageAccounts: remaining))
+                            }
+                        }
+                        return CodexExtensionReply(snapshot: store.snapshot(), remainingUsageAccounts: 0)
+                    }
                 case .capture:
                     try store.validateFileMode()
                     guard let credential = try store.currentCredential() else { throw CodexFailure("请先在 Codex 桌面应用中登录，再保存当前账号。") }
@@ -51,40 +64,31 @@ enum CodexExtensionMain {
                 case .refresh:
                     let id = try accountID(request)
                     guard let index = store.accounts.firstIndex(where: { $0.id == id }) else { throw CodexFailure("找不到这个账号。") }
-                    let scratch = try makeScratch(root)
-                    defer { try? FileManager.default.removeItem(at: scratch) }
-                    // Quota checks are read-only for every account: never race the desktop's token renewal.
-                    let current = try? store.currentCredential()
-                    let credential = try current.flatMap { $0.id == id ? $0 : nil } ?? CodexCredential(store.vault.read(id))
-                    guard credential.id == id else { throw CodexFailure("账号凭据与记录不一致，已取消切换。") }
-                    if credential.usesAPIKey {
-                        store.accounts[index].usage = []; store.accounts[index].checkedAt = nil
-                        store.accounts[index].usageError = "API 按量计费，无五小时或周额度"
-                        store.accounts[index].resetCredits = nil
-                        try store.save()
-                        break
-                    }
-                    do {
-                        let server = try CodexAccountServer(binary: CodexDesktop.binary(), home: scratch)
-                        defer { server.stop() }
-                        try server.useReadOnlyToken(credential)
-                        let result = try server.request("account/rateLimits/read", params: ["excludeResetCreditDetails": false])
-                        let quotas = try CodexAccountServer.quotas(result)
-                        guard !quotas.isEmpty else { throw CodexFailure("服务未提供该账号的用量数据。") }
-                        store.accounts[index].usage = quotas; store.accounts[index].checkedAt = Date(); store.accounts[index].usageError = nil
-                        store.accounts[index].resetCredits = CodexAccountServer.resetCredits(result)
-                    } catch {
-                        store.accounts[index].usageError = (error as? CodexFailure)?.message ?? "无法刷新用量，请检查授权和网络后重试。"
-                    }
-                    try store.save()
+                    try refresh(store, indices: [index]) { _ in }
                 }
-                return store.snapshot()
+                return CodexExtensionReply(snapshot: store.snapshot())
             }
-            try emit(CodexExtensionReply(snapshot: snapshot))
+            try emit(reply)
         } catch {
             // Never expose system error strings, paths, child stderr, or RPC payloads.
             try? emit(CodexExtensionReply(error: (error as? CodexFailure)?.message ?? "账号操作失败，请检查文件权限、钥匙串授权或重新安装扩展。"))
         }
+    }
+
+    static func refresh(_ store: CodexAccountStore, indices: [Int], didUpdate: (Int) throws -> Void) throws {
+        let binary = Result { try CodexDesktop.binary() }
+        let root = store.directory
+        try CodexUsageRefresh.run(in: store, indices: indices, query: { credential in
+            let executable = try binary.get()
+            let scratch = try makeScratch(root)
+            defer { try? FileManager.default.removeItem(at: scratch) }
+            let server = try CodexAccountServer(binary: executable, home: scratch)
+            defer { server.stop() }
+            // Use the read-only token flow, so refreshing quotas cannot rotate the desktop login.
+            try server.useReadOnlyToken(credential)
+            let result = try server.request("account/rateLimits/read", params: ["excludeResetCreditDetails": false])
+            return (try CodexAccountServer.quotas(result), CodexAccountServer.resetCredits(result))
+        }, didUpdate: didUpdate)
     }
 
     static func accountID(_ request: CodexExtensionRequest) throws -> String {

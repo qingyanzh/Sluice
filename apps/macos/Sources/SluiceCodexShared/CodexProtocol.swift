@@ -65,8 +65,9 @@ public struct CodexExtensionRequest: Codable, Sendable {
     public var action: Action
     public var accountID: String?
     public var label: String?
-    public init(_ action: Action, accountID: String? = nil, label: String? = nil) {
-        self.action = action; self.accountID = accountID; self.label = label
+    public var refreshUsage: Bool?
+    public init(_ action: Action, accountID: String? = nil, label: String? = nil, refreshUsage: Bool? = nil) {
+        self.action = action; self.accountID = accountID; self.label = label; self.refreshUsage = refreshUsage
     }
 }
 
@@ -75,8 +76,10 @@ public struct CodexExtensionReply: Codable, Sendable {
     public var snapshot: CodexSnapshot?
     public var error: String?
     public var loginURL: URL?
-    public init(snapshot: CodexSnapshot? = nil, error: String? = nil, loginURL: URL? = nil) {
+    public var remainingUsageAccounts: Int?
+    public init(snapshot: CodexSnapshot? = nil, error: String? = nil, loginURL: URL? = nil, remainingUsageAccounts: Int? = nil) {
         self.snapshot = snapshot; self.error = error; self.loginURL = loginURL
+        self.remainingUsageAccounts = remainingUsageAccounts
     }
 }
 

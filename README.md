@@ -114,23 +114,26 @@ through the loopback control API, so the config needs `api-listen`.
 - **Logs** and **DNS Cache**: core output and cached resolutions.
 - **Profile**: edit the file. Changes are validated with `sluice check` before saving, then
   applied by hot reload.
-- **Extensions › ChatGPT Accounts**: install, disable, update or remove the separate Codex desktop account extension.
+- **Extensions › ChatGPT Accounts**: install, disable, update or remove the separate ChatGPT desktop account extension.
   Adding an account saves the current login, normally quits and reopens the desktop on its official sign-in screen, then automatically captures the completed ChatGPT or API key login.
   It saves account credentials in a dedicated Keychain service, reads subscription quota windows,
   and switches the existing desktop app's file-based login. After confirmation, Sluice
-  requests a normal Codex exit, waits, activates the account, and reopens the desktop.
+  requests a normal ChatGPT exit, waits, activates the account, and reopens the desktop.
+  If the account switches and the desktop fails to reopen, Sluice prompts you to open ChatGPT manually.
   Independent CLI sessions must finish before adding or switching accounts. API key cards show usage-based billing instead of subscription quotas.
   Choose an installation folder or migrate the installed executable; account storage stays in place.
   Quotas use readable periods such as five hours and one week, based on the service response.
   Two account cards share each row, with quota windows stacked inside each card.
-  Both tools show only banked reset-card names, types, quantities and expiry times in a collapsed disclosure. Missing details remain marked as unavailable; no reset is redeemed.
-  Enabled extensions refresh subscription usage every three minutes while Sluice runs, including outside the Extensions page. Claude refreshes only the currently running, signed-in desktop profile; closing Claude disables manual and automatic quota requests even if cached credentials remain. Signed-out or rejected logins cannot refresh until sign-in changes. Background checks never open Keychain authorization prompts.
+  Both tools show banked reset-card types, quantities and expiry times in a collapsed disclosure.
+  Refresh Status checks the local ChatGPT login and updates the five-hour quota, weekly quota, and reset cards for all saved subscription accounts.
+  Manual refresh shows progress and the result in the same button. Background refresh keeps the account layout in place.
+  Enabled extensions refresh subscription usage every three minutes while Sluice runs, including outside the Extensions page.
   A highlighted plan badge appears beside the account name, and the desktop action is labeled Open ChatGPT.
   Both account pages share typography, spacing, and quota tracks. Remaining quota below 10% uses deep red; 20–40% uses deep brown.
   Actions use visible text labels. The More menu holds rename and remove actions.
   Installed-extension settings are collapsed by default.
   It leaves conversations, databases and configuration untouched; cross-account continuation
-  and cloud history availability still depend on Codex. Quota checks never rotate tokens;
+  and cloud history availability still depend on the desktop app. Quota checks never rotate tokens;
   expired authorizations require another official login. The download feed must be published
   separately; developers can install the signed extension executable from a file. See the
   [user guide](docs/user-guide.md#chatgpt账号管理) and [extension release steps](docs/release.md#codex-账号扩展的独立发布).
@@ -142,6 +145,7 @@ through the loopback control API, so the config needs `api-listen`.
   Updating Sluice does not replace separately installed extensions. Claude workers advertise supported capabilities; an older worker is explicitly rejected even when its displayed version matches the app.
   The default card opens Claude's standard data folder. Both account tools share the same two-column layout.
   Quota refresh uses the matching desktop profile's existing sign-in and selected organization to fetch five-hour and weekly limits.
+  Refresh Status checks Claude locally when the desktop is closed or signed out. While it is open and signed in, it also refreshes saved profiles with valid desktop logins. Automatic quota refresh applies to the active, signed-in profile. Closing Claude stops network requests, and background checks do not open Keychain prompts.
   Claude account cards show the signed-in email and official plan instead of a default-profile or organization title.
   macOS may ask for Keychain access on the first refresh. No separate Claude Code login or linking step is required.
   See the [user guide](docs/user-guide.md#claude账号管理).

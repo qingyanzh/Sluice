@@ -33,12 +33,12 @@ struct AccountExtensionCard: View {
             if let feedback = feedback ?? manager.feedback {
                 Label(L(feedback), systemImage: "checkmark.circle").font(DS.caption).foregroundStyle(DS.ok).textSelection(.enabled)
             }
-            if manager.busy || operationInProgress {
+            if (manager.busy && !manager.isRefreshing) || operationInProgress {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(L(manager.progressMessage)).font(DS.small).foregroundStyle(DS.ink2)
+                    Text(L(manager.busy ? manager.progressMessage : "处理中…")).font(DS.small).foregroundStyle(DS.ink2)
                     Spacer()
-                    if manager.canCancel { Button("取消操作") { manager.cancel() }.glassButton() }
+                    if manager.busy && manager.canCancel { Button("取消操作") { manager.cancel() }.glassButton() }
                 }
             } else if manager.installed && !manager.enabled {
                 Text("已停用，暂停账号操作与额度刷新").font(DS.small).foregroundStyle(DS.ink3)
@@ -68,7 +68,7 @@ struct AccountExtensionCard: View {
             Text(L(manager.kind == .codex ? "卸载 ChatGPT账号管理" : "卸载 Claude账号管理")).font(DS.sheetTitle)
             Text("删除扩展，默认保留账号").font(DS.small).foregroundStyle(DS.ink2)
             if manager.kind == .codex { Toggle("同时清除账号与凭据", isOn: $eraseAccounts) }
-            Text(L(manager.kind == .codex ? "保留 Codex 登录与对话" : "保留 Claude 登录与对话")).font(DS.small).foregroundStyle(DS.ink3)
+            Text(L(manager.kind == .codex ? "保留 ChatGPT 登录与对话" : "保留 Claude 登录与对话")).font(DS.small).foregroundStyle(DS.ink3)
             HStack {
                 Spacer()
                 Button("取消") { uninstalling = false }.glassButton().keyboardShortcut(.cancelAction)

@@ -216,6 +216,18 @@
 "刷新 DNS 缓存" = "Refresh DNS Cache";
 "刷新列表" = "Refresh List";
 "刷新状态" = "Refresh Status";
+"刷新中…" = "Refreshing…";
+"已刷新" = "Refreshed";
+"已检查" = "Checked";
+"刷新失败" = "Refresh failed";
+"部分成功" = "Partial success";
+"刷新状态失败，请重试" = "Could not refresh the status. Try again";
+"检查登录并刷新已保存账号的额度和重置卡" = "Check sign-in and refresh quotas and reset credits for saved accounts";
+"检查本机 Claude 登录状态" = "Check the local Claude sign-in status";
+"已更新 %d 个账号，%d 个账号刷新失败" = "Updated %d accounts. Could not refresh %d accounts";
+"扩展未返回账号状态，请重试" = "The extension did not return account status. Try again";
+"账号凭据与记录不一致，请重新保存账号" = "The sign-in no longer matches this account. Save the account again";
+"无法刷新用量，请重试" = "Could not refresh usage. Try again";
 "刷新节点" = "Refresh Nodes";
 "刷新配置列表" = "Refresh Profiles";
 "前 3 项" = "Top 3";
@@ -1705,6 +1717,31 @@
 "请在 ChatGPT 登录新账号" = "Sign in to another account in ChatGPT";
 "可选择 ChatGPT 或 API Key，登录后自动保存" = "Choose ChatGPT or API Key. Your account is saved automatically after sign-in";
 "添加账号会重开 ChatGPT，请先保存工作" = "Adding an account restarts ChatGPT. Save your work first";
+
+/* Account management desktop names. */
+"请先保存工作并结束独立的 Codex CLI 任务\nSluice 会重开 ChatGPT 并保留本地对话文件" = "Save your work and finish any standalone Codex CLI tasks\nSluice will reopen ChatGPT and keep local conversations";
+"仅移除 Sluice 保存的账号\n保留 ChatGPT 登录与对话" = "Remove the saved account from Sluice\nKeep ChatGPT sign-in and conversations";
+"保留 ChatGPT 登录与对话" = "Keep ChatGPT sign-in and conversations";
+"ChatGPT 未退出，请保存工作后重试" = "ChatGPT is still open. Save your work and try again";
+"仍在等待 ChatGPT 退出，请检查确认窗口" = "Waiting for ChatGPT to quit. Check for a confirmation dialog";
+"等待 ChatGPT 退出…" = "Waiting for ChatGPT to quit…";
+"请先安装 ChatGPT 桌面端" = "Install the ChatGPT desktop app first";
+"无法打开 ChatGPT，请手动打开" = "Could not open ChatGPT. Open it manually";
+"账号已切换，ChatGPT 已打开" = "Account switched and ChatGPT reopened";
+"账号已切换，请手动打开 ChatGPT" = "Account switched. Open ChatGPT manually";
+"正在刷新用量…" = "Refreshing usage…";
+"请先在 ChatGPT 桌面端登录，再保存当前账号" = "Sign in to the ChatGPT desktop app before saving the current account";
+"请先退出 ChatGPT 并结束独立的 Codex CLI 任务，再切换账号" = "Quit ChatGPT and finish any standalone Codex CLI tasks before switching accounts";
+"请先退出 ChatGPT 并结束独立的 Codex CLI 任务，再添加账号" = "Quit ChatGPT and finish any standalone Codex CLI tasks before adding an account";
+"ChatGPT 已重启，切换已取消" = "ChatGPT restarted. Account switching was cancelled";
+"ChatGPT 已重启，添加账号已取消" = "ChatGPT restarted. Adding the account was cancelled";
+"未找到登录数据目录，请打开 ChatGPT 并登录" = "Sign-in data folder not found. Open ChatGPT and sign in";
+"缺少账号管理组件，请安装或更新 ChatGPT 桌面端" = "Account management component missing. Install or update the ChatGPT desktop app";
+"无法启动账号服务，请更新 ChatGPT 后重试" = "Could not start the account service. Update ChatGPT and try again";
+"账号服务已退出或超时，请稍后重试" = "The account service exited or timed out. Try again later";
+"账号服务返回的数据不兼容，请更新扩展" = "The account service returned incompatible data. Update the extension";
+"账号请求失败，请检查授权、网络和 ChatGPT 版本" = "Account request failed. Check authorization, connectivity, and the ChatGPT version";
+"未获取到有效的官方登录地址" = "No valid official sign-in URL was returned";
 
 /* Claude desktop API accounts. */
 "Claude API 登录已过期，请在桌面端重新登录" = "Claude API sign-in expired. Sign in again in the desktop app";
