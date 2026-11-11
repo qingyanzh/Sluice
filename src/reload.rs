@@ -117,7 +117,11 @@ pub async fn build(cfg: Config, path: &str, strict: bool) -> Result<(Config, Rou
     build_with_dns(cfg, path, strict, true).await
 }
 
-async fn build_with_dns(mut cfg: Config, path: &str, strict: bool, install_dns: bool) -> Result<(Config, Router)> {
+async fn build_with_dns(cfg: Config, path: &str, strict: bool, install_dns: bool) -> Result<(Config, Router)> {
+    crate::resource_cache::with_profile(path, crate::resource_cache::transaction(Box::pin(build_inner(cfg, path, strict, install_dns)))).await
+}
+
+async fn build_inner(mut cfg: Config, path: &str, strict: bool, install_dns: bool) -> Result<(Config, Router)> {
     for map in &mut cfg.rewrites.local { map.load(config_dir(path)).await?; }
     subscription::expand(&mut cfg, config_dir(path), strict).await?;
     for (_, proxy) in &mut cfg.proxies {
@@ -265,16 +269,16 @@ const STARTUP_RETRY_DELAYS: [Duration; 5] = [
 ];
 
 /// Starts the router's background work (health checks, rule-set refresh).
-fn activate(router: &Arc<Router>, cfg: &Config) {
+fn activate(router: &Arc<Router>, cfg: &Config, path: &str) {
     router.spawn_health_checks();
-    ruleset::spawn_refresh(router.rule_sets(), rule_set_interval(cfg));
+    ruleset::spawn_refresh(router.rule_sets(), rule_set_interval(cfg), path);
 }
 
 impl Reloader {
     pub fn start(router: Router, cfg: &Config, path: &str) -> Arc<Self> {
         let router = Arc::new(router);
         restore_selections(&router, path);
-        activate(&router, cfg);
+        activate(&router, cfg, path);
         let handle = Arc::new(RouterHandle(RwLock::new(router)));
         crate::dns::set_router(handle.clone());
         ruleset::set_download_router(&handle);
@@ -369,6 +373,10 @@ impl Reloader {
     }
 
     async fn refresh_startup_cache(&self, expected: Option<&RefreshStamp>) -> Result<Option<RefreshStamp>> {
+        crate::resource_cache::transaction(Box::pin(self.refresh_startup_cache_inner(expected))).await
+    }
+
+    async fn refresh_startup_cache_inner(&self, expected: Option<&RefreshStamp>) -> Result<Option<RefreshStamp>> {
         let (path, cfg, text, generation) = {
             let _one_at_a_time = self.lock.lock().await;
             if expected.is_some_and(|stamp| *stamp != self.refresh_stamp()) { return Ok(None); }
@@ -387,6 +395,7 @@ impl Reloader {
         let _one_at_a_time = self.lock.lock().await;
         if self.path() != path || *self.last.lock().unwrap() != generation || std::fs::read_to_string(&path)? != text {
             info!("startup cache refresh superseded by a newer configuration; ignoring its router");
+            crate::resource_cache::discard_pending();
             return Ok(None);
         }
         self.install(cfg, router, &path, "startup cache refresh", true)?;
@@ -415,21 +424,31 @@ impl Reloader {
     }
 
     async fn reload_from(&self, path: &str, reason: &str) -> Result<String> {
+        crate::resource_cache::transaction(Box::pin(self.reload_from_inner(path, reason))).await
+    }
+
+    async fn reload_from_inner(&self, path: &str, reason: &str) -> Result<String> {
         let cfg = read_config(path)?;
         if Fixed::of(&cfg.general) != self.fixed {
             bail!("listen or enhanced-mode settings changed; restart required");
         }
-        let (cfg, router) = build(cfg, path, false).await?;
-        self.install(cfg, router, path, reason, false)
+        let (cfg, router) = build_with_dns(cfg, path, false, false).await?;
+        self.install(cfg, router, path, reason, true)
     }
 
     fn install(&self, cfg: Config, router: Router, path: &str, reason: &str, install_dns: bool) -> Result<String> {
+        // A failed source without a cached body is not an intentional empty
+        // subscription. Never replace the live nodes/router with that result.
+        if let Some(source) = cfg.subscriptions.iter().find(|s| s.node_count == 0 && s.last_error.is_some()) {
+            bail!("subscription {:?}: {}; keeping the current config", source.group,
+                  crate::diag::redact(source.last_error.as_deref().unwrap_or("download failed")));
+        }
         let resolver = install_dns.then(|| crate::dns::Resolver::new(&cfg)).transpose()?;
         let router = Arc::new(router);
         self.carry_choices(&router, path);
         save_selections(&router, path)?;
         if let Some(resolver) = resolver { crate::dns::install(resolver); }
-        activate(&router, &cfg);
+        activate(&router, &cfg, path);
         *self.handle.0.write().unwrap() = router;
         let mut subscriptions = cfg.subscriptions.clone();
         subscription::mark_changes(&self.subscriptions.read().unwrap(), &mut subscriptions);
@@ -501,6 +520,30 @@ impl Reloader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn failed_source_without_cache_keeps_live_router_and_explicit_empty_can_replace_it() {
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-failed-reload-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("test.conf").to_string_lossy().into_owned();
+        let source = root.join("nodes.txt");
+        std::fs::write(&source, "HK = trojan, old.example, 443, password=fixture\n").unwrap();
+        std::fs::write(&path, "[Subscription]\nAirport = policy-path=nodes.txt\n[Proxy Group]\nP = select, use=Airport\n[Rule]\nFINAL,P\n").unwrap();
+        let (cfg, router) = build(read_config(&path).unwrap(), &path, true).await.unwrap();
+        let core = Reloader::start(router, &cfg, &path);
+        let before = core.handle.current();
+        std::fs::remove_file(&source).unwrap();
+        assert!(core.reload("test failure").await.unwrap_err().to_string().contains("keeping the current config"));
+        assert!(Arc::ptr_eq(&before, &core.handle.current()));
+        assert_eq!(core.subscriptions.read().unwrap()[0].node_count, 1);
+        assert!(core.refresh_startup_cache(None).await.is_err());
+        assert!(Arc::ptr_eq(&before, &core.handle.current()));
+        std::fs::write(&source, "proxies: []\n").unwrap();
+        core.reload("explicit empty").await.unwrap();
+        assert!(!Arc::ptr_eq(&before, &core.handle.current()));
+        assert_eq!(core.subscriptions.read().unwrap()[0].node_count, 0);
+        assert!(core.subscriptions.read().unwrap()[0].last_error.is_none());
+    }
 
     #[tokio::test]
     async fn expired_cache_serves_traffic_before_background_subscription_and_rule_refresh() {
@@ -763,6 +806,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn downloaded_nodes_do_not_replace_cache_until_router_validation_succeeds() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (_root, path, cache, listener) = expired_subscription_fixture().await;
+        let original = std::fs::read(&cache).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+            let body = "New = trojan, new.example, 443, password=fixture\n";
+            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        });
+        let mut cfg = read_config(&path).unwrap();
+        cfg.groups[0].options.push("Missing".into());
+        assert!(build(cfg, &path, true).await.is_err());
+        server.await.unwrap();
+        assert_eq!(std::fs::read(&cache).unwrap(), original);
+        assert!(!cache.with_extension("meta.json").exists());
+        std::fs::remove_file(cache).unwrap();
+    }
+
+    #[tokio::test]
     async fn invalid_http_200_subscription_does_not_replace_cached_nodes_or_bytes() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (root, path, cache, listener) = expired_subscription_fixture().await;
@@ -836,7 +900,8 @@ mod tests {
         assert_eq!(core.path(), next);
         assert!(Arc::ptr_eq(&core.handle.current(), &selected));
         assert!(core.subscriptions.read().unwrap().is_empty());
-        std::fs::remove_file(cache.with_extension("meta.json")).unwrap();
+        assert!(std::fs::read_to_string(&cache).unwrap().starts_with("Old ="));
+        assert!(!cache.with_extension("meta.json").exists(), "Superseded downloads must not publish metadata either");
         std::fs::remove_file(cache).unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }

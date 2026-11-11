@@ -27,6 +27,7 @@ pub mod rewrite;
 pub mod router;
 pub mod rule;
 pub mod ruleset;
+pub mod resource_cache;
 pub mod geosite;
 pub mod salamander;
 pub mod ss;
