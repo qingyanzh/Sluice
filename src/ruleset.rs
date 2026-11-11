@@ -27,6 +27,7 @@ tokio::task_local! {
     // Only the startup build may ignore cache age. Manual updates, validation
     // and concurrent requests keep their usual fetch policy.
     static STARTUP_CACHE: std::cell::Cell<bool>;
+    static STARTUP_DEADLINE: tokio::time::Instant;
     // A cache fallback is a successful build, but still needs a short retry.
     static REFRESH_FAILED: std::cell::Cell<bool>;
 }
@@ -41,10 +42,29 @@ pub(crate) async fn with_refresh_status<T>(future: impl std::future::Future<Outp
 fn refresh_failed() { let _ = REFRESH_FAILED.try_with(|failed| failed.set(true)); }
 
 pub(crate) async fn with_startup_cache<T>(future: impl std::future::Future<Output = T>) -> (T, bool) {
-    STARTUP_CACHE.scope(std::cell::Cell::new(false), async {
-        let result = future.await;
-        (result, STARTUP_CACHE.with(|used| used.get()))
+    STARTUP_DEADLINE.scope(tokio::time::Instant::now() + Duration::from_secs(15), async {
+        STARTUP_CACHE.scope(std::cell::Cell::new(false), async {
+            let result = future.await;
+            (result, STARTUP_CACHE.with(|used| used.get()))
+        }).await
     }).await
+}
+
+// One shared budget covers all cold downloads, including redirects and retries.
+// Once exhausted, subsequent sources defer immediately so the API can become ready.
+async fn startup_download<T>(future: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    let result = if let Ok(deadline) = STARTUP_DEADLINE.try_with(|deadline| *deadline) {
+        if tokio::time::Instant::now() >= deadline {
+            Err(anyhow!("startup download budget exhausted; refresh deferred until readiness"))
+        } else {
+            tokio::time::timeout_at(deadline, future).await
+                .context("startup download budget exhausted; refresh deferred until readiness").and_then(|result| result)
+        }
+    } else {
+        return future.await;
+    };
+    if result.is_err() { let _ = STARTUP_CACHE.try_with(|used| used.set(true)); }
+    result
 }
 
 fn startup_cache_enabled() -> bool { STARTUP_CACHE.try_with(|_| ()).is_ok() }
@@ -301,11 +321,11 @@ async fn fetch_cached_validated(source: &str, max_age: Duration, user_agent: Opt
             }
         }
     }
-    let downloaded = async {
+    let downloaded = startup_download(async {
         let result = http_get(source, user_agent).await?;
         validate(&result.text).context("downloaded resource is invalid")?;
         Ok::<_, anyhow::Error>(result)
-    }.await;
+    }).await;
     if downloaded.is_err() { refresh_failed(); }
     match downloaded {
         Ok(result) => {
@@ -361,11 +381,11 @@ async fn fetch_binary_cached<T>(source: &str, max_age: Duration, cache: &Path, p
             return Ok(data);
         }
     }
-    let downloaded = async {
+    let downloaded = startup_download(async {
         let result = http_get_bytes(source, None).await?;
         let data = parse(&result.bytes)?;
         Ok::<_, anyhow::Error>((result.bytes, data))
-    }.await;
+    }).await;
     if downloaded.is_err() { refresh_failed(); }
     match downloaded {
         Ok((bytes, data)) => {
@@ -602,6 +622,51 @@ mod tests {
     use std::io::Write;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn startup_download_budget_is_shared_and_failures_schedule_refresh() {
+        use std::cell::Cell;
+        let polled = Cell::new(false);
+        let ((), refresh) = with_startup_cache(async {
+            STARTUP_DEADLINE.scope(tokio::time::Instant::now() + Duration::from_millis(40), async {
+                let result = startup_download(std::future::pending::<Result<()>>()).await;
+                assert!(result.unwrap_err().to_string().contains("startup download budget"));
+                // Every later source skips network work, rather than getting a new timeout.
+                let result = startup_download(async { polled.set(true); Ok(()) }).await;
+                assert!(result.is_err());
+            }).await;
+        }).await;
+        assert!(refresh);
+        assert!(!polled.get());
+        assert_eq!(startup_download(async { Ok(42) }).await.unwrap(), 42);
+        let (_, refresh) = with_startup_cache(startup_download(async { Err::<(), _>(anyhow!("offline")) })).await;
+        assert!(refresh, "Cold download errors also need the post-readiness retry");
+    }
+
+    #[tokio::test]
+    async fn cold_text_and_binary_fetches_defer_and_still_allow_cached_resources() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (_socket, _) = listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let cache = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-budget-{}.txt", rand::random::<u64>())));
+        let ((), refresh) = with_startup_cache(async {
+            STARTUP_DEADLINE.scope(tokio::time::Instant::now() + Duration::from_millis(60), async {
+                assert!(fetch_cached(&url, Duration::ZERO, None, &cache).await.is_err());
+                assert!(!cache.exists(), "Timed-out downloads must not create a cache");
+                assert!(fetch_binary_cached(&url, Duration::ZERO, &cache, |_| Ok(())).await.is_err());
+                // Budget exhaustion must not stop later resources using existing caches.
+                std::fs::write(&cache, "cached").unwrap();
+                assert_eq!(fetch_cached(&url, Duration::ZERO, None, &cache).await.unwrap().text, "cached");
+                assert_eq!(fetch_binary_cached(&url, Duration::ZERO, &cache, |b| Ok(b.to_vec())).await.unwrap(), b"cached");
+            }).await;
+        }).await;
+        server.abort();
+        assert!(refresh);
+    }
+
 
     /// Each fixture runs exclusively on loopback, with no DNS or external requests.
     async fn mock_http(responses: Vec<Vec<u8>>) -> (String, tokio::task::JoinHandle<Vec<String>>) {

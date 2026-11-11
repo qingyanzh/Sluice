@@ -11,6 +11,8 @@ cargo build --release
 ./target/release/sluice run examples/sluice.conf
 ```
 
+CLI commands exit quietly when their output pipe closes, without generating a crash report.
+
 Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253` (SOCKS5).
 
 ## Current features
@@ -33,6 +35,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 - `GET /v1/connections` lists recent routing decisions (with `process` when a PROCESS-NAME rule looked it up); `/v1/route` accepts `process=`, `src=` and `proto=`
 - `GET /v1/connections/active` lists live TCP connections and routed UDP/QUIC flows, including per-flow bytes and rates; closing a flow through the API ends it.
 - Rule sets: `RULE-SET,<url|file>,Policy` (text rule lists) and `DOMAIN-SET,<url|file>,Policy` (domain lists, `.example.com` = with subdomains; YAML `payload:` lists also accepted). Remote lists are cached in `~/Library/Caches/Sluice` and refreshed every `rule-set-update-interval` seconds (default 86400).
+- Startup uses valid cached remote resources immediately. Subscription download failures include a redacted cause in logs, even before the API is ready. Cold downloads share a 15-second budget; unfinished resources refresh after API readiness through the active route. Until loaded, missing rules are inactive and empty proxy groups reject traffic.
 - Subscriptions: `Group = select, policy-path=<url|file>, policy-regex-filter=<regex>, update-interval=86400` imports supported share links (including `anytls://`), INI proxy lines, or YAML (`proxies:`). Unsupported entries are skipped and reported; Vision and Hysteria2 port hopping are supported when their parameters are valid. Groups sharing a URL share its nodes.
 - Independent subscription sources: `[Subscription]` entries such as `Airport = policy-path="https://example.com/sub"`. Groups can flatten multiple sources with `use=Airport-A|Airport-B`, optionally filter dynamic nodes with `node-filter="HK|JP"`, or pin individual nodes by source-scoped references such as `@Airport-A/HK`. `sluice nodes <config>` lists references without credentials. Existing `policy-path` groups remain supported and can also be used as sources. Removed pinned nodes are skipped; empty groups reject traffic.
 - Subscriptions import nodes plus usage and expiry (`subscription-userinfo`) only. Groups are written by the user and may mix nodes from any source. `import-groups=true` on a source still imports its INI `[Proxy Group]` / YAML `proxy-groups` under source-scoped names, for older profiles. Each update records added and removed nodes (`change` in `GET /v1/subscriptions`); `POST /v1/subscriptions/update` downloads every source now, and the app notifies on changes. Adding a node source leaves the profile's rules, listeners and DNS intact. `sluice catalog <config>` inspects nodes/groups with no listeners, and `sluice probe <config> <node> [url]` measures one outbound without starting proxy/TUN services. Profile switches restore the target profile's own saved choices rather than carrying choices between identically named groups.
@@ -90,6 +93,8 @@ matching for real-IP destinations; unmatched flows retain their original bytes.
 ECH-hidden SNI and native QUIC v2 termination remain outside this support.
 
 ## macOS app
+
+The macOS diagnostics export shows the saved file with a Finder shortcut and a dismiss button; dismissing the notice keeps the ZIP file.
 
 Profile switches allow up to 120 seconds for subscriptions and rule sets to load. Diagnostic bundles also include the redacted Helper core log, which lives outside the user log directory.
 
