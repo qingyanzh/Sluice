@@ -98,6 +98,8 @@ final class MaintenanceSettingsTests: XCTestCase {
         await fulfillment(of: [started], timeout: 2)
         XCTAssertEqual(exporter.state, .exporting)
         XCTAssertTrue(exporter.state.isExporting)
+        exporter.dismiss()
+        XCTAssertEqual(exporter.state, .exporting, "Dismissing feedback must not hide an in-flight export")
         await exporter.export(api: nil, binary: nil, configPath: "")
         XCTAssertEqual(calls, 1)
         let file = URL(fileURLWithPath: "/tmp/diagnostics.zip")
@@ -105,6 +107,8 @@ final class MaintenanceSettingsTests: XCTestCase {
         await task.value
         XCTAssertEqual(exporter.state, .exported(file))
         XCTAssertFalse(exporter.state.isExporting)
+        exporter.dismiss()
+        XCTAssertEqual(exporter.state, .idle)
     }
 }
 
@@ -158,27 +162,37 @@ extension MaintenanceSettingsTests {
         defaults.set(config.path, forKey: "configPath")
         defer { defaults.removePersistentDomain(forName: suite) }
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
+        let file = root.appendingPathComponent("Sluice-diag-2026-11-11T11-20-25Z-282595.zip")
+        try Data("diagnostics".utf8).write(to: file)
+        let exporter = DiagnosticsExporter(present: { $0 }, write: { _, _, _, _ in file })
+        await exporter.export(api: nil, binary: nil, configPath: config.path)
         let content = VStack(spacing: DS.sectionGap) {
             SettingsGroup(title: "网络接管") { HelperSettingsCard() }
             SettingsGroup(title: "通用") { UpdateSettingsCard() }
+            SettingsGroup(title: "诊断") { DiagnosticsSettingsCard(exporter: exporter) }
         }.environmentObject(core).padding(DS.gutter).background(DS.page)
         let controller = NSHostingController(rootView: content)
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 620, height: 740), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
         panel.isReleasedWhenClosed = false
         defer { panel.close() }
         panel.contentView = controller.view
+        panel.orderFront(nil)
         for width: CGFloat in [620, 1200] {
             panel.setContentSize(NSSize(width: width, height: 740))
             controller.view.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(60))
             controller.view.layoutSubtreeIfNeeded()
-            XCTAssertLessThanOrEqual(controller.view.fittingSize.width, width)
-            XCTAssertLessThanOrEqual(controller.view.fittingSize.height, 740)
+            let fitted = controller.sizeThatFits(in: NSSize(width: width, height: 740))
+            XCTAssertLessThanOrEqual(fitted.width, width)
+            XCTAssertLessThanOrEqual(fitted.height, 740)
             if let directory = ProcessInfo.processInfo.environment["SLUICE_UI_PREVIEW_DIRECTORY"],
                let image = controller.view.bitmapImageRepForCachingDisplay(in: controller.view.bounds) {
                 controller.view.cacheDisplay(in: controller.view.bounds, to: image)
                 try image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appendingPathComponent("maintenance-\(Int(width)).png"))
             }
         }
+        exporter.dismiss()
+        XCTAssertEqual(exporter.state, .idle)
+        XCTAssertEqual(try Data(contentsOf: file), Data("diagnostics".utf8))
     }
 }

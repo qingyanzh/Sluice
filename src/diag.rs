@@ -163,6 +163,13 @@ pub fn set_crash_config(path: &str) {
     *CRASH_CONFIG.get_or_init(Default::default).lock().unwrap() = Some(path.to_string());
 }
 
+fn is_closed_output(payload: &(dyn std::any::Any + Send)) -> bool {
+    let message = payload.downcast_ref::<String>().map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied()).unwrap_or_default();
+    (message.starts_with("failed printing to stdout:") || message.starts_with("failed printing to stderr:"))
+        && message.contains("Broken pipe (os error 32)")
+}
+
 /// Chains a hook that writes `crashes/crash-<time>.txt` before the default panic output.
 pub fn install_panic_hook() {
     let default = std::panic::take_hook();
@@ -172,7 +179,7 @@ pub fn install_panic_hook() {
         // cancelled or superseded the request). A closed output pipe is a normal end,
         // not a crash: exit quietly — no report, and no second panic from this hook's
         // own stderr write that would otherwise abort the process (the SIGABRT dumps).
-        if msg.starts_with("failed printing to stdout") || msg.starts_with("failed printing to stderr") {
+        if is_closed_output(info.payload()) {
             std::process::exit(0);
         }
         let config = CRASH_CONFIG.get().and_then(|m| m.lock().ok()?.clone());
@@ -573,6 +580,16 @@ fn zip(root: &Path, out: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closed_output_uses_panic_payload_and_preserves_other_failures() {
+        let message = "failed printing to stdout: Broken pipe (os error 32)".to_string();
+        assert!(is_closed_output(&message));
+        assert!(is_closed_output(&"failed printing to stderr: Broken pipe (os error 32)"));
+        assert!(!is_closed_output(&"failed printing to stdout: No space left on device (os error 28)"));
+        assert!(!is_closed_output(&"unexpected failure: Broken pipe (os error 32)"));
+        assert!(!is_closed_output(&42));
+    }
 
     const UUID: &str = "b831381d-6324-4d53-ad4f-8cda48b30811";
 

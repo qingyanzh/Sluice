@@ -657,7 +657,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
                 Ok(result) => (result.text, result.metadata, result.last_error),
                 Err(e) if strict => return Err(e.context(format!("subscription for group {:?}", cfg.groups[gi].name))),
                 Err(e) => {
-                    warn!("subscription for group {:?}: {e:#}", cfg.groups[gi].name);
+                    warn!("{}", subscription_failure(&cfg.groups[gi].name, &format!("{e:#}")));
                     (String::new(), Default::default(), Some(format!("{e:#}")))
                 }
             };
@@ -701,7 +701,11 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         let (text, metadata, last_error) = match result {
             Ok(r) => (r.text, r.metadata, r.last_error),
             Err(e) if strict => return Err(e.context(format!("subscription {:?}", provider.name))),
-            Err(e) => (String::new(), Default::default(), Some(format!("{e:#}"))),
+            Err(e) => {
+                let error = format!("{e:#}");
+                warn!("{}", subscription_failure(&provider.name, &error));
+                (String::new(), Default::default(), Some(error))
+            }
         };
         let (mut nodes, skipped, notices) = parse_with_metadata(&text, &provider.path);
         resolve_source_paths(&mut nodes, &provider.path, base)?;
@@ -742,6 +746,10 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn subscription_failure(name: &str, error: &str) -> String {
+    crate::diag::redact(&format!("subscription {name:?}: download failed: {error}"))
 }
 
 fn expansion_summary(group: &str, count: usize, source: &str, note: &str) -> String {
@@ -1061,6 +1069,13 @@ mod tests {
     fn expansion_log_redacts_subscription_secrets() {
         let message = expansion_summary("Subscription", 30,
             "https://user:secret@host/api/v1/client/subscribe?token=private-token&format=yaml", "");
+        let failure = subscription_failure("Subscription",
+            "download https://user:secret@host/api/v1/client/subscribe?token=private-token&format=yaml: TLS handshake timed out");
+        assert!(failure.contains("subscription \"Subscription\": download failed:"));
+        assert!(failure.contains("TLS handshake timed out"));
+        for secret in ["user", "secret", "private-token", "format=yaml"] {
+            assert!(!failure.contains(secret), "{failure}");
+        }
         assert!(message.starts_with("group Subscription: 30 nodes from https://"));
         assert!(message.contains("/api/v1/client/subscribe?[REDACTED]"));
         for secret in ["user", "secret", "private-token", "format=yaml"] {

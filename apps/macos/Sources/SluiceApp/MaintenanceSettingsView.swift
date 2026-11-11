@@ -85,7 +85,11 @@ struct HelperSettingsCard: View {
 
 struct DiagnosticsSettingsCard: View {
     @EnvironmentObject private var core: Core
-    @ObservedObject private var exporter = DiagnosticsExporter.shared
+    @ObservedObject private var exporter: DiagnosticsExporter
+
+    init(exporter: DiagnosticsExporter? = nil) {
+        self.exporter = exporter ?? .shared
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -104,10 +108,23 @@ struct DiagnosticsSettingsCard: View {
                 }
                 .accessibilityElement(children: .combine)
             case .exported(let file):
-                Divider()
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 20) { fileLabel(file); Spacer(minLength: 8); revealButton(file) }
-                    VStack(alignment: .leading, spacing: 20) { fileLabel(file); revealButton(file) }
+                VStack(spacing: 12) {
+                    Divider().padding(.leading, 44)
+                    HStack(alignment: .top, spacing: 12) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 16) { fileLabel(file); Spacer(minLength: 8); revealButton(file) }
+                            VStack(alignment: .leading, spacing: 12) {
+                                fileLabel(file)
+                                revealButton(file).frame(maxWidth: .infinity, alignment: .trailing)
+                            }
+                        }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        Button(action: exporter.dismiss) {
+                            Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(DS.ink3).frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).help("关闭提示").accessibilityLabel("关闭提示")
+                    }
                 }
             case .failed(let message):
                 Label {
@@ -123,6 +140,7 @@ struct DiagnosticsSettingsCard: View {
             }.padding(.horizontal, DS.cardPadding)
         }
         .padding(.bottom, exporter.state == .idle ? 0 : 16)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 
     private var exportButton: some View {
@@ -137,13 +155,14 @@ struct DiagnosticsSettingsCard: View {
     }
 
     private func fileLabel(_ file: URL) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok)
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok).frame(width: 30).padding(.top, 2)
             VStack(alignment: .leading, spacing: 4) {
-                Text("已导出 · \(file.lastPathComponent)").font(DS.label).lineLimit(2).textSelection(.enabled)
+                Text("已导出 · \(file.lastPathComponent)").font(DS.label).lineLimit(2).truncationMode(.middle).textSelection(.enabled).help(file.lastPathComponent)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(file.deletingLastPathComponent().path).font(DS.caption).foregroundStyle(DS.ink3)
                     .lineLimit(1).truncationMode(.middle).help(file.path)
-            }
+            }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
     }
 

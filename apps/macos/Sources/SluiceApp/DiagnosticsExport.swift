@@ -28,6 +28,11 @@ final class DiagnosticsExporter: ObservableObject {
         self.present = present
     }
 
+    func dismiss() {
+        guard !state.isExporting else { return }
+        state = .idle
+    }
+
     func export(api: APIClient?, binary: URL?, configPath: String) async {
         guard !state.isExporting else { return }
         state = .exporting
