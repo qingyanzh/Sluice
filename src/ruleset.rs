@@ -75,11 +75,7 @@ fn used_startup_cache(source: &str) {
 }
 
 fn write_cache(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() { std::fs::create_dir_all(parent)?; }
-    let temporary = path.with_extension(format!("{}.tmp", rand::random::<u64>()));
-    let result = std::fs::write(&temporary, bytes).and_then(|_| std::fs::rename(&temporary, path));
-    if result.is_err() { let _ = std::fs::remove_file(temporary); }
-    result
+    crate::resource_cache::write(path, bytes)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -223,10 +219,7 @@ impl RuleSet {
     }
 }
 
-fn cache_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    home.join("Library/Caches/Sluice")
-}
+fn cache_dir() -> PathBuf { crate::resource_cache::directory() }
 
 /// Response metadata is cached alongside the subscription body. Times are Unix seconds.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
@@ -276,10 +269,7 @@ pub(crate) fn cache_path(source: &str, user_agent: Option<&str>) -> PathBuf {
     cache_dir().join(format!("{}.txt", &hex::encode(hash.finalize())[..24]))
 }
 
-fn age(path: &Path) -> Option<Duration> {
-    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    SystemTime::now().duration_since(modified).ok()
-}
+fn age(path: &Path) -> Option<Duration> { crate::resource_cache::age(path) }
 
 /// Reads a file or HTTP(S) source, with a disk cache and stale fallback on errors.
 pub async fn fetch(source: &str, base: &Path, max_age: Duration, user_agent: Option<&str>) -> Result<FetchResult> {
@@ -308,18 +298,24 @@ async fn fetch_cached(source: &str, max_age: Duration, user_agent: Option<&str>,
 }
 
 async fn fetch_cached_validated(source: &str, max_age: Duration, user_agent: Option<&str>, cache: &Path, validate: impl Fn(&str) -> Result<()>) -> Result<FetchResult> {
-    let sidecar = cache.with_extension("meta.json");
-    let cached_metadata = || {
-        std::fs::read(&sidecar).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
-    };
-    let fresh = age(cache).is_some_and(|a| a < max_age);
-    if fresh || startup_cache_enabled() {
-        if let Ok(text) = std::fs::read_to_string(cache) {
-            if validate(&text).is_ok() {
-                if !fresh { used_startup_cache(source); }
-                return Ok(FetchResult { text, from: if fresh { "cache" } else { "startup cache" }, metadata: cached_metadata(), last_error: None });
-            }
+    let cached = crate::resource_cache::candidates(cache).into_iter().find_map(|path| {
+        let bytes = crate::resource_cache::read(&path).ok()?;
+        let text = String::from_utf8(bytes).ok()?;
+        validate(&text).ok()?;
+        let metadata = crate::resource_cache::read(&path.with_extension("meta.json")).ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        let fresh = age(&path).is_some_and(|age| age < max_age);
+        if path != cache || crate::resource_cache::needs_owner_repair(&path) {
+            let modified = std::fs::metadata(&path).ok().and_then(|meta| meta.modified().ok());
+            let _ = crate::resource_cache::write_dated(cache, text.as_bytes(), modified);
+            if let Ok(bytes) = serde_json::to_vec(&metadata) { let _ = crate::resource_cache::write_dated(&cache.with_extension("meta.json"), &bytes, modified); }
         }
+        Some((FetchResult { text, from: "cache", metadata, last_error: None }, fresh))
+    });
+    if cached.as_ref().is_some_and(|(_, fresh)| *fresh || startup_cache_enabled()) {
+        let (mut result, fresh) = cached.unwrap();
+        if !fresh { used_startup_cache(source); result.from = "startup cache"; }
+        return Ok(result);
     }
     let downloaded = startup_download(async {
         let result = http_get(source, user_agent).await?;
@@ -329,22 +325,22 @@ async fn fetch_cached_validated(source: &str, max_age: Duration, user_agent: Opt
     if downloaded.is_err() { refresh_failed(); }
     match downloaded {
         Ok(result) => {
-            let write_cache = || -> Result<()> {
+            let save = || -> Result<()> {
                 write_cache(cache, result.text.as_bytes())?;
-                write_cache(&sidecar, &serde_json::to_vec(&result.metadata)?)?;
+                write_cache(&cache.with_extension("meta.json"), &serde_json::to_vec(&result.metadata)?)?;
                 Ok(())
             };
-            if let Err(e) = write_cache() {
-                warn!("{source}: cannot write cache: {e:#}");
-            }
+            if let Err(e) = save() { warn!("{source}: cannot write cache: {e:#}"); }
             Ok(result)
         }
-        Err(e) => match std::fs::read_to_string(cache).map_err(anyhow::Error::from).and_then(|text| { validate(&text)?; Ok(text) }) {
-            Ok(text) => {
+        Err(e) => match cached {
+            Some((mut result, _)) => {
                 warn!("{source}: download failed ({e:#}); using stale cache");
-                Ok(FetchResult { text, from: "stale cache", metadata: cached_metadata(), last_error: Some(format!("{e:#}")) })
+                result.from = "stale cache";
+                result.last_error = Some(format!("{e:#}"));
+                Ok(result)
             }
-            Err(_) => Err(e.context(format!("download {source}"))),
+            None => Err(e.context(format!("download {source}"))),
         },
     }
 }
@@ -352,6 +348,8 @@ async fn fetch_cached_validated(source: &str, max_age: Duration, user_agent: Opt
 /// Binary databases must never pass through the text subscription decoder.
 /// The separate extension keeps existing text caches compatible.
 fn read_binary(path: &Path) -> Result<Vec<u8>> {
+    // Explicit local assets retain normal file semantics, including user symlinks.
+    // Cache entries below use the stricter no-follow reader instead.
     if std::fs::metadata(path)?.len() > MAX_BODY as u64 { bail!("geosite database too large"); }
     Ok(std::fs::read(path)?)
 }
@@ -374,12 +372,20 @@ pub async fn fetch_bytes(source: &str, base: &Path, max_age: Duration, max_size:
 }
 
 async fn fetch_binary_cached<T>(source: &str, max_age: Duration, cache: &Path, parse: impl Fn(&[u8]) -> Result<T>) -> Result<T> {
-    let fresh = age(cache).is_some_and(|a| a < max_age);
-    if fresh || startup_cache_enabled() {
-        if let Ok(data) = read_binary(cache).and_then(|bytes| parse(&bytes)) {
-            if !fresh { used_startup_cache(source); }
-            return Ok(data);
+    let cached = crate::resource_cache::candidates(cache).into_iter().find_map(|path| {
+        let bytes = crate::resource_cache::read(&path).ok()?;
+        let data = parse(&bytes).ok()?;
+        let fresh = age(&path).is_some_and(|age| age < max_age);
+        if path != cache || crate::resource_cache::needs_owner_repair(&path) {
+            let modified = std::fs::metadata(&path).ok().and_then(|meta| meta.modified().ok());
+            let _ = crate::resource_cache::write_dated(cache, &bytes, modified);
         }
+        Some((data, fresh))
+    });
+    if cached.as_ref().is_some_and(|(_, fresh)| *fresh || startup_cache_enabled()) {
+        let (data, fresh) = cached.unwrap();
+        if !fresh { used_startup_cache(source); }
+        return Ok(data);
     }
     let downloaded = startup_download(async {
         let result = http_get_bytes(source, None).await?;
@@ -392,12 +398,12 @@ async fn fetch_binary_cached<T>(source: &str, max_age: Duration, cache: &Path, p
             if let Err(e) = write_cache(cache, &bytes) { warn!("{source}: cannot write binary cache: {e:#}"); }
             Ok(data)
         }
-        Err(e) => match read_binary(cache).and_then(|bytes| parse(&bytes)) {
-            Ok(data) => {
+        Err(e) => match cached {
+            Some((data, _)) => {
                 warn!("{source}: download failed ({e:#}); using stale database cache");
                 Ok(data)
             }
-            Err(_) => Err(e.context(format!("download {source}"))),
+            None => Err(e.context(format!("download {source}"))),
         },
     }
 }
@@ -423,7 +429,8 @@ pub async fn load(set: &RuleSet, base: &Path, max_age: Duration) -> Result<usize
 
 /// Re-downloads remote sets every `interval`.
 /// Stops once the sets are dropped (their router was replaced by a reload).
-pub fn spawn_refresh(sets: Vec<Arc<RuleSet>>, interval: Duration) {
+pub fn spawn_refresh(sets: Vec<Arc<RuleSet>>, interval: Duration, path: &str) {
+    let path = path.to_string();
     let remote: Vec<std::sync::Weak<RuleSet>> = sets.iter().filter(|s| s.is_remote()).map(Arc::downgrade).collect();
     if remote.is_empty() {
         return;
@@ -439,7 +446,8 @@ pub fn spawn_refresh(sets: Vec<Arc<RuleSet>>, interval: Duration) {
                 // max_age zero forces a download; the cache is still the fallback.
                 // Categories share one binary database; download it once per cycle.
                 let max_age = if s.geosite_tag.is_some() { Duration::from_secs(60) } else { Duration::ZERO };
-                if let Err(e) = load(s, Path::new("."), max_age).await {
+                if let Err(e) = crate::resource_cache::with_profile(&path,
+                    crate::resource_cache::transaction(load(s, Path::new("."), max_age))).await {
                     warn!("{e:#}");
                 }
             }

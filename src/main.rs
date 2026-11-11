@@ -193,18 +193,19 @@ async fn run() -> Result<()> {
         ["nodes", path] => {
             let mut cfg = read_config(path)?;
             let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
-            subscription::expand(&mut cfg, base, true).await?;
+            sluice::resource_cache::with_profile(path,
+                sluice::resource_cache::transaction(subscription::expand(&mut cfg, base, true))).await?;
             println!("{}", serde_json::to_string(&cfg.subscription_nodes)?);
         }
         ["import-profile", source, base, names @ ..] if names.len() <= 1 => {
             let base_text = std::fs::read_to_string(base)?;
             let parent = std::path::Path::new(base).parent().unwrap_or(std::path::Path::new("."));
-            let result = ruleset::fetch_validated(source, parent, std::time::Duration::ZERO, None, |body| {
+            let result = sluice::resource_cache::with_profile(base, ruleset::fetch_validated(source, parent, std::time::Duration::ZERO, None, |body| {
                 match names.first() {
                     Some(name) => profile_import::convert_named(body, source, &base_text, name).map(|_| ()),
                     None => profile_import::convert(body, source, &base_text).map(|_| ()),
                 }
-            }).await?;
+            })).await?;
             let converted = match names.first() {
                 Some(name) => profile_import::convert_named(&result.text, source, &base_text, name)?,
                 None => profile_import::convert(&result.text, source, &base_text)?,
@@ -212,10 +213,13 @@ async fn run() -> Result<()> {
             print!("{converted}");
         }
         ["catalog", path, rest @ ..] if rest.is_empty() || rest == ["--refresh"] => {
-            let mut cfg = config::Config::parse(&std::fs::read_to_string(path)?)?;
-            let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
-            subscription::with_refresh(rest == ["--refresh"], subscription::expand(&mut cfg, base, false)).await?;
-            let router = router::Router::new(&cfg)?;
+            let (cfg, router) = sluice::resource_cache::with_profile(path, sluice::resource_cache::transaction(async {
+                let mut cfg = config::Config::parse(&std::fs::read_to_string(path)?)?;
+                let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
+                subscription::with_refresh(rest == ["--refresh"], subscription::expand(&mut cfg, base, false)).await?;
+                let router = router::Router::new(&cfg)?;
+                Ok((cfg, router))
+            })).await?;
             reload::restore_selections(&router, path);
             router.refresh_network_environment().await;
             let groups: Vec<_> = router.groups().into_iter().map(|g| serde_json::json!({

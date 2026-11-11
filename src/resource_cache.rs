@@ -1,0 +1,253 @@
+//! Shared, owner-scoped resource caches. Privileged and ordinary cores use the
+//! profile owner's cache; cache replacement is deferred until a build succeeds.
+use std::{cell::RefCell, ffi::{CStr, CString}, fs::{File, OpenOptions}, io::{self, Read, Write}, os::{fd::{AsRawFd, FromRawFd}, unix::fs::{MetadataExt, OpenOptionsExt}}, path::{Path, PathBuf}};
+use anyhow::{Context, Result};
+
+#[derive(Clone)]
+struct Owner { uid: u32, directory: PathBuf }
+struct Pending { path: PathBuf, bytes: Vec<u8>, uid: u32, modified: Option<std::time::SystemTime> }
+tokio::task_local! {
+    static OWNER: Owner;
+    static WRITES: RefCell<Vec<Pending>>;
+}
+
+fn home(uid: u32) -> io::Result<PathBuf> {
+    let mut user = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut found = std::ptr::null_mut();
+    let mut buffer = vec![0u8; 16384];
+    loop {
+        let code = unsafe { libc::getpwuid_r(uid, user.as_mut_ptr(), buffer.as_mut_ptr().cast(), buffer.len(), &mut found) };
+        if code == libc::ERANGE && buffer.len() < 1024 * 1024 { buffer.resize(buffer.len() * 2, 0); continue; }
+        if code != 0 { return Err(io::Error::from_raw_os_error(code)); }
+        if found.is_null() { return Err(io::Error::new(io::ErrorKind::NotFound, "profile owner has no home directory")); }
+        let user = unsafe { user.assume_init() };
+        return Ok(PathBuf::from(unsafe { CStr::from_ptr(user.pw_dir) }.to_string_lossy().into_owned()));
+    }
+}
+
+pub async fn with_profile<T>(path: &str, future: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    let uid = std::fs::metadata(path).with_context(|| format!("read profile owner {path}"))?.uid();
+    let directory = home(uid)?.join("Library/Caches/Sluice");
+    OWNER.scope(Owner { uid, directory }, future).await
+}
+
+pub fn directory() -> PathBuf {
+    OWNER.try_with(|owner| owner.directory.clone()).unwrap_or_else(|_| legacy_directory())
+}
+
+fn legacy_directory() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Library/Caches/Sluice")
+}
+
+/// Old privileged builds may have a separate cache. It remains a read-only
+/// fallback; all new writes go to the profile owner's shared cache.
+pub fn candidates(path: &Path) -> Vec<PathBuf> {
+    let mut paths = vec![path.to_path_buf()];
+    if unsafe { libc::geteuid() } == 0 && OWNER.try_with(|owner| owner.uid != 0).unwrap_or(false) {
+        if let Some(name) = path.file_name() {
+            let old = legacy_directory().join(name);
+            if old != path { paths.push(old); }
+        }
+    }
+    paths
+}
+
+pub async fn transaction<T>(future: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    if WRITES.try_with(|_| ()).is_ok() { return future.await; }
+    WRITES.scope(RefCell::new(Vec::new()), async {
+        let value = future.await?;
+        let writes = WRITES.with(|writes| writes.take());
+        for write in writes {
+            if let Err(error) = atomic_write(&write.path, &write.bytes, write.uid, write.modified) {
+                log::warn!("cannot persist resource cache: {error}; previous cache retained");
+            }
+        }
+        Ok(value)
+    }).await
+}
+
+pub fn needs_owner_repair(path: &Path) -> bool {
+    (unsafe { libc::geteuid() }) == 0 && OWNER.try_with(|owner| owner.uid != 0 && path.parent() == Some(owner.directory.as_path())
+        && std::fs::metadata(path).is_ok_and(|meta| meta.uid() == 0)).unwrap_or(false)
+}
+
+pub fn discard_pending() { let _ = WRITES.try_with(|writes| writes.borrow_mut().clear()); }
+
+pub fn read(path: &Path) -> io::Result<Vec<u8>> {
+    if let Some(bytes) = WRITES.try_with(|writes| writes.borrow().iter().rev().find(|w| w.path == path).map(|w| w.bytes.clone())).ok().flatten() {
+        return Ok(bytes);
+    }
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > 32 << 20 { return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid cache file")); }
+    let mut bytes = Vec::new();
+    file.take((32 << 20) + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > 32 << 20 { return Err(io::Error::new(io::ErrorKind::InvalidData, "cache file too large")); }
+    Ok(bytes)
+}
+
+pub fn age(path: &Path) -> Option<std::time::Duration> {
+    if let Some(modified) = WRITES.try_with(|writes| writes.borrow().iter().rev().find(|w| w.path == path).map(|w| w.modified)).ok().flatten() {
+        return modified.map(|time| time.elapsed().ok()).unwrap_or(Some(std::time::Duration::ZERO));
+    }
+    std::fs::metadata(path).ok()?.modified().ok()?.elapsed().ok()
+}
+
+pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> { write_dated(path, bytes, None) }
+
+pub fn write_dated(path: &Path, bytes: &[u8], modified: Option<std::time::SystemTime>) -> io::Result<()> {
+    let uid = OWNER.try_with(|owner| owner.uid).unwrap_or_else(|_| unsafe { libc::geteuid() });
+    if WRITES.try_with(|writes| writes.borrow_mut().push(Pending { path: path.into(), bytes: bytes.to_vec(), uid, modified })).is_ok() { return Ok(()); }
+    atomic_write(path, bytes, uid, modified)
+}
+
+fn atomic_write(path: &Path, bytes: &[u8], uid: u32, modified: Option<std::time::SystemTime>) -> io::Result<()> {
+    let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing cache directory"))?;
+    let privileged = unsafe { libc::geteuid() } == 0 && uid != 0;
+    // Create privileged cache directories relative to an already-open, user-owned
+    // parent. A user must not redirect a root mkdir/chown through a parent symlink.
+    let directory = if privileged {
+        let base = parent.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing cache parent"))?;
+        let base = OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(base)?;
+        if base.metadata()?.uid() != uid { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "cache parent belongs to another user")); }
+        let name = CString::new(parent.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing cache directory name"))?.as_encoded_bytes())?;
+        let created = unsafe { libc::mkdirat(base.as_raw_fd(), name.as_ptr(), 0o700) } == 0;
+        if !created && io::Error::last_os_error().kind() != io::ErrorKind::AlreadyExists { return Err(io::Error::last_os_error()); }
+        let fd = unsafe { libc::openat(base.as_raw_fd(), name.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW) };
+        if fd < 0 { return Err(io::Error::last_os_error()); }
+        let directory = unsafe { File::from_raw_fd(fd) };
+        if (created || directory.metadata()?.uid() == 0) && unsafe { libc::fchown(fd, uid, !0) } != 0 { return Err(io::Error::last_os_error()); }
+        directory
+    } else {
+        std::fs::create_dir_all(parent)?;
+        OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(parent)?
+    };
+    // Pin the directory descriptor. Neither temporary writes nor rename may
+    // follow a planted file/directory symlink, and root must leave user-owned files.
+    if directory.metadata()?.uid() != uid { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "cache directory belongs to another user")); }
+    let name = CString::new(path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing cache name"))?.as_encoded_bytes())?;
+    let temporary = CString::new(format!(".sluice-cache-{:016x}.tmp", rand::random::<u64>())).unwrap();
+    let fd = unsafe { libc::openat(directory.as_raw_fd(), temporary.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW, 0o600) };
+    if fd < 0 { return Err(io::Error::last_os_error()); }
+    let mut file = unsafe { File::from_raw_fd(fd) };
+    let result = (|| {
+        if privileged && unsafe { libc::fchown(fd, uid, !0) } != 0 { return Err(io::Error::last_os_error()); }
+        file.write_all(bytes)?;
+        if let Some(modified) = modified { file.set_modified(modified)?; }
+        file.sync_all()?;
+        if unsafe { libc::renameat(directory.as_raw_fd(), temporary.as_ptr(), directory.as_raw_fd(), name.as_ptr()) } != 0 { return Err(io::Error::last_os_error()); }
+        Ok(())
+    })();
+    if result.is_err() { unsafe { libc::unlinkat(directory.as_raw_fd(), temporary.as_ptr(), 0); } }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn failed_or_cancelled_transaction_never_replaces_last_good_bytes() {
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-cache-transaction-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("nodes.txt");
+        write(&path, b"old nodes").unwrap();
+        let result: Result<()> = transaction(async {
+            write(&path, b"candidate nodes")?;
+            assert_eq!(read(&path)?, b"candidate nodes");
+            assert_eq!(std::fs::read(&path)?, b"old nodes");
+            anyhow::bail!("router validation failed");
+        }).await;
+        assert!(result.is_err());
+        assert_eq!(read(&path).unwrap(), b"old nodes");
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let target = path.clone();
+        let task = tokio::spawn(transaction(async move {
+            write(&target, b"cancelled download")?;
+            let _ = started.send(());
+            std::future::pending::<Result<()>>().await
+        }));
+        ready.await.unwrap();
+        task.abort(); let _ = task.await;
+        assert_eq!(read(&path).unwrap(), b"old nodes");
+        transaction(async { write(&path, b"new validated nodes")?; Ok(()) }).await.unwrap();
+        assert_eq!(read(&path).unwrap(), b"new validated nodes");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[tokio::test]
+    async fn profile_owner_scope_is_shared_and_does_not_escape_to_other_tasks() {
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-cache-owner-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&root).unwrap();
+        let profile = root.join("profile.conf");
+        std::fs::write(&profile, "[Rule]\nFINAL,DIRECT\n").unwrap();
+        let uid = std::fs::metadata(&profile).unwrap().uid();
+        let expected = home(uid).unwrap().join("Library/Caches/Sluice");
+        with_profile(profile.to_str().unwrap(), async {
+            assert_eq!(directory(), expected);
+            assert_eq!(OWNER.with(|owner| owner.uid), uid);
+            assert!(tokio::spawn(async { OWNER.try_with(|_| ()).is_err() }).await.unwrap());
+            Ok(())
+        }).await.unwrap();
+        assert!(OWNER.try_with(|_| ()).is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "runs as root with SUDO_UID; writes only to an isolated temporary cache"]
+    async fn privileged_writer_keeps_cache_readable_by_the_profile_owner() {
+        use std::os::unix::process::CommandExt;
+        assert_eq!(unsafe { libc::geteuid() }, 0);
+        let uid: u32 = std::env::var("SUDO_UID").unwrap().parse().unwrap();
+        assert_ne!(uid, 0);
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-root-cache-{}", rand::random::<u64>())));
+        let base = root.join("user-caches");
+        std::fs::create_dir_all(&base).unwrap();
+        let base_file = File::open(&base).unwrap();
+        assert_eq!(unsafe { libc::fchown(base_file.as_raw_fd(), uid, !0) }, 0);
+        let directory = base.join("Sluice");
+        let path = directory.join("nodes.txt");
+        OWNER.scope(Owner { uid, directory: directory.clone() }, transaction(async {
+            write(&path, b"shared nodes")?;
+            Ok(())
+        })).await.unwrap();
+        assert_eq!(std::fs::metadata(&directory).unwrap().uid(), uid);
+        assert_eq!(std::fs::metadata(&path).unwrap().uid(), uid);
+        let output = std::process::Command::new("/bin/cat").arg(&path).uid(uid).output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"shared nodes");
+        // Repair ownership left by earlier privileged builds without truncating
+        // the file, then verify an ordinary process can still consume it.
+        for target in [&directory, &path] {
+            let file = File::open(target).unwrap();
+            assert_eq!(unsafe { libc::fchown(file.as_raw_fd(), 0, !0) }, 0);
+        }
+        OWNER.scope(Owner { uid, directory }, transaction(async {
+            assert!(needs_owner_repair(&path));
+            write(&path, b"repaired shared nodes")?;
+            Ok(())
+        })).await.unwrap();
+        let output = std::process::Command::new("/bin/cat").arg(&path).uid(uid).output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"repaired shared nodes");
+        assert_eq!(std::fs::metadata(&path).unwrap().uid(), uid);
+    }
+
+    #[test]
+    fn cache_writes_do_not_follow_symlinks_or_leave_readable_secrets() {
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-cache-links-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&root).unwrap();
+        let victim = root.join("victim");
+        std::fs::write(&victim, b"untouched").unwrap();
+        let cache = root.join("cache");
+        std::os::unix::fs::symlink(&victim, &cache).unwrap();
+        assert!(read(&cache).is_err());
+        write(&cache, b"secret nodes").unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+        assert_eq!(read(&cache).unwrap(), b"secret nodes");
+        let link = root.join("linked-directory");
+        std::os::unix::fs::symlink(&*root, &link).unwrap();
+        assert!(write(&link.join("unsafe"), b"no").is_err());
+        assert!(!root.join("unsafe").exists());
+    }
+}

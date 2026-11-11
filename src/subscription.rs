@@ -596,10 +596,12 @@ pub async fn with_refresh<T>(force: bool, future: impl std::future::Future<Outpu
 
 fn validate_download(text: &str, source: &str) -> Result<()> {
     let (nodes, skipped, notices) = parse_with_metadata(text, source);
-    if !nodes.is_empty() || !notices.is_empty() { return Ok(()); }
+    let remote = source.starts_with("http://") || source.starts_with("https://");
+    if !nodes.is_empty() || (!remote && !notices.is_empty()) { return Ok(()); }
+    if remote && !notices.is_empty() { bail!("subscription contains notices but no usable nodes"); }
     let decoded = b64_str(text);
     let content = decoded.as_deref().filter(|_| !text.contains(',') && !text.contains("://") && !crate::yaml_nodes::looks_like(text)).unwrap_or(text);
-    if content.lines().all(|line| { let line = line.trim(); line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") }) {
+    if !remote && content.lines().all(|line| { let line = line.trim(); line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") }) {
         return Ok(());
     }
     if crate::yaml_nodes::looks_like(content) {
@@ -867,6 +869,17 @@ mod tests {
         let mut other_url = vec![SubscriptionInfo { url: "v".into(), ..info(&["X"], None) }];
         mark_changes(&changed, &mut other_url);
         assert_eq!(other_url[0].change, None);
+    }
+
+    #[test]
+    fn remote_empty_or_notice_only_responses_are_not_valid_replacements() {
+        for body in ["", "   \n", "# temporarily unavailable\n", "剩余流量：0 GB = trojan, notice.example, 443, password=p\n", "[Proxy]\n剩余流量：0 GB = trojan, notice.example, 443, password=p\n"] {
+            assert!(validate_download(body, "https://subscription.example/sub").is_err(), "{body:?}");
+        }
+        for body in ["proxies: []\n", "[Proxy]\n"] {
+            assert!(validate_download(body, "https://subscription.example/sub").is_ok(), "{body:?}");
+        }
+        assert!(validate_download("", "local-source.txt").is_ok());
     }
 
     #[tokio::test]

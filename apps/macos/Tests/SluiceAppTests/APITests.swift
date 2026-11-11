@@ -84,6 +84,11 @@ final class APITests: XCTestCase {
         } catch is DecodingError {}
     }
 
+    func testReloadAllowsRemoteDownloadsToFinish() async throws {
+        let session = session(); defer { session.invalidateAndCancel() }
+        try await APIClient(port: 200, session: session).reload()
+    }
+
     func testDiagnosticsExportUsesGETAndEscapesOutputPath() async throws {
         let session = session()
         defer { session.invalidateAndCancel() }
@@ -132,6 +137,9 @@ private final class ControlAPIStub: URLProtocol {
             body = status == 200
                 ? #"{"up":123,"down":456,"active":2,"policies":[],"nodes":[],"history":[]}"#
                 : "{}"
+        case ("POST", "/v1/reload"):
+            XCTAssertEqual(request.timeoutInterval, 120)
+            body = "{}"
         case ("GET", "/v1/diag"):
             let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "path" }?.value
             XCTAssertEqual(path, "/tmp/Sluice 诊断 &?#.zip")

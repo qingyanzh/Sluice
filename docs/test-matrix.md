@@ -26,6 +26,8 @@ Claude 额度的离线测试运行 `cd apps/macos && swift test --filter ClaudeU
 
 `AccountUsageRefreshTests` 验证三分钟调度、手动更新延后自动查询、只刷新当前实际打开的 Claude 桌面档案、客户端关闭或未登录时手动/自动查询均被拦截、被拒绝凭据不重复请求、重新登录后恢复，以及账号操作时暂停。重置卡解析测试区分官方有效期、已使用/过期卡、缺失详情与空列表；没有兑换或消耗重置卡的请求。
 
+`resource_cache::tests` 验证配置所属用户的缓存定位、失败与取消不覆盖旧数据、候选缓存可供同一构建读取、成功提交后的 `0600` 权限和符号链接拒绝。`reload::tests::downloaded_nodes_do_not_replace_cache_until_router_validation_succeeds` 验证新节点下载成功但完整配置无效时保留旧缓存；已被切换配置取代的后台下载也不得提交缓存。`subscription::tests::remote_empty_or_notice_only_responses_are_not_valid_replacements` 验证远程空白、注释和通知不覆盖节点，明确空列表和用户清空本地文件保留既有语义。`resource_cache::tests::privileged_writer_keeps_cache_readable_by_the_profile_owner` 默认忽略，需 root 与 `SUDO_UID` 执行；仅使用独立临时目录验证 root 写入及修复旧所有权后普通用户仍可读取，不接管网络。
+
 ## 2. 执行环境与本地夹具
 
 - “需外网”表示该行指定的测试是否需要公网；“否”不表示可以在装有其他代理软件的机器上改动系统网络。“需无其他代理软件的机器”是执行条件，不能以关闭界面代替隔离机器。涉及系统代理、增强模式/TUN、辅助程序安装，或真实代理节点/公网订阅的测试必须带此标记执行。

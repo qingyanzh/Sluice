@@ -422,7 +422,7 @@ struct APIClient {
     }
 
     func reload() async throws {
-        _ = try await request("POST", "/v1/reload")
+        _ = try await request("POST", "/v1/reload", timeout: 120)
     }
 
     func subscriptions() async throws -> [SubscriptionStatus] {

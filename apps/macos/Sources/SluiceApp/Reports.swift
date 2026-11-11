@@ -37,6 +37,8 @@ final class ReportCenter: ObservableObject {
         var summary: String
         var description = ""
         var fileName = ""
+        /// Version recorded by the crashed core; independent of the uploading app.
+        var coreVersion: String? = nil
         /// Where a reply should go; empty means the signed-in account's email.
         var contact = ""
     }
@@ -56,13 +58,12 @@ final class ReportCenter: ObservableObject {
             return
         }
         defaults.set(now, forKey: Self.lastScanKey)
-        let found = Self.crashFiles(in: directories, since: last).prefix(5)
+        let found = Array(Self.crashFiles(in: directories, since: last).lazy.compactMap { Self.crashReport($0) }.prefix(5))
         guard !found.isEmpty else { return }
         if !autoSendCrashes {
             guard askToSendCrashes(count: found.count) else { return }
         }
-        for file in found {
-            guard let (report, data) = Self.crashReport(file) else { continue }
+        for (report, data) in found {
             _ = try? await uploader(report, data)
         }
     }
@@ -96,8 +97,37 @@ final class ReportCenter: ObservableObject {
         if data.count > maxCrashBytes { data = data.prefix(maxCrashBytes) }
         let text = redact(String(decoding: data, as: UTF8.self))
         let isCore = file.lastPathComponent.hasPrefix("crash-") || file.lastPathComponent.hasPrefix("sluice")
-        let report = Report(kind: isCore ? "core" : "crash", summary: summary(of: text, file: file.lastPathComponent), fileName: file.lastPathComponent)
+        let isPanicReport = file.lastPathComponent.hasPrefix("crash-") && text.hasPrefix("Sluice crash report\n")
+        if isPanicReport, let panic = panicMessage(in: text), isClosedOutput(panic) { return nil }
+        let coreVersion = isPanicReport ? panicVersion(in: text) : nil
+        let report = Report(kind: isCore ? "core" : "crash", summary: summary(of: text, file: file.lastPathComponent),
+                            fileName: file.lastPathComponent, coreVersion: coreVersion)
         return (report, Data(text.utf8))
+    }
+
+    private nonisolated static func panicMessage(in text: String) -> String? {
+        let lines = text.components(separatedBy: "\n")
+        guard let index = lines.firstIndex(where: { $0.hasPrefix("panic: ") }) else { return nil }
+        return ([String(lines[index].dropFirst(7))] + lines.dropFirst(index + 1).prefix(while: { !$0.isEmpty }))
+            .joined(separator: "\n")
+    }
+
+    private nonisolated static func isClosedOutput(_ panic: String) -> Bool {
+        let lines = panic.components(separatedBy: "\n")
+        // Recognize only stdio's exact broken-pipe panic, not an unrelated panic
+        // whose backtrace or message happens to mention a closed pipe.
+        guard lines.count == 1 || (lines.count == 2 && lines[0].hasPrefix("panicked at ")
+                                  && lines[0].contains("/library/std/src/io/stdio.rs:")) else { return false }
+        return ["failed printing to stdout: Broken pipe (os error 32)",
+                "failed printing to stderr: Broken pipe (os error 32)"].contains(lines.last ?? "")
+    }
+
+    private nonisolated static func panicVersion(in text: String) -> String? {
+        guard let line = text.split(separator: "\n").prefix(10).first(where: { $0.hasPrefix("version: sluice ") }) else { return nil }
+        let version = String(line.dropFirst("version: sluice ".count))
+        guard !version.isEmpty, version.count <= 64,
+              version.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [43, 45, 46].contains($0) }) else { return nil }
+        return version
     }
 
     /// macOS crash reports name the user in paths and carry a per-Mac identifier; drop both.
@@ -112,13 +142,21 @@ final class ReportCenter: ObservableObject {
             out = out.replacingOccurrences(of: "\"\(key)\"\\s*:\\s*(\"[^\"]*\"|[0-9]+)", with: "\"\(key)\":\"[REDACTED]\"", options: .regularExpression)
             out = out.replacingOccurrences(of: "(?m)^\(key):.*$", with: "\(key): [REDACTED]", options: .regularExpression)
         }
+        // Descriptions can be prefilled with raw download errors. A subscription
+        // URL may carry credentials in its path as well as in query parameters.
+        out = out.replacingOccurrences(of: #"(?i)\b(?:https?|ss|ssr|trojan|vmess|vless|hysteria2?|hy2|tuic|anytls)://[^\s<>"']+"#,
+                                       with: "[REDACTED-URL]", options: .regularExpression)
+        out = out.replacingOccurrences(of: #"(?i)\b(password|passwd|token|secret|api[-_]?key|uuid|private[-_]?key)\s*[:=]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)"#,
+                                       with: "$1=[REDACTED]", options: .regularExpression)
         return out
     }
 
     /// The panic line of a core report, or the exception of an `.ips` file.
     nonisolated static func summary(of text: String, file: String) -> String {
-        if let panic = text.split(separator: "\n").first(where: { $0.hasPrefix("panic: ") }) {
-            return String(panic.prefix(200))
+        if let panic = panicMessage(in: text) {
+            let lines = panic.components(separatedBy: "\n")
+            let reason = lines.count > 1 && lines[0].hasPrefix("panicked at ") ? lines.dropFirst().joined(separator: " ") : panic
+            return String(("panic: " + reason).prefix(200))
         }
         // .ips: a JSON header line, then a JSON body with "exception" and "termination".
         let lines = text.split(separator: "\n", maxSplits: 1)
@@ -185,11 +223,11 @@ final class ReportCenter: ObservableObject {
         parts.queryItems = [
             URLQueryItem(name: "kind", value: report.kind),
             URLQueryItem(name: "app_version", value: LicenseManager.appVersion),
-            URLQueryItem(name: "core_version", value: LicenseManager.appVersion),
+            URLQueryItem(name: "core_version", value: report.coreVersion ?? (report.kind == "core" && !report.fileName.isEmpty ? "" : LicenseManager.appVersion)),
             URLQueryItem(name: "os", value: "macOS \(info.majorVersion).\(info.minorVersion).\(info.patchVersion)"),
             URLQueryItem(name: "model", value: LicenseManager.deviceModel),
-            URLQueryItem(name: "summary", value: report.summary),
-            URLQueryItem(name: "description", value: report.description),
+            URLQueryItem(name: "summary", value: redact(report.summary)),
+            URLQueryItem(name: "description", value: redact(report.description)),
             URLQueryItem(name: "file_name", value: report.fileName),
         ] + (report.contact.isEmpty ? [] : [URLQueryItem(name: "contact", value: report.contact)])
         var req = URLRequest(url: parts.url!, timeoutInterval: 60)

@@ -103,6 +103,69 @@ final class ReportCenterTests: XCTestCase {
         XCTAssertTrue(url2.query?.contains("contact=me@example.com") == true)
     }
 
+    private func panic(_ message: String, version: String = "0.1.7") -> String {
+        "Sluice crash report\nversion: sluice \(version)\ntime: 1794407920 (unix)\nos: macos\nthread: main\n\npanic: panicked at /rustc/hash/library/std/src/io/stdio.rs:1168:9:\n\(message)\n\nbacktrace:\n   0: old_core\n"
+    }
+
+    func testLegacyClosedPipesDoNotHideGenuineCrashesOrDeleteFiles() async throws {
+        var sent: [ReportCenter.Report] = []
+        let center = ReportCenter(defaults: defaults) { report, _ in sent.append(report); return "R1" }
+        center.autoSendCrashes = true
+        let start = Date(timeIntervalSince1970: 100)
+        defaults.set(start, forKey: ReportCenter.lastScanKey)
+        let genuine = try write("crash-real.txt", panic("failed printing to stderr: No space left on device (os error 28)"), modified: start.addingTimeInterval(1))
+        var ignored: [URL] = []
+        for index in 0..<6 {
+            let stream = index.isMultiple(of: 2) ? "stdout" : "stderr"
+            ignored.append(try write("crash-pipe-\(index).txt", panic("failed printing to \(stream): Broken pipe (os error 32)"), modified: start.addingTimeInterval(Double(index + 2))))
+        }
+        await center.checkForCrashes(now: start.addingTimeInterval(10), directories: [dir])
+        XCTAssertEqual(sent.map(\.fileName), [genuine.lastPathComponent], "Filter before applying the five-report cap")
+        XCTAssertTrue(sent[0].summary.contains("No space left on device"))
+        for file in ignored {
+            XCTAssertNil(ReportCenter.crashReport(file))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: genuine.path))
+    }
+
+    func testPanicUploadUsesRecordedCoreVersionAndActionableSummary() throws {
+        let file = try write("crash-old.txt", panic("unexpected internal state"), modified: Date())
+        let (report, data) = try XCTUnwrap(ReportCenter.crashReport(file))
+        XCTAssertEqual(report.coreVersion, "0.1.7")
+        XCTAssertEqual(report.summary, "panic: unexpected internal state")
+        let request = ReportCenter.request(for: report, data: data, base: URL(string: "https://sluice.top/api")!, token: nil)
+        let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+        XCTAssertEqual(items.first { $0.name == "core_version" }?.value, "0.1.7")
+        XCTAssertEqual(items.first { $0.name == "app_version" }?.value, LicenseManager.appVersion)
+        let unknown = ReportCenter.Report(kind: "core", summary: "unknown", fileName: "sluice-old.ips")
+        let unknownRequest = ReportCenter.request(for: unknown, data: Data(), base: URL(string: "https://sluice.top/api")!, token: nil)
+        XCTAssertEqual(URLComponents(url: unknownRequest.url!, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "core_version" }?.value, "")
+    }
+
+    func testBrokenPipeMentionInUnrelatedPanicOrIPSRemainsReportable() throws {
+        let file = try write("crash-other.txt", panic("internal error: failed printing to stderr: Broken pipe (os error 32)"), modified: Date())
+        XCTAssertNotNil(ReportCenter.crashReport(file))
+        let ips = try write("sluice-old.ips", "{\"app_name\":\"sluice\"}\n{\"exception\":{\"type\":\"EXC_CRASH\"},\"note\":\"Broken pipe (os error 32)\"}", modified: Date())
+        XCTAssertNotNil(ReportCenter.crashReport(ips))
+    }
+
+    func testReportMetadataRedactsDownloadLinksAndCredentialsBeforeUpload() throws {
+        let secretURL = "https://user:credential@subscription.example/path-secret?t=query-secret&s=signature-secret"
+        let description = "download \(secretURL): TLS handshake timed out\npassword=plain-secret token=other-secret\nss://encoded-secret@server.example:443"
+        let report = ReportCenter.Report(kind: "diagnostics", summary: String(description.prefix(120)), description: description)
+        let request = ReportCenter.request(for: report, data: Data(), base: URL(string: "https://sluice.top/api")!, token: nil)
+        let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+        for name in ["summary", "description"] {
+            let text = try XCTUnwrap(items.first { $0.name == name }?.value)
+            for secret in ["credential", "subscription.example", "path-secret", "query-secret", "signature-secret", "plain-secret", "other-secret", "encoded-secret", "server.example"] {
+                XCTAssertFalse(text.contains(secret), "\(name) leaked \(secret)")
+            }
+        }
+        XCTAssertTrue(items.first { $0.name == "description" }!.value!.contains("TLS handshake timed out"))
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+    }
+
     func testAnUpdateIsAnnouncedOncePerVersion() {
         XCTAssertTrue(SluiceUpdateDriver.shouldAnnounce("1.5.0", defaults: defaults))
         XCTAssertFalse(SluiceUpdateDriver.shouldAnnounce("1.5.0", defaults: defaults))
