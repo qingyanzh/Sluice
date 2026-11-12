@@ -30,6 +30,69 @@ final class E2ELaunchTests: XCTestCase {
     }
 
     @MainActor
+    func testControlPortDoesNotMakeAnUnreadyCoreRunning() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let config = directory.appendingPathComponent("main.conf")
+        try "[General]\nenhanced-mode = true\n".write(to: config, atomically: true, encoding: .utf8)
+        let server = Process()
+        server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        server.arguments = ["-u", "-c", """
+        import http.server, json, pathlib, sys
+        root = pathlib.Path(sys.argv[1])
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path != '/v1/status':
+                    self.send_error(404)
+                    return
+                body = json.dumps(dict(pid=42, uid=0, enhanced_mode=True,
+                                       ready=(root/'ready').exists(), config=str(root/'main.conf'))).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                (root/'status-requested').touch()
+            def log_message(self, *args): pass
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        print(server.server_port, flush=True)
+        server.serve_forever()
+        """, directory.path]
+        let pipe = Pipe()
+        server.standardOutput = pipe
+        server.standardError = FileHandle.nullDevice
+        try server.run()
+        defer { server.terminate(); server.waitUntilExit() }
+        var bytes = Data()
+        while let byte = try pipe.fileHandleForReading.read(upToCount: 1), !byte.isEmpty {
+            if byte == Data([10]) { break }
+            bytes.append(byte)
+        }
+        let port = try XCTUnwrap(Int(String(decoding: bytes, as: UTF8.self)))
+        let launch = E2ELaunch(host: "127.0.0.1", port: port, config: config, destination: "nodes",
+                               ready: directory.appendingPathComponent("ui-ready.json"), nodeTests: nil)
+        let core = Core(attachment: launch)
+        defer { core.stopForQuit() }
+
+        let observed = directory.appendingPathComponent("status-requested")
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !FileManager.default.fileExists(atPath: observed.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: observed.path))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(core.state, .starting)
+        XCTAssertNil(core.problemNotice)
+
+        try Data().write(to: directory.appendingPathComponent("ready"))
+        let readyDeadline = ContinuousClock.now + .seconds(3)
+        while core.state == .starting, ContinuousClock.now < readyDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(core.state, .running)
+    }
+
+    @MainActor
     func testAttachmentUsesFixtureProfilesAndNeverOwnsAProcess() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

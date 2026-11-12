@@ -1384,6 +1384,14 @@
 "不发送" = "Don't Send";
 "以后自动发送，不再询问" = "Send automatically from now on";
 "诊断信息超过 8 MB，请先导出为文件再通过邮件发送" = "The diagnostics are over 8 MB; export them to a file and send it by email instead";
+"添加附件…" = "Add Attachments…";
+"移除附件" = "Remove Attachment";
+"最多添加 5 个附件" = "You can add up to 5 attachments";
+"附件原始大小合计不能超过 8 MB" = "The original attachments must total 8 MB or less";
+"诊断包和附件打包后须在 8 MB 以内，请移除部分附件再试" = "The complete report must be 8 MB or less. Remove some attachments and try again.";
+"无法打包反馈附件，请重试" = "Couldn't bundle the feedback attachments. Try again.";
+"无法读取文件：%@" = "Couldn't read file: %@";
+"最多 5 个图片或文件。附件按原样发送，请先遮盖敏感信息。附件原始大小与最终报告各限 8 MB。" = "Add up to 5 images or files. Attachments are sent as provided. Redact sensitive information first. The original attachments and the final report each have an 8 MB limit.";
 "用户提交的诊断信息" = "Diagnostics sent by the user";
 "发送失败，请稍后再试" = "Couldn't send; try again later";
 "自动发送崩溃报告" = "Send crash reports automatically";

@@ -166,7 +166,9 @@ struct CoreStatus: Decodable {
     let uid: UInt32
     let enhancedMode: Bool
     let config: String
-    enum CodingKeys: String, CodingKey { case pid, uid, config; case enhancedMode = "enhanced_mode" }
+    /// Older cores did not distinguish an open control port from completed startup.
+    let ready: Bool?
+    enum CodingKeys: String, CodingKey { case pid, uid, config, ready; case enhancedMode = "enhanced_mode" }
 }
 
 struct GlobalRoute: Codable, Equatable {

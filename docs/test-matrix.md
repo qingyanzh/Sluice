@@ -18,6 +18,8 @@ CI（`.github/workflows/ci.yml`）每次推送运行内核测试、clippy、`scr
 
 自动化测试中的系统网络写入由测试边界替代，不等于管理员安装、真实 TUN 接管或生产代理服务器验证；这些见第 3 节。
 
+`E2ELaunchTests` 用本地控制 API 验证 `ready=false` 时保持启动中，`ready=true` 后才显示运行中。`ProblemNoticeTests` 验证唤醒后延迟到达的错误保持静默，手动启动的错误仍显示。`ReportCenterTests` 覆盖诊断包与同名附件的 ZIP 内容、无附件兼容路径、超限文件及非普通文件拒绝。
+
 `HelperSystemProxyTests` 验证系统网络偏好设置锁忙时用新会话重试、达到等待上限后停止，以及权限错误立即返回。`ProxyLeaseTests` 和 `TakeoverTransitionTests` 验证未取得锁时保留现有代理租约，以及模式切换已有步骤完成时仍能恢复原模式。
 
 `Core` 默认不发现本机进程，只有正式应用入口显式启用启动清理。`CoreProfileTests · testIsolatedModelDoesNotDiscoverProcessesOrReplaceLicenseOwner` 验证隔离实例不注册启动发现任务且保留应用许可证回调；`TakeoverLifecycleTests · testSystemProxyActionStartsAndStopsRealCoreAndReleasesItsPort` 还验证创建同 API 端口的第二个状态实例不会关闭测试自有的内核，系统代理操作仍由模拟边界替代。

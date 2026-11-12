@@ -427,6 +427,7 @@ final class Core: ObservableObject {
     private var stopping = false
     private var pollTask: Task<Void, Never>?
     private var networkRecoveryTask: Task<Void, Never>?
+    private var networkRecoveryID = UUID()
     private var lastNetworkChangeAt = Date.distantPast
     private var recoveryGate = NetworkRecoveryGate()
     private var systemSleeping = false
@@ -697,7 +698,7 @@ final class Core: ObservableObject {
 
     func start(resetProblemHistory: Bool = true) {
         guard !discovering, !isActive else { return }
-        if resetProblemHistory { recentProblems = [:]; wakeRecoveryPending = false }
+        if resetProblemHistory { resetProblemsForUserAction() }
         refreshSummary()
         guard FileManager.default.fileExists(atPath: configPath) else {
             state = .failed("Config file not found: \(configPath)")
@@ -1300,11 +1301,13 @@ final class Core: ObservableObject {
                 }
             }
             let maintenanceDue = MonitoringPolicy.maintenanceDue(windowVisible: windowVisible, tick: tick)
-            if let api, state == .starting, let status = try? await api.status() {
+            if let api, state == .starting, let status = try? await api.status(),
+               !Task.isCancelled, state == .starting, status.ready != false {
                 let ownedPID = process?.processIdentifier ?? rootPID
                 if networkExtensionActive || attachment != nil || ownedPID == status.pid {
                     runningSummary?.enhancedMode = status.enhancedMode
                     await restoreRoutingPreferences(api)
+                    guard !Task.isCancelled, state == .starting else { return }
                     state = .running
                     refreshSystemProxy()
                 }
@@ -1867,7 +1870,7 @@ final class Core: ObservableObject {
 
     func startValidated(resetProblemHistory: Bool = true, check: (URL?, String) async -> String? = ConfigValidation.check) async {
         guard !isActive, !validatingStart else { return }
-        if resetProblemHistory { recentProblems = [:]; wakeRecoveryPending = false }
+        if resetProblemHistory { resetProblemsForUserAction() }
         lastActionError = nil
         validatingStart = true
         defer { validatingStart = false }
@@ -2338,7 +2341,6 @@ final class Core: ObservableObject {
     private func requestTakeover(_ target: TakeoverMode, control: TakeoverControl, keepCoreOnDisable: Bool = false,
                                  actions: TakeoverActions? = nil, system: TakeoverSystem? = nil) -> Task<Void, Never>? {
         guard canRequestTakeover else { return nil }
-        wakeRecoveryPending = false
         if target != .off, attachment == nil, !LicenseManager.shared.allowsUse {
             let manager = LicenseManager.shared
             if case .stale = manager.status {
@@ -2367,7 +2369,7 @@ final class Core: ObservableObject {
             }
             return nil
         }
-        recentProblems = [:]
+        resetProblemsForUserAction()
         let pending = PendingTakeover(id: UUID(), control: control, target: target,
                                       keepCoreOnDisable: keepCoreOnDisable)
         pendingTakeover = pending
@@ -2471,7 +2473,6 @@ final class Core: ObservableObject {
                                                            using: actions)
             lastActionError = nil
             recoveryGate.noteSuccess()
-            if target != .off { wakeRecoveryPending = false }
             if applied {
                 if target != .enhanced { preferences.removeObject(forKey: Self.enhancedModeReturnKey) }
                 if target != .off || restoreFromEnhanced { preferences.set(target.rawValue, forKey: "takeover.lastMode") }
@@ -2748,8 +2749,7 @@ final class Core: ObservableObject {
         lastNetworkChangeAt = Date()
         // Background recovery failures stay in the log, even after slow DHCP.
         guard networkRecoveryTask == nil else { return }
-        networkRecoveryTask = Task {
-            defer { networkRecoveryTask = nil }
+        runNetworkRecovery { [self] in
             // Debounce wake and physical-path notifications to avoid starting on
             // a half-configured Wi-Fi/DHCP state. Cap the wait so a storm of
             // changes cannot starve the task forever.
@@ -2783,9 +2783,13 @@ final class Core: ObservableObject {
                 return
             }
             appendLog(level: "APP", message: reason)
-            if let error = await changeTakeover(to: target, forceRestart: forceRestart, silent: true) {
+            let error = await recoverTakeover(to: target, forceRestart: forceRestart)
+            guard !Task.isCancelled, !systemSleeping else { return }
+            if let error {
                 let seconds = recoveryGate.noteFailure()
                 appendLog(level: "APP", message: "自动恢复代理失败，\(Int(seconds)) 秒后重试：\(error)")
+            } else if resumeAfterWake == nil {
+                wakeRecoveryPending = false
             }
         }
     }
@@ -2794,17 +2798,22 @@ final class Core: ObservableObject {
     /// disconnect must neither restart the core nor pop up an error: remember what
     /// to restore, stop the proxy quietly, and let `systemDidWake` bring it back.
     func systemWillSleep() {
+        guard !systemSleeping else { return }
         systemSleeping = true
         wakeRecoveryPending = true
         problemNotice = nil
-        networkRecoveryTask?.cancel()
-        networkRecoveryTask = nil
+        cancelNetworkRecovery()
         guard attachment == nil, !networkExtensionActive else { resumeAfterWake = nil; return }
-        resumeAfterWake = isActive ? ((runningSummary ?? summary).enhancedMode ? .enhanced : .system) : nil
-        guard resumeAfterWake != nil else { return }
+        if let requested = pendingTakeover?.target {
+            resumeAfterWake = requested == .off ? nil : requested
+        } else if resumeAfterWake == nil, isActive || state == .starting {
+            resumeAfterWake = (runningSummary ?? summary).enhancedMode ? .enhanced : .system
+        }
+        guard isActive, resumeAfterWake != nil else { return }
         appendLog(level: "APP", message: "系统即将休眠，暂停代理，唤醒后自动恢复")
         // Best effort: sleep may cut this short, but wake always restarts anyway.
         Task {
+            guard systemSleeping else { return }
             if let error = await changeTakeover(to: .off, silent: true) {
                 appendLog(level: "APP", message: "休眠前未完全停止代理，唤醒后重试：\(error)")
             }
@@ -2816,8 +2825,8 @@ final class Core: ObservableObject {
     func systemDidWake() {
         systemSleeping = false
         wakeRecoveryPending = true
+        lastNetworkChangeAt = Date()
         recoveryGate = NetworkRecoveryGate()
-        defer { resumeAfterWake = nil }
         guard let target = resumeAfterWake else {
             networkEnvironmentChanged()
             return
@@ -2828,8 +2837,7 @@ final class Core: ObservableObject {
 
     private func resumeSessionProxy(_ target: TakeoverMode) {
         guard attachment == nil, !networkExtensionActive, networkRecoveryTask == nil else { return }
-        networkRecoveryTask = Task {
-            defer { networkRecoveryTask = nil }
+        runNetworkRecovery { [self] in
             // Let the physical path and DHCP settle before starting, but cap the
             // wait so a persistently-down network cannot starve the resume.
             var settle = 0
@@ -2838,20 +2846,55 @@ final class Core: ObservableObject {
                 settle += 1
             }
             while true {
-                var waits = 0
-                while !canToggleTakeover && waits < 60 {
+                while !canToggleTakeover {
                     do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                    waits += 1
                 }
-                guard canToggleTakeover, !Task.isCancelled, recoveryGate.allowsAttempt() else { return }
-                if let error = await changeTakeover(to: target, forceRestart: target == .enhanced, silent: true) {
+                guard !Task.isCancelled, !systemSleeping else { return }
+                let error = await recoverTakeover(to: target, forceRestart: target == .enhanced)
+                guard !Task.isCancelled, !systemSleeping else { return }
+                if let error {
                     let seconds = recoveryGate.noteFailure()
                     appendLog(level: "APP", message: "唤醒后恢复代理失败，\(Int(seconds)) 秒后重试：\(error)")
                     do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
                 } else {
+                    resumeAfterWake = nil
+                    wakeRecoveryPending = false
                     return
                 }
             }
+        }
+    }
+
+    private func recoverTakeover(to target: TakeoverMode, forceRestart: Bool) async -> String? {
+        // Sleep can cancel the retry loop. A transaction already in progress must
+        // finish or roll back before the next wake attempts another switch.
+        let id = networkRecoveryID
+        let attempt = Task { () -> String? in
+            guard networkRecoveryID == id, !systemSleeping else { return nil }
+            return await changeTakeover(to: target, forceRestart: forceRestart, silent: true)
+        }
+        return await attempt.value
+    }
+
+    private func cancelNetworkRecovery() {
+        networkRecoveryID = UUID()
+        networkRecoveryTask?.cancel()
+        networkRecoveryTask = nil
+    }
+
+    private func resetProblemsForUserAction() {
+        cancelNetworkRecovery()
+        resumeAfterWake = nil
+        wakeRecoveryPending = false
+        recentProblems = [:]
+    }
+
+    private func runNetworkRecovery(_ recover: @escaping @MainActor () async -> Void) {
+        let id = UUID()
+        networkRecoveryID = id
+        networkRecoveryTask = Task {
+            defer { if networkRecoveryID == id { networkRecoveryTask = nil } }
+            await recover()
         }
     }
 

@@ -57,6 +57,7 @@ struct SheetFooter: View {
     var example: String?
     let primary: String
     let enabled: Bool
+    var cancelEnabled = true
     let cancel: () -> Void
     let action: () -> Void
     var body: some View {
@@ -64,7 +65,7 @@ struct SheetFooter: View {
             if let error { ErrorText(raw: error, example: example) }
             HStack(spacing: 8) {
                 Spacer()
-                Button("取消", action: cancel).keyboardShortcut(.cancelAction).glassButton()
+                Button("取消", action: cancel).keyboardShortcut(.cancelAction).disabled(!cancelEnabled).glassButton()
                 Button(primary, action: action).disabled(!enabled).glassButton(prominent: true)
             }
         }
