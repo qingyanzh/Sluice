@@ -1,4 +1,5 @@
 import Foundation
+import SluiceHelperShared
 import SystemConfiguration
 
 /// The privileged endpoint accepts only local listeners and updates proxy preferences
@@ -155,12 +156,32 @@ enum HelperSystemProxy {
         }
     }
 
-    private static func applyPreferences(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int) throws {
-        func failure(_ operation: String) -> Failure {
-            Failure(errorDescription: operation + ": " + String(cString: SCErrorString(SCError())))
+    /// Retry only before entering the transaction. Each attempt opens a fresh session
+    /// so the successful attempt sees changes committed by the previous lock holder.
+    static func lockPreferences<Preferences>(open: () throws -> Preferences, lock: (Preferences) -> Int32?,
+                                             wait: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)) throws -> Preferences {
+        for delay in [0, 0.05, 0.1, 0.2, 0.4, 0.75, 1.0] {
+            if delay > 0 { wait(delay) }
+            let preferences = try open()
+            guard let status = lock(preferences) else { return preferences }
+            guard status == kSCStatusPrefsBusy || status == kSCStatusStale else {
+                throw failure("无法锁定网络设置", status: status)
+            }
         }
-        guard let preferences = SCPreferencesCreate(nil, "Sluice" as CFString, nil) else { throw failure("无法读取网络设置") }
-        guard SCPreferencesLock(preferences, false) else { throw failure("网络设置正在被其他程序修改，请稍后重试") }
+        throw SystemProxyPreferencesBusy()
+    }
+
+    private static func failure(_ operation: String, status: Int32 = SCError()) -> Failure {
+        Failure(errorDescription: operation + ": " + String(cString: SCErrorString(status)))
+    }
+
+    private static func applyPreferences(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int) throws {
+        let preferences = try lockPreferences(open: {
+            guard let session = SCPreferencesCreate(nil, "Sluice" as CFString, nil) else { throw failure("无法读取网络设置") }
+            return session
+        }, lock: { session in
+            SCPreferencesLock(session, false) ? nil : SCError()
+        })
         defer { SCPreferencesUnlock(preferences) }
         guard let services = SCNetworkServiceCopyAll(preferences) as? [SCNetworkService] else { throw failure("无法读取网络服务") }
         var protocols: [String: SCNetworkProtocol] = [:]

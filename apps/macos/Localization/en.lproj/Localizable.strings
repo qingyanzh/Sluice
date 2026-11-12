@@ -111,6 +111,8 @@
 "代理服务" = "Proxy Service";
 "代理服务未就绪，重新开启系统代理，或关闭代理恢复直接上网" = "The proxy service is not ready. Turn the system proxy on again, or turn it off to go direct";
 "代理模式没有切换：%@" = "Proxy mode not switched: %@";
+"macOS 正在更新网络设置" = "macOS is updating network settings";
+"请稍等片刻，再切换系统代理或增强模式。" = "Wait a moment, then try switching the system proxy or Enhanced Mode again.";
 "代理辅助程序" = "Proxy Helper";
 "会同时从所有策略组中移除它，并立即保存配置" = "It is removed from every group and the config is saved at once";
 "传输方式" = "Transport";

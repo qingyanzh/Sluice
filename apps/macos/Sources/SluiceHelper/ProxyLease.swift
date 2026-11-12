@@ -1,4 +1,5 @@
 import Foundation
+import SluiceHelperShared
 
 /// Confined to the helper's proxy queue. A proxy lease is independent of the
 /// core process: restarting the core must not discard the original preferences.
@@ -28,6 +29,9 @@ final class ProxyLease {
             try apply()
             if enabled { acquired(by: owner, pid: pid) }
             else { released() }
+        } catch let busy as SystemProxyPreferencesBusy {
+            // No transaction began. Preserve the current owner and any pending recovery.
+            throw busy
         } catch {
             if enabled { acquired(by: owner, pid: pid) }
             beginRecovery(token: generation)

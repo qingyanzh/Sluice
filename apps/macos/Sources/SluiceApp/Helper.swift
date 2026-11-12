@@ -251,6 +251,7 @@ enum HelperClient {
             p.setSystemProxy(enabled: enabled, httpHost: http?.0 ?? "", httpPort: http?.1 ?? 0,
                              socksHost: socks?.0 ?? "", socksPort: socks?.1 ?? 0, reply: done)
         }
+        if error == SystemProxyPreferencesBusy.reply { throw SystemProxyPreferencesBusy() }
         if let error { throw APIError(message: error) }
     }
 

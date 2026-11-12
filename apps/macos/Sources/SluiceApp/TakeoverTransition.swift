@@ -1,4 +1,5 @@
 import Foundation
+import SluiceHelperShared
 
 enum TakeoverMode: String { case off, system, enhanced }
 
@@ -80,12 +81,26 @@ struct TakeoverSnapshot {
         var configSaved = false
         var coreTouched = false
         var proxyTouched = false
+        var proxyReleased = false
+        func writeProxy(_ enabled: Bool) async throws {
+            do {
+                try await actions.proxy(enabled)
+                proxyTouched = true
+                proxyReleased = !enabled
+            } catch let busy as SystemProxyPreferencesBusy {
+                // Lock contention is reported before the helper can change anything.
+                throw busy
+            } catch {
+                proxyTouched = true
+                proxyReleased = false
+                throw error
+            }
+        }
         do {
             if target == .off {
                 actions.progress("正在关闭代理…")
                 if before.proxy {
-                    proxyTouched = true
-                    try await actions.proxy(false)
+                    try await writeProxy(false)
                 }
                 guard isCurrent() else { return false }
                 if !keepCoreOnDisable {
@@ -102,8 +117,7 @@ struct TakeoverSnapshot {
                 // Release proxy clients before their listeners disappear. Restore
                 // them only after the replacement core has confirmed readiness.
                 if before.proxy {
-                    proxyTouched = true
-                    try await actions.proxy(false)
+                    try await writeProxy(false)
                 }
                 guard isCurrent() else { return false }
                 coreTouched = true
@@ -113,8 +127,7 @@ struct TakeoverSnapshot {
             if !before.running && before.proxy {
                 // An orphaned system proxy must stop sending traffic to a dead
                 // listener while the replacement core starts.
-                proxyTouched = true
-                try await actions.proxy(false)
+                try await writeProxy(false)
                 guard isCurrent() else { return false }
             }
             if next != before.config { try actions.save(next, before.config); configSaved = true }
@@ -128,8 +141,7 @@ struct TakeoverSnapshot {
             // obsolete proxy mode.
             guard isCurrent() else { return false }
             actions.progress("正在应用系统代理…")
-            proxyTouched = true
-            try await actions.proxy(true)
+            try await writeProxy(true)
             return true
         } catch {
             let originalError = error.localizedDescription
@@ -140,8 +152,7 @@ struct TakeoverSnapshot {
             }
             // An enable may have partially succeeded before reporting an error.
             // Remove that dependency before stopping or recovering the core.
-            var proxyReleased = false
-            if proxyTouched {
+            if proxyTouched && !proxyReleased {
                 await recover("解除未完成的系统代理", { try await actions.proxy(false); proxyReleased = true })
             }
             var coreStopped = !coreTouched
