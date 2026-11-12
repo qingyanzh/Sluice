@@ -32,6 +32,8 @@ Claude 额度的离线测试运行 `cd apps/macos && swift test --filter ClaudeU
 
 ## 2. 执行环境与本地夹具
 
+`ActionControlsTests` 验证工具栏窄→宽→窄切换时文字自动收起与恢复、按钮不越界、悬停名称立即显示与说明延迟显示、换按钮时取消旧说明，以及提示不拦截点击、控件移除后清理。`NodesLayoutTests` 覆盖节点页宽窄布局及各页面最小宽度，`ConfigLayoutTests` 覆盖长配置编辑器布局。共用实现：`apps/macos/Sources/SluiceApp/ActionControls.swift` · `AdaptiveToolbar`、`ActionHelpPresenter`。
+
 - “需外网”表示该行指定的测试是否需要公网；“否”不表示可以在装有其他代理软件的机器上改动系统网络。“需无其他代理软件的机器”是执行条件，不能以关闭界面代替隔离机器。涉及系统代理、增强模式/TUN、辅助程序安装，或真实代理节点/公网订阅的测试必须带此标记执行。
 - 本地只用 DIRECT/REJECT 出站、loopback、`python3 -m http.server 18080 --bind 127.0.0.1 --directory <临时目录>` 和 `file://` 订阅；HTTP API 请求显式使用 `curl --noproxy '*'`，避免环境代理。配置、日志、证书与导出文件放临时目录；测试不得改动个人配置。依赖安装/构建联网不计入用例“需外网”。
 - 普通本地基线：HTTP `127.0.0.1:18081`、SOCKS5 `127.0.0.1:18082`、API `127.0.0.1:18083`，无 enhanced-mode、无系统代理。端口占用时统一改为其他空闲 loopback 端口。所有组的 `url` 必须显式指向 loopback，包含手动组；否则默认健康检查地址在公网。

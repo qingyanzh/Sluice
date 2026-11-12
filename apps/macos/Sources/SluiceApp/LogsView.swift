@@ -22,11 +22,11 @@ struct LogsView: View {
                     .frame(width: 170)
                 SearchField(prompt: "搜索", text: $filter)
                 Toggle(isOn: $follow) { Label("跟随最新", systemImage: "arrow.down.to.line") }.toggleStyle(.button)
-                    .labelStyle(.iconOnly).help(follow ? "正在跟随最新日志" : "跟随最新日志")
+                    .adaptiveAction("跟随最新", help: follow ? "正在跟随最新日志" : "自动滚动到最新日志")
                 Button { exportLogs(lines) } label: { Label("导出", systemImage: "square.and.arrow.up") }
-                    .labelStyle(.iconOnly).help("导出当前筛选的日志").disabled(lines.isEmpty)
+                    .adaptiveAction("导出", help: "导出当前筛选的日志").disabled(lines.isEmpty)
                 Button { core.clearLogs() } label: { Label("清除日志", systemImage: "trash") }
-                    .labelStyle(.iconOnly).help("清除日志")
+                    .adaptiveAction("清除日志", help: "清除当前保留的日志，不删除磁盘日志文件")
             }
             NativeLogTable(lines: lines, follow: follow)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

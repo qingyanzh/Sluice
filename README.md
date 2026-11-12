@@ -94,6 +94,8 @@ ECH-hidden SNI and native QUIC v2 termination remain outside this support.
 
 ## macOS app
 
+Toolbar actions show icons and titles when the row has room and collapse to icons in narrow windows. Hover shows the action name immediately, then its description after 650 ms; hints do not shift adjacent controls or intercept clicks.
+
 Crash scanning ignores legacy core panic files that record only a closed stdout/stderr pipe. Panic uploads preserve the core version recorded in the file and summarize the actual panic reason.
 
 The macOS diagnostics export shows the saved file with a Finder shortcut and a dismiss button; dismissing the notice keeps the ZIP file.

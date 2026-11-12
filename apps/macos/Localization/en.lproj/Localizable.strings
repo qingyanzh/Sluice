@@ -1782,3 +1782,78 @@
 "辅助程序安装后仍未就绪，请在设置中修复辅助程序" = "The helper is still unavailable after installation. Repair it in Settings.";
 
 "增强模式内核进程已退出，退出码未知，请查看诊断日志" = "The enhanced-mode core ended. Its exit status is unavailable; check the diagnostic logs.";
+
+
+"从当前策略组中移除这个成员" = "Remove this member from the current policy group";
+
+"从当前策略组中移除这个订阅来源" = "Remove this subscription source from the current policy group";
+
+"从当前策略组中移除这条筛选条件" = "Remove this filter from the current policy group";
+
+"从配置草稿中删除选中项目" = "Delete the selected items from the configuration draft";
+
+"从链路中移除这个中转节点" = "Remove this hop from the chain";
+
+"修改备注或移除账号" = "Edit the note or remove the account";
+
+"修改订阅名称、复制地址或删除订阅" = "Rename the subscription, copy its URL, or delete it";
+
+"关闭导出成功提示，保留已保存的文件" = "Dismiss the export notice and keep the saved file";
+
+"关闭当前错误提示" = "Dismiss this error notice";
+
+"关闭本条订阅更新提示" = "Dismiss this subscription update notice";
+
+"创建策略组并选择节点与出站方式" = "Create a policy group and choose its nodes and outbound mode";
+
+"同步授权" = "Sync License";
+
+"在当前配置中添加一项" = "Add an item to the current configuration";
+
+"复制、重命名或删除本地配置" = "Duplicate, rename, or delete a local profile";
+
+"复制示例内容到剪贴板" = "Copy the example to the clipboard";
+
+"将选中项目向上移动一行" = "Move the selected items up one row";
+
+"将选中项目向下移动一行" = "Move the selected items down one row";
+
+"打开 Sluice 主窗口，保留当前面板" = "Open the Sluice main window and keep this dashboard open";
+
+"打开配置编辑器修改路由规则" = "Open the configuration editor to edit routing rules";
+
+"显示或隐藏选中连接的详情" = "Show or hide details for the selected connection";
+
+"更新所有订阅，下载失败时保留旧节点" = "Update all subscriptions, keeping existing nodes if downloads fail";
+
+"测试整条链路的延迟" = "Test latency through the entire chain";
+
+"添加订阅地址以批量导入节点" = "Add a subscription URL to import nodes in bulk";
+
+"清空内核 DNS 缓存，下次访问时重新解析" = "Clear the core DNS cache and resolve again on the next request";
+
+"清空搜索内容，显示全部结果" = "Clear the search and show all results";
+
+"清除当前保留的日志，不删除磁盘日志文件" = "Clear the displayed logs without deleting log files";
+
+"清除最近请求记录，网络流量不受影响" = "Clear recent request records without affecting network traffic";
+
+"移除条件" = "Remove Filter";
+
+"移除订阅" = "Remove Subscription";
+
+"策略组操作" = "Policy Group Actions";
+
+"编辑、复制策略组，或查看引用与执行链" = "Edit or duplicate the policy group, or view references and execution chains";
+
+"编辑选中的配置项目" = "Edit the selected configuration items";
+
+"编辑链路节点及中转顺序" = "Edit chain nodes and hop order";
+
+"自动滚动到最新日志" = "Automatically scroll to the latest log entries";
+
+"配置操作" = "Profile Actions";
+
+"重新读取磁盘上的本地配置列表" = "Reload the local profile list from disk";
+
+"重新读取配置并应用到正在运行的内核" = "Reload the configuration and apply it to the running core";

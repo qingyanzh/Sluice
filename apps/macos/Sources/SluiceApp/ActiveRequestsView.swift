@@ -20,9 +20,9 @@ struct ActiveRequestsView: View {
         let applications = RequestApplicationGroup.group(rows, process: { $0.process })
         VStack(spacing: 12) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { leading; filters; Spacer(minLength: 0); actions }
+                AdaptiveToolbar(spacing: 12) { leading; filters; Spacer(minLength: 0); actions }
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 12) { leading; Spacer(); actions }
+                    AdaptiveToolbar(spacing: 12) { leading; Spacer(); actions }
                     filters
                 }
             }
@@ -128,7 +128,7 @@ struct ActiveRequestsView: View {
                 }
                 paused.toggle()
             } label: { Label(paused ? "继续更新" : "暂停更新", systemImage: paused ? "play.fill" : "pause") }
-                .labelStyle(.iconOnly).help("仅暂停列表更新，网络流量继续运行")
+                .adaptiveAction(paused ? "继续更新" : "暂停更新", help: "仅暂停列表更新，网络流量继续运行")
             Button("全部断开", role: .destructive) { confirmCloseAll = true }
                 .disabled(core.state != .running || core.activeConnections.isEmpty)
         }.glassButton()

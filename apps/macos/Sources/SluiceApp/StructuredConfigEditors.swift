@@ -73,10 +73,10 @@ struct StructuredConfigEditors: View {
 
     private var editorToolbar: some View {
         ViewThatFits(in: .horizontal) {
-            HStack { editorTitle; Spacer(); selectionSummary; editorActions }
+            AdaptiveToolbar { editorTitle; Spacer(); selectionSummary; editorActions }
             VStack(alignment: .leading, spacing: 12) {
                 HStack { editorTitle; Spacer(); selectionSummary }
-                HStack { editorActions; Spacer(minLength: 0) }
+                AdaptiveToolbar { editorActions; Spacer(minLength: 0) }
             }
         }
     }
@@ -97,16 +97,16 @@ struct StructuredConfigEditors: View {
 
     private var editorActions: some View {
         HStack {
-            Button("添加", systemImage: "plus") { edit(nil) }
+            Button("添加", systemImage: "plus") { edit(nil) }.adaptiveAction("添加", help: "在当前配置中添加一项")
             Button(selection.count > 1 ? "批量编辑" : "编辑", systemImage: "pencil") {
                 if let singleSelection { edit(singleSelection) }
                 else { batchEdit = BatchEdit(ids: selection, section: section, snapshot: text) }
-            }.disabled(selection.isEmpty)
-            Button("删除", systemImage: "minus") { deleteSelected() }.disabled(selection.isEmpty)
-            Button { move(-1) } label: { Image(systemName: "arrow.up") }
-                .help("上移").disabled(selection.isEmpty || ids.first.map { selection.contains($0) } == true)
-            Button { move(1) } label: { Image(systemName: "arrow.down") }
-                .help("下移").disabled(selection.isEmpty || ids.last.map { selection.contains($0) } == true)
+            }.adaptiveAction(selection.count > 1 ? "批量编辑" : "编辑", help: "编辑选中的配置项目").disabled(selection.isEmpty)
+            Button("删除", systemImage: "minus") { deleteSelected() }.adaptiveAction("删除", help: "从配置草稿中删除选中项目").disabled(selection.isEmpty)
+            Button { move(-1) } label: { Label("上移", systemImage: "arrow.up") }
+                .adaptiveAction("上移", help: "将选中项目向上移动一行").disabled(selection.isEmpty || ids.first.map { selection.contains($0) } == true)
+            Button { move(1) } label: { Label("下移", systemImage: "arrow.down") }
+                .adaptiveAction("下移", help: "将选中项目向下移动一行").disabled(selection.isEmpty || ids.last.map { selection.contains($0) } == true)
         }.glassButton().fixedSize()
     }
 

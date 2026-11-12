@@ -437,14 +437,14 @@ struct AccountSettingsCard: View {
     @ViewBuilder private var signedIn: some View {
         let c = license.claims
         SettingsRow(icon: "person.crop.circle.badge.checkmark", title: c?.email ?? "Sluice", detail: statusLine) {
-            HStack(spacing: 10) {
+            AdaptiveToolbar(spacing: 10) {
                 StatusBadge(text: badge.0, tone: badge.1).fixedSize()
                 Button { Task { await license.refresh() } } label: {
-                    Image(systemName: "arrow.clockwise")
+                    Label("同步授权", systemImage: "arrow.clockwise")
                         .rotationEffect(.degrees(license.syncing ? 360 : 0))
                         .animation(license.syncing ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default, value: license.syncing)
                 }
-                .glassButton().disabled(license.syncing).help("立即同步授权")
+                .glassButton().disabled(license.syncing).adaptiveAction("同步授权", help: "立即同步授权")
                 Button(isLapsed ? "续费…" : "管理账户") { NSWorkspace.shared.open(license.website.appendingPathComponent("account.html")) }
                     .glassButton(prominent: isLapsed)
             }

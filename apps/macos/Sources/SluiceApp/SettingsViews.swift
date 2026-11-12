@@ -143,7 +143,7 @@ struct UpdateAvailableBanner: View {
                 Button { withAnimation(DS.spring) { dismissed = version } } label: {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.ink3)
                 }
-                .buttonStyle(.plain).help("暂不提示这个版本")
+                .buttonStyle(.plain).actionHelp("关闭提示", detail: "暂不提示这个版本")
             }
             .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 4)
             .background(DS.accent.opacity(0.08), in: Capsule())

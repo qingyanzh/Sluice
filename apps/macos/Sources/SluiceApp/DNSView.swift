@@ -31,7 +31,7 @@ struct DNSView: View {
                 Button { requestID = UUID() } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
                 }
-                .labelStyle(.iconOnly).help("刷新 DNS 缓存")
+                .adaptiveAction("刷新", help: "刷新 DNS 缓存")
                 .disabled(core.state != .running || working)
                 Button {
                     flushRequested = true
@@ -39,6 +39,7 @@ struct DNSView: View {
                 } label: {
                     Label("清空缓存", systemImage: "trash")
                 }
+                .adaptiveAction("清空缓存", help: "清空内核 DNS 缓存，下次访问时重新解析")
                 .disabled(core.state != .running || working)
             }
             if let loadError, !entries.isEmpty {

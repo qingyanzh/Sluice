@@ -125,8 +125,8 @@ struct SubscriptionsView: View {
             PaneHeader(title: "订阅", subtitle: sources.isEmpty ? "尚未添加订阅" : "\(sources.count) 个订阅 · \(nodeCount) 个节点") {
                 Button { update() } label: {
                     Label(core.updatingSubscriptions ? "正在更新…" : "全部更新", systemImage: "arrow.triangle.2.circlepath")
-                }.disabled(sources.isEmpty || core.updatingSubscriptions || !core.canChangeProfile)
-                Button { adding = true } label: { Label("添加订阅", systemImage: "plus") }.glassButton(prominent: true)
+                }.adaptiveAction(core.updatingSubscriptions ? "正在更新…" : "全部更新", help: "更新所有订阅，下载失败时保留旧节点").disabled(sources.isEmpty || core.updatingSubscriptions || !core.canChangeProfile)
+                Button { adding = true } label: { Label("添加订阅", systemImage: "plus") }.glassButton(prominent: true).adaptiveAction("添加订阅", help: "添加订阅地址以批量导入节点")
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.gap) {
@@ -206,7 +206,7 @@ private struct SubscriptionNoticeBanner: View {
                 Spacer(minLength: 8)
                 Button(expanded ? "收起" : "查看变动") { withAnimation(DS.spring) { expanded.toggle() } }
                     .buttonStyle(.link).font(DS.small)
-                Button(action: dismiss) { Image(systemName: "xmark") }.buttonStyle(.borderless).help("关闭提示")
+                Button(action: dismiss) { Image(systemName: "xmark") }.buttonStyle(.borderless).actionHelp("关闭提示", detail: "关闭本条订阅更新提示")
             }
             if expanded {
                 HStack(alignment: .top, spacing: 24) {
@@ -313,7 +313,7 @@ private struct SubscriptionCard: View {
             Button("删除订阅", role: .destructive, action: delete)
         } label: { Image(systemName: "ellipsis").frame(width: 28, height: 28) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .help("更多操作")
+            .actionHelp("更多操作", detail: "修改订阅名称、复制地址或删除订阅")
     }
 
     private func daysLeft(_ date: Date) -> String {

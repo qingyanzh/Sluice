@@ -279,7 +279,7 @@ struct ErrorText: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(example, forType: .string)
                     } label: { Image(systemName: "doc.on.doc") }
-                        .buttonStyle(RoundIconStyle()).help("复制示例").accessibilityLabel("复制示例")
+                        .buttonStyle(RoundIconStyle()).actionHelp("复制示例", detail: "复制示例内容到剪贴板")
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
                 .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -349,7 +349,7 @@ struct ErrorBanner: View {
             }
             Button(action: dismiss) { Image(systemName: "xmark") }
                 .buttonStyle(RoundIconStyle())
-                .accessibilityLabel("关闭")
+                .actionHelp("关闭", detail: "关闭当前错误提示")
         }
         .padding(.vertical, 10).padding(.leading, 18).padding(.trailing, 10)
         .modifier(AlertSurface(tone: DS.fail))

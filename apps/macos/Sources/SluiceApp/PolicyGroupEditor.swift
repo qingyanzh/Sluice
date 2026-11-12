@@ -221,7 +221,7 @@ struct GroupConfigSheet: View {
                 var conditions = group.networkMappings
                 conditions.remove(at: index)
                 group.networkMappings = conditions
-            } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless).help("移除条件")
+            } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless).actionHelp("移除条件", detail: "从当前策略组中移除这条筛选条件")
         }.padding(.vertical, 4)
     }
 
@@ -432,7 +432,7 @@ struct GroupConfigSheet: View {
                 StatusBadge(text: "已失效", tone: DS.warn).help("订阅更新后找不到这个节点，运行时会跳过")
             }
             Button { remove(member) } label: { Image(systemName: "minus.circle") }
-                .buttonStyle(.borderless).foregroundStyle(DS.ink2).help("移除")
+                .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除", detail: "从当前策略组中移除这个成员")
         }
         .padding(.vertical, 2)
     }
@@ -528,7 +528,7 @@ private struct FlowChips: View {
                         Image(systemName: "link").font(.system(size: 10))
                         Text("整个订阅 · \(item)").font(DS.caption)
                         Button { remove(item) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.borderless).actionHelp("移除订阅", detail: "从当前策略组中移除这个订阅来源")
                     }
                     .padding(.horizontal, 8).frame(height: 22)
                     .foregroundStyle(DS.accent)
