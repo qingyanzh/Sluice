@@ -18,6 +18,8 @@ CI（`.github/workflows/ci.yml`）每次推送运行内核测试、clippy、`scr
 
 自动化测试中的系统网络写入由测试边界替代，不等于管理员安装、真实 TUN 接管或生产代理服务器验证；这些见第 3 节。
 
+`Core` 默认不发现本机进程，只有正式应用入口显式启用启动清理。`CoreProfileTests · testIsolatedModelDoesNotDiscoverProcessesOrReplaceLicenseOwner` 验证隔离实例不注册启动发现任务且保留应用许可证回调；`TakeoverLifecycleTests · testSystemProxyActionStartsAndStopsRealCoreAndReleasesItsPort` 还验证创建同 API 端口的第二个状态实例不会关闭测试自有的内核，系统代理操作仍由模拟边界替代。
+
 Codex 扩展的离线逻辑测试：`cd apps/macos && swift test --filter Codex`。`CodexAccountTests` 使用临时目录和内存凭据存储，验证 ChatGPT/API Key 往返切换、添加账号前备份与登录准备失败保护、登录方式限制、API 密钥不进入元数据、运行中拦截、凭据不匹配、钥匙串失败、同账号令牌保留、工作区限制、并发锁、损坏元数据保护、符号链接保护及会话文件逐字节保留；`CodexRPCTests` 用本地假服务验证官方登录地址限制、登录完成事件、接口错误脱敏和拒绝轮换令牌；`CodexExtensionTests` 验证下载来源限制、签名程序安装、篡改后拒绝启动、无效文件拒绝、未安装时不运行及卸载保留账号；`CodexLocationTests` 验证自定义目录持久化、迁移与恢复默认、失败保持原安装、符号链接拒绝、其他文件保留及原目录重装；`CodexQuotaPresentationTests` 验证五小时/周额度依实际周期命名，未知周期不误标，以及两页共用的额度颜色边界、重置倒计时单位、分钟进位、过期等待与缺失时间。`CodexAccountSwitchingTests` 用模拟桌面验证运行中可选其他账号、正常退出→写入→重开的顺序、拒绝退出、后台退出等待、持续存活的后台/独立 CLI 拦截、取消、写入结果不匹配及打开失败。`CodexExtensionTests` 还验证双账号在常用宽度下的布局高度。`CodexAccountLoginTests` 验证正常退出→备份并准备登录→重开→自动捕获、重复登录同一账号、独立 CLI 拦截、取消等待与打开失败恢复。测试不退出真实 Codex，不切换真实个人账号、不读取真实钥匙串，也不发起模型请求。
 
 Claude 额度的离线测试运行 `cd apps/macos && swift test --filter ClaudeUsageTests`，使用临时账号资料与模拟响应验证有效登录的请求头、过期登录在请求前拦截、401 提示、账号组织变更拦截，以及五小时和全模型周额度解析。
