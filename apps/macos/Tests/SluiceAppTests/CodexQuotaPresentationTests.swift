@@ -34,25 +34,24 @@ final class CodexQuotaPresentationTests: XCTestCase {
                 0.2126 * color.linearRed + 0.7152 * color.linearGreen + 0.0722 * color.linearBlue
             }
 
-            let blue = tint(50.01)
-            XCTAssertGreaterThan(blue.linearBlue, blue.linearGreen)
-            XCTAssertGreaterThan(blue.linearGreen, blue.linearRed)
-            for yellow in [tint(50), tint(20)] {
-                XCTAssertGreaterThan(yellow.linearRed, yellow.linearGreen)
-                XCTAssertGreaterThan(yellow.linearRed, 0.85)
-                XCTAssertGreaterThan(yellow.linearGreen, 0.50)
-                XCTAssertLessThan(yellow.linearBlue, 0.01)
+            let blue = DS.accent.resolve(in: environment)
+            for remaining in [20.0, 35, 50] {
+                XCTAssertEqual(tint(remaining), blue)
+            }
+            let green = DS.ok.resolve(in: environment)
+            for remaining in [50.01, 75, 100] {
+                XCTAssertEqual(tint(remaining), green)
             }
             let red = tint(19.99)
             XCTAssertGreaterThan(red.linearRed, red.linearBlue)
             XCTAssertGreaterThan(red.linearBlue, red.linearGreen)
 
-            for band in [[100.0, 75, 50.01], [50, 35, 20], [19.99, 10, 0]] {
-                let brightness = band.map { luminance(tint($0)) }
-                for (higherQuota, lowerQuota) in zip(brightness, brightness.dropFirst()) {
-                    XCTAssertGreaterThan(higherQuota, lowerQuota)
-                }
+            let brightness = [19.99, 10, 0].map { luminance(tint($0)) }
+            for (higherQuota, lowerQuota) in zip(brightness, brightness.dropFirst()) {
+                XCTAssertGreaterThan(higherQuota, lowerQuota)
             }
+            XCTAssertEqual(tint(-1), tint(0))
+            XCTAssertEqual(tint(101), green)
         }
     }
 

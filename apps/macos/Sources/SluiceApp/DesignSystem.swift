@@ -84,22 +84,17 @@ enum DS {
     }
     static let warn = Color(nsColor: warningColor)
     static let fail = dynamic(light: hex(0xC24A52), dark: hex(0xE8737A))
-    private static let quotaBlue = (light: hex(0x84B6FC), dark: hex(0x92BDFB))
-    private static let quotaRed = (light: hex(0xFA97A5), dark: hex(0xFEA0AE))
-    private static let quotaYellow = (light: hex(0xFFCC00), dark: hex(0xFFD600))
+    private static let quotaRed = (light: hex(0xB52D3B), dark: hex(0xDD5C6D))
 
     static func quotaTint(remaining: Double) -> Color {
         let percent = min(100, max(0, remaining))
-        let brightness = 0.65 + 0.35 * percent / 100
-        let (base, fillBrightness) = switch percent {
-        case ..<20: (quotaRed, brightness)
-        // Keep yellow bright throughout its range so the low end stays visibly yellow.
-        case 20...50: (quotaYellow, 0.89 + 0.11 * (percent - 20) / 30)
-        default: (quotaBlue, brightness)
-        }
+        guard percent <= 50 else { return ok }
+        guard percent < 20 else { return accent }
+        let base = quotaRed
+        let brightness = 0.94 + 0.06 * percent / 20
         func shade(_ component: CGFloat) -> CGFloat {
             let linear = component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
-            let dimmed = linear * fillBrightness
+            let dimmed = linear * brightness
             return dimmed <= 0.0031308 ? 12.92 * dimmed : 1.055 * pow(dimmed, 1 / 2.4) - 0.055
         }
         return dynamic(light: (shade(base.light.0), shade(base.light.1), shade(base.light.2)),
