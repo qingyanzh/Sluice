@@ -60,7 +60,8 @@ enum DS {
     }
 
     /// Sapphire from the app icon, for text, icons and selection.
-    static let accent = dynamic(light: hex(0x3560D0), dark: hex(0x6F98F0))
+    private static let accentRGB = (light: hex(0x3560D0), dark: hex(0x6F98F0))
+    static let accent = dynamic(light: accentRGB.light, dark: accentRGB.dark)
     /// The accent as a solid fill under white text (primary buttons, badges): the dark-mode
     /// accent is bright for text on black, too light to carry white text.
     static let accentSolid = dynamic(light: hex(0x3B63CC), dark: hex(0x3A64CC))
@@ -84,8 +85,29 @@ enum DS {
     }
     static let warn = Color(nsColor: warningColor)
     static let fail = dynamic(light: hex(0xC24A52), dark: hex(0xE8737A))
-    static let quotaCritical = dynamic(light: hex(0xC24A58), dark: hex(0xE07985))
-    static let quotaCaution = dynamic(light: hex(0xA88D00), dark: hex(0xD6B92B))
+    // These base colors have nearly the same relative luminance as the accent in each theme.
+    private static let quotaRed = (light: hex(0xB7394A), dark: hex(0xE77787))
+    private static let quotaYellow = (light: hex(0x776700), dark: hex(0xA79C0C))
+
+    static func quotaTint(remaining: Double) -> Color {
+        let percent = min(100, max(0, remaining))
+        let base = switch percent {
+        case ..<20: quotaRed
+        case 20...50: quotaYellow
+        default: accentRGB
+        }
+        // Use one scale across all three hues, in linear light, so crossing a threshold
+        // doesn't make a lower quota look brighter. Keep enough luminance in dark mode.
+        let brightness = 0.65 + 0.35 * percent / 100
+        func shade(_ component: CGFloat) -> CGFloat {
+            let linear = component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+            let dimmed = linear * brightness
+            return dimmed <= 0.0031308 ? 12.92 * dimmed : 1.055 * pow(dimmed, 1 / 2.4) - 0.055
+        }
+        return dynamic(light: (shade(base.light.0), shade(base.light.1), shade(base.light.2)),
+                       dark: (shade(base.dark.0), shade(base.dark.1), shade(base.dark.2)))
+    }
+
     static let off = ink2
     /// L2 inset fills inside a card: one quiet well for tiles and fields, one stronger for
     /// hover and pressed. Solid, so they read the same on every card.

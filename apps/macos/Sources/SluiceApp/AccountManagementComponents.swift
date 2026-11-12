@@ -140,11 +140,8 @@ struct SavedAccountQuota {
     }
 
     var tint: Color {
-        switch remaining {
-        case .some(..<20): DS.quotaCritical
-        case .some(20...50): DS.quotaCaution
-        default: DS.accent
-        }
+        guard let remaining, remaining.isFinite else { return DS.accent }
+        return DS.quotaTint(remaining: remaining)
     }
 }
 

@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 import SluiceCodexShared
 @testable import SluiceApp
 
@@ -22,15 +23,35 @@ final class CodexQuotaPresentationTests: XCTestCase {
         XCTAssertEqual(CodexQuotaPresentation(quota(-1, name: "codex · secondary")).title, L("其他额度"))
     }
 
-    func testSharedQuotaColourBoundaries() {
-        for remaining in [0.0, 10, 19.99] {
-            XCTAssertEqual(SavedAccountQuota(title: "", remaining: remaining).tint, DS.quotaCritical)
-        }
-        for remaining in [20.0, 40, 50] {
-            XCTAssertEqual(SavedAccountQuota(title: "", remaining: remaining).tint, DS.quotaCaution)
-        }
-        for remaining in [50.01, 100, nil] as [Double?] {
-            XCTAssertEqual(SavedAccountQuota(title: "", remaining: remaining).tint, DS.accent)
+    func testSharedQuotaHuesAndBrightnessAcrossThresholds() {
+        for scheme: ColorScheme in [.light, .dark] {
+            var environment = EnvironmentValues()
+            environment.colorScheme = scheme
+            func tint(_ remaining: Double) -> Color.Resolved {
+                SavedAccountQuota(title: "", remaining: remaining).tint.resolve(in: environment)
+            }
+            func luminance(_ color: Color.Resolved) -> Float {
+                0.2126 * color.linearRed + 0.7152 * color.linearGreen + 0.0722 * color.linearBlue
+            }
+
+            let blue = tint(50.01)
+            XCTAssertGreaterThan(blue.linearBlue, blue.linearGreen)
+            XCTAssertGreaterThan(blue.linearGreen, blue.linearRed)
+            for yellow in [tint(50), tint(20)] {
+                XCTAssertGreaterThan(yellow.linearRed, yellow.linearGreen)
+                XCTAssertGreaterThan(yellow.linearGreen, yellow.linearBlue)
+            }
+            let red = tint(19.99)
+            XCTAssertGreaterThan(red.linearRed, red.linearBlue)
+            XCTAssertGreaterThan(red.linearBlue, red.linearGreen)
+
+            let brightness = [100.0, 75, 50.01, 50, 35, 20, 19.99, 10, 0].map { luminance(tint($0)) }
+            for (higherQuota, lowerQuota) in zip(brightness, brightness.dropFirst()) {
+                XCTAssertGreaterThan(higherQuota, lowerQuota)
+            }
+            XCTAssertEqual(luminance(blue), luminance(tint(50)), accuracy: 0.003)
+            XCTAssertEqual(luminance(tint(20)), luminance(red), accuracy: 0.003)
+            XCTAssertEqual(tint(100), DS.accent.resolve(in: environment))
         }
     }
 
