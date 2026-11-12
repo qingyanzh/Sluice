@@ -58,7 +58,7 @@ outlined badge and show the active account in green. Claude cards use the signed
 email as their title; organization and default-profile names stay out of the card.
 Stack quota windows and align metadata and reset rows even while data is loading.
 Use visible text for actions and place the More menu alongside refresh and switch.
-Quota tracks use a softer red below 20% remaining, brown-yellow from 20% through 50%,
+Quota tracks use a softer red below 20% remaining, medium yellow from 20% through 50%,
 and the standard accent otherwise, with appearance-aware colours for both themes.
 Five-hour reset countdowns show hours and minutes; weekly countdowns show days, hours
 and minutes. Update every minute, round partial minutes up, and keep the exact reset

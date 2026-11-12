@@ -1,7 +1,45 @@
+import SluiceHelperShared
+import SystemConfiguration
 import XCTest
 @testable import SluiceHelper
 
 final class HelperSystemProxyTests: XCTestCase {
+    func testContendedLockReopensPreferencesUntilAcquired() throws {
+        var opened = 0
+        var delays: [TimeInterval] = []
+        let session = try HelperSystemProxy.lockPreferences(open: {
+            opened += 1
+            return opened
+        }, lock: { session in
+            switch session {
+            case 1: Int32(kSCStatusPrefsBusy)
+            case 2: Int32(kSCStatusStale)
+            default: nil
+            }
+        }, wait: { delays.append($0) })
+        XCTAssertEqual(session, 3)
+        XCTAssertEqual(delays, [0.05, 0.1])
+    }
+
+    func testPersistentContentionHasABoundedWaitAndPermissionFailureDoesNotRetry() {
+        var attempts = 0
+        var delays: [TimeInterval] = []
+        XCTAssertThrowsError(try HelperSystemProxy.lockPreferences(open: { () }, lock: { _ in
+            attempts += 1
+            return Int32(kSCStatusPrefsBusy)
+        }, wait: { delays.append($0) })) {
+            XCTAssertTrue($0 is SystemProxyPreferencesBusy)
+        }
+        XCTAssertEqual(attempts, 7)
+        XCTAssertEqual(delays.reduce(0, +), 2.5, accuracy: 0.001)
+
+        XCTAssertThrowsError(try HelperSystemProxy.lockPreferences(open: { () }, lock: { _ in
+            Int32(kSCStatusAccessError)
+        }, wait: { _ in XCTFail("A permission failure must fail immediately") })) {
+            XCTAssertFalse($0 is SystemProxyPreferencesBusy)
+        }
+    }
+
     func testEnableUpdatesAllProtocolsAndPreservesUnrelatedPreferences() {
         let original: [String: Any] = ["ExceptionsList": ["*.local"], "ProxyAutoConfigEnable": 0, "HTTPEnable": 0]
         let config = HelperSystemProxy.configuration(original, enabled: true, httpHost: "127.0.0.1", httpPort: 6252, socksHost: "::1", socksPort: 6253)

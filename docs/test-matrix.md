@@ -18,6 +18,8 @@ CI（`.github/workflows/ci.yml`）每次推送运行内核测试、clippy、`scr
 
 自动化测试中的系统网络写入由测试边界替代，不等于管理员安装、真实 TUN 接管或生产代理服务器验证；这些见第 3 节。
 
+`HelperSystemProxyTests` 验证系统网络偏好设置锁忙时用新会话重试、达到等待上限后停止，以及权限错误立即返回。`ProxyLeaseTests` 和 `TakeoverTransitionTests` 验证未取得锁时保留现有代理租约，以及模式切换已有步骤完成时仍能恢复原模式。
+
 `Core` 默认不发现本机进程，只有正式应用入口显式启用启动清理。`CoreProfileTests · testIsolatedModelDoesNotDiscoverProcessesOrReplaceLicenseOwner` 验证隔离实例不注册启动发现任务且保留应用许可证回调；`TakeoverLifecycleTests · testSystemProxyActionStartsAndStopsRealCoreAndReleasesItsPort` 还验证创建同 API 端口的第二个状态实例不会关闭测试自有的内核，系统代理操作仍由模拟边界替代。
 
 Codex 扩展的离线逻辑测试：`cd apps/macos && swift test --filter Codex`。`CodexAccountTests` 使用临时目录和内存凭据存储，验证 ChatGPT/API Key 往返切换、添加账号前备份与登录准备失败保护、登录方式限制、API 密钥不进入元数据、运行中拦截、凭据不匹配、钥匙串失败、同账号令牌保留、工作区限制、并发锁、损坏元数据保护、符号链接保护及会话文件逐字节保留；`CodexRPCTests` 用本地假服务验证官方登录地址限制、登录完成事件、接口错误脱敏和拒绝轮换令牌；`CodexExtensionTests` 验证下载来源限制、签名程序安装、篡改后拒绝启动、无效文件拒绝、未安装时不运行及卸载保留账号；`CodexLocationTests` 验证自定义目录持久化、迁移与恢复默认、失败保持原安装、符号链接拒绝、其他文件保留及原目录重装；`CodexQuotaPresentationTests` 验证五小时/周额度依实际周期命名，未知周期不误标，以及两页共用的额度颜色边界、重置倒计时单位、分钟进位、过期等待与缺失时间。`CodexAccountSwitchingTests` 用模拟桌面验证运行中可选其他账号、正常退出→写入→重开的顺序、拒绝退出、后台退出等待、持续存活的后台/独立 CLI 拦截、取消、写入结果不匹配及打开失败。`CodexExtensionTests` 还验证双账号在常用宽度下的布局高度。`CodexAccountLoginTests` 验证正常退出→备份并准备登录→重开→自动捕获、重复登录同一账号、独立 CLI 拦截、取消等待与打开失败恢复。测试不退出真实 Codex，不切换真实个人账号、不读取真实钥匙串，也不发起模型请求。
@@ -122,7 +124,7 @@ FINAL,REJECT
 | T-44 | 跨个人、团队、API Key 账号切换并打开原会话；刷新有效和过期订阅账号用量 | 记录实际续接边界；不同工作区不混淆；按服务数据显示窗口；API Key 仅显示按量计费；授权过期提示重新登录 | 是 | `apps/macos/Sources/SluiceCodexExtension/CodexServer.swift` · `CodexAccountServer.useReadOnlyToken`、`CodexAccountServer.quotas` |  |
 | T-45 | 停用；卸载后重装；勾选清除账号再卸载；拒绝钥匙串访问 | 停用不运行；默认保留账号，勾选才删除 Sluice 凭据；Codex 登录与会话保持原样；拒绝授权可重试 | 否 | `apps/macos/Sources/SluiceApp/CodexExtensionManager.swift` · `CodexExtensionManager.setEnabled`、`CodexExtensionManager.uninstall` |  |
 | T-46 | 安装前选择目录；安装后更改位置、重启应用、恢复默认；尝试非空或无写权限目录 | 安装位置正确保留，账号与凭据保持原位；迁移失败保留原安装；卸载保留其他文件；路径可截断与复制 | 否 | `apps/macos/Sources/SluiceApp/CodexExtensionManager.swift` · `CodexExtensionManager.chooseInstallationDirectory`、`CodexExtensionManager.changeInstallationDirectory`、`CodexExtensionManager.restoreDefaultDirectory` |  |
-| T-47 | 常用宽度下查看双账号卡片，展开“更多”和“扩展设置”，查看已缓存的 300/10080 分钟额度 | 两页共用双列卡片与层级间距；套餐位于账号名右侧；“打开 ChatGPT”文案正确；额度纵向排列，低于 20% 较浅红色、20%–50% 棕黄色；五小时额度按小时/分钟、周额度按天/小时/分钟倒计时，每分钟更新，时间已到显示等待重置，悬停显示完整日期；当前账号显示绿色“本地登录” | 否 | `apps/macos/Sources/SluiceApp/AccountManagementComponents.swift` · `SavedAccountCard`、`SavedAccountQuota.tint`<br>`apps/macos/Sources/SluiceApp/ExtensionsView.swift` · `ExtensionsView` |  |
+| T-47 | 常用宽度下查看双账号卡片，展开“更多”和“扩展设置”，查看已缓存的 300/10080 分钟额度 | 两页共用双列卡片与层级间距；套餐位于账号名右侧；“打开 ChatGPT”文案正确；额度纵向排列，低于 20% 较浅红色、20%–50% 中度黄色；五小时额度按小时/分钟、周额度按天/小时/分钟倒计时，每分钟更新，时间已到显示等待重置，悬停显示完整日期；当前账号显示绿色“本地登录” | 否 | `apps/macos/Sources/SluiceApp/AccountManagementComponents.swift` · `SavedAccountCard`、`SavedAccountQuota.tint`<br>`apps/macos/Sources/SluiceApp/ExtensionsView.swift` · `ExtensionsView` |  |
 | T-48 | 切换时拒绝桌面退出、在写入前取消；模拟重开失败 | 拒绝退出或取消不写凭据；已退出时尝试恢复桌面；写入后打开失败提示手动打开 | 否 | `apps/macos/Sources/SluiceApp/CodexAccountSwitching.swift` · `LocalCodexDesktopSession.quitAndWait`、`CodexAccountSwitching.run` |  |
 
 | T-49 | 在扩展页添加两个 Claude 账户，无需备注，登录后往返切换，再切回原账户；另测取消等待、拒绝退出与未安装 | 各卡片打开自己的桌面登录和历史，原账户打开原有登录；登录完成后自动读取邮箱、套餐、额度；可选填或清空备注；拒绝退出或未安装时显示提示 | 是 | `apps/macos/Sources/SluiceApp/ClaudeAccountsView.swift` · `ClaudeAccountsView.openDesktop`、`ClaudeAccountsView.finishLogin`<br>`apps/macos/Sources/SluiceApp/ClaudeDesktopSession.swift` · `ClaudeDesktopSession.open` |  |

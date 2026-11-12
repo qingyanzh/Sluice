@@ -1,3 +1,4 @@
+import SluiceHelperShared
 import XCTest
 @testable import SluiceApp
 
@@ -73,7 +74,7 @@ import XCTest
             try await TakeoverTransition.run(from: .init(config: normal, running: true, enhanced: false, proxy: true), to: .enhanced, using: f.actions)
             XCTFail("Expected startup failure")
         } catch {}
-        XCTAssertEqual(f.events, ["prepare", "validate", "proxy-off", "stop", "save", "start", "proxy-off", "stop", "save", "start", "proxy-on"])
+        XCTAssertEqual(f.events, ["prepare", "validate", "proxy-off", "stop", "save", "start", "stop", "save", "start", "proxy-on"])
         XCTAssertEqual(f.config, normal)
     }
     func testFailedRecoveryLeavesProxyOffInsteadOfPointingAtDeadListener() async {
@@ -185,7 +186,7 @@ import XCTest
                                              to: .system, using: f.actions)
             XCTFail("Expected startup failure")
         } catch {}
-        XCTAssertEqual(f.events, ["prepare", "proxy-off", "start", "proxy-off", "stop"])
+        XCTAssertEqual(f.events, ["prepare", "proxy-off", "start", "stop"])
         XCTAssertFalse(f.events.contains("proxy-on"))
     }
     func testFailureToReleaseProxyDoesNotStopTheWorkingCore() async {
@@ -197,6 +198,40 @@ import XCTest
         XCTAssertFalse(f.events.contains("stop"))
         XCTAssertFalse(f.events.contains("start"))
         XCTAssertEqual(f.events.last, "proxy-on")
+        XCTAssertEqual(f.config, normal)
+    }
+
+    func testBusyBeforeFirstProxyWriteLeavesRunningModeAlone() async {
+        let f = Fixture(normal)
+        var actions = f.actions
+        actions.proxy = { on in
+            try f.step(on ? "proxy-on" : "proxy-off")
+            throw SystemProxyPreferencesBusy()
+        }
+        do {
+            try await TakeoverTransition.run(from: .init(config: normal, running: true, enhanced: false, proxy: true), to: .enhanced, using: actions)
+            XCTFail("Expected a busy lock")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, SystemProxyPreferencesBusy.reply)
+        }
+        XCTAssertEqual(f.events, ["prepare", "validate", "proxy-off"])
+        XCTAssertEqual(f.config, normal)
+    }
+
+    func testBusyAfterOldProxyWasReleasedRestoresOriginalMode() async {
+        let f = Fixture(normal)
+        var actions = f.actions
+        actions.proxy = { on in
+            try f.step(on ? "proxy-on" : "proxy-off")
+            if on && ConfigSummary(text: f.config).enhancedMode { throw SystemProxyPreferencesBusy() }
+        }
+        do {
+            try await TakeoverTransition.run(from: .init(config: normal, running: true, enhanced: false, proxy: true), to: .enhanced, using: actions)
+            XCTFail("Expected a busy lock")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, SystemProxyPreferencesBusy.reply)
+        }
+        XCTAssertEqual(f.events, ["prepare", "validate", "proxy-off", "stop", "save", "start", "proxy-on", "stop", "save", "start", "proxy-on"])
         XCTAssertEqual(f.config, normal)
     }
     func testMixedProxyConfigurationIsRepairedWithoutRestartingSameMode() async throws {

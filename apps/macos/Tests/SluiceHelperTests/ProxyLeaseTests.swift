@@ -1,3 +1,4 @@
+import SluiceHelperShared
 import XCTest
 @testable import SluiceHelper
 
@@ -79,6 +80,23 @@ final class ProxyLeaseTests: XCTestCase {
         XCTAssertEqual(f.retries.count, 1)
         f.retries[0].1()
         XCTAssertEqual(f.restores, 2)
+        XCTAssertEqual(f.cancelled, [123])
+    }
+
+    func testLockContentionKeepsExistingOwnerWithoutStartingRecovery() {
+        let f = Fixture(), original = UUID(), requester = UUID()
+        f.lease.acquired(by: original, pid: 123)
+        for enabled in [true, false] {
+            XCTAssertThrowsError(try f.lease.change(enabled: enabled, owner: requester, pid: 456) {
+                throw SystemProxyPreferencesBusy()
+            })
+        }
+        f.lease.connectionEnded(requester)
+        XCTAssertEqual(f.restores, 0)
+        XCTAssertTrue(f.cancelled.isEmpty)
+        XCTAssertTrue(f.retries.isEmpty)
+        f.lease.connectionEnded(original)
+        XCTAssertEqual(f.restores, 1)
         XCTAssertEqual(f.cancelled, [123])
     }
 

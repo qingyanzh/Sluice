@@ -19,6 +19,15 @@ import Foundation
     func status(reply: @escaping (_ pid: Int32) -> Void)
 }
 
+/// The helper could not begin a proxy transaction. It made no preference or journal writes.
+public struct SystemProxyPreferencesBusy: LocalizedError {
+    // A distinct reply on the existing string-based RPC. Older clients can display it.
+    public static let reply = "macOS 正在更新网络设置，请稍后重试"
+
+    public init() {}
+    public var errorDescription: String? { Self.reply }
+}
+
 public enum SluiceHelperInfo {
     public static let machService = "dev.sluice.Sluice.helper"
     public static let plistName = "dev.sluice.Sluice.helper.plist"

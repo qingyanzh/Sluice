@@ -102,6 +102,8 @@ The macOS diagnostics export shows the saved file with a Finder shortcut and a d
 
 Automatic startup shares the manual takeover queue, so a later click replaces the pending mode. Control API requests retry once after a 401 only when the local credential has rotated; missing or rejected credentials show a recovery hint.
 
+When macOS is updating network preferences, the helper retries the system proxy lock for up to 2.5 seconds of backoff. If the lock stays busy, the app reports that macOS is still updating its settings and rolls back any earlier steps in the switch.
+
 Only the application's root state instance enables startup process reconciliation and owns the license-expiry callback. State models created by tests or previews do not discover or stop an existing core, even when their profile uses the same control API port as the running app.
 
 Profile switches use existing caches immediately and refresh expired resources in the background; restart validation uses `check --cached`. Probe failures remain in logs and per-node results without a modal popup, and profile switching invalidates obsolete group tests. Helper installation prompts stay deduplicated until installation and readiness checks finish. Profile switches and manual reloads allow up to 120 seconds for subscriptions and rule sets to load. Reloads and background refreshes retain the live configuration when a subscription fails without a usable cache; an explicitly empty subscription can still remove nodes. Feedback summaries and descriptions redact links and credentials before upload. Diagnostic bundles include the current and previous redacted Helper core logs. A Helper request timeout ends only that request and retains the connection that owns the core; unknown root-core exit codes are reported as unknown.
@@ -142,7 +144,7 @@ through the loopback control API, so the config needs `api-listen`.
   Manual refresh shows progress and the result in the same button. Background refresh keeps the account layout in place.
   Enabled extensions refresh subscription usage every three minutes while Sluice runs, including outside the Extensions page.
   A highlighted plan badge appears beside the account name, and the desktop action is labeled Open ChatGPT.
-  Both account pages share typography, spacing, and quota tracks. Remaining quota below 20% uses a softer red; 20–50% uses brown-yellow.
+  Both account pages share typography, spacing, and quota tracks. Remaining quota below 20% uses a softer red. Remaining quota from 20% to 50% uses a medium yellow.
   Five-hour quotas show “X 小时 X 分钟后重置”; weekly quotas show “X 天 X 小时 X 分钟后重置” (localized in English as “Resets in …”).
   Countdowns update every minute; hovering shows the exact reset date. Past reset times show a waiting status until refreshed.
   Actions use visible text labels. The More menu holds rename and remove actions.

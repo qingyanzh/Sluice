@@ -1,4 +1,5 @@
 import Foundation
+import SluiceHelperShared
 
 /// Turns raw core, network and system errors into a sentence a user can act on.
 /// The raw text stays available as detail; it is never the headline.
@@ -33,6 +34,7 @@ struct FriendlyError: Equatable {
     }
 
     private static let rules: [([String], String, String)] = [
+        ([SystemProxyPreferencesBusy.reply.lowercased(), "preferences update currently in progress"], "macOS 正在更新网络设置", "请稍等片刻，再切换系统代理或增强模式。"),
         (["订阅无法使用"], "订阅已无法使用", "以下订阅已过期或流量用尽，代理可能无法正常工作。\n在「订阅」页续费、购买流量或更换订阅，然后点「全部更新」。具体订阅见下方详情。"),
         (["using stale cache", "using stale database cache"], "远程资源更新失败，已使用缓存", "当前先使用已下载的订阅或规则，内容可能不是最新。\n确认网络可以上网；如该地址需要代理，先启动已有配置，再到「订阅」中重试更新。具体下载失败原因见下方详情。"),
         (["no default route", "are you online?"], "网络尚未就绪，增强模式无法启动", "检查 Wi-Fi、网线或热点是否已连接，并用浏览器确认可以上网。\n切换网络或唤醒后，等待网络恢复再开启增强模式；仍失败时，到系统网络设置检查是否已获取 IP 地址和路由。"),
