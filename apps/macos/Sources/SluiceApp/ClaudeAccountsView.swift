@@ -191,8 +191,8 @@ struct ClaudeAccountsView: View {
         return SavedAccountCard(label: email, detail: detail, plan: entry?.plan ?? L("套餐未获取"),
                                 currentBadge: current == destination && refresher.gates[destination.storageKey]?.isLoggedIn == true ? "本地登录" : nil,
                                 quotas: entry?.usesAPIBilling == true ? [] : [
-                                    quota(title: L("五小时额度"), window: snapshot?.session),
-                                    quota(title: L("周额度"), window: snapshot?.week),
+                                    quota(title: L("五小时额度"), window: snapshot?.session, windowMinutes: 300),
+                                    quota(title: L("周额度"), window: snapshot?.week, windowMinutes: 10_080),
                                 ],
                                 usageNote: entry?.usesAPIBilling == true ? "API 按量计费，无五小时或周额度" : nil,
                                 usageError: refresher.errors[destination.storageKey], checkedAt: snapshot?.checkedAt,
@@ -238,10 +238,9 @@ struct ClaudeAccountsView: View {
         try? await refreshUsage(current)
     }
 
-    private func quota(title: String, window: ClaudeUsage.Window?) -> SavedAccountQuota {
+    private func quota(title: String, window: ClaudeUsage.Window?, windowMinutes: Int) -> SavedAccountQuota {
         SavedAccountQuota(title: title, remaining: window?.remaining,
-                          resetText: window?.reset.map { L("重置：") + SavedAccountCard.compactDate($0) },
-                          resetHelp: window?.reset?.formatted(date: .complete, time: .shortened))
+                          resetsAt: window?.reset, windowMinutes: windowMinutes)
     }
 
     private func resetType(_ type: String) -> String {
