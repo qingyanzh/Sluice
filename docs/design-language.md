@@ -62,8 +62,10 @@ email as their title; organization and default-profile names stay out of the car
 Stack quota windows and align metadata and reset rows even while data is loading.
 Use visible text for actions and place the More menu alongside refresh and switch.
 Quota tracks use a deeper red below 20% remaining, the standard blue accent from
-20% through 50%, and the success green above 50%. Reuse the refreshed status green
-and darken the red slightly as the remaining quota falls. Adapt all three to the theme.
+20% through 50%, and the success green above 50%. Use 94% opacity for the green quota
+fill to offset its greater visual density relative to the refreshed status text; keep
+status text at full opacity. Darken the red slightly as the remaining quota falls.
+Adapt all three to the theme.
 Five-hour reset countdowns show hours and minutes; weekly countdowns show days, hours
 and minutes. Update every minute, round partial minutes up, and keep the exact reset
 date in the tooltip. Once the reset time passes, show a waiting status until refreshed.
