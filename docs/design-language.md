@@ -37,6 +37,9 @@ periods using the actual service window, such as “五小时额度” and “�
   fits. Collapse titles together only when space is insufficient; restore them
   automatically as the window grows. Keep text-only form and confirmation actions
   explicit, and keep conventional close/remove glyphs compact.
+- Loading feedback belongs in the action's icon area. Keep the title upright and
+  reserve the same icon space while busy; never rotate the entire label. The license
+  sync action overlays a native progress indicator over its hidden idle icon.
 - Use `actionHelp` for compact action glyphs and `adaptiveAction` for toolbar
   buttons. Hover shows the localized action name immediately in a floating hint,
   then adds its description after 650 ms. The hint must not move controls, take
