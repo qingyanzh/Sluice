@@ -183,7 +183,7 @@ final class CodexExtensionTests: XCTestCase {
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: directory.appendingPathComponent("claude-620.png"))
         }
         let quotaExamples = SavedAccountsGrid {
-            ForEach([8.0, 20.0, 40.0, 70.0], id: \.self) { remaining in
+            ForEach([8.0, 20.0, 50.0, 70.0], id: \.self) { remaining in
                 SavedAccountCard(label: "personal@example.com", detail: "", plan: "Plus",
                                  quotas: [SavedAccountQuota(title: L("五小时额度"), remaining: remaining),
                                           SavedAccountQuota(title: L("周额度"), remaining: remaining)],
