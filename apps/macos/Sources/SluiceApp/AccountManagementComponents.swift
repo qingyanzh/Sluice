@@ -248,7 +248,7 @@ struct SavedAccountCard: View {
                 Menu("更多") {
                     Button("修改备注…", action: rename)
                     Button("移除账号…", role: .destructive, action: remove)
-                }.menuStyle(.borderlessButton).fixedSize().help("账号操作")
+                }.menuStyle(.borderlessButton).fixedSize().actionHelp("更多", detail: "修改备注或移除账号")
                 if currentBadge == nil {
                     Button("切换", action: activate).glassButton(prominent: true)
                         .disabled(!canSwitch).help("退出并切换账号")

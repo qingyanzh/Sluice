@@ -33,6 +33,17 @@ periods using the actual service window, such as “五小时额度” and “�
   a shared maximum page width. Align page headers and external filters to the
   measured scroll viewport so permanent scrollbars do not shift card edges.
 
+- Action rows use `AdaptiveToolbar` and `adaptiveAction` from `ActionControls.swift`.
+  Measure the whole row, including filters, and show icon plus title whenever it
+  fits. Collapse titles together only when space is insufficient; restore them
+  automatically as the window grows. Keep text-only form and confirmation actions
+  explicit, and keep conventional close/remove glyphs compact.
+- Use `actionHelp` for compact action glyphs and `adaptiveAction` for toolbar
+  buttons. Hover shows the localized action name immediately in a floating hint,
+  then adds its description after 650 ms. The hint must not move controls, take
+  focus, or intercept clicks. Leaving, clicking, scrolling, changing windows, or
+  removing the control cancels it. Disabled actions retain names and explanations.
+  Provide an accessibility label and hint; do not layer native `.help` over it.
 Editing sheets use `resizableSheet` with an initial size and minimum bounds.
 Keep forms flexible and let scrollable lists expand vertically. Never reset the
 window size when fields change; policy member/library panes share extra width.

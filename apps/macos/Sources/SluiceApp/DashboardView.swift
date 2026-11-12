@@ -34,12 +34,12 @@ struct DashboardView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 16) {
+            AdaptiveToolbar(spacing: 16) {
                 GlassSegmented(options: Tab.allCases.map { ($0, $0.title, $0.icon) }, selection: $tab)
                     .frame(width: 640)
                 Spacer(minLength: 8)
                 Button("显示主窗口", systemImage: "macwindow") { openWindow(id: "main") }
-                    .labelStyle(.iconOnly).glassButton().help("显示主窗口")
+                    .adaptiveAction("显示主窗口", help: "打开 Sluice 主窗口，保留当前面板").glassButton()
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             Divider()
@@ -133,13 +133,13 @@ private struct DashboardRequestsView: View {
                     if !paused { frozen = source }
                     paused.toggle()
                 } label: { Label(paused ? "继续更新" : "暂停更新", systemImage: paused ? "play.fill" : "pause") }
-                    .labelStyle(.iconOnly).help(paused ? "继续更新" : "暂停更新")
+                    .adaptiveAction(paused ? "继续更新" : "暂停更新", help: "仅暂停列表更新，网络流量继续运行")
                 if !active {
                     Button { core.clearConnections(); frozen = []; selection = nil } label: { Label("清除请求", systemImage: "trash") }
-                        .labelStyle(.iconOnly).disabled(source.isEmpty).help("清除请求")
+                        .adaptiveAction("清除请求", help: "清除最近请求记录，网络流量不受影响").disabled(source.isEmpty)
                 }
                 Button { showDetails.toggle() } label: { Label("连接详情", systemImage: "sidebar.right") }
-                    .labelStyle(.iconOnly).disabled(selection == nil).help("连接详情")
+                    .adaptiveAction("连接详情", help: "显示或隐藏选中连接的详情").disabled(selection == nil)
             }
             Divider()
             GeometryReader { geometry in

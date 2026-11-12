@@ -222,7 +222,7 @@ struct MainView: View {
                     TogglePill(title: "系统代理", icon: "network", on: core.displayedSystemProxyOn,
                                warning: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running && core.state != .starting) { core.setSystemProxy(!core.displayedSystemProxyOn) }
                         .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-                        .help(core.systemProxyOn && core.pendingTakeover == nil && core.state != .running ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
+                        .actionHelp("系统代理", detail: core.systemProxyOn && core.pendingTakeover == nil && core.state != .running ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
                     EnhancedModePill()
                 }
                 .fixedSize()

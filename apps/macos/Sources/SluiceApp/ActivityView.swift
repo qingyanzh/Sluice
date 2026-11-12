@@ -80,7 +80,7 @@ struct ActivityView: View {
         }()
         // Tier 1: the state and the one action that changes it. Reload and restart stay small.
         return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 14) {
+            AdaptiveToolbar(spacing: 14) {
                 StatusOrb(state: core.state)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(core.state.label).font(DS.display).tracking(-0.2)
@@ -92,10 +92,10 @@ struct ActivityView: View {
                 HStack(spacing: 8) {
                     Button { core.reload() } label: {
                         if core.reloading { ProgressView().controlSize(.mini) }
-                        else { Image(systemName: "arrow.triangle.2.circlepath") }
+                        else { Label("重载配置", systemImage: "arrow.triangle.2.circlepath") }
                     }
-                        .buttonStyle(RoundIconStyle())
-                        .help(core.state == .running ? "重载配置" : "内核未运行，无法重载").accessibilityLabel("重载配置")
+                        .glassButton()
+                        .adaptiveAction("重载配置", help: core.state == .running ? "重新读取配置并应用到正在运行的内核" : "内核未运行，无法重载")
                         .disabled(core.state != .running || core.reloading || core.takeoverBusy)
                     // The colour follows the same state as the label: blue while it offers to
                     // turn the proxy on, white once it offers to turn it off. (Following the core

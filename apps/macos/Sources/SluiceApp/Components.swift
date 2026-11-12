@@ -131,7 +131,7 @@ struct EnhancedModePill: View {
             core.requestEnhancedMode(!core.displayedEnhancedModeOn)
         }
         .disabled(!core.canRequestTakeover)
-        .help("增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）")
+        .actionHelp("增强模式", detail: "增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）")
     }
 }
 
@@ -166,7 +166,7 @@ struct SystemProxyButton: View {
             Label(core.displayedSystemProxyOn ? "关闭代理" : "开启系统代理", systemImage: core.displayedSystemProxyOn ? "power" : "network")
         }
         .disabled(!core.canRequestTakeover)
-        .help(core.displayedSystemProxyOn ? "关闭系统代理" : "开启系统代理，自动启动代理服务")
+        .actionHelp(core.displayedSystemProxyOn ? "关闭代理" : "开启系统代理", detail: core.displayedSystemProxyOn ? "关闭系统代理" : "开启系统代理，自动启动代理服务")
     }
 }
 
@@ -218,6 +218,7 @@ struct LatencyBadge: View {
 /// Both panes share the same test state, including progress across pane changes.
 struct TestAllLatencyButton: View {
     @EnvironmentObject private var core: Core
+    var help = "测试当前配置的节点延迟，每次最多同时测试 4 个节点"
 
     var body: some View {
         Button { core.testAll() } label: {
@@ -233,7 +234,7 @@ struct TestAllLatencyButton: View {
         }
         .glassButton()
         .disabled(!core.canTestNodes || core.isMeasuringLatency)
-        .help("测试当前配置的节点延迟，每次最多同时测试 4 个节点")
+        .adaptiveAction("测试全部", help: help)
     }
 }
 
@@ -392,7 +393,7 @@ struct SearchField: View {
             }
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }
-                    .buttonStyle(.plain).accessibilityLabel("清除搜索")
+                    .buttonStyle(.plain).actionHelp("清除搜索", detail: "清空搜索内容，显示全部结果")
             }
         }
         .background {
@@ -540,7 +541,7 @@ struct PaneHeader<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
     var body: some View {
         if compact {
-            HStack(spacing: 12) {
+            AdaptiveToolbar(spacing: 12) {
                 Text(title).font(DS.labelStrong)
                 if let subtitle { Text(subtitle).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1) }
                 Spacer(minLength: 8)
@@ -551,7 +552,7 @@ struct PaneHeader<Trailing: View>: View {
             // page keeps only its actions, as its first row.
             Group {
                 if Trailing.self != EmptyView.self {
-                    HStack(spacing: 8) {
+                    AdaptiveToolbar {
                         Spacer(minLength: 0)
                         HStack(spacing: 8) { trailing }.glassButton().fixedSize()
                     }

@@ -71,7 +71,7 @@ struct RuleView: View {
             PaneHeader(title: "规则", subtitle: Pane.rule.subtitle) {
                 SearchField(prompt: "搜索规则", text: $filter)
                 Button { draft.editorMode = "规则"; pane = .profile } label: { Label("在配置中编辑", systemImage: "square.and.pencil") }
-                    .glassButton()
+                    .glassButton().adaptiveAction("在配置中编辑", help: "打开配置编辑器修改路由规则")
             }
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") {

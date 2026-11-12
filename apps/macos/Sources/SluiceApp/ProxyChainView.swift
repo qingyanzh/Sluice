@@ -50,7 +50,7 @@ struct ProxyChainCard: View {
     @State private var deleting: StructuredConfig.Group?
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
+            AdaptiveToolbar(spacing: 10) {
                 Image(systemName: "link").font(DS.heading).foregroundStyle(DS.accent)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("链路节点").font(DS.heading)
@@ -59,22 +59,22 @@ struct ProxyChainCard: View {
                 Spacer(minLength: 8)
                 if core.updatingProxyChain { ProgressView().controlSize(.small) }
                 Button("新建链路", systemImage: "plus") { editing = .make(core: core) }
-                    .glassButton().disabled(!canEdit)
+                    .glassButton().adaptiveAction("新建链路", help: "新建链路：把多个节点按顺序串联成一个节点").disabled(!canEdit)
             }
             if chains.isEmpty {
                 Text("保存链路后，在策略组中选择使用，不会自动修改默认出口").font(DS.small).foregroundStyle(DS.ink3)
             }
             ForEach(chains, id: \.name) { chain in
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 10) {
+                    AdaptiveToolbar(spacing: 10) {
                         Text(chain.name).font(DS.labelStrong).lineLimit(1)
                         Text("\(chain.members.count) 跳").font(DS.small).foregroundStyle(DS.ink3)
                         Spacer(minLength: 8)
                         LatencyBadge(latency: core.latencyLookup.latency(chain.name), testing: core.isTesting(node: chain.name))
                         Button("测试", systemImage: "gauge.with.dots.needle.33percent") { core.test(node: chain.name) }
-                            .glassButton().disabled(!core.canTestNodes || core.isTesting(node: chain.name) || core.updatingProxyChain)
-                        Button("编辑", systemImage: "slider.horizontal.3") { editing = .make(core: core, group: chain) }.glassButton().disabled(!canEdit)
-                        Button { deleting = chain } label: { Image(systemName: "trash") }.glassButton().help("删除链路节点").disabled(!canEdit)
+                            .glassButton().adaptiveAction("测试", help: "测试整条链路的延迟").disabled(!core.canTestNodes || core.isTesting(node: chain.name) || core.updatingProxyChain)
+                        Button("编辑", systemImage: "slider.horizontal.3") { editing = .make(core: core, group: chain) }.glassButton().adaptiveAction("编辑", help: "编辑链路节点及中转顺序").disabled(!canEdit)
+                        Button { deleting = chain } label: { Label("删除", systemImage: "trash") }.glassButton().adaptiveAction("删除", help: "删除链路节点").disabled(!canEdit)
                     }
                     Text(chain.members.map(subscriptionNodeLabel).joined(separator: " → "))
                         .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
@@ -195,7 +195,7 @@ struct ProxyChainEditor: View {
                                     }
                                 }.labelsHidden().controlSize(.large).flexibleWidth()
                                 Button { hops.removeAll { $0.id == hop.id } } label: { Image(systemName: "minus.circle") }
-                                    .buttonStyle(.borderless).foregroundStyle(DS.ink2).disabled(hops.count <= 2).help("移除节点")
+                                    .buttonStyle(.borderless).foregroundStyle(DS.ink2).disabled(hops.count <= 2).actionHelp("移除节点", detail: "从链路中移除这个中转节点")
                             }.padding(.vertical, 10).padding(.horizontal, 16)
                                 .background(hoveredHop == hop.id ? DS.accentWash : Color.clear)
                                 .opacity(draggedHop == hop.id ? 0.6 : 1)

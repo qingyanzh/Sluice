@@ -141,7 +141,7 @@ private struct GlobalOutboundPicker: View {
                     TextField("搜索策略组或节点", text: $filter).textFieldStyle(.plain)
                     if !filter.isEmpty {
                         Button { filter = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }
-                            .buttonStyle(.plain).accessibilityLabel("清除搜索")
+                            .buttonStyle(.plain).actionHelp("清除搜索", detail: "清空搜索内容，显示全部结果")
                     }
                 }
                 .font(DS.label).padding(.horizontal, 12).frame(height: 38)
@@ -254,9 +254,9 @@ struct PolicyView: View {
         .paneHeader {
             PaneHeader(title: "策略", subtitle: "\(activeName) · \(core.strategyGroups.count) 个策略组") {
                 SearchField(prompt: "搜索策略组或节点", text: $filter, width: 200)
-                TestAllLatencyButton().help("测试当前配置的所有策略组")
+                TestAllLatencyButton(help: "测试当前配置的所有策略组")
                 Button { edit(nil) } label: { Label("新建策略组", systemImage: "plus") }
-                    .glassButton(prominent: true).disabled(!core.canChangeProfile)
+                    .glassButton(prominent: true).adaptiveAction("新建策略组", help: "创建策略组并选择节点与出站方式").disabled(!core.canChangeProfile)
             }
         }
         .onChange(of: filter) { searchCollapsed = [] }

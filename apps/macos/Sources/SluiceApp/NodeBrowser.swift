@@ -92,26 +92,25 @@ struct NodesView: View {
     @State private var selected: NodeRecord?
     @State private var chainEdit: ChainEditorRequest?
 
-    /// Checking the list, then adding to it; the main action last and the only one with text.
+    /// Titles collapse together only when the complete filter/action row needs room.
     private func actions(_ all: [NodeRecord]) -> some View {
         HStack(spacing: 8) {
         HStack(spacing: 6) {
             Button { refresh() } label: { Label("刷新列表", systemImage: "arrow.clockwise") }
-                .help("重新读取节点和订阅")
+                .adaptiveAction("刷新列表", help: "重新读取节点和订阅")
             Button { core.testNodes(all.map(\.reference)) } label: {
                 Label(core.testingNodes.isEmpty ? "测速" : "测速中…", systemImage: core.testingNodes.isEmpty ? "speedometer" : "hourglass")
             }
-            .help("测试全部节点的延迟，无需启动代理")
+            .adaptiveAction(core.testingNodes.isEmpty ? "测速" : "测速中…", help: "测试全部节点的延迟，无需启动代理")
             .disabled(!core.canTestNodes || all.isEmpty || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
             Button { chainEdit = .make(core: core) } label: { Label("新建链路", systemImage: "link.badge.plus") }
-                .help("新建链路：把多个节点按顺序串联成一个节点")
+                .adaptiveAction("新建链路", help: "新建链路：把多个节点按顺序串联成一个节点")
                 .disabled(!core.canChangeProfile || core.updatingProxyChain)
         }
-        .labelStyle(.iconOnly)
         .glassButton()
         .fixedSize()
         Button { showAddNode = true } label: { Label("添加节点", systemImage: "plus") }
-            .glassButton(prominent: true).help("粘贴分享链接或一行代理定义")
+            .glassButton(prominent: true).adaptiveAction("添加节点", help: "粘贴分享链接或一行代理定义")
         }
         .fixedSize()
     }
@@ -123,7 +122,7 @@ struct NodesView: View {
         VStack(spacing: 0) {
             PaneHeader(title: "节点", subtitle: "\(allRecords.count) 个节点") { EmptyView() }
             // One toolbar row: what to show on the left, what to do on the right.
-            HStack(spacing: 10) {
+            AdaptiveToolbar(spacing: 10) {
                 GlassSegmented(options: [(0, "全部", nil), (1, "手动", nil), (2, "订阅", nil), (3, "链路", nil)], selection: $category)
                     .frame(width: 216)
                 SearchField(prompt: "名称、协议或服务器", text: $search, width: nil)

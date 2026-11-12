@@ -24,6 +24,10 @@ final class NodesLayoutTests: XCTestCase {
             renderer.proposedSize = ProposedViewSize(width: width, height: 560)
             let image = try XCTUnwrap(renderer.cgImage)
             XCTAssertLessThanOrEqual(CGFloat(image.width), width, "the page must fit \(width) pt")
+            if let folder = ProcessInfo.processInfo.environment["SLUICE_ACTION_SNAPSHOTS"] {
+                try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: folder).appendingPathComponent("nodes-\(Int(width)).png"))
+            }
         }
     }
 

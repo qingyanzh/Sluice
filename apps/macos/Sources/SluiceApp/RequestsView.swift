@@ -43,7 +43,7 @@ struct RequestsView: View {
                 ActiveRequestsView(leading: AnyView(modeSwitch))
             } else {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
+                    AdaptiveToolbar(spacing: 12) {
                         modeSwitch
                         kindPicker
                         ApplicationRequestPicker(processes: source.map(\.process), selection: $selectedApplication)
@@ -51,7 +51,7 @@ struct RequestsView: View {
                         recentActions
                     }
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 12) { modeSwitch; kindPicker; Spacer(); recentActions }
+                        AdaptiveToolbar(spacing: 12) { modeSwitch; kindPicker; Spacer(); recentActions }
                         HStack(spacing: 12) {
                             ApplicationRequestPicker(processes: source.map(\.process), selection: $selectedApplication)
                             SearchField(prompt: "目标、进程、策略或出站", text: $filter, width: 240)
@@ -136,9 +136,9 @@ struct RequestsView: View {
                         if !paused { frozen = core.connections }
                         paused.toggle()
                     } label: { Label(paused ? "继续更新" : "暂停更新", systemImage: paused ? "play.fill" : "pause") }
-                        .labelStyle(.iconOnly).help(paused ? "继续更新请求列表" : "暂停列表更新以查看请求，流量不受影响")
+                        .adaptiveAction(paused ? "继续更新" : "暂停更新", help: paused ? "继续更新请求列表" : "暂停列表更新以查看请求，流量不受影响")
                     Button { core.clearConnections(); frozen = []; selection = nil } label: { Label("清除", systemImage: "trash") }
-                        .labelStyle(.iconOnly).disabled((paused ? frozen : core.connections).isEmpty)
+                        .adaptiveAction("清除", help: "清除最近请求记录，网络流量不受影响").disabled((paused ? frozen : core.connections).isEmpty)
         }
     }
 

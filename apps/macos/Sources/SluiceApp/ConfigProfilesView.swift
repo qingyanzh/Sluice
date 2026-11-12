@@ -37,15 +37,14 @@ struct ConfigProfileList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
+            AdaptiveToolbar {
                 Text("本地配置").font(DS.heading)
                 Spacer()
                 Button { core.refreshProfiles() } label: {
-                    Image(systemName: "arrow.clockwise").font(DS.label)
+                    Label("刷新配置列表", systemImage: "arrow.clockwise").font(DS.label)
                 }
                 .buttonStyle(.plain).foregroundStyle(DS.ink2)
-                .disabled(busy).help("刷新配置列表")
-                .accessibilityLabel("刷新配置列表")
+                .disabled(busy).adaptiveAction("刷新配置列表", help: "重新读取磁盘上的本地配置列表")
             }
             ScrollView {
                 VStack(spacing: 4) {
@@ -84,6 +83,7 @@ struct ConfigProfileList: View {
                                 Image(systemName: "ellipsis").font(DS.label).foregroundStyle(DS.ink2)
                             }
                             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                            .actionHelp("配置操作", detail: "复制、重命名或删除本地配置")
                             .disabled(busy)
                             .accessibilityLabel("\(name) 的操作")
                         }
