@@ -304,13 +304,8 @@ enum HelperClient {
 
     // Keep the ownership connection alive for the app's lifetime. Its invalidation
     // is a second stop trigger alongside the helper's process-exit watch.
-    // NSXPCConnection supports calls/invalidation from arbitrary queues. Keep that
-    // thread-safety assertion local instead of adding a global Sendable conformance.
-    private final class ConnectionLease: @unchecked Sendable {
-        let value: NSXPCConnection
-        init(_ value: NSXPCConnection) { self.value = value }
-    }
-
+    // Only actual invalidation or deliberate unregistration releases it;
+    // an individual request's timeout must not revoke this ownership lease.
     private static let connectionLock = NSLock()
     private static var connection: NSXPCConnection?
 
@@ -338,21 +333,26 @@ enum HelperClient {
         return c
     }
 
-    private static func call<T>(timeout: TimeInterval = 15, _ body: @escaping (SluiceHelperProtocol, @escaping (T) -> Void) -> Void) async throws -> T {
-        let c = liveConnection()
-        let lease = ConnectionLease(c)
-        return try await withCheckedThrowingContinuation { cont in
+    // A timeout belongs to one request. Invalidating the shared XPC connection
+    // would revoke its ownership lease and stop an otherwise healthy root core.
+    static func awaitReply<T>(timeout: TimeInterval, send: (@escaping (Result<T, Error>) -> Void) -> Void) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
             let once = Once()
+            let finish: (Result<T, Error>) -> Void = { result in once.run { continuation.resume(with: result) } }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                once.run {
-                    cont.resume(throwing: APIError(message: "helper: timed out"))
-                    DispatchQueue.global().async { lease.value.invalidate() }
-                }
+                finish(.failure(APIError(message: "helper: timed out")))
             }
-            let proxy = c.remoteObjectProxyWithErrorHandler { error in
-                once.run { cont.resume(throwing: APIError(message: "helper: \(error.localizedDescription)")) }
+            send(finish)
+        }
+    }
+
+    private static func call<T>(timeout: TimeInterval = 15, _ body: @escaping (SluiceHelperProtocol, @escaping (T) -> Void) -> Void) async throws -> T {
+        let connection = liveConnection()
+        return try await awaitReply(timeout: timeout) { finish in
+            let proxy = connection.remoteObjectProxyWithErrorHandler { error in
+                finish(.failure(APIError(message: "helper: \(error.localizedDescription)")))
             } as! SluiceHelperProtocol
-            body(proxy) { value in once.run { cont.resume(returning: value) } }
+            body(proxy) { finish(.success($0)) }
         }
     }
 
@@ -417,6 +417,7 @@ private final class Once: @unchecked Sendable {
 @MainActor
 enum HelperPrompt {
     private static var presenting = false
+    private static var installing = false
 
     /// The helper's state when it would stop a takeover; nil when it's ready.
     static func blockingState() -> HelperStatus? {
@@ -435,7 +436,7 @@ enum HelperPrompt {
 
     static func ask(_ state: HelperStatus, detail: String? = nil, retry: @escaping @MainActor () -> Void) {
         // One dialog at a time: repeated failures while it's open just wait for it.
-        guard !presenting else { return }
+        guard !presenting, !installing else { return }
         presenting = true
         defer { presenting = false }
         let alert = NSAlert()
@@ -463,7 +464,9 @@ enum HelperPrompt {
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         if state == .needsApproval { SMAppService.openSystemSettingsLoginItems(); return }
+        installing = true
         Task { @MainActor in
+            defer { installing = false }
             do {
                 switch state {
                 case .failed: try await HelperClient.repairRegistration()
@@ -471,10 +474,11 @@ enum HelperPrompt {
                 default: try await HelperClient.ensureReady()
                 }
                 if blockingState() == nil { try await HelperClient.checkReady() }
-                if blockingState() == .needsApproval { ask(.needsApproval, retry: retry); return }
+                if blockingState() == .needsApproval { installing = false; ask(.needsApproval, retry: retry); return }
+                guard blockingState() == nil else { throw APIError(message: "辅助程序安装后仍未就绪，请在设置中修复辅助程序") }
                 retry()
             } catch {
-                if blockingState() == .needsApproval { ask(.needsApproval, retry: retry); return }
+                if blockingState() == .needsApproval { installing = false; ask(.needsApproval, retry: retry); return }
                 let failure = NSAlert()
                 failure.messageText = L("辅助程序未能安装")
                 failure.informativeText = error.localizedDescription + "\n\n" + L("请检查网络后重试，或在「设置 › 代理辅助程序」中手动修复。")
@@ -482,7 +486,8 @@ enum HelperPrompt {
                 failure.addButton(withTitle: L("取消"))
                 NSApp.activate(ignoringOtherApps: true)
                 if failure.runModal() == .alertFirstButtonReturn {
-                    ask(state, detail: error.localizedDescription, retry: retry)
+                    installing = false
+                    Task { @MainActor in ask(state, detail: error.localizedDescription, retry: retry) }
                 }
             }
         }

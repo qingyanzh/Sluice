@@ -413,13 +413,20 @@ impl Reloader {
 
     /// Makes `path` the active config file and loads it. The file is parsed and its
     /// router built before anything changes; on any error the current file and config stay.
-    pub async fn switch_profile(&self, path: &str) -> Result<String> {
-        let _one_at_a_time = self.lock.lock().await;
+    pub async fn switch_profile(self: &Arc<Self>, path: &str) -> Result<String> {
+        let one_at_a_time = self.lock.lock().await;
         let path = std::fs::canonicalize(path).with_context(|| format!("profile {path}"))?.to_string_lossy().into_owned();
-        // reload_from expands subscription nodes/groups before validating the router.
-        // A preflight Router::new on the raw file rejects valid imported references.
-        let summary = self.reload_from(&path, "profile switch").await.with_context(|| format!("profile {path}"))?;
+        let cfg = read_config(&path)?;
+        if Fixed::of(&cfg.general) != self.fixed { bail!("listen or enhanced-mode settings changed; restart required"); }
+        let (summary, refresh) = crate::resource_cache::transaction(async {
+            let (result, refresh) = ruleset::with_startup_cache(build_with_dns(cfg, &path, false, false)).await;
+            let (cfg, router) = result?;
+            let summary = self.install(cfg, router, &path, "profile switch", true)?;
+            Ok((summary, refresh))
+        }).await.with_context(|| format!("profile {path}"))?;
         *self.path.lock().unwrap() = path;
+        drop(one_at_a_time);
+        if refresh { self.spawn_startup_refresh(); }
         Ok(summary)
     }
 
@@ -520,6 +527,19 @@ impl Reloader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn switching_to_cached_profile_does_not_wait_for_expired_resource_downloads() {
+        let (_root, path, cache, listener) = expired_subscription_fixture().await;
+        let initial = write(&_root, "initial.conf", "[Rule]\nFINAL,DIRECT\n");
+        let (cfg, router) = build(read_config(&initial).unwrap(), &initial, true).await.unwrap();
+        let core = Reloader::start(router, &cfg, &initial);
+        tokio::time::timeout(Duration::from_millis(300), core.switch_profile(&path)).await.unwrap().unwrap();
+        assert_eq!(core.path(), path);
+        assert_eq!(core.subscriptions.read().unwrap()[0].node_count, 1);
+        assert!(tokio::time::timeout(Duration::from_millis(60), listener.accept()).await.is_err());
+        std::fs::remove_file(cache).unwrap();
+    }
 
     #[tokio::test]
     async fn failed_source_without_cache_keeps_live_router_and_explicit_empty_can_replace_it() {

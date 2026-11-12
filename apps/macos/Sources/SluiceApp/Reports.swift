@@ -186,9 +186,9 @@ final class ReportCenter: ObservableObject {
     // MARK: core failures
 
     /// The core exited abnormally. Sent only when the user chose automatic crash reports.
-    func coreExited(status: Int32, reason: String?) {
+    func coreExited(status: Int32?, reason: String?) {
         guard autoSendCrashes else { return }
-        let report = Report(kind: "core", summary: "core exited with status \(status)" + (reason.map { ": \(Self.redact($0).prefix(120))" } ?? ""))
+        let report = Report(kind: "core", summary: (status.map { "core exited with status \($0)" } ?? "core process ended; exit status unavailable") + (reason.map { ": \(Self.redact($0).prefix(120))" } ?? ""))
         Task { _ = try? await uploader(report, Data()) }
     }
 

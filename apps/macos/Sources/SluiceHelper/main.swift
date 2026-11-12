@@ -161,7 +161,11 @@ final class CoreRunner: NSObject {
             let fm = FileManager.default
             try? fm.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true,
                                     attributes: [.posixPermissions: 0o755])
+            // Keep the preceding process's final errors across automatic recovery.
             // Recreate rather than open, so a planted symlink is never followed.
+            let previousLog = logURL.deletingPathExtension().appendingPathExtension("previous.log")
+            try? fm.removeItem(at: previousLog)
+            if fm.fileExists(atPath: logURL.path) { try? fm.moveItem(at: logURL, to: previousLog) }
             try? fm.removeItem(at: logURL)
             guard fm.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o644]),
                   let out = FileHandle(forWritingAtPath: logURL.path) else {
@@ -175,7 +179,16 @@ final class CoreRunner: NSObject {
             p.standardInput = FileHandle.nullDevice
             p.standardOutput = out
             p.standardError = out
+            // Keep the original inode open: a recovery may rotate core.log before
+            // the termination callback runs, so never reopen the current log path.
+            let exitFD = dup(out.fileDescriptor)
+            let exitLog = exitFD >= 0 ? FileHandle(fileDescriptor: exitFD, closeOnDealloc: true) : nil
             p.terminationHandler = { proc in
+                let reason = proc.terminationReason == .uncaughtSignal ? "signal" : "exit"
+                let record = "\nSluiceHelper: core \(proc.processIdentifier) ended: \(reason) \(proc.terminationStatus)\n"
+                _ = try? exitLog?.seekToEnd()
+                try? exitLog?.write(contentsOf: Data(record.utf8))
+                try? exitLog?.close()
                 try? FileManager.default.removeItem(at: stagedCore.deletingLastPathComponent())
                 log("core \(proc.processIdentifier) exited with \(proc.terminationStatus)")
                 // The core restores DNS on a graceful exit; after a SIGKILL or crash
