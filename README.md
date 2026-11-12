@@ -138,7 +138,9 @@ through the loopback control API, so the config needs `api-listen`.
   Manual refresh shows progress and the result in the same button. Background refresh keeps the account layout in place.
   Enabled extensions refresh subscription usage every three minutes while Sluice runs, including outside the Extensions page.
   A highlighted plan badge appears beside the account name, and the desktop action is labeled Open ChatGPT.
-  Both account pages share typography, spacing, and quota tracks. Remaining quota below 10% uses deep red; 20–40% uses deep brown.
+  Both account pages share typography, spacing, and quota tracks. Remaining quota below 20% uses a softer red; 20–50% uses brown-yellow.
+  Five-hour quotas show “X 小时 X 分钟后重置”; weekly quotas show “X 天 X 小时 X 分钟后重置” (localized in English as “Resets in …”).
+  Countdowns update every minute; hovering shows the exact reset date. Past reset times show a waiting status until refreshed.
   Actions use visible text labels. The More menu holds rename and remove actions.
   Installed-extension settings are collapsed by default.
   It leaves conversations, databases and configuration untouched; cross-account continuation

@@ -122,13 +122,27 @@ struct SavedAccountsGrid<Content: View>: View {
 struct SavedAccountQuota {
     let title: String
     let remaining: Double?
-    var resetText: String? = nil
-    var resetHelp: String? = nil
+    var resetsAt: Date? = nil
+    var windowMinutes: Int? = nil
+
+    func resetText(at now: Date) -> String? {
+        guard let resetsAt else { return nil }
+        guard windowMinutes == 300 || windowMinutes == 10_080 else {
+            return L("重置：") + SavedAccountCard.compactDate(resetsAt)
+        }
+        guard resetsAt > now else { return L("等待额度重置") }
+        let minutes = Int(ceil(resetsAt.timeIntervalSince(now) / 60))
+        if windowMinutes == 10_080 {
+            return String(format: L("%lld 天 %lld 小时 %lld 分钟后重置"),
+                          minutes / 1_440, minutes % 1_440 / 60, minutes % 60)
+        }
+        return String(format: L("%lld 小时 %lld 分钟后重置"), minutes / 60, minutes % 60)
+    }
 
     var tint: Color {
         switch remaining {
-        case .some(..<10): DS.quotaCritical
-        case .some(20...40): DS.quotaCaution
+        case .some(..<20): DS.quotaCritical
+        case .some(20...50): DS.quotaCaution
         default: DS.accent
         }
     }
@@ -272,10 +286,13 @@ struct SavedAccountCard: View {
             } else {
                 Capsule().fill(DS.wellStrong).frame(height: 6).accessibilityHidden(true)
             }
-            Text(quota.resetText ?? "").font(DS.caption).foregroundStyle(DS.ink3)
-                .lineLimit(1, reservesSpace: true)
-                .help(quota.resetHelp ?? quota.resetText ?? "")
-                .accessibilityHidden(quota.resetText == nil)
+            TimelineView(.everyMinute) { context in
+                Text(quota.resetText(at: context.date) ?? "")
+                    .font(DS.caption).monospacedDigit().foregroundStyle(DS.ink3)
+                    .lineLimit(1, reservesSpace: true)
+                    .help(quota.resetsAt?.formatted(date: .complete, time: .shortened) ?? "")
+                    .accessibilityHidden(quota.resetsAt == nil)
+            }
         }
     }
 

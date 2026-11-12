@@ -147,8 +147,7 @@ struct ExtensionsView: View {
         ] : account.usage.map { quota in
             SavedAccountQuota(title: CodexQuotaPresentation(quota).title,
                               remaining: quota.remainingPercent,
-                              resetText: quota.resetsAt.map { L("重置：") + SavedAccountCard.compactDate($0) },
-                              resetHelp: quota.resetsAt?.formatted(date: .complete, time: .shortened))
+                              resetsAt: quota.resetsAt, windowMinutes: quota.windowMinutes)
         }
         return SavedAccountCard(label: account.label, detail: detail, plan: account.plan,
                                 currentBadge: account.id == snapshot.currentID ? "本地登录" : nil,

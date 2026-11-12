@@ -1644,6 +1644,10 @@
 
 "Codex CLI 或后台进程仍在运行，请先结束任务" = "Codex CLI or background processes are still running; finish those tasks first";
 
+"%lld 小时 %lld 分钟后重置" = "Resets in %lld hr %lld min";
+"%lld 天 %lld 小时 %lld 分钟后重置" = "Resets in %lld d %lld hr %lld min";
+"等待额度重置" = "Waiting for quota reset";
+
 /* Claude desktop accounts. */
 "账号工具" = "Account Tools";
 "Claude账号管理" = "Claude Accounts";
