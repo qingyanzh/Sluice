@@ -85,6 +85,14 @@ final class TakeoverLifecycleTests: XCTestCase {
             XCTAssertFalse(core.enhancedModeOn)
             if toggles.count == 1 {
                 let pid = try await APIClient(port: apiPort).status().pid
+                // A second model points at the same live API, as profile/UI tests
+                // do while the user runs Sluice. It must not reconcile that process.
+                let preview = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("preview-profiles"))
+                XCTAssertFalse(preview.discovering)
+                try await Task.sleep(for: .milliseconds(2200))
+                let preserved = try await APIClient(port: apiPort).status()
+                XCTAssertEqual(preserved.pid, pid)
+                XCTAssertEqual(preview.state, .stopped)
                 holdNextDisable = true
                 let worker = try XCTUnwrap(core.requestSystemProxy(false, system: system))
                 for _ in 0..<100 where !disableEntered { await Task.yield() }

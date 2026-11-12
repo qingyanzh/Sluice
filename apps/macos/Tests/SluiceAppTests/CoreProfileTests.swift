@@ -41,6 +41,23 @@ final class CoreProfileTests: XCTestCase {
         Core(defaults: defaults, profilesDirectory: directory.appendingPathComponent("profiles"))
     }
 
+    @MainActor
+    func testIsolatedModelDoesNotDiscoverProcessesOrReplaceLicenseOwner() async throws {
+        let previous = LicenseManager.shared.onLapse
+        defer { LicenseManager.shared.onLapse = previous }
+        var ownerNotified = false
+        LicenseManager.shared.onLapse = { ownerNotified = true }
+
+        let core = makeCore()
+        XCTAssertFalse(core.discovering)
+        XCTAssertEqual(core.state, .stopped)
+        // Yield to any initialization task before checking the application's hook.
+        await Task.yield()
+        LicenseManager.shared.onLapse?()
+        XCTAssertTrue(ownerNotified, "An isolated model must preserve the application's license handler")
+        XCTAssertFalse(core.isActive)
+    }
+
     @MainActor func testStoppedGlobalSelectionIncludesStandaloneNodesAndDiscardsRemovedPreference() throws {
         try "[Proxy]\nStandalone=ss,127.0.0.1,1,encrypt-method=aes-128-gcm,password=fixture\n[Rule]\nFINAL,DIRECT\n".write(to: source, atomically: true, encoding: .utf8)
         let core = Core(defaults: defaults, profilesDirectory: directory.appendingPathComponent("profiles"), discoverExisting: false)
