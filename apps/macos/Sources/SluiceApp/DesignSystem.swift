@@ -88,7 +88,9 @@ enum DS {
 
     static func quotaTint(remaining: Double) -> Color {
         let percent = min(100, max(0, remaining))
-        guard percent <= 50 else { return ok }
+        // A broad solid fill looks denser than thin status text in the same green.
+        // Blend the quota fill slightly with its track to bring their perceived tones closer.
+        guard percent <= 50 else { return ok.opacity(0.94) }
         guard percent < 20 else { return accent }
         let base = quotaRed
         let brightness = 0.94 + 0.06 * percent / 20
