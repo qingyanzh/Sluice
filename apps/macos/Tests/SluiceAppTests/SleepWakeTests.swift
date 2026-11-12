@@ -62,8 +62,10 @@ final class SleepWakeTests: XCTestCase {
     @MainActor
     func testSleepWakeAroundIdleCoreRaisesNothing() {
         let core = makeCore()
+        defer { core.systemWillSleep() } // Cancel the debounced recovery before leaving the test.
         XCTAssertFalse(core.isActive)
         core.systemWillSleep()
+        core.reportProblem("no default route; are you online?")
         XCTAssertNil(core.lastActionError)
         XCTAssertNil(core.problemNotice)
         core.systemDidWake()

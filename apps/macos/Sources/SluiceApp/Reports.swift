@@ -10,7 +10,7 @@ import Foundation
 /// - Core failures: an abnormal core exit is reported with its exit status only (no logs:
 ///   they name the sites the user visited).
 /// - Diagnostics: the redacted diagnostics bundle, sent only when the user asks, with an
-///   optional description of the problem.
+///   optional description and user-selected attachments.
 @MainActor
 final class ReportCenter: ObservableObject {
     static let shared = ReportCenter()
@@ -195,17 +195,18 @@ final class ReportCenter: ObservableObject {
     // MARK: diagnostics
 
     /// Packs the redacted diagnostics bundle and sends it with the user's description.
-    func sendDiagnostics(api: APIClient?, binary: URL?, configPath: String, description: String, contact: String = "") async {
+    func sendDiagnostics(api: APIClient?, binary: URL?, configPath: String, description: String, contact: String = "",
+                         attachments: [URL] = []) async {
         guard diagnostics != .sending else { return }
         diagnostics = .sending
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("Sluice-diag-\(UUID().uuidString.prefix(8)).zip")
         defer { try? FileManager.default.removeItem(at: output) }
         do {
             let file = try await DiagnosticsExporter.writeBundle(api: api, binary: binary, configPath: configPath, output: output)
-            let data = try Data(contentsOf: file)
-            guard data.count <= 8 * 1024 * 1024 else { throw APIError(message: L("诊断信息超过 8 MB，请先导出为文件再通过邮件发送")) }
+            let data = try await FeedbackAttachments.payload(diagnostics: file, attachments: attachments)
             let summary = description.split(separator: "\n").first.map { String($0.prefix(120)) } ?? ""
-            let id = try await uploader(Report(kind: "diagnostics", summary: summary.isEmpty ? L("用户提交的诊断信息") : summary, description: description, fileName: "Sluice-diag.zip", contact: contact), data)
+            let name = attachments.isEmpty ? "Sluice-diag.zip" : "Sluice-feedback.zip"
+            let id = try await uploader(Report(kind: "diagnostics", summary: summary.isEmpty ? L("用户提交的诊断信息") : summary, description: description, fileName: name, contact: contact), data)
             diagnostics = .sent(id)
         } catch {
             diagnostics = .failed(error.localizedDescription)
@@ -253,6 +254,7 @@ final class ReportCenter: ObservableObject {
 }
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Settings › 诊断: automatic crash reports, and sending diagnostics to the Sluice team.
 struct ReportsSettingsCard: View {
@@ -298,6 +300,15 @@ struct SendDiagnosticsSheet: View {
     @ObservedObject private var reports = ReportCenter.shared
     @State private var text = ""
     @State private var contact = LicenseManager.shared.claims?.email ?? ""
+    @State private var attachments: [URL] = []
+    @State private var choosingAttachments = false
+    @State private var attachmentError: String?
+    private var sending: Bool { reports.diagnostics == .sending }
+    private var formError: String? {
+        if let attachmentError { return attachmentError }
+        if case .failed(let message) = reports.diagnostics { return L("发送失败：\(message)") }
+        return nil
+    }
     private var contactValid: Bool {
         let c = contact.trimmingCharacters(in: .whitespaces)
         return c.isEmpty || (c.contains("@") && !c.contains(" ") && c.count <= 254)
@@ -313,24 +324,63 @@ struct SendDiagnosticsSheet: View {
                     .font(DS.label).frame(minHeight: 110)
                     .scrollContentBackground(.hidden).padding(8)
                     .background(RoundedRectangle(cornerRadius: 8).fill(DS.well))
+                    .disabled(sending)
                 Text("例如：什么时候开始、做了什么操作、哪些网站或应用受影响").font(DS.small).foregroundStyle(DS.ink3)
             }
             VStack(alignment: .leading, spacing: 6) {
-                SheetField(label: "联系邮箱", prompt: "name@example.com", text: $contact)
+                SheetField(label: "联系邮箱", prompt: "name@example.com", text: $contact).disabled(sending)
                 Text(contactValid ? "我们会通过这个邮箱回复你；留空则不回复" : "邮箱格式不正确").font(DS.small)
                     .foregroundStyle(contactValid ? DS.ink3 : DS.warn)
             }
-            SheetFooter(error: nil, primary: reports.diagnostics == .sending ? "正在发送…" : "发送", enabled: reports.diagnostics != .sending && contactValid,
-                        cancel: { dismiss() }) {
+            VStack(alignment: .leading, spacing: 6) {
+                Button("添加附件…", systemImage: "paperclip") { choosingAttachments = true }
+                    .disabled(sending || attachments.count >= FeedbackAttachments.maxCount)
+                ForEach(attachments, id: \.self) { url in
+                    HStack {
+                        Label(url.lastPathComponent, systemImage: "doc").lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 8)
+                        Button("移除附件", systemImage: "xmark.circle") {
+                            attachments.removeAll { $0 == url }
+                            attachmentError = nil
+                            reports.resetDiagnostics()
+                        }
+                        .labelStyle(.iconOnly).help("移除附件")
+                    }
+                    .font(DS.small).disabled(sending)
+                }
+                Text("最多 5 个图片或文件。附件按原样发送，请先遮盖敏感信息。附件原始大小与最终报告各限 8 MB。")
+                    .font(DS.small).foregroundStyle(DS.ink3)
+            }
+            SheetFooter(error: formError, primary: sending ? "正在发送…" : "发送", enabled: !sending && contactValid,
+                        cancelEnabled: !sending, cancel: { dismiss() }) {
                 let description = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let email = contact.trimmingCharacters(in: .whitespaces).lowercased()
+                let selected = attachments
+                attachmentError = nil
                 Task {
                     await reports.sendDiagnostics(api: core.state == .running ? core.api : nil, binary: core.coreBinary,
                                                   configPath: core.configPath, description: String(description.prefix(2000)),
-                                                  contact: contact.trimmingCharacters(in: .whitespaces).lowercased())
-                    dismiss()
+                                                  contact: email, attachments: selected)
+                    if case .sent = reports.diagnostics { dismiss() }
                 }
             }
         }
         .padding(28).fittedSheet(width: 520)
+        .interactiveDismissDisabled(sending)
+        .fileImporter(isPresented: $choosingAttachments, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            do {
+                var selected = attachments
+                for url in try result.get() where !selected.contains(url) { selected.append(url) }
+                guard selected.count <= FeedbackAttachments.maxCount else {
+                    attachmentError = L("最多添加 5 个附件")
+                    return
+                }
+                attachments = selected
+                attachmentError = nil
+                reports.resetDiagnostics()
+            } catch {
+                attachmentError = error.localizedDescription
+            }
+        }
     }
 }

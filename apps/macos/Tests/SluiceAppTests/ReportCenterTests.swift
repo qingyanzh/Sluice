@@ -106,6 +106,58 @@ final class ReportCenterTests: XCTestCase {
         XCTAssertTrue(url2.query?.contains("contact=me@example.com") == true)
     }
 
+    func testFeedbackArchiveKeepsDiagnosticsAndBothSameNamedAttachments() async throws {
+        let diagnostics = try write("Sluice-diag.zip", "redacted diagnostics", modified: Date())
+        let original = Data([0x89, 0x50, 0x4E, 0x47, 0, 0xFF])
+        let image = dir.appendingPathComponent("snapshot.png")
+        try original.write(to: image)
+        let secondDirectory = dir.appendingPathComponent("second")
+        try FileManager.default.createDirectory(at: secondDirectory, withIntermediateDirectories: false)
+        let secondImage = secondDirectory.appendingPathComponent("snapshot.png")
+        let second = Data([0x89, 0x50, 0x4E, 0x47, 42])
+        try second.write(to: secondImage)
+
+        let plain = try await FeedbackAttachments.payload(diagnostics: diagnostics, attachments: [])
+        XCTAssertEqual(plain, try Data(contentsOf: diagnostics))
+        let packed = try await FeedbackAttachments.payload(diagnostics: diagnostics, attachments: [image, secondImage])
+        let archive = dir.appendingPathComponent("feedback.zip")
+        try packed.write(to: archive)
+        func unzip(_ entry: String) throws -> Data {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+            p.arguments = ["-p", archive.path, entry]
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            p.standardError = FileHandle.nullDevice
+            try p.run()
+            let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            XCTAssertEqual(p.terminationStatus, 0, entry)
+            return bytes
+        }
+        XCTAssertEqual(try unzip("Sluice-diag.zip"), plain)
+        XCTAssertEqual(try unzip("Attachments/1-snapshot.png"), original)
+        XCTAssertEqual(try unzip("Attachments/2-snapshot.png"), second)
+    }
+
+    func testFeedbackRejectsOversizedAndNonRegularFiles() async throws {
+        let diagnostics = try write("Sluice-diag.zip", "diagnostics", modified: Date())
+        let oversized = try write("too-large.bin", "", modified: Date())
+        let file = try FileHandle(forWritingTo: oversized)
+        try file.truncate(atOffset: UInt64(FeedbackAttachments.maxUploadBytes) + 1)
+        try file.close()
+        let symlink = dir.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: diagnostics)
+        for rejected in [oversized, symlink, try XCTUnwrap(dir)] {
+            do {
+                _ = try await FeedbackAttachments.payload(diagnostics: diagnostics, attachments: [rejected])
+                XCTFail("Unexpectedly archived \(rejected.lastPathComponent)")
+            } catch {
+                XCTAssertTrue(error is APIError)
+            }
+        }
+    }
+
     private func panic(_ message: String, version: String = "0.1.7") -> String {
         "Sluice crash report\nversion: sluice \(version)\ntime: 1794407920 (unix)\nos: macos\nthread: main\n\npanic: panicked at /rustc/hash/library/std/src/io/stdio.rs:1168:9:\n\(message)\n\nbacktrace:\n   0: old_core\n"
     }

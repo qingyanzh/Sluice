@@ -35,6 +35,8 @@ ad-hoc 构建优先复用已能正常握手的辅助程序；不可用时使用�
 
 休眠时关闭已有错误提示，唤醒后的静默恢复持续到代理恢复成功或用户主动操作，不依赖固定 10 秒窗口。后台网络恢复失败只记录日志，用户主动启动或切换代理失败仍显示错误提示。
 
+应用在唤醒时重新开始计算网络稳定等待时间。控制端口可能在 TUN 和路由就绪前开始监听，应用会等 `GET /v1/status` 的 `ready` 为真才确认启动并应用系统代理。旧版内核没有该字段时沿用原来的就绪判定。休眠或用户操作可以取消后续自动重试，已经开始的代理切换会完成或回滚。
+
 命令行调试：`Sluice.app/Contents/MacOS/Sluice --helper status|register|unregister|hello`，以及 `SluiceHelper client hello|status|start <config> [watch-pid]|stop`。
 
 ## 调用方校验与安全性

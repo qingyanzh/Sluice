@@ -48,6 +48,7 @@
           <li><b>崩溃报告</b>：应用或内核崩溃后，下次启动时会先询问你是否发送；你也可以在「设置 › 诊断」中选择自动发送。报告包含崩溃时的调用栈、应用和 macOS 版本、Mac 型号。路径中的用户名和 macOS 的设备标识会在发送前去除。</li>
           <li><b>内核异常退出</b>：仅在你选择自动发送崩溃报告时发送，只包含退出状态，不包含日志。</li>
           <li><b>诊断信息</b>：只有你在「设置 › 诊断」中点击发送时才会上传，内容是你填写的问题描述和一个诊断包（日志、崩溃报告、配置摘要与网络快照）。节点密码、密钥、订阅地址和服务器地址在打包时已被遮盖，但日志中可能出现你访问过的域名，请在需要时再发送。</li>
+          <li><b>反馈附件</b>：你可以选传截图或其他文件。附件随诊断报告按原样发送，请先遮盖其中的敏感信息。</li>
         </ul>
         <p>已登录时，报告会与你的账户关联，方便我们回复你；未登录时以匿名方式发送。报告只用于排查和修复问题，保存 90 天后自动删除，删除账户时一并删除。上传时的 IP 地址只用于频率限制，不会保存。</p>
 
@@ -99,6 +100,7 @@
           <li><b>Crash reports</b>: after the app or its core crashes, Sluice asks at the next launch whether to send the report, or sends it automatically if you chose that in Settings › Diagnostics. A report holds the call stack at the crash, the app and macOS versions and the Mac model. Your user name in paths and macOS's device identifiers are removed before sending.</li>
           <li><b>Core failures</b>: sent only if you chose automatic crash reports, and only the exit status — no logs.</li>
           <li><b>Diagnostics</b>: uploaded only when you send them from Settings › Diagnostics: your description of the problem and a diagnostics bundle (logs, crash reports, a configuration summary and a network snapshot). Node passwords, keys, subscription URLs and server addresses are masked when the bundle is made, but the logs may name sites you visited, so send it only when you need help.</li>
+          <li><b>Feedback attachments</b>: you may choose to include screenshots or other files. Attachments are sent as provided with the diagnostics report. Redact sensitive information before attaching them.</li>
         </ul>
         <p>When you are signed in, a report is linked to your account so we can get back to you; otherwise it is sent anonymously. Reports are used only to find and fix problems, are deleted after 90 days, and are deleted with your account. The uploading IP address is used for rate limiting only and never stored.</p>
 

@@ -113,6 +113,10 @@ Profile switches use existing caches immediately and refresh expired resources i
 
 Sleep and wake recovery stays quiet until the proxy recovers, including slow Wi-Fi/DHCP recovery and retry backoff. Background recovery failures remain in the log; explicit start and proxy actions still show actionable errors.
 
+The app waits for the control API to confirm startup before enabling the system proxy. After wake, it gives the network time to settle and retries silently if Enhanced Mode still has no default route.
+
+Diagnostic feedback accepts up to five optional images or files. User-selected files are sent as provided alongside the redacted diagnostics. The original attachments and the final ZIP each have an 8 MB limit.
+
 Official updates select an Apple Silicon or Intel package for the Mac's hardware, including Intel builds running under Rosetta. The universal update feed remains available for older clients; they gain smaller downloads after upgrading to a version with architecture selection. Custom feeds are preserved. See [release instructions](docs/release.md) for publishing all three signed feeds.
 
 `scripts/build-app.sh` builds `dist/Sluice.app`, a SwiftUI app with the core embedded. Normal mode
