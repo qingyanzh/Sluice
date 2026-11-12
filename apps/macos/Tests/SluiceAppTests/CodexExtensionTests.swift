@@ -190,10 +190,13 @@ final class CodexExtensionTests: XCTestCase {
                                  refresh: {}, rename: {}, remove: {}, activate: {})
             }
         }.padding(DS.gutter).frame(width: 820).background(DS.page).foregroundStyle(DS.ink)
-        let renderer = ImageRenderer(content: quotaExamples)
-        renderer.scale = 2
-        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
-        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: directory.appendingPathComponent("quota-colours.png"))
+        for (name, scheme) in [("light", ColorScheme.light), ("dark", .dark)] {
+            let renderer = ImageRenderer(content: quotaExamples.environment(\.colorScheme, scheme))
+            renderer.scale = 2
+            let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                .write(to: directory.appendingPathComponent("quota-colours-\(name).png"))
+        }
         let tabs = GlassSegmented(options: [(AccountTool.chatGPT, "ChatGPT", nil), (.claude, "Claude", nil)],
                                   selection: .constant(AccountTool.claude))
             .frame(width: 248).padding(DS.gutter).background(DS.page)
