@@ -32,7 +32,6 @@ periods using the actual service window, such as “五小时额度” and “�
   sizes. Page headers move controls to a second row when needed. Do not impose
   a shared maximum page width. Align page headers and external filters to the
   measured scroll viewport so permanent scrollbars do not shift card edges.
-
 - Action rows use `AdaptiveToolbar` and `adaptiveAction` from `ActionControls.swift`.
   Measure the whole row, including filters, and show icon plus title whenever it
   fits. Collapse titles together only when space is insufficient; restore them
@@ -44,6 +43,7 @@ periods using the actual service window, such as “五小时额度” and “�
   focus, or intercept clicks. Leaving, clicking, scrolling, changing windows, or
   removing the control cancels it. Disabled actions retain names and explanations.
   Provide an accessibility label and hint; do not layer native `.help` over it.
+
 Editing sheets use `resizableSheet` with an initial size and minimum bounds.
 Keep forms flexible and let scrollable lists expand vertically. Never reset the
 window size when fields change; policy member/library panes share extra width.

@@ -257,7 +257,26 @@ default outbound, racing ipify (`api.ipify.org` / `api6.ipify.org`) and ident.me
 and ISP details come from `ipwho.is` over HTTPS, using `lang=zh-CN` in Chinese mode
 and `lang=en` in English mode. Chinese mode shows simplified Chinese: province and city for
 mainland China, Hong Kong, Macau and Taiwan; elsewhere only the state/province (omitted when it
-has no Chinese name, and for city-states). Country/region flags use the returned ISO code.
+has no Chinese name, and for city-states). Outside China, region names are resolved by country
+and ISO subdivision code against a compact offline table (412 names across 30 country/region
+codes, about 10.3 KiB of name data). All 50 US states and DC use the complete mainland Chinese name list,
+so provider translations such as 麻薩諸塞州 or even English region names cannot override them.
+Reviewed overrides fill popular exit regions, including Seoul, Bangkok, Île-de-France,
+Stockholm and Uusimaa. The local table keeps US/JP and reviewed popular exits; generation
+checks complete pinned-snapshot coverage for US, JP, KR, CA, AU, NZ, DE, SE, FI and NO.
+It also corrects source errors such as 琦玉县 → 埼玉县 and preserves 阪 in 大阪 during conversion.
+Local names are capped at 512 entries / 24 KiB of UTF-8 JSON data, with no translation model or SDK.
+For a region outside that table, an existing Chinese provider name is retained. Otherwise Chinese
+mode asynchronously translates its English name with country context through the HTTPS
+[MyMemory API](https://mymemory.translated.net/doc/spec.php), without delaying IP display.
+Only the place/country names are included in translation requests, not the detected IP, ISP or policy.
+Translations follow macOS network settings and have a six-second resource timeout; failed
+requests retain existing IP details. MyMemory has an anonymous character quota; detected quota
+exhaustion backs off for one hour, other failures for fifteen minutes per name.
+Successful names are cached for 90 days in `~/Library/Caches/Sluice/ip-region-translations-v1.json`,
+limited to 128 entries / 64 KiB. The cache is created at runtime and is not bundled with the app.
+See [data sources and regeneration](resources/README.md) for the exact coverage and license.
+English mode preserves the provider's region and city text. Country/region flags use the returned ISO code.
 It also lists local addresses with their actual Wi-Fi/Ethernet interface type;
 BSD identifiers such as `en0` are available in the interface tooltip. Results
 are cached for five minutes, refreshed when the selected route or network addresses

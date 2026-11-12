@@ -27,7 +27,7 @@ pub async fn lookup(router: &Router, policy: &str, family: Option<u8>, lang: &st
     tokio::time::timeout(std::time::Duration::from_secs(12), async {
         let detection = if let Some(family) = family { Some(detect_ip(router, &outbound, family).await?) } else { None };
         let ip = detection.as_ref().map(|v| v.0);
-        let path = format!("/{}?fields=ip,success,message,country,country_code,region,city,connection.isp&lang={lang}", ip.map(|ip| ip.to_string()).unwrap_or_default());
+        let path = format!("/{}?fields=ip,success,message,country,country_code,region,region_code,city,connection.isp&lang={lang}", ip.map(|ip| ip.to_string()).unwrap_or_default());
         let details = tokio::time::timeout(std::time::Duration::from_secs(6), fetch_json(router, &outbound, "ipwho.is", &path))
             .await.map_err(|_| anyhow!("Location lookup timed out")).and_then(|result| result);
         match details.and_then(|value| normalize(&value, &outbound)) {
@@ -99,7 +99,7 @@ fn normalize(value: &Value, policy: &str) -> Result<Value> {
     if value["success"] != true { bail!("{}", value["message"].as_str().unwrap_or("IP lookup unavailable")); }
     let ip = value["ip"].as_str().ok_or_else(|| anyhow!("missing public IP"))?;
     ip.parse::<std::net::IpAddr>()?;
-    Ok(json!({"ip":ip,"country":value["country"],"country_code":value["country_code"],"region":value["region"],"city":value["city"],
+    Ok(json!({"ip":ip,"country":value["country"],"country_code":value["country_code"],"region":value["region"],"region_code":value["region_code"],"city":value["city"],
         "isp":value["connection"]["isp"],"policy":policy,"provider":"ipwho.is"}))
 }
 
@@ -111,6 +111,13 @@ mod tests {
         assert_eq!(v["policy"], "Relay"); assert_eq!(v["isp"], "Network"); assert_eq!(v["country"], "日本"); assert_eq!(v["country_code"], "JP");
         assert!(normalize(&json!({"success":false,"message":"rate limited"}), "DIRECT").is_err());
         assert!(normalize(&json!({"success":true,"ip":"not an address"}), "DIRECT").is_err());
+    }
+    #[test] fn preserves_region_codes_and_original_provider_names() {
+        let value = normalize(&json!({"success":true,"ip":"192.0.2.1","country_code":"US","region_code":"MA","region":"麻薩諸塞州"}), "DIRECT").unwrap();
+        assert_eq!(value["region_code"], "MA");
+        assert_eq!(value["region"], "麻薩諸塞州");
+        let missing = normalize(&json!({"success":true,"ip":"192.0.2.1"}), "DIRECT").unwrap();
+        assert!(missing["region_code"].is_null());
     }
     #[tokio::test] async fn another_service_succeeds_when_one_fails_or_stalls() {
         let value = first_success(async { Err::<u8, _>(anyhow!("blocked service")) }, async { Ok(4) }).await.unwrap();
