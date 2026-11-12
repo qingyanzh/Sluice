@@ -50,6 +50,11 @@ pub(crate) async fn with_startup_cache<T>(future: impl std::future::Future<Outpu
     }).await
 }
 
+/// Strict configuration validation may reuse expired resources during a mode switch.
+pub async fn with_cached_validation<T>(future: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    with_startup_cache(future).await.0
+}
+
 // One shared budget covers all cold downloads, including redirects and retries.
 // Once exhausted, subsequent sources defer immediately so the API can become ready.
 async fn startup_download<T>(future: impl std::future::Future<Output = Result<T>>) -> Result<T> {

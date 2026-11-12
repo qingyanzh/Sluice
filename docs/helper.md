@@ -64,3 +64,7 @@ ad-hoc 构建优先复用已能正常握手的辅助程序；不可用时使用�
 `.github/workflows/ci.yml` 的 `helper` job（`scripts/ci/helper.sh`）：CI 无法点击「批准」，所以先记录核心 cdhash 并用 `codesign -f -s -` 重新签名 Helper，再用 `launchctl bootstrap system` 加载一个等价的 plist（`Program` 指向构建出的 Helper，用环境变量指定核心路径和允许的客户端），然后用 `SluiceHelper client` 依次验证：XPC 握手以 root 运行、拒绝其他可执行文件、无 TUN 启停、将核心临时替换为 `/usr/bin/true` 后 `client start` 必须报错拒绝（随后恢复原核心）、通过 Helper 启动增强模式并通过 `tun-check.sh` 检查，再杀掉充当 App 的进程，确认 Helper 停止核心且路由/DNS 已恢复（`tun-check.sh after`）。
 
 诊断包同时收集用户日志目录与 `/Library/Logs/Sluice/core.log`，后者包含 Helper 启动的增强模式内核日志。日志统一脱敏，跳过符号链接。配置切换可能需要加载订阅和规则集，客户端为该操作保留 120 秒请求时间，普通控制请求仍使用原超时。
+
+辅助程序的安装、更新和就绪检查属于同一次提示流程：处理期间重复触发不会再次打开安装提示；安装后仍未就绪时显示明确失败，不自动循环要求授权。静默网络恢复不会因 root 内核启动失败反复弹出辅助程序提示。
+
+单个 XPC 请求超时只结束该请求，不注销应用持有的共享连接，避免误触发「所有者连接断开 → 停止 root 内核」。真实连接失效和应用退出仍按原规则清理。每次启动 root 内核前，将旧 `core.log` 保留为 `core.previous.log`；诊断包同时包含两者。Helper 将实际退出码或终止信号写入对应进程原日志，即使已旋转也不会混入新进程日志。

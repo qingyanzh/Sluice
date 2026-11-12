@@ -14,7 +14,7 @@ Sluice — rule-based network proxy
 
 usage:
   sluice run   <config.conf>                 start the proxy
-  sluice check <config.conf>                 validate the config
+  sluice check [--cached] <config.conf>                 validate the config
   sluice route <config.conf> <host[:port]> [--process name] [--src ip:port]
                [--proto TCP|UDP|HTTP|HTTPS|QUIC] [--in-port port] [--url url]
                                            show which rule and outbound a target uses
@@ -156,8 +156,9 @@ async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        ["check", path] => {
-            let (cfg, _) = build(read_config(path)?, path, true).await?;
+        ["check", path] | ["check", "--cached", path] => {
+            let load = build(read_config(path)?, path, true);
+            let (cfg, _) = if args.len() == 3 { sluice::ruleset::with_cached_validation(load).await? } else { load.await? };
             println!(
                 "config OK: {} proxies, {} groups, {} rules",
                 cfg.proxies.len(),

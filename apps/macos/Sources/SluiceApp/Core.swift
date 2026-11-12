@@ -721,11 +721,17 @@ final class Core: ObservableObject {
                 let data = pipe.fileHandleForReading.availableData
                 if data.isEmpty { break }
                 let text = String(decoding: data, as: UTF8.self)
-                DispatchQueue.main.async { self?.ingest(text) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.process === p else { return }
+                    self.ingest(text)
+                }
             }
             p.waitUntilExit()
             let code = p.terminationStatus
-            DispatchQueue.main.async { self?.exited(code: code) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.process === p else { return }
+                self.exited(code: code)
+            }
         }
         stopping = false
         state = .starting
@@ -760,7 +766,7 @@ final class Core: ObservableObject {
             } catch {
                 let message = "增强模式启动失败：\(error.localizedDescription)"
                 appendLog(level: "ERROR", message: message)
-                if HelperPrompt.handle(error, retry: { self.start() }) { state = .stopped; return }
+                if !suppressProblemPopup, HelperPrompt.handle(error, retry: { self.start() }) { state = .stopped; return }
                 state = .failed(message)
                 lastActionError = message
             }
@@ -919,7 +925,7 @@ final class Core: ObservableObject {
         if !p.isRunning { p.waitUntilExit() }
     }
 
-    private func exited(code: Int32) {
+    private func exited(code: Int32, statusKnown: Bool = true) {
         let wasStopping = stopping
         if !pending.isEmpty { parse(pending); pending = "" }
         pollTask?.cancel()
@@ -942,13 +948,13 @@ final class Core: ObservableObject {
         rateHistory = []
         displayedRates = DisplayedRates()
         resetStats()
-        appendLog(level: "APP", message: "core exited with status \(code)")
+        appendLog(level: "APP", message: statusKnown ? "core exited with status \(code)" : "core process ended; exit status unavailable")
         if wasStopping || code == 0 {
             state = .stopped
         } else {
-            let reason = startupError ?? "the core exited with status \(code)"
+            let reason = startupError ?? (statusKnown ? "the core exited with status \(code)" : "增强模式内核进程已退出，退出码未知，请查看诊断日志")
             state = .failed(reason)
-            if attachment == nil { ReportCenter.shared.coreExited(status: code, reason: startupError) }
+            if attachment == nil { ReportCenter.shared.coreExited(status: statusKnown ? code : nil, reason: startupError) }
             Task {
                 guard let message = await ListenConflict.message(for: reason),
                       state == .failed(reason), !isActive else { return }
@@ -1264,7 +1270,7 @@ final class Core: ObservableObject {
                 if !eventsConnected { followLog() }
                 if !Core.alive(pid) {
                     followLog()
-                    exited(code: stopping ? 0 : 1)
+                    exited(code: stopping ? 0 : 1, statusKnown: stopping)
                     return
                 }
             }
@@ -1363,7 +1369,7 @@ final class Core: ObservableObject {
 
     func test(group: String) {
         guard canTestNodes else {
-            lastActionError = "测试 \(group) 失败：内核正在启动或应用配置，请稍后重试"
+            appendLog(level: "INFO", message: "配置正在更新，暂不开始策略组测速")
             return
         }
         guard !testingGroups.contains(group) else { return }
@@ -1430,7 +1436,15 @@ final class Core: ObservableObject {
             } catch {
                 await InteractiveMainActor.run {
                     guard self.configPath == path, self.groupTestTokens[group] == token else { return }
-                    self.lastActionError = "测试 \(group) 失败：\(error.localizedDescription)"
+                    if !(error is CancellationError) {
+                        self.appendLog(level: "WARN", message: "测试 \(group) 未完成：\(error.localizedDescription)")
+                        for name in self.groupPendingOptions[group] ?? [] {
+                            self.recordMeasurement(NodeTestResult(node: name, outbound: nil, ok: false, connectMs: nil, latencyMs: nil,
+                                                                  status: (error as? APIError)?.status, error: error.localizedDescription), for: name)
+                        }
+                        self.updateGroups(self.groups, preferTestResults: true)
+                        self.updateCatalogMeasurements()
+                    }
                     self.finishGroupTest(group, token: token)
                 }
             }
@@ -1494,7 +1508,11 @@ final class Core: ObservableObject {
             } catch {
                 await InteractiveMainActor.run {
                     guard self.configPath == path, self.nodeTestTokens[node] == token else { return }
-                    self.lastActionError = "测试 \(subscriptionNodeLabel(node)) 失败：\(error.localizedDescription)"
+                    if !(error is CancellationError) {
+                        self.appendLog(level: "WARN", message: "测试 \(subscriptionNodeLabel(node)) 未完成：\(error.localizedDescription)")
+                        self.recordMeasurement(NodeTestResult(node: node, outbound: nil, ok: false, connectMs: nil, latencyMs: nil,
+                                                              status: (error as? APIError)?.status, error: error.localizedDescription), for: node)
+                    }
                     self.finishNodeTest(node, token: token)
                 }
             }
@@ -2004,6 +2022,9 @@ final class Core: ObservableObject {
         guard name != store.activeName else { return }
         try ProfileStore.validateName(name)
         guard try store.names().contains(name) else { throw ProfileStore.StoreError.missingProfile }
+        cancelAutomaticLatencyTests()
+        cancelBatchNodeTest()
+        groupTestTokens = [:]; groupPendingOptions = [:]; testingGroups = []; testingTotal = 0
         reloading = true; switchingProfile = name
         appendLog(level: "APP", message: "切换配置：\(store.activeName) → \(name)")
         defer { reloading = false; switchingProfile = nil }
@@ -2018,7 +2039,7 @@ final class Core: ObservableObject {
             : next.requiresRestart(comparedTo: runningSummary ?? summary) ? .restart : .hotSwitch
         switch route {
         case .restart:
-            if let error = await validate(snapshot.text) { throw APIError(message: error) }
+            if let error = await validate(snapshot.text, preferCached: true) { throw APIError(message: error) }
             if next.enhancedMode, next.networkExtension { try await NetworkExtensionController.shared.prepare() }
             else if next.enhancedMode {
                 do { try await HelperClient.ensureReady() } catch { throw HelperUnavailable.wrap(error) }
@@ -2090,15 +2111,15 @@ final class Core: ObservableObject {
 
     /// Runs `sluice check` on `text` (as a sibling temp file, so relative paths still
     /// resolve); returns the error message, or nil if the config is valid.
-    func validate(_ text: String) async -> String? {
+    func validate(_ text: String, preferCached: Bool = false) async -> String? {
         guard let binary = coreBinary else { return "找不到 Sluice 内核，请重新安装应用" }
-        let validationKey = configPath + "\n" + ConfigText.setGeneral("enhanced-mode", "false", in: text)
+        let validationKey = (preferCached ? "cached\n" : "strict\n") + configPath + "\n" + ConfigText.setGeneral("enhanced-mode", "false", in: text)
         if let last = validatedConfigs[validationKey], Date().timeIntervalSince(last) < 300 { return nil }
         let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent()
         let tmp = dir.appendingPathComponent(".sluice-check-\(UUID().uuidString).conf")
         do { try text.write(to: tmp, atomically: true, encoding: .utf8) } catch { return error.localizedDescription }
         defer { try? FileManager.default.removeItem(at: tmp) }
-        let (status, out) = await runDownloadTool(binary.path, ["check", tmp.path], timeout: 30)
+        let (status, out) = await runDownloadTool(binary.path, preferCached ? ["check", "--cached", tmp.path] : ["check", tmp.path], timeout: 30)
         // First line is for people; the core's own message follows as detail.
         if status == 0 {
             if validatedConfigs.count >= 8 { validatedConfigs.removeAll(keepingCapacity: true) }

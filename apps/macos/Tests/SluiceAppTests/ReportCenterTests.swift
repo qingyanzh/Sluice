@@ -78,6 +78,9 @@ final class ReportCenterTests: XCTestCase {
         center.coreExited(status: 101, reason: "listen 127.0.0.1:6252: address in use")
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(sent.first?.summary, "core exited with status 101: listen 127.0.0.1:6252: address in use")
+        center.coreExited(status: nil, reason: nil)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(sent.last?.summary, "core process ended; exit status unavailable")
     }
 
     func testUploadRequestCarriesMetadataAndTheToken() throws {

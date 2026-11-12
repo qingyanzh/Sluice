@@ -1774,3 +1774,7 @@
 "请求与 Claude 扩展不兼容，请更新扩展" = "This request is incompatible with the Claude extension. Update the extension";
 
 "无法验证内核控制凭据，请关闭并重新开启代理后重试" = "Unable to authenticate with the core. Turn the proxy off and back on, then try again.";
+
+"辅助程序安装后仍未就绪，请在设置中修复辅助程序" = "The helper is still unavailable after installation. Repair it in Settings.";
+
+"增强模式内核进程已退出，退出码未知，请查看诊断日志" = "The enhanced-mode core ended. Its exit status is unavailable; check the diagnostic logs.";

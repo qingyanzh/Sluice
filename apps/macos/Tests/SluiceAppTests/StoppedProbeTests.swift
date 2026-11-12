@@ -146,6 +146,25 @@ final class StoppedProbeTests: XCTestCase {
         XCTAssertFalse(core.isActive)
     }
 
+    @MainActor func testFailedGroupProbeKeepsFailureInLogWithoutProblemPopup() async throws {
+        guard FileManager.default.isExecutableFile(atPath: binary.path) else { throw XCTSkip("Build the release core first") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let config = root.appendingPathComponent("test.conf")
+        try "[Rule]\nFINAL,DIRECT\n".write(to: config, atomically: true, encoding: .utf8)
+        defaults.set(config.path, forKey: "configPath")
+        let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
+        core.test(group: "Missing")
+        try await wait { core.testingGroups.isEmpty }
+        XCTAssertNil(core.lastActionError)
+        XCTAssertNil(core.problemNotice)
+        XCTAssertTrue(core.logs.contains { $0.message.contains("Missing") && $0.message.contains("未完成") })
+    }
+
     @MainActor private func waitInMenuTracking(_ condition: () -> Bool) {
         let deadline = Date().addingTimeInterval(5)
         while !condition(), Date() < deadline {
