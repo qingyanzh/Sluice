@@ -60,8 +60,7 @@ enum DS {
     }
 
     /// Sapphire from the app icon, for text, icons and selection.
-    private static let accentRGB = (light: hex(0x3560D0), dark: hex(0x6F98F0))
-    static let accent = dynamic(light: accentRGB.light, dark: accentRGB.dark)
+    static let accent = dynamic(light: hex(0x3560D0), dark: hex(0x6F98F0))
     /// The accent as a solid fill under white text (primary buttons, badges): the dark-mode
     /// accent is bright for text on black, too light to carry white text.
     static let accentSolid = dynamic(light: hex(0x3B63CC), dark: hex(0x3A64CC))
@@ -85,16 +84,18 @@ enum DS {
     }
     static let warn = Color(nsColor: warningColor)
     static let fail = dynamic(light: hex(0xC24A52), dark: hex(0xE8737A))
-    // These base colors have nearly the same relative luminance as the accent in each theme.
-    private static let quotaRed = (light: hex(0xB7394A), dark: hex(0xE77787))
-    private static let quotaYellow = (light: hex(0x776700), dark: hex(0xA79C0C))
+    // The quota palette uses a brighter blue baseline to keep yellow recognizable
+    // at the low end of its range. The three bases have similar relative luminance.
+    private static let quotaBlue = (light: hex(0x84B6FC), dark: hex(0x92BDFB))
+    private static let quotaRed = (light: hex(0xFA97A5), dark: hex(0xFEA0AE))
+    private static let quotaYellow = (light: hex(0xD5B01A), dark: hex(0xDDB725))
 
     static func quotaTint(remaining: Double) -> Color {
         let percent = min(100, max(0, remaining))
         let base = switch percent {
         case ..<20: quotaRed
         case 20...50: quotaYellow
-        default: accentRGB
+        default: quotaBlue
         }
         // Use one scale across all three hues, in linear light, so crossing a threshold
         // doesn't make a lower quota look brighter. Keep enough luminance in dark mode.

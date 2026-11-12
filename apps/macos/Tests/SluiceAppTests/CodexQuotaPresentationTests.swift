@@ -40,6 +40,7 @@ final class CodexQuotaPresentationTests: XCTestCase {
             for yellow in [tint(50), tint(20)] {
                 XCTAssertGreaterThan(yellow.linearRed, yellow.linearGreen)
                 XCTAssertGreaterThan(yellow.linearGreen, yellow.linearBlue)
+                XCTAssertGreaterThan(luminance(yellow), 0.30)
             }
             let red = tint(19.99)
             XCTAssertGreaterThan(red.linearRed, red.linearBlue)
@@ -51,7 +52,6 @@ final class CodexQuotaPresentationTests: XCTestCase {
             }
             XCTAssertEqual(luminance(blue), luminance(tint(50)), accuracy: 0.003)
             XCTAssertEqual(luminance(tint(20)), luminance(red), accuracy: 0.003)
-            XCTAssertEqual(tint(100), DS.accent.resolve(in: environment))
         }
     }
 
