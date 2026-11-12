@@ -39,19 +39,20 @@ final class CodexQuotaPresentationTests: XCTestCase {
             XCTAssertGreaterThan(blue.linearGreen, blue.linearRed)
             for yellow in [tint(50), tint(20)] {
                 XCTAssertGreaterThan(yellow.linearRed, yellow.linearGreen)
-                XCTAssertGreaterThan(yellow.linearGreen, yellow.linearBlue)
-                XCTAssertGreaterThan(luminance(yellow), 0.30)
+                XCTAssertGreaterThan(yellow.linearRed, 0.85)
+                XCTAssertGreaterThan(yellow.linearGreen, 0.50)
+                XCTAssertLessThan(yellow.linearBlue, 0.01)
             }
             let red = tint(19.99)
             XCTAssertGreaterThan(red.linearRed, red.linearBlue)
             XCTAssertGreaterThan(red.linearBlue, red.linearGreen)
 
-            let brightness = [100.0, 75, 50.01, 50, 35, 20, 19.99, 10, 0].map { luminance(tint($0)) }
-            for (higherQuota, lowerQuota) in zip(brightness, brightness.dropFirst()) {
-                XCTAssertGreaterThan(higherQuota, lowerQuota)
+            for band in [[100.0, 75, 50.01], [50, 35, 20], [19.99, 10, 0]] {
+                let brightness = band.map { luminance(tint($0)) }
+                for (higherQuota, lowerQuota) in zip(brightness, brightness.dropFirst()) {
+                    XCTAssertGreaterThan(higherQuota, lowerQuota)
+                }
             }
-            XCTAssertEqual(luminance(blue), luminance(tint(50)), accuracy: 0.003)
-            XCTAssertEqual(luminance(tint(20)), luminance(red), accuracy: 0.003)
         }
     }
 

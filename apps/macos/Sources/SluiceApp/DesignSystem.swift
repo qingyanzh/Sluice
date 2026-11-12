@@ -84,25 +84,22 @@ enum DS {
     }
     static let warn = Color(nsColor: warningColor)
     static let fail = dynamic(light: hex(0xC24A52), dark: hex(0xE8737A))
-    // The quota palette uses a brighter blue baseline to keep yellow recognizable
-    // at the low end of its range. The three bases have similar relative luminance.
     private static let quotaBlue = (light: hex(0x84B6FC), dark: hex(0x92BDFB))
     private static let quotaRed = (light: hex(0xFA97A5), dark: hex(0xFEA0AE))
-    private static let quotaYellow = (light: hex(0xD5B01A), dark: hex(0xDDB725))
+    private static let quotaYellow = (light: hex(0xFFCC00), dark: hex(0xFFD600))
 
     static func quotaTint(remaining: Double) -> Color {
         let percent = min(100, max(0, remaining))
-        let base = switch percent {
-        case ..<20: quotaRed
-        case 20...50: quotaYellow
-        default: quotaBlue
-        }
-        // Use one scale across all three hues, in linear light, so crossing a threshold
-        // doesn't make a lower quota look brighter. Keep enough luminance in dark mode.
         let brightness = 0.65 + 0.35 * percent / 100
+        let (base, fillBrightness) = switch percent {
+        case ..<20: (quotaRed, brightness)
+        // Keep yellow bright throughout its range so the low end stays visibly yellow.
+        case 20...50: (quotaYellow, 0.89 + 0.11 * (percent - 20) / 30)
+        default: (quotaBlue, brightness)
+        }
         func shade(_ component: CGFloat) -> CGFloat {
             let linear = component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
-            let dimmed = linear * brightness
+            let dimmed = linear * fillBrightness
             return dimmed <= 0.0031308 ? 12.92 * dimmed : 1.055 * pow(dimmed, 1 / 2.4) - 0.055
         }
         return dynamic(light: (shade(base.light.0), shade(base.light.1), shade(base.light.2)),
