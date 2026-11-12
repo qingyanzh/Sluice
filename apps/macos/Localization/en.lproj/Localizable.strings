@@ -1783,7 +1783,6 @@
 
 "增强模式内核进程已退出，退出码未知，请查看诊断日志" = "The enhanced-mode core ended. Its exit status is unavailable; check the diagnostic logs.";
 
-
 "从当前策略组中移除这个成员" = "Remove this member from the current policy group";
 
 "从当前策略组中移除这个订阅来源" = "Remove this subscription source from the current policy group";

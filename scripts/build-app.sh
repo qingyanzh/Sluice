@@ -99,6 +99,7 @@ for entry in Autoupdate Sparkle Headers Modules PrivateHeaders Resources Updater
 done
 cp "$core" "$app/Contents/Resources/sluice"
 cp resources/geoip-LICENSE "$app/Contents/Resources/geoip-LICENSE"
+cp resources/iso-codes-LICENSE "$app/Contents/Resources/iso-codes-LICENSE"
 cp resources/README.md "$app/Contents/Resources/geoip-NOTICE.md"
 cp apps/macos/Icon/Sluice.icns "$app/Contents/Resources/Sluice.icns"
 # Interface languages: Chinese source text is the key; en.lproj holds the translations.

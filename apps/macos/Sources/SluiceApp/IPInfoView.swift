@@ -24,11 +24,13 @@ struct PublicIPInfo: Decodable, Sendable {
     let country: String?
     let countryCode: String?
     let region: String?
+    let regionCode: String?
     let city: String?
     let isp: String?
     let policy: String
     let provider: String
-    enum CodingKeys: String, CodingKey { case ip, country, region, city, isp, policy, provider; case countryCode = "country_code" }
+    var translatedRegion: String? = nil
+    enum CodingKeys: String, CodingKey { case ip, country, region, city, isp, policy, provider; case countryCode = "country_code"; case regionCode = "region_code" }
     var location: String { location(english: Localization.isEnglish) }
     /// Chinese mode keeps province and city for China (HK/MO/TW included). Elsewhere ipwho.is
     /// city names are often missing, traditional or English, so only the state/province is shown,
@@ -39,7 +41,10 @@ struct PublicIPInfo: Decodable, Sendable {
         let places: [String?]
         if english || Self.chinaCodes.contains(code) { places = [region, city] }
         else if Self.cityStates.contains(code) { places = [] }
-        else { places = [region].map { $0.map(Self.simplified).flatMap { Self.hasHan($0) ? $0 : nil } } }
+        else {
+            let name = chineseRegion(countryCode: code)
+            places = [name.flatMap { Self.hasHan($0) ? $0 : nil }]
+        }
         var seen = Set<String>()
         return ([countryName] + places).compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .map { english ? $0 : Self.simplified($0) }
@@ -63,8 +68,52 @@ struct PublicIPInfo: Decodable, Sendable {
 
     /// ipwho.is mixes traditional and Japanese forms into zh-CN names (昆士蘭州, 聖荷西, 東京都).
     static func simplified(_ text: String) -> String {
-        text.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? text
+        // ICU's default mapping turns 大阪 into 大坂. 阪 is part of the proper name,
+        // so exclude it from conversion while still simplifying the remaining characters.
+        text.applyingTransform(StringTransform("[^阪] Hant-Hans"), reverse: false) ?? text
     }
+
+    private func chineseRegion(countryCode: String) -> String? {
+        if let name = standardRegion(countryCode: countryCode) { return Self.simplified(name) }
+        if let translatedRegion { return translatedRegion }
+        // Compatibility with older cores and providers that omit the subdivision code.
+        guard let region else { return nil }
+        let name = Self.simplified(region.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard countryCode == "US" else { return name }
+        let state = name.hasSuffix("州") ? String(name.dropLast()) : name
+        return Self.usRegionAliases[state] ?? name
+    }
+
+    private func standardRegion(countryCode: String) -> String? {
+        if countryCode.count == 2, let regionCode {
+            let code = regionCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            // Accept both MA and US-MA. A qualified code for a different country must not match.
+            let key = code.contains("-") ? code : "\(countryCode)-\(code)"
+            if key.hasPrefix(countryCode + "-"), let name = IPRegionNames.chinese[key] {
+                return name
+            }
+        }
+        return nil
+    }
+
+    var regionTranslationRequest: IPRegionTranslationRequest? {
+        let code = countryCode?.uppercased() ?? ""
+        guard Self.supportedCountryCodes.contains(code), !Self.chinaCodes.contains(code), !Self.cityStates.contains(code),
+              standardRegion(countryCode: code) == nil, translatedRegion == nil,
+              let region = region?.trimmingCharacters(in: .whitespacesAndNewlines), !region.isEmpty,
+              !Self.hasHan(region), let countryName = localizedCountry(code, english: true) else { return nil }
+        return IPRegionTranslationRequest(countryCode: code, countryName: countryName, regionCode: regionCode, region: region)
+    }
+
+    // Character conversion cannot resolve regional translations such as 麻薩諸塞 → 马萨诸塞.
+    // Scope aliases to US states and match the whole name, never country/city substrings.
+    // Mainland names: https://www.fmprc.gov.cn/gjhdq_676201/gj_676203/bmz_679954/1206_680528/1206x0_680530/
+    private static let usRegionAliases = [
+        "麻萨诸塞": "马萨诸塞州", "康乃狄克": "康涅狄格州", "爱荷华": "艾奥瓦州",
+        "乔治亚": "佐治亚州", "德克萨斯": "得克萨斯州", "罗德岛": "罗得岛州",
+        "维吉尼亚": "弗吉尼亚州", "西维吉尼亚": "西弗吉尼亚州", "威斯康辛": "威斯康星州",
+        "奥克拉荷马": "俄克拉何马州",
+    ]
 
     private static func hasHan(_ text: String) -> Bool {
         text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value) }

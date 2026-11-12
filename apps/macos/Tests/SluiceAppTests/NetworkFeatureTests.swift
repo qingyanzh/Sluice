@@ -107,9 +107,128 @@ final class NetworkFeatureTests: XCTestCase {
         XCTAssertEqual(try place("CN", "江苏省", "南京"), "中国大陆 · 江苏省 · 南京")
         XCTAssertEqual(try place("HK", "香港", "九龍"), "香港 · 九龙", "Hong Kong keeps its city like the mainland")
         XCTAssertEqual(PublicIPInfo.simplified("東京都"), "东京都"); XCTAssertEqual(PublicIPInfo.simplified("昆士蘭州"), "昆士兰州")
+        XCTAssertEqual(PublicIPInfo.simplified("大阪府"), "大阪府")
+        XCTAssertEqual(PublicIPInfo.simplified("東大阪市"), "东大阪市")
+        XCTAssertEqual(try place("JP", "大阪府", "大阪"), "日本 · 大阪府", "Proper names survive provider-text fallback too")
         XCTAssertEqual(LocalIPAddress(interface: "en0", address: "192.0.2.1").family, .ipv4)
         XCTAssertNotEqual(LocalIPAddress(interface: "en0", address: "192.0.2.1").displayName, "Wi-Fi", "The BSD identifier alone cannot identify Wi-Fi")
 
+    }
+
+    func testIPRegionUsesMainlandNamesWithinTheCorrectCountry() throws {
+        func info(_ region: String, code: String = "US") throws -> PublicIPInfo {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "ip": "192.0.2.8", "country_code": code, "region": region,
+                "policy": "DIRECT", "provider": "ipwho.is",
+            ])
+            return try JSONDecoder().decode(PublicIPInfo.self, from: data)
+        }
+        // Includes zh-CN samples from ipwho.is and their variants; Hant-Hans alone cannot fix aliases.
+        let regions = [
+            ("麻薩諸塞州", "马萨诸塞州"), ("麻萨诸塞州", "马萨诸塞州"),
+            ("康乃狄克州", "康涅狄格州"), ("爱荷华州", "艾奥瓦州"),
+            ("喬治亞州", "佐治亚州"), ("德克萨斯州", "得克萨斯州"),
+            ("羅德島州", "罗得岛州"), ("西維吉尼亞州", "西弗吉尼亚州"),
+            ("威斯康辛州", "威斯康星州"), ("維吉尼亞州", "弗吉尼亚州"),
+        ]
+        for (source, expected) in regions {
+            let value = try info(source)
+            XCTAssertEqual(value.location(english: false), "美国 · \(expected)", source)
+            XCTAssertEqual(value.location(english: true), "United States · \(source)", "English preserves provider text")
+            XCTAssertEqual(value.region, source, "Normalization only affects display")
+        }
+        XCTAssertEqual(try info("  麻薩諸塞  \n", code: "us").location(english: false), "美国 · 马萨诸塞州")
+        XCTAssertEqual(try info("马萨诸塞州").location(english: false), "美国 · 马萨诸塞州")
+        XCTAssertEqual(try info("弗吉尼亚州").location(english: false), "美国 · 弗吉尼亚州")
+        XCTAssertEqual(try info("未收录州").location(english: false), "美国 · 未收录州")
+        XCTAssertEqual(try info("Oregon").location(english: false), "美国")
+        XCTAssertEqual(try info("喬治亞州", code: "GE").location(english: false), "格鲁吉亚 · 乔治亚州")
+        XCTAssertEqual(try info("麻薩諸塞州", code: "").location(english: false), "麻萨诸塞州")
+    }
+
+    func testEveryUSStateAndDistrictResolvesFromItsCode() throws {
+        // Complete USPS state/DC code set, independent of the translation table.
+        let codes = "AK AL AR AZ CA CO CT DC DE FL GA HI IA ID IL IN KS KY LA MA MD ME MI MN MO MS MT NC ND NE NH NJ NM NV NY OH OK OR PA RI SC SD TN TX UT VA VT WA WI WV WY".split(separator: " ").map(String.init)
+        XCTAssertEqual(codes.count, 51)
+        for code in codes {
+            let expected = try XCTUnwrap(IPRegionNames.chinese["US-\(code)"], "Missing US subdivision: \(code)")
+            let json = #"{"ip":"192.0.2.8","country_code":"US","region_code":"\#(code)","region":"任意第三方译名","policy":"DIRECT","provider":"fixture"}"#
+            let info = try JSONDecoder().decode(PublicIPInfo.self, from: Data(json.utf8))
+            XCTAssertEqual(info.location(english: false), "美国 · \(expected)", code)
+            XCTAssertEqual(info.location(english: true), "United States · 任意第三方译名", code)
+        }
+        XCTAssertEqual(IPRegionNames.chinese["US-MA"], "马萨诸塞州")
+        XCTAssertEqual(IPRegionNames.chinese["US-CT"], "康涅狄格州")
+        XCTAssertEqual(IPRegionNames.chinese["US-MT"], "蒙大拿州")
+        XCTAssertEqual(IPRegionNames.chinese["US-SC"], "南卡罗来纳州")
+        XCTAssertEqual(IPRegionNames.chinese["US-OK"], "俄克拉何马州")
+        XCTAssertEqual(IPRegionNames.chinese["US-RI"], "罗得岛州")
+    }
+
+    func testGlobalRegionCodesAreScopedAndMissingCodesRemainCompatible() throws {
+        func info(_ country: String, _ code: String?, region: String? = "服务商译名") throws -> PublicIPInfo {
+            var json = ["ip": "192.0.2.8", "country_code": country, "policy": "DIRECT", "provider": "fixture"]
+            json["region_code"] = code
+            json["region"] = region
+            return try JSONDecoder().decode(PublicIPInfo.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        XCTAssertEqual(try info("us", " us-ma ").location(english: false), "美国 · 马萨诸塞州")
+        XCTAssertEqual(try info("US", "MA", region: nil).location(english: false), "美国 · 马萨诸塞州")
+        XCTAssertEqual(try info("US", "OR", region: "Oregon").location(english: false), "美国 · 俄勒冈州")
+        XCTAssertEqual(try info("US", "CA-MA").location(english: false), "美国 · 服务商译名", "Reject another country's qualified code")
+        XCTAssertEqual(try info("US", "XX", region: "麻薩諸塞州").location(english: false), "美国 · 马萨诸塞州")
+        XCTAssertEqual(try info("US", nil, region: "麻薩諸塞州").location(english: false), "美国 · 马萨诸塞州", "Older cores omit region_code")
+        XCTAssertEqual(try info("JP", "09", region: "枥木县").location(english: false), "日本 · 栃木县")
+        XCTAssertEqual(try info("AU", "NSW", region: "New South Wales").location(english: false), "澳大利亚 · 新南威尔士州")
+        XCTAssertEqual(try info("CA", "BC", region: "卑詩省").location(english: false), "加拿大 · 不列颠哥伦比亚省")
+        XCTAssertEqual(try info("DE", "BY", region: "拜仁").location(english: false), "德国 · 巴伐利亚州")
+        XCTAssertLessThanOrEqual(IPRegionNames.chinese.count, 512)
+        XCTAssertLessThanOrEqual(try JSONEncoder().encode(IPRegionNames.chinese).count, 24 * 1024)
+        for (code, name) in IPRegionNames.chinese {
+            XCTAssertNotNil(code.range(of: #"^[A-Z]{2}-[A-Z0-9]+$"#, options: .regularExpression), code)
+            XCTAssertFalse(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, code)
+            XCTAssertNotEqual(name, "↑↑↑", code)
+        }
+    }
+
+    func testPopularExitRegionsHaveReviewedChineseNames() throws {
+        // Golden cases include formerly missing names, source typos and new/legacy codes.
+        let cases: [(String, String)] = [
+            ("JP-11", "埼玉县"), ("JP-13", "东京都"), ("JP-27", "大阪府"),
+            ("KR-11", "首尔特别市"), ("KR-26", "釜山广域市"), ("KR-28", "仁川广域市"),
+            ("KR-42", "江原特别自治道"), ("KR-51", "江原特别自治道"),
+            ("KR-45", "全北特别自治道"), ("KR-52", "全北特别自治道"),
+            ("CA-YT", "育空地区"), ("CA-BC", "不列颠哥伦比亚省"), ("CA-ON", "安大略省"),
+            ("AU-NSW", "新南威尔士州"), ("AU-TAS", "塔斯马尼亚州"), ("NZ-WGN", "惠灵顿"),
+            ("DE-BW", "巴登-符腾堡州"), ("DE-HE", "黑森州"), ("GB-ENG", "英格兰"),
+            ("GB-SCT", "苏格兰"), ("GB-MAN", "曼彻斯特"), ("FR-IDF", "法兰西岛大区"),
+            ("FR-GES", "大东部大区"), ("FR-ARA", "奥弗涅-罗讷-阿尔卑斯大区"),
+            ("NL-NH", "北荷兰省"), ("CH-ZH", "苏黎世州"), ("CH-GE", "日内瓦州"),
+            ("SE-AB", "斯德哥尔摩省"), ("FI-18", "新地区"), ("NO-03", "奥斯陆"),
+            ("NO-32", "阿克什胡斯郡"), ("NO-55", "特罗姆斯郡"),
+            ("TH-10", "曼谷"), ("VN-SG", "胡志明市"), ("VN-DN", "岘港市"),
+            ("PH-00", "马尼拉大都会"), ("IN-MH", "马哈拉施特拉邦"), ("IN-KA", "卡纳塔克邦"),
+            ("IN-TS", "特伦甘纳邦"), ("IN-TG", "特伦甘纳邦"), ("BR-SP", "圣保罗州"),
+            ("RU-MOS", "莫斯科州"), ("RU-NVS", "新西伯利亚州"), ("RU-PRI", "滨海边疆区"),
+        ]
+        for (code, expected) in cases {
+            let parts = code.split(separator: "-", maxSplits: 1).map(String.init)
+            let json = ["ip": "192.0.2.8", "country_code": parts[0], "region_code": parts[1],
+                        "region": "Incorrect provider translation", "policy": "DIRECT", "provider": "fixture"]
+            let info = try JSONDecoder().decode(PublicIPInfo.self, from: JSONSerialization.data(withJSONObject: json))
+            XCTAssertEqual(IPRegionNames.chinese[code], expected, code)
+            XCTAssertEqual(info.location(english: false).components(separatedBy: " · ").last, expected, code)
+            XCTAssertTrue(info.location(english: true).hasSuffix("Incorrect provider translation"), code)
+        }
+    }
+
+    func testPriorityCountrySubdivisionCoverageDoesNotRegress() {
+        // Independent code counts from the pinned ISO snapshot, with explicitly reviewed updates.
+        let counts = ["US": 57, "JP": 47, "KR": 19, "CA": 13, "AU": 8, "NZ": 17,
+                      "DE": 16, "SE": 21, "FI": 19, "NO": 20]
+        for (country, count) in counts {
+            XCTAssertEqual(IPRegionNames.chinese.keys.filter { $0.hasPrefix(country + "-") }.count, count, country)
+        }
     }
 
     @MainActor func testIPDetailsFitNarrowWideAndDarkLayouts() async throws {

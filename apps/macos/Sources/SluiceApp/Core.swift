@@ -229,20 +229,24 @@ final class Core: ObservableObject {
     private var ipInfoGenerations: [IPFamily: UUID] = [:]
     private var ipInfoLoadedKey = ""
     private var ipInfoLoadedAt: [IPFamily: Date] = [:]
+    private var ipRegionTranslationTasks: [IPFamily: Task<Void, Never>] = [:]
     var ipInfoRouteKey: String {
         [configPath, state == .running ? "running" : "stopped", mode, currentPolicyReference,
          Localization.isEnglish ? "en" : "zh-CN",
          policyGroups.map { $0.group + "=" + $0.selected }.joined(separator: "|")].joined(separator: "\n")
     }
-    func refreshIPInfo(force: Bool = false, lookup: (@Sendable (IPFamily) async throws -> PublicIPInfo)? = nil) async {
+    func refreshIPInfo(force: Bool = false, lookup: (@Sendable (IPFamily) async throws -> PublicIPInfo)? = nil,
+                       translate: (@Sendable (IPRegionTranslationRequest) async -> String?)? = nil) async {
         guard attachment == nil || state == .running else { return }
         let key = ipInfoRouteKey
         if key != ipInfoLoadedKey {
+            ipRegionTranslationTasks.values.forEach { $0.cancel() }; ipRegionTranslationTasks = [:]
             publicIPAddresses = [:]; ipInfoErrors = [:]; ipInfoLoadedAt = [:]
             ipInfoGenerations = [:]; loadingIPFamilies = []
         }
         ipInfoLoadedKey = key
         if !summary.ipv6Enabled {
+            ipRegionTranslationTasks.removeValue(forKey: .ipv6)?.cancel()
             publicIPAddresses[.ipv6] = nil; ipInfoErrors[.ipv6] = nil; ipInfoLoadedAt[.ipv6] = nil
             ipInfoGenerations[.ipv6] = nil; loadingIPFamilies.remove(.ipv6)
         }
@@ -283,7 +287,25 @@ final class Core: ObservableObject {
             for await (family, info, error) in tasks {
                 guard generation == ipInfoGenerations[family], ipInfoRouteKey == key, !Task.isCancelled,
                       family != .ipv6 || summary.ipv6Enabled else { continue }
-                if let info { publicIPAddresses[family] = info }
+                if let info {
+                    publicIPAddresses[family] = info
+                    ipRegionTranslationTasks.removeValue(forKey: family)?.cancel()
+                    if (translate != nil || !Localization.isEnglish), let request = info.regionTranslationRequest {
+                        ipRegionTranslationTasks[family] = Task { [weak self] in
+                            let name: String?
+                            if let translate { name = await translate(request) }
+                            else { name = await IPRegionTranslator.shared.translate(request) }
+                            guard !Task.isCancelled, let self, self.ipInfoRouteKey == key,
+                                  self.publicIPAddresses[family]?.ip == info.ip,
+                                  self.publicIPAddresses[family]?.regionTranslationRequest == request else { return }
+                            if let name {
+                                var translated = info; translated.translatedRegion = name
+                                self.publicIPAddresses[family] = translated
+                            }
+                            self.ipRegionTranslationTasks[family] = nil
+                        }
+                    }
+                }
                 ipInfoErrors[family] = error
                 ipInfoLoadedAt[family] = Date()
                 loadingIPFamilies.remove(family)
