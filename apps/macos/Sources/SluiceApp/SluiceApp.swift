@@ -155,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
 @main
 struct SluiceApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @StateObject private var core = Core(attachment: E2ELaunch.current)
+    @StateObject private var core = Core(attachment: E2ELaunch.current, discoverExisting: true)
 
     init() {
         // `Sluice --helper status|register|unregister|hello` manages the helper without the UI.

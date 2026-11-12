@@ -483,7 +483,10 @@ final class Core: ObservableObject {
         FINAL,Proxy
         """
 
-    init(defaults: UserDefaults = .standard, profilesDirectory: URL? = nil, attachment: E2ELaunch? = nil, discoverExisting: Bool = true) {
+    // Only the application's root instance opts into reconciling local processes.
+    // Models created for tests or previews must not stop the user's running core
+    // or replace the application's license-expiry handler.
+    init(defaults: UserDefaults = .standard, profilesDirectory: URL? = nil, attachment: E2ELaunch? = nil, discoverExisting: Bool = false) {
         self.attachment = attachment
         let defaults = attachment?.preferences() ?? defaults
         self.defaults = defaults
@@ -505,7 +508,7 @@ final class Core: ObservableObject {
             lastActionError = "无法载入配置列表：\(error.localizedDescription)"
         }
         refreshSummary()
-        if attachment == nil {
+        if attachment == nil && discoverExisting {
             // An expired or revoked license turns the proxy off.
             LicenseManager.shared.onLapse = { [weak self] in
                 guard let self, self.isActive || self.displayedSystemProxyOn || self.displayedEnhancedModeOn else { return }
