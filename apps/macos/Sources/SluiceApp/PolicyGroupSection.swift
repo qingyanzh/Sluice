@@ -42,6 +42,17 @@ struct GroupSection: View {
         }
     }
 
+    /// How the group chooses, as a category hue: by hand, by measurement, by spreading
+    /// load, or by learning.
+    private var kindTint: Color {
+        switch group.type {
+        case "url-test", "fallback": DS.teal
+        case "load-balance": DS.magenta
+        case "smart": DS.violet
+        default: DS.accent
+        }
+    }
+
     var body: some View {
         let failed = group.options.filter { ($0.latencyMs ?? 0) < 0 }.count
         let tested = group.options.filter { $0.latencyMs != nil }.count
@@ -54,7 +65,7 @@ struct GroupSection: View {
                         Image(systemName: "chevron.right")
                             .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
                             .font(DS.caption).foregroundStyle(DS.ink2)
-                        IconTile(symbol: kindIcon, size: 28)
+                        IconTile(symbol: kindIcon, size: 28, tint: kindTint)
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 8) {
                                 Text(subscriptionShortLabel(group.group)).font(DS.heading).lineLimit(1)

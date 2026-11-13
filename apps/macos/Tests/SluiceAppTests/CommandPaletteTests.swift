@@ -1,0 +1,46 @@
+import XCTest
+@testable import SluiceApp
+
+final class CommandPaletteTests: XCTestCase {
+    private func group(_ name: String, type: String = "select", selected: String, _ options: [String]) throws -> PolicyGroup {
+        let json = """
+        {"group":"\(name)","type":"\(type)","selected":"\(selected)","options":[\(options.map { "{\"name\":\"\($0)\"}" }.joined(separator: ","))]}
+        """
+        return try JSONDecoder().decode(PolicyGroup.self, from: Data(json.utf8))
+    }
+
+    func testStoppedCoreOffersPagesAndProfilesButNoRoutingChanges() {
+        var state = CommandPaletteModel.Snapshot()
+        state.canTakeOver = true
+        state.profiles = ["Default", "Work"]; state.activeProfile = "Default"
+        let commands = CommandPaletteModel.commands(state)
+        XCTAssertEqual(commands.first?.action, .systemProxy(true))
+        XCTAssertTrue(commands.contains { $0.action == .pane(.logs) })
+        XCTAssertTrue(commands.contains { $0.action == .profile("Work") })
+        XCTAssertFalse(commands.contains { $0.action == .profile("Default") }, "the active profile is not a destination")
+        XCTAssertFalse(commands.contains { $0.section == .mode || $0.section == .node || $0.action == .reload })
+    }
+
+    func testRunningCoreOffersOtherModesAndOnlyUnselectedOptionsOfSelectableGroups() throws {
+        var state = CommandPaletteModel.Snapshot()
+        state.running = true; state.canChangeRouting = true; state.mode = "rule"
+        state.groups = [try group("Proxy", selected: "HK", ["HK", "JP"]), try group("Auto", type: "url-test", selected: "HK", ["HK", "US"])]
+        let commands = CommandPaletteModel.commands(state)
+        XCTAssertEqual(commands.filter { $0.section == .mode }.map(\.action), [.mode("direct"), .mode("global")])
+        XCTAssertEqual(commands.filter { $0.section == .node }.map(\.action), [.select(group: "Proxy", option: "JP")])
+        state.busy = true
+        XCTAssertFalse(CommandPaletteModel.commands(state).contains { $0.section == .node || $0.action == .reload })
+    }
+
+    func testFilterNeedsEveryWordRanksTitlePrefixFirstAndHidesNodesUntilSearched() throws {
+        var state = CommandPaletteModel.Snapshot()
+        state.running = true; state.canChangeRouting = true
+        state.groups = [try group("Proxy", selected: "HK", ["HK", "JP 东京", "日志节点"])]
+        let commands = CommandPaletteModel.commands(state)
+        XCTAssertFalse(CommandPaletteModel.filter(commands, query: "").contains { $0.section == .node })
+        XCTAssertEqual(CommandPaletteModel.filter(commands, query: "jp proxy").map(\.action), [.select(group: "Proxy", option: "JP 东京")])
+        XCTAssertEqual(CommandPaletteModel.filter(commands, query: "日志").first?.action, .pane(.logs), "a title prefix outranks a later substring match")
+        XCTAssertEqual(CommandPaletteModel.filter(commands, query: "LOGS").first?.action, .pane(.logs), "English keywords match without regard to case")
+        XCTAssertTrue(CommandPaletteModel.filter(commands, query: "nothing-like-this").isEmpty)
+    }
+}

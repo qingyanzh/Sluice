@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ServiceManagement
+import SwiftUI
 
 /// Governs automatic network recovery so a flapping physical path cannot restart
 /// the core or reopen the failure popup in a tight loop. A successful recovery
@@ -59,9 +60,13 @@ struct Connection: Decodable, Identifiable, Equatable {
     let src: String?
     var up: UInt64? = nil
     var down: UInt64? = nil
+    /// The request URL when the core could read it: plain HTTP, or HTTPS decrypted by MITM.
+    var url: String? = nil
+    /// Whether the core kept this request's HTTP details (method, headers, status).
+    var hasHTTP = false
 
     enum CodingKeys: String, CodingKey {
-        case id, network, target, src, policy, rule, outbound, process, up, down
+        case id, network, target, src, policy, rule, outbound, process, up, down, url, http
         case timeMs = "time_ms"
     }
 
@@ -101,6 +106,8 @@ extension Connection {
         process = try fields.decodeIfPresent(String.self, forKey: .process)
         up = try fields.decodeIfPresent(UInt64.self, forKey: .up)
         down = try fields.decodeIfPresent(UInt64.self, forKey: .down)
+        url = try fields.decodeIfPresent(String.self, forKey: .url)
+        hasHTTP = try fields.decodeIfPresent(Bool.self, forKey: .http) ?? false
     }
 }
 
@@ -157,6 +164,29 @@ struct ConfigSummary {
     }
 }
 
+/// State that changes many times a second while the core is busy. Views that show
+/// it wrap their body in `LiveScope`; everything else observes `Core` only.
+@MainActor
+final class LiveFeed: ObservableObject {
+    @Published fileprivate(set) var logs: [LogLine] = []
+    @Published fileprivate(set) var connections: [Connection] = []
+    @Published fileprivate(set) var activeConnections: [ActiveConnection] = []
+    @Published fileprivate(set) var displayedConnectionRates: [UInt64: DisplayedRates] = [:]
+    @Published fileprivate(set) var displayedRates = DisplayedRates()
+    @Published fileprivate(set) var traffic: Traffic?
+    @Published fileprivate(set) var rateHistory: [TrafficRatePoint] = []
+    @Published fileprivate(set) var stats: TrafficStats?
+    @Published fileprivate(set) var statsHistory: [TrafficRatePoint] = []
+}
+
+/// Redraws its content when the live feed changes, as well as when `Core` does.
+struct LiveScope<Content: View>: View {
+    @ObservedObject private var live: LiveFeed
+    private let content: () -> Content
+    init(_ live: LiveFeed, @ViewBuilder content: @escaping () -> Content) { self.live = live; self.content = content }
+    var body: some View { content() }
+}
+
 /// Runs the Sluice core as a child process and mirrors its state for the UI.
 @MainActor
 final class Core: ObservableObject {
@@ -182,14 +212,26 @@ final class Core: ObservableObject {
         }
     }
     @Published private(set) var groups: [PolicyGroup] = []
-    @Published private(set) var logs: [LogLine] = []
-    @Published private(set) var connections: [Connection] = []
-    @Published private(set) var activeConnections: [ActiveConnection] = []
+    /// Logs, connections and traffic samples. Kept apart from `Core`'s own
+    /// publisher so pages that do not show them are not redrawn on every sample.
+    let live = LiveFeed()
+    private struct LocalProxyNames {
+        struct Stamp: Equatable { let path: String; let modified: Date?; let size: Int64? }
+        let stamp: Stamp
+        let names: [String]
+    }
+    private var localProxyNamesCache: LocalProxyNames?
+    private struct PendingSelection { let option: String; let previous: String; let token: UUID }
+    /// Selections shown in the interface before the core has confirmed them.
+    private var pendingSelections: [String: PendingSelection] = [:]
+    private(set) var logs: [LogLine] { get { live.logs } set { live.logs = newValue } }
+    private(set) var connections: [Connection] { get { live.connections } set { live.connections = newValue } }
+    private(set) var activeConnections: [ActiveConnection] { get { live.activeConnections } set { live.activeConnections = newValue } }
     @Published private(set) var activeConnectionsError: String?
     @Published private(set) var activeConnectionsLoaded = false
     @Published private(set) var connectionsLoaded = false
     @Published private(set) var policiesLoaded = false
-    @Published private(set) var displayedConnectionRates: [UInt64: DisplayedRates] = [:]
+    private(set) var displayedConnectionRates: [UInt64: DisplayedRates] { get { live.displayedConnectionRates } set { live.displayedConnectionRates = newValue } }
     @Published private(set) var eventsConnected = false
     @Published private(set) var testingNodes: Set<String> = []
     @Published private(set) var nodeTests: [String: NodeTestResult] = [:]
@@ -363,15 +405,15 @@ final class Core: ObservableObject {
     @Published private(set) var otherSystemProxy: String?
     @Published private(set) var privileged = false
     /// Smoothed display values. Charts below retain the accepted raw samples.
-    @Published private(set) var displayedRates = DisplayedRates()
+    private(set) var displayedRates: DisplayedRates { get { live.displayedRates } set { live.displayedRates = newValue } }
     var upRate: Double { displayedRates.up.value }
     var downRate: Double { displayedRates.down.value }
-    @Published private(set) var traffic: Traffic?
+    private(set) var traffic: Traffic? { get { live.traffic } set { live.traffic = newValue } }
     /// Last 60 raw per-second samples, oldest first, with stable timestamp IDs.
-    @Published private(set) var rateHistory: [TrafficRatePoint] = []
-    @Published private(set) var stats: TrafficStats?
+    private(set) var rateHistory: [TrafficRatePoint] { get { live.rateHistory } set { live.rateHistory = newValue } }
+    private(set) var stats: TrafficStats? { get { live.stats } set { live.stats = newValue } }
     @Published private(set) var statsFallback = false
-    @Published private(set) var statsHistory: [TrafficRatePoint] = []
+    private(set) var statsHistory: [TrafficRatePoint] { get { live.statsHistory } set { live.statsHistory = newValue } }
     @Published private(set) var statsError: String?
     /// Outbound mode reported by the core: "rule", "direct" or "global".
     @Published private(set) var mode = "rule"
@@ -1368,7 +1410,11 @@ final class Core: ObservableObject {
         if nodeLatencies != latencies { nodeLatencies = latencies }
         if !policiesLoaded { policiesLoaded = true }
         let next = fresh.map { group in
-            group.updated(options: group.options.map(measuredOption))
+            // A poll that left before the core applied a pending choice must not flash the old one back.
+            let pending = pendingSelections[group.group].flatMap { choice in
+                group.options.contains(where: { $0.name == choice.option }) ? choice.option : nil
+            }
+            return group.updated(selected: pending, options: group.options.map(measuredOption))
         }
         if groups != next { groups = next }
         scheduleAutomaticLatencyTests()
@@ -1392,7 +1438,31 @@ final class Core: ObservableObject {
     func select(group: String, option: String) {
         guard state == .running, !reloading, !restarting, !updatingProxyChain,
               groups.contains(where: { $0.group == group && $0.isSelectable && $0.options.contains(where: { $0.name == option }) }) else { return }
-        perform("切换到 \(option) ") { try await $0.select(group: group, option: option) }
+        guard let api, let index = groups.firstIndex(where: { $0.group == group }) else { return }
+        // Show the choice at once; the core confirms in the background and a
+        // failure restores the previous selection.
+        let previous = pendingSelections[group]?.previous ?? groups[index].selected
+        let token = UUID()
+        pendingSelections[group] = PendingSelection(option: option, previous: previous, token: token)
+        if groups[index].selected != option { groups[index].selected = option }
+        let path = configPath
+        Task {
+            do {
+                try await api.select(group: group, option: option)
+                guard pendingSelections[group]?.token == token else { return }
+                pendingSelections[group] = nil
+                if configPath == path { lastActionError = nil }
+            } catch {
+                guard pendingSelections[group]?.token == token else { return }
+                pendingSelections[group] = nil
+                guard configPath == path else { return }
+                if let index = groups.firstIndex(where: { $0.group == group }), groups[index].selected == option {
+                    groups[index].selected = previous
+                }
+                lastActionError = "切换到 \(option) 失败：\(error.localizedDescription)"
+            }
+            _ = await refreshPolicies(api)
+        }
     }
 
     func test(group: String) {
@@ -1778,13 +1848,25 @@ final class Core: ObservableObject {
         }
     }
 
+    /// Node names in [Proxy]. Views ask on every redraw, so the file is parsed
+    /// again only after it has changed on disk.
+    private func localProxyNames() -> [String] {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: configPath)
+        let stamp = LocalProxyNames.Stamp(path: configPath, modified: attributes?[.modificationDate] as? Date,
+                                          size: (attributes?[.size] as? NSNumber)?.int64Value)
+        if let cached = localProxyNamesCache, cached.stamp == stamp { return cached.names }
+        let names = ConfigText.lines(of: "Proxy", in: readConfig()).compactMap { line in
+            line.firstIndex(of: "=").map { String(line[..<$0]).trimmingCharacters(in: .whitespaces) }
+        }.filter { !$0.isEmpty && $0 != "REJECT" }
+        localProxyNamesCache = LocalProxyNames(stamp: stamp, names: names)
+        return names
+    }
+
     var menuGlobalRoute: GlobalRoute {
         if let globalRoute { return globalRoute }
         let groups = policyGroups
         let names = MenuPolicyPresentation.testCandidates(groups: groups, nodes: catalogNodes, preferred: [])
-        let localNodes = ConfigText.lines(of: "Proxy", in: readConfig()).compactMap { line in
-            line.firstIndex(of: "=").map { String(line[..<$0]).trimmingCharacters(in: .whitespaces) }
-        }.filter { !$0.isEmpty && $0 != "REJECT" }
+        let localNodes = localProxyNames()
         let options = Array(Set(names + localNodes + ["DIRECT", summary.finalPolicy])).sorted()
         let saved = preferences.string(forKey: "routing.global." + configPath)
         return GlobalRoute(selected: saved.flatMap { options.contains($0) ? $0 : nil } ?? summary.finalPolicy, options: options)
@@ -1957,6 +2039,23 @@ final class Core: ObservableObject {
         return nil
     }
 
+    /// Adds a rule made from a request: `type,value,policy` at the top of [Rule], so it
+    /// applies to the next connection whatever the older rules say. `policy` is a policy
+    /// group, DIRECT or REJECT. Returns an error to show, or nil.
+    func addRequestRule(type: String, value: String, policy: String) async -> String? {
+        guard canChangeProfile else { return "内核正在启动或应用配置，请稍后再试" }
+        guard policy == "DIRECT" || policy == "REJECT" || policyGroups.contains(where: { $0.group == policy }) else {
+            return "策略「\(policy)」已不存在，请刷新后重试"
+        }
+        let original = readConfig()
+        do {
+            let text = try RequestRules.adding(type: type, value: value, policy: policy, to: original)
+            if let error = await saveConfig(text, expected: original) { return error }
+            appendLog(level: "APP", message: "已新建规则：\(type),\(value),\(policy)")
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
     func linkPolicyRule(_ name: String, usage: PolicyGroupUse, path: String, expected: String) async -> String? {
         guard canChangeProfile, configPath == path, policyGroups.contains(where: { $0.group == name }) else {
             return "当前配置或策略组已变化，请刷新后重试"
@@ -2119,6 +2218,7 @@ final class Core: ObservableObject {
         let path = store.url(for: store.activeName).path
         guard configPath != path else { return }
         savePresentation(); cancelAutomaticLatencyTests()
+        pendingSelections = [:]
         configPath = path
         recentProblems = [:]
         catalogRevision = UUID(); catalogError = nil; loadingCatalog = false; catalogLoadedAt = nil

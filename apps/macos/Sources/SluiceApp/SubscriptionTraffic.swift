@@ -93,7 +93,7 @@ struct SubscriptionTrafficCard: View {
             ledger.today($0) == ledger.today($1) ? $0 < $1 : ledger.today($0) > ledger.today($1)
         }
         let total = names.map { ledger.today($0) }.reduce(0, +)
-        DashboardCard(title: "订阅流量", icon: "chart.bar.xaxis", note: "今日 · \(formatBytes(Double(total)))",
+        DashboardCard(title: "订阅流量", icon: "chart.bar.xaxis", tint: DS.Hue.violet.color, note: "今日 · \(formatBytes(Double(total)))",
                       action: ("重置", "arrow.counterclockwise", { confirmReset = true }),
                       actionEnabled: !core.resettingSubscriptionTraffic) {
             if names.isEmpty {

@@ -1,0 +1,268 @@
+import SwiftUI
+
+/// One thing the command palette can do.
+struct PaletteCommand: Identifiable, Equatable {
+    enum Action: Equatable {
+        case pane(Pane)
+        case mode(String)
+        case select(group: String, option: String)
+        case systemProxy(Bool)
+        case reload
+        case testAll
+        case updateSubscriptions
+        case profile(String)
+    }
+    enum Section: Int { case action, page, mode, profile, node }
+
+    let id: String
+    let section: Section
+    let title: String
+    var subtitle: String = ""
+    let icon: String
+    /// Extra words the search matches, e.g. the English name of a Chinese title.
+    var keywords: String = ""
+    let action: Action
+
+    var sectionTitle: String {
+        switch section {
+        case .action: "操作"
+        case .page: "前往"
+        case .mode: "出站模式"
+        case .profile: "切换配置"
+        case .node: "切换节点"
+        }
+    }
+}
+
+/// What the palette offers for the app's current state, and how a query narrows it.
+/// Pure, so the list and the matching are covered by tests without a window.
+enum CommandPaletteModel {
+    struct Snapshot {
+        var running = false
+        var canChangeRouting = false
+        var canTakeOver = false
+        var canTest = false
+        var busy = false
+        var systemProxyOn = false
+        var mode = "rule"
+        var groups: [PolicyGroup] = []
+        var profiles: [String] = []
+        var activeProfile = ""
+        var hasSubscriptions = false
+    }
+
+    static func commands(_ s: Snapshot) -> [PaletteCommand] {
+        var out: [PaletteCommand] = []
+        if s.canTakeOver {
+            out.append(PaletteCommand(id: "proxy", section: .action, title: s.systemProxyOn ? "关闭系统代理" : "开启系统代理",
+                                      subtitle: s.systemProxyOn ? "恢复直接上网" : "自动启动代理服务", icon: s.systemProxyOn ? "power" : "network",
+                                      keywords: "system proxy 代理 开关", action: .systemProxy(!s.systemProxyOn)))
+        }
+        if s.running, !s.busy {
+            out.append(PaletteCommand(id: "reload", section: .action, title: "重载配置", subtitle: "重新读取配置并应用",
+                                      icon: "arrow.triangle.2.circlepath", keywords: "reload 重新载入", action: .reload))
+        }
+        if s.canTest {
+            out.append(PaletteCommand(id: "test", section: .action, title: "测试全部节点", subtitle: "测量每个节点的延迟",
+                                      icon: "gauge.with.dots.needle.33percent", keywords: "test latency 测速 延迟", action: .testAll))
+        }
+        if s.running, s.hasSubscriptions, !s.busy {
+            out.append(PaletteCommand(id: "subscriptions", section: .action, title: "更新全部订阅", subtitle: "立即下载订阅并应用",
+                                      icon: "arrow.down.circle", keywords: "update subscription 订阅 更新", action: .updateSubscriptions))
+        }
+        for pane in Pane.ordered {
+            out.append(PaletteCommand(id: "pane." + pane.rawValue, section: .page, title: pane.title, subtitle: pane.subtitle,
+                                      icon: pane.icon, keywords: pane.rawValue, action: .pane(pane)))
+        }
+        if s.running, s.canChangeRouting {
+            for mode in OutboundMode.allCases where mode.rawValue != s.mode {
+                out.append(PaletteCommand(id: "mode." + mode.rawValue, section: .mode, title: mode.title, subtitle: "切换出站模式",
+                                          icon: mode.icon, keywords: mode.rawValue + " mode 模式", action: .mode(mode.rawValue)))
+            }
+        }
+        if !s.busy {
+            for name in s.profiles where name != s.activeProfile {
+                out.append(PaletteCommand(id: "profile." + name, section: .profile, title: name, subtitle: "切换到这套配置",
+                                          icon: "doc.on.doc", keywords: "profile 配置", action: .profile(name)))
+            }
+        }
+        if s.running, !s.busy {
+            for group in s.groups where group.isSelectable {
+                for option in group.options where option.name != group.selected {
+                    out.append(PaletteCommand(id: "select.\(group.group).\(option.name)", section: .node,
+                                              title: subscriptionNodeLabel(option.name), subtitle: "\(group.group) · 当前 \(subscriptionShortLabel(group.selected))",
+                                              icon: "arrow.triangle.swap", keywords: option.name + " " + group.group,
+                                              action: .select(group: group.group, option: option.name)))
+                }
+            }
+        }
+        return out
+    }
+
+    /// Every word of the query must appear somewhere in the command. Commands whose title
+    /// starts with the query come first; otherwise the original order is kept. An empty
+    /// query lists everything except node choices, which would bury the rest.
+    static func filter(_ commands: [PaletteCommand], query: String, limit: Int = 60) -> [PaletteCommand] {
+        let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return Array(commands.filter { $0.section != .node }.prefix(limit)) }
+        let first = words[0]
+        let matched = commands.enumerated().compactMap { index, command -> (rank: Int, index: Int, command: PaletteCommand)? in
+            let title = command.title.lowercased()
+            let haystack = title + " " + command.subtitle.lowercased() + " " + command.keywords.lowercased()
+            guard words.allSatisfy(haystack.contains) else { return nil }
+            let rank = title.hasPrefix(first) ? 0 : title.contains(first) ? 1 : 2
+            return (rank, index, command)
+        }
+        return matched.sorted { ($0.rank, $0.index) < ($1.rank, $1.index) }.prefix(limit).map(\.command)
+    }
+}
+
+/// ⌘K: one field to jump to a page, switch the outbound mode, a node or a profile, or run
+/// a common action, without leaving the keyboard.
+struct CommandPalette: View {
+    @EnvironmentObject var core: Core
+    @Binding var shown: Bool
+    @Binding var pane: Pane?
+    @State private var query = ""
+    @State private var highlighted = 0
+    @FocusState private var focused: Bool
+
+    private var snapshot: CommandPaletteModel.Snapshot {
+        CommandPaletteModel.Snapshot(
+            running: core.state == .running, canChangeRouting: core.canChangeRouting,
+            canTakeOver: core.canRequestTakeover && (core.summary.httpListen != nil || core.summary.socksListen != nil),
+            canTest: core.canTestNodes && !core.isMeasuringLatency,
+            busy: core.reloading || core.restarting || core.takeoverBusy || core.updatingSubscriptions,
+            systemProxyOn: core.displayedSystemProxyOn, mode: core.mode, groups: core.strategyGroups,
+            profiles: core.profileNames,
+            activeProfile: URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent,
+            hasSubscriptions: !core.subscriptions.isEmpty)
+    }
+
+    var body: some View {
+        let results = CommandPaletteModel.filter(CommandPaletteModel.commands(snapshot), query: query)
+        let shape = RoundedRectangle(cornerRadius: DS.radius, style: .continuous)
+        ZStack(alignment: .top) {
+            Color.black.opacity(0.18).ignoresSafeArea()
+                .contentShape(Rectangle()).onTapGesture { close() }
+                .accessibilityHidden(true)
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Image(systemName: "command").font(.system(size: 15, weight: .medium)).foregroundStyle(DS.ink3)
+                    TextField("搜索页面、节点、配置或操作", text: $query)
+                        .textFieldStyle(.plain).font(.system(size: 17)).focused($focused)
+                        .onSubmit { run(results) }
+                        .onKeyPress(.downArrow) { move(1, in: results); return .handled }
+                        .onKeyPress(.upArrow) { move(-1, in: results); return .handled }
+                        .onExitCommand { close() }
+                    Text("esc").font(DS.caption).foregroundStyle(DS.ink3)
+                        .padding(.horizontal, 6).frame(height: 20)
+                        .background(DS.well, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+                .padding(.horizontal, 18).frame(height: 54)
+                Divider().opacity(0.6)
+                if results.isEmpty {
+                    Text("没有匹配的结果").font(DS.small).foregroundStyle(DS.ink3)
+                        .frame(maxWidth: .infinity).padding(.vertical, 28)
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 2) {
+                                ForEach(Array(results.enumerated()), id: \.element.id) { index, command in
+                                    if index == 0 || results[index - 1].section != command.section {
+                                        Text(command.sectionTitle).font(DS.caption).foregroundStyle(DS.ink3)
+                                            .padding(.horizontal, 12).padding(.top, index == 0 ? 2 : 10).padding(.bottom, 2)
+                                    }
+                                    row(command, on: index == highlighted)
+                                        .id(command.id)
+                                        .onTapGesture { highlighted = index; run(results) }
+                                        .onHover { if $0 { highlighted = index } }
+                                }
+                            }
+                            .padding(8)
+                        }
+                        .frame(maxHeight: 360)
+                        .onChange(of: highlighted) { _, index in
+                            if results.indices.contains(index) { proxy.scrollTo(results[index].id) }
+                        }
+                    }
+                }
+                Divider().opacity(0.6)
+                HStack(spacing: 14) {
+                    hint("↑↓", "选择"); hint("↩", "执行"); hint("esc", "关闭")
+                    Spacer()
+                    Text("⌘K").font(DS.caption).foregroundStyle(DS.ink3)
+                }
+                .padding(.horizontal, 16).frame(height: 34)
+            }
+            .frame(width: 580)
+            .background(DS.surface, in: shape)
+            .overlay(shape.strokeBorder(DS.hairline, lineWidth: 0.75))
+            .shadow(color: .black.opacity(0.10), radius: 2, y: 1)
+            .shadow(color: .black.opacity(0.22), radius: 40, y: 18)
+            .padding(.top, 84)
+        }
+        .onAppear { focused = true }
+        .onChange(of: query) { _, _ in highlighted = 0 }
+        .transition(.opacity)
+        .accessibilityAddTraits(.isModal)
+    }
+
+    private func row(_ command: PaletteCommand, on: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: command.icon).font(.system(size: 14, weight: .medium))
+                .foregroundStyle(on ? DS.accent : DS.ink2).frame(width: 26, height: 26)
+                .background(on ? DS.accentFill : DS.well, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(command.title).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1)
+                if !command.subtitle.isEmpty {
+                    Text(command.subtitle).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            if on { Image(systemName: "return").font(DS.caption).foregroundStyle(DS.ink3) }
+        }
+        .padding(.horizontal, 10).frame(height: 44)
+        .background(on ? DS.accentWash : Color.clear, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func hint(_ key: String, _ label: String) -> some View {
+        HStack(spacing: 5) {
+            Text(key).font(DS.caption).foregroundStyle(DS.ink2)
+                .padding(.horizontal, 5).frame(height: 18)
+                .background(DS.well, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            Text(label).font(DS.caption).foregroundStyle(DS.ink3)
+        }
+    }
+
+    private func move(_ step: Int, in results: [PaletteCommand]) {
+        guard !results.isEmpty else { return }
+        highlighted = (highlighted + step + results.count) % results.count
+    }
+
+    private func close() { withAnimation(.easeOut(duration: 0.12)) { shown = false } }
+
+    private func run(_ results: [PaletteCommand]) {
+        guard results.indices.contains(highlighted) else { return }
+        let command = results[highlighted]
+        close()
+        switch command.action {
+        case .pane(let target): withAnimation(DS.spring) { pane = target }
+        case .mode(let mode): core.setMode(mode)
+        case .select(let group, let option): core.select(group: group, option: option)
+        case .systemProxy(let on): core.setSystemProxy(on)
+        case .reload: core.reload()
+        case .testAll: core.testAll()
+        case .updateSubscriptions:
+            Task { if let error = await core.updateSubscriptions() { core.lastActionError = error } }
+        case .profile(let name):
+            Task {
+                do { try await core.switchProfile(to: name) }
+                catch { core.lastActionError = "切换配置失败：\(error.localizedDescription)" }
+            }
+        }
+    }
+}

@@ -1,0 +1,137 @@
+import SwiftUI
+import XCTest
+@testable import SluiceApp
+
+final class RequestActionsTests: XCTestCase {
+    private func recent(_ target: String, process: String? = "/Applications/Safari.app/Contents/MacOS/Safari") throws -> RequestFacts {
+        let json = """
+        {"id":7,"time_ms":1700000000000,"network":"tcp","target":"\(target)","policy":"Proxy","rule":"DOMAIN-SUFFIX,example.com,Proxy","outbound":"HK","process":\(process.map { "\"\($0)\"" } ?? "null"),"src":"127.0.0.1:50000","up":1024,"down":4096}
+        """
+        return RequestFacts(try JSONDecoder().decode(Connection.self, from: Data(json.utf8)))
+    }
+
+    func testTargetsSplitIntoHostAndPortIncludingIPv6() {
+        XCTAssertEqual(RequestFacts.split("api.example.com:443").host, "api.example.com")
+        XCTAssertEqual(RequestFacts.split("api.example.com:443").port, "443")
+        XCTAssertEqual(RequestFacts.split("[2001:db8::1]:8443").host, "2001:db8::1")
+        XCTAssertEqual(RequestFacts.split("[2001:db8::1]:8443").port, "8443")
+        XCTAssertEqual(RequestFacts.split("2001:db8::1").host, "2001:db8::1")
+        XCTAssertNil(RequestFacts.split("2001:db8::1").port)
+        XCTAssertNil(RequestFacts.split("localhost").port)
+    }
+
+    func testDomainSuffixKeepsCountryCodeSecondLevelsAndSkipsAddresses() throws {
+        XCTAssertEqual(try recent("a.b.example.com:443").domainSuffix, "example.com")
+        XCTAssertEqual(try recent("shop.example.co.uk:443").domainSuffix, "example.co.uk")
+        XCTAssertEqual(try recent("example.com:80").domainSuffix, "example.com")
+        XCTAssertNil(try recent("1.2.3.4:443").domainSuffix)
+        XCTAssertNil(try recent("[2001:db8::1]:443").domainSuffix)
+        XCTAssertNil(try recent("localhost:8080").domainSuffix)
+    }
+
+    func testMenuOffersCopyFiltersRulesAndCloseOnlyForOpenConnections() throws {
+        let facts = try recent("api.example.com:443")
+        let entries = RequestMenu.entries(for: facts, policies: ["Proxy"], canEditRules: true, canClose: true)
+        guard case .submenu("复制", let copies) = entries[0] else { return XCTFail("copy submenu first") }
+        XCTAssertTrue(copies.contains(.action("主机名", enabled: true, .copy("api.example.com"))))
+        XCTAssertTrue(copies.contains(.action("进程路径", enabled: true, .copy("/Applications/Safari.app/Contents/MacOS/Safari"))))
+        XCTAssertTrue(entries.contains(.action("只看此主机的请求", enabled: true, .filterHost("api.example.com"))))
+        let rules = entries.compactMap { entry -> (String, [RequestMenuEntry])? in
+            if case .submenu(let title, let children) = entry, title.hasPrefix("新建规则") { return (title, children) }
+            return nil
+        }
+        XCTAssertEqual(rules.map(\.0), ["新建规则：example.com 及子域名", "新建规则：仅 api.example.com", "新建规则：应用 Safari"])
+        XCTAssertTrue(rules[0].1.contains(.action("直接连接", enabled: true, .addRule(type: "DOMAIN-SUFFIX", value: "example.com", policy: "DIRECT"))))
+        XCTAssertTrue(rules[2].1.contains(.action("拒绝", enabled: true, .addRule(type: "PROCESS-NAME", value: "Safari", policy: "REJECT"))))
+        XCTAssertFalse(entries.contains { if case .action("断开连接", _, _) = $0 { true } else { false } }, "a finished request cannot be closed")
+
+        var open = facts; open.activeID = 42
+        XCTAssertEqual(RequestMenu.entries(for: open, policies: [], canEditRules: false, canClose: false).last, .action("断开连接", enabled: false, .close(42)))
+        let address = try recent("1.2.3.4:443", process: nil)
+        XCTAssertTrue(RequestMenu.ruleEntries(for: address, policies: ["Proxy"], enabled: true).isEmpty, "an address without a process has no rule to offer")
+    }
+
+    func testNewRuleGoesFirstAndAnExistingConditionIsRetargetedInsteadOfDuplicated() throws {
+        let config = "[Proxy Group]\nProxy = select, DIRECT\n[Rule]\nDOMAIN-SUFFIX,old.example,Proxy\nFINAL,DIRECT\n"
+        let added = try RequestRules.adding(type: "DOMAIN-SUFFIX", value: "example.com", policy: "Proxy", to: config)
+        let rules = StructuredConfig(added).rules.map(\.value.serialised)
+        XCTAssertEqual(rules.first, "DOMAIN-SUFFIX,example.com,Proxy")
+        XCTAssertEqual(rules.count, 3)
+        let retargeted = try RequestRules.adding(type: "DOMAIN-SUFFIX", value: "OLD.example", policy: "REJECT", to: config)
+        XCTAssertEqual(StructuredConfig(retargeted).rules.map(\.value.serialised), ["DOMAIN-SUFFIX,old.example,REJECT", "FINAL,DIRECT"])
+        XCTAssertThrowsError(try RequestRules.adding(type: "DOMAIN-SUFFIX", value: "old.example", policy: "Proxy", to: config))
+        XCTAssertThrowsError(try RequestRules.adding(type: "IP-CIDR", value: "1.2.3.4/32", policy: "Proxy", to: config))
+        XCTAssertThrowsError(try RequestRules.adding(type: "DOMAIN", value: "a,b", policy: "Proxy", to: config))
+    }
+
+    /// SLUICE_PAGE_SNAPSHOTS also writes what the inspector looks like.
+    @MainActor func testInspectorRendersForARecentAndAnOpenRequest() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "RequestInspector.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let core = Core(defaults: defaults, profilesDirectory: root, discoverExisting: false)
+        var open = try recent("api.example.com:443"); open.activeID = 9
+        for (name, facts, rates) in [("recent", try recent("shop.example.co.uk:443"), nil as (String, String)?), ("open", open, ("12 KB/s", "340 KB/s"))] {
+            let view = RequestInspector(facts: facts, rates: rates.map { (up: $0.0, down: $0.1) }, filter: { _ in })
+                .environmentObject(core).foregroundStyle(DS.ink).frame(width: 340, height: 620).background(DS.surface)
+            let host = NSHostingView(rootView: view)
+            host.frame = NSRect(x: 0, y: 0, width: 340, height: 620)
+            host.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(host.fittingSize.height, 200, name)
+            if let folder = ProcessInfo.processInfo.environment["SLUICE_PAGE_SNAPSHOTS"] {
+                let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 340, height: 620), styleMask: [.borderless], backing: .buffered, defer: false)
+                window.contentView = host; window.orderBack(nil)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep); window.orderOut(nil)
+                try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent("inspector-\(name).png"))
+            }
+        }
+    }
+}
+
+final class HTTPExchangeTests: XCTestCase {
+    func testDecodesHeaderPairsInOrderAndOptionalResponse() throws {
+        let json = #"{"method":"GET","url":"https://api.example.com/v1?x=1","request_headers":[["accept","*/*"],["cookie","a=b"]],"status":null,"response_headers":[],"duration_ms":null,"error":"TLS failed"}"#
+        let exchange = try JSONDecoder().decode(HTTPExchange.self, from: Data(json.utf8))
+        XCTAssertEqual(exchange.requestHeaders.map(\.name), ["accept", "cookie"])
+        XCTAssertNil(exchange.status)
+        XCTAssertEqual(exchange.statusText, "失败")
+        XCTAssertEqual(exchange.error, "TLS failed")
+    }
+
+    func testCurlQuotesValuesDropsClientManagedHeadersAndMarksMissingBodies() {
+        let get = HTTPExchange(method: "GET", url: "https://example.com/a?q=it's",
+                               requestHeaders: [(":authority", "example.com"), ("host", "example.com"), ("accept-encoding", "gzip"),
+                                                ("user-agent", "App/1.0"), ("cookie", "k=v; n='x'")], status: 200)
+        XCTAssertEqual(get.curlCommand, """
+        curl \\
+          'https://example.com/a?q=it'\\''s' \\
+          -H 'user-agent: App/1.0' \\
+          -H 'cookie: k=v; n='\\''x'\\''' \\
+          --compressed
+        """)
+        XCTAssertTrue(get.canReplay)
+        let post = HTTPExchange(method: "post", url: "https://example.com/", requestHeaders: [("content-length", "12"), ("content-type", "application/json")])
+        XCTAssertFalse(post.canReplay, "the body was not captured, so a POST cannot be sent again faithfully")
+        XCTAssertTrue(post.curlCommand.hasPrefix("curl \\\n  -X POST \\\n  'https://example.com/' \\\n  -H 'content-type: application/json'"))
+        XCTAssertTrue(post.curlCommand.contains("--data-binary @-"))
+        XCTAssertEqual(HTTPExchange(method: "HEAD", url: "http://e.test/", requestHeaders: []).curlCommand, "curl \\\n  --head \\\n  'http://e.test/'")
+        XCTAssertEqual(post.statusText, "等待响应")
+    }
+
+    func testRecentRequestsCarryTheirURLAndWhetherHTTPDetailsExist() throws {
+        let json = #"{"id":9,"time_ms":1700000000000,"network":"https","target":"api.example.com:443","policy":"Proxy","rule":"FINAL","outbound":"HK","process":null,"src":null,"url":"https://api.example.com/v1","mitm":true,"http":true,"up":1,"down":2}"#
+        let facts = RequestFacts(try JSONDecoder().decode(Connection.self, from: Data(json.utf8)))
+        XCTAssertEqual(facts.url, "https://api.example.com/v1")
+        XCTAssertEqual(facts.httpID, 9)
+        XCTAssertTrue(RequestMenu.copyEntries(for: facts).contains(.action("URL", enabled: true, .copy("https://api.example.com/v1"))))
+        let older = #"{"id":3,"time_ms":1700000000000,"network":"tcp","target":"a.test:443","policy":"P","rule":"FINAL","outbound":"HK","process":null,"src":null}"#
+        let plain = RequestFacts(try JSONDecoder().decode(Connection.self, from: Data(older.utf8)))
+        XCTAssertNil(plain.url)
+        XCTAssertNil(plain.httpID, "an older core without the field simply has no HTTP section")
+    }
+}

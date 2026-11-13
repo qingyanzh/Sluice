@@ -32,7 +32,8 @@ struct TrafficStatsView: View {
         return []
     }
 
-    var body: some View {
+    var body: some View { LiveScope(core.live) { liveBody } }
+    @ViewBuilder private var liveBody: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("统计").font(DS.heading)
@@ -42,12 +43,12 @@ struct TrafficStatsView: View {
             VStack(alignment: .leading, spacing: DS.gap) {
                 ViewThatFits(in: .horizontal) {
                     HStack {
-                        CardTitle(text: core.statsFallback ? "总体流量" : "策略流量", icon: "chart.xyaxis.line")
+                        CardTitle(text: core.statsFallback ? "总体流量" : "策略流量", icon: "chart.xyaxis.line", tint: DS.Hue.sapphire.color)
                         Spacer(minLength: 16)
                         policyPicker.flexibleWidth().frame(width: 240)
                     }
                     VStack(alignment: .leading, spacing: 12) {
-                        CardTitle(text: core.statsFallback ? "总体流量" : "策略流量", icon: "chart.xyaxis.line")
+                        CardTitle(text: core.statsFallback ? "总体流量" : "策略流量", icon: "chart.xyaxis.line", tint: DS.Hue.sapphire.color)
                         policyPicker
                     }
                 }

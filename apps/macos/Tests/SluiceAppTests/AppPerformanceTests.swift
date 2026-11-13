@@ -22,7 +22,7 @@ final class AppPerformanceTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let core = Core(defaults: defaults, profilesDirectory: root, discoverExisting: false)
         var publications = 0
-        let subscription = core.$logs.dropFirst().sink { _ in publications += 1 }
+        let subscription = core.live.$logs.dropFirst().sink { _ in publications += 1 }
         defer { subscription.cancel() }
         core.clearLogs(); publications = 0
         for i in 0..<500 { core.appendLog(level: "INFO", message: "Event \(i)", coalesce: true) }

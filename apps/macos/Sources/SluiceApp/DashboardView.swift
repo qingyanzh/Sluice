@@ -53,7 +53,7 @@ struct DashboardView: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(DS.page).tint(DS.accent)
+        .background(Backdrop()).tint(DS.accent)
         .preferredColorScheme(appearance.scheme)
         .frame(minWidth: 960, minHeight: 560)
         .background(WindowVisibilityObserver { core.setWindowVisible($0, source: "dashboard") })
@@ -121,7 +121,8 @@ private struct DashboardRequestsView: View {
     }
     private func groupKey(_ row: DashboardRequest) -> String { grouping == .application ? row.application : row.host }
 
-    var body: some View {
+    var body: some View { LiveScope(core.live) { liveBody } }
+    @ViewBuilder private var liveBody: some View {
         let source = source
         let matching = source.filter { $0.matches(query.trimmingCharacters(in: .whitespacesAndNewlines)) }
         let groups = Dictionary(grouping: matching, by: groupKey)
@@ -152,17 +153,24 @@ private struct DashboardRequestsView: View {
                         requestsTable(rows)
                         Divider()
                         footer(count: rows.count)
-                    }.frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity).surfaceFill(DS.surface)
+                    }.frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity).glass(radius: DS.smallRadius)
                     if showDetails && selection != nil {
                         ResizablePane(key: "dashboard.inspector", defaultWidth: 280,
                                       range: 240...max(240, min(400, geometry.size.width * 0.32))) {
-                            DashboardRequestDetail(request: source.first { $0.id == selection }, active: active)
+                            Group {
+                                if let row = source.first(where: { $0.id == selection }) {
+                                    RequestInspector(facts: RequestFacts(row, active: active), filter: applyFilter).id(row.id)
+                                } else {
+                                    EmptyState(icon: "sidebar.right", title: "未选择请求", detail: "选择左侧的请求查看详情")
+                                }
+                            }
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                                .glass(radius: DS.smallRadius)
                         }
                     }
                 }
             }
-            .padding(.horizontal, 12).padding(.bottom, 8)
+            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 12)
         }
         .onAppear { if active { core.observeActiveConnections(true, source: "dashboard") } }
         .onDisappear { core.observeActiveConnections(false, source: "dashboard") }
@@ -219,15 +227,25 @@ private struct DashboardRequestsView: View {
         .font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let row = rows.first(where: { $0.id == id }) {
-                Button("复制目标") { copyText(row.target) }
-                Button("复制策略链") { copyText(row.policy) }
-                if active { Button("断开连接", role: .destructive) { core.closeConnection(row.number) } }
+                RequestMenuItems(entries: RequestMenu.entries(for: RequestFacts(row, active: active), policies: core.requestRulePolicies,
+                                                              canEditRules: core.canChangeProfile, canClose: core.state == .running)) { intent in
+                    core.perform(intent, filter: applyFilter)
+                }
             }
         }
         .overlay {
             if rows.isEmpty { EmptyState(icon: "network", title: "没有匹配的请求", detail: "请求建立后会显示在这里，可按应用或主机筛选") }
         }
     }
+    /// Filters asked for from a row's menu or the inspector.
+    private func applyFilter(_ intent: RequestIntent) {
+        switch intent {
+        case .filterHost(let host): grouping = .host; selectedGroup = host
+        case .filterApplication(let application): grouping = .application; selectedGroup = application
+        default: break
+        }
+    }
+
     private func footer(count: Int) -> some View {
         HStack(spacing: 8) {
             Circle().fill(paused ? DS.warn : core.eventsConnected ? DS.ok : DS.off).frame(width: 6, height: 6)
@@ -238,43 +256,10 @@ private struct DashboardRequestsView: View {
     }
 }
 
-private struct DashboardRequestDetail: View {
-    @EnvironmentObject private var core: Core
-    let request: DashboardRequest?
-    let active: Bool
-    var body: some View {
-        if let row = request {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack(spacing: 10) {
-                        Image(nsImage: AppNames.icon(row.process)).resizable().frame(width: 32, height: 32)
-                        Text(verbatim: row.application).font(DS.heading)
-                    }
-                    Text(row.target).font(DS.labelStrong).textSelection(.enabled)
-                    fields("路由", [("规则", row.rule), ("策略链", row.policy), ("出站", subscriptionNodeLabel(row.outbound))])
-                    fields("请求", [("时间", row.time), ("协议", row.network.uppercased()), ("进程", row.process ?? "—"), ("来源", row.source)])
-                    fields("流量", [("上传", formatBytes(Double(row.up))), ("下载", formatBytes(Double(row.down)))])
-                    if active { Button("断开连接", role: .destructive) { core.closeConnection(row.number) }.glassButton() }
-                }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            }.surfaceFill(DS.surface)
-        } else { EmptyState(icon: "sidebar.right", title: "未选择请求", detail: "选择左侧的请求查看详情") }
-    }
-    private func fields(_ title: String, _ values: [(String, String)]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(DS.labelStrong)
-            ForEach(values.indices, id: \.self) { index in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(values[index].0).font(DS.small).foregroundStyle(DS.ink2)
-                    Text(verbatim: values[index].1).font(DS.small).textSelection(.enabled)
-                }
-            }
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 private struct DashboardTrafficView: View {
     @EnvironmentObject private var core: Core
-    var body: some View {
+    var body: some View { LiveScope(core.live) { liveBody } }
+    @ViewBuilder private var liveBody: some View {
         VStack(spacing: 0) {
             PaneHeader(title: "流量统计", subtitle: "累计流量 · 自内核启动", compact: true)
             Table(core.stats?.policies ?? []) {
@@ -295,7 +280,8 @@ private struct DashboardClientsView: View {
         let up: UInt64
         let down: UInt64
     }
-    var body: some View {
+    var body: some View { LiveScope(core.live) { liveBody } }
+    @ViewBuilder private var liveBody: some View {
         let clients = Dictionary(grouping: core.activeConnections, by: { DashboardRequest.clientAddress($0.src) }).map { source, rows in
             Client(id: source, count: rows.count, up: rows.reduce(0) { $0 + $1.up }, down: rows.reduce(0) { $0 + $1.down })
         }.sorted { $0.id < $1.id }

@@ -100,10 +100,30 @@ enum OutboundMode: String, CaseIterable, Identifiable {
 struct Sidebar: View {
     @Environment(\.openWindow) private var openWindow
     @Binding var pane: Pane?
+    /// Opens the command palette; nil hides the search row (previews and tests).
+    var openPalette: (() -> Void)?
     @Namespace private var ns
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if let openPalette {
+                Button(action: openPalette) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium))
+                        Text("搜索与命令").font(DS.small)
+                        Spacer()
+                        Text("⌘K").font(DS.caption).padding(.horizontal, 5).frame(height: 18)
+                            .background(DS.wellStrong.opacity(0.7), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
+                    .foregroundStyle(DS.ink3).padding(.horizontal, 10).frame(height: 32)
+                    .background(DS.well.opacity(0.8), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.5))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableStyle())
+                .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 4)
+                .accessibilityLabel("搜索与命令").accessibilityHint("打开命令面板，快捷键 Command K")
+            }
             // The system sidebar list (native glass sidebar, collapsing, resizing), with Sluice's
             // own rows: same icons, type, spacing and sliding selection pill as before.
             List {
@@ -162,8 +182,13 @@ struct Sidebar: View {
                 if on {
                     Color.clear
                         .wellSurface(DS.selection, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).fill(DS.accent.opacity(0.06)))
                         .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.rimTop, lineWidth: 0.5))
-                        .shadow(color: .black.opacity(0.05), radius: 3, y: 1)
+                        // The current page carries a short accent marker on its leading edge.
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(DS.accentGradient).frame(width: 3, height: 18).padding(.leading, 3)
+                        }
+                        .shadow(color: DS.accent.opacity(0.10), radius: 6, y: 2)
                         .matchedGeometryEffect(id: "selection", in: ns)
                 } else if hovered == p {
                     RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).fill(DS.well)
@@ -214,6 +239,7 @@ struct MainView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var chromeInset: CGFloat = 0
     @State private var nodesIntent: NodesIntent?
+    @State private var paletteShown = false
     @AppStorage("appearance") private var appearance = Appearance.system
 
     /// System Proxy and Enhanced Mode, in their own glass pill group.
@@ -232,7 +258,7 @@ struct MainView: View {
 
     var body: some View {
         NavigationSplitView {
-            Sidebar(pane: $pane)
+            Sidebar(pane: $pane, openPalette: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } })
                 .navigationSplitViewColumnWidth(min: DS.sidebarWidth, ideal: DS.sidebarWidth, max: DS.sidebarWidth + 40)
                 .background {
                     // ⌘1…⌘9 jump to panes in sidebar order.
@@ -243,6 +269,9 @@ struct MainView: View {
                     }
                     Button("") { withAnimation(DS.spring) { pane = .overview } }
                         .keyboardShortcut(",", modifiers: .command)
+                        .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+                    Button("") { withAnimation(.easeOut(duration: 0.12)) { paletteShown.toggle() } }
+                        .keyboardShortcut("k", modifiers: .command)
                         .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
                 }
         } detail: {
@@ -324,6 +353,7 @@ struct MainView: View {
             }
             .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
         }
+        .overlay { if paletteShown { CommandPalette(shown: $paletteShown, pane: $pane) } }
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
         .hidingSystemToolbarTitle()
         .preferredColorScheme(appearance.scheme)

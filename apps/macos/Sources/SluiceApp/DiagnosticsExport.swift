@@ -57,7 +57,15 @@ final class DiagnosticsExporter: ObservableObject {
         let file: URL
         if let api {
             do {
-                file = try await api.exportDiagnostics(to: output)
+                let exported = try await api.exportDiagnostics()
+                // A root core writes under root's home, which this app can neither read
+                // nor move; the CLI then exports the same bundle as the signed-in user.
+                let folder = exported.deletingLastPathComponent().path
+                if FileManager.default.isReadableFile(atPath: exported.path), FileManager.default.isWritableFile(atPath: folder) {
+                    file = exported
+                } else {
+                    file = try await exportWithCLI(binary: binary, configPath: configPath, output: output)
+                }
             } catch let error as APIError where error.status == 404 {
                 // Older cores have CLI export but no diagnostics endpoint.
                 file = try await exportWithCLI(binary: binary, configPath: configPath, output: output)

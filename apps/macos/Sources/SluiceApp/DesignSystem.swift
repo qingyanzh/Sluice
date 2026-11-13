@@ -14,10 +14,10 @@ enum DS {
     static let sidebarWidth: CGFloat = 212
     static let navigationRowHeight: CGFloat = 44
     static let dashboardCardHeight: CGFloat = 224
-    static let radius: CGFloat = 16
-    static let smallRadius: CGFloat = 11
+    static let radius: CGFloat = 18
+    static let smallRadius: CGFloat = 12
     /// Buttons, fields and segmented controls: macOS-style rounded rectangles.
-    static let controlRadius: CGFloat = 9
+    static let controlRadius: CGFloat = 10
     /// Control heights: fields, segmented tabs and buttons share one height per size,
     /// so controls standing in a row line up and none reads as squashed.
     static let controlHeight: CGFloat = 34
@@ -33,14 +33,15 @@ enum DS {
     // muted state colours tuned to sit beside it. Every colour has a light and a dark value.
     //
     //   layer      light      dark
-    //   page       #F7F7F8    #151618   window background
-    //   surface    #FCFCFD    #1D1E21   cards, lists, sheets
-    //   well       #F6F6F8    #26272B   tiles and fields inside a card
+    //   page       #F3F3F3    #131313   window background
+    //   surface    #FAFAFA    #1D1D1D   cards, lists, sheets
+    //   well       #F0F0F0    #272727   tiles and fields inside a card
     //   ink        #1E222A    #E6E8EC   titles, labels, important text
     //   ink2       #565A63    #A9ACB3   supporting text
     //   ink3       #8C8F96    #7E8188   hints, placeholders
-    //   accent     #3560D0    #6F98F0   action, selection, current page, proxy traffic
+    //   accent     #3560D0    #7AA0F5   action, selection, current page, proxy traffic
     //   solid      #3B63CC    #3A64CC   accent fills under white text
+    //   violet     #6A4FE0    #9C86F7   the second stop of accent gradients and the backdrop glow
     //   ok         #2F8662    #56B385   working, direct
     //   warn       #B86E00    #E9A23B   amber warning, readable on light and dark surfaces
     //   fail       #C24A52    #E8737A   failure, reject
@@ -60,7 +61,14 @@ enum DS {
     }
 
     /// Sapphire from the app icon, for text, icons and selection.
-    static let accent = dynamic(light: hex(0x3560D0), dark: hex(0x6F98F0))
+    static let accent = dynamic(light: hex(0x3560D0), dark: hex(0x7AA0F5))
+    /// The accent's companion: gradients run from sapphire into this violet. Never used alone.
+    static let violet = dynamic(light: hex(0x6A4FE0), dark: hex(0x9C86F7))
+    /// Filled primary controls: sapphire lit from the top-left, deepening into violet.
+    static let accentGradient = LinearGradient(
+        colors: [dynamic(light: hex(0x4A78EC), dark: hex(0x4C7AEA)), dynamic(light: hex(0x3B5BD6), dark: hex(0x3C5CD2)),
+                 dynamic(light: hex(0x5647D2), dark: hex(0x5446CC))],
+        startPoint: .topLeading, endPoint: .bottomTrailing)
     /// The accent as a solid fill under white text (primary buttons, badges): the dark-mode
     /// accent is bright for text on black, too light to carry white text.
     static let accentSolid = dynamic(light: hex(0x3B63CC), dark: hex(0x3A64CC))
@@ -103,11 +111,29 @@ enum DS {
                        dark: (shade(base.dark.0), shade(base.dark.1), shade(base.dark.2)))
     }
 
+    /// Category hues: they say what kind of thing a card, tile or figure is, never how it
+    /// is doing. Kept apart from the state colours (green, orange, red) so a category is
+    /// never read as a status. Used at low strength: a tinted tile behind a symbol, a
+    /// series in a chart. Text stays ink.
+    static let teal = dynamic(light: hex(0x1B8589), dark: hex(0x58C2C4))
+    static let magenta = dynamic(light: hex(0xA6478A), dark: hex(0xDD8CC2))
+    /// The four category hues in a fixed order: traffic, connections, subscriptions, requests.
+    enum Hue { case sapphire, teal, violet, magenta
+        var color: Color {
+            switch self {
+            case .sapphire: DS.accent
+            case .teal: DS.teal
+            case .violet: DS.violet
+            case .magenta: DS.magenta
+            }
+        }
+    }
+
     static let off = ink2
     /// L2 inset fills inside a card: one quiet well for tiles and fields, one stronger for
     /// hover and pressed. Solid, so they read the same on every card.
-    static let well = dynamic(light: hex(0xF6F6F8), dark: hex(0x26272B))
-    static let wellStrong = dynamic(light: hex(0xEEEEF1), dark: hex(0x2E2F33))
+    static let well = dynamic(light: hex(0xF0F0F0), dark: hex(0x272727))
+    static let wellStrong = dynamic(light: hex(0xE8E8E8), dark: hex(0x303030))
     /// Accent backgrounds: a wash behind guidance and selection, a fill behind icons and chips.
     static let accentWash = accent.opacity(0.07)
     static let accentFill = accent.opacity(0.12)
@@ -116,17 +142,17 @@ enum DS {
 
     /// Colour levels. L0 the window, L1 cards, L2 wells inside cards (`well`), L3 the
     /// system's own controls.
-    static let page = dynamic(light: hex(0xF7F7F8), dark: hex(0x151618))
+    static let page = dynamic(light: hex(0xF3F3F3), dark: hex(0x131313))
     static let pageDeep = page
-    static let surface = dynamic(light: hex(0xFCFCFD), dark: hex(0x1D1E21))
+    static let surface = dynamic(light: hex(0xFAFAFA), dark: hex(0x1D1D1D))
     /// The card edge: a hairline, darker on light, lighter on dark.
     static let hairline = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.06)
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.055)
     })
     static let rimTop = hairline
     /// The selected sidebar row: the card colour on the page.
     static let selection = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor.white
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor(srgbRed: 0xFA / 255, green: 0xFA / 255, blue: 0xFA / 255, alpha: 1)
     })
 
     /// Typography hierarchy: semibold titles, medium emphasis, regular body and
@@ -145,7 +171,7 @@ enum DS {
     static let caption = Font.system(size: 12, weight: .regular)
     static let code = Font.system(size: 12, weight: .regular, design: .monospaced)
     static let codeStrong = Font.system(size: 12, weight: .medium, design: .monospaced)
-    static func figure(_ size: CGFloat) -> Font { .system(size: size, weight: .medium).monospacedDigit() }
+    static func figure(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .rounded).monospacedDigit() }
 }
 
 /// How strong Sluice's Liquid Glass is, from 0 to 1, set with the slider in Settings › Appearance.
@@ -171,7 +197,7 @@ struct CardSurface: ViewModifier {
             // as a raised sheet rather than a flat white box.
             .background {
                 shape.fill(DS.surface)
-                    .overlay(shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.03 : 0.55), .clear],
+                    .overlay(shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.035 : 0.5), .clear],
                                                        startPoint: .top, endPoint: .bottom)))
             }
             // Content such as table headers keeps to the card's rounded corners.
@@ -179,15 +205,21 @@ struct CardSurface: ViewModifier {
             .overlay {
                 // Edge: a hairline all round, lit brighter along the top like light on a bevel.
                 shape.strokeBorder(DS.hairline, lineWidth: 0.5)
-                shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.08 : 0.9), .clear],
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.14 : 1), .clear],
                                                   startPoint: .top, endPoint: .center), lineWidth: 0.5)
                 if highlighted {
-                    shape.strokeBorder(DS.accent.opacity(0.7), lineWidth: 1.5)
+                    shape.strokeBorder(LinearGradient(colors: [DS.accent.opacity(0.85), DS.violet.opacity(0.7)],
+                                                      startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.5)
                 }
             }
-            // Two shadows: a tight contact shadow for the edge, a wide soft one for lift.
-            .shadow(color: .black.opacity(dark ? 0.28 : 0.045), radius: 0.75, y: 0.5)
-            .shadow(color: .black.opacity(dark ? 0.18 : 0.035), radius: dark ? 12 : 10, y: dark ? 4 : 3)
+            // The card stands out by light, not by colour: a crisp contact shadow under the
+            // edge, a mid shadow that grounds it and a wide soft one that lifts it. All three
+            // are a warm neutral, so the page keeps its paper tone.
+            .shadow(color: .black.opacity(dark ? 0.40 : 0.07), radius: 0.6, y: 0.5)
+            .shadow(color: (highlighted ? DS.accent : Color(red: 0.17, green: 0.17, blue: 0.17)).opacity(dark ? 0.26 : (highlighted ? 0.16 : 0.07)),
+                    radius: 5, y: 2)
+            .shadow(color: (highlighted ? DS.accent : Color(red: 0.17, green: 0.17, blue: 0.17)).opacity(dark ? 0.30 : (highlighted ? 0.14 : 0.085)),
+                    radius: dark ? 22 : 20, y: dark ? 10 : 9)
     }
 }
 
@@ -384,7 +416,7 @@ struct RoundIconStyle: ButtonStyle {
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(prominent ? Color.white : DS.ink2)
             .frame(width: 30, height: 30)
-            .background(prominent ? AnyShapeStyle(DS.accent.gradient) : AnyShapeStyle(hovering ? DS.wellStrong : DS.well), in: Circle())
+            .background(prominent ? AnyShapeStyle(DS.accentGradient) : AnyShapeStyle(hovering ? DS.wellStrong : DS.well), in: Circle())
             // One press feedback everywhere: 97 % and a slight fade; hover changes only the tone.
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
@@ -411,6 +443,7 @@ struct PrimaryCapsuleStyle: ButtonStyle {
     /// Stretch to the container's width (a form's main action).
     var fill = false
     @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(large ? DS.labelStrong : DS.smallStrong)
@@ -418,9 +451,19 @@ struct PrimaryCapsuleStyle: ButtonStyle {
             .foregroundStyle(.white)
             .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
             .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
-            .background(DS.accentSolid.opacity(enabled ? 1 : 0.4), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
-            .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), tint: enabled ? DS.accentSolid : nil, interactive: enabled)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+                // A lit gradient with a bright top edge; the glow below says "this is the action".
+                shape.fill(DS.accentGradient)
+                    .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.38), .white.opacity(0.04)],
+                                                               startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
+                    .opacity(enabled ? 1 : 0.4)
+                    .shadow(color: DS.accentSolid.opacity(enabled ? (hovering ? 0.42 : 0.26) : 0), radius: hovering ? 9 : 6, y: 3)
+            }
+            .brightness(hovering && enabled ? 0.04 : 0)
             .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.easeOut(duration: 0.16), value: hovering)
+            .onHover { hovering = $0 }
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(DS.spring, value: configuration.isPressed)
     }

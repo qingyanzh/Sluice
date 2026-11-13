@@ -246,6 +246,11 @@ struct StructuredConfig {
             insert(rule.serialised, in: "Rule", before: rules.first(where: { $0.value.isFinal })?.id)
         }
     }
+    /// Puts `rule` first in [Rule], so it wins over every existing rule. Used for rules
+    /// made from a request the user is looking at: they expect it to take effect.
+    mutating func prependRule(_ rule: Rule) {
+        insert(rule.serialised, in: "Rule", before: rules.first?.id)
+    }
     mutating func setGroup(_ group: Group, at id: Int? = nil) {
         if let id {
             guard let entry = groups.first(where: { $0.id == id }), entry.value != group else { return }
