@@ -122,7 +122,7 @@ pub async fn http_conn(mut sock: TcpStream, router: Arc<Router>) -> Result<()> {
         None => (rest, "/"),
     };
     let target = Target::parse_authority(authority, 80)?;
-    if !router.rewrites().is_empty() {
+    if !router.rewrites().is_empty() || router.http_capture() {
         let base = tcp_info(&sock, Proto::Http);
         return crate::mitm::serve_plain(sock, buf, router, target, base).await;
     }

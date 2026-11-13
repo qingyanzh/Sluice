@@ -28,7 +28,13 @@
 //!   GET  /v1/profile                        active config file and the other .conf files beside it
 //!   POST /v1/profile?path=<file>            validate and switch to another config file
 //!
-//! `/v1/connections` also includes `up`/`down`, retained after a TCP stream closes.
+//! `/v1/connections` also includes `up`/`down`, retained after a TCP stream closes, `end_ms`
+//! (null while open), the client's `pid`, `process_path` and `internal` (Sluice's own
+//! request), and `remote` (the node's server, or the target for DIRECT) with its
+//! `country` and `asn` when that is an address. `/v1/connections/active` has `pid`,
+//! `process_path` and `internal` too. Both carry `peak_up`/`peak_down` (highest one-second
+//! rates, bytes/s); recent ones also `rule_ms`, `connect_ms` and `notes` (`kind` = `rule`,
+//! `connected`, `failed`, `timeout`, `retry` or `rejected`, with `node`, `ms`, `detail`).
 //! `/v1/connections/active` items: `id`, `start_ms` (Unix ms), `network`, `target`, `src`,
 //! `rule`, `policy`, `chain` (the rule's policy through each group's selection down to the
 //! node, node last), `outbound`, `process`, `up`/`down` (bytes so far) and `rate_up`/
@@ -680,12 +686,17 @@ fn body_preview_json(preview: &crate::conns::BodyPreview, headers: &[(String, St
             base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
+fn note_json(n: &crate::conns::Note) -> String {
+    format!("{{\"kind\":\"{}\",\"node\":{},\"ms\":{},\"detail\":{}}}", n.kind, json_opt(n.node.as_deref()),
+            n.ms.map_or("null".to_string(), |v| v.to_string()), json_opt(n.detail.as_deref()))
+}
+
 fn recent_connections_json() -> String {
     let items: Vec<String> = crate::conns::recent()
         .iter()
         .map(|c| {
             format!(
-                "{{\"id\":{},\"time_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"outbound\":{},\"process\":{},\"url\":{},\"mitm\":{},\"http\":{},\"up\":{},\"down\":{}}}",
+                "{{\"id\":{},\"time_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"outbound\":{},\"process\":{},\"url\":{},\"mitm\":{},\"http\":{},\"up\":{},\"down\":{},\"end_ms\":{},\"pid\":{},\"process_path\":{},\"internal\":{},\"remote\":{},\"country\":{},\"asn\":{},\"peak_up\":{},\"peak_down\":{},\"rule_ms\":{},\"connect_ms\":{},\"notes\":[{}]}}",
                 c.id,
                 c.time_ms,
                 c.network,
@@ -700,6 +711,18 @@ fn recent_connections_json() -> String {
                 crate::conns::has_http(c.id),
                 c.traffic.up.load(std::sync::atomic::Ordering::Relaxed),
                 c.traffic.down.load(std::sync::atomic::Ordering::Relaxed),
+                match c.traffic.ended_ms.load(std::sync::atomic::Ordering::Relaxed) { 0 => "null".to_string(), ms => ms.to_string() },
+                c.client.pid.map_or("null".to_string(), |p| p.to_string()),
+                json_opt(c.client.path.as_deref()),
+                c.client.internal,
+                json_opt(c.remote.address.as_deref()),
+                json_opt(c.remote.country.as_deref()),
+                c.remote.asn.map_or("null".to_string(), |a| a.to_string()),
+                c.traffic.peak_up.load(std::sync::atomic::Ordering::Relaxed),
+                c.traffic.peak_down.load(std::sync::atomic::Ordering::Relaxed),
+                c.timing.rule_ms.map_or("null".to_string(), |v| v.to_string()),
+                c.timing.connect_ms.map_or("null".to_string(), |v| v.to_string()),
+                c.notes.iter().map(note_json).collect::<Vec<_>>().join(","),
             )
         })
         .collect();

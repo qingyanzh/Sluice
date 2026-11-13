@@ -137,6 +137,22 @@ controls may fade, while enabled supporting text should remain legible.
   behind a symbol in the same hue (`CardTitle(tint:)`, `IconTile(tint:)`), or as a chart
   series. They are never green, orange or red, so a category cannot be mistaken for a
   state, and a state colour always replaces the hue when both apply.
+- Semantic colours (`Semantic` in `SemanticColors.swift`) give each kind of information one
+  colour role, used the same way in logs, rules, requests and the dashboard. They are layered
+  and restrained: the thing being named (host, value, message) stays in ink, a category shows
+  only as a small dot, and strong colour is kept for states.
+  - Outbounds are state: DIRECT green, REJECT red, any proxy or group sapphire (`OutboundTag`,
+    `OutboundText`).
+  - Rule types are categories (`RuleTypeTag`): neutral text on a well with a small dot,
+    sapphire for domain conditions, teal for address and port conditions, violet for app and
+    user-agent conditions, magenta for rule sets and GEOSITE; logical (AND/OR/NOT) and
+    catch-all (FINAL, the mode rules) have no dot.
+  - Protocols (`ProtocolBadge`) are neutral; the word tells them apart.
+  - Log levels (`LogLevel`): errors, warnings and Sluice's own messages get a pill (red,
+    amber, sapphire; an error's message is red too). Information and debug are plain faint
+    text. Only errors and warnings tint the row.
+  Routing lines in the log (`RoutingLog`) read protocol, host, app, rule (with its dot) and
+  value, then the policy and the outbound; DIRECT and REJECT are the only coloured words.
 - `DS.accent` marks the selected page, active segment, main action, and
   download traffic. Green (`DS.ok`) means working, orange (`DS.warn`) means
   attention, red (`DS.fail`) means failure, and neutral (`DS.off`) means off.

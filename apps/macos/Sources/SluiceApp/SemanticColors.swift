@@ -1,0 +1,147 @@
+import AppKit
+import SwiftUI
+
+/// One colour for each kind of thing, used the same way in logs, rules, requests and the
+/// dashboard (see docs/design-language.md, "Semantic colours"):
+///
+/// - Outbounds are state: DIRECT green, REJECT red, any proxy or group sapphire.
+/// - Rule types are categories: domain conditions sapphire, address and port conditions
+///   teal, app and user-agent conditions violet, rule sets and GEOSITE magenta; logical and
+///   catch-all rules (AND/OR/NOT, FINAL, the mode rules) stay neutral.
+/// - Log levels: errors red, warnings amber, Sluice's own messages sapphire, information
+///   neutral, debug faint.
+///
+/// Restraint is the rule: names and values stay in ink, a category shows only as a small
+/// dot, and the only strong colours are states (DIRECT, REJECT, errors, warnings).
+/// `network` is kept for charts; protocol badges themselves are neutral.
+enum Semantic {
+    static func outbound(_ name: String) -> Color {
+        switch name.uppercased() {
+        case "DIRECT": DS.ok
+        case "REJECT", "REJECT-DROP", "REJECT-TINYGIF": DS.fail
+        default: DS.accent
+        }
+    }
+
+    static func ruleType(_ type: String) -> Color {
+        switch type.uppercased() {
+        case "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD", "DOMAIN-SET", "DOMAIN-REGEX", "URL-REGEX", "HOST", "HOST-SUFFIX", "HOST-KEYWORD":
+            DS.accent
+        case "IP-CIDR", "IP-CIDR6", "IP-ASN", "GEOIP", "SRC-IP", "SRC-IP-CIDR", "DEST-PORT", "DST-PORT", "IN-PORT", "SRC-PORT", "PROTOCOL", "SUBNET":
+            DS.teal
+        case "PROCESS-NAME", "PROCESS-PATH", "USER-AGENT", "SRC-PROCESS":
+            DS.violet
+        case "RULE-SET", "GEOSITE", "DOMAIN-SET-REMOTE":
+            DS.magenta
+        default:
+            DS.ink2
+        }
+    }
+
+    static func network(_ name: String) -> Color {
+        switch name.uppercased() {
+        case "HTTP", "HTTPS", "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "CONNECT": DS.magenta
+        case "UDP", "QUIC": DS.teal
+        default: DS.ink2
+        }
+    }
+}
+
+/// A log level as people read it, with its colour.
+enum LogLevel: Equatable {
+    case error, warning, info, debug, app
+
+    init(_ raw: String) {
+        switch raw.uppercased() {
+        case "ERROR", "FATAL", "CRITICAL", "ALERT", "EMERG", "EMERGENCY": self = .error
+        case "WARN", "WARNING": self = .warning
+        case "DEBUG", "TRACE": self = .debug
+        case "APP": self = .app
+        default: self = .info
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .error: L("错误")
+        case .warning: L("警告")
+        case .info: L("信息")
+        case .debug: L("调试")
+        case .app: L("应用")
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .error: DS.fail
+        case .warning: DS.warn
+        case .info: DS.ink2
+        case .debug: DS.ink3
+        case .app: DS.accent
+        }
+    }
+}
+
+/// A rule type as a small tag in its category colour.
+struct RuleTypeTag: View {
+    let type: String
+    var compact = false
+    var body: some View {
+        // Restraint: the words stay neutral; only a small dot carries the category.
+        let tone = Semantic.ruleType(type)
+        HStack(spacing: compact ? 4 : 5) {
+            if tone != DS.ink2 { Circle().fill(tone).frame(width: compact ? 5 : 6, height: compact ? 5 : 6) }
+            Text(type.uppercased())
+                .font(.system(size: compact ? 10.5 : 11.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(DS.ink2).lineLimit(1)
+        }
+        .padding(.horizontal, compact ? 5 : 7).frame(height: compact ? 18 : 22)
+        .background(DS.well, in: RoundedRectangle(cornerRadius: compact ? 4 : 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: compact ? 4 : 6, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.5))
+        .fixedSize()
+    }
+}
+
+/// The routing line the core logs for each connection, taken apart for display:
+/// `HTTPS api.example.com:443 (Safari) -> Proxy [DOMAIN-SUFFIX,example.com] via HK 01`.
+struct RoutingLog: Equatable {
+    var network: String?
+    var target: String
+    var process: String?
+    var policy: String
+    var rule: String
+    var outbound: String
+
+    private static let pattern = #/^(?:(TCP|UDP|HTTP|HTTPS|QUIC) )?(\S+)(?: \((.+?)\))? -> (.+?) \[(.*)\] via (.+)$/#
+
+    init?(_ message: String) {
+        guard let m = message.wholeMatch(of: Self.pattern) else { return nil }
+        network = m.1.map(String.init); target = String(m.2); process = m.3.map(String.init)
+        policy = String(m.4); rule = String(m.5); outbound = String(m.6)
+    }
+
+    var ruleType: String { rule.split(separator: ",", maxSplits: 1).first.map(String.init) ?? rule }
+    var ruleValue: String { rule.split(separator: ",", maxSplits: 1).dropFirst().first.map(String.init) ?? "" }
+
+    /// The line in the semantic colours, for the native log table.
+    func attributed(size: CGFloat = 12) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let regular = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        let strong = NSFont.monospacedSystemFont(ofSize: size, weight: .semibold)
+        func add(_ text: String, _ color: Color, bold: Bool = false) {
+            out.append(NSAttributedString(string: text, attributes: [.font: bold ? strong : regular, .foregroundColor: NSColor(color)]))
+        }
+        if let network { add(network.padding(toLength: 6, withPad: " ", startingAt: 0), DS.ink3) }
+        add(target, DS.ink, bold: true)
+        if let process { add("  " + AppNames.display(process), DS.ink3) }
+        add("   ", DS.ink3)
+        let category = Semantic.ruleType(ruleType)
+        if category != DS.ink2 { add("● ", category) }
+        add(ruleType, DS.ink2)
+        if !ruleValue.isEmpty { add(" " + ruleValue, DS.ink2) }
+        add("  →  ", DS.ink3)
+        if subscriptionNodeLabel(policy) != subscriptionNodeLabel(outbound) { add(subscriptionNodeLabel(policy) + " › ", DS.ink2) }
+        add(subscriptionNodeLabel(outbound), Semantic.outbound(outbound) == DS.accent ? DS.ink : Semantic.outbound(outbound), bold: true)
+        return out
+    }
+}

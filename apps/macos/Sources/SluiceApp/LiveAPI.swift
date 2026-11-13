@@ -16,10 +16,31 @@ struct ActiveConnection: Decodable, Identifiable, Equatable {
     let down: UInt64
     let rateUp: UInt64
     let rateDown: UInt64
+    var pid: Int? = nil
+    var processPath: String? = nil
+    var peakUp: UInt64 = 0
+    var peakDown: UInt64 = 0
 
     enum CodingKeys: String, CodingKey {
-        case id, network, target, src, rule, policy, chain, outbound, process, up, down
-        case startMs = "start_ms", rateUp = "rate_up", rateDown = "rate_down"
+        case id, network, target, src, rule, policy, chain, outbound, process, up, down, pid, ownRequest = "internal"
+        case startMs = "start_ms", rateUp = "rate_up", rateDown = "rate_down", processPath = "process_path", peakUp = "peak_up", peakDown = "peak_down"
+    }
+
+    init(from decoder: Decoder) throws {
+        let f = try decoder.container(keyedBy: CodingKeys.self)
+        id = try f.decode(UInt64.self, forKey: .id); startMs = try f.decode(UInt64.self, forKey: .startMs)
+        network = try f.decode(String.self, forKey: .network); target = try f.decode(String.self, forKey: .target)
+        src = try f.decodeIfPresent(String.self, forKey: .src); rule = try f.decode(String.self, forKey: .rule)
+        policy = try f.decode(String.self, forKey: .policy); chain = try f.decodeIfPresent([String].self, forKey: .chain) ?? []
+        outbound = try f.decode(String.self, forKey: .outbound)
+        up = try f.decode(UInt64.self, forKey: .up); down = try f.decode(UInt64.self, forKey: .down)
+        rateUp = try f.decodeIfPresent(UInt64.self, forKey: .rateUp) ?? 0; rateDown = try f.decodeIfPresent(UInt64.self, forKey: .rateDown) ?? 0
+        pid = try f.decodeIfPresent(Int.self, forKey: .pid)
+        peakUp = try f.decodeIfPresent(UInt64.self, forKey: .peakUp) ?? 0
+        peakDown = try f.decodeIfPresent(UInt64.self, forKey: .peakDown) ?? 0
+        processPath = try f.decodeIfPresent(String.self, forKey: .processPath)
+        process = AppNames.client(name: try f.decodeIfPresent(String.self, forKey: .process), path: processPath,
+                                  ownRequest: try f.decodeIfPresent(Bool.self, forKey: .ownRequest) ?? false)
     }
 
     var policyChain: String { chain.map(subscriptionNodeLabel).joined(separator: " → ") }

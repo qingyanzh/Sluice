@@ -9,19 +9,49 @@ enum AppNames {
     nonisolated(unsafe) private static var cache: [String: String] = [:]
     private static let lock = NSLock()
     nonisolated(unsafe) private static var icons: [String: NSImage] = [:]
+    /// Executable paths the core reported, by process name. Lists keep passing names;
+    /// a known path finds the app bundle even when the app is no longer running.
+    nonisolated(unsafe) private static var paths: [String: String] = [:]
+
+    /// The client key for Sluice's own requests (subscriptions, rule sets, probes).
+    static let internalClient = "\u{2063}sluice-internal"
+
+    /// The process key a connection is listed under, remembering its path for icons and names.
+    static func client(name: String?, path: String?, ownRequest: Bool) -> String? {
+        if ownRequest && (name ?? "").isEmpty { return internalClient }
+        let name = (name?.isEmpty == false ? name : path.flatMap { $0.split(separator: "/").last.map(String.init) })
+        if let name, let path, !path.isEmpty {
+            lock.lock()
+            if paths[name] != path { paths[name] = path; cache[name] = nil; icons[name] = nil }
+            lock.unlock()
+        }
+        return name
+    }
+
+    static func isInternal(_ process: String?) -> Bool { process == internalClient }
 
     static func icon(_ process: String?) -> NSImage {
         let key = process ?? ""
         lock.lock(); defer { lock.unlock() }
         if let hit = icons[key] { return hit }
-        let icon = process.flatMap { application(for: $0)?.icon }
-            ?? NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)!
+        let icon: NSImage
+        if key == internalClient { icon = NSApp.applicationIconImage }
+        else if let path = paths[key] {
+            // The outermost app bundle on the path, or the executable itself for tools.
+            let url = URL(fileURLWithPath: path)
+            let app = containingApplicationURL(url)
+            icon = NSWorkspace.shared.icon(forFile: app.pathExtension == "app" ? app.path : path)
+        } else {
+            icon = process.flatMap { application(for: $0)?.icon }
+                ?? NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)!
+        }
         icons[key] = icon
         return icon
     }
 
     static func display(_ process: String?) -> String {
         guard let process, !process.isEmpty else { return L("未识别应用") }
+        if process == internalClient { return L("Sluice 内部") }
         lock.lock(); defer { lock.unlock() }
         if let hit = cache[process] { return hit }
         let name = resolve(process) ?? process
@@ -29,10 +59,27 @@ enum AppNames {
         return name
     }
 
+    /// The executable path the core reported for `process`, if any.
+    static func path(_ process: String?) -> String? {
+        guard let process else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        return paths[process]
+    }
+
     private static func resolve(_ process: String) -> String? {
+        // A known path: the bundle that contains it, running or not.
+        if let path = paths[process] {
+            let app = containingApplicationURL(URL(fileURLWithPath: path))
+            if app.pathExtension == "app", let bundle = Bundle(url: app) { return name(of: bundle, fallback: process) }
+            return nil
+        }
         guard let app = application(for: process), let url = app.bundleURL, let bundle = Bundle(url: url) else { return nil }
+        return name(of: bundle, fallback: app.localizedName ?? process)
+    }
+
+    private static func name(of bundle: Bundle, fallback process: String) -> String {
         let info = bundle.infoDictionary ?? [:]
-        let base = (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? app.localizedName ?? process
+        let base = (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? process
         let english = localizedName(bundle, ["en", "English", "en_US", "en-US"]) ?? base
         guard !Localization.isEnglish else { return english }
         let isApple = bundle.bundleIdentifier?.hasPrefix("com.apple.") ?? false

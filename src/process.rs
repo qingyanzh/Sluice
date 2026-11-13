@@ -30,10 +30,19 @@ fn canonical(ip: IpAddr) -> IpAddr {
     }
 }
 
+/// The process behind a socket: what `PROCESS-NAME` rules match (`name`), plus its pid
+/// and full executable path for display (the app finds the icon and bundle from it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Owner {
+    pub pid: i32,
+    pub name: String,
+    pub path: Option<String>,
+}
+
 struct Snapshot {
     taken: Instant,
     sockets: Sockets,
-    names: HashMap<i32, Option<String>>,
+    names: HashMap<i32, Option<Owner>>,
 }
 
 impl Snapshot {
@@ -67,6 +76,11 @@ fn find(sockets: &Sockets, udp: bool, local: SocketAddr, rport: u16) -> Option<&
 /// Name of the process owning the TCP (or UDP) socket bound to `local` and
 /// connected to remote port `rport`. Blocking; call off the async runtime.
 pub fn lookup(udp: bool, local: SocketAddr, rport: u16) -> Option<String> {
+    lookup_owner(udp, local, rport).map(|owner| owner.name)
+}
+
+/// Like [`lookup`], with the owner's pid and executable path.
+pub fn lookup_owner(udp: bool, local: SocketAddr, rport: u16) -> Option<Owner> {
     let mut guard = SNAPSHOT.lock().unwrap();
     let mut pid = guard.as_ref().and_then(|s| s.cached_pid(udp, local, rport));
     // Misses and wildcard matches rescan: a more specific socket may be newer than
@@ -78,7 +92,11 @@ pub fn lookup(udp: bool, local: SocketAddr, rport: u16) -> Option<String> {
     }
     let pid = pid?;
     let snap = guard.as_mut()?;
-    snap.names.entry(pid).or_insert_with(|| sys::name(pid)).clone()
+    snap.names.entry(pid).or_insert_with(|| {
+        let path = sys::path(pid);
+        let name = path.as_deref().and_then(|p| p.rsplit('/').next()).map(str::to_string).filter(|s| !s.is_empty()).or_else(|| sys::name(pid))?;
+        Some(Owner { pid, name, path })
+    }).clone()
 }
 
 #[cfg(target_os = "macos")]
@@ -187,13 +205,16 @@ mod sys {
     }
 
     /// Executable file name (not truncated like `proc_name`).
-    pub fn name(pid: i32) -> Option<String> {
+    /// The executable's full path, when the process is visible to us.
+    pub fn path(pid: i32) -> Option<String> {
         let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
         let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr() as *mut c_void, buf.len() as u32) };
-        if n > 0 {
-            let path = String::from_utf8_lossy(&buf[..n as usize]).trim_end_matches('\0').to_string();
-            return path.rsplit('/').next().map(str::to_string).filter(|s| !s.is_empty());
-        }
+        (n > 0).then(|| String::from_utf8_lossy(&buf[..n as usize]).trim_end_matches('\0').to_string()).filter(|p| !p.is_empty())
+    }
+
+    /// The short process name, for processes whose path cannot be read.
+    pub fn name(pid: i32) -> Option<String> {
+        let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
         let n = unsafe { libc::proc_name(pid, buf.as_mut_ptr() as *mut c_void, buf.len() as u32) };
         (n > 0).then(|| String::from_utf8_lossy(&buf[..n as usize]).into_owned())
     }
@@ -245,6 +266,10 @@ mod sys {
     pub fn name(_pid: i32) -> Option<String> {
         None
     }
+
+    pub fn path(_pid: i32) -> Option<String> {
+        None
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -266,6 +291,9 @@ mod tests {
         assert_eq!(find(&sys::scan(), false, local, server_port).map(|s| s.pid), Some(std::process::id() as i32));
         assert_eq!(lookup(false, local, server_port), Some(me()));
         assert_eq!(lookup(false, local, server_port), Some(me()));
+        let owner = lookup_owner(false, local, server_port).unwrap();
+        assert_eq!(owner.pid, std::process::id() as i32);
+        assert_eq!(owner.path.as_deref().map(std::path::Path::new), Some(std::env::current_exe().unwrap().as_path()), "the full executable path");
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
             let cfg = crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
@@ -276,7 +304,8 @@ mod tests {
                 let ctx = crate::rule::ConnInfo::new(crate::rule::Proto::Tcp, Some(local), Some(server_port), server_port);
                 let decision = router.decide_logged(&target, &ctx).await.unwrap();
                 assert_eq!(decision.process, Some(me()));
-                assert!(crate::conns::recent().iter().any(|c| c.target == target.to_string() && c.process == Some(me())));
+                assert!(crate::conns::recent().iter().any(|c| c.target == target.to_string() && c.process == Some(me())
+                    && c.client.pid == Some(std::process::id() as i32) && c.client.path.is_some() && !c.client.internal));
             }
         });
         // Wrong remote port: not this socket.

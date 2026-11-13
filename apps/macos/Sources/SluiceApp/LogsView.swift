@@ -8,19 +8,34 @@ struct LogsView: View {
     var compact = false
     @State private var filter = ""
     @State private var follow = true
-    @State private var problemsOnly = false
+    @State private var kind = Kind.all
+
+    /// Which lines to show: everything, one routing decision per connection, the core's
+    /// other messages, or only warnings and errors.
+    enum Kind: Hashable { case all, routing, system, problems
+        func admits(_ line: LogLine) -> Bool {
+            switch self {
+            case .all: true
+            case .routing: RoutingLog(line.message) != nil
+            case .system: RoutingLog(line.message) == nil
+            case .problems: LogSeverity(level: line.level) != .normal
+            }
+        }
+    }
 
     var body: some View { LiveScope(core.live) { liveBody } }
     @ViewBuilder private var liveBody: some View {
         let problems = core.logs.filter { LogSeverity(level: $0.level) != .normal }.count
         let lines = core.logs.filter {
-            (!problemsOnly || LogSeverity(level: $0.level) != .normal)
-                && (filter.isEmpty || $0.message.localizedCaseInsensitiveContains(filter) || $0.level.localizedCaseInsensitiveContains(filter))
+            kind.admits($0)
+                && (filter.isEmpty || $0.message.localizedCaseInsensitiveContains(filter) || $0.level.localizedCaseInsensitiveContains(filter)
+                    || LogLevel($0.level).label.localizedCaseInsensitiveContains(filter))
         }
         VStack(spacing: 0) {
             PaneHeader(title: "日志", subtitle: problems == 0 ? "内核输出 · 没有警告" : "内核输出 · \(problems) 条警告或错误", compact: compact) {
-                GlassSegmented(options: [(false, "全部", nil), (true, "问题", "exclamationmark.triangle")], selection: $problemsOnly)
-                    .frame(width: 170)
+                GlassSegmented(options: [(Kind.all, "全部", nil), (.routing, "路由", nil), (.system, "系统", nil),
+                                         (.problems, problems > 0 ? "问题 \(problems)" : "问题", nil)], selection: $kind)
+                    .frame(width: 216)
                 SearchField(prompt: "搜索", text: $filter)
                 Toggle(isOn: $follow) { Label("跟随最新", systemImage: "arrow.down.to.line") }.toggleStyle(.button)
                     .adaptiveAction("跟随最新", help: follow ? "正在跟随最新日志" : "自动滚动到最新日志")
@@ -35,7 +50,7 @@ struct LogsView: View {
                     if lines.isEmpty {
                         EmptyState(icon: "doc.text.magnifyingglass", title: core.logs.isEmpty ? "还没有日志" : "没有匹配的日志",
                                    detail: core.logs.isEmpty ? "内核输出和应用操作会显示在这里" : "调整搜索或关闭问题筛选查看其他日志",
-                                   action: core.logs.isEmpty ? nil : ("清除筛选", { filter = ""; problemsOnly = false }))
+                                   action: core.logs.isEmpty ? nil : ("清除筛选", { filter = ""; kind = .all }))
                     }
                 }
                 .glassPanel()

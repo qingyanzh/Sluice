@@ -120,11 +120,8 @@ struct RuleView: View {
             HStack(spacing: 12) {
                 Text("\(rule.id)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
                     .frame(width: width * ruleColumns[0], alignment: .leading)
-                // One neutral style for every type: the words tell them apart, not colours.
-                Text(rule.type.uppercased()).font(DS.codeStrong)
-                    .foregroundStyle(DS.ink2).lineLimit(1)
-                    .padding(.horizontal, 8).frame(height: 22)
-                    .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                // The type in its category colour (Semantic.ruleType), the same as in logs and requests.
+                RuleTypeTag(type: rule.type)
                     .frame(width: width * ruleColumns[1], alignment: .leading).clipped()
                 VStack(alignment: .leading, spacing: 2) {
                     Text(rule.value.ifEmpty("其余所有请求")).font((hit ? DS.labelStrong : DS.label))

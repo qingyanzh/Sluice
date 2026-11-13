@@ -1,0 +1,294 @@
+import AppKit
+import Security
+import SwiftUI
+
+/// The `[MITM]` section as the dashboard edits it: whether decryption is on, which hosts
+/// it covers, and whether plain HTTP is recorded. Other keys and lines are kept as they are.
+struct MitmSettings: Equatable {
+    var enabled = true
+    var httpCapture = false
+    var hostnames: [String] = []
+    /// The profile names its own CA (`ca-p12`, or `ca-cert` with `ca-key`).
+    var customCA = false
+
+    init(_ text: String) {
+        for (key, value) in Self.entries(in: text) {
+            switch key {
+            case "enable": enabled = Self.flag(value)
+            case "http-capture": httpCapture = Self.flag(value)
+            case "hostname": hostnames = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            case "ca-p12", "ca-cert": customCA = true
+            default: break
+            }
+        }
+    }
+
+    /// Whether decryption actually runs: on, with at least one host.
+    var active: Bool { enabled && !hostnames.isEmpty }
+
+    /// `text` with this section's three keys rewritten in place, or added to a new or
+    /// existing `[MITM]` section; nothing else changes.
+    func applied(to text: String) -> String {
+        var lines = text.components(separatedBy: "\n")
+        let values: [(String, String)] = [("hostname", hostnames.joined(separator: ", ")),
+                                          ("enable", enabled ? "true" : "false"),
+                                          ("http-capture", httpCapture ? "true" : "false")]
+        guard let header = lines.firstIndex(where: { Self.section(of: $0) == "mitm" }) else {
+            if lines.last?.isEmpty == false { lines.append("") }
+            lines.append("[MITM]")
+            for (key, value) in values where !(key == "hostname" && value.isEmpty) { lines.append("\(key) = \(value)") }
+            lines.append("")
+            return lines.joined(separator: "\n")
+        }
+        var end = lines.count
+        for i in (header + 1)..<lines.count where Self.section(of: lines[i]) != nil { end = i; break }
+        for (key, value) in values {
+            if let i = (header + 1..<end).first(where: { Self.key(of: lines[$0]) == key }) {
+                lines[i] = "\(key) = \(value)"
+            } else if !(key == "hostname" && value.isEmpty) {
+                // After the section's last entry, before any blank lines that separate it.
+                var at = end
+                while at > header + 1, lines[at - 1].trimmingCharacters(in: .whitespaces).isEmpty { at -= 1 }
+                lines.insert("\(key) = \(value)", at: at)
+                end += 1
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Whether the list already decrypts `host`: an exact entry or a matching `*` glob,
+    /// and no `-host` exclusion.
+    func covers(_ host: String) -> Bool {
+        let host = host.lowercased()
+        func matches(_ pattern: String) -> Bool {
+            let pattern = pattern.lowercased().split(separator: ":").first.map(String.init) ?? ""
+            return NSPredicate(format: "SELF LIKE %@", pattern).evaluate(with: host)
+        }
+        if hostnames.contains(where: { $0.hasPrefix("-") && matches(String($0.dropFirst())) }) { return false }
+        return hostnames.contains { !$0.hasPrefix("-") && matches($0) }
+    }
+
+    /// Adds `host` (idempotent; an excluded `-host` entry is removed first).
+    mutating func include(_ host: String) {
+        let host = host.lowercased()
+        hostnames.removeAll { $0.lowercased() == "-" + host }
+        if !hostnames.contains(where: { $0.lowercased() == host }) { hostnames.append(host) }
+    }
+
+    private static func flag(_ value: String) -> Bool { ["true", "1", "yes", "on"].contains(value.lowercased()) }
+    private static func section(of line: String) -> String? {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        guard t.hasPrefix("["), t.hasSuffix("]") else { return nil }
+        return String(t.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces).lowercased()
+    }
+    private static func key(of line: String) -> String? {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        guard !t.hasPrefix("#"), !t.hasPrefix(";"), let eq = t.firstIndex(of: "=") else { return nil }
+        return t[..<eq].trimmingCharacters(in: .whitespaces).lowercased()
+    }
+    private static func entries(in text: String) -> [(String, String)] {
+        var inside = false, out: [(String, String)] = []
+        for line in text.components(separatedBy: .newlines) {
+            if let section = section(of: line) { inside = section == "mitm"; continue }
+            guard inside, let key = key(of: line), let eq = line.firstIndex(of: "=") else { continue }
+            out.append((key, line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)))
+        }
+        return out
+    }
+}
+
+/// The CA that `sluice mitm gen-ca` writes, and whether macOS trusts it.
+enum MitmCertificate {
+    enum State: Equatable { case missing, untrusted, trusted }
+
+    static var directory: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Sluice") }
+    static var certificate: URL { directory.appendingPathComponent("ca.crt") }
+
+    static func state() -> State {
+        guard let pem = try? String(contentsOf: certificate, encoding: .utf8), let der = der(fromPEM: pem),
+              let cert = SecCertificateCreateWithData(nil, der as CFData) else { return .missing }
+        var trust: SecTrust?
+        guard SecTrustCreateWithCertificates(cert, SecPolicyCreateBasicX509(), &trust) == errSecSuccess, let trust else { return .untrusted }
+        return SecTrustEvaluateWithError(trust, nil) ? .trusted : .untrusted
+    }
+
+    static func der(fromPEM pem: String) -> Data? {
+        let body = pem.components(separatedBy: .newlines).filter { !$0.hasPrefix("-----") }.joined()
+        return Data(base64Encoded: body)
+    }
+}
+
+extension Core {
+    var mitmSettings: MitmSettings { MitmSettings(readConfig()) }
+
+    /// Rewrites `[MITM]` with `change` and applies it. Returns an error to show, or nil.
+    func updateMitm(_ change: (inout MitmSettings) -> Void) async -> String? {
+        guard canChangeProfile else { return L("内核正在启动或应用配置，请稍后再试") }
+        let original = readConfig()
+        var settings = MitmSettings(original)
+        change(&settings)
+        let text = settings.applied(to: original)
+        guard text != original else { return nil }
+        return await saveConfig(text, expected: original)
+    }
+
+    /// Runs `sluice mitm gen-ca`, which writes the CA without trusting it.
+    func generateMitmCertificate() async -> String? {
+        guard let binary = coreBinary else { return L("找不到 Sluice 内核，请重新安装完整的 Sluice.app") }
+        let (status, output) = await runTool(binary.path, ["mitm", "gen-ca"], timeout: 30)
+        return status == 0 ? nil : output.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// The dashboard's MITM controls: on/off, the certificate, the hosts, and HTTP capture.
+struct MitmPopover: View {
+    @EnvironmentObject private var core: Core
+    /// The selected request's host, offered for one-click decryption.
+    let suggestedHost: String?
+    @State private var settings = MitmSettings("")
+    @State private var certificate = MitmCertificate.State.missing
+    @State private var newHost = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L("HTTPS 解密（MITM）")).font(DS.heading)
+                    Text(L("解密列表里的主机，才能看到 HTTPS 请求的头和正文")).font(DS.caption).foregroundStyle(DS.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(get: { settings.enabled }, set: { on in apply { $0.enabled = on } }))
+                    .toggleStyle(.switch).labelsHidden().disabled(busy)
+            }
+            certificateRow
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L("解密的主机")).font(DS.smallStrong).foregroundStyle(DS.ink2)
+                if settings.hostnames.isEmpty {
+                    Text(L("还没有主机。添加后，访问它的 HTTPS 请求会被解密")).font(DS.caption).foregroundStyle(DS.ink3)
+                } else {
+                    FlowChips(items: settings.hostnames) { host in apply { $0.hostnames.removeAll { $0 == host } } }
+                }
+                HStack(spacing: 8) {
+                    TextField(L("例如 *.example.com"), text: $newHost).textFieldStyle(.roundedBorder).onSubmit(addTyped)
+                    Button(L("添加"), action: addTyped).disabled(newHost.trimmingCharacters(in: .whitespaces).isEmpty || busy)
+                }
+                if let host = suggestedHost, !settings.covers(host) {
+                    Button { apply { $0.include(host); $0.enabled = true } } label: { Label(L("解密当前请求的主机 \(host)"), systemImage: "plus") }
+                        .buttonStyle(.link).font(DS.small).disabled(busy)
+                }
+            }
+            Divider()
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L("HTTP 抓包")).font(DS.labelStrong)
+                    Text(L("记录所有明文 HTTP 请求的头和正文，不需要证书")).font(DS.caption).foregroundStyle(DS.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(get: { settings.httpCapture }, set: { on in apply { $0.httpCapture = on } }))
+                    .toggleStyle(.switch).labelsHidden().disabled(busy)
+            }
+            if let error { Text(error).font(DS.caption).foregroundStyle(DS.fail).fixedSize(horizontal: false, vertical: true) }
+            if busy { ProgressView().controlSize(.small) }
+        }
+        .padding(18)
+        .frame(width: 380)
+        .onAppear(perform: reload)
+    }
+
+    @ViewBuilder private var certificateRow: some View {
+        let (icon, tone, text): (String, Color, String) = switch (settings.customCA, certificate) {
+        case (true, _): ("checkmark.seal", DS.ok, L("使用配置中指定的证书"))
+        case (_, .trusted): ("checkmark.seal.fill", DS.ok, L("证书已生成并受信任"))
+        case (_, .untrusted): ("exclamationmark.triangle.fill", DS.warn, L("证书尚未受信任，HTTPS 应用会报证书错误"))
+        case (_, .missing): ("seal", DS.ink3, L("还没有证书"))
+        }
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(tone)
+            Text(text).font(DS.small).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if !settings.customCA {
+                switch certificate {
+                case .missing:
+                    Button(L("生成证书")) {
+                        busy = true
+                        Task { error = await core.generateMitmCertificate(); busy = false; reload() }
+                    }.disabled(busy)
+                case .untrusted:
+                    Button(L("信任证书…")) { NSWorkspace.shared.open(MitmCertificate.certificate) }
+                        .help(L("在“钥匙串访问”中打开证书，把“信任”里的 SSL 设为“始终信任”"))
+                    Button(L("重新检查")) { reload() }.buttonStyle(.link)
+                case .trusted: EmptyView()
+                }
+            }
+        }
+        .controlSize(.small)
+        .padding(10)
+        .background(tone.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private func reload() { settings = core.mitmSettings; certificate = MitmCertificate.state() }
+
+    private func addTyped() {
+        let host = newHost.trimmingCharacters(in: .whitespaces)
+        guard !host.isEmpty, !host.contains(","), !host.contains(" ") else { return }
+        newHost = ""
+        apply { $0.include(host) }
+    }
+
+    private func apply(_ change: @escaping (inout MitmSettings) -> Void) {
+        var preview = settings; change(&preview); settings = preview
+        busy = true; error = nil
+        Task {
+            error = await core.updateMitm(change)
+            busy = false
+            reload()
+        }
+    }
+}
+
+/// Host chips that wrap, each removable.
+private struct FlowChips: View {
+    let items: [String]
+    let remove: (String) -> Void
+    var body: some View {
+        FlowLayout(spacing: 6) {
+            ForEach(items, id: \.self) { host in
+                HStack(spacing: 4) {
+                    Text(host).font(DS.code).lineLimit(1)
+                    Button { remove(host) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                        .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L("移除"))
+                }
+                .padding(.horizontal, 8).frame(height: 24)
+                .background(DS.well, in: Capsule())
+            }
+        }
+    }
+}
+
+/// Lays children out in rows, wrapping when a row is full.
+private struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 360
+        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width { x = 0; y += row + spacing; row = 0 }
+            x += size.width + spacing; row = max(row, size.height)
+        }
+        return CGSize(width: width, height: y + row)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, row: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX { x = bounds.minX; y += row + spacing; row = 0 }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing; row = max(row, size.height)
+        }
+    }
+}

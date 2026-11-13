@@ -31,6 +31,7 @@ pub struct ConnMeta {
     pub chain: Vec<String>,
     pub outbound: String,
     pub process: Option<String>,
+    pub client: crate::conns::Client,
     pub traffic: Arc<crate::conns::Traffic>,
 }
 
@@ -134,6 +135,7 @@ impl Drop for UdpLive {
 
 pub fn unregister(id: u64) {
     if let Some(c) = ACTIVE.lock().unwrap().remove(&id) {
+        c.meta.traffic.end();
         publish("conn_close", &conn_json(&c));
     }
 }
@@ -168,7 +170,7 @@ pub fn conn_json(c: &LiveConn) -> String {
     let m = &c.meta;
     let chain: Vec<String> = m.chain.iter().map(|s| json_str(s)).collect();
     format!(
-        "{{\"id\":{},\"start_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"chain\":[{}],\"outbound\":{},\"process\":{},\"up\":{},\"down\":{},\"rate_up\":{},\"rate_down\":{}}}",
+        "{{\"id\":{},\"start_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"chain\":[{}],\"outbound\":{},\"process\":{},\"pid\":{},\"process_path\":{},\"internal\":{},\"peak_up\":{},\"peak_down\":{},\"up\":{},\"down\":{},\"rate_up\":{},\"rate_down\":{}}}",
         c.id,
         c.start_ms,
         m.network,
@@ -179,6 +181,11 @@ pub fn conn_json(c: &LiveConn) -> String {
         chain.join(","),
         json_str(&m.outbound),
         json_opt(m.process.as_deref()),
+        m.client.pid.map_or("null".to_string(), |p| p.to_string()),
+        json_opt(m.client.path.as_deref()),
+        m.client.internal,
+        m.traffic.peak_up.load(Ordering::Relaxed),
+        m.traffic.peak_down.load(Ordering::Relaxed),
         c.up.load(Ordering::Relaxed),
         c.down.load(Ordering::Relaxed),
         c.rate_up.load(Ordering::Relaxed),
