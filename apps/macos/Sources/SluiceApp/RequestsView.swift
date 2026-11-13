@@ -214,7 +214,7 @@ struct RequestRow: View {
                         }
                         if let down = connection.down {
                             Label(formatBytes(Double(down)), systemImage: "arrow.down").labelStyle(TightLabelStyle())
-                                .font(DS.caption.monospacedDigit()).foregroundStyle(DS.accent).lineLimit(1)
+                                .font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
                                 .frame(width: 74, alignment: .trailing)
                         }
                         Text(connection.time).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
@@ -250,7 +250,7 @@ struct TightLabelStyle: LabelStyle {
 struct RequestDestinationIcon: View {
     var outbound = "DIRECT"
     var body: some View {
-        let tone: Color? = outbound == "DIRECT" ? nil : Semantic.outbound(outbound)
+        let tone: Color? = outbound.uppercased().hasPrefix("REJECT") ? DS.fail : nil
         Image(systemName: "network")
             .font(DS.labelStrong)
             .foregroundStyle(tone ?? DS.ink2)

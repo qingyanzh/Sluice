@@ -280,6 +280,12 @@ final class Core: ObservableObject {
     private(set) var logs: [LogLine] { get { live.logs } set { live.logs = newValue } }
     private(set) var connections: [Connection] { get { live.connections } set { live.connections = newValue } }
     private(set) var activeConnections: [ActiveConnection] { get { live.activeConnections } set { live.activeConnections = newValue } }
+    #if DEBUG
+    /// Sample rows for tests and offscreen renders.
+    func seedRequestsForTesting(recent: [Connection], active: [ActiveConnection] = []) {
+        connections = recent; activeConnections = active
+    }
+    #endif
     @Published private(set) var activeConnectionsError: String?
     @Published private(set) var activeConnectionsLoaded = false
     @Published private(set) var connectionsLoaded = false
