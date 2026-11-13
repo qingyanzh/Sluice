@@ -1,6 +1,10 @@
 /* Website strings. Chinese page text lives in the HTML; SLUICE_ZH holds only the strings
    the script builds at runtime. SLUICE_EN translates both. Keys match data-i18n attributes. */
 window.SLUICE_ZH = {
+  "nav.account": "我的账户", "account.signout": "退出登录",
+  "admin.sideLoading": "正在读取服务状态…", "admin.sideStatus": "服务 {v}", "admin.keys": "键盘快捷键", "admin.role": "管理员",
+  "admin.k.search": "全局搜索", "admin.k.refresh": "刷新当前页面", "admin.k.side": "收起或展开侧栏", "admin.k.close": "关闭详情或弹窗",
+  "admin.done": "好的", "admin.ov.audit": "最近操作", "admin.ov.sys": "服务状态", "admin.ov.noAudit": "还没有管理操作", "admin.ov.sysAll": "查看系统信息",
   "admin.desk.pending": "待确认订单", "admin.desk.expiring": "即将到期", "admin.desk.signups": "最新注册", "admin.desk.reports": "待处理反馈",
   "admin.desk.all": "查看全部", "admin.desk.pendingNone": "没有等待确认的订单", "admin.desk.expiringNone": "7 天内没有到期的授权",
   "admin.desk.signupsNone": "还没有账户", "admin.desk.reportsNone": "没有待处理的反馈", "admin.desk.daysLeft": "剩 {n} 天",
@@ -110,6 +114,9 @@ window.SLUICE_ZH = {
 };
 
 window.SLUICE_EN = {
+  "admin.sideLoading": "Reading service status…", "admin.sideStatus": "Service {v}", "admin.keys": "Keyboard shortcuts", "admin.role": "Administrator",
+  "admin.k.search": "Search everything", "admin.k.refresh": "Refresh this page", "admin.k.side": "Fold or unfold the sidebar", "admin.k.close": "Close details or dialogs",
+  "admin.done": "Done", "admin.ov.audit": "Recent actions", "admin.ov.sys": "Service status", "admin.ov.noAudit": "No admin actions yet", "admin.ov.sysAll": "System details",
   "journey.p2timeout": "Timed out",
   "mock.proxyOn": "System proxy",
   "mock.running": "Running",
