@@ -5,7 +5,7 @@ English, light and dark. Not deployed yet.
 
 | Page | Purpose |
 |---|---|
-| `index.html` | Home: what Sluice does, how traffic flows, protocols, accounts |
+| `index.html` | Home: what Sluice does, key facts, features, the account extensions, system proxy vs enhanced mode, how traffic flows, protocols, accounts, FAQ |
 | `download.html` | The three DMGs, install steps, requirements |
 | `signup.html` | Create an account: email → code → account key |
 | `signin.html` | Sign in with email and account key |
