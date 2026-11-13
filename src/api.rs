@@ -18,6 +18,8 @@
 //!   POST /v1/dns/flush                      empty the DNS cache
 //!   GET  /v1/connections                    recent routing decisions, newest last
 //!   GET  /v1/connections/active             open TCP connections and UDP flows, oldest first
+//!   GET  /v1/connections/<id>/http          method, URL, request and response headers of a decrypted or plain
+//!                                           HTTP request (needs the API token: headers carry cookies and tokens)
 //!   DELETE /v1/connections/<id>             close one open connection
 //!   DELETE /v1/connections                  close every open connection
 //!   GET  /v1/stats                          per-policy/per-node totals and the last 10 min of rates
@@ -322,7 +324,10 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
         sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
         return Ok(());
     }
-    if matches!(method, "POST" | "PUT" | "DELETE") && !authorized(&req, &token) {
+    // Decrypted request and response headers carry cookies and tokens: unlike the other
+    // read-only endpoints, they are only given to a caller that holds the API token.
+    let private_read = method == "GET" && path.starts_with("/v1/connections/") && path.ends_with("/http");
+    if (private_read || matches!(method, "POST" | "PUT" | "DELETE")) && !authorized(&req, &token) {
         sock.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 24\r\nConnection: close\r\n\r\n{\"error\":\"unauthorized\"}").await?;
         return Ok(());
     }
@@ -522,6 +527,12 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
             let items: Vec<String> = crate::live::active().iter().map(|c| crate::live::conn_json(c)).collect();
             ("200 OK", format!("[{}]", items.join(",")))
         }
+        ("GET", p) if p.starts_with("/v1/connections/") && p.ends_with("/http") => {
+            match p["/v1/connections/".len()..p.len() - "/http".len()].parse::<u64>().ok().and_then(crate::conns::http) {
+                Some(exchange) => ("200 OK", http_exchange_json(&exchange)),
+                None => ("404 Not Found", "{\"error\":\"no HTTP details for this connection\"}".to_string()),
+            }
+        }
         ("DELETE", "/v1/connections") => ("200 OK", format!("{{\"closed\":{}}}", crate::live::close_all())),
         ("DELETE", p) if p.starts_with("/v1/connections/") => match p["/v1/connections/".len()..].parse::<u64>() {
             Ok(id) if crate::live::close(id) => ("200 OK", format!("{{\"closed\":1,\"id\":{id}}}")),
@@ -626,12 +637,23 @@ pub async fn serve_listener(listener: tokio::net::TcpListener, reloader: Arc<Rel
     }
 }
 
+fn http_exchange_json(e: &crate::conns::HttpExchange) -> String {
+    let pairs = |headers: &[(String, String)]| headers.iter()
+        .map(|(name, value)| format!("[{},{}]", json_str(name), json_str(value))).collect::<Vec<_>>().join(",");
+    format!(
+        "{{\"method\":{},\"url\":{},\"request_headers\":[{}],\"status\":{},\"response_headers\":[{}],\"duration_ms\":{},\"error\":{}}}",
+        json_str(&e.method), json_str(&e.url), pairs(&e.request_headers),
+        e.status.map_or("null".to_string(), |s| s.to_string()), pairs(&e.response_headers),
+        e.duration_ms.map_or("null".to_string(), |d| d.to_string()), json_opt(e.error.as_deref()),
+    )
+}
+
 fn recent_connections_json() -> String {
     let items: Vec<String> = crate::conns::recent()
         .iter()
         .map(|c| {
             format!(
-                "{{\"id\":{},\"time_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"outbound\":{},\"process\":{},\"url\":{},\"mitm\":{},\"up\":{},\"down\":{}}}",
+                "{{\"id\":{},\"time_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"outbound\":{},\"process\":{},\"url\":{},\"mitm\":{},\"http\":{},\"up\":{},\"down\":{}}}",
                 c.id,
                 c.time_ms,
                 c.network,
@@ -643,6 +665,7 @@ fn recent_connections_json() -> String {
                 json_opt(c.process.as_deref()),
                 json_opt(c.url.as_deref()),
                 c.mitm,
+                crate::conns::has_http(c.id),
                 c.traffic.up.load(std::sync::atomic::Ordering::Relaxed),
                 c.traffic.down.load(std::sync::atomic::Ordering::Relaxed),
             )
@@ -812,6 +835,52 @@ mod tests {
             else { assert!(body["error"].is_string()); }
         }
         assert_eq!(reloader.handle.current().groups()[0].selected, "HK Node");
+    }
+
+    /// Decrypted headers hold cookies and tokens, so this one GET needs the API token.
+    #[tokio::test]
+    async fn http_details_need_the_token_and_report_headers_in_order() {
+        let cfg = crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
+        let reloader = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "unused.conf");
+        let id = 8_000_000_123u64;
+        crate::conns::attach_http(id, crate::conns::HttpExchange {
+            method: "POST".into(), url: "https://api.example.com/v1/items?x=1".into(),
+            request_headers: vec![("authorization".into(), "Bearer \"quoted\"".into()), ("accept".into(), "*/*".into())],
+            status: Some(201), response_headers: vec![("content-type".into(), "application/json".into())],
+            duration_ms: Some(42), error: None,
+        });
+        for (path, token, expected) in [
+            (format!("/v1/connections/{id}/http"), None, "401 Unauthorized"),
+            (format!("/v1/connections/{id}/http"), Some("wrong"), "401 Unauthorized"),
+            (format!("/v1/connections/{id}/http"), Some("test-token"), "200 OK"),
+            ("/v1/connections/1/http".to_string(), Some("test-token"), "404 Not Found"),
+            ("/v1/connections/abc/http".to_string(), Some("test-token"), "404 Not Found"),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let owner = reloader.clone();
+            let server = tokio::spawn(async move {
+                let (socket, _) = listener.accept().await.unwrap();
+                handle(socket, owner, Arc::new("test-token".into())).await.unwrap();
+            });
+            let mut client = TcpStream::connect(addr).await.unwrap();
+            let auth = token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
+            client.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n{auth}\r\n").as_bytes()).await.unwrap();
+            let mut raw = String::new();
+            client.read_to_string(&mut raw).await.unwrap();
+            server.await.unwrap();
+            assert!(raw.starts_with(&format!("HTTP/1.1 {expected}")), "{path}: {raw}");
+            if expected == "200 OK" {
+                let body: serde_json::Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+                assert_eq!(body["method"], "POST");
+                assert_eq!(body["status"], 201);
+                assert_eq!(body["duration_ms"], 42);
+                assert_eq!(body["request_headers"][0][0], "authorization");
+                assert_eq!(body["request_headers"][0][1], "Bearer \"quoted\"");
+                assert_eq!(body["response_headers"][0][1], "application/json");
+                assert!(body["error"].is_null());
+            }
+        }
     }
 }
 

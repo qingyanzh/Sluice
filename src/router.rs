@@ -94,6 +94,12 @@ impl Mode {
 }
 
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Upper bound for opening one outbound stream, handshakes included. The TCP connect has
+/// its own 10 s limit, but a server (or a middlebox answering for a blocked one) that
+/// accepts the connection and then stays silent would otherwise hold the request, its
+/// task and its sockets open for as long as the client is willing to wait. Generous
+/// enough for a long proxy chain.
+pub const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn short_health_error(error: &str) -> String {
     error.chars().map(|c| if c.is_control() { ' ' } else { c }).take(160).collect()
@@ -170,6 +176,8 @@ pub struct Decision {
     /// The client's process, when the local socket owner can be identified.
     pub process: Option<String>,
     pub(crate) traffic: Arc<crate::conns::Traffic>,
+    /// Id of this decision in the recent-connections log; 0 until it is logged.
+    pub(crate) record: u64,
     path: Vec<String>,
 }
 
@@ -713,12 +721,12 @@ impl Router {
         if !self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.update_network_environment(false).await; }
         match self.mode() {
             Mode::Direct => {
-                return Ok(Decision { rule: "DIRECT-MODE".into(), policy: "DIRECT".into(), outbound: "DIRECT".into(), process: None, traffic: Default::default(), path: vec!["DIRECT".into()] })
+                return Ok(Decision { rule: "DIRECT-MODE".into(), policy: "DIRECT".into(), outbound: "DIRECT".into(), process: None, traffic: Default::default(), record: 0, path: vec!["DIRECT".into()] })
             }
             Mode::Global => {
                 let policy = self.global_policy();
                 let path = self.resolve_path_for(&policy, Some(target))?;
-                return Ok(Decision { rule: "GLOBAL-MODE".into(), outbound: path.last().unwrap().clone(), policy, process: None, traffic: Default::default(), path });
+                return Ok(Decision { rule: "GLOBAL-MODE".into(), outbound: path.last().unwrap().clone(), policy, process: None, traffic: Default::default(), record: 0, path });
             }
             Mode::Rule => {}
         }
@@ -730,7 +738,7 @@ impl Router {
             outbound: path.last().unwrap().clone(),
             path,
             process: ctx.known_process().map(str::to_string),
-            traffic: Default::default(),
+            traffic: Default::default(), record: 0,
         })
     }
 
@@ -744,7 +752,7 @@ impl Router {
         d.process = ctx.process().await.map(str::to_string);
         let proc_note = d.process.as_deref().map_or(String::new(), |p| format!(" ({p})"));
         info!("{} {target}{proc_note} -> {} [{}] via {}", ctx.proto.name(), d.policy, d.rule, d.outbound);
-        crate::conns::record(crate::conns::ConnRecord {
+        d.record = crate::conns::record(crate::conns::ConnRecord {
             id: 0,
             time_ms: 0,
             network: ctx.proto.name(),
@@ -818,13 +826,16 @@ impl Router {
         let mut last_error = None;
         for candidate in candidates.into_iter().take(3) {
             let attempt = async {
-                if smart { tokio::time::timeout(PROBE_TIMEOUT, self.open(&candidate, target)).await }
-                else { Ok(self.open(&candidate, target).await) }
+                tokio::time::timeout(if smart { PROBE_TIMEOUT } else { OPEN_TIMEOUT }, self.open(&candidate, target)).await
             }.await;
             match attempt {
                 Ok(Ok(opened)) => { d.outbound = candidate.clone(); *d.path.last_mut().unwrap() = candidate; stream = opened; last_error = None; break; },
                 Ok(Err(error)) => { warn!("connection via {candidate} failed: {error:#}"); last_error = Some(error); },
-                Err(_) => { self.quality.lock().unwrap().record(&candidate, Some(&target.host_str()), None); last_error = Some(anyhow!("connection via {candidate} timed out")); },
+                Err(_) => {
+                    if smart { self.quality.lock().unwrap().record(&candidate, Some(&target.host_str()), None); }
+                    warn!("connection via {candidate} timed out");
+                    last_error = Some(anyhow!("connection via {candidate} timed out"));
+                },
             }
         }
         self.log_decision(target, ctx, &mut d).await;

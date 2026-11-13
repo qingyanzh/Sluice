@@ -262,7 +262,8 @@ fn answer_ips(p: &[u8]) -> Vec<IpAddr> {
 }
 
 fn parse_a_records(p: &[u8], id: u16) -> Option<Vec<IpAddr>> {
-    if be16(p, 0)? != id || p[2] & 0x80 == 0 {
+    // A truncated datagram (fewer than three bytes) is not a response; it must not index past the end.
+    if be16(p, 0)? != id || *p.get(2)? & 0x80 == 0 {
         return None;
     }
     Some(answer_ips(p).into_iter().filter(IpAddr::is_ipv4).collect())
@@ -441,7 +442,8 @@ async fn udp_exchange(query: &[u8], server: &SocketAddr) -> std::io::Result<Vec<
     let mut buf = vec![0u8; 4096];
     loop {
         let (n, from) = sock.recv_from(&mut buf).await?;
-        if from == *server && buf.get(..2) == query.get(..2) {
+        // Shorter than a DNS header is noise (and would compare stale buffer bytes as the ID).
+        if n >= 12 && from == *server && buf.get(..2) == query.get(..2) {
             buf.truncate(n);
             return Ok(buf);
         }
@@ -1023,6 +1025,15 @@ pub async fn resolve_a(name: &str, upstream: &[SocketAddr]) -> Result<Vec<IpAddr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn truncated_responses_are_rejected_instead_of_indexing_past_the_end() {
+        // Two bytes that happen to match the query ID used to reach `p[2]`.
+        assert_eq!(parse_a_records(&[0x12, 0x34], 0x1234), None);
+        assert_eq!(parse_a_records(&[], 0x1234), None);
+        assert!(answer_ips(&[0x12, 0x34, 0x81]).is_empty());
+        assert_eq!(cache_ttl(&[0x12, 0x34, 0x81, 0x80]), None);
+    }
 
     #[test]
     fn always_real_patterns_normalize_names_and_keep_other_domains_fake() {

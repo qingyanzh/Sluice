@@ -545,12 +545,29 @@ impl Session {
         let mut ctx = self.base.child(if https { Proto::Https } else { Proto::Http }).with_url(url.clone());
         ctx.mitm = https;
         let d = self.router.decide_logged(&target, &ctx).await?;
+        // What was asked, kept for the request inspector; the response is added below.
+        let mut exchange = crate::conns::HttpExchange {
+            method: parts.method.as_str().to_string(), url: url.clone(),
+            request_headers: crate::conns::header_pairs(&parts.headers), ..Default::default()
+        };
+        crate::conns::attach_http(d.record, exchange.clone());
+        let started = std::time::Instant::now();
         let key = format!("{}|{}|{target}", d.outbound, uri.scheme_str().unwrap_or("http"));
         let mut sender = match (!upgrade).then(|| self.take(&key)).flatten() {
             Some(s) => s,
-            None => match self.connect(&d.outbound, &target, https, upgrade).await? {
-                Some(s) => s,
-                None => return Ok(simple(StatusCode::FORBIDDEN, None)),
+            None => match self.connect(&d.outbound, &target, https, upgrade).await {
+                Ok(Some(s)) => s,
+                Ok(None) => {
+                    exchange.status = Some(StatusCode::FORBIDDEN.as_u16());
+                    exchange.error = Some("rejected by policy".into());
+                    crate::conns::attach_http(d.record, exchange);
+                    return Ok(simple(StatusCode::FORBIDDEN, None));
+                }
+                Err(error) => {
+                    exchange.error = Some(format!("{error:#}"));
+                    crate::conns::attach_http(d.record, exchange);
+                    return Err(error);
+                }
             },
         };
 
@@ -569,10 +586,22 @@ impl Session {
                 Request::from_parts(parts, body)
             }
         };
-        let mut resp = match &mut sender {
-            Sender::H1(s) => s.send_request(up).await?,
-            Sender::H2(s) => s.send_request(up).await?,
+        let sent = match &mut sender {
+            Sender::H1(s) => s.send_request(up).await,
+            Sender::H2(s) => s.send_request(up).await,
         };
+        let mut resp = match sent {
+            Ok(resp) => resp,
+            Err(error) => {
+                exchange.error = Some(error.to_string());
+                crate::conns::attach_http(d.record, exchange);
+                return Err(error.into());
+            }
+        };
+        exchange.status = Some(resp.status().as_u16());
+        exchange.response_headers = crate::conns::header_pairs(resp.headers());
+        exchange.duration_ms = Some(started.elapsed().as_millis() as u64);
+        crate::conns::attach_http(d.record, exchange);
         if !upgrade {
             self.pool.lock().unwrap().entry(key).or_default().push(sender);
         }
@@ -991,6 +1020,15 @@ mod tests {
         let recs = crate::conns::recent();
         let hit = recs.iter().rev().find(|r| r.url.as_deref() == Some(&format!("https://127.0.0.1:{port}/hello"))).unwrap();
         assert!(hit.mitm && hit.network == "HTTPS");
+        // The inspector's view of that request: what was sent and what came back.
+        let exchange = crate::conns::http(hit.id).expect("decrypted requests keep their HTTP details");
+        assert_eq!(exchange.method, "GET");
+        assert_eq!(exchange.url, format!("https://127.0.0.1:{port}/hello"));
+        assert_eq!(exchange.status, Some(200));
+        assert!(exchange.duration_ms.is_some() && exchange.error.is_none());
+        assert!(exchange.request_headers.contains(&("x-sluice".to_string(), "yes".to_string())), "headers as sent upstream, after rewrites: {:?}", exchange.request_headers);
+        assert!(!exchange.response_headers.is_empty());
+        assert_eq!(crate::conns::http(u64::MAX), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
