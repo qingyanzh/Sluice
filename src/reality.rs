@@ -472,12 +472,20 @@ pub(crate) async fn read_record<R: AsyncRead + Unpin>(r: &mut R) -> Result<([u8;
 }
 
 /// Splits complete handshake messages off the front of `buf`.
-fn take_handshake(buf: &mut Vec<u8>) -> Option<Vec<u8>> {
+/// The largest handshake message accepted. Real ones (a certificate chain is the biggest)
+/// stay far below this; the 24-bit length field would otherwise let a peer that has not
+/// been authenticated yet make the client buffer 16 MiB per connection.
+const MAX_HANDSHAKE: usize = 256 * 1024;
+
+fn take_handshake(buf: &mut Vec<u8>) -> Result<Option<Vec<u8>>> {
     if buf.len() < 4 {
-        return None;
+        return Ok(None);
     }
     let len = u32::from_be_bytes([0, buf[1], buf[2], buf[3]]) as usize;
-    (buf.len() >= 4 + len).then(|| buf.drain(..4 + len).collect())
+    if len > MAX_HANDSHAKE {
+        bail!("TLS handshake message too large ({len} bytes)");
+    }
+    Ok((buf.len() >= 4 + len).then(|| buf.drain(..4 + len).collect()))
 }
 
 fn alert_text(body: &[u8]) -> String {
@@ -584,7 +592,7 @@ pub(crate) async fn tls13_handshake(stream: &mut BoxStream, server_name: &str, m
         match header[0] {
             0x16 => {
                 hs_buf.extend(body);
-                if let Some(msg) = take_handshake(&mut hs_buf) {
+                if let Some(msg) = take_handshake(&mut hs_buf)? {
                     break msg;
                 }
             }
@@ -643,7 +651,7 @@ pub(crate) async fn tls13_handshake(stream: &mut BoxStream, server_name: &str, m
         }
         hs_buf.extend(plain);
         let mut finished = false;
-        while let Some(msg) = take_handshake(&mut hs_buf) {
+        while let Some(msg) = take_handshake(&mut hs_buf)? {
             match msg[0] {
                 11 => {
                     let b = &msg[4..];
@@ -743,6 +751,17 @@ fn protected_stream(stream: BoxStream, mut rx: RecordCipher, mut tx: RecordCiphe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_handshake_messages_are_refused_before_buffering() {
+        let mut ok = vec![0x02, 0, 0, 3, 1, 2, 3, 0xff];
+        assert_eq!(take_handshake(&mut ok).unwrap(), Some(vec![0x02, 0, 0, 3, 1, 2, 3]));
+        assert_eq!(ok, vec![0xff]);
+        let mut partial = vec![0x0b, 0, 0x10, 0, 1, 2];
+        assert_eq!(take_handshake(&mut partial).unwrap(), None, "an incomplete message of a sane size waits for more");
+        let mut huge = vec![0x0b, 0xff, 0xff, 0xff, 0];
+        assert!(take_handshake(&mut huge).unwrap_err().to_string().contains("too large"));
+    }
 
     /// RFC 8448 "Simple 1-RTT Handshake": handshake secrets from the shared X25519 secret.
     #[test]

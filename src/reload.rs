@@ -249,7 +249,13 @@ pub struct Reloader {
     path: Mutex<String>,
     fixed: Fixed,
     ready: std::sync::atomic::AtomicBool,
+    /// The control lock: held only while reading or swapping live state (a selection,
+    /// installing a built router). Never held across network I/O.
     lock: tokio::sync::Mutex<()>,
+    /// One reload, subscription update or profile switch at a time. They download
+    /// subscriptions and rule sets, so they queue here instead of on `lock`, and a
+    /// selection made meanwhile is applied at once and carried into the new router.
+    builds: tokio::sync::Mutex<()>,
     last: Mutex<Instant>,
     subscription_every: Mutex<Option<Duration>>,
 }
@@ -289,12 +295,14 @@ impl Reloader {
             fixed: Fixed::of(&cfg.general),
             ready: std::sync::atomic::AtomicBool::new(false),
             lock: tokio::sync::Mutex::new(()),
+            builds: tokio::sync::Mutex::new(()),
             last: Mutex::new(Instant::now()),
             subscription_every: Mutex::new(subscription_interval(cfg)),
         })
     }
 
-    /// Serialize selection changes with reloads so the acknowledged state is durable.
+    /// Serialized with the moment a reload swaps routers in, not with its downloads, so
+    /// the acknowledged state is durable and a switch never waits for a slow server.
     pub async fn select(&self, group: &str, option: &str) -> Result<()> {
         let _one_at_a_time = self.lock.lock().await;
         let router = self.handle.current();
@@ -310,14 +318,14 @@ impl Reloader {
     /// Rebuilds from the config file and swaps the new router in; on error the
     /// current one stays. Returns a short summary.
     pub async fn reload(&self, reason: &str) -> Result<String> {
-        let _one_at_a_time = self.lock.lock().await;
+        let _one_build = self.builds.lock().await;
         let path = self.path();
         self.reload_from(&path, reason).await
     }
 
     /// Downloads every subscription now, ignoring cache age, and reloads.
     pub async fn update_subscriptions(&self) -> Result<String> {
-        let _one_at_a_time = self.lock.lock().await;
+        let _one_build = self.builds.lock().await;
         let path = self.path();
         subscription::with_refresh(true, self.reload_from(&path, "subscription update requested")).await
     }
@@ -414,18 +422,19 @@ impl Reloader {
     /// Makes `path` the active config file and loads it. The file is parsed and its
     /// router built before anything changes; on any error the current file and config stay.
     pub async fn switch_profile(self: &Arc<Self>, path: &str) -> Result<String> {
-        let one_at_a_time = self.lock.lock().await;
+        let one_build = self.builds.lock().await;
         let path = std::fs::canonicalize(path).with_context(|| format!("profile {path}"))?.to_string_lossy().into_owned();
         let cfg = read_config(&path)?;
         if Fixed::of(&cfg.general) != self.fixed { bail!("listen or enhanced-mode settings changed; restart required"); }
         let (summary, refresh) = crate::resource_cache::transaction(async {
             let (result, refresh) = ruleset::with_startup_cache(build_with_dns(cfg, &path, false, false)).await;
             let (cfg, router) = result?;
+            let _one_at_a_time = self.lock.lock().await;
             let summary = self.install(cfg, router, &path, "profile switch", true)?;
+            *self.path.lock().unwrap() = path.clone();
             Ok((summary, refresh))
         }).await.with_context(|| format!("profile {path}"))?;
-        *self.path.lock().unwrap() = path;
-        drop(one_at_a_time);
+        drop(one_build);
         if refresh { self.spawn_startup_refresh(); }
         Ok(summary)
     }
@@ -440,6 +449,9 @@ impl Reloader {
             bail!("listen or enhanced-mode settings changed; restart required");
         }
         let (cfg, router) = build_with_dns(cfg, path, false, false).await?;
+        // Selections, the outbound mode and the global exit changed during the build
+        // are on the live router; `install` carries them over under the control lock.
+        let _one_at_a_time = self.lock.lock().await;
         self.install(cfg, router, path, reason, true)
     }
 
@@ -923,6 +935,47 @@ mod tests {
         assert!(std::fs::read_to_string(&cache).unwrap().starts_with("Old ="));
         assert!(!cache.with_extension("meta.json").exists(), "Superseded downloads must not publish metadata either");
         std::fs::remove_file(cache).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A subscription update holds only the build lock while it downloads, so a node
+    /// switch is acknowledged at once and the choice survives into the rebuilt router.
+    #[tokio::test]
+    async fn selection_is_not_delayed_by_a_subscription_download_and_survives_it() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (root, path, cache, listener) = expired_subscription_fixture().await;
+        let (request_tx, request_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+            request_tx.send(()).unwrap();
+            release_rx.await.unwrap();
+            let body = "Old = trojan, old.example, 443, password=fixture\nNew = trojan, new.example, 443, password=fixture\n";
+            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        });
+        let (cfg, router, _) = build_for_startup(read_config(&path).unwrap(), &path).await.unwrap();
+        let core = Reloader::start(router, &cfg, &path);
+        core.mark_ready();
+        let main = core.handle.current().groups().into_iter().find(|g| g.name == "Main").unwrap();
+        assert_eq!(main.selected, "DIRECT");
+        // Subscription nodes carry their source in the option name.
+        let old = main.options.iter().map(|o| o.name.clone()).find(|n| n.contains("Old")).expect("cached node");
+        let update = { let core = core.clone(); tokio::spawn(async move { core.update_subscriptions().await }) };
+        tokio::time::timeout(Duration::from_secs(2), request_rx).await.unwrap().unwrap();
+        // The download is in flight and will not finish until released.
+        tokio::time::timeout(Duration::from_millis(500), core.select("Main", &old)).await
+            .expect("a selection must not wait for the download").unwrap();
+        assert_eq!(core.handle.current().groups().into_iter().find(|g| g.name == "Main").unwrap().selected, old);
+        release_tx.send(()).unwrap();
+        update.await.unwrap().unwrap();
+        server.await.unwrap();
+        let main = core.handle.current().groups().into_iter().find(|g| g.name == "Main").unwrap();
+        assert!(main.options.iter().any(|o| o.name.contains("New")), "the update must have installed the new nodes");
+        assert_eq!(main.selected, old, "the choice made during the download is carried into the new router");
+        let _ = std::fs::remove_file(&cache);
+        let _ = std::fs::remove_file(cache.with_extension("meta.json"));
         std::fs::remove_dir_all(root).unwrap();
     }
 
