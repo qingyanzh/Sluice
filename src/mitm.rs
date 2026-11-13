@@ -433,6 +433,16 @@ struct Session {
     pool: Mutex<HashMap<String, Vec<Sender>>>,
 }
 
+/// Copies the start of `body` into `capture` as its frames are forwarded. Nothing is
+/// buffered or delayed: the inspector sees what has passed so far.
+fn observed<B>(body: B, capture: crate::conns::BodyCapture) -> Body
+where B: hyper::body::Body<Data = Bytes, Error = hyper::Error> + Send + Sync + 'static {
+    body.map_frame(move |frame| {
+        if let Some(data) = frame.data_ref() { capture.push(data); }
+        frame
+    }).boxed()
+}
+
 fn simple(status: StatusCode, location: Option<&str>) -> Response<Body> {
     let mut r = Response::new(Empty::new().map_err(|n| match n {}).boxed());
     *r.status_mut() = status;
@@ -551,6 +561,8 @@ impl Session {
             request_headers: crate::conns::header_pairs(&parts.headers), ..Default::default()
         };
         crate::conns::attach_http(d.record, exchange.clone());
+        // As sent upstream (after any body rewrite) and as delivered to the client.
+        let body = observed(body, exchange.request_body.clone());
         let started = std::time::Instant::now();
         let key = format!("{}|{}|{target}", d.outbound, uri.scheme_str().unwrap_or("http"));
         let mut sender = match (!upgrade).then(|| self.take(&key)).flatten() {
@@ -601,6 +613,7 @@ impl Session {
         exchange.status = Some(resp.status().as_u16());
         exchange.response_headers = crate::conns::header_pairs(resp.headers());
         exchange.duration_ms = Some(started.elapsed().as_millis() as u64);
+        let response_body = exchange.response_body.clone();
         crate::conns::attach_http(d.record, exchange);
         if !upgrade {
             self.pool.lock().unwrap().entry(key).or_default().push(sender);
@@ -630,7 +643,7 @@ impl Session {
             body = full(rw.rewrite_body(true, &url, &raw));
             parts.headers.remove(header::CONTENT_LENGTH);
         }
-        Ok(Response::from_parts(parts, body))
+        Ok(Response::from_parts(parts, observed(body, response_body)))
     }
 
     /// A pooled upstream for `key` that can take a request now.
@@ -1028,6 +1041,10 @@ mod tests {
         assert!(exchange.duration_ms.is_some() && exchange.error.is_none());
         assert!(exchange.request_headers.contains(&("x-sluice".to_string(), "yes".to_string())), "headers as sent upstream, after rewrites: {:?}", exchange.request_headers);
         assert!(!exchange.response_headers.is_empty());
+        let delivered = exchange.response_body.snapshot();
+        assert_eq!(delivered.bytes, b"Sluice yes /hello", "the preview is the body as the client received it, after rewrites");
+        assert_eq!(delivered.total, 17);
+        assert!(!delivered.truncated() && exchange.request_body.snapshot().bytes.is_empty());
         assert_eq!(crate::conns::http(u64::MAX), None);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -18,8 +18,8 @@
 //!   POST /v1/dns/flush                      empty the DNS cache
 //!   GET  /v1/connections                    recent routing decisions, newest last
 //!   GET  /v1/connections/active             open TCP connections and UDP flows, oldest first
-//!   GET  /v1/connections/<id>/http          method, URL, request and response headers of a decrypted or plain
-//!                                           HTTP request (needs the API token: headers carry cookies and tokens)
+//!   GET  /v1/connections/<id>/http          method, URL, headers and the first 32 KiB of each body of a decrypted
+//!                                           or plain HTTP request (needs the API token: they carry cookies and tokens)
 //!   DELETE /v1/connections/<id>             close one open connection
 //!   DELETE /v1/connections                  close every open connection
 //!   GET  /v1/stats                          per-policy/per-node totals and the last 10 min of rates
@@ -641,11 +641,43 @@ fn http_exchange_json(e: &crate::conns::HttpExchange) -> String {
     let pairs = |headers: &[(String, String)]| headers.iter()
         .map(|(name, value)| format!("[{},{}]", json_str(name), json_str(value))).collect::<Vec<_>>().join(",");
     format!(
-        "{{\"method\":{},\"url\":{},\"request_headers\":[{}],\"status\":{},\"response_headers\":[{}],\"duration_ms\":{},\"error\":{}}}",
+        "{{\"method\":{},\"url\":{},\"request_headers\":[{}],\"status\":{},\"response_headers\":[{}],\"duration_ms\":{},\"error\":{},\"request_body\":{},\"response_body\":{}}}",
         json_str(&e.method), json_str(&e.url), pairs(&e.request_headers),
         e.status.map_or("null".to_string(), |s| s.to_string()), pairs(&e.response_headers),
         e.duration_ms.map_or("null".to_string(), |d| d.to_string()), json_opt(e.error.as_deref()),
+        body_preview_json(&e.request_body.snapshot(), &e.request_headers),
+        body_preview_json(&e.response_body.snapshot(), &e.response_headers),
     )
+}
+
+/// Most a decompressed preview may grow to.
+const MAX_DECODED_PREVIEW: usize = 256 * 1024;
+
+/// A body preview for the inspector: `size` bytes passed in total, of which the first
+/// part is given in `base64`. gzip and deflate previews are decompressed as far as the
+/// captured bytes allow (`decoded` true); other encodings are returned as they were sent,
+/// named in `encoding`. `truncated` says the body is longer than what is given.
+fn body_preview_json(preview: &crate::conns::BodyPreview, headers: &[(String, String)]) -> String {
+    use base64::Engine;
+    use std::io::Read;
+    let encoding = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("content-encoding"))
+        .map(|(_, value)| value.trim().to_ascii_lowercase()).filter(|value| !value.is_empty() && value != "identity");
+    let inflate = |reader: &mut dyn Read| {
+        let mut out = Vec::new();
+        // A cut-off stream ends in an error; what was decoded before it is still shown.
+        let _ = reader.take(MAX_DECODED_PREVIEW as u64).read_to_end(&mut out);
+        out
+    };
+    let (bytes, decoded) = match encoding.as_deref() {
+        Some("gzip" | "x-gzip") => (inflate(&mut flate2::read::MultiGzDecoder::new(&preview.bytes[..])), true),
+        Some("deflate") => (inflate(&mut flate2::read::ZlibDecoder::new(&preview.bytes[..])), true),
+        _ => (preview.bytes.clone(), false),
+    };
+    // A compressed preview that yields nothing is more useful shown as it was sent.
+    let (bytes, decoded) = if decoded && bytes.is_empty() && !preview.bytes.is_empty() { (preview.bytes.clone(), false) } else { (bytes, decoded) };
+    format!("{{\"size\":{},\"truncated\":{},\"encoding\":{},\"decoded\":{},\"base64\":\"{}\"}}",
+            preview.total, preview.truncated(), json_opt(encoding.as_deref()), decoded,
+            base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
 fn recent_connections_json() -> String {
@@ -837,6 +869,42 @@ mod tests {
         assert_eq!(reloader.handle.current().groups()[0].selected, "HK Node");
     }
 
+    #[test]
+    fn body_previews_are_decompressed_when_possible_and_say_what_they_are() {
+        use base64::Engine;
+        use std::io::Write;
+        let text = |json: &str| {
+            let value: serde_json::Value = serde_json::from_str(json).unwrap();
+            let bytes = base64::engine::general_purpose::STANDARD.decode(value["base64"].as_str().unwrap()).unwrap();
+            (value.clone(), bytes)
+        };
+        let plain = crate::conns::BodyPreview { bytes: b"{\"ok\":true}".to_vec(), total: 11 };
+        let (value, bytes) = text(&body_preview_json(&plain, &[("content-type".into(), "application/json".into())]));
+        assert_eq!(bytes, b"{\"ok\":true}");
+        assert_eq!((value["size"].as_u64(), value["truncated"].as_bool(), value["decoded"].as_bool()), (Some(11), Some(false), Some(false)));
+        assert!(value["encoding"].is_null());
+
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        // Varied enough that half of the compressed stream still holds whole blocks.
+        let original = (0..6000).map(|i| format!("你好 {}", i * 7919 % 10007)).collect::<Vec<_>>().join(",");
+        encoder.write_all(original.as_bytes()).unwrap();
+        let gz = encoder.finish().unwrap();
+        let headers = [("Content-Encoding".to_string(), "gzip".to_string())];
+        let whole = crate::conns::BodyPreview { total: gz.len() as u64, bytes: gz.clone() };
+        let (value, bytes) = text(&body_preview_json(&whole, &headers));
+        assert_eq!(String::from_utf8(bytes).unwrap(), original);
+        assert_eq!((value["decoded"].as_bool(), value["encoding"].as_str()), (Some(true), Some("gzip")));
+        // Cut off mid-stream: what decodes is shown and the preview is marked as partial.
+        let cut = crate::conns::BodyPreview { total: gz.len() as u64, bytes: gz[..gz.len() / 2].to_vec() };
+        let (value, bytes) = text(&body_preview_json(&cut, &headers));
+        assert!(!bytes.is_empty() && bytes.len() < original.len() && original.as_bytes().starts_with(&bytes));
+        assert_eq!(value["truncated"].as_bool(), Some(true));
+        // An encoding the core does not decode is passed through and named.
+        let br = crate::conns::BodyPreview { bytes: vec![0x1b, 0x02, 0x00], total: 3 };
+        let (value, bytes) = text(&body_preview_json(&br, &[("content-encoding".into(), "br".into())]));
+        assert_eq!((bytes, value["decoded"].as_bool(), value["encoding"].as_str()), (vec![0x1b, 0x02, 0x00], Some(false), Some("br")));
+    }
+
     /// Decrypted headers hold cookies and tokens, so this one GET needs the API token.
     #[tokio::test]
     async fn http_details_need_the_token_and_report_headers_in_order() {
@@ -847,7 +915,7 @@ mod tests {
             method: "POST".into(), url: "https://api.example.com/v1/items?x=1".into(),
             request_headers: vec![("authorization".into(), "Bearer \"quoted\"".into()), ("accept".into(), "*/*".into())],
             status: Some(201), response_headers: vec![("content-type".into(), "application/json".into())],
-            duration_ms: Some(42), error: None,
+            duration_ms: Some(42), error: None, ..Default::default()
         });
         for (path, token, expected) in [
             (format!("/v1/connections/{id}/http"), None, "401 Unauthorized"),

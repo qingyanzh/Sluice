@@ -16,10 +16,66 @@ struct HTTPExchange: Decodable, Equatable {
     let responseHeaders: [Header]
     let durationMs: Int?
     let error: String?
+    /// The start of each body, when the core kept one (cores before body previews send none).
+    var requestBody: Body?
+    var responseBody: Body?
+
+    /// The first part of a body as it passed through the core.
+    struct Body: Decodable, Equatable {
+        /// Bytes that passed in total.
+        let size: Int
+        /// Whether the body is longer than `data`.
+        let truncated: Bool
+        /// Content-Encoding, when the body was compressed.
+        let encoding: String?
+        /// Whether `data` is the decompressed content rather than the bytes on the wire.
+        let decoded: Bool
+        let data: Data
+
+        enum CodingKeys: String, CodingKey { case size, truncated, encoding, decoded, base64 }
+        init(size: Int, truncated: Bool = false, encoding: String? = nil, decoded: Bool = false, data: Data) {
+            self.size = size; self.truncated = truncated; self.encoding = encoding; self.decoded = decoded; self.data = data
+        }
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            size = try fields.decode(Int.self, forKey: .size)
+            truncated = try fields.decode(Bool.self, forKey: .truncated)
+            encoding = try fields.decodeIfPresent(String.self, forKey: .encoding)
+            decoded = try fields.decodeIfPresent(Bool.self, forKey: .decoded) ?? false
+            data = Data(base64Encoded: try fields.decode(String.self, forKey: .base64)) ?? Data()
+        }
+
+        var isEmpty: Bool { size == 0 }
+        /// Still compressed in a way the core does not decode (br, zstd): not readable as text.
+        var isOpaque: Bool { encoding != nil && !decoded }
+        /// The body as text, when it is text. A preview cut inside a multi-byte character
+        /// loses that last character rather than the whole text.
+        var text: String? {
+            guard !isOpaque, !data.isEmpty else { return nil }
+            for drop in 0...3 where data.count > drop {
+                if let text = String(data: data.dropLast(drop), encoding: .utf8) {
+                    return text.unicodeScalars.contains { $0.value < 9 || ($0.value > 13 && $0.value < 32) } ? nil : text
+                }
+                if !truncated { break }
+            }
+            return nil
+        }
+        /// Text for display: complete JSON is indented, everything else is shown as it is.
+        var displayText: String? {
+            guard let text else { return nil }
+            guard !truncated, let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
+                  JSONSerialization.isValidJSONObject(object),
+                  let pretty = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) else { return text }
+            return String(data: pretty, encoding: .utf8) ?? text
+        }
+        /// The exact bytes that were sent, when the preview holds all of them.
+        var wireData: Data? { truncated || decoded ? nil : data }
+    }
 
     enum CodingKeys: String, CodingKey {
         case method, url, status, error
         case requestHeaders = "request_headers", responseHeaders = "response_headers", durationMs = "duration_ms"
+        case requestBody = "request_body", responseBody = "response_body"
     }
 
     init(method: String, url: String, requestHeaders: [(String, String)], status: Int? = nil,
@@ -38,10 +94,28 @@ struct HTTPExchange: Decodable, Equatable {
                   requestHeaders: try pairs(.requestHeaders), status: try fields.decodeIfPresent(Int.self, forKey: .status),
                   responseHeaders: try pairs(.responseHeaders), durationMs: try fields.decodeIfPresent(Int.self, forKey: .durationMs),
                   error: try fields.decodeIfPresent(String.self, forKey: .error))
+        requestBody = try fields.decodeIfPresent(Body.self, forKey: .requestBody)
+        responseBody = try fields.decodeIfPresent(Body.self, forKey: .responseBody)
     }
 
-    /// Bodies are not captured, so only requests that normally have none can be sent again faithfully.
-    var canReplay: Bool { ["GET", "HEAD", "OPTIONS"].contains(method.uppercased()) }
+    /// The request body to send again: none for a request without one, otherwise the exact
+    /// bytes when the preview holds the whole body.
+    private var replayBody: Data?? {
+        guard let body = requestBody, !body.isEmpty else {
+            // No preview at all (an older core) is only safe for methods that carry no body.
+            return requestBody != nil || ["GET", "HEAD", "OPTIONS"].contains(method.uppercased()) ? .some(nil) : nil
+        }
+        return body.wireData.map { .some($0) }
+    }
+    /// Whether the request can be sent again exactly as it was.
+    var canReplay: Bool { replayBody != nil }
+    var replayData: Data? { replayBody ?? nil }
+    /// Why it cannot, for the button's help.
+    var replayObstacle: String? {
+        guard !canReplay else { return nil }
+        guard let body = requestBody else { return "这个内核没有记录请求正文，只能重放 GET、HEAD、OPTIONS" }
+        return body.truncated ? "请求正文超过 32 KB，只记录了开头，无法原样重放" : "请求正文经过压缩，无法原样重放"
+    }
 
     /// Headers a client sets for itself; repeating them in cURL or a replay would be wrong or refused.
     private static let managed: Set<String> = ["host", "content-length", "connection", "proxy-connection", "transfer-encoding", "accept-encoding"]
@@ -59,7 +133,15 @@ struct HTTPExchange: Decodable, Equatable {
         parts.append(quote(url))
         for header in portableRequestHeaders { parts.append("-H \(quote("\(header.name): \(header.value)"))") }
         if requestHeaders.contains(where: { $0.name.lowercased() == "accept-encoding" }) { parts.append("--compressed") }
-        if !canReplay { parts.append("--data-binary @-  # 请求正文未被记录，请自行提供") }
+        if let body = requestBody, !body.isEmpty {
+            if let data = body.wireData, let text = String(data: data, encoding: .utf8), body.text != nil {
+                parts.append("--data-raw \(quote(text))")
+            } else {
+                parts.append("--data-binary @-  # 请求正文\(body.truncated ? "只记录了开头" : "不是文本")，请自行提供")
+            }
+        } else if requestBody == nil, !canReplay {
+            parts.append("--data-binary @-  # 请求正文未被记录，请自行提供")
+        }
         return parts.joined(separator: " \\\n  ")
     }
 
@@ -85,7 +167,7 @@ extension Core {
     /// Sends a captured request again through Sluice's own HTTP listener, so it is routed,
     /// decrypted and listed like the original. Returns a one-line result to show.
     func replay(_ exchange: HTTPExchange) async -> String {
-        guard exchange.canReplay else { return "只能重放没有正文的请求（GET、HEAD、OPTIONS）" }
+        guard exchange.canReplay else { return exchange.replayObstacle ?? "无法重放这个请求" }
         guard state == .running, let listen = summary.httpListen,
               let port = listen.split(separator: ":").last.flatMap({ Int($0) }), let url = URL(string: exchange.url) else {
             return "需要内核运行并开启 HTTP 监听"
@@ -101,6 +183,7 @@ extension Core {
         defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url)
         request.httpMethod = exchange.method.uppercased()
+        request.httpBody = exchange.replayData
         for header in exchange.portableRequestHeaders { request.addValue(header.value, forHTTPHeaderField: header.name) }
         let started = Date()
         do {
@@ -124,6 +207,8 @@ struct HTTPExchangeSection: View {
     @State private var failure: String?
     @State private var showRequest = true
     @State private var showResponse = false
+    @State private var showRequestBody = false
+    @State private var showResponseBody = true
     @State private var replayResult: String?
     @State private var replaying = false
 
@@ -151,12 +236,14 @@ struct HTTPExchangeSection: View {
                             Task { replayResult = await core.replay(exchange); replaying = false }
                         } label: { Label(replaying ? "重放中…" : "重放", systemImage: "arrow.clockwise") }
                             .disabled(replaying || !exchange.canReplay || core.state != .running)
-                            .help(exchange.canReplay ? "通过 Sluice 再发送一次这个请求，结果会出现在请求列表里" : "请求正文未被记录，只能重放 GET、HEAD、OPTIONS")
+                            .help(exchange.replayObstacle ?? "通过 Sluice 再发送一次这个请求，结果会出现在请求列表里")
                     }
                     .buttonStyle(.bordered).controlSize(.small)
                     if let replayResult { Text(replayResult).font(DS.caption).foregroundStyle(DS.ink2).textSelection(.enabled) }
                     headers("请求头", exchange.requestHeaders, open: $showRequest)
                     headers("响应头", exchange.responseHeaders, open: $showResponse)
+                    if let body = exchange.requestBody, !body.isEmpty { bodyView("请求正文", body, open: $showRequestBody) }
+                    if let body = exchange.responseBody, !body.isEmpty { bodyView("响应正文", body, open: $showResponseBody) }
                 } else if let failure {
                     if let url { Text(url).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled) }
                     Text(failure).font(DS.caption).foregroundStyle(DS.ink3)
@@ -179,6 +266,30 @@ struct HTTPExchangeSection: View {
     private func tone(_ exchange: HTTPExchange) -> Color {
         guard let status = exchange.status else { return exchange.error == nil ? .secondary : DS.fail }
         return status >= 500 ? DS.fail : status >= 400 ? DS.warn : DS.ok
+    }
+
+    private func bodyView(_ title: String, _ body: HTTPExchange.Body, open: Binding<Bool>) -> some View {
+        DisclosureGroup(isExpanded: open) {
+            VStack(alignment: .leading, spacing: 6) {
+                if let text = body.displayText {
+                    ScrollView([.vertical, .horizontal]) {
+                        Text(text).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                    }
+                    .frame(maxHeight: 240)
+                    .background(DS.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.5))
+                    Button("复制正文") { copyText(text) }.buttonStyle(.link).font(DS.caption)
+                } else {
+                    Text(body.isOpaque ? "以 \(body.encoding ?? "") 压缩，内核不解码这种格式" : "不是文本内容，无法显示")
+                        .font(DS.caption).foregroundStyle(DS.ink3)
+                }
+                if body.truncated { Text("正文共 \(formatBytes(Double(body.size)))，只记录了开头 32 KB").font(DS.caption).foregroundStyle(DS.ink3) }
+            }
+            .padding(.top, 6).frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Text("\(title) · \(formatBytes(Double(body.size)))").font(DS.smallStrong).foregroundStyle(DS.ink2)
+        }
     }
 
     private func headers(_ title: String, _ list: [HTTPExchange.Header], open: Binding<Bool>) -> some View {

@@ -26,7 +26,7 @@
 - `Views.swift`：`Pane` 侧栏枚举、`Sidebar`、`MainView`。各页面分在 `ActivityView`、`RequestsView`、`PolicyBrowserView`、`Subscriptions`、`NodeBrowser`、`RuleView`、`LogsView`、`DNSView`、`ConfigView`、`SettingsViews` 等文件。
 - `CommandPalette.swift`：命令面板（⌘K）。`CommandPaletteModel` 是纯逻辑（按当前状态列出命令、按关键词过滤），有单元测试；新增全局操作时在这里加一条命令。
 - `RequestActions.swift`：请求的共用部分。`RequestFacts` 统一最近请求、活动连接和面板行的数据；`RequestMenu` 把菜单生成为数据（`RequestMenuEntry`），右键菜单和详情栏 `RequestInspector` 都从它渲染；`RequestRules` 负责“从请求新建规则”的文本改动。三处请求列表新增操作时只改这里。
-- `HTTPExchange.swift`：请求的 HTTP 详情（方法、URL、请求头与响应头）、cURL 导出和重放，数据来自内核 `src/conns.rs` 的 `HttpExchange`（MITM 转发时在 `src/mitm.rs` 记录，只保留头，不保留正文）。
+- `HTTPExchange.swift`：请求的 HTTP 详情（方法、URL、请求头与响应头）、cURL 导出和重放，数据来自内核 `src/conns.rs` 的 `HttpExchange`（MITM 转发时在 `src/mitm.rs` 记录：头完整保留，正文边转发边抄下开头 32 KB，不缓存）。
 - `Components.swift`：通用控件（状态点、按钮样式、`PaneHeader`、卡片、数字格式化、`ResizablePane`）。`Sheets.swift` 是表单公共部件，`DesignSystem.swift` 里的 `DS` 是布局、颜色和字体令牌（规范见 `docs/design-language.md`）。
 - `API.swift` / `LiveAPI.swift`：控制 API 客户端与 SSE 事件流。`License.swift` 是许可证校验，`Updater.swift` 是 Sparkle 更新。
 

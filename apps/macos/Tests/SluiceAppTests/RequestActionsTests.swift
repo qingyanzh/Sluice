@@ -116,11 +116,47 @@ final class HTTPExchangeTests: XCTestCase {
         """)
         XCTAssertTrue(get.canReplay)
         let post = HTTPExchange(method: "post", url: "https://example.com/", requestHeaders: [("content-length", "12"), ("content-type", "application/json")])
-        XCTAssertFalse(post.canReplay, "the body was not captured, so a POST cannot be sent again faithfully")
+        XCTAssertFalse(post.canReplay, "a core that kept no body cannot send a POST again faithfully")
+        XCTAssertNotNil(post.replayObstacle)
         XCTAssertTrue(post.curlCommand.hasPrefix("curl \\\n  -X POST \\\n  'https://example.com/' \\\n  -H 'content-type: application/json'"))
         XCTAssertTrue(post.curlCommand.contains("--data-binary @-"))
         XCTAssertEqual(HTTPExchange(method: "HEAD", url: "http://e.test/", requestHeaders: []).curlCommand, "curl \\\n  --head \\\n  'http://e.test/'")
         XCTAssertEqual(post.statusText, "等待响应")
+    }
+
+    func testBodiesDecodeShowAsTextAndDecideWhatCanBeReplayed() throws {
+        let payload = Data(#"{"b":[1,2],"a":"你好"}"#.utf8)
+        let json = """
+        {"method":"POST","url":"https://api.example.com/items","request_headers":[["content-type","application/json"]],"status":200,"response_headers":[["content-encoding","br"]],"duration_ms":12,"error":null,
+         "request_body":{"size":\(payload.count),"truncated":false,"encoding":null,"decoded":false,"base64":"\(payload.base64EncodedString())"},
+         "response_body":{"size":900,"truncated":false,"encoding":"br","decoded":false,"base64":"GwIA"}}
+        """
+        let exchange = try JSONDecoder().decode(HTTPExchange.self, from: Data(json.utf8))
+        let request = try XCTUnwrap(exchange.requestBody)
+        XCTAssertEqual(request.displayText, "{\n  \"a\" : \"你好\",\n  \"b\" : [\n    1,\n    2\n  ]\n}", "complete JSON is indented")
+        XCTAssertTrue(exchange.canReplay, "the whole body was kept, so the POST can be sent again")
+        XCTAssertEqual(exchange.replayData, payload)
+        XCTAssertTrue(exchange.curlCommand.contains(#"--data-raw '{"b":[1,2],"a":"你好"}'"#), exchange.curlCommand)
+        let response = try XCTUnwrap(exchange.responseBody)
+        XCTAssertTrue(response.isOpaque)
+        XCTAssertNil(response.text, "a body the core could not decompress is not shown as text")
+
+        // A preview cut inside a multi-byte character still reads; binary never does.
+        let cut = HTTPExchange.Body(size: 40_000, truncated: true, data: Data("好的".utf8).dropLast(1))
+        XCTAssertEqual(cut.text, "好")
+        XCTAssertEqual(cut.displayText, "好")
+        XCTAssertNil(cut.wireData)
+        XCTAssertNil(HTTPExchange.Body(size: 4, data: Data([0, 1, 2, 255])).text)
+
+        var long = HTTPExchange(method: "PUT", url: "https://e.test/", requestHeaders: [])
+        long.requestBody = cut
+        XCTAssertFalse(long.canReplay)
+        XCTAssertEqual(long.replayObstacle, "请求正文超过 32 KB，只记录了开头，无法原样重放")
+        XCTAssertTrue(long.curlCommand.contains("只记录了开头"))
+        var empty = HTTPExchange(method: "DELETE", url: "https://e.test/1", requestHeaders: [])
+        empty.requestBody = HTTPExchange.Body(size: 0, data: Data())
+        XCTAssertTrue(empty.canReplay, "a request the core saw to have no body can be replayed whatever its method")
+        XCTAssertNil(empty.replayData)
     }
 
     func testRecentRequestsCarryTheirURLAndWhetherHTTPDetailsExist() throws {
