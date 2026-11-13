@@ -25,7 +25,7 @@ struct NativeLogTable: NSViewRepresentable {
         table.allowsMultipleSelection = true
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.autoresizingMask = [.width]
-        for (name, width) in [("time", CGFloat(70)), ("level", 64), ("message", 300)] {
+        for (name, width) in [("time", CGFloat(72)), ("level", 58), ("message", 300)] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(name))
             column.title = name == "time" ? "时间" : name == "level" ? "级别" : "内容"
             column.width = width
@@ -59,20 +59,34 @@ struct NativeLogTable: NSViewRepresentable {
             guard lines.indices.contains(row), let column = tableColumn else { return nil }
             let cell = (tableView.makeView(withIdentifier: column.identifier, owner: nil) as? NSTableCellView) ?? makeCell(column.identifier)
             let line = lines[row]
-            let text: String
-            switch column.identifier.rawValue {
-            case "time": text = line.time
-            case "level": text = line.level
-            default: text = line.message.replacingOccurrences(of: "\n", with: "  ")
-            }
-            cell.textField?.stringValue = text
-            let severity = LogSeverity(level: line.level)
-            cell.textField?.textColor = column.identifier.rawValue == "time" ? .secondaryLabelColor :
-                column.identifier.rawValue == "level" ? (severity.tint ?? .secondaryLabelColor) : .labelColor
-            cell.textField?.font = .monospacedSystemFont(ofSize: 12, weight: column.identifier.rawValue == "level" && severity != .normal ? .semibold : .regular)
+            let level = LogLevel(line.level)
             cell.wantsLayer = true
-            cell.layer?.cornerRadius = 5
-            cell.layer?.backgroundColor = column.identifier.rawValue == "level" ? severity.tint?.withAlphaComponent(0.12).cgColor : nil
+            cell.layer?.cornerRadius = 6
+            cell.layer?.backgroundColor = nil
+            switch column.identifier.rawValue {
+            case "time":
+                cell.textField?.attributedStringValue = NSAttributedString(string: line.time, attributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor(DS.ink3)])
+                cell.textField?.alignment = .left
+            case "level":
+                // Only levels that ask for attention get a pill; information stays plain text.
+                let quiet = level == .info || level == .debug
+                cell.textField?.attributedStringValue = NSAttributedString(string: level.label, attributes: [
+                    .font: NSFont.systemFont(ofSize: 11.5, weight: quiet ? .regular : .semibold),
+                    .foregroundColor: NSColor(quiet ? DS.ink3 : level.color)])
+                cell.textField?.alignment = .center
+                cell.layer?.backgroundColor = quiet ? nil : NSColor(level.color).withAlphaComponent(0.12).cgColor
+            default:
+                if let routing = RoutingLog(line.message) {
+                    cell.textField?.attributedStringValue = routing.attributed()
+                } else {
+                    let text = line.message.replacingOccurrences(of: "\n", with: "  ")
+                    let color: Color = level == .error ? DS.fail : level == .debug ? DS.ink2 : DS.ink
+                    cell.textField?.attributedStringValue = NSAttributedString(string: text, attributes: [
+                        .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor(color)])
+                }
+                cell.textField?.alignment = .left
+            }
             cell.toolTip = line.message
             return cell
         }
@@ -92,8 +106,10 @@ struct NativeLogTable: NSViewRepresentable {
             field.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(field)
             cell.textField = field
+            // The level pill keeps a little air around it inside the row.
+            let pill = identifier.rawValue == "level"
             NSLayoutConstraint.activate([
-                field.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8),
+                field.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: pill ? 4 : 8),
                 field.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
                 field.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             ])

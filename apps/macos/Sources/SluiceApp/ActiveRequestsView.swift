@@ -247,8 +247,15 @@ struct ActiveConnectionRow: View {
                 OutboundTag(name: connection.outbound).frame(maxWidth: 140, alignment: .trailing)
                     .help(connection.outbound)
             }
-            Text(connection.network.uppercased())
-            .font(DS.small).foregroundStyle(DS.ink2)
+            HStack(spacing: 8) {
+                ProtocolBadge(text: connection.network)
+                RuleCell(type: connection.rule.split(separator: ",", maxSplits: 1).first.map(String.init) ?? connection.rule,
+                         value: connection.rule.split(separator: ",", maxSplits: 1).dropFirst().first.map(String.init) ?? "")
+                    .font(DS.caption).foregroundStyle(DS.ink3)
+                if let process = connection.process {
+                    Text("· " + AppNames.display(process)).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -777,7 +777,7 @@ impl Config {
                 "Rule" => cfg.rules.push(Rule::parse(line).with_context(ctx)?),
                 "MITM" => {
                     let (k, v) = split_kv(line).with_context(ctx)?;
-                    if !matches!(k, "hostname" | "ca-p12" | "ca-passphrase" | "ca-cert" | "ca-key" | "skip-server-cert-verify" | "h2") {
+                    if !matches!(k, "hostname" | "ca-p12" | "ca-passphrase" | "ca-cert" | "ca-key" | "skip-server-cert-verify" | "h2" | "enable" | "http-capture") {
                         bail!("line {}: unsupported [MITM] option {k:?}", i + 1);
                     }
                     cfg.mitm.set(k, v);
@@ -798,6 +798,16 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mitm_switches_parse_and_default_to_decrypting_without_capture() {
+        let cfg = Config::parse("[MITM]\nhostname = a.test\n").unwrap();
+        assert!(!cfg.mitm.disabled && !cfg.mitm.http_capture);
+        let cfg = Config::parse("[MITM]\nhostname = a.test\nenable = false\nhttp-capture = true\n").unwrap();
+        assert!(cfg.mitm.disabled && cfg.mitm.http_capture);
+        assert!(crate::mitm::Mitm::new(&cfg.mitm).unwrap().is_none(), "a disabled MITM decrypts nothing and needs no CA");
+        assert_eq!(cfg.mitm.hostnames, ["a.test"], "the host list is kept");
+    }
 
     #[test]
     fn smart_and_subnet_round_trip_order_case_and_validation() {

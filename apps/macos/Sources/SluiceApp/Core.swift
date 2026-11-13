@@ -48,6 +48,28 @@ struct LogLine: Identifiable, Equatable {
     let message: String
 }
 
+/// One step the core noted while handling a connection; `text` words it for people.
+struct ConnectionNote: Decodable, Equatable, Hashable {
+    let kind: String
+    var node: String?
+    var ms: Int?
+    var detail: String?
+
+    var text: String {
+        let node = node.map(subscriptionNodeLabel) ?? ""
+        switch kind {
+        case "rule": return L("命中规则 \(detail ?? "")，交给 \(node)")
+        case "connected": return L("经 \(node) 建立连接，用时 \(ms ?? 0) ms")
+        case "failed": return L("经 \(node) 连接失败（\(ms ?? 0) ms）：\(detail ?? "")")
+        case "timeout": return L("经 \(node) 连接超时（\(ms ?? 0) ms）")
+        case "retry": return L("改用 \(node) 重试")
+        case "rejected": return L("按策略拒绝，未建立连接")
+        default: return [kind, node, detail ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+    }
+    var tone: String { ["failed", "timeout", "rejected"].contains(kind) ? "fail" : kind == "retry" ? "warn" : "ok" }
+}
+
 struct Connection: Decodable, Identifiable, Equatable {
     let id: Int
     let time: String
@@ -64,9 +86,27 @@ struct Connection: Decodable, Identifiable, Equatable {
     var url: String? = nil
     /// Whether the core kept this request's HTTP details (method, headers, status).
     var hasHTTP = false
+    /// Unix ms when it opened and, once it has, when it closed or failed.
+    var startMs: Int64 = 0
+    var endMs: Int64? = nil
+    var pid: Int? = nil
+    /// Full executable path of the client; the icon and app name come from it.
+    var processPath: String? = nil
+    /// Where it went: the node's server for a proxy, the target for DIRECT, with GeoIP data.
+    var remote: String? = nil
+    var country: String? = nil
+    var asn: Int? = nil
+    /// Highest one-second rates, bytes per second.
+    var peakUp: UInt64 = 0
+    var peakDown: UInt64 = 0
+    /// Rule matching (with DNS for IP rules) and opening the outbound, in milliseconds.
+    var ruleMs: Int? = nil
+    var connectMs: Int? = nil
+    var notes: [ConnectionNote] = []
 
     enum CodingKeys: String, CodingKey {
-        case id, network, target, src, policy, rule, outbound, process, up, down, url, http
+        case id, network, target, src, policy, rule, outbound, process, up, down, url, http, pid, remote, country, asn, notes, ownRequest = "internal"
+        case endMs = "end_ms", processPath = "process_path", peakUp = "peak_up", peakDown = "peak_down", ruleMs = "rule_ms", connectMs = "connect_ms"
         case timeMs = "time_ms"
     }
 
@@ -96,6 +136,7 @@ extension Connection {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         id = try fields.decode(Int.self, forKey: .id)
         let timeMs = try fields.decode(Int64.self, forKey: .timeMs)
+        startMs = timeMs
         time = Self.clock.string(from: Date(timeIntervalSince1970: Double(timeMs) / 1000))
         proto = try fields.decode(String.self, forKey: .network).uppercased()
         target = try fields.decode(String.self, forKey: .target)
@@ -103,7 +144,19 @@ extension Connection {
         policy = try fields.decode(String.self, forKey: .policy)
         rule = try fields.decode(String.self, forKey: .rule)
         outbound = try fields.decode(String.self, forKey: .outbound)
-        process = try fields.decodeIfPresent(String.self, forKey: .process)
+        processPath = try fields.decodeIfPresent(String.self, forKey: .processPath)
+        let ownRequest = try fields.decodeIfPresent(Bool.self, forKey: .ownRequest) ?? false
+        process = AppNames.client(name: try fields.decodeIfPresent(String.self, forKey: .process), path: processPath, ownRequest: ownRequest)
+        pid = try fields.decodeIfPresent(Int.self, forKey: .pid)
+        endMs = try fields.decodeIfPresent(Int64.self, forKey: .endMs)
+        remote = try fields.decodeIfPresent(String.self, forKey: .remote)
+        country = try fields.decodeIfPresent(String.self, forKey: .country)
+        asn = try fields.decodeIfPresent(Int.self, forKey: .asn)
+        peakUp = try fields.decodeIfPresent(UInt64.self, forKey: .peakUp) ?? 0
+        peakDown = try fields.decodeIfPresent(UInt64.self, forKey: .peakDown) ?? 0
+        ruleMs = try fields.decodeIfPresent(Int.self, forKey: .ruleMs)
+        connectMs = try fields.decodeIfPresent(Int.self, forKey: .connectMs)
+        notes = try fields.decodeIfPresent([ConnectionNote].self, forKey: .notes) ?? []
         up = try fields.decodeIfPresent(UInt64.self, forKey: .up)
         down = try fields.decodeIfPresent(UInt64.self, forKey: .down)
         url = try fields.decodeIfPresent(String.self, forKey: .url)

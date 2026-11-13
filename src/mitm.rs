@@ -64,6 +64,12 @@ pub struct MitmConfig {
     pub skip_server_cert_verify: bool,
     /// Offer HTTP/2 to decrypted clients.
     pub h2: bool,
+    /// `enable = false` keeps the host list but decrypts nothing. Stored inverted so
+    /// `Default` (and every config without the key) leaves MITM on.
+    pub disabled: bool,
+    /// `http-capture = true`: plain HTTP requests go through the HTTP engine, so their
+    /// headers and bodies are recorded even without rewrites or decryption.
+    pub http_capture: bool,
 }
 
 impl MitmConfig {
@@ -77,6 +83,8 @@ impl MitmConfig {
             "ca-key" => self.ca_key = Some(v.to_string()),
             "skip-server-cert-verify" => self.skip_server_cert_verify = flag(),
             "h2" => self.h2 = flag(),
+            "enable" => self.disabled = !flag(),
+            "http-capture" => self.http_capture = flag(),
             _ => {}
         }
     }
@@ -281,7 +289,7 @@ pub struct Mitm {
 impl Mitm {
     /// `None` when no hostnames are listed.
     pub fn new(cfg: &MitmConfig) -> Result<Option<Self>> {
-        if cfg.hostnames.is_empty() {
+        if cfg.hostnames.is_empty() || cfg.disabled {
             return Ok(None);
         }
         Ok(Some(Self::with_ca(cfg, Ca::load(cfg)?)?))
@@ -384,7 +392,7 @@ pub fn intercept_for(router: &Router, target: &Target) -> Option<Intercept> {
     if router.mitm().is_some_and(|m| m.matches(&target.host_str(), target.port)) {
         return Some(Intercept::Tls);
     }
-    (target.port == 80 && !router.rewrites().is_empty()).then_some(Intercept::PlainHttp)
+    (target.port == 80 && (!router.rewrites().is_empty() || router.http_capture())).then_some(Intercept::PlainHttp)
 }
 
 /// Decrypts a client's TLS to `target` and serves its HTTP requests.

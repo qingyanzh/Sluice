@@ -12,6 +12,63 @@ const KEEP: usize = 500;
 pub struct Traffic {
     pub up: Arc<AtomicU64>,
     pub down: Arc<AtomicU64>,
+    /// Unix ms when the connection closed or failed; 0 while it is open.
+    pub ended_ms: AtomicU64,
+    /// Highest one-second rates seen, in bytes per second.
+    pub peak_up: AtomicU64,
+    pub peak_down: AtomicU64,
+}
+
+impl Traffic {
+    pub fn end(&self) {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let _ = self.ended_ms.compare_exchange(0, now.max(1), Ordering::Relaxed, Ordering::Relaxed);
+    }
+}
+
+/// Who opened a connection, beyond the process name rules match.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Client {
+    pub pid: Option<i32>,
+    /// Full executable path; the app takes the icon and bundle name from it.
+    pub path: Option<String>,
+    /// Sluice's own request (subscription, rule set, probe), with no client at all.
+    pub internal: bool,
+}
+
+/// How long each step before the first byte took.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Timing {
+    /// Matching the rules, DNS lookups for IP rules included.
+    pub rule_ms: Option<u64>,
+    /// Opening the stream through the chosen outbound, handshakes included.
+    pub connect_ms: Option<u64>,
+}
+
+/// One thing worth telling about how a connection was handled. `kind` is one of
+/// `rule`, `connected`, `failed`, `timeout`, `retry`, `rejected`; the app words it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note {
+    pub kind: &'static str,
+    pub node: Option<String>,
+    pub ms: Option<u64>,
+    pub detail: Option<String>,
+}
+
+impl Note {
+    pub fn new(kind: &'static str) -> Self { Note { kind, node: None, ms: None, detail: None } }
+    pub fn node(mut self, node: &str) -> Self { self.node = Some(node.to_string()); self }
+    pub fn ms(mut self, ms: u64) -> Self { self.ms = Some(ms); self }
+    pub fn detail(mut self, detail: impl Into<String>) -> Self { self.detail = Some(detail.into()); self }
+}
+
+/// Where a connection went: the node's server for a proxy, with what GeoIP knows of it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Remote {
+    /// `host:port` of the proxy server, or the target itself for DIRECT.
+    pub address: Option<String>,
+    pub country: Option<String>,
+    pub asn: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -32,6 +89,10 @@ pub struct ConnRecord {
     /// Whether this was a request decrypted by MITM.
     pub mitm: bool,
     pub traffic: Arc<Traffic>,
+    pub client: Client,
+    pub remote: Remote,
+    pub timing: Timing,
+    pub notes: Vec<Note>,
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);

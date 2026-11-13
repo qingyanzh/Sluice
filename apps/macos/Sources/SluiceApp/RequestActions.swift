@@ -48,7 +48,7 @@ struct RequestFacts: Equatable {
     var applicationName: String { processName.map(AppNames.display) ?? application }
     /// The process name a PROCESS-NAME rule matches: the executable's last path component.
     var processName: String? {
-        guard let name = process?.split(separator: "/").last.map(String.init), !name.isEmpty else { return nil }
+        guard !AppNames.isInternal(process), let name = process?.split(separator: "/").last.map(String.init), !name.isEmpty else { return nil }
         return name
     }
 
@@ -119,6 +119,7 @@ enum RequestIntent: Equatable {
     case filterApplication(String)
     case addRule(type: String, value: String, policy: String)
     case close(UInt64)
+    case decrypt(String)
 }
 
 /// A request's menu as data, so the AppKit context menu, the SwiftUI context menu and the
@@ -143,6 +144,11 @@ enum RequestMenu {
         if !rules.isEmpty {
             out.append(.separator)
             out.append(contentsOf: rules)
+        }
+        // Offered for HTTPS to a named host that is not decrypted yet.
+        if facts.network.uppercased() == "HTTPS" || facts.port == "443", !facts.isIPAddress, facts.httpID == nil {
+            out.append(.separator)
+            out.append(.action("解密此主机的 HTTPS（MITM）", enabled: canEditRules, .decrypt(facts.host)))
         }
         if let id = facts.activeID {
             out.append(.separator)
@@ -229,6 +235,11 @@ extension Core {
         case .copy(let text): copyText(text)
         case .filterHost, .filterApplication: filter(intent)
         case .close(let id): closeConnection(id)
+        case .decrypt(let host):
+            Task {
+                if let error = await updateMitm({ $0.include(host); $0.enabled = true }) { lastActionError = L("没有加入解密列表：\(error)") }
+                else if MitmCertificate.state() != .trusted && !mitmSettings.customCA { lastActionError = L("已加入解密列表。还需要在面板的 MITM 设置里生成并信任证书，解密才会生效") }
+            }
         case .addRule(let type, let value, let policy):
             Task {
                 if let error = await addRequestRule(type: type, value: value, policy: policy) { lastActionError = "新建规则失败：\(error)" }
@@ -288,7 +299,11 @@ struct RequestInspector: View {
                 section("路由", tint: DS.Hue.sapphire.color, icon: "arrow.triangle.branch") {
                     row("出站") { OutboundTag(name: facts.outbound) }
                     row("策略链") { Text(facts.policyChain).textSelection(.enabled) }
-                    row("规则") { Text(facts.rule).font(DS.code).textSelection(.enabled) }
+                    row("规则") {
+                        RuleCell(type: facts.rule.split(separator: ",", maxSplits: 1).first.map(String.init) ?? facts.rule,
+                                 value: facts.rule.split(separator: ",", maxSplits: 1).dropFirst().first.map(String.init) ?? "")
+                            .textSelection(.enabled)
+                    }
                 }
                 if let id = facts.httpID { HTTPExchangeSection(connectionID: id, url: facts.url) }
                 section("流量", tint: DS.Hue.teal.color, icon: "arrow.up.arrow.down") {

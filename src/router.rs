@@ -62,6 +62,7 @@ pub struct Router {
     mode: RwLock<Mode>,
     global_policy: RwLock<Option<String>>,
     mitm: Option<Arc<crate::mitm::Mitm>>,
+    http_capture: bool,
     rewrites: Arc<crate::rewrite::Rewrites>,
 }
 
@@ -178,6 +179,9 @@ pub struct Decision {
     pub(crate) traffic: Arc<crate::conns::Traffic>,
     /// Id of this decision in the recent-connections log; 0 until it is logged.
     pub(crate) record: u64,
+    pub(crate) client: crate::conns::Client,
+    pub(crate) timing: crate::conns::Timing,
+    pub(crate) notes: Vec<crate::conns::Note>,
     path: Vec<String>,
 }
 
@@ -316,6 +320,7 @@ impl Router {
             geoip,
             asn,
             mitm: crate::mitm::Mitm::new(&cfg.mitm)?.map(Arc::new),
+            http_capture: cfg.mitm.http_capture,
             rewrites: Arc::new(cfg.rewrites.clone()),
         };
         router.validate_subnet_paths()?;
@@ -721,12 +726,12 @@ impl Router {
         if !self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.update_network_environment(false).await; }
         match self.mode() {
             Mode::Direct => {
-                return Ok(Decision { rule: "DIRECT-MODE".into(), policy: "DIRECT".into(), outbound: "DIRECT".into(), process: None, traffic: Default::default(), record: 0, path: vec!["DIRECT".into()] })
+                return Ok(Decision { rule: "DIRECT-MODE".into(), policy: "DIRECT".into(), outbound: "DIRECT".into(), process: None, traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(), path: vec!["DIRECT".into()] })
             }
             Mode::Global => {
                 let policy = self.global_policy();
                 let path = self.resolve_path_for(&policy, Some(target))?;
-                return Ok(Decision { rule: "GLOBAL-MODE".into(), outbound: path.last().unwrap().clone(), policy, process: None, traffic: Default::default(), record: 0, path });
+                return Ok(Decision { rule: "GLOBAL-MODE".into(), outbound: path.last().unwrap().clone(), policy, process: None, traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(), path });
             }
             Mode::Rule => {}
         }
@@ -738,18 +743,27 @@ impl Router {
             outbound: path.last().unwrap().clone(),
             path,
             process: ctx.known_process().map(str::to_string),
-            traffic: Default::default(), record: 0,
+            traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(),
         })
     }
 
     pub async fn decide_logged(&self, target: &Target, ctx: &ConnInfo) -> Result<Decision> {
+        let started = std::time::Instant::now();
         let mut d = self.decide_with(target, ctx).await?;
+        d.timing.rule_ms = Some(started.elapsed().as_millis() as u64);
+        d.notes.push(crate::conns::Note::new("rule").node(&d.outbound).detail(d.rule.clone()));
         self.log_decision(target, ctx, &mut d).await;
         Ok(d)
     }
 
     async fn log_decision(&self, target: &Target, ctx: &ConnInfo, d: &mut Decision) {
         d.process = ctx.process().await.map(str::to_string);
+        d.client = crate::conns::Client {
+            pid: ctx.known_owner().map(|o| o.pid).filter(|pid| *pid > 0),
+            path: ctx.known_owner().and_then(|o| o.path.clone()),
+            internal: ctx.is_internal(),
+        };
+        let remote = self.remote_of(&d.outbound, target);
         let proc_note = d.process.as_deref().map_or(String::new(), |p| format!(" ({p})"));
         info!("{} {target}{proc_note} -> {} [{}] via {}", ctx.proto.name(), d.policy, d.rule, d.outbound);
         d.record = crate::conns::record(crate::conns::ConnRecord {
@@ -765,7 +779,27 @@ impl Router {
             url: ctx.url.clone(),
             mitm: ctx.mitm,
             traffic: d.traffic.clone(),
+            client: d.client.clone(),
+            remote,
+            timing: d.timing.clone(),
+            notes: d.notes.clone(),
         });
+    }
+
+    /// Where `outbound` sends a connection to `target`: the node's server, or the target
+    /// itself for DIRECT, with its country and network when it is an address.
+    fn remote_of(&self, outbound: &str, target: &Target) -> crate::conns::Remote {
+        let address = match self.outbounds.get(outbound) {
+            Some(Outbound::Direct) => Some(target.clone()),
+            Some(Outbound::Reject) | None => None,
+            _ => self.proxy_defs.iter().find(|(name, _)| name == outbound).map(|(_, def)| def.endpoint()).filter(|t| t.port != 0),
+        };
+        let ip = address.as_ref().and_then(|t| match &t.host { Host::Ip(ip) => Some(*ip), Host::Domain(_) => None });
+        crate::conns::Remote {
+            address: address.map(|t| t.to_string()),
+            country: ip.and_then(|ip| self.country(ip)),
+            asn: ip.and_then(|ip| self.asn_of(ip)),
+        }
     }
 
     /// The groups followed from `policy` down to `outbound`, `outbound` last. Load-balance
@@ -808,7 +842,10 @@ impl Router {
 
     /// Connects to `target` through whatever the rules pick; `None` means rejected.
     pub async fn dispatch_with(&self, target: &Target, ctx: &ConnInfo) -> Result<Option<BoxStream>> {
+        let started = std::time::Instant::now();
         let mut d = self.decide_with(target, ctx).await?;
+        d.timing.rule_ms = Some(started.elapsed().as_millis() as u64);
+        d.notes.push(crate::conns::Note::new("rule").node(&d.outbound).detail(d.rule.clone()));
         let mut candidates = vec![d.outbound.clone()];
         // Retry only opening the stream: no application bytes have been sent yet.
         // Replaying a request after a silent relay failure could duplicate a side effect.
@@ -824,21 +861,34 @@ impl Router {
         let smart = d.path.iter().any(|name| self.group(name).is_some_and(|g| matches!(g.kind, GroupKind::Smart { .. })));
         let mut stream = None;
         let mut last_error = None;
-        for candidate in candidates.into_iter().take(3) {
+        for (index, candidate) in candidates.into_iter().take(3).enumerate() {
+            if index > 0 { d.notes.push(crate::conns::Note::new("retry").node(&candidate)); }
+            let opening = std::time::Instant::now();
             let attempt = async {
                 tokio::time::timeout(if smart { PROBE_TIMEOUT } else { OPEN_TIMEOUT }, self.open(&candidate, target)).await
             }.await;
+            let took = opening.elapsed().as_millis() as u64;
             match attempt {
-                Ok(Ok(opened)) => { d.outbound = candidate.clone(); *d.path.last_mut().unwrap() = candidate; stream = opened; last_error = None; break; },
-                Ok(Err(error)) => { warn!("connection via {candidate} failed: {error:#}"); last_error = Some(error); },
+                Ok(Ok(opened)) => {
+                    d.timing.connect_ms = Some(took);
+                    d.notes.push(if opened.is_some() { crate::conns::Note::new("connected").node(&candidate).ms(took) } else { crate::conns::Note::new("rejected").node(&candidate) });
+                    d.outbound = candidate.clone(); *d.path.last_mut().unwrap() = candidate; stream = opened; last_error = None; break;
+                },
+                Ok(Err(error)) => {
+                    warn!("connection via {candidate} failed: {error:#}");
+                    d.notes.push(crate::conns::Note::new("failed").node(&candidate).ms(took).detail(crate::diag::redact(&format!("{error:#}"))));
+                    last_error = Some(error);
+                },
                 Err(_) => {
                     if smart { self.quality.lock().unwrap().record(&candidate, Some(&target.host_str()), None); }
                     warn!("connection via {candidate} timed out");
+                    d.notes.push(crate::conns::Note::new("timeout").node(&candidate).ms(took));
                     last_error = Some(anyhow!("connection via {candidate} timed out"));
                 },
             }
         }
         self.log_decision(target, ctx, &mut d).await;
+        if last_error.is_some() || stream.is_none() { d.traffic.end(); }
         if let Some(error) = last_error { return Err(error); }
         let meta = crate::live::ConnMeta {
             network: ctx.proto.name(),
@@ -849,6 +899,7 @@ impl Router {
             policy: d.policy,
             outbound: d.outbound.clone(),
             process: d.process,
+            client: d.client,
             traffic: d.traffic,
         };
         Ok(stream.map(|s| crate::stats::counted_live(s, meta)))
@@ -871,6 +922,7 @@ impl Router {
             policy: d.policy.clone(),
             outbound: d.outbound.clone(),
             process: d.process.clone(),
+            client: d.client.clone(),
             traffic: d.traffic.clone(),
         }
     }
@@ -946,6 +998,9 @@ impl Router {
             _ => bail!("outbound {outbound:?} does not carry ICMP"),
         }
     }
+
+    /// `[MITM] http-capture`: send plain HTTP through the HTTP engine to record it.
+    pub fn http_capture(&self) -> bool { self.http_capture }
 
     pub fn rewrites(&self) -> &Arc<crate::rewrite::Rewrites> {
         &self.rewrites
@@ -1374,6 +1429,57 @@ impl Router {
 mod tests {
     use super::*;
     use crate::rule::Proto;
+
+    /// A dispatched connection records how long the rules and the connect took, and
+    /// notes the rule, a failed node and the retry that succeeded.
+    #[tokio::test]
+    async fn dispatch_records_timing_and_notes_including_a_failed_attempt() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let cfg = Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
+        let router = Router::new(&cfg).unwrap();
+        let ok = Target::new("127.0.0.1", port);
+        let accept = tokio::spawn(async move { listener.accept().await.unwrap() });
+        let stream = router.dispatch_with(&ok, &ConnInfo::new(Proto::Tcp, None, None, 0).with_process("timing-test")).await.unwrap();
+        assert!(stream.is_some());
+        accept.await.unwrap();
+        let record = crate::conns::recent().into_iter().rev().find(|c| c.target == ok.to_string() && c.process.as_deref() == Some("timing-test")).unwrap();
+        assert!(record.timing.rule_ms.is_some() && record.timing.connect_ms.is_some());
+        let kinds: Vec<_> = record.notes.iter().map(|n| n.kind).collect();
+        assert_eq!(kinds, ["rule", "connected"]);
+        assert_eq!(record.notes[0].detail.as_deref(), Some("FINAL"));
+        assert_eq!(record.notes[1].node.as_deref(), Some("DIRECT"));
+
+        let dead = Target::new("dead-node.test", 443);
+        let cfg = Config::parse("[Proxy]\nDead = socks5, 127.0.0.1, 9\n[Rule]\nFINAL,Dead\n").unwrap();
+        let router = Router::new(&cfg).unwrap();
+        assert!(router.dispatch_with(&dead, &ConnInfo::new(Proto::Tcp, None, None, 0).with_process("timing-test")).await.is_err());
+        let record = crate::conns::recent().into_iter().rev().find(|c| c.target == dead.to_string()).unwrap();
+        let failed = record.notes.iter().find(|n| n.kind == "failed").expect("the failed attempt is noted");
+        assert_eq!(failed.node.as_deref(), Some("Dead"));
+        assert!(failed.detail.is_some());
+        assert_ne!(record.traffic.ended_ms.load(std::sync::atomic::Ordering::Relaxed), 0, "a failed connection has ended");
+    }
+
+    /// Sluice's own requests are marked internal, and each record says where the
+    /// connection went: the node's server for a proxy, the target for DIRECT.
+    #[tokio::test]
+    async fn records_mark_internal_requests_and_their_remote() {
+        let cfg = Config::parse("[Proxy]\nHK = trojan, 203.0.113.9, 8443, password=x\n[Rule]\nDOMAIN,direct.test,DIRECT\nFINAL,HK\n").unwrap();
+        let router = Router::new(&cfg).unwrap();
+        let proxied = Target::new("remote-test.example", 443);
+        router.decide_logged(&proxied, &ConnInfo::default()).await.unwrap();
+        let direct = Target::new("direct.test", 80);
+        router.decide_logged(&direct, &ConnInfo::new(Proto::Tcp, None, None, 0).with_process("curl")).await.unwrap();
+        let recent = crate::conns::recent();
+        let p = recent.iter().rev().find(|c| c.target == proxied.to_string()).unwrap();
+        assert!(p.client.internal && p.client.pid.is_none());
+        assert_eq!(p.remote.address.as_deref(), Some("203.0.113.9:8443"));
+        let d = recent.iter().rev().find(|c| c.target == direct.to_string()).unwrap();
+        assert!(!d.client.internal, "a request with a known process is not internal");
+        assert_eq!(d.remote.address.as_deref(), Some("direct.test:80"));
+        assert_eq!(d.traffic.ended_ms.load(std::sync::atomic::Ordering::Relaxed), 0, "a decision alone has not ended");
+    }
 
     fn router(text: &str) -> Router {
         Router::new(&Config::parse(text).unwrap()).unwrap()

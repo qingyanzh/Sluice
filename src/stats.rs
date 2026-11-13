@@ -158,8 +158,11 @@ pub fn spawn_sampler() {
                 for c in crate::live::active() {
                     let (u, d) = (c.up.load(Ordering::Relaxed), c.down.load(Ordering::Relaxed));
                     let (pu, pd) = std::mem::replace(&mut *c.seen.lock().unwrap(), (u, d));
-                    c.rate_up.store(((u - pu) as f64 / secs) as u64, Ordering::Relaxed);
-                    c.rate_down.store(((d - pd) as f64 / secs) as u64, Ordering::Relaxed);
+                    let (ru, rd) = (((u - pu) as f64 / secs) as u64, ((d - pd) as f64 / secs) as u64);
+                    c.rate_up.store(ru, Ordering::Relaxed);
+                    c.rate_down.store(rd, Ordering::Relaxed);
+                    c.meta.traffic.peak_up.fetch_max(ru, Ordering::Relaxed);
+                    c.meta.traffic.peak_down.fetch_max(rd, Ordering::Relaxed);
                 }
                 if let Some(s) = sample {
                     let mut j = sample_json(&s);

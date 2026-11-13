@@ -166,7 +166,7 @@ struct RequestsView: View {
 struct OutboundTag: View {
     let name: String
     var body: some View {
-        let color: Color = name == "REJECT" ? DS.fail : name == "DIRECT" ? DS.ok : DS.accent
+        let color = Semantic.outbound(name)
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(subscriptionShortLabel(name)).font(DS.caption).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
@@ -200,10 +200,10 @@ struct RequestRow: View {
                     }
                     // Line 2: why (protocol and the rule that matched), then what it carried and when.
                     HStack(spacing: 8) {
-                        Text(connection.proto.uppercased()).font(DS.caption.weight(.medium)).foregroundStyle(DS.ink2)
-                            .padding(.horizontal, 5).frame(height: 17)
-                            .background(DS.wellStrong, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        Text(connection.rule).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
+                        ProtocolBadge(text: connection.proto)
+                        RuleCell(type: connection.rule.split(separator: ",", maxSplits: 1).first.map(String.init) ?? connection.rule,
+                                 value: connection.rule.split(separator: ",", maxSplits: 1).dropFirst().first.map(String.init) ?? "")
+                            .font(DS.caption).foregroundStyle(DS.ink3)
                             .help("匹配的规则：\(connection.rule)")
                         Spacer(minLength: 4)
                         // Fixed, right-aligned columns: figures line up row after row.
@@ -250,7 +250,7 @@ struct TightLabelStyle: LabelStyle {
 struct RequestDestinationIcon: View {
     var outbound = "DIRECT"
     var body: some View {
-        let tone: Color? = outbound == "REJECT" ? .red : outbound == "DIRECT" ? nil : DS.accent
+        let tone: Color? = outbound == "DIRECT" ? nil : Semantic.outbound(outbound)
         Image(systemName: "network")
             .font(DS.labelStrong)
             .foregroundStyle(tone ?? DS.ink2)

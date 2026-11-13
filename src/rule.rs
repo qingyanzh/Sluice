@@ -145,7 +145,7 @@ pub struct ConnInfo {
     pub app_remote_port: u16,
     /// A request decrypted by MITM (its `url` is the full https URL).
     pub mitm: bool,
-    process: tokio::sync::OnceCell<Option<String>>,
+    process: tokio::sync::OnceCell<Option<crate::process::Owner>>,
 }
 
 impl ConnInfo {
@@ -173,8 +173,19 @@ impl ConnInfo {
 
     /// Presets the owning process (tests and `/v1/route?process=`), skipping the lookup.
     pub fn with_process(self, name: &str) -> Self {
-        let _ = self.process.set(Some(name.to_string()));
+        let _ = self.process.set(Some(crate::process::Owner { pid: 0, name: name.to_string(), path: None }));
         self
+    }
+
+    /// Sluice's own requests (subscription and rule-set downloads, probes): no client
+    /// socket, no listener and no process.
+    pub fn is_internal(&self) -> bool {
+        self.src.is_none() && self.in_port.is_none() && self.known_owner().is_none()
+    }
+
+    /// The looked-up owner, once `process()` has run.
+    pub fn known_owner(&self) -> Option<&crate::process::Owner> {
+        self.process.get().and_then(|p| p.as_ref())
     }
 
     /// Name of the process that owns the client socket, looked up once on first use.
@@ -192,15 +203,16 @@ impl ConnInfo {
                     return None;
                 }
                 let (udp, remote) = (matches!(self.proto, Proto::Udp | Proto::Quic), self.app_remote_port);
-                tokio::task::spawn_blocking(move || crate::process::lookup(udp, src, remote)).await.ok().flatten()
+                tokio::task::spawn_blocking(move || crate::process::lookup_owner(udp, src, remote)).await.ok().flatten()
             })
             .await
-            .as_deref()
+            .as_ref()
+            .map(|o| o.name.as_str())
     }
 
     /// The process name if a rule already looked it up.
     pub fn known_process(&self) -> Option<&str> {
-        self.process.get().and_then(|p| p.as_deref())
+        self.known_owner().map(|o| o.name.as_str())
     }
 }
 

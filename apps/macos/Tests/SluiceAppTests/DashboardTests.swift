@@ -54,7 +54,9 @@ final class DashboardTests: XCTestCase {
                 return view.subviews.lazy.compactMap { table(in: $0) }.first
             }
             let tableView = try XCTUnwrap(table(in: controller.view))
-            XCTAssertEqual(tableView.tableColumns.first?.headerCell.stringValue, L("目标"))
+            XCTAssertEqual(tableView.tableColumns.map(\.headerCell.stringValue),
+                           ["ID", "时间", "客户端", "规则", "策略", "上传", "下载", "时长", "协议", "URL"].map(L),
+                           "the request table's columns, in order")
             XCTAssertGreaterThan(try XCTUnwrap(tableView.enclosingScrollView).bounds.height, controller.view.bounds.height * 0.7,
                                  "Inspection controls must leave most of the window to requests")
             if let directory = ProcessInfo.processInfo.environment["SLUICE_UI_PREVIEW_DIRECTORY"],

@@ -64,45 +64,6 @@ struct DashboardView: View {
     }
 }
 
-struct DashboardRequest: Identifiable, Equatable {
-    let id: String
-    let number: UInt64
-    let time: String
-    let process: String?
-    let target: String
-    let source: String
-    let network: String
-    let rule: String
-    let policy: String
-    let outbound: String
-    let up: UInt64
-    let down: UInt64
-    var application: String { ApplicationRequestFilter.key(process) }
-    var host: String { URLComponents(string: "tcp://" + target)?.host ?? target }
-    static func clientAddress(_ source: String?) -> String {
-        guard let source, !source.isEmpty else { return "—" }
-        return URLComponents(string: "tcp://" + source)?.host ?? source
-    }
-
-    init(_ request: Connection) {
-        id = "recent:\(request.id)"; number = UInt64(max(0, request.id)); time = request.time
-        process = request.process; target = request.target; source = request.src ?? "—"
-        network = request.proto; rule = request.rule; policy = request.policyChain; outbound = request.outbound
-        up = request.up ?? 0; down = request.down ?? 0
-    }
-    init(_ request: ActiveConnection) {
-        id = "active:\(request.id)"; number = request.id
-        time = Date(timeIntervalSince1970: Double(request.startMs) / 1000).formatted(date: .omitted, time: .standard)
-        process = request.process; target = request.target; source = request.src ?? "—"
-        network = request.network; rule = request.rule; policy = request.policyChain; outbound = request.outbound
-        up = request.up; down = request.down
-    }
-    func matches(_ query: String) -> Bool {
-        query.isEmpty || [target, application, process ?? "", policy, rule, outbound, source]
-            .contains { $0.localizedCaseInsensitiveContains(query) }
-    }
-}
-
 private struct DashboardRequestsView: View {
     enum Grouping: String, CaseIterable { case application, host }
     @EnvironmentObject private var core: Core
@@ -114,7 +75,9 @@ private struct DashboardRequestsView: View {
     @State private var paused = false
     @State private var frozen: [DashboardRequest] = []
     @State private var sortOrder = [KeyPathComparator(\DashboardRequest.number, order: .reverse)]
-    @State private var showDetails = true
+    @AppStorage("dashboard.showDetails") private var showDetails = true
+    @State private var mitmShown = false
+    @AppStorage("dashboard.detailHeight") private var detailHeight = 300.0
 
     private var source: [DashboardRequest] {
         paused ? frozen : active ? core.activeConnections.map(DashboardRequest.init) : core.connections.map(DashboardRequest.init)
@@ -129,7 +92,7 @@ private struct DashboardRequestsView: View {
         let rows = matching.filter { selectedGroup == nil || groupKey($0) == selectedGroup }.sorted(using: sortOrder)
         VStack(spacing: 0) {
             PaneHeader(title: active ? "活动连接" : "最近请求", subtitle: "\(rows.count) 个请求", compact: true) {
-                SearchField(prompt: "应用、目标或策略", text: $query, width: 260)
+                SearchField(prompt: "应用、目标或策略", text: $query, width: 210)
                 Button {
                     if !paused { frozen = source }
                     paused.toggle()
@@ -139,8 +102,15 @@ private struct DashboardRequestsView: View {
                     Button { core.clearConnections(); frozen = []; selection = nil } label: { Label("清除请求", systemImage: "trash") }
                         .adaptiveAction("清除请求", help: "清除最近请求记录，网络流量不受影响").disabled(source.isEmpty)
                 }
-                Button { showDetails.toggle() } label: { Label("连接详情", systemImage: "sidebar.right") }
-                    .adaptiveAction("连接详情", help: "显示或隐藏选中连接的详情").disabled(selection == nil)
+                Button { mitmShown.toggle() } label: { Label(core.mitmSettings.active ? "MITM 已开启" : "MITM", systemImage: core.mitmSettings.active ? "lock.open.fill" : "lock.open") }
+                    .adaptiveAction("MITM", help: "HTTPS 解密与 HTTP 抓包的设置")
+                    .popover(isPresented: $mitmShown, arrowEdge: .bottom) {
+                        MitmPopover(suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environmentObject(core)
+                    }
+                Button { core.reload() } label: { Label("重载配置", systemImage: "arrow.triangle.2.circlepath") }
+                    .adaptiveAction("重载配置", help: "重新读取配置并应用到正在运行的内核").disabled(core.state != .running || core.reloading)
+                Button { showDetails.toggle() } label: { Label(showDetails ? "隐藏详情" : "显示详情", systemImage: "rectangle.bottomhalf.inset.filled") }
+                    .adaptiveAction(showDetails ? "隐藏详情" : "显示详情", help: "显示或隐藏选中请求的详情面板")
             }
             Divider()
             GeometryReader { geometry in
@@ -153,21 +123,14 @@ private struct DashboardRequestsView: View {
                         requestsTable(rows)
                         Divider()
                         footer(count: rows.count)
-                    }.frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity).glass(radius: DS.smallRadius)
-                    if showDetails && selection != nil {
-                        ResizablePane(key: "dashboard.inspector", defaultWidth: 280,
-                                      range: 240...max(240, min(400, geometry.size.width * 0.32))) {
-                            Group {
-                                if let row = source.first(where: { $0.id == selection }) {
-                                    RequestInspector(facts: RequestFacts(row, active: active), filter: applyFilter).id(row.id)
-                                } else {
-                                    EmptyState(icon: "sidebar.right", title: "未选择请求", detail: "选择左侧的请求查看详情")
-                                }
-                            }
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                                .glass(radius: DS.smallRadius)
+                        if showDetails, let row = source.first(where: { $0.id == selection }) {
+                            detailHandle(available: geometry.size.height)
+                            DashboardDetailPanel(row: row, active: active, filter: applyFilter)
+                                .id(row.id)
+                                .frame(height: min(max(220, detailHeight), max(220, geometry.size.height - 180)))
                         }
                     }
+                    .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity).glass(radius: DS.smallRadius)
                 }
             }
             .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 12)
@@ -214,20 +177,41 @@ private struct DashboardRequestsView: View {
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    /// Drag to resize the detail panel; the height is remembered.
+    private func detailHandle(available: CGFloat) -> some View {
+        Rectangle().fill(DS.hairline).frame(height: 1)
+            .overlay(Capsule().fill(DS.ink3.opacity(0.45)).frame(width: 36, height: 4))
+            .frame(height: 9).contentShape(Rectangle())
+            .onHover { inside in if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 1).onChanged { value in
+                detailHeight = min(max(220, detailHeight - value.translation.height), Double(max(220, available - 180)))
+            })
+            .accessibilityLabel(L("调整详情面板高度"))
+    }
+
     private func requestsTable(_ rows: [DashboardRequest]) -> some View {
         Table(rows, selection: $selection, sortOrder: $sortOrder) {
-            TableColumn("目标", value: \.target).width(min: 170, ideal: 260)
-            TableColumn("应用", value: \.application) { Text(verbatim: $0.application).lineLimit(1).help($0.process ?? "") }.width(min: 90, ideal: 120)
-            TableColumn("策略", value: \.outbound) { Text(subscriptionShortLabel($0.outbound)).lineLimit(1).help($0.policy) }.width(min: 75, ideal: 100)
-            TableColumn("上传", value: \.up) { Text(formatBytes(Double($0.up))).monospacedDigit() }.width(min: 60, ideal: 70)
-            TableColumn("下载", value: \.down) { Text(formatBytes(Double($0.down))).monospacedDigit() }.width(min: 60, ideal: 70)
-            TableColumn("时间", value: \.time).width(min: 65, ideal: 75)
-            TableColumn("编号", value: \.number) { Text("\($0.number)").monospacedDigit() }.width(min: 40, ideal: 45)
+            TableColumn("ID", value: \.number) { row in
+                HStack(spacing: 6) {
+                    Circle().fill(row.outbound == "REJECT" ? DS.fail : row.open ? DS.warn : DS.ok).frame(width: 7, height: 7)
+                        .help(L(row.outbound == "REJECT" ? "已拒绝" : row.open ? "进行中" : "已完成"))
+                    Text("\(row.number)").monospacedDigit()
+                }
+            }.width(min: 56, ideal: 66)
+            TableColumn("时间", value: \.startMs) { Text($0.time).monospacedDigit() }.width(min: 62, ideal: 70)
+            TableColumn("客户端", value: \.application) { ClientCell(process: $0.process) }.width(min: 110, ideal: 160)
+            TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue).help($0.rule) }.width(min: 120, ideal: 210)
+            TableColumn("策略", value: \.outbound) { OutboundText(name: $0.outbound).help($0.policy) }.width(min: 70, ideal: 100)
+            TableColumn("上传", value: \.up) { Text(formatBytes(Double($0.up))).monospacedDigit() }.width(min: 52, ideal: 64)
+            TableColumn("下载", value: \.down) { Text(formatBytes(Double($0.down))).monospacedDigit() }.width(min: 52, ideal: 64)
+            TableColumn("时长", value: \.durationSort) { Text(DashboardRequest.durationText($0.duration())).monospacedDigit() }.width(min: 50, ideal: 62)
+            TableColumn("协议", value: \.network) { ProtocolBadge(text: $0.protocolTag) }.width(min: 52, ideal: 60)
+            TableColumn("URL", value: \.target) { Text($0.displayURL).lineLimit(1).truncationMode(.middle).help($0.displayURL) }.width(min: 160, ideal: 300)
         }
         .font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let row = rows.first(where: { $0.id == id }) {
-                RequestMenuItems(entries: RequestMenu.entries(for: RequestFacts(row, active: active), policies: core.requestRulePolicies,
+                RequestMenuItems(entries: RequestMenu.entries(for: RequestFacts(dashboard: row), policies: core.requestRulePolicies,
                                                               canEditRules: core.canChangeProfile, canClose: core.state == .running)) { intent in
                     core.perform(intent, filter: applyFilter)
                 }
