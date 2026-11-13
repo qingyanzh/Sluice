@@ -132,7 +132,7 @@
 
 /* ---------- Request inspector tour ---------- */
 .insp { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 22px; align-items: start; }
-.insp-win { position: relative; background: var(--surface); border: 1px solid var(--stroke); border-radius: 20px; box-shadow: var(--shadow), 0 30px 70px rgba(24, 23, 21, .08); overflow: hidden; }
+.insp-win { position: relative; background: var(--surface); border: 1px solid var(--stroke); border-radius: 20px; box-shadow: var(--shadow), 0 30px 70px rgba(23, 23, 23, .08); overflow: hidden; }
 .insp-win .mock-bar { position: relative; }
 .insp-body { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); min-height: 430px; }
 .insp-list { padding: 10px; display: grid; gap: 4px; align-content: start; border-right: 1px solid var(--stroke); background: var(--page); }

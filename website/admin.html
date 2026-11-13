@@ -6,16 +6,16 @@
   <title>管理后台 · Sluice</title>
   <meta name="sluice-api" content="/api">
   <link rel="icon" href="assets/favicon.png">
-  <link rel="stylesheet" href="assets/site.css?v=20261113200000">
-  <script src="assets/i18n.js?v=20261113200000" defer></script>
-  <script src="assets/site.js?v=20261113200000" defer></script>
+  <link rel="stylesheet" href="assets/site.css?v=20261113233000">
+  <script src="assets/i18n.js?v=20261113233000" defer></script>
+  <script src="assets/site.js?v=20261113233000" defer></script>
 </head>
 <body class="app-body" data-page="admin" data-auth data-title="title.admin">
   <main class="app-shell">
     <div class="app-alert" data-alert aria-live="polite"></div>
     <div class="console app" data-admin hidden>
       <aside class="app-side">
-        <a class="app-brand" href="admin.html"><img src="assets/favicon.png" alt=""><span>Sluice<small data-i18n="admin.title">管理后台</small></span></a>
+        <a class="app-brand" href="admin.html#overview" data-brand><img src="assets/favicon.png" alt=""><span>Sluice<small data-i18n="admin.title">管理后台</small></span></a>
         <nav class="console-nav" aria-label="后台导航">
           <div class="nav-group" data-i18n="admin.navDesk">工作台</div>
           <button class="nav-item" data-tab="overview" aria-selected="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span data-i18n="admin.overview">概览</span></button>
@@ -31,12 +31,9 @@
           <button class="nav-item" data-tab="audit" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg><span data-i18n="admin.audit">操作日志</span></button>
           <button class="nav-item" data-tab="system" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span data-i18n="admin.system">系统信息</span></button>
         </nav>
-        <div class="app-side-foot">
-          <div class="me"><span class="avatar" data-me-avatar>?</span><span class="me-text"><small data-i18n="nav.signedInAs">已登录</small><b data-me></b></span></div>
-          <div class="side-links">
-            <a href="index.html" data-i18n="admin.backToSite">返回官网</a>
-            <button type="button" class="link-btn" data-signout data-i18n="account.signout">退出登录</button>
-          </div>
+        <div class="side-foot">
+          <div class="side-status" data-side-status><i class="dot"></i><span data-i18n="admin.sideLoading">正在读取服务状态…</span></div>
+          <button type="button" class="side-keys" data-show-keys><kbd>?</kbd><span data-i18n="admin.keys">键盘快捷键</span></button>
         </div>
       </aside>
       <div class="app-main console-body">
@@ -51,8 +48,24 @@
           <span class="top-spacer"></span>
           <span class="tabs-hint" data-updated></span>
           <label class="auto-refresh" title="每分钟刷新当前页面"><input type="checkbox" data-auto-refresh><span data-i18n="admin.autoRefresh">自动刷新</span></label>
+          <button class="icon-btn" type="button" data-refresh-current aria-label="刷新当前页面" title="刷新当前页面（R）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+          <div class="top-pop">
+            <button class="icon-btn bell" type="button" data-bell aria-haspopup="true" aria-expanded="false" aria-label="待处理事项" title="待处理事项"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg><span class="bell-n" data-bell-count hidden></span></button>
+            <div class="pop pop-bell" data-bell-menu role="menu" hidden></div>
+          </div>
           <button class="icon-btn" data-lang-toggle aria-label="切换语言">EN</button>
           <button class="icon-btn" data-theme-toggle aria-label="切换外观">◐</button>
+          <div class="top-pop">
+            <button class="me-chip" type="button" data-me-chip aria-haspopup="true" aria-expanded="false"><span class="avatar" data-me-avatar>?</span><span class="me-mail" data-me></span><span class="caret" aria-hidden="true">▾</span></button>
+            <div class="pop pop-me" data-me-menu role="menu" hidden>
+              <div class="pop-who"><span class="avatar lg" data-me-avatar2>?</span><div><b data-me2></b><span class="role" data-i18n="admin.role">管理员</span></div></div>
+              <a role="menuitem" href="account.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span data-i18n="nav.licenseOrders">授权与订单</span></a>
+              <a role="menuitem" href="index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg><span data-i18n="admin.backToSite">返回官网</span></a>
+              <button type="button" role="menuitem" data-show-keys><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg><span data-i18n="admin.keys">键盘快捷键</span><kbd>?</kbd></button>
+              <hr>
+              <button type="button" role="menuitem" class="danger" data-signout><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4"/><path d="M10 17l-5-5 5-5M5 12h11"/></svg><span data-i18n="account.signout">退出登录</span></button>
+            </div>
+          </div>
         </header>
         <div class="app-content">
           <div class="page-head">
@@ -67,6 +80,10 @@
             <h2 class="section-title" data-i18n="admin.sec.todo">待处理</h2>
             <div class="todo" data-todo></div>
             <div class="desk" data-desk></div>
+            <div class="ov-row">
+              <section class="card ov-card" data-ov-audit><h3 data-i18n="admin.ov.audit">最近操作</h3><div data-ov-audit-list></div></section>
+              <section class="card ov-card" data-ov-sys><h3 data-i18n="admin.ov.sys">服务状态</h3><div data-ov-sys-list></div></section>
+            </div>
             <h2 class="section-title" data-i18n="admin.sec.business">经营概况</h2>
             <div class="kpis four" data-stats></div>
             <div class="section-row">
@@ -230,6 +247,24 @@
       <div class="drawer-body" data-detail></div>
     </aside>
     <div class="scrim" data-scrim hidden></div>
+    <dialog class="modal keys-modal" data-keys>
+      <h3 data-i18n="admin.keys">键盘快捷键</h3>
+      <div class="keys-grid">
+        <div><kbd>/</kbd><span data-i18n="admin.k.search">全局搜索</span></div>
+        <div><kbd>R</kbd><span data-i18n="admin.k.refresh">刷新当前页面</span></div>
+        <div><kbd>[</kbd><span data-i18n="admin.k.side">收起或展开侧栏</span></div>
+        <div><kbd>Esc</kbd><span data-i18n="admin.k.close">关闭详情或弹窗</span></div>
+        <div><kbd>G</kbd> <kbd>O</kbd><span data-i18n="admin.overview">概览</span></div>
+        <div><kbd>G</kbd> <kbd>D</kbd><span data-i18n="admin.orders">订单</span></div>
+        <div><kbd>G</kbd> <kbd>S</kbd><span data-i18n="admin.summaryTab">收入报表</span></div>
+        <div><kbd>G</kbd> <kbd>A</kbd><span data-i18n="admin.accounts">账户</span></div>
+        <div><kbd>G</kbd> <kbd>V</kbd><span data-i18n="admin.devicesTab">设备</span></div>
+        <div><kbd>G</kbd> <kbd>F</kbd><span data-i18n="admin.reports">反馈与报告</span></div>
+        <div><kbd>G</kbd> <kbd>L</kbd><span data-i18n="admin.audit">操作日志</span></div>
+        <div><kbd>G</kbd> <kbd>Y</kbd><span data-i18n="admin.system">系统信息</span></div>
+      </div>
+      <form method="dialog" class="modal-actions"><button class="btn btn-primary" value="ok" data-i18n="admin.done">好的</button></form>
+    </dialog>
     <dialog class="modal" data-modal>
       <form method="dialog" data-modal-form>
         <h3 data-modal-title></h3>

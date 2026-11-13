@@ -11,6 +11,7 @@ English, light and dark. Not deployed yet.
 | `signin.html` | Sign in with email and account key |
 | `recover.html` | Issue a new key by email when the old one is lost |
 | `account.html` | Account details, key rotation, signed-in devices |
+| `admin.html` | Admin console for addresses in `ADMIN_EMAILS`. A fixed app frame: the sidebar (pages, pending counts, service version and mail mode) and the top bar (global search, refresh, a bell listing what waits on the admin, the account menu with “back to site” and sign-out) stay in place while only the page scrolls. Each page has its own history entry, so Back and Forward move between pages. Shortcuts: `/` search, `R` refresh, `[` fold the sidebar, `G` then a letter to jump, `?` lists them. |
 
 `assets/site.css` holds the design tokens (they follow `docs/design-language.md`),
 `assets/site.js` the theme and language switches and the account flows, and

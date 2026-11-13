@@ -798,7 +798,20 @@
       $("[data-todo]", root).innerHTML = item("pending", st.orders_pending, "orders", "pending", "warn")
         + item("reports", openReports, "reports", "open", "info") + item("expiring", st.expiring_7d, "accounts", "expiring", "warn");
       $$("[data-todo-go]", root).forEach((b) => (b.onclick = () => go(b.dataset.todoGo, b.dataset.filter)));
+      paintBell();
     }
+    /** The top bar's bell: everything waiting on the admin, one click from its list. */
+    function paintBell() {
+      const st = lastStats || {};
+      const items = [["pending", st.orders_pending, "orders", "pending", "warn"], ["reports", openReports, "reports", "open", "info"], ["expiring", st.expiring_7d, "accounts", "expiring", "warn"]];
+      const total = items.reduce((n, item) => n + (item[1] || 0), 0);
+      const badge = $("[data-bell-count]", root);
+      badge.hidden = !total; badge.textContent = total > 99 ? "99+" : total;
+      $("[data-bell-menu]", root).innerHTML = `<div class="pop-title">${esc(T("admin.sec.todo"))}</div>` + items.map(([key, n, tab, filter, tone]) =>
+        `<button type="button" role="menuitem" class="bell-row${n ? " " + tone : ""}" data-bell-go="${tab}" data-filter="${filter}"><b>${esc(num(n || 0))}</b><span><strong>${esc(T("admin.todo." + key))}</strong><small>${esc(T(n ? "admin.todo." + key + "Hint" : "admin.todo.none"))}</small></span></button>`).join("");
+      $$("[data-bell-go]", root).forEach((b) => (b.onclick = () => { closePops(); go(b.dataset.bellGo, b.dataset.filter); }));
+    }
+    const closePops = () => $$(".top-pop", root).forEach((pop) => { $(".pop", pop).hidden = true; $("button", pop).setAttribute("aria-expanded", "false"); });
     async function refreshStats() {
       const st = await A("GET", "/stats");
       pendingCount = st.orders_pending;
@@ -842,7 +855,8 @@
       const slot = $("[data-head-actions]", root);
       $$("[data-actions-for]", root).forEach((a) => { if (a.dataset.actionsFor === tab) slot.append(a); else $(`[data-pane="${a.dataset.actionsFor}"]`, root).prepend(a); });
       $("[data-page-sub]", root).textContent = T("admin.sub." + tab);
-      try { history.replaceState(null, "", "#" + tab); } catch { /* file:// */ }
+      // A new page gets its own history entry, so Back returns to the previous one.
+      try { if (location.hash !== "#" + tab) history.pushState(null, "", "#" + tab); } catch { /* file:// */ }
       if (filter !== undefined) {
         const chips = $({ orders: "[data-order-chips]", accounts: "[data-account-chips]", reports: "[data-report-status]" }[tab] || "[data-none]", root);
         if (chips) $$(".chip", chips).forEach((c) => c.setAttribute("aria-pressed", String(c.dataset.value === filter)));
@@ -913,9 +927,36 @@
       $$("[data-desk-account]", box).forEach((b) => (b.onclick = () => openAccount(b.dataset.deskAccount)));
       $$("[data-desk-report]", box).forEach((b) => (b.onclick = () => openReport(b.dataset.deskReport)));
     }
+    /** The overview's last row: what admins did lately, and how the service is set up. */
+    async function loadOverviewSide() {
+      const [audit, sys] = await Promise.all([A("GET", "/audit?q=&offset=0").catch(() => null), systemInfo().catch(() => null)]);
+      const label = (action) => (T("audit." + action) === "audit." + action ? action : T("audit." + action));
+      $("[data-ov-audit-list]", root).innerHTML = audit?.entries?.length ? `<ul class="ov-list">${audit.entries.slice(0, 6).map((e) =>
+        `<li><span class="badge">${esc(label(e.action))}</span><button type="button" class="link-btn" data-open="${esc(e.target)}">${esc(e.target)}</button><small>${esc(e.admin)} · ${esc(ago(e.at))}</small></li>`).join("")}</ul>
+        <button type="button" class="link-btn more" data-ov-go="audit">${esc(T("admin.desk.all"))}</button>` : `<p class="desk-empty">${esc(T("admin.ov.noAudit"))}</p>`;
+      wireCommon($("[data-ov-audit-list]", root));
+      $$("[data-ov-go]", root).forEach((b) => (b.onclick = () => go(b.dataset.ovGo)));
+      if (!sys) { $("[data-ov-sys-list]", root).innerHTML = `<p class="desk-empty">${esc(T("admin.none"))}</p>`; return; }
+      const bytes = (n) => n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`;
+      const row = (k, v, tone = "") => `<div class="ov-kv"><span>${esc(T("admin.sys." + k))}</span><b class="${tone}">${v}</b></div>`;
+      const mail = { smtp: T("admin.sys.mailSmtp"), log: T("admin.sys.mailLog"), memory: T("admin.sys.mailMemory") }[sys.mail] || sys.mail;
+      $("[data-ov-sys-list]", root).innerHTML = row("version", `<span class="mono">${esc(sys.version)}</span>`)
+        + row("mail", esc(mail), sys.mail === "smtp" ? "ok" : "warn")
+        + row("captcha", esc(T(sys.captcha ? "admin.sys.on" : "admin.sys.off")), sys.captcha ? "ok" : "")
+        + row("trial", esc(T("admin.sys.days", { n: sys.trial_days })))
+        + row("database", esc(bytes(sys.database_bytes)))
+        + row("reports", esc(`${num(sys.counts.reports)} · ${bytes(sys.counts.report_bytes)}`))
+        + `<button type="button" class="link-btn more" data-ov-go2="system">${esc(T("admin.ov.sysAll"))}</button>`;
+      $$("[data-ov-go2]", root).forEach((b) => (b.onclick = () => go(b.dataset.ovGo2)));
+    }
+    let systemCache = null;
+    /** The service settings, fetched once per page and refreshed by the system page. */
+    const systemInfo = (fresh = false) => (systemCache && !fresh ? systemCache : (systemCache = A("GET", "/system").catch((e) => { systemCache = null; throw e; })));
+
     async function loadOverview() {
       const days = chipValue("[data-range-chips]") || "30";
       loadDesk().catch(() => {});
+      loadOverviewSide().catch(() => {});
       try {
         const o = await A("GET", `/overview?days=${days}`);
         const reportBadge = $("[data-report-count]", root);
@@ -948,7 +989,10 @@
 
     // ----- the app shell: who is signed in, sidebar, global search, auto refresh -----
     function shell() {
-      const me = (email) => { $("[data-me]", root).textContent = email; $("[data-me-avatar]", root).textContent = (email[0] || "?").toUpperCase(); };
+      const me = (email) => {
+        $$("[data-me], [data-me2]", root).forEach((el) => (el.textContent = email));
+        $$("[data-me-avatar], [data-me-avatar2]", root).forEach((el) => (el.textContent = (email[0] || "?").toUpperCase()));
+      };
       if (session.get("sluice.email")) me(session.get("sluice.email"));
       else SluiceAPI.account().then((a) => { session.set("sluice.email", a.email); me(a.email); }).catch(() => {});
       const app = $("[data-admin]", root);
@@ -1007,8 +1051,51 @@
       };
       document.addEventListener("click", (e) => { if (!e.target.closest(".global-search")) close(); });
       document.addEventListener("keydown", (e) => {
-        if (e.key === "/" && !e.target.closest("input, textarea, select, [contenteditable]") && !modal.open) { e.preventDefault(); input.focus(); input.select(); }
+        if (e.key === "/" && !e.shiftKey && !e.target.closest("input, textarea, select, [contenteditable]") && !modal.open) { e.preventDefault(); input.focus(); input.select(); }
       });
+    }
+
+    // ----- top bar menus, keyboard shortcuts and the sidebar's service status -----
+    function extras() {
+      const app = $("[data-admin]", root);
+      // Two pop-overs in the top bar: the bell and the account menu. One open at a time.
+      $$(".top-pop", root).forEach((pop) => {
+        const button = $("button", pop), menu = $(".pop", pop);
+        button.onclick = (e) => {
+          e.stopPropagation();
+          const open = menu.hidden;
+          closePops();
+          menu.hidden = !open; button.setAttribute("aria-expanded", String(open));
+          if (open) $("a, button", menu)?.focus({ preventScroll: true });
+        };
+      });
+      document.addEventListener("click", (e) => { if (!e.target.closest(".top-pop")) closePops(); });
+      const keys = $("[data-keys]", root);
+      const showKeys = () => { closePops(); if (!keys.open) keys.showModal(); };
+      $$("[data-show-keys]", root).forEach((b) => (b.onclick = showKeys));
+      const refresh = () => { loaders[currentTab](); refreshStats().catch(() => {}); };
+      $("[data-refresh-current]", root).onclick = refresh;
+      $("[data-brand]", root).onclick = (e) => { e.preventDefault(); go("overview"); };
+      // G then a letter jumps to a page; R refreshes; [ folds the sidebar; ? lists all of them.
+      const jumps = { o: "overview", d: "orders", s: "summary", a: "accounts", v: "devices", f: "reports", l: "audit", y: "system" };
+      let leader = 0;
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") closePops();
+        if (e.metaKey || e.ctrlKey || e.altKey || modal.open || keys.open || e.target.closest("input, textarea, select, [contenteditable]")) return;
+        const key = e.key.toLowerCase();
+        if (Date.now() - leader < 1200 && jumps[key]) { e.preventDefault(); leader = 0; if (drawer.classList.contains("open")) closeDrawer(); go(jumps[key]); return; }
+        if (key === "g") { leader = Date.now(); return; }
+        if (e.key === "?" || (e.key === "/" && e.shiftKey)) { e.preventDefault(); e.stopImmediatePropagation(); showKeys(); }
+        else if (key === "r") { e.preventDefault(); refresh(); }
+        else if (e.key === "[") { e.preventDefault(); $("[data-collapse-side]", root).click(); }
+      });
+      // The service's version and mail mode, at the foot of the sidebar.
+      systemInfo().then((sys) => {
+        const ready = sys.mail === "smtp";
+        $("[data-side-status]", root).innerHTML = `<i class="dot ${ready ? "ok" : "warn"}"></i><span>${esc(T("admin.sideStatus", { v: sys.version }))}<small>${esc(T(ready ? "admin.sys.mailSmtp" : "admin.sys.mailLog"))}</small></span>`;
+        $("[data-side-status]", root).title = ready ? "" : T("admin.sys.mailHint");
+      }).catch(() => { $("[data-side-status]", root).hidden = true; });
+      app.classList.add("framed");
     }
 
     // ----- manual bookkeeping and the system page -----
@@ -1031,7 +1118,7 @@
     async function loadSystem() {
       const box = $("[data-system]", root);
       let sys;
-      try { sys = await A("GET", "/system"); } catch (err) { return fail(err); }
+      try { sys = await systemInfo(true); } catch (err) { return fail(err); }
       const bytes = (n) => n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`;
       const row = (k, v, hint = "") => `<div class="sys-row"><dt>${esc(T("admin.sys." + k))}</dt><dd>${v}${hint ? `<small>${esc(hint)}</small>` : ""}</dd></div>`;
       const mail = { smtp: T("admin.sys.mailSmtp"), log: T("admin.sys.mailLog"), memory: T("admin.sys.mailMemory") }[sys.mail] || sys.mail;
@@ -1656,12 +1743,14 @@
     }
 
     document.addEventListener("keydown", (e) => {
-      if (e.key !== "/" || e.metaKey || e.ctrlKey || /input|textarea|select/i.test(document.activeElement?.tagName || "") || modal.open) return;
+      if (e.key !== "/" || e.shiftKey || e.metaKey || e.ctrlKey || /input|textarea|select/i.test(document.activeElement?.tagName || "") || modal.open) return;
       const pane = $$("[data-pane]", root).find((p) => !p.hidden);
       const field = pane && $("input[type=search]", pane);
       if (field) { e.preventDefault(); field.focus(); field.select(); }
     });
     shell();
+    extras();
+    addEventListener("popstate", () => { const tab = location.hash.slice(1); if (loaders[tab] && tab !== currentTab) go(tab); });
     go(loaders[location.hash.slice(1)] ? location.hash.slice(1) : "overview");
     // Keep the numbers fresh while the console is open.
     setInterval(() => { if (!document.hidden) refreshStats().catch(() => {}); }, 60000);
