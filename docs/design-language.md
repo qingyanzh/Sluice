@@ -18,7 +18,7 @@ periods using the actual service window, such as “五小时额度” and “�
 - The sidebar is 212 pt wide. Navigation rows are 44 pt tall, with 4 pt between
   rows and 24 pt between groups. Use a plain 17 pt symbol and a 14 pt label;
   the selected row gets a subtle surface, not an icon tile.
-- Page gutters are 28 pt. Cards use 20 pt padding, a 14 pt corner radius,
+- Page gutters are 28 pt. Cards use 20 pt padding, an 18 pt corner radius,
   and 16 pt between peers. Sections use 24 pt of separation.
 - The activity page has a state card, a three-part route card, and four equal
   224 pt cards in a two-column grid. At narrow widths the four cards stack.
@@ -46,6 +46,10 @@ periods using the actual service window, such as “五小时额度” and “�
   focus, or intercept clicks. Leaving, clicking, scrolling, changing windows, or
   removing the control cancels it. Disabled actions retain names and explanations.
   Provide an accessibility label and hint; do not layer native `.help` over it.
+
+The command palette (`CommandPalette`, ⌘K) is a 580 pt card 84 pt below the window top over
+a light scrim: a 54 pt search row, grouped 44 pt result rows with the highlighted row in
+`accentWash`, and a 34 pt key-hint footer. It lists only what can run in the current state.
 
 Editing sheets use `resizableSheet` with an initial size and minimum bounds.
 Keep forms flexible and let scrollable lists expand vertically. Never reset the
@@ -111,12 +115,28 @@ controls may fade, while enabled supporting text should remain legible.
 
 ## Colour and surfaces
 
-- Use a soft neutral page (`#F7F7F8`) and off-white cards (`#FCFCFD`) in light mode; deep
-  graphite (`#151618`) and lighter cards (`#1D1E21`) in dark mode. Cards are told apart by depth,
-  not by stark white: a top-lit sheen and rim, a hairline, and a contact plus a soft lift shadow.
+- Use a neutral light grey page (`#F3F3F3`) and cards a small step lighter (`#FAFAFA`) in
+  light mode; graphite (`#131313`) and lifted cards (`#1D1D1D`) in dark mode. The page has no
+  hue of its own, so it sits beside the system sidebar without a seam. Never pure white,
+  and never a blue or violet cast: the page is lit by one broad, colourless warm light from
+  the top (`Backdrop`).
+- Cards stand out by light, not by colour difference: a bright top rim and sheen, a hairline,
+  and three warm-neutral shadows (contact, grounding, wide lift). Keep the page-to-card
+  colour step small.
   The window toolbar draws no band of its own; the page colour runs up behind the title. Text is a soft
-  ink, never pure black or white, and dark-mode accents are toned down so nothing glows. Keep borders and shadows
-  quiet. Glass belongs on interactive controls.
+  ink, never pure black or white. Glass belongs on interactive controls.
+- Filled primary controls use `DS.accentGradient` (sapphire into `DS.violet`) with a bright
+  top edge and an accent glow that strengthens on hover. `DS.violet` is only the second stop
+  of that gradient; never use it alone for text or state.
+  The selected sidebar row is a lifted pill with a short gradient marker on its leading edge.
+  Figures (`DS.figure`) are semibold rounded digits.
+- Category hues (`DS.Hue`: sapphire, teal, violet, magenta) say what kind of thing a card
+  or tile is: live traffic is sapphire, connections teal, subscriptions violet, requests
+  magenta; policy groups are sapphire when chosen by hand, teal when measured (`url-test`,
+  `fallback`), magenta for `load-balance`, violet for `smart`. Use them only as a 13 % wash
+  behind a symbol in the same hue (`CardTitle(tint:)`, `IconTile(tint:)`), or as a chart
+  series. They are never green, orange or red, so a category cannot be mistaken for a
+  state, and a state colour always replaces the hue when both apply.
 - `DS.accent` marks the selected page, active segment, main action, and
   download traffic. Green (`DS.ok`) means working, orange (`DS.warn`) means
   attention, red (`DS.fail`) means failure, and neutral (`DS.off`) means off.
