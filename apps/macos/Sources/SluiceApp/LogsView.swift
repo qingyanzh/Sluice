@@ -10,7 +10,8 @@ struct LogsView: View {
     @State private var follow = true
     @State private var problemsOnly = false
 
-    var body: some View {
+    var body: some View { LiveScope(core.live) { liveBody } }
+    @ViewBuilder private var liveBody: some View {
         let problems = core.logs.filter { LogSeverity(level: $0.level) != .normal }.count
         let lines = core.logs.filter {
             (!problemsOnly || LogSeverity(level: $0.level) != .normal)

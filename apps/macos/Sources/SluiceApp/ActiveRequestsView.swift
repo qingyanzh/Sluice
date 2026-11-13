@@ -14,7 +14,8 @@ struct ActiveRequestsView: View {
     @State private var frozenRates: [UInt64: DisplayedRates] = [:]
     @State private var confirmCloseAll = false
 
-    var body: some View {
+    var body: some View { LiveScope(core.live) { liveBody } }
+    @ViewBuilder private var liveBody: some View {
         let source = paused ? frozen : core.activeConnections
         let rows = source.sorted(by: ActiveConnection.displayOrder).filter { kind.admits($0.outbound) && $0.matches(filter.trimmingCharacters(in: .whitespacesAndNewlines)) && ApplicationRequestFilter.admits($0.process, selected: selectedApplication) }
         let applications = RequestApplicationGroup.group(rows, process: { $0.process })
@@ -47,7 +48,15 @@ struct ActiveRequestsView: View {
                                                                     rates: displayedRates(for: connection.id),
                                                                     selected: selection == connection.id,
                                                                     showsTrafficColumns: columns) { selection = connection.id }
-                                                    .overlay { ActiveConnectionMenu(connection: connection, core: core) }
+                                                    .overlay {
+                                                        RowContextMenu { [connection, core] in
+                                                            let open = core.state == .running && core.activeConnections.contains { $0.id == connection.id }
+                                                            return RequestMenu.nsMenu(RequestMenu.entries(for: RequestFacts(connection), policies: core.requestRulePolicies,
+                                                                                                          canEditRules: core.canChangeProfile, canClose: open)) { intent in
+                                                                core.perform(intent, filter: applyFilter)
+                                                            }
+                                                        }
+                                                    }
                                             }
                                         }
                                     } header: {
@@ -142,32 +151,21 @@ struct ActiveRequestsView: View {
         (paused ? frozenRates[id] : core.displayedConnectionRates[id]) ?? DisplayedRates()
     }
 
-    @ViewBuilder private func detail(_ connection: ActiveConnection?) -> some View {
-        if let connection {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(connection.target).font(DS.heading).textSelection(.enabled)
-                    field("策略链", connection.policyChain)
-                    field("规则", connection.rule)
-                    field("进程", connection.process.map(AppNames.display) ?? "—")
-                    field("来源", connection.src ?? "—")
-                    field("协议", connection.network.uppercased())
-                    field("开始时间", Date(timeIntervalSince1970: Double(connection.startMs) / 1000).formatted(date: .abbreviated, time: .standard))
-                    field("上传", "\(formatBytes(Double(connection.up))) · \(displayedRates(for: connection.id).up.formatted.text)")
-                    field("下载", "\(formatBytes(Double(connection.down))) · \(displayedRates(for: connection.id).down.formatted.text)")
-                    Button("断开连接", role: .destructive) { core.closeConnection(connection.id) }
-                        .glassButton().disabled(!canClose(connection.id))
-                }.padding(DS.cardPadding)
-            }
-        } else {
-            EmptyState(icon: "sidebar.right", title: "未选择连接", detail: "选择左侧的活动连接查看详情")
+    /// Filters asked for from a row's menu or the inspector.
+    private func applyFilter(_ intent: RequestIntent) {
+        switch intent {
+        case .filterHost(let host): filter = host
+        case .filterApplication(let application): selectedApplication = application
+        default: break
         }
     }
 
-    private func field(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(DS.caption).foregroundStyle(DS.ink3)
-            Text(value).font(DS.small).monospacedDigit().foregroundStyle(DS.ink2).textSelection(.enabled)
+    @ViewBuilder private func detail(_ connection: ActiveConnection?) -> some View {
+        if let connection {
+            let live = displayedRates(for: connection.id)
+            RequestInspector(facts: RequestFacts(connection), rates: (live.up.formatted.text, live.down.formatted.text), filter: applyFilter)
+        } else {
+            EmptyState(icon: "sidebar.right", title: "未选择连接", detail: "选择左侧的活动连接查看详情")
         }
     }
 }

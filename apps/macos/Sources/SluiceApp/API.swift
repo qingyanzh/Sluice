@@ -237,6 +237,9 @@ struct APIClient {
         APIError(message: "无法验证内核控制凭据，请关闭并重新开启代理后重试", status: 401)
     }
 
+    /// An authorized request for extensions of the client in other files.
+    func requestData(_ method: String, _ path: String) async throws -> Data { try await request(method, path) }
+
     private func request(_ method: String, _ path: String, timeout: TimeInterval = 15, using requestSession: URLSession? = nil) async throws -> Data {
         var req = URLRequest(url: url(path), timeoutInterval: timeout)
         req.httpMethod = method
@@ -435,9 +438,11 @@ struct APIClient {
         _ = try await request("POST", "/v1/subscriptions/update", timeout: 120)
     }
 
-    func exportDiagnostics(to output: URL) async throws -> URL {
+    /// Asks the running core for a diagnostics bundle. The core chooses the path itself
+    /// (it may run as root, so a request must not decide where it writes) and returns it.
+    func exportDiagnostics() async throws -> URL {
         struct BundlePath: Decodable { let path: String }
-        let data = try await request("GET", "/v1/diag?path=\(Self.escape(output.path))", timeout: 180)
+        let data = try await request("POST", "/v1/diag", timeout: 180)
         let result = try JSONDecoder().decode(BundlePath.self, from: data)
         guard result.path.hasPrefix("/") else { throw APIError(message: "诊断导出返回了无效的文件路径") }
         return URL(fileURLWithPath: result.path)

@@ -26,7 +26,8 @@ struct RequestsView: View {
         }
     }
 
-    var body: some View {
+    var body: some View { LiveScope(core.live) { liveBody } }
+    @ViewBuilder private var liveBody: some View {
         let source = paused ? frozen : core.connections
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         let rows = source.sorted { $0.id > $1.id }.filter {
@@ -71,11 +72,11 @@ struct RequestsView: View {
                                             ForEach(application.rows) { c in
                                                 RequestRow(connection: c, selected: c.id == selection) { selection = c.id }
                                                     .overlay {
-                                                        RowContextMenu { [c] in
-                                                            let menu = RowContextMenu.Menu()
-                                                            menu.addAction("复制目标") { copyText(c.target) }
-                                                            menu.addAction("复制匹配规则") { copyText(c.rule) }
-                                                            return menu
+                                                        RowContextMenu { [c, core] in
+                                                            RequestMenu.nsMenu(RequestMenu.entries(for: RequestFacts(c), policies: core.requestRulePolicies,
+                                                                                                   canEditRules: core.canChangeProfile, canClose: false)) { intent in
+                                                                core.perform(intent, filter: applyFilter)
+                                                            }
                                                         }
                                                     }
                                             }
@@ -109,7 +110,13 @@ struct RequestsView: View {
                     .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
                     .glass().entrance(0)
                     ResizablePane(key: "requests.detail", defaultWidth: 340, range: 260...620) {
-                        RequestDetail(connection: source.first { $0.id == selection })
+                        Group {
+                            if let c = source.first(where: { $0.id == selection }) {
+                                RequestInspector(facts: RequestFacts(c), filter: applyFilter).id(c.id)
+                            } else {
+                                EmptyState(icon: "sidebar.right", title: "未选择请求", detail: "选择左侧的请求查看详情，右键可复制、筛选或新建规则")
+                            }
+                        }
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                             .glass()
                     }.entrance(1)
@@ -126,6 +133,15 @@ struct RequestsView: View {
             if let selection, !rows.contains(where: { $0.id == selection }) { self.selection = nil }
         }
     }
+    /// Filters asked for from a row's menu or the inspector.
+    private func applyFilter(_ intent: RequestIntent) {
+        switch intent {
+        case .filterHost(let host): filter = host
+        case .filterApplication(let application): selectedApplication = application
+        default: break
+        }
+    }
+
     private var kindPicker: some View {
         GlassSegmented(options: [(OutboundKind.all, "全部", nil), (.proxy, "代理", nil), (.direct, "直连", nil), (.reject, "拒绝", nil)], selection: $kind)
             .frame(width: 250)
@@ -173,21 +189,33 @@ struct RequestRow: View {
             HStack(spacing: 12) {
                 RequestDestinationIcon(outbound: connection.outbound)
                 VStack(alignment: .leading, spacing: 6) {
+                    // Line 1: where it went (host strong, port quiet) and through what.
                     HStack(spacing: 8) {
-                        Text(connection.target).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
-                            .help(connection.target)
+                        let parts = RequestFacts.split(connection.target)
+                        (Text(parts.host).font(DS.labelStrong).foregroundStyle(DS.ink)
+                         + Text(parts.port.map { ":\($0)" } ?? "").font(DS.label).foregroundStyle(DS.ink3))
+                            .lineLimit(1).truncationMode(.middle).help(connection.target)
                         Spacer(minLength: 4)
                         OutboundTag(name: connection.outbound)
                     }
+                    // Line 2: why (protocol and the rule that matched), then what it carried and when.
                     HStack(spacing: 8) {
-                        Text(connection.proto.uppercased())
-                            .font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                        Text(connection.proto.uppercased()).font(DS.caption.weight(.medium)).foregroundStyle(DS.ink2)
+                            .padding(.horizontal, 5).frame(height: 17)
+                            .background(DS.wellStrong, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        Text(connection.rule).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
+                            .help("匹配的规则：\(connection.rule)")
                         Spacer(minLength: 4)
                         // Fixed, right-aligned columns: figures line up row after row.
-                        ForEach(connection.byteCounts, id: \.0) { label, bytes in
-                            Text("\(label.prefix(1)) \(bytes)").font(DS.caption.monospacedDigit())
-                                .foregroundStyle(DS.ink2).lineLimit(1)
-                                .frame(width: 72, alignment: .trailing)
+                        if let up = connection.up {
+                            Label(formatBytes(Double(up)), systemImage: "arrow.up").labelStyle(TightLabelStyle())
+                                .font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
+                                .frame(width: 74, alignment: .trailing)
+                        }
+                        if let down = connection.down {
+                            Label(formatBytes(Double(down)), systemImage: "arrow.down").labelStyle(TightLabelStyle())
+                                .font(DS.caption.monospacedDigit()).foregroundStyle(DS.accent).lineLimit(1)
+                                .frame(width: 74, alignment: .trailing)
                         }
                         Text(connection.time).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
                             .lineLimit(1).frame(width: 58, alignment: .trailing)
@@ -208,6 +236,13 @@ struct RequestRow: View {
         }
         .buttonStyle(PressableStyle())
         .onHover { hovering = $0 }
+    }
+}
+
+/// A symbol and its text 3 pt apart: the transfer figures in request rows.
+struct TightLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) { configuration.icon.imageScale(.small); configuration.title }
     }
 }
 
@@ -257,58 +292,5 @@ extension View {
 
 
 
-
-struct RequestDetail: View {
-    let connection: Connection?
-    var body: some View {
-        if let c = connection {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 12) {
-                        RequestDestinationIcon(outbound: c.outbound)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(c.target).font(DS.heading).lineLimit(2).textSelection(.enabled)
-                            Text(c.proto).font(DS.caption).foregroundStyle(DS.ink2)
-                        }
-                    }
-                    detailGroup("路由", [("规则", AnyView(Text(c.rule).textSelection(.enabled))),
-                                         ("策略链", AnyView(Text(c.policyChain).textSelection(.enabled))),
-                                         ("出站", AnyView(OutboundTag(name: c.outbound)))])
-                    if !c.byteCounts.isEmpty {
-                        detailGroup("流量", c.byteCounts.map { ($0.0, AnyView(Text($0.1).monospacedDigit())) })
-                    }
-                    detailGroup("请求", [("时间", AnyView(Text(c.time).monospacedDigit())),
-                                         ("进程", AnyView(Text(verbatim: c.process.map(AppNames.display) ?? "—").textSelection(.enabled).help(c.process ?? ""))),
-                                         ("来源", AnyView(Text(c.src ?? "—").textSelection(.enabled))),
-                                         ("目标", AnyView(Text(c.target).textSelection(.enabled)))])
-                }
-                .padding(20)
-            }.fadeScrollTop()
-            .id(c.id)
-            .transition(.opacity)
-        } else {
-            EmptyState(icon: "sidebar.right", title: "未选择请求", detail: "选择左侧的请求查看详情")
-        }
-    }
-
-    private func detailGroup(_ title: String, _ rows: [(String, AnyView)]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(DS.caption).foregroundStyle(DS.ink3)
-            VStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(row.0).font(DS.small).foregroundStyle(DS.ink2)
-                        Spacer(minLength: 12)
-                        row.1.font(DS.small).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.vertical, 8)
-                    if i < rows.count - 1 { Divider().opacity(0.5) }
-                }
-            }
-            .padding(.horizontal, 12)
-            .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-        }
-    }
-}
 
 // MARK: rule

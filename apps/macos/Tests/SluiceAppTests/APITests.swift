@@ -89,21 +89,21 @@ final class APITests: XCTestCase {
         try await APIClient(port: 200, session: session).reload()
     }
 
-    func testDiagnosticsExportUsesGETAndEscapesOutputPath() async throws {
+    /// The core only answers `POST /v1/diag` and picks the path itself.
+    func testDiagnosticsExportPostsAndUsesThePathTheCoreReturns() async throws {
         let session = session()
         defer { session.invalidateAndCancel() }
-        let output = URL(fileURLWithPath: "/tmp/Sluice 诊断 &?#.zip")
-        let file = try await APIClient(port: 200, session: session).exportDiagnostics(to: output)
-        XCTAssertEqual(file.path, output.path)
+        let file = try await APIClient(port: 200, session: session).exportDiagnostics()
+        XCTAssertEqual(file.path, "/tmp/Sluice 诊断 &?#.zip")
         do {
-            _ = try await APIClient(port: 500, session: session).exportDiagnostics(to: output)
+            _ = try await APIClient(port: 500, session: session).exportDiagnostics()
             XCTFail("Server failures must reach the export UI")
         } catch let error as APIError {
             XCTAssertEqual(error.status, 500)
             XCTAssertEqual(error.message, "export failed")
         }
         do {
-            _ = try await APIClient(port: 201, session: session).exportDiagnostics(to: output)
+            _ = try await APIClient(port: 201, session: session).exportDiagnostics()
             XCTFail("A relative path cannot be revealed in Finder")
         } catch let error as APIError {
             XCTAssertTrue(error.message.contains("无效"))
@@ -140,9 +140,8 @@ private final class ControlAPIStub: URLProtocol {
         case ("POST", "/v1/reload"):
             XCTAssertEqual(request.timeoutInterval, 120)
             body = "{}"
-        case ("GET", "/v1/diag"):
-            let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "path" }?.value
-            XCTAssertEqual(path, "/tmp/Sluice 诊断 &?#.zip")
+        case ("POST", "/v1/diag"):
+            XCTAssertNil(url.query, "the core chooses the output path")
             XCTAssertEqual(request.timeoutInterval, 180)
             body = status == 200 ? #"{"path":"/tmp/Sluice 诊断 &?#.zip"}"#
                 : status == 201 ? #"{"path":"relative.zip"}"# : #"{"error":"export failed"}"#

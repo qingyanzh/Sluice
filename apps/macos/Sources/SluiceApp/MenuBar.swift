@@ -240,7 +240,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         core.enableAutomaticLatencyTesting()
         // objectWillChange fires before @Published values are assigned. Deliver on
         // the next main-queue turn so the image uses the new rates and state.
-        core.objectWillChange.sink { [weak self] _ in
+        core.objectWillChange.merge(with: core.live.objectWillChange).sink { [weak self] _ in
             self?.scheduleRefresh()
         }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)

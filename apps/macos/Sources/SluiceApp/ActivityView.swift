@@ -9,7 +9,8 @@ struct ActivityView: View {
     @Binding var nodesIntent: NodesIntent?
     @State private var topBy = 0
 
-    var body: some View {
+    var body: some View { LiveScope(core.live) { liveBody } }
+    @ViewBuilder private var liveBody: some View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.sectionGap) {
@@ -122,10 +123,10 @@ struct ActivityView: View {
             fact("出站模式", OutboundMode(rawValue: core.mode)?.title ?? core.mode,
                  note: nil,
                  icon: OutboundMode(rawValue: core.mode)?.icon ?? "arrow.triangle.branch",
-                 tone: nil) { pane = .policy }
+                 tone: nil, hue: .sapphire) { pane = .policy }
             Divider().frame(height: 32)
             fact("当前节点", currentNode, icon: "globe.asia.australia",
-                 tone: nil) { pane = core.summary.hasNodes ? .policy : .nodes }
+                 tone: nil, hue: .teal) { pane = core.summary.hasNodes ? .policy : .nodes }
             Divider().frame(height: 32)
             if proxyWithoutCore {
                 fact("系统代理", "已开启 · 内核未运行", icon: "network", tone: DS.warn) { pane = .overview }
@@ -152,10 +153,14 @@ struct ActivityView: View {
 
     /// One fact: its tile is coloured by the state grammar (nil = grey, off or no data).
     private func fact(_ label: String, _ value: String, note: String? = nil, icon: String, tone: Color? = nil,
-                      open: @escaping () -> Void) -> some View {
-        Button(action: open) {
-            HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 17, weight: .regular)).foregroundStyle(tone ?? DS.ink3).frame(width: 24)
+                      hue: DS.Hue? = nil, open: @escaping () -> Void) -> some View {
+        // A state colour (tone) wins; otherwise the fact's category hue; grey when it has neither.
+        let tint = tone ?? hue?.color
+        return Button(action: open) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.system(size: 15, weight: .medium)).foregroundStyle(tint ?? DS.ink3)
+                    .frame(width: 32, height: 32)
+                    .background((tint ?? DS.ink3).opacity(tint == nil ? 0.10 : 0.13), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 4) {
                         Text(label).font(DS.caption).foregroundStyle(DS.ink2)
@@ -176,7 +181,7 @@ struct ActivityView: View {
     }
 
     private var connectionsCard: some View {
-        DashboardCard(title: "活动连接", icon: "point.3.connected.trianglepath.dotted", note: "实时") {
+        DashboardCard(title: "活动连接", icon: "point.3.connected.trianglepath.dotted", tint: DS.Hue.teal.color, note: "实时") {
             BigNumber(value: "\(core.traffic?.active ?? 0)", unit: "个连接")
             Spacer(minLength: 12)
             Divider().opacity(0.6)
@@ -204,7 +209,7 @@ struct ActivityView: View {
         let counts = Dictionary(grouping: core.connections, by: key).mapValues(\.count)
         let rows = counts.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(3)
         let highest = rows.first?.value ?? 1
-        return DashboardCard(title: "请求排行", icon: "list.number", note: "前 3 项") {
+        return DashboardCard(title: "请求排行", icon: "list.number", tint: DS.Hue.magenta.color, note: "前 3 项") {
             HStack(spacing: 0) {
                 rankTab("域名", value: 0)
                 rankTab("策略", value: 1)
@@ -282,6 +287,7 @@ private struct DashboardRouteLayout: Layout {
 struct DashboardCard<Content: View>: View {
     let title: String
     let icon: String
+    var tint: Color?
     var note = ""
     var action: (title: String, icon: String, perform: () -> Void)? = nil
     var actionEnabled = true
@@ -290,7 +296,7 @@ struct DashboardCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 8) {
-                CardTitle(text: title, icon: icon)
+                CardTitle(text: title, icon: icon, tint: tint)
                 Spacer(minLength: 8)
                 if !note.isEmpty { Text(note).font(DS.caption).monospacedDigit().foregroundStyle(DS.ink3)
                     .fixedSize(horizontal: false, vertical: true) }
@@ -321,7 +327,7 @@ struct TrafficCard: View {
 
     var body: some View {
         let peak = history.map { max($0.up, $0.down) }.max() ?? 0
-        DashboardCard(title: "实时流量", icon: "waveform.path", note: "峰值 \(peakText)") {
+        DashboardCard(title: "实时流量", icon: "waveform.path", tint: DS.Hue.sapphire.color, note: "峰值 \(peakText)") {
             HStack(alignment: .firstTextBaseline, spacing: 24) {
                 rate("下载", value: calmRates.rates.down, color: DS.accent)
                 rate("上传", value: calmRates.rates.up, color: DS.ink2)

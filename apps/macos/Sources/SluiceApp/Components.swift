@@ -69,14 +69,16 @@ struct IconTile: View {
     var size: CGFloat = 30
     /// Fill when on; the accent unless the tile marks a warning or an error.
     var tone: Color = DS.accentSolid
+    /// A category hue for the resting tile: a light wash behind a symbol in that hue.
+    var tint: Color?
     var body: some View {
         Color.clear
-            .wellSurface(on ? tone : DS.wellStrong, in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+            .wellSurface(on ? tone : tint.map { $0.opacity(0.13) } ?? DS.wellStrong, in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
             .overlay {
                 Image(systemName: symbol)
                     .symbolVariant(on ? .fill : .none)
                     .font(.system(size: size * 0.5, weight: .medium))
-                    .foregroundStyle(on ? Color.white : DS.ink2)
+                    .foregroundStyle(on ? Color.white : tint ?? DS.ink2)
                     .contentTransition(.symbolEffect(.replace))
             }
             .frame(width: size, height: size)
@@ -254,9 +256,13 @@ struct Backdrop: View {
         return LinearGradient(colors: [DS.page, DS.pageDeep], startPoint: .top, endPoint: .bottom)
             .overlay {
                 // The faintest trace of the accent at the top, spread across the whole window.
+                // Paper, not glass: one broad warm light from the top that fades down the
+                // page. No hue of its own, so the background stays a warm white (or warm
+                // graphite) and never drifts toward blue or violet.
                 GeometryReader { g in
-                    RadialGradient(colors: [DS.accent.opacity(dark ? 0.035 : 0.02), .clear], center: UnitPoint(x: 0.5, y: 0),
-                                   startRadius: 0, endRadius: max(g.size.width, g.size.height))
+                    let reach = max(g.size.width, g.size.height)
+                    RadialGradient(colors: [Color.white.opacity(dark ? 0.035 : 0.4), .clear],
+                                   center: UnitPoint(x: 0.5, y: -0.1), startRadius: 0, endRadius: reach * 0.8)
                 }
             }
             .ignoresSafeArea()
@@ -653,11 +659,19 @@ extension View {
 struct CardTitle: View {
     let text: String
     let icon: String
+    /// The card's category hue; nil keeps the quiet grey symbol.
+    var tint: Color?
     var body: some View {
         Label {
             Text(text).font(DS.heading).foregroundStyle(DS.ink2)
         } icon: {
-            Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
+            if let tint {
+                Image(systemName: icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(tint)
+                    .frame(width: 22, height: 22)
+                    .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+            } else {
+                Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
+            }
         }
         .labelStyle(BadgeLabelStyle())
     }
