@@ -51,6 +51,42 @@ pub struct HttpExchange {
     /// Time from sending the request to the response headers.
     pub duration_ms: Option<u64>,
     pub error: Option<String>,
+    /// The start of each body as it passed through, filled in while it streams.
+    pub request_body: BodyCapture,
+    pub response_body: BodyCapture,
+}
+
+/// How much of a body is kept for the inspector. The body itself is never buffered:
+/// frames are copied here as they are forwarded, up to this many bytes.
+pub const BODY_PREVIEW: usize = 32 * 1024;
+
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct BodyPreview {
+    pub bytes: Vec<u8>,
+    /// Bytes seen so far, including those beyond the preview.
+    pub total: u64,
+}
+
+impl BodyPreview {
+    pub fn truncated(&self) -> bool { self.total > self.bytes.len() as u64 }
+}
+
+/// A body preview shared between the forwarding stream that fills it and the log entry.
+#[derive(Debug, Default, Clone)]
+pub struct BodyCapture(Arc<Mutex<BodyPreview>>);
+
+impl BodyCapture {
+    pub fn push(&self, data: &[u8]) {
+        let mut preview = self.0.lock().unwrap();
+        preview.total += data.len() as u64;
+        let room = BODY_PREVIEW.saturating_sub(preview.bytes.len());
+        preview.bytes.extend_from_slice(&data[..data.len().min(room)]);
+    }
+    pub fn snapshot(&self) -> BodyPreview { self.0.lock().unwrap().clone() }
+}
+
+impl PartialEq for BodyCapture {
+    fn eq(&self, other: &Self) -> bool { Arc::ptr_eq(&self.0, &other.0) || self.snapshot() == other.snapshot() }
 }
 
 const KEEP_HTTP: usize = 300;
@@ -124,6 +160,15 @@ mod tests {
         for i in 1..=KEEP_HTTP as u64 { attach_http(base + i, HttpExchange::default()); }
         assert!(!has_http(base), "the oldest entry is dropped once the log is full");
         assert!(HTTP.lock().unwrap().len() <= KEEP_HTTP);
+
+        let capture = BodyCapture::default();
+        capture.push(&vec![1u8; BODY_PREVIEW - 10]);
+        capture.push(&[2u8; 100]);
+        capture.push(&[3u8; 5]);
+        let preview = capture.snapshot();
+        assert_eq!(preview.bytes.len(), BODY_PREVIEW, "the preview stops at its limit");
+        assert_eq!(preview.total, (BODY_PREVIEW + 95) as u64, "while the size keeps counting");
+        assert!(preview.truncated() && preview.bytes[BODY_PREVIEW - 1] == 2);
 
         let mut headers = http::HeaderMap::new();
         headers.insert("cookie", http::HeaderValue::from_str(&"a".repeat(MAX_HEADER_VALUE + 500)).unwrap());
