@@ -191,22 +191,23 @@ private struct DashboardRequestsView: View {
 
     private func requestsTable(_ rows: [DashboardRequest]) -> some View {
         Table(rows, selection: $selection, sortOrder: $sortOrder) {
+            // Who, where, why, how, how much: the destination comes right after the client
+            // so it stays in view at the narrowest window; figures sit together at the end.
             TableColumn("ID", value: \.number) { row in
                 HStack(spacing: 6) {
-                    Circle().fill(row.outbound == "REJECT" ? DS.fail : row.open ? DS.warn : DS.ok).frame(width: 7, height: 7)
-                        .help(L(row.outbound == "REJECT" ? "已拒绝" : row.open ? "进行中" : "已完成"))
-                    Text("\(row.number)").monospacedDigit()
+                    RequestStatusDot(row: row)
+                    Text("\(row.number)").monospacedDigit().foregroundStyle(DS.ink2)
                 }
-            }.width(min: 56, ideal: 66)
-            TableColumn("时间", value: \.startMs) { Text($0.time).monospacedDigit() }.width(min: 62, ideal: 70)
-            TableColumn("客户端", value: \.application) { ClientCell(process: $0.process) }.width(min: 110, ideal: 160)
-            TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue).help($0.rule) }.width(min: 120, ideal: 210)
-            TableColumn("策略", value: \.outbound) { OutboundText(name: $0.outbound).help($0.policy) }.width(min: 70, ideal: 100)
-            TableColumn("上传", value: \.up) { Text(formatBytes(Double($0.up))).monospacedDigit() }.width(min: 52, ideal: 64)
-            TableColumn("下载", value: \.down) { Text(formatBytes(Double($0.down))).monospacedDigit() }.width(min: 52, ideal: 64)
-            TableColumn("时长", value: \.durationSort) { Text(DashboardRequest.durationText($0.duration())).monospacedDigit() }.width(min: 50, ideal: 62)
-            TableColumn("协议", value: \.network) { ProtocolBadge(text: $0.protocolTag) }.width(min: 52, ideal: 60)
-            TableColumn("URL", value: \.target) { Text($0.displayURL).lineLimit(1).truncationMode(.middle).help($0.displayURL) }.width(min: 160, ideal: 300)
+            }.width(min: 50, ideal: 56)
+            TableColumn("时间", value: \.startMs) { Text($0.time).monospacedDigit().foregroundStyle(DS.ink2) }.width(min: 64, ideal: 68)
+            TableColumn("客户端", value: \.application) { ClientCell(process: $0.process) }.width(min: 92, ideal: 108)
+            TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).help($0.displayURL) }.width(min: 150, ideal: 180)
+            TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue).help($0.rule) }.width(min: 110, ideal: 160)
+            TableColumn("策略", value: \.outbound) { OutboundText(name: $0.outbound).help($0.policy) }.width(min: 64, ideal: 80)
+            TableColumn("协议", value: \.network) { ProtocolBadge(text: $0.protocolTag) }.width(min: 48, ideal: 52)
+            TableColumn("上传", value: \.up) { FigureText(text: formatBytes(Double($0.up))) }.width(min: 50, ideal: 58)
+            TableColumn("下载", value: \.down) { FigureText(text: formatBytes(Double($0.down))) }.width(min: 50, ideal: 58)
+            TableColumn("时长", value: \.durationSort) { FigureText(text: DashboardRequest.durationText($0.duration())) }.width(min: 46, ideal: 52)
         }
         .font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
         .contextMenu(forSelectionType: String.self) { ids in

@@ -36,7 +36,8 @@ struct RequestApplicationHeader: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             // Pinned while scrolling, so it rounds its own corners to sit inside the panel.
             .surfaceFill(DS.surface, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-            .overlay(alignment: .bottom) { Divider().opacity(0.5) }
+            // A drawn hairline: a Divider here would take the row's horizontal stack and stand upright.
+            .overlay(alignment: .bottom) { Rectangle().fill(DS.hairline).frame(height: 0.5).padding(.horizontal, 10) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

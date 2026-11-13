@@ -110,6 +110,45 @@ struct ProtocolBadge: View {
     }
 }
 
+/// A request's state as a dot: green while open, red when rejected, grey once finished.
+/// Finished is the common case, so it stays quiet and the exceptions stand out.
+struct RequestStatusDot: View {
+    let row: DashboardRequest
+    var body: some View {
+        let (tone, text): (Color, String) = row.outbound == "REJECT" ? (DS.fail, "已拒绝") : row.open ? (DS.ok, "进行中") : (DS.ink3.opacity(0.55), "已完成")
+        Circle().fill(tone).frame(width: 6, height: 6).help(L(text)).accessibilityLabel(L(text))
+    }
+}
+
+/// A URL or host:port with the host in ink and the scheme, port and path quiet, so a
+/// column of them reads by host.
+struct URLText: View {
+    let text: String
+    var body: some View {
+        let parts = Self.split(text)
+        (Text(parts.0).foregroundStyle(DS.ink3) + Text(parts.1).foregroundStyle(DS.ink) + Text(parts.2).foregroundStyle(DS.ink3))
+            .lineLimit(1).truncationMode(.middle)
+    }
+
+    /// Scheme, host and the rest: "https://" "a.com" "/x?y", or "" "a.com" ":443".
+    static func split(_ text: String) -> (String, String, String) {
+        var rest = Substring(text)
+        var scheme = ""
+        if let range = rest.range(of: "://") { scheme = String(rest[..<range.upperBound]); rest = rest[range.upperBound...] }
+        let host: Substring
+        if rest.hasPrefix("["), let close = rest.firstIndex(of: "]") { host = rest[...close] }
+        else { host = rest.prefix { $0 != ":" && $0 != "/" && $0 != "?" } }
+        guard !host.isEmpty else { return ("", text, "") }
+        return (scheme, String(host), String(rest[host.endIndex...]))
+    }
+}
+
+/// A figure in a table: monospaced digits, secondary ink.
+struct FigureText: View {
+    let text: String
+    var body: some View { Text(text).monospacedDigit().foregroundStyle(DS.ink2) }
+}
+
 /// A rule as "TYPE value": the type in a small tag, the value as plain text.
 struct RuleCell: View {
     let type: String
@@ -186,9 +225,14 @@ struct DashboardDetailPanel: View {
                     let enabled = !item.needsHTTP || row.httpID != nil
                     Button { tab = item } label: {
                         Text(L(item.title)).font(tab == item ? DS.smallStrong : DS.small)
-                            .foregroundStyle(tab == item ? Color.white : enabled ? DS.ink : DS.ink3)
-                            .padding(.horizontal, 12).frame(height: 26)
-                            .background(tab == item ? AnyShapeStyle(DS.accentGradient) : AnyShapeStyle(Color.clear), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .foregroundStyle(tab == item ? DS.ink : enabled ? DS.ink2 : DS.ink3.opacity(0.7))
+                            .padding(.horizontal, 12).frame(height: 24)
+                            .background {
+                                if tab == item {
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.surface)
+                                        .shadow(color: .black.opacity(0.10), radius: 0.8, y: 0.5)
+                                }
+                            }
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).disabled(!enabled)
@@ -196,7 +240,9 @@ struct DashboardDetailPanel: View {
                 }
                 Spacer()
             }
-            .padding(3).background(DS.well, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .padding(2).background(DS.well, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14).padding(.bottom, 10)
             ScrollView {
                 Group {
@@ -225,13 +271,16 @@ struct DashboardDetailPanel: View {
     private func header(_ facts: RequestFacts) -> some View {
         let canClose = core.state == .running && facts.activeID != nil
         return HStack(alignment: .center, spacing: 12) {
-            Image(nsImage: AppNames.icon(row.process)).resizable().interpolation(.high).frame(width: 34, height: 34)
+            Image(nsImage: AppNames.icon(row.process)).resizable().interpolation(.high).frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: row.application).font(DS.heading).lineLimit(1)
+                let parts = RequestFacts.split(row.target)
+                (Text(parts.host).foregroundStyle(DS.ink) + Text(parts.port.map { ":\($0)" } ?? "").foregroundStyle(DS.ink3))
+                    .font(DS.heading).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 HStack(spacing: 6) {
-                    ProtocolBadge(text: exchange?.method ?? row.protocolTag)
-                    Text(row.displayURL).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                }
+                    Text(verbatim: facts.applicationName).lineLimit(1)
+                    Text(verbatim: "·"); Text(verbatim: exchange?.method ?? row.protocolTag)
+                    Text(verbatim: "·"); Text(verbatim: row.time).monospacedDigit()
+                }.font(DS.caption).foregroundStyle(DS.ink2)
             }
             Spacer(minLength: 8)
             Menu { RequestMenuItems(entries: RequestMenu.copyEntries(for: facts)) { core.perform($0) } } label: { Label("复制", systemImage: "doc.on.doc") }
@@ -264,37 +313,75 @@ struct DashboardDetailPanel: View {
     // MARK: General
 
     private func general(_ facts: RequestFacts) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
-            card("HTTP", [("方法", exchange?.method ?? (row.httpID == nil ? "—" : "…")),
-                          ("状态码", exchange?.status.map(String.init) ?? (exchange?.error == nil ? "—" : L("失败"))),
-                          ("耗时", exchange?.durationMs.map { "\($0) ms" } ?? "—")])
-            card("总流量", [("上传", formatBytes(Double(row.up))), ("下载", formatBytes(Double(row.down)))])
-            card("最大带宽", [("上传", row.peakUp > 0 ? "\(formatBytes(Double(row.peakUp)))/s" : "—"),
-                              ("下载", row.peakDown > 0 ? "\(formatBytes(Double(row.peakDown)))/s" : "—")])
-            card("当前速度", row.open && active
-                 ? [("上传", "\(formatBytes(Double(row.rateUp)))/s"), ("下载", "\(formatBytes(Double(row.rateDown)))/s")]
-                 : [("上传", "—"), ("下载", "—")])
-            ruleCard
-            card("远端地址", [("地址", remoteText), ("地区", regionText), ("ASN", row.asn.map { "AS\($0)" } ?? "—")])
-            card("本机", [("客户端地址", row.source), ("进程 ID", row.pid.map(String.init) ?? "—"), ("进程路径", row.processPath ?? "—")])
-            card("时间", [("开始", startText), ("时长", DashboardRequest.durationText(row.duration())), ("主机名", row.host)])
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
+            group("路由") {
+                field("规则") { RuleCell(type: row.ruleType, value: row.ruleValue) }
+                field("出站") { OutboundText(name: row.outbound) }
+                field("策略链") { Text(row.policy) }
+                field("远端") { Text(remoteText) }
+                field("地区") { Text(regionText + (row.asn.map { " · AS\($0)" } ?? "")) }
+            }
+            if row.httpID != nil {
+                group("HTTP") {
+                    field("方法") { Text(exchange?.method ?? "…") }
+                    field("状态码") { httpStatus }
+                    field("耗时") { Text(exchange?.durationMs.map { "\($0) ms" } ?? "—").monospacedDigit() }
+                    field("URL") { URLText(text: row.displayURL).lineLimit(3) }
+                }
+            }
+            group("流量") {
+                field("上传") { Text(formatBytes(Double(row.up))).monospacedDigit() }
+                field("下载") { Text(formatBytes(Double(row.down))).monospacedDigit() }
+                field("峰值") { Text(peakText).monospacedDigit() }
+                if row.open && active {
+                    field("当前") { Text("↑ \(formatBytes(Double(row.rateUp)))/s   ↓ \(formatBytes(Double(row.rateDown)))/s").monospacedDigit() }
+                }
+                field("时长") { Text(DashboardRequest.durationText(row.duration())).monospacedDigit() }
+            }
+            group("来源") {
+                field("应用") { Text(verbatim: facts.applicationName) }
+                field("进程") { Text(row.pid.map { "PID \($0)" } ?? "—").monospacedDigit() }
+                if let path = row.processPath { field("路径") { Text(path).font(DS.code).foregroundStyle(DS.ink2) } }
+                field("本机") { Text(row.source).font(DS.code) }
+                field("开始") { Text(startText).monospacedDigit() }
+            }
         }
     }
 
-    /// The policy card: the rule as its coloured tag, and the outbound in its colour.
-    private var ruleCard: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(L("策略")).font(DS.caption).foregroundStyle(DS.ink3)
-            HStack(spacing: 6) { Text(L("规则")).font(DS.small).foregroundStyle(DS.ink2); RuleCell(type: row.ruleType, value: row.ruleValue).font(DS.small) }
-            HStack(spacing: 6) { Text(L("策略")).font(DS.small).foregroundStyle(DS.ink2); OutboundText(name: row.outbound).font(DS.small) }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(L("策略链")).font(DS.small).foregroundStyle(DS.ink2)
-                Text(row.policy).font(DS.small).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
-            }
+    private var peakText: String {
+        guard row.peakUp > 0 || row.peakDown > 0 else { return "—" }
+        return "↑ \(formatBytes(Double(row.peakUp)))/s   ↓ \(formatBytes(Double(row.peakDown)))/s"
+    }
+
+    @ViewBuilder private var httpStatus: some View {
+        if let status = exchange?.status {
+            // Only failures take a colour; success is the normal case.
+            Text("\(status)").monospacedDigit().foregroundStyle(status >= 400 ? DS.fail : DS.ink)
+        } else if exchange?.error != nil {
+            Text(L("失败")).foregroundStyle(DS.fail)
+        } else { Text(verbatim: "—") }
+    }
+
+    /// A titled group: the title quiet above, the fields on a well.
+    private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L(title)).font(DS.smallStrong).foregroundStyle(DS.ink3).padding(.leading, 2)
+            VStack(alignment: .leading, spacing: 0) { content() }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(DS.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
-        .background(DS.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    /// A label in a fixed column and its value beside it, wrapping under its own start.
+    private func field<Value: View>(_ label: String, @ViewBuilder value: () -> Value) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(L(label)).font(DS.small).foregroundStyle(DS.ink3).frame(width: 44, alignment: .leading)
+            value().font(DS.small).foregroundStyle(DS.ink).textSelection(.enabled)
+                .lineLimit(2).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 5)
     }
 
     private var remoteText: String {
@@ -312,23 +399,6 @@ struct DashboardDetailPanel: View {
     private var startText: String {
         guard row.startMs > 0 else { return row.time }
         return Date(timeIntervalSince1970: Double(row.startMs) / 1000).formatted(date: .abbreviated, time: .standard)
-    }
-
-    private func card(_ title: String, _ rows: [(String, String)]) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(L(title)).font(DS.caption).foregroundStyle(DS.ink3)
-            ForEach(rows.indices, id: \.self) { i in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(L(rows[i].0)).font(DS.small).foregroundStyle(DS.ink2).fixedSize()
-                    Text(verbatim: rows[i].1).font(DS.small).foregroundStyle(DS.ink)
-                        .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
-        .background(DS.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     // MARK: Timing and notes
@@ -352,7 +422,7 @@ struct DashboardDetailPanel: View {
                             RoundedRectangle(cornerRadius: 3).fill(DS.wellStrong)
                                 .overlay(alignment: .leading) {
                                     if let ms = steps[i].1 {
-                                        RoundedRectangle(cornerRadius: 3).fill(DS.accentGradient)
+                                        RoundedRectangle(cornerRadius: 3).fill(DS.accent.opacity(0.75))
                                             .frame(width: max(4, g.size.width * CGFloat(ms) / CGFloat(longest)))
                                     }
                                 }
@@ -363,7 +433,7 @@ struct DashboardDetailPanel: View {
             }
             .padding(12).background(DS.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 8) {
-                Text(L("备注")).font(DS.smallStrong).foregroundStyle(DS.ink2)
+                Text(L("备注")).font(DS.smallStrong).foregroundStyle(DS.ink3)
                 if row.notes.isEmpty {
                     Text(L(row.id.hasPrefix("active:") ? "活动连接只显示流量，切到“最近请求”可看到这条连接的处理过程" : "这个内核没有记录处理过程"))
                         .font(DS.small).foregroundStyle(DS.ink3)

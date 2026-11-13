@@ -296,7 +296,7 @@ struct RequestInspector: View {
                 }
                 .menuStyle(.button).buttonStyle(.bordered).controlSize(.small).fixedSize(horizontal: false, vertical: true)
 
-                section("路由", tint: DS.Hue.sapphire.color, icon: "arrow.triangle.branch") {
+                section("路由", tint: nil, icon: "arrow.triangle.branch") {
                     row("出站") { OutboundTag(name: facts.outbound) }
                     row("策略链") { Text(facts.policyChain).textSelection(.enabled) }
                     row("规则") {
@@ -306,11 +306,11 @@ struct RequestInspector: View {
                     }
                 }
                 if let id = facts.httpID { HTTPExchangeSection(connectionID: id, url: facts.url) }
-                section("流量", tint: DS.Hue.teal.color, icon: "arrow.up.arrow.down") {
+                section("流量", tint: nil, icon: "arrow.up.arrow.down") {
                     row("上传") { Text(traffic(facts.up, rates?.up)).monospacedDigit() }
                     row("下载") { Text(traffic(facts.down, rates?.down)).monospacedDigit() }
                 }
-                section("来源", tint: DS.Hue.violet.color, icon: "app.badge") {
+                section("来源", tint: nil, icon: "app.badge") {
                     row("应用") { Text(verbatim: facts.applicationName).textSelection(.enabled) }
                     if let process = facts.process { row("进程") { Text(process).font(DS.code).textSelection(.enabled) } }
                     row("地址") { Text(facts.source ?? "—").font(DS.code).textSelection(.enabled) }
@@ -331,7 +331,7 @@ struct RequestInspector: View {
         return rate.map { "\(formatBytes(Double(bytes))) · \($0)" } ?? formatBytes(Double(bytes))
     }
 
-    private func section<Content: View>(_ title: String, tint: Color, icon: String, @ViewBuilder content: () -> Content) -> some View {
+    private func section<Content: View>(_ title: String, tint: Color?, icon: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             CardTitle(text: title, icon: icon, tint: tint)
             VStack(alignment: .leading, spacing: 0) { content() }

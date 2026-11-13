@@ -87,4 +87,11 @@ final class DashboardRequestTests: XCTestCase {
         }
         window.orderOut(nil)
     }
+
+    func testURLTextKeepsTheHostApartFromSchemePortAndPath() {
+        XCTAssertTrue(URLText.split("https://a.example.com/x?y=1") == ("https://", "a.example.com", "/x?y=1"))
+        XCTAssertTrue(URLText.split("t.me:443") == ("", "t.me", ":443"))
+        XCTAssertTrue(URLText.split("[2001:db8::1]:443") == ("", "[2001:db8::1]", ":443"))
+        XCTAssertTrue(URLText.split(":443") == ("", ":443", ""))
+    }
 }

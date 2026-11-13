@@ -153,6 +153,13 @@ controls may fade, while enabled supporting text should remain legible.
     text. Only errors and warnings tint the row.
   Routing lines in the log (`RoutingLog`) read protocol, host, app, rule (with its dot) and
   value, then the policy and the outbound; DIRECT and REJECT are the only coloured words.
+  - Request state (`RequestStatusDot`): open green, rejected red, finished a faint grey; the
+    common case stays quiet so the exceptions stand out.
+  - Destinations (`URLText`): the host in ink, scheme, port and path in faint ink, so a
+    column of them reads by host. Figures (sizes, durations, times) are secondary ink.
+  - Detail views group fields under quiet titles (routing, HTTP, traffic, source) with
+    labels in a fixed column; section symbols are grey, not hued. Tabs are a neutral
+    segmented control with the selected tab lifted on the surface colour.
 - `DS.accent` marks the selected page, active segment, main action, and
   download traffic. Green (`DS.ok`) means working, orange (`DS.warn`) means
   attention, red (`DS.fail`) means failure, and neutral (`DS.off`) means off.
