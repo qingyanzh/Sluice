@@ -22,8 +22,11 @@
 
 ## macOS 应用代码分布（`apps/macos/Sources/SluiceApp/`）
 
-- `Core.swift`：应用状态核心（`Core` 类），负责内核进程、Helper、系统代理与增强模式接管、配置切换。接管流程的状态机在 `TakeoverTransition.swift`。
+- `Core.swift`：应用状态核心（`Core` 类），负责内核进程、Helper、系统代理与增强模式接管、配置切换。接管流程的状态机在 `TakeoverTransition.swift`。 日志、连接和流量等高频数据放在 `Core.live`（`LiveFeed`）；页面读取这些数据时，要把 `body` 包在 `LiveScope(core.live) { … }` 里，否则不会随数据刷新。
 - `Views.swift`：`Pane` 侧栏枚举、`Sidebar`、`MainView`。各页面分在 `ActivityView`、`RequestsView`、`PolicyBrowserView`、`Subscriptions`、`NodeBrowser`、`RuleView`、`LogsView`、`DNSView`、`ConfigView`、`SettingsViews` 等文件。
+- `CommandPalette.swift`：命令面板（⌘K）。`CommandPaletteModel` 是纯逻辑（按当前状态列出命令、按关键词过滤），有单元测试；新增全局操作时在这里加一条命令。
+- `RequestActions.swift`：请求的共用部分。`RequestFacts` 统一最近请求、活动连接和面板行的数据；`RequestMenu` 把菜单生成为数据（`RequestMenuEntry`），右键菜单和详情栏 `RequestInspector` 都从它渲染；`RequestRules` 负责“从请求新建规则”的文本改动。三处请求列表新增操作时只改这里。
+- `HTTPExchange.swift`：请求的 HTTP 详情（方法、URL、请求头与响应头）、cURL 导出和重放，数据来自内核 `src/conns.rs` 的 `HttpExchange`（MITM 转发时在 `src/mitm.rs` 记录，只保留头，不保留正文）。
 - `Components.swift`：通用控件（状态点、按钮样式、`PaneHeader`、卡片、数字格式化、`ResizablePane`）。`Sheets.swift` 是表单公共部件，`DesignSystem.swift` 里的 `DS` 是布局、颜色和字体令牌（规范见 `docs/design-language.md`）。
 - `API.swift` / `LiveAPI.swift`：控制 API 客户端与 SSE 事件流。`License.swift` 是许可证校验，`Updater.swift` 是 Sparkle 更新。
 
@@ -39,7 +42,7 @@ cargo clippy --all-targets -- -D warnings
 scripts/local-check.sh --help         # 离线综合检查（依赖须已缓存）
 ```
 
-- 网站预览：`.claude/launch.json` 里的 `website` 配置（端口 8765），或在 `server/` 运行网关以连接真实 API。
+- 网站预览：`.claude/launch.json` 里的 `website` 配置（端口 8765，演示模式）。要看后台管理或真实 API，先启动 `account`（端口 8081，管理员是 `admin@sluice.test`，验证码写在它的日志里，数据库在 `server/target/dev-accounts.db`），再启动 `gateway`（端口 8080）。
 - `scripts/build-app.sh` 和 `scripts/build-dmg.sh` 属于打包，按上面的约定，用户要求时才运行。
 - CI（`.github/workflows/ci.yml`）每次推送都跑 `build`（内核测试、clippy、安全检查、`swift test`）和 `server`。`e2e`、`interop`、`tun`、`helper`、`rules`、`mitm`、`subscription` 只在手动触发时运行。
 - 系统代理、Helper 安装和真实 TUN 接管会改动本机网络，只在没有其他代理软件的机器上测试。用例和验证边界见 `docs/test-matrix.md`。
