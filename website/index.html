@@ -6,9 +6,11 @@
   <title>Sluice · macOS 规则代理</title>
   <meta name="description" content="Sluice 是一款原生 macOS 规则代理：订阅只提供节点，策略组自己编写，规则决定每条连接的去向。">
   <link rel="icon" href="assets/favicon.png">
-  <link rel="stylesheet" href="assets/site.css?v=20261113063821">
-  <script src="assets/i18n.js?v=20261113063821" defer></script>
-  <script src="assets/site.js?v=20261113063821" defer></script>
+  <link rel="stylesheet" href="assets/site.css?v=20261113200000">
+  <link rel="stylesheet" href="assets/home.css?v=20261113200000">
+  <script src="assets/i18n.js?v=20261113200000" defer></script>
+  <script src="assets/site.js?v=20261113200000" defer></script>
+  <script src="assets/home.js?v=20261113200000" defer></script>
 </head>
 <body data-page="home" data-title="title.home">
   <header class="site-header">
@@ -45,8 +47,8 @@
         </div>
         <p class="meta" data-i18n="home.meta">版本 0.2.1 · 支持 Apple 芯片与 Intel · macOS 14 或更高</p>
 
-        <div class="mock" aria-hidden="true">
-          <div class="mock-bar"><i></i><i></i><i></i></div>
+        <div class="mock live" data-live aria-hidden="true">
+          <div class="mock-bar"><i></i><i></i><i></i><span class="mock-title">Sluice</span><span class="mock-pill on" data-i18n="mock.proxyOn">系统代理</span></div>
           <div class="mock-body">
             <div class="mock-side">
               <div class="on" data-i18n="mock.activity">活动</div>
@@ -58,33 +60,38 @@
               <div data-i18n="mock.rules">规则</div>
             </div>
             <div class="mock-main">
-              <div class="mock-card">
-                <h4 data-i18n="mock.outbound">出站</h4>
-                <div class="chain"><span>Proxy</span><b>›</b><span data-i18n="mock.auto">自动选择</span><b>›</b><span class="end">Tokyo 02</span></div>
+              <div class="mock-card mock-state">
+                <span class="orb"></span>
+                <div><b data-i18n="mock.running">运行中</b><small data-i18n="mock.runningSub">Default · HTTP 6252 · SOCKS5 6253</small></div>
+                <div class="chain"><span>Proxy</span><b>›</b><span data-i18n="mock.auto">自动选择</span><b>›</b><span class="end" data-live-node>Tokyo 02</span></div>
               </div>
               <div class="mock-grid">
                 <div class="mock-card">
-                  <h4 data-i18n="mock.live">实时流量</h4>
-                  <div class="big">2.4<small>MB/s ↓</small></div>
-                  <div class="spark"><i style="height:30%"></i><i style="height:45%"></i><i style="height:38%"></i><i style="height:62%"></i><i style="height:55%"></i><i style="height:80%"></i><i style="height:68%"></i><i style="height:90%"></i><i class="now" style="height:74%"></i></div>
+                  <h4><i class="hue sapphire"></i><span data-i18n="mock.live">实时流量</span></h4>
+                  <div class="big"><span data-live-rate>2.4</span><small>MB/s ↓</small></div>
+                  <div class="spark" data-live-spark></div>
                 </div>
                 <div class="mock-card">
-                  <h4 data-i18n="mock.subTraffic">订阅流量 · 今日</h4>
+                  <h4><i class="hue violet"></i><span data-i18n="mock.subTraffic">订阅流量 · 今日</span></h4>
                   <div class="usage">
-                    <div class="row"><span>Harbor</span><span>1.8 GB</span><div class="bar"><i style="width:72%"></i></div></div>
-                    <div class="row"><span>Meridian</span><span>0.7 GB</span><div class="bar"><i style="width:28%"></i></div></div>
+                    <div class="row"><span>Harbor</span><span data-live-sub="0">1.8 GB</span><div class="bar"><i data-live-bar="0" style="width:72%"></i></div></div>
+                    <div class="row"><span>Meridian</span><span data-live-sub="1">0.7 GB</span><div class="bar"><i data-live-bar="1" style="width:28%"></i></div></div>
                   </div>
                 </div>
+              </div>
+              <div class="mock-card mock-feed">
+                <h4><i class="hue magenta"></i><span data-i18n="mock.feed">最近请求</span></h4>
+                <div class="feed" data-live-feed></div>
               </div>
             </div>
           </div>
         </div>
 
         <dl class="facts">
-          <div><dt>17</dt><dd data-i18n="fact.protocols">种出站协议与传输</dd></div>
-          <div><dt>3</dt><dd data-i18n="fact.modes">种出站模式：规则、全局、直连</dd></div>
-          <div><dt>2</dt><dd data-i18n="fact.takeover">种接管方式：系统代理与增强模式</dd></div>
-          <div><dt>14</dt><dd data-i18n="fact.trial">天免费试用，无需付款信息</dd></div>
+          <div><dt data-count="17">17</dt><dd data-i18n="fact.protocols">种出站协议与传输</dd></div>
+          <div><dt data-count="3">3</dt><dd data-i18n="fact.modes">种出站模式：规则、全局、直连</dd></div>
+          <div><dt data-count="2">2</dt><dd data-i18n="fact.takeover">种接管方式：系统代理与增强模式</dd></div>
+          <div><dt data-count="14">14</dt><dd data-i18n="fact.trial">天免费试用，无需付款信息</dd></div>
         </dl>
       </div>
     </section>
@@ -145,52 +152,103 @@
       </div>
     </section>
 
-    <section class="block" id="extensions">
+    <section class="block" id="how">
       <div class="wrap">
         <div class="section-head">
-          <span class="eyebrow" data-i18n="ext.eyebrow">扩展</span>
-          <h2 data-i18n="ext.title">桌面 AI 应用的账号，也归到一处</h2>
-          <p data-i18n="ext.lead">在「扩展」页管理 ChatGPT 和 Claude 桌面应用的登录。扩展单独安装，不需要的人不会多装任何东西。</p>
+          <span class="eyebrow" data-i18n="journey.eyebrow">工作方式</span>
+          <h2 data-i18n="journey.title">一条连接的旅程</h2>
+          <p data-i18n="journey.lead">Sluice 的页面和配置都按流量真实经过的顺序排列：节点从订阅来，策略组决定用哪一个，规则决定每条连接交给谁。</p>
         </div>
-        <div class="ext-grid">
-          <article class="ext-card">
-            <div class="ext-head"><span class="ext-mark">GPT</span><h3 data-i18n="ext.gpt">ChatGPT 账号管理</h3></div>
-            <ul>
-              <li data-i18n="ext.gpt1">保存多个已登录的账号，一键切换，不用反复输入验证码</li>
-              <li data-i18n="ext.gpt2">每张账号卡片显示五小时额度、周额度和重置时间</li>
-              <li data-i18n="ext.gpt3">切换前请求桌面应用正常退出，保存最新凭据后再重开</li>
-            </ul>
-          </article>
-          <article class="ext-card">
-            <div class="ext-head"><span class="ext-mark alt">Claude</span><h3 data-i18n="ext.claude">Claude 账号管理</h3></div>
-            <ul>
-              <li data-i18n="ext.claude1">每个账号使用独立的数据文件夹，互不干扰</li>
-              <li data-i18n="ext.claude2">自动读取登录邮箱、官方方案和额度，无需填写备注</li>
-              <li data-i18n="ext.claude3">API Key 登录显示为按量计费，密钥留在 Claude 自己的配置里</li>
-            </ul>
-          </article>
+        <div class="journey" data-journey data-step="1">
+          <div class="journey-stage">
+            <div class="journey-rail" role="tablist" aria-label="四个环节">
+              <button type="button" role="tab" data-go="1"><b>1</b><span data-i18n="journey.n1">订阅</span></button>
+              <button type="button" role="tab" data-go="2"><b>2</b><span data-i18n="journey.n2">策略组</span></button>
+              <button type="button" role="tab" data-go="3"><b>3</b><span data-i18n="journey.n3">规则</span></button>
+              <button type="button" role="tab" data-go="4"><b>4</b><span data-i18n="journey.n4">出站</span></button>
+            </div>
+            <div class="journey-panels" aria-hidden="true">
+              <div class="jp" data-panel="1">
+                <div class="sub-card"><div class="sub-top"><b>Harbor</b><span class="tag ok" data-i18n="journey.p1ok">已更新</span></div>
+                  <div class="sub-meta"><span data-i18n="journey.p1nodes">86 个节点</span><span data-i18n="journey.p1exp">到期 2027-03-01</span></div>
+                  <div class="meter"><i style="width:64%"></i></div><small data-i18n="journey.p1used">已用 128 GB / 200 GB</small></div>
+                <div class="sub-card"><div class="sub-top"><b>Meridian</b><span class="tag warn" data-i18n="journey.p1change">节点有变动</span></div>
+                  <div class="sub-meta"><span data-i18n="journey.p1nodes2">24 个节点 · 新增 3 个</span><span data-i18n="journey.p1every">每 12 小时更新</span></div>
+                  <div class="meter"><i style="width:22%"></i></div><small data-i18n="journey.p1used2">已用 44 GB / 200 GB</small></div>
+              </div>
+              <div class="jp" data-panel="2">
+                <div class="grp"><div class="grp-head"><i class="hue sapphire"></i><b>Proxy</b><small data-i18n="journey.p2manual">手动选择</small></div>
+                  <div class="opts"><span class="on">✓ HK 01</span><span>JP 02</span><span>US 03</span><span>DIRECT</span></div></div>
+                <div class="grp"><div class="grp-head"><i class="hue teal"></i><b>Auto</b><small data-i18n="journey.p2auto">自动测速 · 每 10 分钟</small></div>
+                  <div class="opts"><span>HK 01 <em>48 ms</em></span><span class="on">✓ Tokyo 02 <em>31 ms</em></span><span>SG 03 <em>72 ms</em></span><span class="bad">US 04 <em data-i18n="journey.p2timeout">超时</em></span></div></div>
+              </div>
+              <div class="jp" data-panel="3">
+                <ol class="rule-list">
+                  <li><code>DOMAIN-SUFFIX</code><span>apple.com</span><b class="direct">DIRECT</b></li>
+                  <li><code>PROCESS-NAME</code><span>Telegram</span><b>Proxy</b></li>
+                  <li><code>GEOSITE</code><span>openai</span><b>AI</b></li>
+                  <li><code>RULE-SET</code><span>ads.list</span><b class="reject">REJECT</b></li>
+                  <li><code>GEOIP</code><span>CN</span><b class="direct">DIRECT</b></li>
+                  <li class="final"><code>FINAL</code><span></span><b>Proxy</b></li>
+                </ol>
+              </div>
+              <div class="jp" data-panel="4">
+                <div class="seg"><span data-i18n="journey.p4direct">直接连接</span><span data-i18n="journey.p4global">全局代理</span><span class="on" data-i18n="journey.p4rule">规则判定</span></div>
+                <div class="path"><span>Proxy</span><i></i><span>Auto</span><i></i><span class="end">Tokyo 02</span></div>
+                <div class="ip"><span class="flag">JP</span><div><b>203.0.113.24</b><small data-i18n="journey.p4ip">东京 · 日本 · 出口地址</small></div></div>
+              </div>
+            </div>
+          </div>
+          <ol class="journey-steps">
+            <li data-step="1"><span class="n">01</span><h3 data-i18n="journey.s1">订阅只提供节点</h3>
+              <p data-i18n="journey.s1t">粘贴服务商的订阅地址，Sluice 导入其中的节点，以及已用流量和到期日。订阅按你设定的间隔自动更新，节点变化时会提示你。</p>
+              <ul><li data-i18n="journey.s1a">从不覆盖你写的策略组和规则</li><li data-i18n="journey.s1b">更新失败时保留已有节点</li><li data-i18n="journey.s1c">能读懂常见客户端的订阅格式</li></ul></li>
+            <li data-step="2"><span class="n">02</span><h3 data-i18n="journey.s2">策略组决定用哪个节点</h3>
+              <p data-i18n="journey.s2t">把节点组织成策略组：手动选择、自动测速、故障转移、负载均衡，或者按站点学习的智能选择。成员可以来自任意订阅，也可以整个订阅动态加入。</p>
+              <ul><li data-i18n="journey.s2a">点一下就切换，立即生效</li><li data-i18n="journey.s2b">测速结果直接显示在每个选项上</li><li data-i18n="journey.s2c">链式节点也能当作普通选项</li></ul></li>
+            <li data-step="3"><span class="n">03</span><h3 data-i18n="journey.s3">规则从上到下匹配</h3>
+              <p data-i18n="journey.s3t">每条新连接从第一条规则开始比对，按域名、IP、GEOIP、GEOSITE、应用、端口或组合条件，第一条命中的规则决定交给哪个策略组。都没命中时交给 FINAL。</p>
+              <ul><li data-i18n="journey.s3a">支持远程规则集，自动更新</li><li data-i18n="journey.s3b">在请求页一键把域名或应用变成规则</li><li data-i18n="journey.s3c">“测试规则”告诉你某个地址会走哪里</li></ul></li>
+            <li data-step="4"><span class="n">04</span><h3 data-i18n="journey.s4">从选中的出口出去</h3>
+              <p data-i18n="journey.s4t">连接沿着策略链一路走到具体节点。活动页随时告诉你当前的出站模式、实际节点和出口 IP 的归属地，三种出站模式一键切换。</p>
+              <ul><li data-i18n="journey.s4a">规则、全局、直连三种模式</li><li data-i18n="journey.s4b">全局出口可以单独选择</li><li data-i18n="journey.s4c">IPv4 与 IPv6 出口分别检测</li></ul></li>
+          </ol>
         </div>
-        <p class="ext-note" data-i18n="ext.note">账号凭据保存在 macOS 钥匙串中，不会上传。更新 Sluice 不会替换已安装的扩展。</p>
       </div>
     </section>
 
-    <section class="block" id="takeover">
+    <section class="block" id="rules">
       <div class="wrap">
         <div class="section-head">
-          <h2 data-i18n="cmp.title">两种接管方式，按需要选择</h2>
-          <p data-i18n="cmp.lead">日常用系统代理就够了；遇到不读代理设置的应用，再打开增强模式。</p>
+          <span class="eyebrow" data-i18n="engine.eyebrow">规则引擎</span>
+          <h2 data-i18n="engine.title">每条连接，都在毫秒内找到去处</h2>
+          <p data-i18n="engine.lead">看规则如何工作：新连接自上而下比对，第一条命中的规则把它交给对应的策略。</p>
         </div>
-        <div class="compare-wrap">
-          <table class="compare">
-            <thead><tr><th></th><th data-i18n="cmp.sys">系统代理</th><th data-i18n="cmp.enh">增强模式</th></tr></thead>
-            <tbody>
-              <tr><th data-i18n="cmp.r1">接管范围</th><td data-i18n="cmp.r1a">遵循系统代理设置的应用</td><td data-i18n="cmp.r1b">所有应用，包括终端和游戏</td></tr>
-              <tr><th data-i18n="cmp.r2">实现方式</th><td data-i18n="cmp.r2a">macOS 的系统代理设置</td><td data-i18n="cmp.r2b">原生网络扩展（Packet Tunnel）</td></tr>
-              <tr><th data-i18n="cmp.r3">授权</th><td data-i18n="cmp.r3a">不需要</td><td data-i18n="cmp.r3b">首次开启需要管理员授权</td></tr>
-              <tr><th data-i18n="cmp.r4">退出后</th><td data-i18n="cmp.r4a">自动恢复原来的代理设置</td><td data-i18n="cmp.r4b">自动恢复路由和 DNS</td></tr>
-              <tr><th data-i18n="cmp.r5">适合</th><td data-i18n="cmp.r5a">浏览器和大多数日常应用</td><td data-i18n="cmp.r5b">命令行工具、游戏、不读代理设置的应用</td></tr>
-            </tbody>
-          </table>
+        <div class="engine" data-engine>
+          <div class="engine-in">
+            <h4 data-i18n="engine.in">新连接</h4>
+            <div class="req" data-engine-req><b>api.openai.com:443</b><small>ChatGPT · TCP</small></div>
+            <div class="engine-log" data-engine-log></div>
+          </div>
+          <ol class="engine-rules">
+            <li data-rule="0"><code>DOMAIN-SUFFIX</code><span>apple.com</span><b>DIRECT</b></li>
+            <li data-rule="1"><code>PROCESS-NAME</code><span>Telegram</span><b>Proxy</b></li>
+            <li data-rule="2"><code>DOMAIN-KEYWORD</code><span>ads</span><b>REJECT</b></li>
+            <li data-rule="3" class="hit"><code>GEOSITE</code><span>openai</span><b>AI</b></li>
+            <li data-rule="4"><code>GEOIP</code><span>CN</span><b>DIRECT</b></li>
+            <li data-rule="5"><code>FINAL</code><span></span><b>Proxy</b></li>
+          </ol>
+          <div class="engine-out">
+            <div data-out="DIRECT"><i class="dot ok"></i><span data-i18n="engine.direct">直连</span><b data-n>0</b></div>
+            <div data-out="Proxy"><i class="dot accent"></i><span>Proxy</span><b data-n>0</b></div>
+            <div data-out="AI" class="flash"><i class="dot violet"></i><span>AI</span><b data-n>1</b></div>
+            <div data-out="REJECT"><i class="dot fail"></i><span data-i18n="engine.reject">拒绝</span><b data-n>0</b></div>
+          </div>
+        </div>
+        <div class="engine-notes">
+          <div><h3 data-i18n="engine.n1">十几种匹配条件</h3><p data-i18n="engine.n1t">域名、关键词、IP 段、GEOIP、GEOSITE、应用进程、端口，以及 AND / OR / NOT 组合。</p></div>
+          <div><h3 data-i18n="engine.n2">兼容常见规则集</h3><p data-i18n="engine.n2t">直接引用常见客户端的远程规则集，按间隔自动更新，更新失败时继续使用缓存。</p></div>
+          <div><h3 data-i18n="engine.n3">从请求生成规则</h3><p data-i18n="engine.n3t">在请求上右键，就能把它的域名或应用变成一条规则，放在最前面立即生效。</p></div>
         </div>
       </div>
     </section>
@@ -240,18 +298,180 @@
       </div>
     </section>
 
-    <section class="block" id="how">
+    <section class="block" id="inspect">
       <div class="wrap">
         <div class="section-head">
-          <h2 data-i18n="how.title">一条连接的旅程</h2>
-          <p data-i18n="how.lead">Sluice 的界面与配置，都按流量真实经过的顺序排列。</p>
+          <span class="eyebrow" data-i18n="insp.eyebrow">请求</span>
+          <h2 data-i18n="insp.title">看清每一个请求，再顺手处理它</h2>
+          <p data-i18n="insp.lead">每条连接命中了哪条规则、走了哪条策略链、传了多少数据，一目了然。解密后的 HTTPS 请求还能看到请求头、响应头和正文。</p>
         </div>
-        <div class="flow">
-          <div><h3 data-i18n="how.s1">订阅</h3><p data-i18n="how.s1t">提供节点，按设定间隔自动更新。</p></div>
-          <div><h3 data-i18n="how.s2">策略组</h3><p data-i18n="how.s2t">从任意订阅挑选节点，决定用哪一个。</p></div>
-          <div><h3 data-i18n="how.s3">规则</h3><p data-i18n="how.s3t">把每条连接交给合适的策略组。</p></div>
-          <div><h3 data-i18n="how.s4">默认出口</h3><p data-i18n="how.s4t">没有命中任何规则的连接走这里。</p></div>
+        <div class="insp" data-insp>
+          <div class="insp-win">
+            <div class="mock-bar"><i></i><i></i><i></i><span class="mock-title" data-i18n="insp.win">请求</span></div>
+            <div class="insp-body">
+              <div class="insp-list" data-insp-list></div>
+              <div class="insp-detail" data-insp-detail></div>
+            </div>
+            <div class="ctx" data-insp-menu hidden>
+              <div class="ctx-item has-sub" data-i18n="insp.mCopy">复制</div>
+              <hr>
+              <div class="ctx-item" data-i18n="insp.mHost">只看此主机的请求</div>
+              <div class="ctx-item" data-i18n="insp.mApp">只看此应用的请求</div>
+              <hr>
+              <div class="ctx-item has-sub" data-insp-rule data-i18n="insp.mRule">新建规则：example.com 及子域名</div>
+              <div class="ctx-item has-sub" data-i18n="insp.mRuleApp">新建规则：应用 Safari</div>
+              <div class="ctx ctx-sub" data-insp-sub hidden>
+                <div class="ctx-item">Proxy</div>
+                <div class="ctx-item">AI</div>
+                <hr>
+                <div class="ctx-item" data-insp-direct data-i18n="insp.mDirect">直接连接</div>
+                <div class="ctx-item" data-i18n="insp.mReject">拒绝</div>
+              </div>
+            </div>
+            <div class="toast-mock" data-insp-toast hidden></div>
+            <svg class="cursor" data-insp-cursor viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2l15 11-6.5 1.2L16 21l-3 1.4-3.4-6.6L4 20z"/></svg>
+          </div>
+          <ul class="insp-points">
+            <li><b data-i18n="insp.p1">右键就能处理</b><span data-i18n="insp.p1t">复制目标、主机、规则或进程路径；只看这个主机或这个应用；用它的域名或应用新建规则；断开仍在进行的连接。</span></li>
+            <li><b data-i18n="insp.p2">HTTP 细节一览</b><span data-i18n="insp.p2t">对开启解密的站点，显示请求方法、状态码、耗时、请求头与响应头，以及正文开头 32 KB，JSON 自动排版。</span></li>
+            <li><b data-i18n="insp.p3">复制为 cURL，或一键重放</b><span data-i18n="insp.p3t">把请求导出成等价的 curl 命令，或通过 Sluice 原样再发一次，排查接口问题不用离开应用。</span></li>
+            <li><b data-i18n="insp.p4">按应用归类</b><span data-i18n="insp.p4t">请求按发起的应用分组，可以折叠、筛选，也可以暂停列表慢慢看，网络不受影响。</span></li>
+          </ul>
         </div>
+      </div>
+    </section>
+
+    <section class="block" id="palette">
+      <div class="wrap">
+        <div class="duo">
+          <div class="duo-text">
+            <span class="eyebrow" data-i18n="pal.eyebrow">键盘优先</span>
+            <h2 data-i18n="pal.title">按下 ⌘K，几个字母就够了</h2>
+            <p data-i18n="pal.lead">命令面板把常用操作集中到一个输入框：跳转页面、切换出站模式、换节点、换配置，或者重载配置、测试全部节点、更新订阅。</p>
+            <ul class="ticks">
+              <li data-i18n="pal.a">中文标题和英文关键词都能搜</li>
+              <li data-i18n="pal.b">只列出当前能执行的操作</li>
+              <li data-i18n="pal.c">↑↓ 选择，回车执行，Esc 关闭</li>
+            </ul>
+          </div>
+          <div class="pal-demo" data-pal aria-hidden="true">
+            <div class="pal-card">
+              <div class="pal-input"><span class="k">⌘</span><span data-pal-query></span><i class="caret"></i><span class="pal-ph" data-pal-ph data-i18n="pal.ph">搜索页面、节点、配置或操作</span></div>
+              <div class="pal-results" data-pal-results></div>
+              <div class="pal-foot"><span><kbd>↑↓</kbd> <span data-i18n="pal.kSel">选择</span></span><span><kbd>↩</kbd> <span data-i18n="pal.kRun">执行</span></span><span><kbd>esc</kbd> <span data-i18n="pal.kClose">关闭</span></span></div>
+            </div>
+            <div class="toast-mock" data-pal-toast hidden></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="network">
+      <div class="wrap">
+        <div class="duo reverse">
+          <div class="duo-text">
+            <span class="eyebrow" data-i18n="net.eyebrow">跟随网络</span>
+            <h2 data-i18n="net.title">换个地方，出口和 DNS 自动跟着换</h2>
+            <p data-i18n="net.lead">按 Wi-Fi 名称、路由器、网络类型或地址段选择出口和 DNS：在家直连，在公司走内网 DNS 和公司 VPN，在咖啡店全部走代理。网络每 2 秒采样一次，切换时自动清空 DNS 缓存。</p>
+            <pre class="cfg"><code>[Proxy Group]
+Network = subnet, default=Proxy,
+  SSID:Home-*=DIRECT, SSID:Office-*=Office
+
+[Network DNS]
+SSID:Office-* = 10.0.0.53</code></pre>
+          </div>
+          <div class="net-demo" data-net aria-hidden="true">
+            <div class="net-chips"></div>
+            <div class="net-mac">
+              <svg viewBox="0 0 64 64"><rect x="10" y="14" width="44" height="28" rx="3"/><path d="M4 48h56l-4 4H8z"/></svg>
+              <div class="waves"><i></i><i></i><i></i></div>
+              <div><b data-net-ssid>Home-5G</b><small data-net-type>Wi-Fi</small></div>
+            </div>
+            <dl class="net-rows">
+              <div><dt data-i18n="net.exit">出口</dt><dd data-net-exit></dd></div>
+              <div><dt>DNS</dt><dd data-net-dns></dd></div>
+              <div><dt data-i18n="net.vpn">公司 VPN</dt><dd data-net-vpn></dd></div>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="takeover">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 data-i18n="cmp.title">两种接管方式，按需要选择</h2>
+          <p data-i18n="cmp.lead">日常用系统代理就够了；遇到不读代理设置的应用，再打开增强模式。</p>
+        </div>
+        <div class="compare-wrap">
+          <table class="compare">
+            <thead><tr><th></th><th data-i18n="cmp.sys">系统代理</th><th data-i18n="cmp.enh">增强模式</th></tr></thead>
+            <tbody>
+              <tr><th data-i18n="cmp.r1">接管范围</th><td data-i18n="cmp.r1a">遵循系统代理设置的应用</td><td data-i18n="cmp.r1b">所有应用，包括终端和游戏</td></tr>
+              <tr><th data-i18n="cmp.r2">实现方式</th><td data-i18n="cmp.r2a">macOS 的系统代理设置</td><td data-i18n="cmp.r2b">原生网络扩展（Packet Tunnel）</td></tr>
+              <tr><th data-i18n="cmp.r3">授权</th><td data-i18n="cmp.r3a">不需要</td><td data-i18n="cmp.r3b">首次开启需要管理员授权</td></tr>
+              <tr><th data-i18n="cmp.r4">退出后</th><td data-i18n="cmp.r4a">自动恢复原来的代理设置</td><td data-i18n="cmp.r4b">自动恢复路由和 DNS</td></tr>
+              <tr><th data-i18n="cmp.r5">适合</th><td data-i18n="cmp.r5a">浏览器和大多数日常应用</td><td data-i18n="cmp.r5b">命令行工具、游戏、不读代理设置的应用</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="extensions">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="ext.eyebrow">扩展</span>
+          <h2 data-i18n="ext.title">桌面 AI 应用的账号，也归到一处</h2>
+          <p data-i18n="ext.lead">在「扩展」页管理 ChatGPT 和 Claude 桌面应用的登录。扩展单独安装，不需要的人不会多装任何东西。</p>
+        </div>
+        <div class="ext-grid">
+          <article class="ext-card">
+            <div class="ext-head"><span class="ext-mark">GPT</span><h3 data-i18n="ext.gpt">ChatGPT 账号管理</h3></div>
+            <ul>
+              <li data-i18n="ext.gpt1">保存多个已登录的账号，一键切换，不用反复输入验证码</li>
+              <li data-i18n="ext.gpt2">每张账号卡片显示五小时额度、周额度和重置时间</li>
+              <li data-i18n="ext.gpt3">切换前请求桌面应用正常退出，保存最新凭据后再重开</li>
+            </ul>
+          </article>
+          <article class="ext-card">
+            <div class="ext-head"><span class="ext-mark alt">Claude</span><h3 data-i18n="ext.claude">Claude 账号管理</h3></div>
+            <ul>
+              <li data-i18n="ext.claude1">每个账号使用独立的数据文件夹，互不干扰</li>
+              <li data-i18n="ext.claude2">自动读取登录邮箱、官方方案和额度，无需填写备注</li>
+              <li data-i18n="ext.claude3">API Key 登录显示为按量计费，密钥留在 Claude 自己的配置里</li>
+            </ul>
+          </article>
+        </div>
+        <p class="ext-note" data-i18n="ext.note">账号凭据保存在 macOS 钥匙串中，不会上传。更新 Sluice 不会替换已安装的扩展。</p>
+      </div>
+    </section>
+
+    <section class="block" id="start">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="start.eyebrow">上手</span>
+          <h2 data-i18n="start.title">五步开始使用</h2>
+          <p data-i18n="start.lead">从下载到开启代理，第一次大约需要五分钟。之后每次打开 Sluice，它会接着上次的状态运行。</p>
+        </div>
+        <ol class="timeline" data-timeline>
+          <li><span class="dot"></span><div class="tl-card"><span class="n">1</span><h3 data-i18n="start.s1">下载并安装</h3>
+            <p data-i18n="start.s1t">在下载页选择 Apple 芯片或 Intel 版本，打开 DMG，把 Sluice 拖进「应用程序」。</p>
+            <small data-i18n="start.s1tip">首次打开如果提示无法验证开发者，右键点击 Sluice 选择「打开」。</small></div></li>
+          <li><span class="dot"></span><div class="tl-card"><span class="n">2</span><h3 data-i18n="start.s2">注册并登录</h3>
+            <p data-i18n="start.s2t">用邮箱和验证码注册，保存好生成的账户密钥，在 Sluice 里用邮箱和密钥登录，开始 14 天免费试用。</p>
+            <small data-i18n="start.s2tip">没有密码要记，密钥只显示一次，可以复制或下载保存。</small></div></li>
+          <li><span class="dot"></span><div class="tl-card"><span class="n">3</span><h3 data-i18n="start.s3">导入节点</h3>
+            <p data-i18n="start.s3t">在「节点」页添加订阅地址，或粘贴一条分享链接；已经有完整配置的话，在「配置」页一键导入。</p>
+            <small data-i18n="start.s3tip">在节点页点「测试全部」，先确认节点可用。</small></div></li>
+          <li><span class="dot"></span><div class="tl-card"><span class="n">4</span><h3 data-i18n="start.s4">整理策略组与规则</h3>
+            <p data-i18n="start.s4t">默认配置已经包含常用的直连规则和一个 Proxy 策略组，可以直接用；需要时再新建策略组，或在请求页右键把常用站点变成规则。</p>
+            <small data-i18n="start.s4tip">「策略」页可以随时看到每类流量最终从哪里出去。</small></div></li>
+          <li><span class="dot"></span><div class="tl-card"><span class="n">5</span><h3 data-i18n="start.s5">开启代理</h3>
+            <p data-i18n="start.s5t">点工具栏的「系统代理」开始接管。遇到终端、游戏这类不读系统代理的应用，再打开「增强模式」。</p>
+            <small data-i18n="start.s5tip">菜单栏可以不打开主窗口就切换模式、节点和接管方式。</small></div></li>
+        </ol>
+        <p class="start-more"><a class="btn btn-primary" href="download.html" data-i18n="start.download">下载 Sluice</a><a class="btn btn-secondary" href="guide.html" data-i18n="start.guide">查看场景教程</a><a class="btn btn-secondary" href="help.html" data-i18n="start.help">使用帮助</a></p>
       </div>
     </section>
 

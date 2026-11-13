@@ -5,7 +5,7 @@ English, light and dark. Not deployed yet.
 
 | Page | Purpose |
 |---|---|
-| `index.html` | Home: what Sluice does, key facts, features, the account extensions, system proxy vs enhanced mode, how traffic flows, protocols, accounts, FAQ |
+| `index.html` | Home: a live app window, key facts, features, a scroll-driven walkthrough (subscriptions → groups → rules → outbound), the rule-engine, proxy-chain, request-inspector, command-palette and network-switching demos, system proxy vs enhanced mode, the account extensions, a five-step getting-started timeline, protocols, accounts, FAQ. The demos live in `assets/home.js` and `assets/home.css`, which only this page loads. |
 | `download.html` | The three DMGs, install steps, requirements |
 | `signup.html` | Create an account: email → code → account key |
 | `signin.html` | Sign in with email and account key |
@@ -37,3 +37,7 @@ from [`../server`](../server/README.md) instead: it serves this folder and the A
 - Add the Terms of Service and Privacy Policy linked from sign-up.
 - Update the version and file sizes in `index.html` and `download.html` for each release.
 - Bump the `?v=` query on the `assets/` links in every page when CSS or JS changes, so browsers fetch the new files.
+
+## Homepage demos
+
+`assets/home.js` drives every animation on the home page. Each demo runs only while it is on screen and draws one finished frame instead when the visitor prefers reduced motion. Static text is translated with `data-i18n` like the rest of the site (Chinese in the HTML, English in `assets/i18n.js`); the few strings a demo generates are written as `L(zh, en)` in `home.js`. On narrow screens the walkthrough drops its sticky stage and shows each step's panel inline.
