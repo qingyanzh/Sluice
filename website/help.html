@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>帮助 · Sluice</title>
   <link rel="icon" href="assets/favicon.png">
-  <link rel="stylesheet" href="assets/site.css?v=20261112112324">
-  <script src="assets/i18n.js?v=20261112112324" defer></script>
-  <script src="assets/site.js?v=20261112112324" defer></script>
+  <link rel="stylesheet" href="assets/site.css?v=20261113090000">
+  <script src="assets/i18n.js?v=20261113090000" defer></script>
+  <script src="assets/site.js?v=20261113090000" defer></script>
 </head>
 <body data-page="help" data-title="title.help">
   <header class="site-header">
@@ -43,6 +43,8 @@
         <nav class="help-toc" aria-label="目录">
           <a href="#start" data-toc="start" data-i18n="help.tocStart">快速上手</a>
           <a href="#features" data-toc="features" data-i18n="help.tocFeatures">功能说明</a>
+          <a href="#chains" data-toc="chains" data-i18n="help.tocChains">链式节点</a>
+          <a href="#extensions" data-toc="extensions" data-i18n="help.tocExt">账号扩展</a>
           <a href="#license" data-toc="license" data-i18n="help.tocLicense">账户与授权</a>
           <a href="#faq" data-toc="faq" data-i18n="help.tocFaq">常见问题</a>
         </nav>
@@ -63,7 +65,7 @@
           <h2>功能说明</h2>
           <div class="help-grid">
             <div><h3>活动</h3><p>运行状态、实时上下行速度，以及每个订阅每天消耗的流量。</p></div>
-            <div><h3>请求</h3><p>每一个连接的去向：命中的规则、使用的策略和节点、耗时与流量。右侧详情可以拖动调整宽度。</p></div>
+            <div><h3>请求</h3><p>每一个连接的去向：命中的规则、使用的策略和节点与流量。右键任一请求，或用右侧详情栏顶部的按钮，可以复制信息、只看该主机或该应用的请求、用它的域名或应用新建一条规则，活动连接还可以直接断开。明文 HTTP 和经 MITM 解密的 HTTPS 请求还会显示方法、URL、状态码、请求头与响应头，可以复制为 cURL 或重放（不记录正文，只能重放 GET、HEAD、OPTIONS）。右侧详情可以拖动调整宽度。</p></div>
             <div><h3>策略</h3><p>出站模式（规则、全局、直连）与策略组。在这里切换节点、测速，或编辑策略组。</p></div>
             <div><h3>订阅</h3><p>管理订阅地址、更新周期，查看已用流量和到期日。订阅只提供节点，不带入策略组。</p></div>
             <div><h3>节点</h3><p>浏览所有订阅与手动添加的节点，按地区、协议筛选并测试延迟。</p></div>
@@ -72,7 +74,54 @@
             <div><h3>DNS 缓存与日志</h3><p>查看域名解析结果、清除缓存，以及运行日志。排查问题时可以在设置中导出诊断信息。</p></div>
             <div><h3>系统代理与增强模式</h3><p>系统代理接管遵循系统代理设置的应用；增强模式通过系统扩展接管所有应用，包括终端和游戏，首次需要管理员授权。</p></div>
             <div><h3>菜单栏</h3><p>不打开主窗口即可切换出站模式、节点和接管方式，并显示实时速度。显示内容可在设置中调整。</p></div>
+            <div><h3>命令面板</h3><p>在主窗口按 <code>⌘K</code>，或点击侧栏顶部的「搜索与命令」，输入几个字就能跳转页面、切换出站模式、节点和配置，或执行重载配置、测试全部节点、更新订阅。用 ↑↓ 选择，回车执行，Esc 关闭。</p></div>
+            <div><h3>链式节点</h3><p>在「活动」页的「链路节点」卡片点击「新建链路」，按顺序选择要串联的节点并保存。保存后的链路会出现在策略组的选项里，像普通节点一样选择。分步教程见<a href="#chains">链式节点：一步步配置</a>。</p></div>
           </div>
+        </section>
+
+        <section id="chains">
+          <h2>链式节点：一步步配置</h2>
+          <p class="help-lead">把两个或更多节点串成一条链路，流量先到入口节点，再从出口节点出去。原理和动画见<a href="index.html#chain">首页的演示</a>。</p>
+          <ol class="steps">
+            <li><div><b>准备好节点</b><span>先在「订阅」或「节点」页把要用的节点加进来，并在「节点」页测速，确认每个节点单独可用。</span></div></li>
+            <li><div><b>新建链路</b><span>打开「活动」页，在「链路节点」卡片点击「新建链路」，给链路起个名字。</span></div></li>
+            <li><div><b>按顺序选择节点</b><span>第一个是入口节点（你的 Mac 直接连接它），最后一个是出口节点（目标网站看到的是它的地址）。最多 16 跳，协议可以混用。</span></div></li>
+            <li><div><b>保存并选用</b><span>保存后链路会出现在策略组的选项里。打开「策略」页，在要用它的策略组里选中这条链路；也可以用规则把指定域名或应用交给它。</span></div></li>
+            <li><div><b>验证</b><span>在「活动」页的「IP 与归属地」点击刷新，显示的应是出口节点的地址。在「请求」页点开任一连接，可以看到完整的策略链。</span></div></li>
+          </ol>
+          <ul class="help-list">
+            <li><b>哪一跳不通会直接报错</b>：必需的通道不可用时连接失败，并在日志里写明是哪一跳，不会悄悄绕过链路直连或只走一半。</li>
+            <li><b>UDP</b>：要让链路承载 UDP（例如后一跳是 Hysteria2、TUIC 或 WireGuard），前面的每一跳都必须支持 UDP。</li>
+            <li><b>删除</b>：链路正被选为全局出口时不能删除，先在「策略」页把全局出口换成其他节点。</li>
+            <li><b>手动编写</b>：熟悉配置文件的话，也可以在 <code>[Proxy Group]</code> 里写 <code>名称 = relay, 入口节点, 出口节点</code>。</li>
+          </ul>
+        </section>
+
+        <section id="extensions">
+          <h2>账号扩展：管理 ChatGPT 与 Claude 桌面应用的登录</h2>
+          <p class="help-lead">扩展是单独安装的小程序，不需要管理员权限，也不改动系统代理。不用的话不必安装。</p>
+          <h3>ChatGPT</h3>
+          <ol class="steps">
+            <li><div><b>安装扩展</b><span>打开侧栏「扩展」，在左侧选择「ChatGPT」，点击「下载扩展」。也可以用「从文件安装…」选择 DMG 里「扩展」文件夹中的 <code>SluiceCodexExtension</code>。</span></div></li>
+            <li><div><b>保存当前账号</b><span>先在 ChatGPT 桌面应用里登录，再回到 Sluice 点击「保存当前账户」。</span></div></li>
+            <li><div><b>添加更多账号</b><span>点击「添加账号…」。Sluice 会请求 ChatGPT 正常退出、保存好当前登录，再打开官方登录页；登录完成后自动保存，不用填备注。</span></div></li>
+            <li><div><b>切换账号</b><span>先保存手头的工作，点击目标账号的「切换」并确认。Sluice 等 ChatGPT 完全退出后替换登录并重新打开它。</span></div></li>
+            <li><div><b>查看额度</b><span>每张卡片显示五小时额度、周额度和重置时间，默认每三分钟刷新一次，也可以手动「刷新用量」。</span></div></li>
+          </ol>
+          <h3>Claude</h3>
+          <ol class="steps">
+            <li><div><b>安装扩展</b><span>在「扩展」页左侧选择「Claude」，点击「下载扩展」，或用「从文件安装…」选择 <code>SluiceClaudeExtension</code>。</span></div></li>
+            <li><div><b>已有的登录会直接出现</b><span>Claude 桌面应用里已登录的账号会显示成一张卡片，标题是登录邮箱，右侧是套餐。</span></div></li>
+            <li><div><b>添加另一个账号</b><span>点击「添加账号…」，Sluice 会重开 Claude 并进入一个新档案的官方登录界面。登录后自动读取邮箱、套餐和额度。</span></div></li>
+            <li><div><b>切换账号</b><span>保存工作后点击目标卡片的切换按钮，Sluice 请求 Claude 正常退出，再用该账号独立的数据文件夹重新打开。</span></div></li>
+          </ol>
+          <ul class="help-list">
+            <li><b>凭据保存在哪里</b>：账号凭据在 macOS 钥匙串里，不会上传。首次刷新时 macOS 可能询问是否允许访问钥匙串。</li>
+            <li><b>API Key 登录</b>：显示为「API 按量计费」，没有五小时或周额度；密钥留在应用自己的配置里，Sluice 不显示也不保存它。</li>
+            <li><b>切换不会动你的对话</b>：切换只替换登录凭据，不读写会话、历史记录和项目目录。云端历史是否可见由桌面应用和账号决定。</li>
+            <li><b>更新 Sluice 不会替换扩展</b>：扩展单独更新，在卡片右上角的「扩展设置」里操作；卸载时默认保留账号。</li>
+            <li><b>切换被中止</b>：桌面应用拒绝退出、退出超时或还有独立的命令行任务在运行时，Sluice 会停下来而不是强行替换。保存工作、结束任务后重试。</li>
+          </ul>
         </section>
 
         <section id="license">
@@ -132,8 +181,55 @@
             <div><h3>DNS cache and logs</h3><p>Resolved names, cache clearing and the run log. Export diagnostics from Settings when troubleshooting.</p></div>
             <div><h3>System proxy and Enhanced Mode</h3><p>The system proxy covers apps that honor it; Enhanced Mode uses a system extension to cover every app and needs approval once.</p></div>
             <div><h3>Menu bar</h3><p>Switch mode, nodes and takeover without the main window, with live speeds.</p></div>
+            <div><h3>Command palette</h3><p>Press <code>⌘K</code> in the main window, or click Search and commands at the top of the sidebar, and type a few letters to jump to a page, switch mode, node or profile, or reload, test all nodes and update subscriptions. ↑↓ to choose, Return to run, Esc to close.</p></div>
+            <div><h3>Proxy chains</h3><p>On Activity, choose New chain on the Chain nodes card, pick the nodes in order and save. The chain then appears among a group's options like any node. See <a href="#chains-en">the step-by-step guide</a>.</p></div>
           </div>
         </section>
+        <section id="chains-en">
+          <h2>Proxy chains, step by step</h2>
+          <p class="help-lead">String two or more nodes into one chain: traffic enters through the entry node and leaves through the exit node. See the <a href="index.html#chain">animated demo on the home page</a>.</p>
+          <ol class="steps">
+            <li><div><b>Have the nodes ready</b><span>Add them on Subscriptions or Nodes first, and test them on the Nodes page so you know each one works on its own.</span></div></li>
+            <li><div><b>Create the chain</b><span>Open Activity and choose New chain on the Chain nodes card. Give it a name.</span></div></li>
+            <li><div><b>Pick the nodes in order</b><span>The first is the entry node (your Mac connects to it); the last is the exit node (the destination sees its address). Up to 16 hops, and protocols can be mixed.</span></div></li>
+            <li><div><b>Save and use it</b><span>The saved chain appears among a group's options. On Policy, select it in the group that should use it, or send chosen domains and apps to it with rules.</span></div></li>
+            <li><div><b>Verify</b><span>Refresh IP and location on Activity: it should show the exit node's address. Open any connection on Requests to see the full policy chain.</span></div></li>
+          </ol>
+          <ul class="help-list">
+            <li><b>A broken hop is reported</b>: if a required tunnel is unavailable the connection fails and the log names the hop. It never quietly bypasses the chain.</li>
+            <li><b>UDP</b>: for the chain to carry UDP (a later hop that is Hysteria2, TUIC or WireGuard, say), every hop before it must support UDP.</li>
+            <li><b>Deleting</b>: a chain selected as the global exit cannot be deleted; choose another global exit on Policy first.</li>
+            <li><b>By hand</b>: in the config file, write <code>Name = relay, EntryNode, ExitNode</code> under <code>[Proxy Group]</code>.</li>
+          </ul>
+        </section>
+
+        <section id="extensions-en">
+          <h2>Account extensions: ChatGPT and Claude desktop sign-ins</h2>
+          <p class="help-lead">Extensions are small separate programs. They need no administrator rights and do not touch the system proxy. Skip them if you don't need them.</p>
+          <h3>ChatGPT</h3>
+          <ol class="steps">
+            <li><div><b>Install the extension</b><span>Open Extensions in the sidebar, choose ChatGPT on the left and click Download extension. Or use Install from file and pick <code>SluiceCodexExtension</code> from the DMG's Extensions folder.</span></div></li>
+            <li><div><b>Save the current account</b><span>Sign in inside the ChatGPT desktop app, then click Save current account in Sluice.</span></div></li>
+            <li><div><b>Add more accounts</b><span>Click Add account. Sluice asks ChatGPT to quit normally, saves the current sign-in and opens the official sign-in page; the new account is saved on its own.</span></div></li>
+            <li><div><b>Switch accounts</b><span>Save your work, click Switch on the account you want and confirm. Sluice waits for ChatGPT to quit fully, replaces the sign-in and reopens it.</span></div></li>
+            <li><div><b>See your quota</b><span>Each card shows the five-hour quota, the weekly quota and when they reset, refreshed every three minutes or on demand.</span></div></li>
+          </ol>
+          <h3>Claude</h3>
+          <ol class="steps">
+            <li><div><b>Install the extension</b><span>Choose Claude on the left of Extensions and click Download extension, or install <code>SluiceClaudeExtension</code> from a file.</span></div></li>
+            <li><div><b>Existing sign-ins appear on their own</b><span>An account already signed in to the Claude desktop app shows as a card titled with its email, plan on the right.</span></div></li>
+            <li><div><b>Add another account</b><span>Click Add account. Sluice reopens Claude on a new profile at the official sign-in screen, then reads the email, plan and quota.</span></div></li>
+            <li><div><b>Switch accounts</b><span>Save your work and switch on the target card. Sluice asks Claude to quit normally and reopens it with that account's own data folder.</span></div></li>
+          </ol>
+          <ul class="help-list">
+            <li><b>Where credentials live</b>: in the macOS Keychain, never uploaded. macOS may ask for Keychain access on the first refresh.</li>
+            <li><b>API key sign-ins</b>: shown as usage-based billing with no five-hour or weekly quota. The key stays in the app's own configuration; Sluice neither shows nor stores it.</li>
+            <li><b>Switching leaves conversations alone</b>: only the sign-in is replaced; sessions, history and project folders are not read or written. Whether cloud history is visible is up to the desktop app and the account.</li>
+            <li><b>Updating Sluice does not replace extensions</b>: they update separately from Extension settings on the card; uninstalling keeps accounts by default.</li>
+            <li><b>A switch was stopped</b>: if the desktop app refuses to quit, takes too long, or a separate command-line task is still running, Sluice stops instead of forcing it. Save, end the task and try again.</li>
+          </ul>
+        </section>
+
         <section id="license-en">
           <h2>Account and license</h2>
           <ul class="help-list">

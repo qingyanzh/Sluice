@@ -882,8 +882,40 @@
         `<li><span class="name" title="${esc(labelOf(b.label))}">${esc(labelOf(b.label))}</span><span class="track"><span style="width:${(b.count / max) * 100}%"></span></span><b>${esc(num(b.count))}</b><small>${esc(pct(b.count, total))}</small></li>`).join("")}</ul>`
         : `<p class="muted">${esc(T("admin.noData"))}</p>`}</div>`;
     }
+    /** The overview's working lists: what needs a decision now, each row opening its detail. */
+    async function loadDesk() {
+      const box = $("[data-desk]", root);
+      const [pending, expiring, recent, reports] = await Promise.all([
+        A("GET", "/orders?status=pending"), A("GET", "/accounts?status=expiring"),
+        A("GET", "/accounts"), A("GET", "/reports?status=open"),
+      ].map((p) => p.catch(() => null)));
+      const daysLeft = (iso) => Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000));
+      const panel = (key, tab, filter, rows, more) => `<section class="desk-panel">
+        <header><h3>${esc(T("admin.desk." + key))}</h3><button type="button" class="link-btn" data-desk-go="${tab}" data-filter="${filter}">${esc(T("admin.desk.all"))}${more ? " +" : ""}</button></header>
+        ${rows.length ? `<ul>${rows.join("")}</ul>` : `<p class="desk-empty">${esc(T("admin.desk." + key + "None"))}</p>`}</section>`;
+      const row = (attr, main, side, sub) => `<li><button type="button" ${attr}><span class="desk-main"><b>${esc(main)}</b><small>${esc(sub)}</small></span><span class="desk-side">${esc(side)}</span></button></li>`;
+      const take = (list) => (list || []).slice(0, 5);
+      const over = (r, key) => Boolean(r && ((r[key] || []).length > 5 || r.more));
+      box.innerHTML = [
+        panel("pending", "orders", "pending", take(pending?.orders).map((o) =>
+          row(`data-desk-order="${esc(o.id)}"`, o.email, money(o.amount), `${o.id} · ${ago(o.created)}`)), over(pending, "orders")),
+        panel("expiring", "accounts", "expiring", take((expiring?.accounts || []).slice().sort((x, y) => new Date(x.expires) - new Date(y.expires))).map((a) =>
+          row(`data-desk-account="${esc(a.email)}"`, a.email, T("admin.desk.daysLeft", { n: daysLeft(a.expires) }),
+              T(a.kind === "paid" ? "admin.desk.paid" : "admin.desk.trial") + (a.last_seen ? " · " + ago(a.last_seen) : ""))), over(expiring, "accounts")),
+        panel("signups", "accounts", "", take(recent?.accounts).map((a) =>
+          row(`data-desk-account="${esc(a.email)}"`, a.email, ago(a.created), a.mac || T("admin.desk.noDevice"))), over(recent, "accounts")),
+        panel("reports", "reports", "open", take(reports?.reports).map((r) =>
+          row(`data-desk-report="${esc(r.id)}"`, r.summary || label("report.", r.kind), ago(r.created),
+              [label("report.", r.kind), r.email, r.app_version].filter(Boolean).join(" · "))), over(reports, "reports")),
+      ].join("");
+      $$("[data-desk-go]", box).forEach((b) => (b.onclick = () => go(b.dataset.deskGo, b.dataset.filter)));
+      $$("[data-desk-order]", box).forEach((b) => (b.onclick = () => openOrder(b.dataset.deskOrder)));
+      $$("[data-desk-account]", box).forEach((b) => (b.onclick = () => openAccount(b.dataset.deskAccount)));
+      $$("[data-desk-report]", box).forEach((b) => (b.onclick = () => openReport(b.dataset.deskReport)));
+    }
     async function loadOverview() {
       const days = chipValue("[data-range-chips]") || "30";
+      loadDesk().catch(() => {});
       try {
         const o = await A("GET", `/overview?days=${days}`);
         const reportBadge = $("[data-report-count]", root);
@@ -1779,6 +1811,15 @@
       location.href = "index.html";
     }));
     // Cards rise into place as they scroll into view (skipped when motion is reduced).
+    // Proxy-chain demo: the tabs choose which route the animation shows.
+    document.querySelectorAll("[data-chain]").forEach((demo) => {
+      const tabs = [...demo.querySelectorAll("[data-chain-mode]")];
+      const show = (mode) => {
+        demo.dataset.mode = mode;
+        tabs.forEach((t) => t.setAttribute("aria-selected", String(t.dataset.chainMode === mode)));
+      };
+      tabs.forEach((t) => (t.onclick = () => show(t.dataset.chainMode)));
+    });
     if ("IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
       const seen = new IntersectionObserver((entries) => entries.forEach((e) => {
         if (e.isIntersecting) { e.target.classList.add("shown"); seen.unobserve(e.target); }

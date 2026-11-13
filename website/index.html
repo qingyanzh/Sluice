@@ -6,9 +6,9 @@
   <title>Sluice · macOS 规则代理</title>
   <meta name="description" content="Sluice 是一款原生 macOS 规则代理：订阅只提供节点，策略组自己编写，规则决定每条连接的去向。">
   <link rel="icon" href="assets/favicon.png">
-  <link rel="stylesheet" href="assets/site.css?v=20261112112324">
-  <script src="assets/i18n.js?v=20261112112324" defer></script>
-  <script src="assets/site.js?v=20261112112324" defer></script>
+  <link rel="stylesheet" href="assets/site.css?v=20261113090000">
+  <script src="assets/i18n.js?v=20261113090000" defer></script>
+  <script src="assets/site.js?v=20261113090000" defer></script>
 </head>
 <body data-page="home" data-title="title.home">
   <header class="site-header">
@@ -37,7 +37,7 @@
       <div class="wrap">
         <img class="app-icon" src="assets/icon.png" alt="Sluice 图标" width="112" height="112">
         <span class="eyebrow" data-i18n="home.eyebrow">原生 macOS · 规则代理</span>
-        <h1 data-i18n="home.title">每条连接，<br>都去它该去的地方。</h1>
+        <h1 data-i18n="home.title">每条连接，<br><span class="grad">都去它该去的地方。</span></h1>
         <p class="lead" data-i18n="home.lead">订阅只提供节点，策略组由你编写，规则决定每条连接的去向。Sluice 用一个安静、清楚的 Mac 应用，把这一切摆在眼前。</p>
         <div class="actions">
           <a class="btn btn-primary btn-lg" href="download.html" data-i18n="home.download">下载 Sluice</a>
@@ -79,6 +79,13 @@
             </div>
           </div>
         </div>
+
+        <dl class="facts">
+          <div><dt>17</dt><dd data-i18n="fact.protocols">种出站协议与传输</dd></div>
+          <div><dt>3</dt><dd data-i18n="fact.modes">种出站模式：规则、全局、直连</dd></div>
+          <div><dt>2</dt><dd data-i18n="fact.takeover">种接管方式：系统代理与增强模式</dd></div>
+          <div><dt>14</dt><dd data-i18n="fact.trial">天免费试用，无需付款信息</dd></div>
+        </dl>
       </div>
     </section>
 
@@ -138,6 +145,101 @@
       </div>
     </section>
 
+    <section class="block" id="extensions">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="ext.eyebrow">扩展</span>
+          <h2 data-i18n="ext.title">桌面 AI 应用的账号，也归到一处</h2>
+          <p data-i18n="ext.lead">在「扩展」页管理 ChatGPT 和 Claude 桌面应用的登录。扩展单独安装，不需要的人不会多装任何东西。</p>
+        </div>
+        <div class="ext-grid">
+          <article class="ext-card">
+            <div class="ext-head"><span class="ext-mark">GPT</span><h3 data-i18n="ext.gpt">ChatGPT 账号管理</h3></div>
+            <ul>
+              <li data-i18n="ext.gpt1">保存多个已登录的账号，一键切换，不用反复输入验证码</li>
+              <li data-i18n="ext.gpt2">每张账号卡片显示五小时额度、周额度和重置时间</li>
+              <li data-i18n="ext.gpt3">切换前请求桌面应用正常退出，保存最新凭据后再重开</li>
+            </ul>
+          </article>
+          <article class="ext-card">
+            <div class="ext-head"><span class="ext-mark alt">Claude</span><h3 data-i18n="ext.claude">Claude 账号管理</h3></div>
+            <ul>
+              <li data-i18n="ext.claude1">每个账号使用独立的数据文件夹，互不干扰</li>
+              <li data-i18n="ext.claude2">自动读取登录邮箱、官方方案和额度，无需填写备注</li>
+              <li data-i18n="ext.claude3">API Key 登录显示为按量计费，密钥留在 Claude 自己的配置里</li>
+            </ul>
+          </article>
+        </div>
+        <p class="ext-note" data-i18n="ext.note">账号凭据保存在 macOS 钥匙串中，不会上传。更新 Sluice 不会替换已安装的扩展。</p>
+      </div>
+    </section>
+
+    <section class="block" id="takeover">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 data-i18n="cmp.title">两种接管方式，按需要选择</h2>
+          <p data-i18n="cmp.lead">日常用系统代理就够了；遇到不读代理设置的应用，再打开增强模式。</p>
+        </div>
+        <div class="compare-wrap">
+          <table class="compare">
+            <thead><tr><th></th><th data-i18n="cmp.sys">系统代理</th><th data-i18n="cmp.enh">增强模式</th></tr></thead>
+            <tbody>
+              <tr><th data-i18n="cmp.r1">接管范围</th><td data-i18n="cmp.r1a">遵循系统代理设置的应用</td><td data-i18n="cmp.r1b">所有应用，包括终端和游戏</td></tr>
+              <tr><th data-i18n="cmp.r2">实现方式</th><td data-i18n="cmp.r2a">macOS 的系统代理设置</td><td data-i18n="cmp.r2b">原生网络扩展（Packet Tunnel）</td></tr>
+              <tr><th data-i18n="cmp.r3">授权</th><td data-i18n="cmp.r3a">不需要</td><td data-i18n="cmp.r3b">首次开启需要管理员授权</td></tr>
+              <tr><th data-i18n="cmp.r4">退出后</th><td data-i18n="cmp.r4a">自动恢复原来的代理设置</td><td data-i18n="cmp.r4b">自动恢复路由和 DNS</td></tr>
+              <tr><th data-i18n="cmp.r5">适合</th><td data-i18n="cmp.r5a">浏览器和大多数日常应用</td><td data-i18n="cmp.r5b">命令行工具、游戏、不读代理设置的应用</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="chain">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="chain.eyebrow">链式节点</span>
+          <h2 data-i18n="chain.title">一层一层，把连接送到该去的地方</h2>
+          <p data-i18n="chain.lead">把多个节点串成一条链路：先到入口节点，再从出口节点出去。每一跳只知道自己的上一站和下一站。</p>
+        </div>
+        <div class="chain-demo" data-chain data-mode="chain">
+          <div class="chain-tabs" role="tablist" aria-label="出站方式">
+            <button type="button" role="tab" data-chain-mode="direct" aria-selected="false" data-i18n="chain.tabDirect">直接连接</button>
+            <button type="button" role="tab" data-chain-mode="single" aria-selected="false" data-i18n="chain.tabSingle">单个节点</button>
+            <button type="button" role="tab" data-chain-mode="chain" aria-selected="true" data-i18n="chain.tabChain">链式节点</button>
+          </div>
+          <div class="chain-scroll"><svg class="chain-svg" viewBox="0 46 960 200" role="img" aria-labelledby="chain-title">
+            <title id="chain-title" data-i18n="chain.alt">一条连接依次经过规则、策略组和节点到达目标网站的示意动画</title>
+            <path class="wire w-direct" d="M70 150 L390 150 C 520 40, 760 40, 890 150"/><path class="wire w-single" d="M70 150 L550 150 C 640 250, 800 250, 890 150"/><path class="wire w-chain" d="M70 150 L890 150"/>
+            <g class="pk-set p-direct"><g class="pk"><animateMotion dur="4.2s" repeatCount="indefinite" path="M70 150 L390 150 C 520 40, 760 40, 890 150" calcMode="linear"/><circle r="5" class="dot"/></g></g>
+            <g class="pk-set p-single"><g class="pk"><animateMotion dur="4.6s" repeatCount="indefinite" path="M70 150 L550 150 C 640 250, 800 250, 890 150" calcMode="linear"/><circle r="11" class="ring"><animate attributeName="opacity" dur="4.6s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.56;1" values="1;0;0"/></circle><circle r="5" class="dot"/></g></g>
+            <g class="pk-set p-chain"><g class="pk"><animateMotion dur="5s" repeatCount="indefinite" path="M70 150 L890 150" calcMode="linear"/><circle r="17" class="ring"><animate attributeName="opacity" dur="5s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.585;1" values="1;0;0"/></circle><circle r="11" class="ring"><animate attributeName="opacity" dur="5s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.78;1" values="1;0;0"/></circle><circle r="5" class="dot"/></g><g class="pk"><animateMotion begin="-2.5s" dur="5s" repeatCount="indefinite" path="M70 150 L890 150" calcMode="linear"/><circle r="17" class="ring"><animate begin="-2.5s" attributeName="opacity" dur="5s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.585;1" values="1;0;0"/></circle><circle r="11" class="ring"><animate begin="-2.5s" attributeName="opacity" dur="5s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.78;1" values="1;0;0"/></circle><circle r="5" class="dot"/></g></g>
+            <g class="cn " transform="translate(70 150)"><rect x="-58" y="-30" width="116" height="60" rx="16"/><text y="5" data-i18n="chain.mac">你的 Mac</text></g>
+            <g class="cn " transform="translate(230 150)"><rect x="-58" y="-30" width="116" height="60" rx="16"/><text y="-2" data-i18n="chain.rule">规则</text><text class="sub" y="16" data-i18n="chain.ruleSub">匹配域名与应用</text></g>
+            <g class="cn " transform="translate(390 150)"><rect x="-58" y="-30" width="116" height="60" rx="16"/><text y="-2" data-i18n="chain.group">策略组</text><text class="sub" y="16" data-i18n="chain.groupSub">选出出口</text></g>
+            <g class="cn hop h1" transform="translate(550 150)"><rect x="-58" y="-30" width="116" height="60" rx="16"/><text y="-2" data-i18n="chain.hop1">入口节点</text><text class="sub" y="16" data-i18n="chain.hop1Sub">香港</text></g>
+            <g class="cn hop h2" transform="translate(710 150)"><rect x="-58" y="-30" width="116" height="60" rx="16"/><text y="-2" data-i18n="chain.hop2">出口节点</text><text class="sub" y="16" data-i18n="chain.hop2Sub">东京</text></g>
+            <g class="cn site" transform="translate(890 150)"><rect x="-58" y="-30" width="116" height="60" rx="16"/><text y="-2" data-i18n="chain.site">目标网站</text><text class="sub" y="16" data-i18n="chain.siteSub">看到的来源</text></g>
+          </svg></div>
+          <div class="chain-legend">
+            <span><i class="lg dot"></i><b data-i18n="chain.lgData">你的数据</b></span>
+            <span><i class="lg ring"></i><b data-i18n="chain.lgLayer">一层加密，每到一个节点解开一层</b></span>
+          </div>
+          <div class="chain-notes">
+            <p data-chain-note="direct" data-i18n="chain.noteDirect"><b>直接连接</b>：命中直连规则的流量不经过任何节点，目标网站看到的是你自己的网络地址。</p>
+            <p data-chain-note="single" data-i18n="chain.noteSingle"><b>单个节点</b>：流量加密后发给节点，由它转交给目标网站。网站看到的是这个节点的地址。</p>
+            <p data-chain-note="chain" data-i18n="chain.noteChain"><b>链式节点</b>：流量裹着两层加密出发，入口节点解开外层后只知道要转给出口节点，出口节点解开内层后才访问网站。网站看到的是出口节点的地址，入口节点看不到你访问了什么。</p>
+          </div>
+        </div>
+        <div class="chain-facts">
+          <div><h3 data-i18n="chain.f1">最多 16 跳</h3><p data-i18n="chain.f1t">按顺序建立嵌套通道，协议可以混用，例如先 Trojan 再 WireGuard。</p></div>
+          <div><h3 data-i18n="chain.f2">像普通节点一样使用</h3><p data-i18n="chain.f2t">保存后的链路出现在策略组的选项里，可以手动选择，也可以交给规则。</p></div>
+          <div><h3 data-i18n="chain.f3">任何一跳不通都会告诉你</h3><p data-i18n="chain.f3t">必需的通道不可用时连接直接失败并说明是哪一跳，不会悄悄绕过链路。</p></div>
+        </div>
+        <p style="text-align:center;margin-top:26px"><a class="btn btn-secondary" href="guide.html" data-i18n="chain.cta">查看链式节点的配置步骤</a></p>
+      </div>
+    </section>
+
     <section class="block" id="how">
       <div class="wrap">
         <div class="section-head">
@@ -178,6 +280,23 @@
           <div><h3 data-i18n="acct.s4">激活应用</h3><p data-i18n="acct.s4t">在 Sluice 里用邮箱与密钥登录。</p></div>
         </div>
         <p style="text-align:center;margin-top:28px"><a class="btn btn-primary" href="signup.html" data-i18n="acct.cta">创建账户</a></p>
+      </div>
+    </section>
+
+    <section class="block" id="faq">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 data-i18n="faq.title">常见问题</h2>
+          <p data-i18n="faq.lead">更多教程和排查步骤见<a href="help.html">使用帮助</a>。</p>
+        </div>
+        <div class="faq">
+          <details><summary data-i18n="faq.q1">订阅会覆盖我写的策略组和规则吗？</summary><p data-i18n="faq.a1">不会。订阅只导入节点以及流量、到期日等信息，策略组和规则始终由你编写。订阅更新失败时，已有节点也会保留。</p></details>
+          <details><summary data-i18n="faq.q2">试用结束后会自动扣费吗？</summary><p data-i18n="faq.a2">不会。注册后免费试用 14 天，无需付款信息。到期后代理功能暂停，订阅、规则和配置都会保留，购买后立即恢复。</p></details>
+          <details><summary data-i18n="faq.q3">终端和游戏不走代理怎么办？</summary><p data-i18n="faq.a3">这些应用不读取系统代理设置。打开增强模式后，Sluice 通过原生网络扩展接管所有应用的流量，首次开启需要管理员授权。</p></details>
+          <details><summary data-i18n="faq.q4">节点和密码会离开我的 Mac 吗？</summary><p data-i18n="faq.a4">不会。崩溃报告要先征得你同意才发送，诊断信息在发送前已脱敏，不包含节点和密码。详见<a href="privacy.html">隐私政策</a>。</p></details>
+          <details><summary data-i18n="faq.q5">换了电脑怎么办？</summary><p data-i18n="faq.a5">在旧 Mac 的「设置 › 账户与授权」点击「反激活此设备」，或在网站的账户页移除它，名额就会释放，然后在新 Mac 上登录。</p></details>
+          <details><summary data-i18n="faq.q6">断网时还能用吗？</summary><p data-i18n="faq.a6">可以。应用每天同步一次授权，断网时最多可以离线使用 7 天。</p></details>
+        </div>
       </div>
     </section>
 
