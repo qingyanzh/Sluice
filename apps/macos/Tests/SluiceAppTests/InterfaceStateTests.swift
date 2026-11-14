@@ -85,7 +85,7 @@ final class InterfaceStateTests: XCTestCase {
     @MainActor
     func testStructuredSheetTitlesDistinguishAddingAndEditing() {
         for isNew in [true, false] {
-            let rule = RuleConfigSheet(rule: .init(), isNew: isNew, policies: ["DIRECT"]) { _ in nil }
+            let rule = RuleConfigSheet(rule: .init(), isNew: isNew, policies: ["DIRECT"]) { _, _ in nil }
             let group = GroupConfigSheet(group: .init(), isNew: isNew, policies: ["DIRECT"]) { _ in nil }
             XCTAssertEqual(rule.title, isNew ? "添加规则" : "编辑规则")
             XCTAssertEqual(group.title, isNew ? "新建策略组" : "编辑策略组")

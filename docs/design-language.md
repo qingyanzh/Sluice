@@ -138,6 +138,11 @@ controls may fade, while enabled supporting text should remain legible.
   hairline, no bar down the side; the state sits in `AlertBadge`, a symbol on a soft round
   wash of its colour.
   The selected sidebar row is a lifted pill with a short gradient marker on its leading edge.
+  Everything drawn on the sidebar glass (the search field, the selected and hovered rows) is
+  translucent (`Color.primary` at a few percent, `DS.sidebarSelection`), never a solid grey,
+  so it takes the glass's own tone instead of sitting on it as a patch.
+- Overlays such as the command palette sit on a light dim (8 % black) with a crisp card and
+  hairline; Esc and a click anywhere outside the card close them.
   Figures (`DS.figure`) are semibold rounded digits.
 - Category hues (`DS.Hue`: sapphire, teal, violet, magenta) say what kind of thing a card
   or tile is: live traffic is sapphire, connections teal, subscriptions violet, requests

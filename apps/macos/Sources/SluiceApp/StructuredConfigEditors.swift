@@ -35,9 +35,10 @@ struct StructuredConfigEditors: View {
         .padding(20)
         .glassPanel()
         .sheet(item: $ruleEdit) { request in
-            RuleConfigSheet(rule: request.rule, isNew: request.line == nil, policies: document.policies) { rule in
+            RuleConfigSheet(rule: request.rule, isNew: request.line == nil, policies: document.policies,
+                            groups: document.groups.map(\.value.name)) { rule, atTop in
                 guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑" }
-                mutate { $0.setRule(rule, at: request.line) }
+                mutate { atTop ? $0.prependRule(rule) : $0.setRule(rule, at: request.line) }
                 return nil
             }
         }
@@ -278,50 +279,326 @@ struct StructuredConfigEditors: View {
     }
 }
 
+/// Adds or edits one rule. Types are chosen from `RuleKind` by group, each explained with
+/// examples; the value is checked as it is typed, IP conditions offer `no-resolve`, combined
+/// conditions are built row by row, and the line that will be written is shown before saving.
 struct RuleConfigSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State var rule: StructuredConfig.Rule
     let isNew: Bool
     let policies: [String]
-    let apply: (StructuredConfig.Rule) -> String?
+    /// Names in `policies` that are policy groups (the rest past DIRECT/REJECT are nodes).
+    var groups: [String] = []
+    let apply: (StructuredConfig.Rule, Bool) -> String?
     @State private var error: String?
     @State private var pickingApp = false
+    @State private var conditions: [RuleKind.Condition] = []
+    @State private var atTop = false
+    @State private var typeQuery = ""
     var title: String { isNew ? "添加规则" : "编辑规则" }
 
+    private var kind: RuleKind? { RuleKind.kind(rule.type) }
+    private var optionList: [String] { rule.options.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+    private var noResolve: Binding<Bool> {
+        Binding(get: { optionList.contains { $0.caseInsensitiveCompare("no-resolve") == .orderedSame } },
+                set: { on in
+                    var rest = optionList.filter { $0.caseInsensitiveCompare("no-resolve") != .orderedSame }
+                    if on { rest.append("no-resolve") }
+                    rule.options = rest.joined(separator: ",")
+                })
+    }
+    /// Options other than no-resolve, kept as they are.
+    private var otherOptions: Binding<String> {
+        Binding(get: { optionList.filter { $0.caseInsensitiveCompare("no-resolve") != .orderedSame }.joined(separator: ",") },
+                set: { text in
+                    let keep = noResolve.wrappedValue ? ["no-resolve"] : []
+                    rule.options = (text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } + keep).joined(separator: ",")
+                })
+    }
+    private var problem: String? {
+        if let kind { return kind.problem(with: rule.value) }
+        return rule.value.isEmpty ? "请填写匹配内容" : nil
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            Text(title).font(DS.title)
-            Form {
-                Picker("类型", selection: $rule.type) {
-                    ForEach(choices(StructuredConfig.Rule.types, including: rule.type), id: \.self) { Text($0).tag($0) }
-                }
-                if !rule.isFinal { TextField("值", text: $rule.value) }
-                if rule.type.uppercased() == "PROCESS-BUNDLE" { appRow }
-                Picker("策略", selection: $rule.policy) {
-                    ForEach(choices(policies, including: rule.policy), id: \.self) { Text($0).tag($0) }
-                }
-                TextField("选项", text: $rule.options, prompt: Text("no-resolve").foregroundStyle(DS.ink3))
-                if ["AND", "OR", "NOT"].contains(rule.type.uppercased()) {
-                    Text("嵌套条件示例：((DOMAIN,example.com),(DST-PORT,443))")
-                        .font(DS.small).foregroundStyle(DS.ink2)
-                }
-            }.textFieldStyle(.roundedBorder)
-            if let error { ErrorText(raw: error) }
-            HStack {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title).font(DS.sheetTitle)
+                Text("从上到下匹配，命中第一条即停止").font(DS.small).foregroundStyle(DS.ink3)
                 Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("更新草稿") {
-                    var rule = rule
-                    rule.normalise()
-                    guard (rule.isFinal || !rule.value.isEmpty), !rule.policy.isEmpty,
-                          !rule.serialised.contains("\n"), !rule.serialised.contains("\r"),
-                          let parsed = StructuredConfig.Rule(line: rule.serialised), parsed == rule
-                    else { error = "请填写有效的值和策略，字段不能包含换行或多余的逗号"; return }
-                    if let failure = apply(rule) { error = failure } else { dismiss() }
-                }.keyboardShortcut(.defaultAction).glassButton(prominent: true)
-            }.glassButton()
-        }.font(DS.label).padding(28).fittedSheet(width: 560)
+            }
+            .padding(.horizontal, DS.sheetInset).padding(.top, 18).padding(.bottom, 12)
+            HStack(alignment: .top, spacing: 0) {
+                typeList.frame(width: 232)
+                ScrollView {
+                    form.padding(.horizontal, DS.sheetInset).padding(.vertical, 14)
+                }
+                .scrollEdgeFade()
+            }
+            footer.padding(.horizontal, DS.sheetInset).padding(.top, 6).padding(.bottom, 16)
+        }
+        .frame(width: 860, height: 640)
+        .background(DS.sheet)
+        .onAppear {
+            if let alias = RuleKind.aliases[rule.type.uppercased()] { rule.type = alias }
+            if kind?.input == .logical { conditions = RuleKind.conditions(rule.value) ?? [] }
+        }
         .onChange(of: rule) { error = nil }
+        .onChange(of: conditions) { _, value in if kind?.input == .logical { rule.value = RuleKind.serialise(value) } }
+    }
+
+    // MARK: Types
+
+    private var typeList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SearchField(prompt: "搜索类型", text: $typeQuery, width: nil).controlSize(.small)
+                .padding(.leading, DS.sheetInset).padding(.trailing, 8)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(RuleKind.Category.allCases) { category in
+                        let kinds = RuleKind.all.filter { $0.category == category && matches($0) }
+                        if !kinds.isEmpty {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(category.title).font(DS.caption.weight(.medium)).foregroundStyle(DS.ink3)
+                                    .padding(.leading, 10).padding(.bottom, 2)
+                                ForEach(kinds) { item in typeRow(item) }
+                            }
+                        }
+                    }
+                }
+                .padding(.leading, DS.sheetInset - 10).padding(.trailing, 8).padding(.vertical, 6)
+            }
+            .scrollEdgeFade()
+        }
+    }
+
+    private func matches(_ item: RuleKind) -> Bool {
+        let q = typeQuery.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty || item.id.localizedCaseInsensitiveContains(q) || item.title.localizedCaseInsensitiveContains(q)
+            || item.summary.localizedCaseInsensitiveContains(q)
+    }
+
+    private func typeRow(_ item: RuleKind) -> some View {
+        let on = kind?.id == item.id
+        return Button { choose(item) } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title).font(on ? DS.labelStrong : DS.label).foregroundStyle(DS.ink)
+                Text(item.id).font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(DS.ink3)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(on ? DS.accentWash : .clear, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .overlay { if on { RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.accent.opacity(0.35), lineWidth: 0.75) } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func choose(_ item: RuleKind) {
+        guard item.id != kind?.id else { return }
+        let wasLogical = kind?.input == .logical
+        rule.type = item.id
+        if item.input == .logical {
+            if !wasLogical { conditions = [RuleKind.Condition()]; rule.value = RuleKind.serialise(conditions) }
+        } else if wasLogical || item.input == .app || item.input == .none {
+            rule.value = ""
+        } else if case .choice(let options) = item.input, !options.contains(rule.value.uppercased()) {
+            rule.value = options[0]
+        }
+        if !item.resolves { noResolve.wrappedValue = false }
+    }
+
+    // MARK: Form
+
+    @ViewBuilder private var form: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            if let kind {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(kind.title).font(DS.heading)
+                        RuleTypeTag(type: kind.id)
+                    }
+                    Text(kind.summary).font(DS.label).foregroundStyle(DS.ink)
+                    Text(kind.detail).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+                section("匹配内容") { valueEditor(kind) }
+                if kind.resolves {
+                    section("域名请求") {
+                        Toggle(isOn: noResolve) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("不解析域名（no-resolve）").font(DS.label)
+                                Text(noResolve.wrappedValue ? "访问域名时直接跳过这条规则，只判断直接访问 IP 的请求，更快且不会提前发出 DNS 查询"
+                                                            : "访问域名时先解析出 IP 再判断；放在域名规则之后可以减少解析")
+                                    .font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }.toggleStyle(.switch).controlSize(.small)
+                        .padding(14).groupedCard()
+                    }
+                }
+            } else {
+                section("匹配内容") {
+                    TextField("值", text: $rule.value).textFieldStyle(.roundedBorder)
+                }
+            }
+            section("命中后使用") { policyPicker }
+            if !otherOptions.wrappedValue.isEmpty {
+                section("其他选项") {
+                    TextField("", text: otherOptions).textFieldStyle(.roundedBorder).font(DS.code)
+                    Text("配置里已有的附加参数，原样保留").font(DS.caption).foregroundStyle(DS.ink3)
+                }
+            }
+            if isNew && kind?.id != "FINAL" {
+                section("位置") {
+                    GlassSegmented(options: [(false, L("其余所有请求之前"), nil), (true, L("最前面"), nil)], selection: $atTop)
+                        .frame(width: 300)
+                    Text(atTop ? "放在第一条，优先于所有已有规则" : "放在兜底规则之前，排在已有规则之后")
+                        .font(DS.caption).foregroundStyle(DS.ink3)
+                }
+            }
+            section("将写入配置") {
+                Text(verbatim: preview).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled)
+                    .lineLimit(3).truncationMode(.middle)
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(DS.ink.opacity(0.04), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            }
+        }
+    }
+
+    private var preview: String {
+        var copy = rule
+        copy.normalise()
+        return copy.serialised
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L(title)).font(DS.smallStrong).foregroundStyle(DS.ink2)
+            content()
+        }
+    }
+
+    @ViewBuilder private func valueEditor(_ kind: RuleKind) -> some View {
+        switch kind.input {
+        case .none:
+            Text("不需要填写：匹配前面所有规则都没有命中的请求").font(DS.small).foregroundStyle(DS.ink2)
+        case .app:
+            appRow.padding(14).groupedCard()
+            problemLine
+        case .choice(let options):
+            GlassSegmented(options: options.map { ($0, $0, nil as String?) },
+                           selection: Binding(get: { rule.value.uppercased() }, set: { rule.value = $0 }))
+                .frame(width: CGFloat(options.count) * 70)
+        case .logical:
+            conditionEditor(kind)
+            problemLine
+        case .text:
+            TextField("", text: $rule.value, prompt: Text(kind.placeholder).foregroundStyle(DS.ink3))
+                .textFieldStyle(.roundedBorder).font(DS.code)
+            problemLine
+            if !kind.examples.isEmpty {
+                ExampleChips(examples: kind.examples) { rule.value = $0 }
+            }
+        }
+    }
+
+    @ViewBuilder private var problemLine: some View {
+        if !rule.value.isEmpty || kind?.input == .logical, let problem {
+            Label(L(problem), systemImage: "exclamationmark.circle").font(DS.caption).foregroundStyle(DS.warn)
+        }
+    }
+
+    private func conditionEditor(_ kind: RuleKind) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach($conditions) { $condition in
+                let sub = RuleKind.kind(condition.type)
+                HStack(spacing: 10) {
+                    Picker("", selection: $condition.type) {
+                        ForEach(RuleKind.Category.allCases) { category in
+                            let kinds = RuleKind.nestableKinds.filter { $0.category == category }
+                            if !kinds.isEmpty {
+                                Section(category.title) { ForEach(kinds) { Text("\($0.title)  \($0.id)").tag($0.id) } }
+                            }
+                        }
+                    }
+                    .labelsHidden().frame(width: 220)
+                    TextField("", text: $condition.value, prompt: Text(sub?.placeholder ?? "").foregroundStyle(DS.ink3))
+                        .textFieldStyle(.roundedBorder).font(DS.code)
+                    Button { conditions.removeAll { $0.id == condition.id } } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L("移除条件"))
+                        .disabled(conditions.count <= 1)
+                }
+                .padding(.vertical, 8)
+                if condition.id != conditions.last?.id { Divider().opacity(0.6) }
+            }
+            if kind.id != "NOT" {
+                Divider().opacity(0.6)
+                Button { conditions.append(RuleKind.Condition()) } label: { Label("添加条件", systemImage: "plus") }
+                    .buttonStyle(.plain).font(DS.smallStrong).foregroundStyle(DS.accent).padding(.vertical, 10)
+            }
+        }
+        .padding(.horizontal, 14).groupedCard()
+    }
+
+    private var policyPicker: some View {
+        let builtIn = ["DIRECT", "REJECT"]
+        let groupNames = policies.filter { groups.contains($0) }
+        let nodes = policies.filter { !builtIn.contains($0) && !groups.contains($0) }
+        return VStack(alignment: .leading, spacing: 6) {
+            Picker("", selection: $rule.policy) {
+                Section(L("内置")) {
+                    Text(L("DIRECT · 直连")).tag("DIRECT")
+                    Text(L("REJECT · 拒绝")).tag("REJECT")
+                }
+                if !groupNames.isEmpty { Section(L("策略组")) { ForEach(groupNames, id: \.self) { Text(subscriptionNodeLabel($0)).tag($0) } } }
+                if !nodes.isEmpty { Section(L("节点")) { ForEach(nodes, id: \.self) { Text(subscriptionNodeLabel($0)).tag($0) } } }
+                if !policies.contains(rule.policy) && !builtIn.contains(rule.policy) { Text(rule.policy).tag(rule.policy) }
+            }
+            .labelsHidden().frame(width: 300, alignment: .leading)
+            Text(L(rule.policy == "DIRECT" ? "不经代理，直接连接" : rule.policy == "REJECT" ? "拒绝连接，常用于广告和追踪"
+                   : groups.contains(rule.policy) ? "交给策略组，由它选择节点" : "固定使用这个节点"))
+                .font(DS.caption).foregroundStyle(DS.ink3)
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            if let error { ErrorText(raw: error) }
+            Spacer()
+            Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
+            Button(isNew ? "添加规则" : "保存") { save() }
+                .keyboardShortcut(.defaultAction).glassButton(prominent: true)
+                .disabled(problem != nil || rule.policy.isEmpty)
+        }
+    }
+
+    private func save() {
+        var rule = rule
+        rule.normalise()
+        guard problem == nil, !rule.policy.isEmpty, !rule.serialised.contains("\n"), !rule.serialised.contains("\r"),
+              let parsed = StructuredConfig.Rule(line: rule.serialised), parsed == rule
+        else { error = L("请填写有效的值和策略，字段不能包含换行或多余的逗号"); return }
+        if let failure = apply(rule, atTop && isNew) { error = failure } else { dismiss() }
+    }
+}
+
+/// Example values as small chips; picking one fills the field.
+struct ExampleChips: View {
+    let examples: [String]
+    let pick: (String) -> Void
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("示例").font(DS.caption).foregroundStyle(DS.ink3)
+            ForEach(examples, id: \.self) { example in
+                Button { pick(example) } label: {
+                    Text(verbatim: example).font(.system(size: 11, design: .monospaced)).foregroundStyle(DS.ink2)
+                        .padding(.horizontal, 7).frame(height: 20)
+                        .background(DS.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }.buttonStyle(.plain)
+            }
+        }
+        .lineLimit(1)
     }
 }
 
@@ -329,23 +606,25 @@ extension RuleConfigSheet {
     /// A whole app (helpers included) by bundle identifier: picked, not typed.
     fileprivate var appRow: some View {
         let url = rule.value.isEmpty ? nil : AppLookup.url(for: rule.value)
-        return LabeledContent("应用") {
-            HStack(spacing: 8) {
-                if let url {
-                    Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 20, height: 20)
+        return HStack(spacing: 10) {
+            if let url {
+                Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 28, height: 28)
+                VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: AppNames.appName(at: url)).font(DS.label)
-                } else {
-                    Text(rule.value.isEmpty ? "未选择" : "本机未安装").font(DS.small).foregroundStyle(DS.ink3)
+                    Text(verbatim: rule.value).font(DS.caption).foregroundStyle(DS.ink3)
                 }
-                Spacer()
-                Button("选择应用…") { pickingApp = true }
-                    .popover(isPresented: $pickingApp, arrowEdge: .bottom) {
-                        AppPicker(title: "选择应用") { apps in
-                            pickingApp = false
-                            if let app = apps.first { rule.value = app.bundleID }
-                        }
-                    }
+            } else {
+                IconTile(symbol: "app.dashed", size: 28)
+                Text(rule.value.isEmpty ? "未选择应用" : "本机未安装 · \(rule.value)").font(DS.small).foregroundStyle(DS.ink3)
             }
+            Spacer()
+            Button(rule.value.isEmpty ? "选择应用…" : "更换…") { pickingApp = true }.glassButton()
+                .popover(isPresented: $pickingApp, arrowEdge: .bottom) {
+                    AppPicker(title: "选择应用") { apps in
+                        pickingApp = false
+                        if let app = apps.first { rule.value = app.bundleID }
+                    }
+                }
         }
     }
 }

@@ -53,7 +53,26 @@ final class PageSnapshotTests: XCTestCase {
             ("profile", AnyView(ConfigView(draft: draft))),
             ("settings", AnyView(OverviewView())),
             ("extensions", AnyView(ExtensionsView())),
+            ("dashboard", AnyView(DashboardView())),
         ]
+        var geo = StructuredConfig.Rule(); geo.type = "GEOIP"; geo.value = "CN"; geo.policy = "DIRECT"; geo.options = "no-resolve"
+        var both = StructuredConfig.Rule(); both.type = "AND"; both.value = "((DOMAIN-SUFFIX,example.com),(DST-PORT,443))"; both.policy = "Proxy"
+        let sheets: [(String, AnyView)] = [
+            ("rule-geoip", AnyView(RuleConfigSheet(rule: geo, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
+            ("rule-and", AnyView(RuleConfigSheet(rule: both, isNew: false, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
+        ]
+        for (name, sheet) in sheets {
+            let host = NSHostingView(rootView: sheet.environmentObject(core).foregroundStyle(DS.ink))
+            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 860, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: .aqua)
+            window.contentView = host
+            for _ in 0..<6 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("sheet-\(name).png"))
+            window.contentView = nil
+        }
         for dark in [false, true] {
         for (name, page) in pages {
             let host = NSHostingView(rootView: page.environmentObject(core).foregroundStyle(DS.ink).background(DS.page))

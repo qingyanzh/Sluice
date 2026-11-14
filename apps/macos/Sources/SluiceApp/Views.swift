@@ -116,10 +116,11 @@ struct Sidebar: View {
                         Text("搜索与命令").font(DS.small)
                         Spacer()
                         Text("⌘K").font(DS.caption).padding(.horizontal, 5).frame(height: 18)
-                            .background(DS.wellStrong.opacity(0.7), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                     }
                     .foregroundStyle(DS.ink3).padding(.horizontal, 10).frame(height: 32)
-                    .background(DS.well.opacity(0.8), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+                    // Translucent, so it takes the sidebar glass's own tone instead of sitting on it.
+                    .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.5))
                     .contentShape(Rectangle())
                 }
@@ -186,17 +187,17 @@ struct Sidebar: View {
             .background {
                 if on {
                     Color.clear
-                        .wellSurface(DS.selection, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).fill(DS.accent.opacity(0.06)))
+                        // A translucent neutral lift on the sidebar glass: no tint of its own.
+                        .wellSurface(DS.sidebarSelection, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.rimTop, lineWidth: 0.5))
                         // The current page carries a short accent marker on its leading edge.
                         .overlay(alignment: .leading) {
                             Capsule().fill(DS.accentGradient).frame(width: 3, height: 18).padding(.leading, 3)
                         }
-                        .shadow(color: DS.accent.opacity(0.10), radius: 6, y: 2)
+                        .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
                         .matchedGeometryEffect(id: "selection", in: ns)
                 } else if hovered == p {
-                    RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).fill(DS.well)
+                    RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).fill(Color.primary.opacity(0.045))
                 }
             }
             .contentShape(Rectangle())
