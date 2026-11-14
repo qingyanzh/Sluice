@@ -201,7 +201,6 @@ struct AppEventsView: View {
             Button("查看日志", action: showLogs).font(DS.small).buttonStyle(.plain).foregroundStyle(DS.ink3)
         }
         .padding(20).frame(width: 480)
-        .scrollIndicators(.hidden)
         .onAppear { events.markRead() }
         .onChange(of: events.unreadCount) { _, _ in events.markRead() }
     }

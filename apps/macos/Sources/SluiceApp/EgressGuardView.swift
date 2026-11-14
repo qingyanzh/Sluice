@@ -29,6 +29,7 @@ struct EgressGuardView: View {
     @State private var removing: EgressGuardSettings.Entry?
     @State private var pickingFromMenu = false
     @State private var pickingFromTile = false
+    @State private var showingMorePresets = false
     @State private var error: String?
     @State private var revealReal = false
     /// Cards showing every allowed exit.
@@ -204,22 +205,32 @@ struct EgressGuardView: View {
     // MARK: Adding
 
     private var emptyCard: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            ForEach(EgressGuardPreset.Category.allCases, id: \.self) { category in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(L(category.title)).font(DS.smallStrong).foregroundStyle(DS.ink3)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 10)], spacing: 10) {
-                        ForEach(EgressGuardPreset.all.filter { $0.category == category }) { preset in
-                            Button { startAdding(preset) } label: {
-                                presetTile(icon: AnyView(presetIcon(preset, size: 28)), title: L(preset.title), detail: presetDetail(preset))
-                            }.buttonStyle(.plain)
-                        }
-                        if category == .other { otherTiles }
-                    }
-                }
+        let presets = EgressGuardPreset.all
+        return VStack(alignment: .leading, spacing: 14) {
+            presetGrid {
+                ForEach(presets.filter(\.isCommon)) { presetButton($0) }
+                otherTiles
+            }
+            DisclosureGroup(isExpanded: $showingMorePresets) {
+                presetGrid { ForEach(presets.filter { !$0.isCommon }) { presetButton($0) } }
+                    .padding(.top, 10)
+            } label: {
+                Text("更多服务").font(DS.smallStrong).foregroundStyle(DS.ink2)
+                    .contentShape(Rectangle())
+                    .onTapGesture { withAnimation(DS.spring) { showingMorePresets.toggle() } }
             }
         }
         .disabled(!core.canChangeProfile)
+    }
+
+    private func presetGrid<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 10)], spacing: 10, content: content)
+    }
+
+    private func presetButton(_ preset: EgressGuardPreset) -> some View {
+        Button { startAdding(preset) } label: {
+            presetTile(icon: AnyView(presetIcon(preset, size: 28)), title: L(preset.title), detail: presetDetail(preset))
+        }.buttonStyle(.plain)
     }
 
     @ViewBuilder private var otherTiles: some View {
@@ -260,18 +271,15 @@ struct EgressGuardView: View {
 
     private func addMenu(_ settings: EgressGuardSettings) -> some View {
         Menu {
-            ForEach(EgressGuardPreset.Category.allCases, id: \.self) { category in
-                let presets = EgressGuardPreset.all.filter { p in p.category == category && !settings.entries.contains { $0.name == p.id } }
-                if !presets.isEmpty {
-                    Section(L(category.title)) {
-                        ForEach(presets) { preset in Button(L(preset.title)) { startAdding(preset) } }
-                    }
-                }
+            let open = EgressGuardPreset.all.filter { p in !settings.entries.contains { $0.name == p.id } }
+            ForEach(open.filter(\.isCommon)) { preset in Button(L(preset.title)) { startAdding(preset) } }
+            let more = open.filter { !$0.isCommon }
+            if !more.isEmpty {
+                Menu("更多服务") { ForEach(more) { preset in Button(L(preset.title)) { startAdding(preset) } } }
             }
-            Section(L("应用")) {
-                // The picker stays open while you look; a submenu of apps does not.
-                Button("选择应用…") { DispatchQueue.main.async { pickingFromMenu = true } }
-            }
+            Divider()
+            // The picker stays open while you look; a submenu of apps does not.
+            Button("选择应用…") { DispatchQueue.main.async { pickingFromMenu = true } }
             Divider()
             Button("自定义…") { startAdding(nil) }
         } label: { Label("添加守护", systemImage: "plus") }
@@ -610,22 +618,20 @@ struct EgressGuardEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 26) {
                     exitsSection
                     routingSection
                     coverageSection
                     advancedSection
                 }
-                .padding(DS.gutter)
+                .padding(.horizontal, DS.sheetInset).padding(.vertical, 14)
             }
-            .scrollIndicators(.hidden)
-            Divider()
+            .scrollEdgeFade()
             footer
         }
         .frame(width: 620, height: 740)
-        .background(Backdrop())
+        .background(DS.sheet)
     }
 
     // MARK: Header
@@ -643,7 +649,7 @@ struct EgressGuardEditor: View {
             Text(L(isNew ? "添加出口守护" : "编辑出口守护")).font(DS.caption).foregroundStyle(DS.ink3)
             Spacer()
         }
-        .padding(.horizontal, DS.gutter).padding(.vertical, 12)
+        .padding(.horizontal, DS.sheetInset).padding(.top, 18).padding(.bottom, 4)
     }
 
     // MARK: Exits
@@ -751,92 +757,86 @@ struct EgressGuardEditor: View {
     }
 
     private var routingSection: some View {
-        group("流量走向", hint: nil) {
-            HStack(alignment: .top, spacing: 10) {
-                choice(selected: !entry.route, icon: "eye", title: "按规则分流",
-                       detail: "按现有规则转发，出口不符即拦截") { entry.route = false }
-                choice(selected: entry.route, icon: "point.3.connected.trianglepath.dotted", title: "接管路由",
-                       detail: "只经所选出口转发，出口不符的节点自动跳过") {
-                    entry.route = true
-                    deriveExitChoice()
+        VStack(alignment: .leading, spacing: 26) {
+            group("流量走向", hint: nil) {
+                HStack(alignment: .top, spacing: 12) {
+                    choice(selected: !entry.route, icon: "eye", title: "按规则分流",
+                           detail: "按现有规则转发，出口不符即拦截") { entry.route = false }
+                    choice(selected: entry.route, icon: "point.3.connected.trianglepath.dotted", title: "接管路由",
+                           detail: "只经所选出口转发，出口不符的节点自动跳过") {
+                        entry.route = true
+                        deriveExitChoice()
+                    }
                 }
             }
-            if entry.route { exitPanel }
+            if entry.route {
+                group("出口", hint: "出口不符的节点自动跳过，全部不符时拦截") { exitPanel }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
+        .animation(DS.spring, value: entry.route)
         .onAppear { deriveExitChoice() }
     }
 
-    /// One list of where route-mode traffic can leave: nodes picked here, or a policy group.
+    /// Where route-mode traffic leaves: one list to choose from (a group of nodes picked
+    /// here, or a policy group), then the picked group's own settings on a card of its own.
     private var exitPanel: some View {
         let catalog = core.nodeCatalog
         let groups = catalog.groups.filter { $0.name != savedOwnGroup && $0.name != ownGroupName }
-        return VStack(alignment: .leading, spacing: 0) {
-            Text("出口").font(DS.smallStrong).foregroundStyle(DS.ink3).padding(.top, 10).padding(.bottom, 2)
-            exitOption(selected: currentExit == .custom, icon: "checklist", title: L("自定义节点组"),
-                       detail: customNodes.isEmpty ? L("选择节点与调度方式") : L("\(customNodes.count) 项 · \(GroupSection.kindLabel(customType))")) {
-                withAnimation(DS.spring) { exitChoice = .custom }
-            }
-            if currentExit == .custom { customEditor(catalog).padding(.leading, 30).padding(.bottom, 8) }
-            ForEach(groups) { g in
-                Divider().opacity(0.4)
-                exitOption(selected: currentExit == .group(g.name), icon: "square.stack.3d.up", title: subscriptionNodeLabel(g.name),
-                           detail: [L(GroupSection.kindLabel(g.type)), L("\(g.nodes.count) 个节点"), g.current.map { L("当前 \(subscriptionShortLabel($0))") }]
-                            .compactMap { $0 }.joined(separator: " · "),
-                           badge: g.hasDirect ? L("含直连") : nil) {
-                    withAnimation(DS.spring) { exitChoice = .group(g.name); entry.nodes = [g.name] }
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(spacing: 0) {
+                exitOption(selected: currentExit == .custom, icon: "checklist", title: L("自定义节点组"),
+                           detail: customNodes.isEmpty ? L("选择节点与调度方式") : L("\(customNodes.count) 项 · \(GroupSection.kindLabel(customType))")) {
+                    withAnimation(DS.spring) { exitChoice = .custom }
+                }
+                ForEach(groups) { g in
+                    Divider().padding(.leading, 44).opacity(0.6)
+                    exitOption(selected: currentExit == .group(g.name), icon: "square.stack.3d.up", title: subscriptionNodeLabel(g.name),
+                               detail: [L(GroupSection.kindLabel(g.type)), L("\(g.nodes.count) 个节点"), g.current.map { L("当前 \(subscriptionShortLabel($0))") }]
+                                .compactMap { $0 }.joined(separator: " · "),
+                               badge: g.hasDirect ? L("含直连") : nil) {
+                        withAnimation(DS.spring) { exitChoice = .group(g.name); entry.nodes = [g.name] }
+                    }
                 }
             }
-            Text("出口不符的节点自动跳过，全部不符时拦截")
-                .font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true).padding(.vertical, 8)
+            .padding(.horizontal, 14)
+            .groupedCard()
+            if currentExit == .custom {
+                customEditor(catalog).transition(.opacity)
+            }
         }
-        .padding(.horizontal, 12)
-        .groupedCard()
-        .padding(.top, 2)
     }
 
     private func exitOption(selected: Bool, icon: String, title: String, detail: String, badge: String? = nil,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: selected ? "largecircle.fill.circle" : "circle").foregroundStyle(selected ? DS.accent : DS.ink3)
-                Image(systemName: icon).font(.system(size: 12, weight: .medium)).foregroundStyle(selected ? DS.accent : DS.ink2).frame(width: 18)
+            HStack(spacing: 12) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .font(.system(size: 15)).foregroundStyle(selected ? DS.accent : DS.ink3.opacity(0.7)).frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: title).font(DS.small).foregroundStyle(DS.ink).lineLimit(1)
+                    HStack(spacing: 6) {
+                        Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(selected ? DS.accent : DS.ink3)
+                        Text(verbatim: title).font(DS.label).foregroundStyle(DS.ink).lineLimit(1)
+                    }
                     Text(verbatim: detail).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
                 }
                 Spacer(minLength: 6)
                 if let badge { StatusBadge(text: badge, tone: DS.warn) }
             }
-            .padding(.vertical, 8).contentShape(Rectangle())
+            .padding(.vertical, 11).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    /// Nodes picked for this guard, in order, and how its group chooses among them.
+    /// The custom group as settings rows: its nodes in order, how it picks, its name.
     private func customEditor(_ catalog: NodeCatalog) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(customNodes.enumerated()), id: \.element) { index, name in
-                let group = catalog.groups.first { $0.name == name }
-                HStack(spacing: 10) {
-                    Text("\(index + 1)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 14)
-                    Image(systemName: group == nil ? "circle.hexagongrid" : "square.stack.3d.up")
-                        .font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink2).frame(width: 16)
-                    Text(subscriptionNodeLabel(name)).font(DS.small).lineLimit(1).truncationMode(.middle)
-                    if let group { Text(L("策略组 · \(group.nodes.count) 个节点")).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1) }
-                    Spacer()
-                    Button { moveCustom(index, by: -1) } label: { Image(systemName: "chevron.up") }
-                        .buttonStyle(.plain).foregroundStyle(DS.ink3).disabled(index == 0).help(L("优先使用"))
-                    Button { moveCustom(index, by: 1) } label: { Image(systemName: "chevron.down") }
-                        .buttonStyle(.plain).foregroundStyle(DS.ink3).disabled(index == customNodes.count - 1).help(L("靠后使用"))
-                    Button { customNodes.remove(at: index) } label: { Image(systemName: "minus.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L("移除"))
-                }
-                .padding(.vertical, 6)
-                Divider().opacity(0.3)
-            }
-            HStack(spacing: 10) {
-                Button { pickingNodes = true } label: { Label("添加节点…", systemImage: "plus") }
+            HStack {
+                Text("节点").font(DS.labelStrong)
+                Text(customNodes.isEmpty ? L("按顺序使用") : L("\(customNodes.count) 项 · 按顺序使用")).font(DS.caption).foregroundStyle(DS.ink3)
+                Spacer()
+                Button { pickingNodes = true } label: { Label("添加节点", systemImage: "plus") }
                     .tintedButton()
                     .popover(isPresented: $pickingNodes, arrowEdge: .bottom) {
                         RouteNodePicker(catalog: catalog, taken: Set(customNodes)) { names in
@@ -844,23 +844,62 @@ struct EgressGuardEditor: View {
                             withAnimation(DS.spring) { for name in names where !customNodes.contains(name) { customNodes.append(name) } }
                         }
                     }
-                Spacer()
+            }
+            .padding(.vertical, 12)
+            ForEach(Array(customNodes.enumerated()), id: \.element) { index, name in
+                let group = catalog.groups.first { $0.name == name }
+                Divider().opacity(0.6)
+                HStack(spacing: 10) {
+                    Text("\(index + 1)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 14)
+                    Image(systemName: group == nil ? "circle.hexagongrid" : "square.stack.3d.up")
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink2).frame(width: 16)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(subscriptionNodeLabel(name)).font(DS.small).lineLimit(1).truncationMode(.middle)
+                        if let group { Text(L("策略组 · \(group.nodes.count) 个节点")).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1) }
+                    }
+                    Spacer()
+                    HStack(spacing: 12) {
+                        Button { moveCustom(index, by: -1) } label: { Image(systemName: "chevron.up") }
+                            .disabled(index == 0).help(L("优先使用"))
+                        Button { moveCustom(index, by: 1) } label: { Image(systemName: "chevron.down") }
+                            .disabled(index == customNodes.count - 1).help(L("靠后使用"))
+                        Button { customNodes.remove(at: index) } label: { Image(systemName: "minus.circle") }.help(L("移除"))
+                    }
+                    .buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(DS.ink3)
+                }
+                .padding(.vertical, 9)
+            }
+            if customNodes.isEmpty {
+                Divider().opacity(0.6)
+                Text("还没有节点").font(DS.small).foregroundStyle(DS.ink3).padding(.vertical, 12)
+            }
+            Divider().opacity(0.6)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("调度方式").font(DS.labelStrong)
+                    Text(L(customType == "fallback" ? "按顺序使用首个可用的相符节点" : customType == "url-test" ? "定时测速，使用最快的相符节点" : "在策略页手动选择，出口不符时顺延"))
+                        .font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                }
+                Spacer(minLength: 8)
                 GlassSegmented(options: [("fallback", L("故障转移"), nil), ("url-test", L("自动测试"), nil), ("select", L("手动选择"), nil)],
                                selection: $customType)
                     .frame(width: 236)
             }
-            .padding(.top, 8)
-            HStack(spacing: 10) {
-                Text("组名").font(DS.small).foregroundStyle(DS.ink2)
+            .padding(.vertical, 12)
+            Divider().opacity(0.6)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("组名").font(DS.labelStrong)
+                    Text("写入配置，可在策略页查看").font(DS.caption).foregroundStyle(DS.ink3)
+                }
+                Spacer(minLength: 8)
                 TextField(defaultGroupName, text: $customName)
-                    .textFieldStyle(.roundedBorder).font(DS.small).frame(maxWidth: 240)
-                    .help(L("保存时写入配置的策略组名称，可在策略页看到"))
-                Spacer()
+                    .textFieldStyle(.roundedBorder).font(DS.small).frame(width: 236)
             }
-            .padding(.top, 10)
-            Text(L(customType == "fallback" ? "按顺序使用首个可用的相符节点" : customType == "url-test" ? "定时测速，使用最快的相符节点" : "在策略页手动选择，出口不符时顺延"))
-                .font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+            .padding(.vertical, 12)
         }
+        .padding(.horizontal, 14)
+        .groupedCard()
     }
 
     private func moveCustom(_ index: Int, by step: Int) {
@@ -1073,7 +1112,7 @@ struct EgressGuardEditor: View {
             Button(saving ? L("正在保存…") : L(isNew ? "添加" : "保存")) { Task { await commit() } }
                 .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(problem != nil || saving)
         }
-        .padding(.horizontal, DS.gutter).padding(.vertical, 10)
+        .padding(.horizontal, DS.sheetInset).padding(.top, 6).padding(.bottom, 16)
     }
 
     private var result: EgressGuardSettings.Entry {

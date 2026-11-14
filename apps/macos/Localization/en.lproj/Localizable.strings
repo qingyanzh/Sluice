@@ -2348,9 +2348,6 @@
 "%lld 个成功" = "%lld succeeded";
 "%lld 个失败" = "%lld failed";
 "加入 %lld 个" = "Add %lld";
-"AI 服务" = "AI Services";
-"流媒体与社交" = "Streaming & Social";
-"通讯与邮件" = "Messaging & Mail";
 "自填应用和域名" = "Your own apps and domains";
 "出口守护域名已更新" = "Egress guard domains updated";
 "%@ 新增 %lld 个" = "%@ +%lld";
@@ -2365,3 +2362,9 @@
 "搜索要加入的节点或策略组" = "Search nodes or groups to add";
 "检测结果 · 勾选要加入的出口" = "Results · tick the exits to add";
 "整组加入 · 跟随组的成员和当前选择" = "Whole groups · follow members and current choice";
+"更多服务" = "More Services";
+"按顺序使用" = "Used in order";
+"%lld 项 · 按顺序使用" = "%lld · used in order";
+"还没有节点" = "No nodes yet";
+"调度方式" = "Selection";
+"写入配置，可在策略页查看" = "Saved to the profile; shown on the Policy page";

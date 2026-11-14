@@ -72,7 +72,7 @@ struct NodeChecklist: View {
     var body: some View {
         VStack(spacing: 0) {
             SearchField(prompt: L(prompt), text: $query, width: nil)
-                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
+                .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 4)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18, pinnedViews: []) {
                     if let wholeGroups, !catalog.groups.filter({ matches($0.name) }).isEmpty {
@@ -102,9 +102,9 @@ struct NodeChecklist: View {
                         Text("配置里还没有节点").font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity).padding(.vertical, 30)
                     }
                 }
-                .padding(.horizontal, 16).padding(.bottom, 12)
+                .padding(.horizontal, 20).padding(.vertical, 12)
             }
-            .scrollIndicators(.hidden)
+            .scrollEdgeFade()
         }
     }
 
@@ -164,16 +164,16 @@ struct ExitFinder: View {
     var body: some View {
         VStack(spacing: 0) {
             if phase == .choosing {
-                shortcuts.padding(.horizontal, 16).padding(.top, 14)
+                shortcuts.padding(.horizontal, 20).padding(.top, 16)
                 NodeChecklist(catalog: catalog, selected: $selected, prompt: "搜索要测出口的节点")
             } else {
-                resultList.padding(.top, 14)
+                resultList.padding(.top, 6)
             }
-            Divider()
-            footer.padding(.horizontal, 16).padding(.vertical, 10)
+            footer.padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 14)
         }
         .frame(width: 460, height: 580)
-        .background(Backdrop())
+        .background(DS.sheet)
+        .background(DS.sheet)
     }
 
     private var shortcuts: some View {
@@ -201,9 +201,9 @@ struct ExitFinder: View {
             PickerSection(title: "检测结果 · 勾选要加入的出口") {
                 ForEach(results) { result in resultRow(result) }
             }
-            .padding(.horizontal, 16).padding(.bottom, 12)
+            .padding(.horizontal, 20).padding(.vertical, 12)
         }
-        .scrollIndicators(.hidden)
+        .scrollEdgeFade()
     }
 
     private func resultRow(_ result: Result) -> some View {
@@ -311,7 +311,6 @@ struct RouteNodePicker: View {
     var body: some View {
         VStack(spacing: 0) {
             NodeChecklist(catalog: catalog, selected: $selected, taken: taken, wholeGroups: $groupsPicked, prompt: "搜索要加入的节点或策略组")
-            Divider()
             HStack {
                 Spacer()
                 Button("取消") { done([]) }.glassButton().keyboardShortcut(.cancelAction)
@@ -321,9 +320,9 @@ struct RouteNodePicker: View {
                 }
                 .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(count == 0)
             }
-            .padding(.horizontal, 16).padding(.vertical, 10)
+            .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 14)
         }
         .frame(width: 460, height: 580)
-        .background(Backdrop())
+        .background(DS.sheet)
     }
 }

@@ -147,6 +147,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         return hosts.sorted().joined(separator: ",")
     }
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Thin overlay scroll bars that show while scrolling, whatever the system setting
+        // (a mouse attached makes them a thick column by default). Sluice's own preference
+        // domain overrides the global one for this app only.
+        UserDefaults.standard.set("WhenScrolling", forKey: "AppleShowScrollBars")
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let preferences = core?.preferences ?? E2ELaunch.current.flatMap { UserDefaults(suiteName: $0.preferenceDomain) } ?? .standard
         MainActor.assumeIsolated { applyVisibility(preferences: preferences) }

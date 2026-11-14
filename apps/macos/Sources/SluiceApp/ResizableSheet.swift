@@ -6,11 +6,8 @@ extension View {
     /// window remain free to grow. Updating a form must not reset a user's size.
     @ViewBuilder func resizableSheet(width: CGFloat, minWidth: CGFloat? = nil,
                         minHeight: CGFloat = 280, idealHeight: CGFloat = 440) -> some View {
-        // Sheets and popovers scroll without a scroll bar column (it is thick with a mouse
-        // attached): the content is short and the window's edge already frames it.
         let content = frame(minWidth: minWidth ?? min(width, 480), idealWidth: width, maxWidth: .infinity,
               minHeight: minHeight, idealHeight: idealHeight, maxHeight: .infinity, alignment: .topLeading)
-            .scrollIndicators(.hidden)
         Group {
             if #available(macOS 15.0, *) { content.presentationSizing(.fitted) }
             else { content }
@@ -25,7 +22,6 @@ extension View {
     @ViewBuilder func fittedSheet(width: CGFloat) -> some View {
         let content = frame(minWidth: min(width, 480), idealWidth: width, maxWidth: .infinity, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
-            .scrollIndicators(.hidden)
         if #available(macOS 15.0, *) { content.presentationSizing(.fitted) } else { content }
     }
 }

@@ -262,9 +262,16 @@ same layers: page background, sections on cards; wells are only for rows inside 
 
 In a selected table row (the accent-filled system selection) every colour turns white:
 cells read `backgroundProminence` (`OnSelection`, `cellForeground`), and tags switch to a
-white outline. Sheets and popovers hide the scroll bar column (`resizableSheet`,
-`fittedSheet`), keep their fixed header and footer to one line each, and put content on
-`groupedCard()` (card colour and a hairline, no shadow) over the page background.
+white outline. Scroll bars are overlay bars app-wide (`AppleShowScrollBars = WhenScrolling`
+in the app's own defaults), thin and shown only while scrolling, so no view hides them on its
+own. Sheets and popovers sit on `DS.sheet`, one small step under the card colour, with
+`DS.sheetInset` margins for header, content and footer alike. The fixed header and footer
+stay one line each and are never cut off by a divider: the scroll area fades under them
+(`scrollEdgeFade()`). Content goes on `groupedCard()` (card colour, a hairline and a soft
+shadow): cards stand out by edge and light, not by a large change of colour. A choice that
+opens settings of its own (the guard's 出口 list and its custom node group) shows the list on
+one card and the settings on a second card below it, as settings rows (label and grey hint on
+the left, the control on the right), never nested inside the list.
 
 Copy is short and plain: a label or a phrase, no full stops; separate clauses with "，" or
 " · ", and say one thing per line.
