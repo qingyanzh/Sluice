@@ -238,7 +238,7 @@ struct APIClient {
     }
 
     /// An authorized request for extensions of the client in other files.
-    func requestData(_ method: String, _ path: String) async throws -> Data { try await request(method, path) }
+    func requestData(_ method: String, _ path: String, timeout: TimeInterval = 15) async throws -> Data { try await request(method, path, timeout: timeout) }
 
     private func request(_ method: String, _ path: String, timeout: TimeInterval = 15, using requestSession: URLSession? = nil) async throws -> Data {
         var req = URLRequest(url: url(path), timeoutInterval: timeout)

@@ -52,7 +52,7 @@ struct ActiveRequestsView: View {
                                                         RowContextMenu { [connection, core] in
                                                             let open = core.state == .running && core.activeConnections.contains { $0.id == connection.id }
                                                             return RequestMenu.nsMenu(RequestMenu.entries(for: RequestFacts(connection), policies: core.requestRulePolicies,
-                                                                                                          canEditRules: core.canChangeProfile, canClose: open)) { intent in
+                                                                                                          canEditRules: core.canChangeProfile, canClose: open, guards: core.guardMenuTargets)) { intent in
                                                                 core.perform(intent, filter: applyFilter)
                                                             }
                                                         }

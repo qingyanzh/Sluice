@@ -64,10 +64,36 @@ struct ConnectionNote: Decodable, Equatable, Hashable {
         case "timeout": return L("经 \(node) 连接超时（\(ms ?? 0) ms）")
         case "retry": return L("改用 \(node) 重试")
         case "rejected": return L("按策略拒绝，未建立连接")
+        case "guard": return Self.guardText(detail ?? "")
         default: return [kind, node, detail ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         }
     }
-    var tone: String { ["failed", "timeout", "rejected"].contains(kind) ? "fail" : kind == "retry" ? "warn" : "ok" }
+    var tone: String {
+        if kind == "guard" { return node == nil ? "fail" : "ok" }
+        return ["failed", "timeout", "rejected"].contains(kind) ? "fail" : kind == "retry" ? "warn" : "ok"
+    }
+
+    /// The egress guard's reasons (`src/router.rs`, `guard_reason` and the guard checks), worded for people.
+    static func guardText(_ detail: String) -> String {
+        func match(_ pattern: String) -> [String]? {
+            guard let regex = try? NSRegularExpression(pattern: "^" + pattern + "$"),
+                  let m = regex.firstMatch(in: detail, range: NSRange(detail.startIndex..., in: detail)) else { return nil }
+            return (1..<m.numberOfRanges).compactMap { Range(m.range(at: $0), in: detail).map { String(detail[$0]) } }
+        }
+        let node = { (name: String) in subscriptionNodeLabel(name) }
+        if let m = match("exit (.+) verified") { return L("出口守护：出口 \(m[0]) 已核实") }
+        if let m = match("exit (.+) of (.+) is outside (.+)") { return L("出口守护拦截：\(node(m[1])) 的出口 \(m[0]) 不在允许范围 \(m[2]) 内") }
+        if let m = match("(.+) rotates its exit \\((.+)\\)") { return L("出口守护拦截：\(node(m[0])) 的出口在轮换（\(m[1])）") }
+        if let m = match("(.+) exits from this machine's own address") { return L("出口守护拦截：\(node(m[0])) 的出口是本机地址") }
+        if let m = match("could not check the exit of ([^:]+): (.*)") { return L("出口守护拦截：无法检测 \(node(m[0])) 的出口：\(m[1])") }
+        if let m = match("the exit of (.+) is not checked yet") { return L("出口守护拦截：\(node(m[0])) 的出口尚未检测") }
+        if let m = match("the check of (.+) expired") { return L("出口守护拦截：\(node(m[0])) 的检测已过期") }
+        if detail.hasPrefix("guarded UDP is blocked") { return L("出口守护拦截了 UDP，应用会改用 TCP") }
+        if detail.hasPrefix("guarded ICMP is blocked") { return L("出口守护拦截了 ICMP") }
+        if detail.hasPrefix("guarded IPv6 is blocked") { return L("出口守护拦截了 IPv6：没有允许的 IPv6 出口") }
+        if let m = match("policy (.+) has no node") { return L("出口守护拦截：策略 \(m[0]) 没有节点") }
+        return L("出口守护：\(detail)")
+    }
 }
 
 struct Connection: Decodable, Identifiable, Equatable {
@@ -179,6 +205,7 @@ struct ConfigSummary {
     var proxyCount = 0
     var subscriptionCount = 0
     var hasNodes: Bool { proxyCount + subscriptionCount > 0 }
+    var fakeIPRange: String? { tunSettings["fake-ip-range"] }
 
     init(text: String) {
         var section = ""
@@ -802,6 +829,10 @@ final class Core: ObservableObject {
     func startIfAutoStart() { requestAutoStart() }
 
     private var networkExtensionActive = false
+    /// Chosen when quitting: leave the kill switch on, so guarded apps stay offline until Sluice runs again.
+    var keepKillSwitchAfterQuit = false
+    /// The Network Extension backend carries enhanced mode (it has its own kill switch).
+    var networkExtensionUsed: Bool { networkExtensionActive }
     var isActive: Bool { networkExtensionActive || attachment != nil || process != nil || rootPID != nil }
 
     static let logDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Sluice")
@@ -880,7 +911,8 @@ final class Core: ObservableObject {
         Task {
             do {
                 try await EnhancedModePreflight.check(readConfig())
-                try await NetworkExtensionController.shared.start(path: configPath)
+                let guards = guardSettings
+                try await NetworkExtensionController.shared.start(path: configPath, includeAllNetworks: guards.strict && guards.killSwitch && !guards.entries.isEmpty)
                 pollTask = Task { await self.poll() }
             } catch {
                 networkExtensionActive = false; privileged = false
@@ -899,6 +931,7 @@ final class Core: ObservableObject {
             do {
                 try await EnhancedModePreflight.check(readConfig())
                 try await HelperClient.checkReady()
+                await engageKillSwitchIfWanted()
                 let (pid, log) = try await HelperClient.start(config: configPath)
                 rootStarted(pid: pid, log: log, viaHelper: true)
             } catch {
@@ -1032,6 +1065,7 @@ final class Core: ObservableObject {
             return
         }
         HelperClient.restoreSystemProxySynchronously(ifNeeded: systemProxyOn)
+        if EgressGuardState.shared.killSwitchOn, !keepKillSwitchAfterQuit { HelperClient.setKillSwitchSynchronously(enabled: false, tunnelSource: tunnelSource) }
         if networkExtensionActive { NetworkExtensionController.shared.stop(); return }
         if let pid = rootPID {
             if rootViaHelper {
@@ -1101,6 +1135,9 @@ final class Core: ObservableObject {
         }
         refreshSystemProxy()
         if !wasStopping { networkEnvironmentChanged() }
+        // A crash or an outside shutdown keeps the kill switch on; only a stop the user
+        // asked for (not a restart) lifts it.
+        if wasStopping, !restarting { Task { await releaseKillSwitch() } }
     }
 
     private func resetStats() {
@@ -1333,6 +1370,8 @@ final class Core: ObservableObject {
             activeConnections.removeAll { $0.id == connection.id }
             displayedConnectionRates.removeValue(forKey: connection.id)
             requestsDirty = true
+        case "guard":
+            Task { await refreshGuardStatus() }
         case "log":
             let log = try decoder.decode(LogEvent.self, from: data)
             let time = Self.clock.string(from: Date(timeIntervalSince1970: Double(log.timeMs) / 1000))
@@ -1422,6 +1461,8 @@ final class Core: ObservableObject {
                     guard !Task.isCancelled, state == .starting else { return }
                     state = .running
                     refreshSystemProxy()
+                    // A kill switch kept from before (quit, reboot) must not block a run that does not want it.
+                    Task { await self.refreshKillSwitchStatus(); await self.syncKillSwitch(); await self.refreshGuardStatus() }
                 }
             }
             if let api, state == .running, maintenanceDue && tick % 2 == 0 {

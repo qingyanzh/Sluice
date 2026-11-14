@@ -138,6 +138,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         menuBar?.inspectMenu()
     }
 
+    /// With the kill switch on, quitting asks whether guarded apps may go online without Sluice.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            guard let core, EgressGuardState.shared.killSwitchOn, E2ELaunch.current == nil else { return .terminateNow }
+            let alert = NSAlert()
+            alert.messageText = L("退出后保留断网保护？")
+            alert.informativeText = L("保留时，在再次打开 Sluice 之前，本机应用都无法联网，受守护的应用不会以真实 IP 连接。解除后，所有应用恢复直接联网。")
+            alert.addButton(withTitle: L("解除并退出"))
+            alert.addButton(withTitle: L("保留并退出"))
+            alert.addButton(withTitle: L("取消"))
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: core.keepKillSwitchAfterQuit = false; return .terminateNow
+            case .alertSecondButtonReturn: core.keepKillSwitchAfterQuit = true; return .terminateNow
+            default: return .terminateCancel
+            }
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { core?.stopForQuit() }
     }

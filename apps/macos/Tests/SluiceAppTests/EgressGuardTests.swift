@@ -1,0 +1,198 @@
+import XCTest
+@testable import SluiceApp
+
+final class EgressGuardTests: XCTestCase {
+    private let config = """
+    [General]
+    http-listen = 127.0.0.1:6152
+
+    [Proxy Group]
+    IPEqual = select, A, B
+
+    [Egress Guard]
+    strict = true
+    chatgpt = apps="com.openai.chat,com.openai.codex", domains="chatgpt.com,openai.com", policy=IPEqual, expect-ip="203.0.113.7/32", probe=https://chatgpt.com/cdn-cgi/trace
+
+    [Rule]
+    FINAL,DIRECT
+    """
+
+    func testReadsTheSectionAndWritesItBackWithoutTouchingOthers() {
+        var settings = EgressGuardSettings(config)
+        XCTAssertTrue(settings.strict)
+        XCTAssertEqual(settings.entries.count, 1)
+        let entry = settings.entries[0]
+        XCTAssertEqual(entry.apps, ["com.openai.chat", "com.openai.codex"])
+        XCTAssertEqual(entry.domains, ["chatgpt.com", "openai.com"])
+        XCTAssertEqual(entry.policy, "IPEqual")
+        XCTAssertEqual(entry.expect, ["203.0.113.7/32"])
+        XCTAssertEqual(entry.probe, "https://chatgpt.com/cdn-cgi/trace")
+        XCTAssertFalse(entry.udp)
+        XCTAssertEqual(entry.title, "ChatGPT", "a preset's own name")
+
+        settings.entries[0].expect.append("198.51.100.0/28")
+        settings.entries.append(EgressGuardPreset.all[1].entry(policy: "US Static", expect: ["192.0.2.9"]))
+        settings.strict = false
+        let text = settings.applied(to: config)
+        XCTAssertTrue(text.contains("[Rule]\nFINAL,DIRECT"), "other sections stay")
+        XCTAssertTrue(text.contains("IPEqual = select, A, B"))
+        XCTAssertEqual(text.components(separatedBy: "[Egress Guard]").count, 2, "one section")
+        let again = EgressGuardSettings(text)
+        XCTAssertFalse(again.strict)
+        XCTAssertEqual(again.entries.map(\.name), ["chatgpt", "claude"])
+        XCTAssertEqual(again.entries[0].expect, ["203.0.113.7/32", "198.51.100.0/28"])
+        XCTAssertEqual(again.entries[1].policy, "US Static", "a policy with a space survives quoting")
+        XCTAssertTrue(text.contains(#"policy="US Static""#))
+
+        var none = again
+        none.entries = []
+        let cleared = none.applied(to: text)
+        XCTAssertFalse(cleared.contains("[Egress Guard]"), "nothing guarded: no section")
+        XCTAssertTrue(cleared.contains("[Rule]\nFINAL,DIRECT"))
+    }
+
+    func testAddsTheSectionToAProfileWithoutOne() {
+        var settings = EgressGuardSettings("[Rule]\nFINAL,DIRECT\n")
+        XCTAssertTrue(settings.entries.isEmpty)
+        XCTAssertTrue(settings.strict, "strict is the default")
+        settings.entries = [EgressGuardPreset.all[0].entry(policy: "AI", expect: ["203.0.113.7/32"])]
+        let text = settings.applied(to: "[Rule]\nFINAL,DIRECT\n")
+        XCTAssertTrue(text.hasPrefix("[Rule]\nFINAL,DIRECT\n"))
+        XCTAssertTrue(text.contains("[Egress Guard]\nstrict = true\nkill-switch = true\nblock-encrypted-dns = true\nlocal-dns = true\nchatgpt = apps="))
+        XCTAssertEqual(EgressGuardSettings(text).entries.first?.domains.first, "chatgpt.com")
+    }
+
+    func testValidatesAddressesAndRanges() {
+        for good in ["203.0.113.7", "203.0.113.0/24", "2001:db8::1", "2001:db8::/48"] {
+            XCTAssertTrue(EgressGuardSettings.isAddressOrRange(good), good)
+        }
+        for bad in ["0.0.0.0/0", "::/0", "203.0.113.0/33", "example.com", "203.0.113", "1.2.3.4/abc", ""] {
+            XCTAssertFalse(EgressGuardSettings.isAddressOrRange(bad), bad)
+        }
+    }
+
+    func testCoreGuardNotesReadAsChinese() {
+        XCTAssertEqual(ConnectionNote.guardText("exit 203.0.113.7 verified"), "出口守护：出口 203.0.113.7 已核实")
+        XCTAssertEqual(ConnectionNote.guardText("exit 198.51.100.4 of HK 01 is outside 203.0.113.0/28"),
+                       "出口守护拦截：HK 01 的出口 198.51.100.4 不在允许范围 203.0.113.0/28 内")
+        XCTAssertEqual(ConnectionNote.guardText("JP rotates its exit (203.0.113.1, 203.0.113.2)"), "出口守护拦截：JP 的出口在轮换（203.0.113.1, 203.0.113.2）")
+        XCTAssertEqual(ConnectionNote.guardText("JP exits from this machine's own address"), "出口守护拦截：JP 的出口是本机地址")
+        XCTAssertEqual(ConnectionNote.guardText("could not check the exit of JP: probe timed out"), "出口守护拦截：无法检测 JP 的出口：probe timed out")
+        XCTAssertEqual(ConnectionNote.guardText("guarded UDP is blocked; the app falls back to TCP"), "出口守护拦截了 UDP，应用会改用 TCP")
+        let verified = ConnectionNote(kind: "guard", node: "Good", ms: nil, detail: "exit 203.0.113.7 verified")
+        let blocked = ConnectionNote(kind: "guard", node: nil, ms: nil, detail: "the exit of Good is not checked yet")
+        XCTAssertEqual(verified.tone, "ok")
+        XCTAssertEqual(blocked.tone, "fail")
+    }
+
+    func testDecodesTheCoreStatus() throws {
+        let json = """
+        {"strict":true,"recheck":60,"real":["192.0.2.50"],"guards":[{"name":"chatgpt","apps":[],"domains":["chatgpt.com"],"policy":"AI",
+         "expect":["203.0.113.0/28"],"probe":"https://api.ipify.org/?format=json","udp":false,"blocked":3,
+         "nodes":[{"node":"Good","state":"verified","allowed":true,"ips":["203.0.113.7"],"checked_ms":1763000000000,"error":null},
+                  {"node":"Bad","state":"mismatch","allowed":false,"ips":["198.51.100.4"],"checked_ms":1763000000000,"error":null},
+                  {"node":"New","state":null,"allowed":false,"ips":[],"checked_ms":null,"error":null}]}]}
+        """
+        let status = try JSONDecoder().decode(GuardStatus.self, from: Data(json.utf8))
+        let g = try XCTUnwrap(status.status(of: "chatgpt"))
+        XCTAssertEqual(g.blocked, 3)
+        XCTAssertEqual(g.nodes.map(\.stateText), ["出口相符", "出口不在允许范围内", "尚未检测"])
+        XCTAssertEqual(g.nodes.map(\.isProblem), [false, true, false])
+        XCTAssertEqual(status.real, ["192.0.2.50"])
+    }
+
+    func testThePaletteOffersACheckOnlyWhenSomethingIsGuarded() {
+        var snapshot = CommandPaletteModel.Snapshot(running: true)
+        XCTAssertFalse(CommandPaletteModel.commands(snapshot).contains { $0.action == .checkGuard })
+        snapshot.hasGuards = true
+        XCTAssertTrue(CommandPaletteModel.commands(snapshot).contains { $0.action == .checkGuard })
+        snapshot.running = false
+        XCTAssertFalse(CommandPaletteModel.commands(snapshot).contains { $0.action == .checkGuard })
+    }
+
+    func testTheMailPresetGuardsWebContentOnlyAndRoundTripsItsPorts() throws {
+        let mail = try XCTUnwrap(EgressGuardPreset.all.first { $0.id == "mail" })
+        XCTAssertTrue(mail.apps.contains("com.apple.webkit.networking"), "Safari and Mail load remote content there")
+        let entry = mail.entry(policy: "AI", expect: ["203.0.113.7/32"])
+        XCTAssertTrue(entry.line.contains(#"ports="80,443""#))
+        var settings = EgressGuardSettings("")
+        settings.entries = [entry]
+        let parsed = EgressGuardSettings(settings.applied(to: "[Rule]\nFINAL,DIRECT\n")).entries[0]
+        XCTAssertEqual(parsed.ports, [80, 443])
+        XCTAssertEqual(parsed.apps, mail.apps)
+        var domainsOnly = entry; domainsOnly.apps = []; domainsOnly.domains = ["x.com"]
+        XCTAssertFalse(domainsOnly.line.contains("ports="), "ports only ever limit apps")
+    }
+
+    func testEntryNamesComeFromBundleIdentifiers() {
+        XCTAssertEqual(GuardableApp.entryName(for: "com.google.chrome", existing: []), "chrome")
+        XCTAssertEqual(GuardableApp.entryName(for: "com.google.chrome", existing: ["chrome"]), "chrome-2")
+        XCTAssertEqual(GuardableApp.entryName(for: "ru.keepcoder.telegram", existing: []), "telegram")
+        XCTAssertEqual(GuardableApp.entryName(for: "com.todesktop.230313mzl4w4u92", existing: []), "230313mzl4w4u92")
+    }
+
+    func testRequestMenusOfferHandingTheHostOrTheAppToEachGuard() throws {
+        let json = #"{"id":1,"time_ms":1763000000000,"network":"https","target":"u1.ct.mailer.example:443","policy":"Proxy","rule":"FINAL","outbound":"HK","process":"Mail","process_path":"/System/Applications/Mail.app/Contents/MacOS/Mail","src":"127.0.0.1:5","up":1,"down":2}"#
+        let facts = RequestFacts(try JSONDecoder().decode(Connection.self, from: Data(json.utf8)))
+        let entries = RequestMenu.entries(for: facts, policies: [], canEditRules: true, canClose: false,
+                                          guards: [RequestGuardTarget(name: "chatgpt", title: "ChatGPT")])
+        guard let submenu = entries.first(where: { if case .submenu("交给出口守护", _) = $0 { return true }; return false }),
+              case .submenu(_, let guards) = submenu, case .submenu("ChatGPT", let items) = guards.first else { return XCTFail("no guard submenu") }
+        XCTAssertEqual(items.first, .action("此主机 u1.ct.mailer.example", enabled: true, .guardHost("u1.ct.mailer.example", guard: "chatgpt")))
+        XCTAssertTrue(items.contains { if case .action(_, _, .guardApp(let path, "chatgpt")) = $0 { return path.contains("Mail.app") }; return false })
+        XCTAssertFalse(RequestMenu.entries(for: facts, policies: [], canEditRules: true, canClose: false).contains {
+            if case .submenu("交给出口守护", _) = $0 { return true }; return false
+        }, "nothing to hand to without guards")
+    }
+
+    func testWatchModeIsTheDefaultAndRouteModeAndSwitchesRoundTrip() {
+        var settings = EgressGuardSettings("")
+        XCTAssertTrue(settings.localDNS && settings.blockEncryptedDNS && settings.killSwitch, "all on by default")
+        var watch = EgressGuardPreset.all[0].entry(policy: "", expect: ["203.0.113.7/32"])
+        XCTAssertFalse(watch.route)
+        XCTAssertFalse(watch.line.contains("policy="), "watch mode needs no policy")
+        XCTAssertFalse(watch.line.contains("mode="))
+        watch.policy = "AI"
+        var route = EgressGuardPreset.all[1].entry(policy: "US", expect: ["198.51.100.1"])
+        route.route = true; route.nodes = ["US", "JP 01"]
+        XCTAssertTrue(route.line.contains(#"mode=route, nodes="US,JP 01""#), route.line)
+        XCTAssertEqual(EgressGuardSettings("[Egress Guard]\nc = domains=x.com, mode=route, policy=Old, expect-ip=1.2.3.4\n").entries[0].nodes, ["Old"],
+                       "an older route entry with only policy= keeps that group as its exit node")
+        settings.entries = [watch, route]
+        settings.killSwitch = false; settings.blockEncryptedDNS = false; settings.localDNS = false
+        let text = settings.applied(to: "[Rule]\nFINAL,DIRECT\n")
+        XCTAssertTrue(text.contains("kill-switch = false\nblock-encrypted-dns = false\nlocal-dns = false"))
+        let again = EgressGuardSettings(text)
+        XCTAssertFalse(again.killSwitch || again.blockEncryptedDNS || again.localDNS)
+        XCTAssertEqual(again.entries.map(\.route), [false, true])
+        XCTAssertEqual(again.entries[0].policy, "AI", "a watch policy is kept as the one checked ahead")
+    }
+
+    func testAllowedRangesMatchExitsForTheCards() {
+        XCTAssertTrue(EgressGuardSettings.range("203.0.115.39/32", contains: "203.0.115.39"))
+        XCTAssertFalse(EgressGuardSettings.range("203.0.115.39/32", contains: "203.0.115.40"))
+        XCTAssertTrue(EgressGuardSettings.range("198.51.100.0/28", contains: "198.51.100.15"))
+        XCTAssertFalse(EgressGuardSettings.range("198.51.100.0/28", contains: "198.51.100.16"))
+        XCTAssertTrue(EgressGuardSettings.range("203.0.113.7", contains: "203.0.113.7"), "a bare address")
+        XCTAssertTrue(EgressGuardSettings.range("2001:db8::/48", contains: "2001:db8:0:1::5"))
+        XCTAssertFalse(EgressGuardSettings.range("2001:db8::/48", contains: "203.0.113.7"), "families never mix")
+    }
+
+    func testBlockedRequestsDecodeForTheFeed() throws {
+        let json = #"{"name":"chatgpt","policy":"","expect":["203.0.115.39/32"],"blocked":2,"nodes":[],"recent":[{"time_ms":1763000000000,"target":"chatgpt.com:443","node":"JP","ips":["203.0.115.114"],"reason":"exit 203.0.115.114 of JP is outside 203.0.115.39/32"},{"time_ms":1763000000000,"target":"chatgpt.com:443","node":null,"ips":[],"reason":"guarded UDP is blocked; the app falls back to TCP"}]}"#
+        let g = try JSONDecoder().decode(GuardStatus.Guard.self, from: Data(json.utf8))
+        XCTAssertEqual(g.recent.map(\.host), ["chatgpt.com", "chatgpt.com"])
+        XCTAssertEqual(g.recent[0].ips, ["203.0.115.114"])
+        XCTAssertEqual(g.recent[1].short, "UDP 已拦截")
+        let old = #"{"name":"c","policy":"","expect":[],"blocked":0,"nodes":[]}"#
+        XCTAssertTrue(try JSONDecoder().decode(GuardStatus.Guard.self, from: Data(old.utf8)).recent.isEmpty, "an older core has no feed")
+    }
+
+    @MainActor func testAppsSplitIntoInstalledRowsAndEditionsNotInstalled() {
+        let apps = GuardApps(["com.apple.finder", "com.example.not-installed", "com.apple.webkit.networking"])
+        XCTAssertEqual(apps.installed.map(\.id), ["com.apple.finder", "com.apple.webkit.networking"])
+        XCTAssertEqual(apps.missing, ["com.example.not-installed"], "shown as a quiet line, never as an app called 未安装")
+        XCTAssertEqual(apps.installed.last?.name, "Safari 与邮件的网页内容")
+        XCTAssertEqual(GuardApps(["com.apple.finder", "com.apple.FINDER"]).installed.count, 1, "one installed app is listed once")
+    }
+}

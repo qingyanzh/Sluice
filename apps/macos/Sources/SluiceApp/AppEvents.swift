@@ -45,11 +45,13 @@ struct AppEvent: Identifiable {
     static let shared = AppEvents()
     static let limit = 100
     @Published private(set) var items: [AppEvent] = []
+    /// The event list is open (from the notice strip, ⌘K or the menu bar).
+    @Published var listShown = false
     var unreadCount: Int { items.filter(\.unread).count }
 
     @discardableResult
     func post(_ level: AppEventLevel, title: String, hint: String? = nil, detail: String? = nil,
-              action: AppEventAction? = nil, key: String? = nil, now: Date = Date()) -> UUID {
+              action: AppEventAction? = nil, key: String? = nil, unread: Bool = true, now: Date = Date()) -> UUID {
         let key = key ?? title
         if let index = items.firstIndex(where: { $0.key == key && (0..<60).contains(now.timeIntervalSince($0.date)) }) {
             var event = items.remove(at: index)
@@ -60,12 +62,13 @@ struct AppEvent: Identifiable {
             event.detail = detail
             event.action = action ?? event.action
             event.count += 1
-            event.unread = true
+            event.unread = unread
             items.insert(event, at: 0)
             return event.id
         }
-        let event = AppEvent(id: UUID(), key: key, date: now, level: level, title: title,
+        var event = AppEvent(id: UUID(), key: key, date: now, level: level, title: title,
                              hint: hint, detail: detail, action: action)
+        event.unread = unread
         items.insert(event, at: 0)
         if items.count > Self.limit { items.removeLast(items.count - Self.limit) }
         return event.id
@@ -77,6 +80,11 @@ struct AppEvent: Identifiable {
     }
 
     func clear() { items = [] }
+
+    func markRead(_ id: UUID) {
+        guard let i = items.firstIndex(where: { $0.id == id }), items[i].unread else { return }
+        items[i].unread = false
+    }
 
     /// A failed network rollback can leave the Mac with unusable proxy/DNS settings.
     static func needsImmediateAttention(_ message: String) -> Bool {
@@ -90,20 +98,37 @@ struct AppEventsButton: View {
     var handlesRequests = false
     var showLogs: (() -> Void)? = nil
     @State private var shown = false
+    @State private var hovering = false
 
+    /// A bell the size of the toolbar pills; unread events show as a small count on its corner,
+    /// red when one needs attention.
     var body: some View {
+        let unread = events.unreadCount
+        let urgent = events.items.contains { $0.unread && ($0.level == .error || $0.level == .critical) }
         Button { shown.toggle() } label: {
-            HStack(spacing: 5) {
-                Image(systemName: events.unreadCount > 0 ? "bell.badge" : "bell")
-                Text("事件")
-                if events.unreadCount > 0 {
-                    Text("\(events.unreadCount)").font(DS.caption).monospacedDigit()
-                        .foregroundStyle(DS.accent)
+            Image(systemName: "bell").font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(shown ? DS.accent : DS.ink)
+                .frame(width: DS.compactControlHeight + 2, height: DS.compactControlHeight)
+                .background(shown ? DS.accentWash : Color.primary.opacity(hovering ? 0.08 : 0.05),
+                            in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.stroke.opacity(0.6), lineWidth: 0.5))
+                .overlay(alignment: .topTrailing) {
+                    if unread > 0 {
+                        Text(unread > 99 ? "99+" : "\(unread)").font(.system(size: 9.5, weight: .bold)).monospacedDigit()
+                            .foregroundStyle(.white).padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
+                            .background(urgent ? DS.fail : DS.accent, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
+                            .offset(x: 6, y: -6)
+                            .transition(.scale.combined(with: .opacity))
+                    }
                 }
-            }
+                .contentShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+                .animation(DS.spring, value: unread)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("事件")
+        .onHover { hovering = $0 }
+        .accessibilityLabel(L("事件"))
+        .accessibilityValue(unread > 0 ? L("\(unread) 条未读") : "")
         .help("查看状态、警告与错误")
         .popover(isPresented: $shown, arrowEdge: .bottom) {
             AppEventsView(events: events) {
@@ -178,5 +203,107 @@ struct AppEventsView: View {
         .padding(20).frame(width: 480)
         .onAppear { events.markRead() }
         .onChange(of: events.unreadCount) { _, _ in events.markRead() }
+    }
+}
+
+/// The main window's one notification area, under the toolbar. Standing conditions come first
+/// (another app holds the system proxy), then unread events newest first, each with its fix
+/// when there is one. Clicking opens every event. Hidden when there is nothing to say.
+struct NoticeStrip: View {
+    @EnvironmentObject private var core: Core
+    @ObservedObject var events: AppEvents
+    private var shown: Bool { events.listShown }
+    private var shownBinding: Binding<Bool> { Binding(get: { events.listShown }, set: { events.listShown = $0 }) }
+
+    struct Item: Identifiable {
+        let id: String
+        let level: AppEventLevel
+        let title: String
+        var hint: String?
+        var action: AppEventAction?
+        /// A condition, not an event: it stays until the condition ends.
+        var standing = false
+        var eventID: UUID?
+    }
+
+    private var items: [Item] { Self.items(core: core, events: events) }
+
+    /// Whether there is anything to show, for the row that holds the strip.
+    @MainActor static func hasItems(core: Core, events: AppEvents) -> Bool { !items(core: core, events: events).isEmpty }
+
+    @MainActor static func items(core: Core, events: AppEvents) -> [Item] {
+        var out: [Item] = []
+        if let other = core.otherSystemProxy, !core.displayedSystemProxyOn {
+            // "其他代理 (Surge, 127.0.0.1:6152)" -> "Surge, 127.0.0.1:6152"
+            let who = other.replacingOccurrences(of: "其他代理", with: "").trimmingCharacters(in: CharacterSet(charactersIn: " ()（）"))
+            out.append(Item(id: "other-proxy", level: .warning, title: L("系统代理正由其他程序使用"), hint: who, standing: true))
+        }
+        out += events.items.filter(\.unread).map {
+            Item(id: $0.id.uuidString, level: $0.level, title: L($0.title), hint: $0.hint.map(L), action: $0.action, eventID: $0.id)
+        }
+        return out
+    }
+
+    var body: some View {
+        let items = items
+        // One branch for both, so opening the list (which marks events read) keeps the popover's anchor.
+        let top = items.first ?? Item(id: "none", level: .status, title: L("没有新通知"))
+        strip(top, more: max(0, items.count - 1))
+        .onChange(of: core.requestedEvents) { _, requested in if requested { core.requestedEvents = false; events.listShown = true } }
+        .onAppear { if core.requestedEvents { core.requestedEvents = false; events.listShown = true } }
+        .animation(DS.spring, value: items.map(\.id))
+    }
+
+    private func strip(_ top: Item, more: Int) -> some View {
+        let tone = top.level == .status || top.level == .info ? DS.ink2 : top.level.color
+        // Gives way before the page's own actions: the hint goes first, then the words.
+        return ViewThatFits(in: .horizontal) {
+            row(top, more: more, tone: tone, words: true, hint: true)
+            row(top, more: more, tone: tone, words: true, hint: false)
+            row(top, more: more, tone: tone, words: false, hint: false)
+        }
+        .contentShape(Capsule())
+        .onTapGesture { events.listShown.toggle() }
+        .popover(isPresented: shownBinding, arrowEdge: .bottom) {
+            AppEventsView(events: events) { events.listShown = false; core.requestedPane = .logs }
+        }
+        .transition(.opacity)
+        .help(top.standing ? L("开启 Sluice 的系统代理会替换它") : top.title)
+    }
+
+    private func row(_ top: Item, more: Int, tone: Color, words: Bool, hint showHint: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon(top.level)).font(.system(size: 12, weight: .semibold)).foregroundStyle(tone)
+            if words { Text(top.title).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(1).fixedSize() }
+            if showHint, let hint = top.hint {
+                Text(hint).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
+            }
+            if let action = top.action {
+                Button(L(action.title)) { action.perform(); if let id = top.eventID { events.markRead(id) } }
+                    .buttonStyle(.plain).font(DS.smallStrong).foregroundStyle(DS.accent)
+            }
+            if more > 0 {
+                Text(words ? L("另有 \(more) 条") : "+\(more)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
+            }
+            Button { events.listShown.toggle() } label: { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)) }
+                .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L("查看全部事件"))
+            if let id = top.eventID {
+                Button { events.markRead(id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                    .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L("知道了"))
+            }
+        }
+        .padding(.horizontal, 12).frame(height: 28)
+        .background { ZStack { Capsule().fill(DS.surface); Capsule().fill(tone.opacity(0.07)) } }
+        .overlay(Capsule().strokeBorder(tone.opacity(0.24), lineWidth: 0.75))
+        .fixedSize()
+    }
+
+    private func icon(_ level: AppEventLevel) -> String {
+        switch level {
+        case .error, .critical: "xmark.octagon.fill"
+        case .warning: "exclamationmark.circle.fill"
+        case .info: "checkmark.circle.fill"
+        case .status: "tray"
+        }
     }
 }

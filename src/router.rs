@@ -64,6 +64,7 @@ pub struct Router {
     mitm: Option<Arc<crate::mitm::Mitm>>,
     http_capture: bool,
     rewrites: Arc<crate::rewrite::Rewrites>,
+    guard: crate::guard::Guard,
 }
 
 /// Outbound mode: `Rule` follows the rules, `Direct` sends everything direct,
@@ -183,6 +184,8 @@ pub struct Decision {
     pub(crate) timing: crate::conns::Timing,
     pub(crate) notes: Vec<crate::conns::Note>,
     path: Vec<String>,
+    /// The `[Egress Guard]` entry that decided this connection.
+    pub(crate) guard: Option<usize>,
 }
 
 impl Router {
@@ -322,7 +325,9 @@ impl Router {
             mitm: crate::mitm::Mitm::new(&cfg.mitm)?.map(Arc::new),
             http_capture: cfg.mitm.http_capture,
             rewrites: Arc::new(cfg.rewrites.clone()),
+            guard: crate::guard::Guard::new(cfg.guard.clone()),
         };
+        router.validate_guards()?;
         router.validate_subnet_paths()?;
         // Catches group cycles at load time rather than on first request.
         for g in &router.groups {
@@ -633,6 +638,201 @@ impl Router {
         })
     }
 
+    pub fn guard(&self) -> &crate::guard::Guard { &self.guard }
+
+    /// Whether `name` is a proxy node (not a group, DIRECT or REJECT).
+    pub fn is_proxy(&self, name: &str) -> bool {
+        !matches!(self.outbounds.get(name), None | Some(Outbound::Direct | Outbound::BoundDirect(_) | Outbound::Reject))
+    }
+
+    /// Each guard's policy must exist and reach only proxy nodes: a guard never sends direct.
+    fn validate_guards(&self) -> Result<()> {
+        let known = |name: &str| self.outbounds.contains_key(name) || self.group(name).is_some();
+        for def in &self.guard.config.defs {
+            // Watch mode never routes by its policy (it is only checked ahead), so DIRECT in it is harmless.
+            if !def.policy.is_empty() && !known(&def.policy) {
+                bail!("egress guard {:?} refers to unknown policy {:?}", def.name, def.policy);
+            }
+            if !def.route { continue; }
+            let mut usable = false;
+            for entry in &def.nodes {
+                if !known(entry) { bail!("egress guard {:?} refers to unknown node or group {entry:?}", def.name); }
+                let leaves = self.guard_policy_nodes(entry);
+                if let Some(direct) = leaves.iter().find(|n| matches!(self.outbounds.get(*n), Some(Outbound::Direct | Outbound::BoundDirect(_)))) {
+                    bail!("egress guard {:?}: {entry:?} can reach {direct:?}, which connects directly; use proxy nodes only", def.name);
+                }
+                usable |= leaves.iter().any(|n| !matches!(self.outbounds.get(n), Some(Outbound::Reject)));
+            }
+            if !usable { bail!("egress guard {:?}: has no proxy node among its exit nodes", def.name); }
+        }
+        Ok(())
+    }
+
+    /// Every node `policy` can lead to, in option order.
+    pub fn guard_policy_nodes(&self, policy: &str) -> Vec<String> {
+        fn walk(router: &Router, name: &str, out: &mut Vec<String>, depth: usize) {
+            if depth > 16 { return; }
+            if router.outbounds.contains_key(name) {
+                if !out.iter().any(|n| n == name) { out.push(name.to_string()); }
+            } else if let Some(group) = router.group(name) {
+                for option in &group.options { walk(router, option, out, depth + 1); }
+            }
+        }
+        let mut out = Vec::new();
+        walk(self, policy, &mut out, 0);
+        out
+    }
+
+    /// Candidate nodes for a guarded connection: the policy's current choice first, then the
+    /// rest of its nodes; REJECT is never a candidate.
+    fn guard_nodes(&self, policy: &str, target: &Target) -> Vec<String> {
+        let mut out: Vec<String> = self.resolve_path_for(policy, Some(target)).ok().and_then(|p| p.last().cloned()).into_iter().collect();
+        for node in self.guard_policy_nodes(policy) { if !out.contains(&node) { out.push(node); } }
+        out.retain(|n| !matches!(self.outbounds.get(n), Some(Outbound::Reject) | None));
+        out
+    }
+
+    /// Strict egress guard: an app's own encrypted DNS is refused (Sluice's own lookups have
+    /// no client and are not affected).
+    fn encrypted_dns_decision(&self, target: &Target, ctx: &ConnInfo) -> Option<Decision> {
+        if self.guard.is_empty() || !self.guard.config.strict || !self.guard.config.block_encrypted_dns || ctx.src.is_none() { return None; }
+        let what = crate::guard::encrypted_dns(target)?;
+        warn!("egress guard: rejected {target}: {what}, which would hide guarded names");
+        Some(Decision {
+            rule: "GUARD-DNS".into(), policy: "REJECT".into(), outbound: "REJECT".into(), process: ctx.known_process().map(str::to_string),
+            traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(),
+            notes: vec![crate::conns::Note::new("guard").detail(format!("{what} is blocked in strict mode; the app uses the system DNS instead"))],
+            path: vec!["REJECT".into()], guard: None,
+        })
+    }
+
+    /// Whether `outbound` connects to addresses, so a name has to be resolved before it.
+    fn resolves_locally(&self, outbound: &str) -> bool {
+        match self.outbounds.get(outbound) {
+            Some(Outbound::WireGuard(_) | Outbound::Masque(_)) => true,
+            Some(Outbound::Relay) => self.relay_nodes(outbound, &mut Vec::new()).ok()
+                .and_then(|nodes| nodes.last().cloned()).is_some_and(|last| matches!(self.outbounds.get(&last), Some(Outbound::WireGuard(_) | Outbound::Masque(_)))),
+            _ => false,
+        }
+    }
+
+    /// The `[Egress Guard]` entry covering a connection, if any.
+    async fn guard_match(&self, target: &Target, ctx: &ConnInfo) -> Option<usize> {
+        if self.guard.is_empty() { return None; }
+        let path = if self.guard.uses_apps() { ctx.process().await; ctx.known_owner().and_then(|o| o.path.clone()) } else { None };
+        self.guard.matches(target, path.as_deref())
+    }
+
+    fn guard_reject(&self, index: usize, target: &Target, ctx: &ConnInfo, policy: &str, node: Option<&str>, reason: String) -> Decision {
+        let def = &self.guard.config.defs[index];
+        self.guard.record_block(index, target, node, &reason, ctx.known_owner(), ctx.proto.name());
+        warn!("egress guard {}: rejected {target}: {reason}", def.name);
+        Decision {
+            rule: crate::guard::rule_name(&def.name), policy: policy.to_string(), outbound: "REJECT".into(),
+            process: ctx.known_process().map(str::to_string), traffic: Default::default(), record: 0,
+            client: Default::default(), timing: Default::default(), notes: vec![crate::conns::Note::new("guard").detail(reason)],
+            path: vec![policy.to_string(), "REJECT".into()], guard: Some(index),
+        }
+    }
+
+    /// What no node can carry for a guard: UDP (unless allowed), ICMP, IPv6 without an IPv6 range.
+    fn guard_precheck(&self, index: usize, target: &Target, ctx: &ConnInfo) -> Option<Decision> {
+        let def = &self.guard.config.defs[index];
+        let reason = if matches!(ctx.proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic) && !def.udp {
+            "guarded UDP is blocked; the app falls back to TCP"
+        } else if ctx.proto == crate::rule::Proto::Icmp {
+            "guarded ICMP is blocked"
+        } else if matches!(target.host, Host::Ip(IpAddr::V6(_))) && !def.expect.iter().any(|n| matches!(n, ipnet::IpNet::V6(_))) {
+            "guarded IPv6 is blocked: no IPv6 exit is allowed"
+        } else { return None };
+        Some(self.guard_reject(index, target, ctx, &def.policy, None, reason.into()))
+    }
+
+    /// Checks `node` now if it has no fresh result (waiting at most `WAIT`).
+    async fn guard_ensure(&self, index: usize, node: &str) -> bool {
+        if !self.guard.allows(index, node) {
+            let _ = tokio::time::timeout(crate::guard::WAIT, Box::pin(self.guard.verify(self, index, node))).await;
+        }
+        self.guard.allows(index, node)
+    }
+
+    fn guard_verified_note(&self, index: usize, node: &str) -> crate::conns::Note {
+        let ips = self.guard.exit(index, node).map(|e| e.ips.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+        crate::conns::Note::new("guard").node(node).detail(format!("exit {ips} verified"))
+    }
+
+    fn guard_reason(&self, index: usize, node: &str) -> String {
+        let ranges = self.guard.config.defs[index].expect.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+        match self.guard.exit(index, node) {
+            None => format!("the exit of {node} is not checked yet"),
+            Some(e) => {
+                let ips = e.ips.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+                match e.state {
+                    crate::guard::State::Mismatch => format!("exit {ips} of {node} is outside {ranges}"),
+                    crate::guard::State::Unstable => format!("{node} rotates its exit ({ips})"),
+                    crate::guard::State::Leak => format!("{node} exits from this machine's own address"),
+                    crate::guard::State::Failed => format!("could not check the exit of {node}: {}", e.error.as_deref().unwrap_or("")),
+                    crate::guard::State::Verified => format!("the check of {node} expired"),
+                }
+            }
+        }
+    }
+
+    /// Watch mode: the path the rules chose, if its node has a verified exit; otherwise REJECT.
+    /// It never sends the connection anywhere else.
+    async fn guard_watch(&self, index: usize, target: &Target, ctx: &ConnInfo, mut chosen: Decision) -> Decision {
+        let node = chosen.outbound.clone();
+        match self.outbounds.get(&node) {
+            Some(Outbound::Reject) => { chosen.guard = Some(index); return chosen; }
+            Some(Outbound::Direct | Outbound::BoundDirect(_)) => {
+                let reason = format!("{} sends it directly (rule {})", chosen.policy, chosen.rule);
+                return self.guard_reject(index, target, ctx, &chosen.policy, None, reason);
+            }
+            _ => {}
+        }
+        if self.guard_ensure(index, &node).await {
+            self.guard.note_use(index, &node);
+            chosen.notes.push(self.guard_verified_note(index, &node));
+            chosen.guard = Some(index);
+            return chosen;
+        }
+        let reason = self.guard_reason(index, &node);
+        self.guard_reject(index, target, ctx, &chosen.policy, Some(&node), reason)
+    }
+
+    /// Route mode: a verified node of the guard's policy (its current choice first), or REJECT.
+    /// A route-mode guard's candidates: each entry's nodes in order (a group's current choice first).
+    fn guard_route_nodes(&self, index: usize, target: &Target) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for entry in &self.guard.config.defs[index].nodes {
+            for node in self.guard_nodes(entry, target) {
+                if !out.iter().any(|(n, _)| *n == node) { out.push((node, entry.clone())); }
+            }
+        }
+        out
+    }
+
+    async fn guard_route(&self, index: usize, target: &Target, ctx: &ConnInfo) -> Decision {
+        let label = self.guard.config.defs[index].nodes.join(", ");
+        let nodes = self.guard_route_nodes(index, target);
+        let Some((current, _)) = nodes.first() else { return self.guard_reject(index, target, ctx, &label, None, format!("policy {label} has no node")) };
+        self.guard_ensure(index, current).await;
+        let def = &self.guard.config.defs[index];
+        match nodes.iter().find(|(n, _)| self.guard.allows(index, n)) {
+            Some((node, entry)) => {
+                self.guard.note_use(index, node);
+                let mut path = self.resolve_path_for(entry, Some(target)).unwrap_or_default();
+                if path.last() != Some(node) { path = if entry == node { vec![node.clone()] } else { vec![entry.clone(), node.clone()] }; }
+                Decision {
+                    rule: crate::guard::rule_name(&def.name), policy: entry.clone(), outbound: node.clone(),
+                    process: ctx.known_process().map(str::to_string), traffic: Default::default(), record: 0,
+                    client: Default::default(), timing: Default::default(), notes: vec![self.guard_verified_note(index, node)], path, guard: Some(index),
+                }
+            }
+            None => { let reason = self.guard_reason(index, current); self.guard_reject(index, target, ctx, &label, Some(current), reason) }
+        }
+    }
+
     fn group(&self, name: &str) -> Option<&GroupDef> {
         self.groups.iter().find(|g| g.name == name)
     }
@@ -690,7 +890,32 @@ impl Router {
     }
 
     pub fn set_mode(&self, mode: Mode) {
-        *self.mode.write().unwrap() = mode;
+        let changed = std::mem::replace(&mut *self.mode.write().unwrap(), mode) != mode;
+        if changed { self.reroute_guarded("the outbound mode changed"); }
+    }
+
+    /// Whether `old` routes guarded traffic exactly as this router does: the same guards, rules,
+    /// groups and nodes. Selections, the mode and the global exit are carried over on reload.
+    pub fn routes_like(&self, old: &Router) -> bool {
+        let identity = |r: &Router| r.proxy_defs.iter().map(|(n, d)| format!("{n}={}", d.to_line("identity"))).collect::<Vec<_>>();
+        format!("{:?}", self.guard.config.defs) == format!("{:?}", old.guard.config.defs)
+            && self.rules.iter().map(ToString::to_string).eq(old.rules.iter().map(ToString::to_string))
+            && format!("{:?}", self.groups) == format!("{:?}", old.groups)
+            && identity(self) == identity(old)
+            && self.selected.read().unwrap().clone() == old.selected.read().unwrap().clone()
+    }
+
+    /// Closes every open connection an egress guard covers, so it reconnects along the current
+    /// path and is checked again. A connection opened before a node switch (or before the guard
+    /// existed) would otherwise keep its old path for as long as the app keeps it open.
+    pub fn reroute_guarded(&self, why: &str) {
+        if self.guard.is_empty() { return; }
+        let mut closed = 0;
+        for c in crate::live::active() {
+            let Ok(target) = Target::parse_authority(&c.meta.target, 443) else { continue };
+            if self.guard.matches(&target, c.meta.client.path.as_deref()).is_some() && crate::live::close(c.id) { closed += 1; }
+        }
+        if closed > 0 { info!("egress guard: {why}; closed {closed} guarded connection(s) to reconnect and be checked again"); }
     }
 
     pub fn ipv6_enabled(&self) -> bool { self.ipv6 }
@@ -712,7 +937,8 @@ impl Router {
 
     pub fn select_global(&self, name: &str) -> Result<()> {
         if !self.global_options().iter().any(|option| option == name) { bail!("unknown global outbound {name:?}"); }
-        *self.global_policy.write().unwrap() = Some(name.to_string());
+        let previous = self.global_policy.write().unwrap().replace(name.to_string());
+        if previous.as_deref() != Some(name) && self.mode() == Mode::Global { self.reroute_guarded("the global outbound changed"); }
         Ok(())
     }
 
@@ -724,14 +950,35 @@ impl Router {
     /// PROCESS-NAME, SRC-IP, IN-PORT, PROTOCOL and URL-REGEX rules.
     pub async fn decide_with(&self, target: &Target, ctx: &ConnInfo) -> Result<Decision> {
         if !self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.update_network_environment(false).await; }
+        if let Some(decision) = self.encrypted_dns_decision(target, ctx) { return Ok(decision); }
+        // The guarded path is boxed: every caller embeds this future, and the checks (probes
+        // through a node) are large; the unguarded path stays inline.
+        if self.guard.is_empty() { return self.decide_unguarded(target, ctx).await; }
+        Box::pin(self.decide_guarded(target, ctx)).await
+    }
+
+    async fn decide_guarded(&self, target: &Target, ctx: &ConnInfo) -> Result<Decision> {
+        let Some(index) = self.guard_match(target, ctx).await else { return Box::pin(self.decide_unguarded(target, ctx)).await };
+        // Who asked, for the guard's record of what it refused (looked up once per connection).
+        ctx.process().await;
+        if let Some(rejected) = self.guard_precheck(index, target, ctx) { return Ok(rejected); }
+        // Route mode picks the path itself; watch mode (the default) lets the rules and the
+        // outbound mode pick it and only checks the node they chose.
+        if self.guard.config.defs[index].route { return Ok(Box::pin(self.guard_route(index, target, ctx)).await); }
+        let chosen = Box::pin(self.decide_unguarded(target, ctx)).await?;
+        Ok(Box::pin(self.guard_watch(index, target, ctx, chosen)).await)
+    }
+
+    /// The rules and the outbound mode, without any egress guard.
+    async fn decide_unguarded(&self, target: &Target, ctx: &ConnInfo) -> Result<Decision> {
         match self.mode() {
             Mode::Direct => {
-                return Ok(Decision { rule: "DIRECT-MODE".into(), policy: "DIRECT".into(), outbound: "DIRECT".into(), process: None, traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(), path: vec!["DIRECT".into()] })
+                return Ok(Decision { rule: "DIRECT-MODE".into(), policy: "DIRECT".into(), outbound: "DIRECT".into(), process: None, traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(), path: vec!["DIRECT".into()], guard: None })
             }
             Mode::Global => {
                 let policy = self.global_policy();
                 let path = self.resolve_path_for(&policy, Some(target))?;
-                return Ok(Decision { rule: "GLOBAL-MODE".into(), outbound: path.last().unwrap().clone(), policy, process: None, traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(), path });
+                return Ok(Decision { rule: "GLOBAL-MODE".into(), outbound: path.last().unwrap().clone(), policy, process: None, traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(), path, guard: None });
             }
             Mode::Rule => {}
         }
@@ -744,6 +991,7 @@ impl Router {
             path,
             process: ctx.known_process().map(str::to_string),
             traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(),
+            guard: None,
         })
     }
 
@@ -858,6 +1106,10 @@ impl Router {
                 break;
             }
         }
+        if let Some(index) = d.guard {
+            candidates.retain(|c| c == "REJECT" || self.guard.allows(index, c));
+            if candidates.is_empty() { candidates.push("REJECT".into()); }
+        }
         let smart = d.path.iter().any(|name| self.group(name).is_some_and(|g| matches!(g.kind, GroupKind::Smart { .. })));
         let mut stream = None;
         let mut last_error = None;
@@ -876,6 +1128,7 @@ impl Router {
                 },
                 Ok(Err(error)) => {
                     warn!("connection via {candidate} failed: {error:#}");
+                    if let Some(index) = d.guard { self.guard.mark_stale(index, &candidate); }
                     d.notes.push(crate::conns::Note::new("failed").node(&candidate).ms(took).detail(crate::diag::redact(&format!("{error:#}"))));
                     last_error = Some(error);
                 },
@@ -1017,6 +1270,18 @@ impl Router {
 
     fn open<'a>(&'a self, outbound: &'a str, target: &'a Target) -> Pin<Box<dyn Future<Output = Result<Option<BoxStream>>> + Send + 'a>> {
         Box::pin(async move {
+            // A node that tunnels addresses (WireGuard, MASQUE) needs the name resolved first.
+            // A guarded name is resolved through that same node, never by this machine's DNS.
+            let resolved;
+            let target = match &target.host {
+                Host::Domain(name) if !self.guard.is_empty() && self.guard.domain_guard(name).is_some() && self.resolves_locally(outbound) => {
+                    let ip = crate::guard::resolve_through(self, outbound, name).await
+                        .with_context(|| format!("resolving guarded {name} through {outbound}"))?;
+                    resolved = Target { host: Host::Ip(ip), port: target.port };
+                    &resolved
+                }
+                _ => target,
+            };
             let start = Instant::now();
             let result = self.open_raw(outbound, target).await;
             if !self.smart_node(outbound) { return result; }
@@ -1155,6 +1420,7 @@ impl Router {
             return Err(e);
         }
         info!("group {group} -> {option}");
+        if previous.as_deref() != Some(option) { self.reroute_guarded("a group switched nodes"); }
         Ok(())
     }
 
@@ -1295,6 +1561,7 @@ impl Router {
         if let Some(p) = pick.filter(|p| *p != current) {
             info!("group {name}: {current} -> {p}");
             self.selected.write().unwrap().insert(name.to_string(), p);
+            self.reroute_guarded("an automatic group switched nodes");
         }
         Some(g.options.into_iter().zip(results).collect())
     }
@@ -1325,6 +1592,41 @@ impl Router {
     /// Only reachable automatic groups probe in the background. A newly selected
     /// group is checked on the next tick instead of waiting a full probe interval.
     pub fn spawn_health_checks(self: &Arc<Self>) {
+        if !self.guard.is_empty() {
+            // Keeps each guard's selected node checked, and refreshes verified nodes before
+            // they expire, so guarded requests rarely wait for a check.
+            let weak = Arc::downgrade(self);
+            tokio::spawn(async move {
+                loop {
+                    let Some(router) = weak.upgrade() else { break };
+                    let recheck = router.guard.config.recheck;
+                    for index in 0..router.guard.config.defs.len() {
+                        let def = &router.guard.config.defs[index];
+                        let probe_target = Target::new(def.domains.first().map_or("guard.invalid", String::as_str), 443);
+                        let mut nodes: Vec<String> = if def.route {
+                            router.guard_route_nodes(index, &probe_target).into_iter().take(1).map(|(n, _)| n).collect()
+                        } else if !def.policy.is_empty() {
+                            router.guard_nodes(&def.policy, &probe_target).into_iter().take(1).collect()
+                        } else if !def.domains.is_empty() {
+                            // Watch mode: whatever the rules would pick for the service right now.
+                            router.decide_unguarded(&probe_target, &ConnInfo::default()).await.ok().map(|d| d.outbound).into_iter().collect()
+                        } else { Vec::new() };
+                        for node in router.guard.recently_used(index) { if !nodes.contains(&node) { nodes.push(node); } }
+                        let direct = |n: &String| matches!(router.outbounds.get(n), Some(Outbound::Direct | Outbound::BoundDirect(_) | Outbound::Reject));
+                        for node in nodes.iter().filter(|n| !direct(n)) {
+                            let due = match router.guard.exit(index, node) {
+                                None => true,
+                                Some(e) if e.state == crate::guard::State::Verified => e.checked.elapsed() >= recheck / 2,
+                                Some(e) => e.checked.elapsed() >= Duration::from_secs(15),
+                            };
+                            if due { router.guard.verify(&router, index, node).await; }
+                        }
+                    }
+                    drop(router);
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+            });
+        }
         if self.watches_network() {
             let weak = Arc::downgrade(self);
             tokio::spawn(async move {
@@ -1362,7 +1664,7 @@ impl Router {
 
     /// `subnet` groups and `[Network DNS]` both follow the outgoing network.
     fn watches_network(&self) -> bool {
-        self.groups.iter().any(|g| matches!(g.kind, GroupKind::Subnet { .. })) || crate::dns::resolver().follows_network()
+        self.groups.iter().any(|g| matches!(g.kind, GroupKind::Subnet { .. })) || crate::dns::resolver().follows_network() || !self.guard.is_empty()
     }
 
     pub async fn refresh_network_environment(&self) { self.update_network_environment(true).await; }
@@ -1379,6 +1681,8 @@ impl Router {
         let mut network = self.network.write().unwrap();
         if *network != environment {
             info!("outgoing network environment changed on {}", environment.interface);
+            // Exits and this machine's own address may both differ on another network.
+            if self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.guard.invalidate_all(); }
             *network = environment;
         }
         crate::dns::set_network(&network);
@@ -1396,6 +1700,9 @@ impl Router {
         }).map(|(name, _)| name.clone()).collect();
         let quality = old.quality.lock().unwrap().retained(&unchanged);
         *self.quality.lock().unwrap() = quality;
+        let same_node = |name: &str| self.proxy_defs.iter().any(|(n, d)| n == name
+            && old.proxy_defs.iter().any(|(o, od)| o == name && od.to_line("identity") == d.to_line("identity")));
+        self.guard.inherit(&old.guard, &same_node);
         if old.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.set_network_environment(old.network.read().unwrap().clone()); }
         if let Some(global) = old.global_policy.read().unwrap().as_deref() { let _ = self.select_global(global); }
         let old_selected = old.selected.read().unwrap().clone();
@@ -1422,6 +1729,270 @@ impl Router {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+impl Router {
+    /// Replaces the egress guard's network probe: (node, url) -> exit address.
+    pub(crate) fn set_guard_probe(&mut self, probe: crate::guard::ProbeFn) { self.guard.probe = Some(probe); }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+    use crate::rule::Proto;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const CONFIG: &str = "[Proxy]\nGood = trojan, 203.0.113.1, 443, password=x\nOther = trojan, 203.0.113.2, 443, password=x\nBad = trojan, 203.0.113.3, 443, password=x\n\
+        [Proxy Group]\nAI = select, Good, Other, Bad\n\
+        [Egress Guard]\nchatgpt = domains=\"chatgpt.com,openai.com\", mode=route, policy=AI, expect-ip=\"198.51.100.0/28\"\n\
+        [Rule]\nDOMAIN-SUFFIX,chatgpt.com,DIRECT\nFINAL,DIRECT\n";
+
+    /// Good and Other exit inside the range, Bad outside it; DIRECT is this machine.
+    fn guarded(exits: impl Fn(&str) -> Result<IpAddr> + Send + Sync + 'static) -> (Router, Arc<AtomicUsize>) {
+        let mut router = Router::new(&Config::parse(CONFIG).unwrap()).unwrap();
+        let probes = Arc::new(AtomicUsize::new(0));
+        let (count, exits) = (probes.clone(), Arc::new(exits));
+        router.set_guard_probe(Arc::new(move |node, _url| {
+            if node != "DIRECT" { count.fetch_add(1, Ordering::SeqCst); }
+            let answer = exits(&node);
+            Box::pin(async move { answer })
+        }));
+        (router, probes)
+    }
+
+    fn standard(node: &str) -> Result<IpAddr> {
+        Ok(match node { "Good" => "198.51.100.1", "Other" => "198.51.100.2", "Bad" => "203.0.113.200", _ => "192.0.2.50" }.parse().unwrap())
+    }
+
+    fn chatgpt() -> Target { Target::new("api.chatgpt.com", 443) }
+
+    #[tokio::test]
+    async fn guarded_traffic_takes_a_verified_node_whatever_the_rules_and_mode_say() {
+        let (router, probes) = guarded(standard);
+        let d = router.decide(&chatgpt()).await.unwrap();
+        assert_eq!((d.rule.as_str(), d.outbound.as_str()), ("GUARD,chatgpt", "Good"), "a DIRECT rule does not apply");
+        assert_eq!(probes.load(Ordering::SeqCst), 3, "three samples");
+        router.set_mode(Mode::Direct);
+        assert_eq!(router.decide(&chatgpt()).await.unwrap().outbound, "Good", "direct mode does not apply either");
+        router.set_mode(Mode::Global);
+        assert_eq!(router.decide(&chatgpt()).await.unwrap().outbound, "Good");
+        assert_eq!(probes.load(Ordering::SeqCst), 3, "a fresh result is reused");
+        assert_eq!(router.decide(&Target::new("example.com", 443)).await.unwrap().rule, "GLOBAL-MODE", "unguarded traffic is untouched");
+    }
+
+    #[tokio::test]
+    async fn a_mismatched_selection_falls_back_to_a_verified_node_or_is_rejected() {
+        let (router, _) = guarded(standard);
+        assert_eq!(router.decide(&chatgpt()).await.unwrap().outbound, "Good");
+        router.select("AI", "Bad").unwrap();
+        let d = router.decide(&chatgpt()).await.unwrap();
+        assert_eq!(d.outbound, "Good", "another node of the guard's policy already verified");
+        let (router, _) = guarded(standard);
+        router.select("AI", "Bad").unwrap();
+        let d = router.decide(&chatgpt()).await.unwrap();
+        assert_eq!(d.outbound, "REJECT", "nothing verified yet: rejected, never sent through Bad");
+        assert!(d.notes[0].detail.as_deref().unwrap().contains("outside 198.51.100.0/28"), "{:?}", d.notes);
+        assert_eq!(router.guard().exit(0, "Bad").unwrap().state, crate::guard::State::Mismatch);
+    }
+
+    #[tokio::test]
+    async fn leaking_rotating_and_unanswered_exits_are_rejected() {
+        // A node that exits from this machine's own address (say, a misconfigured local relay).
+        let (router, _) = guarded(|_| Ok("192.0.2.50".parse().unwrap()));
+        assert_eq!(router.decide(&chatgpt()).await.unwrap().outbound, "REJECT");
+        assert_eq!(router.guard().exit(0, "Good").unwrap().state, crate::guard::State::Leak);
+
+        let turn = AtomicUsize::new(0);
+        let (router, _) = guarded(move |node| if node == "DIRECT" { standard(node) } else {
+            Ok(if turn.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) { "198.51.100.1" } else { "198.51.100.3" }.parse().unwrap())
+        });
+        assert_eq!(router.decide(&chatgpt()).await.unwrap().outbound, "REJECT", "both inside the range, but rotating");
+        assert_eq!(router.guard().exit(0, "Good").unwrap().state, crate::guard::State::Unstable);
+
+        let (router, _) = guarded(|node| if node == "DIRECT" { standard(node) } else { Err(anyhow!("connection refused")) });
+        let d = router.decide(&chatgpt()).await.unwrap();
+        assert_eq!(d.outbound, "REJECT");
+        assert_eq!(router.guard().exit(0, "Good").unwrap().state, crate::guard::State::Failed);
+        assert!(d.notes[0].detail.as_deref().unwrap().contains("could not check"));
+    }
+
+    #[tokio::test]
+    async fn guarded_udp_icmp_and_ipv6_are_blocked() {
+        let (router, probes) = guarded(standard);
+        for proto in [Proto::Udp, Proto::Quic, Proto::Icmp] {
+            let d = router.decide_with(&chatgpt(), &ConnInfo::new(proto, None, None, 0)).await.unwrap();
+            assert_eq!(d.outbound, "REJECT", "{proto:?}");
+        }
+        assert!(router.route_udp_decision_with(&chatgpt(), &ConnInfo::new(Proto::Quic, None, None, 0)).await.unwrap().is_none());
+        assert_eq!(probes.load(Ordering::SeqCst), 0, "rejected before any check");
+        assert!(!router.guard().config.defs[0].udp);
+    }
+
+    #[tokio::test]
+    async fn retries_stay_on_verified_nodes_and_failures_bring_the_check_forward() {
+        let (router, _) = guarded(standard);
+        assert_eq!(router.decide(&chatgpt()).await.unwrap().outbound, "Good");
+        assert!(router.guard().allows(0, "Good"));
+        assert!(!router.guard().allows(0, "Other"), "never checked, so never a retry candidate");
+        router.guard().mark_stale(0, "Good");
+        assert!(router.guard().allows(0, "Good") && router.guard().wants_refresh(0, "Good"));
+    }
+
+    #[tokio::test]
+    async fn every_connection_of_a_guarded_app_is_guarded_whatever_its_domain() {
+        let root = std::env::temp_dir().join(format!("sluice-guard-app-{}", std::process::id()));
+        let bin = root.join("Chat.app/Contents/Frameworks/Chat Helper.app/Contents/MacOS");
+        std::fs::create_dir_all(&bin).unwrap();
+        let mut info = plist::Dictionary::new();
+        info.insert("CFBundleIdentifier".into(), "com.example.chat".into());
+        plist::Value::Dictionary(info).to_file_xml(root.join("Chat.app/Contents/Info.plist")).unwrap();
+        let text = CONFIG.replace("chatgpt = domains=\"chatgpt.com,openai.com\"", "chatgpt = apps=com.example.chat");
+        let mut router = Router::new(&Config::parse(&text).unwrap()).unwrap();
+        router.set_guard_probe(Arc::new(|node, _| { let a = standard(&node); Box::pin(async move { a }) }));
+        let helper = crate::process::Owner { pid: 7, name: "Chat Helper".into(), path: Some(bin.join("Chat Helper").to_string_lossy().into()) };
+        let ctx = ConnInfo::new(Proto::Tcp, Some("127.0.0.1:50000".parse().unwrap()), Some(6152), 6152).with_owner(helper);
+        let d = router.decide_with(&Target::new("telemetry.example", 443), &ctx).await.unwrap();
+        assert_eq!((d.rule.as_str(), d.outbound.as_str()), ("GUARD,chatgpt", "Good"));
+        let other = crate::process::Owner { pid: 8, name: "curl".into(), path: Some("/usr/bin/curl".into()) };
+        let ctx = ConnInfo::new(Proto::Tcp, Some("127.0.0.1:50001".parse().unwrap()), Some(6152), 6152).with_owner(other);
+        assert_eq!(router.decide_with(&Target::new("telemetry.example", 443), &ctx).await.unwrap().outbound, "DIRECT");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn strict_mode_refuses_apps_own_encrypted_dns_but_not_sluices() {
+        let (router, _) = guarded(standard);
+        let client = || ConnInfo::new(Proto::Tcp, Some("127.0.0.1:50000".parse().unwrap()), Some(6152), 6152).with_process("Chrome");
+        let d = router.decide_with(&Target::new("dns.google", 443), &client()).await.unwrap();
+        assert_eq!((d.rule.as_str(), d.outbound.as_str()), ("GUARD-DNS", "REJECT"));
+        assert_eq!(router.decide_with(&Target::new("1.1.1.1", 853), &client()).await.unwrap().outbound, "REJECT");
+        assert_eq!(router.decide(&Target::new("dns.google", 443)).await.unwrap().outbound, "DIRECT", "Sluice's own lookups have no client");
+        let relaxed = CONFIG.replace("[Egress Guard]\n", "[Egress Guard]\nstrict = false\n");
+        let router = Router::new(&Config::parse(&relaxed).unwrap()).unwrap();
+        assert_eq!(router.decide_with(&Target::new("dns.google", 443), &client()).await.unwrap().outbound, "DIRECT", "only strict mode");
+    }
+
+    const WATCH: &str = "[Proxy]\nGood = trojan, 203.0.113.1, 443, password=x\nBad = trojan, 203.0.113.3, 443, password=x\n\
+        [Proxy Group]\nAI = select, Good, Bad, DIRECT\n\
+        [Egress Guard]\nchatgpt = domains=chatgpt.com, expect-ip=198.51.100.0/28\n\
+        [Rule]\nDOMAIN-SUFFIX,chatgpt.com,AI\nFINAL,DIRECT\n";
+
+    fn watching() -> Router {
+        let mut router = Router::new(&Config::parse(WATCH).unwrap()).unwrap();
+        router.set_guard_probe(Arc::new(|node, _| { let a = standard(&node); Box::pin(async move { a }) }));
+        router
+    }
+
+    #[tokio::test]
+    async fn watch_mode_keeps_the_rules_path_and_only_lets_a_verified_exit_through() {
+        let router = watching();
+        let d = router.decide(&chatgpt()).await.unwrap();
+        assert_eq!((d.rule.as_str(), d.outbound.as_str()), ("DOMAIN-SUFFIX,chatgpt.com", "Good"), "the rule's own path");
+        assert_eq!(d.guard, Some(0));
+        router.select("AI", "Bad").unwrap();
+        let d = router.decide(&chatgpt()).await.unwrap();
+        assert_eq!(d.outbound, "REJECT", "Good is verified, but watch mode never switches nodes");
+        assert_eq!(d.rule, "GUARD,chatgpt");
+        let status: serde_json::Value = serde_json::from_str(&router.guard().status_json(&|p| router.guard_policy_nodes(p))).unwrap();
+        let block = &status["guards"][0]["recent"][0];
+        assert_eq!((block["target"].as_str(), block["node"].as_str(), block["ips"][0].as_str()), (Some("api.chatgpt.com:443"), Some("Bad"), Some("203.0.113.200")),
+                   "the card shows what was refused, through which node and its exit");
+        router.select("AI", "DIRECT").unwrap();
+        let d = router.decide(&chatgpt()).await.unwrap();
+        assert_eq!(d.outbound, "REJECT");
+        assert!(d.notes[0].detail.as_deref().unwrap().contains("sends it directly"), "{:?}", d.notes);
+        router.select("AI", "Good").unwrap();
+        router.set_mode(Mode::Direct);
+        assert_eq!(router.decide(&chatgpt()).await.unwrap().outbound, "REJECT", "direct mode is caught, not rerouted");
+        router.set_mode(Mode::Global);
+        router.select_global("Good").unwrap();
+        assert_eq!(router.decide(&chatgpt()).await.unwrap().outbound, "Good", "global mode's own node, verified");
+        router.set_mode(Mode::Rule);
+        assert_eq!(router.decide(&Target::new("example.com", 443)).await.unwrap().outbound, "DIRECT", "others untouched");
+    }
+
+    #[tokio::test]
+    async fn route_mode_uses_its_own_exit_nodes_in_order_groups_and_single_nodes_alike() {
+        // Bad first (rejected after its check), then the group whose current choice is Good.
+        let text = CONFIG.replace("mode=route, policy=AI", "mode=route, nodes=\"Bad,AI\"");
+        let mut router = Router::new(&Config::parse(&text).unwrap()).unwrap();
+        router.set_guard_probe(Arc::new(|node, _| { let a = standard(&node); Box::pin(async move { a }) }));
+        assert_eq!(router.guard().config.defs[0].nodes, ["Bad", "AI"]);
+        assert_eq!(router.guard_route_nodes(0, &chatgpt()).iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["Bad", "Good", "Other"]);
+        // Good gets checked by the first decision's fallback only once it is verified; check it.
+        router.guard().verify(&router, 0, "Good").await;
+        let d = router.decide(&chatgpt()).await.unwrap();
+        assert_eq!((d.outbound.as_str(), d.policy.as_str()), ("Good", "AI"), "the first verified candidate, under its group");
+        for bad in ["mode=route, nodes=\"Missing\"", "mode=route, nodes=\"DIRECT\"", "nodes=\"Good\""] {
+            let text = CONFIG.replace("mode=route, policy=AI", bad);
+            assert!(Config::parse(&text).and_then(|c| Router::new(&c)).is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn switching_nodes_or_modes_closes_guarded_connections_so_they_are_checked_again() {
+        let (router, _) = guarded(standard);
+        let open = |target: &str| crate::live::register(crate::live::ConnMeta {
+            network: "TCP", target: target.into(), src: None, rule: "GUARD,chatgpt".into(), policy: "AI".into(),
+            chain: vec![], outbound: "Good".into(), process: None, client: Default::default(), traffic: Default::default(),
+        });
+        let guarded_conn = open("reroute.chatgpt.com:443");
+        let other = open("reroute-other.example:443");
+        router.select("AI", "Other").unwrap();
+        assert!(guarded_conn.is_closed(), "an old Codex conversation must not keep using the previous node");
+        assert!(!other.is_closed(), "unguarded traffic is left alone");
+        let again = open("reroute2.chatgpt.com:443");
+        router.set_mode(Mode::Global);
+        assert!(again.is_closed());
+        crate::live::unregister(other.id); crate::live::unregister(guarded_conn.id); crate::live::unregister(again.id);
+    }
+
+    #[test]
+    fn toggling_guard_switches_keeps_guarded_connections_while_routing_changes_reroute_them() {
+        let base = Router::new(&Config::parse(CONFIG).unwrap()).unwrap();
+        let switches = CONFIG.replace("[Egress Guard]\n", "[Egress Guard]\nstrict = false\nkill-switch = false\nlocal-dns = false\n");
+        assert!(Router::new(&Config::parse(&switches).unwrap()).unwrap().routes_like(&base), "switches only: no interruption");
+        let exits = CONFIG.replace("198.51.100.0/28", "198.51.100.0/29");
+        assert!(!Router::new(&Config::parse(&exits).unwrap()).unwrap().routes_like(&base), "other allowed exits: check again");
+        let rules = CONFIG.replace("FINAL,DIRECT", "DOMAIN,x.test,REJECT\nFINAL,DIRECT");
+        assert!(!Router::new(&Config::parse(&rules).unwrap()).unwrap().routes_like(&base));
+        let moved = Router::new(&Config::parse(CONFIG).unwrap()).unwrap();
+        moved.select("AI", "Other").unwrap();
+        assert!(!moved.routes_like(&base), "a different selection is a different path");
+    }
+
+    #[test]
+    fn switches_parse_and_watch_mode_needs_no_policy() {
+        let text = WATCH.replace("[Egress Guard]\n", "[Egress Guard]\nlocal-dns = false\nblock-encrypted-dns = false\nkill-switch = false\n");
+        let cfg = Config::parse(&text).unwrap();
+        assert!(!cfg.guard.local_dns && !cfg.guard.block_encrypted_dns && !cfg.guard.kill_switch);
+        assert!(!cfg.guard.defs[0].route && cfg.guard.defs[0].policy.is_empty());
+        assert!(Router::new(&cfg).is_ok());
+        let route_without_policy = WATCH.replace("expect-ip=198.51.100.0/28", "mode=route, expect-ip=198.51.100.0/28");
+        assert!(Config::parse(&route_without_policy).is_err());
+        let route_via_direct = WATCH.replace("expect-ip=198.51.100.0/28", "mode=route, policy=AI, expect-ip=198.51.100.0/28");
+        assert!(Router::new(&Config::parse(&route_via_direct).unwrap()).is_err(), "route mode refuses a group that can go direct");
+    }
+
+    #[tokio::test]
+    async fn encrypted_dns_blocking_has_its_own_switch() {
+        let text = CONFIG.replace("[Egress Guard]\n", "[Egress Guard]\nblock-encrypted-dns = false\n");
+        let router = Router::new(&Config::parse(&text).unwrap()).unwrap();
+        let ctx = ConnInfo::new(Proto::Tcp, Some("127.0.0.1:50000".parse().unwrap()), Some(6152), 6152).with_process("Chrome");
+        assert_eq!(router.decide_with(&Target::new("dns.google", 443), &ctx).await.unwrap().outbound, "DIRECT");
+    }
+
+    #[test]
+    fn a_guard_policy_that_can_reach_direct_does_not_load() {
+        for (group, expected) in [("AI = select, Good, DIRECT", "connects directly"), ("AI = select, REJECT", "has no proxy node")] {
+            let text = format!("[Proxy]\nGood = trojan, 203.0.113.1, 443, password=x\n[Proxy Group]\n{group}\n[Egress Guard]\nc = domains=chatgpt.com, mode=route, policy=AI, expect-ip=198.51.100.1\n[Rule]\nFINAL,DIRECT\n");
+            let error = Router::new(&Config::parse(&text).unwrap()).err().unwrap().to_string();
+            assert!(error.contains(expected), "{error}");
+        }
+        let text = "[Egress Guard]\nc = domains=chatgpt.com, policy=Missing, expect-ip=198.51.100.1\n[Rule]\nFINAL,DIRECT\n";
+        assert!(Router::new(&Config::parse(text).unwrap()).is_err());
     }
 }
 

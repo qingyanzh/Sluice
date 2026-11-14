@@ -540,6 +540,42 @@ extension View {
 
 
 /// Big pane title with optional trailing controls, at the top of every pane.
+/// A page's first row, under the toolbar: the notice strip and the page's actions side by side.
+/// It takes no space when there is neither.
+struct PageHeaderRow<Actions: View>: View {
+    @EnvironmentObject private var core: Core
+    let hasActions: Bool
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        PageHeaderRowContent(events: core.events, hasActions: hasActions) { actions }
+    }
+}
+
+private struct PageHeaderRowContent<Actions: View>: View {
+    @EnvironmentObject private var core: Core
+    @ObservedObject var events: AppEvents
+    let hasActions: Bool
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        // Always present, so the page's actions and content never move when a notice comes or goes.
+        HStack(spacing: 10) {
+                // The notices take what the actions leave.
+                NoticeStrip(events: events)
+                    // Its own small ideal width: the page's minimum width never grows for a notice.
+                    .frame(minWidth: 0, idealWidth: 44, maxWidth: .infinity, alignment: .leading)
+                if hasActions {
+                    AdaptiveToolbar { HStack(spacing: 8) { actions }.glassButton().fixedSize() }.layoutPriority(1)
+                }
+            }
+            .frame(minHeight: 30)
+            .padding(.horizontal, DS.gutter).padding(.top, 12).padding(.bottom, 12)
+            .alignedWithPageScroll()
+            .animation(DS.spring, value: NoticeStrip.hasItems(core: core, events: events))
+    }
+}
+
 struct PaneHeader<Trailing: View>: View {
     let title: String
     var subtitle: String?
@@ -556,18 +592,8 @@ struct PaneHeader<Trailing: View>: View {
         } else {
             // The title and subtitle sit in the window toolbar, beside the sidebar button; the
             // page keeps only its actions, as its first row.
-            Group {
-                if Trailing.self != EmptyView.self {
-                    AdaptiveToolbar {
-                        Spacer(minLength: 0)
-                        HStack(spacing: 8) { trailing }.glassButton().fixedSize()
-                    }
-                    .padding(.horizontal, DS.gutter).padding(.top, 14).padding(.bottom, 14)
-                    .alignedWithPageScroll()
-                } else {
-                    Color.clear.frame(height: 10)
-                }
-            }
+            // The page's first row: notices on the left, the page's own actions on the right.
+            PageHeaderRow(hasActions: Trailing.self != EmptyView.self) { trailing }
             // The window keeps the title for Mission Control and the Window menu; the toolbar
             // shows it at 20 pt, the subtitle beside it on the same line.
             .navigationTitle(L(title))

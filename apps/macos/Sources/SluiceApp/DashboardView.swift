@@ -214,7 +214,7 @@ private struct DashboardRequestsView: View {
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let row = rows.first(where: { $0.id == id }) {
                 RequestMenuItems(entries: RequestMenu.entries(for: RequestFacts(dashboard: row), policies: core.requestRulePolicies,
-                                                              canEditRules: core.canChangeProfile, canClose: core.state == .running)) { intent in
+                                                              canEditRules: core.canChangeProfile, canClose: core.state == .running, guards: core.guardMenuTargets)) { intent in
                     core.perform(intent, filter: applyFilter)
                 }
             }

@@ -120,6 +120,15 @@ enum RequestIntent: Equatable {
     case addRule(type: String, value: String, policy: String)
     case close(UInt64)
     case decrypt(String)
+    /// Adds the host (domain) or the process's app to an egress guard.
+    case guardHost(String, guard: String)
+    case guardApp(String, guard: String)
+}
+
+/// An egress guard a request can be handed to.
+struct RequestGuardTarget: Equatable {
+    let name: String
+    let title: String
 }
 
 /// A request's menu as data, so the AppKit context menu, the SwiftUI context menu and the
@@ -133,7 +142,7 @@ indirect enum RequestMenuEntry: Equatable {
 enum RequestMenu {
     /// `policies` are the policy groups a new rule can point at; DIRECT and REJECT are always offered.
     static func entries(for facts: RequestFacts, policies: [String], canEditRules: Bool, canClose: Bool,
-                        filters: Bool = true) -> [RequestMenuEntry] {
+                        filters: Bool = true, guards: [RequestGuardTarget] = []) -> [RequestMenuEntry] {
         var out: [RequestMenuEntry] = [.submenu("复制", copyEntries(for: facts))]
         if filters {
             out.append(.separator)
@@ -150,11 +159,28 @@ enum RequestMenu {
             out.append(.separator)
             out.append(.action("解密此主机的 HTTPS（MITM）", enabled: canEditRules, .decrypt(facts.host)))
         }
+        let guarding = guardEntries(for: facts, guards: guards, enabled: canEditRules)
+        if !guarding.isEmpty {
+            out.append(.separator)
+            out.append(.submenu("交给出口守护", guarding))
+        }
         if let id = facts.activeID {
             out.append(.separator)
             out.append(.action("断开连接", enabled: canClose, .close(id)))
         }
         return out
+    }
+
+    /// One submenu per guard: this host, and this request's app.
+    static func guardEntries(for facts: RequestFacts, guards: [RequestGuardTarget], enabled: Bool) -> [RequestMenuEntry] {
+        guards.map { target in
+            var items: [RequestMenuEntry] = []
+            if !facts.isIPAddress { items.append(.action("此主机 \(facts.host)", enabled: enabled, .guardHost(facts.host, guard: target.name))) }
+            if let path = AppNames.path(facts.process) ?? facts.process, path.contains(".app/") {
+                items.append(.action("此应用 \(facts.applicationName)", enabled: enabled, .guardApp(path, guard: target.name)))
+            }
+            return .submenu(target.title, items)
+        }.filter { if case .submenu(_, let items) = $0 { return !items.isEmpty }; return true }
     }
 
     static func copyEntries(for facts: RequestFacts) -> [RequestMenuEntry] {
@@ -235,6 +261,7 @@ extension Core {
         case .copy(let text): copyText(text)
         case .filterHost, .filterApplication: filter(intent)
         case .close(let id): closeConnection(id)
+        case .guardHost, .guardApp: handToGuard(intent)
         case .decrypt(let host):
             Task {
                 if let error = await updateMitm({ $0.include(host); $0.enabled = true }) { lastActionError = L("没有加入解密列表：\(error)") }

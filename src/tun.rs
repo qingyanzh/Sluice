@@ -52,10 +52,13 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
     };
     let (src, port) = (tcp.local_addr(), tcp.peer_addr().port());
     let mut prefix = Vec::new();
-    if matches!(target.host, Host::Ip(_)) && router.mitm().is_some_and(|m| m.may_match_port(port)) {
+    // An app that resolved a guarded name itself (its own DoH) still names it in the TLS
+    // ClientHello: sniff it so the egress guard sees the domain, not just an address.
+    let guard_sniff = port == 443 && !router.guard().is_empty();
+    if matches!(target.host, Host::Ip(_)) && (guard_sniff || router.mitm().is_some_and(|m| m.may_match_port(port))) {
         let (read, name) = crate::mitm::sniff_tls(&mut tcp).await;
         prefix = read;
-        if let Some(name) = name.filter(|name| router.mitm().is_some_and(|m| m.matches(name, port))) {
+        if let Some(name) = name.filter(|name| router.mitm().is_some_and(|m| m.matches(name, port)) || router.guard().domain_guard(name).is_some()) {
             target = Target::new(&name, port);
         }
     }
@@ -120,7 +123,9 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     };
     let mut initial = Vec::new();
     let mut decrypt_quic = false;
-    if let Some(mitm) = router.mitm().filter(|m| m.may_match_port(dst.port())) {
+    let mitm = router.mitm().filter(|m| m.may_match_port(dst.port()));
+    let guard_sniff = dst.port() == 443 && matches!(target.host, Host::Ip(_)) && !router.guard().is_empty();
+    if mitm.is_some() || guard_sniff {
         let count = udp.read(&mut buf).await?;
         if count == 0 { return Ok(()); }
         initial.push(buf[..count].to_vec());
@@ -132,9 +137,11 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
                         Host::Domain(name) => name,
                         Host::Ip(_) => "",
                     });
-                    if hello.http3 && mitm.matches(name, dst.port()) {
+                    if hello.http3 && mitm.is_some_and(|m| m.matches(name, dst.port())) {
                         target = Target::new(name, dst.port());
                         decrypt_quic = true;
+                    } else if !name.is_empty() && router.guard().domain_guard(name).is_some() {
+                        target = Target::new(name, dst.port());
                     }
                     break;
                 }

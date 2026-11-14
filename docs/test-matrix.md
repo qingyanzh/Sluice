@@ -8,7 +8,7 @@
 
 | 命令 | 范围 |
 | --- | --- |
-| `cargo test` | 内核单元与本地套接字测试：配置解析、规则与路由、DNS（含 IPv6 开关）、各协议握手与 UDP 转发（Shadowsocks、VLESS、VMess、Trojan、AnyTLS、TUIC、Hysteria2、Snell、WireGuard、TrustTunnel、MASQUE、H2 CONNECT），Shadowsocks 2022（含多用户身份头）与旧式流加密、ShadowTLS v3、ShadowsocksR（含 auth_chain_b 与 UDP）的帧格式和本地模拟服务端、链式代理、订阅与规则集缓存、热重载、MITM（含 HTTP/3 重写）、ICMP、整份配置导入。 |
+| `cargo test` | 内核单元与本地套接字测试：配置解析、规则与路由、出口守护（`guard::tests`、`router::guard_tests`）、DNS（含 IPv6 开关）、各协议握手与 UDP 转发（Shadowsocks、VLESS、VMess、Trojan、AnyTLS、TUIC、Hysteria2、Snell、WireGuard、TrustTunnel、MASQUE、H2 CONNECT），Shadowsocks 2022（含多用户身份头）与旧式流加密、ShadowTLS v3、ShadowsocksR（含 auth_chain_b 与 UDP）的帧格式和本地模拟服务端、链式代理、订阅与规则集缓存、热重载、MITM（含 HTTP/3 重写）、ICMP、整份配置导入。 |
 | `cargo clippy --all-targets -- -D warnings` | 内核静态检查。 |
 | `cd apps/macos && swift test` | 应用逻辑：接管事务（`TakeoverTransitionTests`、`TakeoverLifecycleTests`、`TakeoverInteractionTests`）、系统代理状态（`SystemTests`）、辅助程序提示与恢复（`HelperPromptTests`、`HelperRecoveryTests`）、菜单布局与测速状态（`MenuColumnLayoutTests`、`MenuPresentationTests`、`MenuLatencyControlTests`、`MenuBarTests`）、配置编辑与往返（`StructuredConfigTests`、`StructuredEditorRoundTripTests`、`ConfigBatchEditingTests`）、本地配置管理（`ProfileStoreTests`、`ProfileDirectoryMonitorTests`）、订阅与策略组、链式节点（`ProxyChainTests`）、IP 检测与 IPv6（`NetworkFeatureTests`）、应用可见性、许可证、问题提示、性能与大列表（`AppPerformanceTests`、`RulesLogsPageTests`）。 |
 | `cd server && cargo test` | 账户服务与网关：注册登录、验证码、设备与席位、许可证令牌签名、订单与退款、管理后台、限流、数据库升级。 |
@@ -140,6 +140,24 @@ FINAL,REJECT
 
 | T-52 | 两页分别点击“刷新状态”“刷新用量”，展开“额度重置卡”；等待三分钟；关闭 Claude、打开登录窗口、完成登录并切换档案；拒绝钥匙串授权 | 手动刷新在按钮原位显示进度和结果，刷新时布局稳定；重置卡默认折叠，展开后显示类型、数量和到期时间；ChatGPT 手动刷新所有订阅账号，后台按三分钟调度；Claude 关闭或未登录时只做本机检查，已登录时手动刷新有效账号，后台仅刷新当前档案；关闭时停止联网；后台不弹授权窗口；失败保留缓存 | 是 | `apps/macos/Sources/SluiceApp/AccountUsageRefresh.swift` · `AccountUsageRefresh.tick`、`AccountUsageRefresh.refreshClaude`<br>`apps/macos/Sources/SluiceApp/AccountManagementComponents.swift` · `SavedAccountCard`<br>`apps/macos/Sources/SluiceCodexExtension/CodexServer.swift` · `CodexAccountServer.resetCredits`<br>`apps/macos/Sources/SluiceClaudeExtension/ClaudeDesktopUsage.swift` · `ClaudeDesktopUsage.loginStatus`、`ClaudeDesktopUsage.resetCredits` |  |
 
+### 出口守护
+
+改动本机网络（断网保护的 pf 规则、增强模式），只在没有其他代理软件的机器上测试。
+
+| 编号 | 操作 | 预期 | 需外网 | 源码 | 结果（日期） |
+| --- | --- | --- | --- | --- | --- |
+| T-53 | 为 ChatGPT 添加两个允许的出口，流量走向选“接管路由”，策略组含一个出口相符和一个不符的节点；选中不符的节点后访问 chatgpt.com；再把直连规则放到最前 | 卡片的“允许的出口”列出出口落在其中的节点，不符的节点不逐个列出；选中不符节点时改用相符节点，没有相符节点时请求被拒绝，“最近拦截”滚动显示该请求、节点出口 IP，请求页显示 `GUARD` 规则和中文原因；直连规则、直连模式和全局模式都不会让它直连 | 是 | `src/router.rs` · `Router::guard_route`<br>`src/guard.rs` · `Guard::record_block`<br>`apps/macos/Sources/SluiceApp/EgressGuardView.swift` · `EgressGuardView.card`、`BlockFeed` |  |
+| T-54 | 节点出口变更或轮换（换节点服务商的出口、改用轮换住宅 IP）后等待一个有效期；点“立即检测” | 有效期内复检发现变化，已建立的受守护连接断开，事件页提示出口异常；轮换出口记为“出口在轮换”并拦截；恢复后提示已恢复 | 是 | `src/guard.rs` · `Guard::check`、`Guard::close_guarded` |  |
+| T-55 | Helper 后端开启增强模式和严格模式后，用 `sudo pfctl -a com.apple/250.SluiceGuard -s rules` 查看规则；分别正常停止、`kill -9` 内核、重启电脑、退出时选择保留或解除 | 规则与 `KillSwitch.rules` 一致；内核被结束或崩溃时浏览器和 ChatGPT 都无法联网，局域网和本机服务正常；重启后规则仍在；正常停止或“解除并退出”后恢复联网；`pfctl -s info` 不因 Sluice 关闭其他程序启用的 pf | 是 | `apps/macos/Sources/SluiceHelper/KillSwitch.swift` · `KillSwitch.engage`、`KillSwitch.restoreAtLaunch`<br>`apps/macos/Sources/SluiceApp/EgressGuard.swift` · `Core.engageKillSwitchIfWanted`、`Core.releaseKillSwitch` |  |
+| T-56 | 在受守护的应用里使用 QUIC、语音通话（UDP）和 IPv6；在浏览器里开启安全 DNS 后访问受守护域名 | UDP 与 IPv6 被拦截并回退到 TCP/IPv4；安全 DNS 解析出的地址仍按 TLS/QUIC 中的域名受守护 | 是 | `src/tun.rs` · `handle_tcp`、`handle_udp` |  |
+| T-57 | 增强模式下用 `dig chatgpt.com HTTPS @<假 IP DNS>`、`dig chatgpt.com AAAA`；在 Chrome 打开“使用安全 DNS”（Cloudflare）后访问 chatgpt.com；配置一个 WireGuard 节点作为守护策略 | HTTPS/AAAA 查询无记录且上游 DNS 没有收到查询；安全 DNS 请求被拒绝，请求页显示 `GUARD-DNS`，Chrome 改用系统 DNS，chatgpt.com 仍受守护；WireGuard 节点的域名解析经节点完成，本机上游 DNS 没有 chatgpt.com 查询 | 是 | `src/dns.rs` · `FakeDns::handle_guarded`<br>`src/guard.rs` · `encrypted_dns`、`resolve_through`<br>`src/router.rs` · `Router::encrypted_dns_decision`、`Router::open` |  |
+| T-58 | 添加“邮件与 Safari 网页内容”守护后，在“邮件”中打开含远程图片的 OpenAI 邮件、点其中的链接；收一封新邮件；在请求页右键一个跟踪域名“交给出口守护 › ChatGPT”；用“保护正在运行的应用”添加一个浏览器 | 图片、像素和链接请求经指定出口（请求页规则为 `GUARD,mail`），IMAP/SMTP 照常；右键加入后该主机出现在 ChatGPT 的域名里；所选浏览器的全部连接受守护 | 是 | `src/guard.rs` · `bundle_identifier`、`Guard::matches`<br>`apps/macos/Sources/SluiceApp/EgressGuardView.swift` · `EgressGuardView.appMenu`<br>`apps/macos/Sources/SluiceApp/RequestActions.swift` · `RequestMenu.guardEntries` |  |
+| T-59 | ChatGPT 守护用“只守护”，规则把 chatgpt.com 分到含相符和不符节点的组：选相符节点、选不符节点、改为直连模式；再改为“接管路由” | 只守护时路径与规则一致，选不符节点或直连时被拦截且不改用其他节点；接管路由时不看规则，改用组内相符节点；未受守护的流量路径不变 | 是 | `src/router.rs` · `Router::guard_watch`、`Router::guard_route` |  |
+| T-60 | 守护选“固定出口节点”，加入一个策略组和一个单个节点并调整先后；用“从节点获取 › 某策略组 › 组内全部节点”填写出口；为 ChatGPT 预设查看保护对象 | 出口节点按顺序使用，组成员变化后自动跟随；一次加入组内全部节点的出口并提示检测与新增数量；ChatGPT 只显示本机已安装的一行，未安装的版本收在说明里；卡片出口超过 4 个时可展开 | 是 | `src/router.rs` · `Router::guard_route_nodes`<br>`src/api.rs` · `/v1/guard/exits`<br>`apps/macos/Sources/SluiceApp/EgressGuardView.swift` · `EgressGuardEditor.exitNodes`、`EgressGuardEditor.measureAll`<br>`apps/macos/Sources/SluiceApp/EgressGuard.swift` · `GuardApps` |  |
+| T-61 | 让另一个程序占用系统代理、替换为旧版辅助程序后开启增强模式；在各页面查看通知条，再缩窄窗口 | 通知条与页面操作按钮在同一行，先显示系统代理被占用，再显示“辅助程序需要更新”及“更新”按钮，未点之前不弹出管理员授权；点通知条打开全部事件；窗口变窄时通知条依次省略说明和文字，页面按钮不被挤掉 | 否 | `apps/macos/Sources/SluiceApp/AppEvents.swift` · `NoticeStrip`<br>`apps/macos/Sources/SluiceApp/Components.swift` · `PageHeaderRow`<br>`apps/macos/Sources/SluiceApp/Helper.swift` · `HelperClient.ensureReady` |  |
+| T-62 | 在 Codex 中保持一段对话；把守护所在的组切到出口不符的节点后继续发送；再切回、改为全局模式、修改允许的出口后重载；用旧版辅助程序开启增强模式 | 切换后旧连接被断开，继续发送时请求被拦截并出现在“最近拦截”（带 ChatGPT 图标和名称）；切回相符节点后恢复；每次模式、全局出口和配置变化都让受守护的连接重新检查；辅助程序版本过旧时以对话框询问是否更新 | 是 | `src/router.rs` · `Router::reroute_guarded`<br>`src/reload.rs` · `Reloader::reload`<br>`apps/macos/Sources/SluiceApp/EgressGuardView.swift` · `BlockFeed`<br>`apps/macos/Sources/SluiceApp/Helper.swift` · `HelperPrompt.ask` |  |
+| T-63 | 同时运行 Surge（或其他代理软件）时开启增强模式和断网保护；在守护页反复拨动四个保护选项；为 ChatGPT 编辑页“一并添加”邮件与 Safari 后修改 ChatGPT 的出口；覆盖安装新版 Sluice 后打开 | 检测到其他代理软件时断网保护不开启，保护选项显示“与 Surge 冲突”，Surge 不会因网络负载被系统停止；拨动开关立即生效，受守护的连接不中断、请求页不出现直连；邮件卡片的出口不随 ChatGPT 改变；新版首次打开时辅助程序自动重新登记或只询问一次更新 | 是 | `apps/macos/Sources/SluiceApp/EgressGuard.swift` · `Core.engageKillSwitchIfWanted`、`Core.otherProxyApp`<br>`src/router.rs` · `Router::routes_like`<br>`apps/macos/Sources/SluiceApp/Helper.swift` · `HelperUpgrade.refreshAfterAppUpdate` |  |
+
 ## 4. 验证边界
 
 以下内容尚未验证，不能从本地测试推断：
@@ -147,6 +165,7 @@ FINAL,REJECT
 - Codex 账号扩展的正式下载源部署、真实 OAuth、钥匙串授权、真实账号用量，以及跨账号重启桌面后的实际登录与原会话续接。保留文件的离线测试不能证明原对话在另一个账号下可继续，也不能证明云端历史可用。
 
 - Network Extension 的签名激活、真实 VPN 路由、与其他 VPN 共存，以及睡眠和唤醒后的行为。
+- 出口守护的断网保护（pf 规则与 `user` 匹配）尚未在真实机器上验证，Network Extension 的 `includeAllNetworks` 同样依赖签名激活；本地测试只覆盖规则文本、配置解析、出口判定和路由选择。
 - 与 Cloudflare 真实设备账号的 MASQUE 互通，以及官方 Snell 服务端各版本的互通；本地测试只验证了线上格式。
 - QUIC v2 的原生终结和 ECH 隐藏的 SNI；MITM 不会绕过 ECH。
 - 与其他代理客户端的同机速度、稳定性和功耗对比。

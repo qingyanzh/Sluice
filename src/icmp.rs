@@ -151,6 +151,8 @@ pub async fn forward(
             ),
         )
         .await?;
+    // Rejected (an egress guard, or a rule): answer nothing, and resolve nothing locally.
+    if decision.outbound == "REJECT" { return Ok(()); }
     let address = crate::util::resolve(&target.host_str(), 0)
         .await?
         .into_iter()

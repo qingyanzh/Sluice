@@ -30,7 +30,9 @@ final class NetworkExtensionController: NSObject, OSSystemExtensionRequestDelega
         return isConnected
     }
 
-    func start(path: String) async throws {
+    /// `includeAllNetworks` is macOS's own kill switch: while the tunnel is configured, no
+    /// traffic leaves outside it, even when the extension stops or crashes (strict egress guard).
+    func start(path: String, includeAllNetworks: Bool = false) async throws {
         let token = UUID(); generation = token
         let managers = try await NETunnelProviderManager.loadAllFromPreferences()
         guard generation == token else { throw CancellationError() }
@@ -39,7 +41,8 @@ final class NetworkExtensionController: NSObject, OSSystemExtensionRequestDelega
         config.providerBundleIdentifier = Self.identifier
         config.serverAddress = "Sluice"
         config.providerConfiguration = ["configPath": path]
-        config.includeAllNetworks = false
+        config.includeAllNetworks = includeAllNetworks
+        config.excludeLocalNetworks = true
         config.enforceRoutes = false
         manager.protocolConfiguration = config
         manager.localizedDescription = "Sluice Enhanced Mode"

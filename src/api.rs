@@ -27,6 +27,15 @@
 //!   GET  /v1/events                         Server-Sent Events: traffic, conn_open, conn_close, log
 //!   GET  /v1/profile                        active config file and the other .conf files beside it
 //!   POST /v1/profile?path=<file>            validate and switch to another config file
+//!   GET  /v1/guard                          egress guards and the checked exit of each node
+//!   POST /v1/guard/check?name=<guard>       check the exits of a guard's nodes now (all guards without name)
+//!   POST /v1/guard/exits?policy=<name>      the exit IP of every node a group (or one node) leads to
+//!
+//! `/v1/guard` is `{"strict","recheck","real":[this machine's public addresses],"guards":[{name,
+//! apps,domains,policy,expect,probe,udp,blocked,nodes:[{node,state,allowed,ips,checked_ms,error}]}]}`;
+//! `state` is `verified`, `mismatch`, `unstable`, `leak`, `failed` or null (not checked yet) and
+//! `allowed` is whether guarded traffic may use the node now. `/v1/events` also sends `guard`
+//! (`guard`, `node`, `state`) whenever a node's result changes.
 //!
 //! `/v1/connections` also includes `up`/`down`, retained after a TCP stream closes, `end_ms`
 //! (null while open), the client's `pid`, `process_path` and `internal` (Sluice's own
@@ -362,6 +371,47 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
                     Ok(info) => ("200 OK", info.to_string()),
                     Err(error) => ("502 Bad Gateway", format!("{{\"error\":{}}}", json_str(&format!("{error:#}")))),
                 }
+            }
+        }
+        ("GET", "/v1/guard") => ("200 OK", router.guard().status_json(&|policy| router.guard_policy_nodes(policy))),
+        ("POST", "/v1/guard/exits") => match query_param(query, "policy") {
+            None => ("400 Bad Request", "{\"error\":\"policy is required\"}".to_string()),
+            Some(policy) => {
+                let nodes: Vec<String> = router.guard_policy_nodes(&policy).into_iter()
+                    .filter(|n| !matches!(n.as_str(), "DIRECT" | "REJECT") && router.is_proxy(n)).collect();
+                let mut items = Vec::new();
+                for batch in nodes.chunks(4) {
+                    let results = futures_util::future::join_all(batch.iter().map(|n| router.guard().measure(&router, n))).await;
+                    for (node, result) in batch.iter().zip(results) {
+                        items.push(match result {
+                            Ok(ip) => format!("{{\"node\":{},\"ip\":{},\"error\":null}}", json_str(node), json_str(&ip.to_string())),
+                            Err(e) => format!("{{\"node\":{},\"ip\":null,\"error\":{}}}", json_str(node), json_str(&format!("{e:#}"))),
+                        });
+                    }
+                }
+                ("200 OK", format!("{{\"exits\":[{}]}}", items.join(",")))
+            }
+        },
+        ("POST", "/v1/guard/check") => {
+            let name = query_param(query, "name");
+            let defs = &router.guard().config.defs;
+            if name.as_ref().is_some_and(|n| !defs.iter().any(|d| &d.name == n)) {
+                ("404 Not Found", "{\"error\":\"unknown guard\"}".to_string())
+            } else {
+                let mut checks = Vec::new();
+                for (index, def) in defs.iter().enumerate().filter(|(_, d)| name.as_ref().is_none_or(|n| &d.name == n)) {
+                    for node in router.guard_policy_nodes(&def.policy) { checks.push((index, node)); }
+                }
+                // Each node is checked over its own connections; a handful at a time.
+                let guard = router.guard();
+                guard.forget_real();
+                let mut pending = checks.iter();
+                loop {
+                    let batch: Vec<_> = pending.by_ref().take(4).collect();
+                    if batch.is_empty() { break; }
+                    futures_util::future::join_all(batch.iter().map(|(index, node)| guard.recheck_now(&router, *index, node))).await;
+                }
+                ("200 OK", guard.status_json(&|policy| router.guard_policy_nodes(policy)))
             }
         }
         ("POST", "/v1/shutdown") => {

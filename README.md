@@ -59,6 +59,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
   - `POST /v1/reload`
   - `GET /v1/ip-info?policy=<node-or-group>` (public IP, country/region/city and ISP, queried through that outbound)
   - `GET /v1/traffic` (bytes up and down, open connections)
+  - `GET /v1/guard`, `POST /v1/guard/check` (egress guard state and an immediate exit check)
 
 ## HTTPS decryption and rewriting
 
@@ -177,6 +178,7 @@ through the loopback control API, so the config needs `api-listen`.
   Claude account cards show the signed-in email and official plan instead of a default-profile or organization title.
   macOS may ask for Keychain access on the first refresh. No separate Claude Code login or linking step is required.
   See the [user guide](docs/user-guide.md#claude账号管理).
+- **Extensions › Egress Guard**: name the exit IPs a service such as ChatGPT or Claude must use. By default the guard only watches: traffic keeps the path your rules and outbound mode give it, and is let through only when the chosen node's measured exit is in range (`mode=route` instead sends it through a group of your choice). Its apps and domains then only go through nodes whose measured exit is in range (checked three times through each node against the service's own edge, and never this Mac's own address); everything else is rejected, whatever the rules or outbound mode say. Strict mode (the default) adds a kill switch so guarded traffic cannot leave while Sluice is stopped or crashed: a pf anchor on the helper backend, `includeAllNetworks` on the Network Extension. Any app can be guarded in one click from the running apps; a "Mail and Safari web content" guard covers tracking pixels and links in mail (WebKit's network process, ports 80/443 only). Guarded names are answered by the fake-IP DNS for every record type and never sent upstream, apps' own DNS-over-HTTPS/TLS is refused in strict mode, and WireGuard/MASQUE nodes resolve guarded names through the node. Configured in `[Egress Guard]`; see the [user guide](docs/user-guide.md#出口守护).
 - **Menu bar**: status, start and stop, group selection, and the system proxy toggle.
 - **Enhanced mode**: the app runs the core as root through the approved helper and follows its
   log in `~/Library/Logs/Sluice`. The optional Network Extension build embeds the Rust core

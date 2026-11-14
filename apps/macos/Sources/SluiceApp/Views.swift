@@ -4,7 +4,7 @@ import ServiceManagement
 import SwiftUI
 
 enum Pane: String, CaseIterable, Identifiable {
-    case activity, overview, requests, policy, subscriptions, nodes, rule, logs, dns, profile, extensions
+    case activity, overview, requests, policy, subscriptions, nodes, rule, egressGuard, logs, dns, profile, extensions
     var id: String { rawValue }
 
     var title: String {
@@ -20,6 +20,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .dns: "DNS 缓存"
         case .profile: "配置"
         case .extensions: "扩展"
+        case .egressGuard: "出口守护"
         }
     }
 
@@ -36,6 +37,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .dns: "network"
         case .profile: "curlybraces.square"
         case .extensions: "puzzlepiece.extension"
+        case .egressGuard: "lock.shield"
         }
     }
 
@@ -53,13 +55,14 @@ enum Pane: String, CaseIterable, Identifiable {
         case .dns: "缓存的域名解析与剩余有效期"
         case .profile: ""
         case .extensions: "按需安装与管理功能扩展"
+        case .egressGuard: "只放行出口 IP 已核实的节点，不让对方拿到真实 IP"
         }
     }
 
     /// Sidebar sections, INI-style: an untitled top group, then titled groups.
     static let sections: [(String?, [Pane])] = [
         (nil, [.activity]),
-        ("代理", [.requests, .policy, .subscriptions, .nodes, .rule]),
+        ("代理", [.requests, .policy, .subscriptions, .nodes, .rule, .egressGuard]),
         ("工具", [.logs, .dns, .profile, .extensions]),
     ]
     /// 设置 sits apart at the bottom of the sidebar, above the status footer.
@@ -254,6 +257,8 @@ struct MainView: View {
                 .fixedSize()
                 .padding(3)
                 .liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius + 3, style: .continuous))
+                // Ends where the page content ends (the gutter), as the title starts where it starts.
+                .padding(.trailing, DS.gutter - 13)
     }
 
     var body: some View {
@@ -276,23 +281,6 @@ struct MainView: View {
                 }
         } detail: {
             VStack(spacing: 0) {
-                if let other = core.otherSystemProxy, !core.displayedSystemProxyOn {
-                    HStack(spacing: 7) {
-                        Image(systemName: "exclamationmark.circle.fill").foregroundStyle(DS.warn)
-                        Text("系统代理正由其他程序使用").font(DS.smallStrong).foregroundStyle(DS.ink)
-                        // "其他代理 (Surge, 127.0.0.1:6152)" -> "Surge, 127.0.0.1:6152"
-                        Text(other.replacingOccurrences(of: "其他代理", with: "").trimmingCharacters(in: CharacterSet(charactersIn: " ()（）")))
-                            .font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
-                    }
-                    .padding(.horizontal, 12).frame(height: 28)
-                    // The warning level of the one alert style, in a compact capsule.
-                    .background { ZStack { Capsule().fill(DS.surface); Capsule().fill(DS.warn.opacity(0.07)) } }
-                    .overlay(Capsule().strokeBorder(DS.warn.opacity(0.24), lineWidth: 0.75))
-                    .help("开启 Sluice 的系统代理会替换它")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, DS.gutter).padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                }
                 if let progress = core.switchingProfile.map({ "正在切换到「\($0)」…" }) {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -322,6 +310,7 @@ struct MainView: View {
                 case .dns: DNSView()
                 case .profile: ConfigView(draft: configDraft)
                 case .extensions: ExtensionsView()
+                case .egressGuard: EgressGuardPage()
                 }
                 }
                 .id(pane)
@@ -336,11 +325,7 @@ struct MainView: View {
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
             .clipped()
             .background(Backdrop().ignoresSafeArea())
-            // Events stay available beside the independent takeover controls.
             .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    AppEventsButton(events: core.events, handlesRequests: true)
-                }
                 if #available(macOS 26, *) {
                     // Pushed to the trailing edge, where they sat before.
                     ToolbarSpacer(.flexible)
@@ -366,7 +351,10 @@ struct MainView: View {
             }
             core.refreshSystemProxy()
             core.enableAutomaticLatencyTesting()
-            core.requestAutoStart()
+            // A new Sluice build refreshes its helper first, so the takeover below finds it ready.
+            if E2ELaunch.current == nil {
+                Task { await HelperUpgrade.refreshAfterAppUpdate(); core.requestAutoStart() }
+            } else { core.requestAutoStart() }
         }
         .onChange(of: core.requestedPane) { _, requested in
             if let requested {
