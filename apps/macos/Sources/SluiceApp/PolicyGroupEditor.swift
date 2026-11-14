@@ -40,6 +40,18 @@ struct GroupConfigSheet: View {
     /// Which part of the library the left pane shows.
     enum Library: Hashable { case all, builtIn, local, subscription(String) }
 
+    static func typeExplanation(_ type: String) -> String {
+        switch type {
+        case "select": "在策略页手动选择使用哪个成员；适合需要自己决定出口的场景"
+        case "url-test": "定时测速，自动使用延迟最低的成员；差距在容差内时不切换，避免频繁跳动"
+        case "fallback": "按顺序使用第一个可用的成员，前面的不可用时才顺延；适合有主备之分的节点"
+        case "load-balance": "把连接分摊到各个成员，适合多条带宽相近的线路"
+        case "smart": "根据延迟、失败记录和目标站点的历史自动选择，可用优先级偏向某些节点"
+        case "subnet": "按当前网络（Wi-Fi 名称或网段）选择策略，其余网络使用默认策略"
+        default: ""
+        }
+    }
+
     private static let kinds: [(String, String, String)] = [
         ("select", "手动选择", "hand.tap"), ("url-test", "自动测速", "bolt"),
         ("fallback", "故障转移", "arrow.triangle.branch"), ("load-balance", "负载均衡", "scale.3d"),
@@ -93,6 +105,9 @@ struct GroupConfigSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            // What the chosen type does, and when to pick it.
+            Text(L(Self.typeExplanation(group.isSubnet ? "subnet" : group.type.lowercased())))
+                .font(DS.caption).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             if group.isAutomatic {
                 HStack(alignment: .bottom, spacing: 16) {
                     SheetField(label: "测速地址", prompt: "http://www.gstatic.com/generate_204", text: $group.url)

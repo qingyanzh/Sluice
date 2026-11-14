@@ -1,0 +1,269 @@
+import Foundation
+
+/// Every rule type the core accepts (`src/rule.rs` · `Matcher::parse`), grouped for choosing,
+/// with what it matches, when to use it, what its value looks like and how to check it.
+/// The rule editor, its sub-conditions and the type help all read from here.
+struct RuleKind: Identifiable, Equatable {
+    enum Category: String, CaseIterable, Identifiable {
+        case domain, address, port, source, set, logic, fallback
+        var id: Self { self }
+        var title: String {
+            switch self {
+            case .domain: "域名与网址"
+            case .address: "IP 与地区"
+            case .port: "端口与协议"
+            case .source: "来源与应用"
+            case .set: "规则集"
+            case .logic: "组合条件"
+            case .fallback: "兜底"
+            }
+        }
+        var detail: String {
+            switch self {
+            case .domain: "按访问的域名判断，最常用"
+            case .address: "按目标 IP 判断，域名请求需要先解析"
+            case .port: "按目标端口、入站端口或协议判断"
+            case .source: "按发起请求的应用、进程或设备判断"
+            case .set: "引用一份外部规则或域名列表"
+            case .logic: "把多个条件组合成一条规则"
+            case .fallback: "没有命中任何规则时使用"
+            }
+        }
+    }
+
+    /// How the value is entered.
+    enum Input: Equatable { case text, app, choice([String]), logical, none }
+
+    let id: String
+    let category: Category
+    let title: String
+    /// What it matches, in one line.
+    let summary: String
+    /// When to use it and what to watch for.
+    let detail: String
+    let placeholder: String
+    /// Values to start from; picking one fills the field.
+    let examples: [String]
+    var input: Input = .text
+    /// Accepts `no-resolve` (IP conditions: skip resolving a domain to test it).
+    var resolves = false
+    /// Can appear inside AND / OR / NOT.
+    var nestable = true
+
+    static let all: [RuleKind] = [
+        .init(id: "DOMAIN-SUFFIX", category: .domain, title: "域名后缀",
+              summary: "这个域名及它的所有子域名",
+              detail: "google.com 同时匹配 google.com、www.google.com 和 mail.google.com，不匹配 notgoogle.com。按网站分流时首选这一种",
+              placeholder: "google.com", examples: ["google.com", "openai.com", "apple.com"]),
+        .init(id: "DOMAIN", category: .domain, title: "完整域名",
+              summary: "只匹配完全相同的域名",
+              detail: "www.google.com 不会匹配 google.com 或 mail.google.com。只想处理某一个主机时使用",
+              placeholder: "www.google.com", examples: ["www.google.com", "api.openai.com"]),
+        .init(id: "DOMAIN-KEYWORD", category: .domain, title: "域名关键词",
+              summary: "域名中包含这段文字",
+              detail: "google 会匹配 google.com、googleapis.com，也可能误伤其他含有这段文字的域名，范围最宽，谨慎使用",
+              placeholder: "google", examples: ["google", "github", "ads"]),
+        .init(id: "GEOSITE", category: .domain, title: "域名分类",
+              summary: "内置域名库中的一类网站",
+              detail: "如 cn 是中国大陆常见网站，category-ads-all 是广告域名，openai 是 OpenAI 的全部域名。可以写 分类@属性，如 google@cn；前面加 ! 表示取反",
+              placeholder: "category-ads-all",
+              examples: ["cn", "geolocation-!cn", "category-ads-all", "openai", "google", "apple", "telegram", "netflix"]),
+        .init(id: "URL-REGEX", category: .domain, title: "网址正则",
+              summary: "完整网址符合这个正则表达式",
+              detail: "只对能看到完整网址的请求生效：明文 HTTP，或开启 MITM 解密的 HTTPS。普通 HTTPS 只看得到域名，用域名类规则",
+              placeholder: "^https?://ads\\.example\\.com/", examples: ["^http://ad\\.", "\\.(jpg|png)$"]),
+        .init(id: "IP-CIDR", category: .address, title: "IPv4 网段",
+              summary: "目标 IPv4 地址在这个网段内",
+              detail: "单个地址写成 /32，如 1.1.1.1/32。局域网常用 192.168.0.0/16、10.0.0.0/8、172.16.0.0/12",
+              placeholder: "192.168.0.0/16", examples: ["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "127.0.0.0/8"], resolves: true),
+        .init(id: "IP-CIDR6", category: .address, title: "IPv6 网段",
+              summary: "目标 IPv6 地址在这个网段内",
+              detail: "单个地址写成 /128。fe80::/10 是本地链路，fc00::/7 是私有地址",
+              placeholder: "fc00::/7", examples: ["fc00::/7", "fe80::/10", "::1/128"], resolves: true),
+        .init(id: "GEOIP", category: .address, title: "国家或地区",
+              summary: "目标 IP 属于这个国家或地区",
+              detail: "使用两位国家或地区代码，如 CN、HK、US。需要 IP 数据库（已内置）。局域网地址不属于任何国家，请用 IPv4 网段",
+              placeholder: "CN", examples: ["CN", "HK", "TW", "JP", "SG", "US", "KR", "GB", "DE"], resolves: true),
+        .init(id: "IP-ASN", category: .address, title: "自治系统号",
+              summary: "目标 IP 属于这个网络运营商（ASN）",
+              detail: "适合按云服务商或运营商整体分流，如 13335 是 Cloudflare，15169 是 Google。需要在配置里设置 asn-db",
+              placeholder: "13335", examples: ["13335", "15169", "16509"], resolves: true),
+        .init(id: "DST-PORT", category: .port, title: "目标端口",
+              summary: "连接的目标端口",
+              detail: "可写单个端口 443、范围 8000-9000，或 >1024、<=1023。邮件端口 25、465、587、993 常设为直连",
+              placeholder: "443", examples: ["443", "80", "8000-9000", ">1024"]),
+        .init(id: "IN-PORT", category: .port, title: "入站端口",
+              summary: "请求进入 Sluice 时使用的本机端口",
+              detail: "在配置里开了多个代理端口时，用它让不同端口走不同出口",
+              placeholder: "7890", examples: ["7890", "7891"]),
+        .init(id: "PROTOCOL", category: .port, title: "协议",
+              summary: "连接的协议",
+              detail: "QUIC 是 HTTP/3 使用的 UDP 协议，常设为拒绝，让浏览器改用 TCP，便于代理",
+              placeholder: "", examples: [], input: .choice(["TCP", "UDP", "HTTP", "HTTPS", "QUIC", "ICMP"])),
+        .init(id: "PROCESS-BUNDLE", category: .source, title: "应用",
+              summary: "这个应用发起的请求，包括它的辅助进程",
+              detail: "按应用的包标识符匹配，同一应用的辅助进程和命令行工具也算在内。需要增强模式或应用走系统代理才能识别来源",
+              placeholder: "com.openai.chat", examples: [], input: .app),
+        .init(id: "PROCESS-NAME", category: .source, title: "进程名",
+              summary: "可执行文件名相同的进程",
+              detail: "不区分大小写，如 curl、Telegram。只匹配这个进程本身；要包括应用的全部进程，请用“应用”",
+              placeholder: "curl", examples: ["curl", "git", "ssh"]),
+        .init(id: "SRC-IP", category: .source, title: "来源地址",
+              summary: "发起请求的设备地址",
+              detail: "局域网其他设备经 Sluice 联网时，按它们的 IP 分流。可写单个地址或网段",
+              placeholder: "192.168.1.20", examples: ["192.168.1.20", "192.168.1.0/24"]),
+        .init(id: "RULE-SET", category: .set, title: "规则集",
+              summary: "一份规则列表中的任一条命中",
+              detail: "填 https 地址或本机文件路径。文件每行一条规则（不写策略），定期自动更新",
+              placeholder: "https://example.com/rules.list", examples: [], resolves: true, nestable: false),
+        .init(id: "DOMAIN-SET", category: .set, title: "域名列表",
+              summary: "一份域名列表中的任一个",
+              detail: "每行一个域名；以 . 开头表示包括子域名。比规则集更快，适合大量域名",
+              placeholder: "https://example.com/domains.txt", examples: [], nestable: false),
+        .init(id: "AND", category: .logic, title: "同时满足",
+              summary: "下面所有条件都满足时命中",
+              detail: "例如“域名后缀 example.com”且“目标端口 443”",
+              placeholder: "", examples: [], input: .logical, nestable: false),
+        .init(id: "OR", category: .logic, title: "任一满足",
+              summary: "下面任一条件满足时命中",
+              detail: "把几条去向相同的规则合成一条",
+              placeholder: "", examples: [], input: .logical, nestable: false),
+        .init(id: "NOT", category: .logic, title: "不满足",
+              summary: "下面的条件不满足时命中",
+              detail: "只能有一个条件，例如“不是 GEOIP CN”",
+              placeholder: "", examples: [], input: .logical, nestable: false),
+        .init(id: "FINAL", category: .fallback, title: "其余所有请求",
+              summary: "前面的规则都没有命中时使用",
+              detail: "每份配置只需要一条，放在最后",
+              placeholder: "", examples: [], input: .none, nestable: false),
+    ]
+
+    /// Older or alternative spellings the core reads the same way.
+    static let aliases = ["DEST-PORT": "DST-PORT", "NETWORK": "PROTOCOL"]
+
+    static func kind(_ type: String) -> RuleKind? {
+        let upper = type.uppercased()
+        return all.first { $0.id == (aliases[upper] ?? upper) }
+    }
+
+    static var nestableKinds: [RuleKind] { all.filter(\.nestable) }
+
+    /// Why `value` is not valid for this kind, in words; nil when it is.
+    func problem(with raw: String) -> String? {
+        let value = raw.trimmingCharacters(in: .whitespaces)
+        switch input {
+        case .none: return nil
+        case .logical: return Self.logicalProblem(id, value)
+        default: break
+        }
+        if value.isEmpty { return input == .app ? "请选择应用" : "请填写匹配内容" }
+        if value.contains(",") && input != .logical { return "不能包含逗号" }
+        switch id {
+        case "DOMAIN", "DOMAIN-SUFFIX":
+            if value.contains("://") || value.contains("/") { return "只填域名，不要带 https:// 或路径" }
+            if value.contains(" ") || !value.contains(".") { return "不是有效的域名，如 google.com" }
+        case "DOMAIN-KEYWORD":
+            if value.contains(" ") { return "关键词不能包含空格" }
+        case "GEOSITE":
+            let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-_.!@")
+            if value.lowercased().unicodeScalars.contains(where: { !allowed.contains($0) }) { return "分类名只含字母、数字和 - _ . ! @" }
+        case "URL-REGEX":
+            if (try? NSRegularExpression(pattern: value)) == nil { return "正则表达式无法解析" }
+        case "IP-CIDR": if !Self.isCIDR(value, v6: false) { return "需要 IPv4 网段，如 192.168.0.0/16；单个地址写 /32" }
+        case "IP-CIDR6": if !Self.isCIDR(value, v6: true) { return "需要 IPv6 网段，如 fc00::/7；单个地址写 /128" }
+        case "GEOIP":
+            if value.count != 2 || !value.allSatisfy(\.isLetter) { return "需要两位国家或地区代码，如 CN、US" }
+        case "IP-ASN":
+            let digits = value.uppercased().hasPrefix("AS") ? String(value.dropFirst(2)) : value
+            if UInt32(digits) == nil { return "需要 ASN 数字，如 13335" }
+        case "DST-PORT", "IN-PORT": if !Self.isPortRange(value) { return "需要端口 0–65535，如 443、8000-9000 或 >1024" }
+        case "SRC-IP":
+            if !(Self.isIP(value) || Self.isCIDR(value, v6: value.contains(":"))) { return "需要 IP 地址或网段" }
+        case "PROTOCOL":
+            if !["TCP", "UDP", "HTTP", "HTTPS", "QUIC", "ICMP"].contains(value.uppercased()) { return "协议只能是 TCP、UDP、HTTP、HTTPS、QUIC 或 ICMP" }
+        case "PROCESS-BUNDLE":
+            if !value.contains(".") || value.contains(" ") { return "需要应用的包标识符，如 com.openai.chat" }
+        case "RULE-SET", "DOMAIN-SET":
+            if !(value.hasPrefix("https://") || value.hasPrefix("http://") || value.hasPrefix("/") || value.hasPrefix("~/")) {
+                return "填 https 地址或本机文件的完整路径"
+            }
+        default: break
+        }
+        return nil
+    }
+
+    // MARK: Sub-conditions of AND / OR / NOT
+
+    struct Condition: Identifiable, Equatable {
+        let id = UUID()
+        var type = "DOMAIN-SUFFIX"
+        var value = ""
+        static func == (a: Condition, b: Condition) -> Bool { a.type == b.type && a.value == b.value }
+    }
+
+    /// `((DOMAIN,a.com),(DST-PORT,443))` -> conditions; nil when it is not in that shape.
+    static func conditions(_ value: String) -> [Condition]? {
+        let text = value.trimmingCharacters(in: .whitespaces)
+        guard text.hasPrefix("("), text.hasSuffix(")") else { return text.isEmpty ? [] : nil }
+        let inner = String(text.dropFirst().dropLast())
+        var out: [Condition] = []
+        for part in splitTop(inner) where !part.isEmpty {
+            guard part.hasPrefix("("), part.hasSuffix(")") else { return nil }
+            let fields = splitTop(String(part.dropFirst().dropLast()))
+            guard let type = fields.first, !type.isEmpty else { return nil }
+            out.append(Condition(type: type.uppercased(), value: fields.dropFirst().joined(separator: ",")))
+        }
+        return out
+    }
+
+    static func serialise(_ conditions: [Condition]) -> String {
+        "(" + conditions.map { "(\($0.type),\($0.value.trimmingCharacters(in: .whitespaces)))" }.joined(separator: ",") + ")"
+    }
+
+    private static func logicalProblem(_ kind: String, _ value: String) -> String? {
+        guard let parts = conditions(value) else { return "条件格式无法识别，请在文本中修改" }
+        if parts.isEmpty { return "至少添加一个条件" }
+        if kind == "NOT" && parts.count != 1 { return "“不满足”只能有一个条件" }
+        for (index, part) in parts.enumerated() {
+            guard let sub = RuleKind.kind(part.type), sub.nestable else { return "第 \(index + 1) 个条件的类型不能用在组合条件里" }
+            if let problem = sub.problem(with: part.value) { return "第 \(index + 1) 个条件：\(problem)" }
+        }
+        return nil
+    }
+
+    private static func splitTop(_ text: String) -> [String] {
+        var out: [String] = [], depth = 0, current = ""
+        for c in text {
+            if c == "(" { depth += 1 } else if c == ")" { depth -= 1 }
+            if c == "," && depth == 0 { out.append(current.trimmingCharacters(in: .whitespaces)); current = "" } else { current.append(c) }
+        }
+        out.append(current.trimmingCharacters(in: .whitespaces))
+        return out
+    }
+
+    // MARK: Values
+
+    static func isIP(_ text: String) -> Bool {
+        var v4 = in_addr(), v6 = in6_addr()
+        return inet_pton(AF_INET, text, &v4) == 1 || inet_pton(AF_INET6, text, &v6) == 1
+    }
+
+    static func isCIDR(_ text: String, v6: Bool) -> Bool {
+        let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, let prefix = Int(parts[1]) else { return false }
+        if v6 {
+            var addr = in6_addr()
+            return inet_pton(AF_INET6, String(parts[0]), &addr) == 1 && (0...128).contains(prefix)
+        }
+        var addr = in_addr()
+        return inet_pton(AF_INET, String(parts[0]), &addr) == 1 && (0...32).contains(prefix)
+    }
+
+    static func isPortRange(_ text: String) -> Bool {
+        let port = { (s: Substring) in UInt16(s.trimmingCharacters(in: .whitespaces)) != nil }
+        for prefix in [">=", "<=", ">", "<"] where text.hasPrefix(prefix) { return port(text.dropFirst(prefix.count)) }
+        let range = text.split(separator: "-", omittingEmptySubsequences: false).map { UInt16($0.trimmingCharacters(in: .whitespaces)) }
+        if range.count == 2 { guard let lo = range[0], let hi = range[1] else { return false }; return lo <= hi }
+        return port(Substring(text))
+    }
+}

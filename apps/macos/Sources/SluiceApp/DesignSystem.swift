@@ -159,6 +159,11 @@ enum DS {
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.055)
     })
     static let rimTop = hairline
+    /// The selected sidebar row on the sidebar glass: translucent, so it never shows as a
+    /// solid patch of a different grey.
+    static let sidebarSelection = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor.white.withAlphaComponent(0.6)
+    })
     /// The selected sidebar row: the card colour on the page.
     static let selection = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor(srgbRed: 0xF2 / 255, green: 0xF3 / 255, blue: 0xF5 / 255, alpha: 1)

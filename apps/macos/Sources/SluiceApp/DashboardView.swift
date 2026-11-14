@@ -57,6 +57,9 @@ struct DashboardView: View {
         .onAppear { if core.dashboardFocus != nil { tab = .recent } }
         .onChange(of: core.dashboardFocus) { _, focus in if focus != nil { tab = .recent } }
         .background(Backdrop()).tint(DS.accent)
+        // The title bar draws no band of its own: the page colour runs up behind it, as in the
+        // main window, so the top of the window is one surface.
+        .hidingSystemToolbarTitle()
         .preferredColorScheme(appearance.scheme)
         .frame(minWidth: 960, minHeight: 560)
         .background(WindowVisibilityObserver { core.setWindowVisible($0, source: "dashboard") })

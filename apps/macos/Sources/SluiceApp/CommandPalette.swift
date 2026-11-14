@@ -144,6 +144,9 @@ struct CommandPalette: View {
     @State private var query = ""
     @State private var highlighted = 0
     @FocusState private var focused: Bool
+    /// Where the palette card sits in the window, so a click anywhere else closes it.
+    @State private var cardFrame: CGRect = .zero
+    @State private var monitor: Any?
 
     private var snapshot: CommandPaletteModel.Snapshot {
         CommandPaletteModel.Snapshot(
@@ -162,7 +165,8 @@ struct CommandPalette: View {
         let results = CommandPaletteModel.filter(CommandPaletteModel.commands(snapshot), query: query)
         let shape = RoundedRectangle(cornerRadius: DS.radius, style: .continuous)
         ZStack(alignment: .top) {
-            Color.black.opacity(0.18).ignoresSafeArea()
+            // A light dim: the page stays legible behind, the card stays crisp in front.
+            Color.black.opacity(0.08).ignoresSafeArea()
                 .contentShape(Rectangle()).onTapGesture { close() }
                 .accessibilityHidden(true)
             VStack(spacing: 0) {
@@ -216,12 +220,28 @@ struct CommandPalette: View {
             }
             .frame(width: 580)
             .background(DS.surface, in: shape)
-            .overlay(shape.strokeBorder(DS.hairline, lineWidth: 0.75))
-            .shadow(color: .black.opacity(0.10), radius: 2, y: 1)
-            .shadow(color: .black.opacity(0.22), radius: 40, y: 18)
+            .overlay(shape.strokeBorder(Color.black.opacity(0.09), lineWidth: 0.75))
+            .shadow(color: .black.opacity(0.10), radius: 1.5, y: 1)
+            .shadow(color: .black.opacity(0.14), radius: 22, y: 10)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cardFrame = $0 }
+            // Esc closes from anywhere, not only while the search field has focus.
+            .background { Button("") { close() }.keyboardShortcut(.cancelAction).hidden().accessibilityHidden(true) }
             .padding(.top, 84)
         }
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            // A click outside the card closes it, wherever it lands in the window (toolbar,
+            // sidebar or page); the click itself still reaches what was clicked.
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+                if let window = event.window, let content = window.contentView {
+                    let point = event.locationInWindow
+                    let flipped = CGPoint(x: point.x, y: content.bounds.height - point.y)
+                    if !cardFrame.contains(flipped) { DispatchQueue.main.async { close() } }
+                }
+                return event
+            }
+        }
+        .onDisappear { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
         .onChange(of: query) { _, _ in highlighted = 0 }
         .transition(.opacity)
         .accessibilityAddTraits(.isModal)
