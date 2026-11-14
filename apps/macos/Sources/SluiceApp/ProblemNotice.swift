@@ -19,7 +19,7 @@ struct ProblemNoticeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("排查与解决").font(.headline)
-                    Text(notice.error.hint ?? "请查看日志中的具体错误，或在设置中导出诊断信息。")
+                    Text(notice.error.hint ?? "请查看日志中的具体错误，或在设置中导出诊断信息")
                         .fixedSize(horizontal: false, vertical: true)
                     if let detail = notice.error.detail {
                         Text("错误详情").font(.headline)

@@ -253,9 +253,15 @@ card's switch also sits in its page's header as a `TogglePill`. They never show 
 from `EgressGuardPresentation`. Every row that opens something carries a chevron, and the
 card's background moves the card.
 
-Choosing from many things (apps, later nodes) is never a submenu: a submenu closes as soon
-as the pointer strays. Use a popover that stays until the choice is made, with a search
-field, sections (running before installed), icons, and ticks for multi-select (`AppPicker`).
+Choosing from many things (apps, nodes) is never a submenu: a submenu closes as soon as the
+pointer strays. Use a popover that stays until the choice is made, on the page background
+(`Backdrop`), with a search field and sections built like settings groups: `PickerSection`
+(a titled card) holding one `PickerRow` per item (icon, name, a grey detail line, a tick or
+"已加入" at the end). One item per row, never a grid of tiles. Sheets and editors follow the
+same layers: page background, sections on cards; wells are only for rows inside a card.
+
+Copy is short and plain: a label or a phrase, no full stops; separate clauses with "，" or
+" · ", and say one thing per line.
 
 ## Browsing and editing
 

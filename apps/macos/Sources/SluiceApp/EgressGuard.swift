@@ -548,7 +548,7 @@ extension Core {
     var strictModeGap: String? {
         let settings = guardSettings
         guard settings.strict, !settings.entries.isEmpty else { return nil }
-        if !summary.enhancedMode { return L("严格模式需要增强模式：只开系统代理时，不遵循代理设置的应用不经过 Sluice") }
+        if !summary.enhancedMode { return L("严格模式需增强模式，否则部分应用会绕开 Sluice") }
         if settings.killSwitch, !summary.networkExtension, !EgressGuardState.shared.killSwitchOn, isActive { return L("断网保护未开启") }
         return nil
     }
@@ -565,7 +565,7 @@ extension Core {
             EgressGuardState.shared.killSwitchConflict = other
             appendLog(level: "WARN", message: "egress guard kill switch not turned on: \(other) is running")
             AppEvents.shared.post(.warning, title: L("断网保护没有开启：\(other) 正在运行"),
-                                  hint: L("断网保护会拦下其他代理软件自己的流量，同时运行会让它不断重试、占满网络。退出 \(other) 后重新开启增强模式即可"),
+                                  hint: L("会拦截其他代理软件的流量，退出 \(other) 后重开增强模式"),
                                   key: "guard.killswitch")
             return
         }
@@ -577,7 +577,7 @@ extension Core {
         } catch {
             EgressGuardState.shared.killSwitchError = error.localizedDescription
             appendLog(level: "ERROR", message: "egress guard kill switch failed: \(error.localizedDescription)")
-            AppEvents.shared.post(.critical, title: L("断网保护没有开启"), hint: L("Sluice 停止或崩溃时，受守护的应用可能直接联网"),
+            AppEvents.shared.post(.critical, title: L("断网保护没有开启"), hint: L("Sluice 停止或崩溃时可能直连"),
                                   detail: error.localizedDescription, key: "guard.killswitch")
         }
     }
@@ -696,7 +696,7 @@ struct DashboardFocus: Equatable {
         let killSwitch = !settings.strict || !settings.killSwitch ? "断网保护已关闭"
             : core.summary.networkExtension && core.summary.enhancedMode ? "断网保护由系统隧道提供"
             : state.killSwitchOn ? "断网保护已开启" : "断网保护未开启"
-        let subline = settings.entries.isEmpty ? L("选择要守护的服务，指定它必须使用的出口 IP")
+        let subline = settings.entries.isEmpty ? L("选择服务并指定允许的出口 IP")
             : [L("\(settings.entries.count) 个服务"), L("已拦截 \(blocked) 次"), L(killSwitch)].joined(separator: " · ")
         return Overall(title: title, tone: tone, icon: icon, subline: subline)
     }
