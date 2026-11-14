@@ -32,7 +32,7 @@
 - `EgressGuard.swift` / `EgressGuardView.swift`：出口守护（侧栏“代理”下的独立页 `Pane.egressGuard`，`EgressGuardPage`）。`EgressGuardSettings` 整节重写配置里的 `[Egress Guard]`，`EgressGuardState` 保存内核 `/v1/guard` 的状态和断网保护状态，`Core.engageKillSwitchIfWanted` / `releaseKillSwitch` 在 Helper 后端开关 pf 断网保护（`SluiceHelper/KillSwitch.swift`）。拦截本身在内核 `src/guard.rs` 和 `Router::guard_watch`（只守护，默认）/ `Router::guard_route`（接管路由）。
 - `AppEvents.swift`：事件（`AppEvents`）与通知条 `NoticeStrip`。通知条由 `PageHeaderRow`（`Components.swift`）放在每页标题下第一行，与该页操作按钮同一行；通知条始终显示（无内容时写“没有新通知”），持续存在的情况和未读事件都进这里；需要用户动手才能继续的问题（如辅助程序安装、批准、更新）由 `HelperPrompt` 用对话框询问。
 - `SemanticColors.swift`：信息类别的配色（`Semantic`：出站、规则类型、协议；`LogLevel`：日志级别）和共用的 `RuleTypeTag`、路由日志解析 `RoutingLog`。日志、规则、请求和面板显示这些信息时都从这里取色，不要另写颜色。
-- `Components.swift`：通用控件（状态点、按钮样式、`PaneHeader`、卡片、数字格式化、`ResizablePane`）。`Sheets.swift` 是表单公共部件，`DesignSystem.swift` 里的 `DS` 是布局、颜色和字体令牌（规范见 `docs/design-language.md`）。
+- `Components.swift`：通用控件（状态点、按钮样式、`PaneHeader`、卡片、数字格式化、`ResizablePane`）。`Sheets.swift` 是表单公共部件，`DesignSystem.swift` 里的 `DS` 是布局、颜色和字体令牌（规范见 `docs/design-language.md`）。新页面、表单和弹出框的按钮（`glassButton`、`glassMenu`）、图标容器（`IconTile`、`StateOrb`）、表面层级、配色和动效按该文档“Controls, colour hierarchy and motion”一节使用，不另写颜色、圆角或按钮样式。
 - `API.swift` / `LiveAPI.swift`：控制 API 客户端与 SSE 事件流。`License.swift` 是许可证校验，`Updater.swift` 是 Sparkle 更新。
 
 ## 构建与测试

@@ -171,6 +171,69 @@ controls may fade, while enabled supporting text should remain legible.
 - Use `DS.spring` for pressed and selection motion. Respect the system Reduce
   Motion preference for pane transitions.
 
+## Controls, colour hierarchy and motion
+
+Every new page, sheet and popover follows the same hierarchy. Before adding a control or
+a colour, find the existing one that plays that role; do not draw a new one.
+
+Surfaces, from back to front:
+
+| Layer | Use | Token |
+|-------|-----|-------|
+| Page | Window background | `Backdrop()` |
+| Card | One topic (a service, a hero, a list) | `.card()` / `.glass()`, `DS.radius` |
+| Tile | One option or choice inside a grid | `.glass()` with 12-14 pt padding |
+| Well | Grouped rows or fields inside a card | `DS.well`, `DS.controlRadius` (`DS.smallRadius` for sheet fields) |
+| Selected well | The chosen option of a set | `DS.accentWash` with an accent hairline |
+
+Never put a card inside a card; inside a card, group rows on a well. Radii come from
+`DS.radius`, `DS.smallRadius` and `DS.controlRadius`, never from literals.
+
+Controls, from strongest to quietest:
+
+1. **Primary** — `glassButton(prominent: true)`: the one action that moves the page or
+   sheet forward (Add, Save, Turn on enhanced mode). At most one per card, sheet or header.
+2. **Secondary** — `glassButton()`: every other push button (Check, Edit, Copy, Cancel).
+   An icon-only secondary button (trash) carries a `.help`.
+3. **Pull-down** — `glassMenu()` (or `glassMenu(prominent: true)` when the menu is the
+   primary action, such as "添加守护"): a menu beside buttons looks like those buttons.
+   Never leave a bare `.menuStyle(.button)` next to glass buttons.
+4. **Inline link** — `.buttonStyle(.plain)` text in `DS.caption` and `DS.accent` (Expand,
+   Fill from these nodes); faint `DS.ink3` for destructive inline actions (Clear all).
+5. **Row affordance** — a plain button covering the whole row, with a faint chevron when it
+   opens details (popover or sheet).
+6. **Switch** — `Toggle` with `.switch`, `.controlSize(.small)`, `.tint(DS.accent)`; it
+   shows the new position at once and saves in the background (optimistic), reverting only
+   on failure.
+
+Icons, by role:
+
+- `IconTile` is the only icon container for options, presets and sidebar rows: grey at
+  rest, accent-filled when on. Category hues go through its `tint`.
+- `StateOrb` (and `StatusOrb` for the core) is the tier-1 state mark of a hero card: a
+  symbol on a wash of the state colour, pulsing only while working.
+- App icons (from the bundle) stand for apps; `app.dashed` in `DS.ink3` when unknown.
+
+Colour by role, never by taste:
+
+- Text: `DS.ink` for the thing named, `DS.ink2` for descriptions, `DS.ink3` for metadata,
+  hints and timestamps. Section titles inside a card are `DS.smallStrong` in `DS.ink3`.
+- State: `DS.ok`, `DS.warn`, `DS.fail` and a grey for off, shown with `StatusBadge`, a
+  6 pt dot, or a state-coloured detail line. A state colour is never decoration, and an
+  accent is never a state.
+- Accent: selection, the primary action, switches and inline links only.
+- Category: `DS.Hue` washes behind symbols (see above), never on text.
+
+Motion:
+
+- `DS.spring` for press, selection, expand and collapse, and for values that change in
+  place (titles with `.contentTransition(.opacity)`, symbols with `.symbolEffect(.replace)`).
+- `.easeOut(duration: 0.2)` for badges changing text; `.transition(.opacity)` for notices
+  appearing and leaving. Nothing slides in from off screen.
+- A control that triggers background work keeps its place and size; show progress in
+  place (`ProgressView().controlSize(.mini)` inside the button) instead of moving the layout.
+- Respect Reduce Motion: pulsing orbs and value interpolation stop.
+
 ## Browsing and editing
 
 - Search fields use ⌘F to focus and Esc to clear. Empty filtered lists offer

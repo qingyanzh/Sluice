@@ -2145,3 +2145,11 @@
 "邮件里的跟踪像素、图片和链接也可能暴露真实 IP，可以单独守护" = "Tracking pixels, images and links in mail can reveal your real IP too; guard them separately";
 "一并添加" = "Add Too";
 "撤销" = "Undo";
+"设备 %@" = "Device %@";
+"Sluice 内部" = "Sluice (internal)";
+"代理辅助程序修复失败" = "Couldn't repair the proxy helper";
+"可以在「设置 › 代理辅助程序」中重试，或卸载后重新安装。" = "Try again in Settings › Proxy Helper, or uninstall it and install it again.";
+"、" = ", ";
+"在面板中显示" = "Show in Dashboard";
+"在面板的最近请求里搜索这个主机" = "Search the dashboard's recent requests for this host";
+"打开面板，选中最近请求里的这一条" = "Open the dashboard with this request selected";

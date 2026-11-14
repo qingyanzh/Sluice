@@ -45,18 +45,28 @@ struct StatusOrb: View {
         case .failed: "exclamationmark"
         }
     }
+    var body: some View { StateOrb(symbol: symbol, tone: color, pulsing: state == .running) }
+}
+
+/// The tier-1 state mark of a page's hero card (activity, egress guard): a symbol on a wash
+/// of the state colour, pulsing gently while the thing it stands for is working.
+struct StateOrb: View {
+    let symbol: String
+    let tone: Color
+    var pulsing = false
     var body: some View {
         ZStack {
-            Circle().fill(color.opacity(0.12))
-            if state == .running {
-                Circle().strokeBorder(color.opacity(0.35), lineWidth: 1.5)
+            Circle().fill(tone.opacity(0.12))
+            if pulsing {
+                Circle().strokeBorder(tone.opacity(0.35), lineWidth: 1.5)
                     .phaseAnimator([1.0, 1.35]) { v, k in v.scaleEffect(k).opacity(1.6 - k) } animation: { _ in .easeInOut(duration: 1.6) }
             }
-            Image(systemName: symbol).font(.system(size: 15, weight: .bold)).foregroundStyle(color)
+            Image(systemName: symbol).font(.system(size: 15, weight: .bold)).foregroundStyle(tone)
                 .contentTransition(.symbolEffect(.replace))
         }
         .frame(width: 44, height: 44)
         .animation(DS.spring, value: symbol)
+        .accessibilityHidden(true)
     }
 }
 
@@ -522,6 +532,12 @@ extension View {
         } else {
             if prominent { buttonStyle(PrimaryCapsuleStyle()) } else { buttonStyle(SecondaryCapsuleStyle()) }
         }
+    }
+
+    /// A pull-down menu drawn as the same glass push button as its neighbours, so a menu and a
+    /// button side by side read as one row of controls.
+    func glassMenu(prominent: Bool = false) -> some View {
+        menuStyle(.button).glassButton(prominent: prominent).menuIndicator(.visible).fixedSize()
     }
 
     /// A glass container for tables, lists and editors, inset by the gutter.

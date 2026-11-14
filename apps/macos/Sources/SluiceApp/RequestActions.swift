@@ -48,7 +48,7 @@ struct RequestFacts: Equatable {
     var applicationName: String { processName.map(AppNames.display) ?? application }
     /// The process name a PROCESS-NAME rule matches: the executable's last path component.
     var processName: String? {
-        guard !AppNames.isInternal(process), let name = process?.split(separator: "/").last.map(String.init), !name.isEmpty else { return nil }
+        guard !AppNames.isInternal(process), AppNames.device(process) == nil, let name = process?.split(separator: "/").last.map(String.init), !name.isEmpty else { return nil }
         return name
     }
 

@@ -213,8 +213,12 @@ struct GuardStatus: Decodable, Equatable {
         var processPath: String? = nil
         var pid: Int? = nil
         var network: String? = nil
+        /// The refused request's id in the recent requests, once the core logged it.
+        var requestID: Int? = nil
         var id: String { "\(timeMs)|\(target)|\(node ?? "")|\(process ?? "")" }
-        enum CodingKeys: String, CodingKey { case target, node, ips, reason, process, pid, network, timeMs = "time_ms", processPath = "process_path" }
+        enum CodingKeys: String, CodingKey {
+            case target, node, ips, reason, process, pid, network, timeMs = "time_ms", processPath = "process_path", requestID = "request_id"
+        }
         var date: Date { Date(timeIntervalSince1970: Double(timeMs) / 1000) }
 
         private static let clock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f }()
@@ -473,18 +477,17 @@ extension Core {
         return settings.strict && settings.killSwitch && !settings.entries.isEmpty && summary.enhancedMode && !summary.networkExtension
     }
 
-    /// Another proxy app running now (its own traffic must leave directly), by name.
+    /// Other proxy or VPN apps running now (their own traffic leaves directly), by their own
+    /// names, joined ("Surge、ClashX"); nil when there are none.
     var otherProxyApp: String? {
-        let known = ["com.nssurge.surge-mac", "com.west2online.clashx", "com.west2online.clashxpro", "com.metacubex.clashx.meta",
-                     "io.github.clash-verge-rev.clash-verge-rev", "ws.stash.app.mac", "com.liguangming.shadowrocket",
-                     "com.crossutility.quantumult-x", "com.yanue.v2rayu", "net.qiuyuzhou.shadowsocksx-ng", "io.nekoray", "com.v2raytun.macos"]
-        if let app = NSWorkspace.shared.runningApplications.first(where: { known.contains($0.bundleIdentifier?.lowercased() ?? "") }) {
-            return app.localizedName ?? app.bundleIdentifier
+        var names = OtherProxyApps.running(NSWorkspace.shared.runningApplications.map { ($0.bundleIdentifier, $0.localizedName) })
+        for name in OtherProxyApps.connectedTunnels(OtherProxyApps.scutilList()) where !names.contains(name) { names.append(name) }
+        if names.isEmpty, let other = otherSystemProxy, !displayedSystemProxyOn {
+            let name = other.replacingOccurrences(of: "其他代理", with: "").trimmingCharacters(in: CharacterSet(charactersIn: " ()（）"))
+                .split(separator: ",").first.map(String.init)
+            if let name, !name.isEmpty { names.append(name) }
         }
-        if let other = otherSystemProxy, !displayedSystemProxyOn {
-            return other.replacingOccurrences(of: "其他代理", with: "").trimmingCharacters(in: CharacterSet(charactersIn: " ()（）")).split(separator: ",").first.map(String.init)
-        }
-        return nil
+        return names.isEmpty ? nil : names.joined(separator: L("、"))
     }
 
     /// Whether guarded traffic is covered when Sluice is not carrying it: strict mode
@@ -548,4 +551,69 @@ extension Core {
         guard HelperClient.bundled else { return }
         if let on = try? await HelperClient.killSwitchStatus() { EgressGuardState.shared.killSwitchOn = on }
     }
+}
+
+
+/// Recognizes other proxy and VPN software, so the kill switch never fights it.
+enum OtherProxyApps {
+    /// Bundle identifiers of proxy apps (lowercased).
+    static let bundles: Set<String> = [
+        "com.nssurge.surge-mac", "com.west2online.clashx", "com.west2online.clashxpro", "com.metacubex.clashx.meta",
+        "io.github.clash-verge-rev.clash-verge-rev", "io.github.clash-verge-rev.clash-verge-rev.dev", "com.github.clash-verge-rev.clash-verge-rev",
+        "ws.stash.app.mac", "com.liguangming.shadowrocket", "com.crossutility.quantumult-x", "com.yanue.v2rayu",
+        "net.qiuyuzhou.shadowsocksx-ng", "io.nekoray", "com.v2raytun.macos", "com.follow.clash", "party.mihomo.app",
+        "app.hiddify.com", "io.nekohasekai.sfavt", "io.nekohasekai.sfm", "com.proxyman.nsproxy", "com.xk72.charles",
+        "com.cloudflare.1dot1dot1dot1.macos", "com.nssurge.surge-mac.setapp", "com.loon0x00.loon", "com.v2rayx.v2rayx",
+        "com.netease.uu", "app.v2box", "com.flclash.app", "org.outline.macos.client",
+    ]
+    /// Words in an app's name that mark proxy software when its identifier is not listed.
+    static let keywords = ["surge", "clash", "stash", "shadowrocket", "quantumult", "v2ray", "xray", "sing-box", "singbox",
+                           "hiddify", "mihomo", "nekoray", "nekobox", "shadowsocks", "trojan", "loon", "proxyman", "charles"]
+
+    /// Proxy apps among running ones, as (bundle id, name) pairs, by name, without duplicates.
+    static func running(_ apps: [(String?, String?)]) -> [String] {
+        var names: [String] = []
+        for (bundle, name) in apps {
+            let id = bundle?.lowercased() ?? ""
+            if id.hasPrefix("dev.sluice") { continue }
+            let lower = name?.lowercased() ?? ""
+            guard bundles.contains(id) || keywords.contains(where: { lower.contains($0) }) else { continue }
+            let shown = (name?.isEmpty == false ? name : bundle) ?? ""
+            if !shown.isEmpty, !names.contains(shown) { names.append(shown) }
+        }
+        return names
+    }
+
+    /// Connected VPN and packet-tunnel services from `scutil --nc list`, by their display names
+    /// (Sluice's own tunnel excluded).
+    static func connectedTunnels(_ list: String) -> [String] {
+        list.split(separator: "\n").compactMap { line -> String? in
+            guard line.contains("(Connected)") else { return nil }
+            guard let open = line.firstIndex(of: "\""), let close = line[line.index(after: open)...].firstIndex(of: "\"") else { return nil }
+            let name = String(line[line.index(after: open)..<close])
+            if name.isEmpty || line.lowercased().contains("dev.sluice") || name.lowercased().hasPrefix("sluice") { return nil }
+            return name
+        }
+    }
+
+    static func scutilList() -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/scutil")
+        process.arguments = ["--nc", "list"]
+        let pipe = Pipe()
+        process.standardOutput = pipe; process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return "" }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+
+/// Which request the dashboard should select: its recent-request id, and the host to search
+/// for if that record has already rolled out of the list.
+struct DashboardFocus: Equatable {
+    let requestID: Int?
+    let host: String
+    var rowID: String? { requestID.map { "recent:\($0)" } }
 }

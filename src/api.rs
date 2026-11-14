@@ -32,7 +32,9 @@
 //!   POST /v1/guard/exits?policy=<name>      the exit IP of every node a group (or one node) leads to
 //!
 //! `/v1/guard` is `{"strict","recheck","real":[this machine's public addresses],"guards":[{name,
-//! apps,domains,policy,expect,probe,udp,blocked,nodes:[{node,state,allowed,ips,checked_ms,error}]}]}`;
+//! mode,apps,domains,policy,expect,probe,udp,blocked,recent:[{time_ms,target,node,ips,reason,process,
+//! process_path,pid,network,request_id}],nodes:[{node,state,allowed,ips,checked_ms,error}]}]}`;
+//! `request_id` is the refused request's `/v1/requests` id (null until it is logged);
 //! `state` is `verified`, `mismatch`, `unstable`, `leak`, `failed` or null (not checked yet) and
 //! `allowed` is whether guarded traffic may use the node now. `/v1/events` also sends `guard`
 //! (`guard`, `node`, `state`) whenever a node's result changes.

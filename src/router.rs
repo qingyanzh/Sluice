@@ -1032,6 +1032,7 @@ impl Router {
             timing: d.timing.clone(),
             notes: d.notes.clone(),
         });
+        if let (Some(index), "REJECT") = (d.guard, d.outbound.as_str()) { self.guard.link_block(index, &target.to_string(), d.record); }
     }
 
     /// Where `outbound` sends a connection to `target`: the node's server, or the target
@@ -1899,6 +1900,10 @@ mod guard_tests {
         let block = &status["guards"][0]["recent"][0];
         assert_eq!((block["target"].as_str(), block["node"].as_str(), block["ips"][0].as_str()), (Some("api.chatgpt.com:443"), Some("Bad"), Some("203.0.113.200")),
                    "the card shows what was refused, through which node and its exit");
+        let logged = router.decide_logged(&chatgpt(), &ConnInfo::default()).await.unwrap();
+        let status: serde_json::Value = serde_json::from_str(&router.guard().status_json(&|p| router.guard_policy_nodes(p))).unwrap();
+        assert_eq!(status["guards"][0]["recent"][0]["request_id"].as_u64(), Some(logged.record), "a block links to its request record");
+        assert!(status["guards"][0]["recent"][1]["request_id"].is_null(), "an unlogged decision has no record");
         router.select("AI", "DIRECT").unwrap();
         let d = router.decide(&chatgpt()).await.unwrap();
         assert_eq!(d.outbound, "REJECT");

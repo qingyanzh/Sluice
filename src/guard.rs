@@ -250,6 +250,8 @@ pub struct Block {
     pub pid: Option<i32>,
     /// TCP, UDP, HTTP, HTTPS or QUIC.
     pub network: &'static str,
+    /// The recent-request record of the refused connection (`/v1/requests` id), once logged.
+    pub request: Option<u64>,
 }
 
 const RECENT_BLOCKS: usize = 40;
@@ -362,7 +364,14 @@ impl Guard {
         if queue.len() == RECENT_BLOCKS { queue.pop_front(); }
         queue.push_back(Block { time_ms: crate::live::now_ms(), target: target.to_string(), node: node.map(String::from), ips, reason: reason.to_string(),
                                 process: owner.map(|o| o.name.clone()), process_path: owner.and_then(|o| o.path.clone()),
-                                pid: owner.map(|o| o.pid).filter(|p| *p > 0), network });
+                                pid: owner.map(|o| o.pid).filter(|p| *p > 0), network, request: None });
+    }
+
+    /// Ties the newest unlinked block for `target` to the request record it was logged as.
+    pub fn link_block(&self, index: usize, target: &str, request: u64) {
+        let mut recent = self.recent.lock().unwrap();
+        let Some(queue) = recent.get_mut(index) else { return };
+        if let Some(block) = queue.iter_mut().rev().find(|b| b.request.is_none() && b.target == target) { block.request = Some(request); }
     }
 
     /// Forgets every result, after a network change: exits and the real address may differ now.
@@ -513,11 +522,11 @@ impl Guard {
                     exit.and_then(|e| e.error.as_deref()).map_or("null".into(), json_str))
             }).collect();
             let recent: Vec<String> = self.recent.lock().unwrap().get(index).map(|q| q.iter().rev().map(|b| format!(
-                "{{\"time_ms\":{},\"target\":{},\"node\":{},\"ips\":[{}],\"reason\":{},\"process\":{},\"process_path\":{},\"pid\":{},\"network\":\"{}\"}}",
+                "{{\"time_ms\":{},\"target\":{},\"node\":{},\"ips\":[{}],\"reason\":{},\"process\":{},\"process_path\":{},\"pid\":{},\"network\":\"{}\",\"request_id\":{}}}",
                 b.time_ms, json_str(&b.target), b.node.as_deref().map_or("null".into(), json_str),
                 b.ips.iter().map(|ip| json_str(&ip.to_string())).collect::<Vec<_>>().join(","), json_str(&b.reason),
                 b.process.as_deref().map_or("null".into(), json_str), b.process_path.as_deref().map_or("null".into(), json_str),
-                b.pid.map_or("null".into(), |p| p.to_string()), b.network)).collect()).unwrap_or_default();
+                b.pid.map_or("null".into(), |p| p.to_string()), b.network, b.request.map_or("null".into(), |r| r.to_string()))).collect()).unwrap_or_default();
             format!("{{\"name\":{},\"mode\":\"{}\",\"recent\":[{}],\"apps\":[{}],\"domains\":[{}],\"policy\":{},\"expect\":[{}],\"probe\":{},\"udp\":{},\"blocked\":{},\"nodes\":[{}]}}",
                 json_str(&d.name), if d.route { "route" } else { "watch" }, recent.join(","),
                 d.apps.iter().map(|a| json_str(a)).collect::<Vec<_>>().join(","),

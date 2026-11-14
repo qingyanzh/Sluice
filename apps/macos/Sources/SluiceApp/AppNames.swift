@@ -16,10 +16,15 @@ enum AppNames {
     /// The client key for Sluice's own requests (subscriptions, rule sets, probes).
     static let internalClient = "\u{2063}sluice-internal"
 
+    /// The client key prefix for requests from another device on the network (no local process).
+    static let devicePrefix = "\u{2063}device:"
+
     /// The process key a connection is listed under, remembering its path for icons and names.
-    static func client(name: String?, path: String?, ownRequest: Bool) -> String? {
+    /// A request with no local process that came from another device is listed under that device.
+    static func client(name: String?, path: String?, ownRequest: Bool, src: String? = nil) -> String? {
         if ownRequest && (name ?? "").isEmpty { return internalClient }
         let name = (name?.isEmpty == false ? name : path.flatMap { $0.split(separator: "/").last.map(String.init) })
+        if name == nil, let device = remoteDevice(src) { return devicePrefix + device }
         if let name, let path, !path.isEmpty {
             lock.lock()
             if paths[name] != path { paths[name] = path; cache[name] = nil; icons[name] = nil }
@@ -30,12 +35,59 @@ enum AppNames {
 
     static func isInternal(_ process: String?) -> Bool { process == internalClient }
 
+    /// The device address behind a client key from [`client`], if it is one.
+    static func device(_ process: String?) -> String? {
+        guard let process, process.hasPrefix(devicePrefix) else { return nil }
+        return String(process.dropFirst(devicePrefix.count))
+    }
+
+    /// The IP of a client socket address that belongs to another device: not loopback, not the
+    /// enhanced-mode tunnel (fake-IP range), and not one of this Mac's own addresses.
+    static func remoteDevice(_ src: String?) -> String? {
+        guard var host = src, !host.isEmpty else { return nil }
+        if host.hasPrefix("[") { host = String(host.dropFirst().prefix { $0 != "]" }) }
+        else if host.filter({ $0 == ":" }).count == 1, let colon = host.lastIndex(of: ":") { host = String(host[..<colon]) }
+        if host.hasPrefix("::ffff:") { host = String(host.dropFirst(7)) }
+        if host == "::1" || host.hasPrefix("127.") || host == "localhost" || host.hasPrefix("fe80:") { return nil }
+        let parts = host.split(separator: ".").compactMap { Int($0) }
+        if parts.count == 4, parts[0] == 198, parts[1] == 18 || parts[1] == 19 { return nil }
+        if localAddresses().contains(host) { return nil }
+        return host
+    }
+
+    nonisolated(unsafe) private static var ownAddresses: (Date, Set<String>) = (.distantPast, [])
+
+    private static func localAddresses() -> Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        if ownAddresses.0.timeIntervalSinceNow > -30 { return ownAddresses.1 }
+        var found = Set<String>()
+        var list: UnsafeMutablePointer<ifaddrs>?
+        if getifaddrs(&list) == 0, let first = list {
+            var item: UnsafeMutablePointer<ifaddrs>? = first
+            while let entry = item {
+                if let addr = entry.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) || addr.pointee.sa_family == UInt8(AF_INET6) {
+                    var name = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                    let length = socklen_t(addr.pointee.sa_family == UInt8(AF_INET) ? MemoryLayout<sockaddr_in>.size : MemoryLayout<sockaddr_in6>.size)
+                    if getnameinfo(addr, length, &name, socklen_t(name.count), nil, 0, NI_NUMERICHOST) == 0 {
+                        let text = String(cString: name)
+                        found.insert(String(text.split(separator: "%").first ?? Substring(text)))
+                    }
+                }
+                item = entry.pointee.ifa_next
+            }
+            freeifaddrs(first)
+        }
+        ownAddresses = (Date(), found)
+        return found
+    }
+
     static func icon(_ process: String?) -> NSImage {
         let key = process ?? ""
         lock.lock(); defer { lock.unlock() }
         if let hit = icons[key] { return hit }
         let icon: NSImage
         if key == internalClient { icon = NSApp.applicationIconImage }
+        else if key.hasPrefix(devicePrefix) { icon = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)! }
         else if let path = paths[key] {
             // The outermost app bundle on the path, or the executable itself for tools.
             let url = URL(fileURLWithPath: path)
@@ -52,6 +104,7 @@ enum AppNames {
     static func display(_ process: String?) -> String {
         guard let process, !process.isEmpty else { return L("未识别应用") }
         if process == internalClient { return L("Sluice 内部") }
+        if let device = device(process) { return L("设备 \(device)") }
         lock.lock(); defer { lock.unlock() }
         if let hit = cache[process] { return hit }
         let name = resolve(process) ?? process
