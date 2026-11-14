@@ -171,7 +171,6 @@ struct AppPicker: View {
                 }
                 .padding(.horizontal, 20).padding(.vertical, 12)
             }
-            .scrollEdgeFade()
             HStack(spacing: 10) {
                 Button {
                     if let app = EgressGuardView.pickApp() { multiple ? toggle(app) : done([app]) }
@@ -187,7 +186,7 @@ struct AppPicker: View {
             .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 14)
         }
         .frame(width: 420, height: 560)
-        .background(DS.sheet)
+        .background(DS.sheet).sharpScrollEdges()
         .task {
             running = GuardableApp.running()
             installed = await GuardableApp.installed()

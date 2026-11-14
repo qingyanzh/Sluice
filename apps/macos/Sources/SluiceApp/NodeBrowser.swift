@@ -139,7 +139,7 @@ struct NodesView: View {
             if let loadError = loadError ?? core.catalogError {
                 ErrorText(raw: loadError).alertCard(tone: DS.fail).padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
             }
-            ScrollView {
+            ScrollView(.vertical) {
                 // One card per source: nodes added by hand first, then each subscription.
                 LazyVStack(alignment: .leading, spacing: DS.sectionGap) {
                     ForEach(nodeSections(visible), id: \.title) { section in
@@ -164,7 +164,7 @@ struct NodesView: View {
                 .animation(DS.spring, value: visible.count)
                 .padding(.horizontal, DS.gutter)
                 .pageScrollContent()
-            }.fadeScrollTop()
+            }
             .overlay {
                 if !loaded && loadError == nil {
                     ProgressView("正在加载节点…").font(DS.small)

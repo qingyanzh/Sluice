@@ -60,6 +60,7 @@ struct DashboardView: View {
         // The title bar draws no band of its own: the page colour runs up behind it, as in the
         // main window, so the top of the window is one surface.
         .hidingSystemToolbarTitle()
+        .sharpScrollEdges()
         .preferredColorScheme(appearance.scheme)
         .frame(minWidth: 960, minHeight: 560)
         .background(WindowVisibilityObserver { core.setWindowVisible($0, source: "dashboard") })

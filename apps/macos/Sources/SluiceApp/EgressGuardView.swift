@@ -13,7 +13,6 @@ struct EgressGuardPage: View {
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
         }
-        .fadeScrollTop()
         .paneHeader {
             PaneHeader(title: Pane.egressGuard.title, subtitle: Pane.egressGuard.subtitle) { DesktopCardToggle(kind: .guardStatus) }
         }
@@ -627,10 +626,9 @@ struct EgressGuardEditor: View {
                 }
                 .padding(.horizontal, DS.sheetInset).padding(.vertical, 14)
             }
-            .scrollEdgeFade()
             footer
         }
-        .frame(width: 620, height: 740)
+        .frame(width: 620, height: 740).sharpScrollEdges()
         .background(DS.sheet)
     }
 

@@ -65,7 +65,7 @@ struct RuleView: View {
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
-            }.fadeScrollTop()
+            }
         }
         .paneHeader {
             PaneHeader(title: "规则", subtitle: Pane.rule.subtitle) {

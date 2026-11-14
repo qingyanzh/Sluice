@@ -20,11 +20,11 @@ final class NodesLayoutTests: XCTestCase {
         let view = NodesView(intent: .constant(nil)).environmentObject(core).foregroundStyle(DS.ink).background(DS.page)
         for width in [900 - DS.sidebarWidth, 1000] {
             // Offered exactly this width, the page must not come back wider.
-            let renderer = ImageRenderer(content: view.frame(height: 560))
-            renderer.proposedSize = ProposedViewSize(width: width, height: 560)
-            let image = try XCTUnwrap(renderer.cgImage)
-            XCTAssertLessThanOrEqual(CGFloat(image.width), width, "the page must fit \(width) pt")
-            if let folder = ProcessInfo.processInfo.environment["SLUICE_ACTION_SNAPSHOTS"] {
+            // SwiftUI's own layout at the offered width: what the window would give it.
+            let measured = NSHostingController(rootView: view.frame(height: 560)).sizeThatFits(in: CGSize(width: width, height: 560))
+            XCTAssertLessThanOrEqual(measured.width, width, "the page must fit \(width) pt")
+            let renderer = ImageRenderer(content: view.frame(width: width, height: 560))
+            if let folder = ProcessInfo.processInfo.environment["SLUICE_ACTION_SNAPSHOTS"], let image = renderer.cgImage {
                 try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
                     .write(to: URL(fileURLWithPath: folder).appendingPathComponent("nodes-\(Int(width)).png"))
             }
@@ -58,10 +58,8 @@ final class NodesLayoutTests: XCTestCase {
         ]
         let width = 900 - DS.sidebarWidth
         for (name, page) in pages {
-            let renderer = ImageRenderer(content: page.environmentObject(core).frame(height: 600))
-            renderer.proposedSize = ProposedViewSize(width: width, height: 600)
-            let image = try XCTUnwrap(renderer.cgImage, name)
-            XCTAssertLessThanOrEqual(CGFloat(image.width), width, "\(name) must fit \(width) pt")
+            let measured = NSHostingController(rootView: page.environmentObject(core).frame(height: 600)).sizeThatFits(in: CGSize(width: width, height: 600))
+            XCTAssertLessThanOrEqual(measured.width, width, "\(name) must fit \(width) pt")
         }
     }
 }

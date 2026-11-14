@@ -132,7 +132,7 @@ struct SubscriptionsView: View {
                 .pageScrollContent()
                 .animation(DS.spring, value: core.subscriptionNotices)
                 .animation(DS.spring, value: sources.count)
-            }.fadeScrollTop()
+            }
             .overlay {
                 if sources.isEmpty {
                     EmptyState(icon: "link.badge.plus", title: "尚未添加订阅", detail: "订阅只导入节点，以及流量和到期信息",

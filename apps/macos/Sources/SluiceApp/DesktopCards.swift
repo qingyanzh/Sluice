@@ -537,7 +537,16 @@ struct GuardDesktopCard: View {
 
 /// One account tool as the card shows it.
 struct AccountSummary {
-    struct Choice: Identifiable { let id: String; let label: String; let enabled: Bool }
+    /// One saved account of the service, as the account list shows it.
+    struct Choice: Identifiable {
+        let id: String
+        let label: String
+        let enabled: Bool
+        var plan: String? = nil
+        var quotas: [SavedAccountQuota] = []
+        /// The account in use now: listed, ticked, not chosen again.
+        var current = false
+    }
     let tool: AccountTool
     let name: String
     let account: String
@@ -604,7 +613,120 @@ private struct CardTag: View {
     }
 }
 
-/// The account in use for ChatGPT and Claude, what is left of its quota, and a switch menu.
+/// The service's account as one row: icon, account and plan. Clicking it lists every saved
+/// account of the service with its quotas; picking one switches to it. No separate switch button.
+private struct AccountRowButton: View {
+    let summary: AccountSummary
+    let compact: Bool
+    @State private var open = false
+    @State private var hovering = false
+
+    var body: some View {
+        Button { open.toggle() } label: {
+            HStack(spacing: compact ? 7 : 10) {
+                summary.tool.icon(size: compact ? 20 : 30)
+                VStack(alignment: .leading, spacing: compact ? 1 : 3) {
+                    Text(verbatim: summary.account).font(compact ? DS.smallStrong : DS.labelStrong).foregroundStyle(DS.ink)
+                        .lineLimit(1).truncationMode(.middle)
+                    HStack(spacing: 6) {
+                        Text(verbatim: summary.name).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                        if !compact, let plan = summary.detail, !plan.isEmpty { CardTag(text: L(plan).capitalized) }
+                        // An informational note stays a quiet tag; a failure replaces the quotas.
+                        if !compact, let status = summary.status, status.tone != DS.fail, !summary.quotas.isEmpty {
+                            CardTag(text: status.tone == DS.ink3 ? L("未运行") : status.text, tone: status.tone == DS.ink3 ? DS.ink3 : status.tone)
+                                .help(status.text)
+                        }
+                    }
+                }
+                Spacer(minLength: 4)
+                if summary.busy { ProgressView().controlSize(.mini) }
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
+            }
+            .padding(.horizontal, compact ? 6 : 8).padding(.vertical, 4)
+            .background(hovering || open ? Color.primary.opacity(0.05) : .clear,
+                        in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // The hover wash reaches past the row without making the card any taller.
+        .padding(.horizontal, compact ? -6 : -8).padding(.vertical, -4)
+        .onHover { hovering = $0 }
+        .help(L("查看全部账号并切换"))
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            AccountList(summary: summary) { open = false }
+        }
+    }
+}
+
+/// Every saved account of one service with what is left of its quotas; the one in use is
+/// ticked. Picking another switches to it (after the same confirmation as elsewhere).
+struct AccountList: View {
+    let summary: AccountSummary
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                summary.tool.icon(size: 18)
+                Text(verbatim: summary.name).font(DS.labelStrong)
+                Text(L("\(summary.choices.count) 个账号")).font(DS.caption).foregroundStyle(DS.ink3)
+                Spacer()
+            }
+            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+            if summary.choices.isEmpty {
+                Text("还没有保存账号").font(DS.small).foregroundStyle(DS.ink3).padding(.horizontal, 16).padding(.vertical, 12)
+            } else {
+                ScrollView {
+                    VStack(spacing: 2) { ForEach(summary.choices) { row($0) } }.padding(.horizontal, 8)
+                }
+                .frame(maxHeight: 360).fixedSize(horizontal: false, vertical: true)
+            }
+            Divider().padding(.top, 6)
+            Button { close(); AppWindows.showPane?(.extensions) } label: {
+                Label("管理账号…", systemImage: "gearshape").font(DS.small).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(DS.ink2)
+        }
+        .frame(width: 340)
+        .background(DS.sheet).sharpScrollEdges()
+    }
+
+    private func row(_ choice: AccountSummary.Choice) -> some View {
+        Button {
+            guard choice.enabled else { return }
+            close(); summary.choose(choice.id)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text(verbatim: choice.label).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                    if let plan = choice.plan, !plan.isEmpty { CardTag(text: L(plan).capitalized) }
+                    Spacer(minLength: 6)
+                    if choice.current {
+                        Label("使用中", systemImage: "checkmark").font(DS.caption.weight(.medium)).foregroundStyle(DS.accent)
+                    } else if choice.enabled {
+                        Text("切换").font(DS.caption.weight(.medium)).foregroundStyle(DS.ink3)
+                    }
+                }
+                if choice.quotas.isEmpty {
+                    Text("没有额度信息").font(DS.caption).foregroundStyle(DS.ink3)
+                } else {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(Array(choice.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaGauge(quota: quota) }
+                    }
+                }
+            }
+            .padding(10)
+            .background(choice.current ? DS.accentWash : .clear, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!choice.enabled && !choice.current)
+        .opacity(choice.enabled || choice.current ? 1 : 0.55)
+    }
+}
+
+/// The account in use for ChatGPT and Claude and what is left of its quota; its row lists the
+/// other accounts to switch to.
 /// Medium: one column each, quotas as single lines. Large: stacked, with bars and resets.
 struct AccountsDesktopCard: View {
     let size: DesktopCardSize
@@ -672,16 +794,7 @@ struct AccountsDesktopCard: View {
 
     private func column(_ summary: AccountSummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                summary.tool.icon(size: 18)
-                Text(verbatim: summary.name).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
-                    .help(subtitle(summary))
-                Spacer(minLength: 2)
-                switchMenu(summary, compact: true)
-            }
-            Text(verbatim: summary.account).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.tail)
-                .help(summary.account)
-                .padding(.top, 6)
+            AccountRowButton(summary: summary, compact: true)
             Spacer(minLength: 6)
             if let status = summary.status, summary.quotas.isEmpty || status.tone == DS.fail {
                 statusLine(summary)
@@ -696,23 +809,7 @@ struct AccountsDesktopCard: View {
 
     private func section(_ summary: AccountSummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                summary.tool.icon(size: 30)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: summary.account).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
-                    HStack(spacing: 6) {
-                        Text(verbatim: summary.name).font(DS.caption).foregroundStyle(DS.ink3)
-                        if let plan = summary.detail, !plan.isEmpty { CardTag(text: L(plan).capitalized) }
-                        // An informational note stays a quiet tag; a failure replaces the quotas.
-                        if let status = summary.status, status.tone != DS.fail, !summary.quotas.isEmpty {
-                            CardTag(text: status.tone == DS.ink3 ? L("未运行") : status.text, tone: status.tone == DS.ink3 ? DS.ink3 : status.tone)
-                                .help(status.text)
-                        }
-                    }
-                }
-                Spacer(minLength: 6)
-                switchMenu(summary, compact: false)
-            }
+            AccountRowButton(summary: summary, compact: false)
             Spacer(minLength: 8)
             if let status = summary.status, summary.quotas.isEmpty || status.tone == DS.fail {
                 statusLine(summary)
@@ -741,34 +838,6 @@ struct AccountsDesktopCard: View {
         }
     }
 
-    private func enabled(_ summary: AccountSummary) -> Bool { !summary.busy && summary.choices.contains(where: \.enabled) }
-
-    /// The service's switch: accent-tinted, an icon in a column, words in a section.
-    private func switchMenu(_ summary: AccountSummary, compact: Bool) -> some View {
-        Menu { menuItems(summary) } label: {
-            if compact {
-                Image(systemName: "arrow.left.arrow.right").font(.system(size: 10, weight: .bold))
-                    .accessibilityLabel(summary.switchTitle)
-            } else {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.left.arrow.right").font(.system(size: 10, weight: .bold))
-                    Text(verbatim: summary.switchTitle)
-                }
-            }
-        }
-        .tintedMenu()
-        .disabled(!enabled(summary))
-        .help(summary.switchTitle)
-    }
-
-    @ViewBuilder private func menuItems(_ summary: AccountSummary) -> some View {
-        ForEach(summary.choices) { choice in
-            Button(choice.label) { summary.choose(choice.id) }.disabled(!choice.enabled)
-        }
-        if !summary.choices.isEmpty { Divider() }
-        Button("管理账号…") { AppWindows.showPane?(.extensions) }
-    }
-
     // MARK: ChatGPT
 
     private var codexSummary: AccountSummary {
@@ -783,9 +852,11 @@ struct AccountsDesktopCard: View {
             account: current?.label ?? L(snapshot == nil ? "读取中…" : "当前账号未保存"),
             detail: current?.plan, quotas: current.map(codexQuotas) ?? [], status: status, busy: codex.busy,
             switchTitle: L("切换"),
-            choices: others.map { account in
+            choices: (snapshot?.accounts ?? []).map { account in
                 .init(id: account.id, label: account.label,
-                      enabled: snapshot.map { CodexAccountSwitching.canSwitch(to: account.id, in: $0) } ?? false)
+                      enabled: account.id != snapshot?.currentID && !codex.busy
+                        && (snapshot.map { CodexAccountSwitching.canSwitch(to: account.id, in: $0) } ?? false),
+                      plan: account.plan, quotas: codexQuotas(account), current: account.id == snapshot?.currentID)
             },
             choose: { id in if let account = others.first(where: { $0.id == id }) { switchCodex(to: account) } })
     }
@@ -842,7 +913,10 @@ struct AccountsDesktopCard: View {
             account: shown.map(label) ?? L(keys.isEmpty ? "还没有保存账号" : "Claude 未运行"),
             detail: shown.flatMap { usage[$0]?.plan }, quotas: shown.map(quotas) ?? [], status: status, busy: busy,
             switchTitle: L(claudeCurrent == nil ? "打开" : "切换"),
-            choices: keys.filter { $0 != claudeCurrent }.map { .init(id: $0, label: label($0), enabled: true) },
+            choices: keys.map { key in
+                .init(id: key, label: label(key), enabled: key != claudeCurrent && !busy,
+                      plan: usage[key]?.plan, quotas: quotas(key), current: key == claudeCurrent)
+            },
             choose: { key in switchClaude(to: key, label: label(key)) })
     }
 

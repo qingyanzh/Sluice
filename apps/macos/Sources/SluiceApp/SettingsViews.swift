@@ -82,7 +82,7 @@ struct OverviewView: View {
                 .scrollTargetLayout()
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
-            }.fadeScrollTop()
+            }
             .scrollPosition(id: $section, anchor: .top)
             // The last groups are too short to reach the top; at the bottom the jump bar marks
             // the last one instead of staying on whatever group is still above.

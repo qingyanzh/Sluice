@@ -348,6 +348,7 @@ struct MainView: View {
             .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
         }
         .overlay { if paletteShown { CommandPalette(shown: $paletteShown, pane: $pane) } }
+        .sharpScrollEdges()
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
         .hidingSystemToolbarTitle()
         .preferredColorScheme(appearance.scheme)

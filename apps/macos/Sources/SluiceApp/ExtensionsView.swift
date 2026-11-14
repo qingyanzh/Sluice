@@ -53,7 +53,6 @@ struct ExtensionsView: View {
 
     var body: some View {
         ScrollView { content }
-        .fadeScrollTop()
         .paneHeader {
             // One row: which tool on the left, the desktop card on the right.
             PaneHeader(title: Pane.extensions.title, subtitle: Pane.extensions.subtitle) {
