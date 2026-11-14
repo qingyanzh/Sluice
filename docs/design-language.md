@@ -115,9 +115,10 @@ controls may fade, while enabled supporting text should remain legible.
 
 ## Colour and surfaces
 
-- Everything in light mode is one neutral grey family (equal red, green and blue, so nothing
-  turns yellow or blue): the page (`#ECECEC`), cards one small step above it (`#F3F3F3`),
-  sheets between them (`#EEEEEE`) and wells under them (`#E9E9E9`). Cards are never white
+- Everything in light mode is one grey family with the faintest cool lean (blue two or
+  three steps above red, so it never reads yellow and never reads blue): the page
+  (`#EBECEE`), cards one small step above it (`#F2F3F5`), sheets between them (`#EDEEF0`)
+  and wells under them (`#E8E9EB`). Cards are never white
   or bright; graphite (`#131313`) and lifted cards (`#1D1D1D`) in dark mode. The page has no
   hue of its own, so it sits beside the system sidebar without a seam. Never pure white,
   and never a blue or violet cast: the page is lit by one broad, colourless warm light from
