@@ -16,15 +16,29 @@ enum AppNames {
     /// The client key for Sluice's own requests (subscriptions, rule sets, probes).
     static let internalClient = "\u{2063}sluice-internal"
 
+    /// The client key for requests from a process on this Mac that the core may not see
+    /// (another user's, usually a system service) while it runs as the user.
+    static let systemClient = "\u{2063}sluice-system"
+
+    /// Why a client is named as it is, for its tooltip; nil when its path says it.
+    static func explanation(_ process: String?) -> String? {
+        if process == systemClient {
+            return L("以其他用户身份运行的进程，多为系统服务（如推送、iCloud）。只开系统代理时内核以当前用户运行，macOS 不让它看到这些进程；开启增强模式后可以识别")
+        }
+        if device(process) != nil { return L("局域网中的其他设备经 Sluice 上网") }
+        return nil
+    }
+
     /// The client key prefix for requests from another device on the network (no local process).
     static let devicePrefix = "\u{2063}device:"
 
     /// The process key a connection is listed under, remembering its path for icons and names.
     /// A request with no local process that came from another device is listed under that device.
-    static func client(name: String?, path: String?, ownRequest: Bool, src: String? = nil) -> String? {
+    static func client(name: String?, path: String?, ownRequest: Bool, src: String? = nil, hidden: Bool = false) -> String? {
         if ownRequest && (name ?? "").isEmpty { return internalClient }
         let name = (name?.isEmpty == false ? name : path.flatMap { $0.split(separator: "/").last.map(String.init) })
         if name == nil, let device = remoteDevice(src) { return devicePrefix + device }
+        if name == nil, hidden { return systemClient }
         if let name, let path, !path.isEmpty {
             lock.lock()
             if paths[name] != path { paths[name] = path; cache[name] = nil; icons[name] = nil }
@@ -88,6 +102,7 @@ enum AppNames {
         let icon: NSImage
         if key == internalClient { icon = NSApp.applicationIconImage }
         else if key.hasPrefix(devicePrefix) { icon = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)! }
+        else if key == systemClient { icon = NSImage(systemSymbolName: "gearshape.2", accessibilityDescription: nil)! }
         else if let path = paths[key] {
             // The outermost app bundle on the path, or the executable itself for tools.
             let url = URL(fileURLWithPath: path)
@@ -105,6 +120,7 @@ enum AppNames {
         guard let process, !process.isEmpty else { return L("未识别应用") }
         if process == internalClient { return L("Sluice 内部") }
         if let device = device(process) { return L("设备 \(device)") }
+        if process == systemClient { return L("系统进程") }
         lock.lock(); defer { lock.unlock() }
         if let hit = cache[process] { return hit }
         let name = resolve(process) ?? process
@@ -128,6 +144,14 @@ enum AppNames {
         }
         guard let app = application(for: process), let url = app.bundleURL, let bundle = Bundle(url: url) else { return nil }
         return name(of: bundle, fallback: app.localizedName ?? process)
+    }
+
+    /// The name people know an app bundle by (Chinese for apps made for Chinese users, in the
+    /// Chinese interface), as everywhere else in Sluice.
+    static func appName(at url: URL) -> String {
+        let fallback = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        guard let bundle = Bundle(url: url) else { return fallback }
+        return name(of: bundle, fallback: fallback)
     }
 
     private static func name(of bundle: Bundle, fallback process: String) -> String {

@@ -131,7 +131,7 @@ struct Connection: Decodable, Identifiable, Equatable {
     var notes: [ConnectionNote] = []
 
     enum CodingKeys: String, CodingKey {
-        case id, network, target, src, policy, rule, outbound, process, up, down, url, http, pid, remote, country, asn, notes, ownRequest = "internal"
+        case id, network, target, src, policy, rule, outbound, process, up, down, url, http, pid, remote, country, asn, notes, ownRequest = "internal", hiddenOwner = "hidden_owner"
         case endMs = "end_ms", processPath = "process_path", peakUp = "peak_up", peakDown = "peak_down", ruleMs = "rule_ms", connectMs = "connect_ms"
         case timeMs = "time_ms"
     }
@@ -172,7 +172,8 @@ extension Connection {
         outbound = try fields.decode(String.self, forKey: .outbound)
         processPath = try fields.decodeIfPresent(String.self, forKey: .processPath)
         let ownRequest = try fields.decodeIfPresent(Bool.self, forKey: .ownRequest) ?? false
-        process = AppNames.client(name: try fields.decodeIfPresent(String.self, forKey: .process), path: processPath, ownRequest: ownRequest, src: src)
+        process = AppNames.client(name: try fields.decodeIfPresent(String.self, forKey: .process), path: processPath, ownRequest: ownRequest, src: src,
+                                  hidden: try fields.decodeIfPresent(Bool.self, forKey: .hiddenOwner) ?? false)
         pid = try fields.decodeIfPresent(Int.self, forKey: .pid)
         endMs = try fields.decodeIfPresent(Int64.self, forKey: .endMs)
         remote = try fields.decodeIfPresent(String.self, forKey: .remote)

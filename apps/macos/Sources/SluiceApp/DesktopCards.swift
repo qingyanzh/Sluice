@@ -272,6 +272,8 @@ private struct DesktopCardRoot: View {
         .frame(width: size.content.width, height: size.content.height, alignment: .topLeading)
         .padding(DesktopCardSize.padding)
         .background(WindowDragArea())
+        // Washes inside the card reach its edges and stop there.
+        .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
         .glass()
         // Room for the card's shadow inside the transparent panel.
         .padding(DesktopCardSize.margin)
@@ -358,8 +360,18 @@ struct GuardDesktopCard: View {
             } else {
                 Text(overall.subline).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1).padding(.top, -6)
                 rows(settings.entries)
-                refusals
                 Spacer(minLength: 0)
+                refusals
+            }
+        }
+        // The state's colour washes the top of the card: green while protecting, amber or red
+        // when something needs a look; nothing while off.
+        .background(alignment: .top) {
+            if overall.tone != DS.ink3 {
+                LinearGradient(colors: [overall.tone.opacity(0.14), overall.tone.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: size == .medium ? 110 : 150)
+                    .padding(.horizontal, -DesktopCardSize.padding).padding(.top, -DesktopCardSize.padding)
+                    .allowsHitTesting(false)
             }
         }
         .task(id: core.state) {
@@ -376,7 +388,7 @@ struct GuardDesktopCard: View {
     private func header(_ overall: EgressGuardPresentation.Overall, settings: EgressGuardSettings) -> some View {
         HStack(alignment: .center, spacing: 12) {
             StateOrb(symbol: overall.icon, tone: overall.tone, pulsing: overall.protecting, size: size == .medium ? 32 : 42)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text("出口守护").font(DS.caption).foregroundStyle(DS.ink3)
                 Text(L(overall.title)).font(DS.heading).lineLimit(1)
                     .contentTransition(.opacity).animation(DS.spring, value: overall.title)
@@ -384,7 +396,8 @@ struct GuardDesktopCard: View {
             Spacer(minLength: 8)
             if !settings.entries.isEmpty {
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text("\(blocked)").font(DS.heading.monospacedDigit()).foregroundStyle(blocked > 0 ? DS.ink : DS.ink3)
+                    Text("\(blocked)").font(.system(size: size == .medium ? 18 : 24, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(blocked > 0 ? DS.ink : DS.ink3)
                         .contentTransition(.numericText()).animation(DS.spring, value: blocked)
                     Text("次拦截").font(DS.caption).foregroundStyle(DS.ink3)
                 }
@@ -502,31 +515,56 @@ struct AccountSummary {
     let choose: (String) -> Void
 }
 
-/// One quota on one line: a short name, the bar, what is left.
-private struct QuotaLine: View {
+/// One quota as a figure: its short name, what is left in the quota's own colour, a bar, and
+/// (large cards) when it resets.
+private struct QuotaGauge: View {
     let quota: SavedAccountQuota
+    var large = false
     var body: some View {
-        HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: large ? 5 : 4) {
             Text(verbatim: quota.title.replacingOccurrences(of: L("额度"), with: "", options: .caseInsensitive).trimmingCharacters(in: .whitespaces))
                 .font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
-                .frame(width: 40, alignment: .leading)
+            HStack(alignment: .firstTextBaseline, spacing: 1) {
+                Text(quota.remaining.map { String(format: "%.0f", $0) } ?? "—")
+                    .font(.system(size: large ? 24 : 18, weight: .semibold, design: .rounded).monospacedDigit())
+                    .contentTransition(.numericText())
+                if quota.remaining != nil { Text(verbatim: "%").font(.system(size: large ? 13 : 11, weight: .semibold, design: .rounded)) }
+            }
+            .foregroundStyle(quota.remaining == nil ? DS.ink3 : quota.tint)
+            .animation(DS.spring, value: quota.remaining)
             GeometryReader { geometry in
                 Capsule().fill(DS.wellStrong)
                     .overlay(alignment: .leading) {
                         if let remaining = quota.remaining {
-                            Capsule().fill(quota.tint).frame(width: geometry.size.width * min(100, max(0, remaining)) / 100)
+                            Capsule().fill(LinearGradient(colors: [quota.tint.opacity(0.75), quota.tint], startPoint: .leading, endPoint: .trailing))
+                                .frame(width: max(4, geometry.size.width * min(100, max(0, remaining)) / 100))
                         }
                     }
             }
-            .frame(height: 5)
-            Text(quota.remaining.map { String(format: "%.0f%%", $0) } ?? "—")
-                .font(DS.caption.monospacedDigit()).foregroundStyle(quota.remaining == nil ? DS.ink3 : DS.ink2)
-                .frame(width: 34, alignment: .trailing)
+            .frame(height: large ? 6 : 4)
+            if large {
+                TimelineView(.everyMinute) { context in
+                    Text(quota.resetText(at: context.date) ?? " ").font(DS.caption).monospacedDigit().foregroundStyle(DS.ink3).lineLimit(1)
+                }
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .help(quota.resetText(at: Date()) ?? quota.title)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(quota.title)
         .accessibilityValue(quota.remaining.map { String(format: L("剩余 %.0f%%"), $0) } ?? L("未获取"))
+    }
+}
+
+/// A small label in a capsule: the plan (accent) or a quiet note such as "未运行".
+private struct CardTag: View {
+    let text: String
+    var tone: Color = DS.accent
+    var body: some View {
+        Text(verbatim: text).font(.system(size: 10, weight: .semibold)).foregroundStyle(tone)
+            .padding(.horizontal, 6).frame(height: 16)
+            .background(tone.opacity(0.12), in: Capsule())
+            .lineLimit(1).fixedSize()
     }
 }
 
@@ -563,12 +601,9 @@ struct AccountsDesktopCard: View {
                     }
                 }
             } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(summaries.enumerated()), id: \.offset) { index, summary in
-                        if index > 0 { Divider().opacity(0.4) }
-                        section(summary)
-                    }
-                    Spacer(minLength: 0)
+                // Each service in its own panel; the panels share the height evenly.
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(summaries.enumerated()), id: \.offset) { _, summary in section(summary) }
                 }
             }
         }
@@ -602,21 +637,21 @@ struct AccountsDesktopCard: View {
     private func column(_ summary: AccountSummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                summary.tool.icon(size: 16)
+                summary.tool.icon(size: 18)
                 Text(verbatim: summary.name).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
                     .help(subtitle(summary))
                 Spacer(minLength: 2)
-                switchButton(summary)
+                switchMenu(summary, compact: true)
             }
             Text(verbatim: summary.account).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.tail)
                 .help(summary.account)
                 .padding(.top, 6)
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
             if let status = summary.status, summary.quotas.isEmpty || status.tone == DS.fail {
                 statusLine(summary)
             } else {
-                VStack(spacing: 7) {
-                    ForEach(Array(summary.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaLine(quota: quota) }
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(Array(summary.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaGauge(quota: quota) }
                 }
             }
         }
@@ -624,22 +659,36 @@ struct AccountsDesktopCard: View {
     }
 
     private func section(_ summary: AccountSummary) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                summary.tool.icon(size: 28)
-                VStack(alignment: .leading, spacing: 2) {
+                summary.tool.icon(size: 30)
+                VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: summary.account).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
-                    Text(verbatim: subtitle(summary)).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(verbatim: summary.name).font(DS.caption).foregroundStyle(DS.ink3)
+                        if let plan = summary.detail, !plan.isEmpty { CardTag(text: L(plan).capitalized) }
+                        // An informational note stays a quiet tag; a failure replaces the quotas.
+                        if let status = summary.status, status.tone != DS.fail, !summary.quotas.isEmpty {
+                            CardTag(text: status.tone == DS.ink3 ? L("未运行") : status.text, tone: status.tone == DS.ink3 ? DS.ink3 : status.tone)
+                                .help(status.text)
+                        }
+                    }
                 }
                 Spacer(minLength: 6)
-                switchMenu(summary)
+                switchMenu(summary, compact: false)
             }
-            // Resets are in each bar's tooltip; the card keeps to what is left.
-            ForEach(Array(summary.quotas.enumerated()), id: \.offset) { _, quota in
-                SavedAccountQuotaRow(quota: quota, compact: true).help(quota.resetText(at: Date()) ?? "")
+            Spacer(minLength: 8)
+            if let status = summary.status, summary.quotas.isEmpty || status.tone == DS.fail {
+                statusLine(summary)
+            } else {
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(Array(summary.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaGauge(quota: quota, large: true) }
+                }
             }
-            statusLine(summary)
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(DS.well.opacity(0.7), in: RoundedRectangle(cornerRadius: DS.controlRadius + 2, style: .continuous))
     }
 
     private func subtitle(_ summary: AccountSummary) -> String {
@@ -658,29 +707,22 @@ struct AccountsDesktopCard: View {
 
     private func enabled(_ summary: AccountSummary) -> Bool { !summary.busy && summary.choices.contains(where: \.enabled) }
 
-    /// The column's switch: a small round affordance, like a widget's.
-    private func switchButton(_ summary: AccountSummary) -> some View {
+    /// The service's switch: accent-tinted, an icon in a column, words in a section.
+    private func switchMenu(_ summary: AccountSummary, compact: Bool) -> some View {
         Menu { menuItems(summary) } label: {
-            Image(systemName: "arrow.left.arrow.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.ink2)
-                .frame(width: 22, height: 22).background(DS.well, in: Circle())
-                .overlay(Circle().strokeBorder(DS.hairline, lineWidth: 0.5))
-                .contentShape(Circle())
-                .accessibilityLabel(summary.switchTitle)
-        }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .disabled(!enabled(summary)).opacity(enabled(summary) ? 1 : 0.5)
-        .help(summary.switchTitle)
-    }
-
-    private func switchMenu(_ summary: AccountSummary) -> some View {
-        Menu { menuItems(summary) } label: {
-            HStack(spacing: 4) {
-                Text(verbatim: summary.switchTitle)
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(DS.ink3)
+            if compact {
+                Image(systemName: "arrow.left.arrow.right").font(.system(size: 10, weight: .bold))
+                    .accessibilityLabel(summary.switchTitle)
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.left.arrow.right").font(.system(size: 10, weight: .bold))
+                    Text(verbatim: summary.switchTitle)
+                }
             }
         }
-        .glassMenu()
-        .disabled(!enabled(summary)).opacity(enabled(summary) ? 1 : 0.5)
+        .tintedMenu()
+        .disabled(!enabled(summary))
+        .help(summary.switchTitle)
     }
 
     @ViewBuilder private func menuItems(_ summary: AccountSummary) -> some View {

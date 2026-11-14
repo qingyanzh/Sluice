@@ -591,6 +591,18 @@ pub fn rule_name(guard: &str) -> String { format!("GUARD,{guard}") }
 /// The bundle identifier of the outermost `.app` around `path`, or of the outermost `.xpc`
 /// service when there is no app: WebKit's network process (`com.apple.WebKit.Networking`),
 /// which loads web content for Safari and Mail, lives in a framework.
+/// [`bundle_identifier`], remembered per executable path (PROCESS-BUNDLE rules ask per connection).
+pub fn cached_bundle_identifier(path: &str) -> Option<String> {
+    static CACHE: std::sync::OnceLock<Mutex<HashMap<String, Option<String>>>> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(hit) = cache.lock().unwrap().get(path) { return hit.clone(); }
+    let found = bundle_identifier(path);
+    let mut cache = cache.lock().unwrap();
+    if cache.len() > 1024 { cache.clear(); }
+    cache.insert(path.to_string(), found.clone());
+    found
+}
+
 pub fn bundle_identifier(path: &str) -> Option<String> {
     let components: Vec<&str> = path.split('/').collect();
     let end = components.iter().position(|c| c.ends_with(".app"))

@@ -542,6 +542,14 @@ extension View {
         menuStyle(.button).glassButton(prominent: prominent).menuIndicator(.visible).fixedSize()
     }
 
+    /// An accent-tinted action that is not the main one (`TintedCapsuleStyle`).
+    func tintedButton(compact: Bool = true) -> some View { buttonStyle(TintedCapsuleStyle(compact: compact)) }
+
+    /// A pull-down menu in the tinted style.
+    func tintedMenu(compact: Bool = true) -> some View {
+        menuStyle(.button).buttonStyle(TintedCapsuleStyle(compact: compact)).menuIndicator(.hidden).fixedSize()
+    }
+
     /// A glass container for tables, lists and editors, inset by the gutter.
     func glassPanel() -> some View {
         scrollContentBackground(.hidden)

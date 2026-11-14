@@ -22,7 +22,7 @@ struct ActiveConnection: Decodable, Identifiable, Equatable {
     var peakDown: UInt64 = 0
 
     enum CodingKeys: String, CodingKey {
-        case id, network, target, src, rule, policy, chain, outbound, process, up, down, pid, ownRequest = "internal"
+        case id, network, target, src, rule, policy, chain, outbound, process, up, down, pid, ownRequest = "internal", hiddenOwner = "hidden_owner"
         case startMs = "start_ms", rateUp = "rate_up", rateDown = "rate_down", processPath = "process_path", peakUp = "peak_up", peakDown = "peak_down"
     }
 
@@ -40,7 +40,8 @@ struct ActiveConnection: Decodable, Identifiable, Equatable {
         peakDown = try f.decodeIfPresent(UInt64.self, forKey: .peakDown) ?? 0
         processPath = try f.decodeIfPresent(String.self, forKey: .processPath)
         process = AppNames.client(name: try f.decodeIfPresent(String.self, forKey: .process), path: processPath,
-                                  ownRequest: try f.decodeIfPresent(Bool.self, forKey: .ownRequest) ?? false, src: src)
+                                  ownRequest: try f.decodeIfPresent(Bool.self, forKey: .ownRequest) ?? false, src: src,
+                                  hidden: try f.decodeIfPresent(Bool.self, forKey: .hiddenOwner) ?? false)
     }
 
     var policyChain: String { chain.map(subscriptionNodeLabel).joined(separator: " → ") }

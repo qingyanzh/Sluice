@@ -29,7 +29,7 @@ enum Semantic {
             DS.accent
         case "IP-CIDR", "IP-CIDR6", "IP-ASN", "GEOIP", "SRC-IP", "SRC-IP-CIDR", "DEST-PORT", "DST-PORT", "IN-PORT", "SRC-PORT", "PROTOCOL", "SUBNET":
             DS.teal
-        case "PROCESS-NAME", "PROCESS-PATH", "USER-AGENT", "SRC-PROCESS":
+        case "PROCESS-NAME", "PROCESS-BUNDLE", "PROCESS-PATH", "USER-AGENT", "SRC-PROCESS":
             DS.violet
         case "RULE-SET", "GEOSITE", "DOMAIN-SET-REMOTE":
             DS.magenta

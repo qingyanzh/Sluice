@@ -40,10 +40,11 @@
 //! (`guard`, `node`, `state`) whenever a node's result changes.
 //!
 //! `/v1/connections` also includes `up`/`down`, retained after a TCP stream closes, `end_ms`
-//! (null while open), the client's `pid`, `process_path` and `internal` (Sluice's own
-//! request), and `remote` (the node's server, or the target for DIRECT) with its
-//! `country` and `asn` when that is an address. `/v1/connections/active` has `pid`,
-//! `process_path` and `internal` too. Both carry `peak_up`/`peak_down` (highest one-second
+//! (null while open), the client's `pid`, `process_path`, `internal` (Sluice's own
+//! request) and `hidden_owner` (a client on this Mac whose process a core running as the
+//! user cannot see: another user's, usually a system service), and `remote` (the node's
+//! server, or the target for DIRECT) with its `country` and `asn` when that is an address.
+//! `/v1/connections/active` has `pid`, `process_path`, `internal` and `hidden_owner` too. Both carry `peak_up`/`peak_down` (highest one-second
 //! rates, bytes/s); recent ones also `rule_ms`, `connect_ms` and `notes` (`kind` = `rule`,
 //! `connected`, `failed`, `timeout`, `retry` or `rejected`, with `node`, `ms`, `detail`).
 //! `/v1/connections/active` items: `id`, `start_ms` (Unix ms), `network`, `target`, `src`,
@@ -401,8 +402,9 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
                 ("404 Not Found", "{\"error\":\"unknown guard\"}".to_string())
             } else {
                 let mut checks = Vec::new();
-                for (index, def) in defs.iter().enumerate().filter(|(_, d)| name.as_ref().is_none_or(|n| &d.name == n)) {
-                    for node in router.guard_policy_nodes(&def.policy) { checks.push((index, node)); }
+                // Route-mode guards check their fixed exit nodes, others their policy's nodes.
+                for (index, _) in defs.iter().enumerate().filter(|(_, d)| name.as_ref().is_none_or(|n| &d.name == n)) {
+                    for node in router.guard_def_nodes(index) { checks.push((index, node)); }
                 }
                 // Each node is checked over its own connections; a handful at a time.
                 let guard = router.guard();
@@ -748,7 +750,7 @@ fn recent_connections_json() -> String {
         .iter()
         .map(|c| {
             format!(
-                "{{\"id\":{},\"time_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"outbound\":{},\"process\":{},\"url\":{},\"mitm\":{},\"http\":{},\"up\":{},\"down\":{},\"end_ms\":{},\"pid\":{},\"process_path\":{},\"internal\":{},\"remote\":{},\"country\":{},\"asn\":{},\"peak_up\":{},\"peak_down\":{},\"rule_ms\":{},\"connect_ms\":{},\"notes\":[{}]}}",
+                "{{\"id\":{},\"time_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"outbound\":{},\"process\":{},\"url\":{},\"mitm\":{},\"http\":{},\"up\":{},\"down\":{},\"end_ms\":{},\"pid\":{},\"process_path\":{},\"internal\":{},\"hidden_owner\":{},\"remote\":{},\"country\":{},\"asn\":{},\"peak_up\":{},\"peak_down\":{},\"rule_ms\":{},\"connect_ms\":{},\"notes\":[{}]}}",
                 c.id,
                 c.time_ms,
                 c.network,
@@ -767,6 +769,7 @@ fn recent_connections_json() -> String {
                 c.client.pid.map_or("null".to_string(), |p| p.to_string()),
                 json_opt(c.client.path.as_deref()),
                 c.client.internal,
+                c.client.hidden_owner,
                 json_opt(c.remote.address.as_deref()),
                 json_opt(c.remote.country.as_deref()),
                 c.remote.asn.map_or("null".to_string(), |a| a.to_string()),
