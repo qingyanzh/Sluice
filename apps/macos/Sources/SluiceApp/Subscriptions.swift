@@ -547,14 +547,14 @@ struct GuideStrip: View {
     let text: String
     var action: (String, () -> Void)? = nil
     var body: some View {
+        // A hint, not an alert: grey text on the faintest well, no colour and no edge.
         HStack(spacing: 10) {
-            Image(systemName: icon).foregroundStyle(DS.info)
+            Image(systemName: icon).foregroundStyle(DS.ink3)
             Text(text).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if let action { Button(action.0, action: action.1).buttonStyle(.link).font(DS.smallStrong) }
         }
-        .padding(.vertical, 10).padding(.leading, 16).padding(.trailing, 14)
-        // The 提示 level of the one alert style: info tone, no badge.
-        .modifier(AlertSurface(tone: DS.info))
+        .padding(.vertical, 10).padding(.horizontal, 14)
+        .background(DS.ink.opacity(0.035), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
     }
 }

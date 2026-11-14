@@ -289,8 +289,9 @@ struct NodeBrowserRow: View {
             }
             Spacer(minLength: 8)
             // Protocol and latency sit in fixed columns so badges line up down the list.
-            Text(node.kind).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
-                .padding(.horizontal, 8).frame(height: 22).wellSurface(DS.well, in: Capsule())
+            Text(node.kind.uppercased()).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).tracking(0.2)
+                .foregroundStyle(DS.ink3).lineLimit(1)
+                .padding(.horizontal, 7).frame(height: 20).tagWash(nil)
                 .frame(width: 96, alignment: .trailing)
             if !node.isSubscription { LatencyBadge(latency: latency, testing: testing) }
             Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3)

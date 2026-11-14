@@ -132,8 +132,8 @@ enum DS {
     static let off = ink2
     /// L2 inset fills inside a card: one quiet well for tiles and fields, one stronger for
     /// hover and pressed. Solid, so they read the same on every card.
-    static let well = dynamic(light: hex(0xF0F0F0), dark: hex(0x272727))
-    static let wellStrong = dynamic(light: hex(0xE8E8E8), dark: hex(0x303030))
+    static let well = dynamic(light: hex(0xE9E9E6), dark: hex(0x272727))
+    static let wellStrong = dynamic(light: hex(0xE2E2DF), dark: hex(0x303030))
     /// Accent backgrounds: a wash behind guidance and selection, a fill behind icons and chips.
     static let accentWash = accent.opacity(0.07)
     static let accentFill = accent.opacity(0.12)
@@ -142,12 +142,16 @@ enum DS {
 
     /// Colour levels. L0 the window, L1 cards, L2 wells inside cards (`well`), L3 the
     /// system's own controls.
-    static let page = dynamic(light: hex(0xF3F3F3), dark: hex(0x131313))
+    static let page = dynamic(light: hex(0xECECE9), dark: hex(0x131313))
     static let pageDeep = page
-    static let surface = dynamic(light: hex(0xFAFAFA), dark: hex(0x1D1D1D))
+    static let surface = dynamic(light: hex(0xF3F3F0), dark: hex(0x1D1D1D))
+    /// Every other row of a long table: a shade under the card, never a stripe of colour.
+    static let zebra = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.03) : NSColor.black.withAlphaComponent(0.028)
+    })
     /// Sheets and popovers: one small step under the card colour, so cards stand out by
     /// their edge and a soft shadow rather than by a change of colour.
-    static let sheet = dynamic(light: hex(0xF5F5F5), dark: hex(0x181818))
+    static let sheet = dynamic(light: hex(0xEEEEEB), dark: hex(0x181818))
     /// Margin of sheet content, header and footer alike.
     static let sheetInset: CGFloat = 24
     /// The card edge: a hairline, darker on light, lighter on dark.
@@ -157,7 +161,7 @@ enum DS {
     static let rimTop = hairline
     /// The selected sidebar row: the card colour on the page.
     static let selection = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor(srgbRed: 0xFA / 255, green: 0xFA / 255, blue: 0xFA / 255, alpha: 1)
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor(srgbRed: 0xF3 / 255, green: 0xF3 / 255, blue: 0xF0 / 255, alpha: 1)
     })
 
     /// Typography hierarchy: semibold titles, medium emphasis, regular body and
@@ -201,8 +205,9 @@ struct CardSurface: ViewModifier {
             // L1: a card a step lighter than the page, with a faint top-lit sheen so it reads
             // as a raised sheet rather than a flat white box.
             .background {
+                // One step above the page in the same warm grey: no white sheen.
                 shape.fill(DS.surface)
-                    .overlay(shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.035 : 0.5), .clear],
+                    .overlay(shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.035 : 0.05), .clear],
                                                        startPoint: .top, endPoint: .bottom)))
             }
             // Content such as table headers keeps to the card's rounded corners.
@@ -210,20 +215,19 @@ struct CardSurface: ViewModifier {
             .overlay {
                 // Edge: a hairline all round, lit brighter along the top like light on a bevel.
                 shape.strokeBorder(DS.hairline, lineWidth: 0.5)
-                shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.14 : 1), .clear],
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.14 : 0.35), .clear],
                                                   startPoint: .top, endPoint: .center), lineWidth: 0.5)
                 if highlighted {
-                    shape.strokeBorder(LinearGradient(colors: [DS.accent.opacity(0.85), DS.violet.opacity(0.7)],
-                                                      startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.5)
+                    shape.strokeBorder(DS.accent.opacity(0.55), lineWidth: 1)
                 }
             }
             // The card stands out by light, not by colour: a crisp contact shadow under the
             // edge, a mid shadow that grounds it and a wide soft one that lifts it. All three
             // are a warm neutral, so the page keeps its paper tone.
-            .shadow(color: .black.opacity(dark ? 0.40 : 0.07), radius: 0.6, y: 0.5)
-            .shadow(color: (highlighted ? DS.accent : Color(red: 0.17, green: 0.17, blue: 0.17)).opacity(dark ? 0.26 : (highlighted ? 0.16 : 0.07)),
+            .shadow(color: .black.opacity(dark ? 0.40 : 0.06), radius: 0.6, y: 0.5)
+            .shadow(color: Color(red: 0.17, green: 0.17, blue: 0.17).opacity(dark ? 0.26 : 0.055),
                     radius: 5, y: 2)
-            .shadow(color: (highlighted ? DS.accent : Color(red: 0.17, green: 0.17, blue: 0.17)).opacity(dark ? 0.30 : (highlighted ? 0.14 : 0.085)),
+            .shadow(color: Color(red: 0.17, green: 0.17, blue: 0.17).opacity(dark ? 0.30 : 0.06),
                     radius: dark ? 22 : 20, y: dark ? 10 : 9)
     }
 }
@@ -263,25 +267,22 @@ struct AlertSurface: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: DS.radius, style: .continuous)
         content
-            // A card (L1) washed with the state colour, edged in it, with a 3 pt leading bar.
-            .background { ZStack { shape.fill(DS.surface); shape.fill(tone.opacity(0.07)) } }
-            .overlay(alignment: .leading) {
-                UnevenRoundedRectangle(topLeadingRadius: DS.radius, bottomLeadingRadius: DS.radius, style: .continuous)
-                    .fill(tone).frame(width: 3)
-            }
+            // A card (L1) with the faintest wash of the state colour and a matching hairline;
+            // the icon carries the state, so there is no bar down the side.
+            .background { ZStack { shape.fill(DS.surface); shape.fill(tone.opacity(0.045)) } }
             .clipShape(shape)
-            .overlay(shape.strokeBorder(tone.opacity(0.24), lineWidth: 0.75))
+            .overlay(shape.strokeBorder(tone.opacity(0.16), lineWidth: 0.75))
     }
 }
 
-/// The state icon in a solid round badge, white glyph.
+/// The state icon on a soft round wash of its colour.
 struct AlertBadge: View {
     let tone: Color
     let icon: String
     var body: some View {
-        Image(systemName: icon).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+        Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(tone)
             .frame(width: 28, height: 28)
-            .background(tone, in: Circle())
+            .background(tone.opacity(0.12), in: Circle())
     }
 }
 

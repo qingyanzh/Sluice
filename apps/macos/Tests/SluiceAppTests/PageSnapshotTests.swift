@@ -1,0 +1,73 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import SluiceApp
+
+/// Hosts every page in a real window (AppKit controls included) and, when
+/// SLUICE_ACTION_SNAPSHOTS names a folder, writes what each looks like there.
+final class PageSnapshotTests: XCTestCase {
+    @MainActor func testPageSnapshots() throws {
+        guard let folder = ProcessInfo.processInfo.environment["SLUICE_ACTION_SNAPSHOTS"] else { return }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = root.appendingPathComponent("base.conf")
+        try """
+        [General]
+        [Proxy]
+        HK = trojan, 1.2.3.4, 443, password=x
+        JP = trojan, 5.6.7.8, 443, password=x
+        [Proxy Group]
+        Proxy = select, HK, JP, DIRECT
+        [Rule]
+        GEOSITE,category-ads-all,REJECT
+        GEOIP,PRIVATE,DIRECT,no-resolve
+        DOMAIN-SUFFIX,browserleaks.com,Proxy
+        DOMAIN-KEYWORD,google,Proxy
+        DST-PORT,25,DIRECT
+        PROCESS-BUNDLE,com.openai.chat,Proxy
+        FINAL,Proxy
+        """.write(to: config, atomically: true, encoding: .utf8)
+        let suite = "PageSnapshots.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(config.path, forKey: "configPath")
+        let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
+        core.appendLog(level: "INFO", message: "HTTPS chatgpt.com:443 (ChatGPT) -> Proxy [DOMAIN-SUFFIX,chatgpt.com] via HK")
+        core.appendLog(level: "WARN", message: "dns: upstream 1.1.1.1 timed out, using 8.8.8.8")
+        core.appendLog(level: "INFO", message: "TCP 17.253.144.10:443 (com.apple.WebKit) -> DIRECT [GEOIP,PRIVATE] via DIRECT")
+        core.appendLog(level: "ERROR", message: "proxy HK: connection refused")
+        core.appendLog(level: "APP", message: "system proxy set to 127.0.0.1:7890")
+        core.appendLog(level: "DEBUG", message: "rule set refreshed: 25 rules")
+        let draft = ConfigDraft()
+        let pages: [(String, AnyView)] = [
+            ("activity", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil)))),
+            ("requests", AnyView(RequestsView())),
+            ("policy", AnyView(PolicyView(draft: draft))),
+            ("subscriptions", AnyView(SubscriptionsView())),
+            ("nodes", AnyView(NodesView(intent: .constant(nil)))),
+            ("rules", AnyView(RuleView(pane: .constant(.rule), draft: draft))),
+            ("guard", AnyView(EgressGuardPage())),
+            ("logs", AnyView(LogsView())),
+            ("dns", AnyView(DNSView())),
+            ("profile", AnyView(ConfigView(draft: draft))),
+            ("settings", AnyView(OverviewView())),
+            ("extensions", AnyView(ExtensionsView())),
+        ]
+        for dark in [false, true] {
+        for (name, page) in pages {
+            let host = NSHostingView(rootView: page.environmentObject(core).foregroundStyle(DS.ink).background(DS.page))
+            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            window.contentView = host
+            for _ in 0..<6 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("page-\(name)\(dark ? "-dark" : "").png"))
+            window.contentView = nil
+        }
+        }
+    }
+}

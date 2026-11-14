@@ -28,6 +28,7 @@ struct DNSView: View {
         VStack(spacing: 0) {
             PaneHeader(title: Pane.dns.title, subtitle: Pane.dns.subtitle, compact: compact) {
                 SearchField(prompt: "域名、类型或解析结果", text: $search)
+            } trailing: {
                 Button { requestID = UUID() } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
                 }

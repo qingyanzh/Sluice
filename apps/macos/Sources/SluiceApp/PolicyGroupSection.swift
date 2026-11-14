@@ -18,6 +18,17 @@ struct GroupSection: View {
     var onRule: (() -> Void)? = nil
     var onReferences: (() -> Void)? = nil
 
+    /// What the order of a group's members means for its type, as a short hint.
+    static func orderHint(_ type: String) -> String {
+        switch type.lowercased() {
+        case "fallback": "按顺序使用首个可用的"
+        case "url-test": "定时测速，使用最快的"
+        case "load-balance": "分摊到各成员"
+        case "smart": "按测速与稳定性自动选择"
+        default: "在策略页手动选择"
+        }
+    }
+
     static func kindLabel(_ type: String) -> String {
         switch type {
         case "select": "手动选择"

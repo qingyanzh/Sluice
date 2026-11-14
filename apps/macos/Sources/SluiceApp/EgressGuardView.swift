@@ -830,11 +830,13 @@ struct EgressGuardEditor: View {
     }
 
     /// The custom group as settings rows: its nodes in order, how it picks, its name.
+    private var ordered: Bool { customType == "fallback" }
+
     private func customEditor(_ catalog: NodeCatalog) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("节点").font(DS.labelStrong)
-                Text(customNodes.isEmpty ? L("按顺序使用") : L("\(customNodes.count) 项 · 按顺序使用")).font(DS.caption).foregroundStyle(DS.ink3)
+                if !customNodes.isEmpty { Text(L("\(customNodes.count) 项")).font(DS.caption).foregroundStyle(DS.ink3) }
                 Spacer()
                 Button { pickingNodes = true } label: { Label("添加节点", systemImage: "plus") }
                     .tintedButton()
@@ -850,7 +852,8 @@ struct EgressGuardEditor: View {
                 let group = catalog.groups.first { $0.name == name }
                 Divider().opacity(0.6)
                 HStack(spacing: 10) {
-                    Text("\(index + 1)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 14)
+                    // The order only matters for 故障转移; the other ways pick among them.
+                    if ordered { Text("\(index + 1)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 14) }
                     Image(systemName: group == nil ? "circle.hexagongrid" : "square.stack.3d.up")
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink2).frame(width: 16)
                     VStack(alignment: .leading, spacing: 1) {
@@ -859,10 +862,12 @@ struct EgressGuardEditor: View {
                     }
                     Spacer()
                     HStack(spacing: 12) {
-                        Button { moveCustom(index, by: -1) } label: { Image(systemName: "chevron.up") }
-                            .disabled(index == 0).help(L("优先使用"))
-                        Button { moveCustom(index, by: 1) } label: { Image(systemName: "chevron.down") }
-                            .disabled(index == customNodes.count - 1).help(L("靠后使用"))
+                        if ordered {
+                            Button { moveCustom(index, by: -1) } label: { Image(systemName: "chevron.up") }
+                                .disabled(index == 0).help(L("优先使用"))
+                            Button { moveCustom(index, by: 1) } label: { Image(systemName: "chevron.down") }
+                                .disabled(index == customNodes.count - 1).help(L("靠后使用"))
+                        }
                         Button { customNodes.remove(at: index) } label: { Image(systemName: "minus.circle") }.help(L("移除"))
                     }
                     .buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(DS.ink3)

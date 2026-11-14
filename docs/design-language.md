@@ -115,44 +115,54 @@ controls may fade, while enabled supporting text should remain legible.
 
 ## Colour and surfaces
 
-- Use a neutral light grey page (`#F3F3F3`) and cards a small step lighter (`#FAFAFA`) in
-  light mode; graphite (`#131313`) and lifted cards (`#1D1D1D`) in dark mode. The page has no
+- Everything in light mode is one warm grey family: the page (`#ECECE9`), cards one small
+  step above it (`#F3F3F0`), sheets between them (`#EEEEEB`) and wells under them
+  (`#E9E9E6`). Cards are never white or bright; graphite (`#131313`) and lifted cards (`#1D1D1D`) in dark mode. The page has no
   hue of its own, so it sits beside the system sidebar without a seam. Never pure white,
   and never a blue or violet cast: the page is lit by one broad, colourless warm light from
   the top (`Backdrop`).
-- Cards stand out by light, not by colour difference: a bright top rim and sheen, a hairline,
-  and three warm-neutral shadows (contact, grounding, wide lift). Keep the page-to-card
+- Cards stand out by their edge, not by brightness: a faint top rim, a hairline and three
+  soft warm-neutral shadows (contact, grounding, wide lift); no white sheen. Keep the page-to-card
   colour step small.
   The window toolbar draws no band of its own; the page colour runs up behind the title. Text is a soft
   ink, never pure black or white. Glass belongs on interactive controls.
 - Filled primary controls use `DS.accentGradient` (sapphire into `DS.violet`) with a bright
   top edge and an accent glow that strengthens on hover. `DS.violet` is only the second stop
-  of that gradient; never use it alone for text or state.
+  of that gradient; never use it alone for text or state. Buttons and Liquid Glass controls
+  keep this look; calmer colour work never touches them. Highlighted cards get a 1 pt accent
+  edge, not a gradient.
+- Hints (`GuideStrip`) are grey text on the faintest ink well, no colour and no edge. Alerts
+  (`AlertSurface`) are a card with the faintest wash of the state colour and a matching
+  hairline, no bar down the side; the state sits in `AlertBadge`, a symbol on a soft round
+  wash of its colour.
   The selected sidebar row is a lifted pill with a short gradient marker on its leading edge.
   Figures (`DS.figure`) are semibold rounded digits.
 - Category hues (`DS.Hue`: sapphire, teal, violet, magenta) say what kind of thing a card
   or tile is: live traffic is sapphire, connections teal, subscriptions violet, requests
   magenta; policy groups are sapphire when chosen by hand, teal when measured (`url-test`,
   `fallback`), magenta for `load-balance`, violet for `smart`. Use them only as a 13 % wash
-  behind a symbol in the same hue (`CardTitle(tint:)`, `IconTile(tint:)`), or as a chart
-  series. They are never green, orange or red, so a category cannot be mistaken for a
+  behind a symbol in the same hue (`CardTitle(tint:)`), or as a chart series; icon tiles
+  stay neutral. They are never green, orange or red, so a category cannot be mistaken for a
   state, and a state colour always replaces the hue when both apply.
 - Semantic colours (`Semantic` in `SemanticColors.swift`) give each kind of information one
   colour role, used the same way in logs, rules, requests and the dashboard. They are layered
   and restrained: the thing being named (host, value, message) stays in ink, a category shows
-  only as a small dot, and strong colour is kept for states.
-  - Outbounds are state: DIRECT green, REJECT red, any proxy or group sapphire (`OutboundTag`,
-    `OutboundText`).
-  - Rule types are categories (`RuleTypeTag`): neutral text on a well with a small dot,
-    sapphire for domain conditions, teal for address and port conditions, violet for app and
-    user-agent conditions, magenta for rule sets and GEOSITE; logical (AND/OR/NOT) and
-    catch-all (FINAL, the mode rules) have no dot.
+  only in charts and state dots, and lists that are read line by line carry no colour.
+  `tagWash` (a light wash of a tag's own colour, no outline) is the one tag surface where a
+  tag needs one.
+  - Outbounds (`OutboundTag`) are the name in ink, no box and no colour; `OutboundText`
+    keeps DIRECT green and REJECT red where a single word must say the state.
+  - Rule types (`RuleTypeTag`) are a small monospaced grey label, no box and no colour, in
+    rules, requests and the dashboard alike. `Semantic.ruleType` remains for charts.
   - Protocols (`ProtocolBadge`) are neutral; the word tells them apart.
-  - Log levels (`LogLevel`): errors, warnings and Sluice's own messages get a pill (red,
-    amber, sapphire; an error's message is red too). Information and debug are plain faint
-    text. Only errors and warnings tint the row.
-  Routing lines in the log (`RoutingLog`) read protocol, host, app, rule (with its dot) and
-  value, then the policy and the outbound; DIRECT and REJECT are the only coloured words.
+  - The log page has no colour at all, for long reading: errors, warnings and Sluice's own
+    messages are semibold ink, information and debug faint ink; routing lines
+    (`RoutingLog.attributed(plain:)`) read protocol, host, app, rule and value, then the
+    policy and the outbound, in ink and greys only. Rows alternate with `DS.zebra`; the
+    selection is a neutral shade; column titles start where the column text starts
+    (`LogHeaderCell`).
+  - Long lists (logs, rules) shade every other row (`DS.zebra`) instead of drawing lines
+    between rows.
   - Request state (`RequestStatusDot`): open green, rejected red, finished a faint grey; the
     common case stays quiet so the exceptions stand out.
   - Destinations (`URLText`): the host in ink, scheme, port and path in faint ink, so a
@@ -211,8 +221,9 @@ Controls, from strongest to quietest:
 
 Icons, by role:
 
-- `IconTile` is the only icon container for options, presets and sidebar rows: grey at
-  rest, accent-filled when on. Category hues go through its `tint`.
+- `IconTile` is the only icon container for options, presets and sidebar rows: a neutral
+  well at rest, a soft wash of its tone with the symbol in that tone when on. It never takes
+  a category hue and is never a solid fill.
 - `StateOrb` (and `StatusOrb` for the core) is the tier-1 state mark of a hero card: a
   symbol on a wash of the state colour, pulsing only while working.
 - App icons (from the bundle) stand for apps; `app.dashed` in `DS.ink3` when unknown.
@@ -264,7 +275,10 @@ In a selected table row (the accent-filled system selection) every colour turns 
 cells read `backgroundProminence` (`OnSelection`, `cellForeground`), and tags switch to a
 white outline. Scroll bars are overlay bars app-wide (`AppleShowScrollBars = WhenScrolling`
 in the app's own defaults), thin and shown only while scrolling, so no view hides them on its
-own. Sheets and popovers sit on `DS.sheet`, one small step under the card colour, with
+own. A page's first row (`PageHeaderRow`, from `PaneHeader`'s `leading` and `trailing`) puts
+what the page shows (segmented filters, search) on the left and what it does (buttons) on the
+right; notices never take a page row, they sit in the window toolbar beside the modes. Sheets
+and popovers sit on `DS.sheet`, one small step under the card colour, with
 `DS.sheetInset` margins for header, content and footer alike. The fixed header and footer
 stay one line each and are never cut off by a divider: the scroll area fades under them
 (`scrollEdgeFade()`). Content goes on `groupedCard()` (card colour, a hairline and a soft

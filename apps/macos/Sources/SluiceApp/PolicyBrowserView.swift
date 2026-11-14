@@ -253,7 +253,8 @@ struct PolicyView: View {
         }.fadeScrollTop()
         .paneHeader {
             PaneHeader(title: "策略", subtitle: "\(activeName) · \(core.strategyGroups.count) 个策略组") {
-                SearchField(prompt: "搜索策略组或节点", text: $filter, width: 200)
+                SearchField(prompt: "搜索策略组或节点", text: $filter, width: 240)
+            } trailing: {
                 TestAllLatencyButton(help: "测试当前配置的所有策略组")
                 Button { edit(nil) } label: { Label("新建策略组", systemImage: "plus") }
                     .glassButton(prominent: true).adaptiveAction("新建策略组", help: "创建策略组并选择节点与出站方式").disabled(!core.canChangeProfile)
