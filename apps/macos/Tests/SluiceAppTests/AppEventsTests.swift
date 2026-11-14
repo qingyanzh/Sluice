@@ -28,6 +28,22 @@ import XCTest
         XCTAssertTrue(events.items.isEmpty)
     }
 
+    func testTheNoticeStripShowsTheNewestMessageFirst() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "NoticeStrip.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let core = Core(defaults: defaults, profilesDirectory: root, discoverExisting: false)
+        let events = AppEvents()
+        let now = Date()
+        events.post(.warning, title: "较早", key: "a", now: now)
+        events.post(.error, title: "更早", key: "b", now: now.addingTimeInterval(-300))
+        events.post(.info, title: "最新", key: "c", now: now.addingTimeInterval(5))
+        XCTAssertEqual(NoticeStrip.items(core: core, events: events).map(\.title), ["最新", "较早", "更早"])
+    }
+
     func testOnlyUnrestoredNetworkAndUnstoppableCoreAreUrgent() {
         for text in ["恢复原网络设置失败", "代理模式没有切换\n恢复未完成：系统代理", "core did not exit after SIGKILL"] {
             XCTAssertTrue(AppEvents.needsImmediateAttention(text))

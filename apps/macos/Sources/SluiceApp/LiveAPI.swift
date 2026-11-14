@@ -40,7 +40,7 @@ struct ActiveConnection: Decodable, Identifiable, Equatable {
         peakDown = try f.decodeIfPresent(UInt64.self, forKey: .peakDown) ?? 0
         processPath = try f.decodeIfPresent(String.self, forKey: .processPath)
         process = AppNames.client(name: try f.decodeIfPresent(String.self, forKey: .process), path: processPath,
-                                  ownRequest: try f.decodeIfPresent(Bool.self, forKey: .ownRequest) ?? false)
+                                  ownRequest: try f.decodeIfPresent(Bool.self, forKey: .ownRequest) ?? false, src: src)
     }
 
     var policyChain: String { chain.map(subscriptionNodeLabel).joined(separator: " → ") }

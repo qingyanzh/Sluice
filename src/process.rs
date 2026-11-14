@@ -90,13 +90,81 @@ pub fn lookup_owner(udp: bool, local: SocketAddr, rport: u16) -> Option<Owner> {
         pid = find(&sockets, udp, local, rport).map(|s| s.pid);
         *guard = Some(Snapshot { taken: Instant::now(), sockets, names: HashMap::new() });
     }
+    // Sockets libproc does not show (other users' processes while the core runs as the
+    // user, sockets handed between processes) are listed by netstat for anyone.
+    let mut fallback_name = None;
+    if pid.is_none() {
+        if let Some(found) = netstat_owner(udp, local, rport) { pid = Some(found.0); fallback_name = Some(found.1); }
+    }
     let pid = pid?;
     let snap = guard.as_mut()?;
     snap.names.entry(pid).or_insert_with(|| {
         let path = sys::path(pid);
-        let name = path.as_deref().and_then(|p| p.rsplit('/').next()).map(str::to_string).filter(|s| !s.is_empty()).or_else(|| sys::name(pid))?;
+        let name = path.as_deref().and_then(|p| p.rsplit('/').next()).map(str::to_string).filter(|s| !s.is_empty())
+            .or_else(|| sys::name(pid)).or(fallback_name)?;
         Some(Owner { pid, name, path })
     }).clone()
+}
+
+/// One socket as `netstat -anv` lists it.
+#[derive(Debug, PartialEq, Eq)]
+struct NetSocket {
+    udp: bool,
+    local: (String, u16),
+    remote_port: Option<u16>,
+    pid: i32,
+    name: String,
+}
+
+/// `a.b.c.d.port`, `*.port`, `::1.port`, `fe80::1%lo0.port`; `*.*` has no port.
+fn netstat_address(text: &str) -> Option<(String, Option<u16>)> {
+    let (host, port) = text.rsplit_once('.')?;
+    Some((host.split('%').next().unwrap_or(host).to_string(), port.parse().ok()))
+}
+
+fn parse_netstat(text: &str) -> Vec<NetSocket> {
+    static PID: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    // The process column ends with ":pid", followed by the hex state and options columns.
+    let pid_re = PID.get_or_init(|| regex::Regex::new(r":(\d+)\s+[0-9a-f]{5}\s+[0-9a-f]{8}\s").unwrap());
+    text.lines().filter_map(|line| {
+        let udp = line.starts_with("udp");
+        if !udp && !line.starts_with("tcp") { return None; }
+        let m = pid_re.captures(line)?;
+        let pid: i32 = m[1].parse().ok()?;
+        let prefix = &line[..m.get(0)?.start()];
+        let tokens: Vec<&str> = prefix.split_whitespace().collect();
+        // tcp: proto recv send local foreign state rx tx rhiwat shiwat; udp has no state.
+        let fixed = if udp { 9 } else { 10 };
+        if tokens.len() <= fixed { return None; }
+        let (host, port) = netstat_address(tokens[3])?;
+        let remote_port = netstat_address(tokens[4]).and_then(|(_, p)| p);
+        Some(NetSocket { udp, local: (host, port?), remote_port, pid, name: tokens[fixed..].join(" ") })
+    }).collect()
+}
+
+type NetstatCache = Option<(Instant, Vec<NetSocket>)>;
+static NETSTAT: Mutex<NetstatCache> = Mutex::new(None);
+
+/// The pid and name owning a socket, from a netstat snapshot shared for a second.
+fn netstat_owner(udp: bool, local: SocketAddr, rport: u16) -> Option<(i32, String)> {
+    let mut cache = NETSTAT.lock().unwrap();
+    if cache.as_ref().is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(1)) {
+        let mut sockets = Vec::new();
+        for proto in ["tcp", "udp"] {
+            if let Ok(out) = std::process::Command::new("/usr/sbin/netstat").args(["-anv", "-p", proto]).output() {
+                sockets.extend(parse_netstat(&String::from_utf8_lossy(&out.stdout)));
+            }
+        }
+        *cache = Some((Instant::now(), sockets));
+    }
+    let ip = canonical(local.ip()).to_string();
+    let matching = |s: &&NetSocket| s.udp == udp && s.local.1 == local.port()
+        && (s.remote_port == Some(rport) || (udp && s.remote_port.is_none()));
+    let sockets = &cache.as_ref()?.1;
+    // The exact local address first, a wildcard socket after it.
+    sockets.iter().filter(matching).find(|s| s.local.0 == ip)
+        .or_else(|| sockets.iter().filter(matching).find(|s| s.local.0 == "*"))
+        .map(|s| (s.pid, s.name.clone()))
 }
 
 #[cfg(target_os = "macos")]
@@ -339,6 +407,20 @@ mod tests {
 #[cfg(test)]
 mod address_tests {
     use super::*;
+
+    #[test]
+    fn netstat_lists_every_users_sockets_with_spaced_process_names() {
+        let text = "Active Internet connections (including servers)\n\
+Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat          process:pid    state  options           gencnt    flags   flags1 usecnt rtncnt fltrs\n\
+tcp4       0      0  198.18.0.1.55666       198.18.4.247.443       ESTABLISHED        11328         2584  131072  134232    Claude Helper:86665  00102 00000008 000000000058fd02 20000080 04000900      3      0 000004\n\
+tcp4       0      0  127.0.0.1.6152         127.0.0.1.55649        ESTABLISHED          972         2796  408128  146988            Surge:86225  00102 00000004 000000000058faec 00080081 01000800      2      0 000000\n\
+udp4       0      0  *.50519                *.*                                        8582         2111  786896    9216            Surge:86225  00100 00000000 000000000058d541 20000001 04000800      2      0 000002\n";
+        let sockets = parse_netstat(text);
+        assert_eq!(sockets.len(), 3);
+        assert_eq!((sockets[0].name.as_str(), sockets[0].pid, sockets[0].local.1, sockets[0].remote_port), ("Claude Helper", 86665, 55666, Some(443)));
+        assert_eq!((sockets[2].udp, sockets[2].local.0.as_str(), sockets[2].remote_port), (true, "*", None));
+        assert_eq!(netstat_address("fe80::1%lo0.6152"), Some(("fe80::1".into(), Some(6152))));
+    }
 
     #[test]
     fn udp_matches_are_ranked_by_address_then_peer_regardless_of_scan_order() {

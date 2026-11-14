@@ -54,6 +54,8 @@ struct DashboardView: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .onAppear { if core.dashboardFocus != nil { tab = .recent } }
+        .onChange(of: core.dashboardFocus) { _, focus in if focus != nil { tab = .recent } }
         .background(Backdrop()).tint(DS.accent)
         .preferredColorScheme(appearance.scheme)
         .frame(minWidth: 960, minHeight: 560)
@@ -72,6 +74,7 @@ private struct DashboardRequestsView: View {
     @State private var grouping = Grouping.application
     @State private var selectedGroup: String?
     @State private var selection: DashboardRequest.ID?
+    @State private var scrollTarget: DashboardRequest.ID?
     @State private var query = ""
     @State private var paused = false
     @State private var frozen: [DashboardRequest] = []
@@ -136,7 +139,11 @@ private struct DashboardRequestsView: View {
             }
             .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 12)
         }
-        .onAppear { if active { core.observeActiveConnections(true, source: "dashboard") } }
+        .onAppear {
+            if active { core.observeActiveConnections(true, source: "dashboard") }
+            applyFocus(core.dashboardFocus)
+        }
+        .onChange(of: core.dashboardFocus) { _, focus in applyFocus(focus) }
         .onDisappear { core.observeActiveConnections(false, source: "dashboard") }
         .onChange(of: grouping) { selectedGroup = nil; selection = nil }
         .onChange(of: rows.map(\.id)) {
@@ -190,7 +197,34 @@ private struct DashboardRequestsView: View {
             .accessibilityLabel(L("调整详情面板高度"))
     }
 
+    /// Selects the request another page asked for (a refused request in the egress guard),
+    /// clearing whatever would hide it; a record that rolled out is searched for by host.
+    private func applyFocus(_ focus: DashboardFocus?) {
+        guard !active, let focus else { return }
+        core.dashboardFocus = nil
+        paused = false; selectedGroup = nil
+        if let id = focus.rowID, core.connections.contains(where: { "recent:\($0.id)" == id }) {
+            query = ""; selection = id; showDetails = true
+            scrollTarget = id
+        } else {
+            // Not fetched yet, or already rolled out: narrow to the host, and select the row
+            // if it arrives.
+            query = focus.host; selection = focus.rowID; showDetails = focus.rowID != nil || showDetails
+            scrollTarget = focus.rowID
+        }
+    }
+
     private func requestsTable(_ rows: [DashboardRequest]) -> some View {
+        ScrollViewReader { proxy in
+            table(rows)
+                .onChange(of: scrollTarget) { _, id in
+                    guard let id else { return }
+                    DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center); scrollTarget = nil }
+                }
+        }
+    }
+
+    private func table(_ rows: [DashboardRequest]) -> some View {
         Table(rows, selection: $selection, sortOrder: $sortOrder) {
             // Who, where, why, how, how much: the destination comes right after the client
             // so it stays in view at the narrowest window; figures sit together at the end.

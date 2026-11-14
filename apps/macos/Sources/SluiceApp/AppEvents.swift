@@ -232,14 +232,15 @@ struct NoticeStrip: View {
     @MainActor static func hasItems(core: Core, events: AppEvents) -> Bool { !items(core: core, events: events).isEmpty }
 
     @MainActor static func items(core: Core, events: AppEvents) -> [Item] {
-        var out: [Item] = []
+        // Newest first: the strip shows the latest message, and a condition that has been true
+        // for a while never holds the slot against something that just happened.
+        var out: [Item] = events.items.filter(\.unread).sorted { $0.date > $1.date }.map {
+            Item(id: $0.id.uuidString, level: $0.level, title: L($0.title), hint: $0.hint.map(L), action: $0.action, eventID: $0.id)
+        }
         if let other = core.otherSystemProxy, !core.displayedSystemProxyOn {
             // "其他代理 (Surge, 127.0.0.1:6152)" -> "Surge, 127.0.0.1:6152"
             let who = other.replacingOccurrences(of: "其他代理", with: "").trimmingCharacters(in: CharacterSet(charactersIn: " ()（）"))
             out.append(Item(id: "other-proxy", level: .warning, title: L("系统代理正由其他程序使用"), hint: who, standing: true))
-        }
-        out += events.items.filter(\.unread).map {
-            Item(id: $0.id.uuidString, level: $0.level, title: L($0.title), hint: $0.hint.map(L), action: $0.action, eventID: $0.id)
         }
         return out
     }

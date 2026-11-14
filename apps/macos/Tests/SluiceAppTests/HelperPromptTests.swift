@@ -36,6 +36,10 @@ final class HelperPromptTests: XCTestCase {
         XCTAssertEqual(shown.count, 2, "the same question is not asked again right away")
         XCTAssertEqual(AppEvents.shared.items.count, 1)
         XCTAssertFalse(retried)
+        HelperPrompt.ask(.needsUpdate) {}
+        HelperPrompt.ask(.failed("Requestor lacks required entitlement")) {}
+        XCTAssertEqual(shown.map(\.title), ["需要安装代理辅助程序", "请允许 Sluice 在后台运行"],
+                       "one helper question per episode, whether it is called an install, update or repair")
     }
 
     @MainActor func testWrapTurnsOnlyHelperErrorsIntoHelperUnavailable() {

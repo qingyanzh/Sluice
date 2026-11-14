@@ -116,8 +116,7 @@ struct EgressGuardView: View {
         let subline = settings.entries.isEmpty ? L("选择要守护的服务，指定它必须使用的出口 IP")
             : [L("\(settings.entries.count) 个服务"), L("已拦截 \(blocked) 次"), L(killSwitch)].joined(separator: " · ")
         return AdaptiveToolbar(spacing: 14) {
-            Image(systemName: icon).font(.system(size: 19, weight: .semibold)).foregroundStyle(tone)
-                .frame(width: 44, height: 44).background(tone.opacity(0.12), in: Circle())
+            StateOrb(symbol: icon, tone: tone, pulsing: tone == DS.ok)
             VStack(alignment: .leading, spacing: 5) {
                 Text(L(title)).font(DS.display).tracking(-0.2).contentTransition(.opacity).animation(DS.spring, value: title)
                 Text(subline).font(DS.small).foregroundStyle(DS.ink2).lineLimit(2)
@@ -167,8 +166,7 @@ struct EgressGuardView: View {
                       change: @escaping (inout EgressGuardSettings, Bool) -> Void) -> some View {
         let isOn = pending[title] ?? saved
         return HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(enabled && isOn ? DS.accent : DS.ink3)
-                .frame(width: 28, height: 28).background((enabled && isOn ? DS.accent : DS.ink3).opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            IconTile(symbol: icon, on: enabled && isOn, size: 28)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(L(title)).font(DS.label).foregroundStyle(enabled ? DS.ink : DS.ink3).lineLimit(1)
@@ -246,8 +244,7 @@ struct EgressGuardView: View {
     }
 
     private func symbolTile(_ name: String) -> some View {
-        Image(systemName: name).font(.system(size: 13, weight: .semibold)).foregroundStyle(DS.ink2)
-            .frame(width: 28, height: 28).background(DS.wellStrong, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        IconTile(symbol: name, size: 28)
     }
 
     private func presetTile(icon: AnyView, title: String, detail: String) -> some View {
@@ -283,7 +280,7 @@ struct EgressGuardView: View {
             Divider()
             Button("自定义…") { startAdding(nil) }
         } label: { Label("添加守护", systemImage: "plus") }
-            .menuStyle(.button).fixedSize().disabled(!core.canChangeProfile)
+            .glassMenu(prominent: true).disabled(!core.canChangeProfile)
     }
 
     static func pickApp() -> GuardableApp? {
@@ -364,7 +361,7 @@ struct EgressGuardView: View {
             VStack(alignment: .leading, spacing: 0) { content() }
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(DS.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         }
     }
 
@@ -372,7 +369,7 @@ struct EgressGuardView: View {
     private func exitRow(_ range: String, nodes: [GuardStatus.Node]) -> some View {
         let matching = nodes.filter { node in node.allowed && node.ips.contains { EgressGuardSettings.range(range, contains: $0) } }
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Circle().fill(matching.isEmpty ? DS.ink3.opacity(0.5) : DS.ok).frame(width: 6, height: 6)
+            Circle().fill(matching.isEmpty ? DS.ink3 : DS.ok).frame(width: 6, height: 6)
             Text(range).font(DS.small.monospacedDigit()).textSelection(.enabled)
             Spacer(minLength: 8)
             Text(matching.isEmpty ? L(core.state == .running ? "暂无节点出口相符" : "Sluice 运行时检测")
@@ -458,7 +455,7 @@ struct BlockFeed: View {
                             .popover(isPresented: Binding(get: { open == row.block.id }, set: { if !$0 { open = nil } }), arrowEdge: .trailing) {
                                 BlockDetail(block: row.block, count: row.count)
                             }
-                        if index < rows.count - 1 { Divider().opacity(0.35) }
+                        if index < rows.count - 1 { Divider().opacity(0.4) }
                     }
                 }
             }
@@ -514,6 +511,8 @@ struct BlockFeed: View {
 struct BlockDetail: View {
     let block: GuardStatus.Block
     let count: Int
+    @EnvironmentObject private var core: Core
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -539,11 +538,14 @@ struct BlockDetail: View {
                 row("出口 IP", block.ips.isEmpty ? "—" : block.ips.joined(separator: ", "), code: true, tone: block.ips.isEmpty ? nil : DS.fail)
             }
             .padding(.horizontal, 12).padding(.vertical, 4)
-            .background(DS.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             HStack {
-                if let url = block.appURL {
-                    Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }.glassButton()
+                Button("在面板中显示") {
+                    core.dashboardFocus = DashboardFocus(requestID: block.requestID, host: block.host)
+                    openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true)
                 }
+                .glassButton()
+                .help(L(block.requestID == nil ? "在面板的最近请求里搜索这个主机" : "打开面板，选中最近请求里的这一条"))
                 Spacer()
                 Button("复制详情") { copyText(summary) }.glassButton()
             }
@@ -685,7 +687,7 @@ struct EgressGuardEditor: View {
                             Section(L("其他节点")) { ForEach(looseNodes, id: \.self) { n in Button(subscriptionNodeLabel(n)) { Task { await measureAll([n]) } } } }
                         }
                     } label: { Label(measuring == nil ? L("从节点获取") : L("检测中…"), systemImage: "scope") }
-                        .menuStyle(.button).fixedSize().disabled(measuring != nil || core.state != .running)
+                        .glassMenu().disabled(measuring != nil || core.state != .running)
                         .help(core.state == .running ? L("经所选节点实测出口 IP，加入列表") : L("Sluice 运行时才能实测"))
                 }
                 .padding(.vertical, 8)
@@ -694,7 +696,7 @@ struct EgressGuardEditor: View {
                 if let measureError { Text(measureError).font(DS.caption).foregroundStyle(DS.fail).padding(.bottom, 6) }
             }
             .padding(.horizontal, 12)
-            .background(DS.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         }
     }
 
@@ -814,7 +816,7 @@ struct EgressGuardEditor: View {
                     ForEach(groupChoices, id: \.group) { g in
                         Button(L("\(subscriptionNodeLabel(g.group))（\(g.nodes.count) 个节点）")) { add(g.group) }.disabled(entry.nodes.contains(g.group))
                     }
-                } label: { Label("加入策略组", systemImage: "square.stack.3d.up") }.menuStyle(.button).fixedSize()
+                } label: { Label("加入策略组", systemImage: "square.stack.3d.up") }.glassMenu()
                 Menu {
                     ForEach(groupChoices, id: \.group) { g in
                         Menu(subscriptionNodeLabel(g.group)) {
@@ -824,7 +826,7 @@ struct EgressGuardEditor: View {
                     if !looseNodes.isEmpty {
                         Section(L("其他节点")) { ForEach(looseNodes, id: \.self) { n in Button(subscriptionNodeLabel(n)) { add(n) }.disabled(entry.nodes.contains(n)) } }
                     }
-                } label: { Label("加入单个节点", systemImage: "circle.hexagongrid") }.menuStyle(.button).fixedSize()
+                } label: { Label("加入单个节点", systemImage: "circle.hexagongrid") }.glassMenu()
                 Spacer()
                 if !entry.nodes.isEmpty {
                     Button(L("用它们的出口填写")) { Task { await measureAll(entry.nodes) } }
@@ -837,7 +839,7 @@ struct EgressGuardEditor: View {
             Text("加入策略组时，跟随组内成员和当前选中的节点；组里不能含有 DIRECT").font(DS.caption).foregroundStyle(DS.ink3).padding(.bottom, 8)
         }
         .padding(.horizontal, 12)
-        .background(DS.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         .padding(.top, 2)
     }
 
@@ -862,9 +864,9 @@ struct EgressGuardEditor: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
-            .background(selected ? DS.accentWash : DS.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(selected ? DS.accent.opacity(0.45) : DS.hairline, lineWidth: selected ? 1 : 0.5))
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(selected ? DS.accentWash : DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(selected ? DS.accent.opacity(0.45) : DS.hairline, lineWidth: selected ? 1 : 0.5))
+            .contentShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -912,14 +914,14 @@ struct EgressGuardEditor: View {
                         ForEach(GuardableApp.running().filter { !entry.apps.contains($0.bundleID) }) { app in
                             Button(app.name) { entry.apps.append(app.bundleID) }
                         }
-                    } label: { Label("添加正在运行的应用", systemImage: "app.badge") }.menuStyle(.button).fixedSize()
+                    } label: { Label("添加正在运行的应用", systemImage: "app.badge") }.glassMenu()
                     Button { chooseApp() } label: { Label("选择其他应用…", systemImage: "plus") }.glassButton()
                     Spacer()
                 }
                 .padding(.vertical, 8)
             }
             .padding(.horizontal, 12)
-            .background(DS.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
 
             VStack(alignment: .leading, spacing: 8) {
                 if !entry.domains.isEmpty {
@@ -941,7 +943,7 @@ struct EgressGuardEditor: View {
                 }
             }
             .padding(12)
-            .background(DS.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
 
             if entry.name != "mail" {
                 // Mail and Safari content is one guard of its own; this only shows it and offers it,
@@ -961,7 +963,7 @@ struct EgressGuardEditor: View {
                     }
                 }
                 .padding(12)
-                .background(DS.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             }
         }
     }

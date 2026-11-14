@@ -115,6 +115,12 @@ final class HelperSettings: ObservableObject {
                     else { try await HelperClient.requireReady() }
                     await updateHealth()
                 } catch {
+                    // A refused background-item registration falls back to the compatibility helper.
+                    if repair, !CompatibilityHelper.installed, !CompatibilityHelper.needed,
+                       HelperClient.service.status != .requiresApproval {
+                        try? await HelperClient.unregisterManagedService()
+                        if (try? await CompatibilityHelper.install()) != nil { await updateHealth(); return }
+                    }
                     registrationError = error.localizedDescription
                     status = HelperStatus.resolve(bundled: HelperClient.bundled, status: HelperClient.service.status)
                     if status != .needsApproval { status = .failed(error.localizedDescription) }
@@ -488,11 +494,13 @@ enum HelperPrompt {
         // Kept in the event history (read, so it is not also a notice), with the same fix.
         AppEvents.shared.post(.warning, title: title, hint: hint, detail: failureDetail,
                               action: .init(title: action, perform: fix), key: "helper.readiness", unread: false)
-        // Only the user can fix it, and nothing works until then: ask now, in a dialog — once:
-        // an automatic restart must not bring the same question back a moment later.
-        guard !presenting, lastAsked[title].map({ Date().timeIntervalSince($0) > 120 }) ?? true else { return }
+        // Only the user can fix it, and nothing works until then: ask now, in a dialog — once per
+        // episode: an automatic restart, or the repair after an update, must not bring another
+        // helper question a moment later (approval is the one follow-up only the user can do).
+        let topic = state == .needsApproval ? "approval" : "helper"
+        guard !presenting, lastAsked[topic].map({ Date().timeIntervalSince($0) > 120 }) ?? true else { return }
         presenting = true
-        lastAsked[title] = Date()
+        lastAsked[topic] = Date()
         let accepted = present(Prompt(title: title, hint: hint, detail: failureDetail, action: action))
         presenting = false
         if accepted { fix() }
@@ -538,8 +546,29 @@ enum HelperPrompt {
                 retry()
             } catch {
                 if blockingState() == .needsApproval { installing = false; ask(.needsApproval, retry: retry); return }
+                // The background-item registration can be refused outright (for example
+                // "Requestor lacks required entitlement" when macOS still knows the helper by an
+                // older build's signature). The user already chose to fix it: install the
+                // compatibility helper instead (macOS asks for the administrator once), rather
+                // than asking again.
+                if !CompatibilityHelper.installed, !CompatibilityHelper.needed {
+                    do {
+                        // Same launchd label: drop the refused registration first, if macOS lets us.
+                        try? await HelperClient.unregisterManagedService()
+                        try await CompatibilityHelper.install()
+                        try await HelperClient.checkReady()
+                        HelperUpgrade.markCurrent()
+                        installing = false
+                        retry()
+                        return
+                    } catch {}
+                }
                 installing = false
-                ask(.failed(error.localizedDescription), detail: error.localizedDescription, retry: retry)
+                // Already asked once: keep the fix in the notice strip instead of another dialog.
+                AppEvents.shared.post(.error, title: L("代理辅助程序修复失败"), hint: L("可以在「设置 › 代理辅助程序」中重试，或卸载后重新安装。"),
+                                      detail: error.localizedDescription,
+                                      action: .init(title: L("重试"), perform: { install(.failed(error.localizedDescription), retry: retry) }),
+                                      key: "helper.readiness")
             }
         }
     }

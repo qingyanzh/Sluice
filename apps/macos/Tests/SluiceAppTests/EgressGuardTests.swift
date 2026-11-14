@@ -195,4 +195,29 @@ final class EgressGuardTests: XCTestCase {
         XCTAssertEqual(apps.installed.last?.name, "Safari 与邮件的网页内容")
         XCTAssertEqual(GuardApps(["com.apple.finder", "com.apple.FINDER"]).installed.count, 1, "one installed app is listed once")
     }
+
+    func testOtherProxyAppsAreNamedByTheirOwnNames() {
+        let running: [(String?, String?)] = [("com.nssurge.surge-mac", "Surge"), ("com.west2online.ClashX", "ClashX"),
+                                             ("com.example.unknown", "Clash Nyanpasu"), ("dev.sluice.Sluice", "Sluice"),
+                                             ("com.apple.Safari", "Safari"), ("com.nssurge.surge-mac", "Surge")]
+        XCTAssertEqual(OtherProxyApps.running(running), ["Surge", "ClashX", "Clash Nyanpasu"])
+        let list = """
+        Available network connection services in the current set (*=enabled):
+        * (Connected)      E596 VPN (com.cloudflare.1dot1dot1dot1.macos) "Cloudflare WARP"   [VPN:com.cloudflare]
+        * (Connected)      A1B2 VPN (dev.sluice.Sluice.Tunnel) "Sluice"                    [VPN:dev.sluice.Sluice.Tunnel]
+        * (Disconnected)   C3D4 VPN (com.example.vpn) "Office VPN"                         [VPN:com.example.vpn]
+        """
+        XCTAssertEqual(OtherProxyApps.connectedTunnels(list), ["Cloudflare WARP"])
+    }
+
+    func testRequestsFromOtherDevicesAreListedByAddress() {
+        XCTAssertEqual(AppNames.remoteDevice("192.168.1.20:52311"), "192.168.1.20")
+        XCTAssertEqual(AppNames.remoteDevice("[fd00::5]:443"), "fd00::5")
+        XCTAssertNil(AppNames.remoteDevice("127.0.0.1:5000"))
+        XCTAssertNil(AppNames.remoteDevice("198.18.0.1:5000"), "enhanced-mode clients come from the tunnel")
+        let key = AppNames.client(name: nil, path: nil, ownRequest: false, src: "192.168.1.20:52311")
+        XCTAssertEqual(AppNames.device(key), "192.168.1.20")
+        XCTAssertNil(AppNames.client(name: nil, path: nil, ownRequest: false, src: "127.0.0.1:5000"))
+        XCTAssertEqual(AppNames.client(name: "curl", path: nil, ownRequest: false, src: "192.168.1.20:1"), "curl")
+    }
 }
