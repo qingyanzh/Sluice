@@ -54,17 +54,19 @@ struct StateOrb: View {
     let symbol: String
     let tone: Color
     var pulsing = false
+    var size: CGFloat = 44
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         ZStack {
             Circle().fill(tone.opacity(0.12))
-            if pulsing {
+            if pulsing && !reduceMotion {
                 Circle().strokeBorder(tone.opacity(0.35), lineWidth: 1.5)
                     .phaseAnimator([1.0, 1.35]) { v, k in v.scaleEffect(k).opacity(1.6 - k) } animation: { _ in .easeInOut(duration: 1.6) }
             }
-            Image(systemName: symbol).font(.system(size: 15, weight: .bold)).foregroundStyle(tone)
+            Image(systemName: symbol).font(.system(size: size * 0.34, weight: .bold)).foregroundStyle(tone)
                 .contentTransition(.symbolEffect(.replace))
         }
-        .frame(width: 44, height: 44)
+        .frame(width: size, height: size)
         .animation(DS.spring, value: symbol)
         .accessibilityHidden(true)
     }

@@ -13,6 +13,7 @@ struct PaletteCommand: Identifiable, Equatable {
         case profile(String)
         case events
         case checkGuard
+        case desktopCard(DesktopCardKind, Bool)
     }
     enum Section: Int { case action, page, mode, profile, node }
 
@@ -52,6 +53,8 @@ enum CommandPaletteModel {
         var activeProfile = ""
         var hasSubscriptions = false
         var hasGuards = false
+        var guardCardShown = false
+        var accountCardShown = false
     }
 
     static func commands(_ s: Snapshot) -> [PaletteCommand] {
@@ -77,6 +80,12 @@ enum CommandPaletteModel {
             out.append(PaletteCommand(id: "guard.check", section: .action, title: "立即检测出口", subtitle: "重新核实受守护服务的节点出口",
                                       icon: "lock.shield", keywords: "egress guard exit ip 出口守护 检测", action: .checkGuard))
         }
+        out.append(PaletteCommand(id: "card.guard", section: .action, title: s.guardCardShown ? "隐藏出口守护卡片" : "在桌面显示出口守护卡片",
+                                  subtitle: "守护状态与最近一次拦截", icon: "lock.shield",
+                                  keywords: "desktop card widget 桌面 卡片 出口守护", action: .desktopCard(.guardStatus, !s.guardCardShown)))
+        out.append(PaletteCommand(id: "card.accounts", section: .action, title: s.accountCardShown ? "隐藏账号卡片" : "在桌面显示账号卡片",
+                                  subtitle: "ChatGPT 与 Claude 的当前账号和额度", icon: "person.crop.rectangle.stack",
+                                  keywords: "desktop card widget account 桌面 卡片 账号", action: .desktopCard(.accounts, !s.accountCardShown)))
         out.append(PaletteCommand(id: "events", section: .action, title: "查看事件", subtitle: "状态、警告与错误",
                                   icon: "bell", keywords: "events notifications 事件 通知", action: .events))
         for pane in Pane.ordered {
@@ -145,7 +154,8 @@ struct CommandPalette: View {
             systemProxyOn: core.displayedSystemProxyOn, mode: core.mode, groups: core.strategyGroups,
             profiles: core.profileNames,
             activeProfile: URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent,
-            hasSubscriptions: !core.subscriptions.isEmpty, hasGuards: !core.guardSettings.entries.isEmpty)
+            hasSubscriptions: !core.subscriptions.isEmpty, hasGuards: !core.guardSettings.entries.isEmpty,
+            guardCardShown: DesktopCards.isEnabled(.guardStatus), accountCardShown: DesktopCards.isEnabled(.accounts))
     }
 
     var body: some View {
@@ -266,6 +276,7 @@ struct CommandPalette: View {
         case .reload: core.reload()
         case .events: core.requestedEvents = true
         case .checkGuard: Task { await core.checkGuardNow() }
+        case .desktopCard(let kind, let on): DesktopCards.setEnabled(kind, on)
         case .testAll: core.testAll()
         case .updateSubscriptions:
             Task { if let error = await core.updateSubscriptions() { core.lastActionError = error } }

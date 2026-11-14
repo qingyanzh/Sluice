@@ -92,9 +92,14 @@ pub fn lookup_owner(udp: bool, local: SocketAddr, rport: u16) -> Option<Owner> {
     }
     // Sockets libproc does not show (other users' processes while the core runs as the
     // user, sockets handed between processes) are listed by netstat for anyone.
+    // netstat takes tens of milliseconds: other lookups must not wait on it.
     let mut fallback_name = None;
     if pid.is_none() {
-        if let Some(found) = netstat_owner(udp, local, rport) { pid = Some(found.0); fallback_name = Some(found.1); }
+        drop(guard);
+        let (found, name) = netstat_owner(udp, local, rport)?;
+        pid = Some(found);
+        fallback_name = Some(name);
+        guard = SNAPSHOT.lock().unwrap();
     }
     let pid = pid?;
     let snap = guard.as_mut()?;

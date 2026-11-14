@@ -68,6 +68,9 @@ struct OverviewView: View {
                     SettingsGroup(title: "应用入口") {
                         ApplicationVisibilitySettingsCard()
                     }.id(SettingsSection.entry)
+                    SettingsGroup(title: "桌面卡片") {
+                        DesktopCardsSettingsCard()
+                    }.id(SettingsSection.desktop)
                     SettingsGroup(title: "菜单栏") {
                         MenuBarSettingsCard()
                     }.entrance(4).id(SettingsSection.menuBar)
@@ -128,7 +131,7 @@ extension OverviewView {
 
 /// The groups of the settings page, in order, for the jump bar.
 enum SettingsSection: String, CaseIterable, Hashable {
-    case account, network, service, general, appearance, entry, menuBar, diagnostics
+    case account, network, service, general, appearance, entry, desktop, menuBar, diagnostics
     var title: String {
         switch self {
         case .account: "账户"
@@ -137,6 +140,7 @@ enum SettingsSection: String, CaseIterable, Hashable {
         case .general: "通用"
         case .appearance: "外观"
         case .entry: "应用入口"
+        case .desktop: "桌面卡片"
         case .menuBar: "菜单栏"
         case .diagnostics: "诊断"
         }
@@ -149,6 +153,7 @@ enum SettingsSection: String, CaseIterable, Hashable {
         case .general: "gearshape"
         case .appearance: "paintbrush"
         case .entry: "dock.rectangle"
+        case .desktop: "rectangle.on.rectangle"
         case .menuBar: "menubar.rectangle"
         case .diagnostics: "stethoscope"
         }
@@ -321,6 +326,46 @@ struct LanguageCard: View {
             Button("立即重新打开") { pending?.apply() }
             Button("取消", role: .cancel) { pending = nil }
         } message: { Text("代理会短暂断开；重新打开后，按「打开应用时开启代理」的设置恢复") }
+    }
+}
+
+/// The desktop cards, each with its own switch and size.
+struct DesktopCardsSettingsCard: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            row(.guardStatus, icon: "lock.shield", detail: "在桌面显示守护状态、各服务的出口和最近一次拦截")
+            Divider().padding(.leading, 64)
+            row(.accounts, icon: "person.crop.rectangle.stack", detail: "在桌面显示 ChatGPT 与 Claude 的当前账号和额度，可以直接切换")
+            Text("卡片在桌面图标之上、所有窗口之下，回到桌面即可看到；拖动卡片空白处移动位置，右键可改大小或隐藏")
+                .font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20).padding(.bottom, 16)
+        }.tint(DS.accent)
+    }
+
+    private func row(_ kind: DesktopCardKind, icon: String, detail: String) -> some View {
+        DesktopCardSettingsRow(kind: kind, icon: icon, detail: detail)
+    }
+}
+
+private struct DesktopCardSettingsRow: View {
+    let kind: DesktopCardKind
+    let icon: String
+    let detail: String
+    @AppStorage private var on: Bool
+    @AppStorage private var size: DesktopCardSize
+
+    init(kind: DesktopCardKind, icon: String, detail: String) {
+        self.kind = kind; self.icon = icon; self.detail = detail
+        _on = AppStorage(wrappedValue: false, kind.enabledKey)
+        _size = AppStorage(wrappedValue: .medium, kind.sizeKey)
+    }
+
+    var body: some View {
+        SettingsRow(icon: icon, title: L(kind.title), detail: L(detail)) {
+            GlassSegmented(options: DesktopCardSize.allCases.map { ($0, L($0.title), nil) }, selection: $size)
+                .frame(width: 140).disabled(!on).opacity(on ? 1 : 0.5)
+            Toggle(L(kind.title), isOn: $on).labelsHidden().toggleStyle(.switch)
+        }
     }
 }
 

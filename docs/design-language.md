@@ -234,6 +234,19 @@ Motion:
   place (`ProgressView().controlSize(.mini)` inside the button) instead of moving the layout.
 - Respect Reduce Motion: pulsing orbs and value interpolation stop.
 
+## Desktop cards
+
+Desktop cards (`DesktopCards.swift`) are pages in miniature and follow the same rules: one
+`.glass()` card, `DS.cardPadding`, the hero's `StateOrb` and title for the guard, wells for
+grouped rows, `glassMenu()` for switching, `StatusBadge` for each service. Their sizes are
+the macOS desktop widget sizes (small 170×170, medium 364×170, large 364×382) with 16 pt
+inner padding, so they line up with system widgets; a dropped card snaps to other cards and
+the screen edge with the same 16 pt gap. Each size has its own layout rather than a scaled
+one, and content must fit the fixed height (`DesktopCardsTests` checks every size). The
+card's switch also sits in its page's header as a `TogglePill`. They never show anything the page does not: the guard card reads its words and colours
+from `EgressGuardPresentation`. Every row that opens something carries a chevron, and the
+card's background moves the card.
+
 ## Browsing and editing
 
 - Search fields use ⌘F to focus and Esc to clear. Empty filtered lists offer

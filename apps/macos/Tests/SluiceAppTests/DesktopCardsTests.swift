@@ -1,0 +1,125 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import SluiceApp
+
+@MainActor final class DesktopCardsTests: XCTestCase {
+    func testEachCardHasItsOwnSwitchAndPaletteCommand() throws {
+        let suite = "DesktopCards.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertFalse(DesktopCards.isEnabled(.guardStatus, defaults: defaults), "cards start hidden")
+        DesktopCards.setEnabled(.guardStatus, true, defaults: defaults)
+        XCTAssertTrue(DesktopCards.isEnabled(.guardStatus, defaults: defaults))
+        XCTAssertFalse(DesktopCards.isEnabled(.accounts, defaults: defaults), "one switch does not turn on the other card")
+
+        var snapshot = CommandPaletteModel.Snapshot()
+        snapshot.guardCardShown = true
+        let commands = CommandPaletteModel.commands(snapshot)
+        XCTAssertEqual(commands.first { $0.id == "card.guard" }?.action, .desktopCard(.guardStatus, false))
+        XCTAssertEqual(commands.first { $0.id == "card.accounts" }?.action, .desktopCard(.accounts, true))
+    }
+
+    func testCardsUseTheSystemWidgetSizes() {
+        XCTAssertEqual(DesktopCardSize.small.size, CGSize(width: 170, height: 170))
+        XCTAssertEqual(DesktopCardSize.medium.size, CGSize(width: 364, height: 170))
+        XCTAssertEqual(DesktopCardSize.large.size, CGSize(width: 364, height: 382))
+        XCTAssertEqual(DesktopCardSize.medium.size.width, DesktopCardSize.small.size.width * 2 + 24, "two small widgets and the system gap make one medium")
+    }
+
+    func testADroppedCardSnapsIntoLine() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let guardCard = CGRect(x: 1060, y: 714, width: 364, height: 170)
+        // Dropped a little off, below the guard card: aligns its left edge and stacks under it.
+        let snapped = DesktopCards.snapped(CGRect(x: 1067, y: 520, width: 364, height: 170), to: [guardCard], in: screen)
+        XCTAssertEqual(snapped, CGPoint(x: 1060, y: 714 - 16 - 170))
+        // Near the screen's top-left: the inset edges.
+        XCTAssertEqual(DesktopCards.snapped(CGRect(x: 25, y: 700, width: 170, height: 170), to: [], in: screen), CGPoint(x: 16, y: 714))
+        // Far from everything: left where it was dropped.
+        XCTAssertEqual(DesktopCards.snapped(CGRect(x: 500, y: 400, width: 170, height: 170), to: [guardCard], in: screen), CGPoint(x: 500, y: 400))
+    }
+
+    func testRecommendedDomainsAreOfferedForOlderGuards() throws {
+        let preset = try XCTUnwrap(EgressGuardPreset.all.first { $0.id == "chatgpt" })
+        var entry = preset.entry(policy: "", expect: [])
+        XCTAssertTrue(preset.missingDomains(in: entry).isEmpty)
+        entry.domains = ["chatgpt.com", "openai.com"]
+        XCTAssertTrue(preset.missingDomains(in: entry).contains("oaistatic.com"))
+        XCTAssertFalse(preset.missingDomains(in: entry).contains("chatgpt.com"))
+        XCTAssertEqual(Set(EgressGuardPreset.all.map(\.id)).count, EgressGuardPreset.all.count, "preset ids are unique")
+    }
+
+    func testEveryCardFitsEverySize() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = root.appendingPathComponent("guard.conf")
+        try """
+        [General]
+        http-listen = 127.0.0.1:6152
+        [Proxy Group]
+        AI = select, DIRECT
+        [Egress Guard]
+        chatgpt = apps=com.openai.chat, domains=chatgpt.com, policy=AI, expect-ip=203.0.113.0/28
+        claude = domains=claude.ai, policy=AI, expect-ip=203.0.113.0/28
+        telegram = domains=telegram.org, policy=AI, expect-ip=203.0.113.0/28
+        perplexity = domains=perplexity.ai, policy=AI, expect-ip=203.0.113.0/28
+        mail = apps=com.apple.webkit.networking, policy=AI, expect-ip=203.0.113.0/28, ports=80;443
+        [Rule]
+        FINAL,DIRECT
+        """.write(to: config, atomically: true, encoding: .utf8)
+        let suite = "DesktopCardsRender.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(config.path, forKey: "configPath")
+        let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
+        XCTAssertEqual(core.guardSettings.entries.count, 5)
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let json = """
+        {"strict":true,"recheck":60,"real":[],"guards":[{"name":"chatgpt","apps":[],"domains":["chatgpt.com"],"policy":"AI",
+         "expect":["203.0.113.0/28"],"probe":null,"udp":false,"blocked":12,
+         "recent":[{"time_ms":\(now),"target":"api.chatgpt-verylongsubdomain-example.com:443","node":"Bad","ips":["198.51.100.4"],"reason":"exit","process":"ChatGPT","process_path":null,"pid":10,"network":"TCP","request_id":7}],
+         "nodes":[{"node":"Good","state":"verified","allowed":true,"ips":["203.0.113.7"],"checked_ms":1763000000000,"error":null}]}]}
+        """
+        EgressGuardState.shared.receive(try JSONDecoder().decode(GuardStatus.self, from: Data(json.utf8)))
+        defer { EgressGuardState.shared.status = nil }
+        let folder = ProcessInfo.processInfo.environment["SLUICE_ACTION_SNAPSHOTS"]
+        for size in DesktopCardSize.allCases {
+            let reset = Date().addingTimeInterval(3 * 3600)
+            let accounts = [
+                AccountSummary(tool: .chatGPT, name: "ChatGPT", account: "someone.with.a.long.name@example.com", detail: "Plus",
+                               quotas: [SavedAccountQuota(title: "五小时额度", remaining: 72, resetsAt: reset, windowMinutes: 300),
+                                        SavedAccountQuota(title: "周额度", remaining: 18, resetsAt: reset, windowMinutes: 10_080)],
+                               status: nil, busy: false, switchTitle: "切换",
+                               choices: [.init(id: "b", label: "work@example.com", enabled: true)], choose: { _ in }),
+                AccountSummary(tool: .claude, name: "Claude", account: "me@example.com", detail: "Max",
+                               quotas: [SavedAccountQuota(title: "五小时额度", remaining: 40, resetsAt: reset, windowMinutes: 300),
+                                        SavedAccountQuota(title: "周额度", remaining: 90, resetsAt: reset, windowMinutes: 10_080)],
+                               status: ("Claude 未运行，显示上次打开的账号", DS.ink3), busy: false, switchTitle: "打开",
+                               choices: [.init(id: "default", label: "默认账户", enabled: true)], choose: { _ in }),
+            ]
+            for (name, card) in [("guard", AnyView(GuardDesktopCard(size: size))), ("accounts", AnyView(AccountsDesktopCard(size: size))),
+                                 ("accounts-filled", AnyView(AccountsDesktopCard(size: size, preview: accounts)))] {
+                let inner = CGSize(width: size.size.width - 32, height: size.size.height - 32)
+                let view = card.environmentObject(core)
+                    .frame(width: inner.width, alignment: .topLeading).fixedSize(horizontal: false, vertical: true)
+                let measure = NSHostingView(rootView: view)
+                XCTAssertLessThanOrEqual(measure.fittingSize.height, inner.height + 0.5, "\(name) fits a \(size.rawValue) card")
+                guard let folder else { continue }
+                let framed = card.environmentObject(core).frame(width: inner.width, height: inner.height, alignment: .topLeading)
+                    .padding(16).glass().padding(18).background(Backdrop())
+                let hosting = NSHostingView(rootView: framed)
+                let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: size.size.width + 36, height: size.size.height + 36),
+                                      styleMask: [.borderless], backing: .buffered, defer: false)
+                window.contentView = hosting
+                hosting.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+                hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+                try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name)-\(size.rawValue).png"))
+                window.contentView = nil
+            }
+        }
+    }
+}
