@@ -221,10 +221,41 @@ final class ReportCenterTests: XCTestCase {
         XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
     }
 
-    func testAnUpdateIsAnnouncedOncePerVersion() {
-        XCTAssertTrue(SluiceUpdateDriver.shouldAnnounce("1.5.0", defaults: defaults))
-        XCTAssertFalse(SluiceUpdateDriver.shouldAnnounce("1.5.0", defaults: defaults))
-        XCTAssertTrue(SluiceUpdateDriver.shouldAnnounce("1.5.1", defaults: defaults))
+    func testBackgroundUpdaterProblemsAndReadyStateDoNotOpenWindows() {
+        let events = AppEvents()
+        let driver = SluiceUpdateDriver(events: events)
+        var acknowledged = false
+        driver.showUpdaterError(APIError(message: "offline")) { acknowledged = true }
+        XCTAssertTrue(acknowledged)
+        XCTAssertEqual(events.items.first?.title, "更新检查失败")
+        XCTAssertFalse(driver.isPresenting)
+        var installed = false
+        driver.showReady { _ in installed = true }
+        XCTAssertEqual(driver.phase, .ready)
+        XCTAssertEqual(events.items.first?.title, "更新已准备好")
+        XCTAssertNotNil(events.items.first?.action)
+        XCTAssertFalse(driver.isPresenting)
+        XCTAssertFalse(installed, "Recording an event must not install an update")
+        driver.showDownloadInitiated(cancellation: {})
+        XCTAssertFalse(driver.isPresenting)
+        driver.dismissUpdateInstallation()
+    }
+
+    func testCrashReportsWaitForEventActionAndSendOnlyOnce() async throws {
+        var sent: [ReportCenter.Report] = []
+        let events = AppEvents()
+        let center = ReportCenter(defaults: defaults, events: events) { report, _ in sent.append(report); return "R1" }
+        defaults.set(Date(timeIntervalSinceNow: -60), forKey: ReportCenter.lastScanKey)
+        _ = try write("Sluice-new.ips", "{}\n{\"exception\":{\"type\":\"EXC_CRASH\"}}", modified: Date())
+        await center.checkForCrashes(directories: [dir])
+        XCTAssertTrue(sent.isEmpty)
+        XCTAssertFalse(center.autoSendCrashes)
+        let action = try XCTUnwrap(events.items.first?.action)
+        XCTAssertEqual(action.title, "发送")
+        action.perform()
+        action.perform()
+        for _ in 0..<20 where sent.isEmpty { await Task.yield() }
+        XCTAssertEqual(sent.count, 1)
     }
 
     func testReleaseNotesBecomeHeadingsAndBullets() {

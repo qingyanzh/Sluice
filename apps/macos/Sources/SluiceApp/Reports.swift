@@ -28,6 +28,8 @@ final class ReportCenter: ObservableObject {
     nonisolated static let maxCrashBytes = 2 * 1024 * 1024
 
     private let defaults: UserDefaults
+    private let events: AppEvents
+    private var pendingCrashes: [(Report, Data)] = []
     private let uploader: Uploader
 
     typealias Uploader = (Report, Data) async throws -> String
@@ -43,8 +45,9 @@ final class ReportCenter: ObservableObject {
         var contact = ""
     }
 
-    init(defaults: UserDefaults = .standard, uploader: Uploader? = nil) {
+    init(defaults: UserDefaults = .standard, events: AppEvents? = nil, uploader: Uploader? = nil) {
         self.defaults = defaults
+        self.events = events ?? .shared
         autoSendCrashes = defaults.bool(forKey: Self.autoKey)
         self.uploader = uploader ?? Self.upload
     }
@@ -61,9 +64,22 @@ final class ReportCenter: ObservableObject {
         let found = Array(Self.crashFiles(in: directories, since: last).lazy.compactMap { Self.crashReport($0) }.prefix(5))
         guard !found.isEmpty else { return }
         if !autoSendCrashes {
-            guard askToSendCrashes(count: found.count) else { return }
+            pendingCrashes = Array((found + pendingCrashes).prefix(5))
+            events.post(.warning, title: L("Sluice 上次意外退出"),
+                        hint: L("发送崩溃报告可以帮助我们找到并修复问题。报告只包含崩溃时的调用栈、应用和 macOS 版本、Mac 型号，不包含你的节点、密码、配置或访问记录。"),
+                        action: .init(title: L("发送")) { [weak self] in
+                guard let self, !pendingCrashes.isEmpty else { return }
+                let reports = pendingCrashes
+                pendingCrashes = []
+                Task { await self.sendCrashes(reports) }
+            }, key: "reports.crashes")
+            return
         }
-        for (report, data) in found {
+        await sendCrashes(found)
+    }
+
+    private func sendCrashes(_ reports: [(Report, Data)]) async {
+        for (report, data) in reports {
             _ = try? await uploader(report, data)
         }
     }
@@ -167,20 +183,6 @@ final class ReportCenter: ObservableObject {
             if !joined.isEmpty { return String(joined.prefix(200)) }
         }
         return "crash report \(file)"
-    }
-
-    private func askToSendCrashes(count: Int) -> Bool {
-        let alert = NSAlert()
-        alert.messageText = L("Sluice 上次意外退出")
-        alert.informativeText = L("发送崩溃报告可以帮助我们找到并修复问题。报告只包含崩溃时的调用栈、应用和 macOS 版本、Mac 型号，不包含你的节点、密码、配置或访问记录。")
-        alert.addButton(withTitle: L("发送"))
-        alert.addButton(withTitle: L("不发送"))
-        alert.showsSuppressionButton = true
-        alert.suppressionButton?.title = L("以后自动发送，不再询问")
-        NSApp.activate(ignoringOtherApps: true)
-        let send = alert.runModal() == .alertFirstButtonReturn
-        if send, alert.suppressionButton?.state == .on { autoSendCrashes = true }
-        return send
     }
 
     // MARK: core failures

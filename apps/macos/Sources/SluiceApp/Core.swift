@@ -426,12 +426,20 @@ final class Core: ObservableObject {
         didSet { if let message = lastActionError, message != oldValue { reportProblem(message) } }
     }
     @Published var problemNotice: ProblemNotice?
+    let events: AppEvents
+    @Published var requestedEvents = false
     private var recentProblems: [String: Date] = [:]
 
     func reportProblem(_ message: String, now: Date = Date()) {
-        guard !suppressProblemPopup else { return }
-        guard !systemSleeping && !wakeRecoveryPending else { return }
         let error = FriendlyError.explain(message)
+        let urgent = AppEvents.needsImmediateAttention(message)
+        let conflict = message.contains("already used by") && message.contains("TUN")
+        let action = conflict ? AppEventAction(title: "使用系统代理", perform: { [weak self] in
+            self?.requestOrdinaryProxy()
+        }) : nil
+        events.post(urgent ? .critical : .error, title: error.headline, hint: error.hint,
+                    detail: error.detail, action: action, key: "problem." + error.headline, now: now)
+        guard urgent, !systemSleeping else { return }
         // Enrich an open notice instead of stacking the inner error and the
         // takeover transaction's wrapped version in two separate popups.
         if problemNotice?.error.headline != error.headline,
@@ -612,6 +620,7 @@ final class Core: ObservableObject {
     // or replace the application's license-expiry handler.
     init(defaults: UserDefaults = .standard, profilesDirectory: URL? = nil, attachment: E2ELaunch? = nil, discoverExisting: Bool = false) {
         self.attachment = attachment
+        events = attachment == nil && discoverExisting ? .shared : AppEvents()
         let defaults = attachment?.preferences() ?? defaults
         self.defaults = defaults
         if let data = defaults.data(forKey: "subscriptionTraffic.v1"),
@@ -870,6 +879,7 @@ final class Core: ObservableObject {
         state = .starting; stopping = false; networkExtensionActive = true; privileged = true
         Task {
             do {
+                try await EnhancedModePreflight.check(readConfig())
                 try await NetworkExtensionController.shared.start(path: configPath)
                 pollTask = Task { await self.poll() }
             } catch {
@@ -887,6 +897,7 @@ final class Core: ObservableObject {
         logOffset = 0
         Task {
             do {
+                try await EnhancedModePreflight.check(readConfig())
                 try await HelperClient.checkReady()
                 let (pid, log) = try await HelperClient.start(config: configPath)
                 rootStarted(pid: pid, log: log, viaHelper: true)
@@ -1325,7 +1336,7 @@ final class Core: ObservableObject {
         case "log":
             let log = try decoder.decode(LogEvent.self, from: data)
             let time = Self.clock.string(from: Date(timeIntervalSince1970: Double(log.timeMs) / 1000))
-            let line = appendLog(time: time, level: log.level, message: log.message, coalesce: log.level != "ERROR")
+            let line = appendLog(time: time, level: log.level, message: log.message, coalesce: log.level != "ERROR", recordEvent: false)
             // Routing decisions include rejected requests, which have no active event.
             // A log event invalidates the recent snapshot as well.
             requestsDirty = true
@@ -2226,6 +2237,9 @@ final class Core: ObservableObject {
         switch route {
         case .restart:
             if let error = await validate(snapshot.text, preferCached: true) { throw APIError(message: error) }
+            if next.enhancedMode, !(runningSummary ?? summary).enhancedMode {
+                try await EnhancedModePreflight.check(snapshot.text)
+            }
             if next.enhancedMode, next.networkExtension { try await NetworkExtensionController.shared.prepare() }
             else if next.enhancedMode {
                 do { try await HelperClient.ensureReady() } catch { throw HelperUnavailable.wrap(error) }
@@ -2599,6 +2613,15 @@ final class Core: ObservableObject {
         }
         let before = TakeoverSnapshot(config: readConfig(), running: isActive,
                                       enhanced: isActive && (runningSummary ?? summary).enhancedMode, proxy: systemProxyOn, proxyComplete: proxyComplete)
+        if injected == nil, target == .enhanced, !before.enhanced {
+            do { try await system.checkEnhanced(before.config) }
+            catch {
+                let message = "增强模式启动失败：\(error.localizedDescription)"
+                appendLog(level: "WARN", message: message)
+                reportProblem(message)
+                return message
+            }
+        }
         if target == .enhanced, !before.enhanced, preferences.object(forKey: Self.enhancedModeReturnKey) == nil {
             preferences.set((before.running && before.proxy ? TakeoverMode.system : .off).rawValue, forKey: Self.enhancedModeReturnKey)
         }
@@ -2819,7 +2842,7 @@ final class Core: ObservableObject {
         preferences.set(seen, forKey: "subscriptions.seenChanges.v1")
         if !announced.isEmpty {
             subscriptionNotices = (announced + subscriptionNotices).prefix(6).map { $0 }
-            for notice in announced { SystemNotice.post(title: "订阅「\(notice.source)」已更新", body: notice.summary) }
+            for notice in announced { events.post(.info, title: "订阅「\(notice.source)」已更新", detail: notice.summary) }
         }
         announceUnusableSubscriptions(fresh)
     }
@@ -2833,10 +2856,10 @@ final class Core: ObservableObject {
         if headline == lastSubscriptionFailureText, now.timeIntervalSince(lastSubscriptionFailureAt) < 300 { return }
         lastSubscriptionFailureText = headline
         lastSubscriptionFailureAt = now
-        SystemNotice.post(title: L("订阅更新失败"), body: headline)
+        events.post(.warning, title: "订阅更新失败", hint: headline, detail: error)
     }
 
-    /// Opens a dialog when a subscription becomes unusable (expired or traffic used up),
+    /// Records an event when a subscription becomes unusable (expired or traffic used up),
     /// once per source per reason so it doesn't nag on every refresh.
     private func announceUnusableSubscriptions(_ statuses: [SubscriptionStatus]) {
         var seen = preferences.dictionary(forKey: "subscriptions.seenUnusable.v1") as? [String: String] ?? [:]
@@ -3144,12 +3167,12 @@ final class Core: ObservableObject {
         guard !line.isEmpty else { return }
         if line.hasPrefix("error:") { startupError = line }
         guard let m = line.wholeMatch(of: Core.logPattern) else {
-            appendLog(level: line.hasPrefix("error:") ? "ERROR" : "OUT", message: line, coalesce: !line.hasPrefix("error:"))
+            appendLog(level: line.hasPrefix("error:") ? "ERROR" : "OUT", message: line, coalesce: !line.hasPrefix("error:"), recordEvent: false)
             return
         }
         guard !eventsConnected else { return }
         let (time, level, message) = (String(m.1), String(m.2), String(m.3))
-        let log = appendLog(time: time, level: level, message: message, coalesce: level != "ERROR")
+        let log = appendLog(time: time, level: level, message: message, coalesce: level != "ERROR", recordEvent: false)
         if !usesConnectionAPI, let connection = connection(from: log) {
             connections.append(connection)
             if connections.count > maxLines { connections.removeFirst(connections.count - maxLines) }
@@ -3164,11 +3187,30 @@ final class Core: ObservableObject {
     }
 
     @discardableResult
-    func appendLog(time: String? = nil, level: String, message: String, coalesce: Bool = false) -> LogLine {
-        // A failed background refresh already falls back to the cached nodes/rules and
-        // retries on its own, so it stays in the log instead of interrupting the user
-        // with a dialog for something the app has handled. The subscription pane shows
-        // the fetch status for anyone who wants to retry it manually.
+    func appendLog(time: String? = nil, level: String, message: String, coalesce: Bool = false, recordEvent: Bool = true) -> LogLine {
+        // Per-connection failures belong to the high-frequency log. Only app
+        // actions and resource/startup warnings enter the bounded event history.
+        let resourceWarning = ["using stale cache", "using stale database cache", "startup cache refresh failed"]
+            .contains { message.contains($0) }
+        if AppEvents.needsImmediateAttention(message) {
+            reportProblem(message)
+        } else if ["WARN", "ERROR"].contains(level), recordEvent || resourceWarning {
+            let error = FriendlyError.explain(message)
+            events.post(level == "ERROR" ? .error : .warning,
+                        title: error.headline, hint: error.hint, detail: message,
+                        key: "problem." + (error.headline == "操作没有完成" ? message : error.headline))
+        } else if level == "APP" || message.contains("proxy listening on") || message.contains("system routes and DNS restored") {
+            let title: String
+            if message.contains("proxy listening on") {
+                title = message.replacingOccurrences(of: "HTTP proxy listening on ", with: "HTTP 代理服务已启动，监听于 ")
+                    .replacingOccurrences(of: "SOCKS5 proxy listening on ", with: "SOCKS5 代理服务已启动，监听于 ")
+            } else if message.contains("system routes and DNS restored") { title = "系统路由和 DNS 已恢复" }
+            else if message.hasPrefix("started core as root") { title = "增强模式内核已启动" }
+            else if message.hasPrefix("started core ") { title = "代理内核已启动" }
+            else if message.hasPrefix("core exited with status 0") { title = "代理内核已停止" }
+            else { title = message }
+            events.post(.status, title: title, detail: title == message ? nil : message)
+        }
         nextID += 1
         let t = time.map(Core.shortTime) ?? Core.clock.string(from: Date())
         let line = LogLine(id: nextID, time: t, level: level, message: message)
@@ -3182,6 +3224,10 @@ final class Core: ObservableObject {
             }
         }
         return line
+    }
+
+    func requestOrdinaryProxy() {
+        _ = requestTakeover(.system, control: .systemProxy)
     }
 
     private func flushLogs() {

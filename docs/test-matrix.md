@@ -84,7 +84,7 @@ FINAL,REJECT
 
 | 编号 | 操作 | 预期 | 需外网 | 源码 | 结果（日期） |
 | --- | --- | --- | --- | --- | --- |
-| T-11 | 全新机器首次开启系统代理或增强模式 | 提示安装辅助程序；一次管理员授权后，后续切换不再要密码 | 否 | `apps/macos/Sources/SluiceApp/Helper.swift` `HelperPrompt.ask` |  |
+| T-11 | 全新机器首次开启系统代理或增强模式 | “事件”中提供安装辅助程序操作；点击后一次管理员授权，后续切换不再要密码 | 否 | `apps/macos/Sources/SluiceApp/Helper.swift` `HelperPrompt.ask` |  |
 | T-12 | 在系统设置的登录项中拒绝、再批准辅助程序 | 设置页依次显示待批准、就绪；“打开系统设置”“刷新状态”“重试”可用 | 否 | `apps/macos/Sources/SluiceApp/Helper.swift` `HelperStatus.action` |  |
 | T-13 | 开启、关闭增强模式 | 创建 utun 和 `0.0.0.0/1`、`128.0.0.0/1` 路由，DNS 指向 `198.18.0.2`；关闭后用 `scripts/tun-check.sh after` 确认路由和 DNS 恢复 | 否 | `apps/macos/Sources/SluiceApp/Views.swift` `MainView.topPills` |  |
 | T-14 | 增强模式下验证不走系统代理的程序 | TCP、UDP、fake-IP DNS 和域名规则生效；Sluice 自身连接不回环 | 否 | `src/tun.rs` |  |
@@ -93,6 +93,10 @@ FINAL,REJECT
 | T-17 | 增强模式下睡眠、唤醒，切换 Wi-Fi 和有线 | 唤醒和切网后流量恢复，不残留错误路由；休眠断网静默暂停，唤醒自动恢复，不弹窗 | 否 | `apps/macos/Sources/SluiceApp/Core.swift` `Core.systemWillSleep` `Core.systemDidWake` `Core.networkEnvironmentChanged` |  |
 | T-18 | 已签名构建启用 Network Extension 模式 | 系统扩展批准、VPN 配置建立和断开正常；ICMP 可用 | 否 | `apps/macos/Sources/SluiceApp/NetworkExtensionController.swift` `NetworkExtensionController` |  |
 | T-19 | 连着另一个全局 VPN（公司 VPN 或其他代理的 Network Extension）时开启增强模式，再先后反过来启动一次 | 两种顺序下 Sluice 自身连接都走物理网卡（`lsof` 看本端地址）；`direct, interface=<VPN 的 utun>, dns-follow-interface=true` 的策略经该 VPN 访问内网并用它的 DNS；退出后限定该网卡的默认路由被删除 | 否 | `src/policy.rs` `physical_network`<br>`src/direct.rs` `BoundDirect`<br>`src/sysnet.rs` `ensure_bound_scoped_default` |  |
+
+地址冲突的离线测试：`EnhancedModePreflightTests` 覆盖默认/自定义 fake-IP 网段、地址归一化和接口识别；`TakeoverLifecycleTests` 在模拟系统边界下验证冲突前不安装辅助程序、不保存配置、不切换系统代理，并保留正在运行的普通内核及 PID。测试不创建真实 TUN、不改动本机网络。源码：`apps/macos/Sources/SluiceApp/EnhancedModePreflight.swift` · `EnhancedModePreflight.conflict`，`apps/macos/Sources/SluiceApp/Core.swift` · `Core.changeTakeover`。
+
+事件提示的离线测试：`AppEventsTests` 覆盖历史容量、合并、未读、清除、延迟执行操作和小窗口布局；`ProblemNoticeTests`、`SleepWakeTests` 验证普通错误仅入事件、恢复未完成仍弹窗、休眠不弹窗；`HelperPromptTests`、`ReportCenterTests` 验证辅助程序操作及崩溃报告等待用户点击，后台更新不会自动打开窗口。源码：`apps/macos/Sources/SluiceApp/AppEvents.swift` · `AppEvents`、`AppEventsView`，`apps/macos/Sources/SluiceApp/Core.swift` · `Core.reportProblem`。
 
 ### 应用、菜单栏与更新
 

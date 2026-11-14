@@ -38,6 +38,7 @@ struct DashboardView: View {
                 GlassSegmented(options: Tab.allCases.map { ($0, $0.title, $0.icon) }, selection: $tab)
                     .frame(width: 640)
                 Spacer(minLength: 8)
+                AppEventsButton(events: core.events, showLogs: { tab = .logs })
                 Button("显示主窗口", systemImage: "macwindow") { openWindow(id: "main") }
                     .adaptiveAction("显示主窗口", help: "打开 Sluice 主窗口，保留当前面板").glassButton()
             }

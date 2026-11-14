@@ -45,7 +45,7 @@ final class SleepWakeTests: XCTestCase {
     }
 
     @MainActor
-    func testUserActionFailureStillRaisesProblemSheet() async {
+    func testUserActionFailureAppearsInEvents() async {
         let core = makeCore()
         let actions = TakeoverActions(prepare: { throw APIError(message: "helper unavailable") },
                                       validate: { _ in XCTFail("validate must not run") },
@@ -56,7 +56,22 @@ final class SleepWakeTests: XCTestCase {
         let error = await core.changeTakeover(to: .system, actions: actions)
         XCTAssertTrue(error?.contains("helper unavailable") == true)
         XCTAssertTrue(core.lastActionError?.contains("helper unavailable") == true)
-        XCTAssertNotNil(core.problemNotice)
+        XCTAssertNil(core.problemNotice)
+        XCTAssertFalse(core.events.items.isEmpty)
+    }
+
+    @MainActor
+    func testFailedRollbackNeedsAttentionEvenDuringSilentRecovery() async {
+        let core = makeCore()
+        let actions = TakeoverActions(prepare: {}, validate: { _ in }, save: { _, _ in },
+                                      start: {}, stop: {}, proxy: { enabled in
+            throw APIError(message: enabled ? "switch failed" : "restore failed")
+        })
+        let error = await core.changeTakeover(to: .system, actions: actions, silent: true)
+        XCTAssertTrue(error?.contains("恢复未完成") == true)
+        XCTAssertNil(core.lastActionError, "Silent recovery still avoids ordinary action banners")
+        XCTAssertEqual(core.problemNotice?.error.headline, "网络设置尚未恢复")
+        XCTAssertEqual(core.events.items.first?.level, .critical)
     }
 
     @MainActor

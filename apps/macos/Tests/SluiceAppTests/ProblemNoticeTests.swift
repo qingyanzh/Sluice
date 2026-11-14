@@ -4,10 +4,11 @@ import XCTest
 @testable import SluiceApp
 
 final class ProblemNoticeTests: XCTestCase {
-    @MainActor func testSleepClearsNoticeAndSuppressesDelayedFailuresUntilManualStart() throws {
+    @MainActor func testSleepAndOrdinaryFailuresRemainInEvents() throws {
         try withCore { core in
             core.reportProblem("no default route; are you online?")
-            XCTAssertNotNil(core.problemNotice)
+            XCTAssertNil(core.problemNotice)
+            XCTAssertEqual(core.events.items.first?.title, "网络尚未就绪，增强模式无法启动")
             core.systemWillSleep()
             XCTAssertNil(core.problemNotice)
             core.reportProblem("network is unreachable", now: Date().addingTimeInterval(120))
@@ -17,7 +18,7 @@ final class ProblemNoticeTests: XCTestCase {
             XCTAssertNil(core.problemNotice, "Slow wake recovery must not expire after ten seconds")
             try FileManager.default.removeItem(atPath: core.configPath)
             core.start()
-            XCTAssertEqual(core.problemNotice?.error.headline, "找不到当前配置文件")
+            XCTAssertEqual(core.events.items.first?.title, "找不到当前配置文件")
         }
     }
 
@@ -53,40 +54,51 @@ final class ProblemNoticeTests: XCTestCase {
         XCTAssertTrue(fallback.hint?.contains("内容可能不是最新") == true)
     }
 
-    @MainActor func testFailurePublishesNoticeAndDeduplicatesWrappedAndRepeatedErrors() throws {
+    @MainActor func testOrdinaryFailuresStayInEventsAndMergeWrappedCauses() throws {
         try withCore { core in
             let now = Date()
             core.lastActionError = "增强模式启动失败：no default route; are you online?"
-            let first = try XCTUnwrap(core.problemNotice)
+            let first = try XCTUnwrap(core.events.items.first)
             core.lastActionError = "代理模式没有切换：no default route; are you online?"
-            XCTAssertEqual(core.problemNotice?.id, first.id, "A wrapped cause must enrich the existing popup")
-            XCTAssertTrue(core.problemNotice?.error.detail?.hasPrefix("代理模式没有切换") == true)
-            core.problemNotice = nil
+            XCTAssertEqual(core.events.items.first?.id, first.id)
+            XCTAssertTrue(core.events.items.first?.detail?.hasPrefix("代理模式没有切换") == true)
             core.reportProblem("no default route; are you online?", now: now.addingTimeInterval(10))
-            XCTAssertNil(core.problemNotice, "Repeated background recovery must not keep reopening the window")
-            core.reportProblem("no default route; are you online?", now: now.addingTimeInterval(61))
-            XCTAssertNotNil(core.problemNotice)
-            XCTAssertNotEqual(core.problemNotice?.id, first.id)
-            core.problemNotice = nil
-            core.reportProblem("address already in use", now: now.addingTimeInterval(62))
-            XCTAssertEqual(core.problemNotice?.error.headline, "端口已被其他程序占用")
+            XCTAssertEqual(core.events.items.first?.id, first.id)
+            core.reportProblem("no default route; are you online?", now: now.addingTimeInterval(75))
+            XCTAssertNotEqual(core.events.items.first?.id, first.id)
+            core.reportProblem("address already in use", now: now.addingTimeInterval(76))
+            XCTAssertEqual(core.events.items.first?.title, "端口已被其他程序占用")
+            XCTAssertNil(core.problemNotice)
         }
     }
 
-    @MainActor func testDirectStartFailurePublishesNoticeWithoutAnActionError() throws {
+    @MainActor func testDirectStartFailuresStayInEvents() throws {
         try withCore { core in
             try FileManager.default.removeItem(atPath: core.configPath)
             core.start()
             XCTAssertTrue(core.state.isFailed)
             XCTAssertNil(core.lastActionError)
-            XCTAssertEqual(core.problemNotice?.error.headline, "找不到当前配置文件")
-            let first = core.problemNotice?.id
-            core.problemNotice = nil
+            XCTAssertEqual(core.events.items.first?.title, "找不到当前配置文件")
+            let first = core.events.items.first?.id
             core.start(resetProblemHistory: false)
-            XCTAssertNil(core.problemNotice, "Automatic retries must retain the duplicate suppression window")
             core.start()
-            XCTAssertNotNil(core.problemNotice, "An explicit retry must show its failure even with the same state")
-            XCTAssertNotEqual(core.problemNotice?.id, first)
+            XCTAssertNil(core.problemNotice)
+            XCTAssertEqual(core.events.items.first?.id, first)
+        }
+    }
+
+    @MainActor func testFailedNetworkRollbackStillNeedsImmediateAttention() throws {
+        try withCore { core in
+            core.reportProblem("代理模式没有切换：error: line 7: unknown policy Missing\n恢复未完成：系统代理恢复失败")
+            XCTAssertEqual(core.problemNotice?.error.headline, "网络设置尚未恢复")
+            XCTAssertEqual(core.events.items.first?.level, .critical)
+            let first = core.problemNotice?.id
+            core.reportProblem("代理模式没有切换：error: line 7: unknown policy Missing\n恢复未完成：系统代理恢复失败")
+            XCTAssertEqual(core.problemNotice?.id, first)
+            core.systemWillSleep()
+            core.reportProblem("恢复未完成：系统代理恢复失败")
+            XCTAssertNil(core.problemNotice)
+            XCTAssertEqual(core.events.items.first?.level, .critical)
         }
     }
 

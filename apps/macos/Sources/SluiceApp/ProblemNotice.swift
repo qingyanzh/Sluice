@@ -5,7 +5,7 @@ struct ProblemNotice: Identifiable {
     let error: FriendlyError
 }
 
-/// One shared sheet for failures from the window, menu bar and automatic recovery.
+/// Immediate attention for failures that can leave network settings unrestored.
 struct ProblemNoticeView: View {
     let notice: ProblemNotice
     let dismiss: () -> Void

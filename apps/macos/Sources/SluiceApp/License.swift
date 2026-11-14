@@ -308,43 +308,26 @@ final class LicenseManager: ObservableObject {
 
     // MARK: prompting
 
-    /// Explains why the proxy can't start and offers to sign in or buy. A stale license
-    /// is handled separately: it only needs a sync, which the app can do on its own, so the
-    /// dialog offers an immediate retry instead of sending the user to the account page.
+    /// Keep authorization problems in Events; open sign-in or renewal only on request.
     func explainBlocked() {
         if case .stale = status {
-            let alert = NSAlert()
-            alert.messageText = L("需要同步授权")
-            alert.informativeText = L("这台 Mac 已超过 7 天未连接授权服务器。请检查网络后点击重试。")
-            alert.addButton(withTitle: L("立即重试"))
-            alert.addButton(withTitle: L("取消"))
-            NSApp.activate(ignoringOtherApps: true)
-            if alert.runModal() == .alertFirstButtonReturn {
-                Task { await refresh() }
-            }
+            AppEvents.shared.post(.warning, title: L("需要同步授权"),
+                                  hint: L("这台 Mac 已超过 7 天未连接授权服务器。请检查网络后点击重试。"),
+                                  action: .init(title: L("立即重试")) { [weak self] in
+                Task { await self?.refresh() }
+            }, key: "license.blocked")
             return
         }
-        let alert = NSAlert()
-        switch status {
-        case .expired:
-            alert.messageText = L("授权已到期")
-            alert.informativeText = L("续费后即可继续使用代理功能。订阅、规则和配置都会保留。")
-        default:
-            alert.messageText = L("登录以开始使用")
-            alert.informativeText = L("注册 Sluice 账户即可免费试用 14 天，无需付款信息。")
-        }
-        alert.addButton(withTitle: isSignedIn ? L("续费…") : L("登录…"))
-        alert.addButton(withTitle: L("取消"))
-        if !isSignedIn { alert.addButton(withTitle: L("注册账户")) }
-        NSApp.activate(ignoringOtherApps: true)
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            if isSignedIn { NSWorkspace.shared.open(website.appendingPathComponent("account.html")) } else { AccountWindow.show() }
-        case .alertThirdButtonReturn:
-            NSWorkspace.shared.open(website.appendingPathComponent("signup.html"))
-        default:
-            break
-        }
+        let expired: Bool
+        if case .expired = status { expired = true } else { expired = false }
+        AppEvents.shared.post(.warning, title: expired ? L("授权已到期") : L("登录以开始使用"),
+                              hint: expired ? L("续费后即可继续使用代理功能。订阅、规则和配置都会保留。")
+                                            : L("注册 Sluice 账户即可免费试用 14 天，无需付款信息。"),
+                              action: .init(title: isSignedIn ? L("续费…") : L("登录…")) { [weak self] in
+            guard let self else { return }
+            if isSignedIn { NSWorkspace.shared.open(website.appendingPathComponent("account.html")) }
+            else { AccountWindow.show() }
+        }, key: "license.blocked")
     }
 }
 

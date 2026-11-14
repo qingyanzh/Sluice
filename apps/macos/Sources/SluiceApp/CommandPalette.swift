@@ -11,6 +11,7 @@ struct PaletteCommand: Identifiable, Equatable {
         case testAll
         case updateSubscriptions
         case profile(String)
+        case events
     }
     enum Section: Int { case action, page, mode, profile, node }
 
@@ -70,6 +71,8 @@ enum CommandPaletteModel {
             out.append(PaletteCommand(id: "subscriptions", section: .action, title: "更新全部订阅", subtitle: "立即下载订阅并应用",
                                       icon: "arrow.down.circle", keywords: "update subscription 订阅 更新", action: .updateSubscriptions))
         }
+        out.append(PaletteCommand(id: "events", section: .action, title: "查看事件", subtitle: "状态、警告与错误",
+                                  icon: "bell", keywords: "events notifications 事件 通知", action: .events))
         for pane in Pane.ordered {
             out.append(PaletteCommand(id: "pane." + pane.rawValue, section: .page, title: pane.title, subtitle: pane.subtitle,
                                       icon: pane.icon, keywords: pane.rawValue, action: .pane(pane)))
@@ -255,6 +258,7 @@ struct CommandPalette: View {
         case .select(let group, let option): core.select(group: group, option: option)
         case .systemProxy(let on): core.setSystemProxy(on)
         case .reload: core.reload()
+        case .events: core.requestedEvents = true
         case .testAll: core.testAll()
         case .updateSubscriptions:
             Task { if let error = await core.updateSubscriptions() { core.lastActionError = error } }

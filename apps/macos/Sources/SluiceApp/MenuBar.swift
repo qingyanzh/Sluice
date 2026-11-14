@@ -516,6 +516,10 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         let features = submenu(in: menu, title: "功能")
         features.addItem(Self.sectionTitle("快捷访问"))
+        add(to: features, "查看事件", symbol: "bell") { [core, showWindow] in
+            core.requestedEvents = true
+            showWindow(nil)
+        }
         add(to: features, "查看请求", symbol: "arrow.up.arrow.down.circle") { [showWindow] in showWindow(.requests) }
         add(to: features, "编辑策略组", symbol: "square.stack.3d.up") { [showWindow] in showWindow(.policy) }
         add(to: features, "节点", symbol: "globe.asia.australia") { [showWindow] in showWindow(.nodes) }

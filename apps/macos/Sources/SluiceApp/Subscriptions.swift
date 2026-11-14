@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UserNotifications
 
 // MARK: - Model
 
@@ -69,21 +68,6 @@ struct SubscriptionSource: Identifiable {
         if !filter.isEmpty { line += ", policy-regex-filter=\"\(filter)\"" }
         if !userAgent.isEmpty { line += ", user-agent=\"\(userAgent)\"" }
         return line
-    }
-}
-
-/// Posts a macOS notification, asking for permission the first time.
-enum SystemNotice {
-    static func post(title: String, body: String) {
-        guard Bundle.main.bundleIdentifier != nil else { return }
-        let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            guard granted else { return }
-            let content = UNMutableNotificationContent()
-            content.title = title
-            content.body = body
-            center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-        }
     }
 }
 

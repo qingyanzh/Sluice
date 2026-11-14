@@ -64,18 +64,19 @@ final class SignInSnapshot: XCTestCase {
         try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out.replacingOccurrences(of: ".png", with: "-jump.png")))
     }
 
-    @MainActor func testRenderUpdateBanner() throws {
+    @MainActor func testRenderUpdateEvents() throws {
         guard let out = ProcessInfo.processInfo.environment["SNAPSHOT_OUT"] else { throw XCTSkip("set SNAPSHOT_OUT") }
-        UserDefaults.standard.removeObject(forKey: "update.dismissedVersion")
         Updater.shared.availableVersion = "0.1.5"
+        let events = AppEvents()
+        events.post(.info, title: "有新版本 0.1.5 可用", action: .init(title: "查看更新") {})
         let view = VStack(spacing: 12) {
-            UpdateAvailableBanner()
+            AppEventsView(events: events, showLogs: {})
             UpdateSettingsCard().glass()
         }.frame(width: 760).padding(20).background(DS.page).foregroundStyle(DS.ink)
         let r = ImageRenderer(content: view)
         r.scale = 2
         let rep = NSBitmapImageRep(cgImage: try XCTUnwrap(r.cgImage))
-        try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out.replacingOccurrences(of: ".png", with: "-updatebanner.png")))
+        try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out.replacingOccurrences(of: ".png", with: "-updateevents.png")))
         Updater.shared.availableVersion = nil
     }
 }

@@ -16,6 +16,20 @@ final class HelperPromptTests: XCTestCase {
         }
     }
 
+    @MainActor func testHelperPromptRecordsAnActionWithoutInstallingOrRetrying() {
+        AppEvents.shared.clear()
+        defer { AppEvents.shared.clear() }
+        var retried = false
+        HelperPrompt.ask(.notInstalled) { retried = true }
+        XCTAssertEqual(AppEvents.shared.items.first?.title, "需要安装代理辅助程序")
+        XCTAssertEqual(AppEvents.shared.items.first?.action?.title, "安装")
+        XCTAssertFalse(retried)
+        HelperPrompt.ask(.needsApproval) { retried = true }
+        XCTAssertEqual(AppEvents.shared.items.count, 1)
+        XCTAssertEqual(AppEvents.shared.items.first?.action?.title, "打开系统设置")
+        XCTAssertFalse(retried)
+    }
+
     @MainActor func testWrapTurnsOnlyHelperErrorsIntoHelperUnavailable() {
         XCTAssertTrue(HelperUnavailable.wrap(APIError(message: "helper: timed out")) is HelperUnavailable)
         XCTAssertFalse(HelperUnavailable.wrap(APIError(message: "配置第 7 行有误")) is HelperUnavailable)
