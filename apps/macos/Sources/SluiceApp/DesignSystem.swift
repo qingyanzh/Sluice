@@ -132,8 +132,8 @@ enum DS {
     static let off = ink2
     /// L2 inset fills inside a card: one quiet well for tiles and fields, one stronger for
     /// hover and pressed. Solid, so they read the same on every card.
-    static let well = dynamic(light: hex(0xE9E9E9), dark: hex(0x272727))
-    static let wellStrong = dynamic(light: hex(0xE2E2E2), dark: hex(0x303030))
+    static let well = dynamic(light: hex(0xE8E9EB), dark: hex(0x272727))
+    static let wellStrong = dynamic(light: hex(0xE1E2E4), dark: hex(0x303030))
     /// Accent backgrounds: a wash behind guidance and selection, a fill behind icons and chips.
     static let accentWash = accent.opacity(0.07)
     static let accentFill = accent.opacity(0.12)
@@ -142,16 +142,16 @@ enum DS {
 
     /// Colour levels. L0 the window, L1 cards, L2 wells inside cards (`well`), L3 the
     /// system's own controls.
-    static let page = dynamic(light: hex(0xECECEC), dark: hex(0x131313))
+    static let page = dynamic(light: hex(0xEBECEE), dark: hex(0x131313))
     static let pageDeep = page
-    static let surface = dynamic(light: hex(0xF3F3F3), dark: hex(0x1D1D1D))
+    static let surface = dynamic(light: hex(0xF2F3F5), dark: hex(0x1D1D1D))
     /// Every other row of a long table: a shade under the card, never a stripe of colour.
     static let zebra = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.03) : NSColor.black.withAlphaComponent(0.028)
     })
     /// Sheets and popovers: one small step under the card colour, so cards stand out by
     /// their edge and a soft shadow rather than by a change of colour.
-    static let sheet = dynamic(light: hex(0xEEEEEE), dark: hex(0x181818))
+    static let sheet = dynamic(light: hex(0xEDEEF0), dark: hex(0x181818))
     /// Margin of sheet content, header and footer alike.
     static let sheetInset: CGFloat = 24
     /// The card edge: a hairline, darker on light, lighter on dark.
@@ -161,7 +161,7 @@ enum DS {
     static let rimTop = hairline
     /// The selected sidebar row: the card colour on the page.
     static let selection = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor(srgbRed: 0xF3 / 255, green: 0xF3 / 255, blue: 0xF3 / 255, alpha: 1)
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor(srgbRed: 0xF2 / 255, green: 0xF3 / 255, blue: 0xF5 / 255, alpha: 1)
     })
 
     /// Typography hierarchy: semibold titles, medium emphasis, regular body and
@@ -205,7 +205,7 @@ struct CardSurface: ViewModifier {
             // L1: a card a step lighter than the page, with a faint top-lit sheen so it reads
             // as a raised sheet rather than a flat white box.
             .background {
-                // One step above the page in the same neutral grey: no white sheen.
+                // One step above the page in the same cool-neutral grey: no white sheen.
                 shape.fill(DS.surface)
                     .overlay(shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.035 : 0.05), .clear],
                                                        startPoint: .top, endPoint: .bottom)))
