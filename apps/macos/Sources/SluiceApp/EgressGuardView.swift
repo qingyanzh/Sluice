@@ -14,7 +14,9 @@ struct EgressGuardPage: View {
                 .pageScrollContent()
         }
         .fadeScrollTop()
-        .paneHeader { PaneHeader(title: Pane.egressGuard.title, subtitle: Pane.egressGuard.subtitle) }
+        .paneHeader {
+            PaneHeader(title: Pane.egressGuard.title, subtitle: Pane.egressGuard.subtitle) { DesktopCardToggle(kind: .guardStatus) }
+        }
     }
 }
 
@@ -101,20 +103,8 @@ struct EgressGuardView: View {
 
     /// Tier 1, as on the activity page: whether the guard is protecting right now, in one line.
     private func hero(_ settings: EgressGuardSettings) -> some View {
-        let guards = state.status?.guards ?? []
-        let blocked = guards.reduce(0) { $0 + $1.blocked }
-        let problem = guards.contains { g in !g.nodes.contains(where: \.allowed) && g.nodes.contains { $0.isProblem || $0.state == "failed" } }
-        let (title, tone, icon): (String, Color, String) =
-            settings.entries.isEmpty ? ("未设置守护", DS.ink3, "lock.shield")
-            : core.state != .running ? ("未运行", DS.ink3, "lock.shield")
-            : problem ? ("出口异常", DS.fail, "exclamationmark.shield.fill")
-            : core.strictModeGap != nil ? ("部分生效", DS.warn, "lock.shield")
-            : ("守护中", DS.ok, "lock.shield.fill")
-        let killSwitch = !settings.strict || !settings.killSwitch ? "断网保护已关闭"
-            : core.summary.networkExtension && core.summary.enhancedMode ? "断网保护由系统隧道提供"
-            : state.killSwitchOn ? "断网保护已开启" : "断网保护未开启"
-        let subline = settings.entries.isEmpty ? L("选择要守护的服务，指定它必须使用的出口 IP")
-            : [L("\(settings.entries.count) 个服务"), L("已拦截 \(blocked) 次"), L(killSwitch)].joined(separator: " · ")
+        let overall = EgressGuardPresentation.overall(settings, core: core, state: state)
+        let (title, tone, icon, subline) = (overall.title, overall.tone, overall.icon, overall.subline)
         return AdaptiveToolbar(spacing: 14) {
             StateOrb(symbol: icon, tone: tone, pulsing: tone == DS.ok)
             VStack(alignment: .leading, spacing: 5) {
@@ -221,7 +211,7 @@ struct EgressGuardView: View {
             Menu {
                 ForEach(GuardableApp.running()) { app in
                     Button { startAdding(app: app) } label: {
-                        Label { Text(verbatim: app.name) } icon: { Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)) }
+                        Label { Text(verbatim: app.name) } icon: { Image(nsImage: AppLookup.icon(app.path)) }
                     }
                 }
                 Divider()
@@ -381,15 +371,7 @@ struct EgressGuardView: View {
     }
 
     private func summaryBadge(_ status: GuardStatus.Guard?) -> some View {
-        let nodes = status?.nodes ?? []
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let latest: Int64? = status?.recent.first?.timeMs
-        let refusing: Bool = latest.map { now - $0 < 60_000 } ?? false
-        let (text, tone): (String, Color) = core.state != .running ? ("未运行", DS.ink3)
-            : refusing ? ("正在拦截", DS.warn)
-            : nodes.contains(where: \.allowed) ? ("出口相符", DS.ok)
-            : nodes.contains(where: { $0.isProblem || $0.state == "failed" }) ? ("请求已拦截", DS.fail)
-            : ("等待检测", DS.ink3)
+        let (text, tone) = EgressGuardPresentation.badge(status, running: core.state == .running)
         return StatusBadge(text: L(text), tone: tone)
     }
 
@@ -413,8 +395,8 @@ struct GuardIcon: View {
     let entry: EgressGuardSettings.Entry
     let size: CGFloat
     var body: some View {
-        if let url = (entry.preset?.applicationURL ?? entry.apps.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: size, height: size)
+        if let url = (entry.preset?.applicationURL ?? entry.apps.lazy.compactMap { AppLookup.url(for: $0) }.first) {
+            Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: size, height: size)
         } else {
             Image(systemName: "globe").font(.system(size: size * 0.45, weight: .medium)).foregroundStyle(DS.ink2)
                 .frame(width: size, height: size).background(DS.well, in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
@@ -469,7 +451,7 @@ struct BlockFeed: View {
         HStack(spacing: 10) {
             Group {
                 if let url = block.appURL {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
+                    Image(nsImage: AppLookup.icon(url.path)).resizable()
                 } else {
                     Image(systemName: "app.dashed").font(.system(size: 13)).foregroundStyle(DS.ink3)
                 }
@@ -518,7 +500,7 @@ struct BlockDetail: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 if let url = block.appURL {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 32, height: 32)
+                    Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 32, height: 32)
                 } else {
                     Image(systemName: "app.dashed").font(.system(size: 18)).foregroundStyle(DS.ink3).frame(width: 32, height: 32)
                 }
@@ -880,7 +862,7 @@ struct EgressGuardEditor: View {
                 let apps = GuardApps(entry.apps)
                 ForEach(apps.installed) { app in
                     HStack(spacing: 10) {
-                        if let url = app.url { Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 22, height: 22) }
+                        if let url = app.url { Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 22, height: 22) }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(verbatim: app.name).font(DS.small)
                             Text(app.id).font(DS.caption).foregroundStyle(DS.ink3)
@@ -940,6 +922,16 @@ struct EgressGuardEditor: View {
                 HStack(spacing: 8) {
                     TextField(L("添加域名，如 openai.com"), text: $newDomain).textFieldStyle(.plain).font(DS.code).onSubmit(addDomain)
                     Button("添加", action: addDomain).glassButton().disabled(normalisedDomain == nil)
+                }
+                // A guard made from an older preset: offer the domains it learned since.
+                if let missing = entry.preset?.missingDomains(in: entry), !missing.isEmpty {
+                    HStack(spacing: 8) {
+                        Text(L("推荐另外守护 \(missing.count) 个域名：") + missing.joined(separator: "、"))
+                            .font(DS.caption).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 6)
+                        Button(L("全部加入")) { withAnimation(DS.spring) { entry.domains += missing } }
+                            .buttonStyle(.plain).font(DS.caption).foregroundStyle(DS.accent)
+                    }
                 }
             }
             .padding(12)

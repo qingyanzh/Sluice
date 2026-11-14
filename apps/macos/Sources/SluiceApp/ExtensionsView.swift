@@ -21,18 +21,20 @@ enum AccountTool: Hashable {
 
     @MainActor var applicationURL: URL? {
         let workspace = NSWorkspace.shared
-        return bundleIdentifiers.lazy.compactMap { workspace.urlForApplication(withBundleIdentifier: $0) }.first
+        return bundleIdentifiers.lazy.compactMap { AppLookup.url(for: $0) }.first
     }
 
-    @MainActor var icon: some View {
+    @MainActor var icon: some View { icon(size: 34) }
+
+    @MainActor func icon(size: CGFloat) -> some View {
         Group {
             if let url = applicationURL {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().scaledToFit()
+                Image(nsImage: AppLookup.icon(url.path)).resizable().scaledToFit()
             } else {
-                Image(systemName: "person.crop.rectangle.stack").font(.system(size: 22)).foregroundStyle(DS.accent)
+                Image(systemName: "person.crop.rectangle.stack").font(.system(size: size * 0.65)).foregroundStyle(DS.accent)
             }
         }
-        .frame(width: 34, height: 34)
+        .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 }
@@ -54,7 +56,7 @@ struct ExtensionsView: View {
         .fadeScrollTop()
         .paneHeader {
             VStack(alignment: .leading, spacing: 0) {
-                PaneHeader(title: Pane.extensions.title, subtitle: Pane.extensions.subtitle)
+                PaneHeader(title: Pane.extensions.title, subtitle: Pane.extensions.subtitle) { DesktopCardToggle(kind: .accounts) }
                 HStack {
                     GlassSegmented(options: [(ExtensionPage.chatGPT, "ChatGPT", nil), (.claude, "Claude", nil)],
                                    selection: $page)

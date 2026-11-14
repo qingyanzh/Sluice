@@ -132,7 +132,7 @@ struct SavedAccountQuota {
         }
         guard resetsAt > now else { return L("等待额度重置") }
         let minutes = Int(ceil(resetsAt.timeIntervalSince(now) / 60))
-        if windowMinutes == 10_080 {
+        if windowMinutes == 10_080 && minutes >= 1_440 {
             return String(format: L("%lld 天 %lld 小时 %lld 分钟后重置"),
                           minutes / 1_440, minutes % 1_440 / 60, minutes % 60)
         }
@@ -257,7 +257,27 @@ struct SavedAccountCard: View {
         .glass()
     }
 
-    private func quotaRow(_ quota: SavedAccountQuota) -> some View {
+    private func quotaRow(_ quota: SavedAccountQuota) -> some View { SavedAccountQuotaRow(quota: quota) }
+
+    static func compactDate(_ date: Date) -> String {
+        date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
+    }
+}
+
+struct SavedResetCard {
+    let type: String
+    let expiresAt: Date?
+    var count = 1
+    var noExpiry = false
+}
+
+
+/// One quota: name and what is left, a bar in the quota's colour, and when it resets.
+struct SavedAccountQuotaRow: View {
+    let quota: SavedAccountQuota
+    /// Leaves out the reset line (the small desktop card).
+    var compact = false
+    var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(quota.title)
@@ -283,24 +303,15 @@ struct SavedAccountCard: View {
             } else {
                 Capsule().fill(DS.wellStrong).frame(height: 6).accessibilityHidden(true)
             }
-            TimelineView(.everyMinute) { context in
-                Text(quota.resetText(at: context.date) ?? "")
-                    .font(DS.caption).monospacedDigit().foregroundStyle(DS.ink3)
-                    .lineLimit(1, reservesSpace: true)
-                    .help(quota.resetsAt?.formatted(date: .complete, time: .shortened) ?? "")
-                    .accessibilityHidden(quota.resetsAt == nil)
+            if !compact {
+                TimelineView(.everyMinute) { context in
+                    Text(quota.resetText(at: context.date) ?? "")
+                        .font(DS.caption).monospacedDigit().foregroundStyle(DS.ink3)
+                        .lineLimit(1, reservesSpace: true)
+                        .help(quota.resetsAt?.formatted(date: .complete, time: .shortened) ?? "")
+                        .accessibilityHidden(quota.resetsAt == nil)
+                }
             }
         }
     }
-
-    static func compactDate(_ date: Date) -> String {
-        date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
-    }
-}
-
-struct SavedResetCard {
-    let type: String
-    let expiresAt: Date?
-    var count = 1
-    var noExpiry = false
 }

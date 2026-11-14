@@ -39,6 +39,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         applyVisibility(preferences: core.preferences)
         observeNetworkChanges()
         SingleInstance.onShowRequest { [weak self] in self?.openMainWindow?() }
+        AppWindows.showDashboard = { openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true) }
+        AppWindows.showPane = { pane in
+            if let pane { core.requestedPane = pane }
+            openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true)
+        }
+        DesktopCards.shared.install(core: core)
         guard menuBar == nil else { return }
         menuBar = MenuBarStatusItem(core: core, showDashboard: {
             openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true)

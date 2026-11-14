@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import SluiceHelperShared
 
 /// The `[Egress Guard]` section as the app edits it. Sluice owns this section: saving
@@ -43,7 +44,7 @@ struct EgressGuardSettings: Equatable {
         /// A preset's name, else the first app's own name, else the entry's name.
         var title: String {
             if let preset { return preset.title }
-            if let app = apps.first, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) {
+            if let app = apps.first, let url = AppLookup.url(for: app) {
                 return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
             }
             return name
@@ -155,28 +156,51 @@ struct EgressGuardPreset: Identifiable, Equatable {
     let probe: String?
     var ports: [Int] = []
 
+    /// Domains match by suffix in the core, for every app: a browser opening one of these
+    /// sites is guarded the same as the service's own app.
     static let all: [EgressGuardPreset] = [
-        .init(id: "chatgpt", title: "ChatGPT", apps: ["com.openai.chat", "com.openai.codex"],
-              domains: ["chatgpt.com", "chat.com", "openai.com", "oaistatic.com", "oaiusercontent.com", "sora.com"],
+        .init(id: "chatgpt", title: "ChatGPT", apps: ["com.openai.chat", "com.openai.codex", "com.openai.atlas"],
+              domains: ["chatgpt.com", "chat.com", "openai.com", "oaistatic.com", "oaiusercontent.com", "sora.com",
+                        "openai.org", "chatgpt.org", "oaiusercontent.net", "openaiapi-site.azureedge.net"],
               probe: "https://chatgpt.com/cdn-cgi/trace"),
         .init(id: "claude", title: "Claude", apps: ["com.anthropic.claudefordesktop"],
-              domains: ["claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com"],
+              domains: ["claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com", "claude.site", "clau.de"],
               probe: "https://claude.ai/cdn-cgi/trace"),
         .init(id: "gemini", title: "Gemini", apps: [],
-              domains: ["gemini.google.com", "aistudio.google.com", "generativelanguage.googleapis.com", "notebooklm.google.com"],
+              domains: ["gemini.google.com", "aistudio.google.com", "generativelanguage.googleapis.com", "notebooklm.google.com",
+                        "notebooklm.google", "bard.google.com", "makersuite.google.com", "alkalimakersuite-pa.clients6.google.com",
+                        "ai.google.dev", "deepmind.google", "labs.google", "gemini.google"],
               probe: nil),
+        .init(id: "grok", title: "Grok", apps: [],
+              domains: ["grok.com", "x.ai", "grok.x.com"], probe: nil),
+        .init(id: "copilot", title: "GitHub Copilot", apps: [],
+              domains: ["githubcopilot.com", "copilot-proxy.githubusercontent.com", "copilot-telemetry.githubusercontent.com",
+                        "origin-tracker.githubusercontent.com"], probe: nil),
         .init(id: "cursor", title: "Cursor", apps: ["com.todesktop.230313mzl4w4u92"],
-              domains: ["cursor.com", "cursor.sh", "cursorapi.com"], probe: nil),
-        .init(id: "perplexity", title: "Perplexity", apps: ["ai.perplexity.mac"],
-              domains: ["perplexity.ai", "pplx.ai"], probe: "https://www.perplexity.ai/cdn-cgi/trace"),
+              domains: ["cursor.com", "cursor.sh", "cursorapi.com", "cursor-cdn.com"], probe: nil),
+        .init(id: "windsurf", title: "Windsurf", apps: ["com.exafunction.windsurf"],
+              domains: ["windsurf.com", "codeium.com", "codeiumdata.com"], probe: nil),
+        .init(id: "perplexity", title: "Perplexity", apps: ["ai.perplexity.mac", "ai.perplexity.comet"],
+              domains: ["perplexity.ai", "perplexity.com", "pplx.ai"], probe: "https://www.perplexity.ai/cdn-cgi/trace"),
+        .init(id: "poe", title: "Poe", apps: ["com.quora.poe.electron"],
+              domains: ["poe.com", "poecdn.net"], probe: "https://poe.com/cdn-cgi/trace"),
+        .init(id: "midjourney", title: "Midjourney", apps: [],
+              domains: ["midjourney.com"], probe: "https://www.midjourney.com/cdn-cgi/trace"),
+        .init(id: "mistral", title: "Mistral", apps: [],
+              domains: ["mistral.ai"], probe: nil),
         // Safari and Mail load web content in WebKit's shared network process: guarding it
         // covers tracking pixels, remote images and links in mail. IMAP and SMTP stay out.
         .init(id: "mail", title: "邮件与 Safari 网页内容",
               apps: ["com.apple.webkit.networking", "com.microsoft.outlook", "org.mozilla.thunderbird"], domains: [],
               probe: nil, ports: [80, 443]),
         .init(id: "telegram", title: "Telegram", apps: ["ru.keepcoder.telegram", "org.telegram.desktop"],
-              domains: ["telegram.org", "t.me", "telegram.me", "telesco.pe"], probe: nil),
+              domains: ["telegram.org", "t.me", "telegram.me", "telesco.pe", "telegram-cdn.org", "tdesktop.com", "telegra.ph"], probe: nil),
     ]
+
+    /// Recommended domains the entry does not cover yet (for a guard made from an older preset).
+    func missingDomains(in entry: EgressGuardSettings.Entry) -> [String] {
+        domains.filter { domain in !entry.domains.contains { $0 == domain || domain.hasSuffix("." + $0) } }
+    }
 
     func entry(policy: String, expect: [String]) -> EgressGuardSettings.Entry {
         .init(name: id, apps: apps, domains: domains, policy: policy, expect: expect, probe: probe, ports: ports)
@@ -185,7 +209,7 @@ struct EgressGuardPreset: Identifiable, Equatable {
     /// The first of its apps installed here, for the icon (Safari stands for WebKit).
     @MainActor var applicationURL: URL? {
         (apps.map { $0 == "com.apple.webkit.networking" ? "com.apple.mail" : $0 })
-            .lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
+            .lazy.compactMap { AppLookup.url(for: $0) }.first
     }
 }
 
@@ -296,10 +320,10 @@ struct GuardApps {
         var installed: [App] = [], missing: [String] = [], seen = Set<String>()
         for id in ids {
             if id == "com.apple.webkit.networking" {
-                installed.append(App(id: id, name: L("Safari 与邮件的网页内容"), url: NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari")))
+                installed.append(App(id: id, name: L("Safari 与邮件的网页内容"), url: AppLookup.url(for: "com.apple.Safari")))
                 continue
             }
-            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { missing.append(id); continue }
+            guard let url = AppLookup.url(for: id) else { missing.append(id); continue }
             // Two identifiers can name one installed app; list it once.
             guard seen.insert(url.path).inserted else { continue }
             installed.append(App(id: id, name: FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""), url: url))
@@ -417,7 +441,18 @@ struct GuardableApp: Identifiable, Hashable {
 }
 
 extension Core {
-    var guardSettings: EgressGuardSettings { EgressGuardSettings(readConfig()) }
+    /// Parsed once per version of the config file: pages, the palette and the desktop card read
+    /// it on every render, which must not mean a disk read and a parse each time.
+    var guardSettings: EgressGuardSettings {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: configPath)
+        let stamp = GuardSettingsCache.Stamp(path: configPath, modified: attributes?[.modificationDate] as? Date,
+                                             size: (attributes?[.size] as? NSNumber)?.intValue)
+        if let cached = GuardSettingsCache.value, GuardSettingsCache.stamp == stamp, stamp.modified != nil { return cached }
+        let settings = EgressGuardSettings(readConfig())
+        GuardSettingsCache.stamp = stamp
+        GuardSettingsCache.value = settings
+        return settings
+    }
 
     /// Guards a request can be handed to, for its menu: (name, title).
     var guardMenuTargets: [RequestGuardTarget] { guardSettings.entries.map { RequestGuardTarget(name: $0.name, title: $0.title) } }
@@ -479,9 +514,11 @@ extension Core {
 
     /// Other proxy or VPN apps running now (their own traffic leaves directly), by their own
     /// names, joined ("Surge、ClashX"); nil when there are none.
-    var otherProxyApp: String? {
+    func otherProxyApp() async -> String? {
         var names = OtherProxyApps.running(NSWorkspace.shared.runningApplications.map { ($0.bundleIdentifier, $0.localizedName) })
-        for name in OtherProxyApps.connectedTunnels(OtherProxyApps.scutilList()) where !names.contains(name) { names.append(name) }
+        // `scutil` takes a moment: off the main thread.
+        let list = await Task.detached(priority: .userInitiated) { OtherProxyApps.scutilList() }.value
+        for name in OtherProxyApps.connectedTunnels(list) where !names.contains(name) { names.append(name) }
         if names.isEmpty, let other = otherSystemProxy, !displayedSystemProxyOn {
             let name = other.replacingOccurrences(of: "其他代理", with: "").trimmingCharacters(in: CharacterSet(charactersIn: " ()（）"))
                 .split(separator: ",").first.map(String.init)
@@ -508,7 +545,7 @@ extension Core {
         guard killSwitchWanted else { return }
         // The kill switch refuses every user process's direct traffic. Another proxy app sends
         // its own traffic that way, so it would retry without end and can overload the network.
-        if let other = otherProxyApp {
+        if let other = await otherProxyApp() {
             EgressGuardState.shared.killSwitchConflict = other
             appendLog(level: "WARN", message: "egress guard kill switch not turned on: \(other) is running")
             AppEvents.shared.post(.warning, title: L("断网保护没有开启：\(other) 正在运行"),
@@ -616,4 +653,91 @@ struct DashboardFocus: Equatable {
     let requestID: Int?
     let host: String
     var rowID: String? { requestID.map { "recent:\($0)" } }
+}
+
+
+/// What the egress guard page and the desktop card say about the guard, worked out once.
+@MainActor enum EgressGuardPresentation {
+    struct Overall: Equatable {
+        let title: String
+        let tone: Color
+        let icon: String
+        let subline: String
+        /// Working: the state mark pulses.
+        var protecting: Bool { tone == DS.ok }
+    }
+
+    static func overall(_ settings: EgressGuardSettings, core: Core, state: EgressGuardState) -> Overall {
+        let guards = state.status?.guards ?? []
+        let blocked = guards.reduce(0) { $0 + $1.blocked }
+        let problem = guards.contains { g in !g.nodes.contains(where: \.allowed) && g.nodes.contains { $0.isProblem || $0.state == "failed" } }
+        let (title, tone, icon): (String, Color, String) =
+            settings.entries.isEmpty ? ("未设置守护", DS.ink3, "lock.shield")
+            : core.state != .running ? ("未运行", DS.ink3, "lock.shield")
+            : problem ? ("出口异常", DS.fail, "exclamationmark.shield.fill")
+            : core.strictModeGap != nil ? ("部分生效", DS.warn, "lock.shield")
+            : ("守护中", DS.ok, "lock.shield.fill")
+        let killSwitch = !settings.strict || !settings.killSwitch ? "断网保护已关闭"
+            : core.summary.networkExtension && core.summary.enhancedMode ? "断网保护由系统隧道提供"
+            : state.killSwitchOn ? "断网保护已开启" : "断网保护未开启"
+        let subline = settings.entries.isEmpty ? L("选择要守护的服务，指定它必须使用的出口 IP")
+            : [L("\(settings.entries.count) 个服务"), L("已拦截 \(blocked) 次"), L(killSwitch)].joined(separator: " · ")
+        return Overall(title: title, tone: tone, icon: icon, subline: subline)
+    }
+
+    /// One guard's state in two words, and its colour.
+    static func badge(_ status: GuardStatus.Guard?, running: Bool, now: Date = Date()) -> (String, Color) {
+        let nodes = status?.nodes ?? []
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+        let latest: Int64? = status?.recent.first?.timeMs
+        let refusing: Bool = latest.map { nowMs - $0 < 60_000 } ?? false
+        return !running ? ("未运行", DS.ink3)
+            : refusing ? ("正在拦截", DS.warn)
+            : nodes.contains(where: \.allowed) ? ("出口相符", DS.ok)
+            : nodes.contains(where: { $0.isProblem || $0.state == "failed" }) ? ("请求已拦截", DS.fail)
+            : ("等待检测", DS.ink3)
+    }
+
+    /// The newest refusal across every guard, with the guard it belongs to.
+    static func latestBlock(_ status: GuardStatus?) -> GuardStatus.Block? {
+        (status?.guards ?? []).compactMap(\.recent.first).max { $0.timeMs < $1.timeMs }
+    }
+}
+
+
+/// The last parsed `[Egress Guard]`, keyed by the config file's path, modification time and size.
+@MainActor enum GuardSettingsCache {
+    struct Stamp: Equatable { let path: String; let modified: Date?; let size: Int? }
+    static var stamp: Stamp?
+    static var value: EgressGuardSettings?
+}
+
+
+/// Where an app is installed and its icon, remembered for a minute: the guard page and the
+/// desktop cards redraw every few seconds, and LaunchServices is not free.
+enum AppLookup {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var urls: [String: (Date, URL?)] = [:]
+    nonisolated(unsafe) private static var icons: [String: NSImage] = [:]
+
+    static func url(for bundleID: String) -> URL? {
+        lock.lock()
+        if let (time, url) = urls[bundleID], time.timeIntervalSinceNow > -60 { lock.unlock(); return url }
+        lock.unlock()
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        lock.lock(); urls[bundleID] = (Date(), url); lock.unlock()
+        return url
+    }
+
+    static func icon(_ path: String) -> NSImage {
+        lock.lock()
+        if let hit = icons[path] { lock.unlock(); return hit }
+        lock.unlock()
+        let icon = NSWorkspace.shared.icon(forFile: path)
+        lock.lock()
+        if icons.count > 256 { icons.removeAll() }
+        icons[path] = icon
+        lock.unlock()
+        return icon
+    }
 }
