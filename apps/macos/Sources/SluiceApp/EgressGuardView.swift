@@ -204,22 +204,33 @@ struct EgressGuardView: View {
     // MARK: Adding
 
     private var emptyCard: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 10)], spacing: 10) {
-            ForEach(EgressGuardPreset.all) { preset in
-                Button { startAdding(preset) } label: {
-                    presetTile(icon: AnyView(presetIcon(preset, size: 28)), title: L(preset.title), detail: presetDetail(preset))
-                }.buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(EgressGuardPreset.Category.allCases, id: \.self) { category in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L(category.title)).font(DS.smallStrong).foregroundStyle(DS.ink3)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 10)], spacing: 10) {
+                        ForEach(EgressGuardPreset.all.filter { $0.category == category }) { preset in
+                            Button { startAdding(preset) } label: {
+                                presetTile(icon: AnyView(presetIcon(preset, size: 28)), title: L(preset.title), detail: presetDetail(preset))
+                            }.buttonStyle(.plain)
+                        }
+                        if category == .other { otherTiles }
+                    }
+                }
             }
+        }
+        .disabled(!core.canChangeProfile)
+    }
+
+    @ViewBuilder private var otherTiles: some View {
             Button { pickingFromTile = true } label: {
                 presetTile(icon: AnyView(symbolTile("app.badge")), title: L("其他应用"), detail: L("从正在运行或已安装的应用中选择"))
             }
             .buttonStyle(.plain)
             .popover(isPresented: $pickingFromTile, arrowEdge: .bottom) { guardAppPicker(core.guardSettings) { pickingFromTile = false } }
             Button { startAdding(nil) } label: {
-                presetTile(icon: AnyView(symbolTile("plus")), title: L("自定义"), detail: L("自己填写应用和域名"))
+                presetTile(icon: AnyView(symbolTile("plus")), title: L("自定义"), detail: L("自填应用和域名"))
             }.buttonStyle(.plain)
-        }
-        .disabled(!core.canChangeProfile)
     }
 
     private func presetDetail(_ preset: EgressGuardPreset) -> String {
@@ -249,9 +260,12 @@ struct EgressGuardView: View {
 
     private func addMenu(_ settings: EgressGuardSettings) -> some View {
         Menu {
-            Section(L("服务")) {
-                ForEach(EgressGuardPreset.all.filter { p in !settings.entries.contains { $0.name == p.id } }) { preset in
-                    Button(L(preset.title)) { startAdding(preset) }
+            ForEach(EgressGuardPreset.Category.allCases, id: \.self) { category in
+                let presets = EgressGuardPreset.all.filter { p in p.category == category && !settings.entries.contains { $0.name == p.id } }
+                if !presets.isEmpty {
+                    Section(L(category.title)) {
+                        ForEach(presets) { preset in Button(L(preset.title)) { startAdding(preset) } }
+                    }
                 }
             }
             Section(L("应用")) {
@@ -579,6 +593,8 @@ struct EgressGuardEditor: View {
     /// Nodes picked here, kept as this guard's own group.
     @State private var customNodes: [String] = []
     @State private var customType = "fallback"
+    /// The custom group's name, editable; starts as "<服务>-出口".
+    @State private var customName = ""
     @State private var saving = false
     @State private var saveError: String?
 
@@ -604,30 +620,30 @@ struct EgressGuardEditor: View {
                 }
                 .padding(DS.gutter)
             }
+            .scrollIndicators(.hidden)
             Divider()
             footer
         }
-        .frame(width: 600, height: 680)
+        .frame(width: 620, height: 740)
         .background(Backdrop())
     }
 
     // MARK: Header
 
     private var header: some View {
-        HStack(spacing: 12) {
-            GuardIcon(entry: entry, size: 36)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(L(isNew ? "添加出口守护" : "编辑出口守护")).font(DS.caption).foregroundStyle(DS.ink3)
-                if entry.preset == nil && isNew {
-                    TextField(L("名称"), text: $entry.name).textFieldStyle(.plain).font(DS.sheetTitle)
-                        .help(L("字母、数字、短横线和下划线"))
-                } else {
-                    Text(verbatim: L(entry.title)).font(DS.sheetTitle)
-                }
+        // One compact line, so the scrolling part gets the height.
+        HStack(spacing: 10) {
+            GuardIcon(entry: entry, size: 26)
+            if entry.preset == nil && isNew {
+                TextField(L("名称"), text: $entry.name).textFieldStyle(.plain).font(DS.heading)
+                    .help(L("字母、数字、短横线和下划线"))
+            } else {
+                Text(verbatim: L(entry.title)).font(DS.heading)
             }
+            Text(L(isNew ? "添加出口守护" : "编辑出口守护")).font(DS.caption).foregroundStyle(DS.ink3)
             Spacer()
         }
-        .padding(.horizontal, DS.gutter).padding(.vertical, 16)
+        .padding(.horizontal, DS.gutter).padding(.vertical, 12)
     }
 
     // MARK: Exits
@@ -679,7 +695,7 @@ struct EgressGuardEditor: View {
                 if let newExitProblem { Text(newExitProblem).font(DS.caption).foregroundStyle(DS.warn) }
             }
             .padding(.horizontal, 12)
-            .glass(radius: DS.smallRadius)
+            .groupedCard()
         }
     }
 
@@ -699,8 +715,17 @@ struct EgressGuardEditor: View {
 
     private var currentExit: ExitChoice { exitChoice ?? .custom }
 
-    /// The group this guard keeps for nodes picked here: "ChatGPT-出口".
-    private var ownGroupName: String { "\(L(entry.title))-出口" }
+    /// The default name of the group this guard keeps for nodes picked here: "ChatGPT-出口".
+    private var defaultGroupName: String { "\(L(entry.title))-出口" }
+    /// Where the name of this guard's own group is remembered (it may have been renamed).
+    private var ownGroupKey: String { "guard.ownGroup.\(entry.name)" }
+    /// The guard's own group as last saved: the remembered name, else the default.
+    private var savedOwnGroup: String { UserDefaults.standard.string(forKey: ownGroupKey) ?? defaultGroupName }
+    /// The name the group will be saved under.
+    private var ownGroupName: String {
+        let name = customName.trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? defaultGroupName : name
+    }
 
     private func configGroup(_ name: String) -> StructuredConfig.Group? {
         StructuredConfig(core.readConfig()).groups.first { $0.value.name == name }?.value
@@ -710,8 +735,9 @@ struct EgressGuardEditor: View {
     /// members, another group is that group, a plain list of nodes is "自定义节点组".
     private func deriveExitChoice() {
         guard exitChoice == nil else { return }
+        if customName.isEmpty { customName = savedOwnGroup }
         if entry.nodes.count == 1, let group = configGroup(entry.nodes[0]) ?? (core.nodeCatalog.isGroup(entry.nodes[0]) ? StructuredConfig.Group() : nil) {
-            if entry.nodes[0] == ownGroupName {
+            if entry.nodes[0] == savedOwnGroup {
                 exitChoice = .custom
                 customNodes = group.members.filter { !["DIRECT", "REJECT"].contains($0) }
                 customType = ["fallback", "url-test", "select"].contains(group.type) ? group.type : "fallback"
@@ -743,7 +769,7 @@ struct EgressGuardEditor: View {
     /// One list of where route-mode traffic can leave: nodes picked here, or a policy group.
     private var exitPanel: some View {
         let catalog = core.nodeCatalog
-        let groups = catalog.groups.filter { $0.name != ownGroupName }
+        let groups = catalog.groups.filter { $0.name != savedOwnGroup && $0.name != ownGroupName }
         return VStack(alignment: .leading, spacing: 0) {
             Text("出口").font(DS.smallStrong).foregroundStyle(DS.ink3).padding(.top, 10).padding(.bottom, 2)
             exitOption(selected: currentExit == .custom, icon: "checklist", title: L("自定义节点组"),
@@ -764,7 +790,7 @@ struct EgressGuardEditor: View {
                 .font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true).padding(.vertical, 8)
         }
         .padding(.horizontal, 12)
-        .glass(radius: DS.smallRadius)
+        .groupedCard()
         .padding(.top, 2)
     }
 
@@ -824,8 +850,15 @@ struct EgressGuardEditor: View {
                     .frame(width: 236)
             }
             .padding(.top, 8)
-            Text(L(customType == "fallback" ? "按顺序使用首个可用的相符节点" : customType == "url-test" ? "定时测速，使用最快的相符节点" : "在策略页手动选择，出口不符时顺延")
-                 + " · " + L("保存为策略组「\(ownGroupName)」"))
+            HStack(spacing: 10) {
+                Text("组名").font(DS.small).foregroundStyle(DS.ink2)
+                TextField(defaultGroupName, text: $customName)
+                    .textFieldStyle(.roundedBorder).font(DS.small).frame(maxWidth: 240)
+                    .help(L("保存时写入配置的策略组名称，可在策略页看到"))
+                Spacer()
+            }
+            .padding(.top, 10)
+            Text(L(customType == "fallback" ? "按顺序使用首个可用的相符节点" : customType == "url-test" ? "定时测速，使用最快的相符节点" : "在策略页手动选择，出口不符时顺延"))
                 .font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
         }
     }
@@ -843,7 +876,10 @@ struct EgressGuardEditor: View {
         if r.route, currentExit == .custom {
             saving = true
             defer { saving = false }
-            let existing = configGroup(ownGroupName)
+            // A renamed group keeps its place: rename the one saved before rather than add another.
+            let previous = savedOwnGroup
+            let renaming = previous != ownGroupName && configGroup(previous) != nil
+            let existing = renaming ? configGroup(previous) : configGroup(ownGroupName)
             var group = existing ?? StructuredConfig.Group()
             group.name = ownGroupName
             group.type = customType
@@ -852,13 +888,14 @@ struct EgressGuardEditor: View {
                 if group.url.isEmpty { group.url = "http://www.gstatic.com/generate_204" }
                 if group.interval.isEmpty { group.interval = "300" }
             }
-            if existing != group, let message = await core.savePolicyGroup(group, originalName: existing == nil ? nil : ownGroupName,
+            if existing != group || renaming, let message = await core.savePolicyGroup(group, originalName: existing == nil ? nil : (renaming ? previous : ownGroupName),
                                                                            usage: PolicyGroupUse(), path: core.configPath,
                                                                            expected: core.readConfig(), knownGroups: core.policyGroups) {
                 saveError = message
                 return
             }
             r.nodes = [ownGroupName]
+            UserDefaults.standard.set(ownGroupName, forKey: ownGroupKey)
         }
         save(r, entry.name != "mail" && !guardsMail && includeMail ? true : nil)
     }
@@ -877,8 +914,8 @@ struct EgressGuardEditor: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
-            .glass(radius: DS.smallRadius)
+            .frame(maxWidth: .infinity, minHeight: 68, alignment: .topLeading)
+            .groupedCard()
             .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).fill(DS.accentWash).opacity(selected ? 1 : 0).allowsHitTesting(false))
             .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.accent.opacity(selected ? 0.5 : 0), lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
@@ -937,7 +974,7 @@ struct EgressGuardEditor: View {
                 .padding(.vertical, 8)
             }
             .padding(.horizontal, 12)
-            .glass(radius: DS.smallRadius)
+            .groupedCard()
 
             VStack(alignment: .leading, spacing: 8) {
                 if !entry.domains.isEmpty {
@@ -969,7 +1006,7 @@ struct EgressGuardEditor: View {
                 }
             }
             .padding(12)
-            .glass(radius: DS.smallRadius)
+            .groupedCard()
 
             if entry.name != "mail" {
                 // Mail and Safari content is one guard of its own; this only shows it and offers it,
@@ -989,7 +1026,7 @@ struct EgressGuardEditor: View {
                     }
                 }
                 .padding(12)
-                .glass(radius: DS.smallRadius)
+                .groupedCard()
             }
         }
     }
@@ -1036,7 +1073,7 @@ struct EgressGuardEditor: View {
             Button(saving ? L("正在保存…") : L(isNew ? "添加" : "保存")) { Task { await commit() } }
                 .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(problem != nil || saving)
         }
-        .padding(.horizontal, DS.gutter).padding(.vertical, 14)
+        .padding(.horizontal, DS.gutter).padding(.vertical, 10)
     }
 
     private var result: EgressGuardSettings.Entry {
@@ -1060,6 +1097,10 @@ struct EgressGuardEditor: View {
         if isNew, existing.contains(r.name) { return L("已有同名的出口守护") }
         if r.expect.isEmpty { return L("请添加至少一个允许的出口 IP") }
         if r.route, r.nodes.isEmpty { return L(currentExit == .custom ? "接管路由需要挑选至少一个节点" : "接管路由需要选一个策略组") }
+        if r.route, currentExit == .custom {
+            if ownGroupName.contains(where: { ",=[]#\n".contains($0) }) { return L("组名不能包含逗号、等号、方括号或 #") }
+            if ownGroupName != savedOwnGroup, core.nodeCatalog.isGroup(ownGroupName) || configGroup(ownGroupName) != nil { return L("已有同名的策略组") }
+        }
         if r.apps.isEmpty && r.domains.isEmpty { return L("至少添加一个应用或域名") }
         if let probe = r.probe, !probe.hasPrefix("https://") { return L("检测地址必须是 https 地址") }
         let portItems = portsText.split(whereSeparator: { $0 == "," || $0 == " " })

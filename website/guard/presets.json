@@ -1,0 +1,174 @@
+{
+  "version": 1,
+  "updated": "2026-11-14",
+  "presets": {
+    "chatgpt": {
+      "domains": [
+        "chatgpt.com",
+        "chat.com",
+        "openai.com",
+        "oaistatic.com",
+        "oaiusercontent.com",
+        "sora.com",
+        "openai.org",
+        "chatgpt.org",
+        "oaiusercontent.net",
+        "openaiapi-site.azureedge.net"
+      ]
+    },
+    "claude": {
+      "domains": [
+        "claude.ai",
+        "claude.com",
+        "anthropic.com",
+        "claudeusercontent.com",
+        "claude.site",
+        "clau.de"
+      ]
+    },
+    "gemini": {
+      "domains": [
+        "gemini.google.com",
+        "aistudio.google.com",
+        "generativelanguage.googleapis.com",
+        "notebooklm.google.com",
+        "notebooklm.google",
+        "bard.google.com",
+        "makersuite.google.com",
+        "alkalimakersuite-pa.clients6.google.com",
+        "ai.google.dev",
+        "deepmind.google",
+        "labs.google",
+        "gemini.google"
+      ]
+    },
+    "grok": {
+      "domains": [
+        "grok.com",
+        "x.ai",
+        "grok.x.com"
+      ]
+    },
+    "copilot": {
+      "domains": [
+        "githubcopilot.com",
+        "copilot-proxy.githubusercontent.com",
+        "copilot-telemetry.githubusercontent.com",
+        "origin-tracker.githubusercontent.com"
+      ]
+    },
+    "cursor": {
+      "domains": [
+        "cursor.com",
+        "cursor.sh",
+        "cursorapi.com",
+        "cursor-cdn.com"
+      ]
+    },
+    "windsurf": {
+      "domains": [
+        "windsurf.com",
+        "codeium.com",
+        "codeiumdata.com"
+      ]
+    },
+    "perplexity": {
+      "domains": [
+        "perplexity.ai",
+        "perplexity.com",
+        "pplx.ai"
+      ]
+    },
+    "poe": {
+      "domains": [
+        "poe.com",
+        "poecdn.net"
+      ]
+    },
+    "midjourney": {
+      "domains": [
+        "midjourney.com"
+      ]
+    },
+    "mistral": {
+      "domains": [
+        "mistral.ai"
+      ]
+    },
+    "tiktok": {
+      "domains": [
+        "tiktok.com",
+        "tiktokv.com",
+        "tiktokcdn.com",
+        "tiktokcdn-us.com",
+        "ttwstatic.com",
+        "byteoversea.com",
+        "ibytedtos.com",
+        "ibyteimg.com",
+        "muscdn.com",
+        "musical.ly"
+      ]
+    },
+    "netflix": {
+      "domains": [
+        "netflix.com",
+        "netflix.net",
+        "nflxvideo.net",
+        "nflximg.net",
+        "nflximg.com",
+        "nflxext.com",
+        "nflxso.net",
+        "fast.com"
+      ]
+    },
+    "disney": {
+      "domains": [
+        "disneyplus.com",
+        "disney-plus.net",
+        "dssott.com",
+        "bamgrid.com",
+        "disneystreaming.com",
+        "disneynow.com"
+      ]
+    },
+    "spotify": {
+      "domains": [
+        "spotify.com",
+        "scdn.co",
+        "spotifycdn.com",
+        "spotify.design",
+        "spotilocal.com"
+      ]
+    },
+    "x": {
+      "domains": [
+        "x.com",
+        "twitter.com",
+        "twimg.com",
+        "t.co",
+        "twttr.com"
+      ]
+    },
+    "discord": {
+      "domains": [
+        "discord.com",
+        "discord.gg",
+        "discordapp.com",
+        "discordapp.net",
+        "discord.media",
+        "discordcdn.com"
+      ]
+    },
+    "telegram": {
+      "domains": [
+        "telegram.org",
+        "t.me",
+        "telegram.me",
+        "telesco.pe",
+        "telegram-cdn.org",
+        "tdesktop.com",
+        "telegra.ph"
+      ]
+    }
+  }
+}

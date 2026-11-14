@@ -550,6 +550,14 @@ extension View {
         menuStyle(.button).buttonStyle(TintedCapsuleStyle(compact: compact)).menuIndicator(.hidden).fixedSize()
     }
 
+    /// A grouped card inside a sheet or popover: the card colour and a hairline, no shadow, so
+    /// it sits on the page background as settings groups do without stacking a second frame
+    /// inside the window's own.
+    func groupedCard(radius: CGFloat = DS.smallRadius) -> some View {
+        background(DS.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
+    }
+
     /// A glass container for tables, lists and editors, inset by the gutter.
     func glassPanel() -> some View {
         scrollContentBackground(.hidden)

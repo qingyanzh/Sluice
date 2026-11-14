@@ -83,21 +83,48 @@ enum LogLevel: Equatable {
 }
 
 /// A rule type as a small tag in its category colour.
+/// In a selected table row (an emphasized, accent-filled background) every colour gives way
+/// to white, so the row stays legible; elsewhere the colour is used as given.
+struct OnSelection {
+    @MainActor static func ink(_ color: Color, _ prominence: BackgroundProminence) -> Color {
+        prominence == .increased ? .white : color
+    }
+    @MainActor static func soft(_ color: Color, _ prominence: BackgroundProminence) -> Color {
+        prominence == .increased ? Color.white.opacity(0.78) : color
+    }
+}
+
+extension View {
+    /// `foregroundStyle` that turns white in a selected table row.
+    func cellForeground(_ color: Color, soft: Bool = false) -> some View { modifier(CellForeground(color: color, soft: soft)) }
+}
+
+private struct CellForeground: ViewModifier {
+    let color: Color
+    let soft: Bool
+    @Environment(\.backgroundProminence) private var prominence
+    func body(content: Content) -> some View {
+        content.foregroundStyle(soft ? OnSelection.soft(color, prominence) : OnSelection.ink(color, prominence))
+    }
+}
+
 struct RuleTypeTag: View {
     let type: String
     var compact = false
+    @Environment(\.backgroundProminence) private var prominence
     var body: some View {
         // Restraint: the words stay neutral; only a small dot carries the category.
+        let selected = prominence == .increased
         let tone = Semantic.ruleType(type)
         HStack(spacing: compact ? 4 : 5) {
-            if tone != DS.ink2 { Circle().fill(tone).frame(width: compact ? 5 : 6, height: compact ? 5 : 6) }
+            if tone != DS.ink2 { Circle().fill(selected ? .white : tone).frame(width: compact ? 5 : 6, height: compact ? 5 : 6) }
             Text(type.uppercased())
                 .font(.system(size: compact ? 10.5 : 11.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(DS.ink2).lineLimit(1)
+                .foregroundStyle(selected ? .white : DS.ink2).lineLimit(1)
         }
         .padding(.horizontal, compact ? 5 : 7).frame(height: compact ? 18 : 22)
-        .background(DS.well, in: RoundedRectangle(cornerRadius: compact ? 4 : 6, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: compact ? 4 : 6, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.5))
+        .background(selected ? Color.white.opacity(0.18) : DS.well, in: RoundedRectangle(cornerRadius: compact ? 4 : 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: compact ? 4 : 6, style: .continuous).strokeBorder(selected ? Color.white.opacity(0.3) : DS.hairline, lineWidth: 0.5))
         .fixedSize()
     }
 }

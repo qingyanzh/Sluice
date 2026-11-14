@@ -260,6 +260,12 @@ pointer strays. Use a popover that stays until the choice is made, on the page b
 "已加入" at the end). One item per row, never a grid of tiles. Sheets and editors follow the
 same layers: page background, sections on cards; wells are only for rows inside a card.
 
+In a selected table row (the accent-filled system selection) every colour turns white:
+cells read `backgroundProminence` (`OnSelection`, `cellForeground`), and tags switch to a
+white outline. Sheets and popovers hide the scroll bar column (`resizableSheet`,
+`fittedSheet`), keep their fixed header and footer to one line each, and put content on
+`groupedCard()` (card colour and a hairline, no shadow) over the page background.
+
 Copy is short and plain: a label or a phrase, no full stops; separate clauses with "，" or
 " · ", and say one thing per line.
 
