@@ -297,8 +297,8 @@ private struct DesktopCardRoot: View {
                         .foregroundStyle(floating ? DS.accent : DS.ink2)
                         .rotationEffect(.degrees(45))
                         .frame(width: 22, height: 22)
-                        .background(Circle().fill(DS.surface).overlay(Circle().fill(floating ? DS.accentWash : .clear)))
-                        .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+                        .background(Circle().fill(DS.surface).overlay(Circle().fill(floating ? DS.accentWash : .clear))
+                            .shadow(color: .black.opacity(0.12), radius: 3, y: 1))
                         .overlay(Circle().strokeBorder(floating ? DS.accent.opacity(0.35) : DS.hairline, lineWidth: 0.75))
                         .contentShape(Circle())
                 }
