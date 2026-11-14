@@ -29,8 +29,9 @@ final class GuardPresetFeedTests: XCTestCase {
         XCTAssertTrue(feed.presets.values.flatMap(\.domains).allSatisfy(GuardPresetFeed.isDomain))
     }
 
-    func testPresetsAreGroupedForChoosing() {
-        XCTAssertTrue(EgressGuardPreset.builtIn.contains { $0.id == "netflix" && $0.category == .media })
-        XCTAssertEqual(EgressGuardPreset.builtIn.first?.category, .ai)
+    func testCommonPresetsComeFirst() {
+        XCTAssertTrue(EgressGuardPreset.builtIn.contains { $0.id == "netflix" && !$0.isCommon })
+        XCTAssertTrue(EgressGuardPreset.builtIn.first?.isCommon == true)
+        XCTAssertTrue(EgressGuardPreset.commonIDs.isSubset(of: Set(EgressGuardPreset.builtIn.map(\.id))))
     }
 }

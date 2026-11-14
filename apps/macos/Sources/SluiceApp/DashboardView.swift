@@ -110,7 +110,6 @@ private struct DashboardRequestsView: View {
                     .adaptiveAction("MITM", help: "HTTPS 解密与 HTTP 抓包的设置")
                     .popover(isPresented: $mitmShown, arrowEdge: .bottom) {
                         MitmPopover(suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environmentObject(core)
-                            .scrollIndicators(.hidden)
                     }
                 Button { core.reload() } label: { Label("重载配置", systemImage: "arrow.triangle.2.circlepath") }
                     .adaptiveAction("重载配置", help: "重新读取配置并应用到正在运行的内核").disabled(core.state != .running || core.reloading)

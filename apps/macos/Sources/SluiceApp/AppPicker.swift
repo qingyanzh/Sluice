@@ -156,7 +156,7 @@ struct AppPicker: View {
                         if !multiple, let first = (runningShown + installedShown).first(where: { !taken.contains($0.bundleID) }) { done([first]) }
                     }
             }
-            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
+            .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 4)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if !runningShown.isEmpty { section("正在运行", runningShown) }
@@ -169,10 +169,9 @@ struct AppPicker: View {
                             .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 40)
                     }
                 }
-                .padding(.horizontal, 16).padding(.bottom, 12)
+                .padding(.horizontal, 20).padding(.vertical, 12)
             }
-            .scrollIndicators(.hidden)
-            Divider()
+            .scrollEdgeFade()
             HStack(spacing: 10) {
                 Button {
                     if let app = EgressGuardView.pickApp() { multiple ? toggle(app) : done([app]) }
@@ -185,10 +184,10 @@ struct AppPicker: View {
                         .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(selected.isEmpty)
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 10)
+            .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 14)
         }
         .frame(width: 420, height: 560)
-        .background(Backdrop())
+        .background(DS.sheet)
         .task {
             running = GuardableApp.running()
             installed = await GuardableApp.installed()

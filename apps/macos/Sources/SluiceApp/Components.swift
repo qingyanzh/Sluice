@@ -554,8 +554,24 @@ extension View {
     /// it sits on the page background as settings groups do without stacking a second frame
     /// inside the window's own.
     func groupedCard(radius: CGFloat = DS.smallRadius) -> some View {
-        background(DS.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
+        background {
+            RoundedRectangle(cornerRadius: radius, style: .continuous).fill(DS.surface)
+                .shadow(color: .black.opacity(0.045), radius: 7, y: 2)
+                .shadow(color: .black.opacity(0.03), radius: 1, y: 0.5)
+        }
+        .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.6))
+    }
+
+    /// Scrolling content fades out under a sheet's fixed header and footer instead of being
+    /// cut by a line.
+    func scrollEdgeFade(_ length: CGFloat = 14) -> some View {
+        mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: length)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: length)
+            }
+        }
     }
 
     /// A glass container for tables, lists and editors, inset by the gutter.

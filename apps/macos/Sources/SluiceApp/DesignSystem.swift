@@ -145,6 +145,11 @@ enum DS {
     static let page = dynamic(light: hex(0xF3F3F3), dark: hex(0x131313))
     static let pageDeep = page
     static let surface = dynamic(light: hex(0xFAFAFA), dark: hex(0x1D1D1D))
+    /// Sheets and popovers: one small step under the card colour, so cards stand out by
+    /// their edge and a soft shadow rather than by a change of colour.
+    static let sheet = dynamic(light: hex(0xF5F5F5), dark: hex(0x181818))
+    /// Margin of sheet content, header and footer alike.
+    static let sheetInset: CGFloat = 24
     /// The card edge: a hairline, darker on light, lighter on dark.
     static let hairline = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.055)
