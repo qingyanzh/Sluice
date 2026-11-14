@@ -4,7 +4,7 @@ import ServiceManagement
 import SwiftUI
 
 enum Pane: String, CaseIterable, Identifiable {
-    case activity, overview, requests, policy, subscriptions, nodes, rule, appRouting, egressGuard, logs, dns, profile, extensions
+    case activity, overview, requests, policy, subscriptions, nodes, rule, egressGuard, logs, dns, profile, extensions
     var id: String { rawValue }
 
     var title: String {
@@ -21,7 +21,6 @@ enum Pane: String, CaseIterable, Identifiable {
         case .profile: "配置"
         case .extensions: "扩展"
         case .egressGuard: "出口守护"
-        case .appRouting: "应用分流"
         }
     }
 
@@ -39,7 +38,6 @@ enum Pane: String, CaseIterable, Identifiable {
         case .profile: "curlybraces.square"
         case .extensions: "puzzlepiece.extension"
         case .egressGuard: "lock.shield"
-        case .appRouting: "arrow.triangle.branch"
         }
     }
 
@@ -58,14 +56,13 @@ enum Pane: String, CaseIterable, Identifiable {
         case .profile: ""
         case .extensions: "按需安装与管理功能扩展"
         case .egressGuard: "只放行出口 IP 已核实的节点，不让对方拿到真实 IP"
-        case .appRouting: "让指定应用直连、走某个策略组或拒绝，不用手写规则"
         }
     }
 
     /// Sidebar sections, INI-style: an untitled top group, then titled groups.
     static let sections: [(String?, [Pane])] = [
         (nil, [.activity]),
-        ("代理", [.requests, .policy, .subscriptions, .nodes, .rule, .appRouting, .egressGuard]),
+        ("代理", [.requests, .policy, .subscriptions, .nodes, .rule, .egressGuard]),
         ("工具", [.logs, .dns, .profile, .extensions]),
     ]
     /// 设置 sits apart at the bottom of the sidebar, above the status footer.
@@ -314,7 +311,6 @@ struct MainView: View {
                 case .profile: ConfigView(draft: configDraft)
                 case .extensions: ExtensionsView()
                 case .egressGuard: EgressGuardPage()
-                case .appRouting: AppRoutingPage()
                 }
                 }
                 .id(pane)
