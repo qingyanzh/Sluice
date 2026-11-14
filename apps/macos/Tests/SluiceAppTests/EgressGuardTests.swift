@@ -219,5 +219,10 @@ final class EgressGuardTests: XCTestCase {
         XCTAssertEqual(AppNames.device(key), "192.168.1.20")
         XCTAssertNil(AppNames.client(name: nil, path: nil, ownRequest: false, src: "127.0.0.1:5000"))
         XCTAssertEqual(AppNames.client(name: "curl", path: nil, ownRequest: false, src: "192.168.1.20:1"), "curl")
+        // A process on this Mac the core may not see (a system service) is named as one.
+        let system = AppNames.client(name: nil, path: nil, ownRequest: false, src: "127.0.0.1:61521", hidden: true)
+        XCTAssertEqual(system, AppNames.systemClient)
+        XCTAssertEqual(AppNames.display(system), "系统进程")
+        XCTAssertNotNil(AppNames.explanation(system))
     }
 }

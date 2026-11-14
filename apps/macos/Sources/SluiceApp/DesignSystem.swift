@@ -495,6 +495,32 @@ struct SecondaryCapsuleStyle: ButtonStyle {
     }
 }
 
+/// Between primary and secondary: an accent-coloured action that is not the one main action
+/// (several may share a card, such as "Switch" for each account). Accent text on a soft
+/// accent wash with an accent hairline; the wash deepens on hover.
+struct TintedCapsuleStyle: ButtonStyle {
+    var compact = true
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+        configuration.label
+            .font(DS.smallStrong)
+            .lineLimit(1).fixedSize()
+            .foregroundStyle(enabled ? DS.accent : DS.ink3)
+            .padding(.horizontal, 12)
+            .frame(minHeight: compact ? DS.compactControlHeight : DS.controlHeight)
+            .background(DS.accent.opacity(enabled ? (hovering ? 0.16 : 0.10) : 0.05), in: shape)
+            .overlay(shape.strokeBorder(DS.accent.opacity(enabled ? 0.28 : 0.12), lineWidth: 0.75))
+            .contentShape(shape)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(DS.spring, value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.15), value: hovering)
+            .onHover { hovering = $0 }
+    }
+}
+
 /// The one status chip used everywhere: a dot and a short label in a tinted capsule.
 struct StatusBadge: View {
     let text: String

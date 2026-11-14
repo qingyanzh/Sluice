@@ -27,6 +27,8 @@ struct EgressGuardView: View {
     @State private var editing: EgressGuardSettings.Entry?
     @State private var editingIsNew = false
     @State private var removing: EgressGuardSettings.Entry?
+    @State private var pickingFromMenu = false
+    @State private var pickingFromTile = false
     @State private var error: String?
     @State private var revealReal = false
     /// Cards showing every allowed exit.
@@ -208,18 +210,11 @@ struct EgressGuardView: View {
                     presetTile(icon: AnyView(presetIcon(preset, size: 28)), title: L(preset.title), detail: presetDetail(preset))
                 }.buttonStyle(.plain)
             }
-            Menu {
-                ForEach(GuardableApp.running()) { app in
-                    Button { startAdding(app: app) } label: {
-                        Label { Text(verbatim: app.name) } icon: { Image(nsImage: AppLookup.icon(app.path)) }
-                    }
-                }
-                Divider()
-                Button("选择其他应用…") { if let app = Self.pickApp() { startAdding(app: app) } }
-            } label: {
-                presetTile(icon: AnyView(symbolTile("app.badge")), title: L("其他应用"), detail: L("从正在运行的应用中选择"))
+            Button { pickingFromTile = true } label: {
+                presetTile(icon: AnyView(symbolTile("app.badge")), title: L("其他应用"), detail: L("从正在运行或已安装的应用中选择"))
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .popover(isPresented: $pickingFromTile, arrowEdge: .bottom) { guardAppPicker(core.guardSettings) { pickingFromTile = false } }
             Button { startAdding(nil) } label: {
                 presetTile(icon: AnyView(symbolTile("plus")), title: L("自定义"), detail: L("自己填写应用和域名"))
             }.buttonStyle(.plain)
@@ -260,17 +255,22 @@ struct EgressGuardView: View {
                 }
             }
             Section(L("应用")) {
-                Menu("正在运行的应用") {
-                    ForEach(GuardableApp.running().filter { app in !settings.entries.contains { $0.apps.contains(app.bundleID) } }) { app in
-                        Button(app.name) { startAdding(app: app) }
-                    }
-                }
-                Button("选择其他应用…") { if let app = Self.pickApp() { startAdding(app: app) } }
+                // The picker stays open while you look; a submenu of apps does not.
+                Button("选择应用…") { DispatchQueue.main.async { pickingFromMenu = true } }
             }
             Divider()
             Button("自定义…") { startAdding(nil) }
         } label: { Label("添加守护", systemImage: "plus") }
             .glassMenu(prominent: true).disabled(!core.canChangeProfile)
+            .popover(isPresented: $pickingFromMenu, arrowEdge: .bottom) { guardAppPicker(settings) { pickingFromMenu = false } }
+    }
+
+    /// Picks one app to start a guard from; apps already guarded are shown as taken.
+    private func guardAppPicker(_ settings: EgressGuardSettings, close: @escaping () -> Void) -> some View {
+        AppPicker(title: "选择要守护的应用", taken: Set(settings.entries.flatMap(\.apps))) { apps in
+            close()
+            if let app = apps.first { startAdding(app: app) }
+        }
     }
 
     static func pickApp() -> GuardableApp? {
@@ -569,10 +569,14 @@ struct EgressGuardEditor: View {
     @State private var newDomain = ""
     @State private var probeText = ""
     @State private var portsText = ""
-    @State private var measuring: String?
-    @State private var measureError: String?
-    @State private var measureNote: String?
     @State private var advanced = false
+    @State private var pickingApps = false
+    @State private var findingExits = false
+    @State private var pickingNodes = false
+    @State private var creatingGroup = false
+    /// How traffic is routed, as chosen here (a single group in route mode reads as "使用策略组").
+    @State private var routeKind: RouteKind?
+    private enum RouteKind { case rules, group, nodes }
 
     init(entry: EgressGuardSettings.Entry, isNew: Bool, existing: [String], guardsMail: Bool = false,
          save: @escaping (EgressGuardSettings.Entry, Bool?) -> Void, cancel: @escaping () -> Void) {
@@ -653,29 +657,21 @@ struct EgressGuardEditor: View {
                     TextField(L("IP 或网段，如 203.0.113.7"), text: $newExit)
                         .textFieldStyle(.plain).font(DS.code).onSubmit(addExit)
                     Button("添加", action: addExit).glassButton().disabled(normalisedExit == nil)
-                    Menu {
-                        if !entry.domains.isEmpty { Button(L("规则当前使用的出口")) { Task { await measure(nil) } } }
-                        if entry.route, !entry.nodes.isEmpty { Button(L("出口节点的全部出口")) { Task { await measureAll(entry.nodes) } } }
-                        Section(L("策略组")) {
-                            ForEach(groupChoices, id: \.group) { group in
-                                Menu(subscriptionNodeLabel(group.group)) {
-                                    Button(L("组内全部节点（\(group.nodes.count) 个）")) { Task { await measureAll([group.group]) } }
-                                    Divider()
-                                    ForEach(group.nodes, id: \.self) { n in Button(subscriptionNodeLabel(n)) { Task { await measureAll([n]) } } }
-                                }
+                    Button { findingExits = true } label: { Label("获取出口 IP…", systemImage: "scope") }
+                        .glassButton().disabled(core.state != .running)
+                        .help(core.state == .running ? L("选择节点，实测它们的出口 IP，再决定加入哪些") : L("Sluice 运行时才能实测"))
+                        .popover(isPresented: $findingExits, arrowEdge: .bottom) {
+                            let catalog = core.nodeCatalog
+                            ExitFinder(catalog: catalog, ownNodes: entry.route ? catalog.expand(entry.nodes) : [],
+                                       domain: entry.domains.first, allowed: entry.expect) { ranges in
+                                findingExits = false
+                                withAnimation(DS.spring) { for range in ranges where !entry.expect.contains(range) { entry.expect.append(range) } }
                             }
+                            .environmentObject(core)
                         }
-                        if !looseNodes.isEmpty {
-                            Section(L("其他节点")) { ForEach(looseNodes, id: \.self) { n in Button(subscriptionNodeLabel(n)) { Task { await measureAll([n]) } } } }
-                        }
-                    } label: { Label(measuring == nil ? L("从节点获取") : L("检测中…"), systemImage: "scope") }
-                        .glassMenu().disabled(measuring != nil || core.state != .running)
-                        .help(core.state == .running ? L("经所选节点实测出口 IP，加入列表") : L("Sluice 运行时才能实测"))
                 }
                 .padding(.vertical, 8)
                 if let newExitProblem { Text(newExitProblem).font(DS.caption).foregroundStyle(DS.warn) }
-                if let measureNote { Text(measureNote).font(DS.caption).foregroundStyle(DS.ink2).padding(.bottom, 6) }
-                if let measureError { Text(measureError).font(DS.caption).foregroundStyle(DS.fail).padding(.bottom, 6) }
             }
             .padding(.horizontal, 12)
             .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
@@ -694,92 +690,96 @@ struct EgressGuardEditor: View {
     }
     private func addExit() { if let e = normalisedExit { entry.expect.append(e); newExit = "" } }
 
-    /// The profile's own strategy groups, for when the core is not running.
-    private var configGroups: [StructuredConfig.Group] { StructuredConfig(core.readConfig()).strategyGroups.map(\.value) }
-
-    /// Policy groups and their proxy nodes (nested groups and built-ins left out): the core's
-    /// live list while it runs (subscription members included), the profile's otherwise.
-    private var groupChoices: [(group: String, nodes: [String])] {
-        if !core.policyGroups.isEmpty {
-            let groups = Set(core.policyGroups.map(\.group))
-            return core.strategyGroups.map { g in (g.group, g.options.map(\.name).filter { !["DIRECT", "REJECT"].contains($0) && !groups.contains($0) }) }
-                .filter { !$0.nodes.isEmpty }
-        }
-        let groups = configGroups, names = Set(groups.map(\.name))
-        return groups.map { g in (g.name, g.members.filter { !["DIRECT", "REJECT"].contains($0) && !names.contains($0) }) }.filter { !$0.nodes.isEmpty }
-    }
-    /// Nodes that no strategy group lists.
-    private var looseNodes: [String] {
-        let grouped = Set(groupChoices.flatMap(\.nodes)), groups = Set(core.policyGroups.map(\.group))
-        var seen = Set<String>()
-        return core.policyGroups.flatMap { $0.options.map(\.name) }
-            .filter { !["DIRECT", "REJECT"].contains($0) && !groups.contains($0) && !grouped.contains($0) && seen.insert($0).inserted }
-    }
-
-    /// Measures every node of each group or node in `sources` and adds the exits not listed yet.
-    private func measureAll(_ sources: [String]) async {
-        guard let api = core.api else { return }
-        measuring = sources.first ?? ""; measureError = nil; measureNote = nil
-        defer { measuring = nil }
-        var added = 0, failed = 0, measured = 0
-        for source in sources {
-            do {
-                for exit in try await api.measureExits(policy: source) {
-                    measured += 1
-                    guard let ip = exit.ip else { failed += 1; continue }
-                    let range = ip.contains(":") ? "\(ip)/128" : "\(ip)/32"
-                    if !entry.expect.contains(range) { entry.expect.append(range); added += 1 }
-                }
-            } catch { measureError = L("没有取得出口：\(error.localizedDescription)") }
-        }
-        if measured > 0 {
-            measureNote = failed == 0 ? L("检测了 \(measured) 个节点，新增 \(added) 个出口")
-                : L("检测了 \(measured) 个节点，新增 \(added) 个出口，\(failed) 个节点没有取得出口")
-        }
-    }
-
-    /// Measures the exit through `policy` (nil: what the rules use for the first domain) and adds it.
-    private func measure(_ policy: String?) async {
-        guard let api = core.api else { return }
-        measuring = policy ?? ""; measureError = nil; measureNote = nil
-        defer { measuring = nil }
-        do {
-            var through = policy ?? ""
-            if policy == nil, let domain = entry.domains.first { through = try await api.route("\(domain):443").policy }
-            let info = try await api.ipInfo(policy: through, family: .ipv4, language: Localization.isEnglish ? "en" : "zh-CN")
-            let range = info.ip.contains(":") ? "\(info.ip)/128" : "\(info.ip)/32"
-            if !entry.expect.contains(range) { entry.expect.append(range) }
-        } catch { measureError = L("没有取得出口：\(error.localizedDescription)") }
-    }
-
     // MARK: Routing
 
+    private var currentRouteKind: RouteKind {
+        if let routeKind { return routeKind }
+        guard entry.route else { return .rules }
+        return entry.nodes.count == 1 && core.nodeCatalog.isGroup(entry.nodes[0]) ? .group : .nodes
+    }
+
     private var routingSection: some View {
-        group("流量走向", hint: nil) {
-            HStack(alignment: .top, spacing: 10) {
-                choice(selected: !entry.route, icon: "eye", title: "按规则分流",
-                       detail: "只守护：路径由你的规则和出站模式决定，看门狗只检查选中的节点，出口不符就拦截，从不改道") { entry.route = false }
-                choice(selected: entry.route, icon: "point.3.connected.trianglepath.dotted", title: "固定出口节点",
-                       detail: "接管路由：不看规则，只用下面列出的节点；按顺序使用第一个出口相符的节点") { entry.route = true }
+        let kind = currentRouteKind
+        return group("流量走向", hint: nil) {
+            HStack(alignment: .top, spacing: 8) {
+                choice(selected: kind == .rules, icon: "eye", title: "按规则分流",
+                       detail: "只守护：路径由规则和出站模式决定；出口不符就拦截，从不改道") {
+                    routeKind = .rules; entry.route = false
+                }
+                choice(selected: kind == .group, icon: "square.stack.3d.up", title: "使用策略组",
+                       detail: "接管路由：用一个策略组，它的自动选择和故障转移照常工作，只放行出口相符的节点") {
+                    routeKind = .group; entry.route = true
+                    if !(entry.nodes.count == 1 && core.nodeCatalog.isGroup(entry.nodes[0])) { entry.nodes = [] }
+                }
+                choice(selected: kind == .nodes, icon: "point.3.connected.trianglepath.dotted", title: "指定节点",
+                       detail: "接管路由：不看规则，按顺序使用列出的第一个出口相符的节点") {
+                    routeKind = .nodes; entry.route = true
+                }
             }
-            if entry.route { exitNodes }
+            if kind == .group { groupChoicePanel }
+            if kind == .nodes { exitNodes }
         }
+    }
+
+    /// One policy group carries the guarded traffic; the guard only lets verified exits through.
+    private var groupChoicePanel: some View {
+        let catalog = core.nodeCatalog
+        return VStack(alignment: .leading, spacing: 0) {
+            if catalog.groups.isEmpty {
+                Text("配置里还没有策略组，可以新建一个守护专用的").font(DS.small).foregroundStyle(DS.ink3).padding(.vertical, 12)
+            }
+            ForEach(catalog.groups) { g in
+                let on = entry.nodes == [g.name]
+                Button { withAnimation(DS.spring) { entry.nodes = [g.name] } } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: on ? "largecircle.fill.circle" : "circle").foregroundStyle(on ? DS.accent : DS.ink3)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: subscriptionNodeLabel(g.name)).font(DS.small).foregroundStyle(DS.ink).lineLimit(1)
+                            Text(verbatim: [L(GroupSection.kindLabel(g.type)), L("\(g.nodes.count) 个节点"),
+                                            g.current.map { L("当前 \(subscriptionShortLabel($0))") }].compactMap { $0 }.joined(separator: " · "))
+                                .font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        if g.hasDirect { StatusBadge(text: L("含直连，守护时跳过"), tone: DS.warn) }
+                    }
+                    .padding(.vertical, 8).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Divider().opacity(0.4)
+            }
+            HStack(spacing: 8) {
+                Button { creatingGroup = true } label: { Label("新建守护专用策略组…", systemImage: "plus") }
+                    .tintedButton(compact: false)
+                    .popover(isPresented: $creatingGroup, arrowEdge: .bottom) {
+                        GuardGroupCreator(catalog: catalog, suggestedName: "\(L(entry.title))-出口") { name in
+                            creatingGroup = false
+                            if let name { withAnimation(DS.spring) { entry.nodes = [name] } }
+                        }
+                        .environmentObject(core)
+                    }
+                Spacer()
+            }
+            .padding(.vertical, 8)
+            Text("组当前选中的节点出口不符时，按组内顺序换用下一个出口相符的节点；都不相符就拦截").font(DS.caption).foregroundStyle(DS.ink3).padding(.bottom, 8)
+        }
+        .padding(.horizontal, 12)
+        .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+        .padding(.top, 2)
     }
 
     /// Route mode's own node list: groups (following their members and current choice) and single nodes.
     private var exitNodes: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let catalog = core.nodeCatalog
+        return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(entry.nodes.enumerated()), id: \.element) { index, name in
-                let group = core.policyGroups.first { $0.group == name }
-                let configured = configGroups.first { $0.name == name }
+                let group = catalog.groups.first { $0.name == name }
                 HStack(spacing: 10) {
                     Text("\(index + 1)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 14)
-                    Image(systemName: group == nil && configured == nil ? "circle.hexagongrid" : "square.stack.3d.up")
+                    Image(systemName: group == nil ? "circle.hexagongrid" : "square.stack.3d.up")
                         .font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink2).frame(width: 18)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(subscriptionNodeLabel(name)).font(DS.small).lineLimit(1).truncationMode(.middle)
-                        Text(group.map { L("策略组 · \($0.options.count) 个选项，当前 \(subscriptionShortLabel($0.selected))") }
-                             ?? configured.map { $0.members.isEmpty ? L("策略组") : L("策略组 · \($0.members.count) 个选项") } ?? L("单个节点"))
+                        Text(group.map { g in [L("策略组"), L("\(g.nodes.count) 个节点"), g.current.map { L("当前 \(subscriptionShortLabel($0))") }].compactMap { $0 }.joined(separator: " · ") } ?? L("单个节点"))
                             .font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
                     }
                     Spacer()
@@ -794,31 +794,18 @@ struct EgressGuardEditor: View {
                 Divider().opacity(0.4)
             }
             HStack(spacing: 8) {
-                Menu {
-                    ForEach(groupChoices, id: \.group) { g in
-                        Button(L("\(subscriptionNodeLabel(g.group))（\(g.nodes.count) 个节点）")) { add(g.group) }.disabled(entry.nodes.contains(g.group))
-                    }
-                } label: { Label("加入策略组", systemImage: "square.stack.3d.up") }.glassMenu()
-                Menu {
-                    ForEach(groupChoices, id: \.group) { g in
-                        Menu(subscriptionNodeLabel(g.group)) {
-                            ForEach(g.nodes, id: \.self) { n in Button(subscriptionNodeLabel(n)) { add(n) }.disabled(entry.nodes.contains(n)) }
+                Button { pickingNodes = true } label: { Label("添加节点…", systemImage: "plus") }
+                    .tintedButton(compact: false)
+                    .popover(isPresented: $pickingNodes, arrowEdge: .bottom) {
+                        RouteNodePicker(catalog: catalog, taken: Set(entry.nodes)) { names in
+                            pickingNodes = false
+                            withAnimation(DS.spring) { for name in names { add(name) } }
                         }
                     }
-                    if !looseNodes.isEmpty {
-                        Section(L("其他节点")) { ForEach(looseNodes, id: \.self) { n in Button(subscriptionNodeLabel(n)) { add(n) }.disabled(entry.nodes.contains(n)) } }
-                    }
-                } label: { Label("加入单个节点", systemImage: "circle.hexagongrid") }.glassMenu()
                 Spacer()
-                if !entry.nodes.isEmpty {
-                    Button(L("用它们的出口填写")) { Task { await measureAll(entry.nodes) } }
-                        .buttonStyle(.plain).font(DS.caption).foregroundStyle(DS.accent)
-                        .disabled(measuring != nil || core.state != .running)
-                        .help(L("实测这些节点的出口，加入允许的出口 IP"))
-                }
             }
             .padding(.vertical, 8)
-            Text("加入策略组时，跟随组内成员和当前选中的节点；组里不能含有 DIRECT").font(DS.caption).foregroundStyle(DS.ink3).padding(.bottom, 8)
+            Text("加入策略组时，跟随组内成员和当前选中的节点；组里的 DIRECT 不会被使用").font(DS.caption).foregroundStyle(DS.ink3).padding(.bottom, 8)
         }
         .padding(.horizontal, 12)
         .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
@@ -892,12 +879,13 @@ struct EgressGuardEditor: View {
                     Divider().opacity(0.4)
                 }
                 HStack(spacing: 8) {
-                    Menu {
-                        ForEach(GuardableApp.running().filter { !entry.apps.contains($0.bundleID) }) { app in
-                            Button(app.name) { entry.apps.append(app.bundleID) }
+                    Button { pickingApps = true } label: { Label("添加应用…", systemImage: "plus") }.glassButton()
+                        .popover(isPresented: $pickingApps, arrowEdge: .bottom) {
+                            AppPicker(title: "添加要守护的应用", multiple: true, taken: Set(entry.apps)) { apps in
+                                pickingApps = false
+                                withAnimation(DS.spring) { for app in apps where !entry.apps.contains(app.bundleID) { entry.apps.append(app.bundleID) } }
+                            }
                         }
-                    } label: { Label("添加正在运行的应用", systemImage: "app.badge") }.glassMenu()
-                    Button { chooseApp() } label: { Label("选择其他应用…", systemImage: "plus") }.glassButton()
                     Spacer()
                 }
                 .padding(.vertical, 8)
@@ -967,17 +955,6 @@ struct EgressGuardEditor: View {
         return d.contains(".") && !d.contains(" ") && !entry.domains.contains(d) ? d : nil
     }
     private func addDomain() { if let d = normalisedDomain { entry.domains.append(d); newDomain = "" } }
-
-    private func chooseApp() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.applicationBundle]
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowsMultipleSelection = true
-        guard panel.runModal() == .OK else { return }
-        for url in panel.urls {
-            if let id = Bundle(url: url)?.bundleIdentifier?.lowercased(), !entry.apps.contains(id) { entry.apps.append(id) }
-        }
-    }
 
     // MARK: Advanced
 

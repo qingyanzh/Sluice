@@ -376,6 +376,8 @@ extension HelperClient {
     @Published var status: GuardStatus?
     @Published var statusError: String?
     @Published var checking = false
+    /// The pending recheck after a network change.
+    var networkRecheck: Task<Void, Never>?
     /// The helper's pf kill switch is on (helper backend).
     @Published var killSwitchOn = false
     @Published var killSwitchError: String?
@@ -420,7 +422,7 @@ struct GuardableApp: Identifiable, Hashable {
         return NSWorkspace.shared.runningApplications.compactMap { app -> GuardableApp? in
             guard app.activationPolicy == .regular, let id = app.bundleIdentifier?.lowercased(), id != own?.lowercased(),
                   let url = app.bundleURL, seen.insert(id).inserted else { return nil }
-            return GuardableApp(bundleID: id, name: app.localizedName ?? url.deletingPathExtension().lastPathComponent, path: url.path)
+            return GuardableApp(bundleID: id, name: AppNames.appName(at: url), path: url.path)
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
@@ -495,6 +497,20 @@ extension Core {
         guard let api, state == .running else { return }
         do { EgressGuardState.shared.receive(try await api.guardStatus()) }
         catch { EgressGuardState.shared.statusError = error.localizedDescription }
+    }
+
+    /// The network under this Mac changed: exits and this Mac's own address may differ now.
+    /// Once the new network has settled, check every guard again, so the page and the
+    /// card stop showing results from the old network.
+    func networkChangedForGuard() {
+        let state = EgressGuardState.shared
+        state.networkRecheck?.cancel()
+        state.networkRecheck = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard let self, !Task.isCancelled, self.state == .running, !self.guardSettings.entries.isEmpty else { return }
+            self.appendLog(level: "APP", message: "network changed; checking egress guard exits again")
+            await self.checkGuardNow()
+        }
     }
 
     func checkGuardNow(_ name: String? = nil) async {

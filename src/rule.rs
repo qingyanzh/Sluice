@@ -216,6 +216,16 @@ impl ConnInfo {
             .map(|o| o.name.as_str())
     }
 
+    /// A client on this Mac (loopback, or the tunnel) rather than another device.
+    pub fn is_local_client(&self) -> bool {
+        let Some(src) = self.src else { return false };
+        let ip = match src.ip() {
+            IpAddr::V6(ip) => ip.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(ip)),
+            ip => ip,
+        };
+        ip.is_loopback() || self.in_port.is_none()
+    }
+
     /// The process name if a rule already looked it up.
     pub fn known_process(&self) -> Option<&str> {
         self.known_owner().map(|o| o.name.as_str())
@@ -239,6 +249,9 @@ pub enum Matcher {
     Protocol(Proto),
     /// Executable name, compared case-insensitively.
     ProcessName(String),
+    /// The app a client belongs to, by bundle identifier (lowercased): its helper processes
+    /// and tools inside the bundle count too.
+    ProcessBundle(String),
     UrlRegex(regex::Regex),
     And(Vec<Matcher>),
     Or(Vec<Matcher>),
@@ -316,6 +329,7 @@ impl Matcher {
             }
             "PROTOCOL" | "NETWORK" => Matcher::Protocol(Proto::parse(value)?),
             "PROCESS-NAME" => Matcher::ProcessName(value.to_string()),
+            "PROCESS-BUNDLE" => Matcher::ProcessBundle(value.to_ascii_lowercase()),
             "URL-REGEX" => Matcher::UrlRegex(regex::Regex::new(value).map_err(|e| anyhow!("bad URL-REGEX: {e}"))?),
             "AND" | "OR" | "NOT" => {
                 let inner = unwrap_parens(value).ok_or_else(|| anyhow!("{kind} needs ((RULE),(RULE)...)"))?;
@@ -413,6 +427,7 @@ impl fmt::Display for Matcher {
             Matcher::SrcIp { raw, .. } => write!(f, "SRC-IP,{raw}"),
             Matcher::Protocol(p) => write!(f, "PROTOCOL,{}", p.name()),
             Matcher::ProcessName(v) => write!(f, "PROCESS-NAME,{v}"),
+            Matcher::ProcessBundle(v) => write!(f, "PROCESS-BUNDLE,{v}"),
             Matcher::UrlRegex(r) => write!(f, "URL-REGEX,{}", r.as_str()),
             Matcher::And(v) => list(f, "AND", v),
             Matcher::Or(v) => list(f, "OR", v),
@@ -480,6 +495,9 @@ mod tests {
         assert!(Rule::parse("PROTOCOL,SCTP,DIRECT").is_err());
         assert_eq!(Rule::parse("IP-CIDR6,2001:db8::/32,DIRECT").unwrap().to_string(), "IP-CIDR6,2001:db8::/32");
         assert!(matches!(Rule::parse("PROCESS-NAME,curl,REJECT").unwrap().matcher, Matcher::ProcessName(_)));
+        let bundle = Rule::parse("PROCESS-BUNDLE,com.Tencent.Meeting,DIRECT").unwrap();
+        assert!(matches!(&bundle.matcher, Matcher::ProcessBundle(id) if id == "com.tencent.meeting"));
+        assert_eq!(bundle.matcher.to_string(), "PROCESS-BUNDLE,com.tencent.meeting");
     }
 
     #[test]

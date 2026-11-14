@@ -597,6 +597,10 @@ impl Router {
                 Matcher::Protocol(p) => p.covers(ctx.proto),
                 Matcher::UrlRegex(re) => ctx.url.as_deref().is_some_and(|u| re.is_match(u)),
                 Matcher::ProcessName(name) => ctx.process().await.is_some_and(|p| p.eq_ignore_ascii_case(name)),
+                Matcher::ProcessBundle(id) => {
+                    ctx.process().await;
+                    ctx.known_owner().and_then(|o| o.path.as_deref()).and_then(crate::guard::cached_bundle_identifier).as_deref() == Some(id.as_str())
+                }
                 Matcher::And(v) => {
                     for sub in v {
                         if !self.eval(sub, target, ctx, &mut *resolved).await {
@@ -669,6 +673,19 @@ impl Router {
     }
 
     /// Every node `policy` can lead to, in option order.
+    /// Every node a guard can send traffic through: its fixed exit nodes in route mode, the
+    /// nodes of its policy otherwise (the same list `/v1/guard` shows).
+    pub fn guard_def_nodes(&self, index: usize) -> Vec<String> {
+        let Some(def) = self.guard.config.defs.get(index) else { return Vec::new() };
+        let sources: Vec<&String> = if def.route { def.nodes.iter().collect() } else { (!def.policy.is_empty()).then_some(&def.policy).into_iter().collect() };
+        let mut out: Vec<String> = Vec::new();
+        for source in sources {
+            for node in self.guard_policy_nodes(source) { if !out.contains(&node) { out.push(node); } }
+        }
+        out.retain(|n| !matches!(self.outbounds.get(n), Some(Outbound::Reject) | None));
+        out
+    }
+
     pub fn guard_policy_nodes(&self, policy: &str) -> Vec<String> {
         fn walk(router: &Router, name: &str, out: &mut Vec<String>, depth: usize) {
             if depth > 16 { return; }
@@ -1010,6 +1027,7 @@ impl Router {
             pid: ctx.known_owner().map(|o| o.pid).filter(|pid| *pid > 0),
             path: ctx.known_owner().and_then(|o| o.path.clone()),
             internal: ctx.is_internal(),
+            hidden_owner: ctx.known_owner().is_none() && ctx.is_local_client() && !crate::process::sees_all_processes(),
         };
         let remote = self.remote_of(&d.outbound, target);
         let proc_note = d.process.as_deref().map_or(String::new(), |p| format!(" ({p})"));
@@ -1863,6 +1881,24 @@ mod guard_tests {
     }
 
     #[tokio::test]
+    async fn process_bundle_rules_route_every_process_of_an_app() {
+        let root = std::env::temp_dir().join(format!("sluice-bundle-rule-{}", std::process::id()));
+        let bin = root.join("Meet.app/Contents/Frameworks/Meet Helper.app/Contents/MacOS");
+        std::fs::create_dir_all(&bin).unwrap();
+        let mut info = plist::Dictionary::new();
+        info.insert("CFBundleIdentifier".into(), "com.example.Meet".into());
+        plist::Value::Dictionary(info).to_file_xml(root.join("Meet.app/Contents/Info.plist")).unwrap();
+        let router = Router::new(&Config::parse("[Proxy]\nHK = trojan, 203.0.113.9, 8443, password=x\n[Rule]\nPROCESS-BUNDLE,com.example.meet,DIRECT\nFINAL,HK\n").unwrap()).unwrap();
+        let helper = crate::process::Owner { pid: 9, name: "Meet Helper".into(), path: Some(bin.join("Meet Helper").to_string_lossy().into()) };
+        let ctx = ConnInfo::new(Proto::Tcp, Some("127.0.0.1:50002".parse().unwrap()), Some(6152), 6152).with_owner(helper);
+        assert_eq!(router.decide_with(&Target::new("media.example", 443), &ctx).await.unwrap().outbound, "DIRECT", "a helper of the app matches");
+        let other = crate::process::Owner { pid: 10, name: "curl".into(), path: Some("/usr/bin/curl".into()) };
+        let ctx = ConnInfo::new(Proto::Tcp, Some("127.0.0.1:50003".parse().unwrap()), Some(6152), 6152).with_owner(other);
+        assert_eq!(router.decide_with(&Target::new("media.example", 443), &ctx).await.unwrap().outbound, "HK");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
     async fn strict_mode_refuses_apps_own_encrypted_dns_but_not_sluices() {
         let (router, _) = guarded(standard);
         let client = || ConnInfo::new(Proto::Tcp, Some("127.0.0.1:50000".parse().unwrap()), Some(6152), 6152).with_process("Chrome");
@@ -1926,6 +1962,9 @@ mod guard_tests {
         router.set_guard_probe(Arc::new(|node, _| { let a = standard(&node); Box::pin(async move { a }) }));
         assert_eq!(router.guard().config.defs[0].nodes, ["Bad", "AI"]);
         assert_eq!(router.guard_route_nodes(0, &chatgpt()).iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["Bad", "Good", "Other"]);
+        let mut checked = router.guard_def_nodes(0);
+        checked.sort();
+        assert_eq!(checked, ["Bad", "Good", "Other"], "\"check now\" covers a route-mode guard's own exit nodes");
         // Good gets checked by the first decision's fallback only once it is verified; check it.
         router.guard().verify(&router, 0, "Good").await;
         let d = router.decide(&chatgpt()).await.unwrap();
@@ -2055,6 +2094,13 @@ mod tests {
         assert!(!d.client.internal, "a request with a known process is not internal");
         assert_eq!(d.remote.address.as_deref(), Some("direct.test:80"));
         assert_eq!(d.traffic.ended_ms.load(std::sync::atomic::Ordering::Relaxed), 0, "a decision alone has not ended");
+        assert!(!p.client.hidden_owner && !d.client.hidden_owner);
+        // A local client nobody owns as far as this core can see: another user's process.
+        let hidden = Target::new("hidden-owner.test", 443);
+        let src: std::net::SocketAddr = "127.0.0.1:1".parse().unwrap();
+        router.decide_logged(&hidden, &ConnInfo::new(Proto::Tcp, Some(src), Some(6152), 6152)).await.unwrap();
+        let h = crate::conns::recent().into_iter().rev().find(|c| c.target == hidden.to_string()).unwrap();
+        assert_eq!(h.client.hidden_owner, !crate::process::sees_all_processes(), "flagged when the core runs as the user");
     }
 
     fn router(text: &str) -> Router {

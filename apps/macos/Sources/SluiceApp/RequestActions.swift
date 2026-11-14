@@ -48,7 +48,7 @@ struct RequestFacts: Equatable {
     var applicationName: String { processName.map(AppNames.display) ?? application }
     /// The process name a PROCESS-NAME rule matches: the executable's last path component.
     var processName: String? {
-        guard !AppNames.isInternal(process), AppNames.device(process) == nil, let name = process?.split(separator: "/").last.map(String.init), !name.isEmpty else { return nil }
+        guard !AppNames.isInternal(process), AppNames.device(process) == nil, process != AppNames.systemClient, let name = process?.split(separator: "/").last.map(String.init), !name.isEmpty else { return nil }
         return name
     }
 
@@ -123,6 +123,8 @@ enum RequestIntent: Equatable {
     /// Adds the host (domain) or the process's app to an egress guard.
     case guardHost(String, guard: String)
     case guardApp(String, guard: String)
+    /// Sends every connection of the process's app to a policy (the app routing page).
+    case routeApp(String, policy: String)
 }
 
 /// An egress guard a request can be handed to.
@@ -211,6 +213,14 @@ enum RequestMenu {
         if let name = facts.processName {
             out.append(.submenu("新建规则：应用 \(AppNames.display(name))", targets("PROCESS-NAME", name)))
         }
+        // The whole app, helpers included, kept on the app routing page.
+        if let path = AppNames.path(facts.process), path.contains(".app/") {
+            let routes = [RequestMenuEntry.action("直连", enabled: enabled, .routeApp(path, policy: "DIRECT")),
+                          .action("拒绝", enabled: enabled, .routeApp(path, policy: "REJECT"))]
+                + (policies.isEmpty ? [] : [.separator])
+                + policies.map { RequestMenuEntry.action(subscriptionNodeLabel($0), enabled: enabled, .routeApp(path, policy: $0)) }
+            out.append(.submenu("应用分流：\(facts.applicationName)", routes))
+        }
         return out
     }
 
@@ -262,6 +272,7 @@ extension Core {
         case .filterHost, .filterApplication: filter(intent)
         case .close(let id): closeConnection(id)
         case .guardHost, .guardApp: handToGuard(intent)
+        case .routeApp(let path, let policy): Task { await routeApp(executable: path, policy: policy) }
         case .decrypt(let host):
             Task {
                 if let error = await updateMitm({ $0.include(host); $0.enabled = true }) { lastActionError = L("没有加入解密列表：\(error)") }

@@ -180,7 +180,7 @@ struct ClientCell: View {
             Image(nsImage: AppNames.icon(process)).resizable().interpolation(.high).frame(width: 17, height: 17)
             Text(verbatim: ApplicationRequestFilter.key(process)).lineLimit(1).truncationMode(.tail)
         }
-        .help(AppNames.path(process) ?? process ?? "")
+        .help(AppNames.path(process) ?? AppNames.explanation(process) ?? process ?? "")
     }
 }
 

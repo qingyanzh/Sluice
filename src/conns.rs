@@ -34,6 +34,9 @@ pub struct Client {
     pub path: Option<String>,
     /// Sluice's own request (subscription, rule set, probe), with no client at all.
     pub internal: bool,
+    /// A client on this Mac whose process this core may not see: another user's (usually a
+    /// system service running as root) while the core runs as the user.
+    pub hidden_owner: bool,
 }
 
 /// How long each step before the first byte took.

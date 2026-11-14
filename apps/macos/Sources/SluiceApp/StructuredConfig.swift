@@ -14,7 +14,7 @@ struct StructuredConfig {
     }
 
     struct Rule: Equatable {
-        static let types = ["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "GEOSITE", "IP-CIDR", "IP-CIDR6", "GEOIP", "IP-ASN", "RULE-SET", "DOMAIN-SET", "DST-PORT", "DEST-PORT", "IN-PORT", "SRC-IP", "PROTOCOL", "NETWORK", "PROCESS-NAME", "URL-REGEX", "AND", "OR", "NOT", "FINAL"]
+        static let types = ["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "GEOSITE", "IP-CIDR", "IP-CIDR6", "GEOIP", "IP-ASN", "RULE-SET", "DOMAIN-SET", "DST-PORT", "DEST-PORT", "IN-PORT", "SRC-IP", "PROTOCOL", "NETWORK", "PROCESS-NAME", "PROCESS-BUNDLE", "URL-REGEX", "AND", "OR", "NOT", "FINAL"]
         var type = "DOMAIN-SUFFIX"
         var value = ""
         var policy = "DIRECT"

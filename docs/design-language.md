@@ -195,14 +195,17 @@ Controls, from strongest to quietest:
    sheet forward (Add, Save, Turn on enhanced mode). At most one per card, sheet or header.
 2. **Secondary** — `glassButton()`: every other push button (Check, Edit, Copy, Cancel).
    An icon-only secondary button (trash) carries a `.help`.
-3. **Pull-down** — `glassMenu()` (or `glassMenu(prominent: true)` when the menu is the
+3. **Tinted** — `tintedButton()` / `tintedMenu()`: accent text on a soft accent wash, for an
+   accent-coloured action that is not the single main one, where several sit side by side
+   (each account's "Switch" on the account card).
+4. **Pull-down** — `glassMenu()` (or `glassMenu(prominent: true)` when the menu is the
    primary action, such as "添加守护"): a menu beside buttons looks like those buttons.
    Never leave a bare `.menuStyle(.button)` next to glass buttons.
-4. **Inline link** — `.buttonStyle(.plain)` text in `DS.caption` and `DS.accent` (Expand,
+5. **Inline link** — `.buttonStyle(.plain)` text in `DS.caption` and `DS.accent` (Expand,
    Fill from these nodes); faint `DS.ink3` for destructive inline actions (Clear all).
-5. **Row affordance** — a plain button covering the whole row, with a faint chevron when it
+6. **Row affordance** — a plain button covering the whole row, with a faint chevron when it
    opens details (popover or sheet).
-6. **Switch** — `Toggle` with `.switch`, `.controlSize(.small)`, `.tint(DS.accent)`; it
+7. **Switch** — `Toggle` with `.switch`, `.controlSize(.small)`, `.tint(DS.accent)`; it
    shows the new position at once and saves in the background (optimistic), reverting only
    on failure.
 
@@ -238,7 +241,7 @@ Motion:
 
 Desktop cards (`DesktopCards.swift`) are pages in miniature and follow the same rules: one
 `.glass()` card, `DS.cardPadding`, the hero's `StateOrb` and title for the guard, wells for
-grouped rows, `glassMenu()` for switching, `StatusBadge` for each service. They sit on the
+grouped rows, `tintedMenu()` for switching, `StatusBadge` for each service. They sit on the
 macOS desktop widget grid: 180 pt cells, a card inset 8 pt in its cells like a widget, so
 medium is 344×164 (two cells) and large 344×344 (four), and neighbours are 16 pt apart; a
 dropped card snaps to the system's widgets, the other card and the screen edge. There is no
@@ -249,6 +252,10 @@ fit the fixed height (`DesktopCardsTests` checks every size). The
 card's switch also sits in its page's header as a `TogglePill`. They never show anything the page does not: the guard card reads its words and colours
 from `EgressGuardPresentation`. Every row that opens something carries a chevron, and the
 card's background moves the card.
+
+Choosing from many things (apps, later nodes) is never a submenu: a submenu closes as soon
+as the pointer strays. Use a popover that stays until the choice is made, with a search
+field, sections (running before installed), icons, and ticks for multi-select (`AppPicker`).
 
 ## Browsing and editing
 

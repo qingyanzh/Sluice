@@ -245,23 +245,47 @@ struct NoticeStrip: View {
         return out
     }
 
+    /// Which of several items is showing; the strip turns through them so a standing
+    /// condition never holds it, and a new message comes to the front at once.
+    @State private var turn = 0
+    @State private var hovering = false
+    static let turnInterval: Duration = .seconds(6)
+
+    /// The item shown at `turn`: the newest first, then each in order, round and round.
+    static func shown(_ items: [Item], turn: Int) -> Item? {
+        items.isEmpty ? nil : items[((turn % items.count) + items.count) % items.count]
+    }
+
     var body: some View {
         let items = items
         // One branch for both, so opening the list (which marks events read) keeps the popover's anchor.
-        let top = items.first ?? Item(id: "none", level: .status, title: L("没有新通知"))
-        strip(top, more: max(0, items.count - 1))
+        let top = Self.shown(items, turn: turn) ?? Item(id: "none", level: .status, title: L("没有新通知"))
+        // Which one of how many, so a turning strip says there is more to see.
+        let position = items.count > 1 ? "\(((turn % items.count) + items.count) % items.count + 1)/\(items.count)" : nil
+        strip(top, position: position)
+        .onHover { hovering = $0 }
         .onChange(of: core.requestedEvents) { _, requested in if requested { core.requestedEvents = false; events.listShown = true } }
         .onAppear { if core.requestedEvents { core.requestedEvents = false; events.listShown = true } }
-        .animation(DS.spring, value: items.map(\.id))
+        // A new newest message starts the turn again from it.
+        .onChange(of: items.first?.id) { _, _ in turn = 0 }
+        .task(id: items.map(\.id)) {
+            guard items.count > 1 else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.turnInterval)
+                guard !Task.isCancelled else { return }
+                if !hovering && !events.listShown { withAnimation(.easeInOut(duration: 0.3)) { turn += 1 } }
+            }
+        }
+        .animation(.easeInOut(duration: 0.3), value: top.id)
     }
 
-    private func strip(_ top: Item, more: Int) -> some View {
+    private func strip(_ top: Item, position: String?) -> some View {
         let tone = top.level == .status || top.level == .info ? DS.ink2 : top.level.color
         // Gives way before the page's own actions: the hint goes first, then the words.
         return ViewThatFits(in: .horizontal) {
-            row(top, more: more, tone: tone, words: true, hint: true)
-            row(top, more: more, tone: tone, words: true, hint: false)
-            row(top, more: more, tone: tone, words: false, hint: false)
+            row(top, position: position, tone: tone, words: true, hint: true)
+            row(top, position: position, tone: tone, words: true, hint: false)
+            row(top, position: position, tone: tone, words: false, hint: false)
         }
         .contentShape(Capsule())
         .onTapGesture { events.listShown.toggle() }
@@ -272,10 +296,10 @@ struct NoticeStrip: View {
         .help(top.standing ? L("开启 Sluice 的系统代理会替换它") : top.title)
     }
 
-    private func row(_ top: Item, more: Int, tone: Color, words: Bool, hint showHint: Bool) -> some View {
+    private func row(_ top: Item, position: String?, tone: Color, words: Bool, hint showHint: Bool) -> some View {
         HStack(spacing: 8) {
             Image(systemName: icon(top.level)).font(.system(size: 12, weight: .semibold)).foregroundStyle(tone)
-            if words { Text(top.title).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(1).fixedSize() }
+            if words { Text(top.title).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(1).fixedSize().contentTransition(.opacity) }
             if showHint, let hint = top.hint {
                 Text(hint).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
             }
@@ -283,8 +307,9 @@ struct NoticeStrip: View {
                 Button(L(action.title)) { action.perform(); if let id = top.eventID { events.markRead(id) } }
                     .buttonStyle(.plain).font(DS.smallStrong).foregroundStyle(DS.accent)
             }
-            if more > 0 {
-                Text(words ? L("另有 \(more) 条") : "+\(more)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
+            if let position {
+                Text(verbatim: position).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
+                    .contentTransition(.numericText())
             }
             Button { events.listShown.toggle() } label: { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)) }
                 .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L("查看全部事件"))

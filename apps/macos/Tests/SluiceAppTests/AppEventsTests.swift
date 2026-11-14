@@ -41,7 +41,11 @@ import XCTest
         events.post(.warning, title: "较早", key: "a", now: now)
         events.post(.error, title: "更早", key: "b", now: now.addingTimeInterval(-300))
         events.post(.info, title: "最新", key: "c", now: now.addingTimeInterval(5))
-        XCTAssertEqual(NoticeStrip.items(core: core, events: events).map(\.title), ["最新", "较早", "更早"])
+        let items = NoticeStrip.items(core: core, events: events)
+        XCTAssertEqual(items.map(\.title), ["最新", "较早", "更早"])
+        // The strip turns through every item, so no single one holds it.
+        XCTAssertEqual((0..<4).compactMap { NoticeStrip.shown(items, turn: $0)?.title }, ["最新", "较早", "更早", "最新"])
+        XCTAssertNil(NoticeStrip.shown([], turn: 3))
     }
 
     func testOnlyUnrestoredNetworkAndUnstoppableCoreAreUrgent() {

@@ -115,10 +115,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
                         guard SleepPaths.isNewNetwork(signature, satisfied: satisfied, beforeSleep: before[name]) else { return }
                         self.pathsBeforeSleep?[name] = signature
                         self.core?.networkEnvironmentChanged()
+                        self.core?.networkChangedForGuard()
                         return
                     }
                     if let previous, previous != signature {
                         self.core?.networkEnvironmentChanged()
+                        self.core?.networkChangedForGuard()
                     }
                 }
             }
