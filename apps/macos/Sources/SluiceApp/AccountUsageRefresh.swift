@@ -19,11 +19,19 @@ struct ClaudeAccountUsageEntry: Codable {
 
 struct AccountRefreshSchedule {
     static let interval: TimeInterval = 180
+    /// The accounts the desktop account card shows (the ones in use) while it is on.
+    static let cardInterval: TimeInterval = 30
     private var attempts: [String: Date] = [:]
     mutating func mark(_ key: String, at date: Date = .now) { attempts[key] = date }
-    func isDue(_ key: String, checkedAt: Date?, now: Date = .now) -> Bool {
+    func isDue(_ key: String, checkedAt: Date?, now: Date = .now, interval: TimeInterval = Self.interval) -> Bool {
         let latest = [attempts[key], checkedAt].compactMap { $0 }.max()
-        return latest.map { now.timeIntervalSince($0) >= Self.interval } ?? true
+        return latest.map { now.timeIntervalSince($0) >= interval } ?? true
+    }
+
+    /// How often the account in use is refreshed: every 30 seconds while the desktop account
+    /// card shows it, otherwise with the rest.
+    @MainActor static var currentInterval: TimeInterval {
+        DesktopCards.isEnabled(.accounts) ? cardInterval : interval
     }
 }
 
@@ -73,6 +81,9 @@ final class AccountUsageRefresh: ObservableObject {
         activeClaudeProfile.flatMap { gates[$0]?.isLoggedIn } == true
     }
     var claudeSuspended = false
+    /// The Mac or its display is asleep: nobody sees the quotas, and a dark wake must not
+    /// spend the network on them. Refreshing resumes on wake.
+    private(set) var paused = false
     private let defaults: UserDefaults
     private let claudeRequest: (ClaudeExtensionRequest) async throws -> ClaudeExtensionReply
     private let claudeAvailable: () -> Bool
@@ -106,21 +117,25 @@ final class AccountUsageRefresh: ObservableObject {
         guard task == nil else { return }
         task = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.tickClaude()
+                if self?.paused == false { await self?.tickClaude() }
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }
         codexTask = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.codex.refreshDueAccounts()
+                if let self, !self.paused { await self.codex.refreshDueAccounts(currentEvery: AccountRefreshSchedule.currentInterval) }
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }
     }
 
+    /// The system or the display went to sleep (true) or woke (false).
+    func setPaused(_ asleep: Bool) { paused = asleep }
+
     func tick(now: Date = .now) async {
+        guard !paused else { return }
         if codex.installed && codex.enabled && !codex.busy {
-            await codex.refreshDueAccounts(now: now)
+            await codex.refreshDueAccounts(now: now, currentEvery: AccountRefreshSchedule.currentInterval)
         }
         await tickClaude(now: now)
     }
@@ -137,7 +152,8 @@ final class AccountUsageRefresh: ObservableObject {
         do {
             let status = try await inspectClaude(active, activeProfile: active)
             guard status.loggedIn, !status.apiBilling, gates[active]?.canRefresh == true,
-                  !claudeSuspended, schedule.isDue(active, checkedAt: usage[active]?.snapshot?.checkedAt, now: now) else { return }
+                  !claudeSuspended, !paused,
+                  schedule.isDue(active, checkedAt: usage[active]?.snapshot?.checkedAt, now: now, interval: AccountRefreshSchedule.currentInterval) else { return }
             _ = try await queryClaude(active, whileActive: active, now: now, allowInteraction: false)
         } catch { errors[active] = (error as? ClaudeUsage.Failure)?.message ?? "未能检查 Claude 登录" }
     }

@@ -457,12 +457,15 @@ final class CodexExtensionManager: ObservableObject {
         busy = false; isRefreshing = false; worker = nil
     }
 
-    func refreshDueAccounts(now: Date = .now) async {
+    /// `currentEvery` is how often the account in use is due (more often while the desktop
+    /// account card shows it); the others follow the regular interval.
+    func refreshDueAccounts(now: Date = .now, currentEvery: TimeInterval = AccountRefreshSchedule.interval) async {
         guard kind == .codex, installed, enabled, !busy, !previewMode else { return }
         if snapshot == nil { await perform(.init(.status)) }
         for account in snapshot?.accounts ?? [] where !account.usesAPIKey {
             guard enabled, !busy, !Task.isCancelled else { return }
-            guard refreshSchedule.isDue(account.id, checkedAt: account.checkedAt, now: now) else { continue }
+            let every = account.id == snapshot?.currentID ? currentEvery : AccountRefreshSchedule.interval
+            guard refreshSchedule.isDue(account.id, checkedAt: account.checkedAt, now: now, interval: every) else { continue }
             do { _ = try await refresh(.init(.refresh, accountID: account.id), now: now) }
             catch { /* Keep the last quota snapshot; retry at the next interval. */ }
         }

@@ -37,29 +37,29 @@ enum DesktopCardKind: String, CaseIterable, Identifiable {
     var title: String { self == .guardStatus ? "出口守护卡片" : "账号卡片" }
 }
 
-/// The macOS desktop widget sizes, so Sluice's cards line up with the system's widgets.
+/// Sizes on the desktop widget grid: macOS lays widgets out in 180 pt cells (a medium widget
+/// spans two cells, a large one two by two) and draws each inset in its cell, so cards built
+/// the same way line up with the system's widgets. There is no small card: two services and
+/// their quotas do not read well in one cell.
 enum DesktopCardSize: String, CaseIterable, Hashable {
-    case small, medium, large
-    var title: String {
-        switch self {
-        case .small: "小"
-        case .medium: "中"
-        case .large: "大"
-        }
-    }
-    var size: CGSize {
-        switch self {
-        case .small: CGSize(width: 170, height: 170)
-        case .medium: CGSize(width: 364, height: 170)
-        case .large: CGSize(width: 364, height: 382)
-        }
-    }
+    case medium, large
+    var title: String { self == .medium ? "中" : "大" }
+    /// One grid cell, as the system's widget windows measure.
+    static let cell: CGFloat = 180
+    /// A widget's inset in its cell; twice this is the gap between neighbouring widgets.
+    static let inset: CGFloat = 8
     /// Inside a card, as in a widget.
     static let padding: CGFloat = 16
-    /// Between cards, and from the screen edge, when a dragged card snaps.
-    static let gap: CGFloat = 16
+    /// Between cards when a dragged card snaps.
+    static var gap: CGFloat { inset * 2 }
     /// Transparent room around the card for its shadow.
     static let margin: CGFloat = 18
+    var cells: (width: CGFloat, height: CGFloat) { self == .medium ? (2, 1) : (2, 2) }
+    var size: CGSize {
+        CGSize(width: Self.cell * cells.width - Self.inset * 2, height: Self.cell * cells.height - Self.inset * 2)
+    }
+    /// The content area inside the card's padding.
+    var content: CGSize { CGSize(width: size.width - Self.padding * 2, height: size.height - Self.padding * 2) }
 }
 
 /// A card on the desktop: above the desktop icons, below every app window, on every Space.
@@ -69,7 +69,7 @@ final class DesktopCardPanel: NSPanel {
     var dragEnded: (() -> Void)?
 
     init() {
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 364, height: 170),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 380, height: 200),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
@@ -86,6 +86,25 @@ final class DesktopCardPanel: NSPanel {
     override var canBecomeMain: Bool { false }
     /// The card itself, without the shadow margin.
     var cardFrame: NSRect { frame.insetBy(dx: DesktopCardSize.margin, dy: DesktopCardSize.margin) }
+}
+
+/// The system's own desktop widgets, for lining cards up with them.
+enum SystemWidgets {
+    /// Each widget's visible card, in AppKit screen coordinates. Window bounds need no
+    /// screen-recording permission.
+    @MainActor static func cardFrames() -> [CGRect] {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]],
+              let primary = NSScreen.screens.first?.frame else { return [] }
+        return list.compactMap { window -> CGRect? in
+            guard window[kCGWindowOwnerName as String] as? String == "Notification Center",
+                  (window[kCGWindowLayer as String] as? Int ?? 0) < 0,
+                  let bounds = window[kCGWindowBounds as String] as? [String: CGFloat],
+                  let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"],
+                  width <= DesktopCardSize.cell * 4, height <= DesktopCardSize.cell * 4 else { return nil }
+            let flipped = CGRect(x: x, y: primary.maxY - y - height, width: width, height: height)
+            return flipped.insetBy(dx: DesktopCardSize.inset, dy: DesktopCardSize.inset)
+        }
+    }
 }
 
 /// Shows, hides and places the desktop cards as their switches change.
@@ -117,20 +136,16 @@ final class DesktopCardPanel: NSPanel {
         apply()
     }
 
-    private func bringBackStrandedCards() {
-        for (kind, panel) in panels where !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.cardFrame) }) {
-            let corner = defaultTopLeft(kind)
-            topLeft[kind] = corner
-            panel.setFrameTopLeftPoint(corner)
-        }
-    }
-
     static func isEnabled(_ kind: DesktopCardKind, defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: kind.enabledKey)
     }
 
     static func setEnabled(_ kind: DesktopCardKind, _ on: Bool, defaults: UserDefaults = .standard) {
         defaults.set(on, forKey: kind.enabledKey)
+    }
+
+    static func size(_ kind: DesktopCardKind, defaults: UserDefaults = .standard) -> DesktopCardSize {
+        DesktopCardSize(rawValue: defaults.string(forKey: kind.sizeKey) ?? "") ?? .medium
     }
 
     func apply() {
@@ -142,6 +157,14 @@ final class DesktopCardPanel: NSPanel {
                 tokens.removeValue(forKey: kind)?.forEach(NotificationCenter.default.removeObserver)
                 panel.orderOut(nil)
             }
+        }
+    }
+
+    private func bringBackStrandedCards() {
+        for (kind, panel) in panels where !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.cardFrame) }) {
+            let corner = defaultTopLeft(kind)
+            topLeft[kind] = corner
+            panel.setFrameTopLeftPoint(corner)
         }
     }
 
@@ -177,10 +200,10 @@ final class DesktopCardPanel: NSPanel {
         panel.orderFrontRegardless()
     }
 
-    /// Lines a dropped card up with the other cards and the screen edges it is close to.
+    /// Lines a dropped card up with the system's widgets, the other card and the screen edges.
     private func snap(_ kind: DesktopCardKind, _ panel: DesktopCardPanel) {
         guard let screen = panel.screen ?? NSScreen.main else { return }
-        let others = panels.filter { $0.key != kind }.map { $0.value.cardFrame }
+        let others = panels.filter { $0.key != kind }.map { $0.value.cardFrame } + SystemWidgets.cardFrames()
         let card = panel.cardFrame
         let origin = Self.snapped(card, to: others, in: screen.visibleFrame)
         guard origin != card.origin else { return }
@@ -193,7 +216,7 @@ final class DesktopCardPanel: NSPanel {
     }
 
     /// Where `card` (bottom-left origin) goes: each axis moves to the nearest aligned or
-    /// stacked position next to another card, or to the screen's inset edge, within a few points.
+    /// stacked position next to another card or widget, or to the screen's inset edge.
     nonisolated static func snapped(_ card: CGRect, to others: [CGRect], in screen: CGRect,
                                     gap: CGFloat = DesktopCardSize.gap, threshold: CGFloat = 14) -> CGPoint {
         func nearest(_ value: CGFloat, _ targets: [CGFloat]) -> CGFloat {
@@ -222,9 +245,8 @@ final class DesktopCardPanel: NSPanel {
     private func defaultTopLeft(_ kind: DesktopCardKind) -> NSPoint {
         let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let margin = DesktopCardSize.margin, gap = DesktopCardSize.gap
-        let guardSize = DesktopCardSize(rawValue: defaults.string(forKey: DesktopCardKind.guardStatus.sizeKey) ?? "")?.size ?? DesktopCardSize.medium.size
-        let size = DesktopCardSize(rawValue: defaults.string(forKey: kind.sizeKey) ?? "")?.size ?? DesktopCardSize.medium.size
-        let below = kind == .accounts && Self.isEnabled(.guardStatus, defaults: defaults) ? guardSize.height + gap : 0
+        let size = Self.size(kind, defaults: defaults).size
+        let below = kind == .accounts && Self.isEnabled(.guardStatus, defaults: defaults) ? Self.size(.guardStatus, defaults: defaults).size.height + gap : 0
         return NSPoint(x: visible.maxX - gap - size.width - margin, y: visible.maxY - gap - below + margin)
     }
 }
@@ -241,16 +263,14 @@ private struct DesktopCardRoot: View {
     }
 
     var body: some View {
-        let inset = DesktopCardSize.padding
         Group {
             switch kind {
             case .guardStatus: GuardDesktopCard(size: size)
             case .accounts: AccountsDesktopCard(size: size)
             }
         }
-        .frame(width: size.size.width - inset * 2, height: size.size.height - inset * 2, alignment: .topLeading)
-        .clipped()
-        .padding(inset)
+        .frame(width: size.content.width, height: size.content.height, alignment: .topLeading)
+        .padding(DesktopCardSize.padding)
         .background(WindowDragArea())
         .glass()
         // Room for the card's shadow inside the transparent panel.
@@ -313,9 +333,9 @@ private struct OpensRow<Content: View>: View {
 
 // MARK: Egress guard
 
-/// The guard at a glance: the page hero's state, each service's badge and the newest
-/// refusals, which open in the dashboard. Small: state only; medium: state beside services;
-/// large: everything, with the last three refusals.
+/// The guard at a glance. Medium: the state and the block count, each service's state as a
+/// chip, and the newest refusal. Large: the full state line, a row per service and the last
+/// three refusals. Refusals open in the dashboard.
 struct GuardDesktopCard: View {
     @EnvironmentObject private var core: Core
     @ObservedObject private var state = EgressGuardState.shared
@@ -324,11 +344,22 @@ struct GuardDesktopCard: View {
     var body: some View {
         let settings = core.guardSettings
         let overall = EgressGuardPresentation.overall(settings, core: core, state: state)
-        Group {
-            switch size {
-            case .small: small(settings, overall)
-            case .medium: medium(settings, overall)
-            case .large: large(settings, overall)
+        VStack(alignment: .leading, spacing: size == .medium ? 8 : 14) {
+            header(overall, settings: settings)
+            if settings.entries.isEmpty {
+                Text("选择要守护的服务，指定它必须使用的出口 IP").font(DS.small).foregroundStyle(DS.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("添加守护") { AppWindows.showPane?(.egressGuard) }.glassButton(prominent: true)
+            } else if size == .medium {
+                chips(settings.entries)
+                Spacer(minLength: 0)
+                latestLine
+            } else {
+                Text(overall.subline).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1).padding(.top, -6)
+                rows(settings.entries)
+                refusals
+                Spacer(minLength: 0)
             }
         }
         .task(id: core.state) {
@@ -340,93 +371,69 @@ struct GuardDesktopCard: View {
         }
     }
 
-    /// ["3 个服务", "已拦截 12 次"].
-    private func countLines(_ settings: EgressGuardSettings) -> [String] {
-        guard !settings.entries.isEmpty else { return [L("还没有守护的服务")] }
-        let blocked = (state.status?.guards ?? []).reduce(0) { $0 + $1.blocked }
-        return [L("\(settings.entries.count) 个服务"), L("已拦截 \(blocked) 次")]
-    }
-    private func counts(_ settings: EgressGuardSettings) -> String { countLines(settings).joined(separator: " · ") }
+    private var blocked: Int { Int((state.status?.guards ?? []).reduce(UInt64(0)) { $0 + UInt64($1.blocked) }) }
 
-    private func title(_ overall: EgressGuardPresentation.Overall) -> some View {
-        Text(L(overall.title)).font(DS.heading).lineLimit(1)
-            .contentTransition(.opacity).animation(DS.spring, value: overall.title)
-    }
-
-    private func small(_ settings: EgressGuardSettings, _ overall: EgressGuardPresentation.Overall) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            StateOrb(symbol: overall.icon, tone: overall.tone, pulsing: overall.protecting, size: 38)
-            Spacer(minLength: 6)
-            title(overall)
-            Text(counts(settings)).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(2)
-            if let block = EgressGuardPresentation.latestBlock(state.status) {
-                OpensRow(help: "在面板中显示", action: { open(block) }) {
-                    Text(verbatim: block.host).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 0)
+    private func header(_ overall: EgressGuardPresentation.Overall, settings: EgressGuardSettings) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            StateOrb(symbol: overall.icon, tone: overall.tone, pulsing: overall.protecting, size: size == .medium ? 32 : 42)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("出口守护").font(DS.caption).foregroundStyle(DS.ink3)
+                Text(L(overall.title)).font(DS.heading).lineLimit(1)
+                    .contentTransition(.opacity).animation(DS.spring, value: overall.title)
+            }
+            Spacer(minLength: 8)
+            if !settings.entries.isEmpty {
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("\(blocked)").font(DS.heading.monospacedDigit()).foregroundStyle(blocked > 0 ? DS.ink : DS.ink3)
+                        .contentTransition(.numericText()).animation(DS.spring, value: blocked)
+                    Text("次拦截").font(DS.caption).foregroundStyle(DS.ink3)
                 }
             }
         }
     }
 
-    private func medium(_ settings: EgressGuardSettings, _ overall: EgressGuardPresentation.Overall) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                StateOrb(symbol: overall.icon, tone: overall.tone, pulsing: overall.protecting, size: 38)
-                Spacer(minLength: 6)
-                title(overall)
-                ForEach(countLines(settings), id: \.self) { Text($0).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1) }
-            }
-            .frame(width: 118, alignment: .leading)
-            .frame(maxHeight: .infinity, alignment: .topLeading)
-            VStack(alignment: .leading, spacing: 0) {
-                if settings.entries.isEmpty {
-                    Spacer(minLength: 0)
-                    Button("添加守护") { AppWindows.showPane?(.egressGuard) }.glassButton(prominent: true)
-                } else {
-                    // Two services and the newest refusal, or three services; the count is on the left.
-                    let block = EgressGuardPresentation.latestBlock(state.status)
-                    services(settings.entries, limit: block == nil ? 3 : 2, more: false)
-                    Spacer(minLength: 6)
-                    if let block { blockRow(block) }
+    /// Two columns of service chips: icon, name, a state dot. Four at most; more are counted.
+    private func chips(_ entries: [EgressGuardSettings.Entry]) -> some View {
+        let extra = max(0, entries.count - 4)
+        let shown = Array(entries.prefix(extra > 0 ? 3 : 4))
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+            ForEach(shown) { entry in
+                let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running)
+                chip {
+                    GuardIcon(entry: entry, size: 14)
+                    Text(verbatim: L(entry.title)).font(DS.small).foregroundStyle(DS.ink).lineLimit(1)
+                    Spacer(minLength: 2)
+                    Circle().fill(tone).frame(width: 6, height: 6)
                 }
+                .help(L(entry.title) + " · " + L(text))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if extra > 0 {
+                chip { Text(L("另有 \(extra + 1) 个服务")).font(DS.small).foregroundStyle(DS.ink3).lineLimit(1); Spacer(minLength: 0) }
+            }
         }
     }
 
-    private func large(_ settings: EgressGuardSettings, _ overall: EgressGuardPresentation.Overall) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                StateOrb(symbol: overall.icon, tone: overall.tone, pulsing: overall.protecting)
-                VStack(alignment: .leading, spacing: 3) {
-                    title(overall)
-                    Text(overall.subline).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
+    private func chip<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 6) { content() }
+            .padding(.horizontal, 8).frame(height: 24)
+            .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
+    }
+
+    @ViewBuilder private var latestLine: some View {
+        if let block = EgressGuardPresentation.latestBlock(state.status) {
+            OpensRow(help: "在面板中显示", action: { open(block) }) {
+                Text("最近拦截").font(DS.caption).foregroundStyle(DS.ink3)
+                Text(verbatim: block.host).font(DS.caption).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 4)
+                Text(block.time).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
             }
-            if settings.entries.isEmpty {
-                Button("添加守护") { AppWindows.showPane?(.egressGuard) }.glassButton(prominent: true)
-            } else {
-                services(settings.entries, limit: 4)
-                let blocks = latestBlocks(3)
-                if !blocks.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("最近拦截").font(DS.smallStrong).foregroundStyle(DS.ink3)
-                        ForEach(blocks) { block in blockRow(block) }
-                    }
-                }
-            }
-            Spacer(minLength: 0)
+        } else {
+            Text("最近没有拦截").font(DS.caption).foregroundStyle(DS.ink3)
         }
     }
 
-    private func latestBlocks(_ count: Int) -> [GuardStatus.Block] {
-        Array((state.status?.guards ?? []).flatMap(\.recent).sorted { $0.timeMs > $1.timeMs }.prefix(count))
-    }
-
-    private func services(_ entries: [EgressGuardSettings.Entry], limit: Int, more: Bool = true) -> some View {
-        let shown = Array(entries.prefix(limit))
+    private func rows(_ entries: [EgressGuardSettings.Entry]) -> some View {
+        let shown = Array(entries.prefix(entries.count > 5 ? 4 : 5))
         return VStack(spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, entry in
                 let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running)
@@ -436,32 +443,38 @@ struct GuardDesktopCard: View {
                     Spacer(minLength: 4)
                     StatusBadge(text: L(text), tone: tone)
                 }
-                .padding(.vertical, 5)
+                .padding(.vertical, 4)
                 if index < shown.count - 1 { Divider().opacity(0.4) }
             }
-            if more, entries.count > shown.count {
+            if entries.count > shown.count {
                 Divider().opacity(0.4)
                 Text(L("另有 \(entries.count - shown.count) 个服务")).font(DS.caption).foregroundStyle(DS.ink3)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 1)
+        .padding(.horizontal, 10).padding(.vertical, 2)
         .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
     }
 
-    private func blockRow(_ block: GuardStatus.Block) -> some View {
-        OpensRow(help: "在面板中显示", action: { open(block) }) {
-            Group {
-                if let url = block.appURL {
-                    Image(nsImage: AppLookup.icon(url.path)).resizable()
-                } else {
-                    Image(systemName: "app.dashed").foregroundStyle(DS.ink3)
+    private var refusals: some View {
+        let blocks = Array((state.status?.guards ?? []).flatMap(\.recent).sorted { $0.timeMs > $1.timeMs }.prefix(3))
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("最近拦截").font(DS.smallStrong).foregroundStyle(DS.ink3)
+            if blocks.isEmpty {
+                Text("最近没有拦截").font(DS.caption).foregroundStyle(DS.ink3)
+            }
+            ForEach(blocks) { block in
+                OpensRow(help: "在面板中显示", action: { open(block) }) {
+                    Group {
+                        if let url = block.appURL { Image(nsImage: AppLookup.icon(url.path)).resizable() }
+                        else { Image(systemName: "app.dashed").foregroundStyle(DS.ink3) }
+                    }
+                    .frame(width: 16, height: 16)
+                    Text(verbatim: block.host).font(DS.small).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Text(block.time).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
                 }
             }
-            .frame(width: 16, height: 16)
-            Text(verbatim: block.host).font(DS.small).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 4)
-            Text(block.time).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
         }
     }
 
@@ -487,13 +500,38 @@ struct AccountSummary {
     let switchTitle: String
     let choices: [Choice]
     let choose: (String) -> Void
+}
 
-    /// The quota closest to running out, for the one figure a small card has room for.
-    var tightest: SavedAccountQuota? { quotas.filter { $0.remaining != nil }.min { ($0.remaining ?? 0) < ($1.remaining ?? 0) } }
+/// One quota on one line: a short name, the bar, what is left.
+private struct QuotaLine: View {
+    let quota: SavedAccountQuota
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(verbatim: quota.title.replacingOccurrences(of: L("额度"), with: "", options: .caseInsensitive).trimmingCharacters(in: .whitespaces))
+                .font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                .frame(width: 40, alignment: .leading)
+            GeometryReader { geometry in
+                Capsule().fill(DS.wellStrong)
+                    .overlay(alignment: .leading) {
+                        if let remaining = quota.remaining {
+                            Capsule().fill(quota.tint).frame(width: geometry.size.width * min(100, max(0, remaining)) / 100)
+                        }
+                    }
+            }
+            .frame(height: 5)
+            Text(quota.remaining.map { String(format: "%.0f%%", $0) } ?? "—")
+                .font(DS.caption.monospacedDigit()).foregroundStyle(quota.remaining == nil ? DS.ink3 : DS.ink2)
+                .frame(width: 34, alignment: .trailing)
+        }
+        .help(quota.resetText(at: Date()) ?? quota.title)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(quota.title)
+        .accessibilityValue(quota.remaining.map { String(format: L("剩余 %.0f%%"), $0) } ?? L("未获取"))
+    }
 }
 
 /// The account in use for ChatGPT and Claude, what is left of its quota, and a switch menu.
-/// Small: one line each; medium: side by side with quota bars; large: stacked, with resets.
+/// Medium: one column each, quotas as single lines. Large: stacked, with bars and resets.
 struct AccountsDesktopCard: View {
     let size: DesktopCardSize
     /// Fixed accounts in place of the extensions' (layout tests and previews).
@@ -517,39 +555,28 @@ struct AccountsDesktopCard: View {
         let summaries = preview ?? ((showCodex ? [codexSummary] : []) + (showClaude ? [claudeSummary] : []))
         Group {
             if summaries.isEmpty { empty }
-            else {
-                switch size {
-                case .small:
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(summaries.enumerated()), id: \.offset) { index, summary in
-                            if index > 0 { Spacer(minLength: 8); Divider().opacity(0.4); Spacer(minLength: 8) }
-                            smallRow(summary)
-                        }
-                        Spacer(minLength: 0)
+            else if size == .medium {
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(Array(summaries.enumerated()), id: \.offset) { index, summary in
+                        if index > 0 { Divider().opacity(0.4) }
+                        column(summary)
                     }
-                case .medium:
-                    HStack(alignment: .top, spacing: 14) {
-                        ForEach(Array(summaries.enumerated()), id: \.offset) { index, summary in
-                            if index > 0 { Divider().opacity(0.4) }
-                            column(summary)
-                        }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(summaries.enumerated()), id: \.offset) { index, summary in
+                        if index > 0 { Divider().opacity(0.4) }
+                        section(summary)
                     }
-                case .large:
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(Array(summaries.enumerated()), id: \.offset) { index, summary in
-                            if index > 0 { Divider().opacity(0.4) }
-                            section(summary)
-                        }
-                        Spacer(minLength: 0)
-                    }
+                    Spacer(minLength: 0)
                 }
             }
         }
         .task(id: showCodex) {
-            if showCodex && codex.snapshot == nil && !codex.busy { await codex.perform(CodexExtensionRequest(.status)) }
+            if preview == nil, showCodex && codex.snapshot == nil && !codex.busy { await codex.perform(CodexExtensionRequest(.status)) }
         }
         .task(id: showClaude) {
-            while showClaude && !Task.isCancelled {
+            while preview == nil, showClaude, !Task.isCancelled {
                 await detectClaude()
                 try? await Task.sleep(for: .seconds(15))
             }
@@ -557,61 +584,42 @@ struct AccountsDesktopCard: View {
     }
 
     private var empty: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            IconTile(symbol: "person.crop.rectangle.stack", size: 30)
-            Text("账号切换").font(DS.heading)
-            if size != .small {
-                Text("在“扩展”中安装并启用账号管理后显示").font(DS.caption).foregroundStyle(DS.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                IconTile(symbol: "person.crop.rectangle.stack", size: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("账号").font(DS.caption).foregroundStyle(DS.ink3)
+                    Text("尚未启用账号管理").font(DS.heading)
+                }
             }
+            Text("在“扩展”中安装并启用 ChatGPT 或 Claude 账号管理后，这里显示当前账号和额度")
+                .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button("打开扩展") { AppWindows.showPane?(.extensions) }.glassButton()
         }
     }
 
-    // MARK: Sizes
-
-    private func smallRow(_ summary: AccountSummary) -> some View {
-        Menu { menuItems(summary) } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    summary.tool.icon(size: 18)
-                    Text(verbatim: summary.name).font(DS.caption).foregroundStyle(DS.ink3)
-                    Spacer(minLength: 2)
-                    if let quota = summary.tightest, let remaining = quota.remaining {
-                        Text(String(format: "%.0f%%", remaining)).font(DS.smallStrong.monospacedDigit()).foregroundStyle(quota.tint)
-                            .help(quota.title)
-                    } else if summary.busy {
-                        ProgressView().controlSize(.mini)
-                    }
-                }
-                Text(verbatim: summary.account).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.tail)
-            }
-            .contentShape(Rectangle())
-        }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-        .disabled(summary.busy)
-        .help(L("点按切换账号"))
-    }
-
     private func column(_ summary: AccountSummary) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                summary.tool.icon(size: 18)
-                Text(verbatim: subtitle(summary)).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                summary.tool.icon(size: 16)
+                Text(verbatim: summary.name).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                    .help(subtitle(summary))
                 Spacer(minLength: 2)
-                switchMenu(summary, compact: true)
+                switchButton(summary)
             }
-            Text(verbatim: summary.account).font(DS.smallStrong).lineLimit(1).truncationMode(.tail)
+            Text(verbatim: summary.account).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.tail)
                 .help(summary.account)
-            if summary.quotas.isEmpty || summary.status?.tone == DS.fail {
+                .padding(.top, 6)
+            Spacer(minLength: 8)
+            if let status = summary.status, summary.quotas.isEmpty || status.tone == DS.fail {
                 statusLine(summary)
             } else {
-                ForEach(Array(summary.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in SavedAccountQuotaRow(quota: quota, compact: true) }
+                VStack(spacing: 7) {
+                    ForEach(Array(summary.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaLine(quota: quota) }
+                }
             }
-            Spacer(minLength: 0)
         }
-        .padding(.top, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -624,9 +632,12 @@ struct AccountsDesktopCard: View {
                     Text(verbatim: subtitle(summary)).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
                 }
                 Spacer(minLength: 6)
-                switchMenu(summary, compact: false)
+                switchMenu(summary)
             }
-            ForEach(Array(summary.quotas.enumerated()), id: \.offset) { _, quota in SavedAccountQuotaRow(quota: quota) }
+            // Resets are in each bar's tooltip; the card keeps to what is left.
+            ForEach(Array(summary.quotas.enumerated()), id: \.offset) { _, quota in
+                SavedAccountQuotaRow(quota: quota, compact: true).help(quota.resetText(at: Date()) ?? "")
+            }
             statusLine(summary)
         }
     }
@@ -645,32 +656,31 @@ struct AccountsDesktopCard: View {
         }
     }
 
-    private func switchMenu(_ summary: AccountSummary, compact: Bool) -> some View {
-        let enabled = !summary.busy && summary.choices.contains(where: \.enabled)
-        return Group {
-            if compact {
-                // A small round affordance in the column's header, like a widget's.
-                Menu { menuItems(summary) } label: {
-                    Image(systemName: "arrow.left.arrow.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink2)
-                        .frame(width: 24, height: 24).background(DS.well, in: Circle())
-                        .overlay(Circle().strokeBorder(DS.hairline, lineWidth: 0.5))
-                        .contentShape(Circle())
-                        .accessibilityLabel(summary.switchTitle)
-                }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-            } else {
-                Menu { menuItems(summary) } label: {
-                    HStack(spacing: 4) {
-                        Text(verbatim: summary.switchTitle)
-                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(DS.ink3)
-                    }
-                }
-                .glassMenu()
+    private func enabled(_ summary: AccountSummary) -> Bool { !summary.busy && summary.choices.contains(where: \.enabled) }
+
+    /// The column's switch: a small round affordance, like a widget's.
+    private func switchButton(_ summary: AccountSummary) -> some View {
+        Menu { menuItems(summary) } label: {
+            Image(systemName: "arrow.left.arrow.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.ink2)
+                .frame(width: 22, height: 22).background(DS.well, in: Circle())
+                .overlay(Circle().strokeBorder(DS.hairline, lineWidth: 0.5))
+                .contentShape(Circle())
+                .accessibilityLabel(summary.switchTitle)
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .disabled(!enabled(summary)).opacity(enabled(summary) ? 1 : 0.5)
+        .help(summary.switchTitle)
+    }
+
+    private func switchMenu(_ summary: AccountSummary) -> some View {
+        Menu { menuItems(summary) } label: {
+            HStack(spacing: 4) {
+                Text(verbatim: summary.switchTitle)
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(DS.ink3)
             }
         }
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.5)
-        .help(summary.switchTitle)
+        .glassMenu()
+        .disabled(!enabled(summary)).opacity(enabled(summary) ? 1 : 0.5)
     }
 
     @ViewBuilder private func menuItems(_ summary: AccountSummary) -> some View {

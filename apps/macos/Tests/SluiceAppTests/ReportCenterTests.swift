@@ -263,4 +263,22 @@ final class ReportCenterTests: XCTestCase {
         XCTAssertEqual(lines.map(\.text), ["新功能", "链式节点", "按网络切换 DNS", "修复了唤醒后无法联网的问题。"])
         XCTAssertEqual(lines.map(\.heading), [true, false, false, false])
     }
+
+    func testOnlyThisBuildsBinariesAreReportedAndEnvironmentFailuresAreNot() throws {
+        let ips = #"{"app_name":"sluice","slice_uuid":"5d973faf-ce16-302b-9e3f-f07185764dbf","bug_type":"309"}"# + "\n{}"
+        XCTAssertEqual(ReportCenter.sliceUUID(in: ips), "5d973faf-ce16-302b-9e3f-f07185764dbf")
+        XCTAssertFalse(ReportCenter.isOurs(ipsUUID: "5d973faf-ce16-302b-9e3f-f07185764dbf", known: ["989ed67e-7519-327c-949a-f0b3f6351b80"]),
+                       "an old development build of the core is not this app's core")
+        XCTAssertTrue(ReportCenter.isOurs(ipsUUID: "989ed67e-7519-327c-949a-f0b3f6351b80", known: ["989ed67e-7519-327c-949a-f0b3f6351b80"]))
+        XCTAssertTrue(ReportCenter.isOurs(ipsUUID: nil, known: []), "nothing known (tests, swift run): keep everything")
+        // The test runner's own executable has a readable UUID.
+        let runner = try XCTUnwrap(Bundle.main.executableURL)
+        XCTAssertFalse(MachO.uuids(of: runner).isEmpty)
+        XCTAssertTrue(MachO.uuids(of: runner).allSatisfy { $0.count == 36 })
+
+        XCTAssertTrue(ReportCenter.isEnvironmentProblem("error: 198.18.0.1 is already used by utun6, probably another proxy app's TUN"))
+        XCTAssertTrue(ReportCenter.isEnvironmentProblem("error: no default route; are you online?"))
+        XCTAssertFalse(ReportCenter.isEnvironmentProblem(nil))
+        XCTAssertFalse(ReportCenter.isEnvironmentProblem("panic: boom"))
+    }
 }

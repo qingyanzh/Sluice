@@ -116,10 +116,43 @@ final class ReportCenter: ObservableObject {
         let isPanicReport = file.lastPathComponent.hasPrefix("crash-") && text.hasPrefix("Sluice crash report\n")
         if isPanicReport, let panic = panicMessage(in: text), isClosedOutput(panic) { return nil }
         let coreVersion = isPanicReport ? panicVersion(in: text) : nil
+        // Only this build's app and core: a development binary or an old copy named
+        // "sluice" crashing elsewhere is not a Sluice crash to report.
+        if file.pathExtension == "ips", !isOurs(ipsUUID: sliceUUID(in: text), known: ownBinaryUUIDs) { return nil }
+        if let coreVersion, let version = ownVersion, !coreVersion.hasPrefix(version) { return nil }
         let report = Report(kind: isCore ? "core" : "crash", summary: summary(of: text, file: file.lastPathComponent),
                             fileName: file.lastPathComponent, coreVersion: coreVersion)
         return (report, Data(text.utf8))
     }
+
+    /// The app's version, inside the Sluice bundle only.
+    nonisolated static var ownVersion: String? {
+        guard Bundle.main.bundleIdentifier == "dev.sluice.Sluice" else { return nil }
+        return Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+    }
+
+    /// `slice_uuid` from an `.ips` header line.
+    nonisolated static func sliceUUID(in text: String) -> String? {
+        guard let header = text.split(separator: "\n", maxSplits: 1).first,
+              let json = try? JSONSerialization.jsonObject(with: Data(header.utf8)) as? [String: Any] else { return nil }
+        return (json["slice_uuid"] as? String)?.lowercased()
+    }
+
+    /// Whether a dump belongs to one of `known` (when the bundle's binaries could be read).
+    nonisolated static func isOurs(ipsUUID: String?, known: Set<String>) -> Bool {
+        guard !known.isEmpty else { return true }
+        guard let ipsUUID else { return false }
+        return known.contains(ipsUUID)
+    }
+
+    /// The Mach-O UUIDs of this app and its bundled core, every architecture slice.
+    /// Empty outside the Sluice app bundle (tests, `swift run`), where every dump is considered.
+    nonisolated static let ownBinaryUUIDs: Set<String> = {
+        guard Bundle.main.bundleIdentifier == "dev.sluice.Sluice" else { return [] }
+        var urls = [Bundle.main.executableURL].compactMap { $0 }
+        urls.append(Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/sluice"))
+        return urls.reduce(into: Set<String>()) { $0.formUnion(MachO.uuids(of: $1)) }
+    }()
 
     private nonisolated static func panicMessage(in text: String) -> String? {
         let lines = text.components(separatedBy: "\n")
@@ -134,8 +167,10 @@ final class ReportCenter: ObservableObject {
         // whose backtrace or message happens to mention a closed pipe.
         guard lines.count == 1 || (lines.count == 2 && lines[0].hasPrefix("panicked at ")
                                   && lines[0].contains("/library/std/src/io/stdio.rs:")) else { return false }
-        return ["failed printing to stdout: Broken pipe (os error 32)",
-                "failed printing to stderr: Broken pipe (os error 32)"].contains(lines.last ?? "")
+        // The reader went away: the same set of errors the core's panic hook treats as a normal end.
+        let last = lines.last ?? ""
+        return (last.hasPrefix("failed printing to stdout: ") || last.hasPrefix("failed printing to stderr: "))
+            && ["(os error 32)", "(os error 9)", "(os error 5)", "(os error 6)", "(os error 57)"].contains { last.hasSuffix($0) }
     }
 
     private nonisolated static func panicVersion(in text: String) -> String? {
@@ -188,10 +223,22 @@ final class ReportCenter: ObservableObject {
     // MARK: core failures
 
     /// The core exited abnormally. Sent only when the user chose automatic crash reports.
-    func coreExited(status: Int32?, reason: String?) {
-        guard autoSendCrashes else { return }
-        let report = Report(kind: "core", summary: (status.map { "core exited with status \($0)" } ?? "core process ended; exit status unavailable") + (reason.map { ": \(Self.redact($0).prefix(120))" } ?? ""))
-        Task { _ = try? await uploader(report, Data()) }
+    /// `recentLog` is the end of the session's log, attached so the report says what led up to it.
+    func coreExited(status: Int32?, reason: String?, recentLog: [String] = []) {
+        guard autoSendCrashes, !Self.isEnvironmentProblem(reason) else { return }
+        var report = Report(kind: "core", summary: (status.map { "core exited with status \($0)" } ?? "core process ended; exit status unavailable") + (reason.map { ": \(Self.redact($0).prefix(120))" } ?? ""))
+        let log = Self.redact(recentLog.suffix(200).joined(separator: "\n"))
+        // This session's own core, so its version is the app's.
+        if !log.isEmpty { report.fileName = "core-log.txt"; report.coreVersion = LicenseManager.appVersion }
+        Task { _ = try? await uploader(report, Data(log.utf8)) }
+    }
+
+    /// A start that failed because of this Mac's network or another app, not because of Sluice:
+    /// the app already explains it, and there is nothing to fix in the core.
+    nonisolated static func isEnvironmentProblem(_ reason: String?) -> Bool {
+        guard let reason = reason?.lowercased() else { return false }
+        return ["already used by", "another proxy app's tun", "no default route", "are you online?", "address already in use"]
+            .contains { reason.contains($0) }
     }
 
     // MARK: diagnostics
@@ -384,5 +431,51 @@ struct SendDiagnosticsSheet: View {
                 attachmentError = error.localizedDescription
             }
         }
+    }
+}
+
+
+/// Reads `LC_UUID` from a Mach-O file, thin or universal.
+enum MachO {
+    static func uuids(of url: URL) -> Set<String> {
+        guard let data = try? Data(contentsOf: url, options: .alwaysMapped), data.count >= 32 else { return [] }
+        func be32(_ at: Int) -> UInt32 { at + 4 <= data.count ? data[at..<at + 4].reduce(0) { $0 << 8 | UInt32($1) } : 0 }
+        func be64(_ at: Int) -> UInt64 { at + 8 <= data.count ? data[at..<at + 8].reduce(0) { $0 << 8 | UInt64($1) } : 0 }
+        switch be32(0) {
+        case 0xcafebabe, 0xcafebabf:
+            let wide = be32(0) == 0xcafebabf
+            let count = Int(min(be32(4), 16))
+            var out = Set<String>()
+            for index in 0..<count {
+                let entry = 8 + index * (wide ? 32 : 20)
+                let offset = wide ? Int(be64(entry + 8)) : Int(be32(entry + 8))
+                if let uuid = thinUUID(data, at: offset) { out.insert(uuid) }
+            }
+            return out
+        default:
+            return thinUUID(data, at: 0).map { [$0] } ?? []
+        }
+    }
+
+    private static func thinUUID(_ data: Data, at base: Int) -> String? {
+        func le32(_ at: Int) -> UInt32 {
+            guard at >= 0, at + 4 <= data.count else { return 0 }
+            return data[at..<at + 4].reversed().reduce(0) { $0 << 8 | UInt32($1) }
+        }
+        let magic = le32(base)
+        guard magic == 0xfeedfacf || magic == 0xfeedface else { return nil }
+        var cursor = base + (magic == 0xfeedfacf ? 32 : 28)
+        for _ in 0..<min(Int(le32(base + 16)), 512) {
+            let command = le32(cursor), size = Int(le32(cursor + 4))
+            guard size >= 8 else { return nil }
+            if command == 0x1b, cursor + 24 <= data.count {
+                let bytes = Array(data[(cursor + 8)..<(cursor + 24)])
+                let hex = bytes.map { String(format: "%02x", $0) }.joined()
+                let parts = [hex.prefix(8), hex.dropFirst(8).prefix(4), hex.dropFirst(12).prefix(4), hex.dropFirst(16).prefix(4), hex.dropFirst(20)]
+                return parts.joined(separator: "-")
+            }
+            cursor += size
+        }
+        return nil
     }
 }

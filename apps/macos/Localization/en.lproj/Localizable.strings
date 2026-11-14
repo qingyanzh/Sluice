@@ -2190,3 +2190,8 @@
 "还没有守护的服务" = "No guarded services yet";
 "已拦截 %lld 次" = "%lld blocked";
 "点按切换账号" = "Click to switch accounts";
+"次拦截" = "blocked";
+"最近没有拦截" = "Nothing blocked lately";
+"尚未启用账号管理" = "Account management is off";
+"在“扩展”中安装并启用 ChatGPT 或 Claude 账号管理后，这里显示当前账号和额度" = "Install and enable ChatGPT or Claude account management in Extensions to see the current account and quotas here";
+"账号" = "Accounts";

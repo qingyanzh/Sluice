@@ -13,8 +13,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private var problemObserver: AnyCancellable?
     private var wakeObserver: NSObjectProtocol?
     private var sleepObserver: NSObjectProtocol?
+    private var displayObservers: [NSObjectProtocol] = []
     private var pathMonitors: [NWPathMonitor] = []
     private var physicalPaths: [String: String] = [:]
+    /// The physical paths before the last sleep: Wi-Fi drops during sleep and comes back,
+    /// which is not an upstream change when it returns to the same network.
+    private var pathsBeforeSleep: [String: String]?
+    private var forgetSleepPaths: DispatchWorkItem?
 
     @MainActor
     func installMenuBar(core: Core, openWindow: OpenWindowAction) {
@@ -60,13 +65,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.core?.systemDidWake() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                AccountUsageRefresh.shared.setPaused(false)
+                self.core?.systemDidWake()
+                // A network that comes back within a minute of waking is compared with the
+                // one before sleep; after that, path changes count as usual.
+                self.forgetSleepPaths?.cancel()
+                let forget = DispatchWorkItem { [weak self] in self?.pathsBeforeSleep = nil }
+                self.forgetSleepPaths = forget
+                DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: forget)
+            }
         }
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.core?.systemWillSleep() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.forgetSleepPaths?.cancel()
+                AccountUsageRefresh.shared.setPaused(true)
+                if self.pathsBeforeSleep == nil { self.pathsBeforeSleep = self.physicalPaths }
+                self.core?.systemWillSleep()
+            }
         }
+        // A dark display: nobody sees the account card, so its quotas stop refreshing too.
+        let center = NSWorkspace.shared.notificationCenter
+        displayObservers = [
+            center.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { AccountUsageRefresh.shared.setPaused(true) }
+            },
+            center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { AccountUsageRefresh.shared.setPaused(false) }
+            },
+        ]
         // Monitor physical paths separately. The global path itself changes when
         // Sluice installs or removes its TUN routes, which is not an upstream change.
         for (name, type) in [("wifi", NWInterface.InterfaceType.wifi), ("ethernet", .wiredEthernet)] {
@@ -75,12 +106,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
                 let interfaces = path.availableInterfaces.filter { $0.type == type }
                     .map { $0.name }.sorted().joined(separator: ",")
                 let signature = "\(path.status):\(interfaces):\(Self.gatewaySignature(path))"
+                let satisfied = path.status == .satisfied
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
-                    if let previous = self.physicalPaths[name], previous != signature {
+                    let previous = self.physicalPaths[name]
+                    self.physicalPaths[name] = signature
+                    if let before = self.pathsBeforeSleep {
+                        guard SleepPaths.isNewNetwork(signature, satisfied: satisfied, beforeSleep: before[name]) else { return }
+                        self.pathsBeforeSleep?[name] = signature
+                        self.core?.networkEnvironmentChanged()
+                        return
+                    }
+                    if let previous, previous != signature {
                         self.core?.networkEnvironmentChanged()
                     }
-                    self.physicalPaths[name] = signature
                 }
             }
             monitor.start(queue: DispatchQueue(label: "sluice.network-path.\(name)"))
@@ -261,5 +300,16 @@ enum SingleInstance {
         observer = DistributedNotificationCenter.default().addObserver(forName: showMain, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { show(); NSApp.activate(ignoringOtherApps: true) }
         }
+    }
+}
+
+
+/// Network changes around sleep, when Wi-Fi drops and comes back.
+enum SleepPaths {
+    /// Only a usable path that differs from the one before sleep is a new network: the drop
+    /// during sleep and the return to the same network are not, and must not restart
+    /// enhanced mode (a restart briefly takes the tunnel down).
+    static func isNewNetwork(_ signature: String, satisfied: Bool, beforeSleep: String?) -> Bool {
+        satisfied && signature != beforeSleep
     }
 }

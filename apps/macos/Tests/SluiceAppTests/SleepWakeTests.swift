@@ -87,4 +87,22 @@ final class SleepWakeTests: XCTestCase {
         XCTAssertNil(core.lastActionError)
         XCTAssertNil(core.problemNotice)
     }
+
+    func testReturningToTheSameNetworkAfterSleepIsNotANetworkChange() {
+        let home = "satisfied:en0:192.168.1.1"
+        XCTAssertFalse(SleepPaths.isNewNetwork("unsatisfied::", satisfied: false, beforeSleep: home), "the drop during sleep")
+        XCTAssertFalse(SleepPaths.isNewNetwork(home, satisfied: true, beforeSleep: home), "back on the same network")
+        XCTAssertTrue(SleepPaths.isNewNetwork("satisfied:en0:10.0.0.1", satisfied: true, beforeSleep: home), "woke on another network")
+        XCTAssertTrue(SleepPaths.isNewNetwork(home, satisfied: true, beforeSleep: nil), "a network that was not there before")
+    }
+
+    @MainActor
+    func testSleepNoLongerSwitchesTheTakeoverOff() {
+        let core = makeCore()
+        defer { core.systemWillSleep() }
+        core.systemWillSleep()
+        XCTAssertFalse(core.takeoverBusy, "sleep starts no takeover change")
+        XCTAssertFalse(core.logs.contains { $0.message.contains("暂停代理") })
+        core.systemDidWake()
+    }
 }
