@@ -101,7 +101,21 @@ impl FakeDns {
     /// gets a fake address, AAAA gets nothing (so apps fall back to IPv4), and everything
     /// else goes to the real upstream.
     pub async fn handle(&self, query: &[u8]) -> Option<Vec<u8>> {
+        let router = current_router();
+        self.handle_guarded(query, router.as_deref().map(crate::router::Router::guard)).await
+    }
+
+    pub(crate) async fn handle_guarded(&self, query: &[u8], guard: Option<&crate::guard::Guard>) -> Option<Vec<u8>> {
         let q = parse_question(query)?;
+        // An egress-guarded name is never asked upstream, whatever the type or `[Host]`
+        // says: A gets a fake address, everything else (AAAA, HTTPS/SVCB with ECH keys)
+        // gets nothing, so the name stays visible to the guard and no resolver learns it.
+        if guard.is_some_and(|guard| guard.config.local_dns && guard.domain_guard(&q.name).is_some()) {
+            return Some(match q.qtype {
+                TYPE_A => build_response(query, &q, &[IpAddr::V4(self.alloc(&q.name))], FAKE_TTL),
+                _ => build_response(query, &q, &[], FAKE_TTL),
+            });
+        }
         let r = resolver();
         if r.hosts.lookup(&q.name).is_some() || r.always_real(&q.name) {
             return r.query(query).await.ok();
@@ -1003,6 +1017,11 @@ pub fn set_router(handle: Arc<RouterHandle>) {
     *ROUTER.write().unwrap() = Some(Arc::downgrade(&handle));
 }
 
+/// The router currently in use, if one was installed.
+pub fn current_router() -> Option<Arc<crate::router::Router>> {
+    ROUTER.read().unwrap().as_ref().and_then(std::sync::Weak::upgrade).map(|handle| handle.current())
+}
+
 pub fn resolver() -> Arc<Resolver> {
     RESOLVER.read().unwrap().clone().unwrap_or_else(|| Arc::new(Resolver::empty()))
 }
@@ -1067,6 +1086,21 @@ mod tests {
         assert!(!f.contains(Ipv4Addr::new(198, 20, 0, 1)));
         let resp = f.handle(&query("a.com", TYPE_AAAA)).await.unwrap();
         assert_eq!(be16(&resp, 6), Some(0));
+    }
+
+    #[tokio::test]
+    async fn guarded_names_are_answered_here_for_every_type_and_never_asked_upstream() {
+        let mut config = crate::guard::GuardConfig::default();
+        config.set("c = domains=chatgpt.com, policy=P, expect-ip=203.0.113.7").unwrap();
+        let guard = crate::guard::Guard::new(config);
+        // No upstream at all: anything forwarded would come back as None.
+        let f = FakeDns::new(Ipv4Addr::new(198, 18, 0, 0), 15, vec![]);
+        let a = f.handle_guarded(&query("api.chatgpt.com", TYPE_A), Some(&guard)).await.unwrap();
+        assert_eq!(parse_a_records(&a, 0x1234).unwrap().len(), 1, "a fake address");
+        for qtype in [TYPE_AAAA, 65, 64, 16] {
+            let r = f.handle_guarded(&query("api.chatgpt.com", qtype), Some(&guard)).await.expect("answered here");
+            assert_eq!(be16(&r, 6), Some(0), "type {qtype}: no records, so no ECH keys and no IPv6");
+        }
     }
 
     #[test]

@@ -373,6 +373,8 @@ pub struct Config {
     pub subscriptions: Vec<crate::subscription::SubscriptionInfo>,
     pub providers: Vec<SubscriptionDef>,
     pub subscription_nodes: Vec<crate::subscription::SubscriptionNode>,
+    /// `[Egress Guard]`: apps and domains that may only leave through verified exits.
+    pub guard: crate::guard::GuardConfig,
 }
 
 fn split_kv(line: &str) -> Result<(&str, &str)> {
@@ -702,7 +704,7 @@ impl Config {
             if line.starts_with('[') && line.ends_with(']') {
                 section = line[1..line.len() - 1].trim().to_string();
                 if !matches!(section.as_str(), "General" | "Proxy" | "Proxy Group" | "Subscription" |
-                    "Host" | "Network DNS" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local") {
+                    "Host" | "Network DNS" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local" | "Egress Guard") {
                     bail!("line {}: unsupported section [{}]", i + 1, section);
                 }
                 continue;
@@ -782,6 +784,7 @@ impl Config {
                     }
                     cfg.mitm.set(k, v);
                 }
+                "Egress Guard" => cfg.guard.set(line).with_context(ctx)?,
                 "Map Local" => cfg.rewrites.local.push(crate::map_local::MapLocal::parse(line).with_context(ctx)?),
                 "URL Rewrite" => cfg.rewrites.url.push(crate::rewrite::UrlRewrite::parse(line).with_context(ctx)?),
                 "Header Rewrite" => cfg.rewrites.header.push(crate::rewrite::HeaderRewrite::parse(line).with_context(ctx)?),

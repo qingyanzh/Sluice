@@ -177,6 +177,12 @@ impl ConnInfo {
         self
     }
 
+    #[cfg(test)]
+    pub fn with_owner(self, owner: crate::process::Owner) -> Self {
+        let _ = self.process.set(Some(owner));
+        self
+    }
+
     /// Sluice's own requests (subscription and rule-set downloads, probes): no client
     /// socket, no listener and no process.
     pub fn is_internal(&self) -> bool {

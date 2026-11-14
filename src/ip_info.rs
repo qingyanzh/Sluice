@@ -46,7 +46,7 @@ async fn fetch_json(router: &Router, policy: &str, host: &str, path: &str) -> Re
     Ok(serde_json::from_slice(&fetch_body(router, policy, host, path).await?)?)
 }
 
-async fn detect_ip(router: &Router, policy: &str, family: u8) -> Result<(std::net::IpAddr, &'static str)> {
+pub(crate) async fn detect_ip(router: &Router, policy: &str, family: u8) -> Result<(std::net::IpAddr, &'static str)> {
     let ipify = async {
         let host = if family == 4 { "api.ipify.org" } else { "api6.ipify.org" };
         let value = fetch_json(router, policy, host, "/?format=json").await?;
@@ -72,8 +72,17 @@ where A: std::future::Future<Output=Result<T>>, B: std::future::Future<Output=Re
 }
 
 async fn fetch_body(router: &Router, policy: &str, host: &str, path: &str) -> Result<bytes::Bytes> {
-    let target = Target::new(host, 443);
-    let wire = router.connect(policy, &target).await?.ok_or_else(|| anyhow!("IP lookup was rejected"))?;
+    fetch_via(router, policy, host, 443, path).await
+}
+
+/// GET `https://host:port/path` through one outbound (never the rules), at most 64 KiB.
+pub(crate) async fn fetch_via(router: &Router, policy: &str, host: &str, port: u16, path: &str) -> Result<bytes::Bytes> {
+    fetch_at(router, policy, &Target::new(host, port), host, path).await
+}
+
+/// Like [`fetch_via`], connecting to `connect` while naming `host` in TLS and HTTP.
+pub(crate) async fn fetch_at(router: &Router, policy: &str, connect: &Target, host: &str, path: &str) -> Result<bytes::Bytes> {
+    let wire = router.connect(policy, connect).await?.ok_or_else(|| anyhow!("IP lookup was rejected"))?;
     let (tls, name) = crate::trojan::tls_client(host, None, false)?;
     let wire = tls.connect(name, wire).await?;
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(wire)).await?;

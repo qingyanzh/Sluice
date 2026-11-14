@@ -190,6 +190,10 @@ enum HelperClient {
             do { try await checkReady(); return }
             catch { recentlyReady = false }
         }
+        do { try await checkReady(); recentlyReady = true; return }
+        catch let outdated as Outdated {
+            throw HelperUnavailable(state: .needsUpdate, underlying: outdated.localizedDescription)
+        } catch {}
         let compatibility = await Task.detached(priority: .userInitiated) {
             (needed: CompatibilityHelper.needed, installed: CompatibilityHelper.installed,
              managed: service.status == .enabled)
@@ -238,11 +242,15 @@ enum HelperClient {
         }
     }
 
+    /// The helper answered, but it is an older build than this app speaks to.
+    struct Outdated: LocalizedError {
+        let version: String
+        var errorDescription: String? { "辅助程序版本过旧（\(version)），需要更新" }
+    }
+
     static func checkReady() async throws {
         let (version, uid): (String, Int32) = try await call(timeout: 3) { p, done in p.hello { done(($0, $1)) } }
-        guard version == SluiceHelperInfo.version else {
-            throw APIError(message: "后台辅助程序版本过旧，请在系统设置中关闭再开启 Sluice 后台项，然后重试")
-        }
+        guard version == SluiceHelperInfo.version else { throw Outdated(version: version) }
         guard uid == 0 else { throw APIError(message: "辅助程序未以管理员权限运行，请重新安装辅助程序") }
     }
 
@@ -347,6 +355,11 @@ enum HelperClient {
         }
     }
 
+    /// For operations defined beside their feature (the egress guard's kill switch).
+    static func awaitReplyFromHelper<T>(timeout: TimeInterval, _ body: @escaping (SluiceHelperProtocol, @escaping (T) -> Void) -> Void) async throws -> T {
+        try await call(timeout: timeout, body)
+    }
+
     private static func call<T>(timeout: TimeInterval = 15, _ body: @escaping (SluiceHelperProtocol, @escaping (T) -> Void) -> Void) async throws -> T {
         let connection = liveConnection()
         return try await awaitReply(timeout: timeout) { finish in
@@ -367,6 +380,14 @@ enum HelperClient {
         let proxy = c.remoteObjectProxyWithErrorHandler { _ in done.signal() } as! SluiceHelperProtocol
         proxy.stop { _ in done.signal() }
         _ = done.wait(timeout: .now() + 15)
+    }
+
+    /// For quitting: the reply arrives off the main actor while applicationWillTerminate waits.
+    static func setKillSwitchSynchronously(enabled: Bool, tunnelSource: String) {
+        let done = DispatchSemaphore(value: 0)
+        let proxy = liveConnection().remoteObjectProxyWithErrorHandler { _ in done.signal() } as! SluiceHelperProtocol
+        proxy.setKillSwitch(enabled: enabled, tunnelSource: tunnelSource) { _ in done.signal() }
+        _ = done.wait(timeout: .now() + 10)
     }
 
     /// Restore before closing listeners. Replies run off the main actor, including
@@ -459,12 +480,44 @@ enum HelperPrompt {
         }
         let failureDetail: String?
         if case .failed(let message) = state { failureDetail = detail ?? message } else { failureDetail = detail }
-        AppEvents.shared.post(.warning, title: title, hint: hint, detail: failureDetail,
-                              action: .init(title: action) {
+        let fix: @MainActor () -> Void = {
             guard !installing else { return }
             if state == .needsApproval { SMAppService.openSystemSettingsLoginItems(); return }
             install(state, retry: retry)
-        }, key: "helper.readiness")
+        }
+        // Kept in the event history (read, so it is not also a notice), with the same fix.
+        AppEvents.shared.post(.warning, title: title, hint: hint, detail: failureDetail,
+                              action: .init(title: action, perform: fix), key: "helper.readiness", unread: false)
+        // Only the user can fix it, and nothing works until then: ask now, in a dialog — once:
+        // an automatic restart must not bring the same question back a moment later.
+        guard !presenting, lastAsked[title].map({ Date().timeIntervalSince($0) > 120 }) ?? true else { return }
+        presenting = true
+        lastAsked[title] = Date()
+        let accepted = present(Prompt(title: title, hint: hint, detail: failureDetail, action: action))
+        presenting = false
+        if accepted { fix() }
+    }
+
+    struct Prompt: Equatable { let title: String; let hint: String; let detail: String?; let action: String }
+    private static var presenting = false
+    private static var lastAsked: [String: Date] = [:]
+    /// Tests start each question afresh.
+    static func forgetAsked() { lastAsked = [:] }
+    /// Shows the dialog and says whether the user chose the fix; tests replace it.
+    static var present: @MainActor (Prompt) -> Bool = { prompt in
+        let alert = NSAlert()
+        alert.messageText = prompt.title
+        alert.informativeText = prompt.hint
+        if let detail = prompt.detail, !detail.isEmpty {
+            let text = NSTextField(wrappingLabelWithString: detail)
+            text.font = .monospacedSystemFont(ofSize: 11, weight: .regular); text.textColor = .secondaryLabelColor
+            text.frame = NSRect(x: 0, y: 0, width: 320, height: 60)
+            alert.accessoryView = text
+        }
+        alert.addButton(withTitle: prompt.action)
+        alert.addButton(withTitle: L("稍后"))
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     private static func install(_ state: HelperStatus, retry: @escaping @MainActor () -> Void) {
@@ -474,10 +527,12 @@ enum HelperPrompt {
             do {
                 switch state {
                 case .failed: try await HelperClient.repairRegistration()
-                case .needsUpdate: try await CompatibilityHelper.install()
+                case .needsUpdate:
+                    if CompatibilityHelper.needed || CompatibilityHelper.installed { try await CompatibilityHelper.install() }
+                    else { try await HelperClient.repairRegistration() }
                 default: try await HelperClient.ensureReady()
                 }
-                if blockingState() == nil { try await HelperClient.checkReady() }
+                if blockingState() == nil { try await HelperClient.checkReady(); HelperUpgrade.markCurrent() }
                 if blockingState() == .needsApproval { installing = false; ask(.needsApproval, retry: retry); return }
                 guard blockingState() == nil else { throw APIError(message: "辅助程序安装后仍未就绪，请在设置中修复辅助程序") }
                 retry()
@@ -486,6 +541,37 @@ enum HelperPrompt {
                 installing = false
                 ask(.failed(error.localizedDescription), detail: error.localizedDescription, retry: retry)
             }
+        }
+    }
+}
+
+/// After Sluice itself is updated, the helper registered for the previous build may still be
+/// the one macOS runs (or knows by the old signature), and the new app cannot talk to it. The
+/// first launch of a new build checks once and refreshes the registration before anything
+/// needs the helper, instead of failing later in the middle of a takeover.
+@MainActor enum HelperUpgrade {
+    static let key = "helper.registeredForBuild"
+    static var build: String { (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "" }
+
+    static func markCurrent(_ defaults: UserDefaults = .standard) { defaults.set(build, forKey: key) }
+
+    static func refreshAfterAppUpdate(_ defaults: UserDefaults = .standard) async {
+        guard HelperClient.bundled, !build.isEmpty, defaults.string(forKey: key) != build else { return }
+        let compatibility = CompatibilityHelper.needed || CompatibilityHelper.installed
+        guard compatibility || HelperClient.service.status == .enabled else { return }   // not installed yet: nothing to refresh
+        do { try await HelperClient.checkReady(); markCurrent(defaults); return } catch {}
+        if compatibility {
+            // Reinstalling the compatibility helper needs an administrator once: ask.
+            HelperPrompt.ask(.needsUpdate) {}
+            return
+        }
+        do {
+            // The managed daemon re-registers without a password.
+            try await HelperClient.repairRegistration()
+            try await HelperClient.checkReady()
+            markCurrent(defaults)
+        } catch {
+            HelperPrompt.ask(HelperPrompt.blockingState() ?? .failed(error.localizedDescription), detail: error.localizedDescription) {}
         }
     }
 }
@@ -507,6 +593,7 @@ struct HelperUnavailable: LocalizedError {
     /// `error` as HelperUnavailable when it came from the helper; otherwise unchanged.
     @MainActor static func wrap(_ error: Error) -> Error {
         if error is HelperUnavailable { return error }
+        if let outdated = error as? HelperClient.Outdated { return HelperUnavailable(state: .needsUpdate, underlying: outdated.localizedDescription) }
         let message = error.localizedDescription
         guard isHelperMessage(message) else { return error }
         return HelperUnavailable(state: HelperPrompt.blockingState() ?? .failed(message), underlying: message)

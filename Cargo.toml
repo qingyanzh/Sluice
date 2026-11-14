@@ -67,6 +67,7 @@ boringtun = "0.7"
 tokio-smoltcp = "0.7"
 futures-util = { version = "0.3", features = ["sink"] }
 tokio-util = { version = "0.7", features = ["rt"] }
+plist = "1.10"
 
 [patch.crates-io]
 # h3 0.0.8 exposes only connect-udp/webtransport; RFC 9484 needs connect-ip.

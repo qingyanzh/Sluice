@@ -17,6 +17,11 @@ import Foundation
     func restoreSystemProxy(reply: @escaping (_ error: String?) -> Void)
     /// PID of the running core, or 0.
     func status(reply: @escaping (_ pid: Int32) -> Void)
+    /// The egress guard's kill switch: while on, user processes may send TCP and UDP only from
+    /// `tunnelSource` (the fake-IP range, an IPv4 CIDR) or to local networks. It stays on when
+    /// the core exits and across reboots until it is turned off.
+    func setKillSwitch(enabled: Bool, tunnelSource: String, reply: @escaping (_ error: String?) -> Void)
+    func killSwitchStatus(reply: @escaping (_ enabled: Bool) -> Void)
 }
 
 /// The helper could not begin a proxy transaction. It made no preference or journal writes.
@@ -31,7 +36,7 @@ public struct SystemProxyPreferencesBusy: LocalizedError {
 public enum SluiceHelperInfo {
     public static let machService = "dev.sluice.Sluice.helper"
     public static let plistName = "dev.sluice.Sluice.helper.plist"
-    public static let version = "5"
+    public static let version = "6"
     public static let logPath = "/Library/Logs/Sluice/core.log"
 
     public static func pinnedRequirement(_ hash: String) -> String? {

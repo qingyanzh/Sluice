@@ -29,6 +29,7 @@ pub mod rule;
 pub mod ruleset;
 pub mod resource_cache;
 pub mod geosite;
+pub mod guard;
 pub mod salamander;
 pub mod ss;
 pub mod stats;

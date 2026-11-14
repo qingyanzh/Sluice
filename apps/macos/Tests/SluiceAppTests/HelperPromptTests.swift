@@ -16,17 +16,25 @@ final class HelperPromptTests: XCTestCase {
         }
     }
 
-    @MainActor func testHelperPromptRecordsAnActionWithoutInstallingOrRetrying() {
+    @MainActor func testHelperProblemsAskInADialogAndStayOutOfTheNotices() {
         AppEvents.shared.clear()
-        defer { AppEvents.shared.clear() }
+        let original = HelperPrompt.present
+        var shown: [HelperPrompt.Prompt] = []
+        HelperPrompt.present = { shown.append($0); return false }
+        HelperPrompt.forgetAsked()
+        defer { AppEvents.shared.clear(); HelperPrompt.present = original }
         var retried = false
         HelperPrompt.ask(.notInstalled) { retried = true }
-        XCTAssertEqual(AppEvents.shared.items.first?.title, "需要安装代理辅助程序")
-        XCTAssertEqual(AppEvents.shared.items.first?.action?.title, "安装")
-        XCTAssertFalse(retried)
+        XCTAssertEqual(shown.map(\.title), ["需要安装代理辅助程序"])
+        XCTAssertEqual(shown.first?.action, "安装")
+        XCTAssertFalse(retried, "declined: nothing installed or retried")
+        XCTAssertEqual(AppEvents.shared.items.first?.action?.title, "安装", "the fix stays in the event history")
+        XCTAssertEqual(AppEvents.shared.unreadCount, 0, "a dialog, not also a notice")
         HelperPrompt.ask(.needsApproval) { retried = true }
+        XCTAssertEqual(shown.last?.action, "打开系统设置")
+        HelperPrompt.ask(.needsApproval) { retried = true }
+        XCTAssertEqual(shown.count, 2, "the same question is not asked again right away")
         XCTAssertEqual(AppEvents.shared.items.count, 1)
-        XCTAssertEqual(AppEvents.shared.items.first?.action?.title, "打开系统设置")
         XCTAssertFalse(retried)
     }
 

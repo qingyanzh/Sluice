@@ -1,0 +1,551 @@
+import AppKit
+import Foundation
+import SluiceHelperShared
+
+/// The `[Egress Guard]` section as the app edits it. Sluice owns this section: saving
+/// rewrites it whole, other sections stay as they are. The core enforces it (`src/guard.rs`).
+struct EgressGuardSettings: Equatable {
+    struct Entry: Equatable, Identifiable {
+        var name: String
+        var apps: [String] = []
+        var domains: [String] = []
+        var policy = ""
+        var expect: [String] = []
+        var probe: String?
+        var udp = false
+        /// Limits the app match to these destination ports (`ports=80,443`).
+        var ports: [Int] = []
+        /// Route mode picks the path; watch mode (default) follows the rules and only checks.
+        var route = false
+        /// Route mode: the exit nodes, in order of preference: policy groups and single nodes.
+        var nodes: [String] = []
+        var id: String { name }
+
+        /// `name = apps="…", domains="…", policy=…, expect-ip="…"[, probe=…][, udp=allow]`
+        var line: String {
+            var parts: [String] = []
+            if !apps.isEmpty { parts.append("apps=\"\(apps.joined(separator: ","))\"") }
+            if !domains.isEmpty { parts.append("domains=\"\(domains.joined(separator: ","))\"") }
+            if route {
+                parts.append("mode=route")
+                parts.append("nodes=\"\(nodes.joined(separator: ","))\"")
+            } else if !policy.isEmpty { parts.append("policy=\(Self.quoted(policy))") }
+            parts.append("expect-ip=\"\(expect.joined(separator: ","))\"")
+            if let probe, !probe.isEmpty { parts.append("probe=\(probe)") }
+            if udp { parts.append("udp=allow") }
+            if !ports.isEmpty, !apps.isEmpty { parts.append("ports=\"\(ports.map(String.init).joined(separator: ","))\"") }
+            return "\(name) = \(parts.joined(separator: ", "))"
+        }
+
+        private static func quoted(_ value: String) -> String { value.contains(where: { $0 == "," || $0 == " " }) ? "\"\(value)\"" : value }
+
+        var preset: EgressGuardPreset? { EgressGuardPreset.all.first { $0.id == name } }
+        /// A preset's name, else the first app's own name, else the entry's name.
+        var title: String {
+            if let preset { return preset.title }
+            if let app = apps.first, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) {
+                return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+            }
+            return name
+        }
+    }
+
+    var strict = true
+    var recheck: Int?
+    /// Guarded names answered by Sluice's DNS for every type, never upstream.
+    var localDNS = true
+    /// Strict mode: apps' own encrypted DNS refused.
+    var blockEncryptedDNS = true
+    /// Strict mode: the kill switch while Sluice is not carrying traffic.
+    var killSwitch = true
+    var entries: [Entry] = []
+
+    init(_ text: String) {
+        var inside = false
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("["), line.hasSuffix("]") { inside = line == "[Egress Guard]"; continue }
+            guard inside, !line.isEmpty, !line.hasPrefix("#"), !line.hasPrefix(";"), let eq = line.firstIndex(of: "=") else { continue }
+            let name = line[..<eq].trimmingCharacters(in: .whitespaces)
+            let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            switch name {
+            case "strict": strict = !["false", "0"].contains(value.lowercased())
+            case "local-dns": localDNS = !["false", "0"].contains(value.lowercased())
+            case "block-encrypted-dns": blockEncryptedDNS = !["false", "0"].contains(value.lowercased())
+            case "kill-switch": killSwitch = !["false", "0"].contains(value.lowercased())
+            case "recheck": recheck = Int(value)
+            default:
+                var entry = Entry(name: name)
+                for part in Self.split(value) {
+                    guard let eq = part.firstIndex(of: "=") else { continue }
+                    let key = part[..<eq].trimmingCharacters(in: .whitespaces).lowercased()
+                    var v = part[part.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+                    if v.hasPrefix("\""), v.hasSuffix("\""), v.count >= 2 { v = String(v.dropFirst().dropLast()) }
+                    let list = v.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                    switch key {
+                    case "apps": entry.apps = list
+                    case "domains": entry.domains = list
+                    case "policy": entry.policy = v
+                    case "expect-ip": entry.expect = list
+                    case "probe": entry.probe = v
+                    case "udp": entry.udp = v == "allow"
+                    case "ports": entry.ports = list.compactMap { Int($0) }
+                    case "mode": entry.route = v == "route"
+                    case "nodes": entry.nodes = v.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                    default: break
+                    }
+                }
+                if entry.route, entry.nodes.isEmpty, !entry.policy.isEmpty { entry.nodes = [entry.policy]; entry.policy = "" }
+                entries.append(entry)
+            }
+        }
+    }
+
+    /// Splits on commas outside double quotes.
+    static func split(_ s: String) -> [String] {
+        var out: [String] = [], current = "", quoted = false
+        for c in s {
+            if c == "\"" { quoted.toggle() }
+            if c == ",", !quoted { out.append(current.trimmingCharacters(in: .whitespaces)); current = "" } else { current.append(c) }
+        }
+        out.append(current.trimmingCharacters(in: .whitespaces))
+        return out.filter { !$0.isEmpty }
+    }
+
+    /// `text` with the section replaced (or removed when there is nothing to guard).
+    func applied(to text: String) -> String {
+        var lines = text.components(separatedBy: "\n")
+        if let header = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "[Egress Guard]" }) {
+            var end = lines.count
+            for i in (header + 1)..<lines.count {
+                let t = lines[i].trimmingCharacters(in: .whitespaces)
+                if t.hasPrefix("["), t.hasSuffix("]") { end = i; break }
+            }
+            lines.removeSubrange(header..<end)
+            while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty, lines.count > 1 { lines.removeLast() }
+            lines.append("")
+        }
+        guard !entries.isEmpty else { return lines.joined(separator: "\n") }
+        if lines.last?.isEmpty == false { lines.append("") }
+        lines.append("[Egress Guard]")
+        lines.append("strict = \(strict ? "true" : "false")")
+        lines.append("kill-switch = \(killSwitch ? "true" : "false")")
+        lines.append("block-encrypted-dns = \(blockEncryptedDNS ? "true" : "false")")
+        lines.append("local-dns = \(localDNS ? "true" : "false")")
+        if let recheck { lines.append("recheck = \(recheck)") }
+        lines.append(contentsOf: entries.map(\.line))
+        lines.append("")
+        return lines.joined(separator: "\n")
+    }
+
+    /// Which guard covers `host`, for request lists.
+    func entry(covering host: String) -> Entry? {
+        let host = host.lowercased()
+        return entries.first { $0.domains.contains { host == $0.lowercased() || host.hasSuffix("." + $0.lowercased()) } }
+    }
+}
+
+/// A service people commonly guard, with its apps, domains and a probe on its own edge.
+struct EgressGuardPreset: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let apps: [String]
+    let domains: [String]
+    /// Answers with the caller's address from the service's own edge when it has one.
+    let probe: String?
+    var ports: [Int] = []
+
+    static let all: [EgressGuardPreset] = [
+        .init(id: "chatgpt", title: "ChatGPT", apps: ["com.openai.chat", "com.openai.codex"],
+              domains: ["chatgpt.com", "chat.com", "openai.com", "oaistatic.com", "oaiusercontent.com", "sora.com"],
+              probe: "https://chatgpt.com/cdn-cgi/trace"),
+        .init(id: "claude", title: "Claude", apps: ["com.anthropic.claudefordesktop"],
+              domains: ["claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com"],
+              probe: "https://claude.ai/cdn-cgi/trace"),
+        .init(id: "gemini", title: "Gemini", apps: [],
+              domains: ["gemini.google.com", "aistudio.google.com", "generativelanguage.googleapis.com", "notebooklm.google.com"],
+              probe: nil),
+        .init(id: "cursor", title: "Cursor", apps: ["com.todesktop.230313mzl4w4u92"],
+              domains: ["cursor.com", "cursor.sh", "cursorapi.com"], probe: nil),
+        .init(id: "perplexity", title: "Perplexity", apps: ["ai.perplexity.mac"],
+              domains: ["perplexity.ai", "pplx.ai"], probe: "https://www.perplexity.ai/cdn-cgi/trace"),
+        // Safari and Mail load web content in WebKit's shared network process: guarding it
+        // covers tracking pixels, remote images and links in mail. IMAP and SMTP stay out.
+        .init(id: "mail", title: "邮件与 Safari 网页内容",
+              apps: ["com.apple.webkit.networking", "com.microsoft.outlook", "org.mozilla.thunderbird"], domains: [],
+              probe: nil, ports: [80, 443]),
+        .init(id: "telegram", title: "Telegram", apps: ["ru.keepcoder.telegram", "org.telegram.desktop"],
+              domains: ["telegram.org", "t.me", "telegram.me", "telesco.pe"], probe: nil),
+    ]
+
+    func entry(policy: String, expect: [String]) -> EgressGuardSettings.Entry {
+        .init(name: id, apps: apps, domains: domains, policy: policy, expect: expect, probe: probe, ports: ports)
+    }
+
+    /// The first of its apps installed here, for the icon (Safari stands for WebKit).
+    @MainActor var applicationURL: URL? {
+        (apps.map { $0 == "com.apple.webkit.networking" ? "com.apple.mail" : $0 })
+            .lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
+    }
+}
+
+/// `GET /v1/guard`.
+struct GuardStatus: Decodable, Equatable {
+    struct Node: Decodable, Equatable, Identifiable {
+        let node: String
+        let state: String?
+        let allowed: Bool
+        let ips: [String]
+        let checkedMs: Int64?
+        let error: String?
+        var id: String { node }
+        enum CodingKeys: String, CodingKey { case node, state, allowed, ips, error, checkedMs = "checked_ms" }
+    }
+    /// One refused request (newest first in `Guard.recent`).
+    struct Block: Decodable, Equatable, Identifiable {
+        let timeMs: Int64
+        let target: String
+        let node: String?
+        let ips: [String]
+        let reason: String
+        /// The app that made the request (name and executable path), when the core knew it.
+        var process: String? = nil
+        var processPath: String? = nil
+        var pid: Int? = nil
+        var network: String? = nil
+        var id: String { "\(timeMs)|\(target)|\(node ?? "")|\(process ?? "")" }
+        enum CodingKeys: String, CodingKey { case target, node, ips, reason, process, pid, network, timeMs = "time_ms", processPath = "process_path" }
+        var date: Date { Date(timeIntervalSince1970: Double(timeMs) / 1000) }
+
+        private static let clock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f }()
+        var time: String { Self.clock.string(from: Date(timeIntervalSince1970: Double(timeMs) / 1000)) }
+        var host: String { RequestFacts.split(target).host }
+        /// The app bundle around the process, for its name and icon.
+        var appURL: URL? {
+            guard let path = processPath, let end = path.range(of: ".app/") else { return nil }
+            return URL(fileURLWithPath: String(path[..<end.lowerBound]) + ".app")
+        }
+        var appName: String? {
+            if let url = appURL { return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "") }
+            return process
+        }
+        /// Same request, same node, same reason, same app: shown once with a count.
+        var groupKey: String { [target, node ?? "", reason, process ?? ""].joined(separator: "|") }
+        /// A few words for a refusal with no exit to show.
+        var short: String {
+            if reason.hasPrefix("guarded UDP") { return "UDP 已拦截" }
+            if reason.hasPrefix("guarded ICMP") { return "ICMP 已拦截" }
+            if reason.hasPrefix("guarded IPv6") { return "IPv6 已拦截" }
+            if reason.contains("sends it directly") { return "规则直连" }
+            if reason.contains("not checked yet") { return "尚未检测" }
+            if reason.hasPrefix("could not check") { return "检测失败" }
+            return "已拦截"
+        }
+    }
+    struct Guard: Decodable, Equatable, Identifiable {
+        let name: String
+        let policy: String
+        let expect: [String]
+        let blocked: UInt64
+        let nodes: [Node]
+        var recent: [Block] = []
+        var id: String { name }
+        enum CodingKeys: String, CodingKey { case name, policy, expect, blocked, nodes, recent }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decode(String.self, forKey: .name); policy = try c.decode(String.self, forKey: .policy)
+            expect = try c.decode([String].self, forKey: .expect); blocked = try c.decode(UInt64.self, forKey: .blocked)
+            nodes = try c.decode([Node].self, forKey: .nodes); recent = try c.decodeIfPresent([Block].self, forKey: .recent) ?? []
+        }
+    }
+    let strict: Bool
+    let recheck: Int
+    let real: [String]
+    let guards: [Guard]
+
+    func status(of name: String) -> Guard? { guards.first { $0.name == name } }
+}
+
+extension GuardStatus.Node {
+    /// What the state means, for people.
+    var stateText: String {
+        switch state {
+        case "verified": allowed ? L("出口相符") : L("待复检")
+        case "mismatch": L("出口不在允许范围内")
+        case "unstable": L("出口在轮换")
+        case "leak": L("出口是本机地址")
+        case "failed": L("检测失败")
+        default: L("尚未检测")
+        }
+    }
+    var isProblem: Bool { ["mismatch", "unstable", "leak"].contains(state ?? "") }
+}
+
+/// Bundle identifiers sorted into the apps installed here (one row each) and the ones that
+/// are not (a preset lists every edition of an app, e.g. the old and new ChatGPT).
+struct GuardApps {
+    struct App: Identifiable { let id: String; let name: String; let url: URL? }
+    let installed: [App]
+    let missing: [String]
+
+    @MainActor init(_ ids: [String]) {
+        var installed: [App] = [], missing: [String] = [], seen = Set<String>()
+        for id in ids {
+            if id == "com.apple.webkit.networking" {
+                installed.append(App(id: id, name: L("Safari 与邮件的网页内容"), url: NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari")))
+                continue
+            }
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { missing.append(id); continue }
+            // Two identifiers can name one installed app; list it once.
+            guard seen.insert(url.path).inserted else { continue }
+            installed.append(App(id: id, name: FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""), url: url))
+        }
+        self.installed = installed; self.missing = missing
+    }
+}
+
+/// `POST /v1/guard/exits`: one node's exit.
+struct NodeExit: Decodable {
+    let node: String
+    let ip: String?
+    let error: String?
+}
+
+extension APIClient {
+    /// The exit IP of every node `policy` leads to (a group, or one node).
+    func measureExits(policy: String) async throws -> [NodeExit] {
+        struct Answer: Decodable { let exits: [NodeExit] }
+        let path = "/v1/guard/exits?policy=" + (policy.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? policy)
+        return try JSONDecoder().decode(Answer.self, from: await requestData("POST", path, timeout: 180)).exits
+    }
+
+    func guardStatus() async throws -> GuardStatus {
+        try JSONDecoder().decode(GuardStatus.self, from: await requestData("GET", "/v1/guard"))
+    }
+
+    func checkGuard(name: String?) async throws -> GuardStatus {
+        let path = "/v1/guard/check" + (name.map { "?name=" + ($0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? $0) } ?? "")
+        return try JSONDecoder().decode(GuardStatus.self, from: await requestData("POST", path, timeout: 180))
+    }
+}
+
+extension HelperClient {
+    static func setKillSwitch(enabled: Bool, tunnelSource: String) async throws {
+        let error: String? = try await awaitReplyFromHelper(timeout: 20) { p, done in
+            p.setKillSwitch(enabled: enabled, tunnelSource: tunnelSource, reply: done)
+        }
+        if let error { throw APIError(message: error) }
+    }
+
+    static func killSwitchStatus() async throws -> Bool {
+        try await awaitReplyFromHelper(timeout: 5) { p, done in p.killSwitchStatus(reply: done) }
+    }
+}
+
+/// Live guard state for the views: the core's report and the kill switch.
+@MainActor final class EgressGuardState: ObservableObject {
+    static let shared = EgressGuardState()
+    @Published var status: GuardStatus?
+    @Published var statusError: String?
+    @Published var checking = false
+    /// The helper's pf kill switch is on (helper backend).
+    @Published var killSwitchOn = false
+    @Published var killSwitchError: String?
+    /// The kill switch stayed off because this proxy app is running.
+    @Published var killSwitchConflict: String?
+    /// Results already announced, so each change is reported once.
+    private var announced: [String: String] = [:]
+
+    func receive(_ status: GuardStatus) {
+        self.status = status; statusError = nil
+        for g in status.guards {
+            for node in g.nodes {
+                let key = "\(g.name)/\(node.node)", state = node.state ?? ""
+                guard announced[key] != state else { continue }
+                let previous = announced[key]
+                announced[key] = state
+                let title = EgressGuardSettings.Entry(name: g.name).title
+                if node.isProblem {
+                    AppEvents.shared.post(state == "leak" ? .critical : .error,
+                                          title: L("\(title) 的出口异常，请求已拦截"),
+                                          hint: L("\(subscriptionNodeLabel(node.node))：\(node.stateText) \(node.ips.joined(separator: ", "))"),
+                                          key: "guard.\(g.name)")
+                } else if state == "verified", let previous, previous != "verified" {
+                    AppEvents.shared.post(.info, title: L("\(title) 的出口已恢复"),
+                                          hint: L("\(subscriptionNodeLabel(node.node))：\(node.ips.joined(separator: ", "))"), key: "guard.\(g.name)")
+                }
+            }
+        }
+    }
+}
+
+/// An app people may want to guard: a regular app running now.
+struct GuardableApp: Identifiable, Hashable {
+    let bundleID: String
+    let name: String
+    let path: String
+    var id: String { bundleID }
+
+    @MainActor static func running() -> [GuardableApp] {
+        let own = Bundle.main.bundleIdentifier
+        var seen = Set<String>()
+        return NSWorkspace.shared.runningApplications.compactMap { app -> GuardableApp? in
+            guard app.activationPolicy == .regular, let id = app.bundleIdentifier?.lowercased(), id != own?.lowercased(),
+                  let url = app.bundleURL, seen.insert(id).inserted else { return nil }
+            return GuardableApp(bundleID: id, name: app.localizedName ?? url.deletingPathExtension().lastPathComponent, path: url.path)
+        }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// The bundle identifier of the outermost `.app` around an executable path.
+    static func bundleID(forExecutable path: String) -> String? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard let end = parts.firstIndex(where: { $0.hasSuffix(".app") }) else { return nil }
+        return Bundle(path: parts[...end].joined(separator: "/"))?.bundleIdentifier?.lowercased()
+    }
+
+    /// A config name from a bundle identifier: `com.google.Chrome` → `chrome`.
+    static func entryName(for bundleID: String, existing: Set<String>) -> String {
+        let base = String((bundleID.split(separator: ".").last ?? "app").lowercased().filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(24))
+        var name = base.isEmpty ? "app" : base, n = 2
+        while existing.contains(name) { name = "\(base)-\(n)"; n += 1 }
+        return name
+    }
+}
+
+extension Core {
+    var guardSettings: EgressGuardSettings { EgressGuardSettings(readConfig()) }
+
+    /// Guards a request can be handed to, for its menu: (name, title).
+    var guardMenuTargets: [RequestGuardTarget] { guardSettings.entries.map { RequestGuardTarget(name: $0.name, title: $0.title) } }
+
+    /// "交给出口守护": adds a request's host, or its app, to a guard.
+    func handToGuard(_ intent: RequestIntent) {
+        Task {
+            let error: String?
+            switch intent {
+            case .guardHost(let host, let name):
+                error = await updateGuard { s in
+                    guard let i = s.entries.firstIndex(where: { $0.name == name }), !s.entries[i].domains.contains(host.lowercased()) else { return }
+                    s.entries[i].domains.append(host.lowercased())
+                }
+            case .guardApp(let path, let name):
+                guard let id = GuardableApp.bundleID(forExecutable: path) else { lastActionError = L("没有找到这个进程所属的应用"); return }
+                error = await updateGuard { s in
+                    guard let i = s.entries.firstIndex(where: { $0.name == name }), !s.entries[i].apps.contains(id) else { return }
+                    s.entries[i].apps.append(id)
+                }
+            default: return
+            }
+            if let error { lastActionError = L("没有加入出口守护：\(error)") }
+        }
+    }
+
+    func updateGuard(_ change: (inout EgressGuardSettings) -> Void) async -> String? {
+        guard canChangeProfile else { return L("内核正在启动或应用配置，请稍后再试") }
+        let original = readConfig()
+        var settings = EgressGuardSettings(original)
+        change(&settings)
+        let text = settings.applied(to: original)
+        guard text != original else { return nil }
+        if let error = await saveConfig(text, expected: original) { return error }
+        await syncKillSwitch()
+        return nil
+    }
+
+    func refreshGuardStatus() async {
+        guard let api, state == .running else { return }
+        do { EgressGuardState.shared.receive(try await api.guardStatus()) }
+        catch { EgressGuardState.shared.statusError = error.localizedDescription }
+    }
+
+    func checkGuardNow(_ name: String? = nil) async {
+        guard let api, state == .running else { return }
+        EgressGuardState.shared.checking = true
+        defer { EgressGuardState.shared.checking = false }
+        do { EgressGuardState.shared.receive(try await api.checkGuard(name: name)) }
+        catch { EgressGuardState.shared.statusError = error.localizedDescription }
+    }
+
+    /// Strict mode on the helper backend needs the pf kill switch; on the Network Extension
+    /// backend the tunnel's own `includeAllNetworks` does the same job.
+    var killSwitchWanted: Bool {
+        let settings = guardSettings
+        return settings.strict && settings.killSwitch && !settings.entries.isEmpty && summary.enhancedMode && !summary.networkExtension
+    }
+
+    /// Another proxy app running now (its own traffic must leave directly), by name.
+    var otherProxyApp: String? {
+        let known = ["com.nssurge.surge-mac", "com.west2online.clashx", "com.west2online.clashxpro", "com.metacubex.clashx.meta",
+                     "io.github.clash-verge-rev.clash-verge-rev", "ws.stash.app.mac", "com.liguangming.shadowrocket",
+                     "com.crossutility.quantumult-x", "com.yanue.v2rayu", "net.qiuyuzhou.shadowsocksx-ng", "io.nekoray", "com.v2raytun.macos"]
+        if let app = NSWorkspace.shared.runningApplications.first(where: { known.contains($0.bundleIdentifier?.lowercased() ?? "") }) {
+            return app.localizedName ?? app.bundleIdentifier
+        }
+        if let other = otherSystemProxy, !displayedSystemProxyOn {
+            return other.replacingOccurrences(of: "其他代理", with: "").trimmingCharacters(in: CharacterSet(charactersIn: " ()（）")).split(separator: ",").first.map(String.init)
+        }
+        return nil
+    }
+
+    /// Whether guarded traffic is covered when Sluice is not carrying it: strict mode
+    /// needs enhanced mode (system proxy alone leaves apps that ignore it uncovered).
+    var strictModeGap: String? {
+        let settings = guardSettings
+        guard settings.strict, !settings.entries.isEmpty else { return nil }
+        if !summary.enhancedMode { return L("严格模式需要增强模式：只开系统代理时，不遵循代理设置的应用不经过 Sluice") }
+        if settings.killSwitch, !summary.networkExtension, !EgressGuardState.shared.killSwitchOn, isActive { return L("断网保护未开启") }
+        return nil
+    }
+
+    /// The fake-IP range the tunnel's traffic comes from.
+    var tunnelSource: String { summary.fakeIPRange ?? "198.18.0.0/15" }
+
+    /// Turns the kill switch on when strict mode wants it, before the core starts.
+    func engageKillSwitchIfWanted() async {
+        guard killSwitchWanted else { return }
+        // The kill switch refuses every user process's direct traffic. Another proxy app sends
+        // its own traffic that way, so it would retry without end and can overload the network.
+        if let other = otherProxyApp {
+            EgressGuardState.shared.killSwitchConflict = other
+            appendLog(level: "WARN", message: "egress guard kill switch not turned on: \(other) is running")
+            AppEvents.shared.post(.warning, title: L("断网保护没有开启：\(other) 正在运行"),
+                                  hint: L("断网保护会拦下其他代理软件自己的流量，同时运行会让它不断重试、占满网络。退出 \(other) 后重新开启增强模式即可"),
+                                  key: "guard.killswitch")
+            return
+        }
+        EgressGuardState.shared.killSwitchConflict = nil
+        do {
+            try await HelperClient.setKillSwitch(enabled: true, tunnelSource: tunnelSource)
+            EgressGuardState.shared.killSwitchOn = true; EgressGuardState.shared.killSwitchError = nil
+            appendLog(level: "APP", message: "egress guard kill switch on")
+        } catch {
+            EgressGuardState.shared.killSwitchError = error.localizedDescription
+            appendLog(level: "ERROR", message: "egress guard kill switch failed: \(error.localizedDescription)")
+            AppEvents.shared.post(.critical, title: L("断网保护没有开启"), hint: L("Sluice 停止或崩溃时，受守护的应用可能直接联网"),
+                                  detail: error.localizedDescription, key: "guard.killswitch")
+        }
+    }
+
+    /// Turns it off: the user stopped Sluice or enhanced mode, or nothing is guarded strictly.
+    func releaseKillSwitch() async {
+        var on = EgressGuardState.shared.killSwitchOn
+        if !on, HelperClient.bundled { on = (try? await HelperClient.killSwitchStatus()) == true }
+        guard on else { return }
+        do {
+            try await HelperClient.setKillSwitch(enabled: false, tunnelSource: tunnelSource)
+            EgressGuardState.shared.killSwitchOn = false; EgressGuardState.shared.killSwitchError = nil
+            appendLog(level: "APP", message: "egress guard kill switch off")
+        } catch { EgressGuardState.shared.killSwitchError = error.localizedDescription }
+    }
+
+    /// After a settings change: on while the helper core runs and strict mode wants it, off otherwise.
+    func syncKillSwitch() async {
+        if killSwitchWanted, isActive, privileged, !networkExtensionUsed { await engageKillSwitchIfWanted() }
+        else if !killSwitchWanted { await releaseKillSwitch() }
+    }
+
+    func refreshKillSwitchStatus() async {
+        guard HelperClient.bundled else { return }
+        if let on = try? await HelperClient.killSwitchStatus() { EgressGuardState.shared.killSwitchOn = on }
+    }
+}

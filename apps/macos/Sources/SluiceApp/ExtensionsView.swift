@@ -37,13 +37,17 @@ enum AccountTool: Hashable {
     }
 }
 
+/// The Extensions page's sections: the two account tools.
+enum ExtensionPage: Hashable { case chatGPT, claude }
+
 struct ExtensionsView: View {
     @ObservedObject var manager: CodexExtensionManager = .shared
     @State private var switching: CodexAccount?
     @State private var removing: CodexAccount?
     @State private var renaming: CodexAccount?
     @State private var newLabel = ""
-    @State private var accountTool = AccountTool.chatGPT
+    @State private var page = ExtensionPage.chatGPT
+    private var accountTool: AccountTool { page == .claude ? .claude : .chatGPT }
 
     var body: some View {
         ScrollView { content }
@@ -52,8 +56,8 @@ struct ExtensionsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 PaneHeader(title: Pane.extensions.title, subtitle: Pane.extensions.subtitle)
                 HStack {
-                    GlassSegmented(options: [(AccountTool.chatGPT, "ChatGPT", nil), (.claude, "Claude", nil)],
-                                   selection: $accountTool)
+                    GlassSegmented(options: [(ExtensionPage.chatGPT, "ChatGPT", nil), (.claude, "Claude", nil)],
+                                   selection: $page)
                         .frame(width: 248).accessibilityLabel("账号工具")
                     Spacer(minLength: 0)
                 }
@@ -61,7 +65,7 @@ struct ExtensionsView: View {
             }
         }
         .task {
-            if accountTool == .chatGPT && manager.enabled { await manager.perform(CodexExtensionRequest(.status)) }
+            if page == .chatGPT && manager.enabled { await manager.perform(CodexExtensionRequest(.status)) }
         }
         .alert(String(format: L("切换到 %@？"), switching?.label ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
             Button("取消", role: .cancel) { switching = nil }
@@ -85,7 +89,7 @@ struct ExtensionsView: View {
     /// Kept separate from the native scroll container for deterministic visual previews.
     var content: some View {
         Group {
-            if accountTool == .claude {
+            if page == .claude {
                 ClaudeAccountsView()
             } else {
                 codexContent

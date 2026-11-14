@@ -106,6 +106,23 @@ final class CoreRunner: NSObject {
         // fake-IP resolver (core killed before restoring). Recover it up front.
         DispatchQueue.global().async { restoreStaleDNS() }
         proxyQueue.async { self.proxyLease.recoverOrphanedState() }
+        // Before anything else connects: a kill switch that was on stays on after a reboot.
+        killSwitchQueue.async { KillSwitch.restoreAtLaunch() }
+    }
+
+    private let killSwitchQueue = DispatchQueue(label: "kill-switch")
+
+    func setKillSwitch(enabled: Bool, tunnelSource: String, reply: @escaping (String?) -> Void) {
+        killSwitchQueue.async {
+            do {
+                if enabled { try KillSwitch.engage(tunnelSource: tunnelSource) } else { try KillSwitch.release() }
+                reply(nil)
+            } catch { reply(error.localizedDescription) }
+        }
+    }
+
+    func killSwitchStatus(reply: @escaping (Bool) -> Void) {
+        killSwitchQueue.async { reply(KillSwitch.engaged) }
     }
 
     func hello(reply: @escaping (String, Int32) -> Void) {
@@ -273,6 +290,10 @@ final class ClientSession: NSObject, SluiceHelperProtocol {
     func status(reply: @escaping (Int32) -> Void) { runner.status(reply: reply) }
     func stop(reply: @escaping (String?) -> Void) { runner.stop(reply: reply) }
     func restoreSystemProxy(reply: @escaping (String?) -> Void) { runner.restoreSystemProxy(reply: reply) }
+    func setKillSwitch(enabled: Bool, tunnelSource: String, reply: @escaping (String?) -> Void) {
+        runner.setKillSwitch(enabled: enabled, tunnelSource: tunnelSource, reply: reply)
+    }
+    func killSwitchStatus(reply: @escaping (Bool) -> Void) { runner.killSwitchStatus(reply: reply) }
     func setSystemProxy(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int,
                         reply: @escaping (String?) -> Void) {
         runner.setSystemProxyOwned(enabled: enabled, httpHost: httpHost, httpPort: httpPort,
@@ -344,13 +365,22 @@ func client(_ args: [String]) -> Int32 {
             if let error { print("error: \(error)"); code = 1 } else { print("core pid \(pid), log \(logPath)") }
             done.signal()
         }
+    case "killswitch" where args.count >= 2:
+        if args[1] == "status" {
+            proxy.killSwitchStatus { on in print(on ? "on" : "off"); done.signal() }
+        } else {
+            proxy.setKillSwitch(enabled: args[1] == "on", tunnelSource: args.count >= 3 ? args[2] : "198.18.0.0/15") { error in
+                if let error { print("error: \(error)"); code = 1 } else { print("kill switch \(args[1])") }
+                done.signal()
+            }
+        }
     case "stop":
         proxy.stop { error in
             if let error { print("error: \(error)"); code = 1 } else { print("stopped") }
             done.signal()
         }
     default:
-        print("usage: SluiceHelper client hello | status | start <config> [watch-pid] | stop")
+        print("usage: SluiceHelper client hello | status | start <config> [watch-pid] | stop | killswitch on [cidr] | off | status")
         return 2
     }
     if done.wait(timeout: .now() + 30) == .timedOut { print("error: timed out"); return 1 }

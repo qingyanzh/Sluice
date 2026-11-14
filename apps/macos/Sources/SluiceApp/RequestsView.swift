@@ -74,7 +74,7 @@ struct RequestsView: View {
                                                     .overlay {
                                                         RowContextMenu { [c, core] in
                                                             RequestMenu.nsMenu(RequestMenu.entries(for: RequestFacts(c), policies: core.requestRulePolicies,
-                                                                                                   canEditRules: core.canChangeProfile, canClose: false)) { intent in
+                                                                                                   canEditRules: core.canChangeProfile, canClose: false, guards: core.guardMenuTargets)) { intent in
                                                                 core.perform(intent, filter: applyFilter)
                                                             }
                                                         }

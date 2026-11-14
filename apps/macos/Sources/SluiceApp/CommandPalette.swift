@@ -12,6 +12,7 @@ struct PaletteCommand: Identifiable, Equatable {
         case updateSubscriptions
         case profile(String)
         case events
+        case checkGuard
     }
     enum Section: Int { case action, page, mode, profile, node }
 
@@ -50,6 +51,7 @@ enum CommandPaletteModel {
         var profiles: [String] = []
         var activeProfile = ""
         var hasSubscriptions = false
+        var hasGuards = false
     }
 
     static func commands(_ s: Snapshot) -> [PaletteCommand] {
@@ -70,6 +72,10 @@ enum CommandPaletteModel {
         if s.running, s.hasSubscriptions, !s.busy {
             out.append(PaletteCommand(id: "subscriptions", section: .action, title: "更新全部订阅", subtitle: "立即下载订阅并应用",
                                       icon: "arrow.down.circle", keywords: "update subscription 订阅 更新", action: .updateSubscriptions))
+        }
+        if s.running, s.hasGuards {
+            out.append(PaletteCommand(id: "guard.check", section: .action, title: "立即检测出口", subtitle: "重新核实受守护服务的节点出口",
+                                      icon: "lock.shield", keywords: "egress guard exit ip 出口守护 检测", action: .checkGuard))
         }
         out.append(PaletteCommand(id: "events", section: .action, title: "查看事件", subtitle: "状态、警告与错误",
                                   icon: "bell", keywords: "events notifications 事件 通知", action: .events))
@@ -139,7 +145,7 @@ struct CommandPalette: View {
             systemProxyOn: core.displayedSystemProxyOn, mode: core.mode, groups: core.strategyGroups,
             profiles: core.profileNames,
             activeProfile: URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent,
-            hasSubscriptions: !core.subscriptions.isEmpty)
+            hasSubscriptions: !core.subscriptions.isEmpty, hasGuards: !core.guardSettings.entries.isEmpty)
     }
 
     var body: some View {
@@ -259,6 +265,7 @@ struct CommandPalette: View {
         case .systemProxy(let on): core.setSystemProxy(on)
         case .reload: core.reload()
         case .events: core.requestedEvents = true
+        case .checkGuard: Task { await core.checkGuardNow() }
         case .testAll: core.testAll()
         case .updateSubscriptions:
             Task { if let error = await core.updateSubscriptions() { core.lastActionError = error } }
