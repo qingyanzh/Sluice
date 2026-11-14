@@ -172,7 +172,7 @@ struct OutboundText: View {
     @Environment(\.backgroundProminence) private var prominence
     var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(OnSelection.ink(Semantic.outbound(name), prominence)).frame(width: 6, height: 6)
+            Circle().fill(OnSelection.ink(DS.ink3, prominence)).frame(width: 5, height: 5)
             Text(subscriptionShortLabel(name)).lineLimit(1).truncationMode(.middle).cellForeground(DS.ink)
         }
     }
@@ -309,11 +309,11 @@ struct DashboardDetailPanel: View {
         let (text, tone): (String, Color) = row.outbound == "REJECT" ? ("已拒绝", DS.fail)
             : row.open ? ("进行中", DS.ok) : ("已完成", DS.ink3)
         return HStack(spacing: 6) {
-            Circle().fill(tone).frame(width: 7, height: 7)
+            Circle().fill(tone).frame(width: 6, height: 6)
             Text(L(text)).font(DS.smallStrong)
         }
-        .padding(.horizontal, 10).frame(height: 26)
-        .background(DS.well, in: Capsule())
+        .padding(.horizontal, 10).frame(height: 24)
+        .tagWash(tone == DS.ink3 ? nil : tone, capsule: true)
     }
 
     // MARK: General

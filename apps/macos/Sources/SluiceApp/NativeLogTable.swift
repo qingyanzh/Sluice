@@ -16,7 +16,9 @@ struct NativeLogTable: NSViewRepresentable {
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         let table = LogTableView()
-        table.headerView = NSTableHeaderView()
+        let header = NSTableHeaderView()
+        header.frame.size.height = 32
+        table.headerView = header
         table.autosaveName = "SluiceLogs.Columns.v2"
         table.autosaveTableColumns = true
         table.rowHeight = 28
@@ -28,9 +30,9 @@ struct NativeLogTable: NSViewRepresentable {
         table.allowsMultipleSelection = true
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.autoresizingMask = [.width]
-        for (name, width) in [("time", CGFloat(72)), ("level", 58), ("message", 300)] {
+        for (name, width) in [("time", CGFloat(84)), ("level", 64), ("message", 300)] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(name))
-            column.title = name == "time" ? "时间" : name == "level" ? "级别" : "内容"
+            column.headerCell = LogHeaderCell(textCell: name == "time" ? "时间" : name == "level" ? "级别" : "内容")
             column.width = width
             column.minWidth = name == "message" ? 120 : 54
             column.maxWidth = 4000
@@ -63,28 +65,26 @@ struct NativeLogTable: NSViewRepresentable {
             let cell = (tableView.makeView(withIdentifier: column.identifier, owner: nil) as? LogCell) ?? makeCell(column.identifier)
             let line = lines[row]
             let level = LogLevel(line.level)
-            cell.pill = nil
             switch column.identifier.rawValue {
             case "time":
                 cell.textField?.attributedStringValue = NSAttributedString(string: line.time, attributes: [
                     .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor(DS.ink3)])
                 cell.textField?.alignment = .left
             case "level":
-                // Only levels that ask for attention get a pill; information stays plain text.
+                // No colour: problems read by weight, information stays faint.
                 let quiet = level == .info || level == .debug
                 cell.textField?.attributedStringValue = NSAttributedString(string: level.label, attributes: [
                     .font: NSFont.systemFont(ofSize: 11.5, weight: quiet ? .regular : .semibold),
-                    .foregroundColor: NSColor(quiet ? DS.ink3 : level.color)])
-                cell.textField?.alignment = .center
-                cell.pill = quiet ? nil : NSColor(level.color)
+                    .foregroundColor: NSColor(quiet ? DS.ink3 : DS.ink)])
+                cell.textField?.alignment = .left
             default:
                 if let routing = RoutingLog(line.message) {
-                    cell.textField?.attributedStringValue = routing.attributed()
+                    cell.textField?.attributedStringValue = routing.attributed(plain: true)
                 } else {
                     let text = line.message.replacingOccurrences(of: "\n", with: "  ")
-                    let color: Color = level == .error ? DS.fail : level == .debug ? DS.ink2 : DS.ink
+                    let color: Color = level == .debug ? DS.ink2 : DS.ink
                     cell.textField?.attributedStringValue = NSAttributedString(string: text, attributes: [
-                        .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor(color)])
+                        .font: NSFont.monospacedSystemFont(ofSize: 12, weight: level == .error ? .medium : .regular), .foregroundColor: NSColor(color)])
                 }
                 cell.textField?.alignment = .left
             }
@@ -93,7 +93,7 @@ struct NativeLogTable: NSViewRepresentable {
         }
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
             let view = LogRowView()
-            view.severity = lines.indices.contains(row) ? LogSeverity(level: lines[row].level) : .normal
+            view.shaded = row % 2 == 1
             return view
         }
         private func makeCell(_ identifier: NSUserInterfaceItemIdentifier) -> LogCell {
@@ -109,10 +109,9 @@ struct NativeLogTable: NSViewRepresentable {
             field.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(field)
             cell.textField = field
-            // The level pill keeps a little air around it inside the row.
-            let pill = identifier.rawValue == "level"
+            // Every column's text starts the same distance in, the header's too (`LogHeaderCell`).
             NSLayoutConstraint.activate([
-                field.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: pill ? 4 : 8),
+                field.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: LogHeaderCell.inset),
                 field.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
                 field.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             ])
@@ -165,6 +164,29 @@ private final class LogTableView: NSTableView {
     @objc func copy(_ sender: Any?) { copyAction?() }
 }
 
+/// A column title in the app's caption style, starting where the column's text starts and
+/// centred in the header's height; no column lines, one hairline under the row.
+final class LogHeaderCell: NSTableHeaderCell {
+    /// From a column's edge to its text, in cells and header alike.
+    static let inset: CGFloat = 12
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
+        NSColor(DS.surface).setFill(); cellFrame.fill()
+        NSColor.labelColor.withAlphaComponent(0.08).setFill()
+        NSRect(x: cellFrame.minX, y: cellFrame.maxY - 1, width: cellFrame.width, height: 1).fill()
+        drawInterior(withFrame: cellFrame, in: controlView)
+    }
+    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
+        let title = NSAttributedString(string: stringValue, attributes: [
+            .font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: NSColor(DS.ink2)])
+        let size = title.size()
+        // The table's half cell spacing (5) plus the cell inset.
+        title.draw(at: NSPoint(x: cellFrame.minX + 5 + Self.inset, y: cellFrame.midY - size.height / 2))
+    }
+    override func highlight(_ flag: Bool, withFrame cellFrame: NSRect, in controlView: NSView) {
+        draw(withFrame: cellFrame, in: controlView)
+    }
+}
+
 /// Low-saturation semantic tones; message text stays neutral for long reading.
 enum LogSeverity {
     case normal, warning, error
@@ -179,31 +201,19 @@ enum LogSeverity {
         }
     }
 }
-/// A cell that draws its level pill itself, so no cell needs its own layer.
-final class LogCell: NSTableCellView {
-    var pill: NSColor? { didSet { if pill != oldValue { needsDisplay = true } } }
-    override func draw(_ dirtyRect: NSRect) {
-        guard let pill else { return }
-        pill.withAlphaComponent(0.12).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 4), xRadius: 5, yRadius: 5).fill()
-    }
-}
+final class LogCell: NSTableCellView {}
 
 private final class LogRowView: NSTableRowView {
-    var severity = LogSeverity.normal
-    /// A quiet selection like the rest of the app: a soft accent wash, never the strong
-    /// emphasized blue, so the coloured parts of a line (DIRECT, REJECT, rule dots) stay readable.
+    /// Every other row a shade darker, so long lines are easy to follow across.
+    var shaded = false
     override var isEmphasized: Bool { get { false } set {} }
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
-        NSColor(DS.accent).withAlphaComponent(0.14).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 6, yRadius: 6).fill()
+        NSColor.labelColor.withAlphaComponent(0.09).setFill()
+        bounds.fill()
     }
     override func drawBackground(in dirtyRect: NSRect) {
         super.drawBackground(in: dirtyRect)
-        guard let tint = severity.tint else { return }
-        tint.withAlphaComponent(0.045).setFill(); bounds.fill()
-        tint.withAlphaComponent(0.65).setFill()
-        NSRect(x: bounds.minX, y: bounds.minY + 5, width: 3, height: max(0, bounds.height - 10)).fill()
+        if shaded { NSColor(DS.zebra).setFill(); bounds.fill() }
     }
 }

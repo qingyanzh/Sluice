@@ -55,16 +55,12 @@ struct ExtensionsView: View {
         ScrollView { content }
         .fadeScrollTop()
         .paneHeader {
-            VStack(alignment: .leading, spacing: 0) {
-                PaneHeader(title: Pane.extensions.title, subtitle: Pane.extensions.subtitle) { DesktopCardToggle(kind: .accounts) }
-                HStack {
-                    GlassSegmented(options: [(ExtensionPage.chatGPT, "ChatGPT", nil), (.claude, "Claude", nil)],
-                                   selection: $page)
-                        .frame(width: 248).accessibilityLabel("账号工具")
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, DS.gutter).padding(.top, 4).padding(.bottom, DS.gap)
-            }
+            // One row: which tool on the left, the desktop card on the right.
+            PaneHeader(title: Pane.extensions.title, subtitle: Pane.extensions.subtitle) {
+                GlassSegmented(options: [(ExtensionPage.chatGPT, "ChatGPT", nil), (.claude, "Claude", nil)],
+                               selection: $page)
+                    .frame(width: 220).accessibilityLabel("账号工具")
+            } trailing: { DesktopCardToggle(kind: .accounts) }
         }
         .task {
             if page == .chatGPT && manager.enabled { await manager.perform(CodexExtensionRequest(.status)) }

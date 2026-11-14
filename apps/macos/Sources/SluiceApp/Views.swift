@@ -249,6 +249,16 @@ struct MainView: View {
 
     /// System Proxy and Enhanced Mode, in their own glass pill group.
     private var topPills: some View {
+        HStack(spacing: 10) {
+            // Notices sit beside the modes, off the pages, so every page keeps one control row.
+            NoticeStrip(events: core.events).frame(maxWidth: 300, alignment: .trailing)
+            modePills
+        }
+        // Ends where the page content ends (the gutter), as the title starts where it starts.
+        .padding(.trailing, DS.gutter - 13)
+    }
+
+    private var modePills: some View {
                 HStack(spacing: 8) {
                     TogglePill(title: "系统代理", icon: "network", on: core.displayedSystemProxyOn,
                                warning: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running && core.state != .starting) { core.setSystemProxy(!core.displayedSystemProxyOn) }
@@ -259,8 +269,6 @@ struct MainView: View {
                 .fixedSize()
                 .padding(3)
                 .liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius + 3, style: .continuous))
-                // Ends where the page content ends (the gutter), as the title starts where it starts.
-                .padding(.trailing, DS.gutter - 13)
     }
 
     var body: some View {

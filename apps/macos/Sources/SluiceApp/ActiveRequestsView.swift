@@ -21,10 +21,11 @@ struct ActiveRequestsView: View {
         let applications = RequestApplicationGroup.group(rows, process: { $0.process })
         VStack(spacing: 12) {
             ViewThatFits(in: .horizontal) {
-                AdaptiveToolbar(spacing: 12) { leading; filters; Spacer(minLength: 0); actions }
-                VStack(alignment: .leading, spacing: 12) {
-                    AdaptiveToolbar(spacing: 12) { leading; Spacer(); actions }
-                    filters
+                AdaptiveToolbar(spacing: 12) { leading; kindPicker; appPicker; SearchField(prompt: "目标、进程或策略链", text: $filter, width: 200); Spacer(minLength: 0); actions }
+                // The same two rows as 最近: what to show and the actions, then narrowing it down.
+                VStack(alignment: .leading, spacing: 10) {
+                    AdaptiveToolbar(spacing: 12) { leading; kindPicker; Spacer(); actions }
+                    HStack(spacing: 12) { appPicker; SearchField(prompt: "目标、进程或策略链", text: $filter, width: nil) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -119,13 +120,13 @@ struct ActiveRequestsView: View {
         }
     }
 
-    private var filters: some View {
-        HStack(spacing: 12) {
-            GlassSegmented(options: [(RequestsView.OutboundKind.all, "全部", nil), (.proxy, "代理", nil), (.direct, "直连", nil)], selection: $kind)
-                .frame(width: 200)
-            ApplicationRequestPicker(processes: (paused ? frozen : core.activeConnections).map(\.process), selection: $selectedApplication)
-            SearchField(prompt: "目标、进程或策略链", text: $filter, width: 200)
-        }
+    private var kindPicker: some View {
+        GlassSegmented(options: [(RequestsView.OutboundKind.all, "全部", nil), (.proxy, "代理", nil), (.direct, "直连", nil)], selection: $kind)
+            .frame(width: 200)
+    }
+
+    private var appPicker: some View {
+        ApplicationRequestPicker(processes: (paused ? frozen : core.activeConnections).map(\.process), selection: $selectedApplication)
     }
 
     private var actions: some View {

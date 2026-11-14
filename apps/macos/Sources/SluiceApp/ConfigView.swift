@@ -87,6 +87,19 @@ struct ConfigView: View {
             VStack(spacing: 0) {
                 let name = URL(fileURLWithPath: core.configPath).lastPathComponent
                 PaneHeader(title: "配置", subtitle: draft.text == draft.saved ? "\(name) · 已保存" : "\(name) · 有未保存的修改") {
+                    // Which profile, on the left, when the window is too narrow for the profile list.
+                    if geometry.size.width < 940 {
+                        Picker("当前配置", selection: Binding(get: { core.activeProfileName ?? core.profileNames.first ?? "" }, set: requestSwitch)) {
+                            ForEach(core.profileNames, id: \.self) { Text($0).tag($0) }
+                        }.fixedSize()
+                        Button("管理配置…") { managingProfiles = true }.glassButton()
+                            .popover(isPresented: $managingProfiles) {
+                                ConfigProfileList(busy: draft.busy, switchProfile: { managingProfiles = false; requestSwitch($0) },
+                                                  edit: { managingProfiles = false; profileEdit = $0 }, delete: { pendingDelete = $0 })
+                                    .frame(width: 280, height: 420).padding(12)
+                            }
+                    }
+                } trailing: {
                     Button("导入配置…") { importingProfile = true }.glassButton().disabled(draft.busy)
                         .help("导入配置文件或地址，创建一份新的本地配置")
                     Button("新建配置…") { profileEdit = .create }.glassButton().disabled(draft.busy)
@@ -101,20 +114,6 @@ struct ConfigView: View {
                 }
                 ConfigFlow(document: draft.document, selection: $draft.editorMode)
                     .padding(.horizontal, DS.gutter).padding(.bottom, 14)
-                if geometry.size.width < 940 {
-                    HStack {
-                        Picker("当前配置", selection: Binding(get: { core.activeProfileName ?? core.profileNames.first ?? "" }, set: requestSwitch)) {
-                            ForEach(core.profileNames, id: \.self) { Text($0).tag($0) }
-                        }.fixedSize()
-                        Button("管理配置…") { managingProfiles = true }.glassButton()
-                        Spacer(minLength: 0)
-                    }.padding(.horizontal, DS.gutter).padding(.bottom, 12)
-                    .popover(isPresented: $managingProfiles) {
-                        ConfigProfileList(busy: draft.busy, switchProfile: { managingProfiles = false; requestSwitch($0) },
-                                          edit: { managingProfiles = false; profileEdit = $0 }, delete: { pendingDelete = $0 })
-                            .frame(width: 280, height: 420).padding(12)
-                    }
-                }
                 HStack(alignment: .top, spacing: DS.gap) {
                     if geometry.size.width >= 940 {
                         ResizablePane(key: "config.profiles", defaultWidth: 260, range: 220...400, edge: .trailing) {

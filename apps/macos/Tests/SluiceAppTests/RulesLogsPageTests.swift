@@ -94,7 +94,10 @@ final class RulesLogsPageTests: XCTestCase {
         XCTAssertTrue(coordinator.selectedText(clicked: false).contains("latest\ncomplete message"))
         let level = try XCTUnwrap(coordinator.tableView(tableView, viewFor: tableView.tableColumns[1], row: 1999) as? NSTableCellView)
         let message = try XCTUnwrap(coordinator.tableView(tableView, viewFor: tableView.tableColumns[2], row: 1999) as? NSTableCellView)
-        XCTAssertNotNil((level as? LogCell)?.pill, "Warnings are marked even in the unfiltered table")
+        // Warnings stand out by weight alone: semibold, in ink, no colour.
+        let levelFont = try XCTUnwrap(level.textField?.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        XCTAssertTrue(levelFont.fontDescriptor.symbolicTraits.contains(.bold) || (levelFont.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any])?[.weight] as? CGFloat ?? 0 > 0.2,
+                      "Warnings are marked even in the unfiltered table")
         XCTAssertEqual(message.textField?.textColor, NSColor.labelColor, "Long message text stays neutral")
         coordinator.update(lines: [], follow: true)
         XCTAssertEqual(tableView.numberOfRows, 0)

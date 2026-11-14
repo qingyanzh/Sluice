@@ -55,7 +55,7 @@ struct RequestsView: View {
                         AdaptiveToolbar(spacing: 12) { modeSwitch; kindPicker; Spacer(); recentActions }
                         HStack(spacing: 12) {
                             ApplicationRequestPicker(processes: source.map(\.process), selection: $selectedApplication)
-                            SearchField(prompt: "目标、进程、策略或出站", text: $filter, width: 240)
+                            SearchField(prompt: "目标、进程、策略或出站", text: $filter, width: nil)
                         }
                     }
                 }
@@ -160,20 +160,16 @@ struct RequestsView: View {
 
 }
 
-/// Colour-coded outbound name: direct green, reject red, proxies in the accent colour.
-/// An outbound as neutral text on a quiet well; only the dot carries the meaning:
-/// green direct, red reject, blue any proxy or group.
+/// An outbound name as plain text in ink: no colour, no box.
 struct OutboundTag: View {
     let name: String
+    @Environment(\.backgroundProminence) private var prominence
     var body: some View {
-        let color = Semantic.outbound(name)
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(subscriptionShortLabel(name)).font(DS.caption).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
-        }
-        .padding(.horizontal, 9).frame(height: 22)
-        .wellSurface(DS.well, in: Capsule())
-        .help(subscriptionNodeLabel(name))
+        let selected = prominence == .increased
+        Text(subscriptionShortLabel(name)).font(DS.small.weight(.medium))
+            .foregroundStyle(selected ? .white : DS.ink)
+            .lineLimit(1).truncationMode(.middle)
+            .help(subscriptionNodeLabel(name))
     }
 }
 

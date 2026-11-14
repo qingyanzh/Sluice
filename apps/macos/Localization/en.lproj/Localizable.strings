@@ -2368,3 +2368,11 @@
 "还没有节点" = "No nodes yet";
 "调度方式" = "Selection";
 "写入配置，可在策略页查看" = "Saved to the profile; shown on the Policy page";
+"搜索日志" = "Search Logs";
+"按顺序使用首个可用的" = "First available, in order";
+"定时测速，使用最快的" = "Fastest, tested regularly";
+"分摊到各成员" = "Spread across members";
+"按测速与稳定性自动选择" = "Chosen by speed and stability";
+"在策略页手动选择" = "Chosen on the Policy page";
+"授权验证" = "License Check";
+"此构建未启用" = "Not enabled in this build";

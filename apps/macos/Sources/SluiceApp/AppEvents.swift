@@ -282,27 +282,24 @@ struct NoticeStrip: View {
     private func strip(_ top: Item, position: String?) -> some View {
         let tone = top.level == .status || top.level == .info ? DS.ink2 : top.level.color
         // Gives way before the page's own actions: the hint goes first, then the words.
-        return ViewThatFits(in: .horizontal) {
-            row(top, position: position, tone: tone, words: true, hint: true)
-            row(top, position: position, tone: tone, words: true, hint: false)
-            row(top, position: position, tone: tone, words: false, hint: false)
-        }
+        // In the window toolbar: the words give way (truncate) before anything else; the hint
+        // shows on hover and in the list.
+        return row(top, position: position, tone: tone)
         .contentShape(Capsule())
         .onTapGesture { events.listShown.toggle() }
         .popover(isPresented: shownBinding, arrowEdge: .bottom) {
             AppEventsView(events: events) { events.listShown = false; core.requestedPane = .logs }
         }
         .transition(.opacity)
-        .help(top.standing ? L("开启 Sluice 的系统代理会替换它") : top.title)
+        .help([top.title, top.hint, top.standing ? L("开启 Sluice 的系统代理会替换它") : nil].compactMap { $0 }.joined(separator: "\n"))
     }
 
-    private func row(_ top: Item, position: String?, tone: Color, words: Bool, hint showHint: Bool) -> some View {
-        HStack(spacing: 8) {
+    private func row(_ top: Item, position: String?, tone: Color) -> some View {
+        let quiet = top.id == "none"
+        return HStack(spacing: 7) {
             Image(systemName: icon(top.level)).font(.system(size: 12, weight: .semibold)).foregroundStyle(tone)
-            if words { Text(top.title).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(1).fixedSize().contentTransition(.opacity) }
-            if showHint, let hint = top.hint {
-                Text(hint).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
-            }
+            Text(top.title).font(quiet ? DS.small : DS.smallStrong).foregroundStyle(quiet ? DS.ink3 : DS.ink)
+                .lineLimit(1).truncationMode(.tail).contentTransition(.opacity)
             if let action = top.action {
                 Button(L(action.title)) { action.perform(); if let id = top.eventID { events.markRead(id) } }
                     .buttonStyle(.plain).font(DS.smallStrong).foregroundStyle(DS.accent)
@@ -318,10 +315,12 @@ struct NoticeStrip: View {
                     .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L("知道了"))
             }
         }
-        .padding(.horizontal, 12).frame(height: 28)
-        .background { ZStack { Capsule().fill(DS.surface); Capsule().fill(tone.opacity(0.07)) } }
-        .overlay(Capsule().strokeBorder(tone.opacity(0.24), lineWidth: 0.75))
-        .fixedSize()
+        .padding(.horizontal, 12).frame(height: 30)
+        .background {
+            if quiet { Capsule().fill(.clear) } else { ZStack { Capsule().fill(DS.surface); Capsule().fill(tone.opacity(0.07)) } }
+        }
+        .overlay { if !quiet { Capsule().strokeBorder(tone.opacity(0.22), lineWidth: 0.75) } }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func icon(_ level: AppEventLevel) -> String {

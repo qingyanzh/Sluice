@@ -389,7 +389,7 @@ struct AccountSettingsCard: View {
         VStack(alignment: .leading, spacing: 0) {
             switch license.status {
             case .unchecked:
-                SettingsRow(icon: "person.crop.circle", title: "账户与授权", detail: "此构建未启用授权验证") { EmptyView() }
+                SettingsRow(icon: "person.crop.circle", title: "授权验证", detail: "此构建未启用") { EmptyView() }
             case .signedOut:
                 SettingsRow(icon: "person.crop.circle", title: "登录 Sluice 账户",
                             detail: "注册即可免费试用 14 天；每台登录的 Mac 占用一个授权名额") {

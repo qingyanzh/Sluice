@@ -36,7 +36,8 @@ struct LogsView: View {
                 GlassSegmented(options: [(Kind.all, "全部", nil), (.routing, "路由", nil), (.system, "系统", nil),
                                          (.problems, "问题", nil)], selection: $kind)
                     .frame(width: 216)
-                SearchField(prompt: "搜索", text: $filter)
+                SearchField(prompt: "搜索日志", text: $filter, width: 220)
+            } trailing: {
                 Toggle(isOn: $follow) { Label("跟随最新", systemImage: "arrow.down.to.line") }.toggleStyle(.button)
                     .adaptiveAction("跟随最新", help: follow ? "正在跟随最新日志" : "自动滚动到最新日志")
                 Button { exportLogs(lines) } label: { Label("导出", systemImage: "square.and.arrow.up") }

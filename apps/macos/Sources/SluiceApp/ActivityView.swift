@@ -123,10 +123,10 @@ struct ActivityView: View {
             fact("出站模式", OutboundMode(rawValue: core.mode)?.title ?? core.mode,
                  note: nil,
                  icon: OutboundMode(rawValue: core.mode)?.icon ?? "arrow.triangle.branch",
-                 tone: nil, hue: .sapphire) { pane = .policy }
+                 tone: nil) { pane = .policy }
             Divider().frame(height: 32)
             fact("当前节点", currentNode, icon: "globe.asia.australia",
-                 tone: nil, hue: .teal) { pane = core.summary.hasNodes ? .policy : .nodes }
+                 tone: nil) { pane = core.summary.hasNodes ? .policy : .nodes }
             Divider().frame(height: 32)
             if proxyWithoutCore {
                 fact("系统代理", "已开启 · 内核未运行", icon: "network", tone: DS.warn) { pane = .overview }

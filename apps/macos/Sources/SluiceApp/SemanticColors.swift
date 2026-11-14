@@ -108,24 +108,27 @@ private struct CellForeground: ViewModifier {
     }
 }
 
+extension View {
+    /// The one tag surface: a light wash of the tag's own colour (a faint ink wash when it
+    /// has none), no outline. Rule types, outbounds, protocols and states all use it.
+    func tagWash(_ tone: Color?, capsule: Bool = false) -> some View {
+        let fill = tone.map { $0.opacity(0.09) } ?? DS.ink.opacity(0.045)
+        return background { if capsule { Capsule().fill(fill) } else { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(fill) } }
+    }
+}
+
 struct RuleTypeTag: View {
     let type: String
     var compact = false
     @Environment(\.backgroundProminence) private var prominence
     var body: some View {
-        // Restraint: the words stay neutral; only a small dot carries the category.
-        let selected = prominence == .increased
-        let tone = Semantic.ruleType(type)
-        HStack(spacing: compact ? 4 : 5) {
-            if tone != DS.ink2 { Circle().fill(selected ? .white : tone).frame(width: compact ? 5 : 6, height: compact ? 5 : 6) }
-            Text(type.uppercased())
-                .font(.system(size: compact ? 10.5 : 11.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(selected ? .white : DS.ink2).lineLimit(1)
-        }
-        .padding(.horizontal, compact ? 5 : 7).frame(height: compact ? 18 : 22)
-        .background(selected ? Color.white.opacity(0.18) : DS.well, in: RoundedRectangle(cornerRadius: compact ? 4 : 6, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: compact ? 4 : 6, style: .continuous).strokeBorder(selected ? Color.white.opacity(0.3) : DS.hairline, lineWidth: 0.5))
-        .fixedSize()
+        // No colour and no box: the type in small monospaced grey, read like a label.
+        Text(type.uppercased())
+            .font(.system(size: compact ? 10 : 11, weight: .medium, design: .monospaced))
+            .tracking(0.3)
+            .foregroundStyle(prominence == .increased ? .white : DS.ink2)
+            .lineLimit(1)
+            .fixedSize()
     }
 }
 
@@ -151,7 +154,8 @@ struct RoutingLog: Equatable {
     var ruleValue: String { rule.split(separator: ",", maxSplits: 1).dropFirst().first.map(String.init) ?? "" }
 
     /// The line in the semantic colours, for the native log table.
-    func attributed(size: CGFloat = 12) -> NSAttributedString {
+    /// `plain` drops every hue: the log reads in ink and greys only.
+    func attributed(size: CGFloat = 12, plain: Bool = false) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let regular = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
         let strong = NSFont.monospacedSystemFont(ofSize: size, weight: .semibold)
@@ -163,12 +167,12 @@ struct RoutingLog: Equatable {
         if let process { add("  " + AppNames.display(process), DS.ink3) }
         add("   ", DS.ink3)
         let category = Semantic.ruleType(ruleType)
-        if category != DS.ink2 { add("● ", category) }
+        if !plain && category != DS.ink2 { add("● ", category) }
         add(ruleType, DS.ink2)
         if !ruleValue.isEmpty { add(" " + ruleValue, DS.ink2) }
         add("  →  ", DS.ink3)
         if subscriptionNodeLabel(policy) != subscriptionNodeLabel(outbound) { add(subscriptionNodeLabel(policy) + " › ", DS.ink2) }
-        add(subscriptionNodeLabel(outbound), Semantic.outbound(outbound) == DS.accent ? DS.ink : Semantic.outbound(outbound), bold: true)
+        add(subscriptionNodeLabel(outbound), plain || Semantic.outbound(outbound) == DS.accent ? DS.ink : Semantic.outbound(outbound), bold: true)
         return out
     }
 }

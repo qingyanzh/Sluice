@@ -55,9 +55,9 @@ struct RuleView: View {
                                            action: rules.isEmpty ? ("在配置中添加", { draft.editorMode = "规则"; pane = .profile }) : ("清除搜索", { filter = "" }))
                                     .frame(height: 180)
                             }
-                            ForEach(rows) { rule in
-                                ruleRow(rule)
-                                if rule.id != rows.last?.id { Divider().padding(.horizontal, 16).opacity(0.5) }
+                            // Every other row a shade darker instead of lines between them.
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, rule in
+                                ruleRow(rule).background(index % 2 == 1 ? DS.zebra : .clear)
                             }
                         } header: { rulesHeader }
                     }
@@ -70,6 +70,7 @@ struct RuleView: View {
         .paneHeader {
             PaneHeader(title: "规则", subtitle: Pane.rule.subtitle) {
                 SearchField(prompt: "搜索规则", text: $filter)
+            } trailing: {
                 Button { draft.editorMode = "规则"; pane = .profile } label: { Label("在配置中编辑", systemImage: "square.and.pencil") }
                     .glassButton().adaptiveAction("在配置中编辑", help: "打开配置编辑器修改路由规则")
             }
@@ -120,7 +121,7 @@ struct RuleView: View {
             HStack(spacing: 12) {
                 Text("\(rule.id)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
                     .frame(width: width * ruleColumns[0], alignment: .leading)
-                // The type in its category colour (Semantic.ruleType), the same as in logs and requests.
+                // The type as a quiet monospaced label, the same as in requests and the dashboard.
                 RuleTypeTag(type: rule.type)
                     .frame(width: width * ruleColumns[1], alignment: .leading).clipped()
                 VStack(alignment: .leading, spacing: 2) {
@@ -142,9 +143,9 @@ struct RuleView: View {
                     OutboundTag(name: rule.policy)
                 }.frame(width: width * ruleColumns[3], alignment: .leading).clipped()
             }
-            .padding(.horizontal, 16).frame(height: 52)
+            .padding(.horizontal, 16).frame(height: 46)
             .background(hit ? DS.accentWash : .clear)
-        }.frame(height: 52)
+        }.frame(height: 46)
     }
 
     /// The rule test as one compact toolbar row; its answer sits on the same line.
