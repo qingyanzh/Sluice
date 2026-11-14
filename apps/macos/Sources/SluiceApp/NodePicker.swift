@@ -63,15 +63,33 @@ struct NodeChecklist: View {
     @Binding var selected: Set<String>
     /// Nodes already in use: shown, ticked and fixed.
     var taken: Set<String> = []
+    /// Whole groups chosen as one item (the guard's exit nodes), when offered.
+    var wholeGroups: Binding<[String]>? = nil
     @State private var query = ""
 
     var body: some View {
         VStack(spacing: 0) {
             SearchField(prompt: L("搜索节点或策略组"), text: $query, width: nil)
-                .padding(.horizontal, 16).padding(.vertical, 10)
-            Divider()
+                .padding(.horizontal, 20).padding(.bottom, 12)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14, pinnedViews: []) {
+                LazyVStack(alignment: .leading, spacing: 18, pinnedViews: []) {
+                    if let wholeGroups, !catalog.groups.filter({ matches($0.name) }).isEmpty {
+                        PickerSection(title: "整组") {
+                            ForEach(catalog.groups.filter { matches($0.name) }) { group in
+                                let isTaken = taken.contains(group.name)
+                                PickerRow(title: subscriptionNodeLabel(group.name),
+                                          detail: [L(GroupSection.kindLabel(group.type)), L("\(group.nodes.count) 个节点")].joined(separator: " · "),
+                                          ticked: isTaken ? nil : wholeGroups.wrappedValue.contains(group.name),
+                                          takenNote: isTaken ? "已加入" : nil,
+                                          action: {
+                                              if let i = wholeGroups.wrappedValue.firstIndex(of: group.name) { wholeGroups.wrappedValue.remove(at: i) }
+                                              else { wholeGroups.wrappedValue.append(group.name) }
+                                          }) {
+                                    Image(systemName: "square.stack.3d.up").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink2)
+                                }
+                            }
+                        }
+                    }
                     ForEach(catalog.groups) { group in
                         let nodes = group.nodes.filter { matches($0) || matches(group.name) }
                         if !nodes.isEmpty { section(title: subscriptionNodeLabel(group.name), detail: GroupSection.kindLabel(group.type), nodes: nodes) }
@@ -82,7 +100,7 @@ struct NodeChecklist: View {
                         Text("配置里还没有节点").font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity).padding(.vertical, 30)
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 20).padding(.bottom, 16)
             }
         }
     }
@@ -95,44 +113,19 @@ struct NodeChecklist: View {
     private func section(title: String, detail: String?, nodes: [String]) -> some View {
         let free = nodes.filter { !taken.contains($0) }
         let all = !free.isEmpty && free.allSatisfy(selected.contains)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(verbatim: title).font(DS.smallStrong).foregroundStyle(DS.ink2).lineLimit(1)
-                if let detail { Text(L(detail)).font(DS.caption).foregroundStyle(DS.ink3) }
-                Spacer()
-                Button(all ? L("全部取消") : L("全选 \(free.count) 个")) {
-                    if all { selected.subtract(free) } else { selected.formUnion(free) }
+        let toggleAll = Button(all ? L("取消全选") : L("全选")) {
+            if all { selected.subtract(free) } else { selected.formUnion(free) }
+        }
+        .buttonStyle(.plain).font(DS.caption).foregroundStyle(DS.accent).disabled(free.isEmpty)
+        return PickerSection(title: detail.map { "\(title) · \(L($0))" } ?? title, trailing: AnyView(toggleAll)) {
+            ForEach(nodes, id: \.self) { node in
+                PickerRow(title: subscriptionNodeLabel(node), ticked: taken.contains(node) ? nil : selected.contains(node),
+                          takenNote: taken.contains(node) ? "已加入" : nil,
+                          action: { if selected.contains(node) { selected.remove(node) } else { selected.insert(node) } }) {
+                    Image(systemName: "circle.hexagongrid").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink2)
                 }
-                .buttonStyle(.plain).font(DS.caption).foregroundStyle(DS.accent).disabled(free.isEmpty)
             }
-            VStack(spacing: 0) {
-                ForEach(nodes, id: \.self) { node in row(node) }
-            }
-            .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         }
-    }
-
-    private func row(_ node: String) -> some View {
-        let isTaken = taken.contains(node)
-        let on = isTaken || selected.contains(node)
-        return Button {
-            guard !isTaken else { return }
-            if selected.contains(node) { selected.remove(node) } else { selected.insert(node) }
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(isTaken ? DS.ink3 : on ? DS.accent : DS.ink3)
-                    .font(.system(size: 14))
-                Text(verbatim: subscriptionNodeLabel(node)).font(DS.small).foregroundStyle(isTaken ? DS.ink3 : DS.ink)
-                    .lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 6)
-                if isTaken { Text("已加入").font(DS.caption).foregroundStyle(DS.ink3) }
-            }
-            .padding(.horizontal, 12).frame(height: 32)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .animation(DS.spring, value: on)
     }
 }
 
@@ -169,38 +162,38 @@ struct ExitFinder: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("获取出口 IP").font(DS.heading)
-                Text(phase == .choosing ? L("选择节点，Sluice 会经每个节点实测它的出口 IP；看过结果再决定加入哪些")
-                     : L("勾选要加入“允许的出口”的 IP"))
-                    .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                Text(phase == .choosing ? L("选择节点实测出口 IP，确认后再加入") : L("勾选要加入的出口"))
+                    .font(DS.small).foregroundStyle(DS.ink2)
                 if phase == .choosing { shortcuts }
             }
-            .padding(16)
-            Divider()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 12)
             if phase == .choosing {
                 NodeChecklist(catalog: catalog, selected: $selected)
             } else {
                 resultList
             }
             Divider()
-            footer.padding(.horizontal, 16).padding(.vertical, 12)
+            footer.padding(.horizontal, 20).padding(.vertical, 12)
         }
-        .frame(width: 500, height: 560)
+        .frame(width: 460, height: 560)
+        .background(Backdrop())
     }
 
     private var shortcuts: some View {
         HStack(spacing: 8) {
             if !ownNodes.isEmpty {
-                Button { selected = Set(ownNodes) } label: { Label(L("本守护的出口节点（\(ownNodes.count)）"), systemImage: "point.3.connected.trianglepath.dotted") }
+                Button { selected = Set(ownNodes) } label: { Label(L("当前出口节点 \(ownNodes.count)"), systemImage: "point.3.connected.trianglepath.dotted") }
                     .tintedButton()
             }
             if let domain {
                 Button {
                     Task {
-                        guard let api = core.api, let route = try? await api.route("\(domain):443") else { note = L("没有问到规则使用的节点"); return }
-                        if ["DIRECT", "REJECT"].contains(route.outbound) { note = L("规则让 \(domain) \(route.outbound == "DIRECT" ? "直连" : "被拒绝")，没有节点可测") }
-                        else { selected = [route.outbound]; note = L("规则让 \(domain) 走 \(subscriptionShortLabel(route.outbound))") }
+                        guard let api = core.api, let route = try? await api.route("\(domain):443") else { note = L("未取得规则节点"); return }
+                        if ["DIRECT", "REJECT"].contains(route.outbound) { note = L(route.outbound == "DIRECT" ? "规则为直连" : "规则为拒绝") }
+                        else { selected = [route.outbound]; note = subscriptionShortLabel(route.outbound) }
                     }
-                } label: { Label("规则当前使用的节点", systemImage: "arrow.triangle.branch") }
+                } label: { Label("规则所用节点", systemImage: "arrow.triangle.branch") }
                     .tintedButton()
             }
             if let note { Text(verbatim: note).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1) }
@@ -209,46 +202,51 @@ struct ExitFinder: View {
 
     private var resultList: some View {
         ScrollView {
-            VStack(spacing: 0) {
-                ForEach(results) { result in
-                    resultRow(result)
-                    Divider().opacity(0.4)
-                }
+            PickerSection(title: "检测结果") {
+                ForEach(results) { result in resultRow(result) }
             }
-            .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
-            .padding(16)
+            .padding(.horizontal, 20).padding(.bottom, 16)
         }
     }
 
     private func resultRow(_ result: Result) -> some View {
         let known = result.range.map(allowed.contains) ?? false
         let on = result.range.map(chosen.contains) ?? false
-        return HStack(spacing: 10) {
-            if result.running {
-                ProgressView().controlSize(.small).frame(width: 16)
-            } else if let range = result.range, !known {
-                Button { if on { chosen.remove(range) } else { chosen.insert(range) } } label: {
-                    Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? DS.accent : DS.ink3).font(.system(size: 14))
-                }.buttonStyle(.plain)
-            } else {
-                Image(systemName: result.ip == nil ? "exclamationmark.circle" : "checkmark.shield")
-                    .foregroundStyle(result.ip == nil ? DS.fail : DS.ok).font(.system(size: 13)).frame(width: 16)
+        let choosable = !result.running && result.range != nil && !known
+        return Button {
+            guard choosable, let range = result.range else { return }
+            if on { chosen.remove(range) } else { chosen.insert(range) }
+        } label: {
+            HStack(spacing: 12) {
+                Group {
+                    if result.running { ProgressView().controlSize(.small) }
+                    else if result.ip == nil { Image(systemName: "exclamationmark.circle").foregroundStyle(DS.fail) }
+                    else { Image(systemName: "circle.hexagongrid").foregroundStyle(DS.ink2) }
+                }
+                .font(.system(size: 13, weight: .medium)).frame(width: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: subscriptionNodeLabel(result.node)).font(DS.label).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                    if result.running {
+                        Text("检测中").font(DS.caption).foregroundStyle(DS.ink3)
+                    } else if let ip = result.ip {
+                        Text(verbatim: ip).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled)
+                    } else {
+                        Text(verbatim: result.error ?? L("未取得出口")).font(DS.caption).foregroundStyle(DS.fail).lineLimit(1).help(result.error ?? "")
+                    }
+                }
+                Spacer(minLength: 8)
+                if known {
+                    Text("已在列表").font(DS.caption).foregroundStyle(DS.ink3)
+                } else if choosable {
+                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 16)).foregroundStyle(on ? DS.accent : DS.ink3.opacity(0.7))
+                }
             }
-            Text(verbatim: subscriptionNodeLabel(result.node)).font(DS.small).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 8)
-            if result.running {
-                Text("检测中…").font(DS.caption).foregroundStyle(DS.ink3)
-            } else if let ip = result.ip {
-                Text(verbatim: ip).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
-                Text(known ? L("已在列表") : L("新")).font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(known ? DS.ink3 : DS.accent)
-                    .padding(.horizontal, 6).frame(height: 16).background((known ? DS.ink3 : DS.accent).opacity(0.12), in: Capsule())
-            } else {
-                Text(verbatim: result.error ?? L("没有取得出口")).font(DS.caption).foregroundStyle(DS.fail).lineLimit(1).truncationMode(.tail)
-                    .help(result.error ?? "")
-            }
+            .padding(.horizontal, 12).frame(minHeight: 46)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 12).frame(minHeight: 36)
+        .buttonStyle(.plain)
+        .animation(DS.spring, value: on)
     }
 
     @ViewBuilder private var footer: some View {
@@ -258,16 +256,16 @@ struct ExitFinder: View {
                 Text(selected.isEmpty ? L("未选择节点") : L("已选 \(selected.count) 个节点")).font(DS.caption).foregroundStyle(DS.ink3)
                 Spacer()
                 Button("取消") { done([]) }.glassButton().keyboardShortcut(.cancelAction)
-                Button(L("检测所选 \(selected.count) 个节点")) { Task { await measure() } }
+                Button(selected.isEmpty ? L("检测") : L("检测 \(selected.count) 个节点")) { Task { await measure() } }
                     .glassButton(prominent: true).keyboardShortcut(.defaultAction)
                     .disabled(selected.isEmpty || core.state != .running)
-                    .help(core.state == .running ? "" : L("Sluice 运行时才能实测"))
+                    .help(core.state == .running ? "" : L("Sluice 运行时可用"))
             case .measuring, .results:
                 let ok = results.filter { $0.ip != nil }.count, failed = results.filter { !$0.running && $0.ip == nil }.count
-                Text(L("\(ok) 个取得出口") + (failed > 0 ? L("，\(failed) 个失败") : "")).font(DS.caption).foregroundStyle(DS.ink3)
+                Text(L("\(ok) 个成功") + (failed > 0 ? " · " + L("\(failed) 个失败") : "")).font(DS.caption).foregroundStyle(DS.ink3)
                 Spacer()
                 Button("重新选择") { phase = .choosing }.glassButton().disabled(phase == .measuring)
-                Button(chosen.isEmpty ? L("完成") : L("加入 \(chosen.count) 个出口")) { done(Array(chosen).sorted()) }
+                Button(chosen.isEmpty ? L("完成") : L("加入 \(chosen.count) 个")) { done(Array(chosen).sorted()) }
                     .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(phase == .measuring)
             }
         }
@@ -315,33 +313,13 @@ struct RouteNodePicker: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("添加出口节点").font(DS.heading)
-                Text("加入整个策略组时，跟随组内成员和它当前选中的节点；也可以只挑几个节点")
-                    .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-                if !catalog.groups.isEmpty {
-                    FlowLayout(spacing: 6) {
-                        ForEach(catalog.groups) { group in
-                            let on = groupsPicked.contains(group.name) || taken.contains(group.name)
-                            Button {
-                                guard !taken.contains(group.name) else { return }
-                                if let i = groupsPicked.firstIndex(of: group.name) { groupsPicked.remove(at: i) } else { groupsPicked.append(group.name) }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: on ? "checkmark" : "square.stack.3d.up").font(.system(size: 10, weight: .semibold))
-                                    Text(verbatim: subscriptionNodeLabel(group.name)).lineLimit(1)
-                                }
-                            }
-                            .tintedButton()
-                            .opacity(taken.contains(group.name) ? 0.5 : 1)
-                            .help(L(GroupSection.kindLabel(group.type)) + " · " + L("\(group.nodes.count) 个节点"))
-                        }
-                    }
-                }
+                Text("整组加入时跟随组的成员和当前选择").font(DS.small).foregroundStyle(DS.ink2)
             }
-            .padding(16)
-            Divider()
-            NodeChecklist(catalog: catalog, selected: $selected, taken: taken)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 12)
+            NodeChecklist(catalog: catalog, selected: $selected, taken: taken, wholeGroups: $groupsPicked)
             Divider()
             HStack {
                 Spacer()
@@ -352,8 +330,9 @@ struct RouteNodePicker: View {
                 }
                 .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(count == 0)
             }
-            .padding(.horizontal, 16).padding(.vertical, 12)
+            .padding(.horizontal, 20).padding(.vertical, 12)
         }
-        .frame(width: 500, height: 580)
+        .frame(width: 460, height: 580)
+        .background(Backdrop())
     }
 }

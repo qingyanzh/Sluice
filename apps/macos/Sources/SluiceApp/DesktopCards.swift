@@ -349,7 +349,7 @@ struct GuardDesktopCard: View {
         VStack(alignment: .leading, spacing: size == .medium ? 8 : 14) {
             header(overall, settings: settings)
             if settings.entries.isEmpty {
-                Text("选择要守护的服务，指定它必须使用的出口 IP").font(DS.small).foregroundStyle(DS.ink2)
+                Text("选择服务并指定允许的出口 IP").font(DS.small).foregroundStyle(DS.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Button("添加守护") { AppWindows.showPane?(.egressGuard) }.glassButton(prominent: true)
@@ -627,7 +627,7 @@ struct AccountsDesktopCard: View {
                     Text("尚未启用账号管理").font(DS.heading)
                 }
             }
-            Text("在“扩展”中安装并启用 ChatGPT 或 Claude 账号管理后，这里显示当前账号和额度")
+            Text("在扩展中启用账号管理后显示")
                 .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button("打开扩展") { AppWindows.showPane?(.extensions) }.glassButton()

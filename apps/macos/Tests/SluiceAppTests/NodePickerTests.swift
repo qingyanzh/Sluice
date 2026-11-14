@@ -16,7 +16,7 @@ import XCTest
     AI = select, HK1, JP1, DIRECT
     Auto = url-test, HK1, HK2, JP1, url=http://www.gstatic.com/generate_204, interval=300
     [Egress Guard]
-    chatgpt = domains=chatgpt.com, mode=route, nodes=AI, expect-ip=203.0.113.0/28
+    chatgpt = domains=chatgpt.com, mode=route, nodes="HK1,JP1", expect-ip=203.0.113.0/28
     [Rule]
     PROCESS-BUNDLE,com.tencent.meeting,DIRECT
     FINAL,DIRECT
@@ -50,8 +50,9 @@ import XCTest
         let entry = core.guardSettings.entries[0]
         let screens: [(String, AnyView, NSSize)] = [
             ("guard-editor", AnyView(EgressGuardEditor(entry: entry, isNew: false, existing: ["chatgpt"], save: { _, _ in }, cancel: {})), NSSize(width: 600, height: 680)),
-            ("exit-finder", AnyView(ExitFinder(catalog: core.nodeCatalog, ownNodes: ["HK1", "JP1"], domain: "chatgpt.com", allowed: [], done: { _ in })), NSSize(width: 500, height: 560)),
-            ("route-node-picker", AnyView(RouteNodePicker(catalog: core.nodeCatalog, taken: ["AI"], done: { _ in })), NSSize(width: 500, height: 580)),
+            ("exit-finder", AnyView(ExitFinder(catalog: core.nodeCatalog, ownNodes: ["HK1", "JP1"], domain: "chatgpt.com", allowed: [], done: { _ in })), NSSize(width: 460, height: 560)),
+            ("route-node-picker", AnyView(RouteNodePicker(catalog: core.nodeCatalog, taken: ["AI"], done: { _ in })), NSSize(width: 460, height: 580)),
+            ("app-picker", AnyView(AppPicker(title: "选择要守护的应用", multiple: true, taken: ["com.apple.safari"], done: { _ in })), NSSize(width: 420, height: 540)),
         ]
         for (name, view, size) in screens {
             let hosting = NSHostingView(rootView: view.environmentObject(core).background(Backdrop()))

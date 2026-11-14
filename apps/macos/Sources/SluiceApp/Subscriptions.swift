@@ -266,7 +266,7 @@ private struct SubscriptionCard: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(error.headline).font(DS.smallStrong)
                         Text([error.hint.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "。.")) }, status?.nodeCount ?? 0 > 0 ? L("当前继续使用上次下载的节点") : nil]
-                            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: L("；")) + L("。"))
+                            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: L("；")))
                             .font(DS.small).foregroundStyle(DS.ink2)
                     }
                     Spacer()
