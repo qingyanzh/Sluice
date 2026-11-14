@@ -375,13 +375,12 @@ struct FadeScrollTop: ViewModifier {
     @State private var scrolled = false
     func body(content: Content) -> some View {
         if #available(macOS 15, *) {
+            // A gradient of the page colour laid over the top edge, not a mask: a mask would
+            // draw the whole page off screen first, and its text would lose its sharpness.
             content
-                .mask {
-                    VStack(spacing: 0) {
-                        LinearGradient(colors: [.black.opacity(scrolled ? 0 : 1), .black], startPoint: .top, endPoint: .bottom)
-                            .frame(height: height)
-                        Color.black
-                    }
+                .overlay(alignment: .top) {
+                    LinearGradient(colors: [DS.page, DS.page.opacity(0)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: height).opacity(scrolled ? 1 : 0).allowsHitTesting(false)
                 }
                 .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 4 } action: { _, now in
                     withAnimation(.easeOut(duration: 0.15)) { scrolled = now }
@@ -566,13 +565,15 @@ extension View {
 
     /// Scrolling content fades out under a sheet's fixed header and footer instead of being
     /// cut by a line.
-    func scrollEdgeFade(_ length: CGFloat = 14) -> some View {
-        mask {
+    /// Gradients of the surface colour over both edges, not a mask, so text stays sharp.
+    func scrollEdgeFade(_ length: CGFloat = 14, on surface: Color = DS.sheet) -> some View {
+        overlay {
             VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: length)
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: length)
+                LinearGradient(colors: [surface, surface.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: length)
+                Spacer(minLength: 0)
+                LinearGradient(colors: [surface.opacity(0), surface], startPoint: .top, endPoint: .bottom).frame(height: length)
             }
+            .allowsHitTesting(false)
         }
     }
 

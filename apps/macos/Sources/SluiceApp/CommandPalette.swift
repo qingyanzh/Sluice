@@ -219,10 +219,13 @@ struct CommandPalette: View {
                 .padding(.horizontal, 16).frame(height: 34)
             }
             .frame(width: 580)
-            .background(DS.surface, in: shape)
+            // Shadows come from the card's shape only, so the text inside stays sharp.
+            .background {
+                shape.fill(DS.surface)
+                    .shadow(color: .black.opacity(0.10), radius: 1.5, y: 1)
+                    .shadow(color: .black.opacity(0.14), radius: 22, y: 10)
+            }
             .overlay(shape.strokeBorder(Color.black.opacity(0.09), lineWidth: 0.75))
-            .shadow(color: .black.opacity(0.10), radius: 1.5, y: 1)
-            .shadow(color: .black.opacity(0.14), radius: 22, y: 10)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cardFrame = $0 }
             // Esc closes from anywhere, not only while the search field has focus.
             .background { Button("") { close() }.keyboardShortcut(.cancelAction).hidden().accessibilityHidden(true) }

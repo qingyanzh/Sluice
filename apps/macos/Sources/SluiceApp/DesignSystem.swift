@@ -76,8 +76,8 @@ enum DS {
     /// system's translucent label colour; ink2 is helper text; ink3 is the faintest text
     /// allowed (placeholders, hints).
     static let ink = dynamic(light: hex(0x1E222A), dark: hex(0xE6E8EC))
-    static let ink2 = dynamic(light: hex(0x565A63), dark: hex(0xA9ACB3))
-    static let ink3 = dynamic(light: hex(0x8C8F96), dark: hex(0x7E8188))
+    static let ink2 = dynamic(light: hex(0x4F535B), dark: hex(0xB2B5BC))
+    static let ink3 = dynamic(light: hex(0x7D8188), dark: hex(0x8D9198))
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
 
@@ -228,12 +228,17 @@ struct CardSurface: ViewModifier {
             }
             // The card stands out by light, not by colour: a crisp contact shadow under the
             // edge, a mid shadow that grounds it and a wide soft one that lifts it. All three
-            // are a neutral grey, so the page never takes a tint.
-            .shadow(color: .black.opacity(dark ? 0.40 : 0.06), radius: 0.6, y: 0.5)
-            .shadow(color: Color(red: 0.17, green: 0.17, blue: 0.17).opacity(dark ? 0.26 : 0.055),
-                    radius: 5, y: 2)
-            .shadow(color: Color(red: 0.17, green: 0.17, blue: 0.17).opacity(dark ? 0.30 : 0.06),
-                    radius: dark ? 22 : 20, y: dark ? 10 : 9)
+            // are a neutral grey, so the page never takes a tint. They are cast by a shape
+            // behind the card, never by the card's content: a shadow on the content would
+            // give every letter a faint offset copy and make text look soft.
+            .background {
+                shape.fill(DS.surface)
+                    .shadow(color: .black.opacity(dark ? 0.40 : 0.06), radius: 0.6, y: 0.5)
+                    .shadow(color: Color(red: 0.17, green: 0.17, blue: 0.17).opacity(dark ? 0.26 : 0.055),
+                            radius: 5, y: 2)
+                    .shadow(color: Color(red: 0.17, green: 0.17, blue: 0.17).opacity(dark ? 0.30 : 0.06),
+                            radius: dark ? 22 : 20, y: dark ? 10 : 9)
+            }
     }
 }
 

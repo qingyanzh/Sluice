@@ -124,7 +124,11 @@ controls may fade, while enabled supporting text should remain legible.
   and never a blue or violet cast: the page is lit by one broad, colourless warm light from
   the top (`Backdrop`).
 - Cards stand out by their edge, not by brightness: a faint top rim, a hairline and three
-  soft warm-neutral shadows (contact, grounding, wide lift); no white sheen. Keep the page-to-card
+  soft neutral shadows (contact, grounding, wide lift); no white sheen. A shadow is always
+  cast by a shape in the view's `background`, never added to a view that holds text: on
+  text it puts a faint offset copy under every glyph and the words look soft. For the same
+  reason scroll edges fade with a gradient of the surface colour laid over the edge
+  (`fadeScrollTop`, `scrollEdgeFade(on:)`), never with a mask over the content. Keep the page-to-card
   colour step small.
   The window toolbar draws no band of its own; the page colour runs up behind the title. Text is a soft
   ink, never pure black or white. Glass belongs on interactive controls.
@@ -288,7 +292,7 @@ right; notices never take a page row, they sit in the window toolbar beside the 
 and popovers sit on `DS.sheet`, one small step under the card colour, with
 `DS.sheetInset` margins for header, content and footer alike. The fixed header and footer
 stay one line each and are never cut off by a divider: the scroll area fades under them
-(`scrollEdgeFade()`). Content goes on `groupedCard()` (card colour, a hairline and a soft
+(`scrollEdgeFade()`, a gradient over the edge rather than a mask). Content goes on `groupedCard()` (card colour, a hairline and a soft
 shadow): cards stand out by edge and light, not by a large change of colour. A choice that
 opens settings of its own (the guard's 出口 list and its custom node group) shows the list on
 one card and the settings on a second card below it, as settings rows (label and grey hint on
