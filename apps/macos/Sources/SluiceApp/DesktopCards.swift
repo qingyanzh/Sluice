@@ -34,6 +34,8 @@ enum DesktopCardKind: String, CaseIterable, Identifiable {
     var enabledKey: String { "desktopCard.\(rawValue).enabled" }
     var sizeKey: String { "desktopCard.\(rawValue).size" }
     var originKey: String { "desktopCard.\(rawValue).origin" }
+    /// Above every window (true) or on the desktop, under them (false, the default).
+    var floatingKey: String { "desktopCard.\(rawValue).floating" }
     var title: String { self == .guardStatus ? "出口守护卡片" : "账号卡片" }
 }
 
@@ -71,8 +73,7 @@ final class DesktopCardPanel: NSPanel {
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 380, height: 200),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        setFloating(false)
         isOpaque = false
         backgroundColor = .clear
         // The card draws its own shadow inside the panel's transparent margin.
@@ -84,6 +85,13 @@ final class DesktopCardPanel: NSPanel {
     }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    /// On the desktop (under every window), or above every window, on every Space.
+    func setFloating(_ floating: Bool) {
+        level = floating ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        collectionBehavior = floating ? [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+                                      : [.canJoinAllSpaces, .stationary, .ignoresCycle]
+    }
+
     /// The card itself, without the shadow margin.
     var cardFrame: NSRect { frame.insetBy(dx: DesktopCardSize.margin, dy: DesktopCardSize.margin) }
 }
@@ -151,6 +159,7 @@ enum SystemWidgets {
     func apply() {
         guard let core else { return }
         for kind in DesktopCardKind.allCases {
+            panels[kind]?.setFloating(defaults.bool(forKey: kind.floatingKey))
             let on = Self.isEnabled(kind, defaults: defaults)
             if on, panels[kind] == nil { show(kind, core: core) }
             else if !on, let panel = panels.removeValue(forKey: kind) {
@@ -170,6 +179,7 @@ enum SystemWidgets {
 
     private func show(_ kind: DesktopCardKind, core: Core) {
         let panel = DesktopCardPanel()
+        panel.setFloating(defaults.bool(forKey: kind.floatingKey))
         let controller = NSHostingController(rootView: DesktopCardRoot(kind: kind).environmentObject(core))
         controller.sizingOptions = [.preferredContentSize]
         panel.contentViewController = controller
@@ -255,11 +265,14 @@ enum SystemWidgets {
 private struct DesktopCardRoot: View {
     let kind: DesktopCardKind
     @AppStorage private var size: DesktopCardSize
+    @AppStorage private var floating: Bool
     @AppStorage("appearance") private var appearance = Appearance.system
+    @State private var hovering = false
 
     init(kind: DesktopCardKind) {
         self.kind = kind
         _size = AppStorage(wrappedValue: .medium, kind.sizeKey)
+        _floating = AppStorage(wrappedValue: false, kind.floatingKey)
     }
 
     var body: some View {
@@ -275,12 +288,35 @@ private struct DesktopCardRoot: View {
         // Washes inside the card reach its edges and stop there.
         .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
         .glass()
+        // The pin: shown under the pointer, or always while the card floats above windows.
+        .overlay(alignment: .topTrailing) {
+            if hovering || floating {
+                Button { floating.toggle() } label: {
+                    Image(systemName: floating ? "pin.fill" : "pin")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(floating ? DS.accent : DS.ink2)
+                        .rotationEffect(.degrees(45))
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(DS.surface).overlay(Circle().fill(floating ? DS.accentWash : .clear)))
+                        .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+                        .overlay(Circle().strokeBorder(floating ? DS.accent.opacity(0.35) : DS.hairline, lineWidth: 0.75))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(L(floating ? "固定在窗口上方，点按放回桌面" : "放在桌面，点按固定到窗口上方"))
+                // On the card's corner, in the shadow margin, so it never covers the content.
+                .offset(x: 7, y: -7)
+                .transition(.opacity)
+            }
+        }
+        .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovering = inside } }
         // Room for the card's shadow inside the transparent panel.
         .padding(DesktopCardSize.margin)
         .contextMenu {
             Picker("大小", selection: $size) {
                 ForEach(DesktopCardSize.allCases, id: \.self) { Text(L($0.title)).tag($0) }
             }
+            Toggle("固定在窗口上方", isOn: $floating)
             Divider()
             Button(kind == .guardStatus ? "打开出口守护" : "打开账号管理") { AppWindows.showPane?(kind == .guardStatus ? .egressGuard : .extensions) }
             Button("隐藏此卡片") { DesktopCards.setEnabled(kind, false) }

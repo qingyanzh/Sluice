@@ -515,20 +515,19 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
         let features = submenu(in: menu, title: "功能")
-        features.addItem(Self.sectionTitle("快捷访问"))
+        // The pages people open most, then display and maintenance, divided by separators
+        // only: section titles sit indented and break the left edge of the menu.
+        add(to: features, "查看请求", symbol: "arrow.up.arrow.down.circle") { [showWindow] in showWindow(.requests) }
+        add(to: features, "出口守护", symbol: "lock.shield") { [showWindow] in showWindow(.egressGuard) }
+        add(to: features, "策略", symbol: "signpost.right") { [showWindow] in showWindow(.policy) }
+        add(to: features, "节点", symbol: "globe.asia.australia") { [showWindow] in showWindow(.nodes) }
+        add(to: features, "规则", symbol: "list.bullet.rectangle") { [showWindow] in showWindow(.rule) }
+        add(to: features, "日志", symbol: "doc.text") { [showWindow] in showWindow(.logs) }
         add(to: features, "查看事件", symbol: "bell") { [core, showWindow] in
             core.requestedEvents = true
             showWindow(nil)
         }
-        add(to: features, "查看请求", symbol: "arrow.up.arrow.down.circle") { [showWindow] in showWindow(.requests) }
-        add(to: features, "编辑策略组", symbol: "square.stack.3d.up") { [showWindow] in showWindow(.policy) }
-        add(to: features, "节点", symbol: "globe.asia.australia") { [showWindow] in showWindow(.nodes) }
-        add(to: features, "规则", symbol: "list.bullet.rectangle") { [showWindow] in showWindow(.rule) }
-        add(to: features, "日志", symbol: "doc.text") { [showWindow] in showWindow(.logs) }
-        add(to: features, "DNS 缓存", symbol: "network") { [showWindow] in showWindow(.dns) }
-        add(to: features, "编辑当前配置", symbol: "curlybraces.square") { [showWindow] in showWindow(.profile) }
         features.addItem(.separator())
-        features.addItem(Self.sectionTitle("显示设置"))
         let display = submenu(in: features, title: "菜单栏显示", symbol: "menubar.rectangle")
         for option in MenuBarDisplayMode.allCases {
             let rawValue = option.rawValue
@@ -544,7 +543,6 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
             refreshSettings()
         }
         features.addItem(.separator())
-        features.addItem(Self.sectionTitle("维护"))
         let diagnostics = DiagnosticsExporter.shared
         add(to: features, "导出诊断信息…", symbol: "stethoscope", enabled: !state.isExporting) { [core, showWindow] in
             if core.lastActionError?.hasPrefix("导出诊断信息失败：") == true { core.lastActionError = nil }

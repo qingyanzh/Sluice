@@ -151,14 +151,37 @@ struct EgressGuardPreset: Identifiable, Equatable {
     let id: String
     let title: String
     let apps: [String]
-    let domains: [String]
+    var domains: [String]
     /// Answers with the caller's address from the service's own edge when it has one.
     let probe: String?
     var ports: [Int] = []
+    var category: Category = .ai
+
+    /// Grouped for choosing: services strict about where you connect from, by kind.
+    enum Category: String, CaseIterable {
+        case ai, media, other
+        var title: String {
+            switch self {
+            case .ai: "AI 服务"
+            case .media: "流媒体与社交"
+            case .other: "通讯与邮件"
+            }
+        }
+    }
+
+    /// Built-in presets with the domains the online list added since (`GuardPresetFeed`).
+    static var all: [EgressGuardPreset] {
+        builtIn.map { preset in
+            var merged = preset
+            for domain in GuardPresetFeed.domains(for: preset.id) where !merged.domains.contains(domain) { merged.domains.append(domain) }
+            return merged
+        }
+    }
 
     /// Domains match by suffix in the core, for every app: a browser opening one of these
-    /// sites is guarded the same as the service's own app.
-    static let all: [EgressGuardPreset] = [
+    /// sites is guarded the same as the service's own app. Services that judge, limit or ban
+    /// by the address you connect from come first.
+    static let builtIn: [EgressGuardPreset] = [
         .init(id: "chatgpt", title: "ChatGPT", apps: ["com.openai.chat", "com.openai.codex", "com.openai.atlas"],
               domains: ["chatgpt.com", "chat.com", "openai.com", "oaistatic.com", "oaiusercontent.com", "sora.com",
                         "openai.org", "chatgpt.org", "oaiusercontent.net", "openaiapi-site.azureedge.net"],
@@ -188,13 +211,30 @@ struct EgressGuardPreset: Identifiable, Equatable {
               domains: ["midjourney.com"], probe: "https://www.midjourney.com/cdn-cgi/trace"),
         .init(id: "mistral", title: "Mistral", apps: [],
               domains: ["mistral.ai"], probe: nil),
+        .init(id: "tiktok", title: "TikTok", apps: [],
+              domains: ["tiktok.com", "tiktokv.com", "tiktokcdn.com", "tiktokcdn-us.com", "ttwstatic.com", "byteoversea.com",
+                        "ibytedtos.com", "ibyteimg.com", "muscdn.com", "musical.ly"], probe: nil, category: .media),
+        .init(id: "netflix", title: "Netflix", apps: [],
+              domains: ["netflix.com", "netflix.net", "nflxvideo.net", "nflximg.net", "nflximg.com", "nflxext.com", "nflxso.net", "fast.com"],
+              probe: nil, category: .media),
+        .init(id: "disney", title: "Disney+", apps: [],
+              domains: ["disneyplus.com", "disney-plus.net", "dssott.com", "bamgrid.com", "disneystreaming.com", "disneynow.com"],
+              probe: nil, category: .media),
+        .init(id: "spotify", title: "Spotify", apps: ["com.spotify.client"],
+              domains: ["spotify.com", "scdn.co", "spotifycdn.com", "spotify.design", "spotilocal.com"], probe: nil, category: .media),
+        .init(id: "x", title: "X", apps: [],
+              domains: ["x.com", "twitter.com", "twimg.com", "t.co", "twttr.com"], probe: nil, category: .media),
+        .init(id: "discord", title: "Discord", apps: ["com.hnc.discord"],
+              domains: ["discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com"],
+              probe: nil, category: .media),
+        .init(id: "telegram", title: "Telegram", apps: ["ru.keepcoder.telegram", "org.telegram.desktop"],
+              domains: ["telegram.org", "t.me", "telegram.me", "telesco.pe", "telegram-cdn.org", "tdesktop.com", "telegra.ph"], probe: nil,
+              category: .other),
         // Safari and Mail load web content in WebKit's shared network process: guarding it
         // covers tracking pixels, remote images and links in mail. IMAP and SMTP stay out.
         .init(id: "mail", title: "邮件与 Safari 网页内容",
               apps: ["com.apple.webkit.networking", "com.microsoft.outlook", "org.mozilla.thunderbird"], domains: [],
-              probe: nil, ports: [80, 443]),
-        .init(id: "telegram", title: "Telegram", apps: ["ru.keepcoder.telegram", "org.telegram.desktop"],
-              domains: ["telegram.org", "t.me", "telegram.me", "telesco.pe", "telegram-cdn.org", "tdesktop.com", "telegra.ph"], probe: nil),
+              probe: nil, ports: [80, 443], category: .other),
     ]
 
     /// Recommended domains the entry does not cover yet (for a guard made from an older preset).

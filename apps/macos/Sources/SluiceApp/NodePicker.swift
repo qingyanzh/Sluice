@@ -65,16 +65,18 @@ struct NodeChecklist: View {
     var taken: Set<String> = []
     /// Whole groups chosen as one item (the guard's exit nodes), when offered.
     var wholeGroups: Binding<[String]>? = nil
+    /// The search prompt, which also names the window.
+    var prompt = "搜索节点或策略组"
     @State private var query = ""
 
     var body: some View {
         VStack(spacing: 0) {
-            SearchField(prompt: L("搜索节点或策略组"), text: $query, width: nil)
-                .padding(.horizontal, 20).padding(.bottom, 12)
+            SearchField(prompt: L(prompt), text: $query, width: nil)
+                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18, pinnedViews: []) {
                     if let wholeGroups, !catalog.groups.filter({ matches($0.name) }).isEmpty {
-                        PickerSection(title: "整组") {
+                        PickerSection(title: "整组加入 · 跟随组的成员和当前选择") {
                             ForEach(catalog.groups.filter { matches($0.name) }) { group in
                                 let isTaken = taken.contains(group.name)
                                 PickerRow(title: subscriptionNodeLabel(group.name),
@@ -100,8 +102,9 @@ struct NodeChecklist: View {
                         Text("配置里还没有节点").font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity).padding(.vertical, 30)
                     }
                 }
-                .padding(.horizontal, 20).padding(.bottom, 16)
+                .padding(.horizontal, 16).padding(.bottom, 12)
             }
+            .scrollIndicators(.hidden)
         }
     }
 
@@ -160,23 +163,16 @@ struct ExitFinder: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("获取出口 IP").font(DS.heading)
-                Text(phase == .choosing ? L("选择节点实测出口 IP，确认后再加入") : L("勾选要加入的出口"))
-                    .font(DS.small).foregroundStyle(DS.ink2)
-                if phase == .choosing { shortcuts }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 12)
             if phase == .choosing {
-                NodeChecklist(catalog: catalog, selected: $selected)
+                shortcuts.padding(.horizontal, 16).padding(.top, 14)
+                NodeChecklist(catalog: catalog, selected: $selected, prompt: "搜索要测出口的节点")
             } else {
-                resultList
+                resultList.padding(.top, 14)
             }
             Divider()
-            footer.padding(.horizontal, 20).padding(.vertical, 12)
+            footer.padding(.horizontal, 16).padding(.vertical, 10)
         }
-        .frame(width: 460, height: 560)
+        .frame(width: 460, height: 580)
         .background(Backdrop())
     }
 
@@ -202,11 +198,12 @@ struct ExitFinder: View {
 
     private var resultList: some View {
         ScrollView {
-            PickerSection(title: "检测结果") {
+            PickerSection(title: "检测结果 · 勾选要加入的出口") {
                 ForEach(results) { result in resultRow(result) }
             }
-            .padding(.horizontal, 20).padding(.bottom, 16)
+            .padding(.horizontal, 16).padding(.bottom, 12)
         }
+        .scrollIndicators(.hidden)
     }
 
     private func resultRow(_ result: Result) -> some View {
@@ -313,13 +310,7 @@ struct RouteNodePicker: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("添加出口节点").font(DS.heading)
-                Text("整组加入时跟随组的成员和当前选择").font(DS.small).foregroundStyle(DS.ink2)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 12)
-            NodeChecklist(catalog: catalog, selected: $selected, taken: taken, wholeGroups: $groupsPicked)
+            NodeChecklist(catalog: catalog, selected: $selected, taken: taken, wholeGroups: $groupsPicked, prompt: "搜索要加入的节点或策略组")
             Divider()
             HStack {
                 Spacer()
@@ -330,7 +321,7 @@ struct RouteNodePicker: View {
                 }
                 .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(count == 0)
             }
-            .padding(.horizontal, 20).padding(.vertical, 12)
+            .padding(.horizontal, 16).padding(.vertical, 10)
         }
         .frame(width: 460, height: 580)
         .background(Backdrop())

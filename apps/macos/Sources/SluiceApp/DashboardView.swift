@@ -110,6 +110,7 @@ private struct DashboardRequestsView: View {
                     .adaptiveAction("MITM", help: "HTTPS 解密与 HTTP 抓包的设置")
                     .popover(isPresented: $mitmShown, arrowEdge: .bottom) {
                         MitmPopover(suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environmentObject(core)
+                            .scrollIndicators(.hidden)
                     }
                 Button { core.reload() } label: { Label("重载配置", systemImage: "arrow.triangle.2.circlepath") }
                     .adaptiveAction("重载配置", help: "重新读取配置并应用到正在运行的内核").disabled(core.state != .running || core.reloading)
@@ -231,10 +232,10 @@ private struct DashboardRequestsView: View {
             TableColumn("ID", value: \.number) { row in
                 HStack(spacing: 6) {
                     RequestStatusDot(row: row)
-                    Text("\(row.number)").monospacedDigit().foregroundStyle(DS.ink2)
+                    Text("\(row.number)").monospacedDigit().cellForeground(DS.ink2, soft: true)
                 }
             }.width(min: 50, ideal: 56)
-            TableColumn("时间", value: \.startMs) { Text($0.time).monospacedDigit().foregroundStyle(DS.ink2) }.width(min: 64, ideal: 68)
+            TableColumn("时间", value: \.startMs) { Text($0.time).monospacedDigit().cellForeground(DS.ink2, soft: true) }.width(min: 64, ideal: 68)
             TableColumn("客户端", value: \.application) { ClientCell(process: $0.process) }.width(min: 92, ideal: 108)
             TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).help($0.displayURL) }.width(min: 150, ideal: 180)
             TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue).help($0.rule) }.width(min: 110, ideal: 160)

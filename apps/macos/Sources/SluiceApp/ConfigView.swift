@@ -112,7 +112,7 @@ struct ConfigView: View {
                     .popover(isPresented: $managingProfiles) {
                         ConfigProfileList(busy: draft.busy, switchProfile: { managingProfiles = false; requestSwitch($0) },
                                           edit: { managingProfiles = false; profileEdit = $0 }, delete: { pendingDelete = $0 })
-                            .frame(width: 280, height: 420).padding(12)
+                            .frame(width: 280, height: 420).padding(12).scrollIndicators(.hidden)
                     }
                 }
                 HStack(alignment: .top, spacing: DS.gap) {

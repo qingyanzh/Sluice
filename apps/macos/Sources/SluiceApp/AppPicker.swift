@@ -66,7 +66,7 @@ struct PickerSection<Content: View>: View {
             VStack(spacing: 0) {
                 _VariadicView.Tree(PickerDividedRows()) { content }
             }
-            .glass(radius: DS.smallRadius)
+            .groupedCard()
         }
     }
 }
@@ -148,15 +148,15 @@ struct AppPicker: View {
         let runningIDs = Set(running.map(\.bundleID))
         let installedShown = installed.filter { !runningIDs.contains($0.bundleID) && $0.matches(query) }
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(L(title)).font(DS.heading)
-                SearchField(prompt: L("搜索应用"), text: $query, width: nil)
+            VStack(alignment: .leading, spacing: 0) {
+                // The title is the search prompt: one line of chrome, more room for the list.
+                SearchField(prompt: L(title), text: $query, width: nil)
                     .onSubmit {
                         // Return picks the first match when picking one app.
                         if !multiple, let first = (runningShown + installedShown).first(where: { !taken.contains($0.bundleID) }) { done([first]) }
                     }
             }
-            .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 14)
+            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if !runningShown.isEmpty { section("正在运行", runningShown) }
@@ -169,8 +169,9 @@ struct AppPicker: View {
                             .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 40)
                     }
                 }
-                .padding(.horizontal, 20).padding(.bottom, 16)
+                .padding(.horizontal, 16).padding(.bottom, 12)
             }
+            .scrollIndicators(.hidden)
             Divider()
             HStack(spacing: 10) {
                 Button {
@@ -184,9 +185,9 @@ struct AppPicker: View {
                         .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(selected.isEmpty)
                 }
             }
-            .padding(.horizontal, 20).padding(.vertical, 12)
+            .padding(.horizontal, 16).padding(.vertical, 10)
         }
-        .frame(width: 420, height: 540)
+        .frame(width: 420, height: 560)
         .background(Backdrop())
         .task {
             running = GuardableApp.running()

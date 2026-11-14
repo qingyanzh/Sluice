@@ -140,13 +140,15 @@ struct Sidebar: View {
                         }
                     } header: {
                         if let title {
+                            // Groups sit close: a header is a quiet label, not a break.
                             Text(title).font(DS.smallStrong).foregroundStyle(DS.ink3)
-                                .padding(.leading, 10).padding(.top, 14).padding(.bottom, 2)
+                                .padding(.leading, 10).padding(.top, 2).padding(.bottom, 0)
                         }
                     }
                 }
             }
             .listStyle(.sidebar)
+            .environment(\.defaultMinListHeaderHeight, 0)
             .scrollContentBackground(.hidden)
             .scrollIndicators(.never)
             Button { openWindow(id: "dashboard") } label: {

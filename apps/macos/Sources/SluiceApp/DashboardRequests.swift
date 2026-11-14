@@ -102,10 +102,12 @@ extension RequestFacts {
 /// The protocol badge: neutral; the word itself tells TCP, UDP, HTTP and HTTPS apart.
 struct ProtocolBadge: View {
     let text: String
+    @Environment(\.backgroundProminence) private var prominence
     var body: some View {
+        let selected = prominence == .increased
         Text(text.uppercased()).font(.system(size: 10.5, weight: .semibold, design: .rounded))
-            .foregroundStyle(DS.ink2).padding(.horizontal, 6).frame(height: 18)
-            .background(DS.wellStrong.opacity(0.8), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .foregroundStyle(selected ? .white : DS.ink2).padding(.horizontal, 6).frame(height: 18)
+            .background(selected ? Color.white.opacity(0.18) : DS.wellStrong.opacity(0.8), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             .fixedSize()
     }
 }
@@ -114,9 +116,10 @@ struct ProtocolBadge: View {
 /// Finished is the common case, so it stays quiet and the exceptions stand out.
 struct RequestStatusDot: View {
     let row: DashboardRequest
+    @Environment(\.backgroundProminence) private var prominence
     var body: some View {
         let (tone, text): (Color, String) = row.outbound == "REJECT" ? (DS.fail, "已拒绝") : row.open ? (DS.ok, "进行中") : (DS.ink3.opacity(0.55), "已完成")
-        Circle().fill(tone).frame(width: 6, height: 6).help(L(text)).accessibilityLabel(L(text))
+        Circle().fill(prominence == .increased ? Color.white.opacity(row.open || row.outbound == "REJECT" ? 1 : 0.6) : tone).frame(width: 6, height: 6).help(L(text)).accessibilityLabel(L(text))
     }
 }
 
@@ -124,9 +127,11 @@ struct RequestStatusDot: View {
 /// column of them reads by host.
 struct URLText: View {
     let text: String
+    @Environment(\.backgroundProminence) private var prominence
     var body: some View {
         let parts = Self.split(text)
-        (Text(parts.0).foregroundStyle(DS.ink3) + Text(parts.1).foregroundStyle(DS.ink) + Text(parts.2).foregroundStyle(DS.ink3))
+        let quiet = OnSelection.soft(DS.ink3, prominence), main = OnSelection.ink(DS.ink, prominence)
+        (Text(parts.0).foregroundStyle(quiet) + Text(parts.1).foregroundStyle(main) + Text(parts.2).foregroundStyle(quiet))
             .lineLimit(1).truncationMode(.middle)
     }
 
@@ -146,7 +151,7 @@ struct URLText: View {
 /// A figure in a table: monospaced digits, secondary ink.
 struct FigureText: View {
     let text: String
-    var body: some View { Text(text).monospacedDigit().foregroundStyle(DS.ink2) }
+    var body: some View { Text(text).monospacedDigit().cellForeground(DS.ink2, soft: true) }
 }
 
 /// A rule as "TYPE value": the type in a small tag, the value as plain text.
@@ -156,7 +161,7 @@ struct RuleCell: View {
     var body: some View {
         HStack(spacing: 6) {
             RuleTypeTag(type: type, compact: true)
-            if !value.isEmpty { Text(value).lineLimit(1).truncationMode(.middle) }
+            if !value.isEmpty { Text(value).lineLimit(1).truncationMode(.middle).cellForeground(DS.ink) }
         }
     }
 }
@@ -164,10 +169,11 @@ struct RuleCell: View {
 /// An outbound in a table cell: a dot in its colour, then the short name.
 struct OutboundText: View {
     let name: String
+    @Environment(\.backgroundProminence) private var prominence
     var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(Semantic.outbound(name)).frame(width: 6, height: 6)
-            Text(subscriptionShortLabel(name)).lineLimit(1).truncationMode(.middle)
+            Circle().fill(OnSelection.ink(Semantic.outbound(name), prominence)).frame(width: 6, height: 6)
+            Text(subscriptionShortLabel(name)).lineLimit(1).truncationMode(.middle).cellForeground(DS.ink)
         }
     }
 }
@@ -178,7 +184,7 @@ struct ClientCell: View {
     var body: some View {
         HStack(spacing: 7) {
             Image(nsImage: AppNames.icon(process)).resizable().interpolation(.high).frame(width: 17, height: 17)
-            Text(verbatim: ApplicationRequestFilter.key(process)).lineLimit(1).truncationMode(.tail)
+            Text(verbatim: ApplicationRequestFilter.key(process)).lineLimit(1).truncationMode(.tail).cellForeground(DS.ink)
         }
         .help(AppNames.path(process) ?? AppNames.explanation(process) ?? process ?? "")
     }
