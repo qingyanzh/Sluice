@@ -20,6 +20,9 @@ struct NativeLogTable: NSViewRepresentable {
         table.autosaveName = "SluiceLogs.Columns.v2"
         table.autosaveTableColumns = true
         table.rowHeight = 28
+        // Plain style: the inset style redraws the rows beside a new selection in pieces,
+        // which left their text half drawn over itself on the transparent table.
+        table.style = .plain
         table.intercellSpacing = NSSize(width: 10, height: 0)
         table.backgroundColor = .clear
         table.allowsMultipleSelection = true
@@ -57,12 +60,10 @@ struct NativeLogTable: NSViewRepresentable {
         func numberOfRows(in tableView: NSTableView) -> Int { lines.count }
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard lines.indices.contains(row), let column = tableColumn else { return nil }
-            let cell = (tableView.makeView(withIdentifier: column.identifier, owner: nil) as? NSTableCellView) ?? makeCell(column.identifier)
+            let cell = (tableView.makeView(withIdentifier: column.identifier, owner: nil) as? LogCell) ?? makeCell(column.identifier)
             let line = lines[row]
             let level = LogLevel(line.level)
-            cell.wantsLayer = true
-            cell.layer?.cornerRadius = 6
-            cell.layer?.backgroundColor = nil
+            cell.pill = nil
             switch column.identifier.rawValue {
             case "time":
                 cell.textField?.attributedStringValue = NSAttributedString(string: line.time, attributes: [
@@ -75,7 +76,7 @@ struct NativeLogTable: NSViewRepresentable {
                     .font: NSFont.systemFont(ofSize: 11.5, weight: quiet ? .regular : .semibold),
                     .foregroundColor: NSColor(quiet ? DS.ink3 : level.color)])
                 cell.textField?.alignment = .center
-                cell.layer?.backgroundColor = quiet ? nil : NSColor(level.color).withAlphaComponent(0.12).cgColor
+                cell.pill = quiet ? nil : NSColor(level.color)
             default:
                 if let routing = RoutingLog(line.message) {
                     cell.textField?.attributedStringValue = routing.attributed()
@@ -95,11 +96,13 @@ struct NativeLogTable: NSViewRepresentable {
             view.severity = lines.indices.contains(row) ? LogSeverity(level: lines[row].level) : .normal
             return view
         }
-        private func makeCell(_ identifier: NSUserInterfaceItemIdentifier) -> NSTableCellView {
-            let cell = NSTableCellView()
+        private func makeCell(_ identifier: NSUserInterfaceItemIdentifier) -> LogCell {
+            let cell = LogCell()
             cell.identifier = identifier
             let field = NSTextField(labelWithString: "")
-            field.isSelectable = true
+            // Not selectable: a selectable label takes a field editor on click and redraws
+            // on its own. Rows copy through ⌘C and the menu; the tooltip shows the full line.
+            field.isSelectable = false
             field.usesSingleLineMode = true
             field.lineBreakMode = .byTruncatingTail
             field.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
@@ -176,8 +179,26 @@ enum LogSeverity {
         }
     }
 }
+/// A cell that draws its level pill itself, so no cell needs its own layer.
+final class LogCell: NSTableCellView {
+    var pill: NSColor? { didSet { if pill != oldValue { needsDisplay = true } } }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let pill else { return }
+        pill.withAlphaComponent(0.12).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 4), xRadius: 5, yRadius: 5).fill()
+    }
+}
+
 private final class LogRowView: NSTableRowView {
     var severity = LogSeverity.normal
+    /// A quiet selection like the rest of the app: a soft accent wash, never the strong
+    /// emphasized blue, so the coloured parts of a line (DIRECT, REJECT, rule dots) stay readable.
+    override var isEmphasized: Bool { get { false } set {} }
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        NSColor(DS.accent).withAlphaComponent(0.14).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 6, yRadius: 6).fill()
+    }
     override func drawBackground(in dirtyRect: NSRect) {
         super.drawBackground(in: dirtyRect)
         guard let tint = severity.tint else { return }

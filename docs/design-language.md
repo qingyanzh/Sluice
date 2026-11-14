@@ -157,6 +157,8 @@ controls may fade, while enabled supporting text should remain legible.
     common case stays quiet so the exceptions stand out.
   - Destinations (`URLText`): the host in ink, scheme, port and path in faint ink, so a
     column of them reads by host. Figures (sizes, durations, times) are secondary ink.
+  - Native tables that colour parts of a row (the log) select with a soft accent wash, not
+    the emphasized blue, so the coloured words stay readable.
   - Detail views group fields under quiet titles (routing, HTTP, traffic, source) with
     labels in a fixed column; section symbols are grey, not hued. Tabs are a neutral
     segmented control with the selected tab lifted on the surface colour.
