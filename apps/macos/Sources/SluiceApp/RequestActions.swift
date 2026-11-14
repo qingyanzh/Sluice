@@ -92,7 +92,7 @@ struct RequestFacts: Equatable {
 enum RequestRules {
     static func adding(type: String, value: String, policy: String, to text: String) throws -> String {
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard ["DOMAIN", "DOMAIN-SUFFIX", "PROCESS-NAME"].contains(type), !value.isEmpty,
+        guard ["DOMAIN", "DOMAIN-SUFFIX", "PROCESS-NAME", "PROCESS-BUNDLE"].contains(type), !value.isEmpty,
               !value.contains(where: { ",\r\n".contains($0) }), !policy.isEmpty, !policy.contains(where: { ",\r\n".contains($0) }) else {
             throw APIError(message: "无法用这个请求生成规则")
         }
@@ -108,7 +108,14 @@ enum RequestRules {
             rule.type = type; rule.value = value; rule.policy = policy
             document.prependRule(rule)
         }
-        return document.serialise()
+        return dropLegacyMarkers(document.serialise())
+    }
+
+    /// The marker comments of the former app routing page; its rules stay as ordinary rules.
+    static let legacyMarkers = ["# >>> Sluice 应用分流（由 Sluice 管理，在“应用分流”页修改）", "# <<< Sluice 应用分流"]
+    static func dropLegacyMarkers(_ text: String) -> String {
+        guard legacyMarkers.contains(where: text.contains) else { return text }
+        return text.components(separatedBy: "\n").filter { !legacyMarkers.contains($0.trimmingCharacters(in: .whitespaces)) }.joined(separator: "\n")
     }
 }
 
@@ -123,8 +130,6 @@ enum RequestIntent: Equatable {
     /// Adds the host (domain) or the process's app to an egress guard.
     case guardHost(String, guard: String)
     case guardApp(String, guard: String)
-    /// Sends every connection of the process's app to a policy (the app routing page).
-    case routeApp(String, policy: String)
 }
 
 /// An egress guard a request can be handed to.
@@ -210,16 +215,11 @@ enum RequestMenu {
             out.append(.submenu("新建规则：\(suffix) 及子域名", targets("DOMAIN-SUFFIX", suffix)))
             if facts.host.lowercased() != suffix { out.append(.submenu("新建规则：仅 \(facts.host)", targets("DOMAIN", facts.host.lowercased()))) }
         }
-        if let name = facts.processName {
+        // The whole app (helpers included) when its bundle is known; else the executable's name.
+        if let path = AppNames.path(facts.process), path.contains(".app/"), let bundle = GuardableApp.bundleID(forExecutable: path) {
+            out.append(.submenu("新建规则：应用 \(facts.applicationName)", targets("PROCESS-BUNDLE", bundle)))
+        } else if let name = facts.processName {
             out.append(.submenu("新建规则：应用 \(AppNames.display(name))", targets("PROCESS-NAME", name)))
-        }
-        // The whole app, helpers included, kept on the app routing page.
-        if let path = AppNames.path(facts.process), path.contains(".app/") {
-            let routes = [RequestMenuEntry.action("直连", enabled: enabled, .routeApp(path, policy: "DIRECT")),
-                          .action("拒绝", enabled: enabled, .routeApp(path, policy: "REJECT"))]
-                + (policies.isEmpty ? [] : [.separator])
-                + policies.map { RequestMenuEntry.action(subscriptionNodeLabel($0), enabled: enabled, .routeApp(path, policy: $0)) }
-            out.append(.submenu("应用分流：\(facts.applicationName)", routes))
         }
         return out
     }
@@ -272,7 +272,6 @@ extension Core {
         case .filterHost, .filterApplication: filter(intent)
         case .close(let id): closeConnection(id)
         case .guardHost, .guardApp: handToGuard(intent)
-        case .routeApp(let path, let policy): Task { await routeApp(executable: path, policy: policy) }
         case .decrypt(let host):
             Task {
                 if let error = await updateMitm({ $0.include(host); $0.enabled = true }) { lastActionError = L("没有加入解密列表：\(error)") }

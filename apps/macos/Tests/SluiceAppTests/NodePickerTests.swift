@@ -52,7 +52,6 @@ import XCTest
             ("guard-editor", AnyView(EgressGuardEditor(entry: entry, isNew: false, existing: ["chatgpt"], save: { _, _ in }, cancel: {})), NSSize(width: 600, height: 680)),
             ("exit-finder", AnyView(ExitFinder(catalog: core.nodeCatalog, ownNodes: ["HK1", "JP1"], domain: "chatgpt.com", allowed: [], done: { _ in })), NSSize(width: 500, height: 560)),
             ("route-node-picker", AnyView(RouteNodePicker(catalog: core.nodeCatalog, taken: ["AI"], done: { _ in })), NSSize(width: 500, height: 580)),
-            ("app-routing", AnyView(AppRoutingPage()), NSSize(width: 900, height: 520)),
         ]
         for (name, view, size) in screens {
             let hosting = NSHostingView(rootView: view.environmentObject(core).background(Backdrop()))

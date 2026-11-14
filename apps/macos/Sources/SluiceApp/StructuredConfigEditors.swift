@@ -285,6 +285,7 @@ struct RuleConfigSheet: View {
     let policies: [String]
     let apply: (StructuredConfig.Rule) -> String?
     @State private var error: String?
+    @State private var pickingApp = false
     var title: String { isNew ? "添加规则" : "编辑规则" }
 
     var body: some View {
@@ -295,6 +296,7 @@ struct RuleConfigSheet: View {
                     ForEach(choices(StructuredConfig.Rule.types, including: rule.type), id: \.self) { Text($0).tag($0) }
                 }
                 if !rule.isFinal { TextField("值", text: $rule.value) }
+                if rule.type.uppercased() == "PROCESS-BUNDLE" { appRow }
                 Picker("策略", selection: $rule.policy) {
                     ForEach(choices(policies, including: rule.policy), id: \.self) { Text($0).tag($0) }
                 }
@@ -320,6 +322,31 @@ struct RuleConfigSheet: View {
             }.glassButton()
         }.font(DS.label).padding(28).fittedSheet(width: 560)
         .onChange(of: rule) { error = nil }
+    }
+}
+
+extension RuleConfigSheet {
+    /// A whole app (helpers included) by bundle identifier: picked, not typed.
+    fileprivate var appRow: some View {
+        let url = rule.value.isEmpty ? nil : AppLookup.url(for: rule.value)
+        return LabeledContent("应用") {
+            HStack(spacing: 8) {
+                if let url {
+                    Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 20, height: 20)
+                    Text(verbatim: AppNames.appName(at: url)).font(DS.label)
+                } else {
+                    Text(rule.value.isEmpty ? "未选择" : "本机未安装").font(DS.small).foregroundStyle(DS.ink3)
+                }
+                Spacer()
+                Button("选择应用…") { pickingApp = true }
+                    .popover(isPresented: $pickingApp, arrowEdge: .bottom) {
+                        AppPicker(title: "选择应用") { apps in
+                            pickingApp = false
+                            if let app = apps.first { rule.value = app.bundleID }
+                        }
+                    }
+            }
+        }
     }
 }
 

@@ -124,9 +124,17 @@ struct RuleView: View {
                 RuleTypeTag(type: rule.type)
                     .frame(width: width * ruleColumns[1], alignment: .leading).clipped()
                 VStack(alignment: .leading, spacing: 2) {
+                    // A whole app reads as the app: its icon and name, the identifier as the tooltip.
+                    if rule.type.uppercased() == "PROCESS-BUNDLE", let url = AppLookup.url(for: rule.value) {
+                        HStack(spacing: 6) {
+                            Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 16, height: 16)
+                            Text(verbatim: AppNames.appName(at: url)).font(hit ? DS.labelStrong : DS.label).lineLimit(1)
+                        }.help(rule.value)
+                    } else {
                     Text(rule.value.ifEmpty("其余所有请求")).font((hit ? DS.labelStrong : DS.label))
                         .foregroundStyle(rule.value.isEmpty ? DS.ink2 : Color.primary)
                         .lineLimit(1).truncationMode(.middle).help(rule.value)
+                    }
                     if !rule.options.isEmpty { Text(rule.options).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1) }
                 }.frame(width: width * ruleColumns[2], alignment: .leading)
                 HStack(spacing: 4) {
