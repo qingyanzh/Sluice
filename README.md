@@ -101,6 +101,10 @@ and its layout stable, including when the settings page opens during background 
 
 Crash scanning ignores legacy core panic files that record only a closed stdout/stderr pipe. Panic uploads preserve the core version recorded in the file and summarize the actual panic reason.
 
+The macOS app collects routine status, warnings, errors, helper/authorization prompts and background update notices in the toolbar's Events popover. It shows severity, timestamps, expandable details, recovery actions and an unread count; up to 100 events are kept for the current run, with recent duplicates merged and a clear-all action. Only urgent network rollback or shutdown failures retain an automatic error sheet. User-requested confirmations, sign-in, update flows and macOS permission prompts remain interactive. Crash-report consent is requested through an event; nothing is uploaded until the user selects Send or has previously enabled automatic reports.
+
+Before enabling enhanced mode, the app checks the configured fake-IP TUN address against existing interfaces. A collision preserves the working core, configuration and network settings and offers Use System Proxy in Events. Release the other proxy's TUN before retrying enhanced mode; changing the subnet alone does not coordinate competing default routes.
+
 The macOS diagnostics export shows the saved file with a Finder shortcut and a dismiss button; dismissing the notice keeps the ZIP file.
 
 Automatic startup shares the manual takeover queue, so a later click replaces the pending mode. Control API requests retry once after a 401 only when the local credential has rotated; missing or rejected credentials show a recovery hint.
@@ -111,7 +115,7 @@ Only the application's root state instance enables startup process reconciliatio
 
 Profile switches use existing caches immediately and refresh expired resources in the background; restart validation uses `check --cached`. Probe failures remain in logs and per-node results without a modal popup, and profile switching invalidates obsolete group tests. Helper installation prompts stay deduplicated until installation and readiness checks finish. Profile switches and manual reloads allow up to 120 seconds for subscriptions and rule sets to load. Reloads and background refreshes retain the live configuration when a subscription fails without a usable cache; an explicitly empty subscription can still remove nodes. Feedback summaries and descriptions redact links and credentials before upload. Diagnostic bundles include the current and previous redacted Helper core logs. A Helper request timeout ends only that request and retains the connection that owns the core; unknown root-core exit codes are reported as unknown.
 
-Sleep and wake recovery stays quiet until the proxy recovers, including slow Wi-Fi/DHCP recovery and retry backoff. Background recovery failures remain in the log; explicit start and proxy actions still show actionable errors.
+Sleep and wake recovery stays quiet until the proxy recovers, including slow Wi-Fi/DHCP recovery and retry backoff. Background recovery failures and ordinary action errors stay in the Events popover, without opening the main window.
 
 The app waits for the control API to confirm startup before enabling the system proxy. After wake, it gives the network time to settle and retries silently if Enhanced Mode still has no default route.
 

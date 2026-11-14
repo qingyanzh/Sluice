@@ -1866,3 +1866,43 @@
 "重新读取磁盘上的本地配置列表" = "Reload the local profile list from disk";
 
 "重新读取配置并应用到正在运行的内核" = "Reload the configuration and apply it to the running core";
+
+"事件" = "Events";
+
+"查看事件" = "View Events";
+
+"查看状态、警告与错误" = "View status, warnings and errors";
+
+"状态、警告与错误" = "Status, warnings and errors";
+
+"全部清除" = "Clear All";
+
+"暂无事件" = "No events";
+
+"紧急" = "Urgent";
+
+"使用系统代理" = "Use System Proxy";
+
+"有新版本 %@ 可用" = "Version %@ is available";
+
+"更新检查失败" = "Update check failed";
+
+"更新已安装" = "Update installed";
+
+"网络设置尚未恢复" = "Network settings have not been restored";
+
+"请在系统设置的当前网络服务中检查代理和 DNS，恢复为接管前的设置；仍无法联网时，在日志中查看恢复失败的具体原因。" = "Check proxy and DNS settings for your current network service in System Settings and restore the settings used before takeover. If the connection still fails, check the log for the recovery error.";
+
+"增强模式内核已启动" = "Enhanced mode core started";
+
+"代理内核已启动" = "Proxy core started";
+
+"代理内核已停止" = "Proxy core stopped";
+
+"无法检查增强模式地址，请稍后重试" = "Unable to check the enhanced mode address. Please try again later.";
+
+"HTTP 代理服务已启动，监听于 %@" = "HTTP proxy started, listening on %@";
+
+"SOCKS5 代理服务已启动，监听于 %@" = "SOCKS5 proxy started, listening on %@";
+
+"系统路由和 DNS 已恢复" = "System routes and DNS restored";

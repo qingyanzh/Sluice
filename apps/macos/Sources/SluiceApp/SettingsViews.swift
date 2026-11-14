@@ -126,36 +126,6 @@ extension OverviewView {
 
 
 
-/// A new version found in the background, said once at the top of the window: glass pill,
-/// a button to see what's new, and a close button that hides it until the next version.
-struct UpdateAvailableBanner: View {
-    @ObservedObject private var updater = Updater.shared
-    @AppStorage("update.dismissedVersion") private var dismissed = ""
-    var body: some View {
-        if let version = updater.availableVersion, version != dismissed {
-            HStack(spacing: 9) {
-                Image(systemName: "sparkles").foregroundStyle(DS.accent)
-                    .symbolEffect(.bounce, value: version)
-                Text(updater.availableReady ? String(format: L("Sluice %@ 已下载，退出时自动安装"), version) : String(format: L("Sluice %@ 已发布"), version))
-                    .font(DS.smallStrong).foregroundStyle(DS.ink)
-                Button(updater.availableReady ? "立即安装" : "查看更新") { updater.showAvailable() }
-                    .glassButton(prominent: true).controlSize(.small)
-                Button { withAnimation(DS.spring) { dismissed = version } } label: {
-                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.ink3)
-                }
-                .buttonStyle(.plain).actionHelp("关闭提示", detail: "暂不提示这个版本")
-            }
-            .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 4)
-            .background(DS.accent.opacity(0.08), in: Capsule())
-            .overlay(Capsule().strokeBorder(DS.accent.opacity(0.25), lineWidth: 0.5))
-            .liquidGlass(in: Capsule())
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, DS.gutter).padding(.top, 8)
-            .transition(.move(edge: .top).combined(with: .opacity))
-        }
-    }
-}
-
 /// The groups of the settings page, in order, for the jump bar.
 enum SettingsSection: String, CaseIterable, Hashable {
     case account, network, service, general, appearance, entry, menuBar, diagnostics

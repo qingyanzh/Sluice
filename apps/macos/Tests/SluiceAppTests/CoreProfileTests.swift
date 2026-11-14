@@ -199,7 +199,7 @@ extension CoreProfileTests {
     }
 
     @MainActor
-    func testStartupValidationFailureShowsBannerAndAppLogWithoutLaunching() async {
+    func testStartupValidationFailureShowsEventAndAppLogWithoutLaunching() async {
         let core = makeCore()
         await core.startValidated { _, path in
             XCTAssertEqual(path, core.configPath)
@@ -211,10 +211,12 @@ extension CoreProfileTests {
         XCTAssertEqual(core.lastActionError, "启动失败：error: line 7: unknown policy Missing")
         XCTAssertEqual(core.logs.last?.level, "ERROR")
         XCTAssertEqual(core.logs.last?.message, core.lastActionError)
-        XCTAssertEqual(core.problemNotice?.error.headline, "配置第 7 行有误")
-        core.problemNotice = nil
+        XCTAssertNil(core.problemNotice)
+        XCTAssertEqual(core.events.items.first?.title, "配置第 7 行有误")
+        core.events.markRead()
         await core.startValidated { _, _ in "error: line 7: unknown policy Missing" }
-        XCTAssertNotNil(core.problemNotice, "An explicit validation retry must report its failure again")
+        XCTAssertNil(core.problemNotice)
+        XCTAssertEqual(core.events.unreadCount, 1, "An explicit validation retry must record its failure again")
     }
 
     @MainActor

@@ -21,6 +21,38 @@ final class TakeoverLifecycleTests: XCTestCase {
         XCTAssertFalse(core.takeoverBusy)
     }
 
+    @MainActor func testEnhancedAddressConflictPreservesConfigAndAvoidsNetworkChanges() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let config = root.appendingPathComponent("test.conf")
+        let text = "[General]\napi-listen = 127.0.0.1:6170\nhttp-listen = 127.0.0.1:6252\nenhanced-mode = false\n"
+        try text.write(to: config, atomically: true, encoding: .utf8)
+        defaults.set(config.path, forKey: "configPath")
+        let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"))
+        let conflict = "198.18.0.1 is already used by utun6, probably another proxy app's TUN"
+        let system = TakeoverSystem(prepare: { XCTFail("Must not ask for helper approval") },
+                                    set: { _, _, _ in XCTFail("Must not modify network settings") },
+                                    status: { _, _, _ in .init(isSluice: false) },
+                                    checkEnhanced: { checked in
+            XCTAssertEqual(checked, text)
+            throw APIError(message: conflict)
+        })
+        let error = await core.changeTakeover(to: .enhanced, system: system)
+        XCTAssertTrue(error?.contains(conflict) == true)
+        XCTAssertEqual(try String(contentsOf: config, encoding: .utf8), text)
+        XCTAssertEqual(core.state, .stopped)
+        XCTAssertFalse(core.takeoverBusy)
+        XCTAssertNil(core.problemNotice)
+        XCTAssertNil(defaults.object(forKey: Core.enhancedModeReturnKey))
+        let event = try XCTUnwrap(core.events.items.first)
+        XCTAssertEqual(event.title, "增强模式与其他代理的虚拟网卡冲突")
+        XCTAssertEqual(event.action?.title, "使用系统代理")
+    }
+
     private func freePort() throws -> Int {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
@@ -85,6 +117,21 @@ final class TakeoverLifecycleTests: XCTestCase {
             XCTAssertFalse(core.enhancedModeOn)
             if toggles.count == 1 {
                 let pid = try await APIClient(port: apiPort).status().pid
+                let originalConfig = core.readConfig()
+                let originalToggles = toggles
+                var conflictSystem = system
+                conflictSystem.checkEnhanced = { _ in
+                    throw APIError(message: "198.18.0.1 is already used by utun6, probably another proxy app's TUN")
+                }
+                let conflictError = await core.changeTakeover(to: .enhanced, system: conflictSystem)
+                XCTAssertNotNil(conflictError)
+                XCTAssertEqual(core.state, .running)
+                let preservedPID = try await APIClient(port: apiPort).status().pid
+                XCTAssertEqual(preservedPID, pid, "A TUN conflict must not stop the working ordinary core")
+                XCTAssertEqual(core.readConfig(), originalConfig)
+                XCTAssertEqual(toggles, originalToggles)
+                XCTAssertTrue(core.systemProxyOn)
+
                 // A second model points at the same live API, as profile/UI tests
                 // do while the user runs Sluice. It must not reconcile that process.
                 let preview = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("preview-profiles"))

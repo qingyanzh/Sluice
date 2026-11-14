@@ -276,10 +276,6 @@ struct MainView: View {
                 }
         } detail: {
             VStack(spacing: 0) {
-                if let err = core.lastActionError {
-                    ErrorBanner(message: err) { core.lastActionError = nil }
-                }
-                UpdateAvailableBanner()
                 if let other = core.otherSystemProxy, !core.displayedSystemProxyOn {
                     HStack(spacing: 7) {
                         Image(systemName: "exclamationmark.circle.fill").foregroundStyle(DS.warn)
@@ -340,9 +336,11 @@ struct MainView: View {
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
             .clipped()
             .background(Backdrop().ignoresSafeArea())
-            // The window toolbar holds only System Proxy and Enhanced Mode, in their own pill
-            // style; no system title, and no extra shared toolbar capsule around them.
+            // Events stay available beside the independent takeover controls.
             .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    AppEventsButton(events: core.events, handlesRequests: true)
+                }
                 if #available(macOS 26, *) {
                     // Pushed to the trailing edge, where they sat before.
                     ToolbarSpacer(.flexible)

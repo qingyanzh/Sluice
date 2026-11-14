@@ -11,6 +11,11 @@ struct FriendlyError: Equatable {
     static func explain(_ raw: String) -> FriendlyError {
         let lines = raw.split(separator: "\n", maxSplits: 1).map(String.init)
         let first = lines.first ?? raw
+        if raw.contains("恢复原网络设置失败") || raw.contains("恢复未完成") {
+            return FriendlyError(headline: "网络设置尚未恢复",
+                                 hint: "请在系统设置的当前网络服务中检查代理和 DNS，恢复为接管前的设置；仍无法联网时，在日志中查看恢复失败的具体原因。",
+                                 detail: raw)
+        }
         // Match the whole error before accepting an app-written prefix. A reason
         // often follows “启动失败：” on the same line, rather than a new line.
         if let line = Core.errorLine(in: raw) {

@@ -417,7 +417,6 @@ private final class Once: @unchecked Sendable {
 /// it, then retries what the user asked for.
 @MainActor
 enum HelperPrompt {
-    private static var presenting = false
     private static var installing = false
 
     /// The helper's state when it would stop a takeover; nil when it's ready.
@@ -436,35 +435,39 @@ enum HelperPrompt {
     }
 
     static func ask(_ state: HelperStatus, detail: String? = nil, retry: @escaping @MainActor () -> Void) {
-        // One dialog at a time: repeated failures while it's open just wait for it.
-        guard !presenting, !installing else { return }
-        presenting = true
-        defer { presenting = false }
-        let alert = NSAlert()
-        alert.icon = NSApp.applicationIconImage
+        guard !installing else { return }
+        let title: String
+        let hint: String
+        let action: String
         switch state {
         case .needsApproval:
-            alert.messageText = L("请允许 Sluice 在后台运行")
-            alert.informativeText = L("在「系统设置 › 通用 › 登录项与扩展」中打开 Sluice 的开关，然后回到 Sluice 再试一次。")
-            alert.addButton(withTitle: L("打开系统设置"))
+            title = L("请允许 Sluice 在后台运行")
+            hint = L("在「系统设置 › 通用 › 登录项与扩展」中打开 Sluice 的开关，然后回到 Sluice 再试一次。")
+            action = L("打开系统设置")
         case .needsUpdate:
-            alert.messageText = L("代理辅助程序需要更新")
-            alert.informativeText = L("本次更新需要重新授权一次辅助程序，之后切换代理不再需要输入密码。")
-            alert.addButton(withTitle: L("更新"))
-        case .failed(let message):
-            alert.messageText = L("代理辅助程序需要修复")
-            alert.informativeText = L("辅助程序已安装，但现在无法响应，常见原因是更新 Sluice 后旧的辅助程序仍在运行。点「修复」重新安装，macOS 会请求一次管理员授权。")
-                + "\n\n" + (detail ?? message)
-            alert.addButton(withTitle: L("修复"))
+            title = L("代理辅助程序需要更新")
+            hint = L("本次更新需要重新授权一次辅助程序，之后切换代理不再需要输入密码。")
+            action = L("更新")
+        case .failed:
+            title = L("代理辅助程序需要修复")
+            hint = L("辅助程序已安装，但现在无法响应，常见原因是更新 Sluice 后旧的辅助程序仍在运行。点「修复」重新安装，macOS 会请求一次管理员授权。")
+            action = L("修复")
         default:
-            alert.messageText = L("需要安装代理辅助程序")
-            alert.informativeText = L("系统代理和增强模式通过辅助程序切换网络设置。安装时 macOS 会请求一次管理员授权，之后切换不再需要输入密码。")
-            alert.addButton(withTitle: L("安装"))
+            title = L("需要安装代理辅助程序")
+            hint = L("系统代理和增强模式通过辅助程序切换网络设置。安装时 macOS 会请求一次管理员授权，之后切换不再需要输入密码。")
+            action = L("安装")
         }
-        alert.addButton(withTitle: L("取消"))
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        if state == .needsApproval { SMAppService.openSystemSettingsLoginItems(); return }
+        let failureDetail: String?
+        if case .failed(let message) = state { failureDetail = detail ?? message } else { failureDetail = detail }
+        AppEvents.shared.post(.warning, title: title, hint: hint, detail: failureDetail,
+                              action: .init(title: action) {
+            guard !installing else { return }
+            if state == .needsApproval { SMAppService.openSystemSettingsLoginItems(); return }
+            install(state, retry: retry)
+        }, key: "helper.readiness")
+    }
+
+    private static func install(_ state: HelperStatus, retry: @escaping @MainActor () -> Void) {
         installing = true
         Task { @MainActor in
             defer { installing = false }
@@ -480,16 +483,8 @@ enum HelperPrompt {
                 retry()
             } catch {
                 if blockingState() == .needsApproval { installing = false; ask(.needsApproval, retry: retry); return }
-                let failure = NSAlert()
-                failure.messageText = L("辅助程序未能安装")
-                failure.informativeText = error.localizedDescription + "\n\n" + L("请检查网络后重试，或在「设置 › 代理辅助程序」中手动修复。")
-                failure.addButton(withTitle: L("重试"))
-                failure.addButton(withTitle: L("取消"))
-                NSApp.activate(ignoringOtherApps: true)
-                if failure.runModal() == .alertFirstButtonReturn {
-                    installing = false
-                    Task { @MainActor in ask(state, detail: error.localizedDescription, retry: retry) }
-                }
+                installing = false
+                ask(.failed(error.localizedDescription), detail: error.localizedDescription, retry: retry)
             }
         }
     }
@@ -520,7 +515,7 @@ struct HelperUnavailable: LocalizedError {
 
 extension HelperPrompt {
     /// Shows the fix for a helper failure and returns true; false for any other error.
-    /// The dialog appears after the current transaction has unwound.
+    /// The event appears after the current transaction has unwound.
     @discardableResult
     static func handle(_ error: Error, retry: @escaping @MainActor () -> Void) -> Bool {
         guard let failure = HelperUnavailable.wrap(error) as? HelperUnavailable else { return false }

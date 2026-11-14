@@ -20,6 +20,13 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
 
     @Published private(set) var phase: Phase = .checking
     private var window: NSWindow?
+    private let events: AppEvents
+    var isPresenting: Bool { window != nil }
+
+    init(events: AppEvents? = nil) {
+        self.events = events ?? .shared
+        super.init()
+    }
     private var choice: ((SPUUserUpdateChoice) -> Void)?
     private var cancel: (() -> Void)?
     private var acknowledge: (() -> Void)?
@@ -32,7 +39,8 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
     /// Shows an update found in the background; false when none is waiting.
     @discardableResult
     func presentPending() -> Bool {
-        guard choice != nil, case .found = phase else { return false }
+        guard choice != nil else { return false }
+        switch phase { case .found, .ready: break; default: return false }
         present(phase)
         return true
     }
@@ -73,10 +81,11 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
             let found = Phase.found(version: version, notes: notes, size: length > 0 ? ByteCountFormatter.string(fromByteCount: Int64(length), countStyle: .file) : nil)
             Updater.shared.availableVersion = version
             Updater.shared.availableReady = downloaded
-            if background && window == nil && !Self.shouldAnnounce(version) {
-                // Already announced once: say so inside the app (banner, menu, Settings) and
-                // wait, rather than putting a window in front of whatever the person is doing.
+            if background && window == nil {
                 phase = found
+                events.post(.info, title: String(format: L("有新版本 %@ 可用"), version), detail: notes,
+                                      action: .init(title: L("查看更新")) { [weak self] in _ = self?.presentPending() },
+                                      key: "update.available")
             } else {
                 present(found)
             }
@@ -95,16 +104,25 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
     nonisolated func showUpdateReleaseNotesFailedToDownloadWithError(_ error: any Error) {}
 
     nonisolated func showUpdateNotFoundWithError(_ error: any Error, acknowledgement: @escaping () -> Void) {
-        MainActor.assumeIsolated { acknowledge = acknowledgement; present(.upToDate) }
+        MainActor.assumeIsolated {
+            if window == nil { phase = .upToDate; acknowledgement() }
+            else { acknowledge = acknowledgement; present(.upToDate) }
+        }
     }
 
     nonisolated func showUpdaterError(_ error: any Error, acknowledgement: @escaping () -> Void) {
         let message = (error as NSError).localizedDescription
-        MainActor.assumeIsolated { acknowledge = acknowledgement; present(.failed(message)) }
+        MainActor.assumeIsolated {
+            if window == nil {
+                phase = .failed(message)
+                events.post(.warning, title: L("更新检查失败"), detail: message, key: "update.error")
+                acknowledgement()
+            } else { acknowledge = acknowledgement; present(.failed(message)) }
+        }
     }
 
     nonisolated func showDownloadInitiated(cancellation: @escaping () -> Void) {
-        MainActor.assumeIsolated { cancel = cancellation; expected = 0; received = 0; present(.downloading(nil)) }
+        MainActor.assumeIsolated { cancel = cancellation; expected = 0; received = 0; phase = .downloading(nil) }
     }
 
     nonisolated func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) {
@@ -127,7 +145,15 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
     }
 
     nonisolated func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        MainActor.assumeIsolated { choice = reply; present(.ready) }
+        MainActor.assumeIsolated {
+            choice = reply
+            if window == nil {
+                phase = .ready
+                events.post(.info, title: L("更新已准备好"),
+                                      action: .init(title: L("查看更新")) { [weak self] in _ = self?.presentPending() },
+                                      key: "update.available")
+            } else { present(.ready) }
+        }
     }
 
     nonisolated func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {
@@ -135,7 +161,14 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
     }
 
     nonisolated func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
-        MainActor.assumeIsolated { Updater.shared.availableVersion = nil; acknowledge = acknowledgement; present(.installed) }
+        MainActor.assumeIsolated {
+            Updater.shared.availableVersion = nil
+            if window == nil {
+                phase = .installed
+                events.post(.info, title: L("更新已安装"), key: "update.installed")
+                acknowledgement()
+            } else { acknowledge = acknowledgement; present(.installed) }
+        }
     }
 
     nonisolated func showUpdateInFocus() {
@@ -176,14 +209,6 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
         window?.delegate = nil
         window?.close()
         window = nil
-    }
-
-    static let announcedKey = "update.announcedVersion"
-    /// A version found in the background gets its window once; later checks only keep the banner.
-    static func shouldAnnounce(_ version: String, defaults: UserDefaults = .standard) -> Bool {
-        guard defaults.string(forKey: announcedKey) != version else { return false }
-        defaults.set(version, forKey: announcedKey)
-        return true
     }
 
     /// Release notes are HTML in the appcast; show them as plain paragraphs.
