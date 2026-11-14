@@ -34,7 +34,7 @@ struct LogsView: View {
         VStack(spacing: 0) {
             PaneHeader(title: "日志", subtitle: problems == 0 ? "内核输出 · 没有警告" : "内核输出 · \(problems) 条警告或错误", compact: compact) {
                 GlassSegmented(options: [(Kind.all, "全部", nil), (.routing, "路由", nil), (.system, "系统", nil),
-                                         (.problems, problems > 0 ? "问题 \(problems)" : "问题", nil)], selection: $kind)
+                                         (.problems, "问题", nil)], selection: $kind)
                     .frame(width: 216)
                 SearchField(prompt: "搜索", text: $filter)
                 Toggle(isOn: $follow) { Label("跟随最新", systemImage: "arrow.down.to.line") }.toggleStyle(.button)

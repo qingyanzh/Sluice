@@ -94,7 +94,7 @@ final class RulesLogsPageTests: XCTestCase {
         XCTAssertTrue(coordinator.selectedText(clicked: false).contains("latest\ncomplete message"))
         let level = try XCTUnwrap(coordinator.tableView(tableView, viewFor: tableView.tableColumns[1], row: 1999) as? NSTableCellView)
         let message = try XCTUnwrap(coordinator.tableView(tableView, viewFor: tableView.tableColumns[2], row: 1999) as? NSTableCellView)
-        XCTAssertNotNil(level.layer?.backgroundColor, "Warnings are marked even in the unfiltered table")
+        XCTAssertNotNil((level as? LogCell)?.pill, "Warnings are marked even in the unfiltered table")
         XCTAssertEqual(message.textField?.textColor, NSColor.labelColor, "Long message text stays neutral")
         coordinator.update(lines: [], follow: true)
         XCTAssertEqual(tableView.numberOfRows, 0)
