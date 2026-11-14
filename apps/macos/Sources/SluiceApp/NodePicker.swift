@@ -104,7 +104,6 @@ struct NodeChecklist: View {
                 }
                 .padding(.horizontal, 20).padding(.vertical, 12)
             }
-            .scrollEdgeFade()
         }
     }
 
@@ -172,8 +171,8 @@ struct ExitFinder: View {
             footer.padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 14)
         }
         .frame(width: 460, height: 580)
-        .background(DS.sheet)
-        .background(DS.sheet)
+        .background(DS.sheet).sharpScrollEdges()
+        .background(DS.sheet).sharpScrollEdges()
     }
 
     private var shortcuts: some View {
@@ -203,7 +202,6 @@ struct ExitFinder: View {
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
         }
-        .scrollEdgeFade()
     }
 
     private func resultRow(_ result: Result) -> some View {
@@ -323,6 +321,6 @@ struct RouteNodePicker: View {
             .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 14)
         }
         .frame(width: 460, height: 580)
-        .background(DS.sheet)
+        .background(DS.sheet).sharpScrollEdges()
     }
 }

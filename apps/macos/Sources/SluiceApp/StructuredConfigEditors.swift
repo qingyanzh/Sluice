@@ -333,11 +333,10 @@ struct RuleConfigSheet: View {
                 ScrollView {
                     form.padding(.horizontal, DS.sheetInset).padding(.vertical, 14)
                 }
-                .scrollEdgeFade()
             }
             footer.padding(.horizontal, DS.sheetInset).padding(.top, 6).padding(.bottom, 16)
         }
-        .frame(width: 860, height: 640)
+        .frame(width: 860, height: 640).sharpScrollEdges()
         .background(DS.sheet)
         .onAppear {
             if let alias = RuleKind.aliases[rule.type.uppercased()] { rule.type = alias }
@@ -368,7 +367,6 @@ struct RuleConfigSheet: View {
                 }
                 .padding(.leading, DS.sheetInset - 10).padding(.trailing, 8).padding(.vertical, 6)
             }
-            .scrollEdgeFade()
         }
     }
 

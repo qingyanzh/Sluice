@@ -57,7 +57,17 @@ final class PageSnapshotTests: XCTestCase {
         ]
         var geo = StructuredConfig.Rule(); geo.type = "GEOIP"; geo.value = "CN"; geo.policy = "DIRECT"; geo.options = "no-resolve"
         var both = StructuredConfig.Rule(); both.type = "AND"; both.value = "((DOMAIN-SUFFIX,example.com),(DST-PORT,443))"; both.policy = "Proxy"
+        let reset = Date().addingTimeInterval(7_000)
+        let q = { (a: Double, b: Double) in [SavedAccountQuota(title: "五小时额度", remaining: a, resetsAt: reset, windowMinutes: 300),
+                                           SavedAccountQuota(title: "周额度", remaining: b, resetsAt: reset, windowMinutes: 10_080)] }
+        let list = AccountSummary(tool: .chatGPT, name: "ChatGPT", account: "aurora@example.com", detail: "Plus", quotas: q(93, 26),
+                                  status: nil, busy: false, switchTitle: "切换",
+                                  choices: [.init(id: "a", label: "aurora@example.com", enabled: false, plan: "plus", quotas: q(93, 26), current: true),
+                                            .init(id: "b", label: "alex@example.com", enabled: true, plan: "plus", quotas: q(100, 85)),
+                                            .init(id: "c", label: "team@example.com", enabled: true, plan: "team", quotas: [])],
+                                  choose: { _ in })
         let sheets: [(String, AnyView)] = [
+            ("account-list", AnyView(AccountList(summary: list) {})),
             ("rule-geoip", AnyView(RuleConfigSheet(rule: geo, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
             ("rule-and", AnyView(RuleConfigSheet(rule: both, isNew: false, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
         ]

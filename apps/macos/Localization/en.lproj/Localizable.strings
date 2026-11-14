@@ -2400,3 +2400,7 @@
 "配置里已有的附加参数，原样保留" = "Extra parameters already in the profile, kept as they are";
 "放在第一条，优先于所有已有规则" = "Goes first, ahead of every existing rule";
 "放在兜底规则之前，排在已有规则之后" = "Goes after existing rules, before the catch-all";
+"查看全部账号并切换" = "Show all accounts to switch";
+"%lld 个账号" = "%lld accounts";
+"使用中" = "In Use";
+"没有额度信息" = "No quota information";

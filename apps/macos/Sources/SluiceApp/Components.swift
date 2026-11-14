@@ -364,35 +364,12 @@ struct WindowGlass: NSViewRepresentable {
 
 
 extension View {
-    /// A page's scroll area fades out over its top few points, so content scrolling up under
-    /// the page header melts away instead of stopping on a hard line.
-    func fadeScrollTop(_ height: CGFloat = 18) -> some View { modifier(FadeScrollTop(height: height)) }
-}
-
-struct FadeScrollTop: ViewModifier {
-    let height: CGFloat
-    /// Only once the content has moved up: at rest the first row is never covered.
-    @State private var scrolled = false
-    func body(content: Content) -> some View {
-        if #available(macOS 15, *) {
-            // A gradient of the page colour laid over the top edge, not a mask: a mask would
-            // draw the whole page off screen first, and its text would lose its sharpness.
-            content
-                .overlay(alignment: .top) {
-                    LinearGradient(colors: [DS.page, DS.page.opacity(0)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: height).opacity(scrolled ? 1 : 0).allowsHitTesting(false)
-                }
-                .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 4 } action: { _, now in
-                    withAnimation(.easeOut(duration: 0.15)) { scrolled = now }
-                }
-        } else {
-            content
-        }
+    /// Scroll areas end on a clean edge. macOS 26 otherwise blurs content progressively as it
+    /// scrolls under a toolbar or header, which smears every line of text near the top.
+    @ViewBuilder func sharpScrollEdges() -> some View {
+        if #available(macOS 26, *) { scrollEdgeEffectHidden(true, for: .all) } else { self }
     }
 }
-
-
-
 
 /// A search field shaped like the other glass controls.
 struct SearchField: View {
@@ -565,18 +542,6 @@ extension View {
 
     /// Scrolling content fades out under a sheet's fixed header and footer instead of being
     /// cut by a line.
-    /// Gradients of the surface colour over both edges, not a mask, so text stays sharp.
-    func scrollEdgeFade(_ length: CGFloat = 14, on surface: Color = DS.sheet) -> some View {
-        overlay {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [surface, surface.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: length)
-                Spacer(minLength: 0)
-                LinearGradient(colors: [surface.opacity(0), surface], startPoint: .top, endPoint: .bottom).frame(height: length)
-            }
-            .allowsHitTesting(false)
-        }
-    }
-
     /// A glass container for tables, lists and editors, inset by the gutter.
     func glassPanel() -> some View {
         scrollContentBackground(.hidden)
