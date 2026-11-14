@@ -20,23 +20,25 @@ import XCTest
         XCTAssertEqual(commands.first { $0.id == "card.accounts" }?.action, .desktopCard(.accounts, true))
     }
 
-    func testCardsUseTheSystemWidgetSizes() {
-        XCTAssertEqual(DesktopCardSize.small.size, CGSize(width: 170, height: 170))
-        XCTAssertEqual(DesktopCardSize.medium.size, CGSize(width: 364, height: 170))
-        XCTAssertEqual(DesktopCardSize.large.size, CGSize(width: 364, height: 382))
-        XCTAssertEqual(DesktopCardSize.medium.size.width, DesktopCardSize.small.size.width * 2 + 24, "two small widgets and the system gap make one medium")
+    func testCardsUseTheSystemWidgetGrid() {
+        // macOS lays desktop widgets out in 180 pt cells; a card spans cells and is inset like a widget.
+        XCTAssertEqual(DesktopCardSize.allCases, [.medium, .large], "no small card")
+        XCTAssertEqual(DesktopCardSize.medium.size, CGSize(width: 344, height: 164))
+        XCTAssertEqual(DesktopCardSize.large.size, CGSize(width: 344, height: 344))
+        XCTAssertEqual(DesktopCardSize.medium.size.width + DesktopCardSize.gap, DesktopCardSize.cell * 2)
+        XCTAssertNil(DesktopCardSize(rawValue: "small"), "a stored small size falls back to medium")
     }
 
     func testADroppedCardSnapsIntoLine() {
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let guardCard = CGRect(x: 1060, y: 714, width: 364, height: 170)
-        // Dropped a little off, below the guard card: aligns its left edge and stacks under it.
-        let snapped = DesktopCards.snapped(CGRect(x: 1067, y: 520, width: 364, height: 170), to: [guardCard], in: screen)
-        XCTAssertEqual(snapped, CGPoint(x: 1060, y: 714 - 16 - 170))
+        let widget = CGRect(x: 1060, y: 720, width: 344, height: 164)
+        // Dropped a little off, below a widget: aligns its left edge and stacks under it, a gap apart.
+        let snapped = DesktopCards.snapped(CGRect(x: 1067, y: 530, width: 344, height: 164), to: [widget], in: screen)
+        XCTAssertEqual(snapped, CGPoint(x: 1060, y: 720 - 16 - 164))
         // Near the screen's top-left: the inset edges.
-        XCTAssertEqual(DesktopCards.snapped(CGRect(x: 25, y: 700, width: 170, height: 170), to: [], in: screen), CGPoint(x: 16, y: 714))
+        XCTAssertEqual(DesktopCards.snapped(CGRect(x: 25, y: 710, width: 344, height: 164), to: [], in: screen), CGPoint(x: 16, y: 720))
         // Far from everything: left where it was dropped.
-        XCTAssertEqual(DesktopCards.snapped(CGRect(x: 500, y: 400, width: 170, height: 170), to: [guardCard], in: screen), CGPoint(x: 500, y: 400))
+        XCTAssertEqual(DesktopCards.snapped(CGRect(x: 500, y: 400, width: 344, height: 164), to: [widget], in: screen), CGPoint(x: 500, y: 400))
     }
 
     func testRecommendedDomainsAreOfferedForOlderGuards() throws {
@@ -100,7 +102,7 @@ import XCTest
             ]
             for (name, card) in [("guard", AnyView(GuardDesktopCard(size: size))), ("accounts", AnyView(AccountsDesktopCard(size: size))),
                                  ("accounts-filled", AnyView(AccountsDesktopCard(size: size, preview: accounts)))] {
-                let inner = CGSize(width: size.size.width - 32, height: size.size.height - 32)
+                let inner = size.content
                 let view = card.environmentObject(core)
                     .frame(width: inner.width, alignment: .topLeading).fixedSize(horizontal: false, vertical: true)
                 let measure = NSHostingView(rootView: view)

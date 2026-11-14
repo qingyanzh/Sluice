@@ -363,7 +363,7 @@ private struct DesktopCardSettingsRow: View {
     var body: some View {
         SettingsRow(icon: icon, title: L(kind.title), detail: L(detail)) {
             GlassSegmented(options: DesktopCardSize.allCases.map { ($0, L($0.title), nil) }, selection: $size)
-                .frame(width: 140).disabled(!on).opacity(on ? 1 : 0.5)
+                .frame(width: 96).disabled(!on).opacity(on ? 1 : 0.5)
             Toggle(L(kind.title), isOn: $on).labelsHidden().toggleStyle(.switch)
         }
     }

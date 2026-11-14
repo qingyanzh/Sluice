@@ -167,7 +167,9 @@ fn is_closed_output(payload: &(dyn std::any::Any + Send)) -> bool {
     let message = payload.downcast_ref::<String>().map(String::as_str)
         .or_else(|| payload.downcast_ref::<&str>().copied()).unwrap_or_default();
     (message.starts_with("failed printing to stdout:") || message.starts_with("failed printing to stderr:"))
-        && message.contains("Broken pipe (os error 32)")
+        // The reader is gone: broken pipe, closed descriptor, a terminal that went away
+        // (EIO, ENXIO) or a disconnected socket. A full disk and the like stay crashes.
+        && ["(os error 32)", "(os error 9)", "(os error 5)", "(os error 6)", "(os error 57)"].iter().any(|code| message.ends_with(code))
 }
 
 /// Chains a hook that writes `crashes/crash-<time>.txt` before the default panic output.
@@ -587,6 +589,8 @@ mod tests {
         assert!(is_closed_output(&message));
         assert!(is_closed_output(&"failed printing to stderr: Broken pipe (os error 32)"));
         assert!(!is_closed_output(&"failed printing to stdout: No space left on device (os error 28)"));
+        assert!(is_closed_output(&"failed printing to stdout: Bad file descriptor (os error 9)"), "an orphaned core whose stdout was closed");
+        assert!(is_closed_output(&"failed printing to stderr: Input/output error (os error 5)"));
         assert!(!is_closed_output(&"unexpected failure: Broken pipe (os error 32)"));
         assert!(!is_closed_output(&42));
     }

@@ -1128,7 +1128,10 @@ final class Core: ObservableObject {
         } else {
             let reason = startupError ?? (statusKnown ? "the core exited with status \(code)" : "增强模式内核进程已退出，退出码未知，请查看诊断日志")
             state = .failed(reason)
-            if attachment == nil { ReportCenter.shared.coreExited(status: statusKnown ? code : nil, reason: startupError) }
+            if attachment == nil {
+                ReportCenter.shared.coreExited(status: statusKnown ? code : nil, reason: startupError,
+                                               recentLog: logs.suffix(200).map { "\($0.time) \($0.level) \($0.message)" })
+            }
             Task {
                 guard let message = await ListenConflict.message(for: reason),
                       state == .failed(reason), !isActive else { return }
@@ -3019,9 +3022,11 @@ final class Core: ObservableObject {
         }
     }
 
-    /// The Mac is going to sleep, so the interfaces will drop. A sleep-driven
-    /// disconnect must neither restart the core nor pop up an error: remember what
-    /// to restore, stop the proxy quietly, and let `systemDidWake` bring it back.
+    /// The Mac is going to sleep, so the interfaces will drop. The takeover stays in place:
+    /// stopping it here would leave a window after wake (and during dark wakes) where apps
+    /// reconnect straight to the network, on the real address, before Sluice is back. The
+    /// core is suspended with everything else; a sleep-driven disconnect must neither restart
+    /// it nor pop up an error. `systemDidWake` checks it is still in charge.
     func systemWillSleep() {
         guard !systemSleeping else { return }
         systemSleeping = true
@@ -3034,19 +3039,15 @@ final class Core: ObservableObject {
         } else if resumeAfterWake == nil, isActive || state == .starting {
             resumeAfterWake = (runningSummary ?? summary).enhancedMode ? .enhanced : .system
         }
-        guard isActive, resumeAfterWake != nil else { return }
-        appendLog(level: "APP", message: "系统即将休眠，暂停代理，唤醒后自动恢复")
-        // Best effort: sleep may cut this short, but wake always restarts anyway.
-        Task {
-            guard systemSleeping else { return }
-            if let error = await changeTakeover(to: .off, silent: true) {
-                appendLog(level: "APP", message: "休眠前未完全停止代理，唤醒后重试：\(error)")
-            }
+        if isActive, resumeAfterWake != nil {
+            appendLog(level: "APP", message: "系统即将休眠，代理保持接管，唤醒后检查")
         }
     }
 
-    /// The Mac woke up. Restore the proxy that sleep stopped — silently, retrying
-    /// with backoff until the physical path is usable again.
+    /// The Mac woke up. If the core came through sleep, the proxy never stopped: only check
+    /// the system proxy still points here. Otherwise restore what sleep interrupted —
+    /// silently, retrying with backoff until the physical path is usable again. A changed
+    /// network restarts enhanced mode through the path monitors, as at any other time.
     func systemDidWake() {
         systemSleeping = false
         wakeRecoveryPending = true
@@ -3054,6 +3055,25 @@ final class Core: ObservableObject {
         recoveryGate = NetworkRecoveryGate()
         guard let target = resumeAfterWake else {
             networkEnvironmentChanged()
+            return
+        }
+        if isActive, state == .running, pendingTakeover == nil {
+            appendLog(level: "APP", message: "系统已唤醒，代理一直保持接管")
+            resumeAfterWake = nil
+            Task { [self] in
+                let config = runningSummary ?? summary
+                let status = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: state == .running)
+                guard !systemSleeping else { return }
+                if status.isAvailable, !status.hasSluiceProxy, isActive {
+                    // Something replaced the system proxy while asleep: take it back.
+                    appendLog(level: "APP", message: "唤醒后系统代理已不是 Sluice，重新接管")
+                    resumeAfterWake = target
+                    resumeSessionProxy(target)
+                } else {
+                    wakeRecoveryPending = false
+                    refreshSystemProxy()
+                }
+            }
             return
         }
         appendLog(level: "APP", message: "系统已唤醒，恢复代理")

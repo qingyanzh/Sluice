@@ -15,6 +15,27 @@ final class AccountUsageRefreshTests: XCTestCase {
         XCTAssertTrue(schedule.isDue("b", checkedAt: nil, now: now))
     }
 
+    func testTheAccountCardRefreshesTheAccountInUseEveryThirtySeconds() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var schedule = AccountRefreshSchedule()
+        schedule.mark("current", at: now)
+        XCTAssertFalse(schedule.isDue("current", checkedAt: nil, now: now.addingTimeInterval(29), interval: AccountRefreshSchedule.cardInterval))
+        XCTAssertTrue(schedule.isDue("current", checkedAt: nil, now: now.addingTimeInterval(30), interval: AccountRefreshSchedule.cardInterval))
+        XCTAssertFalse(schedule.isDue("current", checkedAt: nil, now: now.addingTimeInterval(30)), "without the card: the regular three minutes")
+    }
+
+    @MainActor func testNothingRefreshesWhileTheMacIsAsleep() async {
+        var asked = false
+        let refresh = AccountUsageRefresh(defaults: UserDefaults(suiteName: "AccountSleep.\(UUID().uuidString)")!,
+                                          claudeAvailable: { true }, activeClaudeKey: { asked = true; return "default" },
+                                          claudeRequest: { _ in XCTFail("no request while asleep"); throw CodexFailure("asleep") })
+        refresh.setPaused(true)
+        await refresh.tick()
+        XCTAssertFalse(asked, "a paused refresh does not even look for the open account")
+        refresh.setPaused(false)
+        XCTAssertFalse(refresh.paused)
+    }
+
     func testClaudeRefreshGateRequiresLoginAndBlocksRejectedCredentialsUntilTheyChange() {
         var gate = ClaudeRefreshGate()
         XCTAssertFalse(gate.canRefresh)

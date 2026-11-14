@@ -238,11 +238,14 @@ Motion:
 
 Desktop cards (`DesktopCards.swift`) are pages in miniature and follow the same rules: one
 `.glass()` card, `DS.cardPadding`, the hero's `StateOrb` and title for the guard, wells for
-grouped rows, `glassMenu()` for switching, `StatusBadge` for each service. Their sizes are
-the macOS desktop widget sizes (small 170×170, medium 364×170, large 364×382) with 16 pt
-inner padding, so they line up with system widgets; a dropped card snaps to other cards and
-the screen edge with the same 16 pt gap. Each size has its own layout rather than a scaled
-one, and content must fit the fixed height (`DesktopCardsTests` checks every size). The
+grouped rows, `glassMenu()` for switching, `StatusBadge` for each service. They sit on the
+macOS desktop widget grid: 180 pt cells, a card inset 8 pt in its cells like a widget, so
+medium is 344×164 (two cells) and large 344×344 (four), and neighbours are 16 pt apart; a
+dropped card snaps to the system's widgets, the other card and the screen edge. There is no
+small card. Each size has its own layout, not a scaled one: the medium guard card is a
+header (state orb, state, block count), two columns of service chips and one refusal line;
+the medium account card is one column per service with single-line quota bars. Content must
+fit the fixed height (`DesktopCardsTests` checks every size). The
 card's switch also sits in its page's header as a `TogglePill`. They never show anything the page does not: the guard card reads its words and colours
 from `EgressGuardPresentation`. Every row that opens something carries a chevron, and the
 card's background moves the card.
