@@ -138,9 +138,10 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move { let _ = listener.accept().await; });
-        let bound = BoundDirect::new(Config { interface: "lo0".into(), ..Default::default() });
+        let loopback = if cfg!(target_os = "linux") { "lo" } else { "lo0" };
+        let bound = BoundDirect::new(Config { interface: loopback.into(), ..Default::default() });
         let b = bound.binding().await.unwrap().unwrap();
-        assert_eq!(Some(b.if_index), crate::sysnet::if_index("lo0"));
+        assert_eq!(Some(b.if_index), crate::sysnet::if_index(loopback));
         assert!(bound.connect(&Target::new("127.0.0.1", port)).await.is_ok());
         let seen = with_binding(Some(b.clone()), async { crate::util::binding().map(|x| x.if_index) }).await;
         assert_eq!(seen, Some(b.if_index));

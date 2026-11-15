@@ -1,0 +1,1651 @@
+#!/usr/bin/env python3
+"""Independent-server protocol checks, with loopback-only listeners and origins.
+
+No TUN, firewall, system proxy, system DNS, package install, or production service
+changes. Reference executables must already exist in --tools. Results distinguish
+missing references from failures; neither counts as a verified protocol.
+"""
+import argparse
+import base64
+import concurrent.futures
+import hashlib
+import http.client
+import http.server
+import ipaddress
+import json
+import os
+import re
+from pathlib import Path
+import signal
+import selectors
+import socket
+import ssl
+import struct
+import subprocess
+import threading
+import time
+import urllib.parse
+import urllib.request
+
+UUID = "b831381d-6324-4d53-ad4f-8cda48b30811"
+PAYLOAD = bytes(range(256)) * 4096
+
+
+def port(udp=False):
+    with socket.socket(type=socket.SOCK_DGRAM if udp else socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def read_exact(sock, size):
+    data = b""
+    while len(data) < size:
+        part = sock.recv(size - len(data))
+        if not part:
+            raise EOFError("proxy closed before completing the response")
+        data += part
+    return data
+
+
+def read_address(sock):
+    kind = read_exact(sock, 1)[0]
+    if kind == 1:
+        host = socket.inet_ntop(socket.AF_INET, read_exact(sock, 4))
+    elif kind == 4:
+        host = socket.inet_ntop(socket.AF_INET6, read_exact(sock, 16))
+    elif kind == 3:
+        host = read_exact(sock, read_exact(sock, 1)[0]).decode()
+    else:
+        raise ValueError("invalid SOCKS address type")
+    return host, struct.unpack("!H", read_exact(sock, 2))[0]
+
+
+def socks_connect(proxy, destination, command=1):
+    sock = socket.create_connection(("127.0.0.1", proxy), timeout=8)
+    sock.sendall(b"\x05\x01\x00")
+    if read_exact(sock, 2) != b"\x05\x00":
+        sock.close()
+        raise ValueError("SOCKS greeting rejected")
+    host, target_port = destination
+    try:
+        ip = ipaddress.ip_address(host)
+        address = bytes([1 if ip.version == 4 else 4]) + ip.packed
+    except ValueError:
+        encoded = host.encode("idna")
+        if len(encoded) > 255:
+            raise ValueError("SOCKS host too long")
+        address = bytes([3, len(encoded)]) + encoded
+    sock.sendall(bytes([5, command, 0]) + address + struct.pack("!H", target_port))
+    reply = read_exact(sock, 3)
+    if reply != b"\x05\x00\x00":
+        sock.close()
+        raise ValueError("SOCKS command rejected: " + reply.hex())
+    relay = read_address(sock)
+    return sock, relay
+
+
+class Origin(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    barrier = threading.Barrier(4)
+
+    def log_message(self, *args):
+        pass
+
+    def respond(self, body):
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+        self.close_connection = True
+
+    def do_GET(self):
+        if self.path == "/parallel":
+            try:
+                self.barrier.wait(timeout=10)
+            except threading.BrokenBarrierError:
+                self.send_error(503)
+                return
+        self.respond(PAYLOAD if self.path == "/data" else b"protocol interop ok")
+
+    def do_POST(self):
+        data = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        self.respond(hashlib.sha256(data).hexdigest().encode())
+
+
+class UDPPortForward:
+    """User-space port range redirect; never changes host NAT/firewall state."""
+
+    def __init__(self, destination):
+        self.selector = selectors.DefaultSelector()
+        self.stop = threading.Event()
+        self.sockets = []
+        self.paths = {}
+        self.dest = destination
+        self.front = []
+        for _ in range(3):
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.bind(("127.0.0.1", 0))
+            sock.setblocking(False)
+            self.front.append(sock.getsockname()[1])
+            self.sockets.append(sock)
+            self.selector.register(sock, selectors.EVENT_READ, None)
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def run(self):
+        while not self.stop.is_set():
+            for key, _ in self.selector.select(0.1):
+                try:
+                    data, peer = key.fileobj.recvfrom(65535)
+                    if key.data is None:
+                        if peer not in self.paths:
+                            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                            sock.bind(("127.0.0.1", 0))
+                            sock.connect(self.dest)
+                            sock.setblocking(False)
+                            self.sockets.append(sock)
+                            self.selector.register(sock, selectors.EVENT_READ, peer)
+                            self.paths[peer] = [sock, key.fileobj]
+                        path = self.paths[peer]
+                        path[1] = key.fileobj
+                        path[0].send(data)
+                    else:
+                        self.paths[key.data][1].sendto(data, key.data)
+                except OSError:
+                    pass
+
+    def close(self):
+        self.stop.set()
+        self.thread.join(timeout=2)
+        for sock in self.sockets:
+            sock.close()
+        self.selector.close()
+
+
+class Suite:
+    def __init__(self, args):
+        self.args = args
+        self.root = args.output.resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.root.chmod(0o700)
+        self.processes = []
+        self.nodes = []
+        self.missing = []
+        self.logs = []
+        self.results = []
+        self.forwarders = []
+        self.cert = self.root / "cert.pem"
+        self.key = self.root / "key.pem"
+        self.ca = self.root / "ca.pem"
+        ca_key = self.root / "ca-key.pem"
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                str(ca_key),
+                "-out",
+                str(self.ca),
+                "-days",
+                "1",
+                "-subj",
+                "/CN=Protocol Test CA",
+                "-addext",
+                "basicConstraints=critical,CA:TRUE",
+                "-addext",
+                "keyUsage=critical,keyCertSign,cRLSign",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        csr = self.root / "server.csr"
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                str(self.key),
+                "-out",
+                str(csr),
+                "-subj",
+                "/CN=test.local",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        extension = self.file(
+            "server.ext",
+            "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:test.local,IP:127.0.0.1\n",
+        )
+        subprocess.run(
+            [
+                "openssl",
+                "x509",
+                "-req",
+                "-in",
+                str(csr),
+                "-CA",
+                str(self.ca),
+                "-CAkey",
+                str(ca_key),
+                "-CAcreateserial",
+                "-out",
+                str(self.cert),
+                "-days",
+                "1",
+                "-extfile",
+                str(extension),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        self.origins = []
+        for secure in (False, True):
+            origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
+            if secure:
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                context.minimum_version = ssl.TLSVersion.TLSv1_3
+                context.set_alpn_protocols(["h2", "http/1.1"])
+                context.load_cert_chain(self.cert, self.key)
+                origin.socket = context.wrap_socket(origin.socket, server_side=True)
+            threading.Thread(target=origin.serve_forever, daemon=True).start()
+            self.origins.append(origin)
+        self.socks_port, self.api_port = port(), port()
+        self.env = os.environ.copy()
+        for key in [
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "SLUICE_DOWNLOAD_PROXY",
+        ]:
+            self.env.pop(key, None)
+        self.env.update(
+            SLUICE_LOG_DIR=str(self.root / "core-logs"),
+            SLUICE_API_TOKEN_DIR=str(self.root / "tokens"),
+            SLUICE_CACHE_DIR=str(self.root / "cache"),
+        )
+        self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def file(self, name, content):
+        path = self.root / name
+        path.write_text(content if isinstance(content, str) else json.dumps(content))
+        path.chmod(0o600)
+        return path
+
+    def binary(self, name):
+        path = self.args.tools.resolve() / name
+        if path.is_file():
+            return str(path)
+        self.missing.append(name)
+        return None
+
+    def spawn(self, name, command, extra_env=None):
+        path = self.root / (name + ".log")
+        log = path.open("wb")
+        env = dict(self.env, **(extra_env or {}))
+        process = subprocess.Popen(
+            command,
+            cwd=self.root,
+            stdout=log,
+            stderr=log,
+            env=env,
+            start_new_session=True,
+        )
+        self.processes.append(process)
+        self.logs.append(log)
+        return process
+
+    def node(
+        self,
+        name,
+        definition,
+        udp=True,
+        negative=False,
+        origin=None,
+        udp_origin=None,
+        udp_sizes=(32, 1024, 4096),
+    ):
+        self.nodes.append(
+            dict(
+                name=name,
+                definition=definition,
+                udp=udp,
+                negative=negative,
+                origin=origin,
+                udp_origin=udp_origin,
+                udp_sizes=udp_sizes,
+            )
+        )
+
+    def setup_xray(self):
+        binary = self.binary("xray")
+        if not binary:
+            return
+        key_output = subprocess.check_output([binary, "x25519"], text=True)
+        private = next(
+            line.split(":", 1)[1].strip()
+            for line in key_output.splitlines()
+            if line.startswith("PrivateKey")
+        )
+        public = next(
+            line.split(":", 1)[1].strip()
+            for line in key_output.splitlines()
+            if "PublicKey" in line or line.startswith("Password")
+        )
+        tls = {
+            "security": "tls",
+            "tlsSettings": {
+                "certificates": [
+                    {"certificateFile": str(self.cert), "keyFile": str(self.key)}
+                ]
+            },
+        }
+        reality = {
+            "security": "reality",
+            "realitySettings": {
+                "dest": "127.0.0.1:" + str(self.origins[1].server_port),
+                "serverNames": ["test.local"],
+                "privateKey": private,
+                "shortIds": ["0123abcd"],
+            },
+        }
+        inbounds = []
+        for protocol in ("vmess", "vless", "trojan"):
+            for transport in (
+                "tcp",
+                "tls",
+                "ws",
+                "ws-tls",
+                "grpc",
+                "grpc-tls",
+                "httpupgrade",
+                "httpupgrade-tls",
+                "xhttp-tls",
+            ):
+                if protocol == "trojan" and transport in (
+                    "tcp",
+                    "ws",
+                    "grpc",
+                    "httpupgrade",
+                ):
+                    continue
+                server_port = port()
+                secure = transport == "tls" or transport.endswith("-tls")
+                network = transport.split("-")[0] if transport != "tls" else "tcp"
+                stream = {"network": network}
+                if secure:
+                    stream.update(tls)
+                if network in ("ws", "httpupgrade", "xhttp"):
+                    stream[network + "Settings"] = {"path": "/proxy"}
+                elif network == "grpc":
+                    stream["grpcSettings"] = {"serviceName": "proxy"}
+                credentials = (
+                    {"password": "test-secret"}
+                    if protocol == "trojan"
+                    else {"id": UUID}
+                )
+                settings = {"clients": [credentials]}
+                if protocol == "vless":
+                    settings["decryption"] = "none"
+                inbounds.append(
+                    {
+                        "listen": "127.0.0.1",
+                        "port": server_port,
+                        "protocol": protocol,
+                        "settings": settings,
+                        "streamSettings": stream,
+                    }
+                )
+                options = (
+                    "password=test-secret" if protocol == "trojan" else "uuid=" + UUID
+                )
+                if secure:
+                    options += ", tls=true, sni=test.local, skip-cert-verify=true"
+                if network == "ws":
+                    options += ", ws=true, ws-path=/proxy"
+                elif network == "grpc":
+                    options += ", grpc=true, grpc-service-name=proxy"
+                elif network == "httpupgrade":
+                    options += ", http-upgrade=true, ws-path=/proxy"
+                elif network == "xhttp":
+                    options += ", xhttp=true, xhttp-path=/proxy"
+                name = protocol + "-" + transport
+                self.node(name, f"{protocol}, 127.0.0.1, {server_port}, {options}")
+                if protocol == "vmess" and transport == "tcp":
+                    self.node(
+                        "vmess-chacha",
+                        f"{protocol}, 127.0.0.1, {server_port}, {options}, encrypt-method=chacha20-poly1305",
+                    )
+                if protocol == "trojan" and transport == "tls":
+                    self.node(
+                        "trojan-wrong-password",
+                        f"{protocol}, 127.0.0.1, {server_port}, password=wrong, sni=test.local, skip-cert-verify=true",
+                        negative=True,
+                    )
+                    self.node(
+                        "trojan-untrusted-certificate",
+                        f"{protocol}, 127.0.0.1, {server_port}, password=test-secret, sni=test.local",
+                        negative=True,
+                    )
+        for secure in (False, True):
+            server_port = port()
+            settings = {
+                "clients": [{"id": UUID, "flow": "xtls-rprx-vision"}],
+                "decryption": "none",
+            }
+            stream = dict(tls if secure else reality, network="tcp")
+            inbounds.append(
+                {
+                    "listen": "127.0.0.1",
+                    "port": server_port,
+                    "protocol": "vless",
+                    "settings": settings,
+                    "streamSettings": stream,
+                }
+            )
+            options = (
+                "tls=true, sni=test.local, skip-cert-verify=true"
+                if secure
+                else "sni=test.local, reality-public-key="
+                + public
+                + ", reality-short-id=0123abcd"
+            )
+            self.node(
+                "vless-vision-" + ("tls" if secure else "reality"),
+                f"vless, 127.0.0.1, {server_port}, uuid={UUID}, flow=xtls-rprx-vision, {options}",
+            )
+        # REALITY without Vision, and a negative authentication key.
+        server_port = port()
+        inbounds.append(
+            {
+                "listen": "127.0.0.1",
+                "port": server_port,
+                "protocol": "vless",
+                "settings": {"clients": [{"id": UUID}], "decryption": "none"},
+                "streamSettings": dict(reality, network="tcp"),
+            }
+        )
+        definition = f"vless, 127.0.0.1, {server_port}, uuid={UUID}, sni=test.local, reality-public-key={public}, reality-short-id=0123abcd"
+        self.node("vless-reality", definition)
+        self.node(
+            "vless-reality-wrong-shortid",
+            definition.replace("short-id=0123abcd", "short-id=ffffffff"),
+            negative=True,
+        )
+        for kind in ("socks", "http"):
+            server_port = port()
+            settings = (
+                {
+                    "auth": "password",
+                    "accounts": [{"user": "user", "pass": "pass"}],
+                    "udp": True,
+                }
+                if kind == "socks"
+                else {"accounts": [{"user": "user", "pass": "pass"}]}
+            )
+            inbounds.append(
+                {
+                    "listen": "127.0.0.1",
+                    "port": server_port,
+                    "protocol": kind,
+                    "settings": settings,
+                }
+            )
+            self.node(
+                "upstream-" + kind,
+                f"{'socks5' if kind == 'socks' else 'http'}, 127.0.0.1, {server_port}, username=user, password=pass",
+                udp=kind == "socks",
+            )
+        server_port = port()
+        inbounds.append(
+            {
+                "listen": "127.0.0.1",
+                "port": server_port,
+                "protocol": "socks",
+                "settings": {
+                    "auth": "password",
+                    "accounts": [{"user": "user", "pass": "pass"}],
+                    "udp": True,
+                },
+                "streamSettings": tls,
+            }
+        )
+        self.node(
+            "upstream-socks5-tls",
+            f"socks5, 127.0.0.1, {server_port}, username=user, password=pass, tls=true, sni=test.local, skip-cert-verify=true",
+        )
+        for method, size in (
+            ("2022-blake3-aes-128-gcm", 16),
+            ("2022-blake3-aes-256-gcm", 32),
+        ):
+            identity, user = [
+                base64.b64encode(os.urandom(size)).decode() for _ in range(2)
+            ]
+            server_port = port()
+            inbounds.append(
+                {
+                    "listen": "127.0.0.1",
+                    "port": server_port,
+                    "protocol": "shadowsocks",
+                    "settings": {
+                        "method": method,
+                        "password": identity,
+                        "clients": [{"password": user, "email": "test@sluice"}],
+                        "network": "tcp,udp",
+                    },
+                }
+            )
+            self.node(
+                "ss-multiuser-" + str(size * 8),
+                f"ss, 127.0.0.1, {server_port}, encrypt-method={method}, password={identity}:{user}",
+            )
+        path = self.file(
+            "xray.json",
+            {
+                "log": {"loglevel": "warning"},
+                "inbounds": inbounds,
+                "outbounds": [
+                    {
+                        "protocol": "freedom",
+                        "settings": {
+                            "finalRules": [{"action": "allow", "ip": ["127.0.0.0/8"]}]
+                        },
+                    }
+                ],
+            },
+        )
+        self.spawn("xray", [binary, "run", "-c", str(path)])
+
+    def setup_shadowsocks(self):
+        binary = self.binary("ssserver")
+        if not binary:
+            return
+        methods = [
+            "aes-128-gcm",
+            "aes-256-gcm",
+            "chacha20-ietf-poly1305",
+            "2022-blake3-aes-128-gcm",
+            "2022-blake3-aes-256-gcm",
+            "2022-blake3-chacha20-poly1305",
+            "aes-128-cfb",
+            "aes-192-cfb",
+            "aes-256-cfb",
+            "aes-128-ctr",
+            "aes-192-ctr",
+            "aes-256-ctr",
+            "chacha20-ietf",
+            "rc4-md5",
+        ]
+        for method in methods:
+            server_port = port()
+            password = (
+                base64.b64encode(
+                    os.urandom(16 if method == "2022-blake3-aes-128-gcm" else 32)
+                ).decode()
+                if method.startswith("2022-")
+                else "test-secret"
+            )
+            name = "ss-" + method
+            self.spawn(
+                name,
+                [
+                    binary,
+                    "-s",
+                    f"127.0.0.1:{server_port}",
+                    "-m",
+                    method,
+                    "-k",
+                    password,
+                    "-U",
+                ],
+            )
+            self.node(
+                name,
+                f"ss, 127.0.0.1, {server_port}, encrypt-method={method}, password={password}",
+            )
+
+    def setup_plugins(self):
+        binary = self.binary("sing-box")
+        if binary:
+            server_port, inner = port(), port()
+            config = {
+                "log": {"level": "warn"},
+                "inbounds": [
+                    {
+                        "type": "shadowtls",
+                        "listen": "127.0.0.1",
+                        "listen_port": server_port,
+                        "version": 3,
+                        "strict_mode": True,
+                        "users": [{"password": "stls-secret"}],
+                        "handshake": {
+                            "server": "127.0.0.1",
+                            "server_port": self.origins[1].server_port,
+                        },
+                        "detour": "ss-in",
+                    },
+                    {
+                        "type": "shadowsocks",
+                        "tag": "ss-in",
+                        "listen": "127.0.0.1",
+                        "listen_port": inner,
+                        "method": "aes-256-gcm",
+                        "password": "test-secret",
+                    },
+                ],
+                "outbounds": [{"type": "direct"}],
+            }
+            path = self.file("shadowtls.json", config)
+            self.spawn("shadowtls", [binary, "run", "-c", str(path)])
+            definition = f"ss, 127.0.0.1, {server_port}, encrypt-method=aes-256-gcm, password=test-secret, shadow-tls-password=stls-secret, shadow-tls-sni=test.local"
+            self.node("ss-shadowtls-v3", definition, udp=False)
+            self.node(
+                "ss-shadowtls-wrong-password",
+                definition.replace("stls-secret", "wrong"),
+                udp=False,
+                negative=True,
+            )
+        binary = self.binary("v2ray-plugin")
+        ssserver = self.binary("ssserver")
+        if binary and ssserver:
+            inner, server_port = port(), port()
+            self.spawn(
+                "ss-plugin-inner",
+                [
+                    ssserver,
+                    "-s",
+                    f"127.0.0.1:{inner}",
+                    "-m",
+                    "aes-256-gcm",
+                    "-k",
+                    "test-secret",
+                ],
+            )
+            self.spawn(
+                "v2ray-plugin",
+                [binary],
+                {
+                    "SS_LOCAL_HOST": "127.0.0.1",
+                    "SS_LOCAL_PORT": str(inner),
+                    "SS_REMOTE_HOST": "127.0.0.1",
+                    "SS_REMOTE_PORT": str(server_port),
+                    "SS_PLUGIN_OPTIONS": "server;host=test.local;path=/v2",
+                },
+            )
+            self.node(
+                "ss-v2ray-plugin",
+                f"ss, 127.0.0.1, {server_port}, encrypt-method=aes-256-gcm, password=test-secret, plugin=v2ray-plugin, plugin-opts=host=test.local;path=/v2",
+                udp=False,
+            )
+
+    def setup_quic_and_anytls(self):
+        binary = self.binary("sing-box")
+        if binary:
+            anytls, tuic, hy, vmess = port(), port(True), port(True), port()
+            cert = {
+                "enabled": True,
+                "certificate_path": str(self.cert),
+                "key_path": str(self.key),
+            }
+            path = self.file(
+                "singbox.json",
+                {
+                    "log": {"level": "warn"},
+                    "inbounds": [
+                        {
+                            "type": "anytls",
+                            "listen": "127.0.0.1",
+                            "listen_port": anytls,
+                            "users": [{"password": "test-secret"}],
+                            "tls": cert,
+                        },
+                        {
+                            "type": "hysteria2",
+                            "listen": "127.0.0.1",
+                            "listen_port": hy,
+                            "users": [{"password": "test-secret"}],
+                            "tls": cert,
+                        },
+                        {
+                            "type": "vmess",
+                            "listen": "127.0.0.1",
+                            "listen_port": vmess,
+                            "users": [{"uuid": UUID}],
+                        },
+                        {
+                            "type": "tuic",
+                            "listen": "127.0.0.1",
+                            "listen_port": tuic,
+                            "users": [{"uuid": UUID, "password": "test-secret"}],
+                            "tls": dict(cert, alpn=["h3"]),
+                        },
+                    ],
+                    "outbounds": [{"type": "direct"}],
+                },
+            )
+            self.spawn("singbox", [binary, "run", "-c", str(path)])
+            self.node(
+                "hysteria2-singbox-large-udp",
+                f"hysteria2, 127.0.0.1, {hy}, password=test-secret, sni=test.local, skip-cert-verify=true",
+            )
+            for method in ("aes-128-gcm", "chacha20-poly1305", "none", "zero"):
+                self.node(
+                    "vmess-singbox-" + method,
+                    f"vmess, 127.0.0.1, {vmess}, username={UUID}, encrypt-method={method}",
+                )
+            self.node(
+                "anytls-singbox",
+                f"anytls, 127.0.0.1, {anytls}, password=test-secret, sni=test.local, skip-cert-verify=true",
+            )
+            self.node(
+                "anytls-singbox-chrome",
+                f"anytls, 127.0.0.1, {anytls}, password=test-secret, sni=test.local, skip-cert-verify=true, client-fingerprint=chrome",
+            )
+            self.node(
+                "anytls-wrong-password",
+                f"anytls, 127.0.0.1, {anytls}, password=wrong, sni=test.local, skip-cert-verify=true",
+                negative=True,
+            )
+            for mode in ("native", "quic"):
+                for congestion in ("cubic", "new_reno", "bbr"):
+                    self.node(
+                        "tuic-" + mode + "-" + congestion,
+                        f"tuic, 127.0.0.1, {tuic}, uuid={UUID}, password=test-secret, sni=test.local, skip-cert-verify=true, udp-relay-mode={mode}, congestion-controller={congestion}",
+                    )
+        binary = self.binary("anytls-server")
+        if binary:
+            server_port = port()
+            scheme = self.file(
+                "padding.txt", "stop=3\n0=12-12\n1=100-200\n2=300-400,c,500-600"
+            )
+            self.spawn(
+                "anytls-go",
+                [
+                    binary,
+                    "-l",
+                    f"127.0.0.1:{server_port}",
+                    "-p",
+                    "test-secret",
+                    "-padding-scheme",
+                    str(scheme),
+                ],
+            )
+            definition = f"anytls, 127.0.0.1, {server_port}, password=test-secret, sni=test.local, skip-cert-verify=true"
+            self.node("anytls-go", definition)
+            encoded = base64.b64encode(
+                b"stop=3\n0=18-18\n1=100-200\n2=300-400,c,500-600"
+            ).decode()
+            self.node(
+                "anytls-custom-initial-padding",
+                definition + ", padding-scheme=base64:" + encoded,
+            )
+        binary = self.binary("hysteria")
+        if binary:
+            for obfs in (False, True):
+                server_port = port(True)
+                config = {
+                    "listen": f"127.0.0.1:{server_port}",
+                    "tls": {"cert": str(self.cert), "key": str(self.key)},
+                    "auth": {"type": "password", "password": "test-secret"},
+                }
+                if obfs:
+                    config["obfs"] = {
+                        "type": "salamander",
+                        "salamander": {"password": "obfs-secret"},
+                    }
+                name = "hysteria2" + ("-salamander" if obfs else "")
+                path = self.file(name + ".json", config)
+                self.spawn(name, [binary, "server", "-c", str(path)])
+                options = ", obfs=salamander, obfs-password=obfs-secret" if obfs else ""
+                # Hysteria's official v2.14.0 endpoint uses a 4096-byte serialized
+                # reply buffer (including headers), so 4096-byte payloads are
+                # silently dropped upstream. Still exercise real fragmentation.
+                self.node(
+                    name,
+                    f"hysteria2, 127.0.0.1, {server_port}, password=test-secret, sni=test.local, skip-cert-verify=true{options}",
+                    udp_sizes=(32, 1024, 3072),
+                )
+                if obfs:
+                    forward = UDPPortForward(("127.0.0.1", server_port))
+                    self.forwarders.append(forward)
+                    ports = ";".join(map(str, forward.front))
+                    self.node(
+                        "hysteria2-port-hopping",
+                        f"hysteria2, 127.0.0.1, {forward.front[0]}, password=test-secret, sni=test.local, skip-cert-verify=true{options}, port-hopping={ports}, port-hopping-interval=1",
+                        udp_sizes=(32, 1024, 3072),
+                    )
+                    self.nodes[-1]["round_delay"] = 1.1
+
+    def setup_mihomo(self):
+        binary = self.binary("mihomo")
+        if not binary:
+            return
+        listeners = []
+        for version in (1, 2, 3):
+            server_port = port()
+            listeners.append(
+                {
+                    "name": "snell" + str(version),
+                    "type": "snell",
+                    "listen": "127.0.0.1",
+                    "port": server_port,
+                    "version": version,
+                    "psk": "test-secret",
+                }
+            )
+            self.node(
+                "snell-v" + str(version) + "-mihomo",
+                f"snell, 127.0.0.1, {server_port}, psk=test-secret, version={version}",
+                udp=version >= 3,
+            )
+        for mode in ("http", "tls"):
+            server_port = port()
+            listeners.append(
+                {
+                    "name": "ss-obfs-" + mode,
+                    "type": "shadowsocks",
+                    "listen": "127.0.0.1",
+                    "port": server_port,
+                    "cipher": "aes-256-gcm",
+                    "password": "test-secret",
+                    "udp": True,
+                    "simple-obfs": {"enable": True, "mode": mode},
+                }
+            )
+            self.node(
+                "ss-obfs-" + mode,
+                f"ss, 127.0.0.1, {server_port}, encrypt-method=aes-256-gcm, password=test-secret, obfs={mode}, obfs-host=test.local",
+            )
+            for version in (1, 2, 3):
+                server_port = port()
+                name = f"snell-v{version}-obfs-{mode}"
+                listeners.append(
+                    {
+                        "name": name,
+                        "type": "snell",
+                        "listen": "127.0.0.1",
+                        "port": server_port,
+                        "version": version,
+                        "psk": "test-secret",
+                        "udp": True,
+                        "obfs-opts": {"mode": mode, "host": "test.local"},
+                    }
+                )
+                self.node(
+                    name,
+                    f"snell, 127.0.0.1, {server_port}, psk=test-secret, version={version}, obfs={mode}, obfs-host=test.local",
+                    udp=version >= 3,
+                )
+        server_port = port()
+        listeners.append(
+            {
+                "name": "anytls",
+                "type": "anytls",
+                "listen": "127.0.0.1",
+                "port": server_port,
+                "users": {"test": "test-secret"},
+                "certificate": str(self.cert),
+                "private-key": str(self.key),
+                "padding-scheme": "stop=3\n0=24-24\n1=100-200\n2=300-400,c,500-600",
+            }
+        )
+        self.node(
+            "anytls-mihomo",
+            f"anytls, 127.0.0.1, {server_port}, password=test-secret, sni=test.local, skip-cert-verify=true",
+        )
+        path = self.file(
+            "mihomo.json",
+            {
+                "mode": "rule",
+                "log-level": "warning",
+                "listeners": listeners,
+                "rules": ["MATCH,DIRECT"],
+            },
+        )
+        self.spawn("mihomo", [binary, "-d", str(self.root), "-f", str(path)])
+
+    def setup_v2ray(self):
+        binary = self.binary("v2ray")
+        if not binary:
+            return
+        inbounds = []
+        for legacy in (False, True):
+            server_port = port()
+            inbounds.append(
+                {
+                    "listen": "127.0.0.1",
+                    "port": server_port,
+                    "protocol": "vmess",
+                    "settings": {
+                        "clients": [{"id": UUID, "alterId": 4 if legacy else 0}]
+                    },
+                }
+            )
+            for method in ("aes-128-gcm", "chacha20-poly1305", "none", "zero"):
+                name = "vmess-v2fly-" + ("legacy-" if legacy else "aead-") + method
+                self.node(
+                    name,
+                    f"vmess, 127.0.0.1, {server_port}, username={UUID}, encrypt-method={method}, alter-id={4 if legacy else 0}",
+                    udp_sizes=(32, 1024, 2048),
+                )
+        path = self.file(
+            "v2ray.json",
+            {
+                "log": {"loglevel": "warning"},
+                "inbounds": inbounds,
+                "outbounds": [{"protocol": "freedom"}],
+            },
+        )
+        self.spawn(
+            "v2ray",
+            [binary, "run", "-c", str(path)],
+            {"V2RAY_VMESS_AEAD_FORCED": "false"},
+        )
+
+    def setup_ssh(self):
+        binary = Path("/usr/sbin/sshd")
+        if not binary.is_file():
+            self.missing.append("OpenSSH sshd")
+            return
+        host = self.root / "ssh-host"
+        user = self.root / "ssh-user"
+        for path in (host, user):
+            subprocess.run(
+                ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path)],
+                check=True,
+                capture_output=True,
+            )
+        fingerprint = subprocess.check_output(
+            ["ssh-keygen", "-l", "-f", str(host) + ".pub"], text=True
+        ).split()[1]
+        server_port = port()
+        path = self.file(
+            "sshd.conf",
+            f"Port {server_port}\nListenAddress 127.0.0.1\nHostKey {host}\nPidFile {self.root/'sshd.pid'}\nAuthorizedKeysFile {user}.pub\nStrictModes no\nUsePAM no\nPermitRootLogin prohibit-password\nPasswordAuthentication no\nAllowTcpForwarding yes\nPermitOpen 127.0.0.1:*\n",
+        )
+        self.spawn("sshd", [str(binary), "-D", "-e", "-f", str(path)])
+        self.node(
+            "ssh-openssh",
+            f"ssh, 127.0.0.1, {server_port}, username=root, private-key={user}, host-key={fingerprint}",
+            udp=False,
+        )
+        self.node(
+            "ssh-wrong-host-key",
+            f"ssh, 127.0.0.1, {server_port}, username=root, private-key={user}, host-key=SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            udp=False,
+            negative=True,
+        )
+
+    def setup_ssr(self):
+        if self.args.ssr_source is None:
+            self.missing.append("original ShadowsocksR server")
+            return
+        source = self.args.ssr_source.resolve()
+        launcher = self.file(
+            "ssr-launcher.py",
+            "import collections,collections.abc,runpy,sys\ncollections.MutableMapping=collections.abc.MutableMapping\nsys.path.insert(0,"
+            + repr(str(source))
+            + ")\nrunpy.run_path("
+            + repr(str(source / "shadowsocks/server.py"))
+            + ",run_name='__main__')\n",
+        )
+        openssl = self.file(
+            "openssl-legacy.cnf",
+            "openssl_conf = openssl_init\n[openssl_init]\nproviders = provider_sect\n[provider_sect]\ndefault = default_sect\nlegacy = legacy_sect\n[default_sect]\nactivate = 1\n[legacy_sect]\nactivate = 1\n",
+        )
+        for protocol in (
+            "origin",
+            "auth_aes128_md5",
+            "auth_aes128_sha1",
+            "auth_chain_a",
+            "auth_chain_b",
+        ):
+            for obfs in ("plain", "http_simple", "http_post", "tls1.2_ticket_auth"):
+                server_port = port()
+                name = "ssr-" + protocol + "-" + obfs
+                self.spawn(
+                    name,
+                    [
+                        "python3",
+                        str(launcher),
+                        "-s",
+                        "127.0.0.1",
+                        "-p",
+                        str(server_port),
+                        "-k",
+                        "test-secret",
+                        "-m",
+                        "aes-256-cfb",
+                        "-O",
+                        protocol,
+                        "-o",
+                        obfs,
+                        "--forbidden-ip",
+                        "192.0.2.0/24",
+                    ],
+                    {"OPENSSL_CONF": str(openssl)},
+                )
+                self.node(
+                    name,
+                    f"ssr, 127.0.0.1, {server_port}, encrypt-method=aes-256-cfb, password=test-secret, protocol={protocol}, obfs={obfs}, obfs-param=test.local",
+                )
+
+        server_port = port()
+        self.spawn(
+            "ss-chacha20-original",
+            [
+                "python3",
+                str(launcher),
+                "-s",
+                "127.0.0.1",
+                "-p",
+                str(server_port),
+                "-k",
+                "test-secret",
+                "-m",
+                "chacha20",
+                "-O",
+                "origin",
+                "-o",
+                "plain",
+                "--forbidden-ip",
+                "192.0.2.0/24",
+            ],
+            {"OPENSSL_CONF": str(openssl)},
+        )
+        self.node(
+            "ss-chacha20-original",
+            f"ss, 127.0.0.1, {server_port}, encrypt-method=chacha20, password=test-secret",
+        )
+
+    def setup_userspace_peers(self):
+        binary = self.binary("protocol-peer")
+        xray = self.binary("xray")
+        if not binary or not xray:
+            return
+
+        def keys():
+            raw = subprocess.check_output([xray, "x25519"], text=True)
+            private = next(
+                line.split(":", 1)[1].strip()
+                for line in raw.splitlines()
+                if line.startswith("PrivateKey")
+            )
+            public = next(
+                line.split(":", 1)[1].strip()
+                for line in raw.splitlines()
+                if "PublicKey" in line or line.startswith("Password")
+            )
+            return base64.urlsafe_b64decode(private + "="), base64.urlsafe_b64decode(
+                public + "="
+            )
+
+        server_private, server_public = keys()
+        client_private, client_public = keys()
+        server_port = port(True)
+        self.spawn(
+            "wireguard-go",
+            [
+                binary,
+                "-mode",
+                "wireguard",
+                "-listen",
+                str(server_port),
+                "-private-key",
+                server_private.hex(),
+                "-peer-key",
+                client_public.hex(),
+                "-cert",
+                str(self.cert),
+                "-key",
+                str(self.key),
+            ],
+        )
+        definition = f"wireguard, 127.0.0.1, {server_port}, private-key={base64.b64encode(client_private).decode()}, public-key={base64.b64encode(server_public).decode()}, local-address=10.53.0.2/32|fd53::2/128"
+        self.node(
+            "wireguard-go",
+            definition,
+            origin=("10.53.0.1", 8443),
+            udp_origin=("10.53.0.1", 9053),
+        )
+        self.node(
+            "wireguard-go-ipv6",
+            definition,
+            origin=("fd53::1", 8443),
+            udp_origin=("fd53::1", 9053),
+        )
+        server_port = port(True)
+        self.spawn(
+            "connect-ip-go",
+            [
+                binary,
+                "-mode",
+                "masque",
+                "-listen",
+                f"127.0.0.1:{server_port}",
+                "-cert",
+                str(self.cert),
+                "-key",
+                str(self.key),
+            ],
+        )
+        self.node(
+            "masque-h3-connect-ip-go",
+            f"masque, 127.0.0.1, {server_port}, sni=test.local, skip-cert-verify=true, http-version=h3, path=/vpn, local-address=auto, mtu=1420",
+            origin=("10.54.0.1", 8443),
+            udp_origin=("10.54.0.1", 9053),
+        )
+
+        for mode in ("h2", "h2-clear"):
+            server_port = port()
+            self.spawn(
+                "peer-" + mode,
+                [
+                    binary,
+                    "-mode",
+                    mode,
+                    "-listen",
+                    f"127.0.0.1:{server_port}",
+                    "-cert",
+                    str(self.cert),
+                    "-key",
+                    str(self.key),
+                ],
+                {"GODEBUG": "http2xconnect=1"},
+            )
+            self.node(
+                "upstream-http2-" + mode,
+                f"http2, 127.0.0.1, {server_port}, tls={'false' if mode=='h2-clear' else 'true'}, sni=test.local, skip-cert-verify=true",
+                udp=False,
+            )
+            if mode == "h2":
+                self.node(
+                    "masque-h2-gvisor",
+                    f"masque, 127.0.0.1, {server_port}, sni=test.local, skip-cert-verify=true, http-version=h2, path=/vpn, local-address=auto",
+                    origin=("10.54.0.1", 8443),
+                    udp_origin=("10.54.0.1", 9053),
+                )
+        for original in list(self.nodes):
+            if original["name"] in ("masque-h3-connect-ip-go", "masque-h2-gvisor"):
+                self.node(
+                    original["name"] + "-ipv6",
+                    original["definition"],
+                    origin=("fd54::1", 8443),
+                    udp_origin=("fd54::1", 9053),
+                )
+        client_key = self.root / "client-key.pem"
+        client_cert = self.root / "client-cert.pem"
+        csr = self.root / "client.csr"
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                str(client_key),
+                "-out",
+                str(csr),
+                "-subj",
+                "/CN=interop-client",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        ext = self.file(
+            "client.ext", "extendedKeyUsage=clientAuth\nbasicConstraints=CA:FALSE\n"
+        )
+        subprocess.run(
+            [
+                "openssl",
+                "x509",
+                "-req",
+                "-in",
+                str(csr),
+                "-CA",
+                str(self.ca),
+                "-CAkey",
+                str(self.root / "ca-key.pem"),
+                "-CAcreateserial",
+                "-out",
+                str(client_cert),
+                "-days",
+                "1",
+                "-extfile",
+                str(ext),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        server_port = port(True)
+        self.spawn(
+            "masque-mtls",
+            [
+                binary,
+                "-mode",
+                "masque",
+                "-listen",
+                f"127.0.0.1:{server_port}",
+                "-cert",
+                str(self.cert),
+                "-key",
+                str(self.key),
+                "-client-ca",
+                str(self.ca),
+            ],
+        )
+        definition = f"masque, 127.0.0.1, {server_port}, sni=test.local, http-version=h3, path=/vpn, local-address=auto, ca-cert={self.ca}"
+        self.node(
+            "masque-h3-mtls",
+            definition + f", client-cert={client_cert}, client-key={client_key}",
+            origin=("10.54.0.1", 8443),
+            udp_origin=("10.54.0.1", 9053),
+        )
+        self.node(
+            "masque-mtls-missing-identity",
+            definition,
+            negative=True,
+            origin=("10.54.0.1", 8443),
+        )
+
+    def setup_snell(self):
+        for version in ("4.1.1", "5.0.1"):
+            binary = self.binary("snell-server-" + version)
+            if not binary:
+                continue
+            server_port = port()
+            path = self.file(
+                "snell-" + version + ".conf",
+                f"[snell-server]\nlisten = 127.0.0.1:{server_port}\npsk = test-secret\nipv6 = false\n",
+            )
+            self.spawn("snell-" + version, [binary, "-c", str(path)])
+            major = int(version.split(".")[0])
+            self.node(
+                "snell-v" + str(major),
+                f"snell, 127.0.0.1, {server_port}, psk=test-secret, version={major}",
+                udp=major >= 3,
+            )
+            if major == 5 and (peer := self.binary("protocol-peer")):
+                h3_port = port(True)
+                self.spawn(
+                    "h3-origin",
+                    [
+                        peer,
+                        "-mode",
+                        "h3-origin",
+                        "-listen",
+                        f"127.0.0.1:{h3_port}",
+                        "-cert",
+                        str(self.cert),
+                        "-key",
+                        str(self.key),
+                    ],
+                )
+                self.node(
+                    "snell-v5-native-quic",
+                    f"snell, 127.0.0.1, {server_port}, psk=test-secret, version=5",
+                )
+                self.nodes[-1]["h3_origin"] = h3_port
+            if major >= 4:
+                self.node(
+                    "snell-v" + str(major) + "-reuse",
+                    f"snell, 127.0.0.1, {server_port}, psk=test-secret, version={major}, reuse=true",
+                    udp=major >= 3,
+                )
+
+    def setup_trusttunnel(self):
+        binary = self.binary("trusttunnel_endpoint")
+        if not binary:
+            return
+        server_port = port()
+        credentials = self.file(
+            "trust-credentials.toml",
+            '[[client]]\nusername = "user"\npassword = "pass"\n',
+        )
+        settings = self.file(
+            "trust-vpn.toml",
+            f'listen_address = "127.0.0.1:{server_port}"\nipv6_available = false\nallow_private_network_connections = true\ncredentials_file = "{credentials}"\n[listen_protocols.http1]\n[listen_protocols.http2]\n[listen_protocols.quic]\n[forward_protocol]\ndirect = {{}}\n',
+        )
+        hosts = self.file(
+            "trust-hosts.toml",
+            f'[[main_hosts]]\nhostname = "test.local"\ncert_chain_path = "{self.cert}"\nprivate_key_path = "{self.key}"\n',
+        )
+        self.spawn("trusttunnel", [binary, str(settings), str(hosts), "--jobs", "1"])
+        for version in ("h2", "h3"):
+            self.node(
+                "trusttunnel-" + version,
+                f"trust-tunnel, 127.0.0.1, {server_port}, username=user, password=pass, sni=test.local, skip-cert-verify=true, http-version={version}",
+            )
+        for kind in ("https", "http2"):
+            self.node(
+                "upstream-" + kind,
+                f"{kind}, 127.0.0.1, {server_port}, username=user, password=pass, sni=test.local, skip-cert-verify=true",
+                udp=False,
+            )
+
+    def setup_relays(self):
+        existing = {node["name"]: node for node in self.nodes}
+        for entry, exit in (
+            ("upstream-socks", "vmess-ws-tls"),
+            ("ss-2022-blake3-aes-256-gcm", "tuic-native-cubic"),
+            ("upstream-socks", "hysteria2-port-hopping"),
+            ("upstream-socks", "wireguard-go"),
+            ("upstream-socks", "masque-h3-connect-ip-go"),
+        ):
+            if entry not in existing or exit not in existing:
+                continue
+            target = existing[exit]
+            self.node(
+                "relay-" + entry + "-" + exit,
+                None,
+                udp=target["udp"],
+                origin=target.get("origin"),
+                udp_origin=target.get("udp_origin"),
+                udp_sizes=target["udp_sizes"],
+            )
+            self.nodes[-1]["relay_hops"] = [entry, exit]
+            if target.get("round_delay"):
+                self.nodes[-1]["round_delay"] = target["round_delay"]
+
+    def wait_references(self):
+        # Startup can take seconds under a bounded CPU budget, especially SSR.
+        deadline = time.monotonic() + 90
+        for node in self.nodes:
+            if node.get("relay_hops"):
+                continue
+            kind, host, server_port, *_ = map(str.strip, node["definition"].split(","))
+            if kind in ("wireguard", "masque", "hysteria2", "tuic"):
+                continue
+            while True:
+                try:
+                    with socket.create_connection(
+                        (host, int(server_port)), timeout=0.3
+                    ):
+                        break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        node["reference_error"] = "reference listener did not start"
+                        break
+                    time.sleep(0.1)
+
+    def start_core(self):
+        definitions = "\n".join(
+            n["name"] + " = " + n["definition"]
+            for n in self.nodes
+            if n["definition"] is not None
+        )
+        relays = "\n".join(
+            n["name"] + " = relay, " + ", ".join(n["relay_hops"])
+            for n in self.nodes
+            if n.get("relay_hops")
+        )
+        names = ", ".join(n["name"] for n in self.nodes)
+        config = self.file(
+            "sluice.conf",
+            f"[General]\nsocks5-listen = 127.0.0.1:{self.socks_port}\napi-listen = 127.0.0.1:{self.api_port}\n[Proxy]\n{definitions}\n[Proxy Group]\n{relays}\nTest = select, DIRECT, {names}, url=http://127.0.0.1:{self.origins[0].server_port}/health\n[Rule]\nFINAL,Test\n",
+        )
+        self.core = self.spawn(
+            "sluice",
+            [str(self.args.core.resolve()), "run", str(config)],
+            {"RUST_LOG": "sluice=info,sluice::vision=debug,sluice::masque=debug"},
+        )
+        for _ in range(100):
+            if self.core.poll() is not None:
+                raise RuntimeError("core failed to start; inspect sluice.log")
+            try:
+                with self.http.open(
+                    f"http://127.0.0.1:{self.api_port}/v1/policies", timeout=0.3
+                ):
+                    return
+            except OSError:
+                time.sleep(0.1)
+        raise TimeoutError("control API did not start")
+
+    def select(self, name):
+        token = (
+            (self.root / "tokens" / f"api-token-{self.api_port}").read_text().strip()
+        )
+        url = (
+            f"http://127.0.0.1:{self.api_port}/v1/policies/Test?select="
+            + urllib.parse.quote(name, safe="")
+        )
+        request = urllib.request.Request(
+            url, method="POST", headers={"Authorization": "Bearer " + token}
+        )
+        with self.http.open(request, timeout=3) as response:
+            if response.status != 200:
+                raise RuntimeError("node selection failed")
+
+    def request(self, path, upload=None):
+        host, target_port = self.current_node.get("origin") or (
+            "127.0.0.1",
+            self.origins[1].server_port,
+        )
+        wire, _ = socks_connect(self.socks_port, (host, target_port))
+        context = ssl.create_default_context(cafile=str(self.ca))
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
+        conn = http.client.HTTPConnection(host, target_port, timeout=12)
+        conn.sock = context.wrap_socket(wire, server_hostname="test.local")
+        try:
+            conn.request("POST" if upload is not None else "GET", path, body=upload)
+            response = conn.getresponse()
+            data = response.read()
+            if response.status != 200:
+                raise ValueError("origin returned HTTP " + str(response.status))
+            return data
+        finally:
+            conn.close()
+
+    def udp(self):
+        origin = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        origin.bind(("127.0.0.1", 0))
+        origin.settimeout(1)
+        stop = threading.Event()
+
+        def echo():
+            while not stop.is_set():
+                try:
+                    data, peer = origin.recvfrom(65535)
+                    origin.sendto(data, peer)
+                except socket.timeout:
+                    pass
+
+        thread = threading.Thread(target=echo, daemon=True)
+        thread.start()
+        control, relay = socks_connect(self.socks_port, ("0.0.0.0", 0), command=3)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.settimeout(5)
+        destination = self.current_node.get("udp_origin") or (
+            "127.0.0.1",
+            origin.getsockname()[1],
+        )
+        target_ip = ipaddress.ip_address(destination[0])
+        header = (
+            b"\0\0\0"
+            + bytes([1 if target_ip.version == 4 else 4])
+            + target_ip.packed
+            + struct.pack("!H", destination[1])
+        )
+        try:
+            for size in self.current_node["udp_sizes"]:
+                payload = PAYLOAD[:size]
+                sock.sendto(header + payload, relay)
+                try:
+                    reply, _ = sock.recvfrom(65535)
+                except socket.timeout as error:
+                    raise TimeoutError(
+                        f"UDP {size}-byte packet did not return"
+                    ) from error
+                if reply != header + payload:
+                    raise ValueError(
+                        f"UDP {size}-byte packet changed: wanted {len(header + payload)} bytes, received {len(reply)}; expected header {header.hex()}, actual prefix {reply[:20].hex()}"
+                    )
+        finally:
+            control.close()
+            sock.close()
+            stop.set()
+            thread.join(timeout=2)
+            origin.close()
+
+    def run(self):
+        try:
+            self.setup_xray()
+            self.setup_shadowsocks()
+            self.setup_plugins()
+            self.setup_quic_and_anytls()
+            self.setup_mihomo()
+            self.setup_v2ray()
+            self.setup_ssh()
+            self.setup_ssr()
+            self.setup_userspace_peers()
+            self.setup_snell()
+            self.setup_trusttunnel()
+            self.setup_relays()
+            self.wait_references()
+            self.start_core()
+            for node in self.nodes:
+                if self.args.filter and not re.search(self.args.filter, node["name"]):
+                    continue
+                self.current_node = node
+                started = time.monotonic()
+                row = {
+                    "name": node["name"],
+                    "tcp": "NOT_RUN",
+                    "udp": "NOT_SUPPORTED" if not node["udp"] else "NOT_RUN",
+                }
+                if node.get("reference_error"):
+                    row.update(result="FAIL", error=node["reference_error"])
+                    self.results.append(row)
+                    print(json.dumps(row), flush=True)
+                    continue
+                self.select(node["name"])
+                if node.get("h3_origin"):
+                    try:
+                        subprocess.run(
+                            [
+                                str(self.args.tools / "protocol-peer"),
+                                "-mode",
+                                "h3-client",
+                                "-socks",
+                                f"127.0.0.1:{self.socks_port}",
+                                "-target",
+                                f"127.0.0.1:{node['h3_origin']}",
+                                "-cert",
+                                str(self.ca),
+                            ],
+                            check=True,
+                            capture_output=True,
+                            timeout=40,
+                        )
+                        row.update(
+                            tcp="NOT_APPLICABLE", udp="HTTP3_PASS", result="PASS"
+                        )
+                    except Exception as error:
+                        row.update(result="FAIL", error=str(error))
+                    row["seconds"] = round(time.monotonic() - started, 2)
+                    self.results.append(row)
+                    print(json.dumps(row), flush=True)
+                    continue
+                try:
+                    if node["negative"]:
+                        try:
+                            self.request("/health")
+                        except (
+                            OSError,
+                            ValueError,
+                            EOFError,
+                            http.client.HTTPException,
+                        ):
+                            row.update(
+                                result="PASS",
+                                tcp="REFUSED_AS_EXPECTED",
+                                udp="NOT_APPLICABLE",
+                            )
+                        else:
+                            raise ValueError(
+                                "invalid credentials or certificate unexpectedly accepted"
+                            )
+                    else:
+                        for _ in range(2):
+                            if node.get("round_delay"):
+                                time.sleep(node["round_delay"])
+                            if self.request("/data") != PAYLOAD:
+                                raise ValueError("download content mismatch")
+                            if (
+                                self.request("/upload", PAYLOAD)
+                                != hashlib.sha256(PAYLOAD).hexdigest().encode()
+                            ):
+                                raise ValueError("upload content mismatch")
+                        row["tcp"] = "PASS"
+                        with concurrent.futures.ThreadPoolExecutor(
+                            max_workers=4
+                        ) as pool:
+                            responses = list(
+                                pool.map(lambda _: self.request("/parallel"), range(4))
+                            )
+                        if responses != [b"protocol interop ok"] * 4:
+                            raise ValueError("concurrent stream content mismatch")
+                        if node["udp"]:
+                            self.udp()
+                            row["udp"] = "PASS"
+                        row["result"] = "PASS"
+                except Exception as error:
+                    row.update(result="FAIL", error=str(error))
+                    Origin.barrier.reset()
+                row["seconds"] = round(time.monotonic() - started, 2)
+                self.results.append(row)
+                print(json.dumps(row), flush=True)
+            for missing in sorted(set(self.missing)):
+                self.results.append({"name": missing, "result": "MISSING_REFERENCE"})
+        finally:
+            for process in reversed(self.processes):
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGTERM)
+            for process in self.processes:
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait(timeout=3)
+            for log in self.logs:
+                log.close()
+            for forwarder in self.forwarders:
+                forwarder.close()
+            for origin in self.origins:
+                origin.shutdown()
+                origin.server_close()
+            (self.root / "results.json").write_text(json.dumps(self.results, indent=2))
+        return 1 if any(r["result"] == "FAIL" for r in self.results) else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--core", required=True, type=Path)
+    parser.add_argument("--tools", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument(
+        "--filter",
+        default="",
+        help="Run matching cases; references still stay isolated",
+    )
+    parser.add_argument(
+        "--ssr-source", type=Path, help="Pinned original ShadowsocksR source checkout"
+    )
+    args = parser.parse_args()
+    return Suite(args).run()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

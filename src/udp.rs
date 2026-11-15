@@ -113,7 +113,7 @@ pub fn parse_port_addr(b: &[u8]) -> Option<(Target, usize)> {
     let port = u16::from_be_bytes([*b.first()?, *b.get(1)?]);
     let (host, end) = match *b.get(2)? {
         1 => (Host::Ip(IpAddr::V4(Ipv4Addr::from(<[u8; 4]>::try_from(b.get(3..7)?).ok()?))), 7),
-        3 => (Host::Ip(IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(b.get(3..19)?).ok()?))), 19),
+        3 => (Host::Ip(IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(b.get(3..19)?).ok()?)).to_canonical()), 19),
         2 => {
             let len = *b.get(3)? as usize;
             (Host::Domain(String::from_utf8(b.get(4..4 + len)?.to_vec()).ok()?), 4 + len)
@@ -135,6 +135,14 @@ pub fn direct() -> UdpPipe {
 
 /// DIRECT UDP whose sockets and lookups use `binding` (see `util::Binding`).
 pub fn direct_bound(binding: Option<crate::util::Binding>) -> UdpPipe {
+    direct_with_lookup(binding, false)
+}
+
+pub(crate) fn direct_proxy() -> UdpPipe {
+    direct_with_lookup(crate::util::binding(), true)
+}
+
+fn direct_with_lookup(binding: Option<crate::util::Binding>, proxy_endpoint: bool) -> UdpPipe {
     let (app, mut side) = pipe_pair();
     tokio::spawn(crate::util::with_binding(binding, async move {
         let mut socks: [Option<Arc<UdpSocket>>; 2] = [None, None];
@@ -148,7 +156,13 @@ pub fn direct_bound(binding: Option<crate::util::Binding>) -> UdpPipe {
                     let key = p.addr.to_string();
                     let addr = match resolved.get(&key) {
                         Some(a) => *a,
-                        None => match resolve(&p.addr.host_str(), p.addr.port).await.map(|a| preferred_udp_addr(&a)) {
+                        None => match async {
+                            let host = p.addr.host_str();
+                            let addresses = if proxy_endpoint {
+                                crate::util::resolve_proxy(&host, p.addr.port).await?
+                            } else { resolve(&host, p.addr.port).await? };
+                            Ok::<_, anyhow::Error>(preferred_udp_addr(&addresses))
+                        }.await {
                             Ok(Some(a)) => {
                                 if resolved.len() > 1024 { resolved.clear(); }
                                 *resolved.entry(key).or_insert(a)
@@ -555,3 +569,13 @@ mod tests {
         assert!(f.decode(&mut r).await.unwrap().is_none());
     }
 }
+    #[test]
+    fn ipv4_mapped_reply_addresses_match_the_original_ipv4_target() {
+        let mut data = vec![4];
+        data.extend_from_slice(&Ipv6Addr::from([0,0,0,0,0,0xffff,0x7f00,1]).octets());
+        data.extend_from_slice(&443u16.to_be_bytes());
+        let (target, used) = parse_socks_addr(&data).unwrap();
+        assert_eq!(used, 19); assert_eq!(target.to_string(), "127.0.0.1:443");
+        let mut encoded=Vec::new(); target.write_socks_addr(&mut encoded).unwrap();
+        assert_eq!(encoded, [1,127,0,0,1,1,187]);
+    }

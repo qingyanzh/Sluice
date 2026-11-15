@@ -322,7 +322,7 @@ impl SsServer {
 
     /// Full-cone: every packet carries its destination, and replies their source.
     pub async fn open_udp(&self) -> Result<UdpPipe> {
-        let mut network = crate::quic_pipe::take()?.unwrap_or_else(crate::udp::direct);
+        let mut network = crate::quic_pipe::take()?.unwrap_or_else(crate::udp::direct_proxy);
         let server = Target::new(&self.server, self.port);
         let (seal, open): (Seal, Open) = match &self.mode {
             Mode::S2022(s) => return Ok(s.open_udp(network, server)),

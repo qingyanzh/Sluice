@@ -2202,13 +2202,13 @@ final class Core: ObservableObject {
         return await runTool(path, args, environment: environment, timeout: timeout)
     }
 
-    func prepareProfileImport(_ source: String, name: String? = nil) async throws -> PreparedProfileImport {
+    func prepareProfileImport(_ source: String, name: String? = nil, nodesOnly: Bool = false) async throws -> PreparedProfileImport {
         let source = source.trimmingCharacters(in: .whitespacesAndNewlines)
         let address = source.hasPrefix("/") ? URL(fileURLWithPath: source).absoluteString : source
         guard Self.isSubscriptionURL(address), let binary = coreBinary else { throw APIError(message: "请填写 HTTP/HTTPS、file:// 地址，或选择本地配置文件") }
         let path = configPath
         if let name { try SubscriptionChanges.validateName(name) }
-        let (status, output) = await runDownloadTool(binary.path, ["import-profile", address, path] + (name.map { [$0] } ?? []))
+        let (status, output) = await runDownloadTool(binary.path, ["import-profile", address, path] + (name.map { [$0] } ?? []) + (nodesOnly ? ["--nodes-only"] : []))
         guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
         guard configPath == path else { throw APIError(message: "当前配置已切换，请重新准备导入") }
         if let error = await validate(output) { throw APIError(message: error) }

@@ -420,6 +420,33 @@ tokio::task_local! {
     /// Set while connecting to an encrypted server: names resolved then (the server's
     /// own, or a proxy's) use plain upstreams only, so DoH can't wait on itself.
     static BOOTSTRAP: ();
+    static BOOTSTRAP_SERVER: ();
+    static BOOTSTRAP_SYSTEM: ();
+    static PROXY_ENDPOINT: ();
+    static DNS_OUTBOUND: Option<String>;
+    static BUILD_RESOLVER: Arc<Resolver>;
+}
+
+pub(crate) async fn bootstrap_with<T>(resolver: Arc<Resolver>, future: impl std::future::Future<Output = T>) -> T {
+    BUILD_RESOLVER.scope(resolver, BOOTSTRAP.scope((), future)).await
+}
+
+pub(crate) async fn for_proxy_endpoint<T, F>(resolve: impl Fn() -> F) -> Result<T>
+where F: std::future::Future<Output = Result<T>> {
+    let resolver = resolver();
+    let scoped = !resolver.bootstrap.is_empty()
+        || resolver.follow_outbound
+        || resolver.rules.iter().any(|rule| rule.outbound.as_deref().is_some_and(|policy| policy != "DIRECT"));
+    if !scoped { return resolve().await; }
+    let lookup = BOOTSTRAP.scope((), PROXY_ENDPOINT.scope((), resolve()));
+    if !resolver.bootstrap_system_fallback || resolver.bootstrap.is_empty() || BOOTSTRAP_SERVER.try_with(|_| ()).is_ok() {
+        return lookup.await;
+    }
+    match tokio::time::timeout(Duration::from_millis(1500), lookup).await {
+        Ok(Ok(addresses)) => Ok(addresses),
+        _ => BOOTSTRAP.scope((), PROXY_ENDPOINT.scope((), BOOTSTRAP_SYSTEM.scope((), resolve()))).await
+            .context("configured proxy bootstrap DNS and system fallback failed"),
+    }
 }
 
 fn bootstrapping() -> bool {
@@ -474,8 +501,15 @@ async fn getaddrinfo_exchange(query: &[u8]) -> Result<Vec<u8>> {
 /// Opens a TCP stream to an encrypted server: straight out of the physical interface,
 /// or through the proxy rules when `encrypted-dns-follow-outbound-mode` is on.
 async fn open_stream(host: &str, port: u16, follow: bool) -> Result<BoxStream> {
+    let outbound = DNS_OUTBOUND.try_with(Clone::clone).unwrap_or_default();
     BOOTSTRAP
         .scope((), async {
+            if let Some(outbound) = outbound.filter(|name| name != "DIRECT") {
+                let router = current_router().ok_or_else(|| anyhow!("DNS outbound {outbound:?} is not ready"))?;
+                let target = Target::new(host, port);
+                return router.connect(&router.resolve(&outbound)?, &target).await?
+                    .ok_or_else(|| anyhow!("DNS outbound {outbound:?} rejected the server"));
+            }
             if follow {
                 let handle = ROUTER.read().unwrap().as_ref().and_then(std::sync::Weak::upgrade);
                 if let Some(handle) = handle {
@@ -739,11 +773,63 @@ pub fn cached_answers() -> Vec<CachedAnswer> {
 
 // ---------------------------------------------------------------- resolver
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuleConfig {
+    #[serde(rename = "match")]
+    pub matcher: String,
+    pub servers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outbound: Option<String>,
+}
+
+struct DnsRule {
+    matcher: crate::rule::Matcher,
+    servers: Vec<Arc<Upstream>>,
+    outbound: Option<String>,
+}
+
+fn is_dns_matcher(rule: &crate::rule::Matcher) -> bool {
+    use crate::rule::Matcher;
+    match rule {
+        Matcher::Final | Matcher::Domain(_) | Matcher::DomainSuffix(_) | Matcher::DomainKeyword(_)
+        | Matcher::DomainRegex(_) | Matcher::GeoSite { .. } => true,
+        Matcher::RuleSet { set, .. } => matches!(set.kind, crate::ruleset::SetKind::Domains | crate::ruleset::SetKind::SingBoxBinary),
+        Matcher::And(rules) | Matcher::Or(rules) => rules.iter().all(is_dns_matcher),
+        Matcher::Not(rule) => is_dns_matcher(rule),
+        _ => false,
+    }
+}
+
+fn domain_rule_matches(rule: &crate::rule::Matcher, name: &str) -> Option<bool> {
+    use crate::rule::Matcher;
+    match rule {
+        Matcher::Final => Some(true),
+        Matcher::GeoSite { tag, set } => {
+            let data = set.data.read().unwrap();
+            data.geosite_loaded.then(|| data.match_domain(name) != tag.starts_with('!'))
+        }
+        Matcher::RuleSet { set, .. } => {
+            let data = set.data.read().unwrap();
+            data.loaded.then(|| data.match_domain(name))
+        }
+        Matcher::And(rules) => rules.iter().try_fold(true, |matched, rule| Some(matched && domain_rule_matches(rule, name)?)),
+        Matcher::Or(rules) => rules.iter().try_fold(false, |matched, rule| Some(matched || domain_rule_matches(rule, name)?)),
+        Matcher::Not(rule) => domain_rule_matches(rule, name).map(|matched| !matched),
+        _ => Some(rule.match_domain(name)),
+    }
+}
+
 pub struct Resolver {
     ipv6: bool,
+    dns_ipv6: bool,
     always_real_ip: Vec<String>,
     /// `dns-server`: plain servers, also used to look up encrypted servers' names.
     plain: Vec<Arc<Upstream>>,
+    bootstrap: Vec<Arc<Upstream>>,
+    bootstrap_system_fallback: bool,
+    proxy_endpoint_cache: Mutex<Cache>,
+    rules: Vec<DnsRule>,
     /// `encrypted-dns-server`: used instead of `plain` when set.
     encrypted: Vec<Arc<Upstream>>,
     hosts: Hosts,
@@ -791,6 +877,20 @@ impl Resolver {
                 .into_iter().partition(|u| u.server.is_encrypted());
             networks.push(NetworkDns { condition: condition.clone(), plain, encrypted });
         }
+        let mut rules = Vec::new();
+        for config in &cfg.dns_rules {
+            if config.servers.is_empty() { bail!("DNS rule requires a server"); }
+            let parsed = crate::rule::Rule::parse(&format!("{},DIRECT", config.matcher))?;
+            let matcher = crate::geosite::configure_rules(&[parsed], g.geosite_db.as_deref()).remove(0).matcher;
+            if !is_dns_matcher(&matcher) { bail!("[DNS Rule] requires a domain condition or FINAL"); }
+            let servers = servers(&config.servers)?;
+            if config.outbound.as_deref().is_some_and(|outbound| outbound != "DIRECT")
+                && servers.iter().any(|up| !matches!(up.server, Server::Https { .. } | Server::Tls { .. })) {
+                bail!("DNS rules with an explicit proxy require DoH or DoT");
+            }
+            rules.push(DnsRule { matcher, servers, outbound: config.outbound.clone() });
+        }
+        let bootstrap = servers(&g.dns_bootstrap)?;
         let hosts = Hosts::parse(&cfg.hosts)?;
         let mut per_domain = HashMap::new();
         for v in hosts.exact.values().chain(hosts.patterns.iter().map(|(_, v)| v)) {
@@ -802,8 +902,13 @@ impl Resolver {
         }
         Ok(Resolver {
             ipv6: g.ipv6.unwrap_or(true),
+            dns_ipv6: g.dns_ipv6.or(g.ipv6).unwrap_or(true),
             always_real_ip: g.always_real_ip.iter().map(|s| s.trim_end_matches('.').to_ascii_lowercase()).collect(),
             plain,
+            bootstrap,
+            bootstrap_system_fallback: g.dns_bootstrap_system_fallback,
+            proxy_endpoint_cache: Mutex::new(Cache::default()),
+            rules,
             encrypted,
             hosts,
             per_domain,
@@ -812,6 +917,12 @@ impl Resolver {
             networks,
             network: RwLock::new(None),
         })
+    }
+
+    pub(crate) fn rule_sets(&self) -> Vec<Arc<crate::ruleset::RuleSet>> {
+        let mut sets = Vec::new();
+        for rule in &self.rules { rule.matcher.collect_rule_sets(&mut sets); }
+        sets
     }
 
     /// Whether `[Network DNS]` is configured, so the network needs watching.
@@ -823,6 +934,7 @@ impl Resolver {
         let mut current = self.network.write().unwrap();
         if *current == next { return false; }
         *current = next;
+        self.proxy_endpoint_cache.lock().unwrap().flush();
         true
     }
 
@@ -839,8 +951,13 @@ impl Resolver {
     fn empty() -> Self {
         Resolver {
             ipv6: true,
+            dns_ipv6: true,
             always_real_ip: Vec::new(),
             plain: Vec::new(),
+            bootstrap: Vec::new(),
+            bootstrap_system_fallback: false,
+            proxy_endpoint_cache: Mutex::new(Cache::default()),
+            rules: Vec::new(),
             encrypted: Vec::new(),
             hosts: Hosts::default(),
             per_domain: HashMap::new(),
@@ -853,23 +970,31 @@ impl Resolver {
 
     /// Whether anything is configured beyond the system resolver.
     fn is_configured(&self) -> bool {
-        !self.ipv6 || !self.plain.is_empty() || !self.encrypted.is_empty() || !self.hosts.is_empty() || !self.networks.is_empty()
+        !self.dns_ipv6 || !self.ipv6 || !self.rules.is_empty() || !self.bootstrap.is_empty() || !self.plain.is_empty() || !self.encrypted.is_empty() || !self.hosts.is_empty() || !self.networks.is_empty()
     }
 
     /// The servers for a query about `name`, and whether they came from `[Host]`.
     fn upstreams_for(&self, name: &str) -> Vec<Arc<Upstream>> {
-        if let Some(HostValue::Server(list)) = self.hosts.lookup(name) {
+        let boot = bootstrapping();
+        if boot && BOOTSTRAP_SYSTEM.try_with(|_| ()).is_ok() {
+            return vec![Upstream::new(Server::System)];
+        }
+        if boot && !self.bootstrap.is_empty() && BOOTSTRAP_SERVER.try_with(|_| ()).is_err() {
+            return self.bootstrap.clone();
+        }
+
+        if let Some(HostValue::Server(list)) = (!boot).then(|| self.hosts.lookup(name)).flatten() {
             return list.iter().filter_map(|s| self.per_domain.get(&s.to_string()).cloned()).collect();
         }
         if let Some(network) = (*self.network.read().unwrap()).map(|i| &self.networks[i]) {
-            if !network.encrypted.is_empty() && !bootstrapping() {
+            if !network.encrypted.is_empty() && !boot {
                 return network.encrypted.clone();
             }
             if !network.plain.is_empty() {
                 return network.plain.clone();
             }
         }
-        if !self.encrypted.is_empty() && !bootstrapping() {
+        if !self.encrypted.is_empty() && !boot {
             return self.encrypted.clone();
         }
         if !self.plain.is_empty() {
@@ -882,25 +1007,38 @@ impl Resolver {
     /// upstreams at once (the first good answer wins).
     pub async fn query(&self, query: &[u8]) -> Result<Vec<u8>> {
         let q = parse_question(query).ok_or_else(|| anyhow!("malformed DNS query"))?;
-        if q.qtype == TYPE_AAAA && !self.ipv6 { return Ok(build_response(query, &q, &[], NEGATIVE_TTL)); }
+        if q.qtype == TYPE_AAAA && !self.dns_ipv6 { return Ok(build_response(query, &q, &[], NEGATIVE_TTL)); }
         if let Some(HostValue::Static(ips)) = self.hosts.lookup(&q.name) {
             return Ok(build_response(query, &q, ips, STATIC_TTL));
         }
-        if let Some(resp) = with_cache(|c| c.get(&q.name, q.qtype, q.id, Instant::now())) {
+        let proxy_endpoint = PROXY_ENDPOINT.try_with(|_| ()).is_ok();
+        let cached = if proxy_endpoint {
+            self.proxy_endpoint_cache.lock().unwrap().get(&q.name, q.qtype, q.id, Instant::now())
+        } else if !bootstrapping() {
+            with_cache(|c| c.get(&q.name, q.qtype, q.id, Instant::now()))
+        } else { None };
+        if let Some(resp) = cached {
             return Ok(resp);
         }
-        let ups = self.upstreams_for(&q.name);
+        let selected = (!bootstrapping() && !matches!(self.hosts.lookup(&q.name), Some(HostValue::Server(_))))
+            .then(|| self.rules.iter().find(|rule| domain_rule_matches(&rule.matcher, &q.name) == Some(true))).flatten();
+        let ups = selected.map(|rule| rule.servers.clone()).unwrap_or_else(|| self.upstreams_for(&q.name));
+        let outbound = selected.and_then(|rule| rule.outbound.clone());
         let mut wire = query.to_vec();
         wire[..2].copy_from_slice(&[0, 0]);
         let wire: Arc<[u8]> = wire.into();
         let mut set = tokio::task::JoinSet::new();
         for up in ups {
-            let (wire, follow) = (wire.clone(), self.follow_outbound);
+            let (wire, follow) = (wire.clone(), outbound.is_none() && self.follow_outbound);
+            let outbound = outbound.clone();
             let boot = bootstrapping();
+            let build_resolver = BUILD_RESOLVER.try_with(Clone::clone).ok();
             set.spawn(async move {
                 let started = Instant::now();
-                let run = ask(up.clone(), wire, follow);
-                let res = if boot { BOOTSTRAP.scope((), run).await } else { run.await };
+                let run = DNS_OUTBOUND.scope(outbound, ask(up.clone(), wire, follow));
+                let res = if let Some(resolver) = build_resolver {
+                    bootstrap_with(resolver, BOOTSTRAP_SERVER.scope((), run)).await
+                } else if boot { BOOTSTRAP.scope((), BOOTSTRAP_SERVER.scope((), run)).await } else { run.await };
                 (up.server.to_string(), started.elapsed(), res)
             });
         }
@@ -911,7 +1049,13 @@ impl Resolver {
                 Ok(mut resp) if resp.len() >= 12 && resp[2] & 0x80 != 0 => {
                     debug!("DNS {} {} answered by {server} in {}ms", q.name, type_name(q.qtype), took.as_millis());
                     resp[..2].copy_from_slice(&q.id.to_be_bytes());
-                    with_cache(|c| c.put(&q.name, q.qtype, &resp, Instant::now()));
+                    if proxy_endpoint {
+                        if !answer_ips(&resp).is_empty() {
+                            self.proxy_endpoint_cache.lock().unwrap().put(&q.name, q.qtype, &resp, Instant::now());
+                        }
+                    } else if !bootstrapping() {
+                        with_cache(|c| c.put(&q.name, q.qtype, &resp, Instant::now()));
+                    }
                     set.abort_all();
                     return Ok(resp);
                 }
@@ -929,7 +1073,7 @@ impl Resolver {
 
     pub fn lookup_ips<'a>(&'a self, name: &'a str) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<IpAddr>>> + Send + 'a>> {
         Box::pin(async move {
-            if !self.ipv6 { return self.lookup_v4(name).await; }
+            if !self.ipv6 || !self.dns_ipv6 { return self.lookup_v4(name).await; }
             let v4 = self.lookup_v4(name);
             let v6 = async {
                 let (id, query) = build_query(name, TYPE_AAAA)?;
@@ -992,9 +1136,10 @@ static ROUTER: RwLock<Option<std::sync::Weak<RouterHandle>>> = RwLock::new(None)
 static NETWORK: RwLock<Option<crate::policy::NetworkEnvironment>> = RwLock::new(None);
 
 /// Makes `r` the active resolver; the cache is flushed since upstreams may have changed.
-pub fn install(r: Resolver) {
+pub fn install(r: impl Into<Arc<Resolver>>) {
+    let r = r.into();
     if let Some(env) = NETWORK.read().unwrap().as_ref() { r.apply_network(env); }
-    *RESOLVER.write().unwrap() = Some(Arc::new(r));
+    *RESOLVER.write().unwrap() = Some(r);
     flush_cache();
 }
 
@@ -1023,6 +1168,7 @@ pub fn current_router() -> Option<Arc<crate::router::Router>> {
 }
 
 pub fn resolver() -> Arc<Resolver> {
+    if let Ok(resolver) = BUILD_RESOLVER.try_with(Clone::clone) { return resolver; }
     RESOLVER.read().unwrap().clone().unwrap_or_else(|| Arc::new(Resolver::empty()))
 }
 
@@ -1270,6 +1416,24 @@ mod tests {
         let r = Resolver::new(&cfg).unwrap();
         r.apply_network(&wired);
         assert!(r.upstreams_for("nas.lan")[0].server.to_string().contains("192.168.1.1"));
+    }
+
+    #[test]
+    fn dns_rule_negation_requires_external_set_data() {
+        let config = Config::parse(concat!(
+            "[DNS Rule]\n",
+            r#"{"match":"NOT,((SRS-SET,fixture.srs))","servers":["1.1.1.1"]}"#,
+        )).unwrap();
+        let resolver = Resolver::new(&config).unwrap();
+        let condition = &resolver.rules[0].matcher;
+        assert_eq!(domain_rule_matches(condition, "example.test"), None);
+        let sets = resolver.rule_sets();
+        let mut data = sets[0].data.write().unwrap();
+        data.loaded = true;
+        data.exact.insert("example.test".into());
+        drop(data);
+        assert_eq!(domain_rule_matches(condition, "example.test"), Some(false));
+        assert_eq!(domain_rule_matches(condition, "outside.test"), Some(true));
     }
 
     #[test]

@@ -142,7 +142,9 @@ pub struct WireGuard {
     live: Mutex<Option<Arc<Live>>>,
 }
 struct Live {
+    route: Option<Vec<String>>,
     networks: Vec<Net>,
+    outgoing: mpsc::Sender<Vec<u8>>,
     task: tokio::task::JoinHandle<()>,
 }
 impl Drop for Live {
@@ -159,20 +161,22 @@ impl WireGuard {
     }
     async fn current(&self) -> Result<Arc<Live>> {
         let mut cache = self.live.lock().await;
-        if !crate::quic_pipe::supplied() {
-            if let Some(live) = cache.as_ref().filter(|live| !live.task.is_finished()) {
-                return Ok(live.clone());
-            }
+        let route = if crate::quic_pipe::supplied() { crate::quic_pipe::route() } else { Some(Vec::new()) };
+        if route.is_some() {
+            if let Some(live) = cache.as_ref().filter(|live| live.route == route && !live.task.is_finished()) { return Ok(live.clone()); }
         }
-        let live = Arc::new(self.dial().await?);
-        if !crate::quic_pipe::supplied() {
-            *cache = Some(live.clone());
-        }
+        // One WireGuard peer has one endpoint. Stop the previous path before a
+        // new prefix can make its keepalives roam the server back and forth.
+        if let Some(previous) = cache.take() { previous.task.abort(); }
+        let mut live = self.dial().await?;
+        live.route = route.clone();
+        let live = Arc::new(live);
+        if route.is_some() { *cache = Some(live.clone()); }
         Ok(live)
     }
     async fn dial(&self) -> Result<Live> {
         let config = &self.config;
-        let mut pipe = crate::quic_pipe::take()?.unwrap_or_else(crate::udp::direct);
+        let mut pipe = crate::quic_pipe::take()?.unwrap_or_else(crate::udp::direct_proxy);
         let endpoint = Target::new(&config.server, config.port);
         let (tx, mut outgoing) = mpsc::channel::<Vec<u8>>(256);
         let mut networks = Vec::new();
@@ -186,6 +190,7 @@ impl WireGuard {
                 rx,
                 tx: PollSender::new(tx.clone()),
                 caps,
+                fragments: Default::default(),
             };
             let mut interface = iface::Config::new(HardwareAddress::Ip);
             interface.random_seed = rand::random();
@@ -196,6 +201,7 @@ impl WireGuard {
             networks.push(net);
             receivers.push(incoming);
         }
+        let raw_outgoing = tx.clone();
         drop(tx);
         let mut tunnel = Tunn::new(
             boringtun::x25519::StaticSecret::from(config.private_key),
@@ -272,7 +278,7 @@ impl WireGuard {
                 drop(received);
             }
         });
-        Ok(Live { networks, task })
+        Ok(Live { route: None, networks, task, outgoing: raw_outgoing })
     }
     pub async fn connect(&self, target: &Target) -> Result<BoxStream> {
         let live = self.current().await?;
@@ -326,6 +332,7 @@ impl WireGuard {
                 }
             });
         }
+        let mtu = self.config.mtu;
         tokio::spawn(async move {
             let _live = live;
             loop {
@@ -334,7 +341,7 @@ impl WireGuard {
                     _ = incoming.join_next() => break,
                     packet = side.rx.recv() => match packet { Some(packet) => {
                         if let Ok(addresses) = crate::util::resolve(&packet.addr.host_str(), packet.addr.port).await {
-                            for address in addresses { if let Some(socket) = sockets.iter().find(|socket| socket.local_addr().is_ok_and(|local| local.is_ipv4() == address.is_ipv4())) { let _ = socket.send_to(&packet.data, address).await; break; } }
+                            for address in addresses { if let Some(socket) = sockets.iter().find(|socket| socket.local_addr().is_ok_and(|local| local.is_ipv4() == address.is_ipv4())) { let _ = crate::tunnel_udp::send(socket, &packet.data, address, mtu, &_live.outgoing).await; break; } }
                         }
                     }, None => break },
                 }
@@ -423,11 +430,17 @@ pub(crate) struct Device {
     pub(crate) rx: mpsc::Receiver<io::Result<Vec<u8>>>,
     pub(crate) tx: PollSender<Vec<u8>>,
     pub(crate) caps: DeviceCapabilities,
+    pub(crate) fragments: crate::tunnel_udp::Reassembler,
 }
 impl Stream for Device {
     type Item = io::Result<Vec<u8>>;
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.rx.poll_recv(cx)
+        loop {
+            match self.rx.poll_recv(cx) {
+                Poll::Ready(Some(Ok(packet))) => if let Some(packet) = self.fragments.feed(packet) { return Poll::Ready(Some(Ok(packet))); },
+                other => return other,
+            }
+        }
     }
 }
 impl Sink<Vec<u8>> for Device {
@@ -478,12 +491,16 @@ mod tests {
         let client = WireGuard::new(config(first, public(second), "10.77.0.1/24"));
         let server = WireGuard::new(config(second, public(first), "10.77.0.2/24"));
         let (a, b) = pipe_pair();
-        let left = crate::quic_pipe::through(a, client.current())
+        let mut left = crate::quic_pipe::through(a, client.current())
             .await
             .unwrap();
-        let right = crate::quic_pipe::through(b, server.current())
+        let mut right = crate::quic_pipe::through(b, server.current())
             .await
             .unwrap();
+        // This fixture installs its in-memory transport as the direct path.
+        // Production never reuses an anonymous supplied path as a direct one.
+        Arc::get_mut(&mut left).unwrap().route = Some(Vec::new());
+        Arc::get_mut(&mut right).unwrap().route = Some(Vec::new());
         *client.live.lock().await = Some(left);
         *server.live.lock().await = Some(right.clone());
         let mut listener = right.networks[0]

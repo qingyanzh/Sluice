@@ -4,6 +4,7 @@ pub mod h3_tunnel;
 pub mod map_local;
 pub mod api;
 pub mod yaml_nodes;
+pub mod singbox_nodes;
 pub mod config;
 pub mod conns;
 pub mod diag;
@@ -60,3 +61,8 @@ pub mod trust_tunnel;
 pub mod masque;
 
 pub mod policy;
+
+pub(crate) mod tunnel_udp;
+
+mod srs;
+mod singbox_profile;

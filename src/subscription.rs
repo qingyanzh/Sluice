@@ -71,6 +71,7 @@ pub struct SubscriptionNode {
     pub server: String,
     pub port: u16,
     pub aliases: Vec<String>,
+    pub udp: bool,
 }
 
 /// Escape config delimiters while keeping ordinary Unicode names readable.
@@ -183,7 +184,7 @@ fn register_nodes(cfg: &mut Config, source: &str, nodes: &[(String, ProxyDef)]) 
         let line = def.to_line("node");
         let parts: Vec<_> = line.split_once('=').unwrap().1.split(',').map(str::trim).collect();
         cfg.subscription_nodes.push(SubscriptionNode { id, name: name.clone(), source: source.into(),
-            kind: parts[0].into(), server: parts[1].into(), port: parts[2].parse()?, aliases: Vec::new() });
+            kind: parts[0].into(), server: parts[1].into(), port: parts[2].parse()?, aliases: Vec::new(), udp: def.udp_enabled() });
     }
     Ok(())
 }
@@ -328,10 +329,12 @@ fn parse_vmess(body: &str) -> Result<(Option<String>, ProxyDef)> {
         Some(other) => bail!("transport {other:?} not supported yet"),
     };
     let server = field("add").ok_or_else(|| anyhow!("vmess link without address"))?;
+    let method = field("scy").unwrap_or_else(|| "auto".into());
+    crate::vmess::Security::parse(&method)?;
     let def = ProxyDef::Vmess {
         port: field("port").and_then(|p| p.parse().ok()).ok_or_else(|| anyhow!("vmess link without port"))?,
         uuid: field("id").ok_or_else(|| anyhow!("vmess link without id"))?,
-        method: field("scy").filter(|s| s != "zero" && s != "none").unwrap_or_else(|| "auto".into()),
+        method,
         tls: field("tls").as_deref() == Some("tls"),
         sni: field("sni").or_else(|| field("host")),
         // Not in the v2rayN format proper, but common in generated links.
@@ -339,7 +342,7 @@ fn parse_vmess(body: &str) -> Result<(Option<String>, ProxyDef)> {
             || field("verify_cert").is_some_and(|v| v == "false"),
         layer,
         server,
-        alter_id: field("aid").and_then(|a| a.parse().ok()).unwrap_or(0),
+        alter_id: field("aid").map(|a| a.parse().map_err(|_| anyhow!("invalid VMess alterId"))).transpose()?.unwrap_or(0),
     };
     Ok((field("ps"), def))
 }
@@ -403,6 +406,7 @@ fn parse_anytls(body: &str) -> Result<(Option<String>, ProxyDef)> {
     let def = ProxyDef::AnyTls {
         server: l.host, port: l.port,
         client_fingerprint: None,
+        padding_scheme: None,
         password: l.user.ok_or_else(|| anyhow!("anytls link without password"))?,
         sni: q.get("sni").cloned().filter(|s| !s.is_empty()),
         skip_cert_verify: truthy(q.get("insecure")) || truthy(q.get("allowinsecure")),
@@ -529,9 +533,8 @@ fn is_loopback(host: &str) -> bool {
 }
 
 fn node_is_metadata(name: &str, def: &ProxyDef, local_source: bool) -> bool {
-    let line = def.to_line("node");
-    let parts: Vec<_> = line.split(',').map(str::trim).collect();
-    is_metadata(name, parts[1], parts[2].parse().unwrap_or(0), local_source)
+    let endpoint = def.endpoint();
+    is_metadata(name, &endpoint.host_str(), endpoint.port, local_source)
 }
 
 /// Parses a subscription body; returns named nodes and a list of skip reasons.
@@ -547,7 +550,7 @@ pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, Pro
     };
     let decoded;
     let text = text.trim_start_matches('\u{feff}');
-    let text = if text.contains("://") || text.contains(',') || crate::yaml_nodes::looks_like(text) || text.trim_start().starts_with("#!MANAGED-CONFIG") || text.lines().any(|l| l.trim().eq_ignore_ascii_case("[Proxy]")) {
+    let text = if text.contains("://") || text.contains(',') || crate::yaml_nodes::looks_like(text) || crate::singbox_nodes::looks_like(text) || text.trim_start().starts_with("#!MANAGED-CONFIG") || text.lines().any(|l| l.trim().eq_ignore_ascii_case("[Proxy]")) {
         text
     } else {
         decoded = b64_str(text).unwrap_or_default();
@@ -555,6 +558,9 @@ pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, Pro
     };
     if crate::yaml_nodes::looks_like(text) {
         return crate::yaml_nodes::parse_with_metadata(text, local_source).unwrap_or_else(|e| (Vec::new(), vec![format!("{e:#}")], Vec::new()));
+    }
+    if crate::singbox_nodes::looks_like(text) {
+        return crate::singbox_nodes::parse_with_metadata(text, local_source).unwrap_or_else(|e| (Vec::new(), vec![format!("{e:#}")], Vec::new()));
     }
     let profile = text.starts_with("#!MANAGED-CONFIG") || text.lines().any(|l| l.trim().eq_ignore_ascii_case("[Proxy]"));
     let mut in_proxy = !profile;
@@ -600,12 +606,16 @@ fn validate_download(text: &str, source: &str) -> Result<()> {
     if !nodes.is_empty() || (!remote && !notices.is_empty()) { return Ok(()); }
     if remote && !notices.is_empty() { bail!("subscription contains notices but no usable nodes"); }
     let decoded = b64_str(text);
-    let content = decoded.as_deref().filter(|_| !text.contains(',') && !text.contains("://") && !crate::yaml_nodes::looks_like(text)).unwrap_or(text);
+    let content = decoded.as_deref().filter(|_| !text.contains(',') && !text.contains("://") && !crate::yaml_nodes::looks_like(text) && !crate::singbox_nodes::looks_like(text)).unwrap_or(text);
     if !remote && content.lines().all(|line| { let line = line.trim(); line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") }) {
         return Ok(());
     }
     if crate::yaml_nodes::looks_like(content) {
         if serde_yaml::from_str::<serde_yaml::Value>(content).ok().and_then(|v| v.get("proxies").and_then(serde_yaml::Value::as_sequence).map(Vec::is_empty)) == Some(true) {
+            return Ok(());
+        }
+    } else if crate::singbox_nodes::looks_like(content) {
+        if serde_json::from_str::<serde_json::Value>(content).ok().and_then(|v| v.get("outbounds").and_then(serde_json::Value::as_array).map(Vec::is_empty)) == Some(true) {
             return Ok(());
         }
     } else if skipped.is_empty() && content.lines().any(|line| line.trim().eq_ignore_ascii_case("[Proxy]")) {
@@ -614,7 +624,7 @@ fn validate_download(text: &str, source: &str) -> Result<()> {
     bail!("subscription has no usable nodes or valid empty proxy list ({} invalid entries)", skipped.len())
 }
 
-fn resolve_source_paths(nodes: &mut [(String, ProxyDef)], source: &str, base: &Path) -> Result<()> {
+pub(crate) fn resolve_source_paths(nodes: &mut [(String, ProxyDef)], source: &str, base: &Path) -> Result<()> {
     let origin = match url::Url::parse(source) {
         Ok(url) if url.scheme() == "file" => Some(url.to_file_path().map_err(|_| anyhow!("invalid local subscription URL"))?),
         Ok(_) => None,
@@ -624,7 +634,7 @@ fn resolve_source_paths(nodes: &mut [(String, ProxyDef)], source: &str, base: &P
     // still refer to credentials intentionally stored beside the user's config.
     let directory = origin.as_deref().and_then(Path::parent).unwrap_or(base);
     for (_, node) in nodes {
-        match node {
+        match node.underlying_mut() {
             ProxyDef::Ssh(config) => config.resolve_paths(directory),
             ProxyDef::Masque(config) => config.resolve_paths(directory),
             _ => {},
@@ -1179,11 +1189,13 @@ mod tests {
     fn anytls_share_links_roundtrip() {
         assert_link_roundtrip("anytls://p%40ss%3Aword%25@[::1]:443?sni=tls%2Eexample&insecure=1&alpn=h2%2Chttp%2F1.1&udp=0&tfo=1#Test%20node", ProxyDef::AnyTls {
             client_fingerprint: None,
+            padding_scheme: None,
             server: "::1".into(), port: 443, password: "p@ss:word%".into(), sni: Some("tls.example".into()),
             skip_cert_verify: true, tfo: true, alpn: vec!["h2".into(), "http/1.1".into()], udp: false,
         });
         assert_link_roundtrip("anytls://secret@h:8443#Test%20node", ProxyDef::AnyTls {
             client_fingerprint: None,
+            padding_scheme: None,
             server: "h".into(), port: 8443, password: "secret".into(), sni: None,
             skip_cert_verify: false, tfo: false, alpn: vec![], udp: true,
         });
@@ -1288,7 +1300,7 @@ mod tests {
 
     #[test]
     fn vmess_defaults_numeric_fields_and_security_aliases() {
-        for cipher in [None, Some("none"), Some("zero"), Some("auto")] {
+        for cipher in [None, Some("auto"), Some("none"), Some("zero")] {
             for insecure in [serde_json::json!({"allowInsecure": 1}), serde_json::json!({"verify_cert": "false"})] {
                 let mut json = serde_json::json!({"ps": "Test node", "add": "h", "port": "80", "id": "u", "host": "cdn.example"});
                 if let Some(cipher) = cipher { json["scy"] = cipher.into(); }
@@ -1296,7 +1308,7 @@ mod tests {
                 assert_link_roundtrip(
                     &format!("vmess://{}", STANDARD.encode(json.to_string())),
                     ProxyDef::Vmess {
-                        server: "h".into(), port: 80, uuid: "u".into(), method: "auto".into(), tls: false,
+                        server: "h".into(), port: 80, uuid: "u".into(), method: cipher.unwrap_or("auto").into(), tls: false,
                         sni: Some("cdn.example".into()), skip_cert_verify: true, layer: None, alter_id: 0,
                     },
                 );

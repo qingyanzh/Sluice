@@ -37,7 +37,19 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
             let opts = v.get("ws-opts");
             let path = opts.and_then(|o| s(o, "path")).unwrap_or_else(|| "/".into());
             let host = opts.and_then(|o| o.get("headers")).and_then(|h| s(h, "Host").or_else(|| s(h, "host")));
-            let opts_ws = WsOpts { path, host, headers: Vec::new() };
+            let mut headers = Vec::new();
+            if let Some(map) = opts.and_then(|o| o.get("headers")) {
+                for (key, value) in map.as_mapping().ok_or_else(|| anyhow!("WS headers must be a mapping"))? {
+                    let key = key.as_str().ok_or_else(|| anyhow!("WS header name must be text"))?;
+                    if key.eq_ignore_ascii_case("host") { continue; }
+                    let value = value.as_str().ok_or_else(|| anyhow!("WS header value must be text"))?;
+                    http::header::HeaderName::from_bytes(key.as_bytes()).map_err(|_| anyhow!("invalid WS header name"))?;
+                    http::header::HeaderValue::from_str(value).map_err(|_| anyhow!("invalid WS header value"))?;
+                    if value.contains('|') { bail!("WS header values containing | cannot be represented in ws-headers"); }
+                    headers.push((key.into(), value.into()));
+                }
+            }
+            let opts_ws = WsOpts { path, host, headers };
             // YAML profiles mark Xray's httpupgrade as a ws variant.
             if opts.is_some_and(|o| flag(o, "v2ray-http-upgrade")) {
                 return Ok(Some(Layer::HttpUpgrade(opts_ws)));
@@ -78,10 +90,78 @@ fn plugin_opts(v: &Value) -> String {
     opts.collect::<Vec<_>>().join(";")
 }
 
-fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
+/// One protocol option policy for subscriptions and complete-profile imports.
+/// Never accept an encryption, TLS, routing or transport setting then drop it.
+pub(crate) fn validate_options(v: &Value) -> Result<()> {
+    let kind = need(v, "type")?;
+    let specific: &[&str] = match kind.as_str() {
+        "ss" => &["cipher", "password", "plugin", "plugin-opts"],
+        "ssr" => &["cipher", "password", "protocol", "protocol-param", "obfs", "obfs-param"],
+        "trojan" => &["password", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "grpc-opts", "xhttp-opts"],
+        "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "grpc-opts", "xhttp-opts"],
+        "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "grpc-opts", "xhttp-opts", "client-fingerprint"],
+        "anytls" => &["password", "tls", "sni", "servername", "skip-cert-verify", "tfo", "alpn", "client-fingerprint", "padding-scheme"],
+        "hysteria2" => &["password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval"],
+        "tuic" => &["uuid", "password", "sni", "servername", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control"],
+        "wireguard" => &["private-key", "public-key", "pre-shared-key", "mtu", "keepalive", "persistent-keepalive", "ip", "ipv6", "reserved", "allowed-ips", "local-address"],
+        "snell" => &["psk", "version", "reuse", "udp-port", "obfs-opts"],
+        "ssh" => &["username", "password", "private-key", "host-key", "known-hosts"],
+        "trusttunnel" | "trust-tunnel" => &["username", "password", "sni", "servername", "skip-cert-verify", "http-version"],
+        "masque" => &["username", "password", "sni", "servername", "skip-cert-verify", "http-version", "path", "mtu", "local-address", "ip", "ipv6", "client-cert", "client-key", "ca-cert"],
+        "socks5" | "http" | "https" | "http2" => &["username", "password", "tls", "sni", "servername", "skip-cert-verify"],
+        _ => bail!("{kind} not supported"),
+    };
+    for key in v.as_mapping().ok_or_else(|| anyhow!("node must be a mapping"))?.keys() {
+        let key = key.as_str().ok_or_else(|| anyhow!("node option keys must be text"))?;
+        if !matches!(key, "name" | "type" | "server" | "port" | "udp") && !specific.contains(&key) {
+            bail!("unsupported YAML {kind} node option {key:?}");
+        }
+    }
+    for key in ["tls", "skip-cert-verify", "tfo", "udp"] {
+        if let Some(value) = v.get(key) {
+            if !matches!(s(v, key).as_deref(), Some("true" | "false" | "1" | "0")) || value.is_null() {
+                bail!("{key} must be true or false");
+            }
+        }
+    }
+    if matches!(kind.as_str(), "anytls" | "trojan") && v.get("tls").is_some() && !flag(v, "tls") { bail!("{kind} requires TLS"); }
+    if flag(v, "udp") && matches!(kind.as_str(), "http" | "https" | "http2" | "ssh") {
+        bail!("{kind} does not support UDP");
+    }
+    if kind == "vless" {
+        if let Some(fp) = s(v, "client-fingerprint").filter(|s| !s.is_empty() && s != "none") {
+            if fp != "chrome" || v.get("reality-opts").is_none() { bail!("VLESS client-fingerprint is only supported by the Chrome-like REALITY handshake"); }
+        }
+    }
+    for (name, allowed) in [
+        ("ws-opts", &["path", "headers", "v2ray-http-upgrade"][..]),
+        ("grpc-opts", &["grpc-service-name"][..]),
+        ("xhttp-opts", &["path", "host", "mode", "x-padding-bytes"][..]),
+        ("reality-opts", &["public-key", "short-id"][..]),
+        ("obfs-opts", &["mode", "host"][..]),
+    ] {
+        if let Some(options) = v.get(name) {
+            for key in options.as_mapping().ok_or_else(|| anyhow!("{name} must be a mapping"))?.keys() {
+                if !key.as_str().is_some_and(|key| allowed.contains(&key)) { bail!("unsupported YAML node {name} option"); }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_wireguard_routes(value: &Value) -> Result<()> {
+    let list = value.as_sequence().ok_or_else(|| anyhow!("WireGuard allowed IPs must be a list"))?;
+    if !list.is_empty() && list.iter().any(|entry| !matches!(entry.as_str(), Some("0.0.0.0/0" | "::/0"))) {
+        bail!("WireGuard selective allowed IPs require a separate destination rule");
+    }
+    Ok(())
+}
+
+pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
     let name = need(v, "name")?;
     let server = need(v, "server")?;
     let port: u16 = need(v, "port")?.parse().map_err(|_| anyhow!("bad port"))?;
+    validate_options(v)?;
     let sni = s(v, "servername").or_else(|| s(v, "sni"));
     let skip = flag(v, "skip-cert-verify");
     let def = match need(v, "type")?.as_str() {
@@ -89,13 +169,21 @@ fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
             let mut params = std::collections::HashMap::new();
             let keys: &[&str] = match kind {
                 "tuic" => &["uuid", "password", "sni", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control"],
-                "wireguard" => &["private-key", "public-key", "pre-shared-key", "mtu", "keepalive"],
+                "wireguard" => &["private-key", "public-key", "pre-shared-key", "mtu", "keepalive", "local-address"],
                 "snell" => &["psk", "version", "reuse", "udp-port"],
                 "ssh" => &["username", "password", "private-key", "host-key", "known-hosts"],
                 _ => &["username", "password", "sni", "skip-cert-verify", "path", "mtu", "http-version", "local-address", "client-cert", "client-key", "ca-cert"],
             };
             for key in keys { if let Some(value) = s(v, key) { params.insert(if *key == "pre-shared-key" { "preshared-key".into() } else { key.to_string() }, value); } }
             if let Some(sni) = sni { params.insert("sni".into(), sni); }
+            if kind == "wireguard" {
+                if let Some(keepalive) = s(v, "persistent-keepalive") {
+                    if params.insert("keepalive".into(), keepalive).is_some() { bail!("duplicate WireGuard keepalive option"); }
+                }
+                if let Some(allowed) = v.get("allowed-ips") {
+                    validate_wireguard_routes(allowed)?;
+                }
+            }
             if kind == "wireguard" || kind == "masque" {
                 let mut addresses = Vec::new();
                 if let Some(ip) = s(v, "ip") { addresses.push(if ip.contains('/') { ip } else { format!("{ip}/32") }); }
@@ -117,10 +205,11 @@ fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
                 _ => ProxyDef::TrustTunnel(crate::trust_tunnel::Config::parse(server,port,&mut params)?),
             }
         }
-        kind @ ("socks5" | "http" | "https") => {
+        kind @ ("socks5" | "http" | "https" | "http2") => {
             let username = s(v, "username"); let password = s(v, "password");
-            let tls = kind == "https" || flag(v, "tls");
+            let tls = kind == "https" || flag(v, "tls") || (kind == "http2" && v.get("tls").is_none());
             if kind == "socks5" { ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify: skip } }
+            else if kind == "http2" { ProxyDef::H2Connect { server, port, username, password, tls, sni, skip_cert_verify: skip } }
             else { ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify: skip } }
         }
         "ss" => {
@@ -136,16 +225,18 @@ fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
             &s(v, "obfs").unwrap_or_default(), &s(v, "obfs-param").unwrap_or_default(),
         )?),
         "vmess" => {
+            let method = s(v, "cipher").unwrap_or_else(|| "auto".into());
+            crate::vmess::Security::parse(&method)?;
             ProxyDef::Vmess {
                 server,
                 port,
                 uuid: need(v, "uuid")?,
-                method: s(v, "cipher").filter(|c| c != "none" && c != "zero").unwrap_or_else(|| "auto".into()),
+                method,
                 tls: flag(v, "tls"),
                 sni,
                 skip_cert_verify: skip,
                 layer: transport(v)?,
-                alter_id: s(v, "alterId").and_then(|a| a.parse().ok()).unwrap_or(0),
+                alter_id: s(v, "alterId").map(|a| a.parse().map_err(|_| anyhow!("invalid VMess alterId"))).transpose()?.unwrap_or(0),
             }
         }
         "vless" => {
@@ -189,6 +280,7 @@ fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
                 server, port, password: need(v, "password")?, sni, skip_cert_verify: skip,
                 tfo: flag(v, "tfo"), alpn,
                 client_fingerprint: s(v, "client-fingerprint"),
+                padding_scheme: s(v, "padding-scheme").map(|s| crate::anytls::normalize_padding_scheme(&s)).transpose()?,
                 udp: v.get("udp").is_none() || flag(v, "udp"),
             }
         }
@@ -211,6 +303,7 @@ fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
         }
         other => bail!("{other} not supported"),
     };
+    let def = if v.get("udp").is_some() && !flag(v, "udp") && need(v, "type")? != "anytls" { ProxyDef::UdpDisabled(Box::new(def)) } else { def };
     Ok((name, def))
 }
 
@@ -261,6 +354,20 @@ mod tests {
         assert_eq!(format!("{back:?}"), format!("{expected:?}"), "{line}");
     }
 
+    #[tokio::test]
+    async fn udp_disabled_survives_roundtrip_and_cannot_bypass_a_relay() {
+        let (nodes, skipped) = parse("proxies: [{name: Test, type: vless, server: proxy.example, port: 443, uuid: 00000000-0000-0000-0000-000000000001, udp: false}]").unwrap();
+        assert!(skipped.is_empty());
+        let line = nodes[0].1.to_line("Test");
+        let (_, def) = crate::config::parse_proxy(&line).unwrap();
+        assert!(!def.udp_enabled());
+        let cfg = crate::config::Config::parse(&format!("[Proxy]\n{line}\nOther = direct\n[Proxy Group]\nChain = relay, Test, Other\n[Rule]\nFINAL,Test\n")).unwrap();
+        let router = crate::router::Router::new(&cfg).unwrap();
+        let target = crate::util::Target::new("127.0.0.1", 53);
+        assert!(router.open_udp("Test", &target).await.err().unwrap().to_string().contains("UDP disabled"));
+        assert!(router.open_udp("Chain", &target).await.err().unwrap().to_string().contains("UDP disabled"));
+    }
+
     #[test]
     fn imports_standard_proxy_credentials_and_tls_without_dropping_nodes() {
         let yaml = "proxies:\n- {name: Socks, type: socks5, server: proxy.example, port: 1080, username: user, password: pass}\n- {name: Http, type: http, server: proxy.example, port: 8080}\n- {name: Https, type: http, server: proxy.example, port: 443, tls: true, sni: proxy.example}\n";
@@ -278,13 +385,47 @@ mod tests {
                 server: "h".into(), port: 443, password: "secret".into(), sni: Some("tls.example".into()),
                 skip_cert_verify: true, tfo: true, udp: false, alpn: vec!["h2".into(), "http/1.1".into()],
                 client_fingerprint: Some("chrome".into()),
+                padding_scheme: None,
             });
         }
         assert_parses_and_roundtrips("proxies:\n- {name: Test, type: anytls, server: h, port: 443, password: secret}", ProxyDef::AnyTls {
             server: "h".into(), port: 443, password: "secret".into(), sni: None,
             skip_cert_verify: false, tfo: false, udp: true, alpn: vec![],
             client_fingerprint: None,
+            padding_scheme: None,
         });
+    }
+
+    #[test]
+    fn provider_anytls_padding_is_validated_and_survives_export() {
+        let yaml = r#"proxies:
+  - {name: Test, type: anytls, server: test.example, port: 443, password: secret, padding-scheme: 'stop=3\n0=18-18\n1=100-200\n2=300-400,c,500-600'}
+"#;
+        let (nodes, skipped) = parse(yaml).unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        let (_, back) = crate::config::parse_proxy(&nodes[0].1.to_line("Test")).unwrap();
+        assert!(matches!(back, ProxyDef::AnyTls { padding_scheme: Some(scheme), .. } if scheme.contains("2=300-400,c,500-600") && scheme.lines().count() == 4));
+        let (nodes, skipped) = parse(&yaml.replace("0=18-18", "0=0-0")).unwrap();
+        assert!(nodes.is_empty()); assert_eq!(skipped.len(), 1);
+    }
+
+    #[test]
+    fn protocol_options_and_invalid_flags_are_not_silently_discarded() {
+        for extra in ["tls: null", "skip-cert-verify: maybe", "multiplex: true", "network: ws, ws-opts: {max-early-data: 2048}"] {
+            let yaml = format!("proxies:\n- {{name: Test, type: vless, server: h, port: 443, uuid: u, {extra}}}");
+            let (nodes, skipped) = parse(&yaml).unwrap();
+            assert!(nodes.is_empty(), "{extra}"); assert_eq!(skipped.len(), 1);
+        }
+        let (nodes, skipped) = parse("proxies:\n- {name: Test, type: vmess, server: h, port: 443, uuid: u, alterId: invalid}").unwrap();
+        assert!(nodes.is_empty()); assert!(skipped[0].contains("alterId"));
+    }
+
+    #[test]
+    fn websocket_authentication_headers_survive_native_export() {
+        let yaml = "proxies:\n- {name: Test, type: trojan, server: h, port: 443, password: p, network: ws, ws-opts: {path: /ws, headers: {Host: cdn.example, Authorization: 'Bearer p,a=1'}}}";
+        let (nodes, skipped) = parse(yaml).unwrap(); assert!(skipped.is_empty(), "{skipped:?}");
+        let (_, back) = crate::config::parse_proxy(&nodes[0].1.to_line("Test")).unwrap();
+        assert!(matches!(back, ProxyDef::Trojan { layer: Some(Layer::Ws(w)), .. } if w.headers == [("Authorization".into(), "Bearer p,a=1".into())]));
     }
 
     #[test]
@@ -325,6 +466,7 @@ mod tests {
                     }),
                 ] {
                     let suffix = if transport.is_empty() { String::new() } else { format!(", {transport}") };
+                    let common = if kind == "trojan" { common.replace("tls: false", "tls: true") } else { common.clone() };
                     assert_parses_and_roundtrips(&format!("proxies:\n  - {{{common}, type: {kind}, {credentials}{suffix}}}"), expected);
                 }
             }
@@ -354,11 +496,11 @@ mod tests {
 
     #[test]
     fn vmess_defaults_and_cipher_aliases() {
-        for cipher in ["", ", cipher: none", ", cipher: zero", ", cipher: auto"] {
+        for (cipher, method) in [("", "auto"), (", cipher: auto", "auto"), (", cipher: none", "none"), (", cipher: zero", "zero")] {
             assert_parses_and_roundtrips(
                 &format!("proxies:\n  - {{name: Test, type: vmess, server: h, port: 80, uuid: u{cipher}}}"),
                 ProxyDef::Vmess {
-                    server: "h".into(), port: 80, uuid: "u".into(), method: "auto".into(),
+                    server: "h".into(), port: 80, uuid: "u".into(), method: method.into(),
                     tls: false, sni: None, skip_cert_verify: false, layer: None, alter_id: 0,
                 },
             );
@@ -444,7 +586,7 @@ mod tests {
 
     #[test]
     fn flags_accept_yaml_booleans_numbers_and_strings() {
-        for (value, expected) in [("true", true), ("1", true), ("'true'", true), ("'1'", true), ("false", false), ("0", false), ("'false'", false), ("null", false)] {
+        for (value, expected) in [("true", true), ("1", true), ("'true'", true), ("'1'", true), ("false", false), ("0", false), ("'false'", false)] {
             let yaml = format!("proxies:\n  - {{name: Test, type: vmess, server: h, port: 443, uuid: u, tls: {value}, skip-cert-verify: {value}}}");
             assert_parses_and_roundtrips(&yaml, ProxyDef::Vmess {
                 server: "h".into(), port: 443, uuid: "u".into(), method: "auto".into(), tls: expected,

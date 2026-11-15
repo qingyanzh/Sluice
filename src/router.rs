@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::net::IpAddr;
 use std::pin::Pin;
@@ -45,7 +45,12 @@ pub enum Outbound {
 
 pub struct Router {
     rules: Vec<Rule>,
+    sniff_tls: Vec<crate::rule::PortRange>,
+    sniff_http: Vec<crate::rule::PortRange>,
+    sniff_quic: Vec<crate::rule::PortRange>,
+    dns: Arc<crate::dns::Resolver>,
     outbounds: HashMap<String, Outbound>,
+    udp_disabled: HashSet<String>,
     groups: Vec<GroupDef>,
     proxy_targets: HashMap<String, Target>,
     proxy_defs: Vec<(String, ProxyDef)>,
@@ -192,7 +197,8 @@ impl Router {
     pub fn new(cfg: &Config) -> Result<Self> {
         let mut outbounds = HashMap::from([("DIRECT".to_string(), Outbound::Direct), ("REJECT".to_string(), Outbound::Reject)]);
         for (name, def) in &cfg.proxies {
-            let ob = match def.clone() {
+            let ob = match def.underlying().clone() {
+                ProxyDef::UdpDisabled(_) => unreachable!(),
                 ProxyDef::WireGuard(config) => Outbound::WireGuard(crate::wireguard::WireGuard::new(config)),
                 ProxyDef::Tuic(config) => Outbound::Tuic(config),
                 ProxyDef::Masque(config) => Outbound::Masque(crate::masque::Masque::new(config)?),
@@ -217,9 +223,9 @@ impl Router {
                 ProxyDef::Ssr(config) => {
                     Outbound::Ssr(crate::ssr::SsrServer::new(config)?)
                 }
-                ProxyDef::AnyTls { server, port, password, sni, skip_cert_verify, tfo, alpn, udp, client_fingerprint } => {
+                ProxyDef::AnyTls { server, port, password, sni, skip_cert_verify, tfo, alpn, udp, client_fingerprint, padding_scheme } => {
                     let transport = Transport::anytls(server, port, sni, skip_cert_verify, &alpn, tfo, client_fingerprint.as_deref())?;
-                    Outbound::AnyTls(crate::anytls::AnyTlsServer::new(transport, &password, udp))
+                    Outbound::AnyTls(crate::anytls::AnyTlsServer::new(transport, &password, udp).with_padding_scheme(padding_scheme.as_deref())?)
                 }
                 ProxyDef::Trojan { server, port, password, sni, skip_cert_verify, layer } => {
                     Outbound::Trojan(TrojanServer::new(Transport::new(server, port, true, sni, skip_cert_verify, layer)?, &password))
@@ -264,6 +270,11 @@ impl Router {
             selected.insert(g.name.clone(), first.clone());
         }
         let exists = |p: &str| outbounds.contains_key(p) || selected.contains_key(p);
+        for rule in &cfg.dns_rules {
+            if let Some(policy) = rule.outbound.as_deref().filter(|policy| !exists(policy)) {
+                bail!("[DNS Rule] refers to unknown policy {policy:?}");
+            }
+        }
         for g in &cfg.groups {
             if let Some(bad) = g.options.iter().find(|o| !exists(o)) {
                 bail!("group {:?} refers to unknown policy {bad:?}", g.name);
@@ -306,8 +317,13 @@ impl Router {
             outbounds.insert(group.name.clone(), Outbound::Relay);
         }
         let router = Router {
+            dns: Arc::new(crate::dns::Resolver::new(cfg)?),
+            sniff_tls: cfg.general.sniff_tls.clone(),
+            sniff_http: cfg.general.sniff_http.clone(),
+            sniff_quic: cfg.general.sniff_quic.clone(),
             rules: crate::geosite::configure_rules(&cfg.rules, cfg.general.geosite_db.as_deref()),
             outbounds,
+            udp_disabled: cfg.proxies.iter().filter(|(_, def)| !def.udp_enabled()).map(|(name, _)| name.clone()).collect(),
             groups: cfg.groups.clone(),
             ipv6: cfg.general.ipv6.unwrap_or(true),
             proxy_targets: cfg.proxies.iter().map(|(name, def)| (name.clone(), def.endpoint())).collect(),
@@ -374,28 +390,28 @@ impl Router {
                 Outbound::Hysteria2(node) => {
                     let path = if node.hopping() { self.hopping_udp_prefix(prefix)? } else { self.nodes_udp(prefix, endpoint).await? };
                     let isolated = node.isolated();
-                    let wire = crate::quic_pipe::through(path, isolated.connect(target)).await?;
+                    let wire = crate::quic_pipe::through_route(path, prefix, isolated.connect(target)).await?;
                     Ok(crate::util::keep_stream(wire, isolated))
                 },
                 Outbound::Tuic(node) => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
-                    crate::quic_pipe::through(path, node.connect(target)).await
+                    crate::quic_pipe::through_route(path, prefix, node.connect(target)).await
                 },
                 Outbound::WireGuard(node) => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
-                    crate::quic_pipe::through(path, node.connect(target)).await
+                    crate::quic_pipe::through_route(path, prefix, node.connect(target)).await
                 },
                 Outbound::Masque(node) if node.requires_udp() => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
-                    crate::quic_pipe::through(path, node.connect(target)).await
+                    crate::quic_pipe::through_route(path, prefix, node.connect(target)).await
                 },
                 Outbound::TrustTunnel(node) if node.requires_udp() => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
-                    crate::quic_pipe::through(path, node.connect(target)).await
+                    crate::quic_pipe::through_route(path, prefix, node.connect(target)).await
                 },
                 _ => {
                     let wire = self.nodes_tcp(prefix, endpoint).await?;
-                    crate::transport::through(wire, async {
+                    crate::quic_pipe::with_route(prefix, crate::transport::through(wire, async {
                         match outbound {
                             Outbound::Upstream(node) => node.connect(target).await,
                             Outbound::Masque(node) => node.connect(target).await,
@@ -410,7 +426,7 @@ impl Router {
                             Outbound::AnyTls(node) => node.isolated().connect(target).await,
                             _ => bail!("unsupported relay hop {last:?}"),
                         }
-                    }).await
+                    })).await
                 }
             };
             result.with_context(|| format!("relay hop {last:?}"))
@@ -470,6 +486,7 @@ impl Router {
 
     fn nodes_udp<'a>(&'a self, nodes: &'a [String], first: &'a Target) -> Pin<Box<dyn Future<Output = Result<crate::udp::UdpPipe>> + Send + 'a>> {
         Box::pin(async move {
+            if nodes.iter().any(|name| self.udp_disabled.contains(name)) { bail!("relay contains a node with UDP disabled"); }
             let (last, prefix) = nodes.split_last().ok_or_else(|| anyhow!("empty relay"))?;
             if prefix.is_empty() { return self.open_udp(last, first).await; }
             let endpoint = &self.proxy_targets[last];
@@ -480,33 +497,33 @@ impl Router {
                 },
                 Outbound::Shadowsocks(node) => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
-                    crate::quic_pipe::through(path, node.open_udp()).await
+                    crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
                 },
                 Outbound::Ssr(node) => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
-                    crate::quic_pipe::through(path, node.open_udp()).await
+                    crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
                 },
                 Outbound::Tuic(node) => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
-                    crate::quic_pipe::through(path, node.open_udp()).await
+                    crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
                 },
                 Outbound::WireGuard(node) => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
-                    crate::quic_pipe::through(path, node.open_udp()).await
+                    crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
                 },
                 Outbound::Hysteria2(node) => {
                     let path = if node.hopping() { self.hopping_udp_prefix(prefix)? } else { self.nodes_udp(prefix, endpoint).await? };
                     let isolated = node.isolated();
-                    let pipe = crate::quic_pipe::through(path, isolated.open_udp()).await?;
+                    let pipe = crate::quic_pipe::through_route(path, prefix, isolated.open_udp()).await?;
                     Ok(crate::udp::keep_pipe(pipe, isolated))
                 },
                 Outbound::Masque(node) if node.requires_udp() => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
-                    crate::quic_pipe::through(path, node.open_udp()).await
+                    crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
                 },
                 Outbound::TrustTunnel(node) if node.requires_udp() => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
-                    crate::quic_pipe::through(path, node.open_udp()).await
+                    crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
                 },
                 Outbound::Masque(_) | Outbound::TrustTunnel(_) | Outbound::Snell(_) | Outbound::Trojan(_) | Outbound::Vless(_) | Outbound::Vmess(_) | Outbound::AnyTls(_) => {
                     let wire = self.nodes_tcp(prefix, endpoint).await?;
@@ -570,10 +587,14 @@ impl Router {
         resolved: &'a mut Option<Option<IpAddr>>,
     ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
         Box::pin(async move {
+            let domain = ctx.sniffed_domain.as_deref().or(match &target.host {
+                Host::Domain(name) => Some(name.as_str()),
+                Host::Ip(_) => None,
+            });
             match m {
                 Matcher::Final => true,
-                Matcher::Domain(_) | Matcher::DomainSuffix(_) | Matcher::DomainKeyword(_) => {
-                    matches!(&target.host, Host::Domain(d) if m.match_domain(d))
+                Matcher::Domain(_) | Matcher::DomainSuffix(_) | Matcher::DomainKeyword(_) | Matcher::DomainRegex(_) => {
+                    domain.is_some_and(|name| m.match_domain(name))
                 }
                 Matcher::IpCidr { cidr, no_resolve, .. } => {
                     Self::ip_of(target, *no_resolve, resolved).await.is_some_and(|ip| cidr.contains(ip))
@@ -584,8 +605,7 @@ impl Router {
                 },
                 Matcher::GeoSite { tag, set } => {
                     let data = set.data.read().unwrap();
-                    data.geosite_loaded && matches!(&target.host, Host::Domain(d)
-                        if data.match_domain(d) != tag.starts_with('!'))
+                    data.geosite_loaded && domain.is_some_and(|name| data.match_domain(name) != tag.starts_with('!'))
                 }
                 Matcher::IpAsn { asn, no_resolve } => match Self::ip_of(target, *no_resolve, resolved).await {
                     Some(ip) => self.asn_of(ip) == Some(*asn),
@@ -595,6 +615,7 @@ impl Router {
                 Matcher::InPort { range, .. } => ctx.in_port.is_some_and(|p| range.contains(p)),
                 Matcher::SrcIp { cidr, .. } => ctx.src.is_some_and(|s| cidr.contains(s.ip())),
                 Matcher::Protocol(p) => p.covers(ctx.proto),
+                Matcher::OutboundMode(mode) => self.mode() == *mode,
                 Matcher::UrlRegex(re) => ctx.url.as_deref().is_some_and(|u| re.is_match(u)),
                 Matcher::ProcessName(name) => ctx.process().await.is_some_and(|p| p.eq_ignore_ascii_case(name)),
                 Matcher::ProcessBundle(id) => {
@@ -621,7 +642,7 @@ impl Router {
                 Matcher::RuleSet { set, no_resolve } => {
                     let (domain_hit, has_ip, others) = {
                         let data = set.data.read().unwrap();
-                        (matches!(&target.host, Host::Domain(d) if data.match_domain(d)), data.has_ip_rules(), data.others())
+                        (domain.is_some_and(|name| data.match_domain(name)), data.has_ip_rules(), data.others())
                     };
                     if domain_hit
                         || (has_ip
@@ -988,22 +1009,27 @@ impl Router {
 
     /// The rules and the outbound mode, without any egress guard.
     async fn decide_unguarded(&self, target: &Target, ctx: &ConnInfo) -> Result<Decision> {
-        match self.mode() {
-            Mode::Direct => {
+        let mode = self.mode();
+        let explicit_mode = self.rules.iter().any(|rule| matches!(rule.matcher, Matcher::OutboundMode(value) if value == mode));
+        match mode {
+            Mode::Direct if !explicit_mode => {
                 return Ok(Decision { rule: "DIRECT-MODE".into(), policy: "DIRECT".into(), outbound: "DIRECT".into(), process: None, traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(), path: vec!["DIRECT".into()], guard: None })
             }
-            Mode::Global => {
+            Mode::Global if !explicit_mode => {
                 let policy = self.global_policy();
                 let path = self.resolve_path_for(&policy, Some(target))?;
                 return Ok(Decision { rule: "GLOBAL-MODE".into(), outbound: path.last().unwrap().clone(), policy, process: None, traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(), path, guard: None });
             }
-            Mode::Rule => {}
+            _ => {}
         }
         let rule = self.match_rule(target, ctx).await;
-        let path = self.resolve_path_for(&rule.policy, Some(target))?;
+        let policy = if matches!(rule.matcher, Matcher::OutboundMode(Mode::Global)) {
+            self.global_policy.read().unwrap().clone().unwrap_or_else(|| rule.policy.clone())
+        } else { rule.policy.clone() };
+        let path = self.resolve_path_for(&policy, Some(target))?;
         Ok(Decision {
             rule: rule.to_string(),
-            policy: rule.policy.clone(),
+            policy,
             outbound: path.last().unwrap().clone(),
             path,
             process: ctx.known_process().map(str::to_string),
@@ -1201,8 +1227,9 @@ impl Router {
 
     /// Opens a UDP association through `outbound`; `first` is where its first packet goes.
     pub async fn open_udp(&self, outbound: &str, first: &Target) -> Result<crate::udp::UdpPipe> {
+        if self.udp_disabled.contains(outbound) { bail!("UDP disabled for outbound {outbound:?}"); }
         let result: Result<crate::udp::UdpPipe> = async { Ok(match self.outbounds.get(outbound).ok_or_else(|| anyhow!("unknown outbound {outbound:?}"))? {
-            Outbound::Upstream(node) => node.open_udp(&self.proxy_targets[outbound], |_| async { Ok(crate::udp::direct()) }).await?,
+            Outbound::Upstream(node) => node.open_udp(&self.proxy_targets[outbound], |_| async { Ok(crate::udp::direct_proxy()) }).await?,
             Outbound::Tuic(s) => s.open_udp().await?,
             Outbound::WireGuard(s) => s.open_udp().await?,
             Outbound::Masque(node) => node.open_udp().await?,
@@ -1274,6 +1301,12 @@ impl Router {
     /// `[MITM] http-capture`: send plain HTTP through the HTTP engine to record it.
     pub fn http_capture(&self) -> bool { self.http_capture }
 
+    pub(crate) fn sniff_ports(&self, port: u16) -> (bool, bool, bool) {
+        (self.sniff_tls.iter().any(|range| range.contains(port)),
+         self.sniff_http.iter().any(|range| range.contains(port)),
+         self.sniff_quic.iter().any(|range| range.contains(port)))
+    }
+
     pub fn rewrites(&self) -> &Arc<crate::rewrite::Rewrites> {
         &self.rewrites
     }
@@ -1339,19 +1372,11 @@ impl Router {
         })
     }
 
+    pub(crate) fn dns(&self) -> Arc<crate::dns::Resolver> { self.dns.clone() }
+
     pub fn rule_sets(&self) -> Vec<Arc<crate::ruleset::RuleSet>> {
-        fn collect(m: &Matcher, sets: &mut Vec<Arc<crate::ruleset::RuleSet>>) {
-            match m {
-                Matcher::RuleSet { set, .. } | Matcher::GeoSite { set, .. } => {
-                    if !sets.iter().any(|s| Arc::ptr_eq(s, set)) { sets.push(set.clone()); }
-                }
-                Matcher::And(v) | Matcher::Or(v) => v.iter().for_each(|m| collect(m, sets)),
-                Matcher::Not(m) => collect(m, sets),
-                _ => {}
-            }
-        }
-        let mut sets = Vec::new();
-        for rule in &self.rules { collect(&rule.matcher, &mut sets); }
+        let mut sets = self.dns.rule_sets();
+        for rule in &self.rules { rule.matcher.collect_rule_sets(&mut sets); }
         sets
     }
 

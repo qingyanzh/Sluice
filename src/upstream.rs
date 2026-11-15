@@ -18,7 +18,7 @@ impl Upstream {
     pub fn new(transport: Transport, protocol: Protocol, username: Option<String>, password: Option<String>) -> Result<Self> {
         if username.is_some() != password.is_some() { bail!("proxy authentication needs both username and password"); }
         if let (Some(user), Some(pass)) = (&username, &password) {
-            if [user, pass].iter().any(|v| v.contains(['\r', '\n', ',', '"'])) { bail!("proxy credentials contain unsupported separators"); }
+            if [user, pass].iter().any(|v| v.contains(['\r', '\n'])) { bail!("proxy credentials contain unsupported separators"); }
             if matches!(protocol, Protocol::Socks5) && (!(1..=255).contains(&user.len()) || !(1..=255).contains(&pass.len())) {
                 bail!("SOCKS5 username and password must each be 1–255 bytes");
             }

@@ -31,6 +31,8 @@ const MAX_PAYLOAD: usize = 8192;
 pub enum Security {
     Aes128Gcm,
     Chacha20Poly1305,
+    None,
+    Zero,
 }
 
 impl Security {
@@ -38,7 +40,9 @@ impl Security {
         Ok(match s.to_ascii_lowercase().as_str() {
             "auto" | "aes-128-gcm" => Security::Aes128Gcm,
             "chacha20-poly1305" | "chacha20-ietf-poly1305" => Security::Chacha20Poly1305,
-            _ => bail!("unsupported vmess encrypt-method {s:?} (supported: auto, aes-128-gcm, chacha20-poly1305)"),
+            "none" => Security::None,
+            "zero" => Security::Zero,
+            _ => bail!("unsupported vmess encrypt-method {s:?} (supported: auto, aes-128-gcm, chacha20-poly1305, none, zero)"),
         })
     }
 
@@ -46,6 +50,7 @@ impl Security {
         match self {
             Security::Aes128Gcm => 0x03,
             Security::Chacha20Poly1305 => 0x04,
+            Security::None | Security::Zero => 0x05,
         }
     }
 }
@@ -183,7 +188,7 @@ fn request_header(sec: Security, key: &[u8; 16], iv: &[u8; 16], resp_v: u8, cmd:
     h.extend_from_slice(iv);
     h.extend_from_slice(key);
     h.push(resp_v);
-    h.push(0x01 | 0x04); // chunk stream + chunk length masking
+    h.push(if sec == Security::Zero { 0 } else { 0x01 | 0x04 });
     h.push(((padding as u8) << 4) | sec.id());
     h.push(0);
     h.push(cmd);
@@ -204,9 +209,11 @@ fn request_header(sec: Security, key: &[u8; 16], iv: &[u8; 16], resp_v: u8, cmd:
 enum BodyCipher {
     Aes(Aes128Gcm),
     Chacha(ChaCha20Poly1305),
+    None,
 }
 
-/// One direction of the body: AEAD with `count || iv[2..12]` nonces, SHAKE128 length masks.
+/// One body direction: per-chunk AEAD or plaintext with SHAKE128 length masks.
+/// Zero mode bypasses this framing; AEAD uses `count || iv[2..12]` nonces.
 struct BodyState {
     cipher: BodyCipher,
     iv: [u8; 16],
@@ -224,6 +231,7 @@ impl BodyState {
                 let full: Vec<u8> = [k1, k2].concat();
                 BodyCipher::Chacha(ChaCha20Poly1305::new_from_slice(&full).expect("key length"))
             }
+            Security::None | Security::Zero => BodyCipher::None,
         };
         let mut shake = Shake128::default();
         Update::update(&mut shake, iv);
@@ -245,11 +253,18 @@ impl BodyState {
     }
 
     fn seal_chunk(&mut self, data: &[u8], out: &mut Vec<u8>) {
+        if matches!(self.cipher, BodyCipher::None) {
+            let len = data.len() as u16 ^ self.next_mask();
+            out.extend_from_slice(&len.to_be_bytes());
+            out.extend_from_slice(data);
+            return;
+        }
         let n = self.nonce();
         let n = GenericArray::from_slice(&n);
         let sealed = match &self.cipher {
             BodyCipher::Aes(c) => c.encrypt(n, data),
             BodyCipher::Chacha(c) => c.encrypt(n, data),
+            BodyCipher::None => unreachable!(),
         }
         .expect("aead encrypt");
         let len = sealed.len() as u16 ^ self.next_mask();
@@ -258,11 +273,13 @@ impl BodyState {
     }
 
     fn open_chunk(&mut self, data: &[u8]) -> Result<Vec<u8>> {
+        if matches!(self.cipher, BodyCipher::None) { return Ok(data.to_vec()); }
         let n = self.nonce();
         let n = GenericArray::from_slice(&n);
         match &self.cipher {
             BodyCipher::Aes(c) => c.decrypt(n, data),
             BodyCipher::Chacha(c) => c.decrypt(n, data),
+            BodyCipher::None => unreachable!(),
         }
         .map_err(|_| anyhow!("vmess: body decryption failed"))
     }
@@ -297,6 +314,12 @@ where
 {
     let mut st = BodyState::new(sess_sec, &key, &iv);
     dst.write_all(&head).await?;
+    if sess_sec == Security::Zero {
+        dst.flush().await?;
+        tokio::io::copy(&mut src, &mut dst).await?;
+        dst.shutdown().await?;
+        return Ok(());
+    }
     let mut buf = vec![0u8; MAX_PAYLOAD];
     let mut out = Vec::with_capacity(MAX_PAYLOAD + 32);
     loop {
@@ -354,7 +377,7 @@ async fn read_chunk<R: AsyncRead + Unpin>(st: &mut BodyState, src: &mut R) -> Re
         Err(e) => return Err(e.into()),
     }
     let len = (u16::from_be_bytes(l) ^ st.next_mask()) as usize;
-    if len < TAG {
+    if !matches!(st.cipher, BodyCipher::None) && len < TAG {
         bail!("vmess: bad chunk length");
     }
     let mut buf = vec![0u8; len];
@@ -369,6 +392,11 @@ where
     W: AsyncWrite + Unpin,
 {
     read_response_header(&sess, &mut src).await?;
+    if sess.sec == Security::Zero {
+        tokio::io::copy(&mut src, &mut dst).await?;
+        dst.shutdown().await?;
+        return Ok(());
+    }
     let mut st = BodyState::new(sess.sec, &sess.resp_key, &sess.resp_iv);
     while let Some(data) = read_chunk(&mut st, &mut src).await? {
         dst.write_all(&data).await?;
@@ -486,6 +514,26 @@ mod tests {
     fn fnv() {
         assert_eq!(fnv1a32(b""), 0x811c9dc5);
         assert_eq!(fnv1a32(b"a"), 0xe40c292c);
+    }
+
+    #[test]
+    fn none_and_zero_keep_their_wire_security_and_framing() {
+        let target = Target::new("test.example", 443);
+        for (security, options) in [(Security::None, 5), (Security::Zero, 0)] {
+            let header = request_header(security, &[1;16], &[2;16], 3, 1, Some(&target)).unwrap();
+            assert_eq!(header[34], options);
+            assert_eq!(header[35] & 15, 5);
+        }
+    }
+
+    #[tokio::test]
+    async fn zero_writes_raw_body_without_chunk_lengths_and_preserves_eof() {
+        let (input, mut source) = tokio::io::duplex(64);
+        let (output, mut reader) = tokio::io::duplex(64);
+        let task = tokio::spawn(encrypt_loop(Security::Zero, [1;16], [2;16], b"header".to_vec(), input, output));
+        source.write_all(b"raw body").await.unwrap(); source.shutdown().await.unwrap();
+        let mut body=Vec::new(); reader.read_to_end(&mut body).await.unwrap(); task.await.unwrap().unwrap();
+        assert_eq!(body, b"headerraw body");
     }
 
     /// Server-side AEAD request reader, including authentication and the addressless
@@ -667,7 +715,7 @@ mod tests {
 
     #[tokio::test]
     async fn body_roundtrip() {
-        for sec in [Security::Aes128Gcm, Security::Chacha20Poly1305] {
+        for sec in [Security::Aes128Gcm, Security::Chacha20Poly1305, Security::None] {
             let (key, iv) = ([7u8; 16], [9u8; 16]);
             let payload: Vec<u8> = (0..50_000u32).map(|i| (i * 7) as u8).collect();
             let (mut a, b) = tokio::io::duplex(1 << 20);

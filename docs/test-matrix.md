@@ -34,6 +34,29 @@ Claude 额度的离线测试运行 `cd apps/macos && swift test --filter ClaudeU
 
 `resource_cache::tests` 验证配置所属用户的缓存定位、失败与取消不覆盖旧数据、候选缓存可供同一构建读取、成功提交后的 `0600` 权限和符号链接拒绝。`reload::tests::downloaded_nodes_do_not_replace_cache_until_router_validation_succeeds` 验证新节点下载成功但完整配置无效时保留旧缓存；已被切换配置取代的后台下载也不得提交缓存。`subscription::tests::remote_empty_or_notice_only_responses_are_not_valid_replacements` 验证远程空白、注释和通知不覆盖节点，明确空列表和用户清空本地文件保留既有语义。`resource_cache::tests::privileged_writer_keeps_cache_readable_by_the_profile_owner` 默认忽略，需 root 与 `SUDO_UID` 执行；仅使用独立临时目录验证 root 写入及修复旧所有权后普通用户仍可读取，不接管网络。
 
+### 独立协议服务端与真实订阅
+
+`scripts/ci/protocol_interop.py` 在隔离 Linux 测试机上运行独立参考实现，所有代理、源站和 OpenSSH 监听仅限 loopback。WireGuard 使用 wireguard-go + gVisor，MASQUE 使用 connect-ip-go / Go HTTP/2 + gVisor，不创建主机接口或路由。每个普通正向用例验证两轮 1 MiB 下载、上传 SHA-256、4 个同时请求及多种大小的 UDP 回包，另有错误密码、证书、REALITY short ID、SSH 主机密钥与 mTLS 身份的拒绝用例。Snell v5 原生 QUIC 单独验证 HTTP/3 下载。缺失参考实现或失败均不计作通过。
+
+```sh
+python3 scripts/ci/download_protocol_refs.py --output /absolute/private/test-root
+(cd scripts/ci/protocol-peer && GOCACHE=/absolute/private/go-cache GOPATH=/absolute/private/go-path go build -mod=readonly -o /absolute/private/test-root/tools/protocol-peer .)
+python3 scripts/ci/protocol_interop.py --core /absolute/path/sluice --tools /absolute/private/test-root/tools --output /absolute/private/results --ssr-source /absolute/path/original-shadowsocksr
+python3 scripts/ci/subscription_live.py --core /absolute/path/sluice --sources /absolute/private/urls.json --output /absolute/private/live-results --reference /absolute/private/test-root/tools/sing-box
+```
+
+参考版本固定在下载脚本中，`reference-versions.json` 保存来源与 SHA-256；Go 依赖由 `go.mod` / `go.sum` 固定。SSR 使用原版 shadowsocksrr 的 `b365980a82d7309f4ed368c6bd958ee080cdd37b`，只在启动器内兼容 Python 的 `collections.MutableMapping` 和 OpenSSL legacy provider，并显式允许测试用 loopback 目标。Snell v1/v2/v3 使用 Mihomo 独立实现，v4/v5 使用官方二进制。
+
+真实订阅输入是权限 `0600` 的 URL JSON 数组，输出只写来源编号和节点编号，不写真实 URL、节点名或凭据。每个来源独立缓存并逐节点选择，验证 HTTPS 内容、1 MiB 下载和并发；来源的 `udp=false` 如实保留，不把禁用 UDP 计作成功转发。JSON 出站可另用 sing-box 原始配置对照；其官方版本不接受供应商自定义 AnyTLS `padding_scheme` 时，对照会明确记录去掉该扩展，不能据此声称完整配置被无损转换。测试后停止所属进程、删除私有临时配置，并比较网关 PID/健康、监听、路由和防火墙基线。
+
+已执行的独立 Linux 矩阵为 **138/138 通过**，包含上述协议、SSR 20 个组合、VMess none/zero 与 legacy、Snell v5 HTTP/3、IPv4/IPv6 大包、mTLS 及五条链式出口。每个用例只采用修复后最后一次结果；初次失败不计作通过。内核 Linux 回归 400 通过、1 个特权所有权用例保持忽略；3 个依赖 macOS `ditto` / 扩展属性的用例在 Linux 过滤，macOS 的诊断测试 14 项全部通过。相关 Swift 测试执行 57 项、1 项跳过、0 失败；`cargo clippy --all-targets -- -D warnings` 通过。
+
+五个经授权的真实来源在仅节点、完整配置两种模式均通过转换与内核校验。两种模式各对 10 个节点执行一次 HTTPS 探测，20 次全部成功。完整配置用来源提供的 GeoSite、GeoIP 和 `.srs` 文件验证了广告拦截、中国域名及 IP 直连、UDP 443 拒绝和默认代理。公开规则文件从原地址下载后放入独立缓存，以便规则匹配检查可复现。`profile_import::tests::every_yaml_proxy_kind_builds_in_node_and_complete_profile_imports` 使用 18 个出站样本验证两种导入模式都能构建出站。
+
+早前的逐节点实际链路检查通过每节点五轮 HTTPS、1 MiB 下载和四并发。三个 Clash 来源明确关闭 UDP。两个 JSON 来源的四个节点对 `1.1.1.1`、`8.8.8.8`、`9.9.9.9` 的 UDP DNS 均超时，同一节点用官方 sing-box 测得相同结果。
+
+参考服务端边界也须保留：[v2fly 的 Mux 数据报读取上限为 2048 字节](https://github.com/v2fly/v2ray-core/blob/master/common/mux/reader.go)，该参考用例按此测试；Sluice 的 VMess 4096 字节数据报另与 sing-box 验证。[Hysteria 官方服务端的 UDP 回复缓冲区](https://github.com/apernet/hysteria/blob/master/core/server/udp.go) 对包含头部后的大包有额外限制；官方参考验证到 3072 字节，4096 字节另与 sing-box 验证。不能把参考实现丢包通过降低所有用例大小隐藏起来。
+
 ## 2. 执行环境与本地夹具
 
 `ActionControlsTests` 验证工具栏窄→宽→窄切换时文字自动收起与恢复、按钮不越界、悬停名称立即显示与说明延迟显示、换按钮时取消旧说明，以及提示不拦截点击、控件移除后清理。`NodesLayoutTests` 覆盖节点页宽窄布局及各页面最小宽度，`ConfigLayoutTests` 覆盖长配置编辑器布局。共用实现：`apps/macos/Sources/SluiceApp/ActionControls.swift` · `AdaptiveToolbar`、`ActionHelpPresenter`。
@@ -171,7 +194,7 @@ FINAL,REJECT
 
 - Network Extension 的签名激活、真实 VPN 路由、与其他 VPN 共存，以及睡眠和唤醒后的行为。
 - 出口守护的断网保护（pf 规则与 `user` 匹配）尚未在真实机器上验证，Network Extension 的 `includeAllNetworks` 同样依赖签名激活；本地测试只覆盖规则文本、配置解析、出口判定和路由选择。
-- 与 Cloudflare 真实设备账号的 MASQUE 互通，以及官方 Snell 服务端各版本的互通；本地测试只验证了线上格式。
+- 与 Cloudflare 真实设备账号的 MASQUE 互通；通用 CONNECT-IP / mTLS 测试不能证明某个厂商账户服务兼容。旧版 Snell v1/v2/v3 的官方历史安装包未取得，使用独立 Mihomo 服务端验证，不标为官方二进制验证。
 - QUIC v2 的原生终结和 ECH 隐藏的 SNI；MITM 不会绕过 ECH。
 - 与其他代理客户端的同机速度、稳定性和功耗对比。
 - 合成性能测试（20,000 个选项、10,002 条规则、2,000 行日志）只说明索引和复用正确，不代表应用帧率或端到端性能。

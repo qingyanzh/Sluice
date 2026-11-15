@@ -65,6 +65,8 @@ time = "0.3"
 russh = { version = "0.54", default-features = false, features = ["ring", "rsa"] }
 boringtun = "0.7"
 tokio-smoltcp = "0.7"
+# Tunnel UDP must fragment at the interface MTU and reassemble full datagrams.
+smoltcp = { version = "0.14", default-features = false, features = ["proto-ipv4-fragmentation", "proto-ipv6-fragmentation", "fragmentation-buffer-size-65536", "reassembly-buffer-size-65536"] }
 futures-util = { version = "0.3", features = ["sink"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 plist = "1.10"

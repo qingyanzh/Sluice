@@ -25,6 +25,8 @@ pub struct Config {
     udp_port: Option<u16>,
 }
 impl Config {
+    pub fn supports_udp(&self) -> bool { self.version >= 3 }
+
     pub fn parse(server: String, port: u16, params: &mut HashMap<String, String>) -> Result<Self> {
         let psk = params
             .remove("psk")
@@ -274,7 +276,7 @@ impl Snell {
     }
 
     async fn open_udp_v5(&self) -> Result<UdpPipe> {
-        let server = crate::util::resolve(&self.config.server, self.config.udp_port.unwrap_or(self.config.port)).await?
+        let server = crate::util::resolve_proxy(&self.config.server, self.config.udp_port.unwrap_or(self.config.port)).await?
             .into_iter().next().ok_or_else(|| anyhow!("no Snell UDP server address"))?;
         let fallback = Snell::new(self.config.clone())?;
         let config = self.config.clone();

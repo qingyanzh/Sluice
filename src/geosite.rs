@@ -150,6 +150,47 @@ pub fn parse(bytes: &[u8], tag: &str) -> Result<SetData> {
     Ok(data)
 }
 
+/// V2Ray GeoIPList uses the same protobuf framing as GeoSiteList.
+pub(crate) fn parse_geoip(bytes: &[u8], country: &str) -> Result<SetData> {
+    let mut list = Proto(bytes);
+    let mut data = SetData::default();
+    let mut found = false;
+    while let Some((field, value)) = list.next()? {
+        if field != 1 { continue; }
+        let Value::Bytes(entry) = value else { bail!("bad geoip.dat entry"); };
+        let mut outer = Proto(entry);
+        let mut name = "";
+        while let Some((field, value)) = outer.next()? {
+            if let (1, Value::Bytes(name_bytes)) = (field, value) { name = text(name_bytes)?; }
+        }
+        if !name.eq_ignore_ascii_case(country) { continue; }
+        found = true;
+        let mut outer = Proto(entry);
+        while let Some((field, value)) = outer.next()? {
+            if let (3, Value::Number(1)) = (&field, &value) { bail!("reverse GeoIP categories are unsupported"); }
+            let (2, Value::Bytes(bytes)) = (field, value) else { continue; };
+            let mut cidr = Proto(bytes);
+            let mut ip = None;
+            let mut prefix = 0;
+            while let Some((field, value)) = cidr.next()? {
+                match (field, value) {
+                    (1, Value::Bytes(ip_bytes)) => ip = Some(match ip_bytes.len() {
+                        4 => std::net::IpAddr::from(<[u8; 4]>::try_from(ip_bytes)?),
+                        16 => std::net::IpAddr::from(<[u8; 16]>::try_from(ip_bytes)?),
+                        _ => bail!("bad geoip.dat address"),
+                    }),
+                    (2, Value::Number(bits)) => prefix = bits,
+                    _ => {}
+                }
+            }
+            let ip = ip.ok_or_else(|| anyhow::anyhow!("missing geoip.dat address"))?;
+            data.cidr.push(crate::rule::Cidr::parse(&format!("{ip}/{prefix}"))?);
+        }
+    }
+    if !found { bail!("country {country:?} not found in geoip.dat"); }
+    Ok(data)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

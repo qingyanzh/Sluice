@@ -1,12 +1,13 @@
-//! ShadowsocksR client (TCP).
+//! ShadowsocksR client (TCP and UDP).
 //!
 //! Layers, from the application down: protocol (origin, auth_aes128_md5/sha1,
-//! auth_chain_a) → Shadowsocks stream cipher (the IV leads each direction) → obfs (plain,
+//! auth_chain_a/b) → Shadowsocks stream cipher (the IV leads each direction) → obfs (plain,
 //! http_simple, http_post, tls1.2_ticket_auth) → TCP. The first plaintext is the SOCKS
 //! address of the target. Wire formats follow the original shadowsocksr and mihomo.
 //!
 //! SSR's stream ciphers have no integrity protection; it is supported for old subscriptions,
-//! not recommended for new servers. UDP is not supported.
+//! not recommended for new servers. UDP uses the protocol authentication framing
+//! over the stream cipher, without the TCP obfuscation layer.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -74,16 +75,12 @@ impl Config {
     pub fn to_line(&self, parts: &mut Vec<String>) {
         parts.extend(["ssr".into(), self.server.clone(), self.port.to_string()]);
         parts.push(format!("encrypt-method={}", self.method));
-        parts.push(format!("password={}", quote(&self.password)));
+        parts.push(format!("password={}", self.password));
         parts.push(format!("protocol={}", self.protocol));
-        if !self.protocol_param.is_empty() { parts.push(format!("protocol-param={}", quote(&self.protocol_param))); }
+        if !self.protocol_param.is_empty() { parts.push(format!("protocol-param={}", self.protocol_param)); }
         parts.push(format!("obfs={}", self.obfs));
-        if !self.obfs_param.is_empty() { parts.push(format!("obfs-param={}", quote(&self.obfs_param))); }
+        if !self.obfs_param.is_empty() { parts.push(format!("obfs-param={}", self.obfs_param)); }
     }
-}
-
-fn quote(v: &str) -> String {
-    if v.contains(' ') || v.contains('=') { format!("\"{v}\"") } else { v.to_string() }
 }
 
 /// `ssr://base64(server:port:protocol:method:obfs:base64(password)/?obfsparam=..&protoparam=..&remarks=..)`.
@@ -897,7 +894,7 @@ impl SsrServer {
     /// Full-cone UDP: each packet is `IV | stream(protocol(SOCKS address | payload))`.
     pub async fn open_udp(&self) -> Result<crate::udp::UdpPipe> {
         use crate::udp::{parse_socks_addr, pipe_pair, Packet};
-        let mut network = crate::quic_pipe::take()?.unwrap_or_else(crate::udp::direct);
+        let mut network = crate::quic_pipe::take()?.unwrap_or_else(crate::udp::direct_proxy);
         let c = &self.config;
         let server = Target::new(&c.server, c.port);
         let proto = UdpProtocol::new(&c.protocol, &c.protocol_param, &self.key);

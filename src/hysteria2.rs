@@ -17,7 +17,7 @@ use tokio::sync::Mutex;
 
 use crate::trojan::quic_tls_config;
 use crate::udp::{pipe_pair, Packet, UdpPipe};
-use crate::util::{resolve, udp_socket_std, BoxStream, Target};
+use crate::util::{resolve_proxy, udp_socket_std, BoxStream, Target};
 
 const TCP_REQUEST: u64 = 0x401;
 const AUTH_OK: u16 = 233;
@@ -212,7 +212,7 @@ impl Hy2Server {
     pub fn hopping(&self) -> bool { self.hop.is_some() }
 
     async fn dial(&self) -> Result<Live> {
-        let addr = *resolve(&self.server, self.port).await?.first().ok_or_else(|| anyhow!("{}: no address", self.server))?;
+        let addr = *resolve_proxy(&self.server, self.port).await?.first().ok_or_else(|| anyhow!("{}: no address", self.server))?;
         let supplied = crate::quic_pipe::take()?;
         let endpoint = if let Some(pipe) = supplied {
             let mut socket: Arc<dyn quinn::AsyncUdpSocket> = match &self.hop {

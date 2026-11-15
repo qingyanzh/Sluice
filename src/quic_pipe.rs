@@ -13,10 +13,21 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-tokio::task_local! { static PATH: Mutex<Option<UdpPipe>>; }
-pub async fn through<F: std::future::Future>(pipe: UdpPipe, future: F) -> F::Output {
-    PATH.scope(Mutex::new(Some(pipe)), future).await
+tokio::task_local! {
+    static PATH: Mutex<Option<UdpPipe>>;
+    static ROUTE: Option<Vec<String>>;
 }
+pub async fn through<F: std::future::Future>(pipe: UdpPipe, future: F) -> F::Output {
+    ROUTE.scope(None, PATH.scope(Mutex::new(Some(pipe)), future)).await
+}
+/// Only the router may identify an already-resolved relay prefix for session reuse.
+pub(crate) async fn through_route<F: std::future::Future>(pipe: UdpPipe, route: &[String], future: F) -> F::Output {
+    with_route(route, PATH.scope(Mutex::new(Some(pipe)), future)).await
+}
+pub(crate) async fn with_route<F: std::future::Future>(route: &[String], future: F) -> F::Output {
+    ROUTE.scope(Some(route.to_vec()), future).await
+}
+pub(crate) fn route() -> Option<Vec<String>> { ROUTE.try_with(Clone::clone).ok().flatten() }
 pub fn take() -> Result<Option<UdpPipe>> {
     match PATH.try_with(|path| path.lock().unwrap().take()) {
         Ok(Some(pipe)) => Ok(Some(pipe)),

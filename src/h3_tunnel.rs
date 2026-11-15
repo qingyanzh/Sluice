@@ -105,6 +105,14 @@ pub struct Datagrams {
     quarter_stream_id: u64,
 }
 impl Datagrams {
+    /// Available HTTP datagram payload after the flow identifier. CONNECT-IP
+    /// must fragment IP packets to this size, rather than silently sending them
+    /// as unknown capsules when an HTTP/3 peer negotiated QUIC datagrams.
+    pub fn max_payload_size(&self) -> Option<usize> {
+        let mut flow = Vec::new();
+        put_varint(self.quarter_stream_id, &mut flow);
+        self.session.connection.max_datagram_size().map(|size| size.saturating_sub(flow.len()))
+    }
     pub fn send(&self, payload: &[u8]) -> Result<bool> {
         let Some(maximum) = self.session.connection.max_datagram_size() else {
             return Ok(false);
@@ -142,7 +150,7 @@ pub async fn open(
         bail!("HTTP/3 needs a UDP-capable relay path, not a supplied TCP stream");
     }
     tokio::time::timeout(Duration::from_secs(20), async {
-        let peer = crate::util::resolve(server, port)
+        let peer = crate::util::resolve_proxy(server, port)
             .await?
             .into_iter()
             .next()

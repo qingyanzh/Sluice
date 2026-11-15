@@ -2849,6 +2849,7 @@ dependencies = [
  "sha1",
  "sha2",
  "sha3",
+ "smoltcp",
  "socket2",
  "time",
  "tokio",
