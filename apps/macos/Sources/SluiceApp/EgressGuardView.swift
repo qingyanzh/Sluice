@@ -29,6 +29,7 @@ struct EgressGuardView: View {
     @State private var pickingFromMenu = false
     @State private var pickingFromTile = false
     @State private var showingMorePresets = false
+    @AppStorage(GuardReporter.enabledKey) private var shareFindings = true
     @State private var error: String?
     @State private var revealReal = false
     /// Cards showing every allowed exit.
@@ -149,9 +150,27 @@ struct EgressGuardView: View {
                      isOn: settings.blockEncryptedDNS, enabled: settings.strict) { s, on in s.blockEncryptedDNS = on }
                 tile("DNS 本地回答", icon: "text.bubble", detail: "受守护域名由 Sluice 本地解析",
                      isOn: settings.localDNS, enabled: true) { s, on in s.localDNS = on }
+                shareTile
             }
         }
         .disabled(settings.entries.isEmpty || !core.canChangeProfile)
+    }
+
+    /// Whether found apps and hosts go to the shared list (`GuardReporter`); kept on this Mac.
+    private var shareTile: some View {
+        HStack(alignment: .top, spacing: 12) {
+            IconTile(symbol: "arrow.triangle.2.circlepath", on: shareFindings, size: 28)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("与服务器共享守护发现").font(DS.label).foregroundStyle(DS.ink).lineLimit(1)
+                Text("发现的服务应用和新地址提交给服务器，所有设备同步最新清单；不含账号和其他请求")
+                    .font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+            Toggle("", isOn: $shareFindings).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(DS.accent)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .glass()
     }
 
     private func tile(_ title: String, icon: String, detail: String, isOn saved: Bool, enabled: Bool, trailing: AnyView? = nil,
@@ -1036,7 +1055,18 @@ struct EgressGuardEditor: View {
                     TextField(L("添加域名，如 openai.com"), text: $newDomain).textFieldStyle(.plain).font(DS.code).onSubmit(addDomain)
                     Button("添加", action: addDomain).glassButton().disabled(normalisedDomain == nil)
                 }
-                // A guard made from an older preset: offer the domains it learned since.
+                // A guard made from an older preset: offer the apps and domains it learned since.
+                if let missing = entry.preset?.missingApps(in: entry), !missing.isEmpty {
+                    HStack(spacing: 8) {
+                        Text(L("推荐另外守护 \(missing.count) 个应用：") + missing.map { id in
+                            AppLookup.url(for: id).map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") } ?? id
+                        }.joined(separator: "、"))
+                            .font(DS.caption).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 6)
+                        Button(L("全部加入")) { withAnimation(DS.spring) { entry.apps += missing } }
+                            .buttonStyle(.plain).font(DS.caption).foregroundStyle(DS.accent)
+                    }
+                }
                 if let missing = entry.preset?.missingDomains(in: entry), !missing.isEmpty {
                     HStack(spacing: 8) {
                         Text(L("推荐另外守护 \(missing.count) 个域名：") + missing.joined(separator: "、"))

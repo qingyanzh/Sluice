@@ -2410,3 +2410,14 @@
 "创建可选节点的默认出口，来源的策略组和规则不导入" = "Create a default policy for choosing nodes; source policy groups and rules are not imported";
 "沿用本机网络与 DNS 设置，来源的其他设置不导入" = "Keep local network and DNS settings; other source settings are not imported";
 "从订阅节点创建一份新配置" = "Create a new profile from subscription nodes";
+"出口守护已更新" = "Egress Guard Updated";
+"%@ 新增 %lld 个应用" = "%1$@: %2$lld new apps";
+"%@ 新增 %lld 个域名" = "%1$@: %2$lld new domains";
+"推荐另外守护 %lld 个应用：" = "Also recommended, %lld apps: ";
+"出口守护发现未守护的应用，已加入" = "Egress Guard Added Unguarded Apps";
+"新增 %lld 个应用" = "%lld apps added";
+"新增 %lld 个域名" = "%lld domains added";
+"移除 %lld 个已废弃项" = "%lld retired entries removed";
+"与服务器共享守护发现" = "Share Guard Findings";
+"发现的服务应用和新地址提交给服务器，所有设备同步最新清单；不含账号和其他请求" = "Found service apps and new hosts go to the server so every Mac shares the latest list; no account or other requests";
+"新增 %lld 个地址段" = "%lld address ranges added";

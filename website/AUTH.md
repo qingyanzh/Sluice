@@ -152,3 +152,16 @@ day's activity and the app version per Mac (the overview's active-Mac counts). R
 stored in SQLite, pruned after 90 days or past 1 GB in total, and deleted with the account;
 the uploader's IP is used only for the in-memory rate limit. The gateway accepts non-JSON
 bodies up to 8 MB on `POST /api/v1/reports` only.
+
+## Egress guard presets
+
+The shared list every Sluice installation's egress guard follows (`server/src/guard.rs`). It is
+seeded from `website/guard/presets.json` at every start of the account service; reports and
+admins keep it current. Each edit raises a revision.
+
+| Call | Who | Notes |
+| --- | --- | --- |
+| `GET /v1/guard/presets` | anyone | The list in the app's feed format (`version`, `revision`, per preset `domains`, `apps`, `companions`, `app-prefixes`, `ips`, `retired`, `retired-apps`, `retired-ips`). `ETag: "g<revision>"`; `If-None-Match` with the current one answers `304`. The app asks every 10 minutes, after a network change and after a report published something; it falls back to the static `/guard/presets.json`. |
+| `POST /v1/guard/reports` | anyone | `{device, items: [{preset, kind: "app" \| "host", value}]}`, at most 50 items. `device` is a random installation id (8–64 characters), never linked to an account; the client address is used for rate limiting only (30 an hour per address, 48 a day per installation). An app under one of the preset's vendor prefixes is published at once; a host not covered by the preset is published as a companion host once 3 installations reported it within 30 days. Retired entries are never brought back. Replies `{published: [...], revision}`. |
+| `GET /v1/admin/guard` | admin | Every entry with its status (`active`/`retired`) and source (`seed`, `auto`, `admin`), and reported hosts not yet published with how many installations saw them. |
+| `POST /v1/admin/guard` | admin | `{preset, kind: "domain" \| "app" \| "companion" \| "prefix" \| "ip", value, status: "active" \| "retired"}`. An admin's decision is kept against the seed and reports. Audited. |

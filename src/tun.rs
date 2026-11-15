@@ -54,15 +54,15 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
     let mut prefix = Vec::new();
     // An app that resolved a guarded name itself (its own DoH) still names it in the TLS
     // ClientHello: sniff it so the egress guard sees the domain, not just an address.
-    let guard_sniff = port == 443 && !router.guard().is_empty();
+    let guard_sniff = matches!(port, 443 | 80) && !router.guard().is_empty();
     let (tls, http, _) = router.sniff_ports(port);
     let intercept = router.mitm().is_some_and(|m| m.may_match_port(port));
     let mut sniffed_domain = None;
     if matches!(target.host, Host::Ip(_)) && (tls || http || guard_sniff || intercept) {
-        let (read, name) = crate::mitm::sniff_tcp_name(&mut tcp, tls || guard_sniff || intercept, http).await;
+        let (read, name) = crate::mitm::sniff_tcp_name(&mut tcp, tls || (guard_sniff && port == 443) || intercept, http || (guard_sniff && port == 80)).await;
         sniffed_domain = name.clone();
         prefix = read;
-        if let Some(name) = name.filter(|name| router.mitm().is_some_and(|m| m.matches(name, port)) || router.guard().domain_guard(name).is_some()) {
+        if let Some(name) = name.filter(|name| router.mitm().is_some_and(|m| m.matches(name, port)) || router.guard().names_guarded(name)) {
             target = Target::new(&name, port);
         }
     }
@@ -148,7 +148,7 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
                     if hello.http3 && mitm.is_some_and(|m| m.matches(name, dst.port())) {
                         target = Target::new(name, dst.port());
                         decrypt_quic = true;
-                    } else if !name.is_empty() && router.guard().domain_guard(name).is_some() {
+                    } else if !name.is_empty() && router.guard().names_guarded(name) {
                         target = Target::new(name, dst.port());
                     }
                     break;

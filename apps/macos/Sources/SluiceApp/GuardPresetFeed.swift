@@ -1,85 +1,218 @@
 import Foundation
 
-/// The online list of each preset's domains (`https://sluice.top/guard/presets.json`, served
-/// from `website/guard/presets.json`). Services add domains over time; the list is read once a
-/// day, kept on disk, and only ever adds to the built-in domains. Guards made from a preset
-/// pick up the new domains on their own, with a notice.
+/// The shared list of each preset's apps and domains, kept by the server (`server/src/guard.rs`,
+/// `GET /api/v1/guard/presets`, seeded from `website/guard/presets.json`; the static file is
+/// the fallback). Every installation follows it: the app asks every ten minutes with the last
+/// ETag (an unchanged list costs a 304), at once after a network change or after a report it
+/// sent published something, and keeps the last list on disk. It adds to the built-in presets
+/// and can retire entries: listed in `retired`/`retired-apps`, or simply no longer listed after
+/// an earlier list had them. Guards made from a preset follow both ways, with a notice.
 @MainActor final class GuardPresetFeed {
     static let shared = GuardPresetFeed()
-    static let url = URL(string: "https://sluice.top/guard/presets.json")!
-    static let interval: TimeInterval = 24 * 3600
+    static var url: URL { LicenseManager.shared.apiBase.appendingPathComponent("v1/guard/presets") }
+    static var fallbackURL: URL { LicenseManager.shared.website.appendingPathComponent("guard/presets.json") }
+    static let interval: TimeInterval = 600
+    private static let etagKey = "guard.presetFeed.etag"
+    private var refreshing = false
 
-    /// The answer's shape: `{"version":1,"presets":{"chatgpt":{"domains":["…"]}}}`.
+    /// The answer's shape:
+    /// `{"version":1,"presets":{"chatgpt":{"domains":["…"],"apps":["…"],"companions":["…"],
+    /// "app-prefixes":["com.openai."],"retired":["old.example"],"retired-apps":["com.old.app"]}}}`.
     struct Feed: Decodable, Equatable {
-        struct Preset: Decodable, Equatable { let domains: [String] }
+        struct Preset: Decodable, Equatable {
+            let domains: [String]
+            /// Bundle identifiers of the service's apps.
+            var apps: [String]? = nil
+            /// Shared hosts guarded only right after the service is used.
+            var companions: [String]? = nil
+            /// Bundle identifier prefixes the vendor owns.
+            var appPrefixes: [String]? = nil
+            /// Address ranges the service owns.
+            var ips: [String]? = nil
+            /// Domains and companion hosts no longer the service's.
+            var retired: [String]? = nil
+            var retiredApps: [String]? = nil
+            var retiredIPs: [String]? = nil
+
+            enum CodingKeys: String, CodingKey {
+                case domains, apps, companions, retired, ips
+                case appPrefixes = "app-prefixes", retiredApps = "retired-apps", retiredIPs = "retired-ips"
+            }
+        }
         let version: Int
         let presets: [String: Preset]
     }
 
-    nonisolated(unsafe) private static var extra: [String: [String]] = [:]
+    /// One preset's checked entries from the list.
+    struct Entry: Equatable {
+        var domains: [String] = []
+        var apps: [String] = []
+        var companions: [String] = []
+        var appPrefixes: [String] = []
+        var ips: [String] = []
+        var retiredIPs: Set<String> = []
+        /// Domains or companion hosts to drop: listed as retired, or listed before and not now.
+        var retired: Set<String> = []
+        var retiredApps: Set<String> = []
+    }
+
+    nonisolated(unsafe) private static var current: [String: Entry] = [:]
     private static let lock = NSLock()
     private var task: Task<Void, Never>?
     private weak var core: Core?
 
-    /// Domains the online list has for a preset, already checked.
-    nonisolated static func domains(for id: String) -> [String] {
+    nonisolated static func entry(for id: String) -> Entry {
         lock.lock(); defer { lock.unlock() }
-        return extra[id] ?? []
+        return current[id] ?? Entry()
     }
+    nonisolated static func domains(for id: String) -> [String] { entry(for: id).domains }
+    nonisolated static func apps(for id: String) -> [String] { entry(for: id).apps }
 
     private static var cacheURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Sluice/guard-presets.json")
     }
     private static let fetchedKey = "guard.presetFeed.fetchedAt"
+    /// What earlier lists retired and guards have yet to drop, per preset, kept across launches.
+    static let pendingKey = "guard.presetFeed.pendingRetired"
 
     func start(core: Core) {
         self.core = core
         guard task == nil else { return }
-        if let data = try? Data(contentsOf: Self.cacheURL) { Self.accept(data) }
+        if let data = try? Data(contentsOf: Self.cacheURL) { Self.accept(data, remember: false) }
         task = Task { [weak self] in
-            // Let the network settle after launch, then check daily (sooner after a failure).
+            // Let the network settle after launch, then check every 24 hours (sooner after a failure).
             try? await Task.sleep(for: .seconds(20))
+            // Guards made from an older preset take what the presets learned or retired since,
+            // even when the list itself has not changed.
+            await self?.updateGuards()
             while !Task.isCancelled {
-                let last = UserDefaults.standard.double(forKey: Self.fetchedKey)
-                var wait = Self.interval
-                if Date().timeIntervalSince1970 - last >= Self.interval {
-                    wait = await self?.refresh() == true ? Self.interval : 3600
+                let elapsed = Date().timeIntervalSince1970 - UserDefaults.standard.double(forKey: Self.fetchedKey)
+                var wait = Self.interval - elapsed
+                if elapsed >= Self.interval {
+                    wait = await self?.refresh() == true ? Self.interval : 120
                 }
-                try? await Task.sleep(for: .seconds(wait))
+                try? await Task.sleep(for: .seconds(max(30, wait)))
             }
         }
     }
 
-    /// Fetches the list; true when it was read (changed or not).
-    @discardableResult
-    func refresh() async -> Bool {
-        var request = URLRequest(url: Self.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-        request.setValue(LicenseManager.appVersion, forHTTPHeaderField: "X-Sluice-Version")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200, data.count < 512 * 1024,
-              let added = Self.accept(data) else { return false }
-        try? FileManager.default.createDirectory(at: Self.cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: Self.cacheURL, options: .atomic)
-        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.fetchedKey)
-        if added { await updateGuards() }
-        return true
+    /// Asks for the list now (a network change, a report that published something).
+    func refreshNow() {
+        Task { await refresh() }
     }
 
-    /// Reads a list and keeps its valid domains; nil when it is not a list, else whether it
-    /// brought domains not known before.
+    /// Fetches the list from the server, or the static copy when the server cannot answer;
+    /// true when it was read (changed, or unchanged since the last ETag).
     @discardableResult
-    nonisolated static func accept(_ data: Data) -> Bool? {
-        guard let feed = try? JSONDecoder().decode(Feed.self, from: data), feed.version == 1 else { return nil }
-        var parsed: [String: [String]] = [:]
-        for (id, preset) in feed.presets {
-            let domains = preset.domains.map { $0.lowercased().trimmingCharacters(in: .whitespaces) }.filter(isDomain)
-            parsed[id] = Array(Set(domains)).sorted().prefix(300).map { $0 }
+    func refresh() async -> Bool {
+        guard !refreshing else { return false }
+        refreshing = true
+        defer { refreshing = false }
+        let defaults = UserDefaults.standard
+        let cached = FileManager.default.fileExists(atPath: Self.cacheURL.path)
+        for (url, conditional) in [(Self.url, true), (Self.fallbackURL, false)] {
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            request.setValue(LicenseManager.appVersion, forHTTPHeaderField: "X-Sluice-Version")
+            if conditional, cached, let etag = defaults.string(forKey: Self.etagKey) { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+            guard let (data, response) = try? await URLSession.shared.data(for: request), let http = response as? HTTPURLResponse else { continue }
+            if http.statusCode == 304 {
+                defaults.set(Date().timeIntervalSince1970, forKey: Self.fetchedKey)
+                return true
+            }
+            guard http.statusCode == 200, data.count < 512 * 1024, let changed = Self.accept(data) else { continue }
+            try? FileManager.default.createDirectory(at: Self.cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: Self.cacheURL, options: .atomic)
+            defaults.set(conditional ? http.value(forHTTPHeaderField: "ETag") : nil, forKey: Self.etagKey)
+            defaults.set(Date().timeIntervalSince1970, forKey: Self.fetchedKey)
+            if changed { await updateGuards() }
+            return true
         }
-        lock.lock(); defer { lock.unlock() }
-        let before = extra
-        extra = parsed
-        return parsed.contains { id, domains in !Set(domains).isSubset(of: Set(before[id] ?? [])) }
+        return false
+    }
+
+    /// Reads a list and keeps its valid entries; nil when it is not a list, else whether it
+    /// changed anything. With `remember`, what an earlier list had and this one dropped is
+    /// remembered as retired until guards have dropped it.
+    @discardableResult
+    nonisolated static func accept(_ data: Data, remember: Bool = true) -> Bool? {
+        guard let feed = try? JSONDecoder().decode(Feed.self, from: data), feed.version == 1 else { return nil }
+        let clean = { (values: [String]?, valid: (String) -> Bool, limit: Int) -> [String] in
+            Array(Set((values ?? []).map { $0.lowercased().trimmingCharacters(in: .whitespaces) }.filter(valid))).sorted().prefix(limit).map { $0 }
+        }
+        var parsed: [String: Entry] = [:]
+        for (id, preset) in feed.presets {
+            var entry = Entry()
+            entry.domains = clean(preset.domains, isDomain, 300)
+            entry.apps = clean(preset.apps, isBundleID, 40)
+            entry.companions = clean(preset.companions, isDomain, 60)
+            entry.appPrefixes = clean(preset.appPrefixes, isBundlePrefix, 20)
+            entry.retired = Set(clean(preset.retired, isDomain, 300))
+            entry.retiredApps = Set(clean(preset.retiredApps, isBundleID, 40))
+            entry.ips = clean(preset.ips, isRange, 200)
+            entry.retiredIPs = Set(clean(preset.retiredIPs, isRange, 200))
+            parsed[id] = entry
+        }
+        lock.lock()
+        let before = current
+        // Still to drop from earlier lists, also when only the cached list is read at launch.
+        var pending = pendingRetired()
+        if remember {
+            // Dropped from the list since the last one: retired too, unless built in.
+            for (id, old) in before {
+                let new = parsed[id] ?? Entry()
+                let builtIn = EgressGuardPreset.builtIn.first { $0.id == id }
+                let gone = Set(old.domains + old.companions).subtracting(new.domains + new.companions)
+                    .subtracting((builtIn?.domains ?? []) + (builtIn?.companions ?? []))
+                let goneApps = Set(old.apps).subtracting(new.apps).subtracting(builtIn?.apps ?? [])
+                if !gone.isEmpty { pending[id, default: [:]]["domains", default: []].formUnion(gone) }
+                if !goneApps.isEmpty { pending[id, default: [:]]["apps", default: []].formUnion(goneApps) }
+            }
+            // Listed again: no longer retired.
+            for (id, entry) in parsed {
+                pending[id]?["domains"]?.subtract(entry.domains + entry.companions)
+                pending[id]?["apps"]?.subtract(entry.apps)
+            }
+        }
+        for (id, sets) in pending {
+            parsed[id, default: Entry()].retired.formUnion(sets["domains"] ?? [])
+            parsed[id, default: Entry()].retiredApps.formUnion(sets["apps"] ?? [])
+        }
+        current = parsed
+        lock.unlock()
+        if remember { savePendingRetired(pending) }
+        return parsed != before
+    }
+
+    nonisolated static func pendingRetired() -> [String: [String: Set<String>]] {
+        guard let data = UserDefaults.standard.data(forKey: pendingKey),
+              let raw = try? JSONDecoder().decode([String: [String: [String]]].self, from: data) else { return [:] }
+        return raw.mapValues { $0.mapValues(Set.init) }
+    }
+
+    nonisolated private static func savePendingRetired(_ pending: [String: [String: Set<String>]]) {
+        let raw = pending.mapValues { $0.mapValues { Array($0).sorted() }.filter { !$0.value.isEmpty } }.filter { !$0.value.isEmpty }
+        UserDefaults.standard.set(try? JSONEncoder().encode(raw), forKey: pendingKey)
+    }
+
+    /// A reverse-DNS bundle identifier such as com.anthropic.claude-code.
+    nonisolated static func isBundleID(_ text: String) -> Bool {
+        text.count <= 155 && text.split(separator: ".").count >= 2 && !text.hasPrefix(".") && !text.hasSuffix(".")
+            && text.unicodeScalars.allSatisfy { ($0.isASCII && CharacterSet.alphanumerics.contains($0)) || $0 == "." || $0 == "-" || $0 == "_" }
+    }
+
+    /// An IPv4 or IPv6 range no wider than /8, as the core accepts it.
+    nonisolated static func isRange(_ text: String) -> Bool {
+        let parts = text.split(separator: "/")
+        guard parts.count == 2, let prefix = Int(parts[1]), prefix >= 8 else { return false }
+        var v4 = in_addr(), v6 = in6_addr()
+        let address = String(parts[0])
+        return (inet_pton(AF_INET, address, &v4) == 1 && prefix <= 32) || (inet_pton(AF_INET6, address, &v6) == 1 && prefix <= 128)
+    }
+
+    /// A bundle identifier prefix: at least a vendor's two labels, such as `com.openai.`.
+    nonisolated static func isBundlePrefix(_ text: String) -> Bool {
+        isBundleID(text.hasSuffix(".") ? String(text.dropLast()) : text)
     }
 
     nonisolated static func isDomain(_ text: String) -> Bool {
@@ -87,22 +220,57 @@ import Foundation
             && text.unicodeScalars.allSatisfy { CharacterSet.lowercaseLetters.contains($0) && $0.isASCII || CharacterSet.decimalDigits.contains($0) || $0 == "." || $0 == "-" }
     }
 
-    /// Adds the new domains to guards made from a preset, and says so.
-    private func updateGuards() async {
+    /// One guard brought in line with its preset: new apps, domains and companion hosts
+    /// added, retired ones removed. Nil when nothing changes; a guard always keeps something
+    /// to match on.
+    nonisolated static func reconciled(_ entry: EgressGuardSettings.Entry, with preset: EgressGuardPreset,
+                                       feed: Entry) -> (entry: EgressGuardSettings.Entry, summary: String)? {
+        var next = entry
+        let apps = preset.missingApps(in: entry), domains = preset.missingDomains(in: entry)
+        let companions = preset.missingCompanions(in: entry), ips = preset.missingIPs(in: entry)
+        next.apps += apps
+        next.domains += domains
+        next.companions += companions
+        next.ips += ips
+        let retiredIPs = next.ips.filter { feed.retiredIPs.contains($0) }.count
+        next.ips.removeAll { feed.retiredIPs.contains($0) }
+        let counts = (next.apps.count, next.domains.count, next.companions.count)
+        next.apps.removeAll { feed.retiredApps.contains($0.lowercased()) }
+        next.domains.removeAll { feed.retired.contains($0.lowercased()) }
+        next.companions.removeAll { feed.retired.contains($0.lowercased()) }
+        if next.domains.isEmpty { next.companions = [] }
+        if next.apps.isEmpty && next.domains.isEmpty && next.ips.isEmpty { return nil }
+        guard next != entry else { return nil }
+        let removed = (counts.0 - next.apps.count) + (counts.1 - next.domains.count) + (counts.2 - next.companions.count) + retiredIPs
+        var parts: [String] = []
+        if !apps.isEmpty { parts.append(L("新增 \(apps.count) 个应用")) }
+        if !domains.isEmpty || !companions.isEmpty { parts.append(L("新增 \(domains.count + companions.count) 个域名")) }
+        if !ips.isEmpty { parts.append(L("新增 \(ips.count) 个地址段")) }
+        if removed > 0 { parts.append(L("移除 \(removed) 个已废弃项")) }
+        return (next, L(preset.title) + " " + parts.joined(separator: "、"))
+    }
+
+    /// Brings guards made from a preset in line with it, and says what changed.
+    func updateGuards() async {
         guard let core, core.canChangeProfile else { return }
-        var added: [(String, Int)] = []
+        var changes: [String] = []
+        var applied: Set<String> = []
         let error = await core.updateGuard { settings in
             for index in settings.entries.indices {
                 guard let preset = settings.entries[index].preset else { continue }
-                let missing = preset.missingDomains(in: settings.entries[index])
-                guard !missing.isEmpty else { continue }
-                settings.entries[index].domains += missing
-                added.append((L(preset.title), missing.count))
+                applied.insert(preset.id)
+                guard let (entry, summary) = Self.reconciled(settings.entries[index], with: preset, feed: Self.entry(for: preset.id)) else { continue }
+                settings.entries[index] = entry
+                changes.append(summary)
             }
         }
-        guard error == nil, !added.isEmpty else { return }
-        core.appendLog(level: "APP", message: "egress guard domain list updated: " + added.map { "\($0.0) +\($0.1)" }.joined(separator: ", "))
-        AppEvents.shared.post(.info, title: L("出口守护域名已更新"),
-                              hint: added.map { L("\($0.0) 新增 \($0.1) 个") }.joined(separator: " · "), key: "guard.presetFeed")
+        guard error == nil else { return }
+        // Retirements are done once the guards have dropped them.
+        var pending = Self.pendingRetired()
+        for id in applied { pending[id] = nil }
+        Self.savePendingRetired(pending)
+        guard !changes.isEmpty else { return }
+        core.appendLog(level: "APP", message: "egress guard presets applied: " + changes.joined(separator: "; "))
+        AppEvents.shared.post(.info, title: L("出口守护已更新"), hint: changes.joined(separator: " · "), key: "guard.presetFeed")
     }
 }

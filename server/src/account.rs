@@ -138,6 +138,7 @@ pub fn router(service: AppState) -> Router {
         .merge(crate::admin::routes())
         .merge(crate::reports::routes())
         .merge(crate::manage::routes())
+        .merge(crate::guard::routes())
         .fallback(|headers: HeaderMap| async move { ApiError::new(StatusCode::NOT_FOUND, "not_found", lang(&headers)) })
         .with_state(service)
 }

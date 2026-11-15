@@ -1076,3 +1076,34 @@ async fn system_page_and_bulk_extension() {
     assert_eq!(get(&s, "/v1/license", &user).await.json["days_left"].as_i64().unwrap(), before + 30);
     assert_eq!(call(&s, "POST", "/v1/admin/batch", Some(json!({ "kind": "accounts", "action": "extend", "ids": ["long@example.com"], "days": 0 })), Some(&admin), "en").await.status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn guard_presets_are_shared_reported_and_retired() {
+    let s = service();
+    sluice_server::guard::import(&s.store, &json!({"version": 1, "presets": {"chatgpt": {"domains": ["chatgpt.com"], "app-prefixes": ["com.openai."]}}}), "seed", 1).unwrap();
+    // The list, then 304 while nothing changed.
+    let res = account::router(s.clone()).oneshot(Request::get("/v1/guard/presets").body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let etag = res.headers().get(header::ETAG).unwrap().to_str().unwrap().to_string();
+    let again = Request::get("/v1/guard/presets").header(header::IF_NONE_MATCH, &etag).body(Body::empty()).unwrap();
+    assert_eq!(account::router(s.clone()).oneshot(again).await.unwrap().status(), StatusCode::NOT_MODIFIED);
+    // A found vendor app is published to everyone at once, and the revision moves.
+    let r = post(&s, "/v1/guard/reports", json!({"device": "install-1234", "items": [{"preset": "chatgpt", "kind": "app", "value": "com.openai.sky.CUAService"}]})).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert_eq!(r.json["published"][0]["value"], "com.openai.sky.cuaservice");
+    let stale = Request::get("/v1/guard/presets").header(header::IF_NONE_MATCH, &etag).body(Body::empty()).unwrap();
+    assert_eq!(account::router(s.clone()).oneshot(stale).await.unwrap().status(), StatusCode::OK, "changed since");
+    assert_eq!(call(&s, "GET", "/v1/guard/presets", None, None, "en").await.json["presets"]["chatgpt"]["apps"], json!(["com.openai.sky.cuaservice"]));
+    assert_eq!(post(&s, "/v1/guard/reports", json!({"device": "x", "items": []})).await.status, StatusCode::BAD_REQUEST, "an install id is required");
+    // An admin retires an entry; everyone is told to drop it.
+    let key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    let r = call(&s, "POST", "/v1/admin/guard", Some(json!({"preset": "chatgpt", "kind": "app", "value": "com.openai.sky.cuaservice", "status": "retired"})), Some(&admin), "en").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert_eq!(r.json["changed"], true);
+    let feed = call(&s, "GET", "/v1/guard/presets", None, None, "en").await.json;
+    assert_eq!(feed["presets"]["chatgpt"]["retired-apps"], json!(["com.openai.sky.cuaservice"]));
+    let user = sign_up(&s, "someone@example.com").await;
+    let token = sign_in(&s, "someone@example.com", &user).await.json["token"].as_str().unwrap().to_string();
+    assert_eq!(call(&s, "GET", "/v1/admin/guard", None, Some(&token), "en").await.status, StatusCode::FORBIDDEN);
+}

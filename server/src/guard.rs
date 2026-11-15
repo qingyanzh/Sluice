@@ -1,0 +1,416 @@
+//! Egress guard presets: the shared list of each guarded service's apps, domains, companion
+//! hosts, vendor app prefixes and address ranges that every Sluice installation follows.
+//!
+//! - `GET /v1/guard/presets` serves the list in the app's feed format with a revision; the
+//!   app polls it every few minutes with `If-None-Match` and gets `304` while nothing changed.
+//! - `POST /v1/guard/reports` takes what installations found: apps of a guarded vendor the
+//!   list lacks (published at once when the bundle identifier is under one of the vendor's
+//!   prefixes) and hosts a guarded app contacted outside the list (published as a companion
+//!   host once three installations reported it within 30 days). Reports carry a random
+//!   installation id, never an account; the client address is used for rate limiting only.
+//! - Admins add or retire entries with `POST /v1/admin/guard`; a retired entry is listed as
+//!   retired so installations drop it, and reports never bring it back.
+//! - At start the service merges `website/guard/presets.json` (the seed shipped with the
+//!   site): new entries are added, entries the seed retires are retired unless an admin set them.
+
+use axum::extract::State;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::IntoResponse;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::account::{lang, ApiError, ApiResult, AppState};
+use crate::store::Store;
+
+pub const KINDS: &[&str] = &["domain", "app", "companion", "prefix", "ip"];
+/// Installations that must report a host before it is published as a companion host.
+pub const HOST_QUORUM: i64 = 3;
+const REPORT_WINDOW: i64 = 30 * 86400;
+const MAX_ITEMS: usize = 50;
+const PER_IP_HOUR: usize = 30;
+const PER_DEVICE_DAY: usize = 48;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/v1/guard/presets", get(presets))
+        .route("/v1/guard/reports", post(report))
+        .route("/v1/admin/guard", get(admin_list).post(admin_set))
+}
+
+// ---------- values ----------
+
+pub fn is_domain(v: &str) -> bool {
+    v.len() <= 253 && v.contains('.') && !v.starts_with('.') && !v.ends_with('.')
+        && v.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+}
+
+pub fn is_bundle_id(v: &str) -> bool {
+    v.len() <= 155 && v.split('.').count() >= 2 && !v.starts_with('.') && !v.ends_with('.')
+        && v.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+fn is_prefix(v: &str) -> bool { is_bundle_id(v.strip_suffix('.').unwrap_or(v)) }
+
+fn is_range(v: &str) -> bool {
+    let Some((addr, prefix)) = v.split_once('/') else { return false };
+    let Ok(prefix) = prefix.parse::<u8>() else { return false };
+    match addr.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(_)) => (8..=32).contains(&prefix),
+        Ok(std::net::IpAddr::V6(_)) => (8..=128).contains(&prefix),
+        Err(_) => false,
+    }
+}
+
+fn is_preset(v: &str) -> bool { !v.is_empty() && v.len() <= 40 && v.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') }
+
+/// The value in its stored form, or None when it is not valid for the kind.
+pub fn normalise(kind: &str, value: &str) -> Option<String> {
+    let v = value.trim();
+    let v = if kind == "ip" { v.to_string() } else { v.to_ascii_lowercase() };
+    let ok = match kind {
+        "domain" | "companion" => is_domain(&v),
+        "app" => is_bundle_id(&v),
+        "prefix" => is_prefix(&v),
+        "ip" => is_range(&v),
+        _ => false,
+    };
+    ok.then_some(v)
+}
+
+// ---------- storage ----------
+
+fn bump(db: &Connection, now: i64) -> rusqlite::Result<i64> {
+    db.execute("UPDATE guard_revision SET revision = revision + 1, updated = ?1 WHERE id = 1", [now])?;
+    db.query_row("SELECT revision FROM guard_revision WHERE id = 1", [], |r| r.get(0))
+}
+
+pub fn revision(store: &Store) -> anyhow::Result<i64> {
+    Ok(store.db().query_row("SELECT revision FROM guard_revision WHERE id = 1", [], |r| r.get(0))?)
+}
+
+/// Sets one entry; true when it changed. An admin's decision is never undone by the seed or
+/// by reports (`source` "admin" wins).
+pub fn set_item(db: &Connection, preset: &str, kind: &str, value: &str, status: &str, source: &str, now: i64) -> rusqlite::Result<bool> {
+    let current: Option<(String, String)> = db.query_row(
+        "SELECT status, source FROM guard_items WHERE preset = ?1 AND kind = ?2 AND value = ?3",
+        params![preset, kind, value], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    match &current {
+        Some((s, _)) if s == status => return Ok(false),
+        Some((_, src)) if src == "admin" && source != "admin" => return Ok(false),
+        _ => {}
+    }
+    db.execute(
+        "INSERT INTO guard_items (preset, kind, value, status, source, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (preset, kind, value) DO UPDATE SET status = ?4, source = ?5, updated = ?6",
+        params![preset, kind, value, status, source, now])?;
+    Ok(true)
+}
+
+/// Merges a list in the feed format (the site's `presets.json`). Returns how many entries changed.
+pub fn import(store: &Store, feed: &Value, source: &str, now: i64) -> anyhow::Result<usize> {
+    let presets = feed.get("presets").and_then(Value::as_object).ok_or_else(|| anyhow::anyhow!("no presets"))?;
+    let mut db = store.db();
+    let tx = db.transaction()?;
+    let mut changed = 0;
+    for (preset, body) in presets {
+        if !is_preset(preset) { continue; }
+        for (field, kind, status) in [("domains", "domain", "active"), ("apps", "app", "active"), ("companions", "companion", "active"),
+                                      ("app-prefixes", "prefix", "active"), ("ips", "ip", "active"),
+                                      ("retired", "domain", "retired"), ("retired-apps", "app", "retired"), ("retired-ips", "ip", "retired")] {
+            for value in body.get(field).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                let Some(value) = normalise(kind, value) else { continue };
+                // A retired name may have been a companion host as well.
+                let kinds: &[&str] = if field == "retired" { &["domain", "companion"] } else { std::slice::from_ref(&kind) };
+                for kind in kinds {
+                    if status == "retired" && kind == &"companion"
+                        && tx.query_row("SELECT 1 FROM guard_items WHERE preset = ?1 AND kind = 'companion' AND value = ?2",
+                                        params![preset, value], |_| Ok(())).optional()?.is_none() { continue; }
+                    if set_item(&tx, preset, kind, &value, status, source, now)? { changed += 1; }
+                }
+            }
+        }
+    }
+    if changed > 0 { bump(&tx, now)?; }
+    tx.commit()?;
+    Ok(changed)
+}
+
+/// The list in the app's feed format.
+pub fn feed(store: &Store) -> anyhow::Result<Value> {
+    let db = store.db();
+    let revision: i64 = db.query_row("SELECT revision FROM guard_revision WHERE id = 1", [], |r| r.get(0))?;
+    let mut stmt = db.prepare("SELECT preset, kind, value, status FROM guard_items ORDER BY preset, kind, value")?;
+    let mut presets: BTreeMap<String, BTreeMap<&'static str, Vec<String>>> = BTreeMap::new();
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?;
+    for row in rows {
+        let (preset, kind, value, status) = row?;
+        let field = match (kind.as_str(), status.as_str()) {
+            ("domain", "active") => "domains", ("app", "active") => "apps", ("companion", "active") => "companions",
+            ("prefix", "active") => "app-prefixes", ("ip", "active") => "ips",
+            ("domain" | "companion", "retired") => "retired", ("app", "retired") => "retired-apps", ("ip", "retired") => "retired-ips",
+            _ => continue,
+        };
+        presets.entry(preset).or_default().entry(field).or_default().push(value);
+    }
+    let mut out = Map::new();
+    for (preset, fields) in presets {
+        let mut body = Map::new();
+        body.insert("domains".into(), json!([]));
+        for (field, values) in fields {
+            let unique: BTreeSet<String> = values.into_iter().collect();
+            body.insert(field.into(), json!(unique));
+        }
+        out.insert(preset, Value::Object(body));
+    }
+    Ok(json!({ "version": 1, "revision": revision, "presets": out }))
+}
+
+/// What one installation reported; the reply says what was published because of it.
+pub fn record_reports(store: &Store, device: &str, items: &[ReportItem], now: i64) -> anyhow::Result<Vec<Value>> {
+    let mut db = store.db();
+    let tx = db.transaction()?;
+    let mut published = Vec::new();
+    for item in items {
+        if !is_preset(&item.preset) { continue; }
+        let active = |kind: &str| -> rusqlite::Result<Vec<String>> {
+            let mut stmt = tx.prepare("SELECT value FROM guard_items WHERE preset = ?1 AND kind = ?2 AND status = 'active'")?;
+            let rows = stmt.query_map(params![item.preset, kind], |r| r.get::<_, String>(0))?;
+            rows.collect()
+        };
+        let retired = |kind: &str, value: &str| -> rusqlite::Result<bool> {
+            Ok(tx.query_row("SELECT 1 FROM guard_items WHERE preset = ?1 AND kind = ?2 AND value = ?3 AND status = 'retired'",
+                            params![item.preset, kind, value], |_| Ok(())).optional()?.is_some())
+        };
+        match item.kind.as_str() {
+            "app" => {
+                let Some(app) = normalise("app", &item.value) else { continue };
+                if active("app")?.contains(&app) || retired("app", &app)? { continue; }
+                // Only the vendor's own apps, judged by its prefixes, are published unseen.
+                if active("prefix")?.iter().any(|p| app.starts_with(p.as_str())) && set_item(&tx, &item.preset, "app", &app, "active", "auto", now)? {
+                    published.push(json!({ "preset": item.preset, "kind": "app", "value": app }));
+                }
+            }
+            "host" => {
+                let Some(host) = normalise("domain", &item.value) else { continue };
+                let covered = |list: Vec<String>| list.iter().any(|s| host == *s || host.ends_with(&format!(".{s}")));
+                if covered(active("domain")?) || covered(active("companion")?) || retired("companion", &host)? { continue; }
+                tx.execute(
+                    "INSERT INTO guard_reports (device, preset, kind, value, first_seen, last_seen) VALUES (?1, ?2, 'host', ?3, ?4, ?4)
+                     ON CONFLICT (device, preset, kind, value) DO UPDATE SET last_seen = ?4",
+                    params![device, item.preset, host, now])?;
+                let devices: i64 = tx.query_row(
+                    "SELECT COUNT(DISTINCT device) FROM guard_reports WHERE preset = ?1 AND kind = 'host' AND value = ?2 AND last_seen >= ?3",
+                    params![item.preset, host, now - REPORT_WINDOW], |r| r.get(0))?;
+                if devices >= HOST_QUORUM && set_item(&tx, &item.preset, "companion", &host, "active", "auto", now)? {
+                    published.push(json!({ "preset": item.preset, "kind": "companion", "value": host }));
+                }
+            }
+            _ => {}
+        }
+    }
+    if !published.is_empty() { bump(&tx, now)?; }
+    tx.execute("DELETE FROM guard_reports WHERE last_seen < ?1", [now - REPORT_WINDOW])?;
+    tx.commit()?;
+    Ok(published)
+}
+
+/// Merges the seed shipped with the site, when one is found.
+pub fn seed(store: &Store) {
+    let candidates = [crate::env("GUARD_SEED", ""), "/srv/website/guard/presets.json".into(),
+                      "../website/guard/presets.json".into(), "website/guard/presets.json".into()];
+    let Some(path) = candidates.iter().find(|p| !p.is_empty() && std::path::Path::new(p).exists()) else {
+        tracing::warn!("no guard preset seed found; the list starts from what admins and reports add");
+        return;
+    };
+    let result = std::fs::read(path).map_err(anyhow::Error::from)
+        .and_then(|bytes| Ok(serde_json::from_slice::<Value>(&bytes)?))
+        .and_then(|feed| import(store, &feed, "seed", crate::now()));
+    match result {
+        Ok(changed) => tracing::info!("guard presets: merged {changed} entries from {path}"),
+        Err(e) => tracing::warn!("guard presets: could not read {path}: {e:#}"),
+    }
+}
+
+// ---------- handlers ----------
+
+async fn presets(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let lang = lang(&headers);
+    let revision = revision(&s.store).map_err(|e| ApiError::internal(lang, e))?;
+    let etag = format!("\"g{revision}\"");
+    let cache = (header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
+        return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, HeaderValue::from_str(&etag).expect("ascii")), cache]).into_response());
+    }
+    let body = feed(&s.store).map_err(|e| ApiError::internal(lang, e))?;
+    Ok(([(header::ETAG, HeaderValue::from_str(&etag).expect("ascii")), cache], Json(body)).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct ReportItem {
+    pub preset: String,
+    /// "app" (a bundle identifier) or "host" (a name a guarded app reached outside the list).
+    pub kind: String,
+    pub value: String,
+}
+
+#[derive(Deserialize)]
+struct Reports {
+    /// A random id the installation keeps; not linked to any account.
+    device: String,
+    items: Vec<ReportItem>,
+}
+
+async fn report(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<Reports>) -> ApiResult {
+    let lang = lang(&headers);
+    let device_ok = (8..=64).contains(&body.device.len()) && body.device.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    if !device_ok || body.items.len() > MAX_ITEMS {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", lang));
+    }
+    // Used only for the in-memory rate limit, never stored.
+    let ip = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
+        .and_then(|v| v.rsplit(',').next()).map(|v| v.trim().to_string()).unwrap_or_default();
+    let hour = std::time::Duration::from_secs(3600);
+    for (key, max, window) in [(format!("guard-ip:{ip}"), PER_IP_HOUR, hour), (format!("guard-device:{}", body.device), PER_DEVICE_DAY, hour * 24)] {
+        if let Err(wait) = s.limits.check(&key, max, window) {
+            return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited", lang).retry(wait));
+        }
+    }
+    let published = record_reports(&s.store, &body.device, &body.items, crate::now()).map_err(|e| ApiError::internal(lang, e))?;
+    let revision = revision(&s.store).map_err(|e| ApiError::internal(lang, e))?;
+    Ok(Json(json!({ "published": published, "revision": revision })).into_response())
+}
+
+fn admin(s: &crate::account::Service, headers: &HeaderMap, lang: crate::mail::Lang) -> Result<String, ApiError> {
+    let (_, account) = s.signed_in(headers, lang)?;
+    if s.config.admin_emails.contains(&account.email) { Ok(account.email) } else { Err(ApiError::new(StatusCode::FORBIDDEN, "forbidden", lang)) }
+}
+
+async fn admin_list(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let lang = lang(&headers);
+    admin(&s, &headers, lang)?;
+    let db = s.store.db();
+    let items: Vec<Value> = db.prepare("SELECT preset, kind, value, status, source, updated FROM guard_items ORDER BY preset, kind, value")
+        .and_then(|mut stmt| stmt.query_map([], |r| Ok(json!({
+            "preset": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "value": r.get::<_, String>(2)?,
+            "status": r.get::<_, String>(3)?, "source": r.get::<_, String>(4)?, "updated": crate::account::iso(r.get(5)?),
+        })))?.collect())
+        .map_err(|e| ApiError::internal(lang, e))?;
+    let pending: Vec<Value> = db.prepare(
+        "SELECT preset, value, COUNT(DISTINCT device), MAX(last_seen) FROM guard_reports WHERE kind = 'host' AND last_seen >= ?1
+         GROUP BY preset, value ORDER BY COUNT(DISTINCT device) DESC LIMIT 200")
+        .and_then(|mut stmt| stmt.query_map([crate::now() - REPORT_WINDOW], |r| Ok(json!({
+            "preset": r.get::<_, String>(0)?, "host": r.get::<_, String>(1)?, "devices": r.get::<_, i64>(2)?,
+            "last_seen": crate::account::iso(r.get(3)?),
+        })))?.collect())
+        .map_err(|e| ApiError::internal(lang, e))?;
+    let revision: i64 = db.query_row("SELECT revision FROM guard_revision WHERE id = 1", [], |r| r.get(0)).map_err(|e| ApiError::internal(lang, e))?;
+    Ok(Json(json!({ "revision": revision, "items": items, "reported_hosts": pending, "quorum": HOST_QUORUM })).into_response())
+}
+
+#[derive(Deserialize)]
+struct SetItem {
+    preset: String,
+    kind: String,
+    value: String,
+    /// "active" or "retired".
+    status: String,
+}
+
+async fn admin_set(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<SetItem>) -> ApiResult {
+    let lang = lang(&headers);
+    let who = admin(&s, &headers, lang)?;
+    let value = normalise(&body.kind, &body.value);
+    if !is_preset(&body.preset) || !KINDS.contains(&body.kind.as_str()) || !matches!(body.status.as_str(), "active" | "retired") || value.is_none() {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", lang));
+    }
+    let value = value.expect("checked");
+    let now = crate::now();
+    let changed = {
+        let mut db = s.store.db();
+        let tx = db.transaction().map_err(|e| ApiError::internal(lang, e))?;
+        let changed = set_item(&tx, &body.preset, &body.kind, &value, &body.status, "admin", now).map_err(|e| ApiError::internal(lang, e))?;
+        if changed { bump(&tx, now).map_err(|e| ApiError::internal(lang, e))?; }
+        tx.commit().map_err(|e| ApiError::internal(lang, e))?;
+        changed
+    };
+    if changed {
+        s.store.audit(&who, "guard", &format!("{}/{}", body.preset, body.kind), &format!("{} {}", body.status, value), now)
+            .map_err(|e| ApiError::internal(lang, e))?;
+    }
+    let revision = revision(&s.store).map_err(|e| ApiError::internal(lang, e))?;
+    Ok(Json(json!({ "changed": changed, "revision": revision })).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> Store { Store::open(":memory:").unwrap() }
+
+    #[test]
+    fn the_seed_is_served_in_the_feed_format_with_a_revision() {
+        let s = store();
+        let seed = json!({"version": 1, "presets": {"claude": {"domains": ["anthropic.com"], "apps": ["com.anthropic.claude-code"],
+            "companions": ["datadoghq.com"], "app-prefixes": ["com.anthropic."], "retired": ["old.example"]}}});
+        assert_eq!(import(&s, &seed, "seed", 100).unwrap(), 5);
+        assert_eq!(revision(&s).unwrap(), 1);
+        assert_eq!(import(&s, &seed, "seed", 101).unwrap(), 0, "merging the same seed changes nothing");
+        let feed = feed(&s).unwrap();
+        assert_eq!(feed["revision"], 1);
+        assert_eq!(feed["presets"]["claude"]["apps"], json!(["com.anthropic.claude-code"]));
+        assert_eq!(feed["presets"]["claude"]["companions"], json!(["datadoghq.com"]));
+        assert_eq!(feed["presets"]["claude"]["retired"], json!(["old.example"]));
+    }
+
+    #[test]
+    fn vendor_apps_publish_at_once_and_hosts_after_a_quorum() {
+        let s = store();
+        import(&s, &json!({"version": 1, "presets": {"chatgpt": {"domains": ["chatgpt.com"], "app-prefixes": ["com.openai."]}}}), "seed", 1).unwrap();
+        let app = |v: &str| ReportItem { preset: "chatgpt".into(), kind: "app".into(), value: v.into() };
+        let host = |v: &str| ReportItem { preset: "chatgpt".into(), kind: "host".into(), value: v.into() };
+        let published = record_reports(&s, "device-0001", &[app("com.openai.NewThing"), app("com.google.chrome"), host("ab.chatgpt.com")], 10).unwrap();
+        assert_eq!(published, vec![json!({"preset": "chatgpt", "kind": "app", "value": "com.openai.newthing"})],
+                   "the vendor's app at once; another vendor's never; a covered host is not news");
+        for (i, device) in ["device-0001", "device-0002"].iter().enumerate() {
+            assert!(record_reports(&s, device, &[host("events.statsigapi.net")], 20 + i as i64).unwrap().is_empty());
+        }
+        assert!(record_reports(&s, "device-0001", &[host("events.statsigapi.net")], 30).unwrap().is_empty(), "one device counts once");
+        let third = record_reports(&s, "device-0003", &[host("events.statsigapi.net")], 40).unwrap();
+        assert_eq!(third, vec![json!({"preset": "chatgpt", "kind": "companion", "value": "events.statsigapi.net"})]);
+        assert_eq!(feed(&s).unwrap()["presets"]["chatgpt"]["companions"], json!(["events.statsigapi.net"]));
+    }
+
+    #[test]
+    fn an_admins_retirement_holds_against_the_seed_and_reports() {
+        let s = store();
+        let seed = json!({"version": 1, "presets": {"chatgpt": {"domains": ["chatgpt.com", "old.example"], "app-prefixes": ["com.openai."]}}});
+        import(&s, &seed, "seed", 1).unwrap();
+        {
+            let db = s.db();
+            assert!(set_item(&db, "chatgpt", "domain", "old.example", "retired", "admin", 2).unwrap());
+            assert!(set_item(&db, "chatgpt", "app", "com.openai.bad", "retired", "admin", 2).unwrap());
+        }
+        assert_eq!(import(&s, &seed, "seed", 3).unwrap(), 0, "the seed does not bring it back");
+        let item = ReportItem { preset: "chatgpt".into(), kind: "app".into(), value: "com.openai.bad".into() };
+        assert!(record_reports(&s, "device-0001", &[item], 4).unwrap().is_empty(), "nor do reports");
+        let feed = feed(&s).unwrap();
+        assert_eq!(feed["presets"]["chatgpt"]["retired"], json!(["old.example"]));
+        assert_eq!(feed["presets"]["chatgpt"]["retired-apps"], json!(["com.openai.bad"]));
+    }
+
+    #[test]
+    fn values_are_checked_per_kind() {
+        assert_eq!(normalise("domain", " ChatGPT.com "), Some("chatgpt.com".into()));
+        assert_eq!(normalise("domain", "bad domain"), None);
+        assert_eq!(normalise("app", "com.Anthropic.Claude-Code"), Some("com.anthropic.claude-code".into()));
+        assert_eq!(normalise("prefix", "com.openai."), Some("com.openai.".into()));
+        assert_eq!(normalise("prefix", "com."), None, "a prefix names a vendor");
+        assert_eq!(normalise("ip", "91.108.4.0/22"), Some("91.108.4.0/22".into()));
+        assert_eq!(normalise("ip", "0.0.0.0/0"), None, "too wide");
+        assert_eq!(normalise("ip", "2001:b28:f23d::/48"), Some("2001:b28:f23d::/48".into()));
+    }
+}

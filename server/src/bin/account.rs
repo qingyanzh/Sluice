@@ -33,6 +33,7 @@ async fn main() -> anyhow::Result<()> {
         limits: Limiter::default(),
         config: account::Config::from_env()?,
     });
+    sluice_server::guard::seed(&service.store);
     account::spawn_sweeper(service.clone());
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     tracing::info!("account service on http://{listen}");
