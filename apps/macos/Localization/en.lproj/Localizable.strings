@@ -2435,3 +2435,47 @@
 "默认拦截 UDP，应用回落到 TCP" = "UDP is blocked by default; apps fall back to TCP";
 "共享守护发现" = "Share Guard Findings";
 "%@（系统服务）" = "%@ (system service)";
+
+/* Egress guard suspects */
+"%@ 访问了 %@，已临时守护" = "%1$@ used %2$@ and is guarded for now";
+"它不在守护的应用里；确认后长期守护，或在出口守护页忽略" = "It is not one of the guarded apps. Add it for good, or ignore it on the Egress Guard page.";
+"它不在守护的应用里（%@）。加入后长期守护；不属于该服务的应用可以忽略。" = "It is not one of the guarded apps (%@). Add it to guard it for good; ignore it if it does not belong to this service.";
+"加入守护" = "Add to Guard";
+"忽略" = "Ignore";
+"已加入 %@ 的守护" = "Added to the %@ guard";
+"新增 %lld 个开发者签名" = "%lld new developer signatures";
+
+/* Egress guard whole-Mac monitor */
+"%@ 未经过 Sluice 连接了 %@" = "%1$@ reached %2$@ without passing through Sluice";
+"%@：它绕过了隧道，开启断网保护可阻止" = "%@: it went around the tunnel. Turn on the kill switch to stop this.";
+"%@：它不读取系统代理设置，开启增强模式后才经过 Sluice" = "%@: it ignores the system proxy. Turn on Enhanced Mode so it passes through Sluice.";
+"%@（%@），共 %lld 次" = "%1$@ (%2$@), %3$lld times";
+"；另有 %lld 处" = "; %lld more";
+"。它绕过了隧道，开启严格模式和断网保护可阻止。" = ". It went around the tunnel; strict mode with the kill switch stops this.";
+"。它不读取系统代理设置，开启增强模式后才经过 Sluice。" = ". It ignores the system proxy; turn on Enhanced Mode so it passes through Sluice.";
+"全机监测" = "Whole-Mac Monitor";
+"%lld 处泄漏" = "%lld leaks";
+"未发现泄漏" = "No leaks";
+"每 4 秒检查本机所有连接，未发现绕过 Sluice 的程序" = "Checks every connection on this Mac every 4 seconds; nothing goes around Sluice";
+"每 4 秒检查本机所有连接；%lld 个无关程序未经过 Sluice" = "Checks every connection on this Mac every 4 seconds; %lld unrelated programs go around Sluice";
+"（仅当前用户的程序）" = " (this user’s programs only)";
+"检查本机所有连接，发现绕过 Sluice 的守护流量" = "Checks every connection on this Mac for guarded traffic that goes around Sluice";
+
+/* Egress guard audit and lockdown */
+"应被守护却未经守护" = "should have been guarded and was not";
+"受守护却直连" = "guarded but leaving directly";
+"受守护却经过出口不符的节点" = "guarded but through a node with the wrong exit";
+"已断开不符合 %@ 守护的连接" = "Closed a connection that did not follow the %@ guard";
+"检测到泄漏，已自动开启增强模式" = "Leak found; Enhanced Mode turned on";
+"增强模式没有开启，泄漏无法阻止" = "Enhanced Mode did not turn on; the leak cannot be stopped";
+"系统隧道未拦住泄漏" = "The system tunnel did not stop a leak";
+"断网保护没有开启，泄漏无法阻止" = "The kill switch did not turn on; the leak cannot be stopped";
+"检测到泄漏，已开启断网保护" = "Leak found; kill switch turned on";
+"断网保护未拦住泄漏，已重新应用" = "The kill switch did not stop a leak; applied again";
+"每 4 秒复核 Sluice 转发的 %lld 条连接，已断开 %lld 条不合规的" = "Every 4 seconds checks the %1$lld connections Sluice carries; %2$lld that broke the rules were closed";
+"本机没有其他绕过 Sluice 的程序" = "no other program goes around Sluice";
+"另有 %lld 个无关程序未经过 Sluice" = "%lld unrelated programs go around Sluice";
+"复核每条连接是否按守护规则走，并检查本机所有连接有没有绕过 Sluice" = "Checks that every connection follows the guard, and that nothing on this Mac goes around Sluice";
+"已断开 %lld 条" = "%lld closed";
+"检测到泄漏：%@ 正在运行，无法自动阻止" = "Leak found: %@ is running, so it cannot be stopped automatically";
+"（看不到其他程序，全机监测未生效）" = " (other programs are not visible; the whole-Mac check is not working)";

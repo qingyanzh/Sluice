@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::account::{lang, ApiError, ApiResult, AppState};
 use crate::store::Store;
 
-pub const KINDS: &[&str] = &["domain", "app", "companion", "prefix", "ip"];
+pub const KINDS: &[&str] = &["domain", "app", "companion", "prefix", "ip", "team"];
 /// Installations that must report a host before it is published as a companion host.
 pub const HOST_QUORUM: i64 = 3;
 const REPORT_WINDOW: i64 = 30 * 86400;
@@ -51,7 +51,7 @@ pub fn is_domain(v: &str) -> bool {
 /// An app as a guard names it: a bundle identifier, or `npm:<package>` / `script:<name>` for a
 /// tool run by an interpreter.
 pub fn is_app_id(v: &str) -> bool {
-    for prefix in ["npm:", "script:"] {
+    for prefix in ["npm:", "script:", "exe:"] {
         if let Some(rest) = v.strip_prefix(prefix) {
             return !rest.is_empty() && rest.len() <= 120 && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"@/._-".contains(&b));
         }
@@ -81,12 +81,14 @@ fn is_preset(v: &str) -> bool { !v.is_empty() && v.len() <= 40 && v.bytes().all(
 /// The value in its stored form, or None when it is not valid for the kind.
 pub fn normalise(kind: &str, value: &str) -> Option<String> {
     let v = value.trim();
-    let v = if kind == "ip" { v.to_string() } else { v.to_ascii_lowercase() };
+    let v = match kind { "ip" => v.to_string(), "team" => v.to_ascii_uppercase(), _ => v.to_ascii_lowercase() };
     let ok = match kind {
         "domain" | "companion" => is_domain(&v),
         "app" => is_app_id(&v),
         "prefix" => is_prefix(&v),
         "ip" => is_range(&v),
+        // A code-signing Team ID: ten letters and digits.
+        "team" => v.len() == 10 && v.bytes().all(|b| b.is_ascii_alphanumeric()),
         _ => false,
     };
     ok.then_some(v)
@@ -130,7 +132,7 @@ pub fn import(store: &Store, feed: &Value, source: &str, now: i64) -> anyhow::Re
     for (preset, body) in presets {
         if !is_preset(preset) { continue; }
         for (field, kind, status) in [("domains", "domain", "active"), ("apps", "app", "active"), ("companions", "companion", "active"),
-                                      ("app-prefixes", "prefix", "active"), ("ips", "ip", "active"),
+                                      ("app-prefixes", "prefix", "active"), ("ips", "ip", "active"), ("teams", "team", "active"), ("retired-teams", "team", "retired"),
                                       ("retired", "domain", "retired"), ("retired-apps", "app", "retired"), ("retired-ips", "ip", "retired")] {
             for value in body.get(field).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
                 let Some(value) = normalise(kind, value) else { continue };
@@ -161,7 +163,7 @@ pub fn feed(store: &Store) -> anyhow::Result<Value> {
         let (preset, kind, value, status) = row?;
         let field = match (kind.as_str(), status.as_str()) {
             ("domain", "active") => "domains", ("app", "active") => "apps", ("companion", "active") => "companions",
-            ("prefix", "active") => "app-prefixes", ("ip", "active") => "ips",
+            ("prefix", "active") => "app-prefixes", ("ip", "active") => "ips", ("team", "active") => "teams", ("team", "retired") => "retired-teams",
             ("domain" | "companion", "retired") => "retired", ("app", "retired") => "retired-apps", ("ip", "retired") => "retired-ips",
             _ => continue,
         };
@@ -441,6 +443,9 @@ mod tests {
         assert_eq!(normalise("prefix", "com."), None, "a prefix names a vendor");
         assert_eq!(normalise("ip", "91.108.4.0/22"), Some("91.108.4.0/22".into()));
         assert_eq!(normalise("ip", "0.0.0.0/0"), None, "too wide");
+        assert_eq!(normalise("team", "q6l2sf6ydw"), Some("Q6L2SF6YDW".into()));
+        assert_eq!(normalise("team", "ABC"), None);
+        assert_eq!(normalise("app", "exe:newtool"), Some("exe:newtool".into()));
         assert_eq!(normalise("ip", "2001:b28:f23d::/48"), Some("2001:b28:f23d::/48".into()));
     }
 }

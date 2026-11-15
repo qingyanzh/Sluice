@@ -24,6 +24,8 @@ struct EgressGuardSettings: Equatable {
         var companions: [String] = []
         /// Address ranges the service owns, guarded for every program (`ips=`).
         var ips: [String] = []
+        /// The vendor's code-signing Team IDs: every program it signed is the service's (`teams=`).
+        var teams: [String] = []
         var id: String { name }
 
         /// `name = apps="…", domains="…", policy=…, expect-ip="…"[, probe=…][, udp=allow]`
@@ -41,6 +43,7 @@ struct EgressGuardSettings: Equatable {
             if !ports.isEmpty, !apps.isEmpty { parts.append("ports=\"\(ports.map(String.init).joined(separator: ","))\"") }
             if !companions.isEmpty, !domains.isEmpty { parts.append("companions=\"\(companions.joined(separator: ","))\"") }
             if !ips.isEmpty { parts.append("ips=\"\(ips.joined(separator: ","))\"") }
+            if !teams.isEmpty { parts.append("teams=\"\(teams.joined(separator: ","))\"") }
             return "\(name) = \(parts.joined(separator: ", "))"
         }
 
@@ -100,6 +103,7 @@ struct EgressGuardSettings: Equatable {
                     case "mode": entry.route = v == "route"
                     case "companions": entry.companions = list
                     case "ips": entry.ips = list
+                    case "teams": entry.teams = list.map { $0.uppercased() }
                     case "nodes": entry.nodes = v.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                     default: break
                     }
@@ -171,6 +175,9 @@ struct EgressGuardPreset: Identifiable, Equatable {
     /// Bundle identifier prefixes the vendor owns: an installed or connecting app under one of
     /// them is the service's, and the six-hourly scan adds it to the guard (`GuardAppScan`).
     var appPrefixes: [String] = []
+    /// Code-signing Team IDs, only for vendors whose every app is this service (not Google,
+    /// whose Team ID also signs Chrome).
+    var teams: [String] = []
 
     /// Shown first when choosing; the rest wait under “更多服务”.
     static let commonIDs: Set<String> = ["chatgpt", "claude", "gemini", "grok", "cursor", "telegram", "mail"]
@@ -187,6 +194,8 @@ struct EgressGuardPreset: Identifiable, Equatable {
             for host in feed.companions where !merged.companions.contains(host) { merged.companions.append(host) }
             for prefix in feed.appPrefixes where !merged.appPrefixes.contains(prefix) { merged.appPrefixes.append(prefix) }
             for range in feed.ips where !merged.ips.contains(range) { merged.ips.append(range) }
+            for team in feed.teams where !merged.teams.contains(team) { merged.teams.append(team) }
+            merged.teams.removeAll { feed.retiredTeams.contains($0) }
             merged.ips.removeAll { feed.retiredIPs.contains($0) }
             merged.domains.removeAll { feed.retired.contains($0) }
             merged.companions.removeAll { feed.retired.contains($0) }
@@ -206,8 +215,15 @@ struct EgressGuardPreset: Identifiable, Equatable {
         preset.companions = builtInCompanions[preset.id] ?? []
         preset.appPrefixes = builtInAppPrefixes[preset.id] ?? []
         preset.ips = builtInIPs[preset.id] ?? []
+        preset.teams = builtInTeams[preset.id] ?? []
         return preset
     }
+
+    /// Team IDs read from the vendors' signed apps (`codesign -dv`): Anthropic signs Claude and
+    /// Claude Code, OpenAI ChatGPT, Codex and its helpers, Telegram FZ-LLC Telegram Desktop.
+    private static let builtInTeams: [String: [String]] = [
+        "chatgpt": ["2DC432GLL2"], "claude": ["Q6L2SF6YDW"], "telegram": ["C67CF9S4VU"],
+    ]
 
     /// Address ranges each service publishes for itself. Telegram connects to its data centres
     /// by address, so these guard it from any client (https://core.telegram.org/resources/cidr.txt).
@@ -318,8 +334,11 @@ struct EgressGuardPreset: Identifiable, Equatable {
     }
 
     func entry(policy: String, expect: [String]) -> EgressGuardSettings.Entry {
-        .init(name: id, apps: apps, domains: domains, policy: policy, expect: expect, probe: probe, ports: ports, companions: companions, ips: ips)
+        .init(name: id, apps: apps, domains: domains, policy: policy, expect: expect, probe: probe, ports: ports, companions: companions, ips: ips, teams: teams)
     }
+
+    /// Team IDs the entry does not carry yet.
+    func missingTeams(in entry: EgressGuardSettings.Entry) -> [String] { teams.filter { !entry.teams.contains($0) } }
 
     /// Address ranges the entry does not carry yet.
     func missingIPs(in entry: EgressGuardSettings.Entry) -> [String] { ips.filter { !entry.ips.contains($0) } }
@@ -413,6 +432,96 @@ struct GuardStatus: Decodable, Equatable {
     let recheck: Int
     let real: [String]
     let guards: [Guard]
+    /// Programs that reached a guard's domains without being one of its apps (`suspects`).
+    var suspects: [Suspect]? = nil
+    /// The sweep of every socket on this Mac (`monitor`).
+    var monitor: Monitor? = nil
+
+    struct Monitor: Decodable, Equatable {
+        /// A socket that reached the internet without Sluice.
+        struct Bypass: Decodable, Equatable, Identifiable {
+            /// The guard it leaks for; nil for a program no guard is about.
+            let `guard`: String?
+            let process: String
+            let path: String?
+            let pid: Int
+            let remote: String
+            let network: String
+            let firstMs: UInt64
+            let lastMs: UInt64
+            let count: UInt64
+            var id: String { "\(`guard` ?? "")|\(path ?? process)|\(remote)" }
+            /// The app's own name where there is one.
+            @MainActor var displayName: String {
+                if let path, let bundle = GuardableApp.bundleID(forExecutable: path), let url = AppLookup.url(for: bundle) { return AppNames.appName(at: url) }
+                return process
+            }
+            enum CodingKeys: String, CodingKey {
+                case `guard`, process, path, pid, remote, network, count, firstMs = "first_ms", lastMs = "last_ms"
+            }
+        }
+        /// A connection Sluice carried that the audit found not following the guard, and closed.
+        struct Violation: Decodable, Equatable, Identifiable {
+            let `guard`: String
+            /// `unguarded`, `direct` or `exit`.
+            let kind: String
+            /// `domain`, `address`, `app`, `suspect`, `companion` or `guard`.
+            let why: String
+            let target: String
+            let process: String?
+            let path: String?
+            let outbound: String
+            let timeMs: UInt64
+            var id: String { "\(`guard`)|\(target)|\(timeMs)|\(kind)" }
+            var kindText: String {
+                switch kind {
+                case "unguarded": L("应被守护却未经守护")
+                case "direct": L("受守护却直连")
+                default: L("受守护却经过出口不符的节点")
+                }
+            }
+            enum CodingKeys: String, CodingKey { case `guard`, kind, why, target, process, path, outbound, timeMs = "time_ms" }
+        }
+        let sweeps: UInt64
+        let seesAll: Bool
+        let leaks: [Bypass]
+        let others: [Bypass]
+        /// Carried connections checked by the audit, in all and at the last check.
+        var audited: UInt64? = nil
+        var carried: Int? = nil
+        var violationTotal: UInt64? = nil
+        var violations: [Violation]? = nil
+        /// Programs with sockets the last sweep saw; 1 or less means it sees none but its own.
+        var processes: Int? = nil
+        /// The core's last view came from the app (`GuardFlowFeed`).
+        var fed: Bool? = nil
+        /// The sweep could see other programs at all (not in a sandbox that hides them).
+        var seesOthers: Bool { (processes ?? 2) > 1 }
+        enum CodingKeys: String, CodingKey {
+            case sweeps, leaks, others, audited, carried, violations, processes, fed, seesAll = "sees_all", violationTotal = "violation_total"
+        }
+    }
+
+    /// A program caught using a guarded service; guarded as the service's until confirmed or dismissed.
+    struct Suspect: Decodable, Equatable, Identifiable {
+        let key: String
+        /// The guard whose domains it reached.
+        let `guard`: String
+        /// How `apps=` names it: a bundle, `npm:`/`script:`, or `exe:<name>`.
+        let app: String
+        let process: String
+        let path: String
+        let bundle: String?
+        let team: String?
+        let script: String?
+        var id: String { key }
+        /// The app's own name where there is one.
+        @MainActor var displayName: String {
+            if let bundle, let url = AppLookup.url(for: bundle) { return AppNames.appName(at: url) }
+            if let script { return script.replacingOccurrences(of: "npm:", with: "").replacingOccurrences(of: "script:", with: "") }
+            return process
+        }
+    }
 
     func status(of name: String) -> Guard? { guards.first { $0.name == name } }
 }
@@ -508,9 +617,58 @@ extension HelperClient {
     @Published var killSwitchConflict: String?
     /// Results already announced, so each change is reported once.
     private var announced: [String: String] = [:]
+    weak var core: Core?
+    /// A leak is being answered (`Core.lockDown`).
+    var lockingDown = false
+    static let dismissedKey = "guard.dismissedSuspects"
+
+    /// Suspects the person has not dismissed.
+    var suspects: [GuardStatus.Suspect] {
+        let dismissed = Set(UserDefaults.standard.stringArray(forKey: Self.dismissedKey) ?? [])
+        return (status?.suspects ?? []).filter { !dismissed.contains($0.key) }
+    }
+
+    /// Leaks seen in the last ten minutes, newest first.
+    var recentLeaks: [GuardStatus.Monitor.Bypass] {
+        let since = UInt64(max(0, Date().timeIntervalSince1970 - 600) * 1000)
+        return (status?.monitor?.leaks ?? []).filter { $0.lastMs >= since }.sorted { $0.lastMs > $1.lastMs }
+    }
 
     func receive(_ status: GuardStatus) {
         self.status = status; statusError = nil
+        for violation in status.monitor?.violations ?? [] {
+            guard announced["audit/" + violation.id] == nil else { continue }
+            announced["audit/" + violation.id] = violation.guard
+            let title = EgressGuardSettings.Entry(name: violation.guard).title
+            core?.appendLog(level: "WARN", message: "egress guard audit closed \(violation.target) via \(violation.outbound): \(violation.kind) (\(violation.why))")
+            AppEvents.shared.post(.warning, title: L("已断开不符合 \(title) 守护的连接"),
+                                  hint: "\(violation.target) · \(violation.kindText)", key: "guard.audit.\(violation.guard)")
+        }
+        for leak in status.monitor?.leaks ?? [] {
+            guard let name = leak.guard, announced["leak/" + leak.id] == nil else { continue }
+            announced["leak/" + leak.id] = name
+            // Strict mode promises no leak: the first one turns on whatever was missing.
+            if let core, core.guardSettings.strict { Task { await core.lockDown(after: leak) } }
+            let title = EgressGuardSettings.Entry(name: name).title
+            let enhanced = core?.summary.enhancedMode ?? false
+            AppEvents.shared.post(.error, title: L("\(leak.displayName) 未经过 Sluice 连接了 \(title)"),
+                                  hint: L(enhanced ? "\(leak.remote)：它绕过了隧道，开启断网保护可阻止" : "\(leak.remote)：它不读取系统代理设置，开启增强模式后才经过 Sluice"),
+                                  action: enhanced ? nil : AppEventAction(title: "开启增强模式") { [weak self] in Task { _ = await self?.core?.setEnhancedMode(true) } },
+                                  key: "guard.leak.\(name).\(leak.path ?? leak.process)")
+        }
+        let dismissed = Set(UserDefaults.standard.stringArray(forKey: Self.dismissedKey) ?? [])
+        for suspect in status.suspects ?? [] {
+            // Dismissed before (the core forgets on reload): tell it again.
+            if dismissed.contains(suspect.key) { Task { await core?.dismissSuspect(suspect, remember: false) }; continue }
+            guard announced["suspect/" + suspect.key] == nil else { continue }
+            announced["suspect/" + suspect.key] = suspect.guard
+            let title = EgressGuardSettings.Entry(name: suspect.guard).title
+            core?.appendLog(level: "APP", message: "egress guard: \(suspect.path) reached \(suspect.guard) without being guarded; guarding it until confirmed")
+            AppEvents.shared.post(.warning, title: L("\(suspect.displayName) 访问了 \(title)，已临时守护"),
+                                  hint: L("它不在守护的应用里；确认后长期守护，或在出口守护页忽略"),
+                                  action: AppEventAction(title: "加入守护") { [weak self] in Task { _ = await self?.core?.confirmSuspect(suspect) } },
+                                  key: "guard.suspect.\(suspect.key)")
+        }
         for g in status.guards {
             for node in g.nodes {
                 let key = "\(g.name)/\(node.node)", state = node.state ?? ""
@@ -616,7 +774,92 @@ extension Core {
         return nil
     }
 
+    /// A guarded program reached the internet without Sluice while strict mode is on: turns on
+    /// what keeps every packet inside the tunnel (enhanced mode, then the kill switch), or says
+    /// plainly that what should have stopped it did not.
+    func lockDown(after leak: GuardStatus.Monitor.Bypass) async {
+        let state = EgressGuardState.shared
+        guard !state.lockingDown else { return }
+        state.lockingDown = true
+        defer { state.lockingDown = false }
+        let who = "\(leak.displayName) → \(leak.remote)"
+        // Another proxy app may be carrying it (its own tunnel), and turning on enhanced mode or
+        // the kill switch beside it fights that app: say so instead of changing the network.
+        if let other = await otherProxyApp() {
+            appendLog(level: "WARN", message: "egress guard leak (\(who)) while \(other) runs; not changing the network")
+            AppEvents.shared.post(.critical, title: L("检测到泄漏：\(other) 正在运行，无法自动阻止"), hint: who, key: "guard.lockdown")
+            return
+        }
+        if !summary.enhancedMode {
+            appendLog(level: "WARN", message: "egress guard leak (\(who)); turning on enhanced mode")
+            AppEvents.shared.post(.critical, title: L("检测到泄漏，已自动开启增强模式"), hint: who, key: "guard.lockdown")
+            if let error = await setEnhancedMode(true) {
+                AppEvents.shared.post(.critical, title: L("增强模式没有开启，泄漏无法阻止"), hint: who, detail: error, key: "guard.lockdown")
+                return
+            }
+        }
+        if networkExtensionUsed {
+            // The system tunnel's includeAllNetworks should have kept it in.
+            AppEvents.shared.post(.critical, title: L("系统隧道未拦住泄漏"), hint: who, key: "guard.lockdown")
+            return
+        }
+        if !guardSettings.killSwitch {
+            appendLog(level: "WARN", message: "egress guard leak (\(who)); turning on the kill switch")
+            if let error = await updateGuard({ $0.killSwitch = true }) {
+                AppEvents.shared.post(.critical, title: L("断网保护没有开启，泄漏无法阻止"), hint: who, detail: error, key: "guard.lockdown")
+            } else {
+                AppEvents.shared.post(.critical, title: L("检测到泄漏，已开启断网保护"), hint: who, key: "guard.lockdown")
+            }
+            return
+        }
+        if state.killSwitchOn {
+            // On, yet something got out: apply the rules again and say so.
+            appendLog(level: "ERROR", message: "egress guard leak with the kill switch on (\(who)); applying it again")
+            AppEvents.shared.post(.critical, title: L("断网保护未拦住泄漏，已重新应用"), hint: who, key: "guard.lockdown")
+            try? await HelperClient.setKillSwitch(enabled: true, tunnelSource: tunnelSource)
+            return
+        }
+        await syncKillSwitch()
+    }
+
+    /// Adds a suspect to the guard whose service it used, for good, and shares the finding.
+    func confirmSuspect(_ suspect: GuardStatus.Suspect) async -> String? {
+        var preset: String?
+        let error = await updateGuard { settings in
+            guard let index = settings.entries.firstIndex(where: { $0.name == suspect.guard }) else { return }
+            preset = settings.entries[index].preset?.id
+            if !settings.entries[index].apps.contains(where: { $0.caseInsensitiveCompare(suspect.app) == .orderedSame }) {
+                settings.entries[index].apps.append(suspect.app)
+            }
+        }
+        if let error { return error }
+        appendLog(level: "APP", message: "egress guard: added \(suspect.app) to \(suspect.guard)")
+        AppEvents.shared.post(.info, title: L("已加入 \(EgressGuardSettings.Entry(name: suspect.guard).title) 的守护"),
+                              hint: suspect.displayName, key: "guard.suspect.\(suspect.key)")
+        // A bundle or a script names the app the same on every Mac; an executable name may not.
+        if let preset, !suspect.app.hasPrefix("exe:") {
+            await GuardReporter.shared.send([.init(preset: preset, kind: "app", value: suspect.app)])
+        }
+        await refreshGuardStatus()
+        return nil
+    }
+
+    /// The person says the suspect is not the service's: stop guarding it as such.
+    func dismissSuspect(_ suspect: GuardStatus.Suspect, remember: Bool = true) async {
+        if remember {
+            var keys = UserDefaults.standard.stringArray(forKey: EgressGuardState.dismissedKey) ?? []
+            if !keys.contains(suspect.key) { keys.append(suspect.key) }
+            UserDefaults.standard.set(Array(keys.suffix(200)), forKey: EgressGuardState.dismissedKey)
+            AppEvents.shared.items.first { $0.key == "guard.suspect.\(suspect.key)" }.map { AppEvents.shared.markRead($0.id) }
+        }
+        guard let api else { return }
+        let key = suspect.key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? suspect.key
+        _ = try? await api.requestData("POST", "/v1/guard/suspects/dismiss?key=" + key)
+        if remember { await refreshGuardStatus() }
+    }
+
     func refreshGuardStatus() async {
+        EgressGuardState.shared.core = self
         guard let api, state == .running else { return }
         do { EgressGuardState.shared.receive(try await api.guardStatus()) }
         catch { EgressGuardState.shared.statusError = error.localizedDescription }

@@ -106,6 +106,21 @@ pub fn lookup_owner(udp: bool, local: SocketAddr, rport: u16) -> Option<Owner> {
 /// starts, such as `netstat`) an empty socket list; only the root core of enhanced mode sees all.
 pub fn sees_all_processes() -> bool { unsafe { libc::geteuid() == 0 } }
 
+/// A connected socket of some process on this Mac: TCP with a peer, or UDP connected to one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Flow {
+    pub udp: bool,
+    pub local: SocketAddr,
+    pub remote: SocketAddr,
+    pub pid: i32,
+}
+
+/// Every connected socket of every process this core can see (all of them as root).
+pub fn flows() -> Vec<Flow> { sys::flows() }
+
+/// The executable path of a process, when it is visible.
+pub fn path_of(pid: i32) -> Option<String> { sys::path(pid) }
+
 #[cfg(target_os = "macos")]
 mod sys {
     use super::{canonical, SocketOwner, Sockets};
@@ -123,6 +138,7 @@ mod sys {
     const INSI_FPORT: usize = PSI + 240;
     const INSI_LPORT: usize = PSI + 244;
     const INSI_VFLAG: usize = PSI + 264;
+    const INSI_FADDR: usize = PSI + 272;
     const INSI_LADDR: usize = PSI + 288;
     /// sizeof(struct socket_fdinfo).
     // Verified against sizeof/offsetof in the macOS SDK's sys/proc_info.h.
@@ -188,6 +204,39 @@ mod sys {
             }
         }
         out
+    }
+
+    /// Every connected TCP and UDP socket, with both ends.
+    pub fn flows() -> Vec<super::Flow> {
+        let mut out = Vec::new();
+        let mut buf = [0u64; FDINFO_SIZE / 8];
+        for pid in pids() {
+            for fd in socket_fds(pid) {
+                let n = unsafe {
+                    libc::proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr() as *mut c_void, FDINFO_SIZE as i32)
+                };
+                if n != FDINFO_SIZE as i32 { continue; }
+                let b = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, FDINFO_SIZE) };
+                let Some((udp, lport, owner)) = socket_owner(b, pid) else { continue };
+                let rport = owner.remote_port;
+                let remote = address_at(b, INSI_FADDR);
+                if rport == 0 || remote.is_unspecified() { continue; }
+                out.push(super::Flow {
+                    udp, pid,
+                    local: std::net::SocketAddr::new(owner.local_ip, lport),
+                    remote: std::net::SocketAddr::new(remote, rport),
+                });
+            }
+        }
+        out
+    }
+
+    fn address_at(b: &[u8], off: usize) -> IpAddr {
+        if b[INSI_VFLAG] & 1 != 0 {
+            IpAddr::V4(Ipv4Addr::from(<[u8; 4]>::try_from(&b[off + 12..off + 16]).unwrap()))
+        } else {
+            canonical(IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(&b[off..off + 16]).unwrap())))
+        }
     }
 
     fn socket_owner(b: &[u8], pid: i32) -> Option<(bool, u16, SocketOwner)> {
@@ -266,6 +315,8 @@ mod sys {
 
 #[cfg(not(target_os = "macos"))]
 mod sys {
+    pub fn flows() -> Vec<super::Flow> { Vec::new() }
+
     pub fn scan() -> super::Sockets {
         Default::default()
     }
@@ -286,6 +337,17 @@ mod tests {
 
     fn me() -> String {
         std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn lists_connected_sockets_with_both_ends() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _accepted = listener.accept().unwrap();
+        let flow = Flow { udp: false, local: client.local_addr().unwrap(), remote: listener.local_addr().unwrap(), pid: std::process::id() as i32 };
+        assert!(flows().contains(&flow), "this process's own connection is listed");
+        assert!(!flows().iter().any(|f| f.remote.port() == 0), "listening sockets have no peer");
     }
 
     #[test]

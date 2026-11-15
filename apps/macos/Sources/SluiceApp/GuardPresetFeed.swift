@@ -33,10 +33,13 @@ import Foundation
             var retired: [String]? = nil
             var retiredApps: [String]? = nil
             var retiredIPs: [String]? = nil
+            /// The vendor's code-signing Team IDs.
+            var teams: [String]? = nil
+            var retiredTeams: [String]? = nil
 
             enum CodingKeys: String, CodingKey {
-                case domains, apps, companions, retired, ips
-                case appPrefixes = "app-prefixes", retiredApps = "retired-apps", retiredIPs = "retired-ips"
+                case domains, apps, companions, retired, ips, teams
+                case appPrefixes = "app-prefixes", retiredApps = "retired-apps", retiredIPs = "retired-ips", retiredTeams = "retired-teams"
             }
         }
         let version: Int
@@ -54,6 +57,8 @@ import Foundation
         /// Domains or companion hosts to drop: listed as retired, or listed before and not now.
         var retired: Set<String> = []
         var retiredApps: Set<String> = []
+        var teams: [String] = []
+        var retiredTeams: Set<String> = []
     }
 
     nonisolated(unsafe) private static var current: [String: Entry] = [:]
@@ -153,6 +158,8 @@ import Foundation
             entry.retiredApps = Set(clean(preset.retiredApps, isAppID, 40))
             entry.ips = clean(preset.ips, isRange, 200)
             entry.retiredIPs = Set(clean(preset.retiredIPs, isRange, 200))
+            entry.teams = clean(preset.teams, isTeam, 10).map { $0.uppercased() }
+            entry.retiredTeams = Set(clean(preset.retiredTeams, isTeam, 10).map { $0.uppercased() })
             parsed[id] = entry
         }
         lock.lock()
@@ -200,7 +207,7 @@ import Foundation
     /// An app as a guard names it: a bundle identifier, or a tool run by an interpreter
     /// (`npm:@google/gemini-cli`, `script:name`).
     nonisolated static func isAppID(_ text: String) -> Bool {
-        for prefix in ["npm:", "script:"] where text.hasPrefix(prefix) {
+        for prefix in ["npm:", "script:", "exe:"] where text.hasPrefix(prefix) {
             let rest = text.dropFirst(prefix.count)
             return !rest.isEmpty && rest.count <= 120 && rest.unicodeScalars.allSatisfy { ($0.isASCII && CharacterSet.alphanumerics.contains($0)) || "@/._-".unicodeScalars.contains($0) }
         }
@@ -222,6 +229,11 @@ import Foundation
         return (inet_pton(AF_INET, address, &v4) == 1 && prefix <= 32) || (inet_pton(AF_INET6, address, &v6) == 1 && prefix <= 128)
     }
 
+    /// A code-signing Team ID: ten letters and digits.
+    nonisolated static func isTeam(_ text: String) -> Bool {
+        text.count == 10 && text.unicodeScalars.allSatisfy { $0.isASCII && CharacterSet.alphanumerics.contains($0) }
+    }
+
     /// A bundle identifier prefix: at least a vendor's two labels, such as `com.openai.`.
     nonisolated static func isBundlePrefix(_ text: String) -> Bool {
         isBundleID(text.hasSuffix(".") ? String(text.dropLast()) : text)
@@ -240,6 +252,9 @@ import Foundation
         var next = entry
         let apps = preset.missingApps(in: entry), domains = preset.missingDomains(in: entry)
         let companions = preset.missingCompanions(in: entry), ips = preset.missingIPs(in: entry)
+        let teams = preset.missingTeams(in: entry)
+        next.teams += teams
+        next.teams.removeAll { feed.retiredTeams.contains($0) }
         next.apps += apps
         next.domains += domains
         next.companions += companions
@@ -258,6 +273,7 @@ import Foundation
         if !apps.isEmpty { parts.append(L("新增 \(apps.count) 个应用")) }
         if !domains.isEmpty || !companions.isEmpty { parts.append(L("新增 \(domains.count + companions.count) 个域名")) }
         if !ips.isEmpty { parts.append(L("新增 \(ips.count) 个地址段")) }
+        if !teams.isEmpty { parts.append(L("新增 \(teams.count) 个开发者签名")) }
         if removed > 0 { parts.append(L("移除 \(removed) 个已废弃项")) }
         return (next, L(preset.title) + " " + parts.joined(separator: "、"))
     }

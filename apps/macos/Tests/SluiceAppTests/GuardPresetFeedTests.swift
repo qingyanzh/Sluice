@@ -196,4 +196,45 @@ final class GuardPresetFeedTests: XCTestCase {
         XCTAssertTrue(EgressGuardPreset.builtIn.first?.isCommon == true)
         XCTAssertTrue(EgressGuardPreset.commonIDs.isSubset(of: Set(EgressGuardPreset.builtIn.map(\.id))))
     }
+
+    func testTeamIDsAreCarriedWrittenAndFollowed() throws {
+        let claude = EgressGuardPreset.builtIn.first { $0.id == "claude" }!
+        XCTAssertEqual(claude.teams, ["Q6L2SF6YDW"])
+        XCTAssertTrue(EgressGuardPreset.builtIn.first { $0.id == "gemini" }!.teams.isEmpty, "Google's Team ID also signs Chrome")
+        let entry = claude.entry(policy: "P", expect: ["203.0.113.0/28"])
+        XCTAssertTrue(entry.line.contains(#"teams="Q6L2SF6YDW""#), entry.line)
+        XCTAssertEqual(EgressGuardSettings("[Egress Guard]\n\(entry.line)\n").entries.first?.teams, ["Q6L2SF6YDW"])
+        var old = entry; old.teams = []
+        let (next, _) = try XCTUnwrap(GuardPresetFeed.reconciled(old, with: claude, feed: .init()))
+        XCTAssertEqual(next.teams, ["Q6L2SF6YDW"], "an older guard learns the Team ID")
+        GuardPresetFeed.accept(Data(#"{"version":1,"presets":{"chatgpt":{"domains":["chatgpt.com"],"teams":["abcde12345","bad"],"apps":["exe:newtool"]}}}"#.utf8), remember: false)
+        XCTAssertEqual(GuardPresetFeed.entry(for: "chatgpt").teams, ["ABCDE12345"])
+        XCTAssertEqual(GuardPresetFeed.entry(for: "chatgpt").apps, ["exe:newtool"])
+    }
+
+    func testSuspectsAreReadFromTheGuardStatus() throws {
+        let json = #"{"strict":true,"recheck":300,"real":[],"guards":[],"suspects":[{"key":"/Users/x/bin/tool","guard":"claude","app":"exe:tool","process":"tool","path":"/Users/x/bin/tool","bundle":null,"team":null,"script":null,"since_ms":1}]}"#
+        let status = try JSONDecoder().decode(GuardStatus.self, from: Data(json.utf8))
+        XCTAssertEqual(status.suspects?.first?.app, "exe:tool")
+        XCTAssertEqual(status.suspects?.first?.guard, "claude")
+        let old = try JSONDecoder().decode(GuardStatus.self, from: Data(#"{"strict":true,"recheck":300,"real":[],"guards":[]}"#.utf8))
+        XCTAssertNil(old.suspects, "an older core sends none")
+    }
+
+    @MainActor func testLeaksFromTheWholeMacSweepAreRead() throws {
+        let now = UInt64(Date().timeIntervalSince1970 * 1000)
+        let json = #"{"strict":true,"recheck":300,"real":[],"guards":[],"monitor":{"sweeps":3,"sees_all":false,"leaks":[{"guard":"telegram","process":"Telegram","path":"/Applications/Telegram.app/Contents/MacOS/Telegram","pid":4,"remote":"149.154.167.51:443","network":"tcp","first_ms":1,"last_ms":NOW,"count":2}],"others":[{"guard":null,"process":"x","path":null,"pid":5,"remote":"93.184.216.34:443","network":"udp","first_ms":1,"last_ms":1,"count":1}],"audited":40,"carried":12,"violation_total":1,"violations":[{"guard":"claude","kind":"unguarded","why":"companion","target":"http-intake.logs.datadoghq.com:443","process":"claude","path":null,"outbound":"DIRECT","time_ms":5}]}}"#
+            .replacingOccurrences(of: "NOW", with: String(now))
+        let status = try JSONDecoder().decode(GuardStatus.self, from: Data(json.utf8))
+        XCTAssertEqual(status.monitor?.leaks.first?.guard, "telegram")
+        XCTAssertNil(status.monitor?.others.first?.guard)
+        XCTAssertEqual(status.monitor?.seesAll, false)
+        let state = EgressGuardState()
+        state.status = status
+        XCTAssertEqual(state.recentLeaks.count, 1, "a leak from just now is shown")
+        XCTAssertEqual(status.monitor?.carried, 12)
+        XCTAssertEqual(status.monitor?.violations?.first?.kindText, "应被守护却未经守护")
+        let older = try JSONDecoder().decode(GuardStatus.Monitor.self, from: Data(#"{"sweeps":1,"sees_all":true,"leaks":[],"others":[]}"#.utf8))
+        XCTAssertNil(older.violations, "a core without the audit still decodes")
+    }
 }

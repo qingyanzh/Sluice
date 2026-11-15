@@ -58,11 +58,14 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
     let (tls, http, _) = router.sniff_ports(port);
     let intercept = router.mitm().is_some_and(|m| m.may_match_port(port));
     let mut sniffed_domain = None;
-    if matches!(target.host, Host::Ip(_)) && (tls || http || guard_sniff || intercept) {
+    // With a guard, a domain is read too: the name inside may be another service's.
+    if (matches!(target.host, Host::Ip(_)) && (tls || http || intercept)) || guard_sniff {
         let (read, name) = crate::mitm::sniff_tcp_name(&mut tcp, tls || (guard_sniff && port == 443) || intercept, http || (guard_sniff && port == 80)).await;
         sniffed_domain = name.clone();
         prefix = read;
-        if let Some(name) = name.filter(|name| router.mitm().is_some_and(|m| m.matches(name, port)) || router.guard().names_guarded(name)) {
+        // An address takes the name it carries; a domain keeps going where it was going.
+        let address = matches!(target.host, Host::Ip(_));
+        if let Some(name) = name.filter(|name| address && (router.mitm().is_some_and(|m| m.matches(name, port)) || router.guard().names_guarded(name))) {
             target = Target::new(&name, port);
         }
     }
@@ -112,6 +115,7 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     let dst = udp.peer_addr();
     let mut buf = vec![0u8; 65535];
     if fake.hijacks(dst) {
+        let _carried = crate::live::hold_port(true, udp.local_addr().port());
         loop {
             let n = udp.read(&mut buf).await?;
             if n == 0 {
@@ -129,7 +133,7 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     let mut initial = Vec::new();
     let mut decrypt_quic = false;
     let mitm = router.mitm().filter(|m| m.may_match_port(dst.port()));
-    let guard_sniff = dst.port() == 443 && matches!(target.host, Host::Ip(_)) && !router.guard().is_empty();
+    let guard_sniff = dst.port() == 443 && !router.guard().is_empty();
     let sniff = matches!(target.host, Host::Ip(_)) && router.sniff_ports(dst.port()).2;
     let mut sniffed_domain = None;
     if mitm.is_some() || guard_sniff || sniff {
@@ -148,7 +152,7 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
                     if hello.http3 && mitm.is_some_and(|m| m.matches(name, dst.port())) {
                         target = Target::new(name, dst.port());
                         decrypt_quic = true;
-                    } else if !name.is_empty() && router.guard().names_guarded(name) {
+                    } else if !name.is_empty() && matches!(target.host, Host::Ip(_)) && router.guard().names_guarded(name) {
                         target = Target::new(name, dst.port());
                     }
                     break;
