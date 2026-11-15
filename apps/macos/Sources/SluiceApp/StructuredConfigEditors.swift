@@ -491,6 +491,7 @@ struct RuleConfigSheet: View {
         case .text:
             TextField("", text: $rule.value, prompt: Text(kind.placeholder).foregroundStyle(DS.ink3))
                 .textFieldStyle(.sheetCode)
+                .sheetInvalid(!rule.value.isEmpty && problem != nil)
             problemLine
             if !kind.examples.isEmpty {
                 ExampleChips(examples: kind.examples) { rule.value = $0 }
@@ -500,7 +501,7 @@ struct RuleConfigSheet: View {
 
     @ViewBuilder private var problemLine: some View {
         if !rule.value.isEmpty || kind?.input == .logical, let problem {
-            Label(L(problem), systemImage: "exclamationmark.circle").font(DS.caption).foregroundStyle(DS.warn)
+            Label(L(problem), systemImage: "exclamationmark.circle").font(DS.caption).foregroundStyle(DS.fail)
         }
     }
 

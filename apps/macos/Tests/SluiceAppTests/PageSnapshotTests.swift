@@ -40,6 +40,10 @@ final class PageSnapshotTests: XCTestCase {
         core.appendLog(level: "APP", message: "system proxy set to 127.0.0.1:7890")
         core.appendLog(level: "DEBUG", message: "rule set refreshed: 25 rules")
         let draft = ConfigDraft()
+        let filter = ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_FILTER"]
+        func included(_ name: String) -> Bool {
+            filter.map { $0.split(separator: ",").contains(Substring(name)) } ?? true
+        }
         let pages: [(String, AnyView)] = [
             ("activity", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil)))),
             ("requests", AnyView(RequestsView())),
@@ -95,20 +99,22 @@ final class PageSnapshotTests: XCTestCase {
             ("guard-claude", AnyView(EgressGuardEditor(entry: EgressGuardPreset.builtIn.first { $0.id == "claude" }!.entry(policy: "Proxy", expect: ["203.0.113.0/28"]),
                                                        isNew: false, existing: ["claude"], guardsMail: false, save: { _, _ in }, cancel: {}))),
         ]
-        for (name, sheet) in sheets {
-            let host = NSHostingView(rootView: sheet.environmentObject(core).foregroundStyle(DS.ink))
+        for dark in [false, true] {
+        for (name, sheet) in sheets where included(name) {
+            let host = NSHostingView(rootView: sheet.environmentObject(core).foregroundStyle(DS.ink).background(DS.sheet))
             let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 860, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
-            window.appearance = NSAppearance(named: .aqua)
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
             for _ in 0..<6 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("sheet-\(name).png"))
+                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("sheet-\(name)\(dark ? "-dark" : "").png"))
             window.contentView = nil
         }
+        }
         for dark in [false, true] {
-        for (name, page) in pages {
+        for (name, page) in pages where included(name) {
             let host = NSHostingView(rootView: page.environmentObject(core).foregroundStyle(DS.ink).background(DS.page))
             let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
                                   styleMask: [.titled], backing: .buffered, defer: false)

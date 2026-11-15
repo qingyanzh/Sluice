@@ -8,6 +8,7 @@ extension View {
                         minHeight: CGFloat = 280, idealHeight: CGFloat = 440) -> some View {
         let content = frame(minWidth: minWidth ?? min(width, 480), idealWidth: width, maxWidth: .infinity,
               minHeight: minHeight, idealHeight: idealHeight, maxHeight: .infinity, alignment: .topLeading)
+            .background(DS.sheet)
         Group {
             if #available(macOS 15.0, *) { content.presentationSizing(.fitted) }
             else { content }
@@ -22,6 +23,7 @@ extension View {
     @ViewBuilder func fittedSheet(width: CGFloat) -> some View {
         let content = frame(minWidth: min(width, 480), idealWidth: width, maxWidth: .infinity, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
+            .background(DS.sheet)
         if #available(macOS 15.0, *) { content.presentationSizing(.fitted) } else { content }
     }
 }

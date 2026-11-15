@@ -41,10 +41,60 @@ struct SheetLabel: View {
 let sheetControlHeight: CGFloat = 38
 
 extension View {
-    /// The soft well every sheet control sits on.
-    func sheetWell() -> some View {
-        self.wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.wellStrong, lineWidth: 0.5))
+    /// Shared input surface; focus belongs to the actual field or menu, never this decoration.
+    func sheetWell(focused: Bool = false) -> some View {
+        modifier(SheetWell(focused: focused))
+    }
+
+    /// Set only when a validation message identifies this particular input.
+    func sheetInvalid(_ invalid: Bool) -> some View {
+        environment(\.sheetInputInvalid, invalid)
+    }
+}
+
+private struct SheetInputInvalidKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    var sheetInputInvalid: Bool {
+        get { self[SheetInputInvalidKey.self] }
+        set { self[SheetInputInvalidKey.self] = newValue }
+    }
+}
+
+private struct SheetWell: ViewModifier {
+    let focused: Bool
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.sheetInputInvalid) private var invalid
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var hovered = false
+
+    private var emphasized: Bool { enabled && (focused || invalid) }
+    private var edge: Color {
+        guard enabled else { return DS.fieldStroke.opacity(0.6) }
+        if invalid { return DS.fail.opacity(0.85) }
+        if focused { return DS.accent.opacity(0.85) }
+        return hovered || contrast == .increased ? DS.fieldHoverStroke : DS.fieldStroke
+    }
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
+        content
+            .opacity(enabled ? 1 : 0.55)
+            .wellSurface(DS.field.opacity(enabled ? 1 : 0.6), in: shape)
+            .overlay {
+                shape.strokeBorder(LinearGradient(colors: [DS.fieldHighlight, .clear],
+                                                  startPoint: .top, endPoint: .center), lineWidth: 1)
+                    .allowsHitTesting(false)
+                shape.strokeBorder(edge, lineWidth: emphasized || contrast == .increased ? 1.25 : 0.75)
+                    .allowsHitTesting(false)
+            }
+            .onHover { hovered = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hovered)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: focused)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: invalid)
     }
 }
 
@@ -53,9 +103,19 @@ struct SheetTextFieldStyle: TextFieldStyle {
     /// Monospaced, for values that are code (rule values, options, addresses).
     var code = false
     func _body(configuration: TextField<Self._Label>) -> some View {
-        configuration.textFieldStyle(.plain).font(code ? .system(size: 13, design: .monospaced) : DS.label)
+        configuration.modifier(SheetTextInput(code: code))
+    }
+}
+
+private struct SheetTextInput: ViewModifier {
+    let code: Bool
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content.textFieldStyle(.plain).focused($focused)
+            .font(code ? .system(size: 13, design: .monospaced) : DS.label)
             .padding(.horizontal, 12).frame(minHeight: sheetControlHeight)
-            .sheetWell()
+            .sheetWell(focused: focused)
     }
 }
 
@@ -73,9 +133,15 @@ struct SheetChoice<Value: Hashable> {
     var section: String? = nil
 }
 
+/// The input surface owns disabled styling; the native plain style would dim it a second time.
+private struct SheetPickerButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
 /// A choice in a sheet, drawn like the fields beside it (the same well and height), opening
 /// a menu of the choices, grouped by section when they have one.
 struct SheetPicker<Value: Hashable>: View {
+    @FocusState private var focused: Bool
     var label: String? = nil
     @Binding var selection: Value
     let choices: [SheetChoice<Value>]
@@ -103,10 +169,11 @@ struct SheetPicker<Value: Hashable>: View {
                     Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
                 }
                 .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: sheetControlHeight)
-                .sheetWell()
+                .sheetWell(focused: focused)
                 .contentShape(Rectangle())
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .menuStyle(.button).buttonStyle(SheetPickerButtonStyle()).menuIndicator(.hidden)
+            .focused($focused)
             .accessibilityLabel(L(label ?? placeholder))
             .accessibilityValue(current.map { L($0.title) } ?? "")
         }
@@ -126,6 +193,7 @@ struct SheetPicker<Value: Hashable>: View {
 
 /// A labelled input on a soft well, used inside sheets.
 struct SheetField: View {
+    @FocusState private var focused: Bool
     let label: String
     let prompt: String
     @Binding var text: String
@@ -138,12 +206,13 @@ struct SheetField: View {
                     ZStack(alignment: .topLeading) {
                         if text.isEmpty { Text(prompt).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail).allowsHitTesting(false) }
                         TextField("", text: $text, axis: .vertical).lineLimit(4...8)
+                            .focused($focused).accessibilityLabel(L(label))
                             .font(.system(size: 12.5, design: .monospaced))
                     }
                 } else {
                     ZStack(alignment: .leading) {
                         if text.isEmpty { Text(prompt).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail).allowsHitTesting(false) }
-                        TextField("", text: $text)
+                        TextField("", text: $text).focused($focused).accessibilityLabel(L(label))
                     }
                     .frame(minHeight: sheetControlHeight - 18)
                 }
@@ -151,7 +220,7 @@ struct SheetField: View {
             .textFieldStyle(.plain)
             .font(DS.label)
             .padding(.horizontal, 12).padding(.vertical, 9)
-            .sheetWell()
+            .sheetWell(focused: focused)
         }
     }
 }

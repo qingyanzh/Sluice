@@ -28,6 +28,8 @@ Codex 扩展的离线逻辑测试：`cd apps/macos && swift test --filter Codex`
 
 Claude 额度的离线测试运行 `cd apps/macos && swift test --filter ClaudeUsageTests`，使用临时账号资料与模拟响应验证有效登录的请求头、过期登录在请求前拦截、401 提示、账号组织变更拦截，以及五小时和全模型周额度解析。
 
+`SheetInputTests` 在浅色和深色的真实 AppKit 编辑器中验证共用表单控件的输入绑定、Tab 切换和禁用状态。设置 `SLUICE_ACTION_SNAPSHOTS` 为已有目录时，会保存带焦点、错误与禁用状态的表单截图；`PageSnapshotTests` 同时输出两种外观的弹窗，可用 `SLUICE_SNAPSHOT_FILTER`（逗号分隔的名称，如 `add-subscription,rule-geoip,group-new`）缩小预览范围。
+
 `ClaudeDesktopUsageTests` 验证桌面会话解密、Cookie 域名与有效期过滤，以及按选定组织查询额度、真实邮箱和官方套餐。测试使用临时数据库和模拟响应。`ClaudeLoginMonitorTests` 验证等待登录后读取资料、取消轮询和权限错误直接报告。`ClaudeDesktopAPITests` 使用临时桌面配置和模拟凭据，验证 API Key/Console 识别、加密字段绑定、只读当前选定配置、忽略其他账号与未选中配置、Console 到期拦截、安全存储解密、API 账号不查询订阅 Cookie 或网络，以及密钥不进入通信元数据。
 
 `AccountUsageRefreshTests` 验证三分钟调度、手动更新延后自动查询、只刷新当前实际打开的 Claude 桌面档案、客户端关闭或未登录时手动/自动查询均被拦截、被拒绝凭据不重复请求、重新登录后恢复，以及账号操作时暂停。重置卡解析测试区分官方有效期、已使用/过期卡、缺失详情与空列表；没有兑换或消耗重置卡的请求。

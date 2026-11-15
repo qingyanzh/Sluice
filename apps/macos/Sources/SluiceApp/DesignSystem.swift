@@ -33,19 +33,21 @@ enum DS {
     // muted state colours tuned to sit beside it. Every colour has a light and a dark value.
     //
     //   layer      light      dark
-    //   page       #F3F3F3    #131313   window background
-    //   surface    #FAFAFA    #1D1D1D   cards, lists, sheets
-    //   well       #F0F0F0    #272727   tiles and fields inside a card
+    //   page       #EBECEE    #131313   window background
+    //   surface    #F2F3F5    #1D1D1D   cards and lists
+    //   sheet      #EDEEF0    #181818   dialogs and popovers
+    //   well       #E8E9EB    #272727   grouped content inside a card
+    //   field      #F0F2F5    #232427   dialog inputs and choices
     //   ink        #1E222A    #E6E8EC   titles, labels, important text
-    //   ink2       #565A63    #A9ACB3   supporting text
-    //   ink3       #8C8F96    #7E8188   hints, placeholders
+    //   ink2       #4F535B    #B2B5BC   supporting text
+    //   ink3       #72767D    #9195A0   hints, placeholders
     //   accent     #3560D0    #7AA0F5   action, selection, current page, proxy traffic
     //   solid      #3B63CC    #3A64CC   accent fills under white text
     //   violet     #6A4FE0    #9C86F7   the second stop of accent gradients and the backdrop glow
     //   ok         #2F8662    #56B385   working, direct
     //   warn       #B86E00    #E9A23B   amber warning, readable on light and dark surfaces
     //   fail       #C24A52    #E8737A   failure, reject
-    //   info       #1F7F99    #5CC6DB   informational, distinct from the accent
+    //   info       #4A6585    #9DB3CF   informational, distinct from the accent
     //
     // State colours are muted so they sit beside the accent instead of competing with it;
     // they colour text and dots, and fill a surface only for a real alert.
@@ -134,6 +136,12 @@ enum DS {
     /// hover and pressed. Solid, so they read the same on every card.
     static let well = dynamic(light: hex(0xE8E9EB), dark: hex(0x272727))
     static let wellStrong = dynamic(light: hex(0xE1E2E4), dark: hex(0x303030))
+    /// Dialog inputs: a cool, near-sheet fill in light mode, lifted gently off the dark sheet
+    /// in dark mode. The quiet outline separates the field from the surrounding form.
+    static let field = dynamic(light: hex(0xF0F2F5), dark: hex(0x232427))
+    static let fieldStroke = dynamic(light: hex(0xDCE0E6), dark: hex(0x3A3C41))
+    static let fieldHoverStroke = dynamic(light: hex(0xC4CBD6), dark: hex(0x52565F))
+    static let fieldHighlight = Color.white.opacity(0.12)
     /// Accent backgrounds: a wash behind guidance and selection, a fill behind icons and chips.
     static let accentWash = accent.opacity(0.07)
     static let accentFill = accent.opacity(0.12)

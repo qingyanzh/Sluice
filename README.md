@@ -96,6 +96,11 @@ ECH-hidden SNI and native QUIC v2 termination remain outside this support.
 
 ## macOS app
 
+Dialog text fields, multiline inputs and selectors share a quiet cool-grey surface in light
+and dark mode. Hover strengthens the edge, keyboard focus uses a sapphire outline, and
+disabled controls dim consistently. Field-specific validation keeps its explanation and
+marks the affected input.
+
 Toolbar actions show icons and titles when the row has room and collapse to icons in narrow windows. Hover shows the action name immediately, then its description after 650 ms; hints do not shift adjacent controls or intercept clicks.
 
 The license sync action shows progress in its icon area while keeping its title upright
