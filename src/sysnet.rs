@@ -355,6 +355,50 @@ fn delete_routes(commands: &[Vec<String>]) {
     });
 }
 
+/// The physical interface and gateway enhanced mode pinned its own connections to.
+static PINNED: std::sync::Mutex<Option<(String, Option<std::net::IpAddr>)>> = std::sync::Mutex::new(None);
+
+/// What a network change means for a running enhanced mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkVerdict {
+    /// Same interface and gateway (or no network yet): nothing to do.
+    Unchanged,
+    /// Same interface, new gateway (another Wi-Fi, a DHCP change): the scoped route is fixed in place.
+    Repaired,
+    /// Another interface carries the traffic now: the core must start again on it.
+    Restart,
+}
+
+/// The decision, apart from the system: `pinned` at startup, `current` now, and whether the
+/// scoped default route is still there.
+pub fn network_verdict(pinned: (&str, Option<std::net::IpAddr>), current: (&str, Option<std::net::IpAddr>), scoped_present: bool) -> NetworkVerdict {
+    let (current_iface, current_router) = current;
+    if current_iface.is_empty() { return NetworkVerdict::Unchanged; }
+    if current_iface != pinned.0 { return NetworkVerdict::Restart; }
+    let moved = matches!((pinned.1, current_router), (Some(a), Some(b)) if a != b);
+    if moved || !scoped_present { NetworkVerdict::Repaired } else { NetworkVerdict::Unchanged }
+}
+
+/// Checks the network enhanced mode pinned against the current one, and re-points the scoped
+/// default route at the new gateway when only the gateway moved. None outside enhanced mode.
+pub fn refresh_pinned() -> Option<NetworkVerdict> {
+    let (iface, router) = PINNED.lock().unwrap().clone()?;
+    let physical = crate::policy::physical_network();
+    let present = sh("netstat", &["-rn", "-f", "inet"]).map(|t| has_scoped_default(&t, &iface)).unwrap_or(true);
+    let verdict = network_verdict((&iface, router), (&physical.interface, physical.router), present);
+    if verdict == NetworkVerdict::Repaired {
+        if present { let _ = sh("route", &["-n", "delete", "-ifscope", &iface, "-net", "default"]); }
+        match ensure_scoped_default(&iface) {
+            Ok(_) => {
+                info!("network changed on {iface}: scoped default route now via {}", physical.router.map_or("the interface".to_string(), |r| r.to_string()));
+                *PINNED.lock().unwrap() = Some((iface, physical.router));
+            }
+            Err(e) => { warn!("could not re-point the scoped default route: {e:#}"); return Some(NetworkVerdict::Restart); }
+        }
+    }
+    Some(verdict)
+}
+
 impl SystemGuard {
     pub fn apply(tun: &str, fake_cidr: &str, dns_ip: &str, egress: &str, plan: &RoutePlan) -> Result<Self> {
         let mut guard = SystemGuard {
@@ -368,6 +412,8 @@ impl SystemGuard {
             excluded_routes6: Vec::new(),
         };
         check_startup()?;
+        let physical = crate::policy::physical_network();
+        *PINNED.lock().unwrap() = Some((egress.to_string(), (physical.interface == egress).then_some(physical.router).flatten()));
         if ensure_scoped_default(egress)? {
             guard.scoped_default = Some(egress.to_string());
         }
@@ -429,6 +475,7 @@ impl SystemGuard {
 
 impl Drop for SystemGuard {
     fn drop(&mut self) {
+        *PINNED.lock().unwrap() = None;
         // DNS must stop pointing at the fake-IP listener before route cleanup,
         // which may exhaust the shutdown deadline on slow network services.
         restore_dns(&self.dns_backup);
@@ -461,6 +508,19 @@ impl Drop for SystemGuard {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_network_change_restarts_enhanced_mode_only_on_another_interface() {
+        let ip = |s: &str| Some(s.parse::<std::net::IpAddr>().unwrap());
+        let pinned = ("en0", ip("192.168.1.1"));
+        assert_eq!(network_verdict(pinned, ("en0", ip("192.168.1.1")), true), NetworkVerdict::Unchanged);
+        assert_eq!(network_verdict(pinned, ("en0", ip("10.0.0.1")), true), NetworkVerdict::Repaired, "another Wi-Fi on the same card");
+        assert_eq!(network_verdict(pinned, ("en0", ip("192.168.1.1")), false), NetworkVerdict::Repaired, "the route was dropped");
+        assert_eq!(network_verdict(pinned, ("en5", ip("192.168.1.1")), true), NetworkVerdict::Restart, "Ethernet took over");
+        assert_eq!(network_verdict(pinned, ("", None), false), NetworkVerdict::Unchanged, "no network yet: wait for it");
+        assert_eq!(network_verdict(("en0", None), ("en0", ip("10.0.0.1")), true), NetworkVerdict::Unchanged);
+    }
+
     use super::*;
 
     #[test]

@@ -163,7 +163,9 @@ private struct DashboardRequestsView: View {
                     filterRow("全部请求", process: nil, count: total, selected: selectedGroup == nil) { selectedGroup = nil }
                     Text(grouping == .application ? "本机应用与客户端" : "目标主机")
                         .font(DS.smallStrong).foregroundStyle(DS.ink2).padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 4)
-                    ForEach(groups.keys.sorted(), id: \.self) { key in
+                    // By the name shown, so the list reads alphabetically (not by internal keys).
+                    let name = { (key: String) in grouping == .application ? AppNames.display(groups[key]?.first?.process) : key }
+                    ForEach(groups.keys.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }, id: \.self) { key in
                         filterRow(key, process: grouping == .application ? groups[key]?.first?.process : nil,
                                   count: groups[key]?.count ?? 0, selected: selectedGroup == key) { selectedGroup = key }
                     }

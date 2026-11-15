@@ -22,7 +22,7 @@
 
 ## macOS 应用代码分布（`apps/macos/Sources/SluiceApp/`）
 
-- `Core.swift`：应用状态核心（`Core` 类），负责内核进程、Helper、系统代理与增强模式接管、配置切换。接管流程的状态机在 `TakeoverTransition.swift`。 日志、连接和流量等高频数据放在 `Core.live`（`LiveFeed`）；页面读取这些数据时，要把 `body` 包在 `LiveScope(core.live) { … }` 里，否则不会随数据刷新。
+- `Core.swift`：应用状态核心（`Core` 类），负责内核进程、Helper、系统代理与增强模式接管、配置切换。接管流程的状态机在 `TakeoverTransition.swift`。网络变化时 `networkEnvironmentChanged` 先问内核 `POST /v1/network/refresh`（`sysnet::refresh_pinned`）：同一网卡只改路由不重启，换了网卡才重启增强模式。最近请求由 `Core.mergedConnections` 与内核快照合并（应用保留 2000 条，跨内核重启不清空）。 日志、连接和流量等高频数据放在 `Core.live`（`LiveFeed`）；页面读取这些数据时，要把 `body` 包在 `LiveScope(core.live) { … }` 里，否则不会随数据刷新。
 - `Views.swift`：`Pane` 侧栏枚举、`Sidebar`、`MainView`。各页面分在 `ActivityView`、`RequestsView`、`PolicyBrowserView`、`Subscriptions`、`NodeBrowser`、`RuleView`、`LogsView`、`DNSView`、`ConfigView`、`SettingsViews` 等文件。
 - `CommandPalette.swift`：命令面板（⌘K）。`CommandPaletteModel` 是纯逻辑（按当前状态列出命令、按关键词过滤），有单元测试；新增全局操作时在这里加一条命令。
 - `RequestActions.swift`：请求的共用部分。`RequestFacts` 统一最近请求、活动连接和面板行的数据；`RequestMenu` 把菜单生成为数据（`RequestMenuEntry`），右键菜单和详情栏 `RequestInspector` 都从它渲染；`RequestRules` 负责“从请求新建规则”的文本改动。三处请求列表新增操作时只改这里。

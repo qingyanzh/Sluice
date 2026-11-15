@@ -498,6 +498,30 @@ async fn getaddrinfo_exchange(query: &[u8]) -> Result<Vec<u8>> {
     Ok(build_response(query, &q, &ips, STATIC_TTL))
 }
 
+/// Encrypted DNS servers the rules refused, and when: asked again only after `RULE_REFUSAL`,
+/// so a refused server neither floods the request list nor delays every lookup.
+static REFUSED: std::sync::Mutex<Vec<(String, std::time::Instant, bool)>> = std::sync::Mutex::new(Vec::new());
+const RULE_REFUSAL: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Whether the rules refused `server` within the last `RULE_REFUSAL`.
+fn refused_recently(server: &str, now: std::time::Instant) -> bool {
+    let mut refused = REFUSED.lock().unwrap();
+    refused.retain(|(_, at, _)| now.saturating_duration_since(*at) < std::time::Duration::from_secs(600));
+    refused.iter().any(|(s, at, _)| s == server && now.saturating_duration_since(*at) < RULE_REFUSAL)
+}
+
+/// Notes a refusal; warns once per ten minutes per server, with what to change.
+fn note_refused(server: &str, now: std::time::Instant) {
+    let mut refused = REFUSED.lock().unwrap();
+    let warned = refused.iter().any(|(s, _, warned)| s == server && *warned);
+    refused.retain(|(s, _, _)| s != server);
+    refused.push((server.to_string(), now, true));
+    if !warned {
+        log::warn!("encrypted DNS server {server} is rejected by your rules (encrypted-dns-follow-outbound-mode is on): names it serves cannot be resolved; send it to a proxy with a rule such as IP-CIDR,{}/32,<policy>, or turn the option off",
+                   server.rsplit_once(':').map_or(server, |(h, _)| h).trim_matches(['[', ']']));
+    }
+}
+
 /// Opens a TCP stream to an encrypted server: straight out of the physical interface,
 /// or through the proxy rules when `encrypted-dns-follow-outbound-mode` is on.
 async fn open_stream(host: &str, port: u16, follow: bool) -> Result<BoxStream> {
@@ -513,11 +537,14 @@ async fn open_stream(host: &str, port: u16, follow: bool) -> Result<BoxStream> {
             if follow {
                 let handle = ROUTER.read().unwrap().as_ref().and_then(std::sync::Weak::upgrade);
                 if let Some(handle) = handle {
+                    let server = format!("{host}:{port}");
+                    let now = std::time::Instant::now();
+                    if refused_recently(&server, now) { bail!("encrypted DNS {server} is rejected by the rules"); }
                     let router = handle.current();
-                    return router
-                        .dispatch_with(&Target::new(host, port), &crate::rule::ConnInfo::default())
-                        .await?
-                        .ok_or_else(|| anyhow!("encrypted DNS {host}:{port} is rejected by the rules"));
+                    return match router.dispatch_with(&Target::new(host, port), &crate::rule::ConnInfo::default()).await? {
+                        Some(stream) => Ok(stream),
+                        None => { note_refused(&server, now); Err(anyhow!("encrypted DNS {server} is rejected by the rules")) }
+                    };
                 }
             }
             Ok(Box::new(crate::util::connect_tcp(host, port).await?) as BoxStream)
@@ -1189,6 +1216,17 @@ pub async fn resolve_a(name: &str, upstream: &[SocketAddr]) -> Result<Vec<IpAddr
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_dns_server_the_rules_refuse_is_not_asked_again_for_a_while() {
+        let t0 = std::time::Instant::now();
+        assert!(!refused_recently("refused.test:443", t0));
+        note_refused("refused.test:443", t0);
+        assert!(refused_recently("refused.test:443", t0 + std::time::Duration::from_secs(5)), "fails fast, without a new request");
+        assert!(!refused_recently("other.test:443", t0));
+        assert!(!refused_recently("refused.test:443", t0 + RULE_REFUSAL), "and tries again later");
+    }
+
     use super::*;
 
     #[test]

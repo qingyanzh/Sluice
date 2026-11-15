@@ -21,7 +21,8 @@
         "com.openai.atlas",
         "com.openai.codex.cli",
         "com.openai.sky.cuaservice",
-        "npm:@openai/codex"
+        "npm:@openai/codex",
+        "exe:sluicecodexextension"
       ],
       "companions": [
         "browser-intake-datadoghq.com",
@@ -52,7 +53,8 @@
       "apps": [
         "com.anthropic.claudefordesktop",
         "com.anthropic.claude-code",
-        "npm:@anthropic-ai/claude-code"
+        "npm:@anthropic-ai/claude-code",
+        "exe:sluiceclaudeextension"
       ],
       "companions": [
         "datadoghq.com",

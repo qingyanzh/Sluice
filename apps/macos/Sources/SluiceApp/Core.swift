@@ -97,7 +97,8 @@ struct ConnectionNote: Decodable, Equatable, Hashable {
 }
 
 struct Connection: Decodable, Identifiable, Equatable {
-    let id: Int
+    /// The core's id; negative for a request kept from an earlier run of the core.
+    var id: Int
     let time: String
     let proto: String
     let target: String
@@ -1264,7 +1265,7 @@ final class Core: ObservableObject {
             guard !Task.isCancelled, state == .running, monitoringID == generation,
                   connectionsRefreshID == refreshID else { return }
             if let fresh {
-                let next = Array(fresh.filter { !clearedConnectionIDs.contains($0.id) }.suffix(maxLines))
+                let next = Self.mergedConnections(old: connections, fresh: fresh.filter { !clearedConnectionIDs.contains($0.id) }, limit: maxLines)
                 if connections != next { connections = next }
             } else {
                 usesConnectionAPI = false
@@ -1382,6 +1383,13 @@ final class Core: ObservableObject {
             let log = try decoder.decode(LogEvent.self, from: data)
             let time = Self.clock.string(from: Date(timeIntervalSince1970: Double(log.timeMs) / 1000))
             let line = appendLog(time: time, level: log.level, message: log.message, coalesce: log.level != "ERROR", recordEvent: false)
+            // A core warning the person has to act on: a DNS server their own rules refuse.
+            if log.level == "WARN", log.message.contains("is rejected by your rules"),
+               let server = log.message.components(separatedBy: "encrypted DNS server ").dropFirst().first?.split(separator: " ").first {
+                events.post(.warning, title: L("DNS 服务器 \(server) 被你的规则拒绝"),
+                            hint: L("它负责解析的域名无法解析。给它加一条走代理的规则，或关闭“加密 DNS 跟随出站模式”"),
+                            detail: log.message, key: "dns.refused.\(server)")
+            }
             // Routing decisions include rejected requests, which have no active event.
             // A log event invalidates the recent snapshot as well.
             requestsDirty = true
@@ -3000,9 +3008,16 @@ final class Core: ObservableObject {
             let forceRestart: Bool
             let reason: String
             if isActive, config.enhancedMode {
+                // The core follows DNS and egress itself; only the interface it pinned matters.
+                // Same interface (another Wi-Fi, a DHCP change, another VPN's routes): it re-points
+                // its own route and keeps running, with every connection and the request list intact.
+                if state == .running, let api, let verdict = await Self.networkVerdict(api), verdict != "restart" {
+                    if verdict == "repaired" { appendLog(level: "APP", message: "network changed on the same interface; enhanced mode moved its route to the new gateway and keeps running") }
+                    return
+                }
                 target = .enhanced
                 forceRestart = true
-                reason = "network changed; restarting enhanced mode to refresh egress and DNS"
+                reason = "network changed to another interface; restarting enhanced mode to refresh egress and DNS"
             } else if !isActive || state != .running {
                 forceRestart = false
                 let last = preferences.string(forKey: "takeover.lastMode").flatMap(TakeoverMode.init(rawValue:))
@@ -3021,6 +3036,14 @@ final class Core: ObservableObject {
                 wakeRecoveryPending = false
             }
         }
+    }
+
+    /// `POST /v1/network/refresh`: what the network change means for the running core
+    /// (`unchanged`, `repaired`, `restart`, or `not-enhanced`); nil when it cannot say.
+    nonisolated static func networkVerdict(_ api: APIClient) async -> String? {
+        struct Answer: Decodable { let result: String }
+        guard let data = try? await api.requestData("POST", "/v1/network/refresh", timeout: 10) else { return nil }
+        return (try? JSONDecoder().decode(Answer.self, from: data))?.result
     }
 
     /// The Mac is going to sleep, so the interfaces will drop. The takeover stays in place:
@@ -3202,6 +3225,28 @@ final class Core: ObservableObject {
                 }
             }
         }
+    }
+
+    /// The request list after a refresh. The core keeps only its latest few hundred, and a
+    /// restarted core starts over from nothing: what it no longer has stays here (up to
+    /// `limit`), so the list never empties itself. Requests from an earlier run of the core
+    /// get negative ids (they can no longer be asked about).
+    nonisolated static func mergedConnections(old: [Connection], fresh: [Connection], limit: Int) -> [Connection] {
+        guard let freshMin = fresh.map(\.id).min(), let freshMax = fresh.map(\.id).max() else { return old }
+        let current = old.filter { $0.id > 0 }
+        var kept = old.filter { $0.id < 0 }
+        if let oldMax = current.map(\.id).max(), freshMax < oldMax || freshMin > oldMax + 100_000 {
+            // A new core: everything shown so far belongs to the earlier one.
+            var next = (kept.map(\.id).min() ?? 0) - 1
+            for var connection in current {
+                connection.id = next; connection.hasHTTP = false
+                kept.append(connection); next -= 1
+            }
+            return Array((kept + fresh).suffix(limit))
+        }
+        // The same core: keep what fell off its list.
+        kept += current.filter { $0.id < freshMin }
+        return Array((kept + fresh).suffix(limit))
     }
 
     func clearLogs() { logFlushTask?.cancel(); logFlushTask = nil; pendingLogs = []; logs = [] }
