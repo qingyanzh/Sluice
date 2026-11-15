@@ -418,9 +418,10 @@ private struct PolicyReferencesSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "arrow.triangle.branch", title: subscriptionNodeLabel(request.name), detail: request.linkRule ? "关联专用规则" : "引用与执行链")
             if request.linkRule {
-                Picker("规则类型", selection: $usage.ruleType) {
-                    Text("域名及子域名").tag("DOMAIN-SUFFIX"); Text("精确域名").tag("DOMAIN"); Text("进程名称").tag("PROCESS-NAME")
-                }
+                SheetPicker(label: "规则类型", selection: $usage.ruleType, choices: [
+                    SheetChoice(value: "DOMAIN-SUFFIX", title: "域名及子域名"), SheetChoice(value: "DOMAIN", title: "精确域名"),
+                    SheetChoice(value: "PROCESS-NAME", title: "进程名称"),
+                ])
                 SheetField(label: "匹配值", prompt: usage.ruleType == "PROCESS-NAME" ? "例如 Safari" : "例如 example.com", text: $usage.value)
                 Text("规则插入在 FINAL 之前，只处理匹配的请求").font(DS.small).foregroundStyle(DS.ink2)
             } else {

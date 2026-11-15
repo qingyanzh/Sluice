@@ -285,6 +285,31 @@ Motion:
   place (`ProgressView().controlSize(.mini)` inside the button) instead of moving the layout.
 - Respect Reduce Motion: pulsing orbs and value interpolation stop.
 
+## Dialogs
+
+Every sheet is built from the parts in `Sheets.swift`, so a small form (添加订阅, 修改账号备注)
+and a large editor (策略组, 规则, 代理链) read as one family:
+
+- **Header**: `SheetHeader`: an accent `IconTile` (36 pt), the title in `DS.sheetTitle`, one
+  line in `DS.small`/ink2 on what the dialog does; a count or state may sit at the trailing
+  edge (`trailing:`). An editor whose subject has its own icon (an egress guard's service)
+  puts that icon in the tile's place, with the same sizes. No bare titles, no inline notes.
+- **Labels**: `SheetLabel` (12 pt, ink2) above every control. Not 13 pt semibold, not mixed
+  within one dialog.
+- **Text**: `SheetField`, or any `TextField` with `.textFieldStyle(.sheet)` (`.sheetCode` for
+  values that are code: rule values, options, addresses). All sit on `sheetWell()` and are
+  `sheetControlHeight` (38 pt) tall. Never `.roundedBorder`.
+- **Choices**: `SheetPicker` with `SheetChoice`s (optional icon and menu section): the same well
+  and height as the fields, the value in ink, a quiet chevron. Never a native pop-up or
+  `.menu` picker in a dialog, so no blue capsules or grey pop-ups beside the wells. Short
+  either/or choices stay `GlassSegmented`.
+- **Optional changes**: a row with the label and a switch, the control under it dimmed while
+  off (批量编辑), on a `groupedCard()`. No checkboxes.
+- **Footer**: `SheetFooter`: an error line if any, then 取消 and the prominent action, both
+  `glassButton`. Other buttons in a dialog are `glassButton` too.
+- **Size**: forms use `fittedSheet(width:)` and are as tall as their content; editors with
+  lists use `resizableSheet`.
+
 ## Desktop cards
 
 Desktop cards (`DesktopCards.swift`) are pages in miniature and follow the same rules: one

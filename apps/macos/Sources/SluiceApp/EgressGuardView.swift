@@ -719,15 +719,18 @@ struct EgressGuardEditor: View {
 
     private var header: some View {
         // One compact line, so the scrolling part gets the height.
-        HStack(spacing: 10) {
-            GuardIcon(entry: entry, size: 26)
-            if entry.preset == nil && isNew {
-                TextField(L("名称"), text: $entry.name).textFieldStyle(.plain).font(DS.heading)
-                    .help(L("字母、数字、短横线和下划线"))
-            } else {
-                Text(verbatim: L(entry.title)).font(DS.heading)
+        // As every sheet's header (SheetHeader), with the service's own icon in the tile's place.
+        HStack(alignment: .top, spacing: 12) {
+            GuardIcon(entry: entry, size: 36)
+            VStack(alignment: .leading, spacing: 3) {
+                if entry.preset == nil && isNew {
+                    TextField(L("名称"), text: $entry.name).textFieldStyle(.plain).font(DS.sheetTitle)
+                        .help(L("字母、数字、短横线和下划线"))
+                } else {
+                    Text(verbatim: L(entry.title)).font(DS.sheetTitle)
+                }
+                Text(L(isNew ? "添加出口守护" : "编辑出口守护")).font(DS.small).foregroundStyle(DS.ink2)
             }
-            Text(L(isNew ? "添加出口守护" : "编辑出口守护")).font(DS.caption).foregroundStyle(DS.ink3)
             Spacer()
         }
         .padding(.horizontal, DS.sheetInset).padding(.top, 18).padding(.bottom, 4)
@@ -981,7 +984,7 @@ struct EgressGuardEditor: View {
                 }
                 Spacer(minLength: 8)
                 TextField(defaultGroupName, text: $customName)
-                    .textFieldStyle(.roundedBorder).font(DS.small).frame(width: 236)
+                    .textFieldStyle(.sheet).frame(width: 236)
             }
             .padding(.vertical, 12)
         }
@@ -1212,10 +1215,10 @@ struct EgressGuardEditor: View {
         DisclosureGroup(isExpanded: $advanced) {
             VStack(alignment: .leading, spacing: 14) {
                 field("检测地址", hint: "返回调用方 IP 的 https 地址；留空用 ipify") {
-                    TextField(EgressGuardSettings.defaultProbe, text: $probeText).textFieldStyle(.roundedBorder).font(DS.code)
+                    TextField(EgressGuardSettings.defaultProbe, text: $probeText).textFieldStyle(.sheetCode)
                 }
                 field("应用端口", hint: "仅守护发往这些端口的连接；留空为全部") {
-                    TextField(L("全部端口"), text: $portsText).textFieldStyle(.roundedBorder).font(DS.code)
+                    TextField(L("全部端口"), text: $portsText).textFieldStyle(.sheetCode)
                 }
                 Toggle(isOn: $entry.udp) {
                     VStack(alignment: .leading, spacing: 2) {

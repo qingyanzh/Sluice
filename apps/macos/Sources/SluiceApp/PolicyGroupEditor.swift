@@ -90,24 +90,16 @@ struct GroupConfigSheet: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(DS.title)
-                Spacer()
-                Text(summary).font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2)
-            }
+            // What the chosen type does, and when to pick it, under the title.
+            SheetHeader(icon: "square.stack.3d.up", title: title,
+                        detail: Self.typeExplanation(group.isSubnet ? "subnet" : group.type.lowercased()), trailing: summary)
             HStack(alignment: .bottom, spacing: 16) {
-                SheetField(label: "名称", prompt: "例如 Proxy", text: $group.name).frame(width: 220)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("类型").font(DS.caption).foregroundStyle(DS.ink2)
-                    Picker("类型", selection: Binding(get: { group.isSubnet ? "subnet" : group.type.lowercased() }, set: { changeType($0) })) {
-                        ForEach(Self.kinds, id: \.0) { kind in Label(kind.1, systemImage: kind.2).tag(kind.0) }
-                    }.labelsHidden().pickerStyle(.menu).controlSize(.large)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                SheetField(label: "名称", prompt: "例如 Proxy", text: $group.name).frame(width: 260)
+                SheetPicker(label: "类型", selection: Binding(get: { group.isSubnet ? "subnet" : group.type.lowercased() }, set: { changeType($0) }),
+                            choices: Self.kinds.map { SheetChoice(value: $0.0, title: $0.1, icon: $0.2) })
+                    .frame(width: 220)
+                Spacer(minLength: 0)
             }
-            // What the chosen type does, and when to pick it.
-            Text(L(Self.typeExplanation(group.isSubnet ? "subnet" : group.type.lowercased())))
-                .font(DS.caption).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             if group.isAutomatic {
                 HStack(alignment: .bottom, spacing: 16) {
                     SheetField(label: "测速地址", prompt: "http://www.gstatic.com/generate_204", text: $group.url)
@@ -205,10 +197,9 @@ struct GroupConfigSheet: View {
     }
 
     private func policyPicker(_ title: String, selection: Binding<String>) -> some View {
-        Picker(title, selection: selection) {
-            if selection.wrappedValue.isEmpty { Text("选择出口").tag("") }
-            ForEach(networkPolicies, id: \.self) { Text(subscriptionNodeLabel($0)).tag($0) }
-        }.labelsHidden().flexibleWidth().frame(minWidth: 140)
+        SheetPicker(selection: selection, choices: networkPolicies.map { SheetChoice(value: $0, title: subscriptionNodeLabel($0)) },
+                    placeholder: "选择出口")
+            .frame(minWidth: 140).accessibilityLabel(L(title))
     }
 
     private func mappingBinding(_ index: Int, _ keyPath: WritableKeyPath<StructuredConfig.Group.NetworkMapping, String>) -> Binding<String> {
@@ -226,11 +217,11 @@ struct GroupConfigSheet: View {
     private func networkConditionRow(_ index: Int) -> some View {
         HStack(spacing: 10) {
             Text("\(index + 1)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 20)
-            Picker("条件类型", selection: mappingBinding(index, \.kind)) {
-                ForEach(StructuredConfig.Group.NetworkMapping.kinds, id: \.self) { Text($0).tag($0) }
-            }.labelsHidden().flexibleWidth().frame(width: 120)
+            SheetPicker(selection: mappingBinding(index, \.kind),
+                        choices: StructuredConfig.Group.NetworkMapping.kinds.map { SheetChoice(value: $0, title: $0) }, placeholder: "条件类型")
+                .frame(width: 130)
             TextField("例如 Home-* / 192.168.1.1 / 10.0.0.0/8", text: mappingBinding(index, \.pattern))
-                .textFieldStyle(.roundedBorder).accessibilityLabel("网络条件值")
+                .textFieldStyle(.sheet).accessibilityLabel("网络条件值")
             policyPicker("匹配出口", selection: mappingBinding(index, \.policy)).flexibleWidth().frame(width: 170)
             Button {
                 var conditions = group.networkMappings
@@ -265,14 +256,11 @@ struct GroupConfigSheet: View {
     private var library: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 8) {
-                Picker("", selection: $source) {
-                    Text("全部来源").tag(Library.all)
-                    Text("内置").tag(Library.builtIn)
-                    Text("本地节点与策略组").tag(Library.local)
-                    if !sourceNames.isEmpty { Divider() }
-                    ForEach(sourceNames, id: \.self) { Text("订阅 · \($0)").tag(Library.subscription($0)) }
-                }
-                .labelsHidden().flexibleWidth()
+                SheetPicker(selection: $source, choices:
+                    [SheetChoice(value: Library.all, title: "全部来源", icon: "tray.full"),
+                     SheetChoice(value: Library.builtIn, title: "内置", icon: "shippingbox"),
+                     SheetChoice(value: Library.local, title: "本地节点与策略组", icon: "internaldrive")]
+                    + sourceNames.map { SheetChoice(value: Library.subscription($0), title: "订阅 · \($0)", icon: "link", section: "订阅") })
                 SearchField(prompt: "搜索节点", text: $search, width: nil)
             }
             if case .subscription(let name) = source { dynamicToggle(name) }
@@ -396,7 +384,7 @@ struct GroupConfigSheet: View {
                     HStack(spacing: 8) {
                         Text("节点过滤").font(DS.caption).foregroundStyle(DS.ink2)
                         TextField("", text: $group.nodeFilter, prompt: Text("正则，可选，例如 香港|HK").foregroundStyle(DS.ink3))
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.sheet)
                     }
                 }
                 .padding(10)

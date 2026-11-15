@@ -172,7 +172,7 @@ struct MitmPopover: View {
                     FlowChips(items: settings.hostnames) { host in apply { $0.hostnames.removeAll { $0 == host } } }
                 }
                 HStack(spacing: 8) {
-                    TextField(L("例如 *.example.com"), text: $newHost).textFieldStyle(.roundedBorder).onSubmit(addTyped)
+                    TextField(L("例如 *.example.com"), text: $newHost).textFieldStyle(.sheetCode).onSubmit(addTyped)
                     Button(L("添加"), action: addTyped).disabled(newHost.trimmingCharacters(in: .whitespaces).isEmpty || busy)
                 }
                 if let host = suggestedHost, !settings.covers(host) {

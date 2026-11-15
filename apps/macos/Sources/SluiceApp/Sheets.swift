@@ -3,17 +3,122 @@ import Charts
 import ServiceManagement
 import SwiftUI
 
-/// Header shared by every sheet: an accent tile, a title and one line on what to do.
+// Every dialog is built from these parts, so they read as one family (docs/design-language.md,
+// "Dialogs"): `SheetHeader` on top, `SheetLabel` over each control, text on a `sheetWell()`
+// (`SheetField`, or any TextField with `.textFieldStyle(.sheet)`), choices in a `SheetPicker`
+// of the same height, and `SheetFooter` at the bottom. No native bordered fields or pop-ups.
+
+/// Header shared by every sheet: an accent tile, a title and one line on what to do; a
+/// count or state may sit at the trailing edge.
 struct SheetHeader: View {
     let icon: String
     let title: String
     let detail: String
+    var trailing: String? = nil
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             IconTile(symbol: icon, on: true, size: 36)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(DS.sheetTitle)
-                Text(detail).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                Text(L(title)).font(DS.sheetTitle)
+                Text(L(detail)).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+            }
+            if let trailing {
+                Spacer(minLength: 12)
+                Text(trailing).font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2).padding(.top, 4)
+            }
+        }
+    }
+}
+
+/// The label above a control in a sheet.
+struct SheetLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(L(text)).font(DS.caption).foregroundStyle(DS.ink2) }
+}
+
+/// Height of every single-line control in a sheet: fields and pickers line up.
+let sheetControlHeight: CGFloat = 38
+
+extension View {
+    /// The soft well every sheet control sits on.
+    func sheetWell() -> some View {
+        self.wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.wellStrong, lineWidth: 0.5))
+    }
+}
+
+/// A text field drawn like `SheetField`, for fields laid out by hand (in rows, with a prompt).
+struct SheetTextFieldStyle: TextFieldStyle {
+    /// Monospaced, for values that are code (rule values, options, addresses).
+    var code = false
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration.textFieldStyle(.plain).font(code ? .system(size: 13, design: .monospaced) : DS.label)
+            .padding(.horizontal, 12).frame(minHeight: sheetControlHeight)
+            .sheetWell()
+    }
+}
+
+extension TextFieldStyle where Self == SheetTextFieldStyle {
+    static var sheet: SheetTextFieldStyle { SheetTextFieldStyle() }
+    static var sheetCode: SheetTextFieldStyle { SheetTextFieldStyle(code: true) }
+}
+
+/// One choice in a `SheetPicker`: what it sets, its name, and optionally an icon and the
+/// section of the menu it appears under.
+struct SheetChoice<Value: Hashable> {
+    let value: Value
+    let title: String
+    var icon: String? = nil
+    var section: String? = nil
+}
+
+/// A choice in a sheet, drawn like the fields beside it (the same well and height), opening
+/// a menu of the choices, grouped by section when they have one.
+struct SheetPicker<Value: Hashable>: View {
+    var label: String? = nil
+    @Binding var selection: Value
+    let choices: [SheetChoice<Value>]
+    var placeholder = "请选择"
+
+    var body: some View {
+        let current = choices.first { $0.value == selection }
+        VStack(alignment: .leading, spacing: 6) {
+            if let label { SheetLabel(label) }
+            Menu {
+                let sections = choices.map(\.section).reduce(into: [String?]()) { if !$0.contains($1) { $0.append($1) } }
+                ForEach(sections.indices, id: \.self) { index in
+                    if let title = sections[index] {
+                        Section(L(title)) { items(in: sections[index]) }
+                    } else {
+                        items(in: nil)
+                    }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if let icon = current?.icon { Image(systemName: icon).font(.system(size: 13)).foregroundStyle(DS.accent) }
+                    Text(current.map { L($0.title) } ?? L(placeholder)).font(DS.label)
+                        .foregroundStyle(current == nil ? DS.ink3 : DS.ink).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
+                }
+                .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: sheetControlHeight)
+                .sheetWell()
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .accessibilityLabel(L(label ?? placeholder))
+            .accessibilityValue(current.map { L($0.title) } ?? "")
+        }
+    }
+
+    @ViewBuilder private func items(in section: String?) -> some View {
+        ForEach(choices.indices.filter { choices[$0].section == section }, id: \.self) { index in
+            let choice = choices[index]
+            Button { selection = choice.value } label: {
+                if choice.value == selection { Label(L(choice.title), systemImage: "checkmark") }
+                else if let icon = choice.icon { Label(L(choice.title), systemImage: icon) }
+                else { Text(L(choice.title)) }
             }
         }
     }
@@ -27,7 +132,7 @@ struct SheetField: View {
     var multiline = false
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(DS.caption).foregroundStyle(DS.ink2)
+            SheetLabel(label)
             Group {
                 if multiline {
                     ZStack(alignment: .topLeading) {
@@ -40,13 +145,13 @@ struct SheetField: View {
                         if text.isEmpty { Text(prompt).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail).allowsHitTesting(false) }
                         TextField("", text: $text)
                     }
+                    .frame(minHeight: sheetControlHeight - 18)
                 }
             }
             .textFieldStyle(.plain)
             .font(DS.label)
             .padding(.horizontal, 12).padding(.vertical, 9)
-            .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.wellStrong, lineWidth: 0.5))
+            .sheetWell()
         }
     }
 }

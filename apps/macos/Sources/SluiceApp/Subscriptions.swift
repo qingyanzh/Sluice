@@ -368,15 +368,10 @@ struct SubscriptionIntervalPicker: View {
     @Binding var hours: Int
     static let choices = [1, 3, 6, 12, 24, 72, 168]
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("自动更新").font(DS.caption).foregroundStyle(DS.ink2)
-            Picker("", selection: $hours) {
-                ForEach(Self.choices.contains(hours) ? Self.choices : (Self.choices + [hours]).sorted(), id: \.self) { value in
-                    Text(value % 24 == 0 ? "每 \(value / 24) 天" : "每 \(value) 小时").tag(value)
-                }
-            }
-            .labelsHidden().flexibleWidth().frame(minHeight: 34)
-        }
+        SheetPicker(label: "自动更新", selection: $hours,
+                    choices: (Self.choices.contains(hours) ? Self.choices : (Self.choices + [hours]).sorted()).map { value in
+                        SheetChoice(value: value, title: value % 24 == 0 ? "每 \(value / 24) 天" : "每 \(value) 小时")
+                    })
     }
 }
 
