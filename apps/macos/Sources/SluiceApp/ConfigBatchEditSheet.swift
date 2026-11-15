@@ -60,7 +60,7 @@ struct ConfigBatchEditSheet: View {
                         }
                     }
                 }.textFieldStyle(.roundedBorder).padding(2)
-            }
+            }.scrollBarRoom()
             if let error { ErrorText(raw: error) }
             HStack {
                 Spacer()

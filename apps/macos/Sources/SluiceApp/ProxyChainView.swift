@@ -205,7 +205,7 @@ struct ProxyChainEditor: View {
                         }
                     }.padding(.horizontal, 8)
                         .animation(.easeInOut(duration: 0.16), value: hops.map(\.id))
-                }.coordinateSpace(name: "proxyChainHops")
+                }.scrollBarRoom().coordinateSpace(name: "proxyChainHops")
                     .onPreferenceChange(ProxyChainHopFrames.self) { hopFrames = $0 }
                 if loading { ProgressView("正在读取节点…").controlSize(.small).padding(.horizontal, 24) }
                 Button("添加中转", systemImage: "plus") { hops.insert(ProxyChainHop(node: ""), at: max(1, hops.count - 1)) }

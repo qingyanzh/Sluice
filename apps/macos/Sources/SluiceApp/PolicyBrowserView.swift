@@ -156,7 +156,7 @@ private struct GlobalOutboundPicker: View {
                         }
                         if options.isEmpty { Text("没有匹配的节点").font(DS.small).foregroundStyle(DS.ink3).padding() }
                     }
-                }
+                }.scrollBarRoom()
             }.padding(18).frame(width: 420, height: 380).background(DS.surface)
                 .disabled(!enabled)
                 .presentationBackground(DS.surface)
@@ -433,7 +433,7 @@ private struct PolicyReferencesSheet: View {
                         ForEach(Array(rules.enumerated()), id: \.offset) { _, rule in Text("规则：\(rule.type) \(rule.value)").font(DS.small) }
                         ForEach(parents, id: \.self) { Text("被策略组引用：\(subscriptionNodeLabel($0))").font(DS.small) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(minHeight: 180, maxHeight: .infinity)
+                }.scrollBarRoom().frame(minHeight: 180, maxHeight: .infinity)
             }
             SheetFooter(error: error, primary: request.linkRule ? "保存规则" : "完成", enabled: !busy,
                         cancel: { dismiss() }) {

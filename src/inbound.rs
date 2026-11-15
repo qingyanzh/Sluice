@@ -66,6 +66,9 @@ fn names_first(router: &Router, target: &Target) -> bool {
 /// Tells the client it may go on (`accepted`), reads the name it then sends, and only then
 /// connects, so the guard judges the connection by that name. A refusal closes the socket.
 async fn open_after_name(mut sock: TcpStream, router: &Router, target: &Target, mut ctx: ConnInfo, accepted: &[u8], early: Vec<u8>) -> Result<()> {
+    // Who it is, before telling it to go on: a client that only checks it can connect (WPS's
+    // pings) closes the moment it hears back, and its socket goes with it.
+    ctx.process().await;
     sock.write_all(accepted).await?;
     let (read, name) = crate::mitm::sniff_tcp_name(&mut sock, target.port == 443, target.port == 80).await;
     ctx.sniffed_domain = name;
@@ -117,8 +120,9 @@ pub async fn http_conn(mut sock: TcpStream, router: Arc<Router>) -> Result<()> {
     if method.eq_ignore_ascii_case("CONNECT") {
         let target = Target::parse_authority(uri, 443)?;
         if let Some(Intercept::Tls) = intercept_for(&router, &target) {
-            sock.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
             let base = tcp_info(&sock, Proto::Https);
+            base.process().await;   // before the reply, as in `open_after_name`
+            sock.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
             return crate::mitm::serve_tls(Prefixed::new(body, sock), router, target, base).await;
         }
         let ctx = tcp_info(&sock, Proto::Https).with_url(format!("https://{}/", target.host_str()));
@@ -368,16 +372,12 @@ pub async fn socks5_conn(mut sock: TcpStream, router: Arc<Router>) -> Result<()>
     }
     let target = Target::new(&host, port);
     if let Some(kind) = intercept_for(&router, &target) {
+        let base = tcp_info(&sock, if matches!(kind, Intercept::Tls) { Proto::Https } else { Proto::Http });
+        base.process().await;   // before the reply, as in `open_after_name`
         sock.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
         return match kind {
-            Intercept::Tls => {
-                let base = tcp_info(&sock, Proto::Https);
-                crate::mitm::serve_tls(sock, router, target, base).await
-            }
-            Intercept::PlainHttp => {
-                let base = tcp_info(&sock, Proto::Http);
-                crate::mitm::serve_plain(sock, Vec::new(), router, target, base).await
-            }
+            Intercept::Tls => crate::mitm::serve_tls(sock, router, target, base).await,
+            Intercept::PlainHttp => crate::mitm::serve_plain(sock, Vec::new(), router, target, base).await,
         };
     }
     if names_first(&router, &target) {
@@ -407,6 +407,31 @@ mod tests {
         let mut records = Vec::new();
         client.write_tls(&mut records).unwrap();
         records
+    }
+
+    /// A client that only checks it can get through (WPS's pings): it closes the moment it
+    /// hears "200", before sending anything. It is named all the same.
+    #[tokio::test]
+    async fn a_client_that_closes_on_the_first_reply_is_still_named() {
+        let cfg = crate::config::Config::parse("[Rule]\nFINAL,REJECT\n[Egress Guard]\nchatgpt = domains=chatgpt.com, expect-ip=203.0.113.0/28\n").unwrap();
+        let router = Arc::new(Router::new(&cfg).unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            http_conn(sock, router).await
+        });
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let local = client.local_addr().unwrap();
+        client.write_all(b"CONNECT closes-at-once.example:443 HTTP/1.1\r\nHost: closes-at-once.example:443\r\n\r\n").await.unwrap();
+        let mut reply = [0u8; 64];
+        let n = client.read(&mut reply).await.unwrap();
+        assert!(String::from_utf8_lossy(&reply[..n]).starts_with("HTTP/1.1 200"));
+        drop(client);
+        let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+        let me = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        let record = crate::conns::recent().into_iter().rev().find(|c| c.src.as_deref() == Some(&local.to_string()));
+        assert_eq!(record.and_then(|c| c.process), Some(me), "identified before it was told to go on");
     }
 
     #[tokio::test]

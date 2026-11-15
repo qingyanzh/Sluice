@@ -131,7 +131,10 @@ controls may fade, while enabled supporting text should remain legible.
   takes on its vibrancy and reads soft. Table columns sized as a share of the width are
   rounded to whole points, so no column's text starts between pixels. A list scrolling inside
   a card or popover hides its scroll bar (`nestedScroll()`) so it never covers the row's
-  trailing controls. Scroll areas end on a
+  trailing controls. Any other scroll view whose rows run to its trailing edge (a sidebar
+  with counts, a palette with shortcuts, a sheet's list with buttons) takes
+  `scrollBarRoom()`, a 12 pt lane the overlay bar runs in; pages keep their gutter inside the
+  scroll view and need none. Scroll areas end on a
   clean edge: no fade, no mask, and the system's progressive edge blur is turned off
   (`sharpScrollEdges()` on each window and sheet root), because text passing under any of
   them reads as smeared. Keep the page-to-card

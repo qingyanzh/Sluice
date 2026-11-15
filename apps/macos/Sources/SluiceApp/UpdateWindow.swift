@@ -373,7 +373,7 @@ struct UpdateView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                }
+                }.scrollBarRoom()
                 .frame(maxHeight: 200)
             }
             .padding(16)

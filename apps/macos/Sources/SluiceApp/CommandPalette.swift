@@ -203,7 +203,7 @@ struct CommandPalette: View {
                                 }
                             }
                             .padding(8)
-                        }
+                        }.scrollBarRoom()
                         .frame(maxHeight: 360)
                         .nestedScroll()
                         .onChange(of: highlighted) { _, index in

@@ -51,6 +51,9 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
         return;
     };
     let (src, port) = (tcp.local_addr(), tcp.peer_addr().port());
+    // Who opened it, now: reading its first bytes (the TLS name) can take seconds, and a
+    // short-lived client is gone by then.
+    crate::process::prefetch_tunnel_owner(false, src, port);
     let mut prefix = Vec::new();
     // An app that resolved a guarded name itself (its own DoH) still names it in the TLS
     // ClientHello: sniff it so the egress guard sees the domain, not just an address.
@@ -126,6 +129,8 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
             }
         }
     }
+    // Who sent it (not for the DNS answered above: that is the system resolver, every time).
+    crate::process::prefetch_tunnel_owner(true, udp.local_addr(), dst.port());
 
     let Some(mut target) = to_target(dst, &fake) else {
         return Ok(());

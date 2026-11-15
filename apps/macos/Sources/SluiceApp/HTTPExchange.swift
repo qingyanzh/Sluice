@@ -275,7 +275,7 @@ struct HTTPExchangeSection: View {
                     ScrollView([.vertical, .horizontal]) {
                         Text(text).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                    }
+                    }.scrollBarRoom()
                     .frame(maxHeight: 240)
                     .background(DS.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.5))
