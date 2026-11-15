@@ -167,17 +167,13 @@ struct ExtensionsView: View {
 
     private func renameSheet(_ account: CodexAccount) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("修改账号备注").font(DS.heading)
-            TextField("账号备注", text: $newLabel).textFieldStyle(.roundedBorder)
-            HStack {
-                Spacer()
-                Button("取消") { renaming = nil }.glassButton().keyboardShortcut(.cancelAction)
-                Button("保存") {
-                    renaming = nil
-                    Task { await manager.perform(CodexExtensionRequest(.rename, accountID: account.id, label: newLabel)) }
-                }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
-                    .disabled(newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            SheetHeader(icon: "pencil", title: "修改账号备注", detail: "只在 Sluice 里显示，帮你分辨各个账号")
+            SheetField(label: "账号备注", prompt: "例如 工作", text: $newLabel)
+            SheetFooter(error: nil, primary: "保存", enabled: !newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                        cancel: { renaming = nil }) {
+                renaming = nil
+                Task { await manager.perform(CodexExtensionRequest(.rename, accountID: account.id, label: newLabel)) }
             }
-        }.padding(DS.gutter).frame(width: 420)
+        }.padding(28).fittedSheet(width: 440)
     }
 }

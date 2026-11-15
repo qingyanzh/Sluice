@@ -27,58 +27,53 @@ struct ConfigBatchEditSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text(section == "Rule" ? "批量编辑规则" : "批量编辑策略组").font(DS.title)
-            Text("已选 \(count) 项；仅修改勾选的字段，其他内容保持原样")
-                .font(DS.small).foregroundStyle(DS.ink2)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if section == "Rule" {
-                        field("修改策略", enabled: $changePolicy) {
-                            Picker("策略", selection: $policy) {
-                                ForEach(policies, id: \.self) { Text($0).tag($0) }
-                            }.labelsHidden()
-                        }
-                        field("修改选项", enabled: $changeOptions) {
-                            TextField("留空会清除所选规则的选项", text: $options)
-                        }
-                    } else {
-                        field("修改类型", enabled: $changeType) {
-                            Picker("类型", selection: $groupType) {
-                                Text("手动选择").tag("select")
-                                Text("自动测速").tag("url-test")
-                                Text("故障转移").tag("fallback")
-                                Text("负载均衡").tag("load-balance")
-                                Text("智能策略").tag("smart")
-                            }.labelsHidden()
-                        }
-                        field("修改测速地址", enabled: $changeURL) {
-                            TextField("留空使用默认地址", text: $url)
-                        }
-                        field("修改测试间隔（秒）", enabled: $changeInterval) {
-                            TextField("留空使用默认间隔", text: $interval)
-                        }
+        VStack(alignment: .leading, spacing: 18) {
+            SheetHeader(icon: "square.and.pencil", title: section == "Rule" ? "批量编辑规则" : "批量编辑策略组",
+                        detail: "已选 \(count) 项；只改打开的项，其他内容保持原样")
+            VStack(alignment: .leading, spacing: 14) {
+                if section == "Rule" {
+                    field("修改策略", enabled: $changePolicy) {
+                        SheetPicker(selection: $policy, choices: policies.map { SheetChoice(value: $0, title: subscriptionNodeLabel($0)) })
                     }
-                }.textFieldStyle(.roundedBorder).padding(2)
-            }.scrollBarRoom()
-            if let error { ErrorText(raw: error) }
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
-                Button("更新草稿") {
-                    if let failure = apply(patch) { error = failure } else { dismiss() }
-                }.keyboardShortcut(.defaultAction).glassButton(prominent: true).disabled(patch.isEmpty)
+                    field("修改选项", enabled: $changeOptions) {
+                        TextField("留空会清除所选规则的选项", text: $options).textFieldStyle(.sheetCode)
+                    }
+                } else {
+                    field("修改类型", enabled: $changeType) {
+                        SheetPicker(selection: $groupType, choices: [
+                            SheetChoice(value: "select", title: "手动选择", icon: "hand.tap"),
+                            SheetChoice(value: "url-test", title: "自动测速", icon: "bolt"),
+                            SheetChoice(value: "fallback", title: "故障转移", icon: "arrow.triangle.branch"),
+                            SheetChoice(value: "load-balance", title: "负载均衡", icon: "scale.3d"),
+                            SheetChoice(value: "smart", title: "智能策略", icon: "sparkles"),
+                        ])
+                    }
+                    field("修改测速地址", enabled: $changeURL) {
+                        TextField("留空使用默认地址", text: $url).textFieldStyle(.sheet)
+                    }
+                    field("修改测试间隔（秒）", enabled: $changeInterval) {
+                        TextField("留空使用默认间隔", text: $interval).textFieldStyle(.sheet)
+                    }
+                }
+            }
+            SheetFooter(error: error, primary: "更新草稿", enabled: !patch.isEmpty, cancel: { dismiss() }) {
+                if let failure = apply(patch) { error = failure } else { dismiss() }
             }
         }
-        .font(DS.label).padding(28)
-        .resizableSheet(width: 580, minHeight: section == "Rule" ? 340 : 420,
-                        idealHeight: section == "Rule" ? 380 : 460)
+        .padding(28).fittedSheet(width: 560)
     }
 
+    /// One field to change: a switch says whether to change it, the control below what to.
     private func field<Content: View>(_ title: String, enabled: Binding<Bool>, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle(title, isOn: enabled).toggleStyle(.checkbox)
-            content().disabled(!enabled.wrappedValue).frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                Text(L(title)).font(DS.label).foregroundStyle(enabled.wrappedValue ? DS.ink : DS.ink2)
+                Spacer()
+                Toggle("", isOn: enabled).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(DS.accent)
+            }
+            content().disabled(!enabled.wrappedValue).opacity(enabled.wrappedValue ? 1 : 0.55)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(14).groupedCard()
     }
 }

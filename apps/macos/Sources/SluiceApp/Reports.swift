@@ -368,11 +368,11 @@ struct SendDiagnosticsSheet: View {
             SheetHeader(icon: "paperplane", title: "发送诊断信息",
                         detail: "会附上最近的日志、崩溃报告、已脱敏的配置与网络快照；节点密码、密钥、订阅地址和服务器地址都会被遮盖")
             VStack(alignment: .leading, spacing: 6) {
-                Text("遇到了什么问题？").font(DS.labelStrong)
+                SheetLabel("遇到了什么问题？")
                 TextEditor(text: $text)
                     .font(DS.label).frame(minHeight: 110)
                     .scrollContentBackground(.hidden).padding(8)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(DS.well))
+                    .sheetWell()
                     .disabled(sending)
                 Text("例如：什么时候开始、做了什么操作、哪些网站或应用受影响").font(DS.small).foregroundStyle(DS.ink3)
             }
@@ -383,6 +383,7 @@ struct SendDiagnosticsSheet: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Button("添加附件…", systemImage: "paperclip") { choosingAttachments = true }
+                    .glassButton()
                     .disabled(sending || attachments.count >= FeedbackAttachments.maxCount)
                 ForEach(attachments, id: \.self) { url in
                     HStack {

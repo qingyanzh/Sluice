@@ -155,8 +155,7 @@ struct ProxyChainEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 14) {
-                Text("配置链路节点").font(DS.title)
-                Text("从不同订阅选择节点，按入口到出口的顺序连接").font(DS.small).foregroundStyle(DS.ink2)
+                SheetHeader(icon: "point.3.connected.trianglepath.dotted", title: "配置链路节点", detail: "从不同订阅选择节点，按入口到出口的顺序连接")
                 SheetField(label: "链路名称", prompt: "例如 Chain", text: $group.name)
             }.padding(24)
             Divider()
@@ -185,15 +184,13 @@ struct ProxyChainEditor: View {
                                     Text("\(index + 1)").font(DS.heading).foregroundStyle(DS.accent)
                                     Text(index == 0 ? "入口" : index == hops.count - 1 ? "出口" : "中转").font(DS.small).foregroundStyle(DS.ink3)
                                 }.frame(width: 40)
-                                Picker("第 \(index + 1) 跳", selection: $hop.node) {
-                                    Text("选择节点").tag("")
-                                    ForEach(choices.filter { candidate in candidate.id == hop.node || !hops.contains(where: { $0.node == candidate.id }) }) { node in
-                                        Text(node.label).tag(node.id)
-                                    }
-                                    if !hop.node.isEmpty, !choices.contains(where: { $0.id == hop.node }) {
-                                        Text(subscriptionNodeLabel(hop.node)).tag(hop.node)
-                                    }
-                                }.labelsHidden().controlSize(.large).flexibleWidth()
+                                SheetPicker(selection: $hop.node, choices:
+                                    choices.filter { candidate in candidate.id == hop.node || !hops.contains(where: { $0.node == candidate.id }) }
+                                        .map { SheetChoice(value: $0.id, title: $0.label) }
+                                    + (!hop.node.isEmpty && !choices.contains(where: { $0.id == hop.node })
+                                       ? [SheetChoice(value: hop.node, title: subscriptionNodeLabel(hop.node))] : []),
+                                    placeholder: "选择节点")
+                                    .accessibilityLabel(L("第 \(index + 1) 跳"))
                                 Button { hops.removeAll { $0.id == hop.id } } label: { Image(systemName: "minus.circle") }
                                     .buttonStyle(.borderless).foregroundStyle(DS.ink2).disabled(hops.count <= 2).actionHelp("移除节点", detail: "从链路中移除这个中转节点")
                             }.padding(.vertical, 10).padding(.horizontal, 16)

@@ -322,12 +322,9 @@ struct RuleConfigSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(title).font(DS.sheetTitle)
-                Text("从上到下匹配，命中第一条即停止").font(DS.small).foregroundStyle(DS.ink3)
-                Spacer()
-            }
-            .padding(.horizontal, DS.sheetInset).padding(.top, 18).padding(.bottom, 12)
+            SheetHeader(icon: "list.bullet.rectangle", title: title, detail: "从上到下匹配，命中第一条即停止")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, DS.sheetInset).padding(.top, 20).padding(.bottom, 14)
             HStack(alignment: .top, spacing: 0) {
                 typeList.frame(width: 232)
                 ScrollView {
@@ -436,13 +433,13 @@ struct RuleConfigSheet: View {
                 }
             } else {
                 section("匹配内容") {
-                    TextField("值", text: $rule.value).textFieldStyle(.roundedBorder)
+                    TextField("值", text: $rule.value).textFieldStyle(.sheet)
                 }
             }
             section("命中后使用") { policyPicker }
             if !otherOptions.wrappedValue.isEmpty {
                 section("其他选项") {
-                    TextField("", text: otherOptions).textFieldStyle(.roundedBorder).font(DS.code)
+                    TextField("", text: otherOptions).textFieldStyle(.sheetCode)
                     Text("配置里已有的附加参数，原样保留").font(DS.caption).foregroundStyle(DS.ink3)
                 }
             }
@@ -472,7 +469,7 @@ struct RuleConfigSheet: View {
 
     private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L(title)).font(DS.smallStrong).foregroundStyle(DS.ink2)
+            SheetLabel(title)
             content()
         }
     }
@@ -493,7 +490,7 @@ struct RuleConfigSheet: View {
             problemLine
         case .text:
             TextField("", text: $rule.value, prompt: Text(kind.placeholder).foregroundStyle(DS.ink3))
-                .textFieldStyle(.roundedBorder).font(DS.code)
+                .textFieldStyle(.sheetCode)
             problemLine
             if !kind.examples.isEmpty {
                 ExampleChips(examples: kind.examples) { rule.value = $0 }
@@ -512,17 +509,12 @@ struct RuleConfigSheet: View {
             ForEach($conditions) { $condition in
                 let sub = RuleKind.kind(condition.type)
                 HStack(spacing: 10) {
-                    Picker("", selection: $condition.type) {
-                        ForEach(RuleKind.Category.allCases) { category in
-                            let kinds = RuleKind.nestableKinds.filter { $0.category == category }
-                            if !kinds.isEmpty {
-                                Section(category.title) { ForEach(kinds) { Text("\($0.title)  \($0.id)").tag($0.id) } }
-                            }
-                        }
-                    }
-                    .labelsHidden().frame(width: 220)
+                    SheetPicker(selection: $condition.type, choices: RuleKind.Category.allCases.flatMap { category in
+                        RuleKind.nestableKinds.filter { $0.category == category }
+                            .map { SheetChoice(value: $0.id, title: "\($0.title)  \($0.id)", section: category.title) }
+                    }, placeholder: "条件类型").frame(width: 240)
                     TextField("", text: $condition.value, prompt: Text(sub?.placeholder ?? "").foregroundStyle(DS.ink3))
-                        .textFieldStyle(.roundedBorder).font(DS.code)
+                        .textFieldStyle(.sheetCode)
                     Button { conditions.removeAll { $0.id == condition.id } } label: { Image(systemName: "minus.circle") }
                         .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L("移除条件"))
                         .disabled(conditions.count <= 1)
@@ -544,16 +536,14 @@ struct RuleConfigSheet: View {
         let groupNames = policies.filter { groups.contains($0) }
         let nodes = policies.filter { !builtIn.contains($0) && !groups.contains($0) }
         return VStack(alignment: .leading, spacing: 6) {
-            Picker("", selection: $rule.policy) {
-                Section(L("内置")) {
-                    Text(L("DIRECT · 直连")).tag("DIRECT")
-                    Text(L("REJECT · 拒绝")).tag("REJECT")
-                }
-                if !groupNames.isEmpty { Section(L("策略组")) { ForEach(groupNames, id: \.self) { Text(subscriptionNodeLabel($0)).tag($0) } } }
-                if !nodes.isEmpty { Section(L("节点")) { ForEach(nodes, id: \.self) { Text(subscriptionNodeLabel($0)).tag($0) } } }
-                if !policies.contains(rule.policy) && !builtIn.contains(rule.policy) { Text(rule.policy).tag(rule.policy) }
-            }
-            .labelsHidden().frame(width: 300, alignment: .leading)
+            SheetPicker(selection: $rule.policy, choices:
+                [SheetChoice(value: "DIRECT", title: "DIRECT · 直连", icon: "arrow.right", section: "内置"),
+                 SheetChoice(value: "REJECT", title: "REJECT · 拒绝", icon: "nosign", section: "内置")]
+                + groupNames.map { SheetChoice(value: $0, title: subscriptionNodeLabel($0), icon: "square.stack.3d.up", section: "策略组") }
+                + nodes.map { SheetChoice(value: $0, title: subscriptionNodeLabel($0), icon: "globe", section: "节点") }
+                + (!policies.contains(rule.policy) && !builtIn.contains(rule.policy) ? [SheetChoice(value: rule.policy, title: rule.policy)] : []),
+                placeholder: "选择策略")
+            .frame(width: 320, alignment: .leading)
             Text(L(rule.policy == "DIRECT" ? "不经代理，直接连接" : rule.policy == "REJECT" ? "拒绝连接，常用于广告和追踪"
                    : groups.contains(rule.policy) ? "交给策略组，由它选择节点" : "固定使用这个节点"))
                 .font(DS.caption).foregroundStyle(DS.ink3)

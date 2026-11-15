@@ -139,16 +139,13 @@ struct ClaudeAccountsView: View {
         .sheet(item: $editing) { profile in nameSheet(profile) }
         .sheet(isPresented: $renamingDefault) {
             let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
-            VStack(alignment: .leading, spacing: 16) {
-                Text("修改账号备注").font(DS.heading)
-                TextField("账号备注", text: $label).textFieldStyle(.roundedBorder)
-                HStack {
-                    Spacer()
-                    Button("取消") { renamingDefault = false }.glassButton().keyboardShortcut(.cancelAction)
-                    Button("保存") { defaultLabel = name.isEmpty ? "默认账户" : name; renamingDefault = false }
-                        .glassButton(prominent: true).keyboardShortcut(.defaultAction)
+            VStack(alignment: .leading, spacing: 18) {
+                SheetHeader(icon: "pencil", title: "修改账号备注", detail: "只在 Sluice 里显示，帮你分辨各个账号")
+                SheetField(label: "账号备注", prompt: "例如 工作", text: $label)
+                SheetFooter(error: nil, primary: "保存", enabled: true, cancel: { renamingDefault = false }) {
+                    defaultLabel = name.isEmpty ? "默认账户" : name; renamingDefault = false
                 }
-            }.padding(DS.gutter).frame(width: 420)
+            }.padding(28).fittedSheet(width: 440)
         }
         .alert(String(format: L("切换到 %@？"), switching.map(displayLabel) ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
             Button("取消", role: .cancel) { switching = nil }
@@ -296,21 +293,17 @@ struct ClaudeAccountsView: View {
 
     private func nameSheet(_ profile: Profile) -> some View {
         let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        return VStack(alignment: .leading, spacing: 16) {
-            Text("修改账号备注").font(DS.heading)
-            TextField("账号备注", text: $label).textFieldStyle(.roundedBorder)
-            HStack {
-                Spacer()
-                Button("取消") { editing = nil }.glassButton().keyboardShortcut(.cancelAction)
-                Button("保存") {
-                    var updated = profiles
-                    guard let index = updated.firstIndex(where: { $0.id == profile.id }) else { return }
-                    updated[index].label = name
-                    save(updated)
-                    editing = nil
-                }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
+        return VStack(alignment: .leading, spacing: 18) {
+            SheetHeader(icon: "pencil", title: "修改账号备注", detail: "只在 Sluice 里显示，帮你分辨各个账号")
+            SheetField(label: "账号备注", prompt: "例如 工作", text: $label)
+            SheetFooter(error: nil, primary: "保存", enabled: true, cancel: { editing = nil }) {
+                var updated = profiles
+                guard let index = updated.firstIndex(where: { $0.id == profile.id }) else { return }
+                updated[index].label = name
+                save(updated)
+                editing = nil
             }
-        }.padding(DS.gutter).frame(width: 420)
+        }.padding(28).fittedSheet(width: 440)
     }
 
     private func save(_ profiles: [Profile]) {
