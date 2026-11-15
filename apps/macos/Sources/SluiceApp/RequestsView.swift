@@ -5,13 +5,6 @@ import SwiftUI
 
 struct RequestsView: View {
     @EnvironmentObject var core: Core
-    @State private var filter = ""
-    @State private var selectedApplication: String?
-    @State private var collapsedApplications: Set<String> = []
-    @State private var kind = OutboundKind.all
-    @State private var selection: Connection.ID?
-    @State private var paused = false
-    @State private var frozen: [Connection] = []
     @State private var activity = E2ELaunch.current?.destination == "requests-active"
 
     /// Which outbounds to show.
@@ -26,138 +19,11 @@ struct RequestsView: View {
         }
     }
 
-    var body: some View { LiveScope(core.live) { liveBody } }
-    @ViewBuilder private var liveBody: some View {
-        let source = paused ? frozen : core.connections
-        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rows = source.sorted { $0.id > $1.id }.filter {
-            kind.admits($0.outbound) && $0.matches(query) && ApplicationRequestFilter.admits($0.process, selected: selectedApplication)
-        }
-        let applications = RequestApplicationGroup.group(rows, process: { $0.process })
-        let filtering = kind != .all || !filter.isEmpty || selectedApplication != nil
-        VStack(spacing: 0) {
-            // 最近 / 活动 leads the page's one control row, so there is no row for it alone.
-            let modeSwitch = GlassSegmented(options: [(false, "最近", nil), (true, "活动", nil)], selection: $activity)
-                .frame(width: 140)
-            PaneHeader(title: "请求", subtitle: activity ? "\(core.activeConnections.count) 个活动连接" : filtering ? "显示 \(rows.count) / \(source.count) 个请求" : "\(source.count) 个请求")
-            if activity {
-                ActiveRequestsView(leading: AnyView(modeSwitch))
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    AdaptiveToolbar(spacing: 12) {
-                        modeSwitch
-                        kindPicker
-                        ApplicationRequestPicker(processes: source.map(\.process), selection: $selectedApplication)
-                        SearchField(prompt: "目标、进程、策略或出站", text: $filter, width: 200)
-                        recentActions
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        AdaptiveToolbar(spacing: 12) { modeSwitch; kindPicker; Spacer(); recentActions }
-                        HStack(spacing: 12) {
-                            ApplicationRequestPicker(processes: source.map(\.process), selection: $selectedApplication)
-                            SearchField(prompt: "目标、进程、策略或出站", text: $filter, width: nil)
-                        }
-                    }
-                }
-                .glassButton()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, DS.gutter).padding(.bottom, 12)
-                HStack(spacing: DS.gap) {
-                    VStack(spacing: 0) {
-                        ScrollView {
-                            LazyVStack(spacing: 2, pinnedViews: [.sectionHeaders]) {
-                                ForEach(applications) { application in
-                                    Section {
-                                        if !collapsedApplications.contains(application.id) {
-                                            ForEach(application.rows) { c in
-                                                RequestRow(connection: c, selected: c.id == selection) { selection = c.id }
-                                                    .overlay {
-                                                        RowContextMenu { [c, core] in
-                                                            RequestMenu.nsMenu(RequestMenu.entries(for: RequestFacts(c), policies: core.requestRulePolicies,
-                                                                                                   canEditRules: core.canChangeProfile, canClose: false, guards: core.guardMenuTargets)) { intent in
-                                                                core.perform(intent, filter: applyFilter)
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    } header: {
-                                        RequestApplicationHeader(name: application.id, process: application.rows.first?.process,
-                                                                 count: application.rows.count,
-                                                                 collapsed: collapsedApplications.contains(application.id)) {
-                                            if !collapsedApplications.insert(application.id).inserted { collapsedApplications.remove(application.id) }
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(6)
-                        }
-                        .overlay {
-                            if rows.isEmpty {
-                                if !core.isActive && core.connections.isEmpty {
-                                    EmptyState(icon: "arrow.up.arrow.down", title: "Sluice 未运行",
-                                               detail: "启动后，经过 Sluice 的连接会实时显示在这里", action: ("开启系统代理", { core.setSystemProxy(true) }))
-                                } else if !core.connectionsLoaded {
-                                    ProgressView("正在加载请求…").font(DS.small)
-                                } else {
-                                    EmptyState(icon: "arrow.up.arrow.down", title: core.connections.isEmpty ? "还没有请求" : "没有匹配的请求",
-                                               detail: filtering ? "试试其他关键词，或清除筛选查看全部请求" : "经过 Sluice 的连接会实时显示在这里",
-                                               action: filtering ? ("清除筛选", { filter = ""; kind = .all; selectedApplication = nil }) : nil)
-                                }
-                            }
-                        }
-                    }
-                    .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
-                    .glass().entrance(0)
-                    ResizablePane(key: "requests.detail", defaultWidth: 340, range: 260...620) {
-                        Group {
-                            if let c = source.first(where: { $0.id == selection }) {
-                                RequestInspector(facts: RequestFacts(c), filter: applyFilter).id(c.id)
-                            } else {
-                                EmptyState(icon: "sidebar.right", title: "未选择请求", detail: "选择左侧的请求查看详情，右键可复制、筛选或新建规则")
-                            }
-                        }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                            .glass()
-                    }.entrance(1)
-                }
-                .padding(.horizontal, DS.gutter).padding(.bottom, 8)
-                HStack {
-                    Circle().fill(paused ? DS.warn : core.state == .running ? DS.ok : DS.off).frame(width: 6, height: 6)
-                    Text(paused ? "列表已暂停 · 网络流量继续运行" : "仅记录最近 2000 条连接事件")
-                    Spacer()
-                }.font(DS.caption).monospacedDigit().foregroundStyle(DS.ink2).padding(.horizontal, DS.gutter).padding(.bottom, 12)
-            }
-        }
-        .onChange(of: rows.map(\.id)) {
-            if let selection, !rows.contains(where: { $0.id == selection }) { self.selection = nil }
-        }
+    /// The panel's request view, with the page's own header: one design for requests, with the
+    /// table, the app and host sidebar, the detail panel and every action in both windows.
+    var body: some View {
+        DashboardRequestsView(active: activity, mode: $activity).id(activity)
     }
-    /// Filters asked for from a row's menu or the inspector.
-    private func applyFilter(_ intent: RequestIntent) {
-        switch intent {
-        case .filterHost(let host): filter = host
-        case .filterApplication(let application): selectedApplication = application
-        default: break
-        }
-    }
-
-    private var kindPicker: some View {
-        GlassSegmented(options: [(OutboundKind.all, "全部", nil), (.proxy, "代理", nil), (.direct, "直连", nil), (.reject, "拒绝", nil)], selection: $kind)
-            .frame(width: 250)
-    }
-    private var recentActions: some View {
-        HStack(spacing: 12) {
-                    Button {
-                        if !paused { frozen = core.connections }
-                        paused.toggle()
-                    } label: { Label(paused ? "继续更新" : "暂停更新", systemImage: paused ? "play.fill" : "pause") }
-                        .adaptiveAction(paused ? "继续更新" : "暂停更新", help: paused ? "继续更新请求列表" : "暂停列表更新以查看请求，流量不受影响")
-                    Button { core.clearConnections(); frozen = []; selection = nil } label: { Label("清除", systemImage: "trash") }
-                        .adaptiveAction("清除", help: "清除最近请求记录，网络流量不受影响").disabled((paused ? frozen : core.connections).isEmpty)
-        }
-    }
-
 }
 
 /// An outbound name as plain text in ink: no colour, no box.

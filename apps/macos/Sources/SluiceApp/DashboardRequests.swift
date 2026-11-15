@@ -159,9 +159,11 @@ struct RuleCell: View {
     let type: String
     let value: String
     var body: some View {
-        HStack(spacing: 6) {
+        // On the value's baseline, and always a full text line tall: a type alone (FINAL) would
+        // otherwise make a shorter cell that sits above the row's other columns.
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             RuleTypeTag(type: type, compact: true)
-            if !value.isEmpty { Text(value).lineLimit(1).truncationMode(.middle).cellForeground(DS.ink) }
+            Text(value.isEmpty ? "\u{200B}" : value).lineLimit(1).truncationMode(.middle).cellForeground(DS.ink)
         }
     }
 }
@@ -221,6 +223,10 @@ struct DashboardDetailPanel: View {
     }
     @State private var exchange: HTTPExchange?
     @State private var exchangeError: String?
+    /// What a replay answered.
+    @State private var replayNote: String?
+    /// The overview's width: two columns from 640 pt.
+    @State private var generalWidth: CGFloat = 800
 
     var body: some View {
         let facts = RequestFacts(dashboard: row)
@@ -274,35 +280,91 @@ struct DashboardDetailPanel: View {
         }
     }
 
+    // One type scale throughout: the host at 15 pt, everything else 13 pt with 12 pt captions;
+    // labels quiet, values in ink, addresses and paths monospaced.
+
     private func header(_ facts: RequestFacts) -> some View {
-        let canClose = core.state == .running && facts.activeID != nil
-        return HStack(alignment: .center, spacing: 12) {
-            Image(nsImage: AppNames.icon(row.process)).resizable().interpolation(.high).frame(width: 32, height: 32)
-            VStack(alignment: .leading, spacing: 3) {
-                let parts = RequestFacts.split(row.target)
-                (Text(parts.host).foregroundStyle(DS.ink) + Text(parts.port.map { ":\($0)" } ?? "").foregroundStyle(DS.ink3))
-                    .font(DS.heading).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                HStack(spacing: 6) {
-                    Text(verbatim: facts.applicationName).lineLimit(1)
-                    Text(verbatim: "·"); Text(verbatim: exchange?.method ?? row.protocolTag)
-                    Text(verbatim: "·"); Text(verbatim: row.time).monospacedDigit()
-                }.font(DS.caption).foregroundStyle(DS.ink2)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(nsImage: AppNames.icon(row.process)).resizable().interpolation(.high).frame(width: 30, height: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    let parts = RequestFacts.split(row.target)
+                    (Text(parts.host).foregroundStyle(DS.ink) + Text(parts.port.map { ":\($0)" } ?? "").foregroundStyle(DS.ink3))
+                        .font(DS.heading).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    HStack(spacing: 6) {
+                        Text(verbatim: facts.applicationName).lineLimit(1)
+                        dot; Text(verbatim: exchange?.method ?? row.protocolTag)
+                        if let status = exchange?.status { dot; Text(verbatim: "\(status)").foregroundStyle(status >= 400 ? DS.fail : DS.ink2) }
+                        dot; Text(verbatim: row.time).monospacedDigit()
+                        dot; Text(verbatim: DashboardRequest.durationText(row.duration())).monospacedDigit()
+                    }.font(DS.caption).foregroundStyle(DS.ink2)
+                }
+                Spacer(minLength: 8)
+                status
             }
-            Spacer(minLength: 8)
+            routeStrip
+            actions(facts)
+        }
+        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
+    }
+
+    private var dot: some View { Text(verbatim: "·").foregroundStyle(DS.ink3) }
+
+    /// How it was routed, read left to right: the rule, each policy group, the outbound.
+    private var routeStrip: some View {
+        // Each hop once, however the policy text already names the outbound.
+        let chain = (row.policy.components(separatedBy: "→") + [row.outbound])
+            .map { subscriptionNodeLabel($0.trimmingCharacters(in: .whitespaces)) }.filter { !$0.isEmpty }
+            .reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }
+        return HStack(spacing: 8) {
+            RuleCell(type: row.ruleType, value: row.ruleValue).fixedSize()
+            ForEach(chain.indices, id: \.self) { i in
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.ink3)
+                Text(chain[i]).foregroundStyle(i == chain.count - 1 ? (row.outbound == "REJECT" ? DS.fail : DS.ink) : DS.ink2)
+                    .fontWeight(i == chain.count - 1 ? .medium : .regular)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(DS.small)
+        .padding(.horizontal, 10).frame(height: 30)
+        .background(DS.well, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .help(row.rule)
+    }
+
+    /// Everything one can do with the request, in one row.
+    private func actions(_ facts: RequestFacts) -> some View {
+        let canClose = core.state == .running && facts.activeID != nil
+        let rules = RequestMenu.ruleEntries(for: facts, policies: core.requestRulePolicies, enabled: core.canChangeProfile)
+        return HStack(spacing: 8) {
             Menu { RequestMenuItems(entries: RequestMenu.copyEntries(for: facts)) { core.perform($0) } } label: { Label("复制", systemImage: "doc.on.doc") }
-                .menuStyle(.button).fixedSize()
-            let rules = RequestMenu.ruleEntries(for: facts, policies: core.requestRulePolicies, enabled: core.canChangeProfile)
+                .fixedSize()
             if !rules.isEmpty {
                 Menu { RequestMenuItems(entries: rules) { core.perform($0) } } label: { Label("新建规则", systemImage: "plus.rectangle.on.rectangle") }
-                    .menuStyle(.button).fixedSize()
+                    .fixedSize().help(L("用这个请求的域名、IP、端口或应用新建一条规则，放在规则列表最前面"))
+            }
+            if let filter {
+                Menu {
+                    Button("只看此主机的请求") { filter(.filterHost(facts.host)) }
+                    Button("只看此应用的请求") { filter(.filterApplication(facts.application)) }
+                } label: { Label("筛选", systemImage: "line.3.horizontal.decrease") }.fixedSize()
+            }
+            if let exchange, exchange.canReplay {
+                Button { copyText(exchange.curlCommand) } label: { Label("复制 cURL", systemImage: "terminal") }.fixedSize()
+                Button { Task { replayNote = await core.replay(exchange) } } label: { Label("重放", systemImage: "arrow.clockwise") }.fixedSize()
+                    .help(L("用同样的方法、头和正文再发一次这个请求"))
+            }
+            if let path = row.processPath {
+                Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) } label: { Label("在访达中显示", systemImage: "folder") }
+                    .fixedSize().help(path)
             }
             if let id = facts.activeID {
-                Button("断开", role: .destructive) { core.closeConnection(id) }.disabled(!canClose)
+                Button(role: .destructive) { core.closeConnection(id) } label: { Label("断开", systemImage: "xmark.circle") }.disabled(!canClose).fixedSize()
             }
-            status
+            if let replayNote { Text(replayNote).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1) }
+            Spacer(minLength: 0)
         }
-        .controlSize(.small)
-        .padding(.horizontal, 14).padding(.vertical, 12)
+        .labelStyle(.titleAndIcon).controlSize(.small).glassButton()
     }
 
     private var status: some View {
@@ -318,22 +380,37 @@ struct DashboardDetailPanel: View {
 
     // MARK: General
 
+    /// Two even columns (where the request went and how; who sent it and how much), one
+    /// column when narrow.
     private func general(_ facts: RequestFacts) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
+        let left = VStack(alignment: .leading, spacing: 14) {
+            group("连接") {
+                field("目标") { Text(row.target).font(DS.code) }
+                field("远端") { Text(remoteText).font(row.remote == nil ? DS.small : DS.code) }
+                field("地区") { Text(regionText + (row.asn.map { " · AS\($0)" } ?? "")) }
+                field("协议") { Text(row.network.uppercased()) }
+                if let url = row.url ?? exchange.map({ _ in row.displayURL }) { field("URL") { URLText(text: url).lineLimit(3) } }
+            }
             group("路由") {
                 field("规则") { RuleCell(type: row.ruleType, value: row.ruleValue) }
+                field("策略") { Text(subscriptionNodeLabel(row.policy.components(separatedBy: " → ").first ?? row.policy)) }
                 field("出站") { OutboundText(name: row.outbound) }
-                field("策略链") { Text(row.policy) }
-                field("远端") { Text(remoteText) }
-                field("地区") { Text(regionText + (row.asn.map { " · AS\($0)" } ?? "")) }
-            }
-            if row.httpID != nil {
-                group("HTTP") {
-                    field("方法") { Text(exchange?.method ?? "…") }
-                    field("状态码") { httpStatus }
-                    field("耗时") { Text(exchange?.durationMs.map { "\($0) ms" } ?? "—").monospacedDigit() }
-                    field("URL") { URLText(text: row.displayURL).lineLimit(3) }
+                if row.httpID != nil {
+                    field("HTTP") { HStack(spacing: 6) { Text(exchange?.method ?? "…"); httpStatus; Text(exchange?.durationMs.map { "\($0) ms" } ?? "").foregroundStyle(DS.ink2) } }
                 }
+            }
+        }
+        let right = VStack(alignment: .leading, spacing: 14) {
+            group("来源") {
+                field("应用") {
+                    HStack(spacing: 6) {
+                        Image(nsImage: AppNames.icon(row.process)).resizable().frame(width: 16, height: 16)
+                        Text(verbatim: facts.applicationName)
+                    }
+                }
+                field("进程") { Text((row.process?.split(separator: "/").last.map(String.init) ?? "—") + (row.pid.map { "  ·  PID \($0)" } ?? "")).monospacedDigit() }
+                if let path = row.processPath { field("路径") { Text(path).font(DS.code).foregroundStyle(DS.ink2) } }
+                field("本机") { Text(row.source).font(DS.code) }
             }
             group("流量") {
                 field("上传") { Text(formatBytes(Double(row.up))).monospacedDigit() }
@@ -342,16 +419,22 @@ struct DashboardDetailPanel: View {
                 if row.open && active {
                     field("当前") { Text("↑ \(formatBytes(Double(row.rateUp)))/s   ↓ \(formatBytes(Double(row.rateDown)))/s").monospacedDigit() }
                 }
+                field("开始") { Text(startText).monospacedDigit() }
                 field("时长") { Text(DashboardRequest.durationText(row.duration())).monospacedDigit() }
             }
-            group("来源") {
-                field("应用") { Text(verbatim: facts.applicationName) }
-                field("进程") { Text(row.pid.map { "PID \($0)" } ?? "—").monospacedDigit() }
-                if let path = row.processPath { field("路径") { Text(path).font(DS.code).foregroundStyle(DS.ink2) } }
-                field("本机") { Text(row.source).font(DS.code) }
-                field("开始") { Text(startText).monospacedDigit() }
+        }
+        return Group {
+            if generalWidth >= 640 {
+                HStack(alignment: .top, spacing: 14) {
+                    left.frame(maxWidth: .infinity, alignment: .topLeading)
+                    right.frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 14) { left; right }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { generalWidth = $0 }
     }
 
     private var peakText: String {
@@ -382,9 +465,9 @@ struct DashboardDetailPanel: View {
     /// A label in a fixed column and its value beside it, wrapping under its own start.
     private func field<Value: View>(_ label: String, @ViewBuilder value: () -> Value) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(L(label)).font(DS.small).foregroundStyle(DS.ink3).frame(width: 44, alignment: .leading)
+            Text(L(label)).font(DS.small).foregroundStyle(DS.ink3).frame(width: 40, alignment: .leading)
             value().font(DS.small).foregroundStyle(DS.ink).textSelection(.enabled)
-                .lineLimit(2).truncationMode(.middle)
+                .lineLimit(3).truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 5)

@@ -6,8 +6,8 @@ final class AppRulesTests: XCTestCase {
         let json = #"{"id":1,"time_ms":1763000000000,"network":"https","target":"imap.example:443","policy":"Proxy","rule":"FINAL","outbound":"HK","process":"Mail","process_path":"/System/Applications/Mail.app/Contents/MacOS/Mail","src":"127.0.0.1:5","up":1,"down":2}"#
         let facts = RequestFacts(try JSONDecoder().decode(Connection.self, from: Data(json.utf8)))
         let entries = RequestMenu.ruleEntries(for: facts, policies: ["Proxy"], enabled: true)
-        guard case .submenu(let title, let items)? = entries.last else { return XCTFail("no app rule") }
-        XCTAssertTrue(title.hasPrefix("新建规则：应用"))
+        guard let app = entries.first(where: { if case .submenu(let title, _) = $0 { title.hasPrefix("应用") } else { false } }),
+              case .submenu(_, let items) = app else { return XCTFail("no app rule") }
         XCTAssertTrue(items.contains(.action("直接连接", enabled: true, .addRule(type: "PROCESS-BUNDLE", value: "com.apple.mail", policy: "DIRECT"))),
                       "the whole app, helpers included, by its bundle")
     }

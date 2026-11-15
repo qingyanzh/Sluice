@@ -100,6 +100,38 @@ enum AppNames {
         return found
     }
 
+    /// The app whose icon stands for a system service (its own is the blank executable icon).
+    static let serviceIcons: [String: String] = [
+        "com.apple.geod": "com.apple.Maps", "timed": "com.apple.clock", "parsecd": "com.apple.Spotlight",
+        "trustd": "com.apple.Passwords", "ocspd": "com.apple.Passwords", "secd": "com.apple.Passwords",
+        "AddressBookSourceSync": "com.apple.AddressBook", "contactsd": "com.apple.AddressBook",
+        "amsaccountsd": "com.apple.AppStore", "amsengagementd": "com.apple.AppStore", "amsondevicestoraged": "com.apple.AppStore",
+        "storedownloadd": "com.apple.AppStore", "commerce": "com.apple.AppStore", "appstoreagent": "com.apple.AppStore",
+        "cloudd": "com.apple.finder", "bird": "com.apple.finder", "fileproviderd": "com.apple.finder",
+        "mDNSResponder": "com.apple.systempreferences", "apsd": "com.apple.systempreferences",
+        "nsurlsessiond": "com.apple.systempreferences", "syspolicyd": "com.apple.systempreferences",
+        "softwareupdated": "com.apple.systempreferences", "mobileassetd": "com.apple.systempreferences",
+        "akd": "com.apple.systempreferences", "com.apple.WebKit.Networking": "com.apple.Safari",
+        "IMDPersistenceAgent": "com.apple.MobileSMS", "imagent": "com.apple.MobileSMS", "identityservicesd": "com.apple.MobileSMS",
+        "assistantd": "com.apple.siri.launcher", "suggestd": "com.apple.Spotlight", "photoanalysisd": "com.apple.Photos",
+        "cloudphotod": "com.apple.Photos", "mediaanalysisd": "com.apple.Photos", "remindd": "com.apple.reminders",
+        "calaccessd": "com.apple.iCal", "weatherd": "com.apple.weather", "newsd": "com.apple.news", "itunescloudd": "com.apple.Music",
+    ]
+
+    /// A program outside any app gets a real icon: a known service its app's, the rest of
+    /// the system System Settings', and command-line tools Terminal's.
+    static func standInIcon(process: String, path: String) -> NSImage? {
+        let name = process.components(separatedBy: scriptSeparator).first ?? process
+        let app: String
+        if let known = serviceIcons[name] ?? serviceIcons[path.split(separator: "/").last.map(String.init) ?? ""] { app = known }
+        else if process.contains(scriptSeparator) || interpreters.contains(name.lowercased()) { app = "com.apple.Terminal" }
+        else if ["/System/", "/usr/libexec/", "/usr/sbin/", "/sbin/", "/Library/Apple/"].contains(where: path.hasPrefix) { app = "com.apple.systempreferences" }
+        else { app = "com.apple.Terminal" }   // /usr/bin, Homebrew, developer tools, a home folder
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app)
+                ?? (app == "com.apple.Spotlight" ? URL(fileURLWithPath: "/System/Library/CoreServices/Spotlight.app") : nil) else { return nil }
+        return NSWorkspace.shared.icon(forFile: url.path)
+    }
+
     /// Programs whose own bundle has no icon take their maker's: Claude Code (a `claude.app`
     /// with none) shows Claude's, Sluice's own extensions show Sluice's.
     private static func borrowedIcon(for path: String, app: URL) -> NSImage? {
@@ -128,7 +160,9 @@ enum AppNames {
             // The outermost app bundle on the path, or the executable itself for tools.
             let url = URL(fileURLWithPath: path)
             let app = containingApplicationURL(url)
-            icon = borrowedIcon(for: path, app: app) ?? NSWorkspace.shared.icon(forFile: app.pathExtension == "app" ? app.path : path)
+            icon = borrowedIcon(for: path, app: app) ?? (app.pathExtension == "app"
+                ? NSWorkspace.shared.icon(forFile: app.path)
+                : standInIcon(process: key, path: path) ?? NSWorkspace.shared.icon(forFile: path))
         } else {
             icon = process.flatMap { application(for: $0)?.icon }
                 ?? NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)!

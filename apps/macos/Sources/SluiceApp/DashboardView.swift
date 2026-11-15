@@ -71,10 +71,17 @@ struct DashboardView: View {
     }
 }
 
-private struct DashboardRequestsView: View {
+/// Requests as a table with an app/host sidebar and a detail panel: the panel window's
+/// 最近请求 and 活动连接, and the main window's 请求 page (`mode` set: it then switches
+/// between recent and open requests itself, and its header is the page's).
+struct DashboardRequestsView: View {
     enum Grouping: String, CaseIterable { case application, host }
     @EnvironmentObject private var core: Core
     let active: Bool
+    var mode: Binding<Bool>? = nil
+    @State private var kind = RequestsView.OutboundKind.all
+    /// Each window watches open connections under its own name, so closing one keeps the other live.
+    private var observer: String { mode == nil ? "dashboard" : "requests" }
     @State private var grouping = Grouping.application
     @State private var selectedGroup: String?
     @State private var selection: DashboardRequest.ID?
@@ -95,32 +102,25 @@ private struct DashboardRequestsView: View {
     var body: some View { LiveScope(core.live) { liveBody } }
     @ViewBuilder private var liveBody: some View {
         let source = source
-        let matching = source.filter { $0.matches(query.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let matching = source.filter { kind.admits($0.outbound) && $0.matches(query.trimmingCharacters(in: .whitespacesAndNewlines)) }
         let groups = Dictionary(grouping: matching, by: groupKey)
         let rows = matching.filter { selectedGroup == nil || groupKey($0) == selectedGroup }.sorted(using: sortOrder)
         VStack(spacing: 0) {
-            PaneHeader(title: active ? "活动连接" : "最近请求", subtitle: "\(rows.count) 个请求", compact: true) {
-                SearchField(prompt: "应用、目标或策略", text: $query, width: 210)
-                Button {
-                    if !paused { frozen = source }
-                    paused.toggle()
-                } label: { Label(paused ? "继续更新" : "暂停更新", systemImage: paused ? "play.fill" : "pause") }
-                    .adaptiveAction(paused ? "继续更新" : "暂停更新", help: "仅暂停列表更新，网络流量继续运行")
-                if !active {
-                    Button { core.clearConnections(); frozen = []; selection = nil } label: { Label("清除请求", systemImage: "trash") }
-                        .adaptiveAction("清除请求", help: "清除最近请求记录，网络流量不受影响").disabled(source.isEmpty)
+            let subtitle = rows.count == source.count ? "\(rows.count) 个\(active ? "连接" : "请求")" : "显示 \(rows.count) / \(source.count) 个"
+            if let mode {
+                PaneHeader(title: "请求", subtitle: subtitle) {
+                    GlassSegmented(options: [(false, "最近", nil), (true, "活动", nil)], selection: mode).frame(width: 130)
+                    SearchField(prompt: "应用、目标或策略", text: $query, width: 220)
+                } trailing: { actions(source: source) }
+            } else {
+                PaneHeader(title: active ? "活动连接" : "最近请求", subtitle: subtitle, compact: true) {
+                    EmptyView()
+                } trailing: {
+                    SearchField(prompt: "应用、目标或策略", text: $query, width: 210)
+                    actions(source: source)
                 }
-                Button { mitmShown.toggle() } label: { Label(core.mitmSettings.active ? "MITM 已开启" : "MITM", systemImage: core.mitmSettings.active ? "lock.open.fill" : "lock.open") }
-                    .adaptiveAction("MITM", help: "HTTPS 解密与 HTTP 抓包的设置")
-                    .popover(isPresented: $mitmShown, arrowEdge: .bottom) {
-                        MitmPopover(suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environmentObject(core)
-                    }
-                Button { core.reload() } label: { Label("重载配置", systemImage: "arrow.triangle.2.circlepath") }
-                    .adaptiveAction("重载配置", help: "重新读取配置并应用到正在运行的内核").disabled(core.state != .running || core.reloading)
-                Button { showDetails.toggle() } label: { Label(showDetails ? "隐藏详情" : "显示详情", systemImage: "rectangle.bottomhalf.inset.filled") }
-                    .adaptiveAction(showDetails ? "隐藏详情" : "显示详情", help: "显示或隐藏选中请求的详情面板")
+                Divider()
             }
-            Divider()
             GeometryReader { geometry in
                 HStack(spacing: DS.gap) {
                     ResizablePane(key: "dashboard.applications", defaultWidth: 200,
@@ -144,20 +144,49 @@ private struct DashboardRequestsView: View {
             .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 12)
         }
         .onAppear {
-            if active { core.observeActiveConnections(true, source: "dashboard") }
+            if active { core.observeActiveConnections(true, source: observer) }
             applyFocus(core.dashboardFocus)
         }
         .onChange(of: core.dashboardFocus) { _, focus in applyFocus(focus) }
-        .onDisappear { core.observeActiveConnections(false, source: "dashboard") }
+        .onDisappear { core.observeActiveConnections(false, source: observer) }
         .onChange(of: grouping) { selectedGroup = nil; selection = nil }
         .onChange(of: rows.map(\.id)) {
             if let selection, !rows.contains(where: { $0.id == selection }) { self.selection = nil }
         }
     }
+    /// Which outcomes to show: everything, proxied, direct or refused.
+    private var kindPicker: some View {
+        GlassSegmented(options: [(RequestsView.OutboundKind.all, "全部", nil), (.proxy, "代理", nil), (.direct, "直连", nil), (.reject, "拒绝", nil)],
+                       selection: $kind)
+    }
+
+    @ViewBuilder private func actions(source: [DashboardRequest]) -> some View {
+                Button {
+                    if !paused { frozen = source }
+                    paused.toggle()
+                } label: { Label(paused ? "继续更新" : "暂停更新", systemImage: paused ? "play.fill" : "pause") }
+                    .adaptiveAction(paused ? "继续更新" : "暂停更新", help: "仅暂停列表更新，网络流量继续运行")
+                if !active {
+                    Button { core.clearConnections(); frozen = []; selection = nil } label: { Label("清除请求", systemImage: "trash") }
+                        .adaptiveAction("清除请求", help: "清除最近请求记录，网络流量不受影响").disabled(source.isEmpty)
+                }
+                Button { mitmShown.toggle() } label: { Label(core.mitmSettings.active ? "MITM 已开启" : "MITM", systemImage: core.mitmSettings.active ? "lock.open.fill" : "lock.open") }
+                    .adaptiveAction("MITM", help: "HTTPS 解密与 HTTP 抓包的设置")
+                    .popover(isPresented: $mitmShown, arrowEdge: .bottom) {
+                        MitmPopover(suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environmentObject(core)
+                    }
+                Button { core.reload() } label: { Label("重载配置", systemImage: "arrow.triangle.2.circlepath") }
+                    .adaptiveAction("重载配置", help: "重新读取配置并应用到正在运行的内核").disabled(core.state != .running || core.reloading)
+                Button { showDetails.toggle() } label: { Label(showDetails ? "隐藏详情" : "显示详情", systemImage: "rectangle.bottomhalf.inset.filled") }
+                    .adaptiveAction(showDetails ? "隐藏详情" : "显示详情", help: "显示或隐藏选中请求的详情面板")
+    }
+
     private func applicationSidebar(groups: [String: [DashboardRequest]], total: Int) -> some View {
         VStack(spacing: 8) {
             GlassSegmented(options: [(Grouping.application, "按应用", nil), (.host, "按主机", nil)], selection: $grouping)
                 .padding(.horizontal, 4).padding(.top, 8)
+            // What happened to them: all, proxied, direct, refused.
+            kindPicker.padding(.horizontal, 4)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     filterRow("全部请求", process: nil, count: total, selected: selectedGroup == nil) { selectedGroup = nil }

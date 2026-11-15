@@ -36,19 +36,38 @@ final class RequestActionsTests: XCTestCase {
         XCTAssertTrue(copies.contains(.action("主机名", enabled: true, .copy("api.example.com"))))
         XCTAssertTrue(copies.contains(.action("进程路径", enabled: true, .copy("/Applications/Safari.app/Contents/MacOS/Safari"))))
         XCTAssertTrue(entries.contains(.action("只看此主机的请求", enabled: true, .filterHost("api.example.com"))))
-        let rules = entries.compactMap { entry -> (String, [RequestMenuEntry])? in
-            if case .submenu(let title, let children) = entry, title.hasPrefix("新建规则") { return (title, children) }
+        guard let ruleMenu = entries.first(where: { if case .submenu("新建规则", _) = $0 { true } else { false } }),
+              case .submenu(_, let children) = ruleMenu else { return XCTFail("one 新建规则 submenu") }
+        let rules = children.compactMap { entry -> (String, [RequestMenuEntry])? in
+            if case .submenu(let title, let items) = entry { return (title, items) }
             return nil
         }
-        XCTAssertEqual(rules.map(\.0), ["新建规则：example.com 及子域名", "新建规则：仅 api.example.com", "新建规则：应用 Safari"])
+        XCTAssertEqual(rules.map(\.0), ["域名 example.com 及子域名", "仅主机 api.example.com", "包含关键词 example", "应用 Safari", "仅 Safari 访问 api.example.com"])
         XCTAssertTrue(rules[0].1.contains(.action("直接连接", enabled: true, .addRule(type: "DOMAIN-SUFFIX", value: "example.com", policy: "DIRECT"))))
-        XCTAssertTrue(rules[2].1.contains(.action("拒绝", enabled: true, .addRule(type: "PROCESS-NAME", value: "Safari", policy: "REJECT"))))
+        XCTAssertTrue(rules[3].1.contains(.action("拒绝", enabled: true, .addRule(type: "PROCESS-NAME", value: "Safari", policy: "REJECT"))))
+        XCTAssertTrue(rules[4].1.contains(.action("直接连接", enabled: true, .addRule(type: "AND", value: "((PROCESS-NAME,Safari),(DOMAIN,api.example.com))", policy: "DIRECT"))))
         XCTAssertFalse(entries.contains { if case .action("断开连接", _, _) = $0 { true } else { false } }, "a finished request cannot be closed")
 
         var open = facts; open.activeID = 42
         XCTAssertEqual(RequestMenu.entries(for: open, policies: [], canEditRules: false, canClose: false).last, .action("断开连接", enabled: false, .close(42)))
-        let address = try recent("1.2.3.4:443", process: nil)
-        XCTAssertTrue(RequestMenu.ruleEntries(for: address, policies: ["Proxy"], enabled: true).isEmpty, "an address without a process has no rule to offer")
+        // An address: the address, its /24, and an uncommon port.
+        let address = try recent("203.0.115.55:22", process: nil)
+        let byAddress = RequestMenu.ruleEntries(for: address, policies: ["Proxy"], enabled: true).compactMap { entry -> String? in
+            if case .submenu(let title, _) = entry { return title } else { return nil }
+        }
+        XCTAssertEqual(byAddress, ["IP 203.0.115.55", "IP 段 203.0.115.0/24", "端口 22"])
+        XCTAssertEqual(RequestMenu.network24("10.1.2.3"), "10.1.2.0/24")
+    }
+
+    func testAddressPortAndCombinedRulesAreWritten() throws {
+        let config = "[Proxy Group]\nProxy = select, DIRECT\n[Rule]\nFINAL,DIRECT\n"
+        let ip = try RequestRules.adding(type: "IP-CIDR", value: "203.0.115.55/32", policy: "Proxy", to: config)
+        XCTAssertEqual(StructuredConfig(ip).rules.first?.value.serialised, "IP-CIDR,203.0.115.55/32,Proxy,no-resolve")
+        let port = try RequestRules.adding(type: "DEST-PORT", value: "22", policy: "DIRECT", to: config)
+        XCTAssertEqual(StructuredConfig(port).rules.first?.value.serialised, "DEST-PORT,22,DIRECT")
+        let both = try RequestRules.adding(type: "AND", value: "((PROCESS-NAME,ssh),(IP-CIDR,203.0.115.55/32))", policy: "Proxy", to: config)
+        XCTAssertEqual(StructuredConfig(both).rules.first?.value.serialised, "AND,((PROCESS-NAME,ssh),(IP-CIDR,203.0.115.55/32)),Proxy")
+        XCTAssertThrowsError(try RequestRules.adding(type: "DOMAIN", value: "a,b", policy: "Proxy", to: config), "commas only inside an AND")
     }
 
     func testNewRuleGoesFirstAndAnExistingConditionIsRetargetedInsteadOfDuplicated() throws {
@@ -60,7 +79,7 @@ final class RequestActionsTests: XCTestCase {
         let retargeted = try RequestRules.adding(type: "DOMAIN-SUFFIX", value: "OLD.example", policy: "REJECT", to: config)
         XCTAssertEqual(StructuredConfig(retargeted).rules.map(\.value.serialised), ["DOMAIN-SUFFIX,old.example,REJECT", "FINAL,DIRECT"])
         XCTAssertThrowsError(try RequestRules.adding(type: "DOMAIN-SUFFIX", value: "old.example", policy: "Proxy", to: config))
-        XCTAssertThrowsError(try RequestRules.adding(type: "IP-CIDR", value: "1.2.3.4/32", policy: "Proxy", to: config))
+        XCTAssertThrowsError(try RequestRules.adding(type: "GEOIP", value: "CN", policy: "Proxy", to: config), "not a condition a request offers")
         XCTAssertThrowsError(try RequestRules.adding(type: "DOMAIN", value: "a,b", policy: "Proxy", to: config))
     }
 

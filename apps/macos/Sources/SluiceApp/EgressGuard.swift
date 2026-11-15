@@ -1229,7 +1229,10 @@ enum AppLookup {
         lock.lock()
         if let hit = icons[path] { lock.unlock(); return hit }
         lock.unlock()
-        let icon = NSWorkspace.shared.icon(forFile: path)
+        // A program outside any app shows its stand-in (Terminal, System Settings…), not the blank executable.
+        let outside = !path.split(separator: "/").contains { $0.hasSuffix(".app") }
+        let icon = (outside ? AppNames.standInIcon(process: (path as NSString).lastPathComponent, path: path) : nil)
+            ?? NSWorkspace.shared.icon(forFile: path)
         lock.lock()
         if icons.count > 256 { icons.removeAll() }
         icons[path] = icon
