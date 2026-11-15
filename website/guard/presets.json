@@ -20,7 +20,8 @@
         "com.openai.codex",
         "com.openai.atlas",
         "com.openai.codex.cli",
-        "com.openai.sky.cuaservice"
+        "com.openai.sky.cuaservice",
+        "npm:@openai/codex"
       ],
       "companions": [
         "browser-intake-datadoghq.com",
@@ -47,7 +48,8 @@
       ],
       "apps": [
         "com.anthropic.claudefordesktop",
-        "com.anthropic.claude-code"
+        "com.anthropic.claude-code",
+        "npm:@anthropic-ai/claude-code"
       ],
       "companions": [
         "datadoghq.com",
@@ -79,7 +81,8 @@
         "cloudcode-pa.googleapis.com"
       ],
       "apps": [
-        "com.google.geminimacos"
+        "com.google.geminimacos",
+        "npm:@google/gemini-cli"
       ],
       "companions": [
         "oauth2.googleapis.com",

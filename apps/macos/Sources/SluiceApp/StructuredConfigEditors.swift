@@ -154,7 +154,7 @@ struct StructuredConfigEditors: View {
                         .toggleStyle(.checkbox).labelsHidden().frame(width: 20).help("全选 / 取消全选")
                     ForEach(headers.indices, id: \.self) { column in
                         Text(headers[column]).font(DS.caption).foregroundStyle(DS.ink2)
-                            .frame(width: width * shares[column], alignment: .leading)
+                            .frame(width: (width * shares[column]).rounded(), alignment: .leading)
                             .overlay(alignment: .trailing) {
                                 if column < headers.count - 1 {
                                     ColumnResizeHandle { delta in
@@ -183,13 +183,13 @@ struct StructuredConfigEditors: View {
                                     if column == 0 {
                                         Text(row.cells[column]).font(section == "Rule" ? DS.code : DS.smallStrong)
                                             .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle)
-                                            .frame(width: width * shares[column], alignment: .leading)
+                                            .frame(width: (width * shares[column]).rounded(), alignment: .leading)
                                             .help(row.cells[column])
                                     } else {
                                         Text(row.cells[column]).font(DS.small)
                                             .lineLimit(3).truncationMode(.tail)
                                             .fixedSize(horizontal: false, vertical: true)
-                                            .frame(width: width * shares[column], alignment: .leading)
+                                            .frame(width: (width * shares[column]).rounded(), alignment: .leading)
                                             .help(row.cells[column])
                                     }
                                 }

@@ -2301,7 +2301,6 @@
 "会拦截其他代理软件的流量，退出后重开增强模式" = "Blocks other proxy apps' traffic; quit them and turn enhanced mode on again";
 "本机公网 IP，出口与之相同即为泄漏" = "This Mac's public IP; an exit equal to it is a leak";
 "浏览器改用系统 DNS，确保识别受守护域名" = "Browsers use the system DNS, so guarded names are recognized";
-"移除后按普通规则转发，可能直连" = "Its traffic then follows the normal rules and may go direct";
 "返回访问者 IP 的 https 地址，留空使用 ipify" = "An https address that returns the caller's IP; empty uses ipify";
 "实测所选节点的出口 IP" = "Measure the exit IPs of chosen nodes";
 "邮件中的图片与链接也可能暴露真实 IP" = "Images and links in mail can reveal the real IP too";
@@ -2421,3 +2420,18 @@
 "与服务器共享守护发现" = "Share Guard Findings";
 "发现的服务应用和新地址提交给服务器，所有设备同步最新清单；不含账号和其他请求" = "Found service apps and new hosts go to the server so every Mac shares the latest list; no account or other requests";
 "新增 %lld 个地址段" = "%lld address ranges added";
+"按出口 IP 校验节点，防止真实 IP 暴露" = "Checks each node's exit IP so your real IP never shows";
+"Sluice 未运行或被绕过时仍拦截（需增强模式）" = "Still blocks when Sluice is off or bypassed (needs enhanced mode)";
+"Sluice 停止或崩溃时阻断直连" = "Blocks direct connections if Sluice stops or crashes";
+"强制使用系统 DNS，确保域名可识别" = "Forces the system DNS so names can be recognised";
+"受守护域名在本地解析，不经上游 DNS" = "Guarded names resolve locally, not upstream";
+"匿名提交新发现的应用与地址，各设备同步清单" = "Anonymously shares newly found apps and hosts; every Mac syncs the list";
+"出口须在以下 IP 或网段内" = "The exit must be within these IPs or ranges";
+"出口不符的节点跳过；全部不符则拦截" = "Nodes with a wrong exit are skipped; if none match, traffic is blocked";
+"应用（含辅助进程）与域名（含子域名）" = "Apps (with helpers) and domains (with subdomains)";
+"返回调用方 IP 的 https 地址；留空用 ipify" = "An https URL returning the caller's IP; empty uses ipify";
+"仅守护发往这些端口的连接；留空为全部" = "Only connections to these ports; empty for all";
+"移除后按普通规则转发，可能直连" = "Its traffic then follows the rules and may go direct";
+"默认拦截 UDP，应用回落到 TCP" = "UDP is blocked by default; apps fall back to TCP";
+"共享守护发现" = "Share Guard Findings";
+"%@（系统服务）" = "%@ (system service)";

@@ -2,7 +2,57 @@
 
 > 本文档写给执行部署的人或 AI 助手（例如 ChatGPT）。请**逐步执行、每步核对输出**，遇到与预期不符的情况就停下来报告，不要猜测或跳过。
 
-## 当前要做的：增量升级到 `6cf484d`
+## 当前要做的：增量升级到出口守护共享清单版本
+
+适用于线上已经运行授权与付费版本（`/api/v1/license/public-key` 能正常返回）的服务器。**不需要重新生成任何密钥，也不需要新增环境变量**；按本节操作即可，第 0–9 节是首次上线授权版本时的完整流程，供参考和回滚使用。
+
+本次服务器端的变化：
+
+- 账户服务新增出口守护共享清单（`server/src/guard.rs`）。数据库在启动时**自动迁移**（第 10 号迁移，新增 `guard_items`、`guard_reports`、`guard_revision` 三张表，不改动已有的表和数据）。
+- 账户服务每次启动时，把网站目录里的 `guard/presets.json` 合并进清单：Docker 部署读 `/srv/website/guard/presets.json`，systemd 部署读 `/srv/sluice/website/guard/presets.json`，都会自动找到；也可以用可选变量 `GUARD_SEED` 指定其他路径。
+- 新接口：`GET /api/v1/guard/presets`（清单，带 `ETag`，未变化时返回 304）、`POST /api/v1/guard/reports`（设备提交发现）、`GET` / `POST /api/v1/admin/guard`（管理员查看、加入或废弃条目）。
+- 网关：转发 `If-None-Match` 请求头，以及 `ETag`、`Cache-Control` 响应头。
+- systemd 单元 `deploy/systemd/sluice-account.service` 增加了一行 `GUARD_SEED`。服务器上的单元不更新也能正常工作（会自动找到上述路径），可以不改。
+- 仍然部署静态文件 `website/guard/presets.json`：旧版应用和服务器暂时不可用时，应用都读这个文件。
+
+步骤（命令细节与第 2–7 节相同，按服务器实际的部署方式 A 或 B 执行）：
+
+1. 按第 2 节确认部署方式和 `$REPO`。记下当前运行的提交，回滚时要用：
+
+   ```bash
+   cd $REPO && git log --oneline -1
+   ```
+
+2. 按第 3 节**备份数据库**，文件名用 `backup-pre-guard-$(date +%F).db`，确认大小大于 0。
+3. 拉取代码：`cd $REPO && git status --short`（有未提交改动先报告），然后 `git pull --ff-only origin main`。`git log --oneline -5` 里应能看到 `a37670c`（共享清单）和它之后说明以 `Never serve an empty guard list` 开头的提交；只有前者时不要部署，先报告。
+4. **不要修改** `.env` / `sluice.env`，本次没有必须新增的变量。
+5. 按第 6 节重新构建并重启：
+   - Compose：`docker compose -f deploy/compose.yaml up -d --build`。网站目录会随镜像一起更新。
+   - systemd：重新 `cargo build --release`、安装两个二进制，`rsync` 整个 `website/` 目录到 `SITE_DIR`（通常是 `/srv/sluice/website/`），再重启 `sluice-account` 和 `sluice-gateway`。**先同步网站目录再重启账户服务**，账户服务启动时才能读到最新的 `guard/presets.json`。
+6. 查看账户服务日志（Compose：`docker compose -f deploy/compose.yaml logs --tail=80 account`；systemd：`sudo journalctl -u sluice-account -n 80 --no-pager`）：
+   - 应有一行 `guard presets: merged N entries from …`，N 大于 0（第一次部署时是几百条，之后重启通常为 0）。
+   - **不应**出现 `no guard preset seed found`、`could not read`，也不应有迁移错误。如果出现，停下来报告，并检查网站目录里是否有 `guard/presets.json`、账户服务能否读取它。
+7. 验证：
+
+   ```bash
+   curl -fsS https://sluice.top/api/v1/health                                  # {"ok":true}
+   curl -fsS https://sluice.top/api/v1/license/public-key                      # key 与升级前相同
+   curl -fsS https://sluice.top/api/v1/guard/presets | head -c 300; echo       # 以 {"presets":{… 开头，含 "revision" 和 "chatgpt"
+   E=$(curl -fsS -D - -o /dev/null https://sluice.top/api/v1/guard/presets | awk -F': ' 'tolower($1)=="etag"{print $2}' | tr -d '\r'); echo "$E"   # 形如 "g1"（网关不接受 HEAD 请求，所以不用 curl -I）
+   curl -s -o /dev/null -w '%{http_code}\n' -H "If-None-Match: $E" https://sluice.top/api/v1/guard/presets   # 304
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://sluice.top/api/v1/guard/reports -H 'content-type: application/json' -d '{"device":"x","items":[]}'   # 400（安装编号太短，不写入数据）
+   curl -s -o /dev/null -w '%{http_code}\n' https://sluice.top/api/v1/admin/guard   # 401（未登录）
+   curl -fsSI https://sluice.top/guard/presets.json | head -1                  # 200（静态备用清单）
+   ```
+
+   第三条如果返回 503，说明清单是空的（账户服务没读到 `presets.json`），回到第 6 步检查。这时应用会自动改读静态清单，不会清空设备上的守护。
+   不要用真实的设备编号和应用测试 `POST /api/v1/guard/reports`：符合厂商前缀的应用会立即发布给所有设备。
+8. 由所有者在一台装有新版 Sluice 的 Mac 上确认：出口守护页“保护选项”里有“共享守护发现”开关；“日志”页筛选 `egress guard`，10 分钟内没有读取清单失败的记录。
+9. 向所有者报告：部署的提交号、备份位置、第 6 步日志里 `merged N entries` 的 N、第 7 步每项结果、`public-key` 是否与升级前一致。
+
+回滚：`git checkout <第 1 步记下的提交>` 后按同样方式重新构建。新加的三张表不影响旧版本运行，一般不需要恢复数据库。回滚后，新版应用读不到 `/api/v1/guard/presets`，会自动改读静态的 `/guard/presets.json`，守护继续工作。
+
+## 此前的增量升级：`6cf484d`（已完成，供参考）
 
 线上已经运行授权与付费版本（`dddf802`，0.1.2）。如果服务器已经部署过 `dddf802`（`/api/v1/license/public-key` 能正常返回），**只需按本节操作**，不需要重新生成任何密钥，也没有新增环境变量；第 0–9 节是首次上线授权版本时的完整流程，供参考和回滚使用。
 

@@ -197,6 +197,7 @@ struct AppEventsView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 4)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
                 }.frame(height: min(contentHeight, 340))
+                .nestedScroll()
             }
             Button("查看日志", action: showLogs).font(DS.small).buttonStyle(.plain).foregroundStyle(DS.ink3)
         }
@@ -212,6 +213,8 @@ struct AppEventsView: View {
 struct NoticeStrip: View {
     @EnvironmentObject private var core: Core
     @ObservedObject var events: AppEvents
+    /// Just the icon (and how many): the words are in the tooltip and the list.
+    var compact = false
     private var shown: Bool { events.listShown }
     private var shownBinding: Binding<Bool> { Binding(get: { events.listShown }, set: { events.listShown = $0 }) }
 
@@ -298,9 +301,11 @@ struct NoticeStrip: View {
         let quiet = top.id == "none"
         return HStack(spacing: 7) {
             Image(systemName: icon(top.level)).font(.system(size: 12, weight: .semibold)).foregroundStyle(tone)
-            Text(top.title).font(quiet ? DS.small : DS.smallStrong).foregroundStyle(quiet ? DS.ink3 : DS.ink)
-                .lineLimit(1).truncationMode(.tail).contentTransition(.opacity)
-            if let action = top.action {
+            if !compact {
+                Text(top.title).font(quiet ? DS.small : DS.smallStrong).foregroundStyle(quiet ? DS.ink3 : DS.ink)
+                    .lineLimit(1).truncationMode(.tail).contentTransition(.opacity)
+            }
+            if let action = top.action, !compact {
                 Button(L(action.title)) { action.perform(); if let id = top.eventID { events.markRead(id) } }
                     .buttonStyle(.plain).font(DS.smallStrong).foregroundStyle(DS.accent)
             }

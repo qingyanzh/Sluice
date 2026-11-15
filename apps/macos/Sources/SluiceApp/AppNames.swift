@@ -34,9 +34,14 @@ enum AppNames {
 
     /// The process key a connection is listed under, remembering its path for icons and names.
     /// A request with no local process that came from another device is listed under that device.
-    static func client(name: String?, path: String?, ownRequest: Bool, src: String? = nil, hidden: Bool = false) -> String? {
+    static func client(name: String?, path: String?, ownRequest: Bool, src: String? = nil, hidden: Bool = false, pid: Int? = nil) -> String? {
         if ownRequest && (name ?? "").isEmpty { return internalClient }
-        let name = (name?.isEmpty == false ? name : path.flatMap { $0.split(separator: "/").last.map(String.init) })
+        var name = (name?.isEmpty == false ? name : path.flatMap { $0.split(separator: "/").last.map(String.init) })
+        // An interpreter (node, python…) is the script it runs: listed under both, so
+        // Gemini CLI and another node tool are told apart.
+        if let interpreter = name, let pid, interpreters.contains(interpreter.lowercased()), let script = script(of: pid) {
+            name = interpreter + scriptSeparator + script
+        }
         if name == nil, let device = remoteDevice(src) { return devicePrefix + device }
         if name == nil, hidden { return systemClient }
         if let name, let path, !path.isEmpty {
@@ -121,6 +126,10 @@ enum AppNames {
         if process == internalClient { return L("Sluice 内部") }
         if let device = device(process) { return L("设备 \(device)") }
         if process == systemClient { return L("系统进程") }
+        if let range = process.range(of: scriptSeparator) {
+            let script = String(process[range.upperBound...]), interpreter = String(process[..<range.lowerBound])
+            return "\(knownScripts[script] ?? script)（\(interpreter)）"
+        }
         lock.lock(); defer { lock.unlock() }
         if let hit = cache[process] { return hit }
         let name = resolve(process) ?? process
@@ -140,10 +149,120 @@ enum AppNames {
         if let path = paths[process] {
             let app = containingApplicationURL(URL(fileURLWithPath: path))
             if app.pathExtension == "app", let bundle = Bundle(url: app) { return name(of: bundle, fallback: process) }
-            return nil
+            return serviceName(process, path: path)
         }
-        guard let app = application(for: process), let url = app.bundleURL, let bundle = Bundle(url: url) else { return nil }
-        return name(of: bundle, fallback: app.localizedName ?? process)
+        if let app = application(for: process), let url = app.bundleURL, let bundle = Bundle(url: url) {
+            return name(of: bundle, fallback: app.localizedName ?? process)
+        }
+        return serviceName(process, path: nil)
+    }
+
+    /// A process outside any app: a known macOS service by its name, else the name of the
+    /// bundle around it (an app extension or XPC service) when that reads as a name, else the
+    /// executable marked as a system service when it lives in the system.
+    static func serviceName(_ process: String, path: String?) -> String? {
+        if let known = systemServices[process] { return Localization.isEnglish ? known.1 : known.0 }
+        if let path {
+            let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+            if let end = parts.firstIndex(where: { $0.hasSuffix(".appex") || $0.hasSuffix(".xpc") || $0.hasSuffix(".bundle") }),
+               let bundle = Bundle(path: parts[...end].joined(separator: "/")) {
+                let info = bundle.infoDictionary ?? [:]
+                if let named = (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String),
+                   !named.isEmpty, named.split(separator: ".").count < 3 {
+                    return named
+                }
+            }
+            // Daemon folders only: tools in /usr/bin (curl, ssh) are run by people and keep their name.
+            if ["/System/", "/usr/libexec/", "/usr/sbin/", "/sbin/", "/Library/Apple/"].contains(where: path.hasPrefix) {
+                return L("\(process)（系统服务）")
+            }
+        }
+        return nil
+    }
+
+    /// macOS services that reach the network, as people know them (Chinese, English).
+    static let systemServices: [String: (String, String)] = [
+        "com.apple.WebKit.Networking": ("网页内容（WebKit）", "Web Content (WebKit)"),
+        "apsd": ("Apple 推送服务", "Apple Push Service"), "nsurlsessiond": ("系统后台传输", "Background Transfers"),
+        "trustd": ("证书验证", "Certificate Checks"), "ocspd": ("证书吊销检查", "Certificate Revocation"),
+        "timed": ("时间同步", "Time Sync"), "mDNSResponder": ("系统 DNS", "System DNS"),
+        "softwareupdated": ("软件更新", "Software Update"), "akd": ("Apple 账户", "Apple Account"),
+        "cloudd": ("iCloud", "iCloud"), "bird": ("iCloud 云盘", "iCloud Drive"),
+        "identityservicesd": ("iMessage 与 FaceTime", "iMessage & FaceTime"), "imagent": ("信息", "Messages"),
+        "assistantd": ("Siri", "Siri"), "parsecd": ("Spotlight 建议", "Spotlight Suggestions"),
+        "networkserviceproxy": ("iCloud 专用代理", "iCloud Private Relay"), "rapportd": ("设备互联", "Continuity"),
+        "sharingd": ("隔空投送与共享", "AirDrop & Sharing"), "locationd": ("定位服务", "Location Services"),
+        "geod": ("地图服务", "Maps Service"), "syspolicyd": ("安全策略检查", "Gatekeeper"),
+        "storedownloadd": ("App Store 下载", "App Store Downloads"), "appstoreagent": ("App Store", "App Store"),
+        "commerce": ("App Store 购买", "App Store Purchases"), "accountsd": ("账户", "Accounts"),
+        "mobileassetd": ("系统资源下载", "System Assets"), "suggestd": ("Siri 建议", "Siri Suggestions"),
+        "cloudphotod": ("iCloud 照片", "iCloud Photos"), "photoanalysisd": ("照片分析", "Photo Analysis"),
+        "nehelper": ("网络扩展", "Network Extensions"), "symptomsd": ("网络诊断", "Network Diagnostics"),
+        "remindd": ("提醒事项同步", "Reminders Sync"), "CalendarAgent": ("日历同步", "Calendar Sync"),
+        "com.apple.Safari.SafeBrowsing.Service": ("Safari 安全浏览", "Safari Safe Browsing"),
+        "SafariBookmarksSyncAgent": ("Safari 书签同步", "Safari Bookmarks Sync"), "netbiosd": ("网络邻居", "NetBIOS"),
+        "adprivacyd": ("广告隐私", "Ad Privacy"), "triald": ("系统试验配置", "System Trials"),
+        "deleted": ("存储清理", "Storage Cleanup"), "searchpartyd": ("查找", "Find My"),
+        "WeatherWidget": ("天气", "Weather"), "NewsToday2": ("新闻", "News"),
+    ]
+
+    // MARK: Interpreters
+
+    /// Programs that run a script named in their arguments.
+    static let interpreters: Set<String> = ["node", "python", "python3", "ruby", "bun", "deno", "perl", "java", "php", "osascript"]
+    static let scriptSeparator = "\u{2063}script:"
+
+    /// The executable a client key stands for, as a PROCESS-NAME rule matches it.
+    static func executable(_ key: String) -> String {
+        key.range(of: scriptSeparator).map { String(key[..<$0.lowerBound]) } ?? key
+    }
+    /// Packages and scripts people know by another name.
+    static let knownScripts = ["@google/gemini-cli": "Gemini CLI", "@anthropic-ai/claude-code": "Claude Code",
+                               "@openai/codex": "Codex CLI", "@githubnext/github-copilot-cli": "Copilot CLI"]
+    nonisolated(unsafe) private static var scripts: [Int: (Date, String?)] = [:]
+
+    /// What an interpreter process runs: the npm package for a script under node_modules,
+    /// else the script's file name. Read from the process's own arguments.
+    static func script(of pid: Int) -> String? {
+        lock.lock()
+        if let (at, hit) = scripts[pid], at.timeIntervalSinceNow > -600 { lock.unlock(); return hit }
+        lock.unlock()
+        let found = arguments(of: pid).flatMap(script(in:))
+        lock.lock(); scripts[pid] = (Date(), found); if scripts.count > 512 { scripts.removeAll() }; lock.unlock()
+        return found
+    }
+
+    /// The script among an interpreter's arguments (`node --flag /x/node_modules/@scope/pkg/bin.js`).
+    static func script(in arguments: [String]) -> String? {
+        guard let file = arguments.dropFirst().first(where: { !$0.hasPrefix("-") && ($0.contains("/") || $0.contains(".")) }) else { return nil }
+        let parts = file.split(separator: "/").map(String.init)
+        if let modules = parts.lastIndex(of: "node_modules"), modules + 1 < parts.count {
+            let scope = parts[modules + 1]
+            return scope.hasPrefix("@") && modules + 2 < parts.count ? scope + "/" + parts[modules + 2] : scope
+        }
+        let name = (parts.last ?? file)
+        return name.split(separator: ".").first.map(String.init) ?? name
+    }
+
+    /// argv of a process this user can see (KERN_PROCARGS2).
+    static func arguments(of pid: Int) -> [String]? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, Int32(pid)]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return nil }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return nil }
+        let argc = buffer.withUnsafeBytes { $0.load(as: Int32.self) }
+        var index = MemoryLayout<Int32>.size
+        while index < size, buffer[index] != 0 { index += 1 }          // executable path
+        while index < size, buffer[index] == 0 { index += 1 }          // padding
+        var out: [String] = []
+        while out.count < Int(argc), index < size {
+            let start = index
+            while index < size, buffer[index] != 0 { index += 1 }
+            out.append(String(decoding: buffer[start..<index], as: UTF8.self))
+            index += 1
+        }
+        return out
     }
 
     /// The name people know an app bundle by (Chinese for apps made for Chinese users, in the

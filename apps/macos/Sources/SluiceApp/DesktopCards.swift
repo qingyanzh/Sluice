@@ -680,6 +680,7 @@ struct AccountList: View {
                     VStack(spacing: 2) { ForEach(summary.choices) { row($0) } }.padding(.horizontal, 8)
                 }
                 .frame(maxHeight: 360).fixedSize(horizontal: false, vertical: true)
+                .nestedScroll()
             }
             Divider().padding(.top, 6)
             Button { close(); AppWindows.showPane?(.extensions) } label: {

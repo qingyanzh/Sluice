@@ -247,18 +247,18 @@ struct EgressGuardPreset: Identifiable, Equatable {
         // reports com.openai.codex; Codex's computer-use helper lives outside it in ~/.codex, and
         // the Codex CLI app can be copied out of it.
         .init(id: "chatgpt", title: "ChatGPT", apps: ["com.openai.chat", "com.openai.codex", "com.openai.atlas",
-                                                      "com.openai.codex.cli", "com.openai.sky.cuaservice"],
+                                                      "com.openai.codex.cli", "com.openai.sky.cuaservice", "npm:@openai/codex"],
               domains: ["chatgpt.com", "chat.com", "openai.com", "oaistatic.com", "oaiusercontent.com", "sora.com",
                         "openai.org", "chatgpt.org", "oaiusercontent.net", "openaiapi-site.azureedge.net"],
               probe: "https://chatgpt.com/cdn-cgi/trace"),
         // Claude Code ships as its own bundle (`claude.app`, com.anthropic.claude-code); its Datadog
         // telemetry is a companion host, guarded for the CLI right after it reaches Anthropic.
-        .init(id: "claude", title: "Claude", apps: ["com.anthropic.claudefordesktop", "com.anthropic.claude-code"],
+        .init(id: "claude", title: "Claude", apps: ["com.anthropic.claudefordesktop", "com.anthropic.claude-code", "npm:@anthropic-ai/claude-code"],
               domains: ["claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com", "claude.site", "clau.de"],
               probe: "https://claude.ai/cdn-cgi/trace"),
         // The Gemini Mac app, and the Code Assist API the Gemini CLI uses with a Google sign-in
         // (the CLI runs as node, so only its domains can guard it).
-        .init(id: "gemini", title: "Gemini", apps: ["com.google.geminimacos"],
+        .init(id: "gemini", title: "Gemini", apps: ["com.google.geminimacos", "npm:@google/gemini-cli"],
               domains: ["cloudcode-pa.googleapis.com", "gemini.google.com", "aistudio.google.com", "generativelanguage.googleapis.com", "notebooklm.google.com",
                         "notebooklm.google", "bard.google.com", "makersuite.google.com", "alkalimakersuite-pa.clients6.google.com",
                         "ai.google.dev", "deepmind.google", "labs.google", "gemini.google"],

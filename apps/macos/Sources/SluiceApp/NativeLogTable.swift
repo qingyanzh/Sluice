@@ -65,18 +65,21 @@ struct NativeLogTable: NSViewRepresentable {
             let cell = (tableView.makeView(withIdentifier: column.identifier, owner: nil) as? LogCell) ?? makeCell(column.identifier)
             let line = lines[row]
             let level = LogLevel(line.level)
+            cell.tone = nil
             switch column.identifier.rawValue {
             case "time":
                 cell.textField?.attributedStringValue = NSAttributedString(string: line.time, attributes: [
                     .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor(DS.ink3)])
                 cell.textField?.alignment = .left
             case "level":
-                // No colour: problems read by weight, information stays faint.
+                // Information and debug stay faint; anything above reads in its own colour on a
+                // light wash of it (warning amber, error red, Sluice's own messages sapphire).
                 let quiet = level == .info || level == .debug
                 cell.textField?.attributedStringValue = NSAttributedString(string: level.label, attributes: [
                     .font: NSFont.systemFont(ofSize: 11.5, weight: quiet ? .regular : .semibold),
-                    .foregroundColor: NSColor(quiet ? DS.ink3 : DS.ink)])
+                    .foregroundColor: NSColor(quiet ? DS.ink3 : level.color)])
                 cell.textField?.alignment = .left
+                cell.tone = quiet ? nil : NSColor(level.color)
             default:
                 if let routing = RoutingLog(line.message) {
                     cell.textField?.attributedStringValue = routing.attributed(plain: true)
@@ -94,6 +97,7 @@ struct NativeLogTable: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
             let view = LogRowView()
             view.shaded = row % 2 == 1
+            view.tint = lines.indices.contains(row) ? LogSeverity(level: lines[row].level).tint : nil
             return view
         }
         private func makeCell(_ identifier: NSUserInterfaceItemIdentifier) -> LogCell {
@@ -201,11 +205,23 @@ enum LogSeverity {
         }
     }
 }
-final class LogCell: NSTableCellView {}
+/// A log cell; the level cell draws its colour wash itself, so no cell needs its own layer.
+final class LogCell: NSTableCellView {
+    var tone: NSColor? { didSet { if tone != oldValue { needsDisplay = true } } }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let tone, let field = textField else { return }
+        let width = field.attributedStringValue.size().width
+        let pill = NSRect(x: field.frame.minX - 6, y: bounds.midY - 9, width: width + 12, height: 18)
+        tone.withAlphaComponent(0.13).setFill()
+        NSBezierPath(roundedRect: pill, xRadius: 5, yRadius: 5).fill()
+    }
+}
 
 private final class LogRowView: NSTableRowView {
     /// Every other row a shade darker, so long lines are easy to follow across.
     var shaded = false
+    /// Warnings and errors: the faintest wash of their colour across the row.
+    var tint: NSColor?
     override var isEmphasized: Bool { get { false } set {} }
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
@@ -215,5 +231,6 @@ private final class LogRowView: NSTableRowView {
     override func drawBackground(in dirtyRect: NSRect) {
         super.drawBackground(in: dirtyRect)
         if shaded { NSColor(DS.zebra).setFill(); bounds.fill() }
+        if let tint { tint.withAlphaComponent(0.05).setFill(); bounds.fill() }
     }
 }

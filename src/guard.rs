@@ -336,6 +336,16 @@ impl Guard {
         self.matches_at(target, path, Instant::now())
     }
 
+    /// Like `matches`, also knowing the process: a script run by an interpreter (node, python…)
+    /// matches `apps=` entries naming it (`npm:@google/gemini-cli`, `script:name`), since the
+    /// interpreter alone says nothing about which tool it is.
+    pub fn matches_process(&self, target: &Target, path: Option<&str>, pid: Option<i32>) -> Option<usize> {
+        if let Some(index) = self.matches(target, path) { return Some(index); }
+        let (path, pid) = (path?, pid?);
+        let script = script_identity(path, pid)?;
+        self.config.defs.iter().position(|d| d.apps.contains(&script) && (d.ports.is_empty() || d.ports.contains(&target.port)))
+    }
+
     pub(crate) fn matches_at(&self, target: &Target, path: Option<&str>, now: Instant) -> Option<usize> {
         if let Host::Domain(name) = &target.host {
             if let Some(index) = self.domain_guard(name) {
@@ -661,6 +671,53 @@ pub fn cached_bundle_identifier(path: &str) -> Option<String> {
     found
 }
 
+/// Programs that run a script named in their arguments.
+const INTERPRETERS: &[&str] = &["node", "python", "python3", "ruby", "bun", "deno", "perl", "java", "php"];
+
+/// What an interpreter process runs, as a guard names it: `npm:<package>` for a script
+/// inside node_modules, else `script:<file name without extension>`. None for anything else.
+pub fn script_identity(path: &str, pid: i32) -> Option<String> {
+    let exe = path.rsplit('/').next()?.to_ascii_lowercase();
+    if !INTERPRETERS.contains(&exe.as_str()) { return None; }
+    script_from_arguments(&process_arguments(pid)?)
+}
+
+pub fn script_from_arguments(args: &[String]) -> Option<String> {
+    let file = args.iter().skip(1).find(|a| !a.starts_with('-') && (a.contains('/') || a.contains('.')))?;
+    let parts: Vec<&str> = file.split('/').filter(|p| !p.is_empty()).collect();
+    if let Some(modules) = parts.iter().rposition(|p| *p == "node_modules") {
+        let scope = parts.get(modules + 1)?;
+        let package = if scope.starts_with('@') { format!("{scope}/{}", parts.get(modules + 2)?) } else { scope.to_string() };
+        return Some(format!("npm:{}", package.to_ascii_lowercase()));
+    }
+    let name = parts.last()?;
+    Some(format!("script:{}", name.split('.').next().unwrap_or(name).to_ascii_lowercase()))
+}
+
+/// argv of a process (KERN_PROCARGS2), when this process may read it.
+#[cfg(target_os = "macos")]
+fn process_arguments(pid: i32) -> Option<Vec<String>> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut size: libc::size_t = 0;
+    // SAFETY: a size query with a null buffer, then a read into a buffer of that size.
+    unsafe {
+        if libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) != 0 || size < 4 { return None; }
+        let mut buffer = vec![0u8; size];
+        if libc::sysctl(mib.as_mut_ptr(), 3, buffer.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) != 0 { return None; }
+        buffer.truncate(size);
+        let argc = i32::from_ne_bytes(buffer.get(..4)?.try_into().ok()?) as usize;
+        let mut rest = &buffer[4..];
+        let skip = rest.iter().position(|b| *b == 0)?;              // the executable path
+        rest = &rest[skip..];
+        let start = rest.iter().position(|b| *b != 0)?;             // its padding
+        rest = &rest[start..];
+        Some(rest.split(|b| *b == 0).take(argc).map(|a| String::from_utf8_lossy(a).into_owned()).collect())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn process_arguments(_pid: i32) -> Option<Vec<String>> { None }
+
 pub fn bundle_identifier(path: &str) -> Option<String> {
     let components: Vec<&str> = path.split('/').collect();
     let end = components.iter().position(|c| c.ends_with(".app"))
@@ -737,6 +794,24 @@ mod tests {
         assert_eq!(g.matches_at(&intake, browser, t0 + COMPANION_WINDOW + Duration::from_secs(1)), None, "the window lapses");
         assert!(GuardConfig::default().set(r#"x = apps=com.a.b, companions=a.example, policy=P, expect-ip=203.0.113.1"#).is_err(),
                 "companions follow domains");
+    }
+
+    #[test]
+    fn scripts_run_by_an_interpreter_are_named_by_their_package() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(script_from_arguments(&args(&["node", "--no-warnings", "/opt/homebrew/lib/node_modules/@google/gemini-cli/bundle/gemini.js"])),
+                   Some("npm:@google/gemini-cli".into()));
+        assert_eq!(script_from_arguments(&args(&["node", "/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js"])), Some("npm:@anthropic-ai/claude-code".into()));
+        assert_eq!(script_from_arguments(&args(&["python3", "-u", "/Users/x/tools/fetch.py"])), Some("script:fetch".into()));
+        assert_eq!(script_from_arguments(&args(&["node"])), None, "a REPL runs no script");
+        assert_eq!(script_identity("/usr/bin/curl", 1), None, "only interpreters");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn reads_this_process_arguments() {
+        let own = process_arguments(std::process::id() as i32).expect("own argv");
+        assert_eq!(own.first().map(|a| a.rsplit('/').next().unwrap_or(a).to_string()), std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())));
     }
 
     #[test]

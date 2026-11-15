@@ -126,7 +126,12 @@ controls may fade, while enabled supporting text should remain legible.
 - Cards stand out by their edge, not by brightness: a faint top rim, a hairline and three
   soft neutral shadows (contact, grounding, wide lift); no white sheen. A shadow is always
   cast by a shape in the view's `background`, never added to a view that holds text: on
-  text it puts a faint offset copy under every glyph and the words look soft. Scroll areas end on a
+  text it puts a faint offset copy under every glyph and the words look soft. Text never sits inside a glass effect either: glass goes
+  behind it (`.background { Color.clear.liquidGlass(in:) }`), since text rendered within glass
+  takes on its vibrancy and reads soft. Table columns sized as a share of the width are
+  rounded to whole points, so no column's text starts between pixels. A list scrolling inside
+  a card or popover hides its scroll bar (`nestedScroll()`) so it never covers the row's
+  trailing controls. Scroll areas end on a
   clean edge: no fade, no mask, and the system's progressive edge blur is turned off
   (`sharpScrollEdges()` on each window and sheet root), because text passing under any of
   them reads as smeared. Keep the page-to-card
@@ -167,10 +172,11 @@ controls may fade, while enabled supporting text should remain legible.
   - Rule types (`RuleTypeTag`) are a small monospaced grey label, no box and no colour, in
     rules, requests and the dashboard alike. `Semantic.ruleType` remains for charts.
   - Protocols (`ProtocolBadge`) are neutral; the word tells them apart.
-  - The log page has no colour at all, for long reading: errors, warnings and Sluice's own
-    messages are semibold ink, information and debug faint ink; routing lines
-    (`RoutingLog.attributed(plain:)`) read protocol, host, app, rule and value, then the
-    policy and the outbound, in ink and greys only. Rows alternate with `DS.zebra`; the
+  - The log page keeps colour to the level: information and debug are faint ink; levels above
+    information wear their colour on a light wash of it (warning amber, error red, Sluice's own
+    messages sapphire), and warning and error rows get the faintest wash of it across the row.
+    Message text stays ink; routing lines (`RoutingLog.attributed(plain:)`) read protocol,
+    host, app, rule and value, then the policy and the outbound, in ink and greys only. Rows alternate with `DS.zebra`; the
     selection is a neutral shade; column titles start where the column text starts
     (`LogHeaderCell`).
   - Long lists (logs, rules) shade every other row (`DS.zebra`) instead of drawing lines

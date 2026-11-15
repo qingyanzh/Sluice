@@ -205,6 +205,7 @@ struct CommandPalette: View {
                             .padding(8)
                         }
                         .frame(maxHeight: 360)
+                        .nestedScroll()
                         .onChange(of: highlighted) { _, index in
                             if results.indices.contains(index) { proxy.scrollTo(results[index].id) }
                         }

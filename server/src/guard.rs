@@ -48,6 +48,17 @@ pub fn is_domain(v: &str) -> bool {
         && v.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
 }
 
+/// An app as a guard names it: a bundle identifier, or `npm:<package>` / `script:<name>` for a
+/// tool run by an interpreter.
+pub fn is_app_id(v: &str) -> bool {
+    for prefix in ["npm:", "script:"] {
+        if let Some(rest) = v.strip_prefix(prefix) {
+            return !rest.is_empty() && rest.len() <= 120 && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"@/._-".contains(&b));
+        }
+    }
+    is_bundle_id(v)
+}
+
 pub fn is_bundle_id(v: &str) -> bool {
     v.len() <= 155 && v.split('.').count() >= 2 && !v.starts_with('.') && !v.ends_with('.')
         && v.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
@@ -73,7 +84,7 @@ pub fn normalise(kind: &str, value: &str) -> Option<String> {
     let v = if kind == "ip" { v.to_string() } else { v.to_ascii_lowercase() };
     let ok = match kind {
         "domain" | "companion" => is_domain(&v),
-        "app" => is_bundle_id(&v),
+        "app" => is_app_id(&v),
         "prefix" => is_prefix(&v),
         "ip" => is_range(&v),
         _ => false,
@@ -220,7 +231,8 @@ pub fn record_reports(store: &Store, device: &str, items: &[ReportItem], now: i6
 
 /// Merges the seed shipped with the site, when one is found.
 pub fn seed(store: &Store) {
-    let candidates = [crate::env("GUARD_SEED", ""), "/srv/website/guard/presets.json".into(),
+    // Compose bakes the site into /srv/website; systemd installs it to /srv/sluice/website.
+    let candidates = [crate::env("GUARD_SEED", ""), "/srv/website/guard/presets.json".into(), "/srv/sluice/website/guard/presets.json".into(),
                       "../website/guard/presets.json".into(), "website/guard/presets.json".into()];
     let Some(path) = candidates.iter().find(|p| !p.is_empty() && std::path::Path::new(p).exists()) else {
         tracing::warn!("no guard preset seed found; the list starts from what admins and reports add");
@@ -246,6 +258,11 @@ async fn presets(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
         return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, HeaderValue::from_str(&etag).expect("ascii")), cache]).into_response());
     }
     let body = feed(&s.store).map_err(|e| ApiError::internal(lang, e))?;
+    // An empty list (no seed found yet) must never tell installations to drop everything:
+    // answer unavailable, and they keep their copy or read the site's static list.
+    if body["presets"].as_object().is_none_or(Map::is_empty) {
+        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "guard_list_empty", lang));
+    }
     Ok(([(header::ETAG, HeaderValue::from_str(&etag).expect("ascii")), cache], Json(body)).into_response())
 }
 
@@ -400,6 +417,19 @@ mod tests {
         let feed = feed(&s).unwrap();
         assert_eq!(feed["presets"]["chatgpt"]["retired"], json!(["old.example"]));
         assert_eq!(feed["presets"]["chatgpt"]["retired-apps"], json!(["com.openai.bad"]));
+    }
+
+    #[tokio::test]
+    async fn an_empty_list_is_never_served() {
+        use tower::ServiceExt;
+        let service = std::sync::Arc::new(crate::account::Service {
+            store: store(), mailer: crate::mail::Mailer::Memory(Default::default()), limits: Default::default(), config: crate::account::Config::test(),
+        });
+        let get = || axum::http::Request::get("/v1/guard/presets").body(axum::body::Body::empty()).unwrap();
+        let res = crate::account::router(service.clone()).oneshot(get()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "installations keep their copy instead");
+        import(&service.store, &json!({"version": 1, "presets": {"chatgpt": {"domains": ["chatgpt.com"]}}}), "seed", 1).unwrap();
+        assert_eq!(crate::account::router(service).oneshot(get()).await.unwrap().status(), StatusCode::OK);
     }
 
     #[test]
