@@ -363,7 +363,22 @@ struct WindowGlass: NSViewRepresentable {
 
 
 
+/// The width of the page area beside the sidebar, so the window toolbar can give way (shorter
+/// subtitle, notice as an icon) instead of macOS moving its items into an overflow menu.
+private struct PageWidthKey: EnvironmentKey { static let defaultValue: CGFloat = .infinity }
+extension EnvironmentValues {
+    var pageWidth: CGFloat {
+        get { self[PageWidthKey.self] }
+        set { self[PageWidthKey.self] = newValue }
+    }
+}
+
 extension View {
+    /// A list scrolling inside a card or popover, where trailing controls (remove buttons,
+    /// return marks) reach the edge: no scroll bar drawn over them. Page-level scroll areas
+    /// keep theirs in the page margin.
+    func nestedScroll() -> some View { scrollIndicators(.never) }
+
     /// Scroll areas end on a clean edge. macOS 26 otherwise blurs content progressively as it
     /// scrolls under a toolbar or header, which smears every line of text near the top.
     @ViewBuilder func sharpScrollEdges() -> some View {
@@ -399,7 +414,9 @@ struct SearchField: View {
         .padding(.horizontal, 12)
         .frame(width: width, height: DS.controlHeight)
         .frame(maxWidth: width == nil ? .infinity : nil)
-        .liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+        // The glass sits behind the field, not around it: text rendered inside a glass effect
+        // takes on its vibrancy and reads soft; drawn on top it stays sharp.
+        .background { Color.clear.liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)) }
         // While it filters, a ring says the list is narrowed.
         .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
             .strokeBorder(!text.isEmpty ? DS.accent.opacity(0.7) : focused ? DS.accent.opacity(0.45) : Color.clear, lineWidth: 1.5))
@@ -590,6 +607,7 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
     var compact = false
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
+    @Environment(\.pageWidth) private var pageWidth
     var body: some View {
         if compact {
             AdaptiveToolbar(spacing: 12) {
@@ -616,14 +634,23 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
         }
     }
 
+    /// Width left for the subtitle beside the title, the notice and the mode buttons.
+    private var subtitleRoom: CGFloat {
+        guard pageWidth.isFinite else { return 420 }
+        let notice: CGFloat = pageWidth < 1000 ? 60 : 300
+        return min(420, pageWidth - notice - 300 - CGFloat(title.count) * 18 - 70)
+    }
+
     private var toolbarTitle: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(L(title)).font(.system(size: 18, weight: .semibold)).foregroundStyle(DS.ink)
                 .lineLimit(1).fixedSize()
-            if let subtitle, !subtitle.isEmpty {
-                // Always shown; it gives way (truncates) before the title when space runs short.
+            // The subtitle takes only what the notice and the modes leave, and goes when that is
+            // too little: a toolbar item asking for more than fits is moved into an overflow menu.
+            if let subtitle, !subtitle.isEmpty, subtitleRoom >= 90 {
                 Text(subtitle).font(DS.small).monospacedDigit().foregroundStyle(DS.ink2)
                     .lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: subtitleRoom, alignment: .leading)
             }
         }
         // Lines up with the page content below (the gutter), not with the sidebar's edge.

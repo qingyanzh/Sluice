@@ -24,6 +24,8 @@ final class GuardPresetFeedTests: XCTestCase {
         XCTAssertEqual(GuardPresetFeed.accept(Data(json.utf8)), false, "the same list again brings nothing new")
         XCTAssertNil(GuardPresetFeed.accept(Data(#"{"version":2,"presets":{}}"#.utf8)), "an unknown format is ignored")
         XCTAssertNil(GuardPresetFeed.accept(Data("not json".utf8)))
+        XCTAssertNil(GuardPresetFeed.accept(Data(#"{"version":1,"presets":{}}"#.utf8)), "an empty list never drops everything")
+        XCTAssertTrue(GuardPresetFeed.domains(for: "chatgpt").contains("new-edge.openai.com"), "the last good list stays")
     }
 
     func testTheWebsiteListIsValidAndCoversThePresets() throws {
@@ -43,7 +45,7 @@ final class GuardPresetFeedTests: XCTestCase {
         // A guard made before the preset knew Claude Code is offered it, and nothing it already has.
         let old = EgressGuardSettings.Entry(name: "claude", apps: ["com.anthropic.claudefordesktop"],
                                             domains: ["claude.ai", "anthropic.com"], policy: "Proxy", expect: [])
-        XCTAssertEqual(claude.missingApps(in: old), ["com.anthropic.claude-code"])
+        XCTAssertEqual(claude.missingApps(in: old), ["com.anthropic.claude-code", "npm:@anthropic-ai/claude-code"])
         XCTAssertTrue(claude.missingCompanions(in: old).contains("datadoghq.com"))
         XCTAssertFalse(claude.missingDomains(in: old).contains("api.anthropic.com"), "covered by anthropic.com")
     }
@@ -94,7 +96,7 @@ final class GuardPresetFeedTests: XCTestCase {
         }
         let claude = try XCTUnwrap(feed.presets["claude"])
         XCTAssertTrue(claude.apps?.contains("com.anthropic.claude-code") == true)
-        XCTAssertTrue((claude.apps ?? []).allSatisfy(GuardPresetFeed.isBundleID))
+        XCTAssertTrue((claude.apps ?? []).allSatisfy(GuardPresetFeed.isAppID))
     }
 
     func testCompanionsAreWrittenAndReadBack() {

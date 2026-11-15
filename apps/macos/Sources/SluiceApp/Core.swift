@@ -172,9 +172,9 @@ extension Connection {
         outbound = try fields.decode(String.self, forKey: .outbound)
         processPath = try fields.decodeIfPresent(String.self, forKey: .processPath)
         let ownRequest = try fields.decodeIfPresent(Bool.self, forKey: .ownRequest) ?? false
-        process = AppNames.client(name: try fields.decodeIfPresent(String.self, forKey: .process), path: processPath, ownRequest: ownRequest, src: src,
-                                  hidden: try fields.decodeIfPresent(Bool.self, forKey: .hiddenOwner) ?? false)
         pid = try fields.decodeIfPresent(Int.self, forKey: .pid)
+        process = AppNames.client(name: try fields.decodeIfPresent(String.self, forKey: .process), path: processPath, ownRequest: ownRequest, src: src,
+                                  hidden: try fields.decodeIfPresent(Bool.self, forKey: .hiddenOwner) ?? false, pid: pid)
         endMs = try fields.decodeIfPresent(Int64.self, forKey: .endMs)
         remote = try fields.decodeIfPresent(String.self, forKey: .remote)
         country = try fields.decodeIfPresent(String.self, forKey: .country)

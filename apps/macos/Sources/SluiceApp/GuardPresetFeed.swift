@@ -137,6 +137,8 @@ import Foundation
     @discardableResult
     nonisolated static func accept(_ data: Data, remember: Bool = true) -> Bool? {
         guard let feed = try? JSONDecoder().decode(Feed.self, from: data), feed.version == 1 else { return nil }
+        // A list with nothing in it is a broken list, not a request to drop everything.
+        if remember && feed.presets.isEmpty { return nil }
         let clean = { (values: [String]?, valid: (String) -> Bool, limit: Int) -> [String] in
             Array(Set((values ?? []).map { $0.lowercased().trimmingCharacters(in: .whitespaces) }.filter(valid))).sorted().prefix(limit).map { $0 }
         }
@@ -144,11 +146,11 @@ import Foundation
         for (id, preset) in feed.presets {
             var entry = Entry()
             entry.domains = clean(preset.domains, isDomain, 300)
-            entry.apps = clean(preset.apps, isBundleID, 40)
+            entry.apps = clean(preset.apps, isAppID, 40)
             entry.companions = clean(preset.companions, isDomain, 60)
             entry.appPrefixes = clean(preset.appPrefixes, isBundlePrefix, 20)
             entry.retired = Set(clean(preset.retired, isDomain, 300))
-            entry.retiredApps = Set(clean(preset.retiredApps, isBundleID, 40))
+            entry.retiredApps = Set(clean(preset.retiredApps, isAppID, 40))
             entry.ips = clean(preset.ips, isRange, 200)
             entry.retiredIPs = Set(clean(preset.retiredIPs, isRange, 200))
             parsed[id] = entry
@@ -193,6 +195,16 @@ import Foundation
     nonisolated private static func savePendingRetired(_ pending: [String: [String: Set<String>]]) {
         let raw = pending.mapValues { $0.mapValues { Array($0).sorted() }.filter { !$0.value.isEmpty } }.filter { !$0.value.isEmpty }
         UserDefaults.standard.set(try? JSONEncoder().encode(raw), forKey: pendingKey)
+    }
+
+    /// An app as a guard names it: a bundle identifier, or a tool run by an interpreter
+    /// (`npm:@google/gemini-cli`, `script:name`).
+    nonisolated static func isAppID(_ text: String) -> Bool {
+        for prefix in ["npm:", "script:"] where text.hasPrefix(prefix) {
+            let rest = text.dropFirst(prefix.count)
+            return !rest.isEmpty && rest.count <= 120 && rest.unicodeScalars.allSatisfy { ($0.isASCII && CharacterSet.alphanumerics.contains($0)) || "@/._-".unicodeScalars.contains($0) }
+        }
+        return isBundleID(text)
     }
 
     /// A reverse-DNS bundle identifier such as com.anthropic.claude-code.

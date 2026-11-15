@@ -142,13 +142,13 @@ struct EgressGuardView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("保护选项").font(DS.heading)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10, alignment: .top), GridItem(.flexible(), alignment: .top)], spacing: 10) {
-                tile("严格模式", icon: "shield.lefthalf.filled", detail: "Sluice 未运行或被绕开时同样拦截，需增强模式",
+                tile("严格模式", icon: "shield.lefthalf.filled", detail: "Sluice 未运行或被绕过时仍拦截（需增强模式）",
                      isOn: settings.strict, enabled: true) { s, on in s.strict = on }
-                tile("断网保护", icon: "wifi.slash", detail: "Sluice 停止或崩溃时，本机应用不能直接联网",
+                tile("断网保护", icon: "wifi.slash", detail: "Sluice 停止或崩溃时阻断直连",
                      isOn: settings.killSwitch, enabled: settings.strict, trailing: AnyView(killSwitchBadge(settings))) { s, on in s.killSwitch = on }
-                tile("拦截应用自带的加密 DNS", icon: "lock.doc", detail: "浏览器改用系统 DNS，确保识别受守护域名",
+                tile("拦截应用自带的加密 DNS", icon: "lock.doc", detail: "强制使用系统 DNS，确保域名可识别",
                      isOn: settings.blockEncryptedDNS, enabled: settings.strict) { s, on in s.blockEncryptedDNS = on }
-                tile("DNS 本地回答", icon: "text.bubble", detail: "受守护域名由 Sluice 本地解析",
+                tile("DNS 本地回答", icon: "text.bubble", detail: "受守护域名在本地解析，不经上游 DNS",
                      isOn: settings.localDNS, enabled: true) { s, on in s.localDNS = on }
                 shareTile
             }
@@ -161,8 +161,8 @@ struct EgressGuardView: View {
         HStack(alignment: .top, spacing: 12) {
             IconTile(symbol: "arrow.triangle.2.circlepath", on: shareFindings, size: 28)
             VStack(alignment: .leading, spacing: 3) {
-                Text("与服务器共享守护发现").font(DS.label).foregroundStyle(DS.ink).lineLimit(1)
-                Text("发现的服务应用和新地址提交给服务器，所有设备同步最新清单；不含账号和其他请求")
+                Text("共享守护发现").font(DS.label).foregroundStyle(DS.ink).lineLimit(1)
+                Text("匿名提交新发现的应用与地址，各设备同步清单")
                     .font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 6)
@@ -483,6 +483,7 @@ struct BlockFeed: View {
             }
             .scrollIndicators(.never)
             .frame(height: min(CGFloat(rows.count), 3.5) * 46)
+            .nestedScroll()
             .animation(.easeOut(duration: 0.2), value: blocks.first?.id)
         }
     }
@@ -672,7 +673,7 @@ struct EgressGuardEditor: View {
     // MARK: Exits
 
     private var exitsSection: some View {
-        group("允许的出口 IP", hint: "仅放行出口在此范围内的节点，可填多个 IP 或网段") {
+        group("允许的出口 IP", hint: "出口须在以下 IP 或网段内") {
             VStack(alignment: .leading, spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -690,6 +691,7 @@ struct EgressGuardEditor: View {
                     }
                 }
                 .frame(height: entry.expect.isEmpty ? 0 : min(CGFloat(entry.expect.count) * 32, 224))
+                .nestedScroll()
                 if entry.expect.count > 1 {
                     HStack {
                         Text(L("共 \(entry.expect.count) 个出口")).font(DS.caption).foregroundStyle(DS.ink3)
@@ -787,7 +789,7 @@ struct EgressGuardEditor: View {
                 }
             }
             if entry.route {
-                group("出口", hint: "出口不符的节点自动跳过，全部不符时拦截") { exitPanel }
+                group("出口", hint: "出口不符的节点跳过；全部不符则拦截") { exitPanel }
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
@@ -988,7 +990,7 @@ struct EgressGuardEditor: View {
     // MARK: Coverage
 
     private var coverageSection: some View {
-        group("保护对象", hint: "应用（含辅助进程）与域名（含子域名）的全部连接") {
+        group("保护对象", hint: "应用（含辅助进程）与域名（含子域名）") {
             VStack(alignment: .leading, spacing: 0) {
                 let apps = GuardApps(entry.apps)
                 ForEach(apps.installed) { app in
@@ -1116,16 +1118,16 @@ struct EgressGuardEditor: View {
     private var advancedSection: some View {
         DisclosureGroup(isExpanded: $advanced) {
             VStack(alignment: .leading, spacing: 14) {
-                field("检测地址", hint: "返回访问者 IP 的 https 地址，留空使用 ipify") {
+                field("检测地址", hint: "返回调用方 IP 的 https 地址；留空用 ipify") {
                     TextField(EgressGuardSettings.defaultProbe, text: $probeText).textFieldStyle(.roundedBorder).font(DS.code)
                 }
-                field("应用端口", hint: "仅守护应用发往这些端口的连接，留空为全部") {
+                field("应用端口", hint: "仅守护发往这些端口的连接；留空为全部") {
                     TextField(L("全部端口"), text: $portsText).textFieldStyle(.roundedBorder).font(DS.code)
                 }
                 Toggle(isOn: $entry.udp) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("允许 UDP（QUIC、语音通话）").font(DS.small)
-                        Text("默认拦截 UDP，应用会改走 TCP").font(DS.caption).foregroundStyle(DS.ink3)
+                        Text("默认拦截 UDP，应用回落到 TCP").font(DS.caption).foregroundStyle(DS.ink3)
                     }
                 }.toggleStyle(.switch).controlSize(.small).tint(DS.accent)
             }

@@ -151,7 +151,7 @@ import Foundation
 /// Sends what this installation found to the shared list (`POST /api/v1/guard/reports`):
 /// bundle identifiers of a guarded vendor's apps and hosts guarded apps reached outside the
 /// list. Only those, under a random installation id with no account; each item at most once a
-/// day. Off when “与服务器共享守护发现” is turned off (`guard.shareFindings`).
+/// day. Off when “共享守护发现” is turned off (`guard.shareFindings`).
 @MainActor final class GuardReporter {
     static let shared = GuardReporter()
     static let enabledKey = "guard.shareFindings"

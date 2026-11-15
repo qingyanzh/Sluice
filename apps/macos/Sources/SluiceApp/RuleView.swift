@@ -96,7 +96,7 @@ struct RuleView: View {
             HStack(spacing: 12) {
                 ForEach(Array(["序号", "类型", "匹配目标 / 选项", "出站策略"].enumerated()), id: \.offset) { index, title in
                     Text(title).font(DS.caption).foregroundStyle(DS.ink2)
-                        .frame(width: width * ruleColumns[index], alignment: .leading)
+                        .frame(width: (width * ruleColumns[index]).rounded(), alignment: .leading)
                         .overlay(alignment: .trailing) {
                             if index < 3 {
                                 ColumnResizeHandle { delta in
@@ -119,33 +119,38 @@ struct RuleView: View {
         return GeometryReader { geometry in
             let width = max(0, geometry.size.width - 32 - 36)
             HStack(spacing: 12) {
-                Text("\(rule.id)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
-                    .frame(width: width * ruleColumns[0], alignment: .leading)
+                Text("\(rule.id)").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(DS.ink3)
+                    .frame(width: (width * ruleColumns[0]).rounded(), alignment: .leading)
                 // The type as a quiet monospaced label, the same as in requests and the dashboard.
                 RuleTypeTag(type: rule.type)
-                    .frame(width: width * ruleColumns[1], alignment: .leading).clipped()
-                VStack(alignment: .leading, spacing: 2) {
+                    .frame(width: (width * ruleColumns[1]).rounded(), alignment: .leading).clipped()
+                // One line in one type family: the value in monospaced ink, its options after it
+                // in the same face, quieter.
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     // A whole app reads as the app: its icon and name, the identifier as the tooltip.
                     if rule.type.uppercased() == "PROCESS-BUNDLE", let url = AppLookup.url(for: rule.value) {
                         HStack(spacing: 6) {
-                            Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 16, height: 16)
-                            Text(verbatim: AppNames.appName(at: url)).font(hit ? DS.labelStrong : DS.label).lineLimit(1)
+                            Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 16, height: 16).alignmentGuide(.firstTextBaseline) { $0.height - 3 }
+                            Text(verbatim: AppNames.appName(at: url)).font(DS.small.weight(hit ? .semibold : .regular)).lineLimit(1)
                         }.help(rule.value)
+                    } else if rule.value.isEmpty {
+                        Text("其余所有请求").font(DS.small).foregroundStyle(DS.ink2).lineLimit(1)
                     } else {
-                    Text(rule.value.ifEmpty("其余所有请求")).font((hit ? DS.labelStrong : DS.label))
-                        .foregroundStyle(rule.value.isEmpty ? DS.ink2 : Color.primary)
-                        .lineLimit(1).truncationMode(.middle).help(rule.value)
+                        Text(verbatim: rule.value).font(.system(size: 12.5, weight: hit ? .semibold : .regular, design: .monospaced))
+                            .foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle).help(rule.value)
                     }
-                    if !rule.options.isEmpty { Text(rule.options).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1) }
-                }.frame(width: width * ruleColumns[2], alignment: .leading)
+                    if !rule.options.isEmpty {
+                        Text(verbatim: rule.options).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(DS.ink3).lineLimit(1).layoutPriority(-1)
+                    }
+                }.frame(width: (width * ruleColumns[2]).rounded(), alignment: .leading)
                 HStack(spacing: 4) {
                     if hit { Text("命中").font(DS.caption).foregroundStyle(DS.accent) }
                     OutboundTag(name: rule.policy)
-                }.frame(width: width * ruleColumns[3], alignment: .leading).clipped()
+                }.frame(width: (width * ruleColumns[3]).rounded(), alignment: .leading).clipped()
             }
-            .padding(.horizontal, 16).frame(height: 46)
+            .padding(.horizontal, 16).frame(height: 36)
             .background(hit ? DS.accentWash : .clear)
-        }.frame(height: 46)
+        }.frame(height: 36)
     }
 
     /// The rule test as one compact toolbar row; its answer sits on the same line.

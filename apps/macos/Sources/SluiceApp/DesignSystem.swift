@@ -77,7 +77,7 @@ enum DS {
     /// allowed (placeholders, hints).
     static let ink = dynamic(light: hex(0x1E222A), dark: hex(0xE6E8EC))
     static let ink2 = dynamic(light: hex(0x4F535B), dark: hex(0xB2B5BC))
-    static let ink3 = dynamic(light: hex(0x7D8188), dark: hex(0x8D9198))
+    static let ink3 = dynamic(light: hex(0x72767D), dark: hex(0x9195A0))
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
 

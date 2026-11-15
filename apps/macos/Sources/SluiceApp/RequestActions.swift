@@ -219,7 +219,7 @@ enum RequestMenu {
         if let path = AppNames.path(facts.process), path.contains(".app/"), let bundle = GuardableApp.bundleID(forExecutable: path) {
             out.append(.submenu("新建规则：应用 \(facts.applicationName)", targets("PROCESS-BUNDLE", bundle)))
         } else if let name = facts.processName {
-            out.append(.submenu("新建规则：应用 \(AppNames.display(name))", targets("PROCESS-NAME", name)))
+            out.append(.submenu("新建规则：应用 \(AppNames.display(name))", targets("PROCESS-NAME", AppNames.executable(name))))
         }
         return out
     }

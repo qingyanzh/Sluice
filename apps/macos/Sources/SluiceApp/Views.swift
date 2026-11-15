@@ -55,7 +55,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .dns: "缓存的域名解析与剩余有效期"
         case .profile: ""
         case .extensions: "按需安装与管理功能扩展"
-        case .egressGuard: "只放行出口 IP 已核实的节点，不让对方拿到真实 IP"
+        case .egressGuard: "按出口 IP 校验节点，防止真实 IP 暴露"
         }
     }
 
@@ -244,6 +244,7 @@ struct MainView: View {
     @StateObject private var configDraft = ConfigDraft()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var chromeInset: CGFloat = 0
+    @State private var pageWidth: CGFloat = .infinity
     @State private var nodesIntent: NodesIntent?
     @State private var paletteShown = false
     @AppStorage("appearance") private var appearance = Appearance.system
@@ -252,7 +253,9 @@ struct MainView: View {
     private var topPills: some View {
         HStack(spacing: 10) {
             // Notices sit beside the modes, off the pages, so every page keeps one control row.
-            NoticeStrip(events: core.events).frame(maxWidth: 300, alignment: .trailing)
+            // Below this width the words would push the modes into the overflow menu.
+            NoticeStrip(events: core.events, compact: pageWidth < 1000)
+                .frame(maxWidth: pageWidth < 1000 ? nil : 280, alignment: .trailing)
             modePills
         }
         // Ends where the page content ends (the gutter), as the title starts where it starts.
@@ -346,6 +349,8 @@ struct MainView: View {
                 }
             }
             .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
+            .environment(\.pageWidth, pageWidth)
         }
         .overlay { if paletteShown { CommandPalette(shown: $paletteShown, pane: $pane) } }
         .sharpScrollEdges()

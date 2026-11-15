@@ -757,12 +757,15 @@ impl Router {
     /// The `[Egress Guard]` entry covering a connection, if any.
     async fn guard_match(&self, target: &Target, ctx: &ConnInfo) -> Option<usize> {
         if self.guard.is_empty() { return None; }
-        let path = if self.guard.uses_apps() { ctx.process().await; ctx.known_owner().and_then(|o| o.path.clone()) } else { None };
+        let (path, pid) = if self.guard.uses_apps() {
+            ctx.process().await;
+            ctx.known_owner().map_or((None, None), |o| (o.path.clone(), Some(o.pid)))
+        } else { (None, None) };
         // An address with a name read from the connection is judged by that name too.
         if let (Host::Ip(_), Some(name)) = (&target.host, ctx.sniffed_domain.as_deref()) {
-            if let Some(index) = self.guard.matches(&Target::new(name, target.port), path.as_deref()) { return Some(index); }
+            if let Some(index) = self.guard.matches_process(&Target::new(name, target.port), path.as_deref(), pid) { return Some(index); }
         }
-        self.guard.matches(target, path.as_deref())
+        self.guard.matches_process(target, path.as_deref(), pid)
     }
 
     fn guard_reject(&self, index: usize, target: &Target, ctx: &ConnInfo, policy: &str, node: Option<&str>, reason: String) -> Decision {

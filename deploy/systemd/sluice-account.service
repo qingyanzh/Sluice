@@ -7,6 +7,8 @@ Wants=network-online.target
 EnvironmentFile=/etc/sluice/sluice.env
 Environment=ACCOUNT_LISTEN=127.0.0.1:8081
 Environment=DATABASE_PATH=/var/lib/sluice/accounts.db
+# The egress guard preset seed, merged at every start (installed with the website).
+Environment=GUARD_SEED=/srv/sluice/website/guard/presets.json
 ExecStart=/usr/local/bin/sluice-account
 Restart=on-failure
 RestartSec=2

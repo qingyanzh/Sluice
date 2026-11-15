@@ -205,7 +205,8 @@ struct SettingsJumpBar: View {
         }
         .padding(3)
         .surfaceFill(DS.surface.opacity(0.6), in: Capsule())
-        .liquidGlass(in: Capsule())
+        // Glass behind the labels, not around them, so they stay sharp.
+        .background { Color.clear.liquidGlass(in: Capsule()) }
         .animation(DS.spring, value: current)
         .fixedSize()
     }
