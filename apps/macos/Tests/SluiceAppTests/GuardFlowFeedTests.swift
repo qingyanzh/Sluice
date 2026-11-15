@@ -33,6 +33,7 @@ final class GuardFlowFeedTests: XCTestCase {
         XCTAssertFalse(GuardFlowFeed.needed(networkExtension: false, monitor: nil))
         XCTAssertFalse(GuardFlowFeed.needed(networkExtension: true, monitor: try monitor(#","processes":40,"fed":false"#)), "the core sees them itself")
         XCTAssertTrue(GuardFlowFeed.needed(networkExtension: false, monitor: try monitor(#","processes":1,"fed":false"#)), "it sees only itself")
-        XCTAssertTrue(GuardFlowFeed.needed(networkExtension: true, monitor: try monitor(#","processes":40,"fed":true"#)), "those 40 came from the app: keep sending")
+        XCTAssertTrue(GuardFlowFeed.needed(networkExtension: true, monitor: try monitor(#","processes":40,"fed":true,"own_processes":1"#)), "the core itself is blind: keep sending")
+        XCTAssertFalse(GuardFlowFeed.needed(networkExtension: false, monitor: try monitor(#","processes":40,"fed":true,"own_processes":35"#)), "the core sees for itself: stop, even after feeding")
     }
 }

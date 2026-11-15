@@ -419,6 +419,8 @@ pub struct Guard {
     contacts: Mutex<HashMap<String, (Instant, u32)>>,
     /// When the app last sent the sockets it can see (the core cannot see them itself).
     fed: Mutex<Option<Instant>>,
+    /// The core's own last look at this Mac's sockets: when, and how many programs it saw.
+    own_view: Mutex<Option<(Instant, usize)>>,
     monitor: Mutex<Monitor>,
     /// The fake-IP range: a socket to it is Sluice's by construction.
     pub fake_range: Option<ipnet::IpNet>,
@@ -436,7 +438,7 @@ impl Guard {
         let blocked = config.defs.iter().map(|_| Default::default()).collect();
         let recent = Mutex::new(config_len_queues(&config));
         Guard { config, exits: Default::default(), locks: Default::default(), real: Default::default(),
-                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), fed: Default::default(), monitor: Default::default(), fake_range: None, blocked, used: Default::default(),
+                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), fed: Default::default(), own_view: Default::default(), monitor: Default::default(), fake_range: None, blocked, used: Default::default(),
                 recent, probe: None }
     }
 
@@ -716,6 +718,8 @@ impl Guard {
         #[derive(serde::Deserialize)]
         struct Body { flows: Vec<Fed> }
         let body: Body = serde_json::from_str(body)?;
+        // The core sees for itself: the app's list is not needed, and would hide its own view.
+        if self.sees_for_itself(now) { return Ok(Vec::new()); }
         let paths: HashMap<i32, String> = body.flows.iter().filter_map(|f| Some((f.pid, f.path.clone()?))).collect();
         let flows: Vec<crate::process::Flow> = body.flows.iter()
             .map(|f| {
@@ -725,6 +729,16 @@ impl Guard {
             }).collect();
         *self.fed.lock().unwrap() = Some(now);
         Ok(self.sweep(&flows, &crate::live::carried_ports(), std::process::id() as i32, false, &|pid| paths.get(&pid).cloned(), now))
+    }
+
+    /// Notes the core's own look at the sockets (how many programs it could see).
+    pub fn note_own_view(&self, processes: usize, now: Instant) {
+        *self.own_view.lock().unwrap() = Some((now, processes));
+    }
+
+    /// The core's own sweep saw other programs just now.
+    pub fn sees_for_itself(&self, now: Instant) -> bool {
+        self.own_view.lock().unwrap().is_some_and(|(at, n)| n > 1 && now.saturating_duration_since(at) < Duration::from_secs(15))
     }
 
     /// The app sent its sockets within the last few sweeps.
@@ -758,9 +772,9 @@ impl Guard {
             "{{\"guard\":{},\"kind\":\"{}\",\"why\":\"{}\",\"target\":{},\"process\":{},\"path\":{},\"outbound\":{},\"time_ms\":{}}}",
             json_str(&self.config.defs[v.index].name), v.kind, v.why, json_str(&v.target), v.process.as_deref().map_or("null".into(), json_str),
             v.path.as_deref().map_or("null".into(), json_str), json_str(&v.outbound), v.time_ms)).collect();
-        format!("{{\"audited\":{},\"carried\":{},\"violation_total\":{},\"violations\":[{}],\"sweeps\":{},\"sees_all\":{},\"processes\":{},\"fed\":{},\"leaks\":[{}],\"others\":[{}]}}",
+        format!("{{\"audited\":{},\"carried\":{},\"violation_total\":{},\"violations\":[{}],\"sweeps\":{},\"sees_all\":{},\"processes\":{},\"own_processes\":{},\"fed\":{},\"leaks\":[{}],\"others\":[{}]}}",
                 monitor.audited, monitor.carried, monitor.violation_total, violations.join(","), monitor.sweeps, monitor.sees_all, monitor.processes,
-                self.fed_recently(Instant::now()),
+                self.own_view.lock().unwrap().map_or(0, |(_, n)| n), self.fed_recently(Instant::now()),
                 monitor.leaks.iter().map(item).collect::<Vec<_>>().join(","), others.iter().take(30).map(|b| item(b)).collect::<Vec<_>>().join(","))
     }
 
@@ -1182,6 +1196,9 @@ fn split_target(target: &str) -> (String, u16) {
 /// Whether a socket's peer is out on the internet: not this Mac, the local network, a
 /// multicast group, or Sluice's own fake addresses.
 fn leaves_for_internet(ip: IpAddr, fake: Option<ipnet::IpNet>) -> bool {
+    // `::127.0.0.1` and `::ffff:10.0.0.1` are IPv4: judged as such (a socket list read
+    // elsewhere may not have done it).
+    let ip = crate::process::canonical(ip);
     if fake.is_some_and(|net| net.contains(&ip)) || "198.18.0.0/15".parse::<ipnet::IpNet>().is_ok_and(|n| n.contains(&ip)) { return false; }
     match ip {
         IpAddr::V4(v4) => !(v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_multicast() || v4.is_broadcast()
@@ -1612,6 +1629,10 @@ mod tests {
         assert_eq!(leaks[0].path.as_deref(), Some("/Applications/T.app/Contents/MacOS/T"));
         assert!(g.status_json(&|_| Vec::new()).contains(r#""sees_all":false"#));
         assert!(g.sweep_fed("{}", t0).is_err());
+        // Once the core's own sweep sees other programs, the app's list is set aside.
+        g.note_own_view(30, t0 + BYPASS_GRACE * 2);
+        assert!(g.sees_for_itself(t0 + BYPASS_GRACE * 2));
+        assert!(g.sweep_fed(body, t0 + BYPASS_GRACE * 2).unwrap().is_empty());
         assert!(!g.fed_recently(t0 + Duration::from_secs(60)));
     }
 
@@ -1651,6 +1672,8 @@ mod tests {
         assert!(g.sweep(&short, &carried, 99, true, &paths, t0 + BYPASS_GRACE).is_empty(), "it starts over when it reappears");
         assert!(!leaves_for_internet("100.100.1.1".parse().unwrap(), None), "carrier-grade NAT and Tailscale stay local");
         assert!(!leaves_for_internet("fe80::1".parse().unwrap(), None));
+        assert!(!leaves_for_internet("::7f00:1".parse().unwrap(), None), "127.0.0.1 in the IPv4-compatible form is this Mac");
+        assert!(!leaves_for_internet("::c0a8:101".parse().unwrap(), None), "and 192.168.1.1 the local network");
         assert!(leaves_for_internet("2001:4860::1".parse().unwrap(), None));
     }
 

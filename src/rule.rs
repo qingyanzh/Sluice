@@ -201,17 +201,17 @@ impl ConnInfo {
         self.process
             .get_or_init(|| async {
                 let src = self.src?;
-                // IPv4-mapped loopback clients also arrive on dual-stack listeners.
-                let ip = match src.ip() {
-                    IpAddr::V6(ip) => ip.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(ip)),
-                    ip => ip,
-                };
+                // IPv4-mapped (or IPv4-compatible) loopback clients also arrive on dual-stack listeners.
+                let ip = crate::process::canonical(src.ip());
                 // Only local clients can be identified.
                 if !(ip.is_loopback() || self.in_port.is_none()) {
                     return None;
                 }
                 let (udp, remote) = (matches!(self.proto, Proto::Udp | Proto::Quic), self.app_remote_port);
-                tokio::task::spawn_blocking(move || crate::process::lookup_owner(udp, src, remote)).await.ok().flatten()
+                if let Some(owner) = crate::process::early_owner(src) { return Some(owner); }
+                let found = tokio::task::spawn_blocking(move || crate::process::lookup_owner(udp, src, remote)).await.ok().flatten();
+                // Gone already: the lookup started when it was accepted may have caught it.
+                found.or_else(|| crate::process::early_owner(src))
             })
             .await
             .as_ref()

@@ -1706,6 +1706,8 @@ impl Router {
                     let Ok(flows) = tokio::task::spawn_blocking(crate::process::flows).await else { continue };
                     // Inside the system extension's sandbox the core sees only itself; the app,
                     // which sees this user's programs, sends their sockets instead (`/v1/guard/flows`).
+                    let processes = flows.iter().map(|f| f.pid).collect::<std::collections::HashSet<_>>().len();
+                    router.guard.note_own_view(processes, Instant::now());
                     let blind = flows.iter().all(|f| f.pid == own);
                     if blind && router.guard.fed_recently(Instant::now()) { continue; }
                     let carried = crate::live::carried_ports();

@@ -108,6 +108,33 @@ pub fn lookup_owner(udp: bool, local: SocketAddr, rport: u16) -> Option<Owner> {
     }).clone()
 }
 
+/// Owners found the moment a connection was accepted, by the client's address: a client that
+/// sends one short request and closes (WPS's pings, a browser's spare pre-connection) is
+/// gone by the time the request is read and routed, and its socket with it.
+static EARLY: Mutex<Vec<(SocketAddr, Instant, Owner)>> = Mutex::new(Vec::new());
+const EARLY_KEEP: Duration = Duration::from_secs(30);
+
+/// Looks up the owner of a just-accepted local connection now, in the background.
+pub fn prefetch_owner(udp: bool, client: SocketAddr, listen_port: u16) {
+    let ip = canonical(client.ip());
+    if !ip.is_loopback() { return; }
+    tokio::task::spawn_blocking(move || {
+        if let Some(owner) = lookup_owner(udp, client, listen_port) { remember_owner(client, owner, Instant::now()); }
+    });
+}
+
+fn remember_owner(client: SocketAddr, owner: Owner, now: Instant) {
+    let mut early = EARLY.lock().unwrap();
+    early.retain(|(addr, at, _)| *addr != client && now.saturating_duration_since(*at) < EARLY_KEEP);
+    early.push((client, now, owner));
+}
+
+/// The owner found early for `client`, if any.
+pub fn early_owner(client: SocketAddr) -> Option<Owner> {
+    let now = Instant::now();
+    EARLY.lock().unwrap().iter().rev().find(|(addr, at, _)| *addr == client && now.saturating_duration_since(*at) < EARLY_KEEP).map(|(_, _, o)| o.clone())
+}
+
 /// Whether this core can see every process's sockets. Running as a normal user (system
 /// proxy mode), another user's process — a system service such as `apsd`, running as root —
 /// is invisible to libproc, and macOS gives an app that is not Apple-signed (and anything it
@@ -345,6 +372,16 @@ mod tests {
 
     fn me() -> String {
         std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn an_owner_found_early_outlives_its_socket() {
+        let client: SocketAddr = "127.0.0.1:61001".parse().unwrap();
+        let owner = Owner { pid: 7, name: "wpscloudsvr".into(), path: Some("/Applications/wpsoffice.app/x".into()) };
+        assert!(early_owner(client).is_none());
+        remember_owner(client, owner.clone(), Instant::now());
+        assert_eq!(early_owner(client), Some(owner), "the request is routed after the client closed");
+        assert!(early_owner("127.0.0.1:61002".parse().unwrap()).is_none());
     }
 
     #[test]

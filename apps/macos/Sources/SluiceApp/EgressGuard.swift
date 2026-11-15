@@ -498,10 +498,12 @@ struct GuardStatus: Decodable, Equatable {
         var processes: Int? = nil
         /// The core's last view came from the app (`GuardFlowFeed`).
         var fed: Bool? = nil
+        /// Programs the core's own sweep saw (not the app's list): 1 or less means it is blind.
+        var ownProcesses: Int? = nil
         /// The sweep could see other programs at all (not in a sandbox that hides them).
         var seesOthers: Bool { (processes ?? 2) > 1 }
         enum CodingKeys: String, CodingKey {
-            case sweeps, leaks, others, audited, carried, violations, processes, fed, seesAll = "sees_all", violationTotal = "violation_total"
+            case sweeps, leaks, others, audited, carried, violations, processes, fed, seesAll = "sees_all", violationTotal = "violation_total", ownProcesses = "own_processes"
         }
     }
 
@@ -716,7 +718,7 @@ extension HelperClient {
             guard announced["audit/" + violation.id] == nil else { continue }
             announced["audit/" + violation.id] = violation.guard
             let title = EgressGuardSettings.Entry(name: violation.guard).title
-            core?.appendLog(level: "WARN", message: "egress guard audit closed \(violation.target) via \(violation.outbound): \(violation.kind) (\(violation.why))")
+            core?.appendLog(level: "WARN", message: "egress guard audit closed \(violation.target) via \(violation.outbound): \(violation.kind) (\(violation.why))", recordEvent: false)
             AppEvents.shared.post(.warning, title: L("已断开不符合 \(title) 守护的连接"),
                                   hint: "\(violation.target) · \(violation.kindText)", key: "guard.audit.\(violation.guard)")
         }
@@ -862,12 +864,12 @@ extension Core {
         // Another proxy app may be carrying it (its own tunnel), and turning on enhanced mode or
         // the kill switch beside it fights that app: say so instead of changing the network.
         if let other = await otherProxyApp() {
-            appendLog(level: "WARN", message: "egress guard leak (\(who)) while \(other) runs; not changing the network")
+            appendLog(level: "WARN", message: "egress guard leak (\(who)) while \(other) runs; not changing the network", recordEvent: false)
             AppEvents.shared.post(.critical, title: L("检测到泄漏：\(other) 正在运行，无法自动阻止"), hint: who, key: "guard.lockdown")
             return
         }
         if !summary.enhancedMode {
-            appendLog(level: "WARN", message: "egress guard leak (\(who)); turning on enhanced mode")
+            appendLog(level: "WARN", message: "egress guard leak (\(who)); turning on enhanced mode", recordEvent: false)
             AppEvents.shared.post(.critical, title: L("检测到泄漏，已自动开启增强模式"), hint: who, key: "guard.lockdown")
             if let error = await setEnhancedMode(true) {
                 AppEvents.shared.post(.critical, title: L("增强模式没有开启，泄漏无法阻止"), hint: who, detail: error, key: "guard.lockdown")
@@ -880,7 +882,7 @@ extension Core {
             return
         }
         if !guardSettings.killSwitch {
-            appendLog(level: "WARN", message: "egress guard leak (\(who)); turning on the kill switch")
+            appendLog(level: "WARN", message: "egress guard leak (\(who)); turning on the kill switch", recordEvent: false)
             if let error = await updateGuard({ $0.killSwitch = true }) {
                 AppEvents.shared.post(.critical, title: L("断网保护没有开启，泄漏无法阻止"), hint: who, detail: error, key: "guard.lockdown")
             } else {
@@ -890,7 +892,7 @@ extension Core {
         }
         if state.killSwitchOn {
             // On, yet something got out: apply the rules again and say so.
-            appendLog(level: "ERROR", message: "egress guard leak with the kill switch on (\(who)); applying it again")
+            appendLog(level: "ERROR", message: "egress guard leak with the kill switch on (\(who)); applying it again", recordEvent: false)
             AppEvents.shared.post(.critical, title: L("断网保护未拦住泄漏，已重新应用"), hint: who, key: "guard.lockdown")
             try? await HelperClient.setKillSwitch(enabled: true, tunnelSource: tunnelSource)
             return
@@ -1041,7 +1043,7 @@ extension Core {
         // its own traffic that way, so it would retry without end and can overload the network.
         if let other = await otherProxyApp() {
             EgressGuardState.shared.killSwitchConflict = other
-            appendLog(level: "WARN", message: "egress guard kill switch not turned on: \(other) is running")
+            appendLog(level: "WARN", message: "egress guard kill switch not turned on: \(other) is running", recordEvent: false)
             AppEvents.shared.post(.warning, title: L("断网保护没有开启：\(other) 正在运行"),
                                   hint: L("会拦截其他代理软件的流量，退出 \(other) 后重开增强模式"),
                                   key: "guard.killswitch")
@@ -1054,7 +1056,7 @@ extension Core {
             appendLog(level: "APP", message: "egress guard kill switch on")
         } catch {
             EgressGuardState.shared.killSwitchError = error.localizedDescription
-            appendLog(level: "ERROR", message: "egress guard kill switch failed: \(error.localizedDescription)")
+            appendLog(level: "ERROR", message: "egress guard kill switch failed: \(error.localizedDescription)", recordEvent: false)
             AppEvents.shared.post(.critical, title: L("断网保护没有开启"), hint: L("Sluice 停止或崩溃时可能直连"),
                                   detail: error.localizedDescription, key: "guard.killswitch")
         }

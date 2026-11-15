@@ -113,8 +113,11 @@ enum SocketFlows {
     /// Whether the core needs the app's view: it says it sees no other program, or it runs in
     /// the system extension (whose sandbox hides them) and has not said otherwise yet.
     nonisolated static func needed(networkExtension: Bool, monitor: GuardStatus.Monitor?) -> Bool {
-        // Already feeding: the core's view is ours, so its counts say nothing about its own.
-        if monitor?.fed == true { return true }
+        // The core's own look decides (`own_processes`): while it sees other programs it needs
+        // nothing from here, however the last sweep was fed.
+        if let own = monitor?.ownProcesses { return own <= 1 }
+        // A core that does not say: as before.
+        if monitor?.fed == true { return networkExtension }
         if let monitor, monitor.processes != nil { return !monitor.seesOthers }
         return networkExtension
     }
