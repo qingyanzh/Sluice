@@ -2505,3 +2505,5 @@
 "它负责解析的域名无法解析。给它加一条走代理的规则，或关闭“加密 DNS 跟随出站模式”" = "Names it serves cannot be resolved. Add a rule that sends it through a proxy, or turn off “Encrypted DNS follows outbound mode”.";
 "断网保护未开启：%@ 正在运行，退出它后点“立即检测”" = "Kill switch is off: %@ is running. Quit it, then click Check Now.";
 "重新检测每个节点的出口，并刷新断网保护、冲突、泄漏和通知" = "Check every node’s exit again, and refresh the kill switch, conflicts, leaks and notices";
+"已将 %@ 加入 %@ 的守护" = "Added %1$@ to the %2$@ guard";
+"它的全部连接从此按该服务守护" = "All its connections are now guarded as that service’s";

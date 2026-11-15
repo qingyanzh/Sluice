@@ -63,6 +63,12 @@ struct EgressGuardView: View {
                     }
                 }
             }
+            if let confirmation = state.confirmation {
+                Notice(tone: DS.ok, icon: "checkmark.shield", title: confirmation, detail: L("它的全部连接从此按该服务守护")) {
+                    Button("好") { state.confirmation = nil }.glassButton()
+                }
+                .transition(.opacity)
+            }
             ForEach(state.suspects) { suspect in
                 Notice(tone: DS.warn, icon: "questionmark.app.dashed",
                        title: L("\(suspect.displayName) 访问了 \(EgressGuardSettings.Entry(name: suspect.guard).title)，已临时守护"),

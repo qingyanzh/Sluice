@@ -770,8 +770,14 @@ impl Guard {
         self.suspects.lock().unwrap().remove(key).is_some()
     }
 
+    /// A suspect some guard now names (it was added to the guard): no longer a suspect.
+    fn named(&self, s: &Suspect) -> bool {
+        let ids = [Some(s.app_id()), s.bundle.clone(), s.script.clone()];
+        self.config.defs.iter().any(|d| ids.iter().flatten().any(|id| d.apps.contains(id)) || s.team.as_ref().is_some_and(|t| d.teams.contains(t)))
+    }
+
     pub fn suspects(&self) -> Vec<(String, Suspect)> {
-        let mut out: Vec<_> = self.suspects.lock().unwrap().iter().map(|(k, s)| (k.clone(), s.clone())).collect();
+        let mut out: Vec<_> = self.suspects.lock().unwrap().iter().filter(|(_, s)| !self.named(s)).map(|(k, s)| (k.clone(), s.clone())).collect();
         out.sort_by_key(|(_, s)| s.since_ms);
         out
     }
@@ -885,7 +891,10 @@ impl Guard {
         let by_name = |index: usize| old.config.defs.get(index).and_then(|d| self.config.defs.iter().position(|n| n.name == d.name));
         let mut suspects = self.suspects.lock().unwrap();
         for (key, suspect) in old.suspects.lock().unwrap().iter() {
-            if let Some(index) = by_name(suspect.index) { suspects.insert(key.clone(), Suspect { index, ..suspect.clone() }); }
+            let Some(index) = by_name(suspect.index) else { continue };
+            let carried = Suspect { index, ..suspect.clone() };
+            // One the new configuration names was confirmed: it is the service's now, not a suspect.
+            if !self.named(&carried) { suspects.insert(key.clone(), carried); }
         }
         self.dismissed.lock().unwrap().extend(old.dismissed.lock().unwrap().iter().cloned());
         self.contacts.lock().unwrap().extend(old.contacts.lock().unwrap().iter().map(|(k, v)| (k.clone(), *v)));
@@ -1476,6 +1485,14 @@ mod tests {
         assert_eq!(new.matches_at(&Target::new("x.datadoghq.com", 443), Some(tool), t0), Some(1), "so do recent visits");
         keep_using(&new, "claude.ai.anthropic.com", Some(other), t0);
         assert_eq!(new.suspects().len(), 1, "and dismissals");
+        // Confirmed: the reloaded configuration names it, so it is no suspect any more.
+        let mut confirmed = GuardConfig::default();
+        confirmed.set(r#"second = domains=second.example, policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        confirmed.set(r#"claude = apps="exe:reload-tool", domains=anthropic.com, companions=datadoghq.com, policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let after = Guard::new(confirmed);
+        after.inherit(&new, &|_| true);
+        assert!(after.suspects().is_empty(), "added to the guard: gone from the suspects");
+        assert!(!after.status_json(&|_| Vec::new()).contains("reload-tool\",\"process"));
     }
 
     /// The audit's matcher and the routing decision's are separate code on purpose. They must

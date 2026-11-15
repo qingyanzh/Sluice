@@ -680,6 +680,24 @@ extension HelperClient {
         return (status?.suspects ?? []).filter { !dismissed.contains($0.key) }
     }
 
+    /// What was just confirmed, shown on the page for a few seconds.
+    @Published var confirmation: String?
+    private var confirmationTask: Task<Void, Never>?
+
+    /// A suspect answered (added, or ignored): off the page at once, before the core reports
+    /// again; an addition is confirmed on the page.
+    func settle(_ suspect: GuardStatus.Suspect, confirmation: String?) {
+        status?.suspects?.removeAll { $0.key == suspect.key }
+        guard let confirmation else { return }
+        self.confirmation = confirmation
+        confirmationTask?.cancel()
+        confirmationTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled else { return }
+            self?.confirmation = nil
+        }
+    }
+
     /// Leaks already seen when the page was last checked again (`Core.refreshGuardFully`).
     var leaksAcknowledgedMs: UInt64 = 0
 
@@ -892,8 +910,11 @@ extension Core {
         }
         if let error { return error }
         appendLog(level: "APP", message: "egress guard: added \(suspect.app) to \(suspect.guard)")
-        AppEvents.shared.post(.info, title: L("已加入 \(EgressGuardSettings.Entry(name: suspect.guard).title) 的守护"),
-                              hint: suspect.displayName, key: "guard.suspect.\(suspect.key)")
+        let title = L("已将 \(suspect.displayName) 加入 \(EgressGuardSettings.Entry(name: suspect.guard).title) 的守护")
+        // The question is answered: its notice goes, the answer takes its place.
+        EgressGuardState.shared.settle(suspect, confirmation: title)
+        AppEvents.shared.remove(keysWithPrefix: "guard.suspect.\(suspect.key)")
+        AppEvents.shared.post(.info, title: title, hint: L("它的全部连接从此按该服务守护"), key: "guard.confirmed.\(suspect.key)")
         // A bundle or a script names the app the same on every Mac; an executable name may not.
         if let preset, !suspect.app.hasPrefix("exe:") {
             await GuardReporter.shared.send([.init(preset: preset, kind: "app", value: suspect.app)])
@@ -908,7 +929,8 @@ extension Core {
             var keys = UserDefaults.standard.stringArray(forKey: EgressGuardState.dismissedKey) ?? []
             if !keys.contains(suspect.key) { keys.append(suspect.key) }
             UserDefaults.standard.set(Array(keys.suffix(200)), forKey: EgressGuardState.dismissedKey)
-            AppEvents.shared.items.first { $0.key == "guard.suspect.\(suspect.key)" }.map { AppEvents.shared.markRead($0.id) }
+            EgressGuardState.shared.settle(suspect, confirmation: nil)
+            AppEvents.shared.remove(keysWithPrefix: "guard.suspect.\(suspect.key)")
         }
         guard let api else { return }
         let key = suspect.key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? suspect.key

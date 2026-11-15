@@ -254,4 +254,18 @@ final class GuardPresetFeedTests: XCTestCase {
             XCTAssertEqual(code.name, "Claude Code（命令行）")
         }
     }
+
+    @MainActor func testAnAddedSuspectLeavesThePageAndItsNoticeAndSaysSo() throws {
+        let json = #"{"strict":true,"recheck":300,"real":[],"guards":[],"suspects":[{"key":"/Users/x/bin/tool","guard":"claude","app":"exe:tool","process":"tool","path":"/Users/x/bin/tool","bundle":null,"team":null,"script":null,"since_ms":1}]}"#
+        let state = EgressGuardState()
+        state.status = try JSONDecoder().decode(GuardStatus.self, from: Data(json.utf8))
+        let suspect = try XCTUnwrap(state.suspects.first)
+        let events = AppEvents.shared
+        events.post(.warning, title: "tool 访问了 Claude，已临时守护", key: "guard.suspect.\(suspect.key)")
+        state.settle(suspect, confirmation: "已将 tool 加入 Claude 的守护")
+        events.remove(keysWithPrefix: "guard.suspect.\(suspect.key)")
+        XCTAssertTrue(state.suspects.isEmpty, "its notice leaves the page at once")
+        XCTAssertEqual(state.confirmation, "已将 tool 加入 Claude 的守护", "and the page says it is done")
+        XCTAssertFalse(events.items.contains { $0.key == "guard.suspect.\(suspect.key)" }, "the warning leaves the notice strip")
+    }
 }
