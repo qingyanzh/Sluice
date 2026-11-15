@@ -66,10 +66,13 @@ final class PageSnapshotTests: XCTestCase {
                                             .init(id: "b", label: "alex@example.com", enabled: true, plan: "plus", quotas: q(100, 85)),
                                             .init(id: "c", label: "team@example.com", enabled: true, plan: "team", quotas: [])],
                                   choose: { _ in })
+        let sample = try JSONDecoder().decode(Connection.self, from: Data(#"{"id":3106,"time_ms":1794760469000,"network":"tcp","target":"157.255.4.39:443","src":"198.18.0.1:61896","policy":"自动切换 → HK 01","rule":"GEOIP-DAT,https://gh-proxy.com/geoip.dat|CN","outbound":"HK 01","process":"LemonMonitor","process_path":"/Applications/Tencent Lemon.app/Contents/Library/LoginItems/LemonMonitor.app/Contents/MacOS/LemonMonitor","pid":3187,"up":700,"down":100,"end_ms":1794760528000,"remote":"157.255.4.39:443","country":"CN","asn":4134,"peak_up":700,"peak_down":100,"rule_ms":2,"connect_ms":41}"#.utf8))
+        _ = AppNames.client(name: sample.process, path: sample.processPath, ownRequest: false)
         let sheets: [(String, AnyView)] = [
             ("account-list", AnyView(AccountList(summary: list) {})),
             ("rule-geoip", AnyView(RuleConfigSheet(rule: geo, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
             ("rule-and", AnyView(RuleConfigSheet(rule: both, isNew: false, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
+            ("request-detail", AnyView(DashboardDetailPanel(row: DashboardRequest(sample), active: false, filter: { _ in }).frame(width: 980, height: 430))),
             ("guard-claude", AnyView(EgressGuardEditor(entry: EgressGuardPreset.builtIn.first { $0.id == "claude" }!.entry(policy: "Proxy", expect: ["203.0.113.0/28"]),
                                                        isNew: false, existing: ["claude"], guardsMail: false, save: { _, _ in }, cancel: {}))),
         ]

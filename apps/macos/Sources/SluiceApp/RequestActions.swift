@@ -90,10 +90,15 @@ struct RequestFacts: Equatable {
 
 /// Text edits behind "new rule from this request".
 enum RequestRules {
+    /// The rule types a request can become; an AND joins two of them in parentheses.
+    static let requestTypes = ["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6", "DEST-PORT", "PROCESS-NAME", "PROCESS-BUNDLE", "AND"]
+
     static func adding(type: String, value: String, policy: String, to text: String) throws -> String {
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard ["DOMAIN", "DOMAIN-SUFFIX", "PROCESS-NAME", "PROCESS-BUNDLE"].contains(type), !value.isEmpty,
-              !value.contains(where: { ",\r\n".contains($0) }), !policy.isEmpty, !policy.contains(where: { ",\r\n".contains($0) }) else {
+        // Only AND carries commas, inside its parentheses.
+        let commasAllowed = type == "AND" && value.hasPrefix("((") && value.hasSuffix("))")
+        guard requestTypes.contains(type), !value.isEmpty, !value.contains(where: { "\r\n".contains($0) }),
+              commasAllowed || !value.contains(","), !policy.isEmpty, !policy.contains(where: { ",\r\n".contains($0) }) else {
             throw APIError(message: "无法用这个请求生成规则")
         }
         var document = StructuredConfig(text)
@@ -106,6 +111,8 @@ enum RequestRules {
         } else {
             var rule = StructuredConfig.Rule()
             rule.type = type; rule.value = value; rule.policy = policy
+            // An address rule never resolves a domain to test itself.
+            if type.hasPrefix("IP-CIDR") { rule.options = "no-resolve" }
             document.prependRule(rule)
         }
         return dropLegacyMarkers(document.serialise())
@@ -159,7 +166,7 @@ enum RequestMenu {
         let rules = ruleEntries(for: facts, policies: policies, enabled: canEditRules)
         if !rules.isEmpty {
             out.append(.separator)
-            out.append(contentsOf: rules)
+            out.append(.submenu("新建规则", rules))
         }
         // Offered for HTTPS to a named host that is not decrypted yet.
         if facts.network.uppercased() == "HTTPS" || facts.port == "443", !facts.isIPAddress, facts.httpID == nil {
@@ -202,7 +209,9 @@ enum RequestMenu {
         return out
     }
 
-    /// "New rule" submenus: one per condition the request can be matched by.
+    /// "New rule": one submenu per condition the request can be matched by, each listing the
+    /// policies. Named hosts by domain, exact host and keyword; addresses by the address and
+    /// its /24; uncommon ports by port; the app; and the app going to this very target.
     static func ruleEntries(for facts: RequestFacts, policies: [String], enabled: Bool) -> [RequestMenuEntry] {
         func targets(_ type: String, _ value: String) -> [RequestMenuEntry] {
             policies.map { RequestMenuEntry.action(subscriptionNodeLabel($0), enabled: enabled, .addRule(type: type, value: value, policy: $0)) }
@@ -210,18 +219,50 @@ enum RequestMenu {
                 + [.action("直接连接", enabled: enabled, .addRule(type: type, value: value, policy: "DIRECT")),
                    .action("拒绝", enabled: enabled, .addRule(type: type, value: value, policy: "REJECT"))]
         }
-        var out: [RequestMenuEntry] = []
+        var target: [RequestMenuEntry] = []
+        var targetCondition: (type: String, value: String)?
         if let suffix = facts.domainSuffix {
-            out.append(.submenu("新建规则：\(suffix) 及子域名", targets("DOMAIN-SUFFIX", suffix)))
-            if facts.host.lowercased() != suffix { out.append(.submenu("新建规则：仅 \(facts.host)", targets("DOMAIN", facts.host.lowercased()))) }
+            let host = facts.host.lowercased()
+            target.append(.submenu("域名 \(suffix) 及子域名", targets("DOMAIN-SUFFIX", suffix)))
+            if host != suffix { target.append(.submenu("仅主机 \(host)", targets("DOMAIN", host))) }
+            // The service's own name inside other hosts (chatgpt in chatgpt.com, ab.chatgpt.com…).
+            if let keyword = suffix.split(separator: ".").first.map(String.init), keyword.count >= 4 {
+                target.append(.submenu("包含关键词 \(keyword)", targets("DOMAIN-KEYWORD", keyword)))
+            }
+            targetCondition = ("DOMAIN", host)
+        } else if facts.isIPAddress {
+            let v6 = facts.host.contains(":")
+            let single = facts.host + (v6 ? "/128" : "/32")
+            target.append(.submenu("IP \(facts.host)", targets(v6 ? "IP-CIDR6" : "IP-CIDR", single)))
+            if !v6, let net = Self.network24(facts.host) { target.append(.submenu("IP 段 \(net)", targets("IP-CIDR", net))) }
+            targetCondition = (v6 ? "IP-CIDR6" : "IP-CIDR", single)
         }
+        // A port says something only off the web's own two.
+        if let port = facts.port, !["80", "443"].contains(port) {
+            target.append(.submenu("端口 \(port)", targets("DEST-PORT", port)))
+        }
+        var app: [RequestMenuEntry] = []
+        var appCondition: (type: String, value: String)?
         // The whole app (helpers included) when its bundle is known; else the executable's name.
         if let path = AppNames.path(facts.process), path.contains(".app/"), let bundle = GuardableApp.bundleID(forExecutable: path) {
-            out.append(.submenu("新建规则：应用 \(facts.applicationName)", targets("PROCESS-BUNDLE", bundle)))
+            app.append(.submenu("应用 \(facts.applicationName)", targets("PROCESS-BUNDLE", bundle)))
+            appCondition = ("PROCESS-BUNDLE", bundle)
         } else if let name = facts.processName {
-            out.append(.submenu("新建规则：应用 \(AppNames.display(name))", targets("PROCESS-NAME", AppNames.executable(name))))
+            app.append(.submenu("应用 \(AppNames.display(name))", targets("PROCESS-NAME", AppNames.executable(name))))
+            appCondition = ("PROCESS-NAME", AppNames.executable(name))
         }
-        return out
+        if let a = appCondition, let t = targetCondition {
+            let name = facts.processName.map(AppNames.display) ?? facts.applicationName
+            app.append(.submenu("仅 \(name) 访问 \(facts.host)", targets("AND", "((\(a.type),\(a.value)),(\(t.type),\(t.value)))")))
+        }
+        return target + (target.isEmpty || app.isEmpty ? [] : [.separator]) + app
+    }
+
+    /// The /24 network an IPv4 address is in (`206.187.208.0/24`).
+    static func network24(_ address: String) -> String? {
+        let parts = address.split(separator: ".")
+        guard parts.count == 4, parts.allSatisfy({ UInt8($0) != nil }) else { return nil }
+        return "\(parts[0]).\(parts[1]).\(parts[2]).0/24"
     }
 
     /// The AppKit menu for rows that use `RowContextMenu`.
@@ -321,7 +362,7 @@ struct RequestInspector: View {
                         Menu {
                             RequestMenuItems(entries: rules) { core.perform($0) }
                         } label: { Label("新建规则", systemImage: "plus.rectangle.on.rectangle") }
-                            .help(canEdit ? "用这个请求的域名或应用新建一条规则，放在规则列表最前面" : "内核正在启动或应用配置，暂时不能修改规则")
+                            .help(canEdit ? "用这个请求的域名、IP、端口或应用新建一条规则，放在规则列表最前面" : "内核正在启动或应用配置，暂时不能修改规则")
                     }
                     if let filter {
                         Menu {
