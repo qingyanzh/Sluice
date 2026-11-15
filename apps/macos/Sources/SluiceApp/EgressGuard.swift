@@ -20,6 +20,10 @@ struct EgressGuardSettings: Equatable {
         var route = false
         /// Route mode: the exit nodes, in order of preference: policy groups and single nodes.
         var nodes: [String] = []
+        /// Shared hosts guarded only for a program that just used this guard's domains.
+        var companions: [String] = []
+        /// Address ranges the service owns, guarded for every program (`ips=`).
+        var ips: [String] = []
         var id: String { name }
 
         /// `name = apps="…", domains="…", policy=…, expect-ip="…"[, probe=…][, udp=allow]`
@@ -35,6 +39,8 @@ struct EgressGuardSettings: Equatable {
             if let probe, !probe.isEmpty { parts.append("probe=\(probe)") }
             if udp { parts.append("udp=allow") }
             if !ports.isEmpty, !apps.isEmpty { parts.append("ports=\"\(ports.map(String.init).joined(separator: ","))\"") }
+            if !companions.isEmpty, !domains.isEmpty { parts.append("companions=\"\(companions.joined(separator: ","))\"") }
+            if !ips.isEmpty { parts.append("ips=\"\(ips.joined(separator: ","))\"") }
             return "\(name) = \(parts.joined(separator: ", "))"
         }
 
@@ -92,6 +98,8 @@ struct EgressGuardSettings: Equatable {
                     case "udp": entry.udp = v == "allow"
                     case "ports": entry.ports = list.compactMap { Int($0) }
                     case "mode": entry.route = v == "route"
+                    case "companions": entry.companions = list
+                    case "ips": entry.ips = list
                     case "nodes": entry.nodes = v.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                     default: break
                     }
@@ -150,38 +158,108 @@ struct EgressGuardSettings: Equatable {
 struct EgressGuardPreset: Identifiable, Equatable {
     let id: String
     let title: String
-    let apps: [String]
+    var apps: [String]
     var domains: [String]
     /// Answers with the caller's address from the service's own edge when it has one.
     let probe: String?
     var ports: [Int] = []
+    /// Shared hosts the service's pages and tools also use (statistics, sign-in, bot checks):
+    /// guarded only for the program that just used the service, never for every app.
+    var companions: [String] = []
+    /// Address ranges the service owns; connections to them are guarded from every program.
+    var ips: [String] = []
+    /// Bundle identifier prefixes the vendor owns: an installed or connecting app under one of
+    /// them is the service's, and the six-hourly scan adds it to the guard (`GuardAppScan`).
+    var appPrefixes: [String] = []
 
     /// Shown first when choosing; the rest wait under “更多服务”.
     static let commonIDs: Set<String> = ["chatgpt", "claude", "gemini", "grok", "cursor", "telegram", "mail"]
     var isCommon: Bool { Self.commonIDs.contains(id) }
 
-    /// Built-in presets with the domains the online list added since (`GuardPresetFeed`).
+    /// Built-in presets with what the online list added since and without what it retired
+    /// (`GuardPresetFeed`).
     static var all: [EgressGuardPreset] {
         builtIn.map { preset in
+            let feed = GuardPresetFeed.entry(for: preset.id)
             var merged = preset
-            for domain in GuardPresetFeed.domains(for: preset.id) where !merged.domains.contains(domain) { merged.domains.append(domain) }
+            for domain in feed.domains where !merged.domains.contains(domain) { merged.domains.append(domain) }
+            for app in feed.apps where !merged.apps.contains(app) { merged.apps.append(app) }
+            for host in feed.companions where !merged.companions.contains(host) { merged.companions.append(host) }
+            for prefix in feed.appPrefixes where !merged.appPrefixes.contains(prefix) { merged.appPrefixes.append(prefix) }
+            for range in feed.ips where !merged.ips.contains(range) { merged.ips.append(range) }
+            merged.ips.removeAll { feed.retiredIPs.contains($0) }
+            merged.domains.removeAll { feed.retired.contains($0) }
+            merged.companions.removeAll { feed.retired.contains($0) }
+            merged.apps.removeAll { feed.retiredApps.contains($0) }
             return merged
         }
     }
 
+    /// Whether an app is the vendor's, by its bundle identifier.
+    func owns(app bundleID: String) -> Bool {
+        let id = bundleID.lowercased()
+        return apps.contains(id) || appPrefixes.contains { id.hasPrefix($0) }
+    }
+
+    static let builtIn: [EgressGuardPreset] = base.map { preset in
+        var preset = preset
+        preset.companions = builtInCompanions[preset.id] ?? []
+        preset.appPrefixes = builtInAppPrefixes[preset.id] ?? []
+        preset.ips = builtInIPs[preset.id] ?? []
+        return preset
+    }
+
+    /// Address ranges each service publishes for itself. Telegram connects to its data centres
+    /// by address, so these guard it from any client (https://core.telegram.org/resources/cidr.txt).
+    private static let builtInIPs: [String: [String]] = [
+        "telegram": ["91.108.56.0/22", "91.108.4.0/22", "91.108.8.0/22", "91.108.16.0/22", "91.108.12.0/22", "149.154.160.0/20",
+                     "91.105.192.0/23", "91.108.20.0/22", "185.76.151.0/24",
+                     "2001:b28:f23d::/48", "2001:b28:f23f::/48", "2001:67c:4e8::/48", "2001:b28:f23c::/48", "2a0a:f280::/32"],
+    ]
+
+    /// Hosts shared with other services; see `companions`.
+    private static let builtInCompanions: [String: [String]] = [
+        "chatgpt": ["browser-intake-datadoghq.com", "statsigapi.net", "featuregates.org", "featureassets.org",
+                    "prodregistryv2.org", "challenges.cloudflare.com", "intercom.io", "intercomcdn.com"],
+        "claude": ["datadoghq.com", "sentry.io", "challenges.cloudflare.com", "intercom.io", "intercomcdn.com", "segment.io", "segment.com"],
+        "gemini": ["oauth2.googleapis.com", "www.googleapis.com", "play.googleapis.com", "accounts.google.com", "apis.google.com",
+                   "ogs.google.com", "gstatic.com"],
+        "perplexity": ["challenges.cloudflare.com"],
+        "poe": ["challenges.cloudflare.com"],
+        "copilot": ["api.github.com"],
+    ]
+
+    /// Bundle identifier prefixes each vendor owns; see `appPrefixes`.
+    private static let builtInAppPrefixes: [String: [String]] = [
+        "chatgpt": ["com.openai."], "claude": ["com.anthropic."], "gemini": ["com.google.gemini"],
+        "grok": ["ai.x.", "com.xai."], "cursor": ["com.todesktop.230313mzl4w4u92"], "windsurf": ["com.exafunction."],
+        "perplexity": ["ai.perplexity."], "poe": ["com.quora.poe"], "mistral": ["ai.mistral."],
+        "tiktok": ["com.zhiliaoapp."], "netflix": ["com.netflix."], "disney": ["com.disney."], "spotify": ["com.spotify."],
+        "x": ["com.atebits.tweetie2", "maccatalyst.com.atebits.tweetie2"], "discord": ["com.hnc.discord"],
+        "telegram": ["com.tdesktop.", "ru.keepcoder.", "org.telegram."], "copilot": ["com.github.copilot"],
+    ]
+
     /// Domains match by suffix in the core, for every app: a browser opening one of these
     /// sites is guarded the same as the service's own app. Services that judge, limit or ban
     /// by the address you connect from come first.
-    static let builtIn: [EgressGuardPreset] = [
-        .init(id: "chatgpt", title: "ChatGPT", apps: ["com.openai.chat", "com.openai.codex", "com.openai.atlas"],
+    private static let base: [EgressGuardPreset] = [
+        // Bundle identifiers as the apps report them (checked against installed copies): ChatGPT
+        // reports com.openai.codex; Codex's computer-use helper lives outside it in ~/.codex, and
+        // the Codex CLI app can be copied out of it.
+        .init(id: "chatgpt", title: "ChatGPT", apps: ["com.openai.chat", "com.openai.codex", "com.openai.atlas",
+                                                      "com.openai.codex.cli", "com.openai.sky.cuaservice"],
               domains: ["chatgpt.com", "chat.com", "openai.com", "oaistatic.com", "oaiusercontent.com", "sora.com",
                         "openai.org", "chatgpt.org", "oaiusercontent.net", "openaiapi-site.azureedge.net"],
               probe: "https://chatgpt.com/cdn-cgi/trace"),
-        .init(id: "claude", title: "Claude", apps: ["com.anthropic.claudefordesktop"],
+        // Claude Code ships as its own bundle (`claude.app`, com.anthropic.claude-code); its Datadog
+        // telemetry is a companion host, guarded for the CLI right after it reaches Anthropic.
+        .init(id: "claude", title: "Claude", apps: ["com.anthropic.claudefordesktop", "com.anthropic.claude-code"],
               domains: ["claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com", "claude.site", "clau.de"],
               probe: "https://claude.ai/cdn-cgi/trace"),
-        .init(id: "gemini", title: "Gemini", apps: [],
-              domains: ["gemini.google.com", "aistudio.google.com", "generativelanguage.googleapis.com", "notebooklm.google.com",
+        // The Gemini Mac app, and the Code Assist API the Gemini CLI uses with a Google sign-in
+        // (the CLI runs as node, so only its domains can guard it).
+        .init(id: "gemini", title: "Gemini", apps: ["com.google.geminimacos"],
+              domains: ["cloudcode-pa.googleapis.com", "gemini.google.com", "aistudio.google.com", "generativelanguage.googleapis.com", "notebooklm.google.com",
                         "notebooklm.google", "bard.google.com", "makersuite.google.com", "alkalimakersuite-pa.clients6.google.com",
                         "ai.google.dev", "deepmind.google", "labs.google", "gemini.google"],
               probe: nil),
@@ -218,7 +296,9 @@ struct EgressGuardPreset: Identifiable, Equatable {
         .init(id: "discord", title: "Discord", apps: ["com.hnc.discord"],
               domains: ["discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com"],
               probe: nil),
-        .init(id: "telegram", title: "Telegram", apps: ["ru.keepcoder.telegram", "org.telegram.desktop"],
+        // Telegram talks to its data centres by IP address, so only the app match guards it:
+        // Telegram Desktop (com.tdesktop.Telegram) and the Mac App Store Telegram (ru.keepcoder.Telegram).
+        .init(id: "telegram", title: "Telegram", apps: ["com.tdesktop.telegram", "ru.keepcoder.telegram", "org.telegram.desktop"],
               domains: ["telegram.org", "t.me", "telegram.me", "telesco.pe", "telegram-cdn.org", "tdesktop.com", "telegra.ph"], probe: nil),
         // Safari and Mail load web content in WebKit's shared network process: guarding it
         // covers tracking pixels, remote images and links in mail. IMAP and SMTP stay out.
@@ -227,13 +307,26 @@ struct EgressGuardPreset: Identifiable, Equatable {
               probe: nil, ports: [80, 443]),
     ]
 
+    /// Apps of the preset the entry does not guard yet (a guard made before the preset learned them).
+    func missingApps(in entry: EgressGuardSettings.Entry) -> [String] {
+        apps.filter { app in !entry.apps.contains { $0.caseInsensitiveCompare(app) == .orderedSame } }
+    }
+
     /// Recommended domains the entry does not cover yet (for a guard made from an older preset).
     func missingDomains(in entry: EgressGuardSettings.Entry) -> [String] {
         domains.filter { domain in !entry.domains.contains { $0 == domain || domain.hasSuffix("." + $0) } }
     }
 
     func entry(policy: String, expect: [String]) -> EgressGuardSettings.Entry {
-        .init(name: id, apps: apps, domains: domains, policy: policy, expect: expect, probe: probe, ports: ports)
+        .init(name: id, apps: apps, domains: domains, policy: policy, expect: expect, probe: probe, ports: ports, companions: companions, ips: ips)
+    }
+
+    /// Address ranges the entry does not carry yet.
+    func missingIPs(in entry: EgressGuardSettings.Entry) -> [String] { ips.filter { !entry.ips.contains($0) } }
+
+    /// Companion hosts the entry does not carry yet.
+    func missingCompanions(in entry: EgressGuardSettings.Entry) -> [String] {
+        entry.domains.isEmpty ? [] : companions.filter { !entry.companions.contains($0) }
     }
 
     /// The first of its apps installed here, for the icon (Safari stands for WebKit).
@@ -537,6 +630,8 @@ extension Core {
         state.networkRecheck?.cancel()
         state.networkRecheck = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
+            // A new network may be the first chance to read the shared list in a while.
+            GuardPresetFeed.shared.refreshNow()
             guard let self, !Task.isCancelled, self.state == .running, !self.guardSettings.entries.isEmpty else { return }
             self.appendLog(level: "APP", message: "network changed; checking egress guard exits again")
             await self.checkGuardNow()

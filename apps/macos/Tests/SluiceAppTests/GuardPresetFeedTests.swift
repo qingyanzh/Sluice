@@ -2,8 +2,15 @@ import XCTest
 @testable import SluiceApp
 
 final class GuardPresetFeedTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        UserDefaults.standard.removeObject(forKey: GuardPresetFeed.pendingKey)
+        GuardPresetFeed.accept(Data(#"{"version":1,"presets":{}}"#.utf8), remember: false)
+    }
+
     override func tearDown() {
-        GuardPresetFeed.accept(Data(#"{"version":1,"presets":{}}"#.utf8))
+        GuardPresetFeed.accept(Data(#"{"version":1,"presets":{}}"#.utf8), remember: false)
+        UserDefaults.standard.removeObject(forKey: GuardPresetFeed.pendingKey)
         super.tearDown()
     }
 
@@ -27,6 +34,159 @@ final class GuardPresetFeedTests: XCTestCase {
             XCTAssertNotNil(feed.presets[preset.id], "\(preset.id) is in the online list")
         }
         XCTAssertTrue(feed.presets.values.flatMap(\.domains).allSatisfy(GuardPresetFeed.isDomain))
+    }
+
+    func testClaudeCodeAndItsTelemetryAreGuarded() {
+        let claude = EgressGuardPreset.builtIn.first { $0.id == "claude" }!
+        XCTAssertTrue(claude.apps.contains("com.anthropic.claude-code"), "Claude Code is its own app bundle")
+        XCTAssertTrue(claude.companions.contains("datadoghq.com"), "Claude Code reports to Datadog: guarded right after it reaches Anthropic")
+        // A guard made before the preset knew Claude Code is offered it, and nothing it already has.
+        let old = EgressGuardSettings.Entry(name: "claude", apps: ["com.anthropic.claudefordesktop"],
+                                            domains: ["claude.ai", "anthropic.com"], policy: "Proxy", expect: [])
+        XCTAssertEqual(claude.missingApps(in: old), ["com.anthropic.claude-code"])
+        XCTAssertTrue(claude.missingCompanions(in: old).contains("datadoghq.com"))
+        XCTAssertFalse(claude.missingDomains(in: old).contains("api.anthropic.com"), "covered by anthropic.com")
+    }
+
+    func testPresetsCarryTheBundleIDsTheAppsReallyReport() {
+        let apps = { (id: String) in Set(EgressGuardPreset.builtIn.first { $0.id == id }!.apps) }
+        // Telegram reaches its servers by IP address: without the right bundle nothing guards it.
+        XCTAssertTrue(apps("telegram").isSuperset(of: ["com.tdesktop.telegram", "ru.keepcoder.telegram"]))
+        XCTAssertTrue(apps("gemini").contains("com.google.geminimacos"))
+        XCTAssertTrue(apps("chatgpt").isSuperset(of: ["com.openai.codex", "com.openai.codex.cli", "com.openai.sky.cuaservice"]))
+        XCTAssertTrue(apps("claude").isSuperset(of: ["com.anthropic.claudefordesktop", "com.anthropic.claude-code"]))
+        let gemini = EgressGuardPreset.builtIn.first { $0.id == "gemini" }!
+        XCTAssertTrue(gemini.domains.contains("cloudcode-pa.googleapis.com"), "the Gemini CLI's API with a Google sign-in")
+    }
+
+    /// On a Mac with these apps installed, each one's real bundle identifier is in its preset.
+    func testInstalledServiceAppsAreCoveredByTheirPreset() throws {
+        let names = ["ChatGPT": "chatgpt", "Claude": "claude", "Gemini": "gemini", "Telegram": "telegram", "Cursor": "cursor",
+                     "Windsurf": "windsurf", "Perplexity": "perplexity", "Comet": "perplexity", "Poe": "poe",
+                     "Spotify": "spotify", "Discord": "discord"]
+        var checked = 0
+        for (name, preset) in names {
+            let url = URL(fileURLWithPath: "/Applications/\(name).app")
+            guard let id = Bundle(url: url)?.bundleIdentifier?.lowercased() else { continue }
+            checked += 1
+            let apps = EgressGuardPreset.builtIn.first { $0.id == preset }!.apps
+            XCTAssertTrue(apps.contains(id), "\(name).app reports \(id), missing from the \(preset) preset")
+        }
+        if checked == 0 { throw XCTSkip("none of the services' apps are installed here") }
+    }
+
+    func testTheOnlineListCanAddCheckedApps() {
+        let json = #"{"version":1,"presets":{"claude":{"domains":["claude.ai"],"apps":["com.example.new-app","not a bundle","com.anthropic.claude-code"]}}}"#
+        XCTAssertEqual(GuardPresetFeed.accept(Data(json.utf8)), true)
+        XCTAssertEqual(GuardPresetFeed.apps(for: "claude"), ["com.anthropic.claude-code", "com.example.new-app"])
+        let claude = EgressGuardPreset.all.first { $0.id == "claude" }!
+        XCTAssertEqual(claude.apps.filter { $0 == "com.anthropic.claude-code" }.count, 1, "no duplicates")
+        XCTAssertTrue(claude.apps.contains("com.example.new-app"))
+        XCTAssertEqual(GuardPresetFeed.accept(Data(json.utf8)), false, "nothing new the second time")
+    }
+
+    func testTheWebsiteListCarriesEveryBuiltInDomainAndApp() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../website/guard/presets.json").standardized
+        let feed = try JSONDecoder().decode(GuardPresetFeed.Feed.self, from: Data(contentsOf: url))
+        for preset in EgressGuardPreset.builtIn where !preset.domains.isEmpty {
+            let online = feed.presets[preset.id]
+            XCTAssertEqual(Set(preset.domains).subtracting(online?.domains ?? []), [], "\(preset.id) domains in presets.json")
+        }
+        let claude = try XCTUnwrap(feed.presets["claude"])
+        XCTAssertTrue(claude.apps?.contains("com.anthropic.claude-code") == true)
+        XCTAssertTrue((claude.apps ?? []).allSatisfy(GuardPresetFeed.isBundleID))
+    }
+
+    func testCompanionsAreWrittenAndReadBack() {
+        var entry = EgressGuardSettings.Entry(name: "chatgpt", apps: ["com.openai.chat"], domains: ["chatgpt.com"], policy: "P", expect: ["203.0.113.0/28"])
+        entry.companions = ["statsigapi.net", "browser-intake-datadoghq.com"]
+        XCTAssertTrue(entry.line.contains(#"companions="statsigapi.net,browser-intake-datadoghq.com""#), entry.line)
+        let read = EgressGuardSettings("[Egress Guard]\n\(entry.line)\n").entries.first
+        XCTAssertEqual(read?.companions, entry.companions)
+        let preset = EgressGuardPreset.builtIn.first { $0.id == "chatgpt" }!
+        XCTAssertEqual(preset.entry(policy: "P", expect: ["203.0.113.0/28"]).companions, preset.companions, "a new guard takes the preset's companions")
+    }
+
+    func testGuardsFollowThePresetBothWays() throws {
+        let preset = EgressGuardPreset.builtIn.first { $0.id == "claude" }!
+        let old = EgressGuardSettings.Entry(name: "claude", apps: ["com.anthropic.claudefordesktop", "com.old.retired"],
+                                            domains: ["claude.ai", "old.anthropic-mirror.example"], policy: "P", expect: ["203.0.113.0/28"])
+        var feed = GuardPresetFeed.Entry()
+        feed.retired = ["old.anthropic-mirror.example"]
+        feed.retiredApps = ["com.old.retired"]
+        let (next, summary) = try XCTUnwrap(GuardPresetFeed.reconciled(old, with: preset, feed: feed))
+        XCTAssertTrue(next.apps.contains("com.anthropic.claude-code"))
+        XCTAssertFalse(next.apps.contains("com.old.retired"), "a retired app is dropped")
+        XCTAssertFalse(next.domains.contains("old.anthropic-mirror.example"), "a retired domain is dropped")
+        XCTAssertTrue(next.domains.contains("anthropic.com"))
+        XCTAssertTrue(next.companions.contains("datadoghq.com"))
+        XCTAssertTrue(summary.contains("2"), summary)
+        XCTAssertNil(GuardPresetFeed.reconciled(next, with: preset, feed: feed), "nothing more to do the second time")
+        // A guard never loses everything it matches on.
+        let only = EgressGuardSettings.Entry(name: "claude", apps: [], domains: ["gone.example"], policy: "P", expect: ["203.0.113.0/28"])
+        var all = GuardPresetFeed.Entry(); all.retired = Set(preset.domains + ["gone.example"]); all.retiredApps = Set(preset.apps)
+        XCTAssertNil(GuardPresetFeed.reconciled(only, with: preset, feed: all))
+    }
+
+    func testDomainsDroppedFromTheListAreRetiredUntilListedAgain() {
+        let first = #"{"version":1,"presets":{"chatgpt":{"domains":["chatgpt.com","old-edge.openai-cdn.example"],"apps":["com.openai.beta"]}}}"#
+        let second = #"{"version":1,"presets":{"chatgpt":{"domains":["chatgpt.com"],"retired":["legacy.example"]}}}"#
+        XCTAssertEqual(GuardPresetFeed.accept(Data(first.utf8)), true)
+        XCTAssertEqual(GuardPresetFeed.accept(Data(second.utf8)), true)
+        let entry = GuardPresetFeed.entry(for: "chatgpt")
+        XCTAssertEqual(entry.retired, ["old-edge.openai-cdn.example", "legacy.example"], "dropped and explicitly retired")
+        XCTAssertEqual(entry.retiredApps, ["com.openai.beta"])
+        let preset = EgressGuardPreset.all.first { $0.id == "chatgpt" }!
+        XCTAssertFalse(preset.domains.contains("old-edge.openai-cdn.example"))
+        XCTAssertTrue(preset.domains.contains("chatgpt.com"), "built-in domains are never retired by being left out")
+        // A relaunch reads the cached list without forgetting what is still to drop.
+        GuardPresetFeed.accept(Data(second.utf8), remember: false)
+        XCTAssertTrue(GuardPresetFeed.entry(for: "chatgpt").retired.contains("old-edge.openai-cdn.example"))
+        XCTAssertEqual(GuardPresetFeed.accept(Data(first.utf8)), true)
+        XCTAssertFalse(GuardPresetFeed.entry(for: "chatgpt").retired.contains("old-edge.openai-cdn.example"), "listed again")
+    }
+
+    func testTheScanFindsAVendorsUnlistedApps() {
+        let preset = EgressGuardPreset.builtIn.first { $0.id == "chatgpt" }!
+        let entry = EgressGuardSettings.Entry(name: "chatgpt", apps: ["com.openai.chat"], domains: ["chatgpt.com"], policy: "P", expect: [])
+        let found = GuardAppScan.missedApps(["com.openai.chat", "com.openai.brand-new", "com.google.chrome", "com.openai.sky.cuaservice"],
+                                            preset: preset, entry: entry)
+        XCTAssertEqual(found, ["com.openai.brand-new", "com.openai.sky.cuaservice"])
+        let gemini = EgressGuardPreset.builtIn.first { $0.id == "gemini" }!
+        XCTAssertTrue(gemini.owns(app: "com.google.GeminiMacOS"))
+        XCTAssertFalse(gemini.owns(app: "com.google.Chrome"), "the vendor's other apps are not the service")
+        XCTAssertEqual(GuardAppScan.bundleID(ofExecutable: "/nowhere/X.app/Contents/MacOS/X"), nil)
+    }
+
+    /// On this Mac: the scan sees apps kept outside /Applications (Claude Code, Codex's helper).
+    func testTheScanReachesAppsOutsideApplications() throws {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let support = home.appendingPathComponent("Library/Application Support/Claude/claude-code")
+        guard FileManager.default.fileExists(atPath: support.path) else { throw XCTSkip("Claude Code is not installed here") }
+        let ids = Set(GuardAppScan.installedBundleIDs(in: GuardAppScan.folders).map { $0.lowercased() })
+        XCTAssertTrue(ids.contains("com.anthropic.claude-code"), "found under Application Support")
+    }
+
+    func testTelegramIsGuardedByItsAddressRanges() {
+        let telegram = EgressGuardPreset.builtIn.first { $0.id == "telegram" }!
+        XCTAssertTrue(telegram.ips.contains("149.154.160.0/20"))
+        XCTAssertTrue(telegram.ips.allSatisfy(GuardPresetFeed.isRange))
+        let entry = telegram.entry(policy: "P", expect: ["203.0.113.0/28"])
+        XCTAssertTrue(entry.line.contains(#"ips="91.108.56.0/22,"#), entry.line)
+        XCTAssertEqual(EgressGuardSettings("[Egress Guard]\n\(entry.line)\n").entries.first?.ips, telegram.ips)
+        XCTAssertFalse(GuardPresetFeed.isRange("0.0.0.0/0"), "too wide")
+        XCTAssertTrue(GuardPresetFeed.isRange("2001:b28:f23d::/48"))
+    }
+
+    func testFindingsAreSentOnceADayAndHostsAreCut() {
+        let item = GuardReporter.Item(preset: "chatgpt", kind: "host", value: "events.statsigapi.net")
+        XCTAssertEqual(GuardReporter.unsent([item, item], sent: [:], now: 100_000), [item], "each once")
+        XCTAssertEqual(GuardReporter.unsent([item], sent: ["chatgpt|host|events.statsigapi.net": 99_000], now: 100_000), [], "sent today")
+        XCTAssertEqual(GuardReporter.unsent([item], sent: ["chatgpt|host|events.statsigapi.net": 1_000], now: 100_000), [item])
+        XCTAssertEqual(GuardAppScan.host(of: "api.openai.com:443"), "api.openai.com")
+        XCTAssertEqual(GuardAppScan.host(of: "[2001:db8::1]:443"), "2001:db8::1")
+        XCTAssertTrue(GuardAppScan.covered("ab.chatgpt.com", by: ["chatgpt.com"]))
+        XCTAssertFalse(GuardAppScan.covered("notchatgpt.com", by: ["chatgpt.com"]))
     }
 
     func testCommonPresetsComeFirst() {

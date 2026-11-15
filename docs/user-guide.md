@@ -203,7 +203,22 @@ API 登录也通过官方桌面端完成。Sluice 从该档案已选中的 API �
 
 侧栏“代理”下的“出口守护”页为 ChatGPT、Claude 等服务指定**必须使用的出口 IP**。受守护的流量只经过出口已核实的节点；出口不符、在轮换或无法检测时一律拦截，不会以本机真实 IP 连到对方。拦截逻辑在内核里，不是可卸载的扩展。
 
-1. 点“添加守护”，在预设里选一个服务：常用的 ChatGPT、Claude、Gemini、Grok、Cursor、Telegram、邮件与 Safari 网页内容直接列出，GitHub Copilot、Windsurf、Perplexity、Poe、Midjourney、Mistral、TikTok、Netflix、Disney+、Spotify、X、Discord 收在“更多服务”里，这些服务会按访问来源的 IP 判断、限制或封禁账号，或在“应用”里点“选择应用…”，也可以“自定义…”。选择应用的窗口会一直停留到你选完：上方可以按名称或应用标识搜索，下面先列正在运行的应用、再列已安装的应用（带图标），已经守护的应用标为已选；回车选中第一个匹配项，“其他位置的应用…”可以从任意文件夹选。编辑守护时的“添加应用…”用同一个窗口，可以一次勾选多个应用。选中的应用属于某个预设时，直接从该预设开始，带上它的域名和检测地址。预设尽量列全服务自己的域名（如 ChatGPT 包括 chatgpt.com、chat.com、openai.com、oaistatic.com、oaiusercontent.com、sora.com 等）和桌面应用（如 ChatGPT、Codex、ChatGPT Atlas）。域名按后缀匹配、对所有应用生效：Safari、Chrome 等浏览器打开这些网站，与服务自己的应用一样受守护；增强模式下浏览器自己用 DoH 解析时，内核从 TLS 和 QUIC 握手里读出域名，同样识别。各预设的域名另有一份在线清单（`https://sluice.top/guard/presets.json`，源文件在仓库的 `website/guard/presets.json`），应用启动后每天读取一次并缓存在本机，只会增加域名；由预设建立的守护会自动补上新增的域名，并在通知条提示“出口守护域名已更新”。
+1. 点“添加守护”，在预设里选一个服务：常用的 ChatGPT、Claude、Gemini、Grok、Cursor、Telegram、邮件与 Safari 网页内容直接列出，GitHub Copilot、Windsurf、Perplexity、Poe、Midjourney、Mistral、TikTok、Netflix、Disney+、Spotify、X、Discord 收在“更多服务”里，这些服务会按访问来源的 IP 判断、限制或封禁账号，或在“应用”里点“选择应用…”，也可以“自定义…”。选择应用的窗口会一直停留到你选完：上方可以按名称或应用标识搜索，下面先列正在运行的应用、再列已安装的应用（带图标），已经守护的应用标为已选；回车选中第一个匹配项，“其他位置的应用…”可以从任意文件夹选。编辑守护时的“添加应用…”用同一个窗口，可以一次勾选多个应用。选中的应用属于某个预设时，直接从该预设开始，带上它的域名和检测地址。预设尽量列全服务自己的域名（如 ChatGPT 包括 chatgpt.com、chat.com、openai.com、oaistatic.com、oaiusercontent.com、sora.com 等）和桌面应用，应用按它实际报告的包标识符登记（已对照安装的应用核实）：
+
+   - **ChatGPT**：ChatGPT（`com.openai.chat`，新版报告为 `com.openai.codex`）、ChatGPT Atlas，以及 Codex CLI 应用（`com.openai.codex.cli`）和放在 `~/.codex` 里的 Codex 电脑操作组件（`com.openai.sky.CUAService`）。
+   - **Claude**：Claude 桌面端和 Claude Code 自带的 `claude.app`（`com.anthropic.claude-code`）；Claude Code 上报遥测用的 Datadog 地址是伴随地址。
+   - **Gemini**：Gemini 桌面应用（`com.google.GeminiMacOS`），以及 Gemini CLI 用 Google 账号登录时调用的 `cloudcode-pa.googleapis.com`。
+   - **Telegram**：Telegram Desktop（`com.tdesktop.Telegram`）和 App Store 版（`ru.keepcoder.Telegram`）。Telegram 直接按 IP 连接服务器，只能靠应用识别守护。
+
+   按应用识别时，应用包内的辅助进程一并受守护，与目标是域名还是 IP 无关。以下情况认不出应用，要靠域名和伴随地址守护：用 `node` 运行的命令行工具（如 Gemini CLI）、没有 `.app` 包的命令行版本，以及浏览器访问。服务使用的、与其他网站共用的第三方地址（如 Google 的登录与统计地址 `oauth2.googleapis.com`、`play.googleapis.com`，网页里的通用统计和验证服务）不作为普通域名，而是作为伴随地址守护（见下文）。另外，Telegram 等不读取系统代理设置的应用，只有开启增强模式后才经过 Sluice，所以守护这类应用要开启增强模式。
+
+   **所有请求都经过 Sluice，并识别出域名**：开启严格模式和增强模式（含断网保护）后，本机用户进程的 TCP 和 UDP 只能经 Sluice 的隧道发出，直接绑定网卡、绕过路由的应用也会被拦下，只有本地网络和系统守护进程例外；使用系统扩展时由系统的 `includeAllNetworks` 做同样的事。域名按以下顺序识别：经系统 DNS 解析的连接，由 fake IP 映射回域名；应用自带的加密 DNS 在严格模式下被拦截，应用只能改用系统 DNS；直接连接 IP 的请求，Sluice 读取 TLS 和 QUIC 握手中的服务器名（SNI），以及明文 HTTP 的 `Host` 头，并据此判断守护，不会因为目标是 IP 就漏掉。仍然没有域名的连接（应用写死 IP、没有 SNI），按发起的应用守护；Telegram 这类直接连 IP 的服务，预设还带有它公布的地址段（`ips=`），任何程序连接这些地址都受守护。只开系统代理时，不读取系统代理设置的应用不经过 Sluice，所以要做到所有请求都经过，必须开启增强模式。域名按后缀匹配、对所有应用生效：Safari、Chrome 等浏览器打开这些网站，与服务自己的应用一样受守护；增强模式下浏览器自己用 DoH 解析时，内核从 TLS 和 QUIC 握手里读出域名，同样识别。各预设的域名另有一份在线清单（`https://sluice.top/guard/presets.json`，源文件在仓库的 `website/guard/presets.json`），清单还可以补充应用的包标识符、伴随地址和厂商的包标识符前缀，也可以宣布某些域名或应用已废弃。这份清单保存在 Sluice 服务器的数据库里，所有设备共享同一份。应用每 10 分钟向服务器确认一次（清单没有变化时服务器只回复“未修改”，几乎不产生流量），切换网络后、以及自己提交的发现被服务器采纳后立即重新读取；服务器不可用时改读网站上的静态清单，并保留本机缓存。每次读到清单：新出现的加入；清单明确标为废弃的，或者上一份清单有、这一份已不再列出的，从预设中剔除（内置的域名不会因为没被列出而剔除）。由预设建立的守护在每次启动和清单变化时自动对齐：补上新的应用、域名和伴随地址，移除废弃项（守护至少保留一个应用或域名），并在通知条提示“出口守护已更新”及增删数量。编辑守护时也会列出尚未加入的推荐应用和域名，可一键加入。
+
+此外，应用每 6 小时（以及启动后不久）全面检查一次有没有漏掉的应用：查看正在运行的应用、最近发起连接的程序，以及“应用程序”文件夹、应用支持文件夹和 `~/.codex`、`~/.claude`、`~/.local` 等工具安装目录里的应用包。凡是包标识符属于某个已守护服务的厂商（例如以 `com.openai.`、`com.anthropic.` 开头，或是 `com.google.GeminiMacOS`），而守护里还没有的，立即加入，并在通知条提示“出口守护发现未守护的应用，已加入”。
+
+**与服务器共享发现**（守护页“保护选项”中的开关，默认开启）：本机发现的厂商应用，以及受守护的应用访问的、清单里没有的地址，提交给服务器。厂商应用由服务器立即加入共享清单；新地址在 30 天内有 3 台设备报告后，作为伴随地址加入。所有设备随即读到更新，一台设备遇到的遗漏很快在所有设备上补上。提交的内容只有应用的包标识符和这些地址，附带一个随机生成、与账号无关的安装编号；每项每天最多提交一次。关闭开关后只接收清单，不再提交。管理员可以在服务器上加入或废弃条目，废弃的条目会从所有设备的守护中移除，之后的报告也不会再把它加回来。
+
+**伴随地址**：服务的网页和工具还会用到一些与其他网站共用的地址，例如网页里的统计和人机验证服务、Google 的登录地址、Claude Code 的 Datadog 遥测。这些地址不按普通域名守护，否则所有应用访问它们都会受影响。它们只对“刚刚用过这个服务”的程序生效：某个程序（包括浏览器和用 `node` 运行的命令行工具）在 10 分钟内访问过守护的域名，它此后访问这些伴随地址时同样受守护，其他程序不受影响。所以在浏览器里打开 chatgpt.com 时，页面加载的统计和验证请求也会经过守护的出口。以命令行方式安装、没有 `.app` 包的 Claude Code 无法按应用识别，只能靠域名守护：它访问的 `api.anthropic.com` 和上述遥测地址都在 Claude 预设里。
 2. **允许的出口 IP**：逐条添加 IP 或网段，可以有多个，列表较长时可滚动。内核运行时，“获取出口 IP…”打开一个停留式窗口：可以按名称搜索、按策略组分组勾选节点（组标题上可一键全选），上方的“本守护的出口节点”“规则当前使用的节点”可以一键选中对应节点；点“检测所选 N 个节点”后，每个节点一行，逐个显示实测到的出口 IP、标出“新”或“已在列表”，失败的写明原因；新出口默认勾选，看过结果后点“加入 N 个出口”才写入列表。
 3. **流量走向**：
    - **按规则分流**（只守护，默认）：流量照常按你的规则和出站模式走，看门狗只检查规则选中的节点：出口相符就放行，不符就拦截，从不改道、不换节点；规则或直连模式把它分到直连时也会拦截。不需要另选什么：后台按规则检测服务当前会用的节点，以及最近用过的节点。
@@ -257,7 +272,7 @@ chatgpt = apps="com.openai.chat,com.openai.codex", domains="chatgpt.com,openai.c
 claude = domains="claude.ai,anthropic.com", mode=route, policy=US-Static, expect-ip="198.51.100.0/28"
 ```
 
-`mode=route` 为固定出口节点，需要 `nodes="策略组或节点,…"`（按顺序使用；旧写法 `policy=` 视为只有这一个策略组），省略即只守护，此时 `policy=` 可选，只用于提前检测该组当前的节点；`kill-switch`、`block-encrypted-dns` 只在 `strict = true` 时生效；`recheck` 为结果有效期（10–3600 秒），`udp=allow` 允许 UDP，`ports="80,443"` 把应用匹配限定在这些目的端口（需要 `apps=`）。控制 API 的 `GET /v1/guard` 返回状态（含每个守护最近 40 条拦截），`POST /v1/guard/check` 立即检测，`POST /v1/guard/exits?policy=` 实测一个策略组全部节点（或单个节点）的出口，事件流在节点结果变化时发送 `guard`。
+`mode=route` 为固定出口节点，需要 `nodes="策略组或节点,…"`（按顺序使用；旧写法 `policy=` 视为只有这一个策略组），省略即只守护，此时 `policy=` 可选，只用于提前检测该组当前的节点；`kill-switch`、`block-encrypted-dns` 只在 `strict = true` 时生效；`recheck` 为结果有效期（10–3600 秒），`udp=allow` 允许 UDP，`ports="80,443"` 把应用匹配限定在这些目的端口（需要 `apps=`）。`companions="host1,host2"` 是伴随地址（需要 `domains=`）：只对 10 分钟内访问过本守护域名的同一个程序生效。`ips="91.108.4.0/22,…"` 是服务自己的地址段（不能宽于 /8），任何程序连接这些地址都受守护；只有地址段也可以组成一个守护。控制 API 的 `GET /v1/guard` 返回状态（含每个守护最近 40 条拦截），`POST /v1/guard/check` 立即检测，`POST /v1/guard/exits?policy=` 实测一个策略组全部节点（或单个节点）的出口，事件流在节点结果变化时发送 `guard`。
 
 **边界**：两次检测之间，节点服务商若悄悄换出口，新连接最迟在有效期内被发现。出口轮换的节点只能拦截，无法使用。只有 IP、没有域名的连接，要靠应用匹配才能识别；无法识别进程时（例如 Sluice 未以 root 运行时的其他用户进程），只按域名判断。断网保护按用户进程判断，以 root 或系统账户运行的程序不在其范围内。
 
@@ -294,7 +309,13 @@ macOS 应用通过 `127.0.0.1` 上的 API 管理内核，应保留示例中的 `
 
 ### 在应用中导入
 
-打开“节点”→“添加节点”，粘贴**一个**分享链接或**一行**代理定义，再点击“添加”。当前可识别 `ss://`、`vmess://`、`vless://`、`trojan://`、`anytls://`、`hysteria2://`（也接受 `hy2://`）。具体参数仍需在内核支持范围内；Shadowsocks 支持内置混淆和部分 SIP003 插件，不能保证任意插件均可用。
+打开“节点”→“添加节点”，粘贴**一个**分享链接或**一行**代理定义，再点击“添加”。当前可识别 `ss://`、`ssr://`、`vmess://`、`vless://`、`trojan://`、`anytls://`、`hysteria2://`（也接受 `hy2://`）、`tuic://`、`wireguard://`（也接受 `wg://`）、`snell://`、`ssh://`，以及 `socks5://`、`socks5-tls://`、`http://`、`https://` 代理地址；订阅里的分享链接同样按这些格式解析。具体参数仍需在内核支持范围内；Shadowsocks 支持内置混淆和部分 SIP003 插件，不能保证任意插件均可用。
+
+- `wireguard://私钥@服务器:端口?publickey=…&address=10.0.0.2/32,fd00::2/128`：v2rayN、Hiddify 等客户端的写法。地址可以不带前缀长度（按单个地址处理），`reserved` 写成 `1,2,3` 或三字节的 base64 均可，`presharedkey`、`mtu`、`keepalive` 可选；`allowedips` 只接受全隧道 `0.0.0.0/0,::/0`。
+- `ssh://用户名:密码@服务器:端口?hk=…`：`hk` 可以是 `SHA256:` 开头的主机指纹，也可以是 OpenSSH 格式的主机公钥（自动换算成指纹）。链接里不能带私钥；使用私钥登录时，在配置中写 `private-key=<文件路径>`。
+- `snell://PSK@服务器:端口?version=4&obfs=http&obfs-host=…`：`version`、`obfs`、`obfs-host`、`reuse`、`udp-port` 与配置行中的同名参数相同。
+
+链接里出现无法使用的参数时会报错并说明是哪一个，不会悄悄忽略。MASQUE 和 TrustTunnel 没有通用的分享链接格式，请写成配置行，或从 Clash YAML 导入。
 
 应用会转换并检查输入，保存到 `[Proxy]`，并尝试加入 `FINAL` 指向的 `select` 组。默认配置中的这个组就是 `Proxy`。如果你把 `FINAL` 改成了节点、`DIRECT` 或其他类型的组，需要自行在配置中安排引用。新增节点不会自动取代当前选择；到“策略”中选择它。
 
@@ -1029,9 +1050,155 @@ Sluice 使用 Surge 风格的配置语法，功能范围以本指南和当前实
 | --- | --- |
 | 配置导入 | 原生配置及受支持的 Surge DNS/Host/MITM/重写、YAML DNS/hosts 均可保留或转换；未知活动功能明确拒绝。脚本、Module、供应商专有功能仍需相应执行引擎，不能承诺任意其他客户端配置都可完整无损运行。 |
 | 自动策略 | 支持 `select`、`url-test`、`fallback`、`load-balance`、`relay`、`smart` 和 `subnet`。智能评分采用本地首响应/失败历史模型，不采集系统重传比例；网络环境读取当前以 macOS 为准，不支持运营商条件。 |
-| HTTP 自动化 | 支持 MITM、静态重写和 Map Local；未实现 `[Script]` 的 JavaScript 请求、响应、规则、DNS、事件及定时钩子，也没有 Module 配置叠加机制。 |
+| HTTP 自动化 | 支持 MITM、静态重写和 Map Local；未实现 `[Script]` 的 JavaScript 请求、响应、规则、DNS、事件及定时钩子，也没有 Module 配置叠加机制。实现方案见[脚本与 Module 的实现设计](#脚本与-module-的实现设计尚未实现)。 |
 | DNS 环境切换 | 支持加密 DNS、`[Host]`、`always-real-ip` 和按网络切换上游的 `[Network DNS]`；不支持按网络切换其他 `[General]` 设置。 |
 | 局域网设备 | 没有三层网关模式、DHCP 服务、按设备名/MAC 分流及相应设备视图。其他设备使用 HTTP/SOCKS5 监听口不等于三层网关。 |
 | 平台与远程管理 | 当前提供 macOS 应用和命令行内核；没有 iOS/tvOS 客户端、Ponte 或远程设备管理产品。 |
 
 协议参数和传输限制见[协议与链式能力](#协议与链式能力)，系统扩展的验证边界见 [Network Extension 与 ICMP](#network-extension-与-icmp)。未进行两款产品的同机速度、稳定性或功耗对比测试。
+
+### 脚本与 Module 的实现设计（尚未实现）
+
+本节是 `[Script]` 与 Module 的设计，供实现时对照。功能落地后，把用户需要的用法移到第 7 节，并更新上表“配置导入”和“HTTP 自动化”两行。语义以 [Surge 脚本手册](https://manual.nssurge.com/scripting/overview.html) 和 [Module 手册](https://manual.nssurge.com/profile/module.html) 为准；与其不同的地方在下文写明。
+
+#### 目标与范围
+
+- 导入使用 `http-request`、`http-response`、`rule`、`dns`、`event`、`cron` 脚本的 Surge 配置时，不再拒绝，而是按原语义执行。
+- 支持 Surge 风格的 Module（`.sgmodule`），可在配置中启用、传参，并叠加到当前配置上。
+- 不支持的部分仍然在导入时明确拒绝：`generic` 脚本（只给 `[Panel]` 使用）、`engine=webview` 依赖的 Web API、`policy-descriptor`、iOS 专有的 `wake-system`。
+
+#### 执行引擎：内核内嵌 QuickJS
+
+在 Rust 内核里通过 `rquickjs`（QuickJS-NG）执行脚本，不经过 macOS 应用的 JavaScriptCore。
+
+| 方案 | 结论 |
+| --- | --- |
+| 内核内嵌 QuickJS（`rquickjs`） | **采用。** 内核有三种运行方式：命令行、Helper 下的 root 进程、`SluiceTunnel` Network Extension，三种都能用，而且不需要应用在运行。请求路径上没有跨进程往返。QuickJS 提供中断回调（用来实现超时）、按 Runtime 限制内存和栈、字节码预编译；支持 ES2023，体积约 1 MB；Linux CI 也能跑测试；MIT 许可。 |
+| 应用的 JavaScriptCore（经控制 API 或 XPC） | 不采用。应用退出后脚本就停了。每个 HTTP 请求都要往返一次本机 API，内核还得等应用处于唤醒状态。命令行内核和 NE 没有可用的宿主，而且 JSC 的执行时限接口不公开。 |
+| 内核通过 FFI 调用 JavaScriptCore | 不采用。只能在 macOS 上用，不能在 Linux CI 上测；内存和执行时限同样没有公开接口。 |
+| Boa（纯 Rust） | 备选。不需要编译 C 代码，但性能和标准覆盖都不如 QuickJS，社区脚本里常见的正则和 `async` 写法风险较大。 |
+| V8 / deno_core | 不采用。体积几十 MB，内存占用超出 NE 的限制。 |
+
+`engine` 参数会被接受，但没有作用（`auto`/`jsc` 都由 QuickJS 执行）。`engine=webview` 在导入时拒绝，并提示需要的 Web API（见待定问题）。
+
+#### 运行模型（新模块 `src/script/`）
+
+- **ScriptHost**：由 N 个工作线程组成。默认 N=2，与 Surge 的 JSC 并发上限一致；NE 中也是 2。每个线程有自己的 `rquickjs::Runtime`。**每次执行都新建一个 Context**，所以两次执行之间不共享全局变量，这与 Surge 一致。脚本源码按“路径 + 内容哈希”缓存编译好的字节码。
+- **异步桥接**：`$httpClient`、`setTimeout`、DNS 和 GeoIP 查询都由工作线程把操作交给内核的 tokio 运行时，结果再回到该线程的任务队列。线程循环执行待处理任务，直到 `$done` 被调用或超时。
+- **队列**：有上限（默认 256）。队列满时，HTTP 脚本按“原样放行”处理，并在请求记录里加注；规则脚本按“不匹配”处理；DNS 脚本回退到常规解析；cron/event 本次跳过。所有情况都会记录日志。
+- **失败语义**（与 Surge 一致）：未捕获的异常、超时、内存超限和没有调用 `$done`，都视为“没有效果”。`$done` 只有第一次调用有效。
+- **重入保护**：脚本自己发出的 `$httpClient` 请求和 DNS 查询都标记为内部请求（`ConnInfo.internal`），不会再触发任何 HTTP/规则/DNS 脚本，也不会被 MITM。DNS 引导阶段（`bootstrapping()`）和代理服务器域名解析（`PROXY_ENDPOINT`）中不执行 DNS 脚本，以免出现死锁。
+- **配置**：`[General] scripting = true|false`（默认 true）是全局开关，应用里的“脚本”开关改写这个键。每条脚本可加 `enabled=false`。
+
+#### 沙箱与限制
+
+| 项目 | 默认值 | 说明 |
+| --- | --- | --- |
+| 执行时限 | 脚本行的 `timeout`，默认 5 秒 | 由中断回调强制执行。QuickJS 的中断异常脚本无法捕获。中断或内存超限后，这个 Runtime 会被丢弃并重建。 |
+| 内存 | 每个 Runtime 32 MB，NE 中 16 MB | `JS_SetMemoryLimit`；栈上限 512 KB。 |
+| 可用能力 | 只有下文列出的全局对象 | 不提供 `require`、文件系统、进程、`fetch`、`eval` 以外的任何宿主接口。 |
+| `$httpClient` 目标 | 拒绝本机控制 API、内核监听口、回环地址和链路本地地址 | 防止脚本操作控制 API，或借助内核访问本机服务（见待定问题 2）。 |
+| 远程脚本 | 按 `script-update-interval`（默认 86400 秒）经 `resource_cache` 更新 | 应用的脚本页显示来源和内容哈希；哈希变化时记一条事件。 |
+| Module 里的本地路径 | 远程 Module 不允许引用绝对本地路径（Map Local 文件、脚本路径） | 防止远程内容读取本机文件。 |
+
+root 后端（Helper）和 NE 都在高权限或长期运行的进程里执行 QuickJS。实现时把 ScriptHost 放在一个 trait 后面，之后可以改为独立的非特权子进程（`sluice script-host`，通过管道通信），见待定问题 3。
+
+#### 脚本类型与接入点
+
+`[Script]` 行沿用 Surge 写法：`名称 = type=…, script-path=…, …`。解析在 `config.rs`，参数和默认值与 Surge 一致：`pattern`、`requires-body=false`、`max-size`、`binary-body-mode=false`、`full-header-mode=false`、`timeout=5`、`argument`、`debug=false`、`script-update-interval=86400`、`cronexp`、`event-name`。未知参数一律报错。
+
+| 类型 | 接入点 | 语义 |
+| --- | --- | --- |
+| `http-request` | `mitm.rs` 的 `Session::forward`，位于 URL 重写和 Map Local 之后、Header/Body 重写之前 | 按完整 URL 匹配 `pattern`，只执行第一个匹配的脚本。`$request` = `{url, method, headers, body?, id}`。`$done` 可返回 `url`、`headers`（整体替换）、`body`（需要 `requires-body`）、`response`（`{status=200, headers, body}`，直接应答，不联网）、`abort: true`（断开连接）；`$done()` 和 `$done({})` 表示原样继续。改了 URL 之后重新计算目标，路由仍由 `decide_logged` 决定。请求体超过 `max-size` 时断开连接（与 Surge 一致）。 |
+| `http-response` | 同一函数，收到上游响应之后、Header/Body 重写之前 | `$response` = `{status, headers, body?}`。`requires-body` 时去掉请求的 `Accept-Encoding`，响应仍被压缩时用 `flate2` 解开 gzip/deflate（brotli 见待定问题）。`$done` 可返回 `status`、`headers`、`body`、`abort`。响应体超过 `max-size` 时跳过脚本、原样转发，并在请求记录里加注。没有 `requires-body` 时，在收到响应头时执行，正文流式转发。 |
+| `rule` | `rule.rs` 新增 `Matcher::Script { name, requires_resolve }`，规则写法 `SCRIPT,名称,策略[,requires-resolve]`；在 `Router::eval` 中执行 | `$request` = `{hostname, destPort, sourceIP, sourcePort, listenPort, protocol, processPath, userAgent, url, dnsResult}`，取不到的字段为 `null`。`$done({matched:true})` 表示命中；超时或出错算不匹配。结果在同一次决策内缓存，与 `match_rule` 的 `resolved` 缓存放在一起。不能用作 DNS 规则。`/v1/route` 解释路由时也会真正执行规则脚本。 |
+| `dns` | `[Host]` 的 `域名 = script:名称` → `HostValue::Script`；在 `Resolver::query` 中，静态 Host 之后、选择上游之前执行 | 输入 `$domain`。`$done` 只能返回 `address`、`addresses`、`server`、`servers` 中的一个，`ttl` 可选；`{}` 表示回退到常规解析。返回地址时按 `ttl` 写入现有缓存，没有 `ttl` 时不缓存。增强模式的 Fake-IP 应答不受影响；脚本只在需要真实地址时执行。 |
+| `event` | 内核事件 | `network-changed`：`Router::update_network_environment` 检测到变化时。`engine-started`：启动就绪后。`profile-reloaded`：重载成功后（启动时的首次加载不算）。`notification`：脚本调用 `$notification.post` 时，此时 `$event.data` 带 `title/subtitle/body/script-options`；这类脚本自己调用 `$notification.post` 会抛异常，避免循环。 |
+| `cron` | 内核里的调度任务（`croner` 解析 5 段或 6 段表达式） | 系统睡眠期间错过的触发不补跑。`wake-system` 接受但不生效。可以手动执行：`POST /v1/scripts/<名称>/run`。每小时触发超过 10 次时记一条警告。 |
+
+请求详情 `HttpExchange` 新增 `scripts: [{name, type, ms, outcome, error, notes}]`。`debug=true` 时，`console.log` 的输出会写进 `notes`，面板的请求详情会显示出来。
+
+#### 首批 API
+
+脚本接口分两层：Sluice 自己的接口（`$sluice`，按内核的能力设计，例如读写策略选择、出口守护状态、请求记录）和一层兼容接口。兼容接口沿用 `$httpClient`、`$done` 等全局名，只是因为用户要导入的现成脚本是按这些名字写的；名字之外的行为、限制和数据都以 Sluice 为准。下表是首批要提供的兼容接口，`$sluice` 见待定问题 1。
+
+| 全局对象 | 首批覆盖 | 说明 |
+| --- | --- | --- |
+| `$done` | 全部 | 语义见上表。 |
+| `$request` / `$response` / `$domain` / `$event` / `$argument` / `$script` | 全部 | `$script` = `{name, type, startTime, sessionID}`。 |
+| `$httpClient` | `get/post/put/delete/head/options/patch(options, callback(error, response, data))`；选项包括 `url`、`headers`、`body`（字符串、对象自动转 JSON、TypedArray）、`timeout=5`、`policy`、`insecure`、`auto-redirect`（最多 10 次）、`auto-cookie`（只在本次执行内有效）、`binary-mode` | 经 `Router::connect` 发出，`policy` 必须是已有的策略或节点；不写时按规则分流，并标为 Sluice 自己的请求（`AppNames.internalClient`）。每次执行最多 20 个并发，正文上限 16 MB。不支持 `policy-descriptor`。 |
+| `$persistentStore` | `read([key])` / `write(value, [key])`，只存字符串，写 `null` 表示删除 | 存在 `resource_cache::directory()` 旁边的 `script-store.json`，按 `script-path` 分隔不同脚本的数据，采用原子写入并合并短时间内的多次写入。单个键最大 1 MB，总量最大 16 MB。 |
+| `$notification` | `post(title, subtitle, body, {url, action, text, sound, auto-dismiss})` | 内核不弹窗，而是通过 `/v1/events` 发出 `notification` 事件，并保留最近 50 条，可从 `GET /v1/scripts/notifications` 读取。应用用 `UNUserNotification` 弹出通知，同时写入通知条（`AppEvents`）。命令行内核只记日志。`media-url`/`media-base64` 第二阶段再做。 |
+| `console` | `log/info/warn/error` | 写入内核日志，target 为 `script:<名称>`，日志页按此筛选。 |
+| `setTimeout` / `clearTimeout` | 支持，最多 64 个待执行 | 仍受执行时限约束。 |
+| 辅助 | `atob/btoa`、`TextEncoder/TextDecoder` | 社区脚本常用。 |
+| `$utils` | `geoip`、`ipasn`、`ipaso`（有 ASN 库时）、`ungzip` | 第二阶段；数据库沿用 `Router` 已加载的那份。 |
+| `$network` / `$environment` | `$network.wifi.ssid/bssid`、`v4/v6.primaryAddress`、`dns`；`$environment` = `{system:"macOS", "sluice-version", language}` | 第二阶段。只报告 Sluice 自己的版本，不报告 `surge-version`，不冒充其他客户端。 |
+| `$surge` | `setSelectGroupPolicy`、`selectGroupDetails`、`setOutboundMode`、`retestGroup` | 第三阶段，直接调用 `Router`。`setEnhancedModeEnabled` 等需要 Helper 的操作返回 `false`。 |
+| `$httpAPI` | 只读端点，以及切换策略组和出站模式 | 第三阶段，把 Surge 的路径翻译成 `/v1/*`，进程内调用，不经过网络。 |
+
+Quantumult X（`$task`、`$prefs`、`$notify`）和 Loon（`$loon`）的 API 不提供。常见的跨客户端封装（Env.js 一类）检测到 `$httpClient` 存在且 `$loon` 不存在时，会按 Surge 的方式运行，这样就够用了。
+
+#### Module
+
+- **配置写法**：新增 `[Module]` 节，每行 `名称 = 路径或 URL, enabled=true, argument="policy=节点选择&count=3", update-interval=86400`。参数采用 URL 编码的 `键=值&键=值`。Surge 把 Module 存在应用设置里，Sluice 改为存在配置中，这样切换配置时启用的 Module 会一起变（见待定问题 5）。
+- **叠加位置**：新增 `src/module.rs` 的 `apply(profile_text, modules) -> effective_text`。在 `Config::parse` 之前对文本做叠加，配置文件本身不改。远程 Module 经 `resource_cache` 缓存。应用的配置编辑器显示原文件；`GET /v1/modules` 返回每个 Module 的状态和它加入的行。
+- **头部**：支持 `#!name`、`#!desc`、`#!system`（不是 `mac` 时跳过）、`#!arguments=名称:默认值,…`、`#!arguments-desc`、`#!requirement`（变量 `CORE_VERSION`、`SYSTEM`、`SYSTEM_VERSION`、`LANGUAGE`；条件不满足时跳过）。
+- **参数替换**：`{{{名称}}}` 先替换成配置里的值，没有就用默认值，再解析各节。
+- **合并规则**（与 Surge 一致）：
+  - `[General]`：只允许改可移植的键（`profile_import.rs` 的 `PORTABLE_GENERAL` 再加 `scripting`），不能改监听口、`api-listen`、增强模式。值可以用 `%APPEND%`（追加）或 `%INSERT%`（插到最前）。
+  - `[MITM]`：只能改 `hostname`，可以用 `%APPEND%`/`%INSERT%`；不能改 CA 和校验设置。
+  - `[Rule]`、`[Script]`、`[URL Rewrite]`、`[Header Rewrite]`、`[Body Rewrite]`、`[Map Local]`、`[Host]`：这些行插到配置中同名节的最前面，所以 Module 的规则优先于配置的规则。
+  - 禁止 `[Proxy]`、`[Proxy Group]`、`[Subscription]`、`[Module]` 等其他节。规则只能引用内置策略或配置中已有的策略组和节点。
+  - Module 里的相对路径按 Module 的来源定位，复用 `absolute_reference`/`rebase_resources`。
+- **出错处理**：运行时某个 Module 无效（下载失败且没有缓存、含禁止的节、引用了不存在的策略等）时，**只跳过这一个 Module**，配置照常加载，并在通知条显示原因。Module 的远程更新不应该让网络中断。导入时则严格检查，有问题就报错。
+
+#### 导入映射（`profile_import.rs`）
+
+| 来源 | 处理 |
+| --- | --- |
+| Surge `[Script]` | `reject_unimported_sections` 不再拒绝这一节。每行先用 `ScriptConfig::parse` 严格校验，然后原样保留。`script-path` 按来源改为绝对路径，与 `RULE-SET` 的处理相同。`type=generic`、`engine=webview` 和未知参数仍然报错。 |
+| Surge `[Rule]` 中的 `SCRIPT,名称,策略` | 策略名和其他规则一样映射到本地策略组或节点，同时检查脚本名在 `[Script]` 中存在。 |
+| Surge `[Host]` 中的 `script:名称` | 原样保留，检查脚本名存在。 |
+| Surge 配置里的 `#!include` 或 Module 引用 | 不出现在配置中，所以不转换。`.sgmodule` 文件走单独的“导入 Module”入口（以 `#!name=` 识别），写成一条 `[Module]` 行。 |
+| 原生配置（含 `[Subscription]` 或 `api-listen`） | 照旧直接交给 `Config::parse`，解析器支持这两节后就能通过。 |
+| Clash/mihomo 的 `script:` 和 `SCRIPT` 规则（Python/Starlark） | 继续拒绝，引擎和语义都不同。 |
+| Loon `[Script]` / `[Plugin]`、Quantumult X 的 `rewrite_local` 脚本 | 第四阶段再考虑转换（见待定问题 15）。 |
+
+`config.rs` 中拒绝 `[Script]`、`[Module]` 的测试，以及 `profile_import.rs` 中拒绝 cron 脚本的测试，要随实现同步修改。
+
+#### 分阶段计划
+
+| 阶段 | 内容 | 完成标准 |
+| --- | --- | --- |
+| 0. 验证 | 引入 `rquickjs`，测量内核和 NE 的体积与常驻内存；在 `staticlib` 下编译进 `SluiceTunnel`；验证中断和内存上限。 | NE 内同时有 20 个脚本时，内存仍在系统限制以内；死循环脚本在时限内被终止，进程不崩溃。 |
+| 1. HTTP 脚本 | ScriptHost、`[Script]` 解析、`http-request`/`http-response`、`$done`/`$request`/`$response`/`$argument`/`$script`/`console`/`setTimeout`/`$persistentStore`/`$httpClient`、`binary-body-mode`、`full-header-mode`，请求记录里的脚本信息，`GET /v1/scripts`，导入时放行这两类脚本。 | 导入含这两类脚本的 Surge 配置能成功并生效；其他类型仍然报错。 |
+| 2. 其余脚本类型 | `rule`、`dns`、`event`、`cron`，`$notification` 与应用通知，`$utils`、`$network`、`$environment`，手动执行端点。 | 六种类型都能导入；拒绝 `[Script]` 的逻辑只剩 `generic` 和 `webview`。 |
+| 3. Module 与界面 | `[Module]`、`.sgmodule` 导入、`GET /v1/modules`；应用新增“脚本”页（列出脚本，显示类型、匹配条件或 cron、上次执行的耗时和错误、开关）和 Module 列表（启用和参数编辑），命令面板加“运行 cron 脚本”；`$surge`、`$httpAPI` 子集。 | 用户能在应用中安装、启用并配置 Module；第 7 节写好用法；第 10 节表格更新。 |
+| 4. 可选 | root 后端改为独立的非特权子进程执行脚本、Loon/QX 转换、brotli、`media-url` 通知。 | 视待定问题的结论而定。 |
+
+#### 测试方案
+
+- **内核单元测试**（`cargo test`）：`ScriptConfig` 的默认值和错误；按表驱动测试 `$done` 的各种返回（`url`/`headers`/`body`/`response`/`abort`/`{}`/重复调用/抛异常）；死循环和内存炸弹（应被中断，之后 Runtime 重建，下一次执行正常）；`$persistentStore` 的持久化、作用域和上限；cron 使用固定时钟计算下次触发时间；Module 合并的金样测试（`%APPEND%`/`%INSERT%`、插入顺序、`{{{arg}}}`、禁止的节和键、引用不存在的策略时整个 Module 被跳过、`#!system`/`#!requirement`）；导入测试（Surge 的 `[Script]` 与 `SCRIPT` 规则、`script:` Host、相对路径改写、`generic`/`webview` 被拒绝）。
+- **集成测试**：沿用 `mitm.rs` 测试中的本地 origin 夹具，覆盖请求脚本改头和改 URL、模拟响应、`abort`、响应脚本改 gzip 正文、超出 `max-size` 时跳过、`$httpClient` 经 DIRECT 访问本地服务、访问控制 API 被拒绝；`router.rs` 测试规则脚本命中、不命中、超时后落到下一条规则、`dnsResult`；`dns.rs` 测试脚本返回地址、上游或 `{}`，以及 ttl 缓存；并发压测（2 个工作线程、200 个请求，队列满时放行并加注）。
+- **兼容样例**：在 `tests/fixtures/scripts/` 放自己编写的样例脚本，覆盖社区脚本的常见写法（Env.js 式的客户端检测、回调嵌套、JSON 改写、存储读写）。不复制第三方脚本。
+- **应用测试**（`swift test`）：`LiveAPI` 解码 `notification` 事件，脚本页和 Module 列表的视图模型。
+- **手工验证**：实现后在 `docs/test-matrix.md` 增加用例：NE 和 Helper 后端下执行脚本、应用退出时的通知缓冲、睡眠唤醒后的 cron、远程脚本更新后的提示。
+
+#### 待定问题
+
+1. `$sluice` 原生接口在哪个阶段提供、首批包含哪些能力（策略选择、出站模式、出口守护状态、请求记录、规则测试），以及兼容接口是否只做成它的一层封装。
+2. `$httpClient` 是否允许访问回环地址和局域网？建议默认拒绝回环地址和控制 API，允许局域网。是否要提供 `[General]` 开关？
+3. root 后端（Helper）在第一阶段就在进程内执行 QuickJS，还是要等子进程隔离做完才开放？NE 中没有办法做进程隔离，只能依靠内存和时限限制。
+4. `engine=webview` 的脚本是拒绝导入（建议），还是用 QuickJS 尽量执行（缺少 `fetch`、`crypto.subtle` 时会在运行时出错）？
+5. Module 存在配置里（建议，便于移植），还是像 Surge 那样存在设备级设置里，对所有配置生效？
+6. 运行时 Module 无效时只跳过这个 Module（建议），还是让整个重载失败？
+7. 多个 Module 都插到最前面时的相对顺序：按 `[Module]` 中的书写顺序，排在前面的优先（建议）。需要和 Surge 的实际行为核对。
+8. 静态重写和脚本的先后：建议请求方向先 URL 重写/Map Local，再请求脚本，再 Header/Body 重写；响应方向先响应脚本，再 Header/Body 重写。需要和 Surge 核对。
+9. 默认 `max-size`：Surge Mac 是 10 MB，iOS 是 1 MB。NE 内存紧张，建议 Sluice 统一默认 1 MB，可以调大，硬上限 16 MB。
+10. 规则脚本在建立连接的路径上，默认 5 秒超时会直接拖慢连接。是否为 `rule` 类型单独设更短的默认值（例如 1 秒）？
+11. 远程脚本内容变化时是像 Surge 那样静默更新，还是在应用里确认后才启用新版本？
+12. `$httpAPI` 和 `$surge` 的翻译范围：哪些 Surge 端点值得映射，写操作开放到什么程度。
+13. 应用没有运行时，`$notification` 只保留最近 50 条，应用启动后补发。是否也要在内核侧调用 `osascript` 或 NE 的通知接口？
+14. 依赖与体积：`rquickjs` 需要编译 C 代码；它是否会影响 `scripts/ci/` 的安全检查和 `cargo clippy -D warnings`，要在阶段 0 确认。
+15. Loon 的 `[Script]`/`[Plugin]` 和 Quantumult X 的脚本重写是否纳入导入范围，排在哪个阶段。

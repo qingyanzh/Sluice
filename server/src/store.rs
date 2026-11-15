@@ -169,6 +169,31 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE orders ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
     "#,
+    // 10: the egress guard presets every installation follows (`guard.rs`): entries, what
+    // installations reported, and a revision that changes with every edit.
+    r#"
+    CREATE TABLE guard_items (
+        preset      TEXT NOT NULL,
+        kind        TEXT NOT NULL,
+        value       TEXT NOT NULL,
+        status      TEXT NOT NULL DEFAULT 'active',
+        source      TEXT NOT NULL DEFAULT 'seed',
+        updated     INTEGER NOT NULL,
+        PRIMARY KEY (preset, kind, value)
+    );
+    CREATE TABLE guard_reports (
+        device      TEXT NOT NULL,
+        preset      TEXT NOT NULL,
+        kind        TEXT NOT NULL,
+        value       TEXT NOT NULL,
+        first_seen  INTEGER NOT NULL,
+        last_seen   INTEGER NOT NULL,
+        PRIMARY KEY (device, preset, kind, value)
+    );
+    CREATE INDEX guard_reports_value ON guard_reports(preset, kind, value, last_seen);
+    CREATE TABLE guard_revision (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, updated INTEGER NOT NULL);
+    INSERT INTO guard_revision VALUES (1, 0, 0);
+    "#,
 ];
 
 #[derive(Debug, Clone)]

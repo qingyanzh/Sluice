@@ -11,6 +11,10 @@
 //!
 //! - A guard matches a connection by the client's app (bundle identifier of the outermost
 //!   `.app` around the process) or by the target domain (the name itself or any subdomain).
+//! - `companions=` are hosts the service's pages and tools also use but that other services
+//!   share (analytics, sign-in, bot checks). They are guarded only for a program that reached
+//!   one of the guard's domains within the last ten minutes, so a browser on chatgpt.com has
+//!   the page's statistics guarded too while other apps using the same hosts are untouched.
 //!   A matching connection ignores the rules and the outbound mode: it only goes through
 //!   `policy`, and only through a node of it whose exit is verified.
 //! - A node is verified by fetching `probe` through it three times, each over a new
@@ -55,7 +59,15 @@ pub struct GuardDef {
     /// Route mode: where its traffic may go, in order of preference: policy groups (any of
     /// their nodes, current choice first) and single nodes. `policy=` alone means one group.
     pub nodes: Vec<String>,
+    /// Shared hosts guarded only for a program that recently used this guard's domains.
+    pub companions: Vec<String>,
+    /// Address ranges the service owns (Telegram's data centres): a connection to one is the
+    /// service's even when no name and no known app tells so.
+    pub ips: Vec<ipnet::IpNet>,
 }
+
+/// How long after reaching a guarded domain a program's companion hosts stay guarded.
+pub const COMPANION_WINDOW: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuardConfig {
@@ -133,7 +145,7 @@ impl GuardConfig {
                 bail!("guard {name:?}: duplicate {}", k.trim());
             }
         }
-        let supported = ["apps", "domains", "policy", "expect-ip", "probe", "udp", "ports", "mode", "nodes"];
+        let supported = ["apps", "domains", "policy", "expect-ip", "probe", "udp", "ports", "mode", "nodes", "companions", "ips"];
         let mut unknown: Vec<&str> = params.keys().map(String::as_str).filter(|k| !supported.contains(k)).collect();
         unknown.sort_unstable();
         if !unknown.is_empty() { bail!("guard {name:?}: unsupported parameter(s): {}", unknown.join(", ")); }
@@ -141,7 +153,15 @@ impl GuardConfig {
         let domains: Vec<String> = params.get("domains").map(|v| items(v)).unwrap_or_default()
             .into_iter().map(|d| d.trim_start_matches("*.").trim_start_matches('.').to_string()).collect();
         if let Some(bad) = domains.iter().find(|d| d.is_empty() || d.contains(['/', ':', ' ', '*'])) { bail!("guard {name:?}: bad domain {bad:?}"); }
-        if apps.is_empty() && domains.is_empty() { bail!("guard {name:?} needs apps= or domains="); }
+        let ips = params.get("ips").map(|v| v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| {
+            s.parse::<ipnet::IpNet>().or_else(|_| s.parse::<IpAddr>().map(ipnet::IpNet::from)).map_err(|_| anyhow!("guard {name:?}: bad ips {s:?}"))
+        }).collect::<Result<Vec<_>>>()).transpose()?.unwrap_or_default();
+        if let Some(net) = ips.iter().find(|n| n.prefix_len() < 8) { bail!("guard {name:?}: ips {net} is too wide"); }
+        if apps.is_empty() && domains.is_empty() && ips.is_empty() { bail!("guard {name:?} needs apps=, domains= or ips="); }
+        let companions: Vec<String> = params.get("companions").map(|v| items(v)).unwrap_or_default()
+            .into_iter().map(|d| d.trim_start_matches("*.").trim_start_matches('.').to_string()).collect();
+        if let Some(bad) = companions.iter().find(|d| d.is_empty() || d.contains(['/', ':', ' ', '*'])) { bail!("guard {name:?}: bad companion {bad:?}"); }
+        if !companions.is_empty() && domains.is_empty() { bail!("guard {name:?}: companions= follow domains= and need it"); }
         let route = match params.get("mode").map(String::as_str) {
             None | Some("watch") => false, Some("route") => true,
             Some(other) => bail!("guard {name:?}: mode must be watch or route, not {other:?}"),
@@ -167,7 +187,7 @@ impl GuardConfig {
             .map(|p| p.parse::<u16>().ok().filter(|p| *p > 0).ok_or_else(|| anyhow!("guard {name:?}: bad port {p:?}"))).collect::<Result<Vec<_>>>())
             .transpose()?.unwrap_or_default();
         if !ports.is_empty() && apps.is_empty() { bail!("guard {name:?}: ports= limits apps= and needs it"); }
-        self.defs.push(GuardDef { name: name.to_string(), apps, domains, policy, expect, probe, udp, ports, route, nodes });
+        self.defs.push(GuardDef { name: name.to_string(), apps, domains, policy, expect, probe, udp, ports, route, nodes, companions, ips });
         Ok(())
     }
 }
@@ -273,6 +293,8 @@ pub struct Guard {
     real: Mutex<Option<(Vec<IpAddr>, Instant)>>,
     real_lock: tokio::sync::Mutex<()>,
     bundles: Mutex<HashMap<String, Option<String>>>,
+    /// (program path, guard index) -> when that program last reached the guard's domains.
+    visits: Mutex<HashMap<(String, usize), Instant>>,
     blocked: Vec<std::sync::atomic::AtomicU64>,
     /// Nodes guarded traffic went through lately, kept checked in the background.
     used: Mutex<HashMap<NodeKey, Instant>>,
@@ -287,12 +309,21 @@ impl Guard {
         let blocked = config.defs.iter().map(|_| Default::default()).collect();
         let recent = Mutex::new(config_len_queues(&config));
         Guard { config, exits: Default::default(), locks: Default::default(), real: Default::default(),
-                real_lock: Default::default(), bundles: Default::default(), blocked, used: Default::default(),
+                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), blocked, used: Default::default(),
                 recent, probe: None }
     }
 
     pub fn is_empty(&self) -> bool { self.config.defs.is_empty() }
-    pub fn uses_apps(&self) -> bool { self.config.defs.iter().any(|d| !d.apps.is_empty()) }
+    /// Whether a name read from a connection (TLS, QUIC or HTTP) concerns any guard: one of
+    /// its domains or companion hosts. The tunnel then routes the connection by that name.
+    pub fn names_guarded(&self, name: &str) -> bool {
+        let name = name.trim_end_matches('.').to_ascii_lowercase();
+        let under = |s: &String| name == *s || name.ends_with(&format!(".{s}"));
+        self.config.defs.iter().any(|d| d.domains.iter().any(under) || d.companions.iter().any(under))
+    }
+
+    /// Whether matching needs to know which program made the connection.
+    pub fn uses_apps(&self) -> bool { self.config.defs.iter().any(|d| !d.apps.is_empty() || !d.companions.is_empty()) }
 
     /// Whether a name is one of the guarded domains (or below one).
     pub fn domain_guard(&self, name: &str) -> Option<usize> {
@@ -302,11 +333,38 @@ impl Guard {
 
     /// The guard for a connection to `target` from a process at `path`, if any.
     pub fn matches(&self, target: &Target, path: Option<&str>) -> Option<usize> {
+        self.matches_at(target, path, Instant::now())
+    }
+
+    pub(crate) fn matches_at(&self, target: &Target, path: Option<&str>, now: Instant) -> Option<usize> {
         if let Host::Domain(name) = &target.host {
-            if let Some(index) = self.domain_guard(name) { return Some(index); }
+            if let Some(index) = self.domain_guard(name) {
+                if let Some(path) = path { self.visited(path, index, now); }
+                return Some(index);
+            }
         }
-        let bundle = path.and_then(|p| self.bundle_of(p))?;
-        self.config.defs.iter().position(|d| d.apps.contains(&bundle) && (d.ports.is_empty() || d.ports.contains(&target.port)))
+        if let Host::Ip(ip) = &target.host {
+            if let Some(index) = self.config.defs.iter().position(|d| d.ips.iter().any(|net| net.contains(ip))) { return Some(index); }
+        }
+        if let Some(bundle) = path.and_then(|p| self.bundle_of(p)) {
+            let app = self.config.defs.iter().position(|d| d.apps.contains(&bundle) && (d.ports.is_empty() || d.ports.contains(&target.port)));
+            if app.is_some() { return app; }
+        }
+        // A shared host is guarded only for the program that was just using the service.
+        let (Host::Domain(name), Some(path)) = (&target.host, path) else { return None };
+        let name = name.trim_end_matches('.').to_ascii_lowercase();
+        let visits = self.visits.lock().unwrap();
+        self.config.defs.iter().enumerate().position(|(index, d)| {
+            d.companions.iter().any(|s| name == *s || name.ends_with(&format!(".{s}")))
+                && visits.get(&(path.to_string(), index)).is_some_and(|at| now.saturating_duration_since(*at) < COMPANION_WINDOW)
+        })
+    }
+
+    fn visited(&self, path: &str, index: usize, now: Instant) {
+        if self.config.defs[index].companions.is_empty() { return; }
+        let mut visits = self.visits.lock().unwrap();
+        if visits.len() > 1024 { visits.retain(|_, at| now.saturating_duration_since(*at) < COMPANION_WINDOW); }
+        visits.insert((path.to_string(), index), now);
     }
 
     fn bundle_of(&self, path: &str) -> Option<String> {
@@ -660,6 +718,40 @@ mod tests {
         for name in ["notchatgpt.com", "chatgpt.com.evil.test", "example.com"] {
             assert_eq!(g.matches(&Target::new(name, 443), None), None, "{name}");
         }
+    }
+
+    #[test]
+    fn companion_hosts_follow_the_program_that_used_the_service() {
+        let mut c = GuardConfig::default();
+        c.set(r#"chatgpt = domains="chatgpt.com", companions="browser-intake-datadoghq.com,events.statsigapi.net", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let g = Guard::new(c);
+        let (browser, other) = (Some("/Applications/Browser.app/Contents/MacOS/Browser"), Some("/Applications/Other.app/Contents/MacOS/Other"));
+        let intake = Target::new("rum.browser-intake-datadoghq.com", 443);
+        let t0 = Instant::now();
+        assert_eq!(g.matches_at(&intake, browser, t0), None, "a shared host alone is not the service");
+        assert_eq!(g.matches_at(&Target::new("chatgpt.com", 443), browser, t0), Some(0));
+        assert_eq!(g.matches_at(&intake, browser, t0 + Duration::from_secs(5)), Some(0), "the page's statistics are guarded too");
+        assert_eq!(g.matches_at(&Target::new("events.statsigapi.net", 443), browser, t0 + Duration::from_secs(5)), Some(0));
+        assert_eq!(g.matches_at(&intake, other, t0 + Duration::from_secs(5)), None, "another program using the host is untouched");
+        assert_eq!(g.matches_at(&intake, None, t0 + Duration::from_secs(5)), None, "an unknown program is not assumed");
+        assert_eq!(g.matches_at(&intake, browser, t0 + COMPANION_WINDOW + Duration::from_secs(1)), None, "the window lapses");
+        assert!(GuardConfig::default().set(r#"x = apps=com.a.b, companions=a.example, policy=P, expect-ip=203.0.113.1"#).is_err(),
+                "companions follow domains");
+    }
+
+    #[test]
+    fn address_ranges_and_read_names_are_guarded() {
+        let mut c = GuardConfig::default();
+        c.set(r#"telegram = apps=org.telegram.desktop, ips="91.108.4.0/22,2001:b28:f23d::/48", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        c.set(r#"chatgpt = domains=chatgpt.com, companions=statsigapi.net, policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let g = Guard::new(c);
+        assert_eq!(g.matches(&Target::new("91.108.4.17", 443), None), Some(0), "a Telegram address from any program");
+        assert_eq!(g.matches(&Target::new("2001:b28:f23d::a", 443), None), Some(0));
+        assert_eq!(g.matches(&Target::new("91.108.9.1", 443), None), None);
+        assert!(g.names_guarded("chatgpt.com") && g.names_guarded("ab.chatgpt.com") && g.names_guarded("events.statsigapi.net"));
+        assert!(!g.names_guarded("example.com"));
+        assert!(GuardConfig::default().set(r#"x = ips=0.0.0.0/4, policy=P, expect-ip=203.0.113.1"#).is_err(), "too wide");
+        assert!(GuardConfig::default().set(r#"x = ips=91.108.4.0/22, policy=P, expect-ip=203.0.113.1"#).is_ok(), "ranges alone are enough");
     }
 
     #[test]

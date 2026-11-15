@@ -14,6 +14,26 @@
         "chatgpt.org",
         "oaiusercontent.net",
         "openaiapi-site.azureedge.net"
+      ],
+      "apps": [
+        "com.openai.chat",
+        "com.openai.codex",
+        "com.openai.atlas",
+        "com.openai.codex.cli",
+        "com.openai.sky.cuaservice"
+      ],
+      "companions": [
+        "browser-intake-datadoghq.com",
+        "statsigapi.net",
+        "featuregates.org",
+        "featureassets.org",
+        "prodregistryv2.org",
+        "challenges.cloudflare.com",
+        "intercom.io",
+        "intercomcdn.com"
+      ],
+      "app-prefixes": [
+        "com.openai."
       ]
     },
     "claude": {
@@ -24,6 +44,22 @@
         "claudeusercontent.com",
         "claude.site",
         "clau.de"
+      ],
+      "apps": [
+        "com.anthropic.claudefordesktop",
+        "com.anthropic.claude-code"
+      ],
+      "companions": [
+        "datadoghq.com",
+        "sentry.io",
+        "challenges.cloudflare.com",
+        "intercom.io",
+        "intercomcdn.com",
+        "segment.io",
+        "segment.com"
+      ],
+      "app-prefixes": [
+        "com.anthropic."
       ]
     },
     "gemini": {
@@ -39,7 +75,23 @@
         "ai.google.dev",
         "deepmind.google",
         "labs.google",
-        "gemini.google"
+        "gemini.google",
+        "cloudcode-pa.googleapis.com"
+      ],
+      "apps": [
+        "com.google.geminimacos"
+      ],
+      "companions": [
+        "oauth2.googleapis.com",
+        "www.googleapis.com",
+        "play.googleapis.com",
+        "accounts.google.com",
+        "apis.google.com",
+        "ogs.google.com",
+        "gstatic.com"
+      ],
+      "app-prefixes": [
+        "com.google.gemini"
       ]
     },
     "grok": {
@@ -47,6 +99,10 @@
         "grok.com",
         "x.ai",
         "grok.x.com"
+      ],
+      "app-prefixes": [
+        "ai.x.",
+        "com.xai."
       ]
     },
     "copilot": {
@@ -55,6 +111,12 @@
         "copilot-proxy.githubusercontent.com",
         "copilot-telemetry.githubusercontent.com",
         "origin-tracker.githubusercontent.com"
+      ],
+      "companions": [
+        "api.github.com"
+      ],
+      "app-prefixes": [
+        "com.github.copilot"
       ]
     },
     "cursor": {
@@ -63,6 +125,9 @@
         "cursor.sh",
         "cursorapi.com",
         "cursor-cdn.com"
+      ],
+      "app-prefixes": [
+        "com.todesktop.230313mzl4w4u92"
       ]
     },
     "windsurf": {
@@ -70,6 +135,9 @@
         "windsurf.com",
         "codeium.com",
         "codeiumdata.com"
+      ],
+      "app-prefixes": [
+        "com.exafunction."
       ]
     },
     "perplexity": {
@@ -77,12 +145,24 @@
         "perplexity.ai",
         "perplexity.com",
         "pplx.ai"
+      ],
+      "companions": [
+        "challenges.cloudflare.com"
+      ],
+      "app-prefixes": [
+        "ai.perplexity."
       ]
     },
     "poe": {
       "domains": [
         "poe.com",
         "poecdn.net"
+      ],
+      "companions": [
+        "challenges.cloudflare.com"
+      ],
+      "app-prefixes": [
+        "com.quora.poe"
       ]
     },
     "midjourney": {
@@ -93,6 +173,9 @@
     "mistral": {
       "domains": [
         "mistral.ai"
+      ],
+      "app-prefixes": [
+        "ai.mistral."
       ]
     },
     "tiktok": {
@@ -107,6 +190,9 @@
         "ibyteimg.com",
         "muscdn.com",
         "musical.ly"
+      ],
+      "app-prefixes": [
+        "com.zhiliaoapp."
       ]
     },
     "netflix": {
@@ -119,6 +205,9 @@
         "nflxext.com",
         "nflxso.net",
         "fast.com"
+      ],
+      "app-prefixes": [
+        "com.netflix."
       ]
     },
     "disney": {
@@ -129,6 +218,9 @@
         "bamgrid.com",
         "disneystreaming.com",
         "disneynow.com"
+      ],
+      "app-prefixes": [
+        "com.disney."
       ]
     },
     "spotify": {
@@ -138,6 +230,9 @@
         "spotifycdn.com",
         "spotify.design",
         "spotilocal.com"
+      ],
+      "app-prefixes": [
+        "com.spotify."
       ]
     },
     "x": {
@@ -147,6 +242,10 @@
         "twimg.com",
         "t.co",
         "twttr.com"
+      ],
+      "app-prefixes": [
+        "com.atebits.tweetie2",
+        "maccatalyst.com.atebits.tweetie2"
       ]
     },
     "discord": {
@@ -157,6 +256,9 @@
         "discordapp.net",
         "discord.media",
         "discordcdn.com"
+      ],
+      "app-prefixes": [
+        "com.hnc.discord"
       ]
     },
     "telegram": {
@@ -168,6 +270,31 @@
         "telegram-cdn.org",
         "tdesktop.com",
         "telegra.ph"
+      ],
+      "apps": [
+        "com.tdesktop.telegram",
+        "ru.keepcoder.telegram"
+      ],
+      "app-prefixes": [
+        "com.tdesktop.",
+        "ru.keepcoder.",
+        "org.telegram."
+      ],
+      "ips": [
+        "91.108.56.0/22",
+        "91.108.4.0/22",
+        "91.108.8.0/22",
+        "91.108.16.0/22",
+        "91.108.12.0/22",
+        "149.154.160.0/20",
+        "91.105.192.0/23",
+        "91.108.20.0/22",
+        "185.76.151.0/24",
+        "2001:b28:f23d::/48",
+        "2001:b28:f23f::/48",
+        "2001:67c:4e8::/48",
+        "2001:b28:f23c::/48",
+        "2a0a:f280::/32"
       ]
     }
   }

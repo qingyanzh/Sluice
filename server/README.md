@@ -12,7 +12,7 @@ browser ──HTTPS──▶ sluice-gateway ──┬── website/ and dist/ (
 
 | Binary | Role |
 |---|---|
-| `sluice-account` | Email + key accounts: codes, keys, sessions, devices, notices, licenses and orders, app crash/diagnostics reports and the admin analytics. Listens on localhost. |
+| `sluice-account` | Email + key accounts: codes, keys, sessions, devices, notices, licenses and orders, app crash/diagnostics reports, the shared egress guard presets, and the admin analytics. Listens on localhost. |
 | `sluice-gateway` | The only public listener: serves the site and DMGs, forwards `/api/*`, limits per IP, caps bodies at 16 KB (8 MB for `POST /api/v1/reports`), adds request IDs and security headers (CSP, HSTS, `nosniff`, frame denial). Optional HTTPS. |
 
 ## Run locally
@@ -39,6 +39,7 @@ account service's log. The website notices the gateway and stops using demo mode
 | `SMTP_URL` | empty (log only) | `smtps://user:pass@smtp.example.com:465`, or `smtp://…:587` for STARTTLS. |
 | `MAIL_FROM` | `Sluice <no-reply@sluice.top>` | |
 | `COOKIE_SECURE` | `1` | `0` only for plain-HTTP development. |
+| `GUARD_SEED` | `/srv/website/guard/presets.json`, then `../website/guard/presets.json` | The egress guard preset seed merged at every start: new entries are added, entries it retires are retired, an admin's decisions are kept. |
 
 `sluice-gateway`
 

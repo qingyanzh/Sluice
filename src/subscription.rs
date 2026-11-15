@@ -513,8 +513,120 @@ pub fn parse_link(line: &str) -> Result<(Option<String>, ProxyDef)> {
         "trojan" => parse_trojan(body),
         "anytls" => parse_anytls(body),
         "hysteria2" | "hy2" => parse_hy2(body),
+        "wireguard" | "wg" => parse_wireguard(body),
+        "ssh" => parse_ssh_link(body),
+        "snell" => parse_snell_link(body),
         other => bail!("{other}:// not supported"),
     }
+}
+
+/// The first value among several spellings of one query key, removed from the query.
+fn take_any(query: &mut HashMap<String, String>, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|key| query.remove(*key)).filter(|value| !value.is_empty())
+}
+
+/// Options a client adds that change nothing for the node itself.
+fn drop_cosmetic(query: &mut HashMap<String, String>) {
+    for key in ["flag", "remarks", "udp"] { query.remove(key); }
+}
+
+fn reject_leftover(kind: &str, query: &HashMap<String, String>) -> Result<()> {
+    let mut keys: Vec<_> = query.keys().map(String::as_str).collect();
+    if keys.is_empty() { return Ok(()); }
+    keys.sort_unstable();
+    bail!("unsupported {kind} URL option(s): {}", keys.join(", "))
+}
+
+/// `wireguard://<private key>@host:port?publickey=…&address=10.0.0.2/32,fd00::2/128` as written
+/// by v2rayN, Hiddify and sing-box share links (also `wg://`).
+fn parse_wireguard(body: &str) -> Result<(Option<String>, ProxyDef)> {
+    let mut l = split_link(body)?;
+    let q = &mut l.query;
+    drop_cosmetic(q);
+    let mut params = HashMap::new();
+    let private = l.user.take().filter(|k| !k.is_empty())
+        .or_else(|| take_any(q, &["privatekey", "private_key", "private-key", "secretkey"]))
+        .ok_or_else(|| anyhow!("WireGuard link needs the private key"))?;
+    params.insert("private-key".into(), private.replace(' ', "+"));
+    let public = take_any(q, &["publickey", "public_key", "public-key", "peer_public_key", "peerpublickey", "pubkey"])
+        .ok_or_else(|| anyhow!("WireGuard link needs publickey"))?;
+    params.insert("public-key".into(), public.replace(' ', "+"));
+    if let Some(psk) = take_any(q, &["presharedkey", "preshared_key", "pre_shared_key", "preshared-key", "psk"]) {
+        params.insert("preshared-key".into(), psk.replace(' ', "+"));
+    }
+    let addresses = take_any(q, &["address", "addresses", "ip", "local_address", "local-address"])
+        .ok_or_else(|| anyhow!("WireGuard link needs address"))?;
+    // A bare address is that one host.
+    let addresses: Vec<String> = addresses.split([',', '|']).map(str::trim).filter(|a| !a.is_empty())
+        .map(|a| if a.contains('/') { a.to_string() } else if a.contains(':') { format!("{a}/128") } else { format!("{a}/32") })
+        .collect();
+    params.insert("local-address".into(), addresses.join("|"));
+    if let Some(mtu) = take_any(q, &["mtu"]) { params.insert("mtu".into(), mtu); }
+    if let Some(keepalive) = take_any(q, &["keepalive", "persistent_keepalive", "persistentkeepalive", "persistent-keepalive"]) {
+        params.insert("keepalive".into(), keepalive);
+    }
+    if let Some(reserved) = take_any(q, &["reserved"]) {
+        // Either "1,2,3" or the three bytes in base64.
+        let bytes: Vec<u8> = if reserved.contains([',', '|']) {
+            reserved.split([',', '|']).map(|b| b.trim().parse::<u8>().map_err(|_| anyhow!("bad WireGuard reserved"))).collect::<Result<_>>()?
+        } else {
+            base64::engine::general_purpose::STANDARD.decode(&reserved).map_err(|_| anyhow!("bad WireGuard reserved"))?
+        };
+        params.insert("reserved".into(), bytes.iter().map(u8::to_string).collect::<Vec<_>>().join("|"));
+    }
+    // A full tunnel is the only kind Sluice routes; anything narrower cannot be honoured.
+    if let Some(allowed) = take_any(q, &["allowedips", "allowed_ips", "allowed-ips"]) {
+        let all = allowed.split(',').map(str::trim).all(|a| matches!(a, "0.0.0.0/0" | "::/0"));
+        if !all { bail!("WireGuard allowedips other than 0.0.0.0/0 and ::/0 are not supported"); }
+    }
+    reject_leftover("WireGuard", q)?;
+    Ok((l.name, ProxyDef::WireGuard(crate::wireguard::Config::parse(l.host, l.port, &mut params)?)))
+}
+
+/// `ssh://user:password@host:port?hk=<host key or SHA256 fingerprint>`. A raw OpenSSH public
+/// host key is turned into its SHA256 pin; private keys go in the profile as a file path.
+fn parse_ssh_link(body: &str) -> Result<(Option<String>, ProxyDef)> {
+    let mut l = split_link(body)?;
+    let q = &mut l.query;
+    drop_cosmetic(q);
+    let user = l.user.take().ok_or_else(|| anyhow!("SSH link needs user"))?;
+    let (username, password) = match user.split_once(':') {
+        Some((u, p)) => (u.to_string(), Some(p.to_string()).filter(|p| !p.is_empty())),
+        None => (user, None),
+    };
+    if username.is_empty() { bail!("SSH link needs user"); }
+    let mut params = HashMap::from([("username".to_string(), username)]);
+    if let Some(password) = password.or_else(|| take_any(q, &["password", "pass"])) { params.insert("password".into(), password); }
+    if take_any(q, &["pk", "privatekey", "private_key", "private-key"]).is_some() {
+        bail!("SSH links cannot carry a private key; add it to the profile as private-key=<file>");
+    }
+    if let Some(key) = take_any(q, &["hk", "hostkey", "host_key", "host-key", "fingerprint"]) {
+        let key = key.split(',').next().unwrap_or_default().trim().to_string();
+        let pin = if key.starts_with("SHA256:") { key } else {
+            russh::keys::ssh_key::PublicKey::from_openssh(&key).map_err(|_| anyhow!("SSH host key must be SHA256:… or an OpenSSH public key"))?
+                .fingerprint(russh::keys::ssh_key::HashAlg::Sha256).to_string()
+        };
+        params.insert("host-key".into(), pin);
+    }
+    reject_leftover("SSH", q)?;
+    Ok((l.name, ProxyDef::Ssh(crate::ssh::SshConfig::parse(l.host, l.port, &mut params)?)))
+}
+
+/// `snell://psk@host:port?version=4&obfs=http&obfs-host=www.bing.com&reuse=true&udp-port=…`.
+fn parse_snell_link(body: &str) -> Result<(Option<String>, ProxyDef)> {
+    let mut l = split_link(body)?;
+    let q = &mut l.query;
+    drop_cosmetic(q);
+    let psk = l.user.take().filter(|p| !p.is_empty()).or_else(|| take_any(q, &["psk"]))
+        .ok_or_else(|| anyhow!("Snell link needs psk"))?;
+    let mut params = HashMap::from([("psk".to_string(), psk)]);
+    for (target, keys) in [("version", &["version", "v"][..]), ("obfs", &["obfs", "obfs-mode"][..]),
+                           ("obfs-host", &["obfs-host", "obfshost", "obfs_host", "host"][..]),
+                           ("reuse", &["reuse"][..]), ("udp-port", &["udp-port", "udpport", "udp_port"][..])] {
+        if let Some(value) = take_any(q, keys) { params.insert(target.into(), value); }
+    }
+    reject_leftover("Snell", q)?;
+    Ok((l.name, ProxyDef::Snell(crate::snell::Config::parse(l.host, l.port, &mut params)?)))
 }
 
 /// Provider notices sometimes masquerade as working proxies.
@@ -1183,6 +1295,67 @@ mod tests {
         let (back_name, back) = parse_proxy(&line).unwrap();
         assert_eq!(back_name, "Test node");
         assert_eq!(format!("{back:?}"), format!("{expected:?}"), "{line}");
+    }
+
+    /// A share link parses to exactly what the equivalent profile line does, and back.
+    fn assert_link_matches_line(link: &str, line: &str) {
+        let (_, expected) = parse_proxy(line).unwrap_or_else(|e| panic!("{line}: {e:#}"));
+        assert_link_roundtrip(link, expected);
+    }
+
+    const WG_PRIVATE: &str = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=";
+    const WG_PUBLIC: &str = "HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw=";
+
+    #[test]
+    fn wireguard_share_links_match_profile_lines() {
+        let enc = |k: &str| k.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
+        let line = format!("Test node = wireguard, wg.example, 51820, private-key={WG_PRIVATE}, public-key={WG_PUBLIC}, local-address=10.7.0.2/32|fd00:7::2/128, mtu=1280, keepalive=15, reserved=1|2|3");
+        assert_link_matches_line(&format!("wireguard://{}@wg.example:51820?publickey={}&address=10.7.0.2%2F32%2Cfd00%3A7%3A%3A2%2F128&mtu=1280&keepalive=15&reserved=1%2C2%2C3#Test%20node",
+            enc(WG_PRIVATE), enc(WG_PUBLIC)), &line);
+        // wg://, bare addresses, base64 reserved, key in the query, unencoded base64 and a full tunnel.
+        assert_link_matches_line(&format!("wg://wg.example:51820?private_key={WG_PRIVATE}&peer_public_key={WG_PUBLIC}&ip=10.7.0.2,fd00:7::2&mtu=1280&persistent_keepalive=15&reserved=AQID&allowedips=0.0.0.0/0,::/0&flag=JP#Test%20node"), &line);
+        let base = format!("wireguard://{}@wg.example:51820?publickey={}&address=10.7.0.2", enc(WG_PRIVATE), enc(WG_PUBLIC));
+        for (extra, why) in [("&allowedips=10.0.0.0/8", "narrow allowedips"), ("&dns=1.1.1.1", "unknown option"), ("&reserved=1,2", "two reserved bytes")] {
+            assert!(parse_link(&format!("{base}{extra}")).is_err(), "{why}");
+        }
+        assert!(parse_link(&format!("wireguard://{}@wg.example:51820?address=10.7.0.2", enc(WG_PRIVATE))).is_err(), "no public key");
+        assert!(parse_link(&format!("wireguard://{}@wg.example:51820?publickey={}", enc(WG_PRIVATE), enc(WG_PUBLIC))).is_err(), "no address");
+    }
+
+    #[test]
+    fn ssh_share_links_match_profile_lines() {
+        assert_link_matches_line("ssh://root:p%40ss@ssh.example:2222?hk=SHA256:abc#Test%20node",
+            "Test node = ssh, ssh.example, 2222, username=root, password=p@ss, host-key=SHA256:abc");
+        // A raw OpenSSH host key becomes its SHA256 pin.
+        let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+        let pin = russh::keys::ssh_key::PublicKey::from_openssh(key).unwrap().fingerprint(russh::keys::ssh_key::HashAlg::Sha256).to_string();
+        assert_link_matches_line(&format!("ssh://root:pw@ssh.example:22?hk={}#Test%20node", key.replace(' ', "%20")),
+            &format!("Test node = ssh, ssh.example, 22, username=root, password=pw, host-key={pin}"));
+        assert!(parse_link("ssh://root@ssh.example:22").is_err(), "no password or key");
+        assert!(parse_link("ssh://root:pw@ssh.example:22?pk=-----BEGIN").is_err(), "inline private key");
+        assert!(parse_link("ssh://root:pw@ssh.example:22?hk=not-a-key").is_err(), "bad host key");
+    }
+
+    #[test]
+    fn base64_subscriptions_carry_the_new_link_kinds() {
+        use base64::engine::general_purpose::STANDARD;
+        let enc = |k: &str| k.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
+        let links = format!("wireguard://{}@wg.example:51820?publickey={}&address=10.7.0.2#WG\nssh://u:p@ssh.example:22#SSH\nsnell://k@snell.example:443?version=4#Snell\nwireguard://broken@h:1#Bad\n",
+            enc(WG_PRIVATE), enc(WG_PUBLIC));
+        let (nodes, skipped) = parse(&STANDARD.encode(links));
+        assert_eq!(nodes.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["WG", "SSH", "Snell"]);
+        assert_eq!(skipped.len(), 1, "the broken link is reported, not dropped silently: {skipped:?}");
+    }
+
+    #[test]
+    fn snell_share_links_match_profile_lines() {
+        assert_link_matches_line("snell://secret@snell.example:443?version=4&obfs=http&obfs-host=www.bing.com&reuse=true#Test%20node",
+            "Test node = snell, snell.example, 443, psk=secret, version=4, obfs=http, obfs-host=www.bing.com, reuse=true");
+        assert_link_matches_line("snell://snell.example:443?psk=secret&v=5&udp-port=8443#Test%20node",
+            "Test node = snell, snell.example, 443, psk=secret, version=5, udp-port=8443");
+        assert!(parse_link("snell://snell.example:443").is_err(), "no psk");
+        assert!(parse_link("snell://s@snell.example:443?version=9").is_err(), "bad version");
+        assert!(parse_link("snell://s@snell.example:443?cipher=x").is_err(), "unknown option");
     }
 
     #[test]

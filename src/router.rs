@@ -758,6 +758,10 @@ impl Router {
     async fn guard_match(&self, target: &Target, ctx: &ConnInfo) -> Option<usize> {
         if self.guard.is_empty() { return None; }
         let path = if self.guard.uses_apps() { ctx.process().await; ctx.known_owner().and_then(|o| o.path.clone()) } else { None };
+        // An address with a name read from the connection is judged by that name too.
+        if let (Host::Ip(_), Some(name)) = (&target.host, ctx.sniffed_domain.as_deref()) {
+            if let Some(index) = self.guard.matches(&Target::new(name, target.port), path.as_deref()) { return Some(index); }
+        }
         self.guard.matches(target, path.as_deref())
     }
 
@@ -1824,6 +1828,17 @@ mod guard_tests {
         assert_eq!(router.decide(&chatgpt()).await.unwrap().outbound, "Good");
         assert_eq!(probes.load(Ordering::SeqCst), 3, "a fresh result is reused");
         assert_eq!(router.decide(&Target::new("example.com", 443)).await.unwrap().rule, "GLOBAL-MODE", "unguarded traffic is untouched");
+    }
+
+    #[tokio::test]
+    async fn an_address_carrying_a_guarded_name_is_guarded() {
+        let (router, _) = guarded(standard);
+        let mut ctx = ConnInfo::new(Proto::Tcp, None, None, 443);
+        ctx.sniffed_domain = Some("ab.chatgpt.com".into());
+        let d = router.decide_with(&Target::new("104.18.32.47", 443), &ctx).await.unwrap();
+        assert_eq!((d.rule.as_str(), d.outbound.as_str()), ("GUARD,chatgpt", "Good"), "its own DoH or a cached answer does not escape");
+        let plain = ConnInfo::new(Proto::Tcp, None, None, 443);
+        assert_ne!(router.decide_with(&Target::new("104.18.32.47", 443), &plain).await.unwrap().rule, "GUARD,chatgpt");
     }
 
     #[tokio::test]
