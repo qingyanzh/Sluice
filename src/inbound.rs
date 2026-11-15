@@ -33,6 +33,8 @@ where
     loop {
         let (sock, peer) = listener.accept().await?;
         let _ = sock.set_nodelay(true);
+        // Who it is, while the client is surely still connected.
+        if let Ok(local) = sock.local_addr() { crate::process::prefetch_owner(false, peer, local.port()); }
         let router = handle.current();
         tokio::spawn(async move {
             if let Err(e) = handler(sock, router).await {
