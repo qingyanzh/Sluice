@@ -125,17 +125,16 @@ async fn build_inner(mut cfg: Config, path: &str, strict: bool, install_dns: boo
     for map in &mut cfg.rewrites.local { map.load(config_dir(path)).await?; }
     subscription::expand(&mut cfg, config_dir(path), strict).await?;
     for (_, proxy) in &mut cfg.proxies {
-        match proxy {
+        match proxy.underlying_mut() {
             crate::config::ProxyDef::Ssh(config) => config.resolve_paths(config_dir(path)),
             crate::config::ProxyDef::Masque(config) => config.resolve_paths(config_dir(path)),
             _ => {},
         }
     }
     let router = Router::new(&cfg)?;
-    let resolver = crate::dns::Resolver::new(&cfg)?;
-    if install_dns { crate::dns::install(resolver); }
+    if install_dns { crate::dns::install(router.dns()); }
     for set in router.rule_sets() {
-        if let Err(e) = ruleset::load(&set, config_dir(path), rule_set_interval(&cfg)).await {
+        if let Err(e) = crate::dns::bootstrap_with(router.dns(), ruleset::load_on(&set, config_dir(path), rule_set_interval(&cfg), Some(&router))).await {
             if strict {
                 return Err(e);
             }
@@ -462,7 +461,7 @@ impl Reloader {
             bail!("subscription {:?}: {}; keeping the current config", source.group,
                   crate::diag::redact(source.last_error.as_deref().unwrap_or("download failed")));
         }
-        let resolver = install_dns.then(|| crate::dns::Resolver::new(&cfg)).transpose()?;
+        let resolver = install_dns.then(|| router.dns());
         let router = Arc::new(router);
         self.carry_choices(&router, path);
         save_selections(&router, path)?;

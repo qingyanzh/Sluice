@@ -55,8 +55,12 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
     // An app that resolved a guarded name itself (its own DoH) still names it in the TLS
     // ClientHello: sniff it so the egress guard sees the domain, not just an address.
     let guard_sniff = port == 443 && !router.guard().is_empty();
-    if matches!(target.host, Host::Ip(_)) && (guard_sniff || router.mitm().is_some_and(|m| m.may_match_port(port))) {
-        let (read, name) = crate::mitm::sniff_tls(&mut tcp).await;
+    let (tls, http, _) = router.sniff_ports(port);
+    let intercept = router.mitm().is_some_and(|m| m.may_match_port(port));
+    let mut sniffed_domain = None;
+    if matches!(target.host, Host::Ip(_)) && (tls || http || guard_sniff || intercept) {
+        let (read, name) = crate::mitm::sniff_tcp_name(&mut tcp, tls || guard_sniff || intercept, http).await;
+        sniffed_domain = name.clone();
         prefix = read;
         if let Some(name) = name.filter(|name| router.mitm().is_some_and(|m| m.matches(name, port)) || router.guard().domain_guard(name).is_some()) {
             target = Target::new(&name, port);
@@ -75,7 +79,8 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
         }
         return;
     }
-    let ctx = ConnInfo::new(Proto::Tcp, Some(src), None, port);
+    let mut ctx = ConnInfo::new(Proto::Tcp, Some(src), None, port);
+    ctx.sniffed_domain = sniffed_domain;
     match router.dispatch_with(&target, &ctx).await {
         Ok(Some(mut up)) => {
             if let Err(e) = tokio::io::copy_bidirectional(&mut tcp, &mut up).await {
@@ -125,7 +130,9 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     let mut decrypt_quic = false;
     let mitm = router.mitm().filter(|m| m.may_match_port(dst.port()));
     let guard_sniff = dst.port() == 443 && matches!(target.host, Host::Ip(_)) && !router.guard().is_empty();
-    if mitm.is_some() || guard_sniff {
+    let sniff = matches!(target.host, Host::Ip(_)) && router.sniff_ports(dst.port()).2;
+    let mut sniffed_domain = None;
+    if mitm.is_some() || guard_sniff || sniff {
         let count = udp.read(&mut buf).await?;
         if count == 0 { return Ok(()); }
         initial.push(buf[..count].to_vec());
@@ -133,6 +140,7 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
             let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
             loop {
                 if let Some(hello) = crate::mitm::quic_sni::inspect(&initial) {
+                    sniffed_domain = hello.server_name.clone();
                     let name = hello.server_name.as_deref().unwrap_or_else(|| match &target.host {
                         Host::Domain(name) => name,
                         Host::Ip(_) => "",
@@ -177,7 +185,8 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
         return tokio::select! { result = service => result, result = io => result };
     }
     let proto = if dst.port() == 443 { Proto::Quic } else { Proto::Udp };
-    let ctx = ConnInfo::new(proto, Some(udp.local_addr()), None, dst.port());
+    let mut ctx = ConnInfo::new(proto, Some(udp.local_addr()), None, dst.port());
+    ctx.sniffed_domain = sniffed_domain;
     let Some(decision) = router.route_udp_decision_with(&target, &ctx).await? else {
         return Ok(());
     };

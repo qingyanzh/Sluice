@@ -145,7 +145,10 @@ pub struct Masque {
     live: Mutex<Option<Arc<Live>>>,
 }
 struct Live {
+    route: Option<Vec<String>>,
     nets: Vec<Net>,
+    outgoing: mpsc::Sender<Vec<u8>>,
+    mtu: usize,
     addresses: Vec<IpCidr>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
@@ -177,10 +180,11 @@ impl Masque {
     async fn current(&self) -> Result<Arc<Live>> {
         let mut cache = self.live.lock().await;
         let supplied = crate::transport::supplied() || crate::quic_pipe::supplied();
-        if !supplied {
+        let route = if supplied { crate::quic_pipe::route() } else { Some(Vec::new()) };
+        if route.is_some() {
             if let Some(live) = cache
                 .as_ref()
-                .filter(|v| v.tasks.iter().all(|task| !task.is_finished()))
+                .filter(|v| v.route == route && v.tasks.iter().all(|task| !task.is_finished()))
             {
                 return Ok(live.clone());
             }
@@ -287,11 +291,15 @@ impl Masque {
             receivers.push((IpAddr::from(address.address()).is_ipv4(), tx));
             let mut caps = DeviceCapabilities::default();
             caps.medium = Medium::Ip;
-            caps.max_transmission_unit = config.mtu;
+            caps.max_transmission_unit = if IpAddr::from(address.address()).is_ipv4() {
+                datagrams.as_ref().and_then(|d| d.max_payload_size()).map_or(config.mtu, |size| config.mtu.min(size.saturating_sub(1)))
+            } else { config.mtu };
+            log::debug!("MASQUE IP MTU {} (configured {}, HTTP datagram capacity {:?})", caps.max_transmission_unit, config.mtu, datagrams.as_ref().and_then(|d| d.max_payload_size()));
             let device = crate::wireguard::Device {
                 rx,
                 tx: tokio_util::sync::PollSender::new(outgoing.clone()),
                 caps,
+                fragments: Default::default(),
             };
             let mut interface = iface::Config::new(HardwareAddress::Ip);
             interface.random_seed = rand::random();
@@ -300,6 +308,8 @@ impl Masque {
                 NetConfig::new(interface, *address, vec![address.address()]),
             ));
         }
+        let raw_outgoing = outgoing.clone();
+        let mtu = datagrams.as_ref().and_then(|d| d.max_payload_size()).map_or(config.mtu, |size| config.mtu.min(size.saturating_sub(1)));
         drop(outgoing);
         let outgoing_datagrams = datagrams.clone();
         let upload = tokio::spawn(async move {
@@ -312,6 +322,7 @@ impl Masque {
                             continue;
                         }
                     }
+                    log::debug!("MASQUE reliable fallback: {} bytes, HTTP datagram capacity {:?}", payload.len(), outgoing_datagrams.as_ref().and_then(|d| d.max_payload_size()));
                     write.write_all(&capsule(0, &payload)).await?;
                     write.flush().await?;
                 }
@@ -367,11 +378,14 @@ impl Masque {
             }
         });
         let live = Arc::new(Live {
+            route: route.clone(),
             nets,
+            outgoing: raw_outgoing,
+            mtu,
             addresses,
             tasks: vec![upload, download],
         });
-        if !supplied {
+        if route.is_some() {
             *cache = Some(live.clone());
         }
         Ok(live)
@@ -428,7 +442,7 @@ impl Masque {
                     _=incoming.join_next()=>break,
                     packet=side.rx.recv()=>match packet {Some(packet)=>{
                         if let Ok(addresses)=crate::util::resolve(&packet.addr.host_str(),packet.addr.port).await {
-                            for address in addresses {if let Some(socket)=sockets.iter().find(|s|s.local_addr().is_ok_and(|a|a.is_ipv4()==address.is_ipv4())){let _=socket.send_to(&packet.data,address).await;break;}}
+                            for address in addresses {if let Some(socket)=sockets.iter().find(|s|s.local_addr().is_ok_and(|a|a.is_ipv4()==address.is_ipv4())){let _=crate::tunnel_udp::send(socket,&packet.data,address,_live.mtu,&_live.outgoing).await;break;}}
                         }
                     },None=>break},
                 }

@@ -21,7 +21,7 @@ usage:
   sluice convert <share-link>                print a share link as a [Proxy] line
   sluice nodes <config.conf>                 list subscription node references as JSON
   sluice catalog <config.conf>               inspect nodes and groups without listeners
-  sluice import-profile <source> <base.conf> [name] convert a complete source into a new profile
+  sluice import-profile <source> <base.conf> [name] [--nodes-only] import a profile or node subscription
   sluice probe <config.conf> <node> [url]     test one outbound without starting the proxy
   sluice ip-info --direct                       show public IP and location without starting proxy
   sluice probe-group <config.conf> <group> [--stream] test members without starting the proxy
@@ -198,19 +198,20 @@ async fn run() -> Result<()> {
                 sluice::resource_cache::transaction(subscription::expand(&mut cfg, base, true))).await?;
             println!("{}", serde_json::to_string(&cfg.subscription_nodes)?);
         }
-        ["import-profile", source, base, names @ ..] if names.len() <= 1 => {
+        ["import-profile", source, base, options @ ..] if options.len() <= 2 => {
+            let nodes_only = options.contains(&"--nodes-only");
+            let names: Vec<_> = options.iter().copied().filter(|s| *s != "--nodes-only").collect();
+            if names.len() > 1 { bail!("import-profile accepts one subscription name"); }
             let base_text = std::fs::read_to_string(base)?;
             let parent = std::path::Path::new(base).parent().unwrap_or(std::path::Path::new("."));
             let result = sluice::resource_cache::with_profile(base, ruleset::fetch_validated(source, parent, std::time::Duration::ZERO, None, |body| {
-                match names.first() {
-                    Some(name) => profile_import::convert_named(body, source, &base_text, name).map(|_| ()),
-                    None => profile_import::convert(body, source, &base_text).map(|_| ()),
-                }
+                let name = names.first().copied().unwrap_or("导入来源");
+                if nodes_only { profile_import::convert_nodes_named(body, source, &base_text, parent, name).map(|_| ()) }
+                else { profile_import::convert_named(body, source, &base_text, name).map(|_| ()) }
             })).await?;
-            let converted = match names.first() {
-                Some(name) => profile_import::convert_named(&result.text, source, &base_text, name)?,
-                None => profile_import::convert(&result.text, source, &base_text)?,
-            };
+            let name = names.first().copied().unwrap_or("导入来源");
+            let converted = if nodes_only { profile_import::convert_nodes_named(&result.text, source, &base_text, parent, name)? }
+                else { profile_import::convert_named(&result.text, source, &base_text, name)? };
             print!("{converted}");
         }
         ["catalog", path, rest @ ..] if rest.is_empty() || rest == ["--refresh"] => {

@@ -40,6 +40,12 @@ const MAX_IDLE: usize = 4;
 const WRITE_CHUNK: usize = 16 * 1024;
 const DEFAULT_PADDING: &str = "stop=8\n0=30-30\n1=100-400\n2=400-500,c,500-1000,c,500-1000,c,500-1000,c,500-1000\n3=9-9,500-1000\n4=500-1000\n5=500-1000\n6=500-1000\n7=500-1000";
 
+pub(crate) fn normalize_padding_scheme(raw: &str) -> Result<String> {
+    let scheme = raw.replace("\\n", "\n");
+    PaddingScheme::parse(scheme.as_bytes())?;
+    Ok(scheme)
+}
+
 fn frame(cmd: u8, sid: u32, data: &[u8]) -> Vec<u8> {
     assert!(data.len() <= u16::MAX as usize);
     let mut out = Vec::with_capacity(HEADER + data.len());
@@ -200,6 +206,14 @@ impl AnyTlsServer {
                 opening: tokio::sync::Mutex::new(()),
             }),
         }
+    }
+
+    /// An optional provider-supplied initial scheme. Server updates still replace it.
+    pub fn with_padding_scheme(self, scheme: Option<&str>) -> Result<Self> {
+        if let Some(scheme) = scheme {
+            *self.client.scheme.write().unwrap() = PaddingScheme::parse(scheme.as_bytes())?;
+        }
+        Ok(self)
     }
 
     /// A chained dial must not reuse a session previously opened directly or

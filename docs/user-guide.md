@@ -310,12 +310,14 @@ macOS 应用通过 `127.0.0.1` 上的 API 管理内核，应保留示例中的 `
 
 支持 AnyTLS v2（anytls-go、sing-box、mihomo），使用 TLS、流复用与填充；空闲会话最多保留 4 个，30 秒后关闭。UDP 使用 sing-box UoT v2，每个目标地址独立建立流。
 
+Clash 的 `padding-scheme`（包含字面量 `\n` 的订阅也可识别）和 sing-box 的 `padding_scheme` 字符串列表会转为经验证的初始填充方案，随后仍接受服务端更新。原生配置可使用 `padding-scheme=base64:<UTF-8 方案的 Base64>`。`client-fingerprint=chrome` 是 rustls 的 Chrome 风格密码套件/密钥组排序，并非完整 uTLS 指纹；其他指纹不能静默替代。
+
 ```ini
 [Proxy]
 AnyTLS = anytls, proxy.example.com, 443, password=change-me, sni=proxy.example.com, udp=true
 ```
 
-可选 `skip-cert-verify=true`、`alpn=h2|http/1.1`；默认校验证书、不发送 ALPN，并启用 UDP。`udp=false` 禁用 UDP。`tfo` 会保留配置值，但当前仍使用普通 TCP 连接。YAML 的 `type: anytls` 也可导入，`client-fingerprint` 接受但忽略（使用 rustls）。分享链接示例：`anytls://password@proxy.example.com:443?sni=proxy.example.com&insecure=1#Name`，其中 `insecure=1` 表示跳过证书验证，密码和名称可使用百分号编码。
+可选 `skip-cert-verify=true`、`alpn=h2|http/1.1`；默认校验证书、不发送 ALPN，并启用 UDP。`udp=false` 禁用 UDP。`tfo` 会保留配置值，但当前仍使用普通 TCP 连接。YAML 的 `type: anytls` 也可导入，`client-fingerprint` 仅接受 `none` 与上述 `chrome` 风格选项。分享链接示例：`anytls://password@proxy.example.com:443?sni=proxy.example.com&insecure=1#Name`，其中 `insecure=1` 表示跳过证书验证，密码和名称可使用百分号编码。
 
 ### 手动编辑配置
 
@@ -379,6 +381,8 @@ macOS 从系统主网络服务读取当前网络；主服务是 VPN 或其他代
 
 ### 协议与链式能力
 
+VMess 的 `encrypt-method` 支持 `auto`、`aes-128-gcm`、`chacha20-poly1305`、`none` 和 `zero`；`none` 保留分块框架，`zero` 使用原始正文流，两者均保留 VMess 请求/响应头验证。VLESS 与 VMess 的 UDP 使用 XUDP，数据报可以跨流式分块。所有原生和 YAML 节点均保留显式 `udp=false`，并在 UDP 链路中执行；该开关不影响 TCP。WireGuard/MASQUE 支持 IPv4 分片；IPv6 UDP 在 IP 栈外完成源分片及有界重组，保留数据报边界。重组最多同时保留 32 个数据报，30 秒失效，丢弃重叠分片。WireGuard 与 MASQUE 的链式会话仅按内核已解析的相同前缀复用，不能复用其他出口的连接。切换 WireGuard 前缀时停止旧隧道，避免同一密钥的两条会话反复改变服务端端点。
+
 建立一条出站连接（包含 TCP 连接和各协议的握手）最长等待 30 秒；`smart` 策略组的候选节点为 10 秒。节点接受了 TCP 连接却不再回应时，请求会在这个时限后失败并写入日志，而不是一直挂起。节点选择（`POST /v1/policies/<组>?select=`）不会等待正在进行的订阅下载或配置重载：选择立即生效，下载完成后换入的新路由会保留它。
 
 所有出站均在 Rust 进程内实现，不依赖外置代理内核。以下是 Sluice 的配置语法，不代表兼容其他客户端的所有同名参数。
@@ -407,7 +411,7 @@ H2 = http2,h2.example,443,username=user,password=secret
 SSH = ssh,ssh.example,22,username=user,private-key=keys/id_ed25519,host-key=SHA256:REPLACE
 TUIC = tuic,tuic.example,443,uuid=11111111-1111-1111-1111-111111111111,password=secret
 WG = wireguard,wg.example,51820,private-key=BASE64_32_BYTES,public-key=BASE64_32_BYTES,local-address=10.7.0.2/32|fd00:7::2/128
-Snell = snell,snell.example,443,psk=secret,version=4,obfs=tls,obfs-host=www.bing.com
+Snell = snell,snell.example,443,psk=secret,version=4,obfs=http,obfs-host=www.bing.com
 Trust = trust-tunnel,trust.example,443,username=user,password=secret
 Masque = masque,masque.example,443,path=/connect-ip,local-address=10.8.0.2/32,username=user,password=secret
 
@@ -548,6 +552,7 @@ Proxy = select, @Airport-A/group/Main, DIRECT
 
 - 分享链接列表，明文或整体 Base64 编码。
 - Surge 风格的代理行，或完整的 Surge 托管配置；支持导入 `[Proxy]` 和 `[Proxy Group]`。
+- 含 `outbounds` 或 WireGuard `endpoints` 的 sing-box JSON，可导入受支持的出站节点。完整配置也可导入兼容的策略组、分流、DNS 和目标域名/IP 二进制规则集。
 - 含 `proxies:` 的 YAML，可同时导入 `proxy-groups:` 中的策略组；不会将其中的规则、DNS 或监听设置覆盖到当前配置。
 
 手写配置也支持旧式订阅组。以下片段继续兼容，将 `policy-path` 替换为实际地址：
@@ -938,7 +943,11 @@ HTTP/SOCKS5/API 监听地址，以及增强模式开关、`tun-mtu`、`fake-ip-r
 
 点击“新建组”选择类型、固定成员和多个订阅来源，可选择只保存、设为默认出口或关联专用规则。订阅导入组由来源维护；用“复制为我的组”建立可编辑副本，再调整成员、筛选及测速参数。复制后的上游组引用仍会跟随订阅更新，自己的组定义保存在当前配置中。保存先校验引用及循环，失败时保留表单；外部文件变化时拒绝覆盖。
 
-“导入独立配置”与“添加节点来源”分开：前者创建新的完整方案，后者只给当前方案增加节点和策略组。原生 Sluice 配置保留其设置；Surge 输入同时保留受支持的 DNS、Host、MITM、URL/Header/Body Rewrite 和 Map Local，Clash 输入转换受支持的 DNS、hosts、IPv6 及日志设置。监听端口、增强模式和本机接管设置仍沿用当前配置。相对订阅、规则、证书、SSH 密钥与 Map Local 文件路径按来源配置的位置解析；远程配置引用的私钥或证书文件须改为本地配置/资源，或用内嵌 `ca-p12`。Map Local 可使用缓存的远程二进制文件。无法转换的活动选项、规则、组成员或节点会明确报错，不保存静默删减的配置。规则与其他功能配置是可编辑快照，节点随来源更新；导入完成不会自动启用。
+在“导入独立配置”中勾选“仅导入节点”，可读取分享链接、原生/Surge 节点、Clash YAML 和 sing-box JSON。该模式沿用本机网络与 DNS 设置，创建可选节点的默认出口。命令行对应 `sluice import-profile <来源> <本机配置> <配置名> --nodes-only`。取消勾选可导入完整的原生/Surge、Clash 或 sing-box 配置。两种模式共用节点解析与参数校验。连通性仍取决于服务端，来源中的 `udp=false` 会在转发时执行。
+
+“导入独立配置”创建新方案，“添加节点来源”给当前方案增加节点和策略组。原生 Sluice 配置可直接使用。Surge 输入保留受支持的 DNS、Host、MITM、重写和 Map Local。Clash 输入转换受支持的策略组、规则、hosts、DNS、GeoSite 与 GeoIP 数据。sing-box 输入转换 selector、urltest、有序路由、DNS 规则和目标域名/IP 型 `.srs` 二进制规则集。两种外部格式沿用当前配置的监听端口、增强模式和本机接管设置。相对文件路径按来源解析。远程配置使用的私钥和证书应放在本地，或使用内嵌 `ca-p12`。遇到无法转换的活动选项、规则或节点时，应用显示对应报错。策略和规则可以编辑，节点随订阅更新。导入完成后可手动启用。
+
+完整配置的 DNS 分流保存在 `[DNS Rule]`。每行是一个 JSON 对象，可用 `match` 指定域名、域名规则集或 `FINAL`，用 `servers` 指定服务器，用可选的 `outbound` 为 DoH 或 DoT 指定出站。导入会保留来源指定的引导 DNS。若它无法在 1.5 秒内解析代理节点地址，`dns-bootstrap-system-fallback = true` 允许仅对这个地址使用系统 DNS。可在 `[General]` 改为 `false`。普通请求继续按导入的 DNS 分流解析。
 
 一份本地配置是一套独立方案，包含订阅、固定节点、策略组及规则。“本地配置”列表切换时整体替换这套方案，不会把上一份配置的同名策略组选择带过去。该配置以前保存过的手动选择会从 `<配置名>.conf.selections.json` 恢复；第一次使用则采用配置中的默认成员。只有同一份配置重新载入时才继承现有选择。
 

@@ -27,7 +27,11 @@ fn home(uid: u32) -> io::Result<PathBuf> {
 
 pub async fn with_profile<T>(path: &str, future: impl std::future::Future<Output = Result<T>>) -> Result<T> {
     let uid = std::fs::metadata(path).with_context(|| format!("read profile owner {path}"))?.uid();
-    let directory = home(uid)?.join("Library/Caches/Sluice");
+    let directory = if let Some(directory) = std::env::var_os("SLUICE_CACHE_DIR") {
+        let directory = PathBuf::from(directory);
+        anyhow::ensure!(directory.is_absolute(), "SLUICE_CACHE_DIR must be absolute");
+        directory
+    } else { home(uid)?.join("Library/Caches/Sluice") };
     OWNER.scope(Owner { uid, directory }, future).await
 }
 
@@ -36,6 +40,7 @@ pub fn directory() -> PathBuf {
 }
 
 fn legacy_directory() -> PathBuf {
+    if let Some(directory) = std::env::var_os("SLUICE_CACHE_DIR") { return directory.into(); }
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Library/Caches/Sluice")
 }
 
@@ -183,7 +188,7 @@ mod tests {
         let profile = root.join("profile.conf");
         std::fs::write(&profile, "[Rule]\nFINAL,DIRECT\n").unwrap();
         let uid = std::fs::metadata(&profile).unwrap().uid();
-        let expected = home(uid).unwrap().join("Library/Caches/Sluice");
+        let expected = std::env::var_os("SLUICE_CACHE_DIR").map(PathBuf::from).unwrap_or_else(|| home(uid).unwrap().join("Library/Caches/Sluice"));
         with_profile(profile.to_str().unwrap(), async {
             assert_eq!(directory(), expected);
             assert_eq!(OWNER.with(|owner| owner.uid), uid);

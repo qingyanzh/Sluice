@@ -357,6 +357,14 @@ impl Mitm {
 /// Read only the bounded ClientHello needed for SNI. No TLS response is sent;
 /// callers replay every consumed byte when the name is excluded or absent.
 pub async fn sniff_tls<S: AsyncRead + Unpin>(stream: &mut S) -> (Vec<u8>, Option<String>) {
+    sniff_tcp_name(stream, true, false).await
+}
+
+pub(crate) async fn sniff_tcp_name<S: AsyncRead + Unpin>(
+    stream: &mut S,
+    tls: bool,
+    http: bool,
+) -> (Vec<u8>, Option<String>) {
     use tokio::io::AsyncReadExt;
     let mut bytes = Vec::new();
     let sniff = async {
@@ -367,7 +375,26 @@ pub async fn sniff_tls<S: AsyncRead + Unpin>(stream: &mut S) -> (Vec<u8>, Option
             let count = stream.read(&mut buffer[..available]).await.ok()?;
             if count == 0 { return None; }
             bytes.extend_from_slice(&buffer[..count]);
-            if bytes[0] != 22 { return None; }
+            if bytes[0] != 22 {
+                if !http || !bytes[0].is_ascii_uppercase() { return None; }
+                if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+                    let headers = std::str::from_utf8(&bytes[..end]).ok()?;
+                    let mut lines = headers.split("\r\n");
+                    if !lines.next()?.contains(" HTTP/1.") { return None; }
+                    let host = lines.find_map(|line| {
+                        let (key, value) = line.split_once(':')?;
+                        key.eq_ignore_ascii_case("host").then(|| value.trim())
+                    })?;
+                    let target = Target::parse_authority(host, 80).ok()?;
+                    return match target.host {
+                        crate::util::Host::Domain(name) => Some(name),
+                        _ => None,
+                    };
+                }
+                if bytes.len() > 16 * 1024 { return None; }
+                continue;
+            }
+            if !tls { return None; }
             let mut input = std::io::Cursor::new(&buffer[..count]);
             acceptor.read_tls(&mut input).ok()?;
             match acceptor.accept() {

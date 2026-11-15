@@ -88,7 +88,7 @@ impl Target {
     pub fn new(host: &str, port: u16) -> Self {
         let h = host.trim_start_matches('[').trim_end_matches(']');
         let host = match h.parse::<IpAddr>() {
-            Ok(ip) => Host::Ip(ip),
+            Ok(ip) => Host::Ip(ip.to_canonical()),
             Err(_) => Host::Domain(h.trim_end_matches('.').to_ascii_lowercase()),
         };
         Target { host, port }
@@ -227,6 +227,10 @@ pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
     Ok(tokio::net::lookup_host((host, port)).await?.collect())
 }
 
+pub(crate) async fn resolve_proxy(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
+    crate::dns::for_proxy_endpoint(|| resolve(host, port)).await
+}
+
 /// The physical interface enhanced mode binds Sluice's own sockets to, if it runs.
 pub fn egress_index() -> Option<NonZeroU32> {
     EGRESS.read().unwrap().as_ref().and_then(|e| e.if_index)
@@ -239,6 +243,15 @@ pub fn egress_dns() -> Vec<SocketAddr> {
 
 pub async fn connect_tcp(host: &str, port: u16) -> Result<TcpStream> {
     let addrs = resolve(host, port).await.with_context(|| format!("resolve {host}"))?;
+    connect_tcp_addresses(host, port, addrs).await
+}
+
+pub(crate) async fn connect_proxy_tcp(host: &str, port: u16) -> Result<TcpStream> {
+    let addrs = resolve_proxy(host, port).await.with_context(|| format!("resolve proxy endpoint {host}"))?;
+    connect_tcp_addresses(host, port, addrs).await
+}
+
+async fn connect_tcp_addresses(host: &str, port: u16, addrs: Vec<SocketAddr>) -> Result<TcpStream> {
     if addrs.iter().any(SocketAddr::is_ipv4) && addrs.iter().any(SocketAddr::is_ipv6) {
         let mut attempts = tokio::task::JoinSet::new();
         for (index, address) in addrs.iter().copied().take(16).enumerate() {

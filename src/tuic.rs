@@ -110,7 +110,7 @@ impl Tuic {
         parts
     }
     async fn dial(&self) -> Result<(quinn::Endpoint, quinn::Connection)> {
-        let peer = crate::util::resolve(&self.server, self.port)
+        let peer = crate::util::resolve_proxy(&self.server, self.port)
             .await?
             .into_iter()
             .next()

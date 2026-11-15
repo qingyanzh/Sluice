@@ -63,6 +63,9 @@ struct RuleKind: Identifiable, Equatable {
               summary: "域名中包含这段文字",
               detail: "google 会匹配 google.com、googleapis.com，也可能误伤其他含有这段文字的域名，范围最宽，谨慎使用",
               placeholder: "google", examples: ["google", "github", "ads"]),
+        .init(id: "DOMAIN-REGEX", category: .domain, title: "域名正则",
+              summary: "按正则表达式匹配域名", detail: "表达式匹配域名，可用 ^ 和 $ 限制开头和结尾。",
+              placeholder: "^ads[.]example[.]com$", examples: []),
         .init(id: "GEOSITE", category: .domain, title: "域名分类",
               summary: "内置域名库中的一类网站",
               detail: "如 cn 是中国大陆常见网站，category-ads-all 是广告域名，openai 是 OpenAI 的全部域名。可以写 分类@属性，如 google@cn；前面加 ! 表示取反",
@@ -84,6 +87,9 @@ struct RuleKind: Identifiable, Equatable {
               summary: "目标 IP 属于这个国家或地区",
               detail: "使用两位国家或地区代码，如 CN、HK、US。需要 IP 数据库（已内置）。局域网地址不属于任何国家，请用 IPv4 网段",
               placeholder: "CN", examples: ["CN", "HK", "TW", "JP", "SG", "US", "KR", "GB", "DE"], resolves: true),
+        .init(id: "GEOIP-DAT", category: .address, title: "外部 IP 地区库",
+              summary: "按外部 geoip.dat 匹配目标地区", detail: "填写数据库地址、竖线和地区代码。",
+              placeholder: "https://example.com/geoip.dat|CN", examples: [], resolves: true),
         .init(id: "IP-ASN", category: .address, title: "自治系统号",
               summary: "目标 IP 属于这个网络运营商（ASN）",
               detail: "适合按云服务商或运营商整体分流，如 13335 是 Cloudflare，15169 是 Google。需要在配置里设置 asn-db",
@@ -100,6 +106,15 @@ struct RuleKind: Identifiable, Equatable {
               summary: "连接的协议",
               detail: "QUIC 是 HTTP/3 使用的 UDP 协议，常设为拒绝，让浏览器改用 TCP，便于代理",
               placeholder: "", examples: [], input: .choice(["TCP", "UDP", "HTTP", "HTTPS", "QUIC", "ICMP"])),
+        .init(id: "OUTBOUND-MODE", category: .port, title: "出站模式",
+              summary: "匹配当前的出站模式", detail: "完整配置的分流规则可以按直连模式或全局模式选择策略。",
+              placeholder: "", examples: [], input: .choice(["direct", "global", "rule"])),
+        .init(id: "CIDR-SET", category: .set, title: "IP 网段规则集",
+              summary: "按外部列表的 IP 网段匹配", detail: "每行填写一个 IPv4 或 IPv6 网段。",
+              placeholder: "https://example.com/ip.list", examples: [], resolves: true, nestable: false),
+        .init(id: "SRS-SET", category: .set, title: "sing-box 二进制规则集",
+              summary: "从 .srs 文件匹配域名或 IP", detail: "可在地址后加竖线和已有的策略名指定下载出口。",
+              placeholder: "https://example.com/rules.srs", examples: [], resolves: true),
         .init(id: "PROCESS-BUNDLE", category: .source, title: "应用",
               summary: "这个应用发起的请求，包括它的辅助进程",
               detail: "按应用的包标识符匹配，同一应用的辅助进程和命令行工具也算在内。需要增强模式或应用走系统代理才能识别来源",
@@ -167,7 +182,7 @@ struct RuleKind: Identifiable, Equatable {
         case "GEOSITE":
             let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-_.!@")
             if value.lowercased().unicodeScalars.contains(where: { !allowed.contains($0) }) { return "分类名只含字母、数字和 - _ . ! @" }
-        case "URL-REGEX":
+        case "URL-REGEX", "DOMAIN-REGEX":
             if (try? NSRegularExpression(pattern: value)) == nil { return "正则表达式无法解析" }
         case "IP-CIDR": if !Self.isCIDR(value, v6: false) { return "需要 IPv4 网段，如 192.168.0.0/16；单个地址写 /32" }
         case "IP-CIDR6": if !Self.isCIDR(value, v6: true) { return "需要 IPv6 网段，如 fc00::/7；单个地址写 /128" }
@@ -183,7 +198,7 @@ struct RuleKind: Identifiable, Equatable {
             if !["TCP", "UDP", "HTTP", "HTTPS", "QUIC", "ICMP"].contains(value.uppercased()) { return "协议只能是 TCP、UDP、HTTP、HTTPS、QUIC 或 ICMP" }
         case "PROCESS-BUNDLE":
             if !value.contains(".") || value.contains(" ") { return "需要应用的包标识符，如 com.openai.chat" }
-        case "RULE-SET", "DOMAIN-SET":
+        case "RULE-SET", "DOMAIN-SET", "CIDR-SET", "SRS-SET", "GEOIP-DAT":
             if !(value.hasPrefix("https://") || value.hasPrefix("http://") || value.hasPrefix("/") || value.hasPrefix("~/")) {
                 return "填 https 地址或本机文件的完整路径"
             }

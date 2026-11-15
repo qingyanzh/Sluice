@@ -21,9 +21,15 @@ pub struct General {
     pub enhanced_backend: Option<String>,
     /// Allow IPv6 DNS answers and local outbound sockets; absent means enabled.
     pub ipv6: Option<bool>,
+    pub dns_ipv6: Option<bool>,
+    pub sniff_tls: Vec<crate::rule::PortRange>,
+    pub sniff_http: Vec<crate::rule::PortRange>,
+    pub sniff_quic: Vec<crate::rule::PortRange>,
     pub tun_mtu: Option<u16>,
     pub fake_ip_range: Option<String>,
     pub dns_server: Vec<String>,
+    pub dns_bootstrap: Vec<String>,
+    pub dns_bootstrap_system_fallback: bool,
     /// DoH (`https://`), DoT (`tls://`) or DoQ (`quic://`) servers, used instead of `dns_server`.
     pub encrypted_dns_server: Vec<String>,
     /// Send encrypted DNS through the proxy rules instead of straight out.
@@ -41,6 +47,8 @@ pub struct General {
 
 #[derive(Debug, Clone)]
 pub enum ProxyDef {
+    /// Preserve an explicit per-node UDP policy without changing TCP transport.
+    UdpDisabled(Box<ProxyDef>),
     Masque(crate::masque::Config),
     TrustTunnel(crate::trust_tunnel::Config),
     Snell(crate::snell::Config),
@@ -59,6 +67,7 @@ pub enum ProxyDef {
         server: String, port: u16, password: String, sni: Option<String>,
         skip_cert_verify: bool, tfo: bool, alpn: Vec<String>, udp: bool,
         client_fingerprint: Option<String>,
+        padding_scheme: Option<String>,
     },
     Vless {
         server: String,
@@ -100,8 +109,21 @@ pub enum ProxyDef {
 }
 
 impl ProxyDef {
+    pub fn underlying(&self) -> &Self {
+        match self { Self::UdpDisabled(inner) => inner.underlying(), _ => self }
+    }
+    pub fn underlying_mut(&mut self) -> &mut Self {
+        match self { Self::UdpDisabled(inner) => inner.underlying_mut(), _ => self }
+    }
+    pub fn udp_enabled(&self) -> bool {
+        if let Self::Snell(config) = self { return config.supports_udp(); }
+        !matches!(self, Self::UdpDisabled(_) | Self::AnyTls { udp: false, .. }
+            | Self::HttpConnect { .. } | Self::H2Connect { .. } | Self::Ssh(_))
+    }
+
     pub fn endpoint(&self) -> crate::util::Target {
         let (server, port) = match self {
+            Self::UdpDisabled(inner) => return inner.endpoint(),
             Self::Masque(config) => (&config.server, &config.port),
             Self::TrustTunnel(config) => (&config.server, &config.port),
             Self::Snell(config) => (&config.server, &config.port),
@@ -120,6 +142,7 @@ impl ProxyDef {
 
     /// Renders the proxy as a `[Proxy]` line that `parse_proxy` reads back.
     pub fn to_line(&self, name: &str) -> String {
+        if let Self::UdpDisabled(inner) = self { return format!("{}, udp=false", inner.to_line(name)); }
         let mut parts: Vec<String> = Vec::new();
         let tls_bits = |parts: &mut Vec<String>, sni: &Option<String>, skip: bool| {
             if let Some(s) = sni {
@@ -156,6 +179,7 @@ impl ProxyDef {
             }
         };
         match self {
+            Self::UdpDisabled(_) => unreachable!(),
             ProxyDef::Masque(config) => parts.extend(config.parts()),
             ProxyDef::TrustTunnel(config) => parts.extend(config.parts()),
             ProxyDef::Snell(config) => parts.extend(config.parts()),
@@ -169,8 +193,8 @@ impl ProxyDef {
                 parts.extend([kind.into(), server.clone(), port.to_string()]);
                 if matches!(self, Self::H2Connect { tls: false, .. }) { parts.push("tls=false".into()); }
                 if matches!(self, Self::Socks5 { .. }) && *tls { parts.push("tls=true".into()); }
-                if let Some(value) = username { parts.push(format!("username=\"{value}\"")); }
-                if let Some(value) = password { parts.push(format!("password=\"{value}\"")); }
+                if let Some(value) = username { parts.push(format!("username={value}")); }
+                if let Some(value) = password { parts.push(format!("password={value}")); }
                 tls_bits(&mut parts, sni, *skip_cert_verify);
             }
             ProxyDef::Shadowsocks { server, port, method, password, plugin } => {
@@ -203,10 +227,14 @@ impl ProxyDef {
                 tls_bits(&mut parts, sni, *skip_cert_verify);
                 layer_bits(&mut parts, layer);
             }
-            ProxyDef::AnyTls { server, port, password, sni, skip_cert_verify, tfo, alpn, udp, client_fingerprint } => {
+            ProxyDef::AnyTls { server, port, password, sni, skip_cert_verify, tfo, alpn, udp, client_fingerprint, padding_scheme } => {
                 parts.extend(["anytls".into(), server.clone(), port.to_string(), format!("password={password}")]);
                 tls_bits(&mut parts, sni, *skip_cert_verify);
                 if let Some(fp) = client_fingerprint { parts.push(format!("client-fingerprint={fp}")); }
+                if let Some(scheme) = padding_scheme {
+                    use base64::Engine;
+                    parts.push(format!("padding-scheme=base64:{}", base64::engine::general_purpose::STANDARD.encode(scheme)));
+                }
                 if *tfo { parts.push("tfo=true".into()); }
                 if !alpn.is_empty() { parts.push(format!("alpn={}", alpn.join("|"))); }
                 parts.push(format!("udp={udp}"));
@@ -255,6 +283,14 @@ impl ProxyDef {
                 layer_bits(&mut parts, layer);
             }
         }
+        let parts: Vec<String> = parts.into_iter().map(|part| {
+            if let Some((key, value)) = part.split_once('=') {
+                if value.contains([',', '"', '\r', '\n']) || value.trim() != value {
+                    return format!("{key}={}", serde_json::to_string(value).expect("string serialization"));
+                }
+            }
+            part
+        }).collect();
         format!("{name} = {}", parts.join(", "))
     }
 }
@@ -368,6 +404,7 @@ pub struct Config {
     /// `[Network DNS]` lines: a network condition (as in `subnet` groups) and the DNS
     /// servers to use while it matches. The first matching line wins.
     pub network_dns: Vec<(String, String)>,
+    pub dns_rules: Vec<crate::dns::RuleConfig>,
     pub mitm: crate::mitm::MitmConfig,
     pub rewrites: crate::rewrite::Rewrites,
     pub subscriptions: Vec<crate::subscription::SubscriptionInfo>,
@@ -401,14 +438,39 @@ fn listen_addr(v: &str) -> String {
 
 pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
     let (name, rest) = split_kv(line)?;
-    let parts: Vec<&str> = rest.split(',').map(str::trim).collect();
+    let mut quoted = false;
+    let mut escaped = false;
+    let parts: Vec<&str> = rest.split(|c| {
+        if escaped { escaped = false; return false; }
+        if quoted && c == '\\' { escaped = true; return false; }
+        if c == '"' { quoted = !quoted; }
+        c == ',' && !quoted
+    }).map(str::trim).collect();
+    if quoted || escaped { bail!("unterminated quoted proxy value"); }
+    let value = |s: &str| -> Result<String> {
+        if s.starts_with('"') {
+            // New exports use JSON escapes. Retain legacy quoted paths such as
+            // "DOMAIN\user", whose backslash sequence is not JSON.
+            serde_json::from_str(s).or_else(|_| {
+                s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).map(str::to_string)
+                    .ok_or_else(|| anyhow!("invalid quoted proxy value"))
+            })
+        }
+        else { Ok(s.to_string()) }
+    };
     if parts[0].eq_ignore_ascii_case("direct") {
         let mut params = HashMap::new();
         for p in &parts[1..] {
             let (k, v) = split_kv(p)?;
-            params.insert(k.to_ascii_lowercase(), unquote(v).to_string());
+            params.insert(k.to_ascii_lowercase(), value(v)?);
         }
+        let udp_disabled = match params.remove("udp").as_deref() {
+            None | Some("true" | "1") => false,
+            Some("false" | "0") => true,
+            Some(_) => bail!("udp must be true or false"),
+        };
         let def = ProxyDef::Direct(crate::direct::Config::parse(&mut params)?);
+        let def = if udp_disabled { ProxyDef::UdpDisabled(Box::new(def)) } else { def };
         if !params.is_empty() {
             let mut unknown: Vec<_> = params.keys().map(String::as_str).collect();
             unknown.sort_unstable();
@@ -424,8 +486,20 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
     let mut params = HashMap::new();
     for p in &parts[3..] {
         let (k, v) = split_kv(p)?;
-        params.insert(k.to_ascii_lowercase(), unquote(v).to_string());
+        params.insert(k.to_ascii_lowercase(), value(v)?);
     }
+    for key in ["tls", "skip-cert-verify", "tfo", "udp", "ws", "grpc", "http-upgrade", "xhttp"] {
+        if params.get(key).is_some_and(|value| !matches!(value.as_str(), "true" | "false" | "1" | "0")) { bail!("{key} must be true or false"); }
+    }
+    if matches!(parts[0].to_ascii_lowercase().as_str(), "http" | "https" | "http2" | "ssh") && params.get("udp").is_some_and(|value| matches!(value.as_str(), "true" | "1")) { bail!("this proxy type does not support UDP"); }
+    if matches!(parts[0].to_ascii_lowercase().as_str(), "trojan" | "anytls") && params.get("tls").is_some_and(|value| matches!(value.as_str(), "false" | "0")) { bail!("this protocol requires TLS"); }
+    let udp_disabled = if !parts[0].eq_ignore_ascii_case("anytls") {
+        match params.remove("udp").as_deref() {
+            None | Some("true" | "1") => false,
+            Some("false" | "0") => true,
+            Some(_) => bail!("udp must be true or false"),
+        }
+    } else { false };
     let mut take = |k: &str| params.remove(k);
     let layer = if matches!(take("grpc").as_deref(), Some("true" | "1")) {
         Some(Layer::Grpc { service: take("grpc-service-name").ok_or_else(|| anyhow!("grpc=true needs grpc-service-name"))? })
@@ -477,7 +551,9 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
             else if kind == "http2" { ProxyDef::H2Connect { server, port, username, password, tls, sni, skip_cert_verify } }
             else { ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify } }
         }
-        "ss" => ProxyDef::Shadowsocks {
+        "ss" => {
+            if layer.is_some() { bail!("Shadowsocks uses SIP003 plugins, not ws/grpc/xhttp transports"); }
+            ProxyDef::Shadowsocks {
             server,
             port,
             method: take("encrypt-method").ok_or_else(|| anyhow!("ss needs encrypt-method"))?,
@@ -491,7 +567,8 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
                     take("shadow-tls-version").as_deref(),
                 )?)),
                 (Some(_), _, _) => bail!("shadow-tls cannot be combined with obfs or another plugin"),
-                (None, Some(mode), _) => {
+                (None, Some(_), Some(_)) => bail!("obfs cannot be combined with another Shadowsocks plugin"),
+                (None, Some(mode), None) => {
                     let opts = [("obfs", Some(mode)), ("obfs-host", take("obfs-host")), ("obfs-uri", take("obfs-uri"))];
                     let opts: Vec<String> = opts.iter().filter_map(|(k, v)| Some(format!("{k}={}", v.as_ref()?))).collect();
                     Some(SsPlugin::parse("obfs-local", &opts.join(";"))?)
@@ -499,7 +576,7 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
                 (None, None, Some(name)) => Some(SsPlugin::parse(&name, &take("plugin-opts").unwrap_or_default())?),
                 (None, None, None) => None,
             },
-        },
+        }},
         "ssr" | "shadowsocksr" => {
             if layer.is_some() { bail!("SSR uses its own obfs, not ws/grpc/xhttp transports"); }
             ProxyDef::Ssr(crate::ssr::Config::parse(server, port, &mut params)?)
@@ -514,16 +591,24 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
             skip_cert_verify: matches!(take("skip-cert-verify").as_deref(), Some("true" | "1")),
             layer: layer.clone(),
         } },
-        "anytls" => ProxyDef::AnyTls {
+        "anytls" => {
+            let _ = take("tls");
+            if layer.is_some() { bail!("AnyTLS uses TLS directly, not ws/grpc/xhttp transports"); }
+            ProxyDef::AnyTls {
             server, port,
             password: take("password").ok_or_else(|| anyhow!("anytls needs password"))?,
             client_fingerprint: take("client-fingerprint").filter(|s| !s.is_empty()),
+            padding_scheme: take("padding-scheme").map(|value| -> Result<String> {
+                use base64::Engine;
+                let encoded = value.strip_prefix("base64:").ok_or_else(|| anyhow!("padding-scheme requires base64: encoded UTF-8"))?;
+                crate::anytls::normalize_padding_scheme(&String::from_utf8(base64::engine::general_purpose::STANDARD.decode(encoded)?)?)
+            }).transpose()?,
             sni: take("sni"),
             skip_cert_verify: matches!(take("skip-cert-verify").as_deref(), Some("true" | "1")),
             tfo: matches!(take("tfo").as_deref(), Some("true" | "1")),
             alpn: take("alpn").map_or_else(Vec::new, |s| s.split('|').filter(|s| !s.is_empty()).map(str::to_string).collect()),
             udp: !matches!(take("udp").as_deref(), Some("false" | "0")),
-        },
+        }},
         "vless" => ProxyDef::Vless {
             server,
             port,
@@ -582,7 +667,7 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
         unknown.sort_unstable();
         bail!("unsupported proxy parameter(s): {}", unknown.join(", "));
     }
-    Ok((name.to_string(), def))
+    Ok((name.to_string(), if udp_disabled { ProxyDef::UdpDisabled(Box::new(def)) } else { def }))
 }
 
 pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
@@ -704,7 +789,7 @@ impl Config {
             if line.starts_with('[') && line.ends_with(']') {
                 section = line[1..line.len() - 1].trim().to_string();
                 if !matches!(section.as_str(), "General" | "Proxy" | "Proxy Group" | "Subscription" |
-                    "Host" | "Network DNS" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local" | "Egress Guard") {
+                    "Host" | "Network DNS" | "DNS Rule" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local" | "Egress Guard") {
                     bail!("line {}: unsupported section [{}]", i + 1, section);
                 }
                 continue;
@@ -724,6 +809,15 @@ impl Config {
                         "asn-db" => g.asn_db = Some(v.to_string()),
                         "loglevel" => g.loglevel = Some(v.to_string()),
                         "ipv6" => g.ipv6 = Some(match v { "true" | "1" => true, "false" | "0" => false, _ => bail!("invalid ipv6 value {v:?}") }),
+                        "dns-ipv6" => g.dns_ipv6 = Some(match v { "true" | "1" => true, "false" | "0" => false, _ => bail!("invalid dns-ipv6 value") }),
+                        "sniff-tls" | "sniff-http" | "sniff-quic" => {
+                            let ranges = list(v).iter().map(|port| crate::rule::PortRange::parse(port)).collect::<Result<_>>()?;
+                            match k {
+                                "sniff-tls" => g.sniff_tls = ranges,
+                                "sniff-http" => g.sniff_http = ranges,
+                                _ => g.sniff_quic = ranges,
+                            }
+                        }
                         "enhanced-mode" => g.enhanced_mode = matches!(v, "true" | "1"),
                         "enhanced-backend" => {
                             if !matches!(v, "helper" | "network-extension") { bail!("invalid enhanced-backend"); }
@@ -737,6 +831,8 @@ impl Config {
                         "dns-server" => {
                             g.dns_server = v.split(',').map(str::trim).filter(|s| !s.is_empty() && *s != "system").map(String::from).collect()
                         }
+                        "dns-bootstrap-server" => g.dns_bootstrap = list(v),
+                        "dns-bootstrap-system-fallback" => g.dns_bootstrap_system_fallback = matches!(v, "true" | "1"),
                         "encrypted-dns-server" => g.encrypted_dns_server = list(v),
                         "encrypted-dns-follow-outbound-mode" => g.encrypted_dns_follow_outbound_mode = matches!(v, "true" | "1"),
                         "hijack-dns" => g.hijack_dns = list(v),
@@ -776,6 +872,7 @@ impl Config {
                     }
                     cfg.network_dns.push((k.to_string(), v.to_string()));
                 }
+                "DNS Rule" => cfg.dns_rules.push(serde_json::from_str(line).with_context(ctx)?),
                 "Rule" => cfg.rules.push(Rule::parse(line).with_context(ctx)?),
                 "MITM" => {
                     let (k, v) = split_kv(line).with_context(ctx)?;
@@ -869,6 +966,32 @@ mod tests {
         assert!(parse_proxy("Test = anytls, h, 443").unwrap_err().to_string().contains("password"));
     }
 
+    #[test]
+    fn protocol_passwords_keep_commas_quotes_backslashes_and_whitespace() {
+        for kind in ["anytls", "trojan", "ss", "ssr", "ssh", "socks5", "http", "http2"] {
+            let credentials = " p,a\"ss\\word=1 ";
+            let extra = match kind {
+                "ss" | "ssr" => ", encrypt-method=aes-256-cfb",
+                "ssh" | "socks5" | "http" | "http2" => ", username=test",
+                _ => "",
+            };
+            let line = format!("Test = {kind}, host.example, 443, password={}{extra}", serde_json::to_string(credentials).unwrap());
+            let (_, proxy) = parse_proxy(&line).unwrap();
+            let (_, back) = parse_proxy(&proxy.to_line("Test")).unwrap();
+            assert_proxy_eq(&proxy, &back);
+            assert!(format!("{back:?}").contains("p,a"));
+        }
+    }
+
+    #[test]
+    fn ignored_stream_transports_and_conflicting_ss_plugins_are_rejected() {
+        for node in [
+            "anytls, h, 443, password=p, ws=true",
+            "ss, h, 443, password=p, encrypt-method=aes-128-gcm, grpc=true, grpc-service-name=x",
+            "ss, h, 443, password=p, encrypt-method=aes-128-gcm, obfs=http, plugin=v2ray-plugin",
+        ] { assert!(parse_proxy(&format!("Test = {node}")).is_err(), "{node}"); }
+    }
+
     // ProxyDef and Layer do not implement PartialEq; compare every field via Debug.
     fn assert_proxy_eq(actual: &ProxyDef, expected: &ProxyDef) {
         assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
@@ -922,7 +1045,7 @@ mod tests {
                 let opts = format!("sni=tls.example, skip-cert-verify=true, tls={tls}{transport}");
                 cases.extend([
                     (
-                        format!("trojan, proxy.example, 443, password=secret, {opts}"),
+                        format!("trojan, proxy.example, 443, password=secret, {}", opts.replace("tls=false", "tls=true")),
                         ProxyDef::Trojan {
                             server: "proxy.example".into(), port: 443, password: "secret".into(),
                             sni: Some("tls.example".into()), skip_cert_verify: true, layer: layer.clone(),
@@ -1150,7 +1273,8 @@ example.com = 1.2.3.4, ::1
 *.lan = server:192.168.1.1
 "#).unwrap();
         let expected = General {
-            ipv6: None,
+            ipv6: None, dns_ipv6: None, dns_bootstrap: Vec::new(), dns_bootstrap_system_fallback: false,
+            sniff_tls: Vec::new(), sniff_http: Vec::new(), sniff_quic: Vec::new(),
             http_listen: Some("127.0.0.1:8080".into()), socks5_listen: Some("[::1]:1080".into()),
             api_listen: Some("127.0.0.2:9090".into()), geoip_db: Some("geoip.mmdb".into()),
             geosite_db: None, asn_db: Some("asn.mmdb".into()), loglevel: Some("debug".into()), enhanced_mode: true, enhanced_backend: None,

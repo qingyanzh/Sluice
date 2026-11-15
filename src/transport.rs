@@ -15,7 +15,7 @@ use tokio_rustls::TlsConnector;
 
 use crate::trojan::tls_client_config;
 use rustls::ClientConfig;
-use crate::util::{connect_tcp, BoxStream};
+use crate::util::BoxStream;
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME: usize = 16 * 1024;
@@ -277,13 +277,16 @@ fn anytls_tls_config(
     alpn: &[&[u8]],
     fingerprint: Option<&str>,
 ) -> Result<(Arc<ClientConfig>, ServerName<'static>)> {
+    if fingerprint.is_some_and(|fp| !matches!(fp, "" | "none" | "chrome")) {
+        bail!("AnyTLS client-fingerprint supports only none or the Chrome-like profile");
+    }
     let mut provider = rustls::crypto::ring::default_provider();
     if fingerprint.is_some_and(|fp| !fp.is_empty() && fp != "none") {
         // Approximate Chrome's supported cipher/group order, retaining TLS 1.2.
         // This is NOT uTLS: rustls controls extensions, GREASE and key shares. The
         // REALITY ClientHello advertises features (e.g. compressed certificates)
         // its special-purpose handshake cannot safely reuse for ordinary TLS.
-        // All requested fingerprints currently select this Chrome-like profile.
+        // Only the explicitly named Chrome-like profile is accepted.
         use rustls::crypto::ring::{cipher_suite::*, kx_group};
         provider.cipher_suites = vec![
             TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384,
@@ -958,7 +961,7 @@ pub async fn dial_stream(server: &str, port: u16) -> Result<BoxStream> {
     match RELAY_WIRE.try_with(|wire| wire.lock().unwrap().take()) {
         Ok(Some(stream)) => Ok(stream),
         Ok(None) => bail!("relay transport attempted a second direct connection"),
-        Err(_) => Ok(Box::new(connect_tcp(server, port).await?)),
+        Err(_) => Ok(Box::new(crate::util::connect_proxy_tcp(server, port).await?)),
     }
 }
 

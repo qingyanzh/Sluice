@@ -140,6 +140,7 @@ pub struct ConnInfo {
     pub in_port: Option<u16>,
     /// The request URL for plain HTTP, or `https://host/` for a CONNECT tunnel.
     pub url: Option<String>,
+    pub sniffed_domain: Option<String>,
     /// Remote port of the client's own socket, to find it among the system's sockets:
     /// the listener port for an inbound, the destination port for TUN.
     pub app_remote_port: u16,
@@ -165,6 +166,7 @@ impl ConnInfo {
             src: self.src,
             in_port: self.in_port,
             url: None,
+            sniffed_domain: self.sniffed_domain.clone(),
             app_remote_port: self.app_remote_port,
             mitm: false,
             process: self.process.clone(),
@@ -237,6 +239,7 @@ pub enum Matcher {
     Domain(String),
     DomainSuffix(String),
     DomainKeyword(String),
+    DomainRegex(regex::Regex),
     IpCidr { cidr: Cidr, raw: String, no_resolve: bool },
     GeoIp { country: String, no_resolve: bool },
     GeoSite { tag: String, set: Arc<RuleSet> },
@@ -247,6 +250,7 @@ pub enum Matcher {
     InPort { range: PortRange, raw: String },
     SrcIp { cidr: Cidr, raw: String },
     Protocol(Proto),
+    OutboundMode(crate::router::Mode),
     /// Executable name, compared case-insensitively.
     ProcessName(String),
     /// The app a client belongs to, by bundle identifier (lowercased): its helper processes
@@ -305,6 +309,7 @@ impl Matcher {
             "DOMAIN" => Matcher::Domain(value.to_ascii_lowercase()),
             "DOMAIN-SUFFIX" => Matcher::DomainSuffix(value.trim_start_matches('.').to_ascii_lowercase()),
             "DOMAIN-KEYWORD" => Matcher::DomainKeyword(value.to_ascii_lowercase()),
+            "DOMAIN-REGEX" => Matcher::DomainRegex(regex::Regex::new(value)?),
             "IP-CIDR" | "IP-CIDR6" => Matcher::IpCidr { cidr: Cidr::parse(value)?, raw: value.to_string(), no_resolve },
             "GEOIP" => Matcher::GeoIp { country: value.to_ascii_uppercase(), no_resolve },
             "GEOSITE" => {
@@ -328,6 +333,7 @@ impl Matcher {
                 Matcher::SrcIp { cidr, raw: value.to_string() }
             }
             "PROTOCOL" | "NETWORK" => Matcher::Protocol(Proto::parse(value)?),
+            "OUTBOUND-MODE" => Matcher::OutboundMode(crate::router::Mode::parse(&value.to_ascii_lowercase()).ok_or_else(|| anyhow!("invalid outbound mode"))?),
             "PROCESS-NAME" => Matcher::ProcessName(value.to_string()),
             "PROCESS-BUNDLE" => Matcher::ProcessBundle(value.to_ascii_lowercase()),
             "URL-REGEX" => Matcher::UrlRegex(regex::Regex::new(value).map_err(|e| anyhow!("bad URL-REGEX: {e}"))?),
@@ -351,6 +357,9 @@ impl Matcher {
             }
             "RULE-SET" | "DOMAIN-SET" if nested => bail!("{kind} cannot be nested"),
             "RULE-SET" => Matcher::RuleSet { set: RuleSet::new(value, SetKind::Rules), no_resolve },
+            "CIDR-SET" if !nested => Matcher::RuleSet { set: RuleSet::new(value, SetKind::IpCidrs), no_resolve },
+            "GEOIP-DAT" => Matcher::RuleSet { set: RuleSet::new(value, SetKind::GeoIpDat), no_resolve },
+            "SRS-SET" => Matcher::RuleSet { set: RuleSet::new(value, SetKind::SingBoxBinary), no_resolve },
             "DOMAIN-SET" => Matcher::RuleSet { set: RuleSet::new(value, SetKind::Domains), no_resolve },
             _ => bail!("unsupported rule type {kind}"),
         })
@@ -366,7 +375,21 @@ impl Matcher {
                         && domain.as_bytes()[domain.len() - s.len() - 1] == b'.')
             }
             Matcher::DomainKeyword(k) => domain.contains(k.as_str()),
+            Matcher::DomainRegex(regex) => regex.is_match(domain),
             _ => false,
+        }
+    }
+
+    pub(crate) fn collect_rule_sets(&self, sets: &mut Vec<Arc<RuleSet>>) {
+        match self {
+            Matcher::RuleSet { set, .. } | Matcher::GeoSite { set, .. } => {
+                if !sets.iter().any(|other| Arc::ptr_eq(other, set)) { sets.push(set.clone()); }
+            }
+            Matcher::And(rules) | Matcher::Or(rules) => {
+                for rule in rules { rule.collect_rule_sets(sets); }
+            }
+            Matcher::Not(rule) => rule.collect_rule_sets(sets),
+            _ => {}
         }
     }
 
@@ -413,19 +436,29 @@ impl fmt::Display for Matcher {
             Matcher::Domain(v) => write!(f, "DOMAIN,{v}"),
             Matcher::DomainSuffix(v) => write!(f, "DOMAIN-SUFFIX,{v}"),
             Matcher::DomainKeyword(v) => write!(f, "DOMAIN-KEYWORD,{v}"),
+            Matcher::DomainRegex(regex) => write!(f, "DOMAIN-REGEX,{}", regex.as_str()),
             Matcher::IpCidr { raw, .. } if raw.contains(':') => write!(f, "IP-CIDR6,{raw}"),
             Matcher::IpCidr { raw, .. } => write!(f, "IP-CIDR,{raw}"),
             Matcher::GeoIp { country, .. } => write!(f, "GEOIP,{country}"),
             Matcher::GeoSite { tag, .. } => write!(f, "GEOSITE,{tag}"),
             Matcher::IpAsn { asn, .. } => write!(f, "IP-ASN,{asn}"),
             Matcher::RuleSet { set, .. } => {
-                let kind = if set.kind == SetKind::Rules { "RULE-SET" } else { "DOMAIN-SET" };
-                write!(f, "{kind},{}", set.source)
+                let kind = match set.kind {
+                    SetKind::Rules => "RULE-SET",
+                    SetKind::Domains => "DOMAIN-SET",
+                    SetKind::IpCidrs => "CIDR-SET",
+                    SetKind::SingBoxBinary => "SRS-SET",
+                    SetKind::GeoIpDat => "GEOIP-DAT",
+                };
+                write!(f, "{kind},{}", set.source)?;
+                if let Some(value) = set.download_via.as_ref().or(set.geoip_tag.as_ref()) { write!(f, "|{value}")?; }
+                Ok(())
             }
             Matcher::DstPort { raw, .. } => write!(f, "DST-PORT,{raw}"),
             Matcher::InPort { raw, .. } => write!(f, "IN-PORT,{raw}"),
             Matcher::SrcIp { raw, .. } => write!(f, "SRC-IP,{raw}"),
             Matcher::Protocol(p) => write!(f, "PROTOCOL,{}", p.name()),
+            Matcher::OutboundMode(mode) => write!(f, "OUTBOUND-MODE,{}", mode.name()),
             Matcher::ProcessName(v) => write!(f, "PROCESS-NAME,{v}"),
             Matcher::ProcessBundle(v) => write!(f, "PROCESS-BUNDLE,{v}"),
             Matcher::UrlRegex(r) => write!(f, "URL-REGEX,{}", r.as_str()),
