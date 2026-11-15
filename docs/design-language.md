@@ -230,7 +230,8 @@ Surfaces, from back to front:
 | Page | Window background | `Backdrop()` |
 | Card | One topic (a service, a hero, a list) | `.card()` / `.glass()`, `DS.radius` |
 | Tile | One option or choice inside a grid | `.glass()` with 12-14 pt padding |
-| Well | Grouped rows or fields inside a card | `DS.well`, `DS.controlRadius` (`DS.smallRadius` for sheet fields) |
+| Well | Grouped rows inside a card | `DS.well`, `DS.controlRadius` |
+| Input | Dialog fields and choices | `DS.field`, `DS.fieldStroke`, `DS.smallRadius` |
 | Selected well | The chosen option of a set | `DS.accentWash` with an accent hairline |
 
 Never put a card inside a card; inside a card, group rows on a well. Radii come from
@@ -297,18 +298,33 @@ and a large editor (策略组, 规则, 代理链) read as one family:
 - **Labels**: `SheetLabel` (12 pt, ink2) above every control. Not 13 pt semibold, not mixed
   within one dialog.
 - **Text**: `SheetField`, or any `TextField` with `.textFieldStyle(.sheet)` (`.sheetCode` for
-  values that are code: rule values, options, addresses). All sit on `sheetWell()` and are
-  `sheetControlHeight` (38 pt) tall. Never `.roundedBorder`.
+  values that are code: rule values, options, addresses). All sit on `sheetWell()` and use
+  `sheetControlHeight` (38 pt) as the single-line minimum, with 12 pt horizontal padding.
+  Multiline controls grow with their content. Never `.roundedBorder`.
 - **Choices**: `SheetPicker` with `SheetChoice`s (optional icon and menu section): the same well
   and height as the fields, the value in ink, a quiet chevron. Never a native pop-up or
   `.menu` picker in a dialog, so no blue capsules or grey pop-ups beside the wells. Short
   either/or choices stay `GlassSegmented`.
+- **Input surface**: `DS.field` is #F0F2F5 in light mode and #232427 in dark mode;
+  `DS.fieldStroke` is #DCE0E6 / #3A3C41. The light fill stays close to the sheet;
+  the dark fill lifts gently off it. Use a quiet 0.75 pt edge with a faint top highlight.
+  Hover strengthens only the edge (`DS.fieldHoverStroke`, #C4CBD6 / #52565F).
+  The focused field or menu uses a 1.25 pt sapphire edge; focus follows the real control,
+  including the diagnostics text editor. Increased Contrast strengthens the resting edge.
+  Transitions take 0.16 s and stop with Reduce Motion; dimensions remain stable.
+- **Disabled and invalid inputs**: `sheetWell()` dims disabled content and its surface;
+  callers use `.disabled` without adding a second opacity. Use `.sheetInvalid(...)` only
+  where validation identifies an affected field, alongside a visible explanation. The
+  field edge uses `DS.fail`; general save or download errors stay in the footer. Empty
+  untouched required fields keep their resting appearance. Disabled controls never show
+  hover, focus or error emphasis.
 - **Optional changes**: a row with the label and a switch, the control under it dimmed while
   off (批量编辑), on a `groupedCard()`. No checkboxes.
 - **Footer**: `SheetFooter`: an error line if any, then 取消 and the prominent action, both
   `glassButton`. Other buttons in a dialog are `glassButton` too.
 - **Size**: forms use `fittedSheet(width:)` and are as tall as their content; editors with
-  lists use `resizableSheet`.
+  lists use `resizableSheet`. Both provide `DS.sheet` as the shared background so the
+  input hierarchy stays consistent across small forms and larger editors.
 
 ## Desktop cards
 

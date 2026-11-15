@@ -71,7 +71,7 @@ struct ConfigBatchEditSheet: View {
                 Spacer()
                 Toggle("", isOn: enabled).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(DS.accent)
             }
-            content().disabled(!enabled.wrappedValue).opacity(enabled.wrappedValue ? 1 : 0.55)
+            content().disabled(!enabled.wrappedValue)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(14).groupedCard()

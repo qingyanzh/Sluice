@@ -344,6 +344,7 @@ struct ReportsSettingsCard: View {
 }
 
 struct SendDiagnosticsSheet: View {
+    @FocusState private var descriptionFocused: Bool
     @EnvironmentObject private var core: Core
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var reports = ReportCenter.shared
@@ -370,16 +371,18 @@ struct SendDiagnosticsSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 SheetLabel("遇到了什么问题？")
                 TextEditor(text: $text)
+                    .focused($descriptionFocused).accessibilityLabel(L("遇到了什么问题？"))
                     .font(DS.label).frame(minHeight: 110)
                     .scrollContentBackground(.hidden).padding(8)
-                    .sheetWell()
+                    .sheetWell(focused: descriptionFocused)
                     .disabled(sending)
                 Text("例如：什么时候开始、做了什么操作、哪些网站或应用受影响").font(DS.small).foregroundStyle(DS.ink3)
             }
             VStack(alignment: .leading, spacing: 6) {
-                SheetField(label: "联系邮箱", prompt: "name@example.com", text: $contact).disabled(sending)
+                SheetField(label: "联系邮箱", prompt: "name@example.com", text: $contact)
+                    .sheetInvalid(!contactValid).disabled(sending)
                 Text(contactValid ? "我们会通过这个邮箱回复你；留空则不回复" : "邮箱格式不正确").font(DS.small)
-                    .foregroundStyle(contactValid ? DS.ink3 : DS.warn)
+                    .foregroundStyle(contactValid ? DS.ink3 : DS.fail)
             }
             VStack(alignment: .leading, spacing: 6) {
                 Button("添加附件…", systemImage: "paperclip") { choosingAttachments = true }
