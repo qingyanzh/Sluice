@@ -115,7 +115,8 @@ struct TogglePill: View {
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
-        let tone: Color = warning ? DS.warn : on ? DS.ok : DS.ink2
+        // On is the accent, like every switch; green is kept for checks that passed.
+        let tone: Color = warning ? DS.warn : on ? DS.accent : DS.ink2
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: icon).font(.system(size: 12, weight: .semibold))

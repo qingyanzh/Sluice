@@ -72,6 +72,19 @@ final class PageSnapshotTests: XCTestCase {
             ("account-list", AnyView(AccountList(summary: list) {})),
             ("rule-geoip", AnyView(RuleConfigSheet(rule: geo, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
             ("rule-and", AnyView(RuleConfigSheet(rule: both, isNew: false, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
+            ("status-colours", AnyView(VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    TogglePill(title: "系统代理", icon: "globe", on: true) {}
+                    TogglePill(title: "增强模式", icon: "shield.lefthalf.filled", on: true) {}
+                    TogglePill(title: "桌面卡片", icon: "rectangle.on.rectangle", on: false) {}
+                    TogglePill(title: "系统代理", icon: "globe", on: true, warning: true) {}
+                }
+                HStack(spacing: 10) {
+                    StatusBadge(text: "已开启", tone: DS.accent); StatusBadge(text: "出口相符", tone: DS.ok)
+                    StatusBadge(text: "终身授权", tone: DS.violet); StatusBadge(text: "127.0.0.1:6170")
+                    StatusBadge(text: "需要更新", tone: DS.warn); StatusBadge(text: "1 处泄漏", tone: DS.fail)
+                }
+            }.padding(24).frame(width: 760, alignment: .leading))),
             ("request-detail", AnyView(DashboardDetailPanel(row: DashboardRequest(sample), active: false, filter: { _ in }).frame(width: 980, height: 430))),
             ("guard-claude", AnyView(EgressGuardEditor(entry: EgressGuardPreset.builtIn.first { $0.id == "claude" }!.entry(policy: "Proxy", expect: ["203.0.113.0/28"]),
                                                        isNew: false, existing: ["claude"], guardsMail: false, save: { _, _ in }, cancel: {}))),

@@ -14,7 +14,7 @@ enum AppEventLevel: String {
     }
     var color: Color {
         switch self {
-        case .info: DS.ok
+        case .info: DS.accent
         case .status: DS.ink3
         case .warning: DS.warn
         case .error, .critical: DS.fail

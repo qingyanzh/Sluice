@@ -21,7 +21,7 @@ final class SemanticColorsTests: XCTestCase {
     }
 
     func testEachKindKeepsItsColourRole() {
-        XCTAssertEqual(Semantic.outbound("DIRECT"), DS.ok)
+        XCTAssertEqual(Semantic.outbound("DIRECT"), DS.teal, "a route, apart from the green of checks")
         XCTAssertEqual(Semantic.outbound("reject"), DS.fail)
         XCTAssertEqual(Semantic.outbound("HK 01"), DS.accent)
         XCTAssertEqual(Semantic.ruleType("domain-suffix"), DS.accent)

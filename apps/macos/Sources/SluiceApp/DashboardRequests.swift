@@ -118,7 +118,7 @@ struct RequestStatusDot: View {
     let row: DashboardRequest
     @Environment(\.backgroundProminence) private var prominence
     var body: some View {
-        let (tone, text): (Color, String) = row.outbound == "REJECT" ? (DS.fail, "已拒绝") : row.open ? (DS.ok, "进行中") : (DS.ink3.opacity(0.55), "已完成")
+        let (tone, text): (Color, String) = row.outbound == "REJECT" ? (DS.fail, "已拒绝") : row.open ? (DS.accent, "进行中") : (DS.ink3.opacity(0.55), "已完成")
         Circle().fill(prominence == .increased ? Color.white.opacity(row.open || row.outbound == "REJECT" ? 1 : 0.6) : tone).frame(width: 6, height: 6).help(L(text)).accessibilityLabel(L(text))
     }
 }
@@ -369,7 +369,7 @@ struct DashboardDetailPanel: View {
 
     private var status: some View {
         let (text, tone): (String, Color) = row.outbound == "REJECT" ? ("已拒绝", DS.fail)
-            : row.open ? ("进行中", DS.ok) : ("已完成", DS.ink3)
+            : row.open ? ("进行中", DS.accent) : ("已完成", DS.ink3)
         return HStack(spacing: 6) {
             Circle().fill(tone).frame(width: 6, height: 6)
             Text(L(text)).font(DS.smallStrong)

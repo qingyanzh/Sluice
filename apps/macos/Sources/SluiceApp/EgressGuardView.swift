@@ -265,13 +265,13 @@ struct EgressGuardView: View {
         if !settings.strict || !settings.killSwitch {
             EmptyView()
         } else if core.summary.networkExtension && core.summary.enhancedMode {
-            StatusBadge(text: L("由系统隧道提供"), tone: DS.ok)
+            StatusBadge(text: L("由系统隧道提供"), tone: DS.accent)
         } else {
             HStack(spacing: 6) {
                 if let other = state.killSwitchConflict, !state.killSwitchOn {
                     StatusBadge(text: L("与 \(other) 冲突"), tone: DS.warn).help(L("会拦截其他代理软件的流量，退出后重开增强模式"))
                 } else {
-                    StatusBadge(text: L(state.killSwitchOn ? "已开启" : "未开启"), tone: state.killSwitchOn ? DS.ok : (core.killSwitchWanted ? DS.warn : DS.ink3))
+                    StatusBadge(text: L(state.killSwitchOn ? "已开启" : "未开启"), tone: state.killSwitchOn ? DS.accent : (core.killSwitchWanted ? DS.warn : .secondary))
                 }
                 if state.killSwitchOn && !core.isActive {
                     Button("解除") { Task { await core.releaseKillSwitch() } }.glassButton()
