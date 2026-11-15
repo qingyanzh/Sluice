@@ -11,8 +11,6 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// How long a snapshot answers exact socket lookups.
-const FRESH: Duration = Duration::from_secs(2);
 
 struct SocketOwner {
     local_ip: IpAddr,
@@ -53,18 +51,6 @@ struct Snapshot {
     names: HashMap<i32, Option<Owner>>,
 }
 
-impl Snapshot {
-    fn cached_pid(&self, udp: bool, local: SocketAddr, rport: u16) -> Option<i32> {
-        if self.taken.elapsed() >= FRESH {
-            return None;
-        }
-        let owner = find(&self.sockets, udp, local, rport)?;
-        // A cached wildcard may hide a more specific socket opened since the scan.
-        (!owner.local_ip.is_unspecified() && owner.local_ip == canonical(local.ip()) && owner.remote_port == rport)
-            .then_some(owner.pid)
-    }
-}
-
 static SNAPSHOT: Mutex<Option<Snapshot>> = Mutex::new(None);
 
 fn find(sockets: &Sockets, udp: bool, local: SocketAddr, rport: u16) -> Option<&SocketOwner> {
@@ -96,28 +82,53 @@ pub fn lookup_owner(udp: bool, local: SocketAddr, rport: u16) -> Option<Owner> {
 /// it (or saw it gone), so a burst of new connections (one app opening twenty at once) waits
 /// for one scan, not one each, and none of them is still queued when its socket closes.
 pub fn lookup_owner_asked(udp: bool, local: SocketAddr, rport: u16, asked: Instant) -> Option<Owner> {
-    let mut guard = SNAPSHOT.lock().unwrap();
-    let mut pid = guard.as_ref().and_then(|s| s.cached_pid(udp, local, rport));
-    if pid.is_none() {
-        if let Some(snapshot) = guard.as_ref().filter(|s| s.taken >= asked) {
-            pid = find(&snapshot.sockets, udp, local, rport).map(|s| s.pid);
-        }
+    // The programs that opened such connections lately first, by their own sockets only (a
+    // fraction of a millisecond): an app that keeps reconnecting is found before its
+    // short-lived socket closes, without walking every process.
+    for pid in likely_pids() {
+        if find(&sys::scan_pid(pid), udp, local, rport).is_some() { return owner_of(pid, None); }
     }
-    // Misses and wildcard matches rescan: a more specific socket may be newer than
-    // the snapshot. Exact matches share the scan while it is fresh.
+    let mut guard = SNAPSHOT.lock().unwrap();
+    // Only a scan taken after the socket existed can tell: an older one may hold another
+    // program's socket that had the same port a moment ago (ports are reused at once).
+    let mut pid = guard.as_ref().filter(|s| s.taken >= asked).and_then(|s| find(&s.sockets, udp, local, rport)).map(|s| s.pid);
     if pid.is_none() && !guard.as_ref().is_some_and(|s| s.taken >= asked) {
         let sockets = sys::scan();
         pid = find(&sockets, udp, local, rport).map(|s| s.pid);
         *guard = Some(Snapshot { taken: Instant::now(), sockets, names: HashMap::new() });
     }
     let pid = pid?;
-    let snap = guard.as_mut()?;
-    snap.names.entry(pid).or_insert_with(|| {
+    owner_of(pid, guard.as_mut())
+}
+
+/// Programs that recently owned a client connection, newest first.
+static LIKELY: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+const LIKELY_KEEP: usize = 24;
+
+fn likely_pids() -> Vec<i32> { LIKELY.lock().unwrap().clone() }
+
+fn note_likely(pid: i32) {
+    if pid == std::process::id() as i32 { return; }
+    let mut likely = LIKELY.lock().unwrap();
+    likely.retain(|p| *p != pid);
+    likely.insert(0, pid);
+    likely.truncate(LIKELY_KEEP);
+}
+
+/// A pid's name and path (kept with the snapshot when there is one).
+fn owner_of(pid: i32, snapshot: Option<&mut Snapshot>) -> Option<Owner> {
+    let read = || {
         let path = sys::path(pid);
         let name = path.as_deref().and_then(|p| p.rsplit('/').next()).map(str::to_string).filter(|s| !s.is_empty())
             .or_else(|| sys::name(pid))?;
         Some(Owner { pid, name, path })
-    }).clone()
+    };
+    let owner = match snapshot {
+        Some(snap) => snap.names.entry(pid).or_insert_with(read).clone(),
+        None => read(),
+    };
+    if owner.is_some() { note_likely(pid); }
+    owner
 }
 
 /// Owners found the moment a connection was accepted, by the client's address: a client that
@@ -246,8 +257,20 @@ mod sys {
 
     pub fn scan() -> Sockets {
         let mut out = Sockets::new();
+        for pid in pids() { scan_into(&mut out, pid); }
+        out
+    }
+
+    /// One process's sockets only.
+    pub fn scan_pid(pid: i32) -> Sockets {
+        let mut out = Sockets::new();
+        scan_into(&mut out, pid);
+        out
+    }
+
+    fn scan_into(out: &mut Sockets, pid: i32) {
         let mut buf = [0u64; FDINFO_SIZE / 8];
-        for pid in pids() {
+        {
             for fd in socket_fds(pid) {
                 let n = unsafe {
                     libc::proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr() as *mut c_void, FDINFO_SIZE as i32)
@@ -261,7 +284,6 @@ mod sys {
                 }
             }
         }
-        out
     }
 
     /// Every connected TCP and UDP socket, with both ends.
@@ -376,6 +398,10 @@ mod sys {
     pub fn flows() -> Vec<super::Flow> { Vec::new() }
 
     pub fn scan() -> super::Sockets {
+        Default::default()
+    }
+
+    pub fn scan_pid(_pid: i32) -> super::Sockets {
         Default::default()
     }
 
@@ -545,28 +571,20 @@ mod address_tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
-    fn cached_wildcards_require_a_rescan_before_returning_an_owner() {
-        let local: SocketAddr = "127.0.0.1:12345".parse().unwrap();
-        let mut snapshot = Snapshot {
-            taken: Instant::now(),
-            sockets: Sockets::from([((true, local.port()), vec![
-                SocketOwner { local_ip: "0.0.0.0".parse().unwrap(), remote_port: 53, pid: -1 },
-            ])]),
+    fn a_scan_older_than_the_socket_is_never_trusted() {
+        // A program that had this port a moment ago, in a scan taken before our socket existed.
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.connect("127.0.0.1:9").unwrap();
+        let local = socket.local_addr().unwrap();
+        *SNAPSHOT.lock().unwrap() = Some(Snapshot {
+            taken: Instant::now() - Duration::from_millis(50),
+            sockets: Sockets::from([((true, local.port()), vec![SocketOwner { local_ip: local.ip(), remote_port: 9, pid: -7 }])]),
             names: HashMap::new(),
-        };
-        assert_eq!(find(&snapshot.sockets, true, local, 53).map(|s| s.pid), Some(-1));
-        assert_eq!(snapshot.cached_pid(true, local, 53), None);
-        snapshot.sockets.get_mut(&(true, local.port())).unwrap().push(
-            SocketOwner { local_ip: local.ip(), remote_port: 0, pid: -2 },
-        );
-        assert_eq!(snapshot.cached_pid(true, local, 53), None);
-        snapshot.sockets.get_mut(&(true, local.port())).unwrap().push(
-            SocketOwner { local_ip: local.ip(), remote_port: 53, pid: -3 },
-        );
-        assert_eq!(snapshot.cached_pid(true, local, 53), Some(-3));
-        snapshot.taken = Instant::now() - FRESH;
-        assert_eq!(snapshot.cached_pid(true, local, 53), None);
+        });
+        let owner = lookup_owner_asked(true, local, 9, Instant::now());
+        assert_eq!(owner.map(|o| o.pid), Some(std::process::id() as i32), "the stale entry is not believed; a new scan finds the real owner");
     }
 
     #[test]
