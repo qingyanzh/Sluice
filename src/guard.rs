@@ -720,10 +720,7 @@ impl Guard {
         let flows: Vec<crate::process::Flow> = body.flows.iter()
             .map(|f| {
                 // `::ffff:a.b.c.d` is an IPv4 peer, judged as one (the core's own sweep does the same).
-                let plain = |a: SocketAddr| match a.ip() {
-                    IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(a, |v4| SocketAddr::new(IpAddr::V4(v4), a.port())),
-                    _ => a,
-                };
+                let plain = |a: SocketAddr| SocketAddr::new(crate::process::canonical(a.ip()), a.port());
                 crate::process::Flow { udp: f.udp, local: plain(f.local), remote: plain(f.remote), pid: f.pid }
             }).collect();
         *self.fed.lock().unwrap() = Some(now);
@@ -1140,6 +1137,8 @@ fn never_suspect(path: &str, id: &Identity) -> bool {
         "app.zen-browser.zen", "com.kagi.kagimacos", "com.duckduckgo.macos.browser", "net.imput.helium", "ru.yandex.desktop.yandex-browser",
     ];
     if id.bundle.as_ref().is_some_and(|b| BROWSERS.contains(&b.as_str()) || b.starts_with("dev.sluice.") || b.starts_with("com.apple.")) { return true; }
+    // Sluice's own programs (its extensions live under its Application Support folder).
+    if id.exe.starts_with("sluice") || path.contains("/Application Support/Sluice/") { return true; }
     // Tools a person points at anything; a script they run is judged by the script.
     let tool = interpreter_name(&id.exe);
     if id.script.is_none() && (["curl", "wget", "ssh", "git", "nc"].contains(&tool.as_str()) || INTERPRETERS.contains(&tool.as_str())) { return true; }

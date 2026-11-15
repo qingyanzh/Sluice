@@ -6,6 +6,8 @@
 //!   POST /v1/policies/<group>?select=<opt>  switch a select group
 //!   POST /v1/policies/<group>/test          run an automatic group's health check now
 //!   GET  /v1/route?target=<host[:port]>     explain which rule and outbound a target hits
+//!   POST /v1/network/refresh                after a network change: `unchanged`, `repaired` (enhanced mode's scoped
+//!                                           route moved to the new gateway in place) or `restart` (another interface)
 //!   GET  /v1/status                         pid, uid, actual enhanced mode and startup readiness
 //!   POST /v1/shutdown                       stop and restore system network state
 //!   POST /v1/reload                         reload the config file (and subscriptions)
@@ -464,6 +466,15 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
                 }
             });
             ("200 OK", "{\"stopping\":true}".into())
+        }
+        ("POST", "/v1/network/refresh") => {
+            let verdict = tokio::task::spawn_blocking(crate::sysnet::refresh_pinned).await.ok().flatten();
+            router.refresh_network_environment().await;
+            let name = match verdict {
+                None => "not-enhanced", Some(crate::sysnet::NetworkVerdict::Unchanged) => "unchanged",
+                Some(crate::sysnet::NetworkVerdict::Repaired) => "repaired", Some(crate::sysnet::NetworkVerdict::Restart) => "restart",
+            };
+            ("200 OK", format!("{{\"result\":\"{name}\"}}"))
         }
         ("GET", "/v1/status") => (
             "200 OK",

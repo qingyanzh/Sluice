@@ -70,6 +70,8 @@ final class PageSnapshotTests: XCTestCase {
             ("account-list", AnyView(AccountList(summary: list) {})),
             ("rule-geoip", AnyView(RuleConfigSheet(rule: geo, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
             ("rule-and", AnyView(RuleConfigSheet(rule: both, isNew: false, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
+            ("guard-claude", AnyView(EgressGuardEditor(entry: EgressGuardPreset.builtIn.first { $0.id == "claude" }!.entry(policy: "Proxy", expect: ["203.0.113.0/28"]),
+                                                       isNew: false, existing: ["claude"], guardsMail: false, save: { _, _ in }, cancel: {}))),
         ]
         for (name, sheet) in sheets {
             let host = NSHostingView(rootView: sheet.environmentObject(core).foregroundStyle(DS.ink))

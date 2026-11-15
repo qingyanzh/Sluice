@@ -674,7 +674,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         for item in menu.items {
             guard !listed.contains(ObjectIdentifier(item)) else { continue }
             if let action = item as? MenuBarAction, let shortcut = action.shortcut {
-                rows.append(RightColumn(item: item, name: action.menuTitle, detail: shortcut, color: .tertiaryLabelColor))
+                rows.append(RightColumn(item: item, name: action.menuTitle, detail: shortcut, color: MenuPalette.faint))
             } else if item.submenu != nil {
                 rows.append(RightColumn(item: item, name: item.title))
             } else if !item.isSeparatorItem, !item.isEnabled, item.action == nil, item.view == nil || item.view is MenuColumnView {
@@ -767,7 +767,9 @@ enum MenuPalette {
         }
     }
     static let mode = dynamic(0x5A86DE, 0x8CB2F8)
-    static let proxy = dynamic(0x969AA2, 0xBCC0C7)
+    /// Policy values: secondary text, dark enough to read on the menu's vibrancy (a light
+    /// grey such as #969AA2 washes out against the blurred desktop behind it).
+    static let proxy = dynamic(0x5C6068, 0xC9CDD4)
     static let direct = proxy
     static let latencyBackground = dynamic(0xD7D9DD, 0x666B73)
     static let latencyForeground = dynamic(0x50545C, 0xF3F4F6)
@@ -779,7 +781,9 @@ enum MenuPalette {
     static let reject = dynamic(0xC62828, 0xF0453D)
     /// Warnings in the menu read as red too: a small orange on menu vibrancy looks brown.
     static let attention = reject
-    static let faint = NSColor.tertiaryLabelColor
+    /// Untested latency and shortcuts: the system's secondary label colour; tertiary is too
+    /// faint to read on the menu.
+    static let faint = NSColor.secondaryLabelColor
 
     static func latency(_ milliseconds: Int?) -> NSColor {
         switch LatencyClassification(milliseconds: milliseconds) {

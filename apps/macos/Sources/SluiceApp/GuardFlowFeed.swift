@@ -56,8 +56,12 @@ enum SocketFlows {
         withUnsafeBytes(of: value) { raw -> String? in
             guard raw.count >= 16, let base = raw.baseAddress else { return nil }
             var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
-            let done = v4 ? inet_ntop(AF_INET, base + 12, &buffer, socklen_t(buffer.count))
-                          : inet_ntop(AF_INET6, base, &buffer, socklen_t(buffer.count))
+            // Ninety-six zero bits before an address other than `::` and `::1`: IPv4 held in the
+            // old IPv4-compatible form (WPS's sockets, half-open ones).
+            let bytes = Array(raw.prefix(16))
+            let compatible = bytes.prefix(12).allSatisfy { $0 == 0 } && bytes.suffix(4).contains { $0 != 0 } && bytes.suffix(4) != [0, 0, 0, 1]
+            let done = v4 || compatible ? inet_ntop(AF_INET, base + 12, &buffer, socklen_t(buffer.count))
+                                        : inet_ntop(AF_INET6, base, &buffer, socklen_t(buffer.count))
             return done == nil ? nil : String(cString: buffer)
         }
     }

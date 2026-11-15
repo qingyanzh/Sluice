@@ -87,8 +87,11 @@ struct EgressGuardView: View {
         }
         .task(id: core.state) {
             await core.refreshKillSwitchStatus()
+            var tick = 0
             while !Task.isCancelled {
                 await core.refreshGuardStatus()
+                if tick % 3 == 2 { await core.reconcileKillSwitch() }
+                tick += 1
                 try? await Task.sleep(for: .seconds(4))
             }
         }
@@ -146,13 +149,13 @@ struct EgressGuardView: View {
             .padding(.horizontal, 10).frame(height: 28).background(DS.well, in: Capsule())
             // The state and the one action that refreshes it, side by side (as on the activity page).
             Button {
-                Task { await core.checkGuardNow() }
+                Task { await core.refreshGuardFully() }
             } label: {
                 if state.checking { ProgressView().controlSize(.mini) } else { Label("立即检测", systemImage: "arrow.clockwise") }
             }
                 .glassButton()
                 .disabled(settings.entries.isEmpty || core.state != .running || state.checking)
-                .help(core.state == .running ? L("重新检测每个节点的出口") : L("Sluice 运行时才能检测"))
+                .help(core.state == .running ? L("重新检测每个节点的出口，并刷新断网保护、冲突、泄漏和通知") : L("Sluice 运行时才能检测"))
         }
         .card()
     }
@@ -315,7 +318,7 @@ struct EgressGuardView: View {
     }
 
     private func presetDetail(_ preset: EgressGuardPreset) -> String {
-        let apps = GuardApps(preset.apps).installed.count
+        let apps = GuardApps(preset.apps).count
         if preset.id == "mail" { return L("邮件里的像素、图片和链接") }
         return apps > 0 ? L("\(apps) 个应用 · \(preset.domains.count) 个域名") : L("\(preset.domains.count) 个域名")
     }
@@ -421,8 +424,10 @@ struct EgressGuardView: View {
             }
             HStack(spacing: 8) {
                 let apps = GuardApps(entry.apps)
-                Text(L("覆盖 \(apps.installed.count) 个应用 · \(entry.domains.count) 个域名")).font(DS.caption).foregroundStyle(DS.ink3)
-                    .help((apps.installed.map(\.name) + entry.domains).joined(separator: "\n"))
+                let signed = entry.teams.map { L("\(GuardApps.teamVendors[$0] ?? $0) 签名的所有程序") }
+                Text(L("覆盖 \(apps.count) 个应用 · \(entry.domains.count) 个域名")).font(DS.caption).foregroundStyle(DS.ink3)
+                    .help((apps.installed.map { $0.parts.isEmpty ? $0.name : "\($0.name)（含\($0.parts.joined(separator: "、"))）" }
+                           + apps.tools.map(\.name) + signed + entry.domains).joined(separator: "\n"))
                 Spacer()
                 Button("检测") { Task { await core.checkGuardNow(entry.name) } }.glassButton()
                     .disabled(core.state != .running || state.checking)
@@ -1051,10 +1056,40 @@ struct EgressGuardEditor: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(verbatim: app.name).font(DS.small)
                             Text(app.id).font(DS.caption).foregroundStyle(DS.ink3)
+                            if !app.parts.isEmpty {
+                                Text(L("一并守护：\(app.parts.joined(separator: "、"))")).font(DS.caption).foregroundStyle(DS.ink3)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                         Spacer()
                         Button { entry.apps.removeAll { $0 == app.id } } label: { Image(systemName: "minus.circle.fill") }
                             .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L("移除"))
+                    }
+                    .padding(.vertical, 7)
+                    Divider().opacity(0.4)
+                }
+                ForEach(apps.tools) { tool in
+                    HStack(spacing: 10) {
+                        Image(systemName: "terminal").font(.system(size: 13)).foregroundStyle(DS.ink2).frame(width: 22, height: 22)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(verbatim: tool.name).font(DS.small)
+                            Text("\(tool.id) · \(tool.how)").font(DS.caption).foregroundStyle(DS.ink3)
+                        }
+                        Spacer()
+                        Button { entry.apps.removeAll { $0 == tool.id } } label: { Image(systemName: "minus.circle.fill") }
+                            .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L("移除"))
+                    }
+                    .padding(.vertical, 7)
+                    Divider().opacity(0.4)
+                }
+                ForEach(entry.teams, id: \.self) { team in
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark.seal").font(.system(size: 13)).foregroundStyle(DS.ink2).frame(width: 22, height: 22)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(L("\(GuardApps.teamVendors[team] ?? team) 签名的所有程序")).font(DS.small)
+                            Text(L("开发者 Team ID \(team) · 含清单里还没有的新工具")).font(DS.caption).foregroundStyle(DS.ink3)
+                        }
+                        Spacer()
                     }
                     .padding(.vertical, 7)
                     Divider().opacity(0.4)

@@ -263,13 +263,16 @@ struct EgressGuardPreset: Identifiable, Equatable {
         // reports com.openai.codex; Codex's computer-use helper lives outside it in ~/.codex, and
         // the Codex CLI app can be copied out of it.
         .init(id: "chatgpt", title: "ChatGPT", apps: ["com.openai.chat", "com.openai.codex", "com.openai.atlas",
-                                                      "com.openai.codex.cli", "com.openai.sky.cuaservice", "npm:@openai/codex"],
+                                                      "com.openai.codex.cli", "com.openai.sky.cuaservice", "npm:@openai/codex",
+                                                      "exe:sluicecodexextension"],
               domains: ["chatgpt.com", "chat.com", "openai.com", "oaistatic.com", "oaiusercontent.com", "sora.com",
                         "openai.org", "chatgpt.org", "oaiusercontent.net", "openaiapi-site.azureedge.net"],
               probe: "https://chatgpt.com/cdn-cgi/trace"),
         // Claude Code ships as its own bundle (`claude.app`, com.anthropic.claude-code); its Datadog
         // telemetry is a companion host, guarded for the CLI right after it reaches Anthropic.
-        .init(id: "claude", title: "Claude", apps: ["com.anthropic.claudefordesktop", "com.anthropic.claude-code", "npm:@anthropic-ai/claude-code"],
+        // Sluice's own Claude and Codex extensions read the signed-in account: the same exit.
+        .init(id: "claude", title: "Claude", apps: ["com.anthropic.claudefordesktop", "com.anthropic.claude-code", "npm:@anthropic-ai/claude-code",
+                                                    "exe:sluiceclaudeextension"],
               domains: ["claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com", "claude.site", "clau.de"],
               probe: "https://claude.ai/cdn-cgi/trace"),
         // The Gemini Mac app, and the Code Assist API the Gemini CLI uses with a Google sign-in
@@ -541,26 +544,75 @@ extension GuardStatus.Node {
     var isProblem: Bool { ["mismatch", "unstable", "leak"].contains(state ?? "") }
 }
 
-/// Bundle identifiers sorted into the apps installed here (one row each) and the ones that
-/// are not (a preset lists every edition of an app, e.g. the old and new ChatGPT).
+/// A guard's apps as people know them: the apps installed here (one row each, with the parts
+/// inside them that are guarded with them, such as Claude's computer use), the tools named by
+/// the script or program they run (`npm:`, `script:`, `exe:`, matched whenever they run), and
+/// the bundle identifiers not installed here (a preset lists every edition of an app).
 struct GuardApps {
-    struct App: Identifiable { let id: String; let name: String; let url: URL? }
+    struct App: Identifiable { let id: String; let name: String; let url: URL?; var parts: [String] = [] }
+    struct Tool: Identifiable { let id: String; let name: String; let how: String }
     let installed: [App]
+    let tools: [Tool]
     let missing: [String]
+    /// Everything matched, for counts.
+    var count: Int { installed.count + tools.count }
+
+    /// Names for identifiers whose own name says little (`claude.app`) or that have no bundle.
+    static let names: [String: String] = [
+        "com.anthropic.claudefordesktop": "Claude",
+        "com.anthropic.claude-code": "Claude Code（命令行）",
+        "npm:@anthropic-ai/claude-code": "Claude Code（npm 安装）",
+        "exe:sluiceclaudeextension": "Sluice 的 Claude 扩展（账号与额度）",
+        "com.openai.codex.cli": "Codex CLI",
+        "com.openai.sky.cuaservice": "Codex 电脑操作",
+        "npm:@openai/codex": "Codex CLI（npm 安装）",
+        "exe:sluicecodexextension": "Sluice 的 Codex 扩展（账号与额度）",
+        "com.openai.atlas": "ChatGPT Atlas",
+        "npm:@google/gemini-cli": "Gemini CLI（npm 安装）",
+    ]
+
+    /// What the programs inside an app's `Contents/Helpers` do, where the file name says little.
+    static let helperNames: [String: String] = [
+        "app-cu-helper": "电脑操作", "chrome-native-host": "浏览器连接（Claude in Chrome）", "claude-ssh-askpass": "SSH 登录",
+        "Claude iOS Sim": "iOS 模拟器", "permission-fixer": "权限修复", "disclaimer": "启动器",
+    ]
+
+    /// The Team ID's vendor, for “every program signed by …”.
+    static let teamVendors: [String: String] = ["Q6L2SF6YDW": "Anthropic", "2DC432GLL2": "OpenAI", "C67CF9S4VU": "Telegram"]
 
     @MainActor init(_ ids: [String]) {
-        var installed: [App] = [], missing: [String] = [], seen = Set<String>()
+        var installed: [App] = [], tools: [Tool] = [], missing: [String] = [], seen = Set<String>()
         for id in ids {
             if id == "com.apple.webkit.networking" {
                 installed.append(App(id: id, name: L("Safari 与邮件的网页内容"), url: AppLookup.url(for: "com.apple.Safari")))
                 continue
             }
+            if let tool = Self.tool(id) { tools.append(tool); continue }
             guard let url = AppLookup.url(for: id) else { missing.append(id); continue }
             // Two identifiers can name one installed app; list it once.
             guard seen.insert(url.path).inserted else { continue }
-            installed.append(App(id: id, name: FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""), url: url))
+            let name = Self.names[id] ?? FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+            installed.append(App(id: id, name: L(name), url: url, parts: Self.parts(of: url)))
         }
-        self.installed = installed; self.missing = missing
+        self.installed = installed; self.tools = tools; self.missing = missing
+    }
+
+    /// A tool named by what it runs, with how it is recognised.
+    static func tool(_ id: String) -> Tool? {
+        for (prefix, how) in [("npm:", "按运行的 npm 包识别"), ("script:", "按运行的脚本识别"), ("exe:", "按程序名识别")] where id.hasPrefix(prefix) {
+            return Tool(id: id, name: L(names[id] ?? String(id.dropFirst(prefix.count))), how: L(how))
+        }
+        return nil
+    }
+
+    /// The helper programs inside an app, guarded with it (the core matches by the outermost app).
+    static func parts(of app: URL) -> [String] {
+        let folder = app.appendingPathComponent("Contents/Helpers")
+        let items = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return items.filter { !$0.hasPrefix(".") }.sorted().map { item in
+            let base = item.hasSuffix(".app") ? String(item.dropLast(4)) : item
+            return L(helperNames[base] ?? base)
+        }
     }
 }
 
@@ -628,9 +680,15 @@ extension HelperClient {
         return (status?.suspects ?? []).filter { !dismissed.contains($0.key) }
     }
 
-    /// Leaks seen in the last ten minutes, newest first.
+    /// Leaks already seen when the page was last checked again (`Core.refreshGuardFully`).
+    var leaksAcknowledgedMs: UInt64 = 0
+
+    /// Forgets what was announced, so a check announces what still holds, once.
+    func resetAnnouncements() { announced = [:] }
+
+    /// Leaks seen in the last ten minutes and not before the last full check, newest first.
     var recentLeaks: [GuardStatus.Monitor.Bypass] {
-        let since = UInt64(max(0, Date().timeIntervalSince1970 - 600) * 1000)
+        let since = max(leaksAcknowledgedMs, UInt64(max(0, Date().timeIntervalSince1970 - 600) * 1000))
         return (status?.monitor?.leaks ?? []).filter { $0.lastMs >= since }.sorted { $0.lastMs > $1.lastMs }
     }
 
@@ -881,6 +939,33 @@ extension Core {
         }
     }
 
+    /// “立即检测” on the guard page: everything the page shows is read again, not only the
+    /// exits. The kill switch state, a conflict with another proxy app (gone once it quits:
+    /// the kill switch is tried again), leaks and notices about situations that no longer
+    /// hold are cleared; whatever still holds is reported afresh.
+    func refreshGuardFully() async {
+        let state = EgressGuardState.shared
+        await refreshKillSwitchStatus()
+        if state.killSwitchConflict != nil, await otherProxyApp() == nil { state.killSwitchConflict = nil }
+        if killSwitchWanted, !state.killSwitchOn, isActive, privileged, !networkExtensionUsed { await engageKillSwitchIfWanted() }
+        state.leaksAcknowledgedMs = UInt64(Date().timeIntervalSince1970 * 1000)
+        state.statusError = nil
+        state.resetAnnouncements()
+        for prefix in ["guard.", "dns.refused."] { AppEvents.shared.remove(keysWithPrefix: prefix) }
+        await checkGuardNow()
+    }
+
+    /// Kept current while the guard page is open: the kill switch can be lifted from outside,
+    /// and another proxy app quitting ends a conflict.
+    func reconcileKillSwitch() async {
+        let state = EgressGuardState.shared
+        await refreshKillSwitchStatus()
+        if state.killSwitchConflict != nil, await otherProxyApp() == nil {
+            state.killSwitchConflict = nil
+            if killSwitchWanted, !state.killSwitchOn, isActive, privileged, !networkExtensionUsed { await engageKillSwitchIfWanted() }
+        }
+    }
+
     func checkGuardNow(_ name: String? = nil) async {
         guard let api, state == .running else { return }
         EgressGuardState.shared.checking = true
@@ -917,7 +1002,10 @@ extension Core {
         let settings = guardSettings
         guard settings.strict, !settings.entries.isEmpty else { return nil }
         if !summary.enhancedMode { return L("严格模式需增强模式，否则部分应用会绕开 Sluice") }
-        if settings.killSwitch, !summary.networkExtension, !EgressGuardState.shared.killSwitchOn, isActive { return L("断网保护未开启") }
+        if settings.killSwitch, !summary.networkExtension, !EgressGuardState.shared.killSwitchOn, isActive {
+            if let other = EgressGuardState.shared.killSwitchConflict { return L("断网保护未开启：\(other) 正在运行，退出它后点“立即检测”") }
+            return L("断网保护未开启")
+        }
         return nil
     }
 

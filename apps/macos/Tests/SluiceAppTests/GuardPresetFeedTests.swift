@@ -45,7 +45,7 @@ final class GuardPresetFeedTests: XCTestCase {
         // A guard made before the preset knew Claude Code is offered it, and nothing it already has.
         let old = EgressGuardSettings.Entry(name: "claude", apps: ["com.anthropic.claudefordesktop"],
                                             domains: ["claude.ai", "anthropic.com"], policy: "Proxy", expect: [])
-        XCTAssertEqual(claude.missingApps(in: old), ["com.anthropic.claude-code", "npm:@anthropic-ai/claude-code"])
+        XCTAssertEqual(claude.missingApps(in: old), ["com.anthropic.claude-code", "npm:@anthropic-ai/claude-code", "exe:sluiceclaudeextension"])
         XCTAssertTrue(claude.missingCompanions(in: old).contains("datadoghq.com"))
         XCTAssertFalse(claude.missingDomains(in: old).contains("api.anthropic.com"), "covered by anthropic.com")
     }
@@ -236,5 +236,22 @@ final class GuardPresetFeedTests: XCTestCase {
         XCTAssertEqual(status.monitor?.violations?.first?.kindText, "应被守护却未经守护")
         let older = try JSONDecoder().decode(GuardStatus.Monitor.self, from: Data(#"{"sweeps":1,"sees_all":true,"leaks":[],"others":[]}"#.utf8))
         XCTAssertNil(older.violations, "a core without the audit still decodes")
+    }
+
+    @MainActor func testTheClaudeGuardNamesItsCommandLineAndComputerUse() throws {
+        let claude = EgressGuardPreset.builtIn.first { $0.id == "claude" }!
+        let apps = GuardApps(claude.apps)
+        XCTAssertEqual(apps.tools.map(\.id), ["npm:@anthropic-ai/claude-code", "exe:sluiceclaudeextension"], "tools are not reported as missing")
+        XCTAssertFalse(apps.missing.contains("npm:@anthropic-ai/claude-code"))
+        XCTAssertEqual(GuardApps.tool("exe:sluiceclaudeextension")?.name, "Sluice 的 Claude 扩展（账号与额度）")
+        XCTAssertEqual(GuardApps.teamVendors[claude.teams.first ?? ""], "Anthropic")
+        // On a Mac with Claude installed: Claude Code by its own name, computer use inside Claude.
+        if let desktop = apps.installed.first(where: { $0.id == "com.anthropic.claudefordesktop" }),
+           FileManager.default.fileExists(atPath: desktop.url!.appendingPathComponent("Contents/Helpers/app-cu-helper").path) {
+            XCTAssertTrue(desktop.parts.contains("电脑操作"), "\(desktop.parts)")
+        }
+        if let code = apps.installed.first(where: { $0.id == "com.anthropic.claude-code" }) {
+            XCTAssertEqual(code.name, "Claude Code（命令行）")
+        }
     }
 }

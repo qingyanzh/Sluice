@@ -100,6 +100,22 @@ enum AppNames {
         return found
     }
 
+    /// Programs whose own bundle has no icon take their maker's: Claude Code (a `claude.app`
+    /// with none) shows Claude's, Sluice's own extensions show Sluice's.
+    private static func borrowedIcon(for path: String, app: URL) -> NSImage? {
+        if path.contains("/Application Support/Sluice/") { return NSApp.applicationIconImage }
+        guard app.pathExtension == "app", let bundle = Bundle(url: app) else { return nil }
+        let info = bundle.infoDictionary ?? [:]
+        guard info["CFBundleIconFile"] == nil, info["CFBundleIconName"] == nil, info["CFBundleIcons"] == nil else { return nil }
+        let owners = ["com.anthropic.": "com.anthropic.claudefordesktop", "com.openai.": "com.openai.chat"]
+        guard let id = bundle.bundleIdentifier?.lowercased(),
+              let owner = owners.first(where: { id.hasPrefix($0.key) })?.value,
+              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: owner) else {
+            return NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+        }
+        return NSWorkspace.shared.icon(forFile: url.path)
+    }
+
     static func icon(_ process: String?) -> NSImage {
         let key = process ?? ""
         lock.lock(); defer { lock.unlock() }
@@ -112,7 +128,7 @@ enum AppNames {
             // The outermost app bundle on the path, or the executable itself for tools.
             let url = URL(fileURLWithPath: path)
             let app = containingApplicationURL(url)
-            icon = NSWorkspace.shared.icon(forFile: app.pathExtension == "app" ? app.path : path)
+            icon = borrowedIcon(for: path, app: app) ?? NSWorkspace.shared.icon(forFile: app.pathExtension == "app" ? app.path : path)
         } else {
             icon = process.flatMap { application(for: $0)?.icon }
                 ?? NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)!
@@ -182,6 +198,9 @@ enum AppNames {
 
     /// macOS services that reach the network, as people know them (Chinese, English).
     static let systemServices: [String: (String, String)] = [
+        "com.apple.geod": ("定位与地图服务", "Location and Maps"), "AddressBookSourceSync": ("通讯录同步", "Contacts Sync"),
+        "git-remote-http": ("Git（HTTP 拉取与推送）", "Git (HTTP)"), "git-remote-https": ("Git（HTTPS 拉取与推送）", "Git (HTTPS)"),
+        "SluiceClaudeExtension": ("Sluice 的 Claude 扩展", "Sluice Claude Extension"), "SluiceCodexExtension": ("Sluice 的 Codex 扩展", "Sluice Codex Extension"),
         "com.apple.WebKit.Networking": ("网页内容（WebKit）", "Web Content (WebKit)"),
         "apsd": ("Apple 推送服务", "Apple Push Service"), "nsurlsessiond": ("系统后台传输", "Background Transfers"),
         "trustd": ("证书验证", "Certificate Checks"), "ocspd": ("证书吊销检查", "Certificate Revocation"),

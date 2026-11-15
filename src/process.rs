@@ -23,9 +23,17 @@ struct SocketOwner {
 /// (udp, local port) -> socket owners, including wildcard-bound UDP sockets.
 type Sockets = HashMap<(bool, u16), Vec<SocketOwner>>;
 
-fn canonical(ip: IpAddr) -> IpAddr {
+/// An IPv4 address however a socket holds it: plain, mapped (`::ffff:a.b.c.d`), or the
+/// old IPv4-compatible form (`::a.b.c.d`) some apps' IPv6 sockets use (WPS does).
+pub(crate) fn canonical(ip: IpAddr) -> IpAddr {
     match ip {
-        IpAddr::V6(ip) => ip.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(ip)),
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() { return IpAddr::V4(v4); }
+            let o = v6.octets();
+            let v4 = std::net::Ipv4Addr::new(o[12], o[13], o[14], o[15]);
+            // `::` and `::1` are IPv6's own; anything else with 96 zero bits is IPv4.
+            if o[..12].iter().all(|b| *b == 0) && !v6.is_unspecified() && !v6.is_loopback() { IpAddr::V4(v4) } else { IpAddr::V6(v6) }
+        }
         ip => ip,
     }
 }
@@ -219,7 +227,7 @@ mod sys {
                 let b = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, FDINFO_SIZE) };
                 let Some((udp, lport, owner)) = socket_owner(b, pid) else { continue };
                 let rport = owner.remote_port;
-                let remote = address_at(b, INSI_FADDR);
+                let remote = canonical(address_at(b, INSI_FADDR));
                 if rport == 0 || remote.is_unspecified() { continue; }
                 out.push(super::Flow {
                     udp, pid,
@@ -337,6 +345,16 @@ mod tests {
 
     fn me() -> String {
         std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn ipv4_held_in_an_ipv6_socket_is_ipv4() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert_eq!(canonical(ip("::ffff:198.18.0.22")), ip("198.18.0.22"));
+        assert_eq!(canonical(ip("::c612:16")), ip("198.18.0.22"), "IPv4-compatible, as WPS's sockets hold it");
+        assert_eq!(canonical(ip("::1")), ip("::1"));
+        assert_eq!(canonical(ip("::")), ip("::"));
+        assert_eq!(canonical(ip("2001:db8::1")), ip("2001:db8::1"));
     }
 
     #[cfg(target_os = "macos")]

@@ -81,6 +81,12 @@ struct AppEvent: Identifiable {
 
     func clear() { items = [] }
 
+    /// Removes the events whose key starts with `prefix` (situations checked again just now:
+    /// whatever still holds is posted afresh).
+    func remove(keysWithPrefix prefix: String) {
+        items.removeAll { $0.key.hasPrefix(prefix) }
+    }
+
     func markRead(_ id: UUID) {
         guard let i = items.firstIndex(where: { $0.id == id }), items[i].unread else { return }
         items[i].unread = false

@@ -2479,3 +2479,29 @@
 "已断开 %lld 条" = "%lld closed";
 "检测到泄漏：%@ 正在运行，无法自动阻止" = "Leak found: %@ is running, so it cannot be stopped automatically";
 "（看不到其他程序，全机监测未生效）" = " (other programs are not visible; the whole-Mac check is not working)";
+
+/* Egress guard coverage names */
+"Claude Code（命令行）" = "Claude Code (command line)";
+"Claude Code（npm 安装）" = "Claude Code (npm install)";
+"Sluice 的 Claude 扩展（账号与额度）" = "Sluice’s Claude extension (account and quota)";
+"Codex 电脑操作" = "Codex Computer Use";
+"Codex CLI（npm 安装）" = "Codex CLI (npm install)";
+"Sluice 的 Codex 扩展（账号与额度）" = "Sluice’s Codex extension (account and quota)";
+"Gemini CLI（npm 安装）" = "Gemini CLI (npm install)";
+"电脑操作" = "Computer use";
+"浏览器连接（Claude in Chrome）" = "Browser connection (Claude in Chrome)";
+"SSH 登录" = "SSH sign-in";
+"iOS 模拟器" = "iOS Simulator";
+"权限修复" = "Permission repair";
+"启动器" = "Launcher";
+"按运行的 npm 包识别" = "recognised by the npm package it runs";
+"按运行的脚本识别" = "recognised by the script it runs";
+"按程序名识别" = "recognised by its program name";
+"%@ 签名的所有程序" = "Every program signed by %@";
+"一并守护：%@" = "Guarded with it: %@";
+"开发者 Team ID %@ · 含清单里还没有的新工具" = "Developer Team ID %@ · includes new tools not on the list yet";
+"%@（含%@）" = "%1$@ (with %2$@)";
+"DNS 服务器 %@ 被你的规则拒绝" = "Your rules reject the DNS server %@";
+"它负责解析的域名无法解析。给它加一条走代理的规则，或关闭“加密 DNS 跟随出站模式”" = "Names it serves cannot be resolved. Add a rule that sends it through a proxy, or turn off “Encrypted DNS follows outbound mode”.";
+"断网保护未开启：%@ 正在运行，退出它后点“立即检测”" = "Kill switch is off: %@ is running. Quit it, then click Check Now.";
+"重新检测每个节点的出口，并刷新断网保护、冲突、泄漏和通知" = "Check every node’s exit again, and refresh the kill switch, conflicts, leaks and notices";
