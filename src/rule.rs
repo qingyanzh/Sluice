@@ -209,7 +209,8 @@ impl ConnInfo {
                 }
                 let (udp, remote) = (matches!(self.proto, Proto::Udp | Proto::Quic), self.app_remote_port);
                 if let Some(owner) = crate::process::early_owner(src) { return Some(owner); }
-                let found = tokio::task::spawn_blocking(move || crate::process::lookup_owner(udp, src, remote)).await.ok().flatten();
+                let asked = std::time::Instant::now();
+                let found = tokio::task::spawn_blocking(move || crate::process::lookup_owner_asked(udp, src, remote, asked)).await.ok().flatten();
                 // Gone already: the lookup started when it was accepted may have caught it.
                 found.or_else(|| crate::process::early_owner(src))
             })

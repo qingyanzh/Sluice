@@ -92,7 +92,7 @@ struct ConfigProfileList: View {
                                     in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                     }
                 }
-            }
+            }.scrollBarRoom()
             // One short line, with the detail on hover, instead of a paragraph in a narrow column.
             Divider().opacity(0.6)
             Label("点击切换配置", systemImage: "info.circle")

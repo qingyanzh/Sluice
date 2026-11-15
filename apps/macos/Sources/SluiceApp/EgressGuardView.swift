@@ -752,7 +752,7 @@ struct EgressGuardEditor: View {
                             Divider().opacity(0.4)
                         }
                     }
-                }
+                }.scrollBarRoom()
                 .frame(height: entry.expect.isEmpty ? 0 : min(CGFloat(entry.expect.count) * 32, 224))
                 .nestedScroll()
                 if entry.expect.count > 1 {

@@ -89,11 +89,23 @@ pub fn lookup(udp: bool, local: SocketAddr, rport: u16) -> Option<String> {
 
 /// Like [`lookup`], with the owner's pid and executable path.
 pub fn lookup_owner(udp: bool, local: SocketAddr, rport: u16) -> Option<Owner> {
+    lookup_owner_asked(udp, local, rport, Instant::now())
+}
+
+/// `lookup_owner` for a socket that existed by `asked`: a scan taken after that already saw
+/// it (or saw it gone), so a burst of new connections (one app opening twenty at once) waits
+/// for one scan, not one each, and none of them is still queued when its socket closes.
+pub fn lookup_owner_asked(udp: bool, local: SocketAddr, rport: u16, asked: Instant) -> Option<Owner> {
     let mut guard = SNAPSHOT.lock().unwrap();
     let mut pid = guard.as_ref().and_then(|s| s.cached_pid(udp, local, rport));
+    if pid.is_none() {
+        if let Some(snapshot) = guard.as_ref().filter(|s| s.taken >= asked) {
+            pid = find(&snapshot.sockets, udp, local, rport).map(|s| s.pid);
+        }
+    }
     // Misses and wildcard matches rescan: a more specific socket may be newer than
     // the snapshot. Exact matches share the scan while it is fresh.
-    if pid.is_none() {
+    if pid.is_none() && !guard.as_ref().is_some_and(|s| s.taken >= asked) {
         let sockets = sys::scan();
         pid = find(&sockets, udp, local, rport).map(|s| s.pid);
         *guard = Some(Snapshot { taken: Instant::now(), sockets, names: HashMap::new() });
@@ -118,8 +130,19 @@ const EARLY_KEEP: Duration = Duration::from_secs(30);
 pub fn prefetch_owner(udp: bool, client: SocketAddr, listen_port: u16) {
     let ip = canonical(client.ip());
     if !ip.is_loopback() { return; }
+    prefetch(udp, client, listen_port);
+}
+
+/// The same for a flow the tunnel just accepted (its source is the tunnel's own address):
+/// looked up before its first bytes are read, which can take seconds.
+pub fn prefetch_tunnel_owner(udp: bool, client: SocketAddr, remote_port: u16) {
+    prefetch(udp, client, remote_port);
+}
+
+fn prefetch(udp: bool, client: SocketAddr, port: u16) {
+    let asked = Instant::now();
     tokio::task::spawn_blocking(move || {
-        if let Some(owner) = lookup_owner(udp, client, listen_port) { remember_owner(client, owner, Instant::now()); }
+        if let Some(owner) = lookup_owner_asked(udp, client, port, asked) { remember_owner(client, owner, Instant::now()); }
     });
 }
 
@@ -372,6 +395,26 @@ mod tests {
 
     fn me() -> String {
         std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_burst_of_new_sockets_shares_one_scan() {
+        // Twenty sockets opened together, as an app's burst of connections.
+        let sockets: Vec<std::net::UdpSocket> = (0..20).map(|_| {
+            let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            s.connect("127.0.0.1:9").unwrap();
+            s
+        }).collect();
+        let asked = Instant::now();
+        let first = lookup_owner_asked(true, sockets[0].local_addr().unwrap(), 9, asked);
+        assert_eq!(first.map(|o| o.pid), Some(std::process::id() as i32));
+        // The rest are answered from a scan taken after they were asked about (other tests may
+        // scan in between, so only the answers are checked).
+        for s in &sockets[1..] {
+            let owner = lookup_owner_asked(true, s.local_addr().unwrap(), 9, asked);
+            assert_eq!(owner.map(|o| o.pid), Some(std::process::id() as i32), "each found");
+        }
     }
 
     #[test]

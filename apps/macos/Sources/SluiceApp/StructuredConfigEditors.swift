@@ -205,7 +205,7 @@ struct StructuredConfigEditors: View {
                             .accessibilityAddTraits(selection.contains(row.id) ? [.isSelected] : [])
                         }
                     }
-                }
+                }.scrollBarRoom()
             }
         }
     }
@@ -366,7 +366,7 @@ struct RuleConfigSheet: View {
                     }
                 }
                 .padding(.leading, DS.sheetInset - 10).padding(.trailing, 8).padding(.vertical, 6)
-            }
+            }.scrollBarRoom()
         }
     }
 
@@ -672,7 +672,7 @@ struct SubscriptionsEditor: View {
                     VStack(spacing: 8) {
                         ForEach(subscriptions) { sub in row(sub) }
                     }
-                }
+                }.scrollBarRoom()
             }
         }
         .padding(DS.cardPadding)

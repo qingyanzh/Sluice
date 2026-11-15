@@ -198,7 +198,7 @@ struct GroupConfigSheet: View {
                     conditions.move(fromOffsets: from, toOffset: to)
                     group.networkMappings = conditions
                 }
-            }.listStyle(.plain).scrollContentBackground(.hidden)
+            }.scrollBarRoom().listStyle(.plain).scrollContentBackground(.hidden)
             Text("系统可能要求定位权限才能提供 Wi-Fi 名称；读取不到的条件不会匹配；可用路由器地址或本地 IP 网段作为替代条件")
                 .font(DS.caption).foregroundStyle(DS.ink3)
         }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -334,7 +334,7 @@ struct GroupConfigSheet: View {
                     }.buttonStyle(.plain)
                 }
                 .listRowSeparator(.hidden)
-            }
+            }.scrollBarRoom()
             .listStyle(.plain).scrollContentBackground(.hidden)
             .overlay {
                 if visible.isEmpty && !loadingNodes {
@@ -409,7 +409,7 @@ struct GroupConfigSheet: View {
                         .listRowSeparator(.hidden)
                 }
                 .onMove { from, to in group.members.move(fromOffsets: from, toOffset: to) }
-            }
+            }.scrollBarRoom()
             .listStyle(.plain).scrollContentBackground(.hidden)
             .overlay {
                 if group.members.isEmpty && group.sources.isEmpty {

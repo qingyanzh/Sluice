@@ -110,7 +110,7 @@ struct DashboardRequestsView: View {
             if let mode {
                 PaneHeader(title: "请求", subtitle: subtitle) {
                     GlassSegmented(options: [(false, "最近", nil), (true, "活动", nil)], selection: mode).frame(width: 130)
-                    SearchField(prompt: "应用、目标或策略", text: $query, width: 220)
+                    SearchField(prompt: "应用、目标或策略", text: $query, width: 196)
                 } trailing: { actions(source: source) }
             } else {
                 PaneHeader(title: active ? "活动连接" : "最近请求", subtitle: subtitle, compact: true) {
@@ -199,7 +199,7 @@ struct DashboardRequestsView: View {
                                   count: groups[key]?.count ?? 0, selected: selectedGroup == key) { selectedGroup = key }
                     }
                 }.padding(.horizontal, 2).padding(.bottom, 8)
-            }
+            }.scrollBarRoom()
         }
     }
 
