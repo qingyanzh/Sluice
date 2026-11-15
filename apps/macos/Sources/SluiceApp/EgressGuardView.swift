@@ -52,6 +52,26 @@ struct EgressGuardView: View {
                     }
                 }
             }
+            if let leak = state.recentLeaks.first {
+                let more = state.recentLeaks.count - 1
+                Notice(tone: DS.fail, icon: "exclamationmark.octagon",
+                       title: L("\(leak.displayName) 未经过 Sluice 连接了 \(EgressGuardSettings.Entry(name: leak.guard ?? "").title)"),
+                       detail: L("\(leak.remote)（\(leak.network.uppercased())），共 \(leak.count) 次") + (more > 0 ? L("；另有 \(more) 处") : "")
+                        + (core.summary.enhancedMode ? L("。它绕过了隧道，开启严格模式和断网保护可阻止。") : L("。它不读取系统代理设置，开启增强模式后才经过 Sluice。"))) {
+                    if !core.summary.enhancedMode {
+                        Button("开启增强模式") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }.glassButton(prominent: true)
+                    }
+                }
+            }
+            ForEach(state.suspects) { suspect in
+                Notice(tone: DS.warn, icon: "questionmark.app.dashed",
+                       title: L("\(suspect.displayName) 访问了 \(EgressGuardSettings.Entry(name: suspect.guard).title)，已临时守护"),
+                       detail: L("它不在守护的应用里（\(suspect.path)）。加入后长期守护；不属于该服务的应用可以忽略。")) {
+                    Button("忽略") { Task { await core.dismissSuspect(suspect) } }.glassButton()
+                    Button("加入守护") { Task { error = await core.confirmSuspect(suspect) } }.glassButton(prominent: true)
+                        .disabled(!core.canChangeProfile)
+                }
+            }
             hero(settings)
             options(settings)
             VStack(alignment: .leading, spacing: DS.gap) {
@@ -151,9 +171,41 @@ struct EgressGuardView: View {
                 tile("DNS 本地回答", icon: "text.bubble", detail: "受守护域名在本地解析，不经上游 DNS",
                      isOn: settings.localDNS, enabled: true) { s, on in s.localDNS = on }
                 shareTile
+                monitorTile
             }
         }
         .disabled(settings.entries.isEmpty || !core.canChangeProfile)
+    }
+
+    /// The sweep of every socket on this Mac: always on while a guard exists.
+    private var monitorTile: some View {
+        let monitor = state.status?.monitor
+        let leaks = state.recentLeaks.count
+        let others = monitor?.others ?? []
+        return HStack(alignment: .top, spacing: 12) {
+            IconTile(symbol: "dot.radiowaves.left.and.right", on: monitor != nil, size: 28)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("全机监测").font(DS.label).foregroundStyle(DS.ink).lineLimit(1)
+                    if monitor != nil {
+                        let recentViolations = (monitor?.violations ?? []).filter { Double($0.timeMs) / 1000 > Date().timeIntervalSince1970 - 600 }.count
+                        StatusBadge(text: leaks > 0 ? L("\(leaks) 处泄漏") : recentViolations > 0 ? L("已断开 \(recentViolations) 条") : L("未发现泄漏"),
+                                    tone: leaks > 0 ? DS.fail : recentViolations > 0 ? DS.warn : DS.ok)
+                    }
+                }
+                Text(monitor.map { m in
+                    L("每 4 秒复核 Sluice 转发的 \(m.carried ?? 0) 条连接，已断开 \(m.violationTotal ?? 0) 条不合规的")
+                        + "；" + (others.isEmpty ? L("本机没有其他绕过 Sluice 的程序") : L("另有 \(others.count) 个无关程序未经过 Sluice"))
+                        + (!m.seesOthers ? L("（看不到其他程序，全机监测未生效）") : m.seesAll ? "" : L("（仅当前用户的程序）"))
+                } ?? L("复核每条连接是否按守护规则走，并检查本机所有连接有没有绕过 Sluice"))
+                    .font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .glass()
+        .help(others.isEmpty ? "" : others.prefix(12).map { "\($0.displayName) → \($0.remote)" }.joined(separator: "\n"))
     }
 
     /// Whether found apps and hosts go to the shared list (`GuardReporter`); kept on this Mac.

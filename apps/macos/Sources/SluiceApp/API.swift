@@ -240,9 +240,15 @@ struct APIClient {
     /// An authorized request for extensions of the client in other files.
     func requestData(_ method: String, _ path: String, timeout: TimeInterval = 15) async throws -> Data { try await request(method, path, timeout: timeout) }
 
-    private func request(_ method: String, _ path: String, timeout: TimeInterval = 15, using requestSession: URLSession? = nil) async throws -> Data {
+    /// A request with a JSON body.
+    func requestData(_ method: String, _ path: String, body: Data, timeout: TimeInterval = 15) async throws -> Data {
+        try await request(method, path, timeout: timeout, body: body)
+    }
+
+    private func request(_ method: String, _ path: String, timeout: TimeInterval = 15, using requestSession: URLSession? = nil, body: Data? = nil) async throws -> Data {
         var req = URLRequest(url: url(path), timeoutInterval: timeout)
         req.httpMethod = method
+        if let body { req.httpBody = body; req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         authorize(&req)
         var (data, response) = try await (requestSession ?? session).data(for: req)
         if (response as? HTTPURLResponse)?.statusCode == 401, refreshAuthorization(&req) {

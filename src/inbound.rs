@@ -54,6 +54,27 @@ fn tcp_info(sock: &TcpStream, proto: Proto) -> ConnInfo {
     ConnInfo::new(proto, sock.peer_addr().ok(), in_port, in_port.unwrap_or(0))
 }
 
+/// A proxy client asking for a web port while a guard is on: the name it sends next (TLS
+/// server name, HTTP `Host`) is what it is really after, which a bare address does not say and
+/// a domain may not match. Read first, as the tunnel does.
+fn names_first(router: &Router, target: &Target) -> bool {
+    !router.guard().is_empty() && matches!(target.port, 443 | 80)
+}
+
+/// Tells the client it may go on (`accepted`), reads the name it then sends, and only then
+/// connects, so the guard judges the connection by that name. A refusal closes the socket.
+async fn open_after_name(mut sock: TcpStream, router: &Router, target: &Target, mut ctx: ConnInfo, accepted: &[u8], early: Vec<u8>) -> Result<()> {
+    sock.write_all(accepted).await?;
+    let (read, name) = crate::mitm::sniff_tcp_name(&mut sock, target.port == 443, target.port == 80).await;
+    ctx.sniffed_domain = name;
+    if let Ok(Some(mut up)) = open(router, target, &ctx).await {
+        if !early.is_empty() { up.write_all(&early).await?; }
+        if !read.is_empty() { up.write_all(&read).await?; }
+        relay(sock, up).await;
+    }
+    Ok(())
+}
+
 /// Connects via the router, logging failures; `Ok(None)` is a REJECT.
 async fn open(router: &Router, target: &Target, ctx: &ConnInfo) -> Result<Option<BoxStream>> {
     let r = router.dispatch_with(target, ctx).await;
@@ -99,6 +120,9 @@ pub async fn http_conn(mut sock: TcpStream, router: Arc<Router>) -> Result<()> {
             return crate::mitm::serve_tls(Prefixed::new(body, sock), router, target, base).await;
         }
         let ctx = tcp_info(&sock, Proto::Https).with_url(format!("https://{}/", target.host_str()));
+        if names_first(&router, &target) {
+            return open_after_name(sock, &router, &target, ctx, b"HTTP/1.1 200 Connection Established\r\n\r\n", body).await;
+        }
         match open(&router, &target, &ctx).await {
             Ok(Some(mut up)) => {
                 sock.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
@@ -354,6 +378,10 @@ pub async fn socks5_conn(mut sock: TcpStream, router: Arc<Router>) -> Result<()>
             }
         };
     }
+    if names_first(&router, &target) {
+        let ctx = tcp_info(&sock, Proto::Tcp);
+        return open_after_name(sock, &router, &target, ctx, &[5, 0, 0, 1, 0, 0, 0, 0, 0, 0], Vec::new()).await;
+    }
     match open(&router, &target, &tcp_info(&sock, Proto::Tcp)).await {
         Ok(Some(up)) => {
             sock.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
@@ -369,6 +397,51 @@ pub async fn socks5_conn(mut sock: TcpStream, router: Arc<Router>) -> Result<()>
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    fn tls_hello(name: &str) -> Vec<u8> {
+        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().unwrap().with_root_certificates(rustls::RootCertStore::empty()).with_no_client_auth();
+        let mut client = rustls::ClientConnection::new(Arc::new(tls), name.to_string().try_into().unwrap()).unwrap();
+        let mut records = Vec::new();
+        client.write_tls(&mut records).unwrap();
+        records
+    }
+
+    #[tokio::test]
+    async fn a_proxy_request_for_a_bare_address_is_guarded_by_the_name_it_sends() {
+        // The rules send everything directly; the guard refuses that for chatgpt.com. The
+        // client asks for an address only, then names chatgpt.com in its TLS hello.
+        let cfg = crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n[Egress Guard]\nchatgpt = domains=chatgpt.com, expect-ip=203.0.113.0/28\n").unwrap();
+        let router = Arc::new(Router::new(&cfg).unwrap());
+        for socks in [false, true] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let r = router.clone();
+            let server = tokio::spawn(async move {
+                let (sock, _) = listener.accept().await.unwrap();
+                if socks { socks5_conn(sock, r).await } else { http_conn(sock, r).await }
+            });
+            let mut client = TcpStream::connect(addr).await.unwrap();
+            let mut reply = vec![0u8; 64];
+            if socks {
+                client.write_all(&[5, 1, 0]).await.unwrap();
+                client.read_exact(&mut reply[..2]).await.unwrap();
+                client.write_all(&[5, 1, 0, 1, 203, 0, 113, 9, 1, 187]).await.unwrap();
+                client.read_exact(&mut reply[..10]).await.unwrap();
+                assert_eq!(reply[1], 0, "told to go on");
+            } else {
+                client.write_all(b"CONNECT 203.0.113.9:443 HTTP/1.1\r\nHost: 203.0.113.9:443\r\n\r\n").await.unwrap();
+                let n = client.read(&mut reply).await.unwrap();
+                assert!(String::from_utf8_lossy(&reply[..n]).starts_with("HTTP/1.1 200"));
+            }
+            client.write_all(&tls_hello("chatgpt.com")).await.unwrap();
+            let closed = tokio::time::timeout(Duration::from_secs(2), client.read(&mut reply)).await;
+            assert!(matches!(closed, Ok(Ok(0)) | Ok(Err(_))), "refused at once, not sent directly to the address");
+            server.await.unwrap().unwrap();
+        }
+        assert!(crate::conns::recent().iter().any(|c| c.target == "203.0.113.9:443" && c.rule == "GUARD,chatgpt"),
+                "the guard judged it by the name");
+    }
 
     #[tokio::test]
     async fn socks_udp_flow_is_listed_and_removed_with_control_connection() {

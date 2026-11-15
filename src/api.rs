@@ -30,10 +30,17 @@
 //!   GET  /v1/guard                          egress guards and the checked exit of each node
 //!   POST /v1/guard/check?name=<guard>       check the exits of a guard's nodes now (all guards without name)
 //!   POST /v1/guard/exits?policy=<name>      the exit IP of every node a group (or one node) leads to
+//!   POST /v1/guard/suspects/dismiss?key=<k> stop guarding a suspected app as the service's (`suspects` in `/v1/guard`)
+//!   POST /v1/guard/flows                    the app's view of this Mac's sockets, swept like the core's own when the
+//!                                           core cannot see other programs (inside the system extension)
 //!
 //! `/v1/guard` is `{"strict","recheck","real":[this machine's public addresses],"guards":[{name,
 //! mode,apps,domains,policy,expect,probe,udp,blocked,recent:[{time_ms,target,node,ips,reason,process,
-//! process_path,pid,network,request_id}],nodes:[{node,state,allowed,ips,checked_ms,error}]}]}`;
+//! process_path,pid,network,request_id}],nodes:[{node,state,allowed,ips,checked_ms,error}]}],suspects:[{key,guard,app,
+//! process,path,bundle,team,script,since_ms}]}`; a suspect is a program that reached a guard's domains without
+//! being one of its apps, guarded as that service's until confirmed or dismissed;
+//! `monitor:{audited,carried,violation_total,violations:[{guard,kind,why,target,process,path,outbound,time_ms}],sweeps,sees_all,leaks:[{guard,process,path,pid,remote,network,first_ms,last_ms,count}],others:[…]}` is the
+//! audit of every carried connection (`violations` were closed) and the sweep of every socket on this Mac: `leaks` reached the internet without Sluice for a guard, `others` for no guard;
 //! `request_id` is the refused request's `/v1/requests` id (null until it is logged);
 //! `state` is `verified`, `mismatch`, `unstable`, `leak`, `failed` or null (not checked yet) and
 //! `allowed` is whether guarded traffic may use the node now. `/v1/events` also sends `guard`
@@ -349,6 +356,32 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
         sock.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 24\r\nConnection: close\r\n\r\n{\"error\":\"unauthorized\"}").await?;
         return Ok(());
     }
+    if (method, path) == ("POST", "/v1/guard/flows") {
+        let head_end = buf[..n].windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        let length: usize = req.lines().filter_map(|l| l.split_once(':'))
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse().ok()).unwrap_or(0);
+        let (status, body) = if length > 4 << 20 {
+            ("413 Payload Too Large", "{\"error\":\"too many flows\"}".to_string())
+        } else {
+            let mut data = buf[head_end..n].to_vec();
+            while data.len() < length {
+                let mut more = vec![0u8; (length - data.len()).min(65536)];
+                let read = tokio::time::timeout(std::time::Duration::from_secs(5), sock.read(&mut more)).await??;
+                if read == 0 { break; }
+                data.extend_from_slice(&more[..read]);
+            }
+            match router.guard().sweep_fed(&String::from_utf8_lossy(&data), std::time::Instant::now()) {
+                Ok(leaks) => {
+                    if !leaks.is_empty() { crate::live::publish("guard", "{\"bypass\":true}"); }
+                    ("200 OK", format!("{{\"leaks\":{}}}", leaks.len()))
+                }
+                Err(e) => ("400 Bad Request", format!("{{\"error\":{}}}", json_str(&e.to_string()))),
+            }
+        };
+        let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        sock.write_all(reply.as_bytes()).await?;
+        return Ok(());
+    }
     if (method, path) == ("GET", "/v1/events") {
         return events(sock, query).await;
     }
@@ -377,6 +410,10 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
             }
         }
         ("GET", "/v1/guard") => ("200 OK", router.guard().status_json(&|policy| router.guard_policy_nodes(policy))),
+        ("POST", "/v1/guard/suspects/dismiss") => match query_param(query, "key") {
+            None => ("400 Bad Request", "{\"error\":\"key is required\"}".to_string()),
+            Some(key) => { router.guard().dismiss_suspect(&key); ("200 OK", "{}".to_string()) }
+        },
         ("POST", "/v1/guard/exits") => match query_param(query, "policy") {
             None => ("400 Bad Request", "{\"error\":\"policy is required\"}".to_string()),
             Some(policy) => {

@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true)
         }
         DesktopCards.shared.install(core: core)
-        if E2ELaunch.current == nil { GuardPresetFeed.shared.start(core: core); GuardAppScan.shared.start(core: core) }
+        if E2ELaunch.current == nil { GuardPresetFeed.shared.start(core: core); GuardAppScan.shared.start(core: core); GuardFlowFeed.shared.start(core: core) }
         guard menuBar == nil else { return }
         menuBar = MenuBarStatusItem(core: core, showDashboard: {
             openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true)

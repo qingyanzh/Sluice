@@ -341,7 +341,11 @@ impl Router {
             mitm: crate::mitm::Mitm::new(&cfg.mitm)?.map(Arc::new),
             http_capture: cfg.mitm.http_capture,
             rewrites: Arc::new(cfg.rewrites.clone()),
-            guard: crate::guard::Guard::new(cfg.guard.clone()),
+            guard: {
+                let mut guard = crate::guard::Guard::new(cfg.guard.clone());
+                guard.fake_range = cfg.general.fake_ip_range.as_deref().and_then(|r| r.parse().ok());
+                guard
+            },
         };
         router.validate_guards()?;
         router.validate_subnet_paths()?;
@@ -761,8 +765,9 @@ impl Router {
             ctx.process().await;
             ctx.known_owner().map_or((None, None), |o| (o.path.clone(), Some(o.pid)))
         } else { (None, None) };
-        // An address with a name read from the connection is judged by that name too.
-        if let (Host::Ip(_), Some(name)) = (&target.host, ctx.sniffed_domain.as_deref()) {
+        // A connection is judged by the name it carries too (TLS server name, HTTP Host): an
+        // address that names a guarded service, or a domain that names another one.
+        if let Some(name) = ctx.sniffed_domain.as_deref().filter(|name| !name.eq_ignore_ascii_case(&target.host_str())) {
             if let Some(index) = self.guard.matches_process(&Target::new(name, target.port), path.as_deref(), pid) { return Some(index); }
         }
         self.guard.matches_process(target, path.as_deref(), pid)
@@ -958,7 +963,8 @@ impl Router {
         let mut closed = 0;
         for c in crate::live::active() {
             let Ok(target) = Target::parse_authority(&c.meta.target, 443) else { continue };
-            if self.guard.matches(&target, c.meta.client.path.as_deref()).is_some() && crate::live::close(c.id) { closed += 1; }
+            let guarded = c.meta.guard.is_some() || self.guard.matches_process(&target, c.meta.client.path.as_deref(), c.meta.client.pid).is_some();
+            if guarded && crate::live::close(c.id) { closed += 1; }
         }
         if closed > 0 { info!("egress guard: {why}; closed {closed} guarded connection(s) to reconnect and be checked again"); }
     }
@@ -1206,6 +1212,8 @@ impl Router {
             process: d.process,
             client: d.client,
             traffic: d.traffic,
+            guard: d.guard.map(|i| self.guard.config.defs[i].name.clone()),
+            name: ctx.sniffed_domain.clone(),
         };
         Ok(stream.map(|s| crate::stats::counted_live(s, meta)))
     }
@@ -1229,6 +1237,8 @@ impl Router {
             process: d.process.clone(),
             client: d.client.clone(),
             traffic: d.traffic.clone(),
+            guard: d.guard.map(|i| self.guard.config.defs[i].name.clone()),
+            name: ctx.sniffed_domain.clone(),
         }
     }
 
@@ -1678,6 +1688,32 @@ impl Router {
                 }
             });
         }
+        if !self.guard.is_empty() {
+            // The last net: every connected socket on this Mac, checked for ones Sluice is not
+            // carrying (`Guard::sweep`).
+            let weak = Arc::downgrade(self);
+            tokio::spawn(async move {
+                let own = std::process::id() as i32;
+                loop {
+                    tokio::time::sleep(Duration::from_secs(4)).await;
+                    let Some(router) = weak.upgrade() else { break };
+                    // First what Sluice carries: each connection checked again, independently of
+                    // the decision that let it through (`Guard::audit`).
+                    let live = crate::live::active();
+                    let direct = |name: &str| matches!(router.outbounds.get(name), Some(Outbound::Direct | Outbound::BoundDirect(_)));
+                    let violations = router.guard.audit(&live, &direct, Instant::now());
+                    if !violations.is_empty() { crate::live::publish("guard", "{\"audit\":true}"); }
+                    let Ok(flows) = tokio::task::spawn_blocking(crate::process::flows).await else { continue };
+                    // Inside the system extension's sandbox the core sees only itself; the app,
+                    // which sees this user's programs, sends their sockets instead (`/v1/guard/flows`).
+                    let blind = flows.iter().all(|f| f.pid == own);
+                    if blind && router.guard.fed_recently(Instant::now()) { continue; }
+                    let carried = crate::live::carried_ports();
+                    let leaks = router.guard.sweep(&flows, &carried, own, crate::process::sees_all_processes(), &crate::process::path_of, Instant::now());
+                    if !leaks.is_empty() { crate::live::publish("guard", "{\"bypass\":true}"); }
+                }
+            });
+        }
         if self.watches_network() {
             let weak = Arc::downgrade(self);
             tokio::spawn(async move {
@@ -1842,6 +1878,9 @@ mod guard_tests {
         assert_eq!((d.rule.as_str(), d.outbound.as_str()), ("GUARD,chatgpt", "Good"), "its own DoH or a cached answer does not escape");
         let plain = ConnInfo::new(Proto::Tcp, None, None, 443);
         assert_ne!(router.decide_with(&Target::new("104.18.32.47", 443), &plain).await.unwrap().rule, "GUARD,chatgpt");
+        // A domain whose connection names another service is that service's.
+        let d = router.decide_with(&Target::new("cdn.example.org", 443), &ctx).await.unwrap();
+        assert_eq!(d.rule, "GUARD,chatgpt", "the name inside wins over the name asked for");
     }
 
     #[tokio::test]
@@ -2023,7 +2062,7 @@ mod guard_tests {
         let (router, _) = guarded(standard);
         let open = |target: &str| crate::live::register(crate::live::ConnMeta {
             network: "TCP", target: target.into(), src: None, rule: "GUARD,chatgpt".into(), policy: "AI".into(),
-            chain: vec![], outbound: "Good".into(), process: None, client: Default::default(), traffic: Default::default(),
+            chain: vec![], outbound: "Good".into(), process: None, client: Default::default(), traffic: Default::default(), guard: target.contains("chatgpt").then(|| "chatgpt".into()), name: None,
         });
         let guarded_conn = open("reroute.chatgpt.com:443");
         let other = open("reroute-other.example:443");

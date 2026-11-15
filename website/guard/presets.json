@@ -35,6 +35,9 @@
       ],
       "app-prefixes": [
         "com.openai."
+      ],
+      "teams": [
+        "2DC432GLL2"
       ]
     },
     "claude": {
@@ -62,6 +65,9 @@
       ],
       "app-prefixes": [
         "com.anthropic."
+      ],
+      "teams": [
+        "Q6L2SF6YDW"
       ]
     },
     "gemini": {
@@ -298,6 +304,9 @@
         "2001:67c:4e8::/48",
         "2001:b28:f23c::/48",
         "2a0a:f280::/32"
+      ],
+      "teams": [
+        "C67CF9S4VU"
       ]
     }
   }

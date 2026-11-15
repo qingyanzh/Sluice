@@ -33,6 +33,10 @@ pub struct ConnMeta {
     pub process: Option<String>,
     pub client: crate::conns::Client,
     pub traffic: Arc<crate::conns::Traffic>,
+    /// The egress guard that carried it, by name (names survive a profile reload).
+    pub guard: Option<String>,
+    /// The name read from the connection itself (TLS or QUIC server name, HTTP `Host`).
+    pub name: Option<String>,
 }
 
 pub struct LiveConn {
@@ -78,7 +82,7 @@ impl LiveConn {
         }
     }
 
-    fn close(&self) {
+    pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
         for w in self.wakers.lock().unwrap().drain(..) {
             w.wake();
@@ -131,6 +135,35 @@ impl Drop for UdpLive {
         unregister(self.0.id);
         crate::stats::udp_close();
     }
+}
+
+/// Local ports of flows Sluice answers itself without a connection record (DNS it hijacks),
+/// so the whole-Mac sweep counts them as carried.
+static HELD: Mutex<Vec<(bool, u16)>> = Mutex::new(Vec::new());
+
+/// Holds a flow's local port as carried until the returned value is dropped.
+pub struct HeldPort((bool, u16));
+
+pub fn hold_port(udp: bool, port: u16) -> HeldPort {
+    HELD.lock().unwrap().push((udp, port));
+    HeldPort((udp, port))
+}
+
+impl Drop for HeldPort {
+    fn drop(&mut self) {
+        let mut held = HELD.lock().unwrap();
+        if let Some(i) = held.iter().position(|p| *p == self.0) { held.swap_remove(i); }
+    }
+}
+
+pub fn held_ports() -> Vec<(bool, u16)> { HELD.lock().unwrap().clone() }
+
+/// The local ports (TCP or UDP) of every flow Sluice carries right now.
+pub fn carried_ports() -> std::collections::HashSet<(bool, u16)> {
+    active().iter()
+        .filter_map(|c| Some((c.meta.network != "tcp", c.meta.src.as_deref()?.parse::<std::net::SocketAddr>().ok()?.port())))
+        .chain(held_ports())
+        .collect()
 }
 
 pub fn unregister(id: u64) {

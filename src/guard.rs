@@ -11,6 +11,21 @@
 //!
 //! - A guard matches a connection by the client's app (bundle identifier of the outermost
 //!   `.app` around the process) or by the target domain (the name itself or any subdomain).
+//! - `teams=` are the vendor's code-signing Team IDs: any app or tool the vendor signed is
+//!   the service's, even one no list names yet (Claude Code beside Claude). Only for vendors
+//!   whose every app is the service; a vendor that also ships a browser keeps to bundle ids.
+//! - A program none of the guards names that reaches a guarded domain is a *suspect*: its
+//!   other connections are guarded too for an hour after its last visit, and `/v1/guard`
+//!   lists it so the app can ask to add it for good. Browsers, system services and Sluice
+//!   itself are never suspects.
+//! - Two last nets check the logic above rather than trust it. Every few seconds each
+//!   connection Sluice carries is judged again by an independent matcher (`Guard::audit`): one
+//!   that should be guarded and is not, or that leaves directly or through an exit known to be
+//!   wrong, is closed at once (it reconnects through the guard) and reported as a violation.
+//! - And every connected socket on this Mac is swept (`Guard::sweep`): one
+//!   that leaves for the internet without Sluice carrying it (an app ignoring the system proxy,
+//!   a socket bound past the tunnel) is a bypass. A bypass from a guarded or suspected program,
+//!   or to a guarded address range, is a leak: logged, listed in `/v1/guard` and announced.
 //! - `companions=` are hosts the service's pages and tools also use but that other services
 //!   share (analytics, sign-in, bot checks). They are guarded only for a program that reached
 //!   one of the guard's domains within the last ten minutes, so a browser on chatgpt.com has
@@ -30,7 +45,7 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -64,6 +79,103 @@ pub struct GuardDef {
     /// Address ranges the service owns (Telegram's data centres): a connection to one is the
     /// service's even when no name and no known app tells so.
     pub ips: Vec<ipnet::IpNet>,
+    /// Code-signing Team IDs of the vendor, uppercase.
+    pub teams: Vec<String>,
+}
+
+/// How long a suspect's other connections stay guarded after its last visit to the service.
+pub const SUSPECT_WINDOW: Duration = Duration::from_secs(3600);
+/// A program becomes a suspect only by coming back: this many connections to the service,
+/// spread over `SUSPECT_SPREAD` within `SUSPECT_WATCH`. One fetch of a page (all its
+/// connections in a few seconds) stays a plain visit, guarded by its domains alone.
+pub const SUSPECT_CONTACTS: u32 = 3;
+pub const SUSPECT_SPREAD: Duration = Duration::from_secs(30);
+pub const SUSPECT_WATCH: Duration = Duration::from_secs(600);
+
+/// A program that reached a guarded domain without being one of the guard's apps.
+#[derive(Clone, Debug)]
+pub struct Suspect {
+    pub index: usize,
+    pub process: String,
+    pub path: String,
+    pub bundle: Option<String>,
+    pub team: Option<String>,
+    pub script: Option<String>,
+    pub since_ms: u64,
+    pub last: Instant,
+}
+
+impl Suspect {
+    /// What `apps=` would name it by: its bundle, the script it runs, else its executable.
+    pub fn app_id(&self) -> String {
+        self.bundle.clone().or_else(|| self.script.clone()).unwrap_or_else(|| format!("exe:{}", self.process.to_ascii_lowercase()))
+    }
+}
+
+/// How long a socket must stay unaccounted for before it counts as a bypass: a connection
+/// Sluice is carrying shows up in its own list a moment after the socket opens.
+pub const BYPASS_GRACE: Duration = Duration::from_secs(8);
+
+/// A socket that reached the internet without Sluice.
+#[derive(Clone, Debug)]
+pub struct Bypass {
+    /// The guard it leaks for; None for a program no guard is about.
+    pub index: Option<usize>,
+    pub process: String,
+    pub path: Option<String>,
+    pub pid: i32,
+    pub remote: SocketAddr,
+    pub udp: bool,
+    pub first_ms: u64,
+    pub last_ms: u64,
+    pub count: u64,
+}
+
+/// A connection the audit found not following the guard, and closed.
+#[derive(Clone, Debug)]
+pub struct Violation {
+    pub index: usize,
+    /// `unguarded` (should be guarded, was not), `direct` (guarded, leaving directly), `exit`
+    /// (guarded, through an exit known to be wrong).
+    pub kind: &'static str,
+    /// Why it should be guarded: `domain`, `address`, `app`, `suspect`, `companion`, `guard`.
+    pub why: &'static str,
+    pub target: String,
+    pub process: Option<String>,
+    pub path: Option<String>,
+    pub outbound: String,
+    pub time_ms: u64,
+}
+
+/// The sweep's findings.
+#[derive(Default)]
+struct Monitor {
+    /// Connections Sluice carries, checked by the audit (all checks, and at the last one).
+    audited: u64,
+    carried: usize,
+    violations: Vec<Violation>,
+    violation_total: u64,
+    sweeps: u64,
+    sees_all: bool,
+    /// Programs with sockets the last sweep could see (1 or 0: it sees none but its own).
+    processes: usize,
+    /// First sighting of each unaccounted socket.
+    pending: HashMap<crate::process::Flow, Instant>,
+    /// Sockets already counted, so each is counted once.
+    counted: std::collections::HashSet<crate::process::Flow>,
+    /// Leaks for a guard, newest last.
+    leaks: Vec<Bypass>,
+    /// Other bypassing programs, by path.
+    others: HashMap<String, Bypass>,
+}
+
+/// Who made a connection, as far as it can be told.
+#[derive(Clone, Debug, Default)]
+struct Identity {
+    bundle: Option<String>,
+    team: Option<String>,
+    script: Option<String>,
+    exe: String,
 }
 
 /// How long after reaching a guarded domain a program's companion hosts stay guarded.
@@ -145,7 +257,7 @@ impl GuardConfig {
                 bail!("guard {name:?}: duplicate {}", k.trim());
             }
         }
-        let supported = ["apps", "domains", "policy", "expect-ip", "probe", "udp", "ports", "mode", "nodes", "companions", "ips"];
+        let supported = ["apps", "domains", "policy", "expect-ip", "probe", "udp", "ports", "mode", "nodes", "companions", "ips", "teams"];
         let mut unknown: Vec<&str> = params.keys().map(String::as_str).filter(|k| !supported.contains(k)).collect();
         unknown.sort_unstable();
         if !unknown.is_empty() { bail!("guard {name:?}: unsupported parameter(s): {}", unknown.join(", ")); }
@@ -157,7 +269,9 @@ impl GuardConfig {
             s.parse::<ipnet::IpNet>().or_else(|_| s.parse::<IpAddr>().map(ipnet::IpNet::from)).map_err(|_| anyhow!("guard {name:?}: bad ips {s:?}"))
         }).collect::<Result<Vec<_>>>()).transpose()?.unwrap_or_default();
         if let Some(net) = ips.iter().find(|n| n.prefix_len() < 8) { bail!("guard {name:?}: ips {net} is too wide"); }
-        if apps.is_empty() && domains.is_empty() && ips.is_empty() { bail!("guard {name:?} needs apps=, domains= or ips="); }
+        let teams: Vec<String> = params.get("teams").map(|v| v.split(',').map(|t| t.trim().to_ascii_uppercase()).filter(|t| !t.is_empty()).collect()).unwrap_or_default();
+        if let Some(bad) = teams.iter().find(|t| t.len() != 10 || !t.bytes().all(|b| b.is_ascii_alphanumeric())) { bail!("guard {name:?}: bad team {bad:?}"); }
+        if apps.is_empty() && domains.is_empty() && ips.is_empty() && teams.is_empty() { bail!("guard {name:?} needs apps=, domains=, ips= or teams="); }
         let companions: Vec<String> = params.get("companions").map(|v| items(v)).unwrap_or_default()
             .into_iter().map(|d| d.trim_start_matches("*.").trim_start_matches('.').to_string()).collect();
         if let Some(bad) = companions.iter().find(|d| d.is_empty() || d.contains(['/', ':', ' ', '*'])) { bail!("guard {name:?}: bad companion {bad:?}"); }
@@ -187,7 +301,7 @@ impl GuardConfig {
             .map(|p| p.parse::<u16>().ok().filter(|p| *p > 0).ok_or_else(|| anyhow!("guard {name:?}: bad port {p:?}"))).collect::<Result<Vec<_>>>())
             .transpose()?.unwrap_or_default();
         if !ports.is_empty() && apps.is_empty() { bail!("guard {name:?}: ports= limits apps= and needs it"); }
-        self.defs.push(GuardDef { name: name.to_string(), apps, domains, policy, expect, probe, udp, ports, route, nodes, companions, ips });
+        self.defs.push(GuardDef { name: name.to_string(), apps, domains, policy, expect, probe, udp, ports, route, nodes, companions, ips, teams });
         Ok(())
     }
 }
@@ -295,6 +409,19 @@ pub struct Guard {
     bundles: Mutex<HashMap<String, Option<String>>>,
     /// (program path, guard index) -> when that program last reached the guard's domains.
     visits: Mutex<HashMap<(String, usize), Instant>>,
+    /// Code-signing Team ID per signed path (an app bundle or a tool).
+    teams: Mutex<HashMap<String, Option<String>>>,
+    /// Programs that reached a guarded domain without being named, by `Suspect::app_id`.
+    suspects: Mutex<HashMap<String, Suspect>>,
+    /// Suspects the person said are not the service's.
+    dismissed: Mutex<std::collections::HashSet<String>>,
+    /// Programs seen reaching a guard's domains, not suspects yet: first contact, how many.
+    contacts: Mutex<HashMap<String, (Instant, u32)>>,
+    /// When the app last sent the sockets it can see (the core cannot see them itself).
+    fed: Mutex<Option<Instant>>,
+    monitor: Mutex<Monitor>,
+    /// The fake-IP range: a socket to it is Sluice's by construction.
+    pub fake_range: Option<ipnet::IpNet>,
     blocked: Vec<std::sync::atomic::AtomicU64>,
     /// Nodes guarded traffic went through lately, kept checked in the background.
     used: Mutex<HashMap<NodeKey, Instant>>,
@@ -309,7 +436,7 @@ impl Guard {
         let blocked = config.defs.iter().map(|_| Default::default()).collect();
         let recent = Mutex::new(config_len_queues(&config));
         Guard { config, exits: Default::default(), locks: Default::default(), real: Default::default(),
-                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), blocked, used: Default::default(),
+                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), fed: Default::default(), monitor: Default::default(), fake_range: None, blocked, used: Default::default(),
                 recent, probe: None }
     }
 
@@ -323,7 +450,7 @@ impl Guard {
     }
 
     /// Whether matching needs to know which program made the connection.
-    pub fn uses_apps(&self) -> bool { self.config.defs.iter().any(|d| !d.apps.is_empty() || !d.companions.is_empty()) }
+    pub fn uses_apps(&self) -> bool { !self.config.defs.is_empty() }
 
     /// Whether a name is one of the guarded domains (or below one).
     pub fn domain_guard(&self, name: &str) -> Option<usize> {
@@ -333,32 +460,47 @@ impl Guard {
 
     /// The guard for a connection to `target` from a process at `path`, if any.
     pub fn matches(&self, target: &Target, path: Option<&str>) -> Option<usize> {
-        self.matches_at(target, path, Instant::now())
+        self.matches_full(target, path, None, Instant::now())
     }
 
     /// Like `matches`, also knowing the process: a script run by an interpreter (node, python…)
     /// matches `apps=` entries naming it (`npm:@google/gemini-cli`, `script:name`), since the
     /// interpreter alone says nothing about which tool it is.
     pub fn matches_process(&self, target: &Target, path: Option<&str>, pid: Option<i32>) -> Option<usize> {
-        if let Some(index) = self.matches(target, path) { return Some(index); }
-        let (path, pid) = (path?, pid?);
-        let script = script_identity(path, pid)?;
-        self.config.defs.iter().position(|d| d.apps.contains(&script) && (d.ports.is_empty() || d.ports.contains(&target.port)))
+        self.matches_full(target, path, pid, Instant::now())
     }
 
+    #[cfg(test)]
     pub(crate) fn matches_at(&self, target: &Target, path: Option<&str>, now: Instant) -> Option<usize> {
+        self.matches_full(target, path, None, now)
+    }
+
+    fn matches_full(&self, target: &Target, path: Option<&str>, pid: Option<i32>, now: Instant) -> Option<usize> {
+        let identity = path.map(|p| self.identity(p, pid));
         if let Host::Domain(name) = &target.host {
             if let Some(index) = self.domain_guard(name) {
-                if let Some(path) = path { self.visited(path, index, now); }
+                if let (Some(path), Some(identity)) = (path, &identity) {
+                    self.visited(path, index, now);
+                    if self.suspect(path, identity, index, now) {
+                        // What it opened before it showed itself and still runs at the real
+                        // address: closed, so it reconnects through the guard.
+                        let closed = close_direct_of(path);
+                        if closed > 0 { log::warn!("egress guard: closed {closed} direct connection(s) of {path}"); }
+                    }
+                }
                 return Some(index);
             }
         }
         if let Host::Ip(ip) = &target.host {
             if let Some(index) = self.config.defs.iter().position(|d| d.ips.iter().any(|net| net.contains(ip))) { return Some(index); }
         }
-        if let Some(bundle) = path.and_then(|p| self.bundle_of(p)) {
-            let app = self.config.defs.iter().position(|d| d.apps.contains(&bundle) && (d.ports.is_empty() || d.ports.contains(&target.port)));
-            if app.is_some() { return app; }
+        if let Some(identity) = &identity {
+            if let Some(index) = self.app_match(identity, Some(target.port)) { return Some(index); }
+            // A program caught using the service without being named: all of it, for a while.
+            let key = identity_key(identity, path.unwrap_or_default());
+            if let Some(suspect) = self.suspects.lock().unwrap().get(&key) {
+                if now.saturating_duration_since(suspect.last) < SUSPECT_WINDOW { return Some(suspect.index); }
+            }
         }
         // A shared host is guarded only for the program that was just using the service.
         let (Host::Domain(name), Some(path)) = (&target.host, path) else { return None };
@@ -368,6 +510,273 @@ impl Guard {
             d.companions.iter().any(|s| name == *s || name.ends_with(&format!(".{s}")))
                 && visits.get(&(path.to_string(), index)).is_some_and(|at| now.saturating_duration_since(*at) < COMPANION_WINDOW)
         })
+    }
+
+    /// The guard naming this program: by bundle, script, executable or signing team.
+    fn app_match(&self, id: &Identity, port: Option<u16>) -> Option<usize> {
+        let exe = format!("exe:{}", id.exe);
+        self.config.defs.iter().position(|d| {
+            (d.ports.is_empty() || port.is_none_or(|port| d.ports.contains(&port)))
+                && (id.bundle.as_ref().is_some_and(|b| d.apps.contains(b))
+                    || id.script.as_ref().is_some_and(|s| d.apps.contains(s))
+                    || d.apps.contains(&exe)
+                    || id.team.as_ref().is_some_and(|t| d.teams.contains(t)))
+        })
+    }
+
+    fn identity(&self, path: &str, pid: Option<i32>) -> Identity {
+        let exe = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+        let bundle = self.bundle_of(path);
+        let script = pid.and_then(|pid| script_identity(path, pid));
+        // Reading a signature costs a little: only when a guard names teams.
+        let team = if self.config.defs.iter().any(|d| !d.teams.is_empty()) { self.team_of(path) } else { None };
+        Identity { bundle, team, script, exe }
+    }
+
+    fn team_of(&self, path: &str) -> Option<String> {
+        let signed = signed_path(path);
+        if let Some(cached) = self.teams.lock().unwrap().get(&signed) { return cached.clone(); }
+        let found = team_identifier(&signed);
+        let mut teams = self.teams.lock().unwrap();
+        if teams.len() > 512 { teams.clear(); }
+        teams.insert(signed, found.clone());
+        found
+    }
+
+    /// Notes a program that reached guard `index`'s domains without any guard naming it.
+    /// Notes a program that reached guard `index`'s domains without any guard naming it; true
+    /// when it starts being guarded (new, or back after its window lapsed).
+    ///
+    /// Kept to the programs that can be the service's yet carry no name a guard could know:
+    /// unsigned or ad-hoc signed programs, and scripts run by an interpreter. A program signed
+    /// with a developer Team ID other than the guard's is a third party's product that uses the
+    /// service (an editor, a launcher), not the service's own; its connections to the service
+    /// are guarded by their domains already.
+    fn suspect(&self, path: &str, id: &Identity, index: usize, now: Instant) -> bool {
+        if self.app_match(id, None).is_some() || never_suspect(path, id) { return false; }
+        let key = identity_key(id, path);
+        if self.dismissed.lock().unwrap().contains(&key) { return false; }
+        if let Some(known) = self.suspects.lock().unwrap().get_mut(&key) {
+            let lapsed = now.saturating_duration_since(known.last) >= SUSPECT_WINDOW;
+            known.last = now; known.index = index;
+            return lapsed;
+        }
+        let team = id.team.clone().or_else(|| self.team_of(path));
+        if id.script.is_none() && team.is_some() { return false; }
+        {
+            let mut contacts = self.contacts.lock().unwrap();
+            if contacts.len() > 512 { contacts.retain(|_, (first, _)| now.saturating_duration_since(*first) < SUSPECT_WATCH); }
+            let entry = contacts.entry(key.clone()).or_insert((now, 0));
+            if now.saturating_duration_since(entry.0) >= SUSPECT_WATCH { *entry = (now, 0); }
+            entry.1 += 1;
+            if entry.1 < SUSPECT_CONTACTS || now.saturating_duration_since(entry.0) < SUSPECT_SPREAD { return false; }
+            contacts.remove(&key);
+        }
+        log::warn!("egress guard: {} ({}) reached guard {} without being one of its apps; guarding it until it is confirmed",
+                   id.exe, path, self.config.defs[index].name);
+        let mut suspects = self.suspects.lock().unwrap();
+        if suspects.len() >= 64 { suspects.retain(|_, s| now.saturating_duration_since(s.last) < SUSPECT_WINDOW); }
+        suspects.insert(key, Suspect {
+            index, process: path.rsplit('/').next().unwrap_or(path).to_string(), path: path.to_string(),
+            bundle: id.bundle.clone(), team, script: id.script.clone(),
+            since_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64), last: now,
+        });
+        true
+    }
+
+    /// Judges every carried connection again, apart from the decision that let it through, and
+    /// closes the ones that do not follow the guard. Returns what it closed.
+    pub fn audit(&self, conns: &[Arc<crate::live::LiveConn>], direct: &dyn Fn(&str) -> bool, now: Instant) -> Vec<Violation> {
+        let mut found = Vec::new();
+        let mut checked = 0;
+        for conn in conns {
+            let m = &conn.meta;
+            if conn.is_closed() || m.client.internal || m.outbound == "REJECT" { continue; }
+            checked += 1;
+            let carried = m.guard.as_deref().and_then(|name| self.config.defs.iter().position(|d| d.name == name));
+            let expected = self.expected_guard(m, now);
+            let Some(index) = carried.or(expected.map(|(i, _)| i)) else { continue };
+            let bad_exit = |i: usize| self.exit(i, &m.outbound).is_some_and(|e| matches!(e.state, State::Mismatch | State::Unstable | State::Leak));
+            let kind = if carried.is_none() { "unguarded" }
+                else if direct(&m.outbound) { "direct" }
+                else if bad_exit(index) || expected.is_some_and(|(i, _)| i != index && bad_exit(i)) { "exit" }
+                else { continue };
+            conn.close();
+            let why = expected.map_or("guard", |(_, why)| why);
+            log::warn!("egress guard {} audit: closed {} via {} from {}: {kind} ({why})", self.config.defs[index].name, m.target, m.outbound,
+                       m.client.path.as_deref().or(m.process.as_deref()).unwrap_or("unknown"));
+            found.push(Violation { index, kind, why, target: m.target.clone(), process: m.process.clone(), path: m.client.path.clone(),
+                                   outbound: m.outbound.clone(), time_ms: crate::live::now_ms() });
+        }
+        let mut monitor = self.monitor.lock().unwrap();
+        monitor.audited += checked;
+        monitor.carried = checked as usize;
+        monitor.violation_total += found.len() as u64;
+        monitor.violations.extend(found.iter().cloned());
+        let excess = monitor.violations.len().saturating_sub(40);
+        monitor.violations.drain(..excess);
+        found
+    }
+
+    /// The guard a carried connection belongs to, worked out on its own: the same facts as the
+    /// routing decision (names, addresses, the program) but not the same code, so a mistake in
+    /// one shows up in the other.
+    fn expected_guard(&self, m: &crate::live::ConnMeta, now: Instant) -> Option<(usize, &'static str)> {
+        let (host, port) = split_target(&m.target);
+        let names: Vec<String> = [Some(host.clone()), m.name.clone()].into_iter().flatten()
+            .map(|n| n.trim_end_matches('.').to_ascii_lowercase()).filter(|n| n.parse::<IpAddr>().is_err()).collect();
+        let under = |name: &str, suffix: &str| { let s = suffix.trim_start_matches('.').to_ascii_lowercase(); name == s || name.ends_with(&format!(".{s}")) };
+        for (i, d) in self.config.defs.iter().enumerate() {
+            if names.iter().any(|n| d.domains.iter().any(|s| under(n, s))) { return Some((i, "domain")); }
+        }
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            if let Some(i) = self.config.defs.iter().position(|d| d.ips.iter().any(|net| net.contains(&ip))) { return Some((i, "address")); }
+        }
+        let path = m.client.path.as_deref()?;
+        let exe = format!("exe:{}", path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase());
+        let bundle = self.bundle_of(path);
+        let script = m.client.pid.and_then(|pid| script_identity(path, pid));
+        let team = if self.config.defs.iter().any(|d| !d.teams.is_empty()) { self.team_of(path) } else { None };
+        for (i, d) in self.config.defs.iter().enumerate() {
+            if !d.ports.is_empty() && !d.ports.contains(&port) { continue; }
+            let named = d.apps.iter().any(|a| Some(a) == bundle.as_ref() || Some(a) == script.as_ref() || *a == exe)
+                || team.as_ref().is_some_and(|t| d.teams.contains(t));
+            if named { return Some((i, "app")); }
+        }
+        let key = bundle.clone().or_else(|| script.clone()).unwrap_or_else(|| path.to_string());
+        if let Some(s) = self.suspects.lock().unwrap().get(&key) {
+            if now.saturating_duration_since(s.last) < SUSPECT_WINDOW { return Some((s.index, "suspect")); }
+        }
+        let visits = self.visits.lock().unwrap();
+        for (i, d) in self.config.defs.iter().enumerate() {
+            let recent = visits.get(&(path.to_string(), i)).is_some_and(|at| now.saturating_duration_since(*at) < COMPANION_WINDOW);
+            if recent && names.iter().any(|n| d.companions.iter().any(|s| under(n, s))) { return Some((i, "companion")); }
+        }
+        None
+    }
+
+    /// One sweep of every connected socket on this Mac. `carried` holds the local ports
+    /// (TCP or UDP) of the connections Sluice carries; `paths` names a process.
+    pub fn sweep(&self, flows: &[crate::process::Flow], carried: &std::collections::HashSet<(bool, u16)>, own_pid: i32,
+                 sees_all: bool, paths: &dyn Fn(i32) -> Option<String>, now: Instant) -> Vec<Bypass> {
+        let mut monitor = self.monitor.lock().unwrap();
+        monitor.sweeps += 1;
+        monitor.sees_all = sees_all;
+        monitor.processes = flows.iter().map(|f| f.pid).collect::<std::collections::HashSet<_>>().len();
+        let live: std::collections::HashSet<_> = flows.iter().copied().collect();
+        monitor.pending.retain(|f, _| live.contains(f));
+        monitor.counted.retain(|f| live.contains(f));
+        let now_ms = crate::live::now_ms();
+        let mut found = Vec::new();
+        for flow in flows {
+            if flow.pid == own_pid || !leaves_for_internet(flow.remote.ip(), self.fake_range) || carried.contains(&(flow.udp, flow.local.port())) {
+                monitor.pending.remove(flow);
+                continue;
+            }
+            let first = *monitor.pending.entry(*flow).or_insert(now);
+            if now.saturating_duration_since(first) < BYPASS_GRACE || monitor.counted.contains(flow) { continue; }
+            monitor.counted.insert(*flow);
+            let path = paths(flow.pid);
+            // Sluice's own app and helpers reach the internet for themselves.
+            if path.as_deref().is_some_and(|p| p.contains("/Sluice.app/") || p.contains("/SluiceHelper")) { continue; }
+            let process = path.as_deref().map_or_else(|| format!("pid {}", flow.pid), |p| p.rsplit('/').next().unwrap_or(p).to_string());
+            let index = self.leak_guard(flow, path.as_deref(), now);
+            let bypass = Bypass { index, process, path: path.clone(), pid: flow.pid, remote: flow.remote, udp: flow.udp, first_ms: now_ms, last_ms: now_ms, count: 1 };
+            match index {
+                Some(index) => {
+                    log::warn!("egress guard {}: {} (pid {}) reached {} {} without passing through Sluice",
+                               self.config.defs[index].name, bypass.process, flow.pid, if flow.udp { "udp" } else { "tcp" }, flow.remote);
+                    if let Some(known) = monitor.leaks.iter_mut().find(|b| b.index == Some(index) && b.path == path && b.remote.ip() == flow.remote.ip()) {
+                        known.last_ms = now_ms; known.count += 1;
+                    } else {
+                        monitor.leaks.push(bypass.clone());
+                        if monitor.leaks.len() > 40 { monitor.leaks.remove(0); }
+                    }
+                    found.push(bypass);
+                }
+                None => {
+                    let key = path.clone().unwrap_or_else(|| bypass.process.clone());
+                    let entry = monitor.others.entry(key).or_insert(bypass);
+                    entry.last_ms = now_ms; entry.remote = flow.remote;
+                    if entry.first_ms != now_ms { entry.count += 1; }
+                    if monitor.others.len() > 200 {
+                        if let Some(oldest) = monitor.others.iter().min_by_key(|(_, b)| b.last_ms).map(|(k, _)| k.clone()) { monitor.others.remove(&oldest); }
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// The sockets the app sees, swept like the core's own (`POST /v1/guard/flows`): `{"flows":
+    /// [{"udp":false,"local":"ip:port","remote":"ip:port","pid":1,"path":"/…"}]}`.
+    pub fn sweep_fed(&self, body: &str, now: Instant) -> anyhow::Result<Vec<Bypass>> {
+        #[derive(serde::Deserialize)]
+        struct Fed { udp: bool, local: SocketAddr, remote: SocketAddr, pid: i32, path: Option<String> }
+        #[derive(serde::Deserialize)]
+        struct Body { flows: Vec<Fed> }
+        let body: Body = serde_json::from_str(body)?;
+        let paths: HashMap<i32, String> = body.flows.iter().filter_map(|f| Some((f.pid, f.path.clone()?))).collect();
+        let flows: Vec<crate::process::Flow> = body.flows.iter()
+            .map(|f| {
+                // `::ffff:a.b.c.d` is an IPv4 peer, judged as one (the core's own sweep does the same).
+                let plain = |a: SocketAddr| match a.ip() {
+                    IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(a, |v4| SocketAddr::new(IpAddr::V4(v4), a.port())),
+                    _ => a,
+                };
+                crate::process::Flow { udp: f.udp, local: plain(f.local), remote: plain(f.remote), pid: f.pid }
+            }).collect();
+        *self.fed.lock().unwrap() = Some(now);
+        Ok(self.sweep(&flows, &crate::live::carried_ports(), std::process::id() as i32, false, &|pid| paths.get(&pid).cloned(), now))
+    }
+
+    /// The app sent its sockets within the last few sweeps.
+    pub fn fed_recently(&self, now: Instant) -> bool {
+        self.fed.lock().unwrap().is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(15))
+    }
+
+    /// The guard a bypassing socket leaks for: its address is a guard's, or its program is
+    /// one a guard names or suspects.
+    fn leak_guard(&self, flow: &crate::process::Flow, path: Option<&str>, now: Instant) -> Option<usize> {
+        let ip = flow.remote.ip();
+        if let Some(index) = self.config.defs.iter().position(|d| d.ips.iter().any(|net| net.contains(&ip))) { return Some(index); }
+        let path = path?;
+        let id = self.identity(path, Some(flow.pid));
+        if let Some(index) = self.app_match(&id, Some(flow.remote.port())) { return Some(index); }
+        let suspects = self.suspects.lock().unwrap();
+        suspects.get(&identity_key(&id, path)).filter(|s| now.saturating_duration_since(s.last) < SUSPECT_WINDOW).map(|s| s.index)
+    }
+
+    fn monitor_json(&self) -> String {
+        use crate::live::json_str;
+        let monitor = self.monitor.lock().unwrap();
+        let item = |b: &Bypass| format!(
+            "{{\"guard\":{},\"process\":{},\"path\":{},\"pid\":{},\"remote\":{},\"network\":\"{}\",\"first_ms\":{},\"last_ms\":{},\"count\":{}}}",
+            b.index.map_or("null".into(), |i| json_str(&self.config.defs[i].name)), json_str(&b.process),
+            b.path.as_deref().map_or("null".into(), json_str), b.pid, json_str(&b.remote.to_string()),
+            if b.udp { "udp" } else { "tcp" }, b.first_ms, b.last_ms, b.count);
+        let mut others: Vec<&Bypass> = monitor.others.values().collect();
+        others.sort_by_key(|b| std::cmp::Reverse(b.last_ms));
+        let violations: Vec<String> = monitor.violations.iter().map(|v| format!(
+            "{{\"guard\":{},\"kind\":\"{}\",\"why\":\"{}\",\"target\":{},\"process\":{},\"path\":{},\"outbound\":{},\"time_ms\":{}}}",
+            json_str(&self.config.defs[v.index].name), v.kind, v.why, json_str(&v.target), v.process.as_deref().map_or("null".into(), json_str),
+            v.path.as_deref().map_or("null".into(), json_str), json_str(&v.outbound), v.time_ms)).collect();
+        format!("{{\"audited\":{},\"carried\":{},\"violation_total\":{},\"violations\":[{}],\"sweeps\":{},\"sees_all\":{},\"processes\":{},\"fed\":{},\"leaks\":[{}],\"others\":[{}]}}",
+                monitor.audited, monitor.carried, monitor.violation_total, violations.join(","), monitor.sweeps, monitor.sees_all, monitor.processes,
+                self.fed_recently(Instant::now()),
+                monitor.leaks.iter().map(item).collect::<Vec<_>>().join(","), others.iter().take(30).map(|b| item(b)).collect::<Vec<_>>().join(","))
+    }
+
+    /// Stops treating a program as the service's (the person said it is not).
+    pub fn dismiss_suspect(&self, key: &str) -> bool {
+        self.dismissed.lock().unwrap().insert(key.to_string());
+        self.suspects.lock().unwrap().remove(key).is_some()
+    }
+
+    pub fn suspects(&self) -> Vec<(String, Suspect)> {
+        let mut out: Vec<_> = self.suspects.lock().unwrap().iter().map(|(k, s)| (k.clone(), s.clone())).collect();
+        out.sort_by_key(|(_, s)| s.since_ms);
+        out
     }
 
     fn visited(&self, path: &str, index: usize, now: Instant) {
@@ -388,6 +797,12 @@ impl Guard {
 
     pub fn exit(&self, index: usize, node: &str) -> Option<Exit> {
         self.exits.lock().unwrap().get(&(index, node.to_string())).cloned()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_exit_for_test(&self, index: usize, node: &str, state: State) {
+        self.exits.lock().unwrap().insert((index, node.to_string()),
+            Exit { state, ips: Vec::new(), error: None, checked: Instant::now(), checked_ms: crate::live::now_ms() });
     }
 
     /// Verified and still within the recheck interval.
@@ -466,6 +881,35 @@ impl Guard {
             if unchanged(node) { exits.insert((new_index, node.clone()), exit.clone()); }
         }
         *self.real.lock().unwrap() = old.real.lock().unwrap().clone();
+        drop(exits);
+        drop(old_exits);
+        // What was learned about programs carries over too, by guard name: suspects, dismissals,
+        // recent visits (companions), signatures, and the sweep's findings.
+        let by_name = |index: usize| old.config.defs.get(index).and_then(|d| self.config.defs.iter().position(|n| n.name == d.name));
+        let mut suspects = self.suspects.lock().unwrap();
+        for (key, suspect) in old.suspects.lock().unwrap().iter() {
+            if let Some(index) = by_name(suspect.index) { suspects.insert(key.clone(), Suspect { index, ..suspect.clone() }); }
+        }
+        self.dismissed.lock().unwrap().extend(old.dismissed.lock().unwrap().iter().cloned());
+        self.contacts.lock().unwrap().extend(old.contacts.lock().unwrap().iter().map(|(k, v)| (k.clone(), *v)));
+        let mut visits = self.visits.lock().unwrap();
+        for ((path, index), at) in old.visits.lock().unwrap().iter() {
+            if let Some(index) = by_name(*index) { visits.insert((path.clone(), index), *at); }
+        }
+        self.teams.lock().unwrap().extend(old.teams.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())));
+        let old_monitor = old.monitor.lock().unwrap();
+        let mut monitor = self.monitor.lock().unwrap();
+        monitor.audited = old_monitor.audited;
+        monitor.violation_total = old_monitor.violation_total;
+        monitor.sweeps = old_monitor.sweeps;
+        monitor.counted = old_monitor.counted.clone();
+        monitor.pending = old_monitor.pending.clone();
+        monitor.others = old_monitor.others.clone();
+        monitor.violations = old_monitor.violations.iter().filter_map(|v| Some(Violation { index: by_name(v.index)?, ..v.clone() })).collect();
+        monitor.leaks = old_monitor.leaks.iter().filter_map(|b| match b.index {
+            Some(index) => Some(Bypass { index: Some(by_name(index)?), ..b.clone() }),
+            None => Some(b.clone()),
+        }).collect();
     }
 
     fn lock_for(&self, index: usize, node: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -491,10 +935,13 @@ impl Guard {
 
     /// Closes open connections that this guard sent through `node`.
     fn close_guarded(&self, index: usize, node: &str) {
-        let rule = rule_name(&self.config.defs[index].name);
+        let name = &self.config.defs[index].name;
+        let rule = rule_name(name);
         let mut closed = 0;
         for c in crate::live::active() {
-            if c.meta.rule == rule && c.meta.outbound == node && crate::live::close(c.id) { closed += 1; }
+            // Watch mode keeps the rule that chose the path, so the guard is told by its own field.
+            let ours = c.meta.guard.as_deref() == Some(name.as_str()) || c.meta.rule == rule;
+            if ours && c.meta.outbound == node && crate::live::close(c.id) { closed += 1; }
         }
         if closed > 0 { log::warn!("egress guard {}: closed {closed} connection(s) through {node}", self.config.defs[index].name); }
     }
@@ -605,9 +1052,15 @@ impl Guard {
                 self.blocked[index].load(std::sync::atomic::Ordering::Relaxed),
                 node_items.join(","))
         }).collect();
-        format!("{{\"strict\":{},\"recheck\":{},\"local_dns\":{},\"block_encrypted_dns\":{},\"kill_switch\":{},\"real\":[{}],\"guards\":[{}]}}",
+        let now = Instant::now();
+        let suspects: Vec<String> = self.suspects().into_iter().filter(|(_, s)| now.saturating_duration_since(s.last) < SUSPECT_WINDOW).map(|(key, s)| format!(
+            "{{\"key\":{},\"guard\":{},\"app\":{},\"process\":{},\"path\":{},\"bundle\":{},\"team\":{},\"script\":{},\"since_ms\":{}}}",
+            json_str(&key), json_str(&self.config.defs[s.index].name), json_str(&s.app_id()), json_str(&s.process), json_str(&s.path),
+            s.bundle.as_deref().map_or("null".into(), json_str), s.team.as_deref().map_or("null".into(), json_str),
+            s.script.as_deref().map_or("null".into(), json_str), s.since_ms)).collect();
+        format!("{{\"strict\":{},\"recheck\":{},\"local_dns\":{},\"block_encrypted_dns\":{},\"kill_switch\":{},\"real\":[{}],\"guards\":[{}],\"suspects\":[{}],\"monitor\":{}}}",
             self.config.strict, self.config.recheck.as_secs(), self.config.local_dns, self.config.block_encrypted_dns, self.config.kill_switch,
-            self.known_real().iter().map(|ip| json_str(&ip.to_string())).collect::<Vec<_>>().join(","), guards.join(","))
+            self.known_real().iter().map(|ip| json_str(&ip.to_string())).collect::<Vec<_>>().join(","), guards.join(","), suspects.join(","), self.monitor_json())
     }
 }
 
@@ -671,13 +1124,136 @@ pub fn cached_bundle_identifier(path: &str) -> Option<String> {
     found
 }
 
+/// The suspect key of a program: its bundle, the script it runs, else its path.
+fn identity_key(id: &Identity, path: &str) -> String {
+    id.bundle.clone().or_else(|| id.script.clone()).unwrap_or_else(|| path.to_string())
+}
+
+/// Programs that reach many services by design, and the system: never taken for one service's
+/// app (a browser on chatgpt.com is guarded by domain and companion hosts instead).
+fn never_suspect(path: &str, id: &Identity) -> bool {
+    const BROWSERS: &[&str] = &[
+        "com.apple.safari", "com.apple.webkit.networking", "com.google.chrome", "com.google.chrome.canary", "com.google.chrome.beta",
+        "org.chromium.chromium", "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly",
+        "com.microsoft.edgemac", "com.microsoft.edgemac.beta", "com.brave.browser", "company.thebrowser.browser",
+        "company.thebrowser.dia", "com.operasoftware.opera", "com.vivaldi.vivaldi", "org.torproject.torbrowser",
+        "app.zen-browser.zen", "com.kagi.kagimacos", "com.duckduckgo.macos.browser", "net.imput.helium", "ru.yandex.desktop.yandex-browser",
+    ];
+    if id.bundle.as_ref().is_some_and(|b| BROWSERS.contains(&b.as_str()) || b.starts_with("dev.sluice.") || b.starts_with("com.apple.")) { return true; }
+    // Tools a person points at anything; a script they run is judged by the script.
+    let tool = interpreter_name(&id.exe);
+    if id.script.is_none() && (["curl", "wget", "ssh", "git", "nc"].contains(&tool.as_str()) || INTERPRETERS.contains(&tool.as_str())) { return true; }
+    ["/System/", "/usr/", "/sbin/", "/bin/", "/Library/Apple/"].iter().any(|p| path.starts_with(p)) && id.script.is_none()
+}
+
+/// Closes the open connections of the program at `path` that leave from the real address
+/// (`DIRECT`); proxied ones keep going, they never showed this Mac's address.
+fn close_direct_of(path: &str) -> usize {
+    let mut closed = 0;
+    for conn in crate::live::active() {
+        let m = &conn.meta;
+        if !m.client.internal && m.client.path.as_deref() == Some(path) && m.outbound == "DIRECT" && !conn.is_closed() {
+            conn.close();
+            closed += 1;
+        }
+    }
+    closed
+}
+
+/// `host:port` (or `[v6]:port`) split; the port is 0 when there is none.
+fn split_target(target: &str) -> (String, u16) {
+    if let Some(rest) = target.strip_prefix('[') {
+        if let Some((host, tail)) = rest.split_once(']') { return (host.to_string(), tail.trim_start_matches(':').parse().unwrap_or(0)); }
+    }
+    match target.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') => (host.to_string(), port.parse().unwrap_or(0)),
+        _ => (target.to_string(), 0),
+    }
+}
+
+/// Whether a socket's peer is out on the internet: not this Mac, the local network, a
+/// multicast group, or Sluice's own fake addresses.
+fn leaves_for_internet(ip: IpAddr, fake: Option<ipnet::IpNet>) -> bool {
+    if fake.is_some_and(|net| net.contains(&ip)) || "198.18.0.0/15".parse::<ipnet::IpNet>().is_ok_and(|n| n.contains(&ip)) { return false; }
+    match ip {
+        IpAddr::V4(v4) => !(v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_multicast() || v4.is_broadcast()
+            || v4.is_unspecified() || v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64),
+        IpAddr::V6(v6) => !(v6.is_loopback() || v6.is_multicast() || v6.is_unspecified()
+            || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80),
+    }
+}
+
+/// The path a signature belongs to: the outermost app bundle, else the executable.
+fn signed_path(path: &str) -> String {
+    match path.find(".app/") { Some(end) => path[..end + 4].to_string(), None => path.to_string() }
+}
+
+/// The Team ID in a program's code signature (developer-signed code only).
+#[cfg(target_os = "macos")]
+pub fn team_identifier(path: &str) -> Option<String> {
+    use std::ffi::c_void;
+    type CFRef = *const c_void;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFURLCreateFromFileSystemRepresentation(alloc: CFRef, buffer: *const u8, length: isize, is_directory: u8) -> CFRef;
+        fn CFRelease(cf: CFRef);
+        fn CFDictionaryGetValue(dict: CFRef, key: CFRef) -> CFRef;
+        fn CFStringGetCString(string: CFRef, buffer: *mut std::os::raw::c_char, size: isize, encoding: u32) -> u8;
+        fn CFGetTypeID(cf: CFRef) -> usize;
+        fn CFStringGetTypeID() -> usize;
+    }
+    #[link(name = "Security", kind = "framework")]
+    extern "C" {
+        fn SecStaticCodeCreateWithPath(path: CFRef, flags: u32, code: *mut CFRef) -> i32;
+        fn SecCodeCopySigningInformation(code: CFRef, flags: u32, information: *mut CFRef) -> i32;
+        static kSecCodeInfoTeamIdentifier: CFRef;
+    }
+    const SIGNING_INFORMATION: u32 = 1 << 1;
+    const UTF8: u32 = 0x0800_0100;
+    // SAFETY: Core Foundation objects created here are released before returning; the
+    // dictionary value is borrowed from `info` and copied out while it is alive.
+    unsafe {
+        let url = CFURLCreateFromFileSystemRepresentation(std::ptr::null(), path.as_ptr(), path.len() as isize, 0);
+        if url.is_null() { return None; }
+        let mut code: CFRef = std::ptr::null();
+        let status = SecStaticCodeCreateWithPath(url, 0, &mut code);
+        CFRelease(url);
+        if status != 0 || code.is_null() { return None; }
+        let mut info: CFRef = std::ptr::null();
+        let status = SecCodeCopySigningInformation(code, SIGNING_INFORMATION, &mut info);
+        CFRelease(code);
+        if status != 0 || info.is_null() { return None; }
+        let value = CFDictionaryGetValue(info, kSecCodeInfoTeamIdentifier);
+        let mut out = None;
+        if !value.is_null() && CFGetTypeID(value) == CFStringGetTypeID() {
+            let mut buffer = [0 as std::os::raw::c_char; 64];
+            if CFStringGetCString(value, buffer.as_mut_ptr(), buffer.len() as isize, UTF8) != 0 {
+                out = Some(std::ffi::CStr::from_ptr(buffer.as_ptr()).to_string_lossy().into_owned()).filter(|t| !t.is_empty());
+            }
+        }
+        CFRelease(info);
+        out
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn team_identifier(_path: &str) -> Option<String> { None }
+
 /// Programs that run a script named in their arguments.
 const INTERPRETERS: &[&str] = &["node", "python", "python3", "ruby", "bun", "deno", "perl", "java", "php"];
 
 /// What an interpreter process runs, as a guard names it: `npm:<package>` for a script
 /// inside node_modules, else `script:<file name without extension>`. None for anything else.
+/// An executable's name without a version: `python3.12` → `python3`, `ruby3.3` → `ruby`.
+fn interpreter_name(exe: &str) -> String {
+    let exe = exe.to_ascii_lowercase();
+    if INTERPRETERS.contains(&exe.as_str()) { return exe; }
+    let base = exe.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    if INTERPRETERS.contains(&base) { base.to_string() } else { exe.split('.').next().unwrap_or(&exe).to_string() }
+}
+
 pub fn script_identity(path: &str, pid: i32) -> Option<String> {
-    let exe = path.rsplit('/').next()?.to_ascii_lowercase();
+    let exe = interpreter_name(path.rsplit('/').next()?);
     if !INTERPRETERS.contains(&exe.as_str()) { return None; }
     script_from_arguments(&process_arguments(pid)?)
 }
@@ -784,6 +1360,7 @@ mod tests {
         let g = Guard::new(c);
         let (browser, other) = (Some("/Applications/Browser.app/Contents/MacOS/Browser"), Some("/Applications/Other.app/Contents/MacOS/Other"));
         let intake = Target::new("rum.browser-intake-datadoghq.com", 443);
+        g.dismiss_suspect(browser.unwrap()); // stands for a browser: never a suspect
         let t0 = Instant::now();
         assert_eq!(g.matches_at(&intake, browser, t0), None, "a shared host alone is not the service");
         assert_eq!(g.matches_at(&Target::new("chatgpt.com", 443), browser, t0), Some(0));
@@ -796,6 +1373,291 @@ mod tests {
                 "companions follow domains");
     }
 
+    /// Reaches `name` as a program that keeps using the service would: three times over 30 s.
+    fn keep_using(g: &Guard, name: &str, path: Option<&str>, t0: Instant) -> Instant {
+        for s in [0, 15, 30] { g.matches_at(&Target::new(name, 443), path, t0 + Duration::from_secs(s)); }
+        t0 + SUSPECT_SPREAD
+    }
+
+    #[test]
+    fn one_fetch_of_a_page_is_a_visit_and_coming_back_makes_a_suspect() {
+        let mut c = GuardConfig::default();
+        c.set(r#"chatgpt = domains=openai.com, policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let g = Guard::new(c);
+        let fetcher = Some("/Users/x/bin/page-fetcher");
+        let t0 = Instant::now();
+        for ms in [0, 200, 400, 900, 2000] {
+            assert_eq!(g.matches_at(&Target::new("openai.com", 443), fetcher, t0 + Duration::from_millis(ms)), Some(0), "the page itself is guarded by its domain");
+        }
+        assert!(g.suspects().is_empty(), "a burst of connections for one page is one visit");
+        assert_eq!(g.matches_at(&Target::new("example.net", 443), fetcher, t0 + Duration::from_secs(3)), None, "its other traffic is its own");
+        assert!(g.suspects().is_empty());
+        g.matches_at(&Target::new("openai.com", 443), fetcher, t0 + SUSPECT_SPREAD);
+        assert_eq!(g.suspects().len(), 1, "coming back over half a minute makes it a suspect");
+        let later = Guard::new({ let mut c = GuardConfig::default(); c.set(r#"chatgpt = domains=openai.com, policy=P, expect-ip=203.0.113.0/28"#).unwrap(); c });
+        for m in [0, 11, 22] { later.matches_at(&Target::new("openai.com", 443), fetcher, t0 + Duration::from_secs(m * 60)); }
+        assert!(later.suspects().is_empty(), "visits far apart (beyond ten minutes) start over");
+    }
+
+    #[test]
+    fn a_program_reaching_the_service_unnamed_is_guarded_as_a_suspect() {
+        let mut c = GuardConfig::default();
+        c.set(r#"claude = apps=com.anthropic.claudefordesktop, domains="claude.ai,anthropic.com", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let g = Guard::new(c);
+        let tool = Some("/Users/x/.local/bin/newtool");
+        let telemetry = Target::new("telemetry.example.net", 443);
+        let t0 = Instant::now();
+        assert_eq!(g.matches_at(&telemetry, tool, t0), None, "nothing known about it yet");
+        assert_eq!(g.matches_at(&Target::new("api.anthropic.com", 443), tool, t0), Some(0));
+        let t0 = keep_using(&g, "api.anthropic.com", tool, t0);
+        assert_eq!(g.matches_at(&telemetry, tool, t0 + Duration::from_secs(60)), Some(0), "all its connections follow the service");
+        let suspects = g.suspects();
+        assert_eq!(suspects.len(), 1);
+        assert_eq!(suspects[0].1.app_id(), "exe:newtool");
+        assert!(g.status_json(&|_| Vec::new()).contains(r#""app":"exe:newtool""#));
+        assert_eq!(g.matches_at(&telemetry, tool, t0 + SUSPECT_WINDOW + Duration::from_secs(61)), None, "the hour lapses");
+        assert!(g.dismiss_suspect(&suspects[0].0));
+        keep_using(&g, "claude.ai", tool, t0);
+        assert!(g.suspects().is_empty(), "a dismissed program is not suspected again");
+
+        for path in ["/usr/bin/curl", "/System/Library/PrivateFrameworks/X.framework/xpcd", "/opt/homebrew/bin/node"] {
+            keep_using(&g, "claude.ai", Some(path), t0);
+        }
+        assert!(g.suspects().is_empty(), "system services and general tools are not suspects");
+
+        let mut c = GuardConfig::default();
+        c.set(r#"claude = apps="exe:newtool", domains=claude.ai, policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let g = Guard::new(c);
+        assert_eq!(g.matches_at(&telemetry, tool, t0), Some(0), "exe: names a program without a bundle");
+        keep_using(&g, "claude.ai", tool, t0);
+        assert!(g.suspects().is_empty(), "a named program is no suspect");
+        assert!(GuardConfig::default().set("x = teams=ABC, policy=P, expect-ip=203.0.113.1").is_err(), "a Team ID is ten characters");
+    }
+
+    #[test]
+    fn a_new_suspect_loses_its_direct_connections_only() {
+        let mut c = GuardConfig::default();
+        c.set(r#"claude = domains=claude.ai, policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let g = Guard::new(c);
+        let path = "/Users/x/.local/bin/cut-test-tool";
+        let open = |outbound: &str, path: &str| crate::live::register(crate::live::ConnMeta {
+            network: "tcp", target: "telemetry.example.net:443".into(), outbound: outbound.into(),
+            client: crate::conns::Client { path: Some(path.into()), ..Default::default() }, ..Default::default()
+        });
+        let (direct, proxied, other) = (open("DIRECT", path), open("node-a", path), open("DIRECT", "/Users/x/.local/bin/unrelated"));
+        let t0 = Instant::now();
+        g.matches_at(&Target::new("claude.ai", 443), Some(path), t0);
+        assert!(!direct.is_closed(), "one visit is not enough");
+        let t0 = keep_using(&g, "claude.ai", Some(path), t0);
+        assert!(direct.is_closed(), "its direct connection is cut, to reconnect through the guard");
+        assert!(!proxied.is_closed(), "a proxied one never showed the real address");
+        assert!(!other.is_closed(), "other programs are untouched");
+        let again = open("DIRECT", path);
+        g.matches_at(&Target::new("claude.ai", 443), Some(path), t0 + Duration::from_secs(5));
+        assert!(!again.is_closed(), "only when it starts being guarded");
+        for c in [&direct, &proxied, &other, &again] { crate::live::unregister(c.id); }
+    }
+
+    #[test]
+    fn a_reload_keeps_suspects_dismissals_and_visits() {
+        let config = |extra: &str| {
+            let mut c = GuardConfig::default();
+            c.set(extra).unwrap();
+            c.set(r#"claude = domains=anthropic.com, companions=datadoghq.com, policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+            c
+        };
+        let old = Guard::new(config(r#"first = domains=first.example, policy=P, expect-ip=203.0.113.0/28"#));
+        let (tool, other) = ("/Users/x/bin/reload-tool", "/Users/x/bin/reload-other");
+        let t0 = Instant::now();
+        keep_using(&old, "api.anthropic.com", Some(tool), t0);
+        old.dismiss_suspect(other);
+        let new = Guard::new(config(r#"second = domains=second.example, policy=P, expect-ip=203.0.113.0/28"#));
+        new.inherit(&old, &|_| true);
+        assert_eq!(new.suspects().first().map(|(_, s)| new.config.defs[s.index].name.clone()), Some("claude".into()), "the suspect stays, under its guard's new index");
+        assert_eq!(new.matches_at(&Target::new("x.datadoghq.com", 443), Some(tool), t0), Some(1), "so do recent visits");
+        keep_using(&new, "claude.ai.anthropic.com", Some(other), t0);
+        assert_eq!(new.suspects().len(), 1, "and dismissals");
+    }
+
+    /// The audit's matcher and the routing decision's are separate code on purpose. They must
+    /// agree on every kind of connection, or the audit closes good connections (or misses bad
+    /// ones). Change one, change the other, and add the case here.
+    #[test]
+    fn the_audit_and_the_routing_decision_agree() {
+        let mut c = GuardConfig::default();
+        c.set(r#"claude = apps="exe:claude-tool,com.anthropic.claudefordesktop", domains="anthropic.com,claude.ai", companions="datadoghq.com", ips="160.79.104.0/23", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        c.set(r#"mail = apps="exe:mail-tool", ports="993", domains="mail.example", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let g = Guard::new(c);
+        let t0 = Instant::now();
+        let (tool, mail, browser, other) = ("/Users/x/bin/claude-tool", "/Users/x/bin/mail-tool", "/Users/x/bin/agree-browser", "/Users/x/bin/agree-other");
+        g.dismiss_suspect(browser);
+        g.dismiss_suspect(other);
+        // The routing decision as `Router::guard_match` makes it: the carried name, then the target.
+        let route = |target: &str, name: Option<&str>, path: Option<&str>| {
+            let t = Target::parse_authority(target, 443).unwrap();
+            name.filter(|n| !n.eq_ignore_ascii_case(&t.host_str()))
+                .and_then(|n| g.matches_at(&Target::new(n, t.port), path, t0))
+                .or_else(|| g.matches_at(&t, path, t0))
+        };
+        let audit = |target: &str, name: Option<&str>, path: Option<&str>| {
+            let meta = crate::live::ConnMeta { target: target.into(), name: name.map(Into::into),
+                client: crate::conns::Client { path: path.map(Into::into), ..Default::default() }, ..Default::default() };
+            g.expected_guard(&meta, t0).map(|(i, _)| i)
+        };
+        route("claude.ai:443", None, Some(browser)); // the browser has used Claude just now
+        let cases: &[(&str, Option<&str>, Option<&str>)] = &[
+            ("claude.ai:443", None, None), ("api.anthropic.com:443", None, Some(other)), ("ANTHROPIC.COM.:443", None, None),
+            ("notanthropic.com:443", None, None), ("160.79.104.9:443", None, None), ("160.79.106.1:443", None, None),
+            ("104.18.32.47:443", Some("claude.ai"), None), ("cdn.example.org:443", Some("api.anthropic.com"), None),
+            ("cdn.example.org:443", Some("cdn.example.org"), None), ("telemetry.example.net:443", None, Some(tool)),
+            ("imap.example.net:993", None, Some(mail)), ("imap.example.net:443", None, Some(mail)),
+            ("x.datadoghq.com:443", None, Some(browser)), ("x.datadoghq.com:443", None, Some(other)),
+            ("example.org:443", None, Some(other)), ("[2001:db8::1]:443", None, None),
+        ];
+        for (target, name, path) in cases {
+            assert_eq!(route(target, *name, *path), audit(target, *name, *path), "{target} name={name:?} path={path:?}");
+        }
+    }
+
+    #[test]
+    fn a_node_turning_bad_closes_watch_mode_connections_too() {
+        let mut c = GuardConfig::default();
+        c.set(r#"claude = domains=anthropic.com, policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let g = Guard::new(c);
+        g.record_exit_for_test(0, "node-w", State::Verified);
+        // Watch mode: the rule that chose the path stays; only `guard` says the guard carried it.
+        let conn = crate::live::register(crate::live::ConnMeta {
+            network: "tcp", target: "api.anthropic.com:443".into(), rule: "DOMAIN-SUFFIX,anthropic.com,P".into(),
+            outbound: "node-w".into(), guard: Some("claude".into()), ..Default::default()
+        });
+        g.record(0, "node-w", Exit { state: State::Mismatch, ips: Vec::new(), error: None, checked: Instant::now(), checked_ms: 0 });
+        assert!(conn.is_closed(), "a connection on a node whose exit turned wrong is closed");
+        crate::live::unregister(conn.id);
+    }
+
+    #[test]
+    fn the_audit_closes_connections_that_do_not_follow_the_guard() {
+        let mut c = GuardConfig::default();
+        c.set(r#"claude = apps="exe:audit-claude", domains="anthropic.com", companions="datadoghq.com", ips="160.79.104.0/23", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let g = Guard::new(c);
+        let tool = "/Users/x/bin/audit-claude";
+        let browser = "/Users/x/bin/audit-browser";
+        g.dismiss_suspect(browser);
+        let open = |target: &str, outbound: &str, guard: Option<&str>, path: Option<&str>, name: Option<&str>| crate::live::register(crate::live::ConnMeta {
+            network: "tcp", target: target.into(), outbound: outbound.into(), guard: guard.map(Into::into), name: name.map(Into::into),
+            client: crate::conns::Client { path: path.map(Into::into), ..Default::default() }, ..Default::default()
+        });
+        let good = open("api.anthropic.com:443", "node-ok", Some("claude"), Some(tool), None);
+        let unguarded_domain = open("api.anthropic.com:443", "node-ok", None, Some(browser), None);
+        let unguarded_name = open("160.79.104.10:443", "node-ok", None, None, Some("claude.anthropic.com"));
+        let unguarded_app = open("telemetry.example.net:443", "node-ok", None, Some(tool), None);
+        let guarded_direct = open("api.anthropic.com:443", "DIRECT", Some("claude"), Some(tool), None);
+        let bad_exit = open("api.anthropic.com:443", "node-bad", Some("claude"), Some(tool), None);
+        let unrelated = open("example.org:443", "DIRECT", None, Some(browser), None);
+        let companion_before_visit = open("http-intake.logs.datadoghq.com:443", "DIRECT", None, Some(browser), None);
+        g.record_exit_for_test(0, "node-bad", State::Mismatch);
+        let all = [&good, &unguarded_domain, &unguarded_name, &unguarded_app, &guarded_direct, &bad_exit, &unrelated, &companion_before_visit];
+        let live: Vec<_> = all.iter().map(|c| (*c).clone()).collect();
+        let direct = |n: &str| n == "DIRECT";
+        let t0 = Instant::now();
+        let found = g.audit(&live, &direct, t0);
+        let kinds: Vec<_> = found.iter().map(|v| (v.target.as_str(), v.kind, v.why)).collect();
+        assert_eq!(kinds, vec![
+            ("api.anthropic.com:443", "unguarded", "domain"), ("160.79.104.10:443", "unguarded", "domain"),
+            ("telemetry.example.net:443", "unguarded", "app"), ("api.anthropic.com:443", "direct", "domain"),
+            ("api.anthropic.com:443", "exit", "domain"),
+        ]);
+        assert!(!good.is_closed() && !unrelated.is_closed(), "what follows the guard, and what no guard is about, keeps going");
+        assert!(unguarded_domain.is_closed() && bad_exit.is_closed());
+        assert!(!companion_before_visit.is_closed(), "a shared host is not the service's by itself");
+        // Once the browser has used the service, its earlier telemetry connection is the service's too.
+        g.matches_at(&Target::new("claude.anthropic.com", 443), Some(browser), t0);
+        let found = g.audit(&live, &direct, t0 + Duration::from_secs(1));
+        assert_eq!(found.iter().map(|v| v.why).collect::<Vec<_>>(), vec!["companion"]);
+        assert!(companion_before_visit.is_closed());
+        assert!(g.status_json(&|_| Vec::new()).contains(r#""violation_total":6"#));
+        for c in all { crate::live::unregister(c.id); }
+        assert_eq!(split_target("[2001:db8::1]:443"), ("2001:db8::1".into(), 443));
+        assert_eq!(split_target("a.example:80"), ("a.example".into(), 80));
+    }
+
+    #[test]
+    fn sockets_the_app_sends_are_swept_like_the_cores_own() {
+        let mut c = GuardConfig::default();
+        c.set(r#"telegram = ips="91.108.4.0/22", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let g = Guard::new(c);
+        let body = r#"{"flows":[{"udp":false,"local":"192.168.1.5:51000","remote":"91.108.4.10:443","pid":77,"path":"/Applications/T.app/Contents/MacOS/T"}]}"#;
+        let t0 = Instant::now();
+        assert!(!g.fed_recently(t0));
+        assert!(g.sweep_fed(body, t0).unwrap().is_empty(), "the grace period holds here too");
+        assert!(g.fed_recently(t0 + Duration::from_secs(4)), "so the core's own blind sweep stands aside");
+        let leaks = g.sweep_fed(body, t0 + BYPASS_GRACE).unwrap();
+        assert_eq!(leaks.len(), 1);
+        assert_eq!(leaks[0].path.as_deref(), Some("/Applications/T.app/Contents/MacOS/T"));
+        assert!(g.status_json(&|_| Vec::new()).contains(r#""sees_all":false"#));
+        assert!(g.sweep_fed("{}", t0).is_err());
+        assert!(!g.fed_recently(t0 + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn sockets_leaving_without_sluice_are_found_and_leaks_named() {
+        let mut c = GuardConfig::default();
+        c.set(r#"telegram = apps="exe:telegram-cli", ips="91.108.4.0/22", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let mut g = Guard::new(c);
+        g.fake_range = Some("198.18.0.0/15".parse().unwrap());
+        let flow = |pid: i32, local: &str, remote: &str| crate::process::Flow { udp: false, local: local.parse().unwrap(), remote: remote.parse().unwrap(), pid };
+        let paths = |pid: i32| Some(match pid { 10 => "/opt/tg/telegram-cli", 11 => "/Applications/Other.app/Contents/MacOS/Other", _ => "/usr/bin/x" }.to_string());
+        let flows = [
+            flow(10, "192.168.1.5:50000", "149.154.167.51:443"),  // the guarded program, straight out
+            flow(11, "192.168.1.5:50001", "91.108.4.10:443"),     // any program, to Telegram's addresses
+            flow(11, "192.168.1.5:50002", "93.184.216.34:443"),   // unrelated program, unrelated address
+            flow(11, "192.168.1.5:50003", "198.18.0.7:443"),      // a fake address: Sluice's
+            flow(11, "192.168.1.5:50004", "192.168.1.1:80"),      // the local network
+            flow(11, "127.0.0.1:50005", "127.0.0.1:6152"),        // to Sluice's proxy
+            flow(10, "198.18.0.1:50006", "149.154.167.51:443"),   // carried through the tunnel
+            flow(99, "192.168.1.5:50007", "149.154.167.51:443"),  // Sluice itself
+        ];
+        let carried: std::collections::HashSet<(bool, u16)> = [(false, 50006)].into();
+        let t0 = Instant::now();
+        assert!(g.sweep(&flows, &carried, 99, true, &paths, t0).is_empty(), "nothing counts before the grace period");
+        let found = g.sweep(&flows, &carried, 99, true, &paths, t0 + BYPASS_GRACE);
+        let mut leaks: Vec<_> = found.iter().map(|b| (b.pid, b.remote.to_string(), b.index)).collect();
+        leaks.sort();
+        assert_eq!(leaks, vec![(10, "149.154.167.51:443".into(), Some(0)), (11, "91.108.4.10:443".into(), Some(0))]);
+        assert!(g.sweep(&flows, &carried, 99, true, &paths, t0 + BYPASS_GRACE * 2).is_empty(), "each socket is counted once");
+        let status = g.status_json(&|_| Vec::new());
+        assert!(status.contains(r#""remote":"93.184.216.34:443""#), "other bypasses are listed apart: {status}");
+        assert!(status.contains(r#""sees_all":true"#));
+        // A socket that closes before the grace period never counts.
+        let short = [flow(10, "192.168.1.5:50100", "149.154.167.51:443")];
+        g.sweep(&short, &carried, 99, true, &paths, t0);
+        g.sweep(&[], &carried, 99, true, &paths, t0 + Duration::from_secs(1));
+        assert!(g.sweep(&short, &carried, 99, true, &paths, t0 + BYPASS_GRACE).is_empty(), "it starts over when it reappears");
+        assert!(!leaves_for_internet("100.100.1.1".parse().unwrap(), None), "carrier-grade NAT and Tailscale stay local");
+        assert!(!leaves_for_internet("fe80::1".parse().unwrap(), None));
+        assert!(leaves_for_internet("2001:4860::1".parse().unwrap(), None));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn apps_signed_by_the_vendor_are_the_service() {
+        let app = "/Applications/Claude.app/Contents/MacOS/Claude";
+        if !std::path::Path::new(app).exists() { return; }
+        assert_eq!(team_identifier("/Applications/Claude.app").as_deref(), Some("Q6L2SF6YDW"));
+        assert_eq!(team_identifier("/bin/ls"), None, "Apple's own code carries no Team ID");
+        let mut c = GuardConfig::default();
+        c.set(r#"claude = teams=q6l2sf6ydw, domains=claude.ai, policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let g = Guard::new(c);
+        assert_eq!(g.matches(&Target::new("sentry.example.net", 443), Some(app)), Some(0));
+        assert_eq!(g.matches(&Target::new("sentry.example.net", 443), Some("/bin/ls")), None);
+        // Another developer's signed app using the service is a third party, not a suspect.
+        let other = "/Applications/Telegram.app/Contents/MacOS/Telegram";
+        if team_identifier("/Applications/Telegram.app").is_some() {
+            g.matches(&Target::new("claude.ai", 443), Some(other));
+            assert!(g.suspects().is_empty(), "a program signed by another developer is not suspected");
+        }
+    }
+
     #[test]
     fn scripts_run_by_an_interpreter_are_named_by_their_package() {
         let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -805,6 +1667,10 @@ mod tests {
         assert_eq!(script_from_arguments(&args(&["python3", "-u", "/Users/x/tools/fetch.py"])), Some("script:fetch".into()));
         assert_eq!(script_from_arguments(&args(&["node"])), None, "a REPL runs no script");
         assert_eq!(script_identity("/usr/bin/curl", 1), None, "only interpreters");
+        assert_eq!(interpreter_name("python3.12"), "python");
+        assert_eq!(interpreter_name("Python"), "python");
+        assert_eq!(interpreter_name("ruby3.3"), "ruby");
+        assert_eq!(interpreter_name("claude"), "claude");
     }
 
     #[cfg(target_os = "macos")]
