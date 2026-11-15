@@ -538,18 +538,23 @@ struct TintedCapsuleStyle: ButtonStyle {
 }
 
 /// The one status chip used everywhere: a dot and a short label in a tinted capsule.
+/// A state in a capsule. Calm states (on, ready, checked) show their colour only as the dot,
+/// with the words in secondary ink on a neutral wash; only warnings and failures tint the
+/// words and the wash, so the eye goes to them first (see “Colour hierarchy” in
+/// docs/design-language.md).
 struct StatusBadge: View {
     let text: String
     var tone: Color = .secondary
+    private var alarm: Bool { tone == DS.warn || tone == DS.fail }
     var body: some View {
         HStack(spacing: 5) {
-            Circle().fill(tone).frame(width: 6, height: 6)
+            Circle().fill(tone == .secondary ? DS.ink3.opacity(0.7) : tone).frame(width: 6, height: 6)
             Text(text).font(DS.caption).lineLimit(1).truncationMode(.middle)
                 .contentTransition(.opacity)
         }
-        .foregroundStyle(tone == .secondary ? DS.ink2 : tone)
+        .foregroundStyle(alarm ? tone : DS.ink2)
         .padding(.horizontal, 9).frame(height: 22)
-        .background(tone.opacity(tone == .secondary ? 0.08 : 0.10), in: Capsule())
+        .background(alarm ? tone.opacity(0.11) : Color.primary.opacity(0.055), in: Capsule())
         .animation(.easeOut(duration: 0.2), value: text)
     }
 }

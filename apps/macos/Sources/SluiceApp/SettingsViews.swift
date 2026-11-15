@@ -229,7 +229,7 @@ struct FeatureCard: View {
         SettingsRow(icon: icon, title: title, detail: detail) {
             HStack(spacing: 12) {
                 if !status.isEmpty {
-                    StatusBadge(text: status, tone: statusTone ?? (statusOn ? DS.ok : .secondary))
+                    StatusBadge(text: status, tone: statusTone ?? (statusOn ? DS.accent : .secondary))
                         // Shrinks (and truncates) before the buttons beside it do, so narrow windows
                         // never push the row's controls off the card.
                         .frame(minWidth: 60, maxWidth: 210, alignment: .trailing).layoutPriority(-1).help(status)

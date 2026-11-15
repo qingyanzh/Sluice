@@ -452,7 +452,7 @@ struct AccountSettingsCard: View {
     private var badge: (String, Color) {
         switch license.status {
         case .trial: (L("试用中"), DS.warn)
-        case .active(let c): (c.expires >= LicenseManager.lifetimeExpires ? L("终身授权") : L("已授权"), DS.ok)
+        case .active(let c): (c.expires >= LicenseManager.lifetimeExpires ? L("终身授权") : L("已授权"), DS.violet)
         case .expired: (L("已到期"), DS.fail)
         case .stale: (L("需要同步"), DS.warn)
         default: ("", .secondary)

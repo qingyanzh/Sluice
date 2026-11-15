@@ -180,7 +180,7 @@ struct SavedAccountCard: View {
                             .overlay(Capsule().strokeBorder(DS.accent.opacity(0.3), lineWidth: 0.75))
                             .help(plan)
                     }
-                    if let currentBadge { StatusBadge(text: currentBadge, tone: DS.ok).fixedSize() }
+                    if let currentBadge { StatusBadge(text: currentBadge, tone: DS.accent).fixedSize() }
                 }.frame(minHeight: 24)
                 Text(detail).font(DS.caption).foregroundStyle(DS.ink2)
                     .lineLimit(1, reservesSpace: true).truncationMode(.middle).textSelection(.enabled).help(detail)

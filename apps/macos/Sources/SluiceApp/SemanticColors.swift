@@ -17,7 +17,8 @@ import SwiftUI
 enum Semantic {
     static func outbound(_ name: String) -> Color {
         switch name.uppercased() {
-        case "DIRECT": DS.ok
+        // Direct is a route, not a success: teal, apart from the green of checks.
+        case "DIRECT": DS.teal
         case "REJECT", "REJECT-DROP", "REJECT-TINYGIF": DS.fail
         default: DS.accent
         }

@@ -132,7 +132,7 @@ struct ActivityView: View {
                 fact("系统代理", "已开启 · 内核未运行", icon: "network", tone: DS.warn) { pane = .overview }
             } else {
                 fact("系统代理", core.systemProxyOn ? "已接管" : "未接管", icon: "network",
-                     tone: core.systemProxyOn ? DS.ok : nil) { pane = .overview }
+                     tone: core.systemProxyOn ? DS.accent : nil) { pane = .overview }
             }
         }
         .padding(.vertical, 6).padding(.horizontal, 4)

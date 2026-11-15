@@ -204,6 +204,22 @@ controls may fade, while enabled supporting text should remain legible.
 Every new page, sheet and popover follows the same hierarchy. Before adding a control or
 a colour, find the existing one that plays that role; do not draw a new one.
 
+Status colours, one meaning each:
+
+| Colour | Means | Where |
+|--------|-------|-------|
+| Sapphire `DS.accent` | On, active, selected, information | switches, the System Proxy / Enhanced Mode / desktop-card chips (`TogglePill`), "on" badges, the current account, a request in progress, information events |
+| Green `DS.ok` | A check that passed, health | the dot of a badge (exit matches, no leak, helper ready, core running); a page's one main state (the guard hero, the desktop guard card) |
+| Violet `DS.violet` | Identity and entitlement | licence and plan |
+| Teal `DS.teal` | The direct route | `DIRECT` in requests, logs and rules |
+| Amber `DS.warn` / red `DS.fail` | Needs attention / failed | the only badges whose words and wash are tinted |
+| Neutral (`.secondary`) | Plain facts | addresses, "disabled", counts |
+
+`StatusBadge` draws calm states (anything but amber and red) as a coloured dot with
+secondary ink on a neutral wash, so a page of switches is not a page of green; a warning or
+failure tints its words and wash so it is seen first. Green never marks "turned on": that is
+sapphire, and the switch beside it already says so.
+
 Surfaces, from back to front:
 
 | Layer | Use | Token |
