@@ -432,7 +432,7 @@ struct GuardDesktopCard: View {
             Spacer(minLength: 8)
             if !settings.entries.isEmpty {
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text("\(blocked)").font(.system(size: size == .medium ? 18 : 24, weight: .semibold, design: .rounded).monospacedDigit())
+                    Text("\(blocked)").font(size == .medium ? DS.figureSmall : DS.figureMedium)
                         .foregroundStyle(blocked > 0 ? DS.ink : DS.ink3)
                         .contentTransition(.numericText()).animation(DS.spring, value: blocked)
                     Text("次拦截").font(DS.caption).foregroundStyle(DS.ink3)
@@ -571,9 +571,9 @@ private struct QuotaGauge: View {
                 .font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
             HStack(alignment: .firstTextBaseline, spacing: 1) {
                 Text(quota.remaining.map { String(format: "%.0f", $0) } ?? "—")
-                    .font(.system(size: large ? 24 : 18, weight: .semibold, design: .rounded).monospacedDigit())
+                    .font(large ? DS.figureMedium : DS.figureSmall)
                     .contentTransition(.numericText())
-                if quota.remaining != nil { Text(verbatim: "%").font(.system(size: large ? 13 : 11, weight: .semibold, design: .rounded)) }
+                if quota.remaining != nil { Text(verbatim: "%").font(DS.figureUnit(large ? 13 : 11)) }
             }
             .foregroundStyle(quota.remaining == nil ? DS.ink3 : quota.tint)
             .animation(DS.spring, value: quota.remaining)
@@ -606,7 +606,7 @@ private struct CardTag: View {
     let text: String
     var tone: Color = DS.accent
     var body: some View {
-        Text(verbatim: text).font(.system(size: 10, weight: .semibold)).foregroundStyle(tone)
+        Text(verbatim: text).font(DS.micro).foregroundStyle(tone)
             .padding(.horizontal, 6).frame(height: 16)
             .background(tone.opacity(0.12), in: Capsule())
             .lineLimit(1).fixedSize()

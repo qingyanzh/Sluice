@@ -27,30 +27,33 @@ enum DS {
     /// Entrance: cards rise into place one after another.
     static let entrance = Animation.spring(response: 0.5, dampingFraction: 0.86)
 
-    // MARK: Sapphire palette
+    // MARK: Slate & Sapphire palette
     //
-    // One brand blue taken from the app icon, cool-tinted neutrals in fixed steps, and
-    // muted state colours tuned to sit beside it. Every colour has a light and a dark value.
+    // Every colour is defined in OKLCH and converted once (lightness, chroma, hue). One cool
+    // slate hue (H 258) runs through every neutral, the backgrounds and the inks alike, in even
+    // lightness steps, so layers read as one family; sapphire is the single action colour;
+    // state colours share one lightness and chroma band per mode, so none shouts. Text colours
+    // hold 4.5:1 on every surface they sit on; chart series were checked for colour-blind
+    // separation (docs/design-language.md, "Colour").
     //
-    //   layer      light      dark
-    //   page       #EBECEE    #131313   window background
-    //   surface    #F2F3F5    #1D1D1D   cards and lists
-    //   sheet      #EDEEF0    #181818   dialogs and popovers
-    //   well       #E8E9EB    #272727   grouped content inside a card
-    //   field      #F0F2F5    #232427   dialog inputs and choices
-    //   ink        #1E222A    #E6E8EC   titles, labels, important text
-    //   ink2       #4F535B    #B2B5BC   supporting text
-    //   ink3       #72767D    #9195A0   hints, placeholders
-    //   accent     #3560D0    #7AA0F5   action, selection, current page, proxy traffic
-    //   solid      #3B63CC    #3A64CC   accent fills under white text
-    //   violet     #6A4FE0    #9C86F7   the second stop of accent gradients and the backdrop glow
-    //   ok         #2F8662    #56B385   working, direct
-    //   warn       #B86E00    #E9A23B   amber warning, readable on light and dark surfaces
-    //   fail       #C24A52    #E8737A   failure, reject
-    //   info       #4A6585    #9DB3CF   informational, distinct from the accent
+    //   layer        light      dark       OKLCH L light / dark
+    //   page         #ECEFF3    #0E1114    0.950 / 0.175   window background
+    //   sheet        #F0F2F5    #131519    0.960 / 0.195   dialogs and popovers
+    //   surface      #F6F8FA    #171A1E    0.978 / 0.215   cards and lists
+    //   field        #F9FAFC    #1B1E22    0.985 / 0.235   dialog inputs and choices
+    //   well         #E8EBEF    #202328    0.938 / 0.255   grouped content inside a card
+    //   wellStrong   #DFE3E9    #282C31    0.915 / 0.290   hover, pressed
+    //   ink          #1D232C    #E9EBEF    titles, labels, every number
+    //   ink2         #50565E    #B7BBC1    supporting text, units
+    //   ink3         #63686F    #8E939A    hints, placeholders
+    //   accent       #3464C1    #84ACF5    action, selection, current page, proxied traffic
+    //   ok           #1B7A4E    #68C894    a check passed, health
+    //   warn         #9C5E07    #EFB05C    needs attention
+    //   fail         #BB3F44    #F08687    failure, blocked
+    //   info         #526C85    #A1BBD3    information, distinct from the accent
+    //   teal / violet / magenta            categories: direct, identity, requests
     //
-    // State colours are muted so they sit beside the accent instead of competing with it;
-    // they colour text and dots, and fill a surface only for a real alert.
+    // State colours colour text and dots, and fill a surface only for a real alert.
 
     private static func dynamic(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {
         Color(nsColor: NSColor(name: nil) { a in
@@ -63,45 +66,48 @@ enum DS {
     }
 
     /// Sapphire from the app icon, for text, icons and selection.
-    static let accent = dynamic(light: hex(0x3560D0), dark: hex(0x7AA0F5))
-    /// The accent's companion: gradients run from sapphire into this violet. Never used alone.
-    static let violet = dynamic(light: hex(0x6A4FE0), dark: hex(0x9C86F7))
-    /// Filled primary controls: sapphire lit from the top-left, deepening into violet.
+    static let accent = dynamic(light: hex(0x3464C1), dark: hex(0x84ACF5))
+    /// Identity: accounts, plans, the licence, process rules (a category hue, never a state).
+    static let violet = dynamic(light: hex(0x6E55B8), dark: hex(0xAE9FEF))
+    /// Filled primary controls: three close steps from a lighter sapphire into deep indigo.
     static let accentGradient = LinearGradient(
-        colors: [dynamic(light: hex(0x4A78EC), dark: hex(0x4C7AEA)), dynamic(light: hex(0x3B5BD6), dark: hex(0x3C5CD2)),
-                 dynamic(light: hex(0x5647D2), dark: hex(0x5446CC))],
+        colors: [dynamic(light: hex(0x3275CC), dark: hex(0x3879CC)), dynamic(light: hex(0x3660C2), dark: hex(0x3C66C4)),
+                 dynamic(light: hex(0x434EB0), dark: hex(0x4753B2))],
         startPoint: .topLeading, endPoint: .bottomTrailing)
     /// The accent as a solid fill under white text (primary buttons, badges): the dark-mode
     /// accent is bright for text on black, too light to carry white text.
-    static let accentSolid = dynamic(light: hex(0x3B63CC), dark: hex(0x3A64CC))
+    static let accentSolid = dynamic(light: hex(0x3262BF), dark: hex(0x3B6AC5))
     /// Text inks: ink is titles, labels and every important word — a deep ink, not the
     /// system's translucent label colour; ink2 is helper text; ink3 is the faintest text
     /// allowed (placeholders, hints).
-    static let ink = dynamic(light: hex(0x1E222A), dark: hex(0xE6E8EC))
-    static let ink2 = dynamic(light: hex(0x4F535B), dark: hex(0xB2B5BC))
-    static let ink3 = dynamic(light: hex(0x72767D), dark: hex(0x9195A0))
+    static let ink = dynamic(light: hex(0x1D232C), dark: hex(0xE9EBEF))
+    static let ink2 = dynamic(light: hex(0x50565E), dark: hex(0xB7BBC1))
+    static let ink3 = dynamic(light: hex(0x63686F), dark: hex(0x8E939A))
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
 
     /// State colour grammar. Blue (accent) is action, selection, current page and proxy
     /// traffic; green is confirmed working or direct; orange is attention; red is failure
     /// or reject; grey is off, unconfigured or no data.
-    static let ok = dynamic(light: hex(0x2F8662), dark: hex(0x56B385))
+    static let ok = dynamic(light: hex(0x1B7A4E), dark: hex(0x68C894))
     static let warningColor = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 233 / 255, green: 162 / 255, blue: 59 / 255, alpha: 1)
-            : NSColor(srgbRed: 184 / 255, green: 110 / 255, blue: 0, alpha: 1)
+            ? NSColor(srgbRed: 0xEF / 255, green: 0xB0 / 255, blue: 0x5C / 255, alpha: 1)
+            : NSColor(srgbRed: 0x9C / 255, green: 0x5E / 255, blue: 0x07 / 255, alpha: 1)
     }
     static let warn = Color(nsColor: warningColor)
-    static let fail = dynamic(light: hex(0xC24A52), dark: hex(0xE8737A))
-    private static let quotaRed = (light: hex(0xB52D3B), dark: hex(0xDD5C6D))
+    /// Amber as a fill (quota bars, meters). The text amber is deepened to read at 4.5:1,
+    /// which turns muddy across a broad bar; fills take this brighter step of the same hue.
+    static let warnFill = dynamic(light: hex(0xD08A1E), dark: hex(0xEFB05C))
+    static let fail = dynamic(light: hex(0xBB3F44), dark: hex(0xF08687))
+    private static let quotaRed = (light: hex(0xBB3F44), dark: hex(0xF08687))
 
     static func quotaTint(remaining: Double) -> Color {
         let percent = min(100, max(0, remaining))
         // A broad solid fill looks denser than thin status text in the same green.
         // Blend the quota fill slightly with its track to bring their perceived tones closer.
         guard percent <= 50 else { return ok.opacity(0.94) }
-        guard percent < 20 else { return accent }
+        guard percent < 20 else { return warnFill }
         let base = quotaRed
         let brightness = 0.94 + 0.06 * percent / 20
         func shade(_ component: CGFloat) -> CGFloat {
@@ -117,8 +123,8 @@ enum DS {
     /// is doing. Kept apart from the state colours (green, orange, red) so a category is
     /// never read as a status. Used at low strength: a tinted tile behind a symbol, a
     /// series in a chart. Text stays ink.
-    static let teal = dynamic(light: hex(0x1B8589), dark: hex(0x58C2C4))
-    static let magenta = dynamic(light: hex(0xA6478A), dark: hex(0xDD8CC2))
+    static let teal = dynamic(light: hex(0x00787D), dark: hex(0x5DC3C9))
+    static let magenta = dynamic(light: hex(0xA2457E), dark: hex(0xE593C2))
     /// The four category hues in a fixed order: traffic, connections, subscriptions, requests.
     enum Hue { case sapphire, teal, violet, magenta
         var color: Color {
@@ -131,35 +137,48 @@ enum DS {
         }
     }
 
+    /// Chart series, in this fixed order: sapphire, teal, violet, magenta (the same order as
+    /// `Hue`). Lighter in light mode and deeper in dark mode than the text tints of the same
+    /// hue, so marks sit in the chart band; checked as a set for colour-blind separation.
+    /// Values beside a mark stay in ink; the mark only says which series it is.
+    static let series: [Color] = [
+        dynamic(light: hex(0x3664BE), dark: hex(0x5C8AE1)), dynamic(light: hex(0x008F8C), dark: hex(0x008F8C)),
+        dynamic(light: hex(0x643F9F), dark: hex(0x9D7DDC)), dynamic(light: hex(0xB94F87), dark: hex(0xAF4D80)),
+    ]
+    /// Traffic is one thing in two directions: download in sapphire, upload in a lighter
+    /// sapphire (labelled with its figure, so it may sit under 3:1).
+    static let trafficDown = series[0]
+    static let trafficUp = dynamic(light: hex(0x8FA9DD), dark: hex(0x3E5F9E))
+
     static let off = ink2
     /// L2 inset fills inside a card: one quiet well for tiles and fields, one stronger for
     /// hover and pressed. Solid, so they read the same on every card.
-    static let well = dynamic(light: hex(0xE8E9EB), dark: hex(0x272727))
-    static let wellStrong = dynamic(light: hex(0xE1E2E4), dark: hex(0x303030))
+    static let well = dynamic(light: hex(0xE8EBEF), dark: hex(0x202328))
+    static let wellStrong = dynamic(light: hex(0xDFE3E9), dark: hex(0x282C31))
     /// Dialog inputs: a cool, near-sheet fill in light mode, lifted gently off the dark sheet
     /// in dark mode. The quiet outline separates the field from the surrounding form.
-    static let field = dynamic(light: hex(0xF0F2F5), dark: hex(0x232427))
-    static let fieldStroke = dynamic(light: hex(0xDCE0E6), dark: hex(0x3A3C41))
-    static let fieldHoverStroke = dynamic(light: hex(0xC4CBD6), dark: hex(0x52565F))
+    static let field = dynamic(light: hex(0xF9FAFC), dark: hex(0x1B1E22))
+    static let fieldStroke = dynamic(light: hex(0xD3D8DE), dark: hex(0x34383E))
+    static let fieldHoverStroke = dynamic(light: hex(0xB8BEC7), dark: hex(0x4B5058))
     static let fieldHighlight = Color.white.opacity(0.12)
     /// Accent backgrounds: a wash behind guidance and selection, a fill behind icons and chips.
     static let accentWash = accent.opacity(0.07)
     static let accentFill = accent.opacity(0.12)
     /// Informational tone: a calm blue-grey, distinct from the sapphire action colour.
-    static let info = dynamic(light: hex(0x4A6585), dark: hex(0x9DB3CF))
+    static let info = dynamic(light: hex(0x526C85), dark: hex(0xA1BBD3))
 
     /// Colour levels. L0 the window, L1 cards, L2 wells inside cards (`well`), L3 the
     /// system's own controls.
-    static let page = dynamic(light: hex(0xEBECEE), dark: hex(0x131313))
+    static let page = dynamic(light: hex(0xECEFF3), dark: hex(0x0E1114))
     static let pageDeep = page
-    static let surface = dynamic(light: hex(0xF2F3F5), dark: hex(0x1D1D1D))
+    static let surface = dynamic(light: hex(0xF6F8FA), dark: hex(0x171A1E))
     /// Every other row of a long table: a shade under the card, never a stripe of colour.
     static let zebra = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.03) : NSColor.black.withAlphaComponent(0.028)
     })
     /// Sheets and popovers: one small step under the card colour, so cards stand out by
     /// their edge and a soft shadow rather than by a change of colour.
-    static let sheet = dynamic(light: hex(0xEDEEF0), dark: hex(0x181818))
+    static let sheet = dynamic(light: hex(0xF0F2F5), dark: hex(0x131519))
     /// Margin of sheet content, header and footer alike.
     static let sheetInset: CGFloat = 24
     /// The card edge: a hairline, darker on light, lighter on dark.
@@ -174,7 +193,7 @@ enum DS {
     })
     /// The selected sidebar row: the card colour on the page.
     static let selection = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor(srgbRed: 0xF2 / 255, green: 0xF3 / 255, blue: 0xF5 / 255, alpha: 1)
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor(srgbRed: 0xF6 / 255, green: 0xF8 / 255, blue: 0xFA / 255, alpha: 1)
     })
 
     /// Typography hierarchy: semibold titles, medium emphasis, regular body and
@@ -191,8 +210,26 @@ enum DS {
     static let small = Font.system(size: 13, weight: .regular)
     static let smallStrong = Font.system(size: 13, weight: .medium)
     static let caption = Font.system(size: 12, weight: .regular)
+    static let captionStrong = Font.system(size: 12, weight: .medium)
+    /// Uppercase identifiers in tables and rows (HTTPS, DOMAIN-SUFFIX, VLESS): one tag style.
+    static let tag = Font.system(size: 10.5, weight: .semibold, design: .monospaced)
+    /// Counts on badges and the smallest status words on desktop cards.
+    static let micro = Font.system(size: 10, weight: .semibold)
     static let code = Font.system(size: 12, weight: .regular, design: .monospaced)
     static let codeStrong = Font.system(size: 12, weight: .medium, design: .monospaced)
+    /// Secondary code beside a value: rule numbers, options, examples.
+    static let codeSmall = Font.system(size: 11, weight: .regular, design: .monospaced)
+    /// Code typed into a field (a licence key, a pasted line).
+    static let codeField = Font.system(size: 13, weight: .regular, design: .monospaced)
+    /// The command palette's search line.
+    static let searchField = Font.system(size: 17, weight: .regular)
+    /// Numbers people read at a glance. Three sizes only: `figureSmall` on compact cards,
+    /// `figure` in tiles and cards, `figureLarge` for a page's headline value; their units are
+    /// `labelStrong` (or the matching `figureUnit`) in ink2, the number itself in ink.
+    static let figureSmall = figure(18)
+    static let figureMedium = figure(24)
+    static let figureLarge = figure(28)
+    static func figureUnit(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .rounded) }
     static func figure(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .rounded).monospacedDigit() }
 }
 
@@ -242,9 +279,9 @@ struct CardSurface: ViewModifier {
             .background {
                 shape.fill(DS.surface)
                     .shadow(color: .black.opacity(dark ? 0.40 : 0.06), radius: 0.6, y: 0.5)
-                    .shadow(color: Color(red: 0.17, green: 0.17, blue: 0.17).opacity(dark ? 0.26 : 0.055),
+                    .shadow(color: Color(red: 0x1D / 255, green: 0x23 / 255, blue: 0x2C / 255).opacity(dark ? 0.26 : 0.055),
                             radius: 5, y: 2)
-                    .shadow(color: Color(red: 0.17, green: 0.17, blue: 0.17).opacity(dark ? 0.30 : 0.06),
+                    .shadow(color: Color(red: 0x1D / 255, green: 0x23 / 255, blue: 0x2C / 255).opacity(dark ? 0.30 : 0.06),
                             radius: dark ? 22 : 20, y: dark ? 10 : 9)
             }
     }

@@ -120,7 +120,7 @@ struct AppEventsButton: View {
                 .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.stroke.opacity(0.6), lineWidth: 0.5))
                 .overlay(alignment: .topTrailing) {
                     if unread > 0 {
-                        Text(unread > 99 ? "99+" : "\(unread)").font(.system(size: 9.5, weight: .bold)).monospacedDigit()
+                        Text(unread > 99 ? "99+" : "\(unread)").font(DS.micro).monospacedDigit()
                             .foregroundStyle(.white).padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
                             .background(urgent ? DS.fail : DS.accent, in: Capsule())
                             .overlay(Capsule().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))

@@ -173,7 +173,7 @@ struct CommandPalette: View {
                 HStack(spacing: 10) {
                     Image(systemName: "command").font(.system(size: 15, weight: .medium)).foregroundStyle(DS.ink3)
                     TextField("搜索页面、节点、配置或操作", text: $query)
-                        .textFieldStyle(.plain).font(.system(size: 17)).focused($focused)
+                        .textFieldStyle(.plain).font(DS.searchField).focused($focused)
                         .onSubmit { run(results) }
                         .onKeyPress(.downArrow) { move(1, in: results); return .handled }
                         .onKeyPress(.upArrow) { move(-1, in: results); return .handled }

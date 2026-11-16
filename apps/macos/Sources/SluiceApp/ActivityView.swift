@@ -195,7 +195,7 @@ struct ActivityView: View {
 
     private func statistic(_ value: String, label: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            AnimatedMetricNumber(value: Double(value) ?? 0).font(DS.figure(18)).monospacedDigit()
+            AnimatedMetricNumber(value: Double(value) ?? 0).font(DS.figureSmall)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.5), value: value)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(label).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
@@ -329,19 +329,19 @@ struct TrafficCard: View {
         let peak = history.map { max($0.up, $0.down) }.max() ?? 0
         DashboardCard(title: "实时流量", icon: "waveform.path", tint: DS.Hue.sapphire.color, note: "峰值 \(peakText)") {
             HStack(alignment: .firstTextBaseline, spacing: 24) {
-                rate("下载", value: calmRates.rates.down, color: DS.accent)
-                rate("上传", value: calmRates.rates.up, color: DS.ink2)
+                rate("下载", value: calmRates.rates.down, color: DS.trafficDown)
+                rate("上传", value: calmRates.rates.up, color: DS.trafficUp)
                 Spacer(minLength: 0)
             }
             Chart {
                 ForEach(history) { value in
                     let position = value.time
                     AreaMark(x: .value("采样", position), y: .value("速率", value.down), series: .value("方向", "下载"))
-                        .foregroundStyle(DS.accentWash).interpolationMethod(.monotone)
+                        .foregroundStyle(LinearGradient(colors: [DS.trafficDown.opacity(0.16), DS.trafficDown.opacity(0.02)], startPoint: .top, endPoint: .bottom)).interpolationMethod(.monotone)
                     LineMark(x: .value("采样", position), y: .value("速率", value.down), series: .value("方向", "下载"))
-                        .foregroundStyle(DS.accent).lineStyle(StrokeStyle(lineWidth: 1.5)).interpolationMethod(.monotone)
+                        .foregroundStyle(DS.trafficDown).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round)).interpolationMethod(.monotone)
                     LineMark(x: .value("采样", position), y: .value("速率", value.up), series: .value("方向", "上传"))
-                        .foregroundStyle(DS.ink2.opacity(0.8)).lineStyle(StrokeStyle(lineWidth: 1)).interpolationMethod(.monotone)
+                        .foregroundStyle(DS.trafficUp).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round)).interpolationMethod(.monotone)
                 }
             }
             .chartXScale(domain: chartStart...(history.last?.time ?? Date())).chartYScale(domain: 0...max(peak * 1.2, 1024))
@@ -383,13 +383,13 @@ struct TrafficCard: View {
         let number = value.formatted.number, unit = value.formatted.unit + "/s"
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(number).font(DS.figure(24)).monospacedDigit().contentTransition(.opacity)
+                Text(number).font(DS.figureMedium).contentTransition(.opacity)
                 Text(unit).font(DS.labelStrong).foregroundStyle(DS.ink2)
             }
             .frame(width: 150, alignment: .leading)
             .animation(.easeOut(duration: 0.25), value: number)
             HStack(spacing: 5) {
-                Circle().fill(color).frame(width: 5, height: 5)
+                Circle().fill(color).frame(width: 8, height: 8)
                 Text(title).font(DS.small).foregroundStyle(DS.ink2)
             }
         }

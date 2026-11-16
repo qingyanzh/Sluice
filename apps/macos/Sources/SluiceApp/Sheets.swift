@@ -207,7 +207,7 @@ struct SheetField: View {
                         if text.isEmpty { Text(prompt).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail).allowsHitTesting(false) }
                         TextField("", text: $text, axis: .vertical).lineLimit(4...8)
                             .focused($focused).accessibilityLabel(L(label))
-                            .font(.system(size: 12.5, design: .monospaced))
+                            .font(DS.codeField)
                     }
                 } else {
                     ZStack(alignment: .leading) {
