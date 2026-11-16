@@ -84,14 +84,14 @@ struct NativeLogTable: NSViewRepresentable {
                 if let routing = RoutingLog(line.message) {
                     cell.textField?.attributedStringValue = routing.attributed(plain: true)
                 } else {
-                    let text = line.message.replacingOccurrences(of: "\n", with: "  ")
+                    let text = readableNodeReferences(in: line.message).replacingOccurrences(of: "\n", with: "  ")
                     let color: Color = level == .debug ? DS.ink2 : DS.ink
                     cell.textField?.attributedStringValue = NSAttributedString(string: text, attributes: [
                         .font: NSFont.monospacedSystemFont(ofSize: 12, weight: level == .error ? .medium : .regular), .foregroundColor: NSColor(color)])
                 }
                 cell.textField?.alignment = .left
             }
-            cell.toolTip = line.message
+            cell.toolTip = readableNodeReferences(in: line.message)
             return cell
         }
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {

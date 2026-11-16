@@ -180,7 +180,7 @@ struct RuleView: View {
                         Image(systemName: "arrow.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
                         Text(result.rule).font(DS.smallStrong).lineLimit(1).truncationMode(.middle)
                         Text("·").foregroundStyle(DS.ink3)
-                        Text(result.policy).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1)
+                        Text(subscriptionNodeLabel(result.policy)).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1)
                         OutboundTag(name: result.outbound)
                     }
                     .transition(.opacity)

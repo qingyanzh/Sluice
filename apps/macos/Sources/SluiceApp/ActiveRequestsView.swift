@@ -245,8 +245,8 @@ struct ActiveConnectionRow: View {
                     .foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                     .help(connection.target)
                 Spacer(minLength: 0)
+                // The tag's own tooltip names the node readably (source / name).
                 OutboundTag(name: connection.outbound).frame(maxWidth: 140, alignment: .trailing)
-                    .help(connection.outbound)
             }
             HStack(spacing: 8) {
                 ProtocolBadge(text: connection.network)

@@ -63,6 +63,28 @@ func subscriptionNodeLabel(_ reference: String) -> String {
     return "\(source) / \(name)\(isGroup ? " · 策略组" : "")"
 }
 
+/// Text from the core (log lines, error details) with every subscription node reference in it
+/// made readable: "health check @resip.net/美国%20Verizon%20·%20主线: timeout" becomes
+/// "health check resip.net / 美国 Verizon · 主线: timeout". References are percent-encoded in
+/// the config and the core quotes them as they are; people should never see the encoding.
+func readableNodeReferences(in text: String) -> String {
+    guard text.contains("@"), text.contains("/") else { return text }
+    let pattern = #"@[^\s/@]+/[^\s,;\]\)\}\"'@]+"#
+    guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+    var result = text
+    for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+        guard let range = Range(match.range, in: result) else { continue }
+        var reference = String(result[range])
+        // A colon or full stop right after the name ends the sentence, not the name.
+        var tail = ""
+        while let last = reference.last, ":.".contains(last) { tail = String(last) + tail; reference.removeLast() }
+        let label = subscriptionNodeLabel(reference)
+        guard label != reference else { continue }
+        result.replaceSubrange(range, with: label + tail)
+    }
+    return result
+}
+
 /// The name alone, without its source: "香港 01" for "@Airport/香港 01".
 /// The full label belongs in help text and source badges.
 func subscriptionShortLabel(_ reference: String) -> String {
