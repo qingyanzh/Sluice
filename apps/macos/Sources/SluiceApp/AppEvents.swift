@@ -46,7 +46,18 @@ struct AppEvent: Identifiable {
     static let limit = 100
     @Published private(set) var items: [AppEvent] = []
     /// The event list is open (from the notice strip, ⌘K or the menu bar).
-    @Published var listShown = false
+    @Published var listShown = false {
+        didSet { if oldValue, !listShown { listClosedAt = Date() } }
+    }
+    /// When the list last closed. A click on the strip outside an open popover first closes it
+    /// (the system does that), then reaches the strip: toggling then reopened it at once.
+    private var listClosedAt = Date.distantPast
+
+    /// Opens the list, or closes it; a click that just closed it does not reopen it.
+    func toggleList(now: Date = Date()) {
+        if listShown { listShown = false }
+        else if now.timeIntervalSince(listClosedAt) > 0.3 { listShown = true }
+    }
     var unreadCount: Int { items.filter(\.unread).count }
 
     @discardableResult
@@ -145,6 +156,7 @@ struct AppEventsButton: View {
                 shown = false
                 if let showLogs { showLogs() } else { core.requestedPane = .logs }
             }
+            .presentationBackground(DS.sheet)
         }
         .onChange(of: core.requestedEvents) { _, requested in
             if requested && handlesRequests { core.requestedEvents = false; shown = true }
@@ -299,9 +311,10 @@ struct NoticeStrip: View {
         // shows on hover and in the list.
         return row(top, position: position, tone: tone)
         .contentShape(Capsule())
-        .onTapGesture { events.listShown.toggle() }
+        .onTapGesture { events.toggleList() }
         .popover(isPresented: shownBinding, arrowEdge: .bottom) {
             AppEventsView(events: events) { events.listShown = false; core.requestedPane = .logs }
+                .presentationBackground(DS.sheet)
         }
         .transition(.opacity)
         .help([top.title, top.hint, top.standing ? L("开启 Sluice 的系统代理会替换它") : nil].compactMap { $0 }.joined(separator: "\n"))
@@ -323,7 +336,7 @@ struct NoticeStrip: View {
                 Text(verbatim: position).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
                     .contentTransition(.numericText())
             }
-            Button { events.listShown.toggle() } label: { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)) }
+            Button { events.toggleList() } label: { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)) }
                 .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L("查看全部事件"))
             if let id = top.eventID {
                 Button { events.markRead(id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }

@@ -88,3 +88,22 @@ import XCTest
         }
     }
 }
+
+@MainActor
+final class EventListToggleTests: XCTestCase {
+    /// Clicking the strip while the list is open: the system closes the popover first, then the
+    /// click arrives. It must not reopen the list.
+    func testAClickThatJustClosedTheListDoesNotReopenIt() {
+        let events = AppEvents()
+        let t0 = Date()
+        events.toggleList(now: t0)
+        XCTAssertTrue(events.listShown)
+        events.listShown = false                      // the popover closed itself on the click
+        events.toggleList(now: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(events.listShown, "the same click does not reopen it")
+        events.toggleList(now: Date().addingTimeInterval(1))
+        XCTAssertTrue(events.listShown, "a later click opens it")
+        events.toggleList()
+        XCTAssertFalse(events.listShown, "and the strip closes it while open")
+    }
+}

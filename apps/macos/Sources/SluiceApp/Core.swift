@@ -1725,10 +1725,12 @@ final class Core: ObservableObject {
         Task.detached(priority: .userInitiated) { [self] in
             do {
                 let result: NodeTestResult
-                if let liveAPI { result = try await liveAPI.test(node: node) }
+                // DIRECT goes to a site reachable without a proxy (`directProbeURL`).
+                let url = node == "DIRECT" ? MenuPolicyPresentation.directProbeURL : nil
+                if let liveAPI { result = try await liveAPI.test(node: node, url: url) }
                 else {
                     guard let binary else { throw APIError(message: "找不到 Sluice 内核") }
-                    result = try await Self.probe(binary: binary, config: path, node: node)
+                    result = try await Self.probe(binary: binary, config: path, node: node, url: url)
                 }
                 await InteractiveMainActor.run {
                     guard self.configPath == path, self.nodeTestTokens[node] == token else { return }
