@@ -70,8 +70,11 @@ struct TrafficStatsView: View {
                                 .foregroundStyle(DS.ink2)
                         }.font(DS.small)
                     }
-                    rateLegend
-                    rateChart
+                    // The series is built once per redraw: it was a computed property read inside
+                    // the chart's per-point closure, which rebuilt all 600 points for each point.
+                    let points = samples
+                    rateLegend(points)
+                    rateChart(points)
                     if !totals.isEmpty {
                         Text("累计流量 · 自内核启动").font(DS.small).foregroundStyle(DS.ink2)
                         totalsTable
@@ -94,7 +97,7 @@ struct TrafficStatsView: View {
         .font(DS.label).disabled(core.statsFallback || core.stats == nil)
     }
 
-    private var rateLegend: some View {
+    private func rateLegend(_ samples: [TrafficRatePoint]) -> some View {
         HStack(spacing: 24) {
             SampleRateLabel(title: "下载", icon: "arrow.down", sample: samples.last, upload: false)
                 .foregroundStyle(DS.ink)
@@ -104,9 +107,10 @@ struct TrafficStatsView: View {
             .id(selectedPolicy)
     }
 
-    private var rateChart: some View {
+    private func rateChart(_ samples: [TrafficRatePoint]) -> some View {
         let end = samples.last?.time ?? Date()
         let peak = samples.map { max($0.up, $0.down) }.max() ?? 0
+        let single = samples.count == 1
         return Chart(samples) { sample in
             AreaMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.down),
                      series: .value("方向", "下载"))
@@ -117,7 +121,7 @@ struct TrafficStatsView: View {
             LineMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.up),
                      series: .value("方向", "上传"))
                 .foregroundStyle(DS.ink2.opacity(0.8)).lineStyle(StrokeStyle(lineWidth: 1)).interpolationMethod(.monotone)
-            if samples.count == 1 {
+            if single {
                 PointMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.down))
                     .foregroundStyle(DS.accent)
                 PointMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.up))

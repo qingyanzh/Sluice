@@ -32,10 +32,14 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
         }
     }
 
-    static func day(_ date: Date = Date()) -> String {
+    /// One formatter for every day key. Building a `DateFormatter` per call (the card's sort
+    /// and its seven-day bars asked for dozens on every redraw) kept the main thread busy.
+    private static let dayFormatter: DateFormatter = {
         let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
-        return f.string(from: date)
-    }
+        return f
+    }()
+
+    static func day(_ date: Date = Date()) -> String { dayFormatter.string(from: date) }
 
     /// Adds the growth in `nodes` since the last sample. A new core run starts from zero.
     mutating func record(nodes: [TrafficTotal], run: String, now: Date = Date()) {
@@ -78,7 +82,8 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
     func sources(now: Date = Date()) -> [String] {
         let week = (0..<7).map { Self.day(now.addingTimeInterval(-Double($0) * 86400)) }
         let names = Set(week.flatMap { days[$0]?.keys.map { $0 } ?? [] })
-        return names.sorted { today($0, now: now) == today($1, now: now) ? $0 < $1 : today($0, now: now) > today($1, now: now) }
+        let todays = days[week[0]] ?? [:]
+        return names.sorted { (todays[$0] ?? 0, $1) > (todays[$1] ?? 0, $0) }
     }
 }
 
@@ -89,10 +94,11 @@ struct SubscriptionTrafficCard: View {
 
     var body: some View {
         let ledger = core.subscriptionTraffic
-        let names = Array(Set(ledger.sources() + core.subscriptions.map { ledger.canonicalSource($0.group) })).sorted {
-            ledger.today($0) == ledger.today($1) ? $0 < $1 : ledger.today($0) > ledger.today($1)
-        }
-        let total = names.map { ledger.today($0) }.reduce(0, +)
+        let todays = ledger.days[SubscriptionTrafficLedger.day()] ?? [:]
+        // Today's bytes looked up once per source, not once per comparison.
+        let names = Array(Set(ledger.sources() + core.subscriptions.map { ledger.canonicalSource($0.group) }))
+            .sorted { (todays[$0] ?? 0, $1) > (todays[$1] ?? 0, $0) }
+        let total = names.map { todays[$0] ?? 0 }.reduce(0, +)
         DashboardCard(title: "订阅流量", icon: "chart.bar.xaxis", tint: DS.Hue.violet.color, note: "今日 · \(formatBytes(Double(total)))",
                       action: ("重置", "arrow.counterclockwise", { confirmReset = true }),
                       actionEnabled: !core.resettingSubscriptionTraffic) {
@@ -104,7 +110,7 @@ struct SubscriptionTrafficCard: View {
             } else {
                 VStack(spacing: 10) {
                     ForEach(names.prefix(4), id: \.self) { name in
-                        row(name, today: ledger.today(name), total: total, week: ledger.recent(name))
+                        row(name, today: todays[name] ?? 0, total: total, week: ledger.recent(name))
                     }
                 }
                 Spacer(minLength: 0)

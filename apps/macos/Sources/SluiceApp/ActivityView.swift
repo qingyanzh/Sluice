@@ -203,10 +203,19 @@ struct ActivityView: View {
     }
 
     private var topCard: some View {
-        let key: (Connection) -> String = topBy == 0
-            ? { $0.target.split(separator: ":").dropLast().joined(separator: ":").ifEmpty($0.target) }
-            : { $0.policy }
-        let counts = Dictionary(grouping: core.connections, by: key).mapValues(\.count)
+        // One pass over up to 2000 requests on every redraw: count directly, and take the host as
+        // what precedes the last colon instead of splitting each target into an array.
+        var counts: [String: Int] = [:]
+        for connection in core.connections {
+            let name: String
+            if topBy == 0 {
+                let target = connection.target
+                name = target.lastIndex(of: ":").map { String(target[..<$0]) }.flatMap { $0.isEmpty ? nil : $0 } ?? target
+            } else {
+                name = connection.policy
+            }
+            counts[name, default: 0] += 1
+        }
         let rows = counts.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(3)
         let highest = rows.first?.value ?? 1
         return DashboardCard(title: "请求排行", icon: "list.number", tint: DS.Hue.magenta.color, note: "前 3 项") {
