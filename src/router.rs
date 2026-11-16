@@ -734,6 +734,18 @@ impl Router {
         out
     }
 
+    /// UDP from a browser on this Mac to a STUN/TURN port that the rules send DIRECT
+    /// (`block-webrtc-leak`). Sluice's own traffic, other devices and native apps are left alone.
+    async fn webrtc_would_leak(&self, target: &Target, ctx: &ConnInfo, d: &Decision) -> bool {
+        if !(self.guard.config.block_webrtc_leak
+            && matches!(ctx.proto, crate::rule::Proto::Udp)
+            && ctx.src.is_some() && ctx.is_local_client()
+            && crate::guard::is_webrtc_discovery(target.port)
+            && matches!(self.outbounds.get(&d.outbound), Some(Outbound::Direct | Outbound::BoundDirect(_)))) { return false; }
+        ctx.process().await;
+        ctx.known_owner().and_then(|o| o.path.as_deref()).is_some_and(crate::guard::is_browser)
+    }
+
     /// Strict egress guard: an app's own encrypted DNS is refused (Sluice's own lookups have
     /// no client and are not affected).
     fn encrypted_dns_decision(&self, target: &Target, ctx: &ConnInfo) -> Option<Decision> {
@@ -971,6 +983,9 @@ impl Router {
 
     pub fn ipv6_enabled(&self) -> bool { self.ipv6 }
 
+    /// The `[Egress Guard]` switches, with or without any guard defined.
+    pub fn guard_config(&self) -> &crate::guard::GuardConfig { &self.guard.config }
+
     pub fn global_policy(&self) -> String {
         self.global_policy.read().unwrap().clone().unwrap_or_else(||
             self.rules.iter().find(|r| matches!(r.matcher, Matcher::Final))
@@ -1054,6 +1069,16 @@ impl Router {
     pub async fn decide_logged(&self, target: &Target, ctx: &ConnInfo) -> Result<Decision> {
         let started = std::time::Instant::now();
         let mut d = self.decide_with(target, ctx).await?;
+        if self.webrtc_would_leak(target, ctx, &d).await {
+            // A browser asks a STUN/TURN server over UDP which address it comes from, and tells
+            // the page. Sent DIRECT that is the real address; through the proxy it is the node's.
+            warn!("refused {} {target} DIRECT: WebRTC address discovery would reveal the real IP (block-webrtc-leak)", ctx.proto.name());
+            d.notes.push(crate::conns::Note::new("rejected").detail(format!("{} would have gone DIRECT; WebRTC would learn the real IP from it", d.rule)));
+            d.rule = "WEBRTC".into();
+            d.policy = "REJECT".into();
+            d.outbound = "REJECT".into();
+            d.path = vec!["REJECT".into()];
+        }
         d.timing.rule_ms = Some(started.elapsed().as_millis() as u64);
         d.notes.push(crate::conns::Note::new("rule").node(&d.outbound).detail(d.rule.clone()));
         self.log_decision(target, ctx, &mut d).await;
@@ -2736,6 +2761,30 @@ FINAL,DIRECT
         assert_eq!(decide_ctx(&r, "x.org:22", other).await, "RULE-SET,inline.list");
         let other = ConnInfo::new(Proto::Tcp, None, None, 0).with_process("wget");
         assert_eq!(decide_ctx(&r, "x.org", other).await, "FINAL");
+    }
+
+    #[tokio::test]
+    async fn webrtc_address_discovery_never_goes_direct_unless_turned_off() {
+        let config = "[Proxy]\nHK = trojan, 203.0.113.9, 8443, password=x\n[Rule]\nDOMAIN-SUFFIX,stun.example,DIRECT\nFINAL,HK\n";
+        let router = Router::new(&Config::parse(config).unwrap()).unwrap();
+        assert!(router.guard_config().block_webrtc_leak && router.guard_config().block_ipv6_bypass, "both are on by default");
+        let owner = crate::process::Owner { pid: 9, name: "Google Chrome Helper".into(),
+            path: Some("/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper".into()) };
+        let udp = |port: u16| ConnInfo::new(Proto::Udp, Some(format!("198.18.0.1:{port}").parse().unwrap()), None, 19302).with_owner(owner.clone());
+        let d = router.decide_logged(&Target::new("stun.example", 19302), &udp(50010)).await.unwrap();
+        assert_eq!((d.rule.as_str(), d.outbound.as_str()), ("WEBRTC", "REJECT"), "STUN sent DIRECT would reveal the real address");
+        assert_eq!(router.decide_logged(&Target::new("turn.other", 3478), &udp(50011)).await.unwrap().outbound, "HK", "through the proxy it is the node's");
+        assert_eq!(router.decide_logged(&Target::new("stun.example", 443), &udp(50012)).await.unwrap().outbound, "DIRECT", "other UDP follows the rules");
+        let meeting = crate::process::Owner { pid: 11, name: "TencentMeeting".into(), path: Some("/Applications/TencentMeeting.app/Contents/MacOS/TencentMeeting".into()) };
+        let native = ConnInfo::new(Proto::Udp, Some("198.18.0.1:50015".parse().unwrap()), None, 3478).with_owner(meeting);
+        assert_eq!(router.decide_logged(&Target::new("stun.example", 3478), &native).await.unwrap().outbound, "DIRECT", "a native app's own calls keep their rule");
+        let tcp = ConnInfo::new(Proto::Tcp, Some("198.18.0.1:50013".parse().unwrap()), None, 3478).with_owner(owner.clone());
+        assert_eq!(router.decide_logged(&Target::new("stun.example", 3478), &tcp).await.unwrap().outbound, "DIRECT", "TCP keeps its rule");
+
+        let off = Router::new(&Config::parse(&format!("[Egress Guard]\nblock-webrtc-leak = false\nblock-ipv6-bypass = false\n{config}")).unwrap()).unwrap();
+        assert!(!off.guard_config().block_webrtc_leak && !off.guard_config().block_ipv6_bypass);
+        assert_eq!(off.decide_logged(&Target::new("stun.example", 19302), &udp(50014)).await.unwrap().outbound, "DIRECT");
+        assert!(Config::parse("[Egress Guard]\nblock-webrtc-leak = maybe\n").is_err());
     }
 
     #[tokio::test]

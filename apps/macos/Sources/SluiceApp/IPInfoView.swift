@@ -175,9 +175,6 @@ struct IPInfoContent: View {
     let loading: Set<IPFamily>
     let ipv6Enabled: Bool
     let local: [LocalIPAddress]
-    var ipv6Switch: Binding<Bool>? = nil
-    var switchingIPv6 = false
-    var canSwitchIPv6 = true
     var direct = false
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -211,7 +208,7 @@ struct IPInfoContent: View {
     private var interfaceNames: [String] { Array(Swift.Set<String>(local.map { $0.interface })).sorted() }
     private var tiles: some View {
         ForEach(IPFamily.allCases) { family in
-            IPAddressTile(family: family, info: addresses[family], error: errors[family], loading: loading.contains(family), disabled: family == .ipv6 && !ipv6Enabled, ipv6Switch: family == .ipv6 ? ipv6Switch : nil, switchingIPv6: switchingIPv6, canSwitchIPv6: canSwitchIPv6, missingLocalIPv6: direct && family == .ipv6 && !local.contains { $0.family == .ipv6 })
+            IPAddressTile(family: family, info: addresses[family], error: errors[family], loading: loading.contains(family), disabled: family == .ipv6 && !ipv6Enabled, missingLocalIPv6: direct && family == .ipv6 && !local.contains { $0.family == .ipv6 })
         }
     }
 }
@@ -244,9 +241,6 @@ private struct IPAddressTile: View {
     let error: String?
     let loading: Bool
     let disabled: Bool
-    var ipv6Switch: Binding<Bool>?
-    var switchingIPv6: Bool
-    var canSwitchIPv6: Bool
     var missingLocalIPv6: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -255,13 +249,6 @@ private struct IPAddressTile: View {
                 Spacer(minLength: 8)
                 if loading { ProgressView().controlSize(.small) }
                 else if info != nil { Label(error == nil ? "已连接" : "上次结果", systemImage: error == nil ? "checkmark.circle.fill" : "clock").font(DS.caption).foregroundStyle(error == nil ? DS.ok : DS.ink3) }
-                if let ipv6Switch {
-                    HStack(spacing: 6) {
-                        Text("启用").font(DS.caption).foregroundStyle(DS.ink2)
-                        Toggle("启用 IPv6", isOn: ipv6Switch).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(DS.accent)
-                    }
-                    .disabled(switchingIPv6 || !canSwitchIPv6).help("允许 IPv6 解析和出站连接")
-                }
             }
             Text(info?.ip ?? (disabled ? L("已关闭") : loading ? L("正在检测…") : L("未检测到地址")))
                 .font(info == nil ? DS.label : DS.labelStrong.monospaced()).foregroundStyle(info == nil ? DS.ink3 : DS.ink)
@@ -273,7 +260,7 @@ private struct IPAddressTile: View {
                 }
                 if let isp = info.isp, !isp.isEmpty { Text(isp).font(DS.small).foregroundStyle(DS.ink3).textSelection(.enabled) }
             } else {
-                Text(disabled ? "打开上方开关以检测 IPv6" : loading ? "正在获取出口地址与归属地" : missingLocalIPv6 ? "本机网络未分配 IPv6 地址" : "检测未完成，可点击刷新重试")
+                Text(disabled ? "当前配置关闭了 IPv6（[General] ipv6）" : loading ? "正在获取出口地址与归属地" : missingLocalIPv6 ? "本机网络未分配 IPv6 地址" : "检测未完成，可点击刷新重试")
                     .font(DS.small).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -303,9 +290,6 @@ struct IPInfoCard: View {
                 }.glassButton().disabled(core.loadingIPInfo)
             }
             IPInfoContent(addresses: core.publicIPAddresses, errors: core.ipInfoErrors, loading: core.loadingIPFamilies, ipv6Enabled: core.summary.ipv6Enabled, local: local,
-                          ipv6Switch: Binding(get: { core.summary.ipv6Enabled }, set: { enabled in
-                              Task { if let error = await core.setIPv6(enabled) { core.lastActionError = error } }
-                          }), switchingIPv6: core.settingIPv6, canSwitchIPv6: core.canChangeProfile && !core.updatingProxyChain,
                           direct: core.state != .running || core.currentPolicyReference == "DIRECT")
         }.card()
         .task(id: core.ipInfoRouteKey) { local = LocalIPAddress.current(); await core.refreshIPInfo() }

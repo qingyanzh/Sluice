@@ -232,6 +232,9 @@ pub struct RoutePlan {
     pub included6: Vec<String>,
     pub excluded4: Vec<String>,
     pub excluded6: Vec<String>,
+    /// Route IPv6 into the tunnel even when this network has no IPv6 yet
+    /// (`[Egress Guard] block-ipv6-bypass`), so IPv6 that appears later is captured too.
+    pub capture_ipv6: bool,
 }
 
 impl RoutePlan {
@@ -357,6 +360,11 @@ fn delete_routes(commands: &[Vec<String>]) {
 
 /// The physical interface and gateway enhanced mode pinned its own connections to.
 static PINNED: std::sync::Mutex<Option<(String, Option<std::net::IpAddr>)>> = std::sync::Mutex::new(None);
+/// IPv6 is routed into the tunnel.
+static CAPTURES_IPV6: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// An IPv6 default route scoped to the egress interface added after startup (IPv6 arrived on a
+/// network that had none), removed with the other routes.
+static LATE_SCOPED6: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// What a network change means for a running enhanced mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -386,6 +394,15 @@ pub fn refresh_pinned() -> Option<NetworkVerdict> {
     let physical = crate::policy::physical_network();
     let present = sh("netstat", &["-rn", "-f", "inet"]).map(|t| has_scoped_default(&t, &iface)).unwrap_or(true);
     let verdict = network_verdict((&iface, router), (&physical.interface, physical.router), present);
+    // IPv6 was captured before this network had any: once it does, Sluice's own IPv6 (DIRECT to
+    // an IPv6 address) needs the egress interface's scoped default, as at startup.
+    if CAPTURES_IPV6.load(std::sync::atomic::Ordering::Acquire) && physical.interface == iface {
+        if let Some(gw6) = physical.router6.as_ref() {
+            if let Ok(true) = ensure_scoped_default6(&iface, &gw6.to_string()) {
+                *LATE_SCOPED6.lock().unwrap() = Some(iface.clone());
+            }
+        }
+    }
     if verdict == NetworkVerdict::Repaired {
         if present { let _ = sh("route", &["-n", "delete", "-ifscope", &iface, "-net", "default"]); }
         match ensure_scoped_default(&iface) {
@@ -451,10 +468,24 @@ impl SystemGuard {
                     sh("route", &["-n", "add", "-inet6", "-net", net, &gw6])?;
                     guard.excluded_routes6.push(net.clone());
                 }
+                CAPTURES_IPV6.store(true, std::sync::atomic::Ordering::Release);
                 info!("IPv6 captured too (default via {gw6})");
             }
             None if !plan.included6.is_empty() || !plan.excluded6.is_empty() => {
                 bail!("IPv6 TUN routes require an IPv6 default gateway");
+            }
+            None if plan.capture_ipv6 => {
+                // No IPv6 here yet. Without these routes, IPv6 that arrives later on the same
+                // interface (a router advertisement after wake, a dual-stack Wi-Fi) would leave
+                // directly, around the tunnel; with them it is captured from the start.
+                sh("ifconfig", &[tun, "inet6", TUN_ADDR6, "prefixlen", "64"])?;
+                for net in ["::/1", "8000::/1"] {
+                    check_startup()?;
+                    sh("route", &["-n", "add", "-inet6", "-net", net, "-interface", tun])?;
+                    guard.routes6.push(net.to_string());
+                }
+                CAPTURES_IPV6.store(true, std::sync::atomic::Ordering::Release);
+                info!("no IPv6 default route yet; IPv6 is routed into the tunnel anyway (block-ipv6-bypass)");
             }
             None => info!("no IPv6 default route; capturing IPv4 only"),
         }
@@ -501,6 +532,10 @@ impl Drop for SystemGuard {
         if let Some(iface) = &self.scoped_default6 {
             commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-ifscope".into(), iface.clone(), "-net".into(), "default".into()]);
         }
+        if let Some(iface) = LATE_SCOPED6.lock().unwrap().take() {
+            commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-ifscope".into(), iface, "-net".into(), "default".into()]);
+        }
+        CAPTURES_IPV6.store(false, std::sync::atomic::Ordering::Release);
         delete_routes(&commands);
         info!("system routes and DNS restored");
     }

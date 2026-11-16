@@ -68,6 +68,10 @@ struct EgressGuardSettings: Equatable {
     var blockEncryptedDNS = true
     /// Strict mode: the kill switch while Sluice is not carrying traffic.
     var killSwitch = true
+    /// Enhanced mode routes IPv6 into the tunnel even before this network has any.
+    var blockIPv6Bypass = true
+    /// A browser's WebRTC address discovery (STUN/TURN over UDP) never goes DIRECT.
+    var blockWebRTCLeak = true
     var entries: [Entry] = []
 
     init(_ text: String) {
@@ -83,6 +87,8 @@ struct EgressGuardSettings: Equatable {
             case "local-dns": localDNS = !["false", "0"].contains(value.lowercased())
             case "block-encrypted-dns": blockEncryptedDNS = !["false", "0"].contains(value.lowercased())
             case "kill-switch": killSwitch = !["false", "0"].contains(value.lowercased())
+            case "block-ipv6-bypass": blockIPv6Bypass = !["false", "0"].contains(value.lowercased())
+            case "block-webrtc-leak": blockWebRTCLeak = !["false", "0"].contains(value.lowercased())
             case "recheck": recheck = Int(value)
             default:
                 var entry = Entry(name: name)
@@ -145,6 +151,8 @@ struct EgressGuardSettings: Equatable {
         lines.append("kill-switch = \(killSwitch ? "true" : "false")")
         lines.append("block-encrypted-dns = \(blockEncryptedDNS ? "true" : "false")")
         lines.append("local-dns = \(localDNS ? "true" : "false")")
+        lines.append("block-ipv6-bypass = \(blockIPv6Bypass ? "true" : "false")")
+        lines.append("block-webrtc-leak = \(blockWebRTCLeak ? "true" : "false")")
         if let recheck { lines.append("recheck = \(recheck)") }
         lines.append(contentsOf: entries.map(\.line))
         lines.append("")
