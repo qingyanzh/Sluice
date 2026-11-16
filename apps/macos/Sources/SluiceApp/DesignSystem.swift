@@ -12,6 +12,10 @@ enum DS {
     static let cardPadding: CGFloat = 20
     static let sectionGap: CGFloat = 24
     static let sidebarWidth: CGFloat = 212
+    /// The narrowest the sidebar can be dragged: labels, counts and the status footer still fit.
+    static let sidebarMinWidth: CGFloat = 176
+    /// Space above each sidebar group's title, between the last row of one group and the next.
+    static let sidebarGroupGap: CGFloat = 6
     static let navigationRowHeight: CGFloat = 44
     static let dashboardCardHeight: CGFloat = 224
     static let radius: CGFloat = 18

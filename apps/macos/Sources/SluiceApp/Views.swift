@@ -115,10 +115,16 @@ struct Sidebar: View {
                 Button(action: openPalette) {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium))
-                        Text("搜索与命令").font(DS.small)
-                        Spacer()
-                        Text("⌘K").font(DS.caption).padding(.horizontal, 5).frame(height: 18)
-                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        // A narrow sidebar drops the shortcut hint before the words wrap.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) {
+                                Text("搜索与命令").font(DS.small).lineLimit(1).fixedSize()
+                                Spacer(minLength: 4)
+                                Text("⌘K").font(DS.caption).padding(.horizontal, 5).frame(height: 18)
+                                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            }
+                            Text("搜索与命令").font(DS.small).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                     .foregroundStyle(DS.ink3).padding(.horizontal, 10).frame(height: 32)
                     // Translucent, so it takes the sidebar glass's own tone instead of sitting on it.
@@ -134,36 +140,41 @@ struct Sidebar: View {
             // own rows: same icons, type, spacing and sliding selection pill as before.
             List {
                 ForEach(Pane.sections, id: \.1) { title, panes in
-                    Section {
-                        ForEach(panes) { p in
+                    ForEach(panes) { p in
+                        // A group's title sits on top of its first row rather than in a system
+                        // section header or a row of its own: the list keeps a minimum height
+                        // and a gap for those that is larger than the sidebar needs. This way
+                        // the space between groups is ours (`sidebarGroupGap`).
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let title, p == panes.first {
+                                Text(title).font(DS.smallStrong).foregroundStyle(DS.ink3).lineLimit(1)
+                                    .padding(.leading, 4).padding(.top, DS.sidebarGroupGap)
+                                    .accessibilityAddTraits(.isHeader)
+                            }
                             row(p)
-                                .listRowInsets(EdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4))
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
                         }
-                    } header: {
-                        if let title {
-                            // Groups sit close: a header is a quiet label, not a break.
-                            Text(title).font(DS.smallStrong).foregroundStyle(DS.ink3)
-                                .padding(.leading, 10).padding(.top, 2).padding(.bottom, 0)
-                        }
+                        .listRowInsets(EdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
                 }
             }
             .listStyle(.sidebar)
             .environment(\.defaultMinListHeaderHeight, 0)
+            // Title rows are only as tall as their text; navigation rows set their own height.
+            .environment(\.defaultMinListRowHeight, 0)
             .scrollContentBackground(.hidden)
             .scrollIndicators(.never)
             Button { openWindow(id: "dashboard") } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "rectangle.split.3x1").frame(width: 24)
-                    Text("面板").font(DS.navigation)
-                    Spacer()
+                    Text("面板").font(DS.navigation).lineLimit(1)
+                    Spacer(minLength: 4)
                     Image(systemName: "arrow.up.right.square").font(DS.small)
                 }
                 .foregroundStyle(DS.ink2).padding(.horizontal, 12).frame(height: DS.navigationRowHeight)
-            }.buttonStyle(.plain).padding(.horizontal, 14).padding(.bottom, 8)
-            row(Pane.pinned).padding(.horizontal, 14).padding(.bottom, 8)
+            }.buttonStyle(.plain).padding(.horizontal, 14).padding(.bottom, 4)
+            row(Pane.pinned).padding(.horizontal, 14).padding(.bottom, 6)
             StatusFooter().padding(.horizontal, 14).padding(.bottom, 14)
         }
         .padding(.top, 4)
@@ -181,11 +192,11 @@ struct Sidebar: View {
                     .font(.system(size: 17, weight: .regular))
                     .foregroundStyle(on ? DS.accent : DS.ink.opacity(0.78))
                     .frame(width: 24, height: 24)
-                Text(p.title).font((on ? DS.navigationSelected : DS.navigation))
-                Spacer()
+                Text(p.title).font((on ? DS.navigationSelected : DS.navigation)).lineLimit(1)
+                Spacer(minLength: 0)
             }
             .foregroundStyle(DS.ink)
-            .padding(.leading, 12).padding(.trailing, 14).frame(height: DS.navigationRowHeight)
+            .padding(.leading, 12).padding(.trailing, 8).frame(height: DS.navigationRowHeight)
             .background {
                 if on {
                     Color.clear
@@ -280,7 +291,7 @@ struct MainView: View {
     var body: some View {
         NavigationSplitView {
             Sidebar(pane: $pane, openPalette: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } })
-                .navigationSplitViewColumnWidth(min: DS.sidebarWidth, ideal: DS.sidebarWidth, max: DS.sidebarWidth + 40)
+                .navigationSplitViewColumnWidth(min: DS.sidebarMinWidth, ideal: DS.sidebarWidth, max: DS.sidebarWidth + 40)
                 .background {
                     // ⌘1…⌘9 jump to panes in sidebar order.
                     ForEach(Array(Pane.ordered.prefix(9).enumerated()), id: \.element) { i, p in

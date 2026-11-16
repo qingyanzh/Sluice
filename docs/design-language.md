@@ -15,9 +15,12 @@ periods using the actual service window, such as “五小时额度” and “�
 
 ## Layout
 
-- The sidebar is 212 pt wide. Navigation rows are 44 pt tall, with 4 pt between
-  rows and 24 pt between groups. Use a plain 17 pt symbol and a 14 pt label;
-  the selected row gets a subtle surface, not an icon tile.
+- The sidebar opens 212 pt wide and can be dragged between 176 pt (`DS.sidebarMinWidth`)
+  and 252 pt; at the narrow end labels stay on one line and the search field drops its
+  ⌘K hint. Navigation rows are 44 pt tall, with 4 pt between rows. A group's title sits
+  on top of its first row, `DS.sidebarGroupGap` (6 pt) below the previous group, instead of
+  in a system section header, whose larger gap cannot be narrowed. Use a plain 17 pt symbol
+  and a 14 pt label; the selected row gets a subtle surface, not an icon tile.
 - Page gutters are 28 pt. Cards use 20 pt padding, an 18 pt corner radius,
   and 16 pt between peers. Sections use 24 pt of separation.
 - The activity page has a state card, a three-part route card, and four equal
