@@ -273,6 +273,39 @@ const STARTUP_RETRY_DELAYS: [Duration; 5] = [
     Duration::from_secs(60), Duration::from_secs(120),
 ];
 
+/// A sleep at least this long renews the outbound and DNS connections on wake.
+const WAKE_RENEWAL: Duration = Duration::from_secs(20);
+
+/// Time this machine has spent asleep since boot. `Instant` (and every timeout built on it)
+/// stops while the Mac sleeps, so pooled sessions, DoH connections and cached answers look
+/// as fresh after a night asleep as they were at bedtime; this clock tells the two apart.
+fn asleep_so_far() -> Duration {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let read = |clock| {
+            let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+            unsafe { libc::clock_gettime(clock, &mut t) };
+            Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+        };
+        // macOS: CLOCK_MONOTONIC_RAW keeps counting through sleep, CLOCK_UPTIME_RAW does not.
+        #[cfg(target_os = "macos")]
+        let (with_sleep, without) = (libc::CLOCK_MONOTONIC_RAW, libc::CLOCK_UPTIME_RAW);
+        #[cfg(target_os = "linux")]
+        let (with_sleep, without) = (libc::CLOCK_BOOTTIME, libc::CLOCK_MONOTONIC);
+        // Read the clock without sleep first, so a tick between the two never goes negative.
+        let awake = read(without);
+        read(with_sleep).saturating_sub(awake)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    { Duration::ZERO }
+}
+
+/// Whether the time asleep grew enough between two readings to renew connections.
+fn woke_from_sleep(before: Duration, now: Duration) -> Option<Duration> {
+    let slept = now.saturating_sub(before);
+    (slept >= WAKE_RENEWAL).then_some(slept)
+}
+
 /// Starts the router's background work (health checks, rule-set refresh).
 fn activate(router: &Arc<Router>, cfg: &Config, path: &str) {
     router.spawn_health_checks();
@@ -493,6 +526,59 @@ impl Reloader {
         }
     }
 
+    /// After the Mac slept: what it held open is gone. Proxy sessions and DoH/DoT connections
+    /// died with the network while their idle timers stood still, so every new request would
+    /// wait on a dead session until it timed out — the "no network until the proxy is turned
+    /// off and on" that a restart cures. Renew those here instead, without touching the
+    /// listeners, the TUN or its routes: rebuild the router from the cached config (fresh
+    /// outbound pools and resolver, selections and health carried over), re-point a changed
+    /// gateway, and close the connections that were open, so apps reconnect at once.
+    pub async fn renew_after_sleep(self: &Arc<Self>, slept: Duration) {
+        info!("woke after {}s asleep; renewing proxy and DNS connections", slept.as_secs());
+        // The network comes back a moment after the core does; building before it has a
+        // gateway would only time out. Waits at most 20 s, then renews anyway.
+        for _ in 0..40 {
+            let up = tokio::task::spawn_blocking(|| crate::policy::physical_network().router.is_some()).await.unwrap_or(true);
+            if up { break; }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        if self.enhanced_mode() {
+            if let Ok(Some(crate::sysnet::NetworkVerdict::Restart)) = tokio::task::spawn_blocking(crate::sysnet::refresh_pinned).await {
+                warn!("after wake the pinned interface is gone; the app restarts enhanced mode");
+            }
+        }
+        self.handle.current().refresh_network_environment().await;
+        match self.rebuild_from_cache("system woke from sleep").await {
+            Ok(_) => {}
+            Err(e) => {
+                // The old router stays; at least its cached answers must not outlive the sleep.
+                warn!("renewing after wake failed, keeping the current config: {e:#}");
+                crate::dns::flush_cache();
+            }
+        }
+        let closed = crate::live::close_all();
+        if closed > 0 { info!("closed {closed} connections opened before sleep"); }
+        crate::live::publish("network", "{\"woke\":true}");
+    }
+
+    /// Rebuilds the active profile like a reload, but from cached subscriptions and rule
+    /// sets (refreshed afterwards in the background), so it needs no download.
+    async fn rebuild_from_cache(self: &Arc<Self>, reason: &str) -> Result<String> {
+        let one_build = self.builds.lock().await;
+        let path = self.path();
+        let cfg = read_config(&path)?;
+        if Fixed::of(&cfg.general) != self.fixed { bail!("listen or enhanced-mode settings changed; restart required"); }
+        let (summary, refresh) = crate::resource_cache::transaction(async {
+            let (result, refresh) = ruleset::with_startup_cache(build_with_dns(cfg, &path, false, false)).await;
+            let (cfg, router) = result?;
+            let _one_at_a_time = self.lock.lock().await;
+            Ok((self.install(cfg, router, &path, reason, true)?, refresh))
+        }).await?;
+        drop(one_build);
+        if refresh { self.spawn_startup_refresh(); }
+        Ok(summary)
+    }
+
     async fn try_reload(&self, reason: &str) {
         if let Err(e) = self.reload(reason).await {
             warn!("reload ({reason}) failed, keeping the current config: {e:#}");
@@ -508,9 +594,17 @@ impl Reloader {
             let mut watched = me.path();
             let mut seen: Option<SystemTime> = mtime(&watched);
             let mut tick = tokio::time::interval(Duration::from_secs(2));
+            let mut asleep = asleep_so_far();
             loop {
                 tokio::select! {
                     _ = tick.tick() => {
+                        let now_asleep = asleep_so_far();
+                        if let Some(slept) = woke_from_sleep(asleep, now_asleep) {
+                            asleep = now_asleep;
+                            me.renew_after_sleep(slept).await;
+                            continue;
+                        }
+                        asleep = now_asleep;
                         if me.path() != watched {
                             // Switched profiles; the switch already loaded the new file.
                             watched = me.path();
@@ -541,6 +635,17 @@ impl Reloader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_real_sleep_renews_connections() {
+        let a = asleep_so_far();
+        // Two clocks read one after the other differ by a few nanoseconds either way.
+        assert!(asleep_so_far() + Duration::from_millis(1) >= a, "time asleep never goes back");
+        assert_eq!(woke_from_sleep(Duration::from_secs(100), Duration::from_secs(100)), None);
+        assert_eq!(woke_from_sleep(Duration::from_secs(100), Duration::from_secs(105)), None);
+        assert_eq!(woke_from_sleep(Duration::from_secs(100), Duration::from_secs(3700)), Some(Duration::from_secs(3600)));
+        assert_eq!(woke_from_sleep(Duration::from_secs(100), Duration::from_secs(50)), None);
+    }
 
     #[tokio::test]
     async fn switching_to_cached_profile_does_not_wait_for_expired_resource_downloads() {

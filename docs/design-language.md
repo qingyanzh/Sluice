@@ -207,6 +207,12 @@ controls may fade, while enabled supporting text should remain legible.
 Every new page, sheet and popover follows the same hierarchy. Before adding a control or
 a colour, find the existing one that plays that role; do not draw a new one.
 
+A button style that needs hover or `isEnabled` keeps that `@State` / `@Environment` in a
+private view its `makeBody` returns (as `PrimaryCapsuleStyle` does), never on the style
+itself: SwiftUI installs a style's own properties only when the style is passed straight to
+`.buttonStyle`, so a wrapped one (`AnyButtonStyle`) would always look enabled, never show
+hover, and log a runtime fault on every redraw.
+
 Status colours, one meaning each:
 
 | Colour | Means | Where |

@@ -292,7 +292,7 @@ final class ReportCenter: ObservableObject {
     private static func upload(_ report: Report, _ data: Data) async throws -> String {
         let manager = LicenseManager.shared
         let req = request(for: report, data: data, base: manager.apiBase, token: manager.deviceToken)
-        let (body, response) = try await URLSession.shared.data(for: req)
+        let (body, response) = try await URLSession.sluiceServers.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
         guard (200..<300).contains(status), let id = json["id"] as? String else {

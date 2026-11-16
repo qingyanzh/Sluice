@@ -178,3 +178,37 @@ struct TakeoverSnapshot {
         }
     }
 }
+
+/// How long each step of a switch took, for the log: "4.2 秒（启动内核 3.6 秒、开启系统代理 0.4 秒…）".
+@MainActor
+final class SwitchTiming {
+    private var steps: [(name: String, began: ContinuousClock.Instant)]
+    private let began = ContinuousClock.now
+
+    init(start: String) { steps = [(start, began)] }
+
+    func mark(_ step: String) {
+        guard steps.last?.name != step else { return }
+        steps.append((step, .now))
+    }
+
+    /// Nil when the whole switch was quicker than `seconds`: only slow switches are worth a line.
+    func summary(slowerThan seconds: Double, now: ContinuousClock.Instant = .now) -> String? {
+        let total = Self.seconds(now - began)
+        guard total >= seconds else { return nil }
+        var parts: [(String, Double)] = []
+        for (index, step) in steps.enumerated() {
+            let end = index + 1 < steps.count ? steps[index + 1].began : now
+            parts.append((step.name, Self.seconds(end - step.began)))
+        }
+        let detail = parts.filter { $0.1 >= 0.05 }.sorted { $0.1 > $1.1 }
+            .map { "\($0.0.trimmingCharacters(in: CharacterSet(charactersIn: "…"))) \(Self.format($0.1)) 秒" }
+        return "\(Self.format(total)) 秒" + (detail.isEmpty ? "" : "（" + detail.joined(separator: "、") + "）")
+    }
+
+    nonisolated static func seconds(_ duration: Duration) -> Double {
+        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+    }
+
+    nonisolated static func format(_ seconds: Double) -> String { String(format: "%.1f", seconds) }
+}
