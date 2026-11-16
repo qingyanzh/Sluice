@@ -194,7 +194,7 @@ struct ProxyChainEditor: View {
                                 Button { hops.removeAll { $0.id == hop.id } } label: { Image(systemName: "minus.circle") }
                                     .buttonStyle(.borderless).foregroundStyle(DS.ink2).disabled(hops.count <= 2).actionHelp("移除节点", detail: "从链路中移除这个中转节点")
                             }.padding(.vertical, 10).padding(.horizontal, 16)
-                                .background(hoveredHop == hop.id ? DS.accentWash : Color.clear)
+                                .rowHighlight(selected: false, hovering: hoveredHop == hop.id, in: Rectangle())
                                 .opacity(draggedHop == hop.id ? 0.6 : 1)
                                 .background(GeometryReader { geometry in
                                     Color.clear.preference(key: ProxyChainHopFrames.self, value: [hop.id: geometry.frame(in: .named("proxyChainHops"))])

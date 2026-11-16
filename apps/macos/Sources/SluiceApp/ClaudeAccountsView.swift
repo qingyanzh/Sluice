@@ -41,6 +41,12 @@ struct ClaudeAccountsView: View {
         (try? JSONDecoder().decode([Profile].self, from: storedProfiles)) ?? []
     }
 
+    /// The saved account's key when there is exactly one ("default" or a profile id).
+    private var soleAccountKey: String? {
+        let keys = (defaultLabel.isEmpty ? [] : ["default"]) + profiles.map { $0.id.uuidString }
+        return keys.count == 1 ? keys[0] : nil
+    }
+
     private var usage: [String: UsageEntry] {
         (try? JSONDecoder().decode([String: UsageEntry].self, from: storedUsage)) ?? [:]
     }
@@ -185,7 +191,7 @@ struct ClaudeAccountsView: View {
     private var claudeTokens: TokenReport {
         let timeline = ClaudeAccountTimeline.load()
         return TokenReport.make(tokens.events[.claude] ?? [], tool: .claude) { event in
-            TokenUsageStore.claudeAccountKey(event, timeline: timeline).map { displayLabel(destination(forKey: $0)) }
+            TokenUsageStore.claudeAccountKey(event, timeline: timeline, soleAccount: soleAccountKey).map { displayLabel(destination(forKey: $0)) }
         }
     }
 
@@ -196,9 +202,9 @@ struct ClaudeAccountsView: View {
     /// The Claude app's Code tokens of the last 7 days while this account was the open one.
     private func claudeTokenNote(_ destination: Destination) -> String? {
         let timeline = ClaudeAccountTimeline.load()
-        guard tokens.updatedAt != nil, !timeline.marks.isEmpty else { return nil }
+        guard tokens.updatedAt != nil, !timeline.marks.isEmpty || soleAccountKey != nil else { return nil }
         return TokenReport.tokens(tokens.weekTotal(.claude) {
-            TokenUsageStore.claudeAccountKey($0, timeline: timeline) == destination.storageKey
+            TokenUsageStore.claudeAccountKey($0, timeline: timeline, soleAccount: soleAccountKey) == destination.storageKey
         })
     }
 

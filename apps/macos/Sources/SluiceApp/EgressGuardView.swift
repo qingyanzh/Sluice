@@ -152,7 +152,7 @@ struct EgressGuardView: View {
                 Button { revealReal.toggle() } label: { Image(systemName: revealReal ? "eye.slash" : "eye") }
                     .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L(revealReal ? "隐藏" : "本机公网 IP，出口与之相同即为泄漏"))
             }
-            .padding(.horizontal, 10).frame(height: 28).background(DS.well, in: Capsule())
+            .padding(.horizontal, 10).frame(height: 28).quietPanel(in: Capsule())
             // The state and the one action that refreshes it, side by side (as on the activity page).
             Button {
                 Task { await core.refreshGuardFully() }
@@ -514,7 +514,7 @@ struct GuardIcon: View {
             Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: size, height: size)
         } else {
             Image(systemName: "globe").font(.system(size: size * 0.45, weight: .medium)).foregroundStyle(DS.ink2)
-                .frame(width: size, height: size).background(DS.well, in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+                .frame(width: size, height: size).glassTile(in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
         }
     }
 }
@@ -578,7 +578,7 @@ struct BlockFeed: View {
                     Text(block.host).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                     if count > 1 {
                         Text("×\(count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
-                            .padding(.horizontal, 5).background(DS.wellStrong, in: Capsule())
+                            .padding(.horizontal, 5).quietPanel(in: Capsule())
                     }
                 }
                 detail(block).font(DS.caption).lineLimit(1).truncationMode(.middle)
@@ -636,7 +636,7 @@ struct BlockDetail: View {
                 row("出口 IP", block.ips.isEmpty ? "—" : block.ips.joined(separator: ", "), code: true, tone: block.ips.isEmpty ? nil : DS.fail)
             }
             .padding(.horizontal, 12).padding(.vertical, 4)
-            .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+            .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             HStack {
                 Button("在面板中显示") {
                     core.dashboardFocus = DashboardFocus(requestID: block.requestID, host: block.host)
@@ -1057,7 +1057,6 @@ struct EgressGuardEditor: View {
             .padding(12)
             .frame(maxWidth: .infinity, minHeight: 68, alignment: .topLeading)
             .groupedCard()
-            .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).fill(DS.accentWash).opacity(selected ? 1 : 0).allowsHitTesting(false))
             .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.accent.opacity(selected ? 0.5 : 0), lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         }

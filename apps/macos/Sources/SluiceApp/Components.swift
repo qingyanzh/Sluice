@@ -87,7 +87,7 @@ struct IconTile: View {
         Color.clear
             // Calm in every state: on is a soft wash of its tone with the symbol in that tone,
             // off a neutral well; category hues are not used on tiles.
-            .wellSurface(on ? tone.opacity(0.13) : DS.wellStrong, in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+            .glassTile(in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
             .overlay {
                 Image(systemName: symbol)
                     .symbolVariant(on ? .fill : .none)
@@ -126,10 +126,8 @@ struct TogglePill: View {
             }
             .foregroundStyle(on || warning ? tone : DS.ink)
             .padding(.horizontal, 10).frame(height: DS.compactControlHeight)
-            .background(on || warning ? tone.opacity(hovering ? 0.18 : 0.12) : Color.primary.opacity(hovering ? 0.08 : 0.05),
-                        in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
-                .strokeBorder(on || warning ? tone.opacity(0.35) : DS.stroke.opacity(0.6), lineWidth: 0.5))
+            // Plain Liquid Glass, no tinted fill: the dot and the words carry the state.
+            .background { Color.clear.liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled) }
             .opacity(enabled ? 1 : 0.5)
             .contentShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             .animation(DS.spring, value: on)
@@ -430,6 +428,7 @@ struct SearchField: View {
 struct GlassSegmented<T: Hashable>: View {
     let options: [(T, String, String?)]
     @Binding var selection: T
+    @Environment(\.onCard) private var onCard
     @Namespace private var ns
     var body: some View {
         HStack(spacing: 2) {
@@ -445,7 +444,7 @@ struct GlassSegmented<T: Hashable>: View {
                     .frame(maxWidth: .infinity).frame(height: DS.controlHeight - 4)
                     .background {
                         if on {
-                            Color.clear.wellSurface(DS.control, in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
+                            Color.clear.wellSurface(onCard ? DS.surface : DS.control, in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
                                 .shadow(color: .black.opacity(0.08), radius: 1.5, y: 0.5)
                                 .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
                                 .matchedGeometryEffect(id: "thumb", in: ns)
@@ -457,7 +456,7 @@ struct GlassSegmented<T: Hashable>: View {
             }
         }
         .padding(2)
-        .wellSurface(DS.controlTrack, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+        // The track is Liquid Glass alone, no grey fill; the white thumb marks the choice.
         .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
     }
 }
@@ -549,7 +548,8 @@ extension View {
     /// it sits on the page background as settings groups do without stacking a second frame
     /// inside the window's own.
     func groupedCard(radius: CGFloat = DS.smallRadius) -> some View {
-        background {
+        environment(\.onCard, true)
+        .background {
             RoundedRectangle(cornerRadius: radius, style: .continuous).fill(DS.surface)
                 .shadow(color: .black.opacity(0.045), radius: 7, y: 2)
                 .shadow(color: .black.opacity(0.03), radius: 1, y: 0.5)
@@ -738,7 +738,7 @@ struct CardTitle: View {
             if let tint {
                 Image(systemName: icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(tint)
                     .frame(width: 22, height: 22)
-                    .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                    .glassTile(in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
             } else {
                 Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
             }

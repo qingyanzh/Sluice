@@ -117,7 +117,7 @@ struct PickerRow<Leading: View>: View {
                 }
             }
             .padding(.horizontal, 12).frame(minHeight: 46)
-            .background(DS.well.opacity(hovering && takenNote == nil ? 1 : 0))
+            .rowHighlight(selected: false, hovering: hovering && takenNote == nil, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

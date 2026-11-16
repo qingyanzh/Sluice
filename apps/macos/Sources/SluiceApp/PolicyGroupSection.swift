@@ -83,7 +83,7 @@ struct GroupSection: View {
                                 if let source = PolicyOrganization.importedSource(of: group.group) {
                                     Text(source).font(DS.caption).foregroundStyle(DS.ink2)
                                         .padding(.horizontal, 7).frame(height: 18)
-                                        .wellSurface(DS.wellStrong, in: Capsule())
+                                        .quietPanel(in: Capsule())
                                 }
                             }
                             Text(group.isSelectable ? "\(Self.kindLabel(group.type)) · \(!interactive ? "只读预览" : core.state == .running ? "点击选项切换" : "点击选项测速")" : "\(Self.kindLabel(group.type)) · \(group.selectionDescription)")
@@ -178,8 +178,8 @@ struct OptionChip: View {
             LatencyBadge(latency: option.latencyMs, testing: interactive && (core.testingGroups.contains(group.group) || core.testingNodes.contains(option.name)))
         }
         .padding(.horizontal, 12).frame(height: 36)
-        .background(chosen ? DS.accentWash : hovering && group.isSelectable ? DS.wellStrong : DS.well,
-                    in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .rowHighlight(selected: chosen, hovering: hovering && group.isSelectable, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .overlay {
             if chosen {
                 RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.accent.opacity(0.35), lineWidth: 1)

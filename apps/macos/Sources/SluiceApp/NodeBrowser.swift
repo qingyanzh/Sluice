@@ -297,7 +297,7 @@ struct NodeBrowserRow: View {
             Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3)
         }
         .padding(.horizontal, DS.cardPadding).padding(.vertical, 14)
-        .background(hovering ? DS.well : .clear)
+        .rowHighlight(selected: false, hovering: hovering, in: Rectangle())
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)

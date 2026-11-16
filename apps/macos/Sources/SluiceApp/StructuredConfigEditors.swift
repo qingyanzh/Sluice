@@ -196,8 +196,7 @@ struct StructuredConfigEditors: View {
                             }
                             .padding(.vertical, 9).padding(.horizontal, 8)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(selection.contains(row.id) ? DS.accentFill : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                            .rowHighlight(selected: selection.contains(row.id), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                             .contentShape(Rectangle())
                             .onTapGesture(count: 2) { selection = [row.id]; anchor = row.id; edit(row.id) }
                             .onTapGesture { selectRow(row.id) }
@@ -382,8 +381,7 @@ struct RuleConfigSheet: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(on ? DS.accentWash : .clear, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-            .overlay { if on { RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.accent.opacity(0.35), lineWidth: 0.75) } }
+            .rowHighlight(selected: on, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -456,7 +454,7 @@ struct RuleConfigSheet: View {
                     .lineLimit(3).truncationMode(.middle)
                     .padding(.horizontal, 12).padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(DS.ink.opacity(0.04), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                    .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             }
         }
     }
@@ -583,7 +581,7 @@ struct ExampleChips: View {
                 Button { pick(example) } label: {
                     Text(verbatim: example).font(DS.codeSmall).foregroundStyle(DS.ink2)
                         .padding(.horizontal, 7).frame(height: 20)
-                        .background(DS.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .quietPanel(in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }.buttonStyle(.plain)
             }
         }
@@ -694,6 +692,6 @@ struct SubscriptionsEditor: View {
                 .glassButton()
         }
         .padding(12)
-        .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
     }
 }

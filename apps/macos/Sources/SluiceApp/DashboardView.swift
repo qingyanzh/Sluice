@@ -215,7 +215,7 @@ struct DashboardRequestsView: View {
             }
             .foregroundStyle(selected ? DS.accent : DS.ink2)
             .padding(.horizontal, 8).frame(height: 34)
-            .background(selected ? DS.accentWash : .clear, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .rowHighlight(selected: selected, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }

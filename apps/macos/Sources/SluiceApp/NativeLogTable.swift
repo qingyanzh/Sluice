@@ -68,26 +68,26 @@ struct NativeLogTable: NSViewRepresentable {
             cell.tone = nil
             switch column.identifier.rawValue {
             case "time":
-                cell.textField?.attributedStringValue = NSAttributedString(string: line.time, attributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor(DS.ink3)])
+                cell.setText(NSAttributedString(string: line.time, attributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor(DS.ink3)]))
                 cell.textField?.alignment = .left
             case "level":
                 // Information and debug stay faint; anything above reads in its own colour on a
                 // light wash of it (warning amber, error red, Sluice's own messages sapphire).
                 let quiet = level == .info || level == .debug
-                cell.textField?.attributedStringValue = NSAttributedString(string: level.label, attributes: [
+                cell.setText(NSAttributedString(string: level.label, attributes: [
                     .font: NSFont.systemFont(ofSize: 11.5, weight: quiet ? .regular : .semibold),
-                    .foregroundColor: NSColor(quiet ? DS.ink3 : level.color)])
+                    .foregroundColor: NSColor(quiet ? DS.ink3 : level.color)]))
                 cell.textField?.alignment = .left
                 cell.tone = quiet ? nil : NSColor(level.color)
             default:
                 if let routing = RoutingLog(line.message) {
-                    cell.textField?.attributedStringValue = routing.attributed(plain: true)
+                    cell.setText(routing.attributed(plain: true))
                 } else {
                     let text = readableNodeReferences(in: line.message).replacingOccurrences(of: "\n", with: "  ")
                     let color: Color = level == .debug ? DS.ink2 : DS.ink
-                    cell.textField?.attributedStringValue = NSAttributedString(string: text, attributes: [
-                        .font: NSFont.monospacedSystemFont(ofSize: 12, weight: level == .error ? .medium : .regular), .foregroundColor: NSColor(color)])
+                    cell.setText(NSAttributedString(string: text, attributes: [
+                        .font: NSFont.monospacedSystemFont(ofSize: 12, weight: level == .error ? .medium : .regular), .foregroundColor: NSColor(color)]))
                 }
                 cell.textField?.alignment = .left
             }
@@ -208,8 +208,18 @@ enum LogSeverity {
 /// A log cell; the level cell draws its colour wash itself, so no cell needs its own layer.
 final class LogCell: NSTableCellView {
     var tone: NSColor? { didSet { if tone != oldValue { needsDisplay = true } } }
+    /// The line as coloured for an unselected row; a selected row shows it all in white.
+    private var text = NSAttributedString()
+    func setText(_ value: NSAttributedString) { text = value; apply() }
+    override var backgroundStyle: NSView.BackgroundStyle { didSet { if backgroundStyle != oldValue { apply(); needsDisplay = true } } }
+    private func apply() {
+        guard backgroundStyle == .emphasized else { textField?.attributedStringValue = text; return }
+        let white = NSMutableAttributedString(attributedString: text)
+        white.addAttribute(.foregroundColor, value: NSColor.white, range: NSRange(location: 0, length: white.length))
+        textField?.attributedStringValue = white
+    }
     override func draw(_ dirtyRect: NSRect) {
-        guard let tone, let field = textField else { return }
+        guard let tone, backgroundStyle != .emphasized, let field = textField else { return }
         let width = field.attributedStringValue.size().width
         let pill = NSRect(x: field.frame.minX - 6, y: bounds.midY - 9, width: width + 12, height: 18)
         tone.withAlphaComponent(0.13).setFill()
@@ -222,11 +232,13 @@ private final class LogRowView: NSTableRowView {
     var shaded = false
     /// Warnings and errors: the faintest wash of their colour across the row.
     var tint: NSColor?
-    override var isEmphasized: Bool { get { false } set {} }
+    /// Always the strong selection, so the cells switch to white text (`LogCell`).
+    override var isEmphasized: Bool { get { true } set {} }
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
-        NSColor.labelColor.withAlphaComponent(0.09).setFill()
-        bounds.fill()
+        // The same blue selection as the requests table, with white text on it.
+        NSColor.selectedContentBackgroundColor.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 6, yRadius: 6).fill()
     }
     override func drawBackground(in dirtyRect: NSRect) {
         super.drawBackground(in: dirtyRect)

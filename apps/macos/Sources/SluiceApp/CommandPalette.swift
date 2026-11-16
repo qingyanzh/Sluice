@@ -180,7 +180,7 @@ struct CommandPalette: View {
                         .onExitCommand { close() }
                     Text("esc").font(DS.caption).foregroundStyle(DS.ink3)
                         .padding(.horizontal, 6).frame(height: 20)
-                        .background(DS.well, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .quietPanel(in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
                 .padding(.horizontal, 18).frame(height: 54)
                 Divider().opacity(0.6)
@@ -255,7 +255,7 @@ struct CommandPalette: View {
         HStack(spacing: 12) {
             Image(systemName: command.icon).font(.system(size: 14, weight: .medium))
                 .foregroundStyle(on ? DS.accent : DS.ink2).frame(width: 26, height: 26)
-                .background(on ? DS.accentFill : DS.well, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .glassTile(in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
                 Text(command.title).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1)
                 if !command.subtitle.isEmpty {
@@ -266,7 +266,7 @@ struct CommandPalette: View {
             if on { Image(systemName: "return").font(DS.caption).foregroundStyle(DS.ink3) }
         }
         .padding(.horizontal, 10).frame(height: 44)
-        .background(on ? DS.accentWash : Color.clear, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .rowHighlight(selected: on, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -276,7 +276,7 @@ struct CommandPalette: View {
         HStack(spacing: 5) {
             Text(key).font(DS.caption).foregroundStyle(DS.ink2)
                 .padding(.horizontal, 5).frame(height: 18)
-                .background(DS.well, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .quietPanel(in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             Text(label).font(DS.caption).foregroundStyle(DS.ink2)
         }
     }

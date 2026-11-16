@@ -85,10 +85,7 @@ struct RequestRow: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 12)
-            .background {
-                RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
-                    .fill(selected ? DS.accentWash : hovering ? DS.well : .clear)
-            }
+            .rowHighlight(selected: selected, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .overlay {
                 if selected {
                     RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.accent.opacity(0.3), lineWidth: 1)

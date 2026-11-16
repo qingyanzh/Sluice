@@ -107,6 +107,8 @@ struct SubscriptionTrafficCard: View {
                 Text(core.state == .running ? "经过订阅节点的流量会按天统计在这里" : "启动后按天统计每个订阅的流量")
                     .font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity)
                 Spacer(minLength: 0)
+            } else if names.count == 1, let name = names.first {
+                single(name, today: todays[name] ?? 0, week: ledger.recent(name))
             } else {
                 VStack(spacing: 10) {
                     ForEach(names.prefix(4), id: \.self) { name in
@@ -131,33 +133,108 @@ struct SubscriptionTrafficCard: View {
         }
     }
 
+    /// The only subscription, given the whole card: a large ring of what is used (coloured by
+    /// what is left), the plan in
+    /// figures, and the last seven days as a small chart.
+    private func single(_ name: String, today: UInt64, week: [UInt64]) -> some View {
+        let peak = max(week.max() ?? 0, 1)
+        let status = core.subscriptions.first { core.subscriptionTraffic.canonicalSource($0.group) == name }
+        let remaining = status?.usedFraction.map { max(0, min(100, (1 - $0) * 100)) }
+        let tint = remaining.map { DS.quotaTint(remaining: $0) } ?? DS.ink3
+        return HStack(alignment: .center, spacing: 20) {
+            ZStack {
+                Circle().stroke(remaining == nil ? DS.hairline : tint.opacity(0.16), lineWidth: 9)
+                if let remaining {
+                    Circle().trim(from: 0, to: (100 - remaining) / 100)
+                        .stroke(tint, style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                VStack(spacing: 0) {
+                    Text(remaining.map { "\(Int((100 - $0).rounded()))" } ?? "—").font(DS.figure(26)).monospacedDigit()
+                        .foregroundStyle(remaining == nil ? DS.ink3 : tint)
+                    Text(remaining == nil ? "" : "% 已用").font(DS.caption).foregroundStyle(DS.ink3)
+                }
+            }
+            .frame(width: 108, height: 108)
+            .animation(DS.spring, value: remaining)
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
+                    if let used = status?.used, let plan = status?.total, plan > 0 {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(SubscriptionFormat.bytes(used)).font(DS.figure(18)).monospacedDigit()
+                            Text("/ \(SubscriptionFormat.bytes(plan))").font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2)
+                        }
+                        Text(used >= plan ? L("已用完") : L("剩余 \(SubscriptionFormat.bytes(plan - used))"))
+                            .font(DS.caption.monospacedDigit()).foregroundStyle(used >= plan ? DS.fail : DS.ink3)
+                    } else {
+                        Text("服务商未提供套餐用量").font(DS.caption).foregroundStyle(DS.ink3)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .bottom, spacing: 5) {
+                        ForEach(Array(week.enumerated()), id: \.offset) { index, bytes in
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(index == week.count - 1 ? tint : tint.opacity(0.28))
+                                .frame(width: 12, height: max(2, 30 * CGFloat(bytes) / CGFloat(peak)))
+                                .help("\(SubscriptionTrafficLedger.day(Date().addingTimeInterval(-Double(week.count - 1 - index) * 86400))) · \(formatBytes(Double(bytes)))")
+                        }
+                    }
+                    .frame(height: 30, alignment: .bottom)
+                    .accessibilityLabel(L("最近 7 天"))
+                    Text(L("近 7 天 · 今日 ") + formatBytes(Double(today))).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    /// One subscription: what is used of its plan as a ring, coloured by what is left (green with
+    /// plenty left, blue from half, red under a fifth), its used / total, and today's traffic
+    /// beside the last seven days.
     private func row(_ name: String, today: UInt64, total: UInt64, week: [UInt64]) -> some View {
         let peak = max(week.max() ?? 0, 1)
+        let status = core.subscriptions.first { core.subscriptionTraffic.canonicalSource($0.group) == name }
+        let remaining = status?.usedFraction.map { max(0, min(100, (1 - $0) * 100)) }
+        let tint = remaining.map { DS.quotaTint(remaining: $0) } ?? DS.ink3
         return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(name).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 8)
-                    Text(formatBytes(Double(today))).font(DS.label.monospacedDigit())
+            ZStack {
+                Circle().stroke(remaining == nil ? DS.hairline : tint.opacity(0.16), lineWidth: 5)
+                if let remaining {
+                    Circle().trim(from: 0, to: (100 - remaining) / 100)
+                        .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
                 }
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(DS.wellStrong)
-                        Capsule().fill(DS.accent).frame(width: total > 0 ? g.size.width * CGFloat(today) / CGFloat(total) : 0)
+                Text(remaining.map { "\(Int((100 - $0).rounded()))%" } ?? "—")
+                    .font(DS.captionStrong.monospacedDigit()).foregroundStyle(remaining == nil ? DS.ink3 : tint)
+            }
+            .frame(width: 46, height: 46)
+            .help(remaining == nil ? L("服务商未提供流量信息") : L("套餐已用"))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
+                if let used = status?.used, let plan = status?.total, plan > 0 {
+                    Text("\(SubscriptionFormat.bytes(used)) / \(SubscriptionFormat.bytes(plan))")
+                        .font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
+                } else {
+                    Text("未提供套餐用量").font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 4) {
+                // Last seven days, today on the right, in the plan's colour.
+                HStack(alignment: .bottom, spacing: 3) {
+                    ForEach(Array(week.enumerated()), id: \.offset) { index, bytes in
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(index == week.count - 1 ? tint : tint.opacity(0.3))
+                            .frame(width: 5, height: max(2, 20 * CGFloat(bytes) / CGFloat(peak)))
+                            .help("\(SubscriptionTrafficLedger.day(Date().addingTimeInterval(-Double(week.count - 1 - index) * 86400))) · \(formatBytes(Double(bytes)))")
                     }
-                }.frame(height: 4)
-            }
-            // Last seven days, today on the right.
-            HStack(alignment: .bottom, spacing: 3) {
-                ForEach(Array(week.enumerated()), id: \.offset) { index, bytes in
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(index == week.count - 1 ? DS.accent : DS.accent.opacity(0.35))
-                        .frame(width: 6, height: max(2, 26 * CGFloat(bytes) / CGFloat(peak)))
-                        .help("\(SubscriptionTrafficLedger.day(Date().addingTimeInterval(-Double(week.count - 1 - index) * 86400))) · \(formatBytes(Double(bytes)))")
                 }
+                .frame(height: 20, alignment: .bottom)
+                .accessibilityLabel(L("最近 7 天"))
+                Text(L("今日 ") + formatBytes(Double(today))).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
             }
-            .frame(height: 26, alignment: .bottom)
-            .accessibilityLabel(L("最近 7 天"))
         }
     }
 }

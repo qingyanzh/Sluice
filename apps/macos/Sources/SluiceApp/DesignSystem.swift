@@ -163,7 +163,11 @@ enum DS {
     static let wellStrong = dynamic(light: hex(0xEBEEF2), dark: hex(0x282C31))
     /// Secondary buttons keep their own fill (the colours they had before the surfaces turned
     /// white), so a button still reads as a control on a white card.
-    static let control = dynamic(light: hex(0xF6F8FA), dark: hex(0x171A1E))
+    /// The secondary fill for buttons and selections on the page: a neutral white just above
+    /// the page tone (never a cool blue-grey, which showed through the glass), and the white it
+    /// lifts to under the pointer. Buttons on cards have no fill (`onCard`).
+    static let control = dynamic(light: hex(0xFBFBF9), dark: hex(0x1A1A1C))
+    static let controlLift = dynamic(light: hex(0xFFFFFF), dark: hex(0x222225))
     static let controlHover = dynamic(light: hex(0xE8EBEF), dark: hex(0x202328))
     /// The track of segmented controls and the hover of round icon buttons.
     static let controlTrack = dynamic(light: hex(0xDFE3E9), dark: hex(0x282C31))
@@ -179,22 +183,22 @@ enum DS {
     /// Informational tone: a calm blue-grey, distinct from the sapphire action colour.
     static let info = dynamic(light: hex(0x526C85), dark: hex(0xA1BBD3))
 
-    /// Colour levels. Light mode is all white: the window, cards, sheets and popovers share
-    /// one white, and a card stands out only by its outline and a long soft shadow. Dark mode
-    /// keeps a darker window under lighter cards. No grey fills between them.
-    static let page = dynamic(light: hex(0xFFFFFF), dark: hex(0x0E1114))
+    /// Colour levels. In light mode the window is a faint warm white and cards, sheets and
+    /// popovers a softened white just above it: a small step, so they separate without a grey
+    /// and without glare, close to the sidebar's tone. Dark mode keeps a darker window under lighter cards.
+    static let page = dynamic(light: hex(0xF4F4F2), dark: hex(0x0E1114))
     static let pageDeep = page
-    static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x171A1E))
+    static let surface = dynamic(light: hex(0xFAFAF9), dark: hex(0x171A1E))
     /// A layer floating over the page (the command palette): one step brighter than a card,
     /// so it separates by tone, not by blur, and small text keeps its contrast on scaled displays.
-    static let floating = dynamic(light: hex(0xFFFFFF), dark: hex(0x1D2126))
+    static let floating = dynamic(light: hex(0xFAFAF9), dark: hex(0x1D2126))
     /// Every other row of a long table: a shade under the card, never a stripe of colour.
     static let zebra = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.03) : NSColor.black.withAlphaComponent(0.028)
     })
     /// Sheets and popovers: white like the cards in light mode (fields and cards inside stand
     /// out by their outline); one small step under the card colour in dark mode.
-    static let sheet = dynamic(light: hex(0xFFFFFF), dark: hex(0x131519))
+    static let sheet = dynamic(light: hex(0xFAFAF9), dark: hex(0x131519))
     /// Margin of sheet content, header and footer alike.
     static let sheetInset: CGFloat = 24
     /// The card edge: a hairline, darker on light, lighter on dark.
@@ -258,6 +262,17 @@ enum DS {
 /// background are one surface; going up its fill thins out and Liquid Glass, a light rim and a
 /// soft shadow take over, until at the top it is clear glass on the glass window. Hovering
 /// brightens the rim and lifts it a little; highlighted cards get an accent glow.
+/// Whether a view sits on a card (or a sheet or popover, which share the card colour) rather
+/// than on the window's page. Secondary buttons and selection thumbs read it: on a card they
+/// are plain glass with no fill; on the page they carry the secondary fill (`DS.control`).
+private struct OnCardKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var onCard: Bool {
+        get { self[OnCardKey.self] }
+        set { self[OnCardKey.self] = newValue }
+    }
+}
+
 struct CardSurface: ViewModifier {
     let radius: CGFloat
     let highlighted: Bool
@@ -268,6 +283,7 @@ struct CardSurface: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let dark = scheme == .dark
         content
+            .environment(\.onCard, true)
             // L1: a card a step lighter than the page, with a faint top-lit sheen so it reads
             // as a raised sheet rather than a flat white box.
             .background {
@@ -408,7 +424,7 @@ struct ErrorText: View {
                         .buttonStyle(RoundIconStyle()).actionHelp("复制示例", detail: "复制示例内容到剪贴板")
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
-                .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .quietPanel(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             if let detail = error.detail, detail != error.headline {
                 DisclosureGroup("详细信息", isExpanded: $open) {
@@ -433,7 +449,7 @@ struct EmptyState: View {
     var body: some View {
         VStack(spacing: 8) {
             ZStack {
-                Circle().fill(DS.well).frame(width: 56, height: 56)
+                Color.clear.frame(width: 56, height: 56).glassTile(in: Circle())
                 Image(systemName: icon).font(.system(size: 22, weight: .regular)).foregroundStyle(DS.ink3)
             }
             .padding(.bottom, 6)
@@ -502,7 +518,8 @@ struct RoundIconStyle: ButtonStyle {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(prominent ? Color.white : DS.ink2)
                 .frame(width: 30, height: 30)
-                .background(prominent ? AnyShapeStyle(DS.accentGradient) : AnyShapeStyle(hovering ? DS.controlTrack : DS.controlHover), in: Circle())
+                .background(prominent ? AnyShapeStyle(DS.accentGradient) : AnyShapeStyle(Color.clear), in: Circle())
+                .background { if !prominent { Color.clear.liquidGlass(in: Circle(), interactive: true) } }
                 // One press feedback everywhere: 97 % and a slight fade; hover changes only the tone.
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .opacity(configuration.isPressed ? 0.85 : 1)
@@ -553,6 +570,8 @@ struct PrimaryCapsuleStyle: ButtonStyle {
                         .opacity(enabled ? 1 : 0.4)
                         .shadow(color: DS.accentSolid.opacity(enabled ? (hovering ? 0.42 : 0.26) : 0), radius: hovering ? 9 : 6, y: 3)
                 }
+                // The same look under clear Liquid Glass: its rim light and press response.
+                .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled, clear: true)
                 .brightness(hovering && enabled ? 0.04 : 0)
                 .opacity(configuration.isPressed ? 0.85 : 1)
                 .animation(.easeOut(duration: 0.16), value: hovering)
@@ -577,6 +596,7 @@ struct SecondaryCapsuleStyle: ButtonStyle {
         let fill: Bool
         @Environment(\.isEnabled) private var enabled
         @State private var hovering = false
+        @Environment(\.onCard) private var onCard
         var body: some View {
             configuration.label
                 .font(large ? DS.labelStrong : DS.smallStrong)
@@ -584,9 +604,15 @@ struct SecondaryCapsuleStyle: ButtonStyle {
                 .foregroundStyle(DS.ink)
                 .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
                 .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
+                // On a card: plain glass, no fill (the fill shows only under the pointer). On the
+                // page: the secondary fill, brightening to white under the pointer. Never grey.
                 .solidSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous),
-                               tint: hovering && enabled ? DS.controlHover : DS.control, interactive: enabled)
-                .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.stroke, lineWidth: 1))
+                               tint: onCard ? (hovering && enabled ? DS.controlLift : .clear)
+                                            : (hovering && enabled ? DS.controlLift : DS.control), interactive: enabled)
+                .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+                    .strokeBorder(hovering && enabled ? Color.primary.opacity(0.2) : DS.stroke, lineWidth: 1))
+                .shadow(color: .black.opacity(hovering && enabled ? 0.08 : 0), radius: 4, y: 1.5)
+                .animation(.easeOut(duration: 0.15), value: hovering)
                 .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled)
                 .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.55)
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
@@ -645,8 +671,44 @@ struct StatusBadge: View {
         }
         .foregroundStyle(neutral ? DS.ink2 : tone)
         .padding(.horizontal, 9).frame(height: 22)
-        .background(neutral ? Color.primary.opacity(0.05) : tone.opacity(0.10), in: Capsule())
-        .overlay(Capsule().strokeBorder(neutral ? Color.primary.opacity(0.06) : tone.opacity(0.20), lineWidth: 0.5))
+        .background(neutral ? Color.clear : tone.opacity(0.10), in: Capsule())
+        .overlay(Capsule().strokeBorder(neutral ? DS.hairline : tone.opacity(0.20), lineWidth: neutral ? 0.75 : 0.5))
         .animation(.easeOut(duration: 0.2), value: text)
+    }
+}
+
+// MARK: Surfaces without fills
+//
+// No grey wells, no light-blue washes: a group inside a card is set off by a hairline, a tile
+// or a highlighted row by Liquid Glass. Colour appears only where it means something (state
+// badges, alerts, bars in their hue). See “Surfaces” in docs/design-language.md.
+extension View {
+    /// A group, code block or chip inside a card: the card's white with a hairline edge.
+    func quietPanel<S: InsettableShape>(in shape: S) -> some View {
+        overlay(shape.strokeBorder(DS.hairline, lineWidth: 0.75))
+    }
+
+    /// An icon tile or small badge-shaped surface: Liquid Glass (a hairline before macOS 26).
+    @ViewBuilder
+    func glassTile<S: InsettableShape>(in shape: S) -> some View {
+        if #available(macOS 26, *) {
+            background { Color.clear.glassEffect(.regular, in: shape) }
+        } else {
+            quietPanel(in: shape)
+        }
+    }
+
+    /// The hovered or selected row of a list: lifted as a white sheet with a hairline and a
+    /// soft shadow (glass on white reads grey); a selected row also gets an accent edge.
+    /// Nothing at rest. The row itself never changes identity, so its state survives hovering.
+    func rowHighlight<S: InsettableShape>(selected: Bool, hovering: Bool = false, in shape: S) -> some View {
+        background {
+            if selected || hovering {
+                shape.fill(DS.surface)
+                    .overlay(shape.strokeBorder(DS.hairline, lineWidth: 0.75))
+                    .shadow(color: .black.opacity(0.07), radius: 6, y: 2)
+            }
+        }
+        .overlay(shape.strokeBorder(selected ? DS.accent.opacity(0.45) : Color.clear, lineWidth: 1))
     }
 }

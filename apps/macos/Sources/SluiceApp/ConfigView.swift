@@ -54,7 +54,8 @@ struct ConfigFlow: View {
                     Image(systemName: icon).font(.system(size: 13, weight: .medium))
                         .foregroundStyle(on ? .white : DS.accent)
                         .frame(width: 28, height: 28)
-                        .background(on ? DS.accent : DS.accentFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .background(on ? DS.accent : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .glassTile(in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(DS.caption).foregroundStyle(DS.ink2)
@@ -63,8 +64,8 @@ struct ConfigFlow: View {
             }
             .padding(.horizontal, 10).frame(height: 44)
             .frame(minWidth: compact ? 72 : 118, maxWidth: compact ? .infinity : nil, alignment: .leading)
-            .wellSurface(on ? DS.accentWash : DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(on ? DS.accent.opacity(0.4) : .clear, lineWidth: 1))
+            .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .rowHighlight(selected: on, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -89,9 +90,15 @@ struct ConfigView: View {
                 PaneHeader(title: "配置", subtitle: draft.text == draft.saved ? "\(name) · 已保存" : "\(name) · 有未保存的修改") {
                     // Which profile, on the left, when the window is too narrow for the profile list.
                     if geometry.size.width < 940 {
-                        Picker("当前配置", selection: Binding(get: { core.activeProfileName ?? core.profileNames.first ?? "" }, set: requestSwitch)) {
-                            ForEach(core.profileNames, id: \.self) { Text($0).tag($0) }
-                        }.fixedSize()
+                        // A glass menu like its neighbours, not the accent-filled system pop-up.
+                        let profileSelection = Binding(get: { core.activeProfileName ?? core.profileNames.first ?? "" }, set: requestSwitch)
+                        Menu {
+                            Picker("当前配置", selection: profileSelection) {
+                                ForEach(core.profileNames, id: \.self) { Text($0).tag($0) }
+                            }.pickerStyle(.inline).labelsHidden()
+                        } label: { Text(profileSelection.wrappedValue) }
+                        .glassMenu()
+                        .accessibilityLabel("当前配置")
                         Button("管理配置…") { managingProfiles = true }.glassButton()
                             .popover(isPresented: $managingProfiles) {
                                 ConfigProfileList(busy: draft.busy, switchProfile: { managingProfiles = false; requestSwitch($0) },
