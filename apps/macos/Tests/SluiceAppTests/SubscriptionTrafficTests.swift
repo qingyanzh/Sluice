@@ -104,3 +104,15 @@ final class SubscriptionTrafficTests: XCTestCase {
     }
 
 }
+
+final class SubscriptionTrafficOrderTests: XCTestCase {
+    func testSourcesAreBusiestTodayFirstThenByName() {
+        var ledger = SubscriptionTrafficLedger()
+        let today = SubscriptionTrafficLedger.day()
+        let yesterday = SubscriptionTrafficLedger.day(Date().addingTimeInterval(-86400))
+        ledger.days = [today: ["B": 10, "A": 10, "C": 50], yesterday: ["D": 99]]
+        XCTAssertEqual(ledger.sources(), ["C", "A", "B", "D"], "busiest today first; ties by name; seen this week but not today last")
+        XCTAssertEqual(ledger.today("C"), 50)
+        XCTAssertEqual(ledger.recent("D", count: 2), [99, 0])
+    }
+}

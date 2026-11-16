@@ -376,9 +376,14 @@ final class Core: ObservableObject {
         }
         ipInfoLoadedKey = key
         if !summary.ipv6Enabled {
+            // Only what is there: assigning a published value notifies every observer even when
+            // it was already empty, and each notice redrew the whole activity page.
             ipRegionTranslationTasks.removeValue(forKey: .ipv6)?.cancel()
-            publicIPAddresses[.ipv6] = nil; ipInfoErrors[.ipv6] = nil; ipInfoLoadedAt[.ipv6] = nil
-            ipInfoGenerations[.ipv6] = nil; loadingIPFamilies.remove(.ipv6)
+            if publicIPAddresses[.ipv6] != nil { publicIPAddresses[.ipv6] = nil }
+            if ipInfoErrors[.ipv6] != nil { ipInfoErrors[.ipv6] = nil }
+            if ipInfoLoadedAt[.ipv6] != nil { ipInfoLoadedAt[.ipv6] = nil }
+            if ipInfoGenerations[.ipv6] != nil { ipInfoGenerations[.ipv6] = nil }
+            if loadingIPFamilies.contains(.ipv6) { loadingIPFamilies.remove(.ipv6) }
         }
         let families = IPFamily.allCases.filter { family in
             (family != .ipv6 || summary.ipv6Enabled) && (force || (!loadingIPFamilies.contains(family) && IPLookupFreshness.needsRefresh(last: ipInfoLoadedAt[family], failed: ipInfoErrors[family] != nil)))
