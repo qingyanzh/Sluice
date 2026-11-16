@@ -789,7 +789,7 @@ struct AccountsDesktopCard: View {
             Text("在扩展中启用账号管理后显示")
                 .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button("打开扩展") { AppWindows.showPane?(.extensions) }.glassButton()
+            Button("打开账号切换") { AppWindows.showPane?(.extensions) }.glassButton()
         }
     }
 

@@ -35,6 +35,7 @@ struct ClaudeAccountsView: View {
     @State private var renamingDefault = false
     @State private var label = ""
     @State private var pendingLogin: UUID?
+    @ObservedObject private var tokens = TokenUsageStore.shared
 
     private var profiles: [Profile] {
         (try? JSONDecoder().decode([Profile].self, from: storedProfiles)) ?? []
@@ -108,6 +109,8 @@ struct ClaudeAccountsView: View {
                     }
                 }.disabled(pendingLogin != nil || extensionManager.busy || refresher.isRefreshingSavedClaude)
             }
+            // Read from Claude Code's own logs: shown with or without the extension.
+            TokenUsageSection(tool: .claude, report: claudeTokens, loading: tokens.loading, loaded: tokens.updatedAt != nil)
         }
         .disabled(opening)
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { note in
@@ -179,6 +182,26 @@ struct ClaudeAccountsView: View {
         return L("待获取邮箱")
     }
 
+    private var claudeTokens: TokenReport {
+        let timeline = ClaudeAccountTimeline.load()
+        return TokenReport.make(tokens.events[.claude] ?? [], tool: .claude) { event in
+            TokenUsageStore.claudeAccountKey(event, timeline: timeline).map { displayLabel(destination(forKey: $0)) }
+        }
+    }
+
+    private func destination(forKey key: String) -> Destination {
+        UUID(uuidString: key).map(Destination.saved) ?? .standard
+    }
+
+    /// The Claude app's Code tokens of the last 7 days while this account was the open one.
+    private func claudeTokenNote(_ destination: Destination) -> String? {
+        let timeline = ClaudeAccountTimeline.load()
+        guard tokens.updatedAt != nil, !timeline.marks.isEmpty else { return nil }
+        return TokenReport.tokens(tokens.weekTotal(.claude) {
+            TokenUsageStore.claudeAccountKey($0, timeline: timeline) == destination.storageKey
+        })
+    }
+
     private func accountCard(destination: Destination, profile: Profile?) -> some View {
         let entry = usage[destination.storageKey].flatMap { $0.usesCodeLogin == true ? nil : $0 }
         let snapshot = entry?.snapshot
@@ -199,6 +222,7 @@ struct ClaudeAccountsView: View {
                                 resetCards: entry?.resetCredits?.cards.map {
                                     .init(type: resetType($0.type), expiresAt: $0.expiresAt, count: $0.count)
                                 }, resetCardCount: entry?.resetCredits?.cards.reduce(0, { $0 + $1.count }),
+                                tokenNote: claudeTokenNote(destination),
                                 refresh: { try await refreshUsage(destination) },
                                 rename: {
                                     if let profile { edit(profile) }

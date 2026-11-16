@@ -1,0 +1,124 @@
+import XCTest
+@testable import SluiceApp
+
+final class TokenUsageTests: XCTestCase {
+    private func line(_ object: [String: Any]) -> Data {
+        try! JSONSerialization.data(withJSONObject: object)
+    }
+
+    private func codexTotal(_ at: String, input: Int, cached: Int, output: Int) -> [String: Any] {
+        ["timestamp": at, "type": "event_msg", "payload": ["type": "token_count", "info": [
+            "total_token_usage": ["input_tokens": input, "cached_input_tokens": cached, "cache_write_input_tokens": 0,
+                                  "output_tokens": output, "total_tokens": input + output]]]]
+    }
+
+    private func claudeMessage(_ id: String, at: String, entrypoint: String = "cli", model: String = "claude-opus-5-5",
+                               input: Int = 10, read: Int = 100, write: Int = 50, output: Int = 5) -> [String: Any] {
+        ["type": "assistant", "timestamp": at, "entrypoint": entrypoint, "requestId": "req_" + id,
+         "message": ["id": id, "model": model, "usage": ["input_tokens": input, "cache_read_input_tokens": read,
+                                                       "cache_creation_input_tokens": write, "output_tokens": output]]]
+    }
+
+    func testCodexRunningTotalsBecomeIncrementsAndARestartCountsAgain() {
+        var state = TokenLogParser.CodexState()
+        XCTAssertNil(TokenLogParser.codexLine(line(["type": "session_meta", "payload": ["originator": "Codex Desktop", "creator_account_id": "acct-1"]]), state: &state))
+        XCTAssertNil(TokenLogParser.codexLine(line(["type": "turn_context", "payload": ["model": "gpt-6.1-sol"]]), state: &state))
+        let first = TokenLogParser.codexLine(line(codexTotal("2026-11-15T10:00:00.000Z", input: 1000, cached: 600, output: 50)), state: &state)
+        XCTAssertEqual(first?.counts, TokenCounts(input: 400, cacheRead: 600, cacheWrite: 0, output: 50))
+        XCTAssertEqual(first?.source, "Codex Desktop"); XCTAssertEqual(first?.account, "acct-1"); XCTAssertEqual(first?.model, "gpt-6.1-sol")
+        // The same total again (a rate-limit update) adds nothing.
+        XCTAssertNil(TokenLogParser.codexLine(line(codexTotal("2026-11-15T10:00:01.000Z", input: 1000, cached: 600, output: 50)), state: &state))
+        let second = TokenLogParser.codexLine(line(codexTotal("2026-11-15T10:01:00.000Z", input: 1500, cached: 900, output: 80)), state: &state)
+        XCTAssertEqual(second?.counts, TokenCounts(input: 200, cacheRead: 300, cacheWrite: 0, output: 30))
+        // A smaller total started over: all of it is new.
+        let restarted = TokenLogParser.codexLine(line(codexTotal("2026-11-15T10:02:00.000Z", input: 300, cached: 0, output: 10)), state: &state)
+        XCTAssertEqual(restarted?.counts.total, 310)
+    }
+
+    func testClaudeUsageAndSyntheticMessages() {
+        let event = TokenLogParser.claudeLine(line(claudeMessage("msg_1", at: "2026-11-15T10:00:00.123Z", entrypoint: "claude-desktop")))
+        XCTAssertEqual(event?.counts, TokenCounts(input: 10, cacheRead: 100, cacheWrite: 50, output: 5))
+        XCTAssertEqual(event?.id, "msg_1"); XCTAssertEqual(event?.source, "claude-desktop")
+        XCTAssertNil(TokenLogParser.claudeLine(line(claudeMessage("msg_2", at: "2026-11-15T10:00:00Z", model: "<synthetic>"))))
+        XCTAssertNil(TokenLogParser.claudeLine(line(["type": "user", "timestamp": "2026-11-15T10:00:00Z", "message": ["usage": [:]]])))
+    }
+
+    func testScannerReadsAppendedLinesCountsAMessageOnceAndWaitsForAHalfWrittenLine() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("sluice-tokens-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let claude = root.appendingPathComponent("claude/project"), codex = root.appendingPathComponent("codex/2026/11/15")
+        try FileManager.default.createDirectory(at: claude, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: codex, withIntermediateDirectories: true)
+        let now = Date()
+        let at = ISO8601DateFormatter().string(from: now.addingTimeInterval(-60))
+        let jsonl = { (objects: [[String: Any]]) in objects.map { String(decoding: self.line($0), as: UTF8.self) + "\n" }.joined() }
+        // The same message twice in one file (one per content block) and again in a resumed session.
+        try jsonl([claudeMessage("msg_a", at: at), claudeMessage("msg_a", at: at)]).write(to: claude.appendingPathComponent("one.jsonl"), atomically: true, encoding: .utf8)
+        try jsonl([claudeMessage("msg_a", at: at), claudeMessage("msg_b", at: at, output: 7)]).write(to: claude.appendingPathComponent("two.jsonl"), atomically: true, encoding: .utf8)
+        let session = codex.appendingPathComponent("rollout.jsonl")
+        try jsonl([["type": "session_meta", "payload": ["originator": "codex_exec"]], codexTotal(at, input: 100, cached: 0, output: 10)])
+            .write(to: session, atomically: true, encoding: .utf8)
+        let scanner = TokenLogScanner(roots: [.init(tool: .claude, directory: root.appendingPathComponent("claude")),
+                                              .init(tool: .codex, directory: root.appendingPathComponent("codex"))])
+        var events = await scanner.scan(now: now)
+        XCTAssertEqual(events[.claude]?.map(\.id), ["msg_a", "msg_b"])
+        XCTAssertEqual(events[.codex]?.map(\.counts.total), [110])
+
+        // An appended total, and a line still being written.
+        let handle = try FileHandle(forWritingTo: session)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(jsonl([codexTotal(at, input: 250, cached: 100, output: 20)]).utf8))
+        try handle.write(contentsOf: Data(#"{"type":"event_msg","payload":{"type":"token_co"#.utf8))
+        try handle.close()
+        events = await scanner.scan(now: now)
+        XCTAssertEqual(events[.codex]?.map(\.counts.total), [110, 160])
+    }
+
+    func testReportGroupsByPeriodSourceModelAndAccount() {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = ISO8601DateFormatter().date(from: "2026-11-16T12:00:00Z")!
+        let event = { (daysAgo: Double, source: String, model: String, account: String?, total: Int) in
+            TokenEvent(date: now.addingTimeInterval(-daysAgo * 86400), source: source, model: model, account: account, id: nil,
+                       counts: TokenCounts(input: total, cacheRead: 0, cacheWrite: 0, output: 0))
+        }
+        let events = [event(0, "Codex Desktop", "gpt-a", "acct-1", 2_000_000), event(0, "codex_exec", "gpt-b", nil, 500_000),
+                      event(3, "Codex Desktop", "gpt-a", "acct-2", 1_000_000), event(20, "codex_cli_rs", "gpt-a", "acct-1", 4_000_000),
+                      event(40, "Codex Desktop", "gpt-a", "acct-1", 9_000_000)]
+        let report = TokenReport.make(events, tool: .codex, now: now, calendar: calendar) { $0.account.map { $0 == "acct-1" ? "工作" : "个人" } }
+        XCTAssertEqual(report.breakdown(.today).total.total, 2_500_000)
+        XCTAssertEqual(report.breakdown(.week).total.total, 3_500_000)
+        XCTAssertEqual(report.breakdown(.month).total.total, 7_500_000, "older than 30 days is left out")
+        XCTAssertEqual(report.breakdown(.month).sources.map(\.name), ["Codex 命令行", "ChatGPT 应用", "codex exec"])
+        XCTAssertEqual(report.breakdown(.month).models.first?.name, "gpt-a")
+        XCTAssertEqual(report.breakdown(.today).accounts.map(\.name), ["工作", TokenReport.unattributed])
+    }
+
+    func testMillionsAndSourceNames() {
+        XCTAssertEqual(TokenReport.tokens(0), "0.00M")
+        XCTAssertEqual(TokenReport.tokens(1_234_567), "1.23M")
+        XCTAssertEqual(TokenReport.tokens(123_456_789), "123.5M")
+        XCTAssertEqual(TokenReport.tokens(999_940_000), "999.9M")
+        XCTAssertEqual(TokenReport.tokens(999_960_000), "1.00B", "rounding up to 1000M moves to the next unit")
+        XCTAssertEqual(TokenReport.tokens(1_234_000_000), "1.23B")
+        XCTAssertEqual(TokenReport.tokens(456_700_000_000), "456.7B")
+        XCTAssertEqual(TokenReport.tokens(2_500_000_000_000), "2.50T")
+        XCTAssertEqual(TokenReport.tokens(5_000_000_000_000_000), "5000.0T", "T is the largest unit")
+        XCTAssertEqual(TokenReport.amount(1_234_000_000).unit, "B")
+        XCTAssertEqual(TokenReport.sourceName("claude-desktop", tool: .claude), "Claude 桌面端")
+        XCTAssertEqual(TokenReport.sourceName("cli", tool: .claude), "Claude Code 命令行")
+        XCTAssertEqual(TokenReport.sourceName("something-new", tool: .codex), "something-new")
+    }
+
+    func testClaudeTimelineNamesTheAccountOpenAtATime() {
+        var timeline = ClaudeAccountTimeline()
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        XCTAssertTrue(timeline.note("default", at: t0))
+        XCTAssertFalse(timeline.note("default", at: t0 + 15), "the same account again is not a change")
+        XCTAssertTrue(timeline.note("work", at: t0 + 100))
+        XCTAssertTrue(timeline.note(nil, at: t0 + 200))
+        XCTAssertNil(timeline.account(at: t0 - 1), "before Sluice was watching")
+        XCTAssertEqual(timeline.account(at: t0 + 50), "default")
+        XCTAssertEqual(timeline.account(at: t0 + 150), "work")
+        XCTAssertNil(timeline.account(at: t0 + 250), "the app was closed")
+    }
+}

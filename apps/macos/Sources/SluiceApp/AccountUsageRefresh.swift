@@ -181,13 +181,21 @@ final class AccountUsageRefresh: ObservableObject {
         gate.setRunning(false); gates[key] = gate
     }
 
+    /// Keeps `ClaudeAccountTimeline` current, so the app's Code tokens can be told apart by account.
+    private func noteClaudeAccount(_ key: String?) {
+        var timeline = ClaudeAccountTimeline.load(defaults)
+        if timeline.note(key) { timeline.save(defaults) }
+    }
+
     func desktopClosed() {
+        noteClaudeAccount(nil)
         if let activeClaudeProfile { markInactive(activeClaudeProfile) }
         activeClaudeProfile = nil
     }
 
     private func detectClaudeProfile() async -> String? {
         let active = await activeClaudeKey()
+        noteClaudeAccount(active)
         if activeClaudeProfile != active {
             if let activeClaudeProfile { markInactive(activeClaudeProfile) }
             activeClaudeProfile = active

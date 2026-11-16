@@ -19,7 +19,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .logs: "日志"
         case .dns: "DNS 缓存"
         case .profile: "配置"
-        case .extensions: "扩展"
+        case .extensions: "账号切换"
         case .egressGuard: "出口守护"
         }
     }
@@ -36,7 +36,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .logs: "doc.text"
         case .dns: "network"
         case .profile: "curlybraces.square"
-        case .extensions: "puzzlepiece.extension"
+        case .extensions: "person.2.circle"
         case .egressGuard: "lock.shield"
         }
     }
@@ -54,7 +54,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .logs: "内核输出"
         case .dns: "缓存的域名解析与剩余有效期"
         case .profile: ""
-        case .extensions: "按需安装与管理功能扩展"
+        case .extensions: "ChatGPT 与 Claude 的账号、额度和 Token 用量"
         case .egressGuard: "按出口 IP 校验节点，防止真实 IP 暴露"
         }
     }
@@ -63,7 +63,9 @@ enum Pane: String, CaseIterable, Identifiable {
     static let sections: [(String?, [Pane])] = [
         (nil, [.activity]),
         ("代理", [.requests, .policy, .subscriptions, .nodes, .rule, .egressGuard]),
-        ("工具", [.logs, .dns, .profile, .extensions]),
+        ("工具", [.logs, .dns, .profile]),
+        // Extensions, by kind: account switching is the first; later ones join this group.
+        ("扩展", [.extensions]),
     ]
     /// 设置 sits apart at the bottom of the sidebar, above the status footer.
     static let pinned: Pane = .overview

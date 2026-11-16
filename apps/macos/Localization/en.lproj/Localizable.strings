@@ -2507,3 +2507,36 @@
 "重新检测每个节点的出口，并刷新断网保护、冲突、泄漏和通知" = "Check every node’s exit again, and refresh the kill switch, conflicts, leaks and notices";
 "已将 %@ 加入 %@ 的守护" = "Added %1$@ to the %2$@ guard";
 "它的全部连接从此按该服务守护" = "All its connections are now guarded as that service’s";
+
+/* Account switching: token use */
+"ChatGPT 与 Claude 的账号、额度和 Token 用量" = "Accounts, quotas and token use for ChatGPT and Claude";
+"打开账号切换" = "Open Account Switching";
+"Token 用量" = "Token Use";
+"今天" = "Today";
+"近 7 天" = "Last 7 Days";
+"近 30 天" = "Last 30 Days";
+"今天没有 Token 记录" = "No tokens recorded today";
+"近 7 天没有 Token 记录" = "No tokens recorded in the last 7 days";
+"近 30 天没有 Token 记录" = "No tokens recorded in the last 30 days";
+"正在读取会话记录…" = "Reading session logs…";
+"点按查看这段时间的来源、模型和账号" = "Click to see sources, models and accounts for this period";
+"输入" = "Input";
+"读缓存" = "Cache read";
+"写缓存" = "Cache write";
+"输出" = "Output";
+"输入不含缓存；输出包含推理和思考" = "Input excludes cache; output includes reasoning and thinking";
+"按来源" = "By Source";
+"按模型" = "By Model";
+"按账号" = "By Account";
+"另有 %lld 项" = "%lld more";
+"近 7 天 Token" = "Tokens, last 7 days";
+"来自本机 Codex 会话记录（ChatGPT 应用与 codex 命令），普通对话不计入" = "From Codex session logs on this Mac (the ChatGPT app and the codex command); ordinary chats are not counted";
+"来自本机 Claude Code 会话记录（Claude 桌面端与 claude 命令），普通对话不计入" = "From Claude Code session logs on this Mac (the Claude app and the claude command); ordinary chats are not counted";
+"未保存的账号" = "Unsaved account";
+"未区分账号" = "Not attributed";
+"未知模型" = "Unknown model";
+"ChatGPT 应用" = "ChatGPT app";
+"Codex 命令行" = "Codex CLI";
+"VS Code 插件" = "VS Code extension";
+"Claude 桌面端" = "Claude app";
+"Claude Code 命令行" = "Claude Code CLI";
