@@ -1201,6 +1201,7 @@ impl Router {
         self.log_decision(target, ctx, &mut d).await;
         if last_error.is_some() || stream.is_none() { d.traffic.end(); }
         if let Some(error) = last_error { return Err(error); }
+        let unknown = d.process.is_none();
         let meta = crate::live::ConnMeta {
             network: ctx.proto.name(),
             target: target.to_string(),
@@ -1214,6 +1215,8 @@ impl Router {
             traffic: d.traffic,
             guard: d.guard.map(|i| self.guard.config.defs[i].name.clone()),
             name: ctx.sniffed_domain.clone(),
+            lookup: (unknown && ctx.is_local_client() && !ctx.is_internal())
+                .then_some(ctx.src).flatten().map(|src| (matches!(ctx.proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic), src, ctx.app_remote_port)),
         };
         Ok(stream.map(|s| crate::stats::counted_live(s, meta)))
     }
@@ -1239,6 +1242,8 @@ impl Router {
             traffic: d.traffic.clone(),
             guard: d.guard.map(|i| self.guard.config.defs[i].name.clone()),
             name: ctx.sniffed_domain.clone(),
+            lookup: (d.process.is_none() && ctx.is_local_client() && !ctx.is_internal())
+                .then_some(ctx.src).flatten().map(|src| (matches!(ctx.proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic), src, ctx.app_remote_port)),
         }
     }
 
@@ -2064,7 +2069,7 @@ mod guard_tests {
         let (router, _) = guarded(standard);
         let open = |target: &str| crate::live::register(crate::live::ConnMeta {
             network: "TCP", target: target.into(), src: None, rule: "GUARD,chatgpt".into(), policy: "AI".into(),
-            chain: vec![], outbound: "Good".into(), process: None, client: Default::default(), traffic: Default::default(), guard: target.contains("chatgpt").then(|| "chatgpt".into()), name: None,
+            chain: vec![], outbound: "Good".into(), process: None, client: Default::default(), traffic: Default::default(), guard: target.contains("chatgpt").then(|| "chatgpt".into()), name: None, lookup: None
         });
         let guarded_conn = open("reroute.chatgpt.com:443");
         let other = open("reroute-other.example:443");

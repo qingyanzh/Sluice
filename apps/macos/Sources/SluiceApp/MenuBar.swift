@@ -496,11 +496,11 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         if processes.isEmpty {
             menu.addItem(info(running ? "暂无活动连接" : "—"))
         } else {
-            for (name, rate) in processes {
-                let title = name == "其他" ? name : AppNames.display(name)
+            for (process, rate) in processes {
+                let title = AppNames.display(process)
                 let item = add(to: menu, title) { [showWindow] in showWindow(.requests) }
                 rows.append(RightColumn(item: item, name: title, detail: menuBarSpeed(rate)))
-                item.image = processIcon(name)
+                item.image = Self.menuIcon(process)
             }
         }
 
@@ -595,13 +595,15 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         name == "DIRECT" ? MenuPalette.direct : name == "REJECT" ? MenuPalette.reject : MenuPalette.proxy
     }
 
-    /// Up to five processes with the highest current rate.
-    private func busiestProcesses() -> [(String, Double)] {
+    /// Up to five processes with the highest current rate, keyed like every request list
+    /// (`AppNames.client`), so names and icons match the 请求 page; nil is an unidentified app.
+    private func busiestProcesses() -> [(String?, Double)] {
         var rates: [String: Double] = [:]
         for connection in core.activeConnections {
-            rates[connection.process ?? "其他", default: 0] += Double(connection.rateUp + connection.rateDown)
+            rates[connection.process ?? "", default: 0] += Double(connection.rateUp + connection.rateDown)
         }
-        return rates.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(5).map { ($0.key, $0.value) }
+        return rates.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+            .prefix(5).map { ($0.key.isEmpty ? nil : $0.key, $0.value) }
     }
 
     /// `export https_proxy=… http_proxy=… all_proxy=…` for the configured listeners.
@@ -614,10 +616,12 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         return parts.isEmpty ? nil : "export " + parts.joined(separator: " ")
     }
 
-    private func processIcon(_ name: String) -> NSImage? {
-        let app = NSWorkspace.shared.runningApplications.first { $0.localizedName == name || $0.executableURL?.lastPathComponent == name }
-        let icon = app?.icon ?? NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-        icon?.size = NSSize(width: 16, height: 16)
+    /// The process's icon as the request lists show it (`AppNames.icon`: the app bundle on the
+    /// reported executable path, a stand-in for tools and helpers), at menu size. The cached
+    /// image is shared with every list, so the menu resizes a copy, never the original.
+    static func menuIcon(_ process: String?) -> NSImage {
+        let icon = (AppNames.icon(process).copy() as? NSImage) ?? AppNames.icon(process)
+        icon.size = NSSize(width: 16, height: 16)
         return icon
     }
 
