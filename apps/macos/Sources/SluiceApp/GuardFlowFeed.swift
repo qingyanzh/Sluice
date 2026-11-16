@@ -36,7 +36,12 @@ enum SocketFlows {
         let udp: Bool
         let ini: in_sockinfo
         switch (s.soi_kind, s.soi_protocol) {
-        case (Int32(SOCKINFO_TCP), IPPROTO_TCP): udp = false; ini = s.soi_proto.pri_tcp.tcpsi_ini
+        case (Int32(SOCKINFO_TCP), IPPROTO_TCP):
+            // Connecting or connected only (SYN_SENT, SYN_RECEIVED, ESTABLISHED), as in the core's
+            // `process::tcp_carries_traffic`: a closing socket still names its peer, and would
+            // count as a leak once Sluice has ended that connection.
+            guard (2...4).contains(s.soi_proto.pri_tcp.tcpsi_state) else { return nil }
+            udp = false; ini = s.soi_proto.pri_tcp.tcpsi_ini
         case (Int32(SOCKINFO_IN), IPPROTO_UDP): udp = true; ini = s.soi_proto.pri_in
         default: return nil
         }
