@@ -159,6 +159,8 @@ struct SavedAccountCard: View {
     var refreshUnavailableHelp = "请先确认账号已登录"
     var resetCards: [SavedResetCard]? = nil
     var resetCardCount: Int? = nil
+    /// Tokens this account used in the last 7 days (`TokenUsageStore`), as `TokenReport.tokens` writes it.
+    var tokenNote: String? = nil
     @State private var resetCardsExpanded = false
     let refresh: () async throws -> Void
     let rename: () -> Void
@@ -190,6 +192,13 @@ struct SavedAccountCard: View {
                 ForEach(Array(quotas.enumerated()), id: \.offset) { _, quota in
                     quotaRow(quota)
                 }
+            }
+            if let tokenNote {
+                HStack(spacing: 4) {
+                    Text("近 7 天 Token").foregroundStyle(DS.ink2)
+                    Spacer(minLength: 4)
+                    Text(tokenNote).font(DS.smallStrong).monospacedDigit()
+                }.font(DS.small)
             }
             HStack(spacing: 6) {
                 if let usageNote { Text(L(usageNote)).foregroundStyle(DS.ink2) }

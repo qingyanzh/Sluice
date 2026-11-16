@@ -113,9 +113,12 @@ final class CodexExtensionTests: XCTestCase {
         for width: CGFloat in [620, 820] {
             let controller = NSHostingController(rootView: ExtensionsView(manager: manager).content.frame(width: width))
             let size = controller.sizeThatFits(in: NSSize(width: width, height: 2000))
+            // The token section sits below the accounts; only the accounts' part is limited.
+            let tokens = NSHostingController(rootView: TokenUsageSection(tool: .codex, report: TokenReport(), loading: false, loaded: false)
+                .frame(width: width)).sizeThatFits(in: NSSize(width: width, height: 2000)).height
             XCTAssertLessThanOrEqual(size.width, width + 1)
             XCTAssertGreaterThan(size.height, 250, "The account content must be present")
-            XCTAssertLessThanOrEqual(size.height, 460, "Two accounts should fit on one row with their quotas stacked")
+            XCTAssertLessThanOrEqual(size.height - tokens - DS.sectionGap, 460, "Two accounts should fit on one row with their quotas stacked")
         }
     }
 

@@ -44,6 +44,7 @@ enum ExtensionPage: Hashable { case chatGPT, claude }
 
 struct ExtensionsView: View {
     @ObservedObject var manager: CodexExtensionManager = .shared
+    @ObservedObject private var tokens = TokenUsageStore.shared
     @State private var switching: CodexAccount?
     @State private var removing: CodexAccount?
     @State private var renaming: CodexAccount?
@@ -64,6 +65,8 @@ struct ExtensionsView: View {
         .task {
             if page == .chatGPT && manager.enabled { await manager.perform(CodexExtensionRequest(.status)) }
         }
+        // The token logs are read whichever tool is shown, and kept current while the page is open.
+        .task { await tokens.keepFresh() }
         .alert(String(format: L("切换到 %@？"), switching?.label ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
             Button("取消", role: .cancel) { switching = nil }
             Button("退出并切换") {
@@ -112,7 +115,23 @@ struct ExtensionsView: View {
                 }
             }
             if manager.installed && manager.enabled { accountsSection }
+            // Read from Codex's own logs: shown with or without the extension.
+            TokenUsageSection(tool: .codex, report: codexTokens, loading: tokens.loading, loaded: tokens.updatedAt != nil)
         }
+    }
+
+    private var savedAccounts: [CodexAccount] { manager.snapshot?.accounts ?? [] }
+
+    private var codexTokens: TokenReport {
+        let accounts = savedAccounts
+        return TokenReport.make(tokens.events[.codex] ?? [], tool: .codex) { TokenUsageStore.codexAccount($0, accounts: accounts) }
+    }
+
+    /// This account's tokens, when its sessions can be told from the other saved accounts'.
+    private func codexTokenNote(_ account: CodexAccount) -> String? {
+        guard tokens.updatedAt != nil, !account.usesAPIKey, !account.workspace.isEmpty,
+              savedAccounts.filter({ !$0.usesAPIKey && $0.workspace == account.workspace }).count == 1 else { return nil }
+        return TokenReport.tokens(tokens.weekTotal(.codex) { $0.account == account.workspace })
     }
 
     private var accountsSection: some View {
@@ -159,6 +178,7 @@ struct ExtensionsView: View {
                                     .init(type: $0.type == "codexRateLimits" ? "Codex 额度重置" : "其他重置卡",
                                           expiresAt: $0.expiresAt, noExpiry: $0.noExpiry == true)
                                 }, resetCardCount: account.resetCredits?.availableCount,
+                                tokenNote: codexTokenNote(account),
                                 refresh: { try await manager.refreshUsage(for: account.id) },
                                 rename: { newLabel = account.label; renaming = account },
                                 remove: { removing = account },
