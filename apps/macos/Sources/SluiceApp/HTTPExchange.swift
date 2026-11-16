@@ -254,7 +254,7 @@ struct HTTPExchangeSection: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         }
         .task(id: connectionID) {
             exchange = nil; failure = nil; replayResult = nil

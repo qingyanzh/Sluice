@@ -331,7 +331,7 @@ struct GroupConfigSheet: View {
             }
         }
         .padding(16)
-        .background(DS.well)
+        .overlay(alignment: .top) { Rectangle().fill(DS.hairline).frame(height: 0.5) }
     }
 
     private func dynamicToggle(_ name: String) -> some View {
@@ -348,7 +348,7 @@ struct GroupConfigSheet: View {
         }
         .toggleStyle(.switch).controlSize(.small)
         .padding(10)
-        .background(DS.accent.opacity(on ? 0.08 : 0.03), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
     }
 
     // MARK: Members
@@ -388,7 +388,7 @@ struct GroupConfigSheet: View {
                     }
                 }
                 .padding(10)
-                .wellSurface(DS.accentWash, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                .rowHighlight(selected: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 .transition(.opacity)
             }
             List {
@@ -535,7 +535,8 @@ private struct FlowChips: View {
                     }
                     .padding(.horizontal, 8).frame(height: 22)
                     .foregroundStyle(DS.accent)
-                    .wellSurface(DS.accentFill, in: Capsule())
+                    .background(DS.accent.opacity(0.10), in: Capsule())
+                    .overlay(Capsule().strokeBorder(DS.accent.opacity(0.22), lineWidth: 0.5))
                 }
             }
         }

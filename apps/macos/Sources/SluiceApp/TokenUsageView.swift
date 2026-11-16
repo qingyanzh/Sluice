@@ -48,9 +48,11 @@ final class TokenUsageStore: ObservableObject {
     }
 
     /// Only the Claude app's own Code runs under the account open in the app; the `claude`
-    /// command signs in by itself.
-    static func claudeAccountKey(_ event: TokenEvent, timeline: ClaudeAccountTimeline) -> String? {
-        event.source == "claude-desktop" ? timeline.account(at: event.date) : nil
+    /// command signs in by itself. With a single saved account every app token is that account's,
+    /// including those from before Sluice began noting which account was open.
+    static func claudeAccountKey(_ event: TokenEvent, timeline: ClaudeAccountTimeline, soleAccount: String? = nil) -> String? {
+        guard event.source == "claude-desktop" else { return nil }
+        return soleAccount ?? timeline.account(at: event.date)
     }
 }
 
@@ -115,7 +117,8 @@ struct TokenUsageSection: View {
                     }
                     .padding(.horizontal, 12).padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(item == period ? DS.accentFill : DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                    .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                    .rowHighlight(selected: item == period, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 }
                 .buttonStyle(PressableStyle())
@@ -155,7 +158,7 @@ struct TokenUsageSection: View {
                         Text(TokenReport.tokens(line.counts.total)).font(DS.smallStrong).monospacedDigit().fixedSize()
                     }.font(DS.small)
                     GeometryReader { proxy in
-                        Capsule().fill(DS.well)
+                        Capsule().fill(DS.series[0].opacity(0.13))
                             .overlay(alignment: .leading) {
                                 Capsule().fill(DS.series[0])
                                     .frame(width: proxy.size.width * CGFloat(line.counts.total) / CGFloat(max(total, 1)))

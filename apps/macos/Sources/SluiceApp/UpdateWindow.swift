@@ -314,7 +314,8 @@ struct UpdateView: View {
         Text(text).font(strong ? DS.captionStrong : DS.caption).monospacedDigit()
             .foregroundStyle(strong ? DS.accent : DS.ink2)
             .padding(.horizontal, 9).padding(.vertical, 3)
-            .background(strong ? DS.accentFill : DS.well, in: Capsule())
+            .background(strong ? DS.accent.opacity(0.10) : .clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(strong ? DS.accent.opacity(0.22) : DS.hairline, lineWidth: 0.75))
     }
 
     private var title: String {
@@ -400,7 +401,7 @@ struct UpdateView: View {
             }
         }
         .padding(16)
-        .background(DS.well, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+        .quietPanel(in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
     }
 
     /// Dialog actions: full-width, equal buttons, the main one on the right.

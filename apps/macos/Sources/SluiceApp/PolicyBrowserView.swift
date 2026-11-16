@@ -114,7 +114,7 @@ private struct GlobalOutboundPicker: View {
                 }
                 .padding(.horizontal, 12).frame(height: 38)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.stroke))
                 .contentShape(Rectangle())
             }
@@ -134,7 +134,7 @@ private struct GlobalOutboundPicker: View {
                     Spacer()
                     Text("\(options.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
                         .padding(.horizontal, 8).padding(.vertical, 4)
-                        .wellSurface(DS.well, in: Capsule())
+                        .quietPanel(in: Capsule())
                 }
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(DS.ink3)
@@ -145,8 +145,8 @@ private struct GlobalOutboundPicker: View {
                     }
                 }
                 .font(DS.label).padding(.horizontal, 12).frame(height: 38)
-                .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
-                Divider().overlay(DS.wellStrong)
+                .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+                Divider().overlay(DS.hairline)
                 ScrollView {
                     LazyVStack(spacing: 4) {
                         ForEach(options, id: \.self) { name in
@@ -176,7 +176,7 @@ private struct GlobalOutboundOption: View {
                 Image(systemName: name == "DIRECT" ? "arrow.up.right" : "globe.asia.australia")
                     .font(DS.label).foregroundStyle(selected ? DS.accent : DS.ink3)
                     .frame(width: 28, height: 28)
-                    .background(selected ? DS.accentFill : DS.well, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .glassTile(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 Text(MenuPolicyPresentation.optionLabel(name)).font(selected ? DS.labelStrong : DS.label)
                     .foregroundStyle(DS.ink).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
@@ -185,8 +185,7 @@ private struct GlobalOutboundOption: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .background(selected ? DS.accentWash : hovering ? DS.well : Color.clear,
-                        in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+            .rowHighlight(selected: selected, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hovering = $0 }
@@ -352,7 +351,9 @@ struct PolicyView: View {
                         .foregroundStyle(index == path.count - 1 ? DS.accent : .primary)
                         .lineLimit(1).truncationMode(.middle)
                         .padding(.horizontal, 10).frame(height: 26)
-                        .background((index == path.count - 1 ? DS.accent : Color.primary).opacity(index == path.count - 1 ? 0.12 : 0.05), in: Capsule())
+                        // Steps on the way are outlined; the exit in use carries the accent.
+                        .background(index == path.count - 1 ? DS.accent.opacity(0.10) : .clear, in: Capsule())
+                        .overlay(Capsule().strokeBorder(index == path.count - 1 ? DS.accent.opacity(0.22) : DS.hairline, lineWidth: index == path.count - 1 ? 0.5 : 0.75))
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)

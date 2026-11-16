@@ -190,8 +190,10 @@ struct SettingsJumpBar: View {
                     .padding(.horizontal, labels ? 8 : 9).frame(height: 28)
                     .background {
                         if on {
-                            Capsule().fill(DS.accent.opacity(0.12))
-                                .overlay(Capsule().strokeBorder(DS.accent.opacity(0.22), lineWidth: 0.5))
+                            // The same white thumb as the segmented controls: no tinted fill.
+                            // On the page: the secondary fill, like every selection there.
+                            Capsule().fill(DS.control)
+                                .shadow(color: .black.opacity(0.08), radius: 1.5, y: 0.5)
                                 .matchedGeometryEffect(id: "selection", in: highlight)
                         }
                     }
@@ -204,7 +206,6 @@ struct SettingsJumpBar: View {
             }
         }
         .padding(3)
-        .surfaceFill(DS.surface.opacity(0.6), in: Capsule())
         // Glass behind the labels, not around them, so they stay sharp.
         .background { Color.clear.liquidGlass(in: Capsule()) }
         .animation(DS.spring, value: current)
@@ -269,9 +270,7 @@ struct SettingsRow<Controls: View>: View {
         // A quiet hover wash marks the row under the pointer, so it's clear which control
         // belongs to which explanation.
         .background {
-            RoundedRectangle(cornerRadius: DS.radius - 4, style: .continuous)
-                .fill(DS.well.opacity(hovering ? 1 : 0))
-                .padding(4)
+            if hovering { Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.radius - 4, style: .continuous)).padding(4) }
         }
         .onHover { inside in withAnimation(.easeOut(duration: 0.16)) { hovering = inside } }
     }

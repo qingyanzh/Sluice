@@ -223,8 +223,7 @@ struct ActiveConnectionRow: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? DS.accentWash : hovering ? DS.well : .clear,
-                        in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .rowHighlight(selected: selected, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .overlay {
                 if selected {
                     RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)

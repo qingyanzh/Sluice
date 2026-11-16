@@ -51,8 +51,8 @@ periods using the actual service window, such as “五小时额度” and “�
   Provide an accessibility label and hint; do not layer native `.help` over it.
 
 The command palette (`CommandPalette`, ⌘K) is a 580 pt card 84 pt below the window top over
-a light scrim: a 54 pt search row, grouped 44 pt result rows with the highlighted row in
-`accentWash`, and a 34 pt key-hint footer. It lists only what can run in the current state.
+a light scrim: a 54 pt search row, grouped 44 pt result rows with the highlighted row lifted on Liquid Glass with an accent
+edge (`rowHighlight`), and a 34 pt key-hint footer. It lists only what can run in the current state.
 
 Editing sheets use `resizableSheet` with an initial size and minimum bounds.
 Keep forms flexible and let scrollable lists expand vertically. Never reset the
@@ -132,14 +132,24 @@ controls may fade, while enabled supporting text should remain legible.
 ## Colour and surfaces
 
 - Every neutral is one family: a cool slate (OKLCH hue 258) at very low chroma, the same
-  hue in the backgrounds and in the inks, stepped evenly in lightness. Light mode is
-  all white: page, sheets, cards, popovers and fields are `#FFFFFF`, and there are no grey
-  fills between them; a card stands out only by its outline (a 0.5 pt rim of `#101828` at
-  7.5 %) and a long soft shadow. Wells are a whisper of cool tone, `#F3F5F8` and `#EBEEF2`
-  for hover, kept for small things (icon tiles, chips, tracks); a list inside a card sits on
-  the card with hairlines between its rows. Secondary buttons and segmented controls keep
-  their own fills, `DS.control` `#F6F8FA`, `DS.controlHover` `#E8EBEF` and `DS.controlTrack`
-  `#DFE3E9`, so they still read as controls on white. Dark: page `#0E1114`, sheets `#131519`, cards `#171A1E`, fields
+  hue in the backgrounds and in the inks, stepped evenly in lightness. Light mode: the
+  window page is a faint warm white `#F4F4F2`, close to the sidebar's tone; cards, sheets
+  and popovers are a softened white `#FAFAF9` just above it (a small step, no glare), and
+  fields are `#FFFFFF`; a card stands out only by its outline (a 0.5 pt rim of `#101828` at
+  7.5 %) and a long soft shadow. There are no grey wells and no light-blue
+  washes anywhere: a group, code block or chip inside a card is outlined with a hairline
+  (`quietPanel(in:)`); icon tiles and small badges sit on Liquid Glass (`glassTile(in:)`); the
+  hovered or selected row of a list is lifted on Liquid Glass, and a selected one gets an
+  accent edge (`rowHighlight(selected:hovering:in:)`). Toolbar pills, round icon buttons and
+  the sidebar search are plain Liquid Glass; segmented controls are a glass track with a white
+  thumb. Bar tracks take their bar's own hue at about 13 %. Colour fills remain only where they
+  mean something: state badges, alerts, the exit in use. Secondary buttons follow where they sit
+  (`EnvironmentValues.onCard`, set by cards, sheets and popovers): on a card they are plain
+  glass with no fill; on the page they carry the secondary fill `DS.control` `#FBFBF9`, just
+  above the page tone and never a cool blue-grey, and the selected thumb of a segmented control
+  or the settings bar and the selected sidebar row use the same fill; under the pointer both
+  lift to white (`DS.controlLift`); primary buttons keep their
+  gradient under clear Liquid Glass. Dark: page `#0E1114`, sheets `#131519`, cards `#171A1E`, fields
   `#1B1E22`, wells `#202328` and `#282C31`. Inks: `#1D232C` / `#E9EBEF`, `#50565E` /
   `#B7BBC1`, `#63686F` / `#8E939A`. The dark page is never pure black; every text colour holds 4.5:1 on each surface it sits on. Values are defined in
   OKLCH and listed in `DesignSystem.swift`; change them there and keep the steps even.
@@ -200,10 +210,11 @@ controls may fade, while enabled supporting text should remain legible.
     messages sapphire), and warning and error rows get the faintest wash of it across the row.
     Message text stays ink; routing lines (`RoutingLog.attributed(plain:)`) read protocol,
     host, app, rule and value, then the policy and the outbound, in ink and greys only. Rows alternate with `DS.zebra`; the
-    selection is a neutral shade; column titles start where the column text starts
+    selection is the same blue as the requests table (`selectedContentBackgroundColor`) with all
+    its text in white, and the rules page shows its matched rule the same way; column titles start where the column text starts
     (`LogHeaderCell`).
-  - Long lists (logs, rules) shade every other row (`DS.zebra`) instead of drawing lines
-    between rows.
+  - Long lists and tables (logs, rules, requests, DNS) shade every other row (`DS.zebra`);
+    hover and selection use `rowHighlight`.
   - Request state (`RequestStatusDot`): open green, rejected red, finished a faint grey; the
     common case stays quiet so the exceptions stand out.
   - Destinations (`URLText`): the host in ink, scheme, port and path in faint ink, so a
@@ -279,11 +290,12 @@ Surfaces, from back to front:
 | Card | One topic (a service, a hero, a list) | `.card()` / `.glass()`, `DS.radius` |
 | Tile | One option or choice inside a grid | `.glass()` with 12-14 pt padding |
 | Rows | Grouped rows inside a card | on the card, parted by hairlines |
-| Well | Small tiles and chips inside a card | `DS.well`, `DS.controlRadius` |
+| Panel | A group, code block or chip inside a card | `quietPanel(in:)` (hairline, no fill) |
+| Icon tile | The symbol beside a title or option | `glassTile(in:)` |
 | Input | Dialog fields and choices | `DS.field`, `DS.fieldStroke`, `DS.smallRadius` |
-| Selected well | The chosen option of a set | `DS.accentWash` with an accent hairline |
+| Selected / hovered row | The chosen or pointed-at option of a set | `rowHighlight(selected:hovering:in:)` |
 
-Never put a card inside a card; inside a card, group rows on a well. Radii come from
+Never put a card inside a card; inside a card, group rows in a hairline panel. Radii come from
 `DS.radius`, `DS.smallRadius` and `DS.controlRadius`, never from literals.
 
 Controls, from strongest to quietest:
@@ -377,9 +389,20 @@ and a large editor (策略组, 规则, 代理链) read as one family:
 
 ## Desktop cards
 
+The activity page's four dashboard cards (`DashboardCard`, one fixed height) each pick the
+form that fits their content rather than all using bars: 实时流量 is a live area chart;
+活动连接 is the live total with one bar split into proxy (blue), direct (green) and reject
+(red), then the four apps holding the most connections with their icons, live download speed
+and count; 订阅流量 shows each plan's
+used traffic as a ring coloured by what is left (green, blue from half left, red under a fifth)
+with used / total and the last seven days, and gives a single subscription the whole card;
+请求排行 is a quiet ranked list: a small grey rank number, the app's icon for a
+domain, and the count with its share after it (`110 · 22%`), no bars.
+
 Desktop cards (`DesktopCards.swift`) are pages in miniature and follow the same rules: one
-`.glass()` card, `DS.cardPadding`, the hero's `StateOrb` and title for the guard, wells for
-grouped rows, `tintedMenu()` for switching, `StatusBadge` for each service. They sit on the
+solid `.glass()` card (frosted glass over a wallpaper reads poorly; no tinted wash of the
+state colour), `DS.cardPadding`, the hero's `StateOrb` and title for the guard,
+hairline panels for grouped rows, `tintedMenu()` for switching, `StatusBadge` for each service. They sit on the
 macOS desktop widget grid: 180 pt cells, a card inset 8 pt in its cells like a widget, so
 medium is 344×164 (two cells) and large 344×344 (four), and neighbours are 16 pt apart; a
 dropped card snaps to the system's widgets, the other card and the screen edge. There is no

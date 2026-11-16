@@ -119,7 +119,7 @@ struct RuleView: View {
         return GeometryReader { geometry in
             let width = max(0, geometry.size.width - 32 - 36)
             HStack(spacing: 12) {
-                Text("\(rule.id)").font(DS.codeSmall).foregroundStyle(DS.ink3)
+                Text("\(rule.id)").font(DS.codeSmall).foregroundStyle(hit ? Color.white.opacity(0.8) : DS.ink3)
                     .frame(width: (width * ruleColumns[0]).rounded(), alignment: .leading)
                 // The type as a quiet monospaced label, the same as in requests and the dashboard.
                 RuleTypeTag(type: rule.type)
@@ -132,24 +132,33 @@ struct RuleView: View {
                         HStack(spacing: 6) {
                             Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 16, height: 16).alignmentGuide(.firstTextBaseline) { $0.height - 3 }
                             Text(verbatim: AppNames.appName(at: url)).font(DS.small.weight(hit ? .semibold : .regular)).lineLimit(1)
+                                .foregroundStyle(hit ? Color.white : DS.ink)
                         }.help(rule.value)
                     } else if rule.value.isEmpty {
-                        Text("其余所有请求").font(DS.small).foregroundStyle(DS.ink2).lineLimit(1)
+                        Text("其余所有请求").font(DS.small).foregroundStyle(hit ? Color.white : DS.ink2).lineLimit(1)
                     } else {
                         Text(verbatim: rule.value).font(hit ? DS.codeStrong : DS.code)
-                            .foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle).help(rule.value)
+                            .foregroundStyle(hit ? Color.white : DS.ink).lineLimit(1).truncationMode(.middle).help(rule.value)
                     }
                     if !rule.options.isEmpty {
-                        Text(verbatim: rule.options).font(DS.codeSmall).foregroundStyle(DS.ink3).lineLimit(1).layoutPriority(-1)
+                        Text(verbatim: rule.options).font(DS.codeSmall).foregroundStyle(hit ? Color.white.opacity(0.8) : DS.ink3).lineLimit(1).layoutPriority(-1)
                     }
                 }.frame(width: (width * ruleColumns[2]).rounded(), alignment: .leading)
                 HStack(spacing: 4) {
-                    if hit { Text("命中").font(DS.caption).foregroundStyle(DS.accent) }
+                    if hit { Text("命中").font(DS.captionStrong).foregroundStyle(.white) }
                     OutboundTag(name: rule.policy)
                 }.frame(width: (width * ruleColumns[3]).rounded(), alignment: .leading).clipped()
             }
             .padding(.horizontal, 16).frame(height: 36)
-            .background(hit ? DS.accentWash : .clear)
+            // The matched rule is selected like a row in the requests table: blue, white text;
+            // the type and policy tags switch to their selected look (`backgroundProminence`).
+            .background {
+                if hit {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(nsColor: .selectedContentBackgroundColor))
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                }
+            }
+            .environment(\.backgroundProminence, hit ? .increased : .standard)
         }.frame(height: 36)
     }
 

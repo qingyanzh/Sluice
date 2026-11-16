@@ -200,7 +200,7 @@ private struct SubscriptionNoticeBanner: View {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
-        .wellSurface(DS.accentWash, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+        .quietPanel(in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.accent.opacity(0.25), lineWidth: 0.5))
     }
 
@@ -258,7 +258,7 @@ private struct SubscriptionCard: View {
                 detailTiles(status)
             }
             .padding(.vertical, 14).padding(.leading, 16).padding(.trailing, 4)
-            .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             if let raw = status?.lastError {
                 let error = FriendlyError.explain(raw)
                 HStack(alignment: .top, spacing: 8) {
@@ -342,7 +342,7 @@ private struct SubscriptionCard: View {
                 Spacer(minLength: 0)
             }
             if remaining != nil {
-                QuotaBar(remaining: remaining, label: L("剩余流量"))
+                QuotaBar(remaining: remaining, label: L("剩余流量"), fillsUsed: true)
             } else {
                 Text("服务商未提供流量信息").font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
             }
@@ -551,6 +551,6 @@ struct GuideStrip: View {
             if let action { Button(action.0, action: action.1).buttonStyle(.link).font(DS.smallStrong) }
         }
         .padding(.vertical, 10).padding(.horizontal, 14)
-        .background(DS.ink.opacity(0.035), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
     }
 }

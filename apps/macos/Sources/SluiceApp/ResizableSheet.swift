@@ -8,7 +8,7 @@ extension View {
                         minHeight: CGFloat = 280, idealHeight: CGFloat = 440) -> some View {
         let content = frame(minWidth: minWidth ?? min(width, 480), idealWidth: width, maxWidth: .infinity,
               minHeight: minHeight, idealHeight: idealHeight, maxHeight: .infinity, alignment: .topLeading)
-            .background(DS.sheet)
+            .background(DS.sheet).environment(\.onCard, true)
         Group {
             if #available(macOS 15.0, *) { content.presentationSizing(.fitted) }
             else { content }
@@ -39,7 +39,7 @@ private struct FittedSheet<Content: View>: View {
             .frame(minWidth: min(width, 480), idealWidth: width, maxWidth: .infinity, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-            .background(DS.sheet)
+            .background(DS.sheet).environment(\.onCard, true)
             .background(SheetHeightFollower(height: height))
         if #available(macOS 15.0, *) { sized.presentationSizing(.fitted) } else { sized }
     }

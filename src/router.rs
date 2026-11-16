@@ -1516,9 +1516,14 @@ impl Router {
     }
 
     pub fn test_url(&self, name: &str) -> &str {
-        self.group(name).or_else(|| self.groups.iter().find(|g| g.kind != GroupKind::Select && g.options.iter().any(|o| o == name)))
-            .or_else(|| self.groups.iter().find(|g| g.options.iter().any(|o| o == name)))
-            .map(|g| g.url.as_str()).unwrap_or(crate::config::DEFAULT_TEST_URL)
+        let group = self.group(name).or_else(|| self.groups.iter().find(|g| g.kind != GroupKind::Select && g.options.iter().any(|o| o == name)))
+            .or_else(|| self.groups.iter().find(|g| g.options.iter().any(|o| o == name)));
+        match group {
+            // The same target a group test uses for it (`option_probe_url`).
+            Some(g) if g.kind == GroupKind::Select && name.eq_ignore_ascii_case("DIRECT") && g.url == crate::config::DEFAULT_TEST_URL => DIRECT_PROBE_URL,
+            Some(g) => g.url.as_str(),
+            None => crate::config::DEFAULT_TEST_URL,
+        }
     }
 
     /// Tests one node or group through its current selection: time to open the stream
@@ -1606,7 +1611,7 @@ impl Router {
                     None => {}
                 }
             }
-            let (me, o, url) = (self.clone(), o.clone(), g.url.clone());
+            let (me, o, url) = (self.clone(), o.clone(), option_probe_url(&g.kind, o, &g.url));
             set.spawn(async move { (i, me.probe(&o, &url).await) });
         }
         while let Some(joined) = set.join_next().await {
@@ -2154,8 +2159,37 @@ mod guard_tests {
     }
 }
 
+/// A site reachable without a proxy, for testing DIRECT in a manual group.
+pub(crate) const DIRECT_PROBE_URL: &str = "http://captive.apple.com/hotspot-detect.html";
+
+/// The URL an option of `kind` is tested against. In a manual (select) group DIRECT is only an
+/// alternative the user picks; with the default test URL (gstatic, which needs the proxy) it
+/// would always "fail", so it is tested against a site any direct connection reaches instead.
+/// A URL the user set on the group is kept. Automatic groups keep their URL for every option, so
+/// DIRECT is only chosen when it really reaches what the group is for.
+pub(crate) fn option_probe_url(kind: &GroupKind, option: &str, group_url: &str) -> String {
+    if matches!(kind, GroupKind::Select) && option.eq_ignore_ascii_case("DIRECT") && group_url == crate::config::DEFAULT_TEST_URL {
+        DIRECT_PROBE_URL.to_string()
+    } else {
+        group_url.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn direct_in_a_manual_group_is_tested_against_a_directly_reachable_site() {
+        let group = crate::config::DEFAULT_TEST_URL;
+        assert_eq!(super::option_probe_url(&GroupKind::Select, "DIRECT", group), super::DIRECT_PROBE_URL);
+        assert_eq!(super::option_probe_url(&GroupKind::Select, "Proxy", group), group);
+        assert_eq!(super::option_probe_url(&GroupKind::UrlTest { tolerance_ms: 50 }, "DIRECT", group), group);
+        // A URL the user set on the group is respected.
+        assert_eq!(super::option_probe_url(&GroupKind::Select, "DIRECT", "http://intranet/check"), "http://intranet/check");
+        // A single DIRECT test aims where the group test does.
+        let r = router("[Proxy Group]\nG = select, Proxy, DIRECT\nProxy = select, DIRECT\n[Rule]\nFINAL,G\n");
+        assert_eq!(r.test_url("DIRECT"), super::DIRECT_PROBE_URL);
+    }
+
     use super::*;
     use crate::rule::Proto;
 

@@ -415,7 +415,7 @@ struct RequestInspector: View {
             VStack(alignment: .leading, spacing: 0) { content() }
                 .padding(.horizontal, 12).padding(.vertical, 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         }
     }
 

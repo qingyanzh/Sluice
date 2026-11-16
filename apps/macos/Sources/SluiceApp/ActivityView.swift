@@ -160,7 +160,7 @@ struct ActivityView: View {
             HStack(spacing: 12) {
                 Image(systemName: icon).font(.system(size: 15, weight: .medium)).foregroundStyle(tint ?? DS.ink3)
                     .frame(width: 32, height: 32)
-                    .background((tint ?? DS.ink3).opacity(tint == nil ? 0.10 : 0.13), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .glassTile(in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 4) {
                         Text(label).font(DS.caption).foregroundStyle(DS.ink2)
@@ -180,16 +180,79 @@ struct ActivityView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// Who is online right now and how it leaves: the total, one bar split into proxy, direct and
+    /// reject, then the apps holding the most connections with their live download speed.
     private var connectionsCard: some View {
-        DashboardCard(title: "活动连接", icon: "point.3.connected.trianglepath.dotted", tint: DS.Hue.teal.color, note: "实时") {
-            BigNumber(value: "\(core.traffic?.active ?? 0)", unit: "个连接")
-            Spacer(minLength: 12)
-            Divider().opacity(0.6)
-            HStack(spacing: 12) {
-                statistic("\(core.connections.count)", label: "已记录请求")
-                statistic("\(core.connections.filter { $0.outbound == "REJECT" }.count)", label: "已拒绝")
-                statistic("\(core.strategyGroups.count)", label: "策略组")
+        struct App { var count = 0; var down: UInt64 = 0 }
+        var byApp: [String: App] = [:]
+        var proxied = 0, direct = 0, rejected = 0
+        for connection in core.activeConnections {
+            let outbound = connection.outbound.uppercased()
+            if outbound == "DIRECT" { direct += 1 } else if outbound.hasPrefix("REJECT") { rejected += 1 } else { proxied += 1 }
+            let app = AppNames.client(name: connection.process, path: connection.processPath, ownRequest: false, pid: connection.pid)
+                ?? connection.process ?? L("未知")
+            byApp[app, default: App()].count += 1
+            byApp[app, default: App()].down += connection.rateDown
+        }
+        let apps = byApp.sorted { $0.value.count == $1.value.count ? $0.key < $1.key : $0.value.count > $1.value.count }.prefix(4)
+        let total = max(core.traffic?.active ?? 0, core.activeConnections.count)
+        let routes: [(String, Int, Color)] = [("代理", proxied, DS.accent), ("直连", direct, DS.ok), ("拒绝", rejected, DS.fail)]
+        return DashboardCard(title: "活动连接", icon: "point.3.connected.trianglepath.dotted", tint: DS.Hue.teal.color, note: "实时") {
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    AnimatedMetricNumber(value: Double(total)).font(DS.figureMedium).monospacedDigit()
+                    Text("个连接").font(DS.small).foregroundStyle(DS.ink2)
+                }
+                Spacer(minLength: 8)
+                ForEach(routes, id: \.0) { name, count, color in
+                    HStack(spacing: 5) {
+                        Circle().fill(color).frame(width: 6, height: 6)
+                        Text(L(name)).font(DS.caption).foregroundStyle(DS.ink2)
+                        Text("\(count)").font(DS.captionStrong.monospacedDigit())
+                    }
+                }
             }
+            // One bar, three segments: how the live connections leave.
+            GeometryReader { g in
+                let sum = max(proxied + direct + rejected, 1)
+                HStack(spacing: 2) {
+                    ForEach(routes.filter { $0.1 > 0 }, id: \.0) { _, count, color in
+                        Capsule().fill(color).frame(width: max(4, (g.size.width - 4) * CGFloat(count) / CGFloat(sum)))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Capsule().fill(DS.hairline))
+                .animation(DS.spring, value: [proxied, direct, rejected])
+            }
+            .frame(height: 6)
+            .accessibilityLabel(L("代理 \(proxied)，直连 \(direct)，拒绝 \(rejected)"))
+            VStack(spacing: 0) {
+                if apps.isEmpty {
+                    Text(core.state == .running ? "暂无活动连接" : "启动后显示正在联网的应用")
+                        .font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                ForEach(Array(apps.enumerated()), id: \.element.key) { index, app in
+                    HStack(spacing: 10) {
+                        Image(nsImage: AppNames.icon(app.key)).resizable().frame(width: 18, height: 18)
+                        Text(app.key).font(DS.small).lineLimit(1).truncationMode(.tail)
+                        Spacer(minLength: 8)
+                        Text(app.value.down > 0 ? "↓ " + formatBytes(Double(app.value.down)) + "/s" : "")
+                            .font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1)
+                        Text("\(app.value.count)").font(DS.smallStrong.monospacedDigit())
+                            .frame(minWidth: 24, alignment: .trailing)
+                    }
+                    .padding(.vertical, 4)
+                    if index < apps.count - 1 { Divider().opacity(0.45) }
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    private func inlineStat(_ value: String, label: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(value).font(DS.labelStrong.monospacedDigit())
+            Text(label).font(DS.caption).foregroundStyle(DS.ink3)
         }
     }
 
@@ -206,6 +269,7 @@ struct ActivityView: View {
         // One pass over up to 2000 requests on every redraw: count directly, and take the host as
         // what precedes the last colon instead of splitting each target into an array.
         var counts: [String: Int] = [:]
+        var apps: [String: String] = [:]
         for connection in core.connections {
             let name: String
             if topBy == 0 {
@@ -215,9 +279,11 @@ struct ActivityView: View {
                 name = connection.policy
             }
             counts[name, default: 0] += 1
+            if topBy == 0, apps[name] == nil {
+                apps[name] = AppNames.client(name: connection.process, path: connection.processPath, ownRequest: false, pid: connection.pid) ?? connection.process
+            }
         }
         let rows = counts.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(3)
-        let highest = rows.first?.value ?? 1
         return DashboardCard(title: "请求排行", icon: "list.number", tint: DS.Hue.magenta.color, note: "前 3 项") {
             HStack(spacing: 0) {
                 rankTab("域名", value: 0)
@@ -236,23 +302,26 @@ struct ActivityView: View {
                     Text("经过 Sluice 的连接会出现在这里").font(DS.small).foregroundStyle(DS.ink3)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                VStack(spacing: 12) {
-                    ForEach(Array(rows), id: \.key) { name, count in
-                        VStack(spacing: 5) {
-                            HStack {
-                                Text(subscriptionNodeLabel(name)).font(DS.small).lineLimit(1).truncationMode(.middle)
-                                Spacer(minLength: 12)
-                                Text("\(count)").font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2)
-                                    .frame(width: 56, alignment: .trailing)
+                // A quiet ranked list: a small grey rank number, the app's icon for a domain, the count
+                // as the figure and its share after it.
+                let all = max(core.connections.count, 1)
+                VStack(spacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.element.key) { index, row in
+                        HStack(spacing: 10) {
+                            Text("\(index + 1)").font(DS.captionStrong.monospacedDigit()).foregroundStyle(DS.ink3)
+                                .frame(width: 14, alignment: .leading)
+                            if topBy == 0 {
+                                Image(nsImage: AppNames.icon(apps[row.key])).resizable().frame(width: 16, height: 16)
                             }
-                            GeometryReader { geometry in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(DS.well)
-                                    Capsule().fill(DS.accent.opacity(0.55))
-                                        .frame(width: max(3, geometry.size.width * CGFloat(count) / CGFloat(highest)))
-                                }
-                            }.frame(height: 3)
+                            Text(subscriptionNodeLabel(row.key)).font(DS.small).lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 10)
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                Text("\(row.value)").font(DS.smallStrong.monospacedDigit())
+                                Text("· \(Int((Double(row.value) / Double(all) * 100).rounded()))%").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                            }
                         }
+                        .padding(.vertical, 7)
+                        if index < rows.count - 1 { Divider().opacity(0.45) }
                     }
                 }
                 Spacer(minLength: 0)
@@ -265,8 +334,7 @@ struct ActivityView: View {
             Text(title).font((topBy == value ? DS.smallStrong : DS.small))
                 .foregroundStyle(topBy == value ? DS.accent : DS.ink3)
                 .padding(.horizontal, 8).frame(height: 22)
-                .background(topBy == value ? DS.accentFill : .clear,
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .rowHighlight(selected: false, hovering: topBy == value, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(topBy == value ? .isSelected : [])
@@ -359,7 +427,7 @@ struct TrafficCard: View {
                 VStack(spacing: 0) {
                     ForEach(0..<3) { _ in
                         Spacer()
-                        Rectangle().fill(DS.well).frame(height: 0.5)
+                        Rectangle().fill(DS.hairline).frame(height: 0.5)
                     }
                 }
             }
@@ -404,3 +472,4 @@ struct TrafficCard: View {
         }
     }
 }
+

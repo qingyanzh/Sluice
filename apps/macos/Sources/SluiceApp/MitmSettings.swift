@@ -263,7 +263,7 @@ private struct FlowChips: View {
                         .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L("移除"))
                 }
                 .padding(.horizontal, 8).frame(height: 24)
-                .background(DS.well, in: Capsule())
+                .quietPanel(in: Capsule())
             }
         }
     }

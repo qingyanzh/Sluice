@@ -287,6 +287,8 @@ private struct DesktopCardRoot: View {
         .background(WindowDragArea())
         // Washes inside the card reach its edges and stop there.
         .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+        // A solid card, like the cards in the window: frosted glass over a busy wallpaper reads
+        // poorly. No tinted wash: the state lives in its badge.
         .glass()
         // The pin: shown under the pointer, or always while the card floats above windows.
         .overlay(alignment: .topTrailing) {
@@ -297,7 +299,7 @@ private struct DesktopCardRoot: View {
                         .foregroundStyle(floating ? DS.accent : DS.ink2)
                         .rotationEffect(.degrees(45))
                         .frame(width: 22, height: 22)
-                        .background(Circle().fill(DS.surface).overlay(Circle().fill(floating ? DS.accentWash : .clear))
+                        .background(Circle().fill(DS.surface)
                             .shadow(color: .black.opacity(0.12), radius: 3, y: 1))
                         .overlay(Circle().strokeBorder(floating ? DS.accent.opacity(0.35) : DS.hairline, lineWidth: 0.75))
                         .contentShape(Circle())
@@ -400,16 +402,6 @@ struct GuardDesktopCard: View {
                 refusals
             }
         }
-        // The state's colour washes the top of the card: green while protecting, amber or red
-        // when something needs a look; nothing while off.
-        .background(alignment: .top) {
-            if overall.tone != DS.ink3 {
-                LinearGradient(colors: [overall.tone.opacity(0.14), overall.tone.opacity(0)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: size == .medium ? 110 : 150)
-                    .padding(.horizontal, -DesktopCardSize.padding).padding(.top, -DesktopCardSize.padding)
-                    .allowsHitTesting(false)
-            }
-        }
         .task(id: core.state) {
             guard core.state == .running else { return }
             while !Task.isCancelled {
@@ -465,7 +457,7 @@ struct GuardDesktopCard: View {
     private func chip<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         HStack(spacing: 6) { content() }
             .padding(.horizontal, 8).frame(height: 24)
-            .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
+            .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
     }
 
     @ViewBuilder private var latestLine: some View {
@@ -502,7 +494,7 @@ struct GuardDesktopCard: View {
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 2)
-        .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+        .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
     }
 
     private var refusals: some View {
@@ -578,7 +570,7 @@ private struct QuotaGauge: View {
             .foregroundStyle(quota.remaining == nil ? DS.ink3 : quota.tint)
             .animation(DS.spring, value: quota.remaining)
             GeometryReader { geometry in
-                Capsule().fill(DS.wellStrong)
+                Capsule().fill(quota.tint.opacity(0.14))
                     .overlay(alignment: .leading) {
                         if let remaining = quota.remaining {
                             Capsule().fill(LinearGradient(colors: [quota.tint.opacity(0.75), quota.tint], startPoint: .leading, endPoint: .trailing))
@@ -608,7 +600,8 @@ private struct CardTag: View {
     var body: some View {
         Text(verbatim: text).font(DS.micro).foregroundStyle(tone)
             .padding(.horizontal, 6).frame(height: 16)
-            .background(tone.opacity(0.12), in: Capsule())
+            .background(tone.opacity(0.10), in: Capsule())
+            .overlay(Capsule().strokeBorder(tone.opacity(0.22), lineWidth: 0.5))
             .lineLimit(1).fixedSize()
     }
 }
@@ -643,8 +636,7 @@ private struct AccountRowButton: View {
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
             }
             .padding(.horizontal, compact ? 6 : 8).padding(.vertical, 4)
-            .background(hovering || open ? Color.primary.opacity(0.05) : .clear,
-                        in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .rowHighlight(selected: false, hovering: hovering || open, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -717,7 +709,7 @@ struct AccountList: View {
                 }
             }
             .padding(10)
-            .background(choice.current ? DS.accentWash : .clear, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .rowHighlight(selected: choice.current, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -822,7 +814,7 @@ struct AccountsDesktopCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(DS.well.opacity(0.7), in: RoundedRectangle(cornerRadius: DS.controlRadius + 2, style: .continuous))
+        .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius + 2, style: .continuous))
     }
 
     private func subtitle(_ summary: AccountSummary) -> String {

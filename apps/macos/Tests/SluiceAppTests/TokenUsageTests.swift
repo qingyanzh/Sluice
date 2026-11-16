@@ -121,4 +121,18 @@ final class TokenUsageTests: XCTestCase {
         XCTAssertEqual(timeline.account(at: t0 + 150), "work")
         XCTAssertNil(timeline.account(at: t0 + 250), "the app was closed")
     }
+
+    @MainActor func testASingleSavedClaudeAccountOwnsAllAppTokens() {
+        let early = Date(timeIntervalSince1970: 1_000), late = Date(timeIntervalSince1970: 5_000)
+        var timeline = ClaudeAccountTimeline()
+        _ = timeline.note("default", at: Date(timeIntervalSince1970: 3_000))
+        let app = { (date: Date) in TokenEvent(date: date, source: "claude-desktop", model: "m", account: nil, id: nil,
+                                                 counts: TokenCounts(input: 1, cacheRead: 0, cacheWrite: 0, output: 0)) }
+        let cli = TokenEvent(date: late, source: "cli", model: "m", account: nil, id: nil,
+                             counts: TokenCounts(input: 1, cacheRead: 0, cacheWrite: 0, output: 0))
+        XCTAssertNil(TokenUsageStore.claudeAccountKey(app(early), timeline: timeline), "before the timeline began")
+        XCTAssertEqual(TokenUsageStore.claudeAccountKey(app(early), timeline: timeline, soleAccount: "default"), "default")
+        XCTAssertEqual(TokenUsageStore.claudeAccountKey(app(late), timeline: timeline, soleAccount: "default"), "default")
+        XCTAssertNil(TokenUsageStore.claudeAccountKey(cli, timeline: timeline, soleAccount: "default"), "the claude command signs in by itself")
+    }
 }

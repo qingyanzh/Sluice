@@ -121,15 +121,14 @@ struct Sidebar: View {
                                 Text("搜索与命令").font(DS.small).lineLimit(1).fixedSize()
                                 Spacer(minLength: 4)
                                 Text("⌘K").font(DS.caption).padding(.horizontal, 5).frame(height: 18)
-                                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                    .quietPanel(in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                             }
                             Text("搜索与命令").font(DS.small).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                     .foregroundStyle(DS.ink3).padding(.horizontal, 10).frame(height: 32)
                     // Translucent, so it takes the sidebar glass's own tone instead of sitting on it.
-                    .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.5))
+                    .background { Color.clear.liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: true) }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(PressableStyle())
@@ -201,7 +200,7 @@ struct Sidebar: View {
                 if on {
                     Color.clear
                         // A translucent neutral lift on the sidebar glass: no tint of its own.
-                        .wellSurface(DS.sidebarSelection, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                        .wellSurface(DS.control, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.rimTop, lineWidth: 0.5))
                         // The current page carries a short accent marker on its leading edge.
                         .overlay(alignment: .leading) {
@@ -210,7 +209,7 @@ struct Sidebar: View {
                         .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
                         .matchedGeometryEffect(id: "selection", in: ns)
                 } else if hovered == p {
-                    RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).fill(Color.primary.opacity(0.045))
+                    Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 }
             }
             .contentShape(Rectangle())

@@ -130,9 +130,7 @@ struct AppEventsButton: View {
             Image(systemName: "bell").font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(shown ? DS.accent : DS.ink)
                 .frame(width: DS.compactControlHeight + 2, height: DS.compactControlHeight)
-                .background(shown ? DS.accentWash : Color.primary.opacity(hovering ? 0.08 : 0.05),
-                            in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.stroke.opacity(0.6), lineWidth: 0.5))
+                .background { Color.clear.liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: true) }
                 .overlay(alignment: .topTrailing) {
                     if unread > 0 {
                         Text(unread > 99 ? "99+" : "\(unread)").font(DS.micro).monospacedDigit()
@@ -156,7 +154,7 @@ struct AppEventsButton: View {
                 shown = false
                 if let showLogs { showLogs() } else { core.requestedPane = .logs }
             }
-            .presentationBackground(DS.sheet)
+            .presentationBackground(DS.sheet).environment(\.onCard, true)
         }
         .onChange(of: core.requestedEvents) { _, requested in
             if requested && handlesRequests { core.requestedEvents = false; shown = true }
@@ -314,7 +312,7 @@ struct NoticeStrip: View {
         .onTapGesture { events.toggleList() }
         .popover(isPresented: shownBinding, arrowEdge: .bottom) {
             AppEventsView(events: events) { events.listShown = false; core.requestedPane = .logs }
-                .presentationBackground(DS.sheet)
+                .presentationBackground(DS.sheet).environment(\.onCard, true)
         }
         .transition(.opacity)
         .help([top.title, top.hint, top.standing ? L("开启 Sluice 的系统代理会替换它") : nil].compactMap { $0 }.joined(separator: "\n"))
@@ -323,7 +321,17 @@ struct NoticeStrip: View {
     private func row(_ top: Item, position: String?, tone: Color) -> some View {
         let quiet = top.id == "none"
         return HStack(spacing: 7) {
-            Image(systemName: icon(top.level)).font(.system(size: 12, weight: .semibold)).foregroundStyle(tone)
+            // The macOS notification bell; with nothing new its badge stays empty and grey.
+            Group {
+                if quiet {
+                    Image(systemName: "bell").symbolRenderingMode(.hierarchical).foregroundStyle(tone)
+                } else if top.level == .status {
+                    Image(systemName: "bell.badge").symbolRenderingMode(.palette).foregroundStyle(DS.fail, tone)
+                } else {
+                    Image(systemName: icon(top.level)).symbolRenderingMode(.hierarchical).foregroundStyle(tone)
+                }
+            }
+            .font(.system(size: 12.5, weight: .semibold))
             if !compact {
                 Text(top.title).font(quiet ? DS.small : DS.smallStrong).foregroundStyle(quiet ? DS.ink3 : DS.ink)
                     .lineLimit(1).truncationMode(.tail).contentTransition(.opacity)
@@ -356,7 +364,7 @@ struct NoticeStrip: View {
         case .error, .critical: "xmark.octagon.fill"
         case .warning: "exclamationmark.circle.fill"
         case .info: "checkmark.circle.fill"
-        case .status: "tray"
+        case .status: "bell.badge"
         }
     }
 }

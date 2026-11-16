@@ -107,7 +107,8 @@ struct ProtocolBadge: View {
         let selected = prominence == .increased
         Text(text.uppercased()).font(DS.tag)
             .foregroundStyle(selected ? .white : DS.ink2).padding(.horizontal, 6).frame(height: 18)
-            .background(selected ? Color.white.opacity(0.18) : DS.wellStrong.opacity(0.8), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .background(selected ? Color.white.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay { if !selected { RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75) } }
             .fixedSize()
     }
 }
@@ -252,7 +253,7 @@ struct DashboardDetailPanel: View {
                 }
                 Spacer()
             }
-            .padding(2).background(DS.well, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(2).quietPanel(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .fixedSize(horizontal: true, vertical: false)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14).padding(.bottom, 10)
@@ -328,7 +329,7 @@ struct DashboardDetailPanel: View {
         }
         .font(DS.small)
         .padding(.horizontal, 10).frame(height: 30)
-        .background(DS.well, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .quietPanel(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .help(row.rule)
     }
 
@@ -458,7 +459,7 @@ struct DashboardDetailPanel: View {
             VStack(alignment: .leading, spacing: 0) { content() }
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                .background(DS.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .quietPanel(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 
@@ -508,7 +509,7 @@ struct DashboardDetailPanel: View {
                     HStack(spacing: 10) {
                         Text(L(steps[i].0)).font(DS.small).foregroundStyle(DS.ink2).frame(width: 150, alignment: .leading)
                         GeometryReader { g in
-                            RoundedRectangle(cornerRadius: 3).fill(DS.wellStrong)
+                            RoundedRectangle(cornerRadius: 3).fill(DS.accent.opacity(0.12))
                                 .overlay(alignment: .leading) {
                                     if let ms = steps[i].1 {
                                         RoundedRectangle(cornerRadius: 3).fill(DS.accent.opacity(0.75))
@@ -520,7 +521,7 @@ struct DashboardDetailPanel: View {
                     }
                 }
             }
-            .padding(12).background(DS.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(12).quietPanel(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 8) {
                 Text(L("备注")).font(DS.smallStrong).foregroundStyle(DS.ink3)
                 if row.notes.isEmpty {
@@ -542,7 +543,7 @@ struct DashboardDetailPanel: View {
                 }
             }
             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(DS.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .quietPanel(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 
@@ -575,7 +576,7 @@ struct DashboardDetailPanel: View {
                     if let text = body.displayText {
                         Text(text).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                            .background(DS.well, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .quietPanel(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         HStack {
                             Button(L("复制正文")) { copyText(text) }.buttonStyle(.link)
                             if exchange.canReplay { Button(L("复制为 cURL")) { copyText(exchange.curlCommand) }.buttonStyle(.link) }

@@ -178,8 +178,8 @@ struct SavedAccountCard: View {
                             .font(DS.smallStrong).foregroundStyle(DS.accent)
                             .lineLimit(1).layoutPriority(1)
                             .padding(.horizontal, 10).frame(height: 24)
-                            .background(DS.accentFill, in: Capsule())
-                            .overlay(Capsule().strokeBorder(DS.accent.opacity(0.3), lineWidth: 0.75))
+                            .background(DS.accent.opacity(0.10), in: Capsule())
+                            .overlay(Capsule().strokeBorder(DS.accent.opacity(0.22), lineWidth: 0.5))
                             .help(plan)
                     }
                     if let currentBadge { StatusBadge(text: currentBadge, tone: DS.accent).fixedSize() }
@@ -289,13 +289,16 @@ struct QuotaBar: View {
     /// Percent left, 0–100; nil draws the empty track (not fetched yet).
     let remaining: Double?
     var label = ""
+    /// Fill with what is used instead of what is left (subscription traffic); the colour still
+    /// follows what is left, so the bar turns blue and then red as the plan runs out.
+    var fillsUsed = false
     var body: some View {
         if let remaining {
             GeometryReader { geometry in
-                Capsule().fill(DS.wellStrong)
+                Capsule().fill(DS.quotaTint(remaining: remaining).opacity(0.14))
                     .overlay(alignment: .leading) {
                         Capsule().fill(DS.quotaTint(remaining: remaining))
-                            .frame(width: geometry.size.width * min(100, max(0, remaining)) / 100)
+                            .frame(width: geometry.size.width * min(100, max(0, fillsUsed ? 100 - remaining : remaining)) / 100)
                     }
             }
             .frame(height: 6)
@@ -303,7 +306,7 @@ struct QuotaBar: View {
             .accessibilityLabel(label)
             .accessibilityValue(String(format: L("剩余 %.0f%%"), remaining))
         } else {
-            Capsule().fill(DS.wellStrong).frame(height: 6).accessibilityHidden(true)
+            Capsule().strokeBorder(DS.hairline, lineWidth: 0.75).frame(height: 6).accessibilityHidden(true)
         }
     }
 }
