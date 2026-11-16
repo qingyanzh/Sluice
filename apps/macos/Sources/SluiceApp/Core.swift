@@ -2279,7 +2279,11 @@ final class Core: ObservableObject {
         groupTestTokens = [:]; groupPendingOptions = [:]; testingGroups = []; testingTotal = 0
         reloading = true; switchingProfile = name
         appendLog(level: "APP", message: "切换配置：\(store.activeName) → \(name)")
-        defer { reloading = false; switchingProfile = nil }
+        let timing = SwitchTiming(start: "读取配置")
+        defer {
+            reloading = false; switchingProfile = nil
+            if let summary = timing.summary(slowerThan: 1.5) { appendLog(level: "APP", message: "切换配置用时 \(summary)", recordEvent: false) }
+        }
         let path = store.url(for: name).path
         let snapshot = try await ProfileSnapshotLoader.shared.load(path)
         let next = snapshot.summary
@@ -2291,6 +2295,7 @@ final class Core: ObservableObject {
             : next.requiresRestart(comparedTo: runningSummary ?? summary) ? .restart : .hotSwitch
         switch route {
         case .restart:
+            timing.mark("检查配置")
             if let error = await validate(snapshot.text, preferCached: true) { throw APIError(message: error) }
             if next.enhancedMode, !(runningSummary ?? summary).enhancedMode {
                 try await EnhancedModePreflight.check(snapshot.text)
@@ -2299,9 +2304,11 @@ final class Core: ObservableObject {
             else if next.enhancedMode {
                 do { try await HelperClient.ensureReady() } catch { throw HelperUnavailable.wrap(error) }
             }
+            timing.mark("停止内核")
             try await stopAndWait()
             do {
                 try activate(name, in: store)
+                timing.mark("启动内核")
                 try await ensureCoreRunning()
                 if proxyWasOn { try await writeSystemProxy(true, using: .live) }
             } catch {
@@ -2314,9 +2321,11 @@ final class Core: ObservableObject {
             }
         case .hotSwitch:
             guard let api else { throw APIError(message: "未配置控制 API") }
+            timing.mark("内核载入")
             try await api.switchProfile(path: path)
             try activate(name, in: store)
             runningSummary = next
+            timing.mark("刷新策略")
             async let restore: Void = restoreRoutingPreferences(api)
             async let policies: Bool = refreshPolicies(api)
             _ = await (restore, policies)
@@ -2680,6 +2689,8 @@ final class Core: ObservableObject {
         if target == .enhanced, !before.enhanced, preferences.object(forKey: Self.enhancedModeReturnKey) == nil {
             preferences.set((before.running && before.proxy ? TakeoverMode.system : .off).rawValue, forKey: Self.enhancedModeReturnKey)
         }
+        // Each progress message starts a step; a slow switch says which step took the time.
+        let timing = SwitchTiming(start: "准备")
         let actions = injected ?? TakeoverActions(
             prepare: {
                 if target == .enhanced, self.summary.networkExtension { try await NetworkExtensionController.shared.prepare() }
@@ -2701,7 +2712,15 @@ final class Core: ObservableObject {
             start: { try await self.ensureCoreRunning() },
             stop: { try await self.stopAndWait() },
             proxy: { on in try await self.writeSystemProxy(on, using: system) },
-            progress: { self.takeoverProgress = $0 })
+            progress: { step in
+                self.takeoverProgress = step
+                timing.mark(step)
+            })
+        defer {
+            if let summary = timing.summary(slowerThan: 1.5) {
+                appendLog(level: "APP", message: "代理模式切换用时 \(summary)", recordEvent: false)
+            }
+        }
         do {
             let applied = try await TakeoverTransition.run(from: before, to: target, forceRestart: forceRestart,
                                                            keepCoreOnDisable: keepCoreOnDisable,

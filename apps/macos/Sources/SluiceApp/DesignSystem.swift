@@ -431,22 +431,32 @@ struct ErrorBanner: View {
     }
 }
 
+// A button style's own `@State` and `@Environment` are installed only when the style is
+// handed straight to `.buttonStyle`. Wrapped (`AnyButtonStyle`) or not, the styles below keep
+// them in a body view instead, so hover and the disabled look work wherever they are used.
+
 /// A 26pt round icon button: accent when it starts something, quiet grey otherwise.
 struct RoundIconStyle: ButtonStyle {
     var prominent = false
-    @State private var hovering = false
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(prominent ? Color.white : DS.ink2)
-            .frame(width: 30, height: 30)
-            .background(prominent ? AnyShapeStyle(DS.accentGradient) : AnyShapeStyle(hovering ? DS.wellStrong : DS.well), in: Circle())
-            // One press feedback everywhere: 97 % and a slight fade; hover changes only the tone.
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(DS.spring, value: configuration.isPressed)
-            .animation(DS.spring, value: hovering)
-            .onHover { hovering = $0 }
+    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, prominent: prominent) }
+
+    private struct Look: View {
+        let configuration: ButtonStyleConfiguration
+        let prominent: Bool
+        @State private var hovering = false
+        var body: some View {
+            configuration.label
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(prominent ? Color.white : DS.ink2)
+                .frame(width: 30, height: 30)
+                .background(prominent ? AnyShapeStyle(DS.accentGradient) : AnyShapeStyle(hovering ? DS.wellStrong : DS.well), in: Circle())
+                // One press feedback everywhere: 97 % and a slight fade; hover changes only the tone.
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .opacity(configuration.isPressed ? 0.85 : 1)
+                .animation(DS.spring, value: configuration.isPressed)
+                .animation(DS.spring, value: hovering)
+                .onHover { hovering = $0 }
+        }
     }
 }
 
@@ -466,30 +476,37 @@ struct PrimaryCapsuleStyle: ButtonStyle {
     var large = false
     /// Stretch to the container's width (a form's main action).
     var fill = false
-    @Environment(\.isEnabled) private var enabled
-    @State private var hovering = false
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(large ? DS.labelStrong : DS.smallStrong)
-            .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
-            .foregroundStyle(.white)
-            .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
-            .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
-                // A lit gradient with a bright top edge; the glow below says "this is the action".
-                shape.fill(DS.accentGradient)
-                    .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.38), .white.opacity(0.04)],
-                                                               startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
-                    .opacity(enabled ? 1 : 0.4)
-                    .shadow(color: DS.accentSolid.opacity(enabled ? (hovering ? 0.42 : 0.26) : 0), radius: hovering ? 9 : 6, y: 3)
-            }
-            .brightness(hovering && enabled ? 0.04 : 0)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(.easeOut(duration: 0.16), value: hovering)
-            .onHover { hovering = $0 }
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(DS.spring, value: configuration.isPressed)
+    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, large: large, fill: fill) }
+
+    private struct Look: View {
+        let configuration: ButtonStyleConfiguration
+        let large: Bool
+        let fill: Bool
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
+        var body: some View {
+            configuration.label
+                .font(large ? DS.labelStrong : DS.smallStrong)
+                .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
+                .foregroundStyle(.white)
+                .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
+                .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+                    // A lit gradient with a bright top edge; the glow below says "this is the action".
+                    shape.fill(DS.accentGradient)
+                        .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.38), .white.opacity(0.04)],
+                                                                   startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
+                        .opacity(enabled ? 1 : 0.4)
+                        .shadow(color: DS.accentSolid.opacity(enabled ? (hovering ? 0.42 : 0.26) : 0), radius: hovering ? 9 : 6, y: 3)
+                }
+                .brightness(hovering && enabled ? 0.04 : 0)
+                .opacity(configuration.isPressed ? 0.85 : 1)
+                .animation(.easeOut(duration: 0.16), value: hovering)
+                .onHover { hovering = $0 }
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .animation(DS.spring, value: configuration.isPressed)
+        }
     }
 }
 
@@ -499,23 +516,30 @@ struct SecondaryCapsuleStyle: ButtonStyle {
     var large = false
     /// Stretch to the container's width (dialog actions).
     var fill = false
-    @Environment(\.isEnabled) private var enabled
-    @State private var hovering = false
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(large ? DS.labelStrong : DS.smallStrong)
-            .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
-            .foregroundStyle(DS.ink)
-            .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
-            .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
-            .solidSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous),
-                           tint: hovering && enabled ? DS.well : DS.surface, interactive: enabled)
-            .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.stroke, lineWidth: 1))
-            .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled)
-            .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.55)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(DS.spring, value: configuration.isPressed)
-            .onHover { hovering = $0 }
+    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, large: large, fill: fill) }
+
+    private struct Look: View {
+        let configuration: ButtonStyleConfiguration
+        let large: Bool
+        let fill: Bool
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
+        var body: some View {
+            configuration.label
+                .font(large ? DS.labelStrong : DS.smallStrong)
+                .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
+                .foregroundStyle(DS.ink)
+                .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
+                .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
+                .solidSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous),
+                               tint: hovering && enabled ? DS.well : DS.surface, interactive: enabled)
+                .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.stroke, lineWidth: 1))
+                .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled)
+                .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.55)
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .animation(DS.spring, value: configuration.isPressed)
+                .onHover { hovering = $0 }
+        }
     }
 }
 
@@ -524,24 +548,30 @@ struct SecondaryCapsuleStyle: ButtonStyle {
 /// accent wash with an accent hairline; the wash deepens on hover.
 struct TintedCapsuleStyle: ButtonStyle {
     var compact = true
-    @Environment(\.isEnabled) private var enabled
-    @State private var hovering = false
-    func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
-        configuration.label
-            .font(DS.smallStrong)
-            .lineLimit(1).fixedSize()
-            .foregroundStyle(enabled ? DS.accent : DS.ink3)
-            .padding(.horizontal, 12)
-            .frame(minHeight: compact ? DS.compactControlHeight : DS.controlHeight)
-            .background(DS.accent.opacity(enabled ? (hovering ? 0.16 : 0.10) : 0.05), in: shape)
-            .overlay(shape.strokeBorder(DS.accent.opacity(enabled ? 0.28 : 0.12), lineWidth: 0.75))
-            .contentShape(shape)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(DS.spring, value: configuration.isPressed)
-            .animation(.easeOut(duration: 0.15), value: hovering)
-            .onHover { hovering = $0 }
+    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, compact: compact) }
+
+    private struct Look: View {
+        let configuration: ButtonStyleConfiguration
+        let compact: Bool
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+            configuration.label
+                .font(DS.smallStrong)
+                .lineLimit(1).fixedSize()
+                .foregroundStyle(enabled ? DS.accent : DS.ink3)
+                .padding(.horizontal, 12)
+                .frame(minHeight: compact ? DS.compactControlHeight : DS.controlHeight)
+                .background(DS.accent.opacity(enabled ? (hovering ? 0.16 : 0.10) : 0.05), in: shape)
+                .overlay(shape.strokeBorder(DS.accent.opacity(enabled ? 0.28 : 0.12), lineWidth: 0.75))
+                .contentShape(shape)
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .opacity(configuration.isPressed ? 0.85 : 1)
+                .animation(DS.spring, value: configuration.isPressed)
+                .animation(.easeOut(duration: 0.15), value: hovering)
+                .onHover { hovering = $0 }
+        }
     }
 }
 

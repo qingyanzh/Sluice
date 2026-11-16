@@ -458,3 +458,11 @@ struct APIClient {
         try JSONDecoder().decode(RouteResult.self, from: await request("GET", "/v1/route?target=\(Self.escape(target))"))
     }
 }
+
+extension URLSession {
+    /// Requests to Sluice's own servers (account, reports, the shared guard list). No disk
+    /// cache: `URLSession.shared` keeps one in ~/Library/Caches, and cleaners that delete that
+    /// folder while the app runs corrupt it (SQLite "vnode unlinked while in use"). The guard
+    /// list sends its own ETag, so nothing relies on the cache.
+    static let sluiceServers = URLSession(configuration: .ephemeral)
+}

@@ -120,7 +120,7 @@ import Foundation
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
             request.setValue(LicenseManager.appVersion, forHTTPHeaderField: "X-Sluice-Version")
             if conditional, cached, let etag = defaults.string(forKey: Self.etagKey) { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
-            guard let (data, response) = try? await URLSession.shared.data(for: request), let http = response as? HTTPURLResponse else { continue }
+            guard let (data, response) = try? await URLSession.sluiceServers.data(for: request), let http = response as? HTTPURLResponse else { continue }
             if http.statusCode == 304 {
                 defaults.set(Date().timeIntervalSince1970, forKey: Self.fetchedKey)
                 return true

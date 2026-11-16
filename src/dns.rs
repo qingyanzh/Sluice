@@ -404,15 +404,37 @@ impl std::fmt::Display for Server {
     }
 }
 
-/// A server plus the connection it keeps open (DoH reuses one h2 connection).
+/// A server plus the connections it keeps open: DoH reuses one h2 connection, DoT keeps a
+/// few idle TLS connections (RFC 7766 §6.2.1), one query at a time on each.
 struct Upstream {
     server: Server,
     h2: tokio::sync::Mutex<Option<h2::client::SendRequest<Bytes>>>,
+    dot: std::sync::Mutex<Vec<(BoxStream, Instant)>>,
 }
+
+/// An idle DoT connection older than this is dropped rather than tried: servers close
+/// theirs after 10–30 s, and a reused one that died costs a round of `DOT_REUSE_TIMEOUT`.
+const DOT_IDLE: Duration = Duration::from_secs(15);
+/// A reused connection that does not answer in this long is presumed dead (the server
+/// closed it, or the Mac slept); the query moves on to another or a new connection.
+const DOT_REUSE_TIMEOUT: Duration = Duration::from_millis(1500);
+const DOT_POOL: usize = 4;
 
 impl Upstream {
     fn new(server: Server) -> Arc<Self> {
-        Arc::new(Upstream { server, h2: tokio::sync::Mutex::new(None) })
+        Arc::new(Upstream { server, h2: tokio::sync::Mutex::new(None), dot: std::sync::Mutex::new(Vec::new()) })
+    }
+
+    fn idle_dot(&self) -> Option<BoxStream> {
+        let mut pool = self.dot.lock().unwrap();
+        pool.retain(|(_, since)| since.elapsed() < DOT_IDLE);
+        pool.pop().map(|(stream, _)| stream)
+    }
+
+    fn keep_dot(&self, stream: BoxStream) {
+        let mut pool = self.dot.lock().unwrap();
+        if pool.len() >= DOT_POOL { pool.remove(0); }
+        pool.push((stream, Instant::now()));
     }
 }
 
@@ -606,9 +628,20 @@ async fn doh_connect(host: &str, port: u16, follow: bool) -> Result<h2::client::
 }
 
 /// RFC 7858: two-byte length prefix on a TLS stream.
-async fn dot_exchange(host: &str, port: u16, msg: &[u8], follow: bool) -> Result<Vec<u8>> {
-    let mut s = tls_stream(host, port, follow, &[]).await?;
-    framed_exchange(&mut s, msg).await
+/// A TLS handshake per query made every lookup a round trip slower and, with
+/// `encrypted-dns-follow-outbound-mode`, filled the request list with Sluice's own
+/// connections. Idle connections are reused; one that fails is dropped, never retried.
+async fn dot_exchange(up: &Upstream, host: &str, port: u16, msg: &[u8], follow: bool) -> Result<Vec<u8>> {
+    while let Some(mut stream) = up.idle_dot() {
+        if let Ok(Ok(reply)) = tokio::time::timeout(DOT_REUSE_TIMEOUT, framed_exchange(&mut stream, msg)).await {
+            up.keep_dot(stream);
+            return Ok(reply);
+        }
+    }
+    let mut stream = tls_stream(host, port, follow, &[]).await?;
+    let reply = framed_exchange(&mut stream, msg).await?;
+    up.keep_dot(stream);
+    Ok(reply)
 }
 
 async fn framed_exchange(s: &mut BoxStream, msg: &[u8]) -> Result<Vec<u8>> {
@@ -1147,7 +1180,7 @@ async fn ask(up: Arc<Upstream>, wire: Arc<[u8]>, follow: bool) -> Result<Vec<u8>
                 _ => getaddrinfo_exchange(&wire).await,
             },
             Server::Https { host, port, path } => doh_exchange(&up, host, *port, path, &wire, follow).await,
-            Server::Tls { host, port } => dot_exchange(host, *port, &wire, follow).await,
+            Server::Tls { host, port } => dot_exchange(&up, host, *port, &wire, follow).await,
             Server::Quic { host, port } => doq_exchange(host, *port, &wire).await,
         }
     };
@@ -1216,6 +1249,38 @@ pub async fn resolve_a(name: &str, upstream: &[SocketAddr]) -> Result<Vec<IpAddr
 
 #[cfg(test)]
 mod tests {
+
+    /// A pooled DoT connection answers the next query without a new handshake (the host
+    /// here cannot be dialled), and one that no longer answers is dropped, not kept.
+    #[tokio::test]
+    async fn dot_reuses_an_idle_connection_and_drops_a_dead_one() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let up = super::Upstream::new(super::Server::Tls { host: "dot.invalid".into(), port: 853 });
+        let (client, mut server) = tokio::io::duplex(4096);
+        tokio::spawn(async move {
+            // Echoes each length-prefixed query back as its answer.
+            loop {
+                let Ok(len) = server.read_u16().await else { return };
+                let mut msg = vec![0; len as usize];
+                if server.read_exact(&mut msg).await.is_err() { return; }
+                let mut out = len.to_be_bytes().to_vec();
+                out.extend(msg);
+                if server.write_all(&out).await.is_err() { return; }
+            }
+        });
+        up.keep_dot(Box::new(client));
+        for query in [b"first".as_slice(), b"second"] {
+            assert_eq!(super::dot_exchange(&up, "dot.invalid", 853, query, false).await.unwrap(), query);
+        }
+        assert_eq!(up.dot.lock().unwrap().len(), 1, "the same connection went back to the pool");
+
+        let (dead, _quiet) = tokio::io::duplex(64);
+        *up.dot.lock().unwrap() = vec![(Box::new(dead) as super::BoxStream, std::time::Instant::now())];
+        // After the dead one it dials anew, which cannot succeed here: only the pool matters.
+        let attempt = tokio::time::timeout(std::time::Duration::from_secs(3), super::dot_exchange(&up, "dot.invalid", 853, b"q", false)).await;
+        assert!(!matches!(attempt, Ok(Ok(_))));
+        assert!(up.dot.lock().unwrap().is_empty(), "a connection that did not answer is not kept");
+    }
 
     #[test]
     fn a_dns_server_the_rules_refuse_is_not_asked_again_for_a_while() {

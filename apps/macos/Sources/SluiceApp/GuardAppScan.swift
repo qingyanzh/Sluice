@@ -189,7 +189,7 @@ import Foundation
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(LicenseManager.appVersion, forHTTPHeaderField: "X-Sluice-Version")
         request.httpBody = try? JSONEncoder().encode(Body(device: Self.installID, items: batch))
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await URLSession.sluiceServers.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return }
         for item in batch { sent["\(item.preset)|\(item.kind)|\(item.value)"] = now }
         defaults.set(sent, forKey: Self.sentKey)

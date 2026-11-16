@@ -290,7 +290,7 @@ final class LicenseManager: ObservableObject {
         if let body { req.httpBody = try JSONSerialization.data(withJSONObject: body) }
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await URLSession.shared.data(for: req)
+            (data, response) = try await URLSession.sluiceServers.data(for: req)
         } catch {
             throw LicenseError.message(L("无法连接授权服务器，请检查网络"))
         }
