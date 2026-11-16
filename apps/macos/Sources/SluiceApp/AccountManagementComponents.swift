@@ -282,6 +282,32 @@ struct SavedResetCard {
 
 
 /// One quota: name and what is left, a bar in the quota's colour, and when it resets.
+/// The one quota bar: account quotas and subscription traffic alike. A 6 pt capsule on the
+/// strong well, filled by what remains, in the quota scale (`DS.quotaTint`: green with plenty
+/// left, amber from half, red under a fifth), so the same share left looks the same everywhere.
+struct QuotaBar: View {
+    /// Percent left, 0–100; nil draws the empty track (not fetched yet).
+    let remaining: Double?
+    var label = ""
+    var body: some View {
+        if let remaining {
+            GeometryReader { geometry in
+                Capsule().fill(DS.wellStrong)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(DS.quotaTint(remaining: remaining))
+                            .frame(width: geometry.size.width * min(100, max(0, remaining)) / 100)
+                    }
+            }
+            .frame(height: 6)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue(String(format: L("剩余 %.0f%%"), remaining))
+        } else {
+            Capsule().fill(DS.wellStrong).frame(height: 6).accessibilityHidden(true)
+        }
+    }
+}
+
 struct SavedAccountQuotaRow: View {
     let quota: SavedAccountQuota
     /// Leaves out the reset line (the small desktop card).
@@ -297,21 +323,7 @@ struct SavedAccountQuotaRow: View {
                     Text("未获取").foregroundStyle(DS.ink3)
                 }
             }.font(DS.small)
-            if let remaining = quota.remaining {
-                GeometryReader { geometry in
-                    Capsule().fill(DS.wellStrong)
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(quota.tint)
-                                .frame(width: geometry.size.width * min(100, max(0, remaining)) / 100)
-                        }
-                }
-                .frame(height: 6)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(quota.title)
-                .accessibilityValue(String(format: L("剩余 %.0f%%"), remaining))
-            } else {
-                Capsule().fill(DS.wellStrong).frame(height: 6).accessibilityHidden(true)
-            }
+            QuotaBar(remaining: quota.remaining, label: quota.title)
             if !compact {
                 TimelineView(.everyMinute) { context in
                     Text(quota.resetText(at: context.date) ?? "")
