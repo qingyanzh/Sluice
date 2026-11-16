@@ -23,11 +23,13 @@ final class MenuPresentationTests: XCTestCase {
     func testAutomaticTestsDeduplicateAliasesPrioritizeCurrentLeafAndHonorProbeURL() {
         let node = SubscriptionNode(id: "@Airport/HK", name: "HK", source: "Airport", aliases: ["HK"])
         let groups = [group("Proxy", selected: "HK", options: ["HK", "@Airport/HK", "DIRECT", "REJECT"], url: "http://127.0.0.1/check")]
-        XCTAssertEqual(MenuPolicyPresentation.testCandidates(groups: groups, nodes: [node], preferred: ["Proxy"]), ["@Airport/HK", "DIRECT"])
+        XCTAssertEqual(MenuPolicyPresentation.testCandidates(groups: groups, nodes: [node], preferred: ["Proxy"]), ["@Airport/HK"],
+                       "DIRECT is no node: not tested as one option among others")
         let urls = MenuPolicyPresentation.probeURLs(groups: groups, nodes: [node])
         XCTAssertEqual(urls[node.id], "http://127.0.0.1/check")
         XCTAssertEqual(urls["HK"], urls[node.id])
-        XCTAssertEqual(MenuPolicyPresentation.testCandidates(groups: [], nodes: [], preferred: ["DIRECT"]), ["DIRECT"])
+        XCTAssertEqual(MenuPolicyPresentation.testCandidates(groups: [], nodes: [], preferred: ["DIRECT"]), ["DIRECT"], "the current route is measured")
+        XCTAssertEqual(urls["DIRECT"], MenuPolicyPresentation.directProbeURL, "through a site reachable without a proxy")
     }
 
     func testExplicitNestedGroupResultReplacesItsCachedLeafLatency() {

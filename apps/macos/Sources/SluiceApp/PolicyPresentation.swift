@@ -68,12 +68,19 @@ enum MenuPolicyPresentation {
         for node in nodes { aliases[node.id] = node.id; for alias in node.aliases ?? [] { aliases[alias] = node.id } }
         let priority = preferred.compactMap { PolicyLatencyLookup(groups: groups, measurements: [:]).leaf($0) }.map { aliases[$0] ?? $0 }
         let names = nodes.map(\.id) + groups.filter { $0.type == "relay" }.map(\.group) + groups.flatMap { $0.options.map(\.name) } + priority
-        let candidates = Set(names.filter { $0 != "REJECT" && !groupNames.contains($0) }.map { aliases[$0] ?? $0 })
+        // DIRECT is no node: it is measured only as the current route (the menu's network
+        // quality in direct mode). As one option among others it was probed every minute
+        // through a test site that may be unreachable without a proxy, and always failed.
+        let candidates = Set(names.filter { $0 != "REJECT" && ($0 != "DIRECT" || priority.contains("DIRECT")) && !groupNames.contains($0) }.map { aliases[$0] ?? $0 })
         var seen = Set<String>()
         return (priority + candidates.sorted()).filter { candidates.contains($0) && seen.insert($0).inserted }
     }
+    /// DIRECT's own probe: Apple's connectivity check answers 200 from everywhere, where the
+    /// default test site (Google's) cannot be reached directly from some networks.
+    static let directProbeURL = "http://captive.apple.com/hotspot-detect.html"
+
     static func probeURLs(groups: [PolicyGroup], nodes: [SubscriptionNode]) -> [String: String] {
-        var urls: [String: String] = [:]
+        var urls: [String: String] = ["DIRECT": directProbeURL]
         for group in groups {
             guard let url = group.url, !url.isEmpty else { continue }
             for option in group.options where urls[option.name] == nil { urls[option.name] = url }
