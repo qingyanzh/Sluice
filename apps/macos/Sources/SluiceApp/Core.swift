@@ -575,6 +575,9 @@ final class Core: ObservableObject {
     private var recoveryGate = NetworkRecoveryGate()
     private var systemSleeping = false
     private var resumeAfterWake: TakeoverMode? = nil
+    /// Whether macOS pointed at Sluice when the Mac went to sleep: only then is a missing
+    /// system proxy after wake something to put back.
+    private var proxyBeforeSleep = false
     /// Remains set across retry backoff until recovery succeeds or the user acts.
     private var wakeRecoveryPending = false
     /// Automatic (silent) takeover failures must not raise the problem sheet.
@@ -3081,6 +3084,7 @@ final class Core: ObservableObject {
     func systemWillSleep() {
         guard !systemSleeping else { return }
         systemSleeping = true
+        proxyBeforeSleep = systemProxyOn
         wakeRecoveryPending = true
         problemNotice = nil
         cancelNetworkRecovery()
@@ -3113,16 +3117,34 @@ final class Core: ObservableObject {
             resumeAfterWake = nil
             Task { [self] in
                 let config = runningSummary ?? summary
-                let status = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: state == .running)
+                let read = { await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: self.state == .running) }
+                var status = await read()
+                // Network services come back a moment after wake and the proxy setting can read
+                // as missing meanwhile: look again before acting on it.
+                if proxyBeforeSleep, status.isAvailable, !status.hasSluiceProxy {
+                    try? await Task.sleep(for: .seconds(3))
+                    guard !systemSleeping else { return }
+                    status = await read()
+                }
                 guard !systemSleeping else { return }
-                if status.isAvailable, !status.hasSluiceProxy, isActive {
-                    // Something replaced the system proxy while asleep: take it back.
-                    appendLog(level: "APP", message: "唤醒后系统代理已不是 Sluice，重新接管")
-                    resumeAfterWake = target
-                    resumeSessionProxy(target)
-                } else {
+                guard proxyBeforeSleep, status.isAvailable, !status.hasSluiceProxy, isActive, state == .running else {
                     wakeRecoveryPending = false
                     refreshSystemProxy()
+                    return
+                }
+                // Something replaced the system proxy while asleep. The core came through sleep
+                // and is fine: point macOS at it again instead of restarting it (a restart drops
+                // every connection, lifts and re-applies the kill switch and resets the guard).
+                appendLog(level: "APP", message: "唤醒后系统代理已不是 Sluice，重新设置系统代理，内核继续运行")
+                do {
+                    try await HelperClient.ensureReady()
+                    try await writeSystemProxy(true, using: .live)
+                    wakeRecoveryPending = false
+                    refreshSystemProxy()
+                } catch {
+                    appendLog(level: "APP", message: "重新设置系统代理失败（\(error.localizedDescription)），恢复接管")
+                    resumeAfterWake = target
+                    resumeSessionProxy(target)
                 }
             }
             return

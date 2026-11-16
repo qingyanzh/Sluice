@@ -543,7 +543,7 @@ extension GuardStatus.Node {
         default: L("尚未检测")
         }
     }
-    var isProblem: Bool { ["mismatch", "unstable", "leak"].contains(state ?? "") }
+    var isProblem: Bool { EgressGuardState.problemStates.contains(state ?? "") }
 }
 
 /// A guard's apps as people know them: the apps installed here (one row each, with the parts
@@ -658,6 +658,10 @@ extension HelperClient {
 
 /// Live guard state for the views: the core's report and the kill switch.
 @MainActor final class EgressGuardState: ObservableObject {
+    /// Node states that mean something is wrong; only leaving one of them is a recovery.
+    nonisolated static let problemStates: Set<String> = ["mismatch", "unstable", "leak"]
+    /// Guard nodes ("guard/node") last seen in a problem state, until they verify again.
+    private var troubled = Set<String>()
     static let shared = EgressGuardState()
     @Published var status: GuardStatus?
     @Published var statusError: String?
@@ -751,15 +755,17 @@ extension HelperClient {
             for node in g.nodes {
                 let key = "\(g.name)/\(node.node)", state = node.state ?? ""
                 guard announced[key] != state else { continue }
-                let previous = announced[key]
                 announced[key] = state
                 let title = EgressGuardSettings.Entry(name: g.name).title
                 if node.isProblem {
+                    troubled.insert(key)
                     AppEvents.shared.post(state == "leak" ? .critical : .error,
                                           title: L("\(title) 的出口异常，请求已拦截"),
                                           hint: L("\(subscriptionNodeLabel(node.node))：\(node.stateText) \(node.ips.joined(separator: ", "))"),
                                           key: "guard.\(g.name)")
-                } else if state == "verified", let previous, previous != "verified" {
+                } else if state == "verified", troubled.remove(key) != nil {
+                    // Only after a problem: a check that starts over (a restart, a reload, a new
+                    // network) passes through no state at all and is not a recovery.
                     AppEvents.shared.post(.info, title: L("\(title) 的出口已恢复"),
                                           hint: L("\(subscriptionNodeLabel(node.node))：\(node.ips.joined(separator: ", "))"), key: "guard.\(g.name)")
                 }
@@ -1050,10 +1056,12 @@ extension Core {
             return
         }
         EgressGuardState.shared.killSwitchConflict = nil
+        let wasOn = EgressGuardState.shared.killSwitchOn
         do {
+            // Applied again even when on (rules can be flushed from outside); said only when it changes.
             try await HelperClient.setKillSwitch(enabled: true, tunnelSource: tunnelSource)
             EgressGuardState.shared.killSwitchOn = true; EgressGuardState.shared.killSwitchError = nil
-            appendLog(level: "APP", message: "egress guard kill switch on")
+            if !wasOn { appendLog(level: "APP", message: "egress guard kill switch on") }
         } catch {
             EgressGuardState.shared.killSwitchError = error.localizedDescription
             appendLog(level: "ERROR", message: "egress guard kill switch failed: \(error.localizedDescription)", recordEvent: false)
