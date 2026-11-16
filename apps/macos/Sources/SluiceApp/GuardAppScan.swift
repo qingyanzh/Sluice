@@ -72,7 +72,12 @@ import Foundation
     func scan() async -> [String: [String]] {
         guard let core, core.canChangeProfile, !core.guardSettings.entries.isEmpty else { return [:] }
         let paths = (core.connections.compactMap(\.processPath) + core.activeConnections.compactMap(\.processPath))
-        let running = NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
+        // A running helper (Claude Helper inside Claude.app) is judged by the core as its outermost
+        // app, which the guard already names: take that, not the helper's own identifier, or the
+        // scan reports an app as unguarded that is guarded all along.
+        let running = NSWorkspace.shared.runningApplications.compactMap { app in
+            app.bundleURL.flatMap(GuardableApp.outermostApp).flatMap(GuardableApp.bundleID(ofApp:)) ?? app.bundleIdentifier
+        }
         let found = await Task.detached(priority: .utility) {
             Self.installedBundleIDs(in: Self.folders) + paths.compactMap(Self.bundleID(ofExecutable:))
         }.value
@@ -135,11 +140,7 @@ import Foundation
     }
 
     /// The bundle identifier of the outermost `.app` around an executable, as the core judges it.
-    nonisolated static func bundleID(ofExecutable path: String) -> String? {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard let end = parts.firstIndex(where: { $0.hasSuffix(".app") }) else { return nil }
-        return Bundle(path: parts[...end].joined(separator: "/"))?.bundleIdentifier
-    }
+    nonisolated static func bundleID(ofExecutable path: String) -> String? { GuardableApp.bundleID(forExecutable: path) }
 
     nonisolated static func displayName(ofBundle id: String) -> String {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return id }
