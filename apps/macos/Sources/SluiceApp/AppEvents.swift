@@ -53,6 +53,10 @@ struct AppEvent: Identifiable {
     func post(_ level: AppEventLevel, title: String, hint: String? = nil, detail: String? = nil,
               action: AppEventAction? = nil, key: String? = nil, unread: Bool = true, now: Date = Date()) -> UUID {
         let key = key ?? title
+        // Core messages quote node references as the config spells them (percent-encoded).
+        let title = readableNodeReferences(in: title)
+        let hint = hint.map { readableNodeReferences(in: $0) }
+        let detail = detail.map { readableNodeReferences(in: $0) }
         if let index = items.firstIndex(where: { $0.key == key && (0..<60).contains(now.timeIntervalSince($0.date)) }) {
             var event = items.remove(at: index)
             event.date = now
