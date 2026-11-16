@@ -108,9 +108,9 @@ struct TokenUsageSection: View {
                         Text(L(item.title)).font(DS.small).foregroundStyle(item == period ? DS.accent : DS.ink2)
                         if loaded {
                             let amount = TokenReport.amount(total)
-                            BigNumber(value: amount.value, unit: amount.unit, width: 130, size: 22)
+                            BigNumber(value: amount.value, unit: amount.unit, width: 130, size: 24)
                         } else {
-                            Text("—").font(DS.figure(22)).foregroundStyle(DS.ink3)
+                            Text("—").font(DS.figureMedium).foregroundStyle(DS.ink3)
                         }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 10)
@@ -157,7 +157,7 @@ struct TokenUsageSection: View {
                     GeometryReader { proxy in
                         Capsule().fill(DS.well)
                             .overlay(alignment: .leading) {
-                                Capsule().fill(DS.accent.opacity(0.55))
+                                Capsule().fill(DS.series[0])
                                     .frame(width: proxy.size.width * CGFloat(line.counts.total) / CGFloat(max(total, 1)))
                             }
                     }.frame(height: 4)

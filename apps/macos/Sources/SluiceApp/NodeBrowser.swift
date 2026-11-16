@@ -289,7 +289,7 @@ struct NodeBrowserRow: View {
             }
             Spacer(minLength: 8)
             // Protocol and latency sit in fixed columns so badges line up down the list.
-            Text(node.kind.uppercased()).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).tracking(0.2)
+            Text(node.kind.uppercased()).font(DS.tag).tracking(0.2)
                 .foregroundStyle(DS.ink3).lineLimit(1)
                 .padding(.horizontal, 7).frame(height: 20).tagWash(nil)
                 .frame(width: 96, alignment: .trailing)

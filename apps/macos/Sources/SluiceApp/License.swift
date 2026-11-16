@@ -519,7 +519,7 @@ struct AccountSignInView: View {
                         .focused($focus, equals: .email).onSubmit { focus = .key }
                 }
                 field("账户密钥", icon: "key", focused: .key) {
-                    TextField("SLC-XXXX-XXXX-XXXX-XXXX", text: $key).font(.system(size: 13.5, design: .monospaced))
+                    TextField("SLC-XXXX-XXXX-XXXX-XXXX", text: $key).font(DS.codeField)
                         .focused($focus, equals: .key).onSubmit { if canSubmit { submit() } }
                 }
                 if let error {
@@ -572,7 +572,7 @@ struct AccountSignInView: View {
             Text(L(title)).font(DS.smallStrong).foregroundStyle(DS.ink2)
             HStack(spacing: 8) {
                 Image(systemName: icon).font(.system(size: 13)).foregroundStyle(DS.ink3).frame(width: 16)
-                content().textFieldStyle(.plain).font(.system(size: 14))
+                content().textFieldStyle(.plain).font(DS.label)
             }
             .padding(.horizontal, 12).frame(height: DS.largeControlHeight)
             .wellSurface(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))

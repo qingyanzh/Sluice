@@ -105,7 +105,7 @@ struct ProtocolBadge: View {
     @Environment(\.backgroundProminence) private var prominence
     var body: some View {
         let selected = prominence == .increased
-        Text(text.uppercased()).font(.system(size: 10.5, weight: .semibold, design: .rounded))
+        Text(text.uppercased()).font(DS.tag)
             .foregroundStyle(selected ? .white : DS.ink2).padding(.horizontal, 6).frame(height: 18)
             .background(selected ? Color.white.opacity(0.18) : DS.wellStrong.opacity(0.8), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             .fixedSize()

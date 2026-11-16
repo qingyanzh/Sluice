@@ -311,7 +311,7 @@ struct UpdateView: View {
     }
 
     private func chip(_ text: String, strong: Bool) -> some View {
-        Text(text).font(.system(size: 12, weight: strong ? .semibold : .regular, design: .rounded)).monospacedDigit()
+        Text(text).font(strong ? DS.captionStrong : DS.caption).monospacedDigit()
             .foregroundStyle(strong ? DS.accent : DS.ink2)
             .padding(.horizontal, 9).padding(.vertical, 3)
             .background(strong ? DS.accentFill : DS.well, in: Capsule())

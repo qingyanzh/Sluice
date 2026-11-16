@@ -644,7 +644,7 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
 
     private var toolbarTitle: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(L(title)).font(.system(size: 18, weight: .semibold)).foregroundStyle(DS.ink)
+            Text(L(title)).font(DS.sheetTitle).foregroundStyle(DS.ink)
                 .lineLimit(1).fixedSize()
             // The subtitle takes only what the notice and the modes leave, and goes when that is
             // too little: a toolbar item asking for more than fits is moved into an overflow menu.

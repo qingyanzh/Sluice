@@ -378,7 +378,7 @@ struct RuleConfigSheet: View {
         return Button { choose(item) } label: {
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title).font(on ? DS.labelStrong : DS.label).foregroundStyle(DS.ink)
-                Text(item.id).font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(DS.ink3)
+                Text(item.id).font(DS.codeSmall).foregroundStyle(DS.ink3)
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -581,7 +581,7 @@ struct ExampleChips: View {
             Text("示例").font(DS.caption).foregroundStyle(DS.ink3)
             ForEach(examples, id: \.self) { example in
                 Button { pick(example) } label: {
-                    Text(verbatim: example).font(.system(size: 11, design: .monospaced)).foregroundStyle(DS.ink2)
+                    Text(verbatim: example).font(DS.codeSmall).foregroundStyle(DS.ink2)
                         .padding(.horizontal, 7).frame(height: 20)
                         .background(DS.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }.buttonStyle(.plain)

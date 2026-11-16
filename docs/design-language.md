@@ -65,19 +65,19 @@ outlined badge and show the active account in green. Claude cards use the signed
 email as their title; organization and default-profile names stay out of the card.
 Stack quota windows and align metadata and reset rows even while data is loading.
 Use visible text for actions and place the More menu alongside refresh and switch.
-Quota tracks use a deeper red below 20% remaining, the standard blue accent from
-20% through 50%, and the success green above 50%. Use 94% opacity for the green quota
-fill to offset its greater visual density relative to the refreshed status text; keep
-status text at full opacity. Darken the red slightly as the remaining quota falls.
-Adapt all three to the theme.
+Quota tracks are a status scale: green above 50% remaining, amber (`DS.warnFill`) from
+20% through 50%, and red below 20%, darkening slightly as the quota falls. Use 94%
+opacity for the green fill to offset its greater visual density relative to the status
+text; keep status text at full opacity. Adapt all three to the theme.
 Five-hour reset countdowns show hours and minutes; weekly countdowns show days, hours
 and minutes. Update every minute, round partial minutes up, and keep the exact reset
 date in the tooltip. Once the reset time passes, show a waiting status until refreshed.
 
 ## Type and contrast
 
-Use SF Pro for text and monospaced digits for figures. Large figures use a
-medium weight so card labels remain easy to scan.
+Use SF Pro for text, SF Mono for code and identifiers, and SF Pro Rounded semibold with
+monospaced digits for figures. Every text style in the app is one of the tokens below;
+a view never sets a point size of its own (icons are sized by their symbol, not by these).
 
 | Token | Size and weight | Use |
 |-------|-----------------|-----|
@@ -91,7 +91,19 @@ medium weight so card labels remain easy to scan.
 | `small` | 13 regular | Descriptions |
 | `smallStrong` | 13 medium | Compact controls and emphasis |
 | `caption` | 12 regular | Metadata |
+| `captionStrong` | 12 medium | Emphasised metadata |
+| `tag` | 10.5 semibold, monospaced | Uppercase identifiers: protocols, rule types, node kinds |
+| `micro` | 10 semibold | Counts on badges, the smallest status words on desktop cards |
 | `code` / `codeStrong` | 12 regular / medium, monospaced | Addresses and configuration values |
+| `codeSmall` | 11 regular, monospaced | Secondary code beside a value: rule numbers, options, examples |
+| `codeField` | 13 regular, monospaced | Code typed into a field |
+| `searchField` | 17 regular | The command palette's search line |
+| `figureSmall` / `figureMedium` / `figureLarge` | 18 / 24 / 28 semibold rounded | Numbers read at a glance: compact cards, tiles and cards, a page's headline value |
+
+Figures are always ink; their unit follows in `labelStrong` (or `figureUnit`) and `ink2`,
+and a small mark beside them (an 8 pt dot of the series colour) says which series they are.
+Amounts carry one unit per size range (token use: M, then B, then T) so a column of
+figures stays short and aligned.
 
 Choose a type token by the text's role; avoid per-page weight overrides.
 Semibold is reserved for headings and active navigation. Selected list rows
@@ -115,14 +127,14 @@ controls may fade, while enabled supporting text should remain legible.
 
 ## Colour and surfaces
 
-- Everything in light mode is one grey family with the faintest cool lean (blue two or
-  three steps above red, so it never reads yellow and never reads blue): the page
-  (`#EBECEE`), cards one small step above it (`#F2F3F5`), sheets between them (`#EDEEF0`)
-  and wells under them (`#E8E9EB`). Cards are never white
-  or bright; graphite (`#131313`) and lifted cards (`#1D1D1D`) in dark mode. The page has no
-  hue of its own, so it sits beside the system sidebar without a seam. Never pure white,
-  and never a blue or violet cast: the page is lit by one broad, colourless warm light from
-  the top (`Backdrop`).
+- Every neutral is one family: a cool slate (OKLCH hue 258) at very low chroma, the same
+  hue in the backgrounds and in the inks, stepped evenly in lightness. Light: page
+  `#ECEFF3`, sheets `#F0F2F5`, cards `#F6F8FA`, fields `#F9FAFC`, wells `#E8EBEF` and
+  `#DFE3E9` for hover. Dark: page `#0E1114`, sheets `#131519`, cards `#171A1E`, fields
+  `#1B1E22`, wells `#202328` and `#282C31`. Inks: `#1D232C` / `#E9EBEF`, `#50565E` /
+  `#B7BBC1`, `#63686F` / `#8E939A`. Cards are never pure white and the dark page never pure
+  black; every text colour holds 4.5:1 on each surface it sits on. Values are defined in
+  OKLCH and listed in `DesignSystem.swift`; change them there and keep the steps even.
 - Cards stand out by their edge, not by brightness: a faint top rim, a hairline and three
   soft neutral shadows (contact, grounding, wide lift); no white sheen. A shadow is always
   cast by a shape in the view's `background`, never added to a view that holds text: on
@@ -141,9 +153,9 @@ controls may fade, while enabled supporting text should remain legible.
   colour step small.
   The window toolbar draws no band of its own; the page colour runs up behind the title. Text is a soft
   ink, never pure black or white. Glass belongs on interactive controls.
-- Filled primary controls use `DS.accentGradient` (sapphire into `DS.violet`) with a bright
-  top edge and an accent glow that strengthens on hover. `DS.violet` is only the second stop
-  of that gradient; never use it alone for text or state. Buttons and Liquid Glass controls
+- Filled primary controls use `DS.accentGradient`, three close steps from a lighter sapphire
+  into a deep indigo (hue 256 → 274), with a bright top edge and an accent glow that
+  strengthens on hover; white text holds 4.5:1 across it. Buttons and Liquid Glass controls
   keep this look; calmer colour work never touches them. Highlighted cards get a 1 pt accent
   edge, not a gradient.
 - Hints (`GuideStrip`) are grey text on the faintest ink well, no colour and no edge. Alerts
@@ -193,8 +205,28 @@ controls may fade, while enabled supporting text should remain legible.
   - Detail views group fields under quiet titles (routing, HTTP, traffic, source) with
     labels in a fixed column; section symbols are grey, not hued. Tabs are a neutral
     segmented control with the selected tab lifted on the surface colour.
-- `DS.accent` marks the selected page, active segment, main action, and
-  download traffic. Green (`DS.ok`) means working, orange (`DS.warn`) means
+- Colour follows the information, the same everywhere:
+
+  | Information | Colour |
+  |---|---|
+  | Action, selection, current page, proxied traffic | sapphire `DS.accent` |
+  | Direct connections, UDP, IP rules | teal |
+  | Account, plan, licence, process rules | violet |
+  | Requests, HTTP | magenta |
+  | Passed check, health, plenty of quota | green `DS.ok` |
+  | Needs attention | amber `DS.warn` (text) / `DS.warnFill` (bars) |
+  | Failure, blocked, rejected | red `DS.fail` |
+  | Facts, counts, units | inks only |
+
+  Download and upload are one thing in two directions: `DS.trafficDown` (sapphire) and
+  `DS.trafficUp` (a lighter sapphire), never a grey for one of them.
+- Charts take series colours from `DS.series` in its fixed order (sapphire, teal, violet,
+  magenta), never cycled; a fifth series folds into "其他". The set was checked with the
+  colour-blind validator (adjacent ΔE ≥ 8 under protanopia and deuteranopia, ≥ 15 for normal
+  vision, 3:1 against the card) in both modes; series marks are lighter (light mode) or deeper
+  (dark mode) than the text tints of the same hue. A single series (a bar list) uses
+  `DS.series[0]` and needs no legend; values stay in ink beside the mark.
+- `DS.accent` marks the selected page, active segment and main action. Green (`DS.ok`) means working, orange (`DS.warn`) means
   attention, red (`DS.fail`) means failure, and neutral (`DS.off`) means off.
 - A system proxy enabled while the core is stopped is a warning in every
   pane, including its status chip in Settings. State colour must reflect the

@@ -119,7 +119,7 @@ struct RuleView: View {
         return GeometryReader { geometry in
             let width = max(0, geometry.size.width - 32 - 36)
             HStack(spacing: 12) {
-                Text("\(rule.id)").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(DS.ink3)
+                Text("\(rule.id)").font(DS.codeSmall).foregroundStyle(DS.ink3)
                     .frame(width: (width * ruleColumns[0]).rounded(), alignment: .leading)
                 // The type as a quiet monospaced label, the same as in requests and the dashboard.
                 RuleTypeTag(type: rule.type)
@@ -136,11 +136,11 @@ struct RuleView: View {
                     } else if rule.value.isEmpty {
                         Text("其余所有请求").font(DS.small).foregroundStyle(DS.ink2).lineLimit(1)
                     } else {
-                        Text(verbatim: rule.value).font(.system(size: 12.5, weight: hit ? .semibold : .regular, design: .monospaced))
+                        Text(verbatim: rule.value).font(hit ? DS.codeStrong : DS.code)
                             .foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle).help(rule.value)
                     }
                     if !rule.options.isEmpty {
-                        Text(verbatim: rule.options).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(DS.ink3).lineLimit(1).layoutPriority(-1)
+                        Text(verbatim: rule.options).font(DS.codeSmall).foregroundStyle(DS.ink3).lineLimit(1).layoutPriority(-1)
                     }
                 }.frame(width: (width * ruleColumns[2]).rounded(), alignment: .leading)
                 HStack(spacing: 4) {
