@@ -832,7 +832,7 @@ iana.org = server:tls://8.8.8.8
 wikipedia.org = server:quic://dns.adguard-dns.com
 ```
 
-`encrypted-dns-server` 支持 DoH（`https://`）、DoT（`tls://`）、DoQ（`quic://`），用于解析器的真实查询（`dns-bootstrap-server` 同样）。DoH 复用一条 h2 连接；DoT 每台服务器保留最多 4 条空闲连接，空闲 15 秒内的连接直接用于下一次查询，1.5 秒没有回答就丢弃并新建，所以不会每次查询都做一次 TLS 握手，请求列表里也不会堆满 Sluice 自己的 853 端口连接；普通 A 查询仍可走 fake-IP 流程。应按实际网络选择可达的上游；配置了加密 DNS 也不代表所有 DNS 请求都不会回退到普通上游。开启 `encrypted-dns-follow-outbound-mode` 后，加密 DNS 服务器本身的连接也按规则走；规则把它拒绝（例如落到 `FINAL,REJECT`）时，它负责的域名都无法解析。此时内核在 30 秒内不再重复连接它（不会刷满请求列表），并在日志和通知条提示“DNS 服务器被你的规则拒绝”；给它的地址加一条走代理的规则（如 `IP-CIDR,1.1.1.1/32,Proxy`），或关闭这个选项。
+`encrypted-dns-server` 支持 DoH（`https://`）、DoT（`tls://`）、DoQ（`quic://`），用于解析器的真实查询（`dns-bootstrap-server` 同样）。DoH 复用一条 h2 连接；DoT 每台服务器保留最多 4 条空闲连接，空闲 15 秒内的连接直接用于下一次查询，1.5 秒没有回答就丢弃并新建，所以不会每次查询都做一次 TLS 握手，请求列表里也不会堆满 Sluice 自己的 853 端口连接；普通 A 查询仍可走 fake-IP 流程。应按实际网络选择可达的上游；配置了加密 DNS 也不代表所有 DNS 请求都不会回退到普通上游。开启 `encrypted-dns-follow-outbound-mode` 后，加密 DNS 服务器本身的连接也按规则走；规则把它拒绝（例如落到 `FINAL,REJECT`）时，它负责的域名都无法解析。此时内核在 30 秒内不再重复连接它（不会刷满请求列表），并在日志和通知条提示“DNS 服务器被你的规则拒绝”；给它的地址加一条走代理的规则（如 `IP-CIDR,1.1.1.1/32,Proxy`），或关闭这个选项。解析代理服务器自己的域名时例外：这时始终从物理网卡直连 `dns-bootstrap-server`，不按规则走，因为规则可能把这条 DNS 连接交给正等着这个域名的代理（例如“境内”选了代理），形成循环，代理节点的地址缓存过期后所有代理连接都会失败。
 
 `always-real-ip` 支持 `*`/`?` 域名匹配，忽略大小写与末尾点；匹配后查询真实上游，不返回 fake IP，配置重载后对新查询生效。
 

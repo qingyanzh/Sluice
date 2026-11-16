@@ -203,18 +203,15 @@ struct SheetField: View {
             SheetLabel(label)
             Group {
                 if multiline {
-                    ZStack(alignment: .topLeading) {
-                        if text.isEmpty { Text(prompt).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail).allowsHitTesting(false) }
-                        TextField("", text: $text, axis: .vertical).lineLimit(4...8)
-                            .focused($focused).accessibilityLabel(L(label))
-                            .font(DS.codeField)
-                    }
+                    // The field's own prompt: an input method's composition hides it (a label drawn
+                    // over the field stayed under the pinyin being typed).
+                    TextField("", text: $text, prompt: Text(L(prompt)).foregroundStyle(DS.ink3), axis: .vertical).lineLimit(4...8)
+                        .focused($focused).accessibilityLabel(L(label))
+                        .font(DS.codeField)
                 } else {
-                    ZStack(alignment: .leading) {
-                        if text.isEmpty { Text(prompt).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail).allowsHitTesting(false) }
-                        TextField("", text: $text).focused($focused).accessibilityLabel(L(label))
-                    }
-                    .frame(minHeight: sheetControlHeight - 18)
+                    TextField("", text: $text, prompt: Text(L(prompt)).foregroundStyle(DS.ink3))
+                        .focused($focused).accessibilityLabel(L(label))
+                        .frame(minHeight: sheetControlHeight - 18)
                 }
             }
             .textFieldStyle(.plain)

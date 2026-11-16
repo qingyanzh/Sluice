@@ -166,7 +166,7 @@ struct CommandPalette: View {
         let shape = RoundedRectangle(cornerRadius: DS.radius, style: .continuous)
         ZStack(alignment: .top) {
             // A light dim: the page stays legible behind, the card stays crisp in front.
-            Color.black.opacity(0.08).ignoresSafeArea()
+            Color.black.opacity(0.16).ignoresSafeArea()
                 .contentShape(Rectangle()).onTapGesture { close() }
                 .accessibilityHidden(true)
             VStack(spacing: 0) {
@@ -193,7 +193,7 @@ struct CommandPalette: View {
                             LazyVStack(alignment: .leading, spacing: 2) {
                                 ForEach(Array(results.enumerated()), id: \.element.id) { index, command in
                                     if index == 0 || results[index - 1].section != command.section {
-                                        Text(command.sectionTitle).font(DS.caption).foregroundStyle(DS.ink3)
+                                        Text(command.sectionTitle).font(DS.caption.weight(.medium)).foregroundStyle(DS.ink3)
                                             .padding(.horizontal, 12).padding(.top, index == 0 ? 2 : 10).padding(.bottom, 2)
                                     }
                                     row(command, on: index == highlighted)
@@ -222,11 +222,11 @@ struct CommandPalette: View {
             .frame(width: 580)
             // Shadows come from the card's shape only, so the text inside stays sharp.
             .background {
-                shape.fill(DS.surface)
+                shape.fill(DS.floating)
                     .shadow(color: .black.opacity(0.10), radius: 1.5, y: 1)
                     .shadow(color: .black.opacity(0.14), radius: 22, y: 10)
             }
-            .overlay(shape.strokeBorder(Color.black.opacity(0.09), lineWidth: 0.75))
+            .overlay(shape.strokeBorder(DS.hairline, lineWidth: 1))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cardFrame = $0 }
             // Esc closes from anywhere, not only while the search field has focus.
             .background { Button("") { close() }.keyboardShortcut(.cancelAction).hidden().accessibilityHidden(true) }
@@ -259,7 +259,7 @@ struct CommandPalette: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(command.title).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1)
                 if !command.subtitle.isEmpty {
-                    Text(command.subtitle).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                    Text(command.subtitle).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
@@ -277,7 +277,7 @@ struct CommandPalette: View {
             Text(key).font(DS.caption).foregroundStyle(DS.ink2)
                 .padding(.horizontal, 5).frame(height: 18)
                 .background(DS.well, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            Text(label).font(DS.caption).foregroundStyle(DS.ink3)
+            Text(label).font(DS.caption).foregroundStyle(DS.ink2)
         }
     }
 

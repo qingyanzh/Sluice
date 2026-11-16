@@ -34,10 +34,9 @@ final class CodexQuotaPresentationTests: XCTestCase {
                 0.2126 * color.linearRed + 0.7152 * color.linearGreen + 0.0722 * color.linearBlue
             }
 
-            // A status scale: amber between 20% and 50%, not the action blue.
-            let amber = DS.warnFill.resolve(in: environment)
+            let blue = DS.accent.resolve(in: environment)
             for remaining in [20.0, 35, 50] {
-                XCTAssertEqual(tint(remaining), amber)
+                XCTAssertEqual(tint(remaining), blue)
             }
             let green = DS.ok.opacity(0.94).resolve(in: environment)
             for remaining in [50.01, 75, 100] {

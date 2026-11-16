@@ -284,7 +284,7 @@ struct SavedResetCard {
 /// One quota: name and what is left, a bar in the quota's colour, and when it resets.
 /// The one quota bar: account quotas and subscription traffic alike. A 6 pt capsule on the
 /// strong well, filled by what remains, in the quota scale (`DS.quotaTint`: green with plenty
-/// left, amber from half, red under a fifth), so the same share left looks the same everywhere.
+/// left, blue from half, red under a fifth), so the same share left looks the same everywhere.
 struct QuotaBar: View {
     /// Percent left, 0–100; nil draws the empty track (not fetched yet).
     let remaining: Double?

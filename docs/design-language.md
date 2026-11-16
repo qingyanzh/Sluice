@@ -68,8 +68,9 @@ outlined badge and show the active account in green. Claude cards use the signed
 email as their title; organization and default-profile names stay out of the card.
 Stack quota windows and align metadata and reset rows even while data is loading.
 Use visible text for actions and place the More menu alongside refresh and switch.
-Quota tracks are a status scale: green above 50% remaining, amber (`DS.warnFill`) from
-20% through 50%, and red below 20%, darkening slightly as the quota falls. Use 94%
+Quota tracks use green above 50% remaining, the accent blue from 20% through 50%, and red
+below 20%, darkening slightly as the quota falls. Account quotas and subscription traffic share
+the one bar (`QuotaBar`). Use 94%
 opacity for the green fill to offset its greater visual density relative to the status
 text; keep status text at full opacity. Adapt all three to the theme.
 Five-hour reset countdowns show hours and minutes; weekly countdowns show days, hours
@@ -131,12 +132,16 @@ controls may fade, while enabled supporting text should remain legible.
 ## Colour and surfaces
 
 - Every neutral is one family: a cool slate (OKLCH hue 258) at very low chroma, the same
-  hue in the backgrounds and in the inks, stepped evenly in lightness. Light: page
-  `#ECEFF3`, sheets `#F0F2F5`, cards `#F6F8FA`, fields `#F9FAFC`, wells `#E8EBEF` and
-  `#DFE3E9` for hover. Dark: page `#0E1114`, sheets `#131519`, cards `#171A1E`, fields
+  hue in the backgrounds and in the inks, stepped evenly in lightness. Light mode is
+  all white: page, sheets, cards, popovers and fields are `#FFFFFF`, and there are no grey
+  fills between them; a card stands out only by its outline (a 0.5 pt rim of `#101828` at
+  7.5 %) and a long soft shadow. Wells are a whisper of cool tone, `#F3F5F8` and `#EBEEF2`
+  for hover, kept for small things (icon tiles, chips, tracks); a list inside a card sits on
+  the card with hairlines between its rows. Secondary buttons and segmented controls keep
+  their own fills, `DS.control` `#F6F8FA`, `DS.controlHover` `#E8EBEF` and `DS.controlTrack`
+  `#DFE3E9`, so they still read as controls on white. Dark: page `#0E1114`, sheets `#131519`, cards `#171A1E`, fields
   `#1B1E22`, wells `#202328` and `#282C31`. Inks: `#1D232C` / `#E9EBEF`, `#50565E` /
-  `#B7BBC1`, `#63686F` / `#8E939A`. Cards are never pure white and the dark page never pure
-  black; every text colour holds 4.5:1 on each surface it sits on. Values are defined in
+  `#B7BBC1`, `#63686F` / `#8E939A`. The dark page is never pure black; every text colour holds 4.5:1 on each surface it sits on. Values are defined in
   OKLCH and listed in `DesignSystem.swift`; change them there and keep the steps even.
 - Cards stand out by their edge, not by brightness: a faint top rim, a hairline and three
   soft neutral shadows (contact, grounding, wide lift); no white sheen. A shadow is always
@@ -217,7 +222,8 @@ controls may fade, while enabled supporting text should remain legible.
   | Account, plan, licence, process rules | violet |
   | Requests, HTTP | magenta |
   | Passed check, health, plenty of quota | green `DS.ok` |
-  | Needs attention | amber `DS.warn` (text) / `DS.warnFill` (bars) |
+  | Quota between a fifth and half left | accent blue |
+  | Needs attention | amber `DS.warn` (text) / `DS.warnFill` (fills) |
   | Failure, blocked, rejected | red `DS.fail` |
   | Facts, counts, units | inks only |
 
@@ -259,9 +265,10 @@ Status colours, one meaning each:
 | Amber `DS.warn` / red `DS.fail` | Needs attention / failed | the only badges whose words and wash are tinted |
 | Neutral (`.secondary`) | Plain facts | addresses, "disabled", counts |
 
-`StatusBadge` draws calm states (anything but amber and red) as a coloured dot with
-secondary ink on a neutral wash, so a page of switches is not a page of green; a warning or
-failure tints its words and wash so it is seen first. Green never marks "turned on": that is
+`StatusBadge` carries every state's colour in three places: the dot, the words (medium
+weight) and a light wash with a faint rim of the same hue (blue for on or proxy, green for
+working, violet for the licence, amber and red for attention and failure). Neutral states
+(off, disabled) stay in secondary ink on a neutral wash. Green never marks "turned on": that is
 sapphire, and the switch beside it already says so.
 
 Surfaces, from back to front:
@@ -271,7 +278,8 @@ Surfaces, from back to front:
 | Page | Window background | `Backdrop()` |
 | Card | One topic (a service, a hero, a list) | `.card()` / `.glass()`, `DS.radius` |
 | Tile | One option or choice inside a grid | `.glass()` with 12-14 pt padding |
-| Well | Grouped rows inside a card | `DS.well`, `DS.controlRadius` |
+| Rows | Grouped rows inside a card | on the card, parted by hairlines |
+| Well | Small tiles and chips inside a card | `DS.well`, `DS.controlRadius` |
 | Input | Dialog fields and choices | `DS.field`, `DS.fieldStroke`, `DS.smallRadius` |
 | Selected well | The chosen option of a set | `DS.accentWash` with an accent hairline |
 
@@ -346,9 +354,9 @@ and a large editor (策略组, 规则, 代理链) read as one family:
   and height as the fields, the value in ink, a quiet chevron. Never a native pop-up or
   `.menu` picker in a dialog, so no blue capsules or grey pop-ups beside the wells. Short
   either/or choices stay `GlassSegmented`.
-- **Input surface**: `DS.field` is #F0F2F5 in light mode and #232427 in dark mode;
-  `DS.fieldStroke` is #DCE0E6 / #3A3C41. The light fill stays close to the sheet;
-  the dark fill lifts gently off it. Use a quiet 0.75 pt edge with a faint top highlight.
+- **Input surface**: `DS.field` is white in light mode and #1B1E22 in dark mode;
+  `DS.fieldStroke` is #D3D8DE / #34383E. The light field is set off from the white sheet
+  by its edge alone; the dark fill lifts gently off it. Use a quiet 0.75 pt edge with a faint top highlight.
   Hover strengthens only the edge (`DS.fieldHoverStroke`, #C4CBD6 / #52565F).
   The focused field or menu uses a 1.25 pt sapphire edge; focus follows the real control,
   including the diagnostics text editor. Increased Contrast strengthens the resting edge.
@@ -397,8 +405,9 @@ in the app's own defaults), thin and shown only while scrolling, so no view hide
 own. A page's first row (`PageHeaderRow`, from `PaneHeader`'s `leading` and `trailing`) puts
 what the page shows (segmented filters, search) on the left and what it does (buttons) on the
 right; notices never take a page row, they sit in the window toolbar beside the modes. Sheets
-and popovers sit on `DS.sheet`, one small step under the card colour, with
-`DS.sheetInset` margins for header, content and footer alike. The fixed header and footer
+and popovers sit on `DS.sheet` (white in light mode, one small step under the card colour in
+dark mode), with
+`DS.sheetInset` margins for header, content and footer alike. A layer floating over the page itself (the command palette) uses `DS.floating` over a light dim (white in light mode, a step brighter than a card in dark mode); its subtitles use `ink2`, not `ink3`, so small text keeps its contrast on scaled external displays. The fixed header and footer
 stay one line each and are never cut off by a divider; the scroll area simply ends at them,
 with no fade or blur. Content goes on `groupedCard()` (card colour, a hairline and a soft
 shadow): cards stand out by edge and light, not by a large change of colour. A choice that

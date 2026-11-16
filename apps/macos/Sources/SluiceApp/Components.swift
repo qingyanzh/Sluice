@@ -397,12 +397,11 @@ struct SearchField: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(DS.ink2)
-            ZStack(alignment: .leading) {
-                if text.isEmpty { Text(prompt).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail).allowsHitTesting(false) }
-                TextField("", text: $text).textFieldStyle(.plain)
-                    .focused($focused).accessibilityLabel(L(prompt))
-                    .onExitCommand { text = ""; focused = false }
-            }
+            // The field's own prompt, not a label drawn over it: an input method composing text
+            // (pinyin) has not committed any yet, and a drawn label stayed under the composition.
+            TextField("", text: $text, prompt: Text(L(prompt)).foregroundStyle(DS.ink3)).textFieldStyle(.plain)
+                .lineLimit(1).focused($focused).accessibilityLabel(L(prompt))
+                .onExitCommand { text = ""; focused = false }
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }
                     .buttonStyle(.plain).actionHelp("清除搜索", detail: "清空搜索内容，显示全部结果")
@@ -446,7 +445,7 @@ struct GlassSegmented<T: Hashable>: View {
                     .frame(maxWidth: .infinity).frame(height: DS.controlHeight - 4)
                     .background {
                         if on {
-                            Color.clear.wellSurface(DS.surface, in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
+                            Color.clear.wellSurface(DS.control, in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
                                 .shadow(color: .black.opacity(0.08), radius: 1.5, y: 0.5)
                                 .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
                                 .matchedGeometryEffect(id: "thumb", in: ns)
@@ -458,7 +457,7 @@ struct GlassSegmented<T: Hashable>: View {
             }
         }
         .padding(2)
-        .wellSurface(DS.wellStrong, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+        .wellSurface(DS.controlTrack, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
     }
 }

@@ -111,7 +111,7 @@ enum DS {
         // A broad solid fill looks denser than thin status text in the same green.
         // Blend the quota fill slightly with its track to bring their perceived tones closer.
         guard percent <= 50 else { return ok.opacity(0.94) }
-        guard percent < 20 else { return warnFill }
+        guard percent < 20 else { return accent }
         let base = quotaRed
         let brightness = 0.94 + 0.06 * percent / 20
         func shade(_ component: CGFloat) -> CGFloat {
@@ -157,11 +157,19 @@ enum DS {
     static let off = ink2
     /// L2 inset fills inside a card: one quiet well for tiles and fields, one stronger for
     /// hover and pressed. Solid, so they read the same on every card.
-    static let well = dynamic(light: hex(0xE8EBEF), dark: hex(0x202328))
-    static let wellStrong = dynamic(light: hex(0xDFE3E9), dark: hex(0x282C31))
+    /// On the white surfaces these are a whisper of cool tone, kept for small things only
+    /// (icon tiles, chips, tracks); lists inside a card sit on the card with hairlines between rows.
+    static let well = dynamic(light: hex(0xF3F5F8), dark: hex(0x202328))
+    static let wellStrong = dynamic(light: hex(0xEBEEF2), dark: hex(0x282C31))
+    /// Secondary buttons keep their own fill (the colours they had before the surfaces turned
+    /// white), so a button still reads as a control on a white card.
+    static let control = dynamic(light: hex(0xF6F8FA), dark: hex(0x171A1E))
+    static let controlHover = dynamic(light: hex(0xE8EBEF), dark: hex(0x202328))
+    /// The track of segmented controls and the hover of round icon buttons.
+    static let controlTrack = dynamic(light: hex(0xDFE3E9), dark: hex(0x282C31))
     /// Dialog inputs: a cool, near-sheet fill in light mode, lifted gently off the dark sheet
     /// in dark mode. The quiet outline separates the field from the surrounding form.
-    static let field = dynamic(light: hex(0xF9FAFC), dark: hex(0x1B1E22))
+    static let field = dynamic(light: hex(0xFFFFFF), dark: hex(0x1B1E22))
     static let fieldStroke = dynamic(light: hex(0xD3D8DE), dark: hex(0x34383E))
     static let fieldHoverStroke = dynamic(light: hex(0xB8BEC7), dark: hex(0x4B5058))
     static let fieldHighlight = Color.white.opacity(0.12)
@@ -171,23 +179,27 @@ enum DS {
     /// Informational tone: a calm blue-grey, distinct from the sapphire action colour.
     static let info = dynamic(light: hex(0x526C85), dark: hex(0xA1BBD3))
 
-    /// Colour levels. L0 the window, L1 cards, L2 wells inside cards (`well`), L3 the
-    /// system's own controls.
-    static let page = dynamic(light: hex(0xECEFF3), dark: hex(0x0E1114))
+    /// Colour levels. Light mode is all white: the window, cards, sheets and popovers share
+    /// one white, and a card stands out only by its outline and a long soft shadow. Dark mode
+    /// keeps a darker window under lighter cards. No grey fills between them.
+    static let page = dynamic(light: hex(0xFFFFFF), dark: hex(0x0E1114))
     static let pageDeep = page
-    static let surface = dynamic(light: hex(0xF6F8FA), dark: hex(0x171A1E))
+    static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x171A1E))
+    /// A layer floating over the page (the command palette): one step brighter than a card,
+    /// so it separates by tone, not by blur, and small text keeps its contrast on scaled displays.
+    static let floating = dynamic(light: hex(0xFFFFFF), dark: hex(0x1D2126))
     /// Every other row of a long table: a shade under the card, never a stripe of colour.
     static let zebra = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.03) : NSColor.black.withAlphaComponent(0.028)
     })
-    /// Sheets and popovers: one small step under the card colour, so cards stand out by
-    /// their edge and a soft shadow rather than by a change of colour.
-    static let sheet = dynamic(light: hex(0xF0F2F5), dark: hex(0x131519))
+    /// Sheets and popovers: white like the cards in light mode (fields and cards inside stand
+    /// out by their outline); one small step under the card colour in dark mode.
+    static let sheet = dynamic(light: hex(0xFFFFFF), dark: hex(0x131519))
     /// Margin of sheet content, header and footer alike.
     static let sheetInset: CGFloat = 24
     /// The card edge: a hairline, darker on light, lighter on dark.
     static let hairline = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.055)
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.08) : NSColor(srgbRed: 0x10 / 255, green: 0x18 / 255, blue: 0x28 / 255, alpha: 0.075)
     })
     static let rimTop = hairline
     /// The selected sidebar row on the sidebar glass: translucent, so it never shows as a
@@ -490,7 +502,7 @@ struct RoundIconStyle: ButtonStyle {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(prominent ? Color.white : DS.ink2)
                 .frame(width: 30, height: 30)
-                .background(prominent ? AnyShapeStyle(DS.accentGradient) : AnyShapeStyle(hovering ? DS.wellStrong : DS.well), in: Circle())
+                .background(prominent ? AnyShapeStyle(DS.accentGradient) : AnyShapeStyle(hovering ? DS.controlTrack : DS.controlHover), in: Circle())
                 // One press feedback everywhere: 97 % and a slight fade; hover changes only the tone.
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .opacity(configuration.isPressed ? 0.85 : 1)
@@ -573,7 +585,7 @@ struct SecondaryCapsuleStyle: ButtonStyle {
                 .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
                 .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
                 .solidSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous),
-                               tint: hovering && enabled ? DS.well : DS.surface, interactive: enabled)
+                               tint: hovering && enabled ? DS.controlHover : DS.control, interactive: enabled)
                 .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.stroke, lineWidth: 1))
                 .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled)
                 .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.55)
@@ -617,23 +629,24 @@ struct TintedCapsuleStyle: ButtonStyle {
 }
 
 /// The one status chip used everywhere: a dot and a short label in a tinted capsule.
-/// A state in a capsule. Calm states (on, ready, checked) show their colour only as the dot,
-/// with the words in secondary ink on a neutral wash; only warnings and failures tint the
-/// words and the wash, so the eye goes to them first (see “Colour hierarchy” in
-/// docs/design-language.md).
+/// Every state carries its colour in the words, a light wash and a faint rim of the same
+/// hue (green working, blue proxy or active, violet licence, orange attention, red failure),
+/// so it reads at a glance; neutral states stay in secondary ink on a neutral wash (see
+/// “Colour hierarchy” in docs/design-language.md).
 struct StatusBadge: View {
     let text: String
     var tone: Color = .secondary
-    private var alarm: Bool { tone == DS.warn || tone == DS.fail }
+    private var neutral: Bool { tone == .secondary }
     var body: some View {
         HStack(spacing: 5) {
-            Circle().fill(tone == .secondary ? DS.ink3.opacity(0.7) : tone).frame(width: 6, height: 6)
-            Text(text).font(DS.caption).lineLimit(1).truncationMode(.middle)
+            Circle().fill(neutral ? DS.ink3.opacity(0.7) : tone).frame(width: 6, height: 6)
+            Text(text).font(DS.caption.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 .contentTransition(.opacity)
         }
-        .foregroundStyle(alarm ? tone : DS.ink2)
+        .foregroundStyle(neutral ? DS.ink2 : tone)
         .padding(.horizontal, 9).frame(height: 22)
-        .background(alarm ? tone.opacity(0.11) : Color.primary.opacity(0.055), in: Capsule())
+        .background(neutral ? Color.primary.opacity(0.05) : tone.opacity(0.10), in: Capsule())
+        .overlay(Capsule().strokeBorder(neutral ? Color.primary.opacity(0.06) : tone.opacity(0.20), lineWidth: 0.5))
         .animation(.easeOut(duration: 0.2), value: text)
     }
 }

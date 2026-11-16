@@ -544,6 +544,15 @@ fn note_refused(server: &str, now: std::time::Instant) {
     }
 }
 
+/// Whether an encrypted server's connection follows the routing rules
+/// (`encrypted-dns-follow-outbound-mode`). Never while resolving a proxy's own server name:
+/// the rules may send the DNS connection through that very proxy (a "境内" group set to the
+/// proxy), which cannot connect before its name resolves. Once its cached address expired with
+/// no session open, every proxied connection failed for minutes (and strict guards blocked).
+fn follows_rules(dns_rule_outbound: bool, follow_outbound: bool, proxy_endpoint: bool) -> bool {
+    !dns_rule_outbound && follow_outbound && !proxy_endpoint
+}
+
 /// Opens a TCP stream to an encrypted server: straight out of the physical interface,
 /// or through the proxy rules when `encrypted-dns-follow-outbound-mode` is on.
 async fn open_stream(host: &str, port: u16, follow: bool) -> Result<BoxStream> {
@@ -1089,7 +1098,7 @@ impl Resolver {
         let wire: Arc<[u8]> = wire.into();
         let mut set = tokio::task::JoinSet::new();
         for up in ups {
-            let (wire, follow) = (wire.clone(), outbound.is_none() && self.follow_outbound);
+            let (wire, follow) = (wire.clone(), follows_rules(outbound.is_some(), self.follow_outbound, proxy_endpoint));
             let outbound = outbound.clone();
             let boot = bootstrapping();
             let build_resolver = BUILD_RESOLVER.try_with(Clone::clone).ok();
@@ -1249,6 +1258,14 @@ pub async fn resolve_a(name: &str, upstream: &[SocketAddr]) -> Result<Vec<IpAddr
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_proxys_own_name_is_never_resolved_through_a_proxy() {
+        assert!(super::follows_rules(false, true, false), "ordinary lookups follow the rules when asked to");
+        assert!(!super::follows_rules(false, true, true), "a proxy's server name goes straight out, never through the rules");
+        assert!(!super::follows_rules(true, true, false), "a DNS rule's own outbound decides instead");
+        assert!(!super::follows_rules(false, false, false));
+    }
 
     /// A pooled DoT connection answers the next query without a new handshake (the host
     /// here cannot be dialled), and one that no longer answers is dropped, not kept.
