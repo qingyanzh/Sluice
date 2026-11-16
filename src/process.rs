@@ -187,6 +187,10 @@ pub struct Flow {
 /// Every connected socket of every process this core can see (all of them as root).
 pub fn flows() -> Vec<Flow> { sys::flows() }
 
+/// TCP states (`netinet/tcp_fsm.h`) in which a socket sends or is about to: SYN_SENT,
+/// SYN_RECEIVED, ESTABLISHED.
+pub fn tcp_carries_traffic(state: i32) -> bool { (2..=4).contains(&state) }
+
 /// The executable path of a process, when it is visible.
 pub fn path_of(pid: i32) -> Option<String> { sys::path(pid) }
 
@@ -209,6 +213,8 @@ mod sys {
     const INSI_VFLAG: usize = PSI + 264;
     const INSI_FADDR: usize = PSI + 272;
     const INSI_LADDR: usize = PSI + 288;
+    /// `tcpsi_state`, right after `tcpsi_ini` (an 80-byte `in_sockinfo`).
+    const TCPSI_STATE: usize = PSI + 320;
     /// sizeof(struct socket_fdinfo).
     // Verified against sizeof/offsetof in the macOS SDK's sys/proc_info.h.
     // TCP's tcpsi_ini is the first member of pri_tcp, so both kinds use these ports.
@@ -298,6 +304,10 @@ mod sys {
                 if n != FDINFO_SIZE as i32 { continue; }
                 let b = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, FDINFO_SIZE) };
                 let Some((udp, lport, owner)) = socket_owner(b, pid) else { continue };
+                // Only a TCP socket that is connecting or connected can carry traffic. One closing
+                // (CLOSE_WAIT after Sluice ended the connection, FIN_WAIT, LAST_ACK) still names
+                // its peer for a while, and would count as a leak once Sluice no longer lists it.
+                if !udp && !super::tcp_carries_traffic(i32_at(b, TCPSI_STATE)) { continue; }
                 let rport = owner.remote_port;
                 let remote = canonical(address_at(b, INSI_FADDR));
                 if rport == 0 || remote.is_unspecified() { continue; }
@@ -375,6 +385,10 @@ mod sys {
             assert_eq!(owner.remote_port, 443);
             assert_eq!(owner.local_ip, "127.0.0.1".parse::<IpAddr>().unwrap());
             assert_eq!(owner.pid, 42);
+            // The offset matches `offsetof(struct socket_fdinfo, psi.soi_proto.pri_tcp.tcpsi_state)`.
+            assert_eq!(TCPSI_STATE, 344);
+            assert!(crate::process::tcp_carries_traffic(4) && crate::process::tcp_carries_traffic(2));
+            assert!(!crate::process::tcp_carries_traffic(5), "CLOSE_WAIT carries nothing new");
             put(&mut b, SOI_KIND, SOCKINFO_IN);
             assert!(socket_owner(&b, 42).is_none());
             put(&mut b, SOI_PROTOCOL, libc::IPPROTO_UDP);

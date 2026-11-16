@@ -1080,6 +1080,13 @@ extension Core {
         else if !killSwitchWanted { await releaseKillSwitch() }
     }
 
+    /// After a switch that kept the kill switch on through a restart: on if the new mode
+    /// wants it, off if it does not, and off if the switch failed and nothing is running
+    /// (as a failed switch used to leave it), so a failed switch never strands the Mac.
+    func settleKillSwitchAfterSwitch() async {
+        if isActive { await syncKillSwitch() } else { await releaseKillSwitch() }
+    }
+
     func refreshKillSwitchStatus() async {
         guard HelperClient.bundled else { return }
         if let on = try? await HelperClient.killSwitchStatus() { EgressGuardState.shared.killSwitchOn = on }

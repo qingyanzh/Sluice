@@ -565,6 +565,9 @@ final class Core: ObservableObject {
     private var rootLog = Core.logDir.appendingPathComponent("core.log").path
     private var logOffset: UInt64 = 0
     private var stopping = false
+    /// The core is stopped only to start again (a switch that restarts it): the kill switch
+    /// stays on in between, so apps cannot open direct connections in that gap.
+    private var holdKillSwitchThroughStop = false
     private var pollTask: Task<Void, Never>?
     private var networkRecoveryTask: Task<Void, Never>?
     private var networkRecoveryID = UUID()
@@ -1144,7 +1147,7 @@ final class Core: ObservableObject {
         if !wasStopping { networkEnvironmentChanged() }
         // A crash or an outside shutdown keeps the kill switch on; only a stop the user
         // asked for (not a restart) lifts it.
-        if wasStopping, !restarting { Task { await releaseKillSwitch() } }
+        if wasStopping, !restarting, !holdKillSwitchThroughStop { Task { await releaseKillSwitch() } }
     }
 
     private func resetStats() {
@@ -2305,7 +2308,8 @@ final class Core: ObservableObject {
                 do { try await HelperClient.ensureReady() } catch { throw HelperUnavailable.wrap(error) }
             }
             timing.mark("停止内核")
-            try await stopAndWait()
+            try await stopAndWait(holdingKillSwitch: true)
+            defer { Task { await self.settleKillSwitchAfterSwitch() } }
             do {
                 try activate(name, in: store)
                 timing.mark("启动内核")
@@ -2340,7 +2344,9 @@ final class Core: ObservableObject {
         applyProfilePath(store)
     }
 
-    private func stopAndWait() async throws {
+    private func stopAndWait(holdingKillSwitch: Bool = false) async throws {
+        holdKillSwitchThroughStop = holdingKillSwitch
+        defer { holdKillSwitchThroughStop = false }
         stop()
         let deadline = ContinuousClock.now + .seconds(20)
         while isActive, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
@@ -2710,7 +2716,8 @@ final class Core: ObservableObject {
                 self.refreshSummary()
             },
             start: { try await self.ensureCoreRunning() },
-            stop: { try await self.stopAndWait() },
+            // Stopping on the way to another running mode is a restart: keep the kill switch on.
+            stop: { try await self.stopAndWait(holdingKillSwitch: target != .off) },
             proxy: { on in try await self.writeSystemProxy(on, using: system) },
             progress: { step in
                 self.takeoverProgress = step
@@ -2720,6 +2727,7 @@ final class Core: ObservableObject {
             if let summary = timing.summary(slowerThan: 1.5) {
                 appendLog(level: "APP", message: "代理模式切换用时 \(summary)", recordEvent: false)
             }
+            if target != .off { Task { await self.settleKillSwitchAfterSwitch() } }
         }
         do {
             let applied = try await TakeoverTransition.run(from: before, to: target, forceRestart: forceRestart,
