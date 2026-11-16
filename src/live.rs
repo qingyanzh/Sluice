@@ -37,6 +37,9 @@ pub struct ConnMeta {
     pub guard: Option<String>,
     /// The name read from the connection itself (TLS or QUIC server name, HTTP `Host`).
     pub name: Option<String>,
+    /// How to find the client's process (UDP or TCP, its address, the port it connected to)
+    /// when the lookup at routing time found none: tried again while the connection is open.
+    pub lookup: Option<(bool, std::net::SocketAddr, u16)>,
 }
 
 pub struct LiveConn {
@@ -53,9 +56,24 @@ pub struct LiveConn {
     pub(crate) buckets: [Arc<Bucket>; 2],
     closed: AtomicBool,
     wakers: Mutex<Vec<Waker>>,
+    /// The client's process, found after the connection opened (`identify_open`).
+    pub late_owner: OnceLock<crate::process::Owner>,
 }
 
 impl LiveConn {
+    /// The client's process name: known at routing time, or found since.
+    pub fn process(&self) -> Option<&str> {
+        self.meta.process.as_deref().or_else(|| self.late_owner.get().map(|o| o.name.as_str()))
+    }
+
+    pub fn pid(&self) -> Option<i32> {
+        self.meta.client.pid.or_else(|| self.late_owner.get().map(|o| o.pid).filter(|pid| *pid > 0))
+    }
+
+    pub fn path(&self) -> Option<&str> {
+        self.meta.client.path.as_deref().or_else(|| self.late_owner.get().and_then(|o| o.path.as_deref()))
+    }
+
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
     }
@@ -107,7 +125,9 @@ pub fn register(meta: ConnMeta) -> Arc<LiveConn> {
         buckets,
         closed: AtomicBool::new(false),
         wakers: Mutex::new(Vec::new()),
+        late_owner: OnceLock::new(),
     });
+    if c.meta.lookup.is_some() { spawn_identifier(); }
     {
         let mut active = ACTIVE.lock().unwrap();
         active.insert(c.id, c.clone());
@@ -191,6 +211,33 @@ pub fn close_all() -> usize {
     all.len()
 }
 
+/// Open connections whose client was not identified at routing time, looked up again.
+/// The first lookup can miss (the socket was mid-scan, or the client was busy opening a
+/// burst); a connection that stays open should not stay "未识别应用" for its whole life.
+/// Fills the live entry and its recent record. Blocking: run off the async runtime.
+pub fn identify_open() -> usize {
+    let mut found = 0;
+    for conn in active() {
+        let Some((udp, client, port)) = conn.meta.lookup else { continue };
+        if conn.late_owner.get().is_some() || conn.meta.process.is_some() || conn.is_closed() { continue; }
+        let Some(owner) = crate::process::lookup_owner(udp, client, port) else { continue };
+        crate::conns::identify(&conn.meta.traffic, &owner);
+        if conn.late_owner.set(owner).is_ok() { found += 1; }
+    }
+    found
+}
+
+/// Starts `identify_open` every two seconds, once per process.
+pub fn spawn_identifier() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let _ = std::thread::Builder::new().name("sluice-identify".into()).spawn(|| loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if identify_open() > 0 { publish("connections", "{\"identified\":true}"); }
+        });
+    });
+}
+
 pub fn json_str(s: &str) -> String {
     serde_json::Value::String(s.to_string()).to_string()
 }
@@ -213,11 +260,11 @@ pub fn conn_json(c: &LiveConn) -> String {
         json_str(&m.policy),
         chain.join(","),
         json_str(&m.outbound),
-        json_opt(m.process.as_deref()),
-        m.client.pid.map_or("null".to_string(), |p| p.to_string()),
-        json_opt(m.client.path.as_deref()),
+        json_opt(c.process()),
+        c.pid().map_or("null".to_string(), |p| p.to_string()),
+        json_opt(c.path()),
         m.client.internal,
-        m.client.hidden_owner,
+        m.client.hidden_owner && c.late_owner.get().is_none(),
         m.traffic.peak_up.load(Ordering::Relaxed),
         m.traffic.peak_down.load(Ordering::Relaxed),
         c.up.load(Ordering::Relaxed),
@@ -314,6 +361,34 @@ mod tests {
         assert!(close(c.id));
         assert_eq!(n.0.load(Ordering::SeqCst), 1);
         unregister(c.id);
+    }
+
+    #[test]
+    fn an_owner_found_later_fills_the_live_entry_and_its_record() {
+        let traffic = std::sync::Arc::new(crate::conns::Traffic::default());
+        let id = crate::conns::record(crate::conns::ConnRecord { id: 0, time_ms: 0, network: "TCP", target: "late.example:443".into(),
+            src: Some("127.0.0.1:61234".into()), rule: "FINAL".into(), policy: "P".into(), outbound: "N".into(), process: None,
+            url: None, mitm: false, traffic: traffic.clone(), client: crate::conns::Client { hidden_owner: true, ..Default::default() },
+            remote: Default::default(), timing: Default::default(), notes: vec![] });
+        let conn = register(ConnMeta { network: "tcp", target: "late.example:443".into(), traffic: traffic.clone(),
+            lookup: Some((false, "127.0.0.1:61234".parse().unwrap(), 6152)), ..Default::default() });
+        assert_eq!(conn.process(), None);
+        let owner = crate::process::Owner { pid: 4242, name: "Google Chrome Helper".into(), path: Some("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".into()) };
+        crate::conns::identify(&traffic, &owner);
+        conn.late_owner.set(owner.clone()).unwrap();
+        assert_eq!(conn.process(), Some("Google Chrome Helper"));
+        assert_eq!(conn.pid(), Some(4242));
+        let json: serde_json::Value = serde_json::from_str(&conn_json(&conn)).unwrap();
+        assert_eq!(json["process"], "Google Chrome Helper");
+        assert_eq!(json["hidden_owner"], false);
+        let record = crate::conns::recent().into_iter().find(|r| r.id == id).unwrap();
+        assert_eq!(record.process.as_deref(), Some("Google Chrome Helper"));
+        assert_eq!(record.client.pid, Some(4242));
+        assert!(!record.client.hidden_owner);
+        // A record that already has its owner keeps it.
+        crate::conns::identify(&traffic, &crate::process::Owner { pid: 1, name: "other".into(), path: None });
+        assert_eq!(crate::conns::recent().into_iter().find(|r| r.id == id).unwrap().process.as_deref(), Some("Google Chrome Helper"));
+        unregister(conn.id);
     }
 
     #[test]

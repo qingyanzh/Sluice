@@ -93,9 +93,13 @@ pub fn lookup_owner_asked(udp: bool, local: SocketAddr, rport: u16, asked: Insta
     // program's socket that had the same port a moment ago (ports are reused at once).
     let mut pid = guard.as_ref().filter(|s| s.taken >= asked).and_then(|s| find(&s.sockets, udp, local, rport)).map(|s| s.pid);
     if pid.is_none() && !guard.as_ref().is_some_and(|s| s.taken >= asked) {
+        // A scan stands for the moment it began, not the moment it ended: a socket opened
+        // while it ran may have been passed already, so it must not count as seen for that
+        // socket. (Stamping the end left connections that arrived mid-scan unidentified.)
+        let began = Instant::now();
         let sockets = sys::scan();
         pid = find(&sockets, udp, local, rport).map(|s| s.pid);
-        *guard = Some(Snapshot { taken: Instant::now(), sockets, names: HashMap::new() });
+        *guard = Some(Snapshot { taken: began, sockets, names: HashMap::new() });
     }
     let pid = pid?;
     owner_of(pid, guard.as_mut())

@@ -205,6 +205,19 @@ pub fn record(mut r: ConnRecord) -> u64 {
     id
 }
 
+/// A client found after its connection was recorded (`live::identify_open`): the record with
+/// this traffic gets the owner, unless it already has one.
+pub fn identify(traffic: &Arc<Traffic>, owner: &crate::process::Owner) {
+    let mut q = RECENT.lock().unwrap();
+    if let Some(r) = q.iter_mut().rev().find(|r| Arc::ptr_eq(&r.traffic, traffic)) {
+        if r.process.is_some() { return; }
+        r.process = Some(owner.name.clone());
+        r.client.pid = (owner.pid > 0).then_some(owner.pid);
+        r.client.path = owner.path.clone();
+        r.client.hidden_owner = false;
+    }
+}
+
 pub fn recent() -> Vec<ConnRecord> {
     RECENT.lock().unwrap().iter().cloned().collect()
 }
