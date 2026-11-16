@@ -100,7 +100,7 @@ struct ProxyChainCard: View {
             Button("取消", role: .cancel) { deleting = nil }
         } message: { Text("被策略组或规则引用的链路无法删除") }
     }
-    private var canEdit: Bool { core.canChangeProfile && !core.updatingProxyChain && !core.settingIPv6 }
+    private var canEdit: Bool { core.canChangeProfile && !core.updatingProxyChain }
     private func refresh() { chains = StructuredConfig(core.readConfig()).chainNodes.map(\.value) }
 }
 

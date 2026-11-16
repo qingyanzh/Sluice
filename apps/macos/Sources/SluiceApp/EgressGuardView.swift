@@ -166,19 +166,23 @@ struct EgressGuardView: View {
         .card()
     }
 
-    /// The four switches as tiles, two per row.
+    /// The protection switches as tiles, two per row.
     private func options(_ settings: EgressGuardSettings) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("保护选项").font(DS.heading)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10, alignment: .top), GridItem(.flexible(), alignment: .top)], spacing: 10) {
                 tile("严格模式", icon: "shield.lefthalf.filled", detail: "Sluice 未运行或被绕过时仍拦截（需增强模式）",
                      isOn: settings.strict, enabled: true) { s, on in s.strict = on }
-                tile("断网保护", icon: "wifi.slash", detail: "Sluice 停止或崩溃时阻断直连",
+                tile("断网保护", icon: "wifi.slash", detail: "Sluice 停止或崩溃时阻断直连；节点不可用时请求直接失败，不改走直连",
                      isOn: settings.killSwitch, enabled: settings.strict, trailing: AnyView(killSwitchBadge(settings))) { s, on in s.killSwitch = on }
                 tile("拦截应用自带的加密 DNS", icon: "lock.doc", detail: "强制使用系统 DNS，确保域名可识别",
                      isOn: settings.blockEncryptedDNS, enabled: settings.strict) { s, on in s.blockEncryptedDNS = on }
                 tile("DNS 本地回答", icon: "text.bubble", detail: "受守护域名在本地解析，不经上游 DNS",
                      isOn: settings.localDNS, enabled: true) { s, on in s.localDNS = on }
+                tile("阻止 IPv6 绕行", icon: "arrow.triangle.branch", detail: "IPv6 始终引入隧道，之后才出现的 IPv6 也不会直连（下次开启增强模式时生效）",
+                     isOn: settings.blockIPv6Bypass, enabled: true, trailing: enhancedOnlyBadge(settings.blockIPv6Bypass)) { s, on in s.blockIPv6Bypass = on }
+                tile("防 WebRTC 泄漏", icon: "video.slash", detail: "浏览器探测公网 IP 的 STUN/TURN 请求只走代理，网页拿不到真实 IP",
+                     isOn: settings.blockWebRTCLeak, enabled: true, trailing: enhancedOnlyBadge(settings.blockWebRTCLeak)) { s, on in s.blockWebRTCLeak = on }
                 shareTile
                 monitorTile
             }
@@ -259,6 +263,13 @@ struct EgressGuardView: View {
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .glass()
+    }
+
+    /// IPv6 capture and WebRTC both act on what enters the tunnel: with the system proxy alone a
+    /// browser's UDP and any IPv6 leave directly, so say so where the switch is.
+    private func enhancedOnlyBadge(_ on: Bool) -> AnyView? {
+        guard on, !core.summary.enhancedMode else { return nil }
+        return AnyView(StatusBadge(text: L("需增强模式"), tone: DS.warn).fixedSize())
     }
 
     @ViewBuilder private func killSwitchBadge(_ settings: EgressGuardSettings) -> some View {
@@ -642,7 +653,7 @@ struct BlockDetail: View {
     private var summary: String {
         [L("时间：\(block.date.formatted(date: .abbreviated, time: .standard))"), L("应用：\(block.appName ?? "—")"),
          L("进程：\(block.process ?? "—")\(block.pid.map { " (PID \($0))" } ?? "")"), L("路径：\(block.processPath ?? "—")"),
-         L("目标：\(block.target)"), L("协议：\(block.network ?? "—")"), L("节点：\(block.node ?? "—")"),
+         L("目标：\(block.target)"), L("协议：\(block.network ?? "—")"), L("节点：\(block.node.map(subscriptionNodeLabel) ?? "—")"),
          L("出口 IP：\(block.ips.joined(separator: ", "))"), L("原因：\(ConnectionNote.guardText(block.reason))")].joined(separator: "\n")
     }
 

@@ -58,8 +58,21 @@ final class EgressGuardTests: XCTestCase {
         settings.entries = [EgressGuardPreset.all[0].entry(policy: "AI", expect: ["203.0.113.7/32"])]
         let text = settings.applied(to: "[Rule]\nFINAL,DIRECT\n")
         XCTAssertTrue(text.hasPrefix("[Rule]\nFINAL,DIRECT\n"))
-        XCTAssertTrue(text.contains("[Egress Guard]\nstrict = true\nkill-switch = true\nblock-encrypted-dns = true\nlocal-dns = true\nchatgpt = apps="))
+        XCTAssertTrue(text.contains("[Egress Guard]\nstrict = true\nkill-switch = true\nblock-encrypted-dns = true\nlocal-dns = true\nblock-ipv6-bypass = true\nblock-webrtc-leak = true\nchatgpt = apps="))
         XCTAssertEqual(EgressGuardSettings(text).entries.first?.domains.first, "chatgpt.com")
+    }
+
+    func testIPv6AndWebRTCSwitchesRoundTripAndDefaultOn() {
+        let fresh = EgressGuardSettings("[Rule]\nFINAL,DIRECT\n")
+        XCTAssertTrue(fresh.blockIPv6Bypass && fresh.blockWebRTCLeak, "both protections are on unless turned off")
+        var settings = fresh
+        settings.entries = [EgressGuardPreset.all[0].entry(policy: "AI", expect: ["203.0.113.7/32"])]
+        settings.blockIPv6Bypass = false
+        settings.blockWebRTCLeak = false
+        let read = EgressGuardSettings(settings.applied(to: "[Rule]\nFINAL,DIRECT\n"))
+        XCTAssertFalse(read.blockIPv6Bypass)
+        XCTAssertFalse(read.blockWebRTCLeak)
+        XCTAssertTrue(read.strict, "the other switches keep their values")
     }
 
     func testValidatesAddressesAndRanges() {

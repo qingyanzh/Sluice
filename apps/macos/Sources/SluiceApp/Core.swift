@@ -2553,16 +2553,6 @@ final class Core: ObservableObject {
         } catch { return error.localizedDescription }
     }
 
-    @Published private(set) var settingIPv6 = false
-    func setIPv6(_ enabled: Bool) async -> String? {
-        guard !settingIPv6 else { return "正在更新 IPv6 设置" }
-        guard canChangeProfile, !takeoverBusy else { return "正在应用配置，请稍后再修改 IPv6" }
-        settingIPv6 = true
-        defer { settingIPv6 = false }
-        let original = readConfig()
-        return await persistConfig(ConfigText.setGeneral("ipv6", enabled ? "true" : "false", in: original), destination: configPath, expected: original, rollbackOnFailure: true)
-    }
-
     func setEnhancedMode(_ on: Bool) async -> String? {
         await changeTakeover(to: on ? .enhanced : enhancedModeReturnTarget, restoreFromEnhanced: !on)
     }

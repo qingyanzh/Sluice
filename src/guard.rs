@@ -192,12 +192,34 @@ pub struct GuardConfig {
     pub block_encrypted_dns: bool,
     /// Strict mode: the app keeps a kill switch (pf on the helper backend). Reported only.
     pub kill_switch: bool,
+    /// Enhanced mode routes IPv6 into the tunnel even on a network that has none yet, so IPv6
+    /// that appears later (a new Wi-Fi, wake) cannot go around Sluice. Not tied to strict mode.
+    pub block_ipv6_bypass: bool,
+    /// WebRTC's STUN/TURN over UDP (how a browser learns its public address) never goes
+    /// DIRECT: it takes the proxy or is refused. Not tied to strict mode.
+    pub block_webrtc_leak: bool,
 }
 
 impl Default for GuardConfig {
     fn default() -> Self {
-        GuardConfig { defs: Vec::new(), strict: true, recheck: Duration::from_secs(60), local_dns: true, block_encrypted_dns: true, kill_switch: true }
+        GuardConfig { defs: Vec::new(), strict: true, recheck: Duration::from_secs(60), local_dns: true, block_encrypted_dns: true, kill_switch: true,
+            block_ipv6_bypass: true, block_webrtc_leak: true }
     }
+}
+
+/// UDP ports of STUN and TURN (RFC 8489, 8656; 5349 is TURN over DTLS) and the ones Google's
+/// and Twilio's public STUN servers listen on: what a browser asks to learn its public address.
+pub fn is_webrtc_discovery(port: u16) -> bool {
+    matches!(port, 3478 | 3479 | 5349 | 5350 | 19302..=19309)
+}
+
+/// A web browser's process (its helpers and Safari's WebKit processes included): where a web
+/// page can run WebRTC and read the address it learns. Native apps (meeting, game, chat) use
+/// STUN for their own calls, often over DIRECT on purpose, and are left to their rules.
+pub fn is_browser(path: &str) -> bool {
+    const BROWSERS: [&str; 11] = ["/Google Chrome.app/", "/Google Chrome Canary.app/", "/Chromium.app/", "/Microsoft Edge.app/",
+        "/Brave Browser.app/", "/Arc.app/", "/Opera.app/", "/Vivaldi.app/", "/Firefox.app/", "/Safari.app/", "/com.apple.WebKit."];
+    BROWSERS.iter().any(|b| path.contains(b))
 }
 
 fn flag(name: &str, value: &str) -> Result<bool> {
@@ -240,6 +262,8 @@ impl GuardConfig {
             "local-dns" => { self.local_dns = flag(name, value)?; return Ok(()); }
             "block-encrypted-dns" => { self.block_encrypted_dns = flag(name, value)?; return Ok(()); }
             "kill-switch" => { self.kill_switch = flag(name, value)?; return Ok(()); }
+            "block-ipv6-bypass" => { self.block_ipv6_bypass = flag(name, value)?; return Ok(()); }
+            "block-webrtc-leak" => { self.block_webrtc_leak = flag(name, value)?; return Ok(()); }
             "recheck" => {
                 let secs: u64 = value.parse().map_err(|_| anyhow!("bad recheck {value:?}"))?;
                 if !(10..=3600).contains(&secs) { bail!("recheck must be 10 to 3600 seconds"); }
@@ -1078,8 +1102,9 @@ impl Guard {
             json_str(&key), json_str(&self.config.defs[s.index].name), json_str(&s.app_id()), json_str(&s.process), json_str(&s.path),
             s.bundle.as_deref().map_or("null".into(), json_str), s.team.as_deref().map_or("null".into(), json_str),
             s.script.as_deref().map_or("null".into(), json_str), s.since_ms)).collect();
-        format!("{{\"strict\":{},\"recheck\":{},\"local_dns\":{},\"block_encrypted_dns\":{},\"kill_switch\":{},\"real\":[{}],\"guards\":[{}],\"suspects\":[{}],\"monitor\":{}}}",
+        format!("{{\"strict\":{},\"recheck\":{},\"local_dns\":{},\"block_encrypted_dns\":{},\"kill_switch\":{},\"block_ipv6_bypass\":{},\"block_webrtc_leak\":{},\"real\":[{}],\"guards\":[{}],\"suspects\":[{}],\"monitor\":{}}}",
             self.config.strict, self.config.recheck.as_secs(), self.config.local_dns, self.config.block_encrypted_dns, self.config.kill_switch,
+            self.config.block_ipv6_bypass, self.config.block_webrtc_leak,
             self.known_real().iter().map(|ip| json_str(&ip.to_string())).collect::<Vec<_>>().join(","), guards.join(","), suspects.join(","), self.monitor_json())
     }
 }

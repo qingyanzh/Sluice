@@ -2540,3 +2540,12 @@
 "VS Code 插件" = "VS Code extension";
 "Claude 桌面端" = "Claude app";
 "Claude Code 命令行" = "Claude Code CLI";
+
+/* Egress guard: IPv6 and WebRTC protection */
+"阻止 IPv6 绕行" = "Block IPv6 Bypass";
+"IPv6 始终引入隧道，之后才出现的 IPv6 也不会直连（下次开启增强模式时生效）" = "IPv6 always enters the tunnel, so IPv6 that appears later cannot go direct (takes effect the next time enhanced mode starts)";
+"防 WebRTC 泄漏" = "Prevent WebRTC Leaks";
+"浏览器探测公网 IP 的 STUN/TURN 请求只走代理，网页拿不到真实 IP" = "Browsers' STUN/TURN requests that discover the public IP only use the proxy, so web pages never see the real IP";
+"需增强模式" = "Needs Enhanced Mode";
+"Sluice 停止或崩溃时阻断直连；节点不可用时请求直接失败，不改走直连" = "Blocks direct connections when Sluice stops or crashes; when a node is unavailable, requests fail instead of going direct";
+"当前配置关闭了 IPv6（[General] ipv6）" = "IPv6 is turned off in this profile ([General] ipv6)";
