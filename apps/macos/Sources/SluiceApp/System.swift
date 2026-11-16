@@ -1,4 +1,5 @@
 import Foundation
+import SystemConfiguration
 
 /// Quotes `s` for a POSIX shell.
 func shellQuote(_ s: String) -> String {
@@ -71,6 +72,22 @@ enum Privileged {
     }
 }
 
+/// Reading the system proxy after wake, a quarter second apart: it is Sluice's again (back by
+/// itself), or it stays missing for two readings while macOS has a primary service (changed for
+/// real), or there is no primary service yet (keep waiting: the global settings are the primary
+/// service's and read empty until DHCP finishes).
+struct WakeProxyWatch {
+    enum Verdict: Equatable { case restored, changed, waiting }
+    private var missingWithPrimary = 0
+    static let confirmations = 2
+
+    mutating func observe(sluice: Bool, primary: Bool) -> Verdict {
+        if sluice { return .restored }
+        missingWithPrimary = primary ? missingWithPrimary + 1 : 0
+        return missingWithPrimary >= Self.confirmations ? .changed : .waiting
+    }
+}
+
 enum SystemProxy {
     static let defaultHTTP = "127.0.0.1:6252"
     static let defaultSOCKS = "127.0.0.1:6253"
@@ -100,6 +117,19 @@ enum SystemProxy {
             for await (port, output) in group { listenerOutput[port] = output }
         }
         return parseStatus(out, http: http, socks: socks, coreRunning: coreRunning, listenerOutput: listenerOutput)
+    }
+
+    /// Whether macOS has a primary network service. The global proxy settings (`scutil --proxy`)
+    /// are the primary service's: right after wake, until DHCP finishes, there is none and the
+    /// global settings read empty although every service still has Sluice's proxy saved.
+    static func hasPrimaryService() async -> Bool {
+        let global = SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv4" as CFString) as? [String: Any]
+            ?? SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv6" as CFString) as? [String: Any]
+        return hasPrimaryService(global)
+    }
+
+    static func hasPrimaryService(_ global: [String: Any]?) -> Bool {
+        (global?["PrimaryService"] as? String).map { !$0.isEmpty } ?? false
     }
 
     /// Every enabled proxy must match its corresponding listener, including the host.

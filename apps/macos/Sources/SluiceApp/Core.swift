@@ -3119,15 +3119,31 @@ final class Core: ObservableObject {
                 let config = runningSummary ?? summary
                 let read = { await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: self.state == .running) }
                 var status = await read()
-                // Network services come back a moment after wake and the proxy setting can read
-                // as missing meanwhile: look again before acting on it.
+                // The global proxy settings are the primary service's, and right after wake there
+                // is none until DHCP finishes (seconds): they read empty though every service
+                // still has Sluice saved, and come back by themselves. Judge only once there is a
+                // primary service; without one in 30 s the network is down and setting the proxy
+                // again would change nothing (a later network change is handled as usual).
+                var primary = true
                 if proxyBeforeSleep, status.isAvailable, !status.hasSluiceProxy {
-                    try? await Task.sleep(for: .seconds(3))
-                    guard !systemSleeping else { return }
-                    status = await read()
+                    // Every quarter second: back by itself (done), or missing for two readings in a
+                    // row with a primary service (configd publishes the proxies together with the
+                    // primary address, so half a second is enough) — then it really changed and is
+                    // set again at once, so the network is never up for long without Sluice.
+                    primary = false
+                    var watch = WakeProxyWatch()
+                    for _ in 0..<120 {
+                        guard !systemSleeping else { return }
+                        let hasPrimary = await SystemProxy.hasPrimaryService()
+                        status = await read()
+                        let verdict = watch.observe(sluice: status.hasSluiceProxy, primary: hasPrimary)
+                        if verdict == .restored { break }
+                        if verdict == .changed { primary = true; break }
+                        try? await Task.sleep(for: .milliseconds(250))
+                    }
                 }
                 guard !systemSleeping else { return }
-                guard proxyBeforeSleep, status.isAvailable, !status.hasSluiceProxy, isActive, state == .running else {
+                guard proxyBeforeSleep, primary, status.isAvailable, !status.hasSluiceProxy, isActive, state == .running else {
                     wakeRecoveryPending = false
                     refreshSystemProxy()
                     return
