@@ -464,10 +464,9 @@ struct EgressGuardView: View {
                 Spacer()
                 if let trailing { Text(trailing).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3) }
             }
+            // On the card itself: rows are parted by hairlines, never set in a grey well.
             VStack(alignment: .leading, spacing: 0) { content() }
-                .padding(.horizontal, 12).padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(DS.well, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         }
     }
 

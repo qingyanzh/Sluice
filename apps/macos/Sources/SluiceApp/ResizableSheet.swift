@@ -20,11 +20,54 @@ extension View {
 extension View {
     /// A form sheet that is exactly as tall as its fields and buttons: no empty band under the
     /// footer. Width stays resizable.
+    ///
+    /// The sheet window is sized once when it opens; content that grows afterwards (a check that
+    /// finishes, a summary that appears, a choice that reveals more fields) used to overflow both
+    /// ends until an edge was dragged. The window now follows the content's height.
     @ViewBuilder func fittedSheet(width: CGFloat) -> some View {
-        let content = frame(minWidth: min(width, 480), idealWidth: width, maxWidth: .infinity, alignment: .topLeading)
+        FittedSheet(width: width) { self }
+    }
+}
+
+private struct FittedSheet<Content: View>: View {
+    let width: CGFloat
+    @ViewBuilder let content: Content
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+        let sized = content
+            .frame(minWidth: min(width, 480), idealWidth: width, maxWidth: .infinity, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .background(DS.sheet)
-        if #available(macOS 15.0, *) { content.presentationSizing(.fitted) } else { content }
+            .background(SheetHeightFollower(height: height))
+        if #available(macOS 15.0, *) { sized.presentationSizing(.fitted) } else { sized }
+    }
+}
+
+/// Keeps a sheet window as tall as its content (`FittedSheet`), up to the screen's height.
+private struct SheetHeightFollower: NSViewRepresentable {
+    let height: CGFloat
+    func makeNSView(context: Context) -> FollowerView { FollowerView() }
+    func updateNSView(_ view: FollowerView, context: Context) { view.follow(height) }
+
+    final class FollowerView: NSView {
+        private var wanted: CGFloat = 0
+        func follow(_ height: CGFloat) {
+            guard height > 0, abs(height - wanted) > 0.5 else { return }
+            wanted = height
+            // After this layout pass: resizing a window from inside its own update loops.
+            DispatchQueue.main.async { [weak self] in self?.apply() }
+        }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); DispatchQueue.main.async { [weak self] in self?.apply() } }
+        private func apply() {
+            guard let window, wanted > 0 else { return }
+            let limit = (window.screen ?? NSScreen.main)?.visibleFrame.height ?? wanted
+            let target = min(wanted, limit - 40)
+            let current = window.contentLayoutRect.height
+            guard abs(current - target) > 0.5 else { return }
+            window.setContentSize(NSSize(width: window.contentLayoutRect.width, height: target))
+        }
     }
 }
 

@@ -159,11 +159,10 @@ struct RuleView: View {
             HStack(spacing: 8) {
                 Image(systemName: "scope").font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.ink2)
                     .accessibilityHidden(true)
-                ZStack(alignment: .leading) {
-                    if target.isEmpty { Text("测试主机，如 www.google.com").foregroundStyle(DS.ink3).allowsHitTesting(false) }
-                    TextField("", text: $target).textFieldStyle(.plain).font(DS.label).onSubmit(check)
-                        .accessibilityLabel("测试主机")
-                }
+                // The field's own prompt, hidden by an input method's composition.
+                TextField("", text: $target, prompt: Text(L("测试主机，如 www.google.com")).foregroundStyle(DS.ink3))
+                    .textFieldStyle(.plain).font(DS.label).onSubmit(check)
+                    .accessibilityLabel("测试主机")
                     .padding(.horizontal, 10).frame(height: DS.controlHeight)
                     .surfaceFill(DS.surface, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.stroke, lineWidth: 1))
