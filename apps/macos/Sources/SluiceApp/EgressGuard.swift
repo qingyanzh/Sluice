@@ -793,17 +793,29 @@ struct GuardableApp: Identifiable, Hashable {
         let own = Bundle.main.bundleIdentifier
         var seen = Set<String>()
         return NSWorkspace.shared.runningApplications.compactMap { app -> GuardableApp? in
-            guard app.activationPolicy == .regular, let id = app.bundleIdentifier?.lowercased(), id != own?.lowercased(),
-                  let url = app.bundleURL, seen.insert(id).inserted else { return nil }
-            return GuardableApp(bundleID: id, name: AppNames.appName(at: url), path: url.path)
+            // A helper running on its own (Claude Helper, a renderer) is listed as the app it
+            // belongs to, which is what the core guards.
+            guard app.activationPolicy == .regular, let url = app.bundleURL,
+                  let outer = outermostApp(url), let id = bundleID(ofApp: outer) ?? app.bundleIdentifier?.lowercased(),
+                  id != own?.lowercased(), seen.insert(id).inserted else { return nil }
+            return GuardableApp(bundleID: id, name: AppNames.appName(at: outer), path: outer.path)
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
+    /// The one rule for which app something is, everywhere on the app side, as the core judges
+    /// a connection: the outermost `.app` on its path. Claude Helper.app inside Claude.app is
+    /// Claude; a helper's own identifier never names a guarded app.
+    static func outermostApp(_ url: URL) -> URL? {
+        let parts = url.path.split(separator: "/", omittingEmptySubsequences: false)
+        guard let end = parts.firstIndex(where: { $0.hasSuffix(".app") }) else { return nil }
+        return URL(fileURLWithPath: parts[...end].joined(separator: "/"))
+    }
+
+    static func bundleID(ofApp url: URL) -> String? { Bundle(url: url)?.bundleIdentifier?.lowercased() }
+
     /// The bundle identifier of the outermost `.app` around an executable path.
     static func bundleID(forExecutable path: String) -> String? {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard let end = parts.firstIndex(where: { $0.hasSuffix(".app") }) else { return nil }
-        return Bundle(path: parts[...end].joined(separator: "/"))?.bundleIdentifier?.lowercased()
+        outermostApp(URL(fileURLWithPath: path)).flatMap(bundleID(ofApp:))
     }
 
     /// A config name from a bundle identifier: `com.google.Chrome` → `chrome`.

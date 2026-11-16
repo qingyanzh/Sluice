@@ -201,7 +201,13 @@ pub fn record_reports(store: &Store, device: &str, items: &[ReportItem], now: i6
         match item.kind.as_str() {
             "app" => {
                 let Some(app) = normalise("app", &item.value) else { continue };
-                if active("app")?.contains(&app) || retired("app", &app)? { continue; }
+                let listed = active("app")?;
+                if listed.contains(&app) || retired("app", &app)? { continue; }
+                // A listed app's identifier plus another component (Claude Helper's
+                // `com.anthropic.claudefordesktop.helper`) is a part inside that app. Installations
+                // judge a connection by its outermost app, so it is covered already; older ones
+                // reported such helpers from their running apps, and they must not be published.
+                if listed.iter().any(|a| app.starts_with(&format!("{a}."))) { continue; }
                 // Only the vendor's own apps, judged by its prefixes, are published unseen.
                 if active("prefix")?.iter().any(|p| app.starts_with(p.as_str())) && set_item(&tx, &item.preset, "app", &app, "active", "auto", now)? {
                     published.push(json!({ "preset": item.preset, "kind": "app", "value": app }));
@@ -394,6 +400,8 @@ mod tests {
         let published = record_reports(&s, "device-0001", &[app("com.openai.NewThing"), app("com.google.chrome"), host("ab.chatgpt.com")], 10).unwrap();
         assert_eq!(published, vec![json!({"preset": "chatgpt", "kind": "app", "value": "com.openai.newthing"})],
                    "the vendor's app at once; another vendor's never; a covered host is not news");
+        assert!(record_reports(&s, "device-0001", &[app("com.openai.newthing.helper"), app("com.openai.newthing.helper.renderer")], 11).unwrap().is_empty(),
+                "a helper inside a listed app is that app, not a new one");
         for (i, device) in ["device-0001", "device-0002"].iter().enumerate() {
             assert!(record_reports(&s, device, &[host("events.statsigapi.net")], 20 + i as i64).unwrap().is_empty());
         }

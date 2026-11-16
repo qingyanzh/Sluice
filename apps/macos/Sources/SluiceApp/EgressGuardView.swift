@@ -389,7 +389,9 @@ struct EgressGuardView: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.applicationBundle]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        guard panel.runModal() == .OK, let url = panel.url, let id = Bundle(url: url)?.bundleIdentifier?.lowercased() else { return nil }
+        // A helper picked from inside another app stands for that app, as the core sees it.
+        guard panel.runModal() == .OK, let picked = panel.url, let url = GuardableApp.outermostApp(picked),
+              let id = GuardableApp.bundleID(ofApp: url) else { return nil }
         return GuardableApp(bundleID: id, name: FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""), path: url.path)
     }
 

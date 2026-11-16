@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-14",
+  "updated": "2026-11-16",
   "presets": {
     "chatgpt": {
       "domains": [
@@ -49,6 +49,9 @@
         "claudeusercontent.com",
         "claude.site",
         "clau.de"
+      ],
+      "retired-apps": [
+        "com.anthropic.claudefordesktop.helper"
       ],
       "apps": [
         "com.anthropic.claudefordesktop",
