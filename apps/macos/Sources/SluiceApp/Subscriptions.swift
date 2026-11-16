@@ -322,7 +322,8 @@ private struct SubscriptionCard: View {
 
     private func trafficTile(_ status: SubscriptionStatus?) -> some View {
         let fraction = status?.usedFraction
-        let tone: Color = (fraction ?? 0) > 0.9 ? DS.fail : (fraction ?? 0) > 0.75 ? DS.warn : DS.accent
+        // The same scale as account quotas: by what is left, not by what was used.
+        let remaining = fraction.map { max(0, min(100, (1 - $0) * 100)) }
         return VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("已用流量").font(DS.caption).foregroundStyle(DS.ink2)
@@ -331,7 +332,7 @@ private struct SubscriptionCard: View {
                     Text(used >= total ? "已用完" : "剩余 \(SubscriptionFormat.bytes(total - used))")
                         .font(DS.caption.monospacedDigit()).foregroundStyle(used >= total ? DS.fail : DS.ink3).lineLimit(1)
                 }
-                if let fraction { Text("\(Int((fraction * 100).rounded()))%").font(DS.caption.monospacedDigit().weight(.semibold)).foregroundStyle(tone) }
+                if let fraction { Text("\(Int((fraction * 100).rounded()))%").font(DS.captionStrong.monospacedDigit()).foregroundStyle(DS.ink) }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(status?.used.map(SubscriptionFormat.bytes) ?? "未提供").font(DS.heading.monospacedDigit()).lineLimit(1).fixedSize()
@@ -340,8 +341,8 @@ private struct SubscriptionCard: View {
                 }
                 Spacer(minLength: 0)
             }
-            if let fraction {
-                ProgressView(value: fraction).progressViewStyle(.linear).tint(tone)
+            if remaining != nil {
+                QuotaBar(remaining: remaining, label: L("剩余流量"))
             } else {
                 Text("服务商未提供流量信息").font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
             }

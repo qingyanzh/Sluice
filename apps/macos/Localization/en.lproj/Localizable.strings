@@ -2549,3 +2549,4 @@
 "需增强模式" = "Needs Enhanced Mode";
 "Sluice 停止或崩溃时阻断直连；节点不可用时请求直接失败，不改走直连" = "Blocks direct connections when Sluice stops or crashes; when a node is unavailable, requests fail instead of going direct";
 "当前配置关闭了 IPv6（[General] ipv6）" = "IPv6 is turned off in this profile ([General] ipv6)";
+"剩余流量" = "Traffic left";
