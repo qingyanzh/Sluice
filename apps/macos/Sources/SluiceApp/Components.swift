@@ -125,8 +125,8 @@ struct TogglePill: View {
             }
             .foregroundStyle(on || warning ? tone : DS.ink)
             .padding(.horizontal, 10).frame(height: DS.compactControlHeight)
-            // Plain Liquid Glass, no tinted fill: the dot and the words carry the state.
-            .background { Color.clear.liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled) }
+            // The context's glass control surface, no tinted fill: the dot and words carry the state.
+            .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled, lifted: hovering && enabled)
             .opacity(enabled ? 1 : 0.5)
             .contentShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             .animation(DS.spring, value: on)
@@ -190,11 +190,6 @@ struct AnyButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { make(configuration) }
 }
 
-struct AnyLabelStyle: LabelStyle {
-    private let make: (Configuration) -> AnyView
-    init<S: LabelStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
-    func makeBody(configuration: Configuration) -> some View { make(configuration) }
-}
 
 
 func latencyStyle(_ latency: Int?) -> (String, Color) {
@@ -413,7 +408,7 @@ struct SearchField: View {
         .frame(maxWidth: width == nil ? .infinity : nil)
         // The glass sits behind the field, not around it: text rendered inside a glass effect
         // takes on its vibrancy and reads soft; drawn on top it stays sharp.
-        .background { Color.clear.liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)) }
+        .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: false)
         // While it filters, a ring says the list is narrowed.
         .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
             .strokeBorder(!text.isEmpty ? DS.accent.opacity(0.7) : focused ? DS.accent.opacity(0.45) : Color.clear, lineWidth: 1.5))
@@ -443,8 +438,9 @@ struct GlassSegmented<T: Hashable>: View {
                     .frame(maxWidth: .infinity).frame(height: DS.controlHeight - 4)
                     .background {
                         if on {
-                            Color.clear.wellSurface(DS.controlFill(onCard: onCard), in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
-                                .shadow(color: .black.opacity(0.08), radius: 1.5, y: 0.5)
+                            // The selection lifts out of the track: white with a soft shadow.
+                            Color.clear.wellSurface(DS.controlLift, in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
+                                .shadow(color: .black.opacity(0.10), radius: 2, y: 0.5)
                                 .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
                                 .matchedGeometryEffect(id: "thumb", in: ns)
                         }
@@ -455,8 +451,8 @@ struct GlassSegmented<T: Hashable>: View {
             }
         }
         .padding(2)
-        // The track is Liquid Glass alone, no grey fill; the white thumb marks the choice.
-        .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+        // The track is the context's glass control surface; the white thumb lifts out of it.
+        .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: false)
     }
 }
 
@@ -607,6 +603,7 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
     @Environment(\.pageWidth) private var pageWidth
+    @Environment(\.pageActive) private var pageActive
     var body: some View {
         if compact {
             AdaptiveToolbar(spacing: 12) {
@@ -621,15 +618,9 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
             // page keeps its filters and actions as its first row.
             PageHeaderRow(hasLeading: Leading.self != EmptyView.self, hasActions: Trailing.self != EmptyView.self) { leading } actions: { trailing }
             // The window keeps the title for Mission Control and the Window menu; the toolbar
-            // shows it at 20 pt, the subtitle beside it on the same line.
-            .navigationTitle(L(title))
-            .toolbar {
-                if #available(macOS 26, *) {
-                    ToolbarItem(placement: .navigation) { toolbarTitle }.sharedBackgroundVisibility(.hidden)
-                } else {
-                    ToolbarItem(placement: .navigation) { toolbarTitle }
-                }
-            }
+            // shows it at 20 pt, the subtitle beside it on the same line. Only the page on
+            // screen speaks for the window: pages kept alive behind it add nothing.
+            .modifier(WindowTitle(title: L(title), item: toolbarTitle, active: pageActive))
         }
     }
 
@@ -876,5 +867,28 @@ extension View {
             // so the title bar and the page read as one surface.
             toolbar(removing: .title).toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         } else { self }
+    }
+}
+
+
+/// The page's title in the window toolbar and as the window title, while the page is shown.
+private struct WindowTitle<Item: View>: ViewModifier {
+    let title: String
+    let item: Item
+    let active: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if active {
+            content
+                .navigationTitle(title)
+                .toolbar {
+                    if #available(macOS 26, *) {
+                        ToolbarItem(placement: .navigation) { item }.sharedBackgroundVisibility(.hidden)
+                    } else {
+                        ToolbarItem(placement: .navigation) { item }
+                    }
+                }
+        } else {
+            content
+        }
     }
 }

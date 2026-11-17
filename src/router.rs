@@ -6,7 +6,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
-use log::{info, warn};
+use log::{debug, info, warn};
 use rand::Rng;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -1210,7 +1210,9 @@ impl Router {
                     d.outbound = candidate.clone(); *d.path.last_mut().unwrap() = candidate; stream = opened; last_error = None; break;
                 },
                 Ok(Err(error)) => {
-                    warn!("connection via {candidate} failed: {error:#}");
+                    // The caller logs the final failure once (`util::warn_failed_connection`);
+                    // each attempt is only worth a debug line.
+                    debug!("connection via {candidate} failed: {error:#}");
                     if let Some(index) = d.guard { self.guard.mark_stale(index, &candidate); }
                     d.notes.push(crate::conns::Note::new("failed").node(&candidate).ms(took).detail(crate::diag::redact(&format!("{error:#}"))));
                     last_error = Some(error);

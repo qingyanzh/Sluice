@@ -141,9 +141,10 @@ controls may fade, while enabled supporting text should remain legible.
   washes anywhere: a group, code block or chip inside a card is outlined with a hairline
   (`quietPanel(in:)`); icon tiles and small badges sit on Liquid Glass (`glassTile(in:)`); the
   hovered or selected row of a list is lifted on Liquid Glass, and a selected one gets an
-  accent edge (`rowHighlight(selected:hovering:in:)`). Toolbar pills, round icon buttons and
-  the sidebar search are plain Liquid Glass; segmented controls are a glass track with a white
-  thumb. Bar tracks take their bar's own hue at about 13 %. Colour fills remain only where they
+  accent edge (`rowHighlight(selected:hovering:in:)`). Every other glass control (segmented tracks, the settings bar, toolbar pills and
+  the bell, round icon buttons, search fields, accent-worded buttons) uses one surface,
+  `controlSurface`: its context's fill under Liquid Glass with a fine edge; a selection is a
+  white thumb lifted out of the track. Bar tracks take their bar's own hue at about 13 %. Colour fills remain only where they
   mean something: state badges, alerts, the exit in use. Secondary buttons follow where they sit
   (`EnvironmentValues.onCard`, set by cards, sheets and popovers): each context has its own
   glass fill (`DS.controlFill(onCard:)`): on a white card a white `#FFFFFF` that belongs to the
@@ -392,7 +393,9 @@ and a large editor (策略组, 规则, 代理链) read as one family:
 ## Desktop cards
 
 The activity page's four dashboard cards (`DashboardCard`, one fixed height) each pick the
-form that fits their content rather than all using bars: 实时流量 is a live area chart;
+form that fits their content rather than all using bars: 实时流量 is a live area chart with each direction's total this session under its speed and,
+below the chart, the app downloading fastest and the proxy / direct share of current traffic;
+card content is centred vertically under the title;
 活动连接 is the live total with one bar split into proxy (blue), direct (green) and reject
 (red), then the four apps holding the most connections with their icons, live download speed
 and count; 订阅流量 shows each plan's

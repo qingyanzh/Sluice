@@ -115,33 +115,6 @@ enum MenuBarIcon {
     }
 }
 
-/// A bold capital drawn as a row of vertical bars: the glyph outline clips evenly spaced
-/// strokes, so R, G and D read as letters made of light bars. No tile behind it.
-enum ModeLetter {
-    static func draw(_ letter: String, in rect: NSRect, ink: NSColor, context: CGContext) {
-        let font = CTFontCreateWithName("SFProRounded-Black" as CFString, rect.height * 1.12, nil)
-        let fallback = NSFont.systemFont(ofSize: rect.height * 1.12, weight: .black) as CTFont
-        let use = CTFontCopyFamilyName(font) as String == "SF Pro Rounded" ? font : fallback
-        var unichars = Array(letter.utf16.prefix(1)), glyphs = [CGGlyph](repeating: 0, count: 1)
-        guard CTFontGetGlyphsForCharacters(use, &unichars, &glyphs, 1), let glyph = CTFontCreatePathForGlyph(use, glyphs[0], nil) else { return }
-        let box = glyph.boundingBoxOfPath
-        let scale = min(rect.width / box.width, rect.height / box.height)
-        var transform = CGAffineTransform(translationX: rect.midX - box.midX * scale, y: rect.midY - box.midY * scale).scaledBy(x: scale, y: scale)
-        guard let path = glyph.copy(using: &transform) else { return }
-        let bounds = path.boundingBoxOfPath
-        context.saveGState()
-        context.addPath(path)
-        context.clip()
-        context.setFillColor(ink.cgColor)
-        let bar: CGFloat = 1.5, gap: CGFloat = 1
-        var x = bounds.minX
-        while x < bounds.maxX {
-            context.fill(CGRect(x: x, y: bounds.minY - 1, width: bar, height: bounds.height + 2))
-            x += bar + gap
-        }
-        context.restoreGState()
-    }
-}
 
 /// Two rows drawn inside a cached rectangle; changing either rate only changes ink.
 enum MenuBarLabel {

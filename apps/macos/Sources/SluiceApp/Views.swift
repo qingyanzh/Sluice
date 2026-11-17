@@ -127,8 +127,7 @@ struct Sidebar: View {
                         }
                     }
                     .foregroundStyle(DS.ink3).padding(.horizontal, 10).frame(height: 32)
-                    // Translucent, so it takes the sidebar glass's own tone instead of sitting on it.
-                    .background { Color.clear.liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: true) }
+                    .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(PressableStyle())
@@ -261,6 +260,7 @@ struct MainView: View {
     @State private var pageWidth: CGFloat = .infinity
     @State private var nodesIntent: NodesIntent?
     @State private var paletteShown = false
+    @State private var keptPanes: [Pane] = []
     @AppStorage("appearance") private var appearance = Appearance.system
 
     /// System Proxy and Enhanced Mode, in their own glass pill group.
@@ -287,6 +287,28 @@ struct MainView: View {
                 .fixedSize()
                 .padding(3)
                 .liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius + 3, style: .continuous))
+    }
+
+    /// Measured on a release build: opening activity took about 230 ms and requests 215 ms each
+    /// time (built from scratch); kept alive, switching back to them takes about 100 ms. Other
+    /// pages rebuild in 50–110 ms and are not worth the memory.
+    static let keptAlive: Set<Pane> = [.activity, .requests]
+
+    @ViewBuilder private func page(_ shown: Pane) -> some View {
+                switch shown {
+                case .activity: ActivityView(pane: $pane, nodesIntent: $nodesIntent)
+                case .overview: OverviewView()
+                case .requests: RequestsView()
+                case .policy: PolicyView(draft: configDraft)
+                case .subscriptions: SubscriptionsView()
+                case .nodes: NodesView(intent: $nodesIntent)
+                case .rule: RuleView(pane: $pane, draft: configDraft)
+                case .logs: LogsView()
+                case .dns: DNSView()
+                case .profile: ConfigView(draft: configDraft)
+                case .extensions: ExtensionsView()
+                case .egressGuard: EgressGuardPage()
+                }
     }
 
     var body: some View {
@@ -325,29 +347,33 @@ struct MainView: View {
                     }
                     .padding(.horizontal, DS.gutter).padding(.top, 8)
                 }
-                Group {
-                switch pane ?? .activity {
-                case .activity: ActivityView(pane: $pane, nodesIntent: $nodesIntent)
-                case .overview: OverviewView()
-                case .requests: RequestsView()
-                case .policy: PolicyView(draft: configDraft)
-                case .subscriptions: SubscriptionsView()
-                case .nodes: NodesView(intent: $nodesIntent)
-                case .rule: RuleView(pane: $pane, draft: configDraft)
-                case .logs: LogsView()
-                case .dns: DNSView()
-                case .profile: ConfigView(draft: configDraft)
-                case .extensions: ExtensionsView()
-                case .egressGuard: EgressGuardPage()
+                // The heaviest, most visited pages stay alive once opened and are only shown or
+                // hidden: rebuilding them took most of a page switch. Hidden ones pause their live
+                // updates (`pageActive`). Every other page is rebuilt when opened, as before.
+                let current = pane ?? .activity
+                let kept = keptPanes + (Self.keptAlive.contains(current) && !keptPanes.contains(current) ? [current] : [])
+                ZStack(alignment: .top) {
+                    ForEach(kept, id: \.self) { kept in
+                        page(kept)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .opacity(kept == current ? 1 : 0)
+                            .allowsHitTesting(kept == current)
+                            .accessibilityHidden(kept != current)
+                            .environment(\.pageActive, kept == current)
+                    }
+                    if !Self.keptAlive.contains(current) {
+                        page(current)
+                            .id(current)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            // No transition: SwiftUI keeps a removed page on screen for the whole
+                            // animation, so two pages would overlap. The new page fades itself in.
+                            .modifier(PaneAppear())
+                    }
                 }
+                .onChange(of: current, initial: true) {
+                    if Self.keptAlive.contains(current) && !keptPanes.contains(current) { keptPanes.append(current) }
                 }
-                .id(pane)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                // No transition: SwiftUI keeps a removed page on screen for the whole animation,
-                // so two pages would overlap. The new page fades itself in instead.
-                .modifier(PaneAppear())
-                // The sidebar switches panes inside withAnimation, which would fade the old
-                // page out over the new one; the swap itself is never animated.
+                // The sidebar switches panes inside withAnimation; the swap itself is never animated.
                 .transaction { $0.animation = nil }
             }
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)

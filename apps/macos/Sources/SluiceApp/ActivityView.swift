@@ -64,7 +64,21 @@ struct ActivityView: View {
     }
 
     private var trafficCard: some View {
-        TrafficCard(up: core.displayedRates.up, down: core.displayedRates.down, history: core.rateHistory, running: core.state == .running)
+        // Who is moving data right now, and how much of it goes through the proxy.
+        var byApp: [String: UInt64] = [:]
+        var proxied: UInt64 = 0, direct: UInt64 = 0
+        for connection in core.activeConnections where connection.rateDown + connection.rateUp > 0 {
+            let app = AppNames.client(name: connection.process, path: connection.processPath, ownRequest: false, pid: connection.pid)
+                ?? connection.process ?? L("未知")
+            byApp[app, default: 0] += connection.rateDown
+            if connection.outbound.uppercased() == "DIRECT" { direct += connection.rateDown + connection.rateUp }
+            else if !connection.outbound.uppercased().hasPrefix("REJECT") { proxied += connection.rateDown + connection.rateUp }
+        }
+        let top = byApp.max { $0.value < $1.value }.flatMap { $0.value > 0 ? $0 : nil }
+        return TrafficCard(up: core.displayedRates.up, down: core.displayedRates.down, history: core.rateHistory, running: core.state == .running,
+                           totalUp: core.traffic?.up, totalDown: core.traffic?.down,
+                           topApp: top.map { ($0.key, $0.value) },
+                           proxyShare: proxied + direct > 0 ? Double(proxied) / Double(proxied + direct) : nil)
     }
 
     private func port(_ listen: String) -> String { String(listen.split(separator: ":").last ?? "") }
@@ -228,7 +242,7 @@ struct ActivityView: View {
             VStack(spacing: 0) {
                 if apps.isEmpty {
                     Text(core.state == .running ? "暂无活动连接" : "启动后显示正在联网的应用")
-                        .font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity).padding(.vertical, 24)
                 }
                 ForEach(Array(apps.enumerated()), id: \.element.key) { index, app in
                     HStack(spacing: 10) {
@@ -244,7 +258,6 @@ struct ActivityView: View {
                     if index < apps.count - 1 { Divider().opacity(0.45) }
                 }
             }
-            .frame(maxHeight: .infinity, alignment: .top)
         }
     }
 
@@ -323,7 +336,6 @@ struct ActivityView: View {
                         if index < rows.count - 1 { Divider().opacity(0.45) }
                     }
                 }
-                Spacer(minLength: 0)
             }
         }
     }
@@ -382,8 +394,10 @@ struct DashboardCard<Content: View>: View {
                         .disabled(!actionEnabled).fixedSize().help(action.title)
                 }
             }
+            // Content sits in the middle of the space under the title, so a short card has even
+            // margins above and below instead of an empty band at the bottom.
             VStack(alignment: .leading, spacing: 12) { content }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
         .padding(DS.cardPadding)
         .frame(maxWidth: .infinity)
@@ -397,6 +411,12 @@ struct TrafficCard: View {
     let down: DisplayedRate
     let history: [TrafficRatePoint]
     var running = true
+    /// Bytes moved since the core started.
+    var totalUp: UInt64?
+    var totalDown: UInt64?
+    /// The app downloading fastest now, and the share of current traffic through the proxy.
+    var topApp: (name: String, rate: UInt64)?
+    var proxyShare: Double?
     @State private var calmRates = DashboardRateSampler()
     @State private var peakFormatter = RateUnitFormatter()
     @State private var peakText = "0 B/s"
@@ -405,8 +425,8 @@ struct TrafficCard: View {
         let peak = history.map { max($0.up, $0.down) }.max() ?? 0
         DashboardCard(title: "实时流量", icon: "waveform.path", tint: DS.Hue.sapphire.color, note: "峰值 \(peakText)") {
             HStack(alignment: .firstTextBaseline, spacing: 24) {
-                rate("下载", value: calmRates.rates.down, color: DS.trafficDown)
-                rate("上传", value: calmRates.rates.up, color: DS.trafficUp)
+                rate("下载", value: calmRates.rates.down, color: DS.trafficDown, total: totalDown)
+                rate("上传", value: calmRates.rates.up, color: DS.trafficUp, total: totalUp)
                 Spacer(minLength: 0)
             }
             Chart {
@@ -439,6 +459,23 @@ struct TrafficCard: View {
             .accessibilityLabel("最近 60 次流量采样")
             .accessibilityValue("下载每秒 \(down.formatted.text)，上传每秒 \(up.formatted.text)")
             .frame(maxHeight: .infinity)
+            // Who is moving the data and how it leaves, in one quiet line.
+            HStack(spacing: 6) {
+                if let topApp {
+                    Image(nsImage: AppNames.icon(topApp.name)).resizable().frame(width: 14, height: 14)
+                    Text(topApp.name).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
+                    Text("↓ " + formatBytes(Double(topApp.rate)) + "/s").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                } else {
+                    Text(running ? "当前没有应用在传输" : "启动后显示").font(DS.caption).foregroundStyle(DS.ink3)
+                }
+                Spacer(minLength: 8)
+                if let proxyShare {
+                    Circle().fill(DS.accent).frame(width: 6, height: 6)
+                    Text("代理 \(Int((proxyShare * 100).rounded()))%").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
+                    Circle().fill(DS.ok).frame(width: 6, height: 6).padding(.leading, 4)
+                    Text("直连 \(100 - Int((proxyShare * 100).rounded()))%").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
+                }
+            }
         }
         .onChange(of: history.last?.time, initial: true) {
             if let sample = history.last { calmRates.record(up: sample.up, down: sample.down, at: sample.time) }
@@ -455,7 +492,7 @@ struct TrafficCard: View {
         return lower < last ? lower : window
     }
 
-    private func rate(_ title: String, value: DisplayedRate, color: Color) -> some View {
+    private func rate(_ title: String, value: DisplayedRate, color: Color, total: UInt64?) -> some View {
         let number = value.formatted.number, unit = value.formatted.unit + "/s"
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -467,6 +504,9 @@ struct TrafficCard: View {
             HStack(spacing: 5) {
                 Circle().fill(color).frame(width: 8, height: 8)
                 Text(title).font(DS.small).foregroundStyle(DS.ink2)
+                if let total {
+                    Text("· 本次 " + formatBytes(Double(total))).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                }
             }
         }
     }
