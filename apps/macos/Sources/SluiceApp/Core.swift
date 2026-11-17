@@ -83,6 +83,9 @@ struct ConnectionNote: Decodable, Equatable, Hashable {
         }
         let node = { (name: String) in subscriptionNodeLabel(name) }
         if let m = match("exit (.+) verified") { return L("出口守护：出口 \(m[0]) 已核实") }
+        if let m = match("(.+) leaves over both IPv4 and IPv6 \\((.+)\\); allowed: (.+)") {
+            return L("出口守护拦截：\(node(m[0])) 的服务器同时有 IPv4 和 IPv6，访问服务时用了 \(m[1])，允许的出口是 \(m[2])")
+        }
         if let m = match("exit (.+) of (.+) is outside (.+)") { return L("出口守护拦截：\(node(m[1])) 的出口 \(m[0]) 不在允许范围 \(m[2]) 内") }
         if let m = match("(.+) rotates its exit \\((.+)\\)") { return L("出口守护拦截：\(node(m[0])) 的出口在轮换（\(m[1])）") }
         if let m = match("(.+) exits from this machine's own address") { return L("出口守护拦截：\(node(m[0])) 的出口是本机地址") }

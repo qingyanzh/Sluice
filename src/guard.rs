@@ -81,6 +81,27 @@ pub struct GuardDef {
     pub ips: Vec<ipnet::IpNet>,
     /// Code-signing Team IDs of the vendor, uppercase.
     pub teams: Vec<String>,
+    /// `exit-family=ipv4|ipv6`: which kind of address the node leaves from. A node whose
+    /// server has both picks one itself when it is handed a name; with a family set, Sluice
+    /// resolves the name through the node (DNS over HTTPS) for that family and hands it the
+    /// address, so the service and the check both see that family's exit.
+    pub family: ExitFamily,
+}
+
+/// Which address family a guard's exit uses (`exit-family=`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExitFamily {
+    /// The node decides (it is handed the name).
+    #[default]
+    Any,
+    V4,
+    V6,
+}
+
+impl ExitFamily {
+    pub fn name(self) -> &'static str { match self { Self::Any => "any", Self::V4 => "ipv4", Self::V6 => "ipv6" } }
+    /// Whether `ip` is of this family (every address is, for `Any`).
+    pub fn admits(self, ip: &IpAddr) -> bool { match self { Self::Any => true, Self::V4 => ip.is_ipv4(), Self::V6 => ip.is_ipv6() } }
 }
 
 /// How long a suspect's other connections stay guarded after its last visit to the service.
@@ -227,6 +248,8 @@ fn flag(name: &str, value: &str) -> Result<bool> {
 }
 
 pub const DEFAULT_PROBE: &str = "https://api.ipify.org/?format=json";
+/// A service reachable over both families, for seeing which one a node picks.
+pub const DUAL_STACK_PROBE: &str = "https://www.cloudflare.com/cdn-cgi/trace";
 const SAMPLES: usize = 3;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long a guarded connection waits for its node to be checked before it is rejected.
@@ -281,7 +304,7 @@ impl GuardConfig {
                 bail!("guard {name:?}: duplicate {}", k.trim());
             }
         }
-        let supported = ["apps", "domains", "policy", "expect-ip", "probe", "udp", "ports", "mode", "nodes", "companions", "ips", "teams"];
+        let supported = ["apps", "domains", "policy", "expect-ip", "probe", "udp", "ports", "mode", "nodes", "companions", "ips", "teams", "exit-family"];
         let mut unknown: Vec<&str> = params.keys().map(String::as_str).filter(|k| !supported.contains(k)).collect();
         unknown.sort_unstable();
         if !unknown.is_empty() { bail!("guard {name:?}: unsupported parameter(s): {}", unknown.join(", ")); }
@@ -325,7 +348,14 @@ impl GuardConfig {
             .map(|p| p.parse::<u16>().ok().filter(|p| *p > 0).ok_or_else(|| anyhow!("guard {name:?}: bad port {p:?}"))).collect::<Result<Vec<_>>>())
             .transpose()?.unwrap_or_default();
         if !ports.is_empty() && apps.is_empty() { bail!("guard {name:?}: ports= limits apps= and needs it"); }
-        self.defs.push(GuardDef { name: name.to_string(), apps, domains, policy, expect, probe, udp, ports, route, nodes, companions, ips, teams });
+        let family = match params.get("exit-family").map(|v| v.to_ascii_lowercase()).as_deref() {
+            None | Some("any") => ExitFamily::Any, Some("ipv4" | "4") => ExitFamily::V4, Some("ipv6" | "6") => ExitFamily::V6,
+            Some(other) => bail!("guard {name:?}: exit-family must be ipv4, ipv6 or any, not {other:?}"),
+        };
+        if family != ExitFamily::Any && !expect.iter().any(|n| family.admits(&n.addr())) {
+            bail!("guard {name:?}: exit-family={} but expect-ip has no {} address", family.name(), family.name());
+        }
+        self.defs.push(GuardDef { name: name.to_string(), apps, domains, policy, expect, probe, udp, ports, route, nodes, companions, ips, teams, family });
         Ok(())
     }
 }
@@ -381,6 +411,19 @@ pub fn judge(def: &GuardDef, samples: &[Result<IpAddr, String>], real: &[IpAddr]
     let ip = unique[0];
     if !def.expect.iter().any(|net| net.contains(&ip)) { return (State::Mismatch, unique, None); }
     (State::Verified, unique, None)
+}
+
+/// Whether a wrong exit comes from the node's server having both an IPv4 and an IPv6
+/// address and choosing between them: the samples showed both families, or every one was of
+/// a family the allowed exits do not include while they do include the other. The node then
+/// is right in one family; `exit-family=` (or allowing the other address) settles it.
+pub fn dual_stack(def: &GuardDef, exit: &Exit) -> bool {
+    if !matches!(exit.state, State::Mismatch | State::Unstable) || exit.ips.is_empty() { return false; }
+    let (v4, v6) = (exit.ips.iter().any(IpAddr::is_ipv4), exit.ips.iter().any(IpAddr::is_ipv6));
+    if v4 && v6 { return true; }
+    let allows = |f: ExitFamily| def.expect.iter().any(|n| f.admits(&n.addr()));
+    let (seen, other) = if v6 { (ExitFamily::V6, ExitFamily::V4) } else { (ExitFamily::V4, ExitFamily::V6) };
+    exit.state == State::Mismatch && !allows(seen) && allows(other)
 }
 
 /// Reads an address from a probe answer: `ip=…` lines (Cloudflare trace), JSON `"ip"`, or the body itself.
@@ -1013,7 +1056,7 @@ impl Guard {
         // run at once: a check takes about one probe, so a guarded request that waits for it
         // (`WAIT`) is rarely refused after a restart or a network change.
         let probe = || async {
-            tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, node, &def.probe)).await
+            tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, node, &def.probe, def.family)).await
                 .map_err(|_| "probe timed out".to_string()).and_then(|r| r.map_err(|e| crate::diag::redact(&format!("{e:#}"))))
         };
         let (real, samples) = tokio::join!(self.real_addresses(router), futures_util::future::join_all((0..SAMPLES).map(|_| probe())));
@@ -1023,15 +1066,44 @@ impl Guard {
 
     /// One node's exit as a general IP service sees it, for filling in allowed exits.
     pub async fn measure(&self, router: &crate::router::Router, node: &str) -> Result<IpAddr> {
-        tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, node, DEFAULT_PROBE)).await.map_err(|_| anyhow!("timed out"))?
+        tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, node, DEFAULT_PROBE, ExitFamily::Any)).await.map_err(|_| anyhow!("timed out"))?
     }
 
-    async fn sample(&self, router: &crate::router::Router, node: &str, url: &str) -> Result<IpAddr> {
-        if let Some(probe) = &self.probe { return probe(node.to_string(), url.to_string()).await; }
+    /// One node's exits, all three ways at once: as a service reachable over both families
+    /// sees it when the node picks (`actual`, what a guard without `exit-family` gets), and
+    /// over IPv4 and IPv6 alone. A node whose server has both shows two different addresses.
+    pub async fn measure_families(&self, router: &crate::router::Router, node: &str, probe: &str) -> Measured {
+        let timed = |url: &'static str, f: ExitFamily| async move {
+            tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, node, url, f)).await.map_err(|_| anyhow!("timed out")).and_then(|r| r)
+        };
+        let actual = async { tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, node, probe, ExitFamily::Any)).await.map_err(|_| anyhow!("timed out")).and_then(|r| r) };
+        // Each family on its own through a service that has both records.
+        let (actual, v4, v6) = tokio::join!(actual, timed(DUAL_STACK_PROBE, ExitFamily::V4), timed(DUAL_STACK_PROBE, ExitFamily::V6));
+        let keep = |r: Result<IpAddr>, f: ExitFamily| r.map_err(|e| crate::diag::redact(&format!("{e:#}"))).and_then(|ip|
+            if f.admits(&ip) { Ok(ip) } else { Err(format!("answered with {ip}")) });
+        Measured { actual: keep(actual, ExitFamily::Any), v4: keep(v4, ExitFamily::V4), v6: keep(v6, ExitFamily::V6) }
+    }
+
+    async fn sample(&self, router: &crate::router::Router, node: &str, url: &str, family: ExitFamily) -> Result<IpAddr> {
+        if let Some(probe) = &self.probe {
+            // Tests answer by URL; a family is told by a fragment they can read.
+            let url = if family == ExitFamily::Any { url.to_string() } else { format!("{url}#{}", family.name()) };
+            return probe(node.to_string(), url).await;
+        }
         let uri: http::Uri = url.parse()?;
         let host = uri.host().ok_or_else(|| anyhow!("probe URL has no host"))?;
         let path = uri.path_and_query().map_or("/", |p| p.as_str());
-        let body = crate::ip_info::fetch_via(router, node, host, uri.port_u16().unwrap_or(443), path).await?;
+        let port = uri.port_u16().unwrap_or(443);
+        let body = if family == ExitFamily::Any || host.parse::<IpAddr>().is_ok() {
+            crate::ip_info::fetch_via(router, node, host, port, path).await?
+        } else {
+            // The way a guarded connection goes with `exit-family`: the address, not the name.
+            let fetch = async {
+                let ip = resolve_through(router, node, host, family).await.with_context(|| format!("resolving {host} through {node}"))?;
+                crate::ip_info::fetch_at(router, node, &Target { host: Host::Ip(ip), port }, host, path).await
+            };
+            if family == ExitFamily::V6 { crate::router::REMOTE_V6.scope(true, fetch).await? } else { fetch.await? }
+        };
         parse_answer(&body)
     }
 
@@ -1047,7 +1119,7 @@ impl Guard {
         let mut ips = Vec::new();
         if self.probe.is_some() {
             for url in ["https://api.ipify.org/?format=json", "https://api6.ipify.org/?format=json"] {
-                if let Ok(Ok(ip)) = tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, "DIRECT", url)).await { if !ips.contains(&ip) { ips.push(ip); } }
+                if let Ok(Ok(ip)) = tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, "DIRECT", url, ExitFamily::Any)).await { if !ips.contains(&ip) { ips.push(ip); } }
             }
         } else {
             // Two services per family, both families at once: one blocked service never hides it.
@@ -1074,8 +1146,8 @@ impl Guard {
             let node_items: Vec<String> = shown.iter().map(|node| {
                 let exit = exits.get(&(index, node.clone()));
                 let fresh = exit.is_some_and(|e| e.state == State::Verified && e.checked.elapsed() < self.config.recheck);
-                format!("{{\"node\":{},\"state\":{},\"allowed\":{fresh},\"ips\":[{}],\"checked_ms\":{},\"error\":{}}}",
-                    json_str(node),
+                format!("{{\"node\":{},\"state\":{},\"allowed\":{fresh},\"dual_stack\":{},\"ips\":[{}],\"checked_ms\":{},\"error\":{}}}",
+                    json_str(node), exit.is_some_and(|e| dual_stack(d, e)),
                     exit.map_or("null".into(), |e| format!("\"{}\"", e.state.name())),
                     exit.map_or(String::new(), |e| e.ips.iter().map(|ip| json_str(&ip.to_string())).collect::<Vec<_>>().join(",")),
                     exit.map_or("null".into(), |e| e.checked_ms.to_string()),
@@ -1087,8 +1159,8 @@ impl Guard {
                 b.ips.iter().map(|ip| json_str(&ip.to_string())).collect::<Vec<_>>().join(","), json_str(&b.reason),
                 b.process.as_deref().map_or("null".into(), json_str), b.process_path.as_deref().map_or("null".into(), json_str),
                 b.pid.map_or("null".into(), |p| p.to_string()), b.network, b.request.map_or("null".into(), |r| r.to_string()))).collect()).unwrap_or_default();
-            format!("{{\"name\":{},\"mode\":\"{}\",\"recent\":[{}],\"apps\":[{}],\"domains\":[{}],\"policy\":{},\"expect\":[{}],\"probe\":{},\"udp\":{},\"blocked\":{},\"nodes\":[{}]}}",
-                json_str(&d.name), if d.route { "route" } else { "watch" }, recent.join(","),
+            format!("{{\"name\":{},\"mode\":\"{}\",\"exit_family\":\"{}\",\"recent\":[{}],\"apps\":[{}],\"domains\":[{}],\"policy\":{},\"expect\":[{}],\"probe\":{},\"udp\":{},\"blocked\":{},\"nodes\":[{}]}}",
+                json_str(&d.name), if d.route { "route" } else { "watch" }, d.family.name(), recent.join(","),
                 d.apps.iter().map(|a| json_str(a)).collect::<Vec<_>>().join(","),
                 d.domains.iter().map(|a| json_str(a)).collect::<Vec<_>>().join(","),
                 json_str(&d.policy),
@@ -1140,16 +1212,47 @@ pub fn encrypted_dns(target: &Target) -> Option<&'static str> {
     }
 }
 
-/// Resolves `name` with DNS over HTTPS through `node` (Google's resolver, reached by address),
-/// for nodes that connect to addresses. The query leaves from the node, like the connection.
-pub async fn resolve_through(router: &crate::router::Router, node: &str, name: &str) -> Result<IpAddr> {
-    let path = format!("/resolve?name={}&type=A", name.trim_end_matches('.'));
-    let body = crate::ip_info::fetch_at(router, node, &Target::new("8.8.8.8", 443), "dns.google", &path).await?;
-    let value: serde_json::Value = serde_json::from_slice(&body).context("DNS answer is not JSON")?;
-    value["Answer"].as_array().into_iter().flatten()
-        .filter(|a| a["type"] == 1)
-        .find_map(|a| a["data"].as_str().and_then(|d| d.parse::<IpAddr>().ok()))
-        .ok_or_else(|| anyhow!("no address for {name}"))
+/// What one node's exit looks like, measured three ways (`Guard::measure_families`).
+pub struct Measured {
+    pub actual: std::result::Result<IpAddr, String>,
+    pub v4: std::result::Result<IpAddr, String>,
+    pub v6: std::result::Result<IpAddr, String>,
+}
+
+/// Resolves `name` with DNS over HTTPS through `node` (Google's resolver, then Cloudflare's,
+/// reached by address), for nodes that connect to addresses and for guards with an
+/// `exit-family`. The query leaves from the node, like the connection, so this Mac's network
+/// never sees the name. `Any` asks for IPv4. Answers are kept for their TTL (30 s to 5 min).
+pub async fn resolve_through(router: &crate::router::Router, node: &str, name: &str, family: ExitFamily) -> Result<IpAddr> {
+    type Cache = Mutex<HashMap<(String, String, u8), (IpAddr, Instant)>>;
+    static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    let kind: u8 = if family == ExitFamily::V6 { 28 } else { 1 };
+    let key = (node.to_string(), name.clone(), kind);
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((ip, until)) = cache.lock().unwrap().get(&key) { if Instant::now() < *until { return Ok(*ip); } }
+    let record = if kind == 28 { "AAAA" } else { "A" };
+    let google = async {
+        let path = format!("/resolve?name={name}&type={record}");
+        crate::ip_info::fetch_at(router, node, &Target::new("8.8.8.8", 443), "dns.google", &path).await
+    };
+    let cloudflare = async {
+        let path = format!("/dns-query?name={name}&type={record}");
+        crate::ip_info::fetch_accepting(router, node, &Target::new("1.1.1.1", 443), "cloudflare-dns.com", &path, "application/dns-json").await
+    };
+    let body = match google.await { Ok(body) => body, Err(first) => cloudflare.await.map_err(|second| anyhow!("{first:#}; {second:#}"))? };
+    let (ip, ttl) = dns_answer(&body, kind).ok_or_else(|| anyhow!("no {record} address for {name}"))?;
+    let mut cache = cache.lock().unwrap();
+    if cache.len() > 2048 { let now = Instant::now(); cache.retain(|_, (_, until)| now < *until); }
+    cache.insert(key, (ip, Instant::now() + Duration::from_secs(ttl.clamp(30, 300))));
+    Ok(ip)
+}
+
+/// The first address of record type `kind` (1 = A, 28 = AAAA) in a JSON DNS answer, with its TTL.
+fn dns_answer(body: &[u8], kind: u8) -> Option<(IpAddr, u64)> {
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    value["Answer"].as_array()?.iter().filter(|a| a["type"] == kind)
+        .find_map(|a| Some((a["data"].as_str()?.parse::<IpAddr>().ok()?, a["TTL"].as_u64().unwrap_or(60))))
 }
 
 /// The rule name a guarded decision carries.
@@ -1368,6 +1471,39 @@ mod tests {
         let mut c = GuardConfig::default();
         c.set(r#"chatgpt = apps="com.openai.chat", domains="chatgpt.com,*.openai.com", policy=IPEqual, expect-ip="203.0.113.0/28,2001:db8::/64""#).unwrap();
         c.defs.remove(0)
+    }
+
+    #[test]
+    fn parses_an_exit_family_that_the_allowed_exits_can_meet() {
+        let mut c = GuardConfig::default();
+        c.set(r#"a = domains="a.test", expect-ip="203.0.113.1", exit-family=ipv4"#).unwrap();
+        c.set(r#"b = domains="b.test", expect-ip="2001:db8::/64", exit-family=IPv6"#).unwrap();
+        c.set(r#"c = domains="c.test", expect-ip="203.0.113.1""#).unwrap();
+        assert_eq!(c.defs.iter().map(|d| d.family).collect::<Vec<_>>(), [ExitFamily::V4, ExitFamily::V6, ExitFamily::Any]);
+        for bad in [r#"d = domains="d.test", expect-ip="2001:db8::/64", exit-family=ipv4"#, r#"e = domains="e.test", expect-ip="203.0.113.1", exit-family=both"#] {
+            assert!(GuardConfig::default().set(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_wrong_exit_in_the_other_family_is_a_dual_stack_node() {
+        let mut c = GuardConfig::default();
+        c.set(r#"v4 = domains="a.test", expect-ip="203.0.113.1/32""#).unwrap();
+        let d = c.defs.remove(0);
+        let exit = |state, ips: &[&str]| Exit { state, ips: ips.iter().map(|i| i.parse().unwrap()).collect(), error: None, checked: Instant::now(), checked_ms: 0 };
+        assert!(dual_stack(&d, &exit(State::Mismatch, &["2001:db8::9"])), "IPv6 where only IPv4 is allowed");
+        assert!(dual_stack(&d, &exit(State::Unstable, &["203.0.113.1", "2001:db8::9"])), "flipping between the two");
+        assert!(!dual_stack(&d, &exit(State::Mismatch, &["198.51.100.9"])), "another IPv4 is just a wrong node");
+        assert!(!dual_stack(&d, &exit(State::Unstable, &["203.0.113.1", "203.0.113.2"])), "rotating within IPv4");
+        assert!(!dual_stack(&d, &exit(State::Verified, &["203.0.113.1"])));
+    }
+
+    #[test]
+    fn reads_the_address_of_one_record_type_from_a_json_dns_answer() {
+        let body = br#"{"Status":0,"Answer":[{"name":"chatgpt.com.","type":5,"TTL":30,"data":"x.cdn."},{"name":"x.cdn.","type":1,"TTL":120,"data":"104.18.32.47"},{"name":"x.cdn.","type":28,"TTL":90,"data":"2606:4700::6812:202f"}]}"#;
+        assert_eq!(dns_answer(body, 1), Some(("104.18.32.47".parse().unwrap(), 120)));
+        assert_eq!(dns_answer(body, 28), Some(("2606:4700::6812:202f".parse().unwrap(), 90)));
+        assert_eq!(dns_answer(br#"{"Status":3}"#, 1), None);
     }
 
     #[test]

@@ -425,6 +425,9 @@ struct EgressGuardView: View {
                 Spacer(minLength: 8)
                 summaryBadge(status)
             }
+            if core.state == .running, let node = status?.nodes.first(where: { $0.isProblem && $0.dualStack }), let dual = node.dualStackExit {
+                dualStackNotice(entry, node: node.node, dual: dual)
+            }
             section("允许的出口", trailing: entry.expect.count > 1 ? L("\(entry.expect.count) 个") : nil) {
                 let open = expanded.contains(entry.name)
                 let shown = open ? entry.expect : Array(entry.expect.prefix(Self.collapsedExits))
@@ -455,6 +458,20 @@ struct EgressGuardView: View {
             }
         }
         .padding(DS.cardPadding).glass()
+    }
+
+    /// A node whose server left over the address family not allowed: why, and the two fixes.
+    private func dualStackNotice(_ entry: EgressGuardSettings.Entry, node: String, dual: DualStackExit) -> some View {
+        Notice(tone: DS.warn, icon: "arrow.triangle.branch", title: dual.title(node), detail: dual.detail) {
+            Button(dual.forceLabel) { Task { await core.forceExitFamily(guard: entry.name, family: dual.wanted) } }
+                .glassButton(prominent: true).disabled(!core.canChangeProfile)
+                .help(L("节点只能用这种地址访问服务；Sluice 经节点查询地址后把 IP 交给节点"))
+            if let label = dual.allowLabel, let range = dual.other, !entry.expect.contains(range) {
+                Button(label) { Task { await core.allowExit(guard: entry.name, range: range) } }
+                    .glassButton().disabled(!core.canChangeProfile)
+                    .help(L("把 \(range) 加入允许的出口：服务会看到这个地址"))
+            }
+        }
     }
 
     private func section<Content: View>(_ title: String, trailing: String? = nil, @ViewBuilder content: () -> Content) -> some View {
@@ -699,9 +716,13 @@ struct EgressGuardEditor: View {
     @State private var customName = ""
     @State private var saving = false
     @State private var saveError: String?
+    /// Whether the exit family was picked by hand; until then a new guard follows its allowed exits.
+    @State private var familyPicked = false
 
     init(entry: EgressGuardSettings.Entry, isNew: Bool, existing: [String], guardsMail: Bool = false,
          save: @escaping (EgressGuardSettings.Entry, Bool?) -> Void, cancel: @escaping () -> Void) {
+        var entry = entry
+        if isNew && entry.exitFamily == nil { entry.exitFamily = entry.allowedFamily }
         _entry = State(initialValue: entry)
         self.isNew = isNew; self.existing = existing; self.guardsMail = guardsMail; self.save = save; self.cancel = cancel
         _includeMail = State(initialValue: false)
@@ -715,6 +736,7 @@ struct EgressGuardEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
                     exitsSection
+                    if !entry.expect.isEmpty { familySection.transition(.opacity) }
                     routingSection
                     coverageSection
                     advancedSection
@@ -725,6 +747,40 @@ struct EgressGuardEditor: View {
         }
         .frame(width: 620, height: 740).sharpScrollEdges()
         .background(DS.sheet)
+        .animation(DS.spring, value: entry.expect.isEmpty)
+        // A new guard whose allowed exits are all of one family leaves over that family, until
+        // the choice is made by hand.
+        .onChange(of: entry.expect) { _, _ in
+            if isNew && !familyPicked { entry.exitFamily = entry.allowedFamily }
+            // A family none of the allowed exits is in cannot be kept (the core refuses it).
+            if let family = entry.exitFamily, !entry.expect.contains(where: { $0.contains(":") == (family == "ipv6") }) { entry.exitFamily = nil }
+        }
+    }
+
+    // MARK: Exit family
+
+    /// Which address the node leaves from when its server has both (`exit-family=`).
+    private var familySection: some View {
+        let has4 = entry.expect.contains { !$0.contains(":") }, has6 = entry.expect.contains { $0.contains(":") }
+        return group("出口地址类型", hint: "节点服务器同时有 IPv4 和 IPv6 时，访问服务用哪一个") {
+            HStack(alignment: .top, spacing: 12) {
+                if has4 {
+                    choice(selected: entry.exitFamily == "ipv4", icon: "4.circle", title: "只用 IPv4",
+                           detail: "节点只能用 IPv4 访问服务，适合固定 IPv4 出口") { pickFamily("ipv4") }
+                }
+                if has6 {
+                    choice(selected: entry.exitFamily == "ipv6", icon: "6.circle", title: "只用 IPv6",
+                           detail: "节点只能用 IPv6 访问服务") { pickFamily("ipv6") }
+                }
+                choice(selected: entry.exitFamily == nil, icon: "arrow.left.arrow.right", title: "由节点决定",
+                       detail: "节点自己选择；同时有两种地址的节点可能被判为出口不符") { pickFamily(nil) }
+            }
+        }
+    }
+
+    private func pickFamily(_ family: String?) {
+        familyPicked = true
+        withAnimation(DS.spring) { entry.exitFamily = family }
     }
 
     // MARK: Header
@@ -787,7 +843,8 @@ struct EgressGuardEditor: View {
                         .popover(isPresented: $findingExits, arrowEdge: .bottom) {
                             let catalog = core.nodeCatalog
                             ExitFinder(catalog: catalog, ownNodes: entry.route ? catalog.expand(currentExit == .custom ? customNodes : entry.nodes) : [],
-                                       domain: entry.domains.first, allowed: entry.expect) { ranges in
+                                       domain: entry.domains.first, allowed: entry.expect,
+                                       guardName: isNew ? nil : entry.name, family: entry.exitFamily) { ranges in
                                 findingExits = false
                                 withAnimation(DS.spring) { for range in ranges where !entry.expect.contains(range) { entry.expect.append(range) } }
                             }

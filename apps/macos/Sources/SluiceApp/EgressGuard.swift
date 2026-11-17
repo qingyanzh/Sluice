@@ -26,7 +26,16 @@ struct EgressGuardSettings: Equatable {
         var ips: [String] = []
         /// The vendor's code-signing Team IDs: every program it signed is the service's (`teams=`).
         var teams: [String] = []
+        /// Which address the exit uses (`exit-family=`): "ipv4", "ipv6", or nil for the node's choice.
+        var exitFamily: String?
         var id: String { name }
+
+        /// The family the allowed exits are all in, if they are: a guard whose exits are only
+        /// IPv4 addresses means an IPv4 exit.
+        var allowedFamily: String? {
+            let families = Set(expect.map { $0.contains(":") ? "ipv6" : "ipv4" })
+            return families.count == 1 ? families.first : nil
+        }
 
         /// `name = apps="…", domains="…", policy=…, expect-ip="…"[, probe=…][, udp=allow]`
         var line: String {
@@ -44,6 +53,8 @@ struct EgressGuardSettings: Equatable {
             if !companions.isEmpty, !domains.isEmpty { parts.append("companions=\"\(companions.joined(separator: ","))\"") }
             if !ips.isEmpty { parts.append("ips=\"\(ips.joined(separator: ","))\"") }
             if !teams.isEmpty { parts.append("teams=\"\(teams.joined(separator: ","))\"") }
+            // The core refuses a family none of the allowed exits is in; leave it out then.
+            if let exitFamily, expect.contains(where: { $0.contains(":") == (exitFamily == "ipv6") }) { parts.append("exit-family=\(exitFamily)") }
             return "\(name) = \(parts.joined(separator: ", "))"
         }
 
@@ -110,6 +121,9 @@ struct EgressGuardSettings: Equatable {
                     case "companions": entry.companions = list
                     case "ips": entry.ips = list
                     case "teams": entry.teams = list.map { $0.uppercased() }
+                    case "exit-family":
+                        let family = v.lowercased()
+                        entry.exitFamily = ["ipv4", "4"].contains(family) ? "ipv4" : ["ipv6", "6"].contains(family) ? "ipv6" : nil
                     case "nodes": entry.nodes = v.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                     default: break
                     }
@@ -375,8 +389,21 @@ struct GuardStatus: Decodable, Equatable {
         let ips: [String]
         let checkedMs: Int64?
         let error: String?
+        /// The node's server has both an IPv4 and an IPv6 address and left over the one not
+        /// allowed (or over both): `exit-family` or allowing the other address settles it.
+        var dualStack = false
         var id: String { node }
-        enum CodingKeys: String, CodingKey { case node, state, allowed, ips, error, checkedMs = "checked_ms" }
+        enum CodingKeys: String, CodingKey { case node, state, allowed, ips, error, checkedMs = "checked_ms", dualStack = "dual_stack" }
+        init(node: String, state: String?, allowed: Bool, ips: [String], checkedMs: Int64?, error: String?, dualStack: Bool = false) {
+            self.node = node; self.state = state; self.allowed = allowed; self.ips = ips; self.checkedMs = checkedMs; self.error = error; self.dualStack = dualStack
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            node = try c.decode(String.self, forKey: .node); state = try c.decodeIfPresent(String.self, forKey: .state)
+            allowed = try c.decode(Bool.self, forKey: .allowed); ips = try c.decode([String].self, forKey: .ips)
+            checkedMs = try c.decodeIfPresent(Int64.self, forKey: .checkedMs); error = try c.decodeIfPresent(String.self, forKey: .error)
+            dualStack = try c.decodeIfPresent(Bool.self, forKey: .dualStack) ?? false
+        }
     }
     /// One refused request (newest first in `Guard.recent`).
     struct Block: Decodable, Equatable, Identifiable {
@@ -430,13 +457,16 @@ struct GuardStatus: Decodable, Equatable {
         let blocked: UInt64
         let nodes: [Node]
         var recent: [Block] = []
+        /// `exit-family`: "ipv4", "ipv6" or "any".
+        var exitFamily = "any"
         var id: String { name }
-        enum CodingKeys: String, CodingKey { case name, policy, expect, blocked, nodes, recent }
+        enum CodingKeys: String, CodingKey { case name, policy, expect, blocked, nodes, recent, exitFamily = "exit_family" }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             name = try c.decode(String.self, forKey: .name); policy = try c.decode(String.self, forKey: .policy)
             expect = try c.decode([String].self, forKey: .expect); blocked = try c.decode(UInt64.self, forKey: .blocked)
             nodes = try c.decode([Node].self, forKey: .nodes); recent = try c.decodeIfPresent([Block].self, forKey: .recent) ?? []
+            exitFamily = try c.decodeIfPresent(String.self, forKey: .exitFamily) ?? "any"
         }
     }
     let strict: Bool
@@ -542,7 +572,8 @@ struct GuardStatus: Decodable, Equatable {
 extension GuardStatus.Node {
     /// What the state means, for people.
     var stateText: String {
-        switch state {
+        if let dual = dualStackExit { return dual.state }
+        return switch state {
         case "verified": allowed ? L("出口相符") : L("待复检")
         case "mismatch": L("出口不在允许范围内")
         case "unstable": L("出口在轮换")
@@ -552,6 +583,32 @@ extension GuardStatus.Node {
         }
     }
     var isProblem: Bool { EgressGuardState.problemStates.contains(state ?? "") }
+
+    /// A node whose server has both an IPv4 and an IPv6 address and left over the one not
+    /// allowed: what to say, and the two ways out (`DualStackExit`). Nil for any other state.
+    var dualStackExit: DualStackExit? { dualStack ? DualStackExit(ips: ips) : nil }
+}
+
+/// The words and fixes for a dual-stack node (`GuardStatus.Node.dualStackExit`).
+struct DualStackExit: Equatable {
+    let ips: [String]
+    var v4: [String] { ips.filter { !$0.contains(":") } }
+    var v6: [String] { ips.filter { $0.contains(":") } }
+    /// The family it left over, when it kept to one.
+    var seen: String? { v4.isEmpty ? "IPv6" : v6.isEmpty ? "IPv4" : nil }
+    /// The family the guard should keep to: the other one, or IPv4 when it switched.
+    var wanted: String { seen == "IPv4" ? "ipv6" : "ipv4" }
+    var state: String { seen.map { L("节点用 \($0) 访问服务") } ?? L("节点在 IPv4 和 IPv6 之间切换") }
+    func title(_ node: String) -> String {
+        seen.map { L("\(subscriptionNodeLabel(node)) 用 \($0) 访问服务") } ?? L("\(subscriptionNodeLabel(node)) 在 IPv4 和 IPv6 之间切换")
+    }
+    var detail: String {
+        L("这台节点服务器同时有 IPv4 和 IPv6 出口，访问服务时用了 \(ips.joined(separator: "、"))，不在允许范围内，请求已拦截。你本机的地址没有泄露。")
+    }
+    /// The address to allow instead, as a range: the exit it used in the other family.
+    var other: String? { (seen == "IPv6" ? v6.first.map { "\($0)/128" } : seen == "IPv4" ? v4.first.map { "\($0)/32" } : nil) }
+    var forceLabel: String { wanted == "ipv6" ? L("强制走 IPv6") : L("强制走 IPv4") }
+    var allowLabel: String? { seen.map { L("允许这个 \($0)") } }
 }
 
 /// A guard's apps as people know them: the apps installed here (one row each, with the parts
@@ -629,15 +686,25 @@ struct GuardApps {
 /// `POST /v1/guard/exits`: one node's exit.
 struct NodeExit: Decodable {
     let node: String
+    /// As the guard's check sees it, the node picking the family.
     let ip: String?
     let error: String?
+    /// Each family on its own (nil with an error: the node has no such exit, or it failed).
+    var v4: String? = nil
+    var v6: String? = nil
+    var v4Error: String? = nil
+    var v6Error: String? = nil
+    enum CodingKeys: String, CodingKey { case node, ip, error, v4, v6, v4Error = "v4_error", v6Error = "v6_error" }
+    /// The server has both addresses and they differ from what the check sees in one of them.
+    var dualStack: Bool { v4 != nil && v6 != nil }
 }
 
 extension APIClient {
     /// The exit IP of every node `policy` leads to (a group, or one node).
-    func measureExits(policy: String) async throws -> [NodeExit] {
+    func measureExits(policy: String, guard name: String? = nil) async throws -> [NodeExit] {
         struct Answer: Decodable { let exits: [NodeExit] }
-        let path = "/v1/guard/exits?policy=" + (policy.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? policy)
+        let escape = { (s: String) in s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s }
+        let path = "/v1/guard/exits?policy=" + escape(policy) + (name.map { "&guard=" + escape($0) } ?? "")
         return try JSONDecoder().decode(Answer.self, from: await requestData("POST", path, timeout: 180)).exits
     }
 
@@ -765,7 +832,15 @@ extension HelperClient {
                 guard announced[key] != state else { continue }
                 announced[key] = state
                 let title = EgressGuardSettings.Entry(name: g.name).title
-                if node.isProblem {
+                if node.isProblem, let dual = node.dualStackExit {
+                    troubled.insert(key)
+                    let guardName = g.name
+                    AppEvents.shared.post(.error, title: L("\(title)：\(dual.title(node.node))，请求已拦截"), hint: dual.detail,
+                                          action: AppEventAction(title: dual.forceLabel) { [weak self] in
+                                              Task { await self?.core?.forceExitFamily(guard: guardName, family: dual.wanted) }
+                                          },
+                                          key: "guard.\(g.name)")
+                } else if node.isProblem {
                     troubled.insert(key)
                     AppEvents.shared.post(state == "leak" ? .critical : .error,
                                           title: L("\(title) 的出口异常，请求已拦截"),
@@ -864,6 +939,26 @@ extension Core {
             }
             if let error { lastActionError = L("没有加入出口守护：\(error)") }
         }
+    }
+
+    /// "强制走 IPv4": the guard keeps to the family its allowed exits are in (`exit-family=`).
+    func forceExitFamily(guard name: String, family: String) async {
+        let error = await updateGuard { s in
+            guard let i = s.entries.firstIndex(where: { $0.name == name }) else { return }
+            s.entries[i].exitFamily = family
+        }
+        if let error { lastActionError = L("没有改为只用 \(family == "ipv6" ? "IPv6" : "IPv4")：\(error)") }
+        await refreshGuardStatus()
+    }
+
+    /// "允许这个 IPv6": the address the node used is added to the allowed exits.
+    func allowExit(guard name: String, range: String) async {
+        let error = await updateGuard { s in
+            guard let i = s.entries.firstIndex(where: { $0.name == name }), !s.entries[i].expect.contains(range) else { return }
+            s.entries[i].expect.append(range)
+        }
+        if let error { lastActionError = L("没有加入允许的出口：\(error)") }
+        await refreshGuardStatus()
     }
 
     func updateGuard(_ change: (inout EgressGuardSettings) -> Void) async -> String? {
