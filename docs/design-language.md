@@ -70,7 +70,8 @@ Stack quota windows and align metadata and reset rows even while data is loading
 Use visible text for actions and place the More menu alongside refresh and switch.
 Quota tracks use green above 50% remaining, the accent blue from 20% through 50%, and red
 below 20%, darkening slightly as the quota falls. Account quotas and subscription traffic share
-the one bar (`QuotaBar`). Use 94%
+the one bar (`QuotaBar`); the unfilled part of every quota bar and ring is one light grey
+(`DS.quotaTrack`), whatever the fill colour. Use 94%
 opacity for the green fill to offset its greater visual density relative to the status
 text; keep status text at full opacity. Adapt all three to the theme.
 Five-hour reset countdowns show hours and minutes; weekly countdowns show days, hours
@@ -150,7 +151,8 @@ controls may fade, while enabled supporting text should remain legible.
   with a faint shadow on the page, white in the card's own family on a card (never a warm tone
   on a card); never pure white and
   never a bordered box inside a button. Pop-up choices are glass menus, not the accent-filled
-  system pop-up. Bar tracks take their bar's own hue at about 13 %. Colour fills remain only where they
+  system pop-up. Bar tracks take their bar's own hue at about 13 %, except quota bars and rings, whose track is
+  always light grey (`DS.quotaTrack`). Colour fills remain only where they
   mean something: state badges, alerts, the exit in use. Secondary buttons follow where they sit
   (`EnvironmentValues.onCard`, set by cards, sheets and popovers): each context has its own
   glass fill (`DS.controlFill(onCard:)`): on a white card a white `#FFFFFF` that belongs to the

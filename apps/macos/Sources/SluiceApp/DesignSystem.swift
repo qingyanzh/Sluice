@@ -106,6 +106,10 @@ enum DS {
     static let fail = dynamic(light: hex(0xBB3F44), dark: hex(0xF08687))
     private static let quotaRed = (light: hex(0xBB3F44), dark: hex(0xF08687))
 
+    /// The unfilled part of every quota bar and ring (account quotas, subscription traffic):
+    /// one light grey, whatever colour the fill is, so the remainder reads as neutral track.
+    static let quotaTrack = Color.primary.opacity(0.08)
+
     static func quotaTint(remaining: Double) -> Color {
         let percent = min(100, max(0, remaining))
         // A broad solid fill looks denser than thin status text in the same green.

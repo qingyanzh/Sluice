@@ -572,7 +572,7 @@ private struct QuotaGauge: View {
             .foregroundStyle(quota.remaining == nil ? DS.ink3 : quota.tint)
             .animation(DS.spring, value: quota.remaining)
             GeometryReader { geometry in
-                Capsule().fill(quota.tint.opacity(0.14))
+                Capsule().fill(DS.quotaTrack)
                     .overlay(alignment: .leading) {
                         if let remaining = quota.remaining {
                             Capsule().fill(LinearGradient(colors: [quota.tint.opacity(0.75), quota.tint], startPoint: .leading, endPoint: .trailing))

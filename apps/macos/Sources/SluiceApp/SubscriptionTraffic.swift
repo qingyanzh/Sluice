@@ -142,7 +142,7 @@ struct SubscriptionTrafficCard: View {
         let tint = remaining.map { DS.quotaTint(remaining: $0) } ?? DS.ink3
         return HStack(alignment: .center, spacing: 20) {
             ZStack {
-                Circle().stroke(remaining == nil ? DS.hairline : tint.opacity(0.16), lineWidth: 9)
+                Circle().stroke(remaining == nil ? DS.hairline : DS.quotaTrack, lineWidth: 9)
                 if let remaining {
                     Circle().trim(from: 0, to: (100 - remaining) / 100)
                         .stroke(tint, style: StrokeStyle(lineWidth: 9, lineCap: .round))
@@ -199,7 +199,7 @@ struct SubscriptionTrafficCard: View {
         let tint = remaining.map { DS.quotaTint(remaining: $0) } ?? DS.ink3
         return HStack(spacing: 12) {
             ZStack {
-                Circle().stroke(remaining == nil ? DS.hairline : tint.opacity(0.16), lineWidth: 5)
+                Circle().stroke(remaining == nil ? DS.hairline : DS.quotaTrack, lineWidth: 5)
                 if let remaining {
                     Circle().trim(from: 0, to: (100 - remaining) / 100)
                         .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
