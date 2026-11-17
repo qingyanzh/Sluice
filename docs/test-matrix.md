@@ -133,7 +133,7 @@ FINAL,REJECT
 
 | 编号 | 操作 | 预期 | 需外网 | 源码 | 结果（日期） |
 | --- | --- | --- | --- | --- | --- |
-| T-21 | 设置中打开“登录时打开”，注销后重新登录 | 应用自动启动；关闭开关后不再启动；待批准状态有提示 | 否 | `apps/macos/Sources/SluiceApp/SettingsViews.swift` `LoginItemCard.body` |  |
+| T-21 | 设置中打开“登录时打开”，注销后重新登录 | 应用自动启动，菜单栏图标出现；上次退出时主窗口已关闭的，登录后也会打开主窗口；之后点按程序坞或访达里的图标能显示主窗口；关闭开关后不再启动；待批准状态有提示 | 否 | `apps/macos/Sources/SluiceApp/SettingsViews.swift` `LoginItemCard.body`；`apps/macos/Sources/SluiceApp/SluiceApp.swift` `AppDelegate.showMainWindow` |  |
 | T-22 | 依次使用三种菜单栏显示模式 | 图标和速度、仅图标、仅速度显示正确，宽度稳定不跳动 | 否 | `apps/macos/Sources/SluiceApp/MenuBar.swift` `MenuBarLabel.image` |  |
 | T-23 | 打开“未接管时显示灰色图标”，分别在浅色和深色菜单栏下开关接管 | 未接管时图标变灰，接管后恢复；两种外观都清晰 | 否 | `apps/macos/Sources/SluiceApp/SettingsViews.swift` `MenuBarSettingsCard.body` |  |
 | T-24 | 菜单打开时持续有流量和测速 | 菜单不闪烁、不重排，键盘可进入子菜单；关闭菜单后状态更新 | 否 | `apps/macos/Sources/SluiceApp/MenuBar.swift` `MenuBarStatusItem.menuNeedsUpdate` |  |

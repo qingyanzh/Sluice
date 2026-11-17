@@ -164,6 +164,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         NSApp.activate(ignoringOtherApps: true)
         _ = Updater.shared
         if E2ELaunch.current == nil {
+            // The menu bar item, desktop cards and guard feeds are installed by the main
+            // window. A launch that opened no window (at login, or restored with none) would
+            // leave Sluice without them, and with the Dock icon hidden, without any way in.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.openMainWindow == nil else { return }
+                    self.showMainWindow()
+                }
+            }
             MainActor.assumeIsolated {
                 LicenseManager.shared.start()
                 // Crash reports from the last run, sent only with the user's consent.
@@ -220,8 +229,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     /// Opening Sluice again (Dock, Finder, Spotlight) always brings the main window forward,
     /// even when only another window such as the sign-in window is showing.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        MainActor.assumeIsolated { openMainWindow?() }
+        MainActor.assumeIsolated { showMainWindow() }
         return false
+    }
+
+    /// Brings the main window forward, also when it has not appeared yet in this run. Launched
+    /// at login, or restored with no window open, SwiftUI creates no window, so `openWindow`
+    /// (taken from the window's own view) is not there yet: SwiftUI is then asked to open its
+    /// first scene, the main window, as it does for a new untitled window. Returning true from
+    /// `applicationShouldHandleReopen` does not do that.
+    @MainActor func showMainWindow() {
+        if let openMainWindow { openMainWindow(); return }
+        if let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" }) {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            _ = NSApp.delegate?.applicationOpenUntitledFile?(NSApp)
+        }
+        NSApp.activate(ignoringOtherApps: true)
     }
 }
 
