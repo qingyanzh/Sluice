@@ -117,6 +117,9 @@ pub const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// task and its sockets open for as long as the client is willing to wait. Generous
 /// enough for a long proxy chain.
 pub const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long after a reading that shows another network the network is read again to confirm
+/// it (`update_network_environment`).
+const NETWORK_CONFIRM: Duration = Duration::from_millis(1500);
 
 fn short_health_error(error: &str) -> String {
     error.chars().map(|c| if c.is_control() { ' ' } else { c }).take(160).collect()
@@ -1849,7 +1852,21 @@ impl Router {
         let _singleflight = self.network_refresh.lock().await;
         if !force && self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { return; }
         if !self.watches_network() { self.network_initialized.store(true, std::sync::atomic::Ordering::Release); return; }
-        if let Ok(network) = tokio::task::spawn_blocking(crate::policy::NetworkEnvironment::capture).await { self.set_network_environment(network); }
+        let Ok(mut network) = tokio::task::spawn_blocking(crate::policy::NetworkEnvironment::capture).await else { return };
+        // While Wi-Fi renegotiates its link (quality flipping between good and poor) one
+        // reading can miss the network name, router or address and look like another network,
+        // which would drop every checked exit and close guarded connections. Another network
+        // is believed only when a second reading a moment later still shows it.
+        let initialized = self.network_initialized.load(std::sync::atomic::Ordering::Acquire);
+        if initialized && network.moved_from(&self.network.read().unwrap()) {
+            tokio::time::sleep(NETWORK_CONFIRM).await;
+            let Ok(again) = tokio::task::spawn_blocking(crate::policy::NetworkEnvironment::capture).await else { return };
+            if !again.moved_from(&self.network.read().unwrap()) {
+                info!("ignored a momentary network reading on {} ({})", network.interface, network.changes(&self.network.read().unwrap()).join(", "));
+            }
+            network = again;
+        }
+        self.set_network_environment(network);
     }
 
     /// Injection point for platform network notifications and deterministic routing tests.
