@@ -56,6 +56,23 @@ pub(crate) fn priority_regex(pattern: &str) -> Result<Arc<regex::Regex>> {
 }
 
 impl NetworkEnvironment {
+    /// What differs from `other`, by field name (never the values: SSIDs are personal).
+    pub fn changes(&self, other: &Self) -> Vec<&'static str> {
+        let v4 = |e: &Self| e.addresses.iter().filter(|a| a.is_ipv4()).copied().collect::<Vec<_>>();
+        let v6 = |e: &Self| e.addresses.iter().filter(|a| a.is_ipv6()).copied().collect::<Vec<_>>();
+        [("interface", self.interface != other.interface), ("type", self.kind != other.kind), ("ssid", self.ssid != other.ssid),
+         ("bssid", self.bssid != other.bssid), ("router", self.router != other.router),
+         ("ipv4", v4(self) != v4(other)), ("ipv6", v6(self) != v6(other))]
+            .into_iter().filter(|(_, changed)| *changed).map(|(name, _)| name).collect()
+    }
+
+    /// Another network, not the same one seen again: a new interface, Wi-Fi network, router or
+    /// IPv4 address. Roaming between access points of one network (BSSID) and IPv6 temporary
+    /// addresses, which macOS rotates on its own, leave it the same.
+    pub fn moved_from(&self, other: &Self) -> bool {
+        self.changes(other).iter().any(|c| !matches!(*c, "bssid" | "ipv6"))
+    }
+
     pub fn matches(&self, condition: &str) -> bool {
         let (prefix, value) = condition.split_once(':').unwrap_or(("LEGACY", condition));
         match prefix.to_ascii_uppercase().as_str() {
@@ -349,6 +366,24 @@ pub fn observed_udp(mut inner: crate::udp::UdpPipe, history: SharedHistory, node
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn roaming_and_ipv6_rotation_are_the_same_network() {
+        let home = NetworkEnvironment { interface: "en0".into(), kind: "WIFI".into(), ssid: Some("Home".into()), bssid: Some("aa:bb".into()),
+            router: Some("192.168.1.1".parse().unwrap()), addresses: vec!["192.168.1.5".parse().unwrap(), "2001:db8::1".parse().unwrap()] };
+        let mut roamed = home.clone();
+        roamed.bssid = Some("aa:cc".into());
+        roamed.addresses = vec!["192.168.1.5".parse().unwrap(), "2001:db8::9".parse().unwrap()];
+        assert_eq!(roamed.changes(&home), vec!["bssid", "ipv6"]);
+        assert!(!roamed.moved_from(&home));
+        let mut renumbered = home.clone();
+        renumbered.addresses = vec!["192.168.1.77".parse().unwrap()];
+        assert!(renumbered.moved_from(&home), "a new IPv4 address is another network");
+        let mut other = home.clone();
+        other.ssid = Some("Cafe".into());
+        assert!(other.moved_from(&home));
+        assert!(!home.moved_from(&home));
+    }
+
     /// A VPN (here another proxy's Network Extension) is the primary service: the physical
     /// Wi-Fi service later in the service order describes the real network.
     #[test]
