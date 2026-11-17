@@ -253,9 +253,8 @@ struct CommandPalette: View {
 
     private func row(_ command: PaletteCommand, on: Bool) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: command.icon).font(.system(size: 14, weight: .medium))
-                .foregroundStyle(on ? DS.accent : DS.ink2).frame(width: 26, height: 26)
-                .glassTile(in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            Image(systemName: command.icon).font(DS.iconGlyph)
+                .foregroundStyle(on ? DS.accent : DS.iconRest).frame(width: 24, height: 26)
             VStack(alignment: .leading, spacing: 1) {
                 Text(command.title).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1)
                 if !command.subtitle.isEmpty {

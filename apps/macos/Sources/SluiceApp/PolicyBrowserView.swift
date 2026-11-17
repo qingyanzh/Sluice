@@ -174,9 +174,8 @@ private struct GlobalOutboundOption: View {
         Button(action: select) {
             HStack(spacing: 12) {
                 Image(systemName: name == "DIRECT" ? "arrow.up.right" : "globe.asia.australia")
-                    .font(DS.label).foregroundStyle(selected ? DS.accent : DS.ink3)
-                    .frame(width: 28, height: 28)
-                    .glassTile(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .font(DS.iconGlyph).foregroundStyle(selected ? DS.accent : DS.iconRest)
+                    .frame(width: 24, height: 28)
                 Text(MenuPolicyPresentation.optionLabel(name)).font(selected ? DS.labelStrong : DS.label)
                     .foregroundStyle(DS.ink).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer(minLength: 8)

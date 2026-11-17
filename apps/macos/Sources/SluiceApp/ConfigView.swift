@@ -51,11 +51,9 @@ struct ConfigFlow: View {
         return Button { withAnimation(DS.spring) { selection = tab } } label: {
             HStack(spacing: 10) {
                 if !compact {
-                    Image(systemName: icon).font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(on ? .white : DS.accent)
-                        .frame(width: 28, height: 28)
-                        .background(on ? DS.accent : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .glassTile(in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    Image(systemName: icon).font(DS.iconGlyph)
+                        .foregroundStyle(on ? DS.accent : DS.iconRest)
+                        .frame(width: 24, height: 28)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(DS.caption).foregroundStyle(DS.ink2)

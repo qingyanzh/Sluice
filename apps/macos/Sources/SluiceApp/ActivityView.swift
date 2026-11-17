@@ -123,10 +123,10 @@ struct ActivityView: View {
             fact("出站模式", OutboundMode(rawValue: core.mode)?.title ?? core.mode,
                  note: nil,
                  icon: OutboundMode(rawValue: core.mode)?.icon ?? "arrow.triangle.branch",
-                 tone: nil) { pane = .policy }
+                 tone: nil, hue: .violet) { pane = .policy }
             Divider().frame(height: 32)
             fact("当前节点", currentNode, icon: "globe.asia.australia",
-                 tone: nil) { pane = core.summary.hasNodes ? .policy : .nodes }
+                 tone: nil, hue: .teal) { pane = core.summary.hasNodes ? .policy : .nodes }
             Divider().frame(height: 32)
             if proxyWithoutCore {
                 fact("系统代理", "已开启 · 内核未运行", icon: "network", tone: DS.warn) { pane = .overview }
@@ -158,9 +158,8 @@ struct ActivityView: View {
         let tint = tone ?? hue?.color
         return Button(action: open) {
             HStack(spacing: 12) {
-                Image(systemName: icon).font(.system(size: 15, weight: .medium)).foregroundStyle(tint ?? DS.ink3)
-                    .frame(width: 32, height: 32)
-                    .glassTile(in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                Image(systemName: icon).font(DS.iconGlyph).foregroundStyle(tint ?? DS.iconRest)
+                    .frame(width: 24, height: 32)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 4) {
                         Text(label).font(DS.caption).foregroundStyle(DS.ink2)

@@ -177,6 +177,8 @@ struct Sidebar: View {
             StatusFooter().padding(.horizontal, 14).padding(.bottom, 14)
         }
         .padding(.top, 4)
+        // The page's warm white washed over the sidebar glass, so the two read as one window.
+        .background(DS.sidebarWash.ignoresSafeArea())
     }
 
     @State private var hovered: Pane?

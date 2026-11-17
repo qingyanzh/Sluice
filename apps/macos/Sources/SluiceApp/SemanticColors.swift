@@ -91,7 +91,8 @@ struct OnSelection {
         prominence == .increased ? .white : color
     }
     @MainActor static func soft(_ color: Color, _ prominence: BackgroundProminence) -> Color {
-        prominence == .increased ? Color.white.opacity(0.78) : color
+        // Pure white on the blue selection, the quiet parts too: a dimmed white reads as grey.
+        prominence == .increased ? .white : color
     }
 }
 

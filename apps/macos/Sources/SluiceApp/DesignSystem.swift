@@ -168,6 +168,11 @@ enum DS {
     /// lifts to under the pointer. Buttons on cards have no fill (`onCard`).
     static let control = dynamic(light: hex(0xFBFBF9), dark: hex(0x1A1A1C))
     static let controlLift = dynamic(light: hex(0xFFFFFF), dark: hex(0x222225))
+    /// The fill for buttons and selections on a card: white, in the card's own white family
+    /// (a touch brighter than the card), so a control on a card belongs to it.
+    static let controlOnCard = dynamic(light: hex(0xFFFFFF), dark: hex(0x202226))
+    /// The context's fill for a glass button or a selection.
+    static func controlFill(onCard: Bool) -> Color { onCard ? controlOnCard : control }
     static let controlHover = dynamic(light: hex(0xE8EBEF), dark: hex(0x202328))
     /// The track of segmented controls and the hover of round icon buttons.
     static let controlTrack = dynamic(light: hex(0xDFE3E9), dark: hex(0x282C31))
@@ -182,12 +187,23 @@ enum DS {
     static let accentFill = accent.opacity(0.12)
     /// Informational tone: a calm blue-grey, distinct from the sapphire action colour.
     static let info = dynamic(light: hex(0x526C85), dark: hex(0xA1BBD3))
+    /// Icons beside titles and options are bare symbols, no tile: the IP card's globe sets the
+    /// size (`iconGlyph`, 15 pt semibold). At rest they take this calm slate blue; on, active or
+    /// selected the accent (or their state colour); a card may give its icon a category hue.
+    static let iconRest = info
+    static let iconGlyph = Font.system(size: 15, weight: .semibold)
 
     /// Colour levels. In light mode the window is a faint warm white and cards, sheets and
     /// popovers a softened white just above it: a small step, so they separate without a grey
     /// and without glare, close to the sidebar's tone. Dark mode keeps a darker window under lighter cards.
-    static let page = dynamic(light: hex(0xF4F4F2), dark: hex(0x0E1114))
+    static let page = dynamic(light: hex(0xF5F5F3), dark: hex(0x0E1114))
     static let pageDeep = page
+    /// Over the sidebar's glass: the page tone, translucent, so the sidebar and the page sit
+    /// close together while the glass still shows.
+    static let sidebarWash = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0x0E / 255, green: 0x11 / 255, blue: 0x14 / 255, alpha: 0.35)
+            : NSColor(srgbRed: 0xF5 / 255, green: 0xF5 / 255, blue: 0xF3 / 255, alpha: 0.6)
+    })
     static let surface = dynamic(light: hex(0xFAFAF9), dark: hex(0x171A1E))
     /// A layer floating over the page (the command palette): one step brighter than a card,
     /// so it separates by tone, not by blur, and small text keeps its contrast on scaled displays.
@@ -449,8 +465,8 @@ struct EmptyState: View {
     var body: some View {
         VStack(spacing: 8) {
             ZStack {
-                Color.clear.frame(width: 56, height: 56).glassTile(in: Circle())
-                Image(systemName: icon).font(.system(size: 22, weight: .regular)).foregroundStyle(DS.ink3)
+                Image(systemName: icon).font(.system(size: 26, weight: .regular)).foregroundStyle(DS.iconRest)
+                    .frame(width: 56, height: 56)
             }
             .padding(.bottom, 6)
             .accessibilityHidden(true)
@@ -604,11 +620,10 @@ struct SecondaryCapsuleStyle: ButtonStyle {
                 .foregroundStyle(DS.ink)
                 .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
                 .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
-                // On a card: plain glass, no fill (the fill shows only under the pointer). On the
-                // page: the secondary fill, brightening to white under the pointer. Never grey.
+                // The fill matches where the button sits (`DS.controlFill`): white on a white
+                // card, a step above the page on the page. Under the pointer it lifts.
                 .solidSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous),
-                               tint: onCard ? (hovering && enabled ? DS.controlLift : .clear)
-                                            : (hovering && enabled ? DS.controlLift : DS.control), interactive: enabled)
+                               tint: hovering && enabled ? DS.controlLift : DS.controlFill(onCard: onCard), interactive: enabled)
                 .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
                     .strokeBorder(hovering && enabled ? Color.primary.opacity(0.2) : DS.stroke, lineWidth: 1))
                 .shadow(color: .black.opacity(hovering && enabled ? 0.08 : 0), radius: 4, y: 1.5)
@@ -702,11 +717,22 @@ extension View {
     /// soft shadow (glass on white reads grey); a selected row also gets an accent edge.
     /// Nothing at rest. The row itself never changes identity, so its state survives hovering.
     func rowHighlight<S: InsettableShape>(selected: Bool, hovering: Bool = false, in shape: S) -> some View {
-        background {
+        modifier(RowHighlight(selected: selected, hovering: hovering, shape: shape))
+    }
+}
+
+/// See `rowHighlight`: the context's control fill (`DS.controlFill`) under a hovered or
+/// selected row, the same as the buttons beside it.
+private struct RowHighlight<S: InsettableShape>: ViewModifier {
+    let selected: Bool
+    let hovering: Bool
+    let shape: S
+    @Environment(\.onCard) private var onCard
+    func body(content: Content) -> some View {
+        content.background {
             if selected || hovering {
-                shape.fill(DS.surface)
+                shape.fill(DS.controlFill(onCard: onCard))
                     .overlay(shape.strokeBorder(DS.hairline, lineWidth: 0.75))
-                    .shadow(color: .black.opacity(0.07), radius: 6, y: 2)
             }
         }
         .overlay(shape.strokeBorder(selected ? DS.accent.opacity(0.45) : Color.clear, lineWidth: 1))

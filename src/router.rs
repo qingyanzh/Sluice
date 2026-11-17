@@ -1529,7 +1529,19 @@ impl Router {
     /// Tests one node or group through its current selection: time to open the stream
     /// through it (TCP connect plus the proxy handshake), and time until the test URL's
     /// HTTP status line arrives. Also stored as the option's health-check result.
+    ///
+    /// `DIRECT_PROBE_URL` stands for "a site any direct connection reaches": the sites in
+    /// `DIRECT_PROBE_SITES` are tested at once and the fastest answer counts, so DIRECT reads
+    /// its real latency both where Apple's servers are near and where they are far.
     pub async fn test_node(&self, name: &str, url: &str, timeout: Duration) -> Result<NodeTest> {
+        if url == DIRECT_PROBE_URL {
+            let attempts = DIRECT_PROBE_SITES.iter().map(|site| Box::pin(self.test_node_once(name, site, timeout)));
+            return futures_util::future::select_ok(attempts).await.map(|(test, _)| test);
+        }
+        self.test_node_once(name, url, timeout).await
+    }
+
+    async fn test_node_once(&self, name: &str, url: &str, timeout: Duration) -> Result<NodeTest> {
         if !self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.update_network_environment(false).await; }
         if !self.outbounds.contains_key(name) && self.group(name).is_none() {
             bail!("no such node or group {name:?}");
@@ -2159,8 +2171,13 @@ mod guard_tests {
     }
 }
 
-/// A site reachable without a proxy, for testing DIRECT in a manual group.
+/// A site reachable without a proxy, for testing DIRECT in a manual group. Also the app's
+/// name for "test DIRECT": `test_node` then races `DIRECT_PROBE_SITES`.
 pub(crate) const DIRECT_PROBE_URL: &str = "http://captive.apple.com/hotspot-detect.html";
+/// Connectivity checks with nearby servers in different regions: Apple's answers fast where
+/// its servers are close; inside mainland China it resolves overseas (0.5–1 s), where the MIUI
+/// check answers in tens of milliseconds.
+const DIRECT_PROBE_SITES: [&str; 2] = [DIRECT_PROBE_URL, "http://connect.rom.miui.com/generate_204"];
 
 /// The URL an option of `kind` is tested against. In a manual (select) group DIRECT is only an
 /// alternative the user picks; with the default test URL (gstatic, which needs the proxy) it
