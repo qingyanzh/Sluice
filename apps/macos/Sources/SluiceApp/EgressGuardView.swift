@@ -513,8 +513,8 @@ struct GuardIcon: View {
         if let url = (entry.preset?.applicationURL ?? entry.apps.lazy.compactMap { AppLookup.url(for: $0) }.first) {
             Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: size, height: size)
         } else {
-            Image(systemName: "globe").font(.system(size: size * 0.45, weight: .medium)).foregroundStyle(DS.ink2)
-                .frame(width: size, height: size).glassTile(in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+            Image(systemName: "globe").font(.system(size: size * 0.55, weight: .semibold)).foregroundStyle(DS.iconRest)
+                .frame(width: size, height: size)
         }
     }
 }

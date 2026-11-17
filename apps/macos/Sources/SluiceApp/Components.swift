@@ -85,14 +85,13 @@ struct IconTile: View {
     var tint: Color?
     var body: some View {
         Color.clear
-            // Calm in every state: on is a soft wash of its tone with the symbol in that tone,
-            // off a neutral well; category hues are not used on tiles.
-            .glassTile(in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+            // A bare symbol, no tile: its tone when on, its category hue or the calm slate blue
+            // (`DS.iconRest`) at rest. Same weight as the IP card's globe.
             .overlay {
                 Image(systemName: symbol)
                     .symbolVariant(on ? .fill : .none)
-                    .font(.system(size: size * 0.5, weight: .medium))
-                    .foregroundStyle(on ? tone : DS.ink2)
+                    .font(.system(size: max(13, size * 0.52), weight: .semibold))
+                    .foregroundStyle(on ? tone : (tint ?? DS.iconRest))
                     .contentTransition(.symbolEffect(.replace))
             }
             .frame(width: size, height: size)
@@ -444,7 +443,7 @@ struct GlassSegmented<T: Hashable>: View {
                     .frame(maxWidth: .infinity).frame(height: DS.controlHeight - 4)
                     .background {
                         if on {
-                            Color.clear.wellSurface(onCard ? DS.surface : DS.control, in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
+                            Color.clear.wellSurface(DS.controlFill(onCard: onCard), in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
                                 .shadow(color: .black.opacity(0.08), radius: 1.5, y: 0.5)
                                 .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
                                 .matchedGeometryEffect(id: "thumb", in: ns)
@@ -736,9 +735,8 @@ struct CardTitle: View {
             Text(text).font(DS.heading).foregroundStyle(DS.ink2)
         } icon: {
             if let tint {
-                Image(systemName: icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(tint)
+                Image(systemName: icon).font(DS.iconGlyph).foregroundStyle(tint)
                     .frame(width: 22, height: 22)
-                    .glassTile(in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
             } else {
                 Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
             }
