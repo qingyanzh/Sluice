@@ -22,12 +22,21 @@ final class TokenUsageStore: ObservableObject {
         updatedAt = .now
     }
 
-    /// Re-reads every minute while a page shows the numbers.
-    func keepFresh() async {
+    /// Re-reads every minute while a page shows the numbers (`every` longer for the
+    /// background record).
+    func keepFresh(every interval: Duration = .seconds(60)) async {
         while !Task.isCancelled {
             await refresh()
-            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            do { try await Task.sleep(for: interval) } catch { return }
         }
+    }
+
+    /// Records usage into the ledger every 5 minutes from launch, whether or not a page shows
+    /// it, so tokens are kept before Codex or Claude delete their session logs.
+    private var recorder: Task<Void, Never>?
+    func startRecording() {
+        guard recorder == nil else { return }
+        recorder = Task { [weak self] in await self?.keepFresh(every: .seconds(300)) }
     }
 
     /// Tokens of the last 7 days (today included) that `matches` picks out.

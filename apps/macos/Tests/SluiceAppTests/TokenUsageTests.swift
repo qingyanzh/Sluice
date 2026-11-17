@@ -74,6 +74,54 @@ final class TokenUsageTests: XCTestCase {
         XCTAssertEqual(events[.codex]?.map(\.counts.total), [110, 160])
     }
 
+    func testLedgerKeepsUsageAfterLogsAreDeletedOrMovedAndAcrossLaunches() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("sluice-ledger-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let claude = root.appendingPathComponent("claude/project")
+        let sessions = root.appendingPathComponent("codex/sessions/2026/11/15"), archived = root.appendingPathComponent("codex/archived")
+        for dir in [claude, sessions, archived] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        let ledgerURL = root.appendingPathComponent("support/token-usage.json")
+        let now = Date()
+        let at = ISO8601DateFormatter().string(from: now.addingTimeInterval(-3600))
+        let jsonl = { (objects: [[String: Any]]) in objects.map { String(decoding: self.line($0), as: UTF8.self) + "\n" }.joined() }
+        let original = claude.appendingPathComponent("a-original.jsonl"), resumed = claude.appendingPathComponent("b-resumed.jsonl")
+        try jsonl([claudeMessage("msg_a", at: at)]).write(to: original, atomically: true, encoding: .utf8)
+        let rollout = sessions.appendingPathComponent("rollout-1.jsonl")
+        try jsonl([["type": "session_meta", "payload": ["originator": "codex_exec"]], codexTotal(at, input: 100, cached: 0, output: 10)])
+            .write(to: rollout, atomically: true, encoding: .utf8)
+        func scanner() -> TokenLogScanner {
+            TokenLogScanner(roots: [.init(tool: .codex, directory: root.appendingPathComponent("codex/sessions")),
+                                    .init(tool: .codex, directory: archived),
+                                    .init(tool: .claude, directory: root.appendingPathComponent("claude"))], ledgerURL: ledgerURL)
+        }
+        func totals(_ events: [TokenTool: [TokenEvent]]) -> (Int, Int) {
+            ((events[.codex] ?? []).reduce(0) { $0 + $1.counts.total }, (events[.claude] ?? []).reduce(0) { $0 + $1.counts.total })
+        }
+        let first = scanner()
+        var events = await first.scan(now: now)
+        XCTAssertEqual(totals(events).0, 110); XCTAssertEqual(totals(events).1, 165)
+
+        // Codex archives the session (moved, same name); Claude resumes into a new file that
+        // copies the message, then the original is deleted.
+        try FileManager.default.moveItem(at: rollout, to: archived.appendingPathComponent("rollout-1.jsonl"))
+        try jsonl([claudeMessage("msg_a", at: at), claudeMessage("msg_b", at: at, output: 7)]).write(to: resumed, atomically: true, encoding: .utf8)
+        try FileManager.default.removeItem(at: original)
+        events = await first.scan(now: now)
+        XCTAssertEqual(totals(events).0, 110, "a moved session is not counted twice")
+        XCTAssertEqual(totals(events).1, 165 + 167, "the deleted file's message is kept, and not counted again from the copy")
+
+        // Every log gone, Sluice relaunched: the ledger still has it all.
+        try FileManager.default.removeItem(at: root.appendingPathComponent("codex"))
+        try FileManager.default.removeItem(at: root.appendingPathComponent("claude"))
+        events = await scanner().scan(now: now)
+        XCTAssertEqual(totals(events).0, 110); XCTAssertEqual(totals(events).1, 165 + 167)
+        XCTAssertEqual(events[.codex]?.first?.source, "codex_exec")
+
+        // Past the horizon it is let go.
+        events = await scanner().scan(now: now.addingTimeInterval(TokenReport.horizon + 86400))
+        XCTAssertEqual(totals(events).0, 0); XCTAssertEqual(totals(events).1, 0)
+    }
+
     func testReportGroupsByDayWeekMonthSourceModelAndAccount() {
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!
         let now = ISO8601DateFormatter().date(from: "2026-11-16T12:00:00Z")!
