@@ -285,6 +285,7 @@ struct SavedResetCard {
 /// The one quota bar: account quotas and subscription traffic alike. A 6 pt capsule on the
 /// strong well, filled by what remains, in the quota scale (`DS.quotaTint`: green with plenty
 /// left, blue from half, red under a fifth), so the same share left looks the same everywhere.
+/// A quota used up is one plain light grey bar: nothing left to show, and no alarm colour.
 struct QuotaBar: View {
     /// Percent left, 0–100; nil draws the empty track (not fetched yet).
     let remaining: Double?
@@ -293,7 +294,12 @@ struct QuotaBar: View {
     /// follows what is left, so the bar turns blue and then red as the plan runs out.
     var fillsUsed = false
     var body: some View {
-        if let remaining {
+        if let remaining, remaining <= 0 {
+            Capsule().fill(Color.primary.opacity(0.08)).frame(height: 6)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(label)
+                .accessibilityValue(L("已用完"))
+        } else if let remaining {
             GeometryReader { geometry in
                 Capsule().fill(DS.quotaTint(remaining: remaining).opacity(0.14))
                     .overlay(alignment: .leading) {

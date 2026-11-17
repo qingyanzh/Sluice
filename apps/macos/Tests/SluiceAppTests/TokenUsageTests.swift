@@ -74,7 +74,7 @@ final class TokenUsageTests: XCTestCase {
         XCTAssertEqual(events[.codex]?.map(\.counts.total), [110, 160])
     }
 
-    func testReportGroupsByPeriodSourceModelAndAccount() {
+    func testReportGroupsByDayWeekMonthSourceModelAndAccount() {
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!
         let now = ISO8601DateFormatter().date(from: "2026-11-16T12:00:00Z")!
         let event = { (daysAgo: Double, source: String, model: String, account: String?, total: Int) in
@@ -85,12 +85,18 @@ final class TokenUsageTests: XCTestCase {
                       event(3, "Codex Desktop", "gpt-a", "acct-2", 1_000_000), event(20, "codex_cli_rs", "gpt-a", "acct-1", 4_000_000),
                       event(40, "Codex Desktop", "gpt-a", "acct-1", 9_000_000)]
         let report = TokenReport.make(events, tool: .codex, now: now, calendar: calendar) { $0.account.map { $0 == "acct-1" ? "工作" : "个人" } }
-        XCTAssertEqual(report.breakdown(.today).total.total, 2_500_000)
-        XCTAssertEqual(report.breakdown(.week).total.total, 3_500_000)
-        XCTAssertEqual(report.breakdown(.month).total.total, 7_500_000, "older than 30 days is left out")
-        XCTAssertEqual(report.breakdown(.month).sources.map(\.name), ["Codex 命令行", "ChatGPT 应用", "codex exec"])
-        XCTAssertEqual(report.breakdown(.month).models.first?.name, "gpt-a")
-        XCTAssertEqual(report.breakdown(.today).accounts.map(\.name), ["工作", TokenReport.unattributed])
+        let days = report.buckets(.day), weeks = report.buckets(.week), months = report.buckets(.month)
+        XCTAssertEqual(days.count, 7); XCTAssertEqual(weeks.count, 8); XCTAssertEqual(months.count, 6)
+        XCTAssertEqual(days.map(\.breakdown.total.total), [0, 0, 0, 1_000_000, 0, 0, 2_500_000])
+        XCTAssertEqual(days.last?.breakdown.accounts.map(\.name), ["工作", TokenReport.unattributed])
+        // 2026-11-16 is a Monday: this week holds only today; the Friday before is last week.
+        XCTAssertEqual(weeks.suffix(3).map(\.breakdown.total.total), [0, 1_000_000, 2_500_000])
+        XCTAssertEqual(weeks[weeks.count - 4].breakdown.total.total, 4_000_000, "Tuesday 27 October falls in the week of the 26th")
+        XCTAssertEqual(months.suffix(2).map(\.breakdown.total.total), [13_000_000, 3_500_000])
+        XCTAssertEqual(months[months.count - 2].breakdown.sources.map(\.name), ["ChatGPT 应用", "Codex 命令行"])
+        XCTAssertEqual(months.last?.breakdown.models.first?.name, "gpt-a")
+        XCTAssertEqual(TokenReport.label(days[3].start, scale: .day, latest: false, calendar: calendar), "11/13")
+        XCTAssertEqual(TokenReport.title(weeks[6].start, scale: .week, calendar: calendar), "11/9 – 11/15")
     }
 
     func testMillionsAndSourceNames() {

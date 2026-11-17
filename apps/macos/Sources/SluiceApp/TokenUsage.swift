@@ -152,7 +152,7 @@ actor TokenLogScanner {
     private let horizon: TimeInterval
     private var files: [String: FileState] = [:]
 
-    init(roots: [Root], horizon: TimeInterval = 31 * 86400) {
+    init(roots: [Root], horizon: TimeInterval = TokenReport.horizon) {
         self.roots = roots
         self.horizon = horizon
     }
@@ -225,19 +225,15 @@ actor TokenLogScanner {
     }
 }
 
-/// Totals for one tool over today, 7 and 30 days, and where they came from.
+/// Totals for one tool by day (the last 7), week (the last 8, from Monday) and month (the
+/// last 6), and where each one's tokens came from.
 struct TokenReport: Equatable, Sendable {
-    enum Period: Int, CaseIterable, Hashable, Sendable {
-        case today, week, month
-        var title: String {
-            switch self {
-            case .today: "今天"
-            case .week: "近 7 天"
-            case .month: "近 30 天"
-            }
-        }
-        /// Calendar days back from today, today included.
-        var days: Int { [1, 7, 30][rawValue] }
+    enum Scale: Int, CaseIterable, Hashable, Sendable {
+        case day, week, month
+        var title: String { ["按日", "按周", "按月"][rawValue] }
+        /// How many of the latest days, weeks or months are shown.
+        var count: Int { [7, 8, 6][rawValue] }
+        var component: Calendar.Component { [.day, .weekOfYear, .month][rawValue] }
     }
 
     struct Line: Equatable, Sendable, Identifiable {
@@ -253,32 +249,83 @@ struct TokenReport: Equatable, Sendable {
         var accounts: [Line] = []
     }
 
-    var periods: [Period: Breakdown] = [:]
+    /// One day, week or month: when it starts and what was used in it.
+    struct Bucket: Equatable, Sendable, Identifiable {
+        let start: Date
+        var breakdown = Breakdown()
+        var id: Date { start }
+    }
 
-    func breakdown(_ period: Period) -> Breakdown { periods[period] ?? Breakdown() }
+    var series: [Scale: [Bucket]] = [:]
+
+    /// Oldest first; the last one is today, this week or this month.
+    func buckets(_ scale: Scale) -> [Bucket] { series[scale] ?? [] }
+
+    /// Weeks start on Monday.
+    static func calendar(_ base: Calendar) -> Calendar {
+        var calendar = base
+        calendar.firstWeekday = 2
+        return calendar
+    }
 
     /// `account` names the account an event belongs to (nil: it cannot be told).
-    static func make(_ events: [TokenEvent], tool: TokenTool, now: Date = .now, calendar: Calendar = .current,
+    static func make(_ events: [TokenEvent], tool: TokenTool, now: Date = .now, calendar base: Calendar = .current,
                      account: (TokenEvent) -> String?) -> TokenReport {
-        let today = calendar.startOfDay(for: now)
+        let calendar = calendar(base)
         var report = TokenReport()
-        for period in Period.allCases {
-            let since = calendar.date(byAdding: .day, value: -(period.days - 1), to: today) ?? today
-            var breakdown = Breakdown()
-            var sources: [String: TokenCounts] = [:], models: [String: TokenCounts] = [:], accounts: [String: TokenCounts] = [:]
-            for event in events where event.date >= since && event.date <= now.addingTimeInterval(60) {
-                breakdown.total += event.counts
-                sources[sourceName(event.source, tool: tool), default: TokenCounts()] += event.counts
-                models[event.model, default: TokenCounts()] += event.counts
-                accounts[account(event) ?? unattributed, default: TokenCounts()] += event.counts
+        for scale in Scale.allCases {
+            let current = calendar.dateInterval(of: scale.component, for: now)?.start ?? calendar.startOfDay(for: now)
+            let starts = (0..<scale.count).reversed().compactMap { calendar.date(byAdding: scale.component, value: -$0, to: current) }
+            var maps = Array(repeating: (sources: [String: TokenCounts](), models: [String: TokenCounts](), accounts: [String: TokenCounts]()),
+                             count: starts.count)
+            var totals = Array(repeating: TokenCounts(), count: starts.count)
+            for event in events where event.date <= now.addingTimeInterval(60) {
+                guard let index = starts.lastIndex(where: { $0 <= event.date }) else { continue }
+                totals[index] += event.counts
+                maps[index].sources[sourceName(event.source, tool: tool), default: TokenCounts()] += event.counts
+                maps[index].models[event.model, default: TokenCounts()] += event.counts
+                maps[index].accounts[account(event) ?? unattributed, default: TokenCounts()] += event.counts
             }
             let lines = { (map: [String: TokenCounts]) in
                 map.map { Line(name: $0.key, counts: $0.value) }.sorted { ($0.counts.total, $1.name) > ($1.counts.total, $0.name) }
             }
-            breakdown.sources = lines(sources); breakdown.models = lines(models); breakdown.accounts = lines(accounts)
-            report.periods[period] = breakdown
+            report.series[scale] = starts.indices.map { index in
+                Bucket(start: starts[index], breakdown: Breakdown(total: totals[index], sources: lines(maps[index].sources),
+                                                                  models: lines(maps[index].models), accounts: lines(maps[index].accounts)))
+            }
         }
         return report
+    }
+
+    /// How far back the logs are read: the oldest month shown, plus a margin.
+    static let horizon: TimeInterval = 190 * 86400
+
+    /// The short name under a bar: "今天", "11/12"; "本周", "11/3"; "本月", "10 月".
+    static func label(_ start: Date, scale: Scale, latest: Bool, calendar base: Calendar = .current) -> String {
+        let calendar = calendar(base)
+        let parts = calendar.dateComponents([.month, .day], from: start)
+        let month = parts.month ?? 0, day = parts.day ?? 0
+        switch scale {
+        case .day: return latest ? L("今天") : "\(month)/\(day)"
+        case .week: return latest ? L("本周") : "\(month)/\(day)"
+        case .month: return latest ? L("本月") : L("\(month) 月")
+        }
+    }
+
+    /// The full name of a bucket, above its total: "11 月 17 日", "11/10 – 11/16", "2026 年 11 月".
+    static func title(_ start: Date, scale: Scale, calendar base: Calendar = .current) -> String {
+        let calendar = calendar(base)
+        let parts = calendar.dateComponents([.year, .month, .day], from: start)
+        switch scale {
+        case .day:
+            return L("\(parts.month ?? 0) 月 \(parts.day ?? 0) 日")
+        case .week:
+            let last = calendar.date(byAdding: .day, value: 6, to: start) ?? start
+            let end = calendar.dateComponents([.month, .day], from: last)
+            return "\(parts.month ?? 0)/\(parts.day ?? 0) – \(end.month ?? 0)/\(end.day ?? 0)"
+        case .month:
+            return L("\(parts.year ?? 0) 年 \(parts.month ?? 0) 月")
+        }
     }
 
     static let unattributed = "未区分账号"

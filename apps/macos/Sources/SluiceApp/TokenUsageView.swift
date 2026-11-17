@@ -56,43 +56,54 @@ final class TokenUsageStore: ObservableObject {
     }
 }
 
-/// "Token 用量" under a tool's saved accounts: today, 7 and 30 days in M (B, T when large), then where
-/// the selected period's tokens came from, which models and which accounts.
+/// "Token 用量" under a tool's saved accounts: bars for the last 7 days, 8 weeks or 6 months;
+/// the chosen bar's total, then where its tokens came from, which models and which accounts.
 struct TokenUsageSection: View {
     let tool: TokenTool
     let report: TokenReport
     let loading: Bool
-    /// False until the logs have been read once: the tiles show "—", not a zero.
+    /// False until the logs have been read once: the total shows "—", not a zero.
     var loaded = true
-    @State private var period = TokenReport.Period.week
+    @State private var scale = TokenReport.Scale.day
+    /// The chosen bar; nil is the latest (today, this week, this month).
+    @State private var chosen: Date?
 
     private var origin: String {
-        tool == .codex ? L("来自本机 Codex 会话记录（ChatGPT 应用与 codex 命令），普通对话不计入")
-                       : L("来自本机 Claude Code 会话记录（Claude 桌面端与 claude 命令），普通对话不计入")
+        tool == .codex ? L("统计本机 Codex 会话（ChatGPT 应用与 codex 命令），不含普通对话")
+                       : L("统计本机 Claude Code 会话（Claude 桌面端与 claude 命令），不含普通对话")
     }
 
     var body: some View {
+        let buckets = report.buckets(scale)
+        let current = buckets.first { $0.start == chosen } ?? buckets.last
         VStack(alignment: .leading, spacing: DS.gap) {
             HStack(alignment: .firstTextBaseline) {
                 SectionTitle(text: L("Token 用量"))
                 if loading { ProgressView().controlSize(.small).padding(.leading, 4) }
             }
             VStack(alignment: .leading, spacing: 16) {
-                totals
-                let breakdown = report.breakdown(period)
-                if !loaded {
-                    Text(L("正在读取会话记录…")).font(DS.small).foregroundStyle(DS.ink2)
-                } else if breakdown.total.total == 0 {
-                    Text(L(period.title + "没有 Token 记录"))
-                        .font(DS.small).foregroundStyle(DS.ink2)
-                } else {
-                    composition(breakdown.total)
-                    Divider()
-                    HStack(alignment: .top, spacing: 24) {
-                        list(L("按来源"), breakdown.sources, of: breakdown.total.total)
-                        list(L("按模型"), breakdown.models, of: breakdown.total.total)
-                        list(L("按账号"), breakdown.accounts, of: breakdown.total.total)
+                HStack(alignment: .top) {
+                    headline(current)
+                    Spacer(minLength: 12)
+                    GlassSegmented(options: TokenReport.Scale.allCases.map { ($0, $0.title, nil) },
+                                   selection: Binding(get: { scale }, set: { scale = $0; chosen = nil }))
+                        .frame(width: 180)
+                }
+                chart(buckets, current: current)
+                if let breakdown = current?.breakdown, loaded {
+                    if breakdown.total.total == 0 {
+                        Text(L("此期间无用量")).font(DS.small).foregroundStyle(DS.ink2)
+                    } else {
+                        composition(breakdown.total)
+                        Divider()
+                        HStack(alignment: .top, spacing: 24) {
+                            list(L("按来源"), breakdown.sources, of: breakdown.total.total)
+                            list(L("按模型"), breakdown.models, of: breakdown.total.total)
+                            list(L("按账号"), breakdown.accounts, of: breakdown.total.total)
+                        }
                     }
+                } else if !loaded {
+                    Text(L("正在读取会话记录…")).font(DS.small).foregroundStyle(DS.ink2)
                 }
             }
             .card()
@@ -100,32 +111,56 @@ struct TokenUsageSection: View {
         }
     }
 
-    /// The three periods side by side; the selected one is the one broken down below.
-    private var totals: some View {
-        HStack(spacing: 12) {
-            ForEach(TokenReport.Period.allCases, id: \.self) { item in
-                let total = report.breakdown(item).total.total
-                Button { withAnimation(DS.spring) { period = item } } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L(item.title)).font(DS.small).foregroundStyle(item == period ? DS.accent : DS.ink2)
-                        if loaded {
-                            let amount = TokenReport.amount(total)
-                            BigNumber(value: amount.value, unit: amount.unit, width: 130, size: 24)
-                        } else {
-                            Text("—").font(DS.figureMedium).foregroundStyle(DS.ink3)
-                        }
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                    .rowHighlight(selected: item == period, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                }
-                .buttonStyle(PressableStyle())
-                .accessibilityLabel("\(L(item.title)) \(loaded ? TokenReport.tokens(total) : "—")")
-                .help(L("点按查看这段时间的来源、模型和账号"))
+    /// The chosen day, week or month and its total.
+    private func headline(_ bucket: TokenReport.Bucket?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(bucket.map { TokenReport.title($0.start, scale: scale) } ?? " ")
+                .font(DS.small).foregroundStyle(DS.ink2).monospacedDigit()
+            if loaded, let bucket {
+                let amount = TokenReport.amount(bucket.breakdown.total.total)
+                BigNumber(value: amount.value, unit: amount.unit, width: 150, size: 26)
+            } else {
+                Text("—").font(DS.figureMedium).foregroundStyle(DS.ink3)
             }
         }
+    }
+
+    /// One bar per day, week or month, scaled to the largest; the chosen one in full colour.
+    private func chart(_ buckets: [TokenReport.Bucket], current: TokenReport.Bucket?) -> some View {
+        let peak = max(buckets.map(\.breakdown.total.total).max() ?? 0, 1)
+        return HStack(alignment: .bottom, spacing: 10) {
+            ForEach(Array(buckets.enumerated()), id: \.element.id) { index, bucket in
+                let total = bucket.breakdown.total.total
+                let on = bucket.start == current?.start
+                let latest = index == buckets.count - 1
+                Button { withAnimation(DS.spring) { chosen = latest ? nil : bucket.start } } label: {
+                    VStack(spacing: 6) {
+                        // The figure rides on top of its bar.
+                        VStack(spacing: 4) {
+                            Spacer(minLength: 0)
+                            Text(loaded && total > 0 ? TokenReport.tokens(total) : " ")
+                                .font(DS.caption.monospacedDigit()).foregroundStyle(on ? DS.ink : DS.ink3)
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(DS.series[0].opacity(on ? 1 : 0.45))
+                                .frame(width: 30, height: loaded && total > 0 ? max(3, 92 * CGFloat(total) / CGFloat(peak)) : 2)
+                        }
+                        .frame(height: 112)
+                        Text(TokenReport.label(bucket.start, scale: scale, latest: latest))
+                            .font(on ? DS.captionStrong : DS.caption).foregroundStyle(on ? DS.accent : DS.ink2)
+                            .lineLimit(1).monospacedDigit()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableStyle())
+                .accessibilityLabel("\(TokenReport.title(bucket.start, scale: scale)) \(loaded ? TokenReport.tokens(total) : "—")")
+                .help(L("查看此期间的来源、模型和账号"))
+            }
+        }
+        // The same height before the logs are read and with no bars, so the page never jumps.
+        .frame(height: 140, alignment: .bottom)
+        .animation(DS.spring, value: scale)
     }
 
     private func composition(_ counts: TokenCounts) -> some View {
@@ -137,7 +172,7 @@ struct TokenUsageSection: View {
             Spacer(minLength: 0)
         }
         .font(DS.small)
-        .help(L("输入不含缓存；输出包含推理和思考"))
+        .help(L("输入不含缓存；输出含推理"))
     }
 
     private func part(_ title: String, _ tokens: Int) -> some View {

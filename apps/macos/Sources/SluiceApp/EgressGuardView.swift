@@ -171,17 +171,17 @@ struct EgressGuardView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("保护选项").font(DS.heading)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10, alignment: .top), GridItem(.flexible(), alignment: .top)], spacing: 10) {
-                tile("严格模式", icon: "shield.lefthalf.filled", detail: "Sluice 未运行或被绕过时仍拦截（需增强模式）",
+                tile("严格模式", icon: "shield.lefthalf.filled", detail: "Sluice 未运行或被绕过时仍拦截，需增强模式",
                      isOn: settings.strict, enabled: true) { s, on in s.strict = on }
-                tile("断网保护", icon: "wifi.slash", detail: "Sluice 停止或崩溃时阻断直连；节点不可用时请求直接失败，不改走直连",
+                tile("断网保护", icon: "wifi.slash", detail: "Sluice 退出或节点不可用时阻断流量，不回落直连",
                      isOn: settings.killSwitch, enabled: settings.strict, trailing: AnyView(killSwitchBadge(settings))) { s, on in s.killSwitch = on }
-                tile("拦截应用自带的加密 DNS", icon: "lock.doc", detail: "强制使用系统 DNS，确保域名可识别",
+                tile("拦截应用内加密 DNS", icon: "lock.doc", detail: "强制走系统 DNS，确保按域名识别",
                      isOn: settings.blockEncryptedDNS, enabled: settings.strict) { s, on in s.blockEncryptedDNS = on }
-                tile("DNS 本地回答", icon: "text.bubble", detail: "受守护域名在本地解析，不经上游 DNS",
+                tile("DNS 本地回答", icon: "text.bubble", detail: "受守护域名本地解析，不发往上游",
                      isOn: settings.localDNS, enabled: true) { s, on in s.localDNS = on }
-                tile("阻止 IPv6 绕行", icon: "arrow.triangle.branch", detail: "IPv6 始终引入隧道，之后才出现的 IPv6 也不会直连（下次开启增强模式时生效）",
+                tile("阻止 IPv6 绕行", icon: "arrow.triangle.branch", detail: "IPv6 流量一律进隧道，下次开启增强模式生效",
                      isOn: settings.blockIPv6Bypass, enabled: true, trailing: enhancedOnlyBadge(settings.blockIPv6Bypass)) { s, on in s.blockIPv6Bypass = on }
-                tile("防 WebRTC 泄漏", icon: "video.slash", detail: "浏览器探测公网 IP 的 STUN/TURN 请求只走代理，网页拿不到真实 IP",
+                tile("防 WebRTC 泄漏", icon: "video.slash", detail: "STUN/TURN 请求只走代理，网页无法获取真实 IP",
                      isOn: settings.blockWebRTCLeak, enabled: true, trailing: enhancedOnlyBadge(settings.blockWebRTCLeak)) { s, on in s.blockWebRTCLeak = on }
                 shareTile
                 monitorTile
@@ -207,10 +207,10 @@ struct EgressGuardView: View {
                     }
                 }
                 Text(monitor.map { m in
-                    L("每 4 秒复核 Sluice 转发的 \(m.carried ?? 0) 条连接，已断开 \(m.violationTotal ?? 0) 条不合规的")
-                        + "；" + (others.isEmpty ? L("本机没有其他绕过 Sluice 的程序") : L("另有 \(others.count) 个无关程序未经过 Sluice"))
-                        + (!m.seesOthers ? L("（看不到其他程序，全机监测未生效）") : m.seesAll ? "" : L("（仅当前用户的程序）"))
-                } ?? L("复核每条连接是否按守护规则走，并检查本机所有连接有没有绕过 Sluice"))
+                    L("每 4 秒复核 \(m.carried ?? 0) 条连接，断开 \(m.violationTotal ?? 0) 条")
+                        + "；" + (others.isEmpty ? L("无程序绕过 Sluice") : L("\(others.count) 个无关程序未经 Sluice"))
+                        + (!m.seesOthers ? L("（无法查看其他程序，监测未生效）") : m.seesAll ? "" : L("（仅当前用户的程序）"))
+                } ?? L("复核连接是否合规，并检查本机有无程序绕过 Sluice"))
                     .font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 6)
@@ -226,8 +226,8 @@ struct EgressGuardView: View {
         HStack(alignment: .top, spacing: 12) {
             IconTile(symbol: "arrow.triangle.2.circlepath", on: shareFindings, size: 28)
             VStack(alignment: .leading, spacing: 3) {
-                Text("共享守护发现").font(DS.label).foregroundStyle(DS.ink).lineLimit(1)
-                Text("匿名提交新发现的应用与地址，各设备同步清单")
+                Text("共享发现").font(DS.label).foregroundStyle(DS.ink).lineLimit(1)
+                Text("匿名上报新发现的应用与地址，同步到所有设备")
                     .font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 6)
