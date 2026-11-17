@@ -31,14 +31,15 @@
 //!   POST /v1/profile?path=<file>            validate and switch to another config file
 //!   GET  /v1/guard                          egress guards and the checked exit of each node
 //!   POST /v1/guard/check?name=<guard>       check the exits of a guard's nodes now (all guards without name)
-//!   POST /v1/guard/exits?policy=<name>      the exit IP of every node a group (or one node) leads to
+//!   POST /v1/guard/exits?policy=<name>[&guard=<name>]  the exits of every node a group (or one node) leads to: `ip` as the
+//!                                           guard's probe sees it (the node picks the family), `v4` and `v6` each family alone
 //!   POST /v1/guard/suspects/dismiss?key=<k> stop guarding a suspected app as the service's (`suspects` in `/v1/guard`)
 //!   POST /v1/guard/flows                    the app's view of this Mac's sockets, swept like the core's own when the
 //!                                           core cannot see other programs (inside the system extension)
 //!
 //! `/v1/guard` is `{"strict","recheck","real":[this machine's public addresses],"guards":[{name,
-//! mode,apps,domains,policy,expect,probe,udp,blocked,recent:[{time_ms,target,node,ips,reason,process,
-//! process_path,pid,network,request_id}],nodes:[{node,state,allowed,ips,checked_ms,error}]}],suspects:[{key,guard,app,
+//! mode,exit_family,apps,domains,policy,expect,probe,udp,blocked,recent:[{time_ms,target,node,ips,reason,process,
+//! process_path,pid,network,request_id}],nodes:[{node,state,allowed,dual_stack,ips,checked_ms,error}]}],suspects:[{key,guard,app,
 //! process,path,bundle,team,script,since_ms}]}`; a suspect is a program that reached a guard's domains without
 //! being one of its apps, guarded as that service's until confirmed or dismissed;
 //! `monitor:{audited,carried,violation_total,violations:[{guard,kind,why,target,process,path,outbound,time_ms}],sweeps,sees_all,leaks:[{guard,process,path,pid,remote,network,first_ms,last_ms,count}],others:[…]}` is the
@@ -421,14 +422,19 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
             Some(policy) => {
                 let nodes: Vec<String> = router.guard_policy_nodes(&policy).into_iter()
                     .filter(|n| !matches!(n.as_str(), "DIRECT" | "REJECT") && router.is_proxy(n)).collect();
+                // What the guard's own check would see (its probe), and each family alone.
+                let probe = query_param(query, "guard").and_then(|g| router.guard().config.defs.iter().find(|d| d.name == g).map(|d| d.probe.clone()))
+                    .unwrap_or_else(|| crate::guard::DUAL_STACK_PROBE.to_string());
                 let mut items = Vec::new();
                 for batch in nodes.chunks(4) {
-                    let results = futures_util::future::join_all(batch.iter().map(|n| router.guard().measure(&router, n))).await;
-                    for (node, result) in batch.iter().zip(results) {
-                        items.push(match result {
-                            Ok(ip) => format!("{{\"node\":{},\"ip\":{},\"error\":null}}", json_str(node), json_str(&ip.to_string())),
-                            Err(e) => format!("{{\"node\":{},\"ip\":null,\"error\":{}}}", json_str(node), json_str(&format!("{e:#}"))),
-                        });
+                    let results = futures_util::future::join_all(batch.iter().map(|n| router.guard().measure_families(&router, n, &probe))).await;
+                    for (node, m) in batch.iter().zip(results) {
+                        let pair = |r: &Result<std::net::IpAddr, String>| match r {
+                            Ok(ip) => (json_str(&ip.to_string()), "null".to_string()),
+                            Err(e) => ("null".to_string(), json_str(e)),
+                        };
+                        let ((ip, error), (v4, v4_error), (v6, v6_error)) = (pair(&m.actual), pair(&m.v4), pair(&m.v6));
+                        items.push(format!("{{\"node\":{},\"ip\":{ip},\"error\":{error},\"v4\":{v4},\"v4_error\":{v4_error},\"v6\":{v6},\"v6_error\":{v6_error}}}", json_str(node)));
                     }
                 }
                 ("200 OK", format!("{{\"exits\":[{}]}}", items.join(",")))

@@ -75,6 +75,34 @@ final class EgressGuardTests: XCTestCase {
         XCTAssertTrue(read.strict, "the other switches keep their values")
     }
 
+    func testTheExitFamilyRoundTripsAndIsLeftOutWhenNoAllowedExitIsInIt() {
+        let text = "[Egress Guard]\nchatgpt = domains=\"chatgpt.com\", expect-ip=\"203.0.113.7/32\", exit-family=ipv4\n"
+        var settings = EgressGuardSettings(text)
+        XCTAssertEqual(settings.entries[0].exitFamily, "ipv4")
+        XCTAssertEqual(settings.entries[0].allowedFamily, "ipv4")
+        XCTAssertTrue(settings.entries[0].line.hasSuffix("exit-family=ipv4"))
+        settings.entries[0].expect = ["2001:db8::9/128"]
+        XCTAssertFalse(settings.entries[0].line.contains("exit-family"), "the core refuses a family no allowed exit is in")
+        settings.entries[0].exitFamily = nil
+        XCTAssertNil(EgressGuardSettings(settings.applied(to: text)).entries[0].exitFamily)
+    }
+
+    func testADualStackNodeSaysWhichFamilyItUsedAndOffersBothWaysOut() throws {
+        let json = #"{"strict":true,"recheck":60,"real":[],"guards":[{"name":"chatgpt","mode":"route","exit_family":"any","policy":"","expect":["203.0.115.102/32"],"blocked":3,"nodes":[{"node":"US-01","state":"mismatch","allowed":false,"dual_stack":true,"ips":["2400:cb00:30::892"],"checked_ms":1,"error":null}]}]}"#
+        let status = try JSONDecoder().decode(GuardStatus.self, from: Data(json.utf8))
+        let node = try XCTUnwrap(status.guards.first?.nodes.first)
+        XCTAssertEqual(status.guards.first?.exitFamily, "any")
+        let dual = try XCTUnwrap(node.dualStackExit)
+        XCTAssertEqual(node.stateText, "节点用 IPv6 访问服务")
+        XCTAssertEqual(dual.wanted, "ipv4")
+        XCTAssertEqual(dual.forceLabel, "强制走 IPv4")
+        XCTAssertEqual(dual.allowLabel, "允许这个 IPv6")
+        XCTAssertEqual(dual.other, "2400:cb00:30::892/128")
+        XCTAssertNil(DualStackExit(ips: ["203.0.115.102", "2400:cb00:30::892"]).allowLabel, "switching: only forcing a family settles it")
+        XCTAssertEqual(ConnectionNote.guardText("US-01 leaves over both IPv4 and IPv6 (2400:cb00:30::892); allowed: 203.0.115.102/32"),
+                       "出口守护拦截：US-01 的服务器同时有 IPv4 和 IPv6，访问服务时用了 2400:cb00:30::892，允许的出口是 203.0.115.102/32")
+    }
+
     func testValidatesAddressesAndRanges() {
         for good in ["203.0.113.7", "203.0.113.0/24", "2001:db8::1", "2001:db8::/48"] {
             XCTAssertTrue(EgressGuardSettings.isAddressOrRange(good), good)

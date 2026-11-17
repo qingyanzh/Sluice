@@ -22,6 +22,9 @@ use crate::util::{connect_tcp, BoxStream, Host, Target};
 
 tokio::task_local! {
     static PREVIEW_ROUTE: bool;
+    /// Set while a node is asked to leave over IPv6 (`exit-family=ipv6`, exit checks): the
+    /// node's IPv6 is allowed then even when this profile keeps the Mac itself off IPv6.
+    pub(crate) static REMOTE_V6: bool;
 }
 
 /// Previewing routes and choosing probe targets must not consume connection choices.
@@ -849,7 +852,9 @@ impl Router {
             None => format!("the exit of {node} is not checked yet"),
             Some(e) => {
                 let ips = e.ips.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+                let def = &self.guard.config.defs[index];
                 match e.state {
+                    _ if crate::guard::dual_stack(def, &e) => format!("{node} leaves over both IPv4 and IPv6 ({ips}); allowed: {ranges}"),
                     crate::guard::State::Mismatch => format!("exit {ips} of {node} is outside {ranges}"),
                     crate::guard::State::Unstable => format!("{node} rotates its exit ({ips})"),
                     crate::guard::State::Leak => format!("{node} exits from this machine's own address"),
@@ -1258,13 +1263,14 @@ impl Router {
             if candidates.is_empty() { candidates.push("REJECT".into()); }
         }
         let smart = d.path.iter().any(|name| self.group(name).is_some_and(|g| matches!(g.kind, GroupKind::Smart { .. })));
+        let family = d.guard.map_or(crate::guard::ExitFamily::Any, |i| self.guard.config.defs[i].family);
         let mut stream = None;
         let mut last_error = None;
         for (index, candidate) in candidates.into_iter().take(3).enumerate() {
             if index > 0 { d.notes.push(crate::conns::Note::new("retry").node(&candidate)); }
             let opening = std::time::Instant::now();
             let attempt = async {
-                tokio::time::timeout(if smart { PROBE_TIMEOUT } else { OPEN_TIMEOUT }, self.open(&candidate, target)).await
+                tokio::time::timeout(if smart { PROBE_TIMEOUT } else { OPEN_TIMEOUT }, self.open_as(&candidate, target, family)).await
             }.await;
             let took = opening.elapsed().as_millis() as u64;
             match attempt {
@@ -1434,19 +1440,44 @@ impl Router {
     }
 
     fn open<'a>(&'a self, outbound: &'a str, target: &'a Target) -> Pin<Box<dyn Future<Output = Result<Option<BoxStream>>> + Send + 'a>> {
+        self.open_as(outbound, target, crate::guard::ExitFamily::Any)
+    }
+
+    /// [`open`], for a guard whose exit must use `family` (`exit-family=`): the name is
+    /// resolved through the node for that family and the node is handed the address, so it
+    /// cannot pick the other family itself. An address of the other family is refused.
+    fn open_as<'a>(&'a self, outbound: &'a str, target: &'a Target, family: crate::guard::ExitFamily) -> Pin<Box<dyn Future<Output = Result<Option<BoxStream>>> + Send + 'a>> {
         Box::pin(async move {
+            use crate::guard::ExitFamily;
+            let proxied = !matches!(self.outbounds.get(outbound), Some(Outbound::Reject | Outbound::Direct) | None);
             // A node that tunnels addresses (WireGuard, MASQUE) needs the name resolved first.
             // A guarded name is resolved through that same node, never by this machine's DNS.
             let resolved;
             let target = match &target.host {
+                Host::Domain(name) if proxied && family != ExitFamily::Any => {
+                    let ip = crate::guard::resolve_through(self, outbound, name, family).await
+                        .with_context(|| format!("resolving guarded {name} through {outbound} for an {} exit", family.name()))?;
+                    resolved = Target { host: Host::Ip(ip), port: target.port };
+                    &resolved
+                }
                 Host::Domain(name) if !self.guard.is_empty() && self.guard.domain_guard(name).is_some() && self.resolves_locally(outbound) => {
-                    let ip = crate::guard::resolve_through(self, outbound, name).await
+                    let ip = crate::guard::resolve_through(self, outbound, name, ExitFamily::Any).await
                         .with_context(|| format!("resolving guarded {name} through {outbound}"))?;
                     resolved = Target { host: Host::Ip(ip), port: target.port };
                     &resolved
                 }
+                Host::Ip(ip) if proxied && !family.admits(ip) => bail!("the guard's exit is {} only; {ip} is not", family.name()),
                 _ => target,
             };
+            if family == ExitFamily::V6 {
+                return REMOTE_V6.scope(true, self.open_measured(outbound, target)).await;
+            }
+            self.open_measured(outbound, target).await
+        })
+    }
+
+    fn open_measured<'a>(&'a self, outbound: &'a str, target: &'a Target) -> Pin<Box<dyn Future<Output = Result<Option<BoxStream>>> + Send + 'a>> {
+        Box::pin(async move {
             let start = Instant::now();
             let result = self.open_raw(outbound, target).await;
             if !self.smart_node(outbound) { return result; }
@@ -1460,7 +1491,10 @@ impl Router {
 
     fn open_raw<'a>(&'a self, outbound: &'a str, target: &'a Target) -> Pin<Box<dyn Future<Output = Result<Option<BoxStream>>> + Send + 'a>> {
         Box::pin(async move {
-        if !self.ipv6 && matches!(target.host, Host::Ip(IpAddr::V6(_))) { bail!("IPv6 is disabled in the current profile"); }
+        // `[General] ipv6 = false` keeps this Mac off IPv6. A node's own IPv6 exit, asked for by
+        // a guard's `exit-family=ipv6` or by an exit check, is the node's business: allowed.
+        let remote_v6 = REMOTE_V6.try_with(|v| *v).unwrap_or(false) && !matches!(self.outbounds.get(outbound), Some(Outbound::Direct | Outbound::BoundDirect(_)));
+        if !self.ipv6 && !remote_v6 && matches!(target.host, Host::Ip(IpAddr::V6(_))) { bail!("IPv6 is disabled in the current profile"); }
         let stream: BoxStream = match &self.outbounds[outbound] {
             Outbound::Reject => return Ok(None),
             Outbound::Relay => self.open_relay(outbound, target).await?,
@@ -2209,6 +2243,28 @@ mod guard_tests {
         router.set_mode(Mode::Global);
         assert!(again.is_closed());
         crate::live::unregister(other.id); crate::live::unregister(guarded_conn.id); crate::live::unregister(again.id);
+    }
+
+    #[tokio::test]
+    async fn a_dual_stack_node_is_told_apart_and_an_exit_family_checks_it_over_that_family() {
+        // The node's server has both: it picks IPv6 when handed a name, IPv4 when told to.
+        let dual: crate::guard::ProbeFn = Arc::new(|node, url| {
+            let ip: IpAddr = if node == "DIRECT" { "192.0.2.50" } else if url.ends_with("#ipv4") { "198.51.100.1" } else { "2001:db8::9" }.parse().unwrap();
+            Box::pin(async move { Ok(ip) })
+        });
+        let mut any = Router::new(&Config::parse(CONFIG).unwrap()).unwrap();
+        any.set_guard_probe(dual.clone());
+        any.guard().verify(&any, 0, "Good").await;
+        assert!(!any.guard().allows(0, "Good"), "the node leaves over IPv6, outside the allowed IPv4");
+        let exit = any.guard().exit(0, "Good").unwrap();
+        assert!(crate::guard::dual_stack(&any.guard().config.defs[0], &exit), "told apart from a wrong node");
+        assert!(any.guard_reason(0, "Good").contains("both IPv4 and IPv6"));
+        let v4 = CONFIG.replace("expect-ip=\"198.51.100.0/28\"", "expect-ip=\"198.51.100.0/28\", exit-family=ipv4");
+        let mut family = Router::new(&Config::parse(&v4).unwrap()).unwrap();
+        family.set_guard_probe(dual);
+        family.guard().verify(&family, 0, "Good").await;
+        assert!(family.guard().allows(0, "Good"), "checked over IPv4, the way its connections go");
+        assert!(family.guard().status_json(&|_| vec!["Good".into()]).contains("\"exit_family\":\"ipv4\""));
     }
 
     #[test]

@@ -82,6 +82,11 @@ pub(crate) async fn fetch_via(router: &Router, policy: &str, host: &str, port: u
 
 /// Like [`fetch_via`], connecting to `connect` while naming `host` in TLS and HTTP.
 pub(crate) async fn fetch_at(router: &Router, policy: &str, connect: &Target, host: &str, path: &str) -> Result<bytes::Bytes> {
+    fetch_accepting(router, policy, connect, host, path, "application/json").await
+}
+
+/// Like [`fetch_at`], asking for `accept` (Cloudflare's DNS answers JSON only to `application/dns-json`).
+pub(crate) async fn fetch_accepting(router: &Router, policy: &str, connect: &Target, host: &str, path: &str, accept: &str) -> Result<bytes::Bytes> {
     let wire = router.connect(policy, connect).await?.ok_or_else(|| anyhow!("IP lookup was rejected"))?;
     let (tls, name) = crate::trojan::tls_client(host, None, false)?;
     let wire = tls.connect(name, wire).await?;
@@ -90,7 +95,7 @@ pub(crate) async fn fetch_at(router: &Router, policy: &str, connect: &Target, ho
     impl Drop for Connection { fn drop(&mut self) { self.0.abort(); } }
     let _connection = Connection(tokio::spawn(async move { let _ = connection.await; }));
     let request = hyper::Request::builder().uri(path)
-        .header("Host", host).header("Accept", "application/json").header("Connection", "close")
+        .header("Host", host).header("Accept", accept).header("Connection", "close")
         .body(Empty::<bytes::Bytes>::new())?;
     let response = sender.send_request(request).await?;
     if response.status() != 200 { bail!("IP lookup HTTP {}", response.status()); }

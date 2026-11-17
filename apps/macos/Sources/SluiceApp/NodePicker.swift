@@ -142,15 +142,27 @@ struct ExitFinder: View {
     let domain: String?
     /// Exits already allowed.
     let allowed: [String]
+    /// The guard whose check to measure with (its probe), when it is saved already.
+    var guardName: String? = nil
+    /// The guard's `exit-family`: which of a node's addresses is picked first.
+    var family: String? = nil
     let done: ([String]) -> Void
 
     private struct Result: Identifiable {
         let node: String
+        /// As the guard's check sees it, the node picking the family.
         var ip: String?
         var error: String?
+        var v4: String?
+        var v6: String?
         var running = true
         var id: String { node }
-        var range: String? { ip.map { $0.contains(":") ? "\($0)/128" : "\($0)/32" } }
+        static func range(_ ip: String) -> String { ip.contains(":") ? "\(ip)/128" : "\(ip)/32" }
+        /// The address to pick first: the guard's family, else what the check sees.
+        func preferred(_ family: String?) -> String? {
+            switch family { case "ipv4": v4 ?? ip; case "ipv6": v6 ?? ip; default: ip ?? v4 }
+        }
+        var reached: Bool { ip != nil || v4 != nil || v6 != nil }
     }
 
     @State private var selected: Set<String> = []
@@ -204,18 +216,13 @@ struct ExitFinder: View {
         }
     }
 
+    /// One node: what the guard's check sees, then each family on its own line to pick.
     private func resultRow(_ result: Result) -> some View {
-        let known = result.range.map(allowed.contains) ?? false
-        let on = result.range.map(chosen.contains) ?? false
-        let choosable = !result.running && result.range != nil && !known
-        return Button {
-            guard choosable, let range = result.range else { return }
-            if on { chosen.remove(range) } else { chosen.insert(range) }
-        } label: {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 12) {
                 Group {
                     if result.running { ProgressView().controlSize(.small) }
-                    else if result.ip == nil { Image(systemName: "exclamationmark.circle").foregroundStyle(DS.fail) }
+                    else if !result.reached { Image(systemName: "exclamationmark.circle").foregroundStyle(DS.fail) }
                     else { Image(systemName: "circle.hexagongrid").foregroundStyle(DS.ink2) }
                 }
                 .font(.system(size: 13, weight: .medium)).frame(width: 28)
@@ -224,20 +231,51 @@ struct ExitFinder: View {
                     if result.running {
                         Text("检测中").font(DS.caption).foregroundStyle(DS.ink3)
                     } else if let ip = result.ip {
-                        Text(verbatim: ip).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled)
-                    } else {
+                        HStack(spacing: 6) {
+                            Text("实际出口").font(DS.caption).foregroundStyle(DS.ink3)
+                            Text(verbatim: ip).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
+                            Text(verbatim: ip.contains(":") ? "IPv6" : "IPv4").font(DS.caption).foregroundStyle(DS.ink3)
+                        }
+                        .help(L("访问服务时节点实际使用的地址，守护检测看到的就是它"))
+                    } else if !result.reached {
                         Text(verbatim: result.error ?? L("未取得出口")).font(DS.caption).foregroundStyle(DS.fail).lineLimit(1).help(result.error ?? "")
                     }
                 }
                 Spacer(minLength: 8)
-                if known {
-                    Text("已在列表").font(DS.caption).foregroundStyle(DS.ink3)
-                } else if choosable {
-                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 16)).foregroundStyle(on ? DS.accent : DS.ink3.opacity(0.7))
+                if result.v4 != nil && result.v6 != nil {
+                    Text("双栈").font(DS.caption).foregroundStyle(DS.warn)
+                        .help(L("这台节点服务器同时有 IPv4 和 IPv6 出口，访问服务时可能用其中任意一个"))
                 }
             }
-            .padding(.horizontal, 12).frame(minHeight: 46)
+            .padding(.horizontal, 12).frame(minHeight: 40)
+            if !result.running {
+                ForEach([("IPv4", result.v4), ("IPv6", result.v6)], id: \.0) { label, ip in
+                    if let ip { familyLine(label, ip: ip) }
+                }
+            }
+        }
+        .padding(.bottom, 4)
+    }
+
+    private func familyLine(_ label: String, ip: String) -> some View {
+        let range = Result.range(ip)
+        let known = allowed.contains(range), on = chosen.contains(range)
+        return Button {
+            guard !known else { return }
+            if on { chosen.remove(range) } else { chosen.insert(range) }
+        } label: {
+            HStack(spacing: 8) {
+                Text(verbatim: label).font(DS.caption).foregroundStyle(DS.ink3).frame(width: 34, alignment: .leading)
+                Text(verbatim: ip).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 8)
+                if known {
+                    Text("已在列表").font(DS.caption).foregroundStyle(DS.ink3)
+                } else {
+                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 15)).foregroundStyle(on ? DS.accent : DS.ink3.opacity(0.7))
+                }
+            }
+            .padding(.leading, 52).padding(.trailing, 12).frame(minHeight: 26)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -256,7 +294,7 @@ struct ExitFinder: View {
                     .disabled(selected.isEmpty || core.state != .running)
                     .help(core.state == .running ? "" : L("Sluice 运行时可用"))
             case .measuring, .results:
-                let ok = results.filter { $0.ip != nil }.count, failed = results.filter { !$0.running && $0.ip == nil }.count
+                let ok = results.filter(\.reached).count, failed = results.filter { !$0.running && !$0.reached }.count
                 Text(L("\(ok) 个成功") + (failed > 0 ? " · " + L("\(failed) 个失败") : "")).font(DS.caption).foregroundStyle(DS.ink3)
                 Spacer()
                 Button("重新选择") { phase = .choosing }.glassButton().disabled(phase == .measuring)
@@ -274,21 +312,21 @@ struct ExitFinder: View {
         phase = .measuring
         // A few nodes at a time; each answer shows as it comes.
         var queue = nodes[...]
-        await withTaskGroup(of: (String, String?, String?).self) { group in
+        let guardName = guardName
+        await withTaskGroup(of: (String, NodeExit?, String?).self) { group in
             func next() {
                 guard let node = queue.popFirst() else { return }
                 group.addTask {
-                    do {
-                        let exit = try await api.measureExits(policy: node).first
-                        return (node, exit?.ip, exit?.error)
-                    } catch { return (node, nil, error.localizedDescription) }
+                    do { return (node, try await api.measureExits(policy: node, guard: guardName).first, nil) }
+                    catch { return (node, nil, error.localizedDescription) }
                 }
             }
             for _ in 0..<4 { next() }
-            for await (node, ip, error) in group {
+            for await (node, exit, error) in group {
                 if let index = results.firstIndex(where: { $0.node == node }) {
-                    results[index].ip = ip; results[index].error = error; results[index].running = false
-                    if let range = results[index].range, !allowed.contains(range) { chosen.insert(range) }
+                    results[index].ip = exit?.ip; results[index].v4 = exit?.v4; results[index].v6 = exit?.v6
+                    results[index].error = exit?.error ?? error; results[index].running = false
+                    if let ip = results[index].preferred(family), !allowed.contains(Result.range(ip)) { chosen.insert(Result.range(ip)) }
                 }
                 next()
             }
