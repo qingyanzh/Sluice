@@ -208,17 +208,21 @@ func latencyStyle(_ latency: Int?) -> (String, Color) {
 struct LatencyBadge: View {
     let latency: Int?
     var testing = false
+    /// Sized to its text and empty until tested, for chips that hug their content.
+    var compact = false
     var body: some View {
         let (text, color) = latencyStyle(latency)
         let untested = latency == nil
         HStack(spacing: 5) {
             if !untested { Circle().fill(color).frame(width: 5, height: 5) }
-            Text(untested ? "—" : text).font(DS.caption.monospacedDigit())
-                .foregroundStyle(untested ? DS.ink3.opacity(0.7) : color)
-                .contentTransition(.numericText())
+            if !(compact && untested) {
+                Text(untested ? "—" : text).font(DS.caption.monospacedDigit())
+                    .foregroundStyle(untested ? DS.ink3.opacity(0.7) : color)
+                    .contentTransition(.numericText())
+            }
         }
         .animation(.smooth(duration: 0.4), value: text)
-        .frame(width: 64, alignment: .trailing)
+        .frame(width: compact ? nil : 64, alignment: .trailing)
         .opacity(testing ? 0.5 : 1)
         .accessibilityLabel(testing ? "\(text)，正在重新测试" : text)
     }
@@ -423,12 +427,13 @@ struct GlassSegmented<T: Hashable>: View {
     let options: [(T, String, String?)]
     @Binding var selection: T
     @Environment(\.onCard) private var onCard
-    @Namespace private var ns
     var body: some View {
+        let index = options.firstIndex { $0.0 == selection } ?? 0
+        let thumbShape = RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous)
         HStack(spacing: 2) {
             ForEach(options, id: \.0) { value, title, icon in
                 let on = value == selection
-                Button { withAnimation(DS.spring) { selection = value } } label: {
+                Button { withAnimation(DS.slide) { selection = value } } label: {
                     HStack(spacing: 5) {
                         if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
                         Text(title)
@@ -436,18 +441,24 @@ struct GlassSegmented<T: Hashable>: View {
                     .font((on ? DS.smallStrong : DS.small))
                     .foregroundStyle(on ? DS.accent : DS.ink)
                     .frame(maxWidth: .infinity).frame(height: DS.controlHeight - 4)
-                    .background {
-                        if on {
-                            // The selection lifts out of the track: white with a soft shadow.
-                            Color.clear.wellSurface(DS.selectionFill(onCard: onCard), in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
-                                .shadow(color: .black.opacity(0.10), radius: 2, y: 0.5)
-                                .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous), clear: true)
-                                .matchedGeometryEffect(id: "thumb", in: ns)
-                        }
-                    }
-                    .contentShape(RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
+                    .contentShape(thumbShape)
                 }
                 .buttonStyle(PressableStyle())
+            }
+        }
+        // One thumb under every segment, moved by its offset: it slides the same way in both
+        // directions, at the same pace, whichever segment is picked (or set from outside).
+        .background(alignment: .leading) {
+            GeometryReader { geo in
+                let count = CGFloat(max(options.count, 1))
+                let width = (geo.size.width - 2 * (count - 1)) / count
+                // The selection lifts out of the track: white with a soft shadow.
+                Color.clear.wellSurface(DS.selectionFill(onCard: onCard), in: thumbShape)
+                    .shadow(color: .black.opacity(0.10), radius: 2, y: 0.5)
+                    .glassSurface(thumbShape, clear: true)
+                    .frame(width: width, height: geo.size.height)
+                    .offset(x: CGFloat(index) * (width + 2))
+                    .animation(DS.slide, value: index)
             }
         }
         .padding(2)
@@ -528,9 +539,9 @@ extension View {
         buttonStyle(.plain).font(DS.caption).foregroundStyle(faint ? DS.ink3 : DS.accent)
     }
 
-    /// A row's icon-only pull-down (the "…" menu): the round glass icon button (`RoundIconStyle`).
+    /// A row's icon-only pull-down (the "…" menu): a bare symbol with glass on hover (`MoreIconStyle`).
     func roundMenu() -> some View {
-        menuStyle(.button).buttonStyle(RoundIconStyle()).menuIndicator(.hidden).fixedSize()
+        menuStyle(.button).buttonStyle(MoreIconStyle()).menuIndicator(.hidden).fixedSize()
     }
 
     /// An accent-tinted action that is not the main one (`TintedCapsuleStyle`).

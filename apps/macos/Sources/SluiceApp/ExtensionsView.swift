@@ -88,14 +88,17 @@ struct ExtensionsView: View {
 
     /// Kept separate from the native scroll container for deterministic visual previews.
     var content: some View {
-        Group {
+        // The pages sit side by side as the switch reads, ChatGPT left of Claude, and slide
+        // with its thumb (`DS.slide`), the same way in both directions.
+        ZStack(alignment: .topLeading) {
             if page == .claude {
-                ClaudeAccountsView()
+                ClaudeAccountsView().transition(.move(edge: .trailing).combined(with: .opacity))
             } else {
-                codexContent
+                codexContent.transition(.move(edge: .leading).combined(with: .opacity))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
         .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
         .pageScrollContent()
     }

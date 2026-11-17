@@ -1021,6 +1021,30 @@ impl Router {
         if closed > 0 { info!("egress guard: {why}; closed {closed} guarded connection(s) to reconnect and be checked again"); }
     }
 
+    /// After a reload from `old`: closes the guarded connections whose path could differ now,
+    /// so they reconnect and are checked again. A connection whose guard was removed (or whose
+    /// program left the guard) keeps going on the path it has: it was held to a stricter path
+    /// than it needs now, and cutting it would drop the conversation the user is in.
+    pub fn reroute_after_reload(&self, old: &Router) {
+        if self.guard.is_empty() { return; }
+        let others_same = self.rules.iter().map(ToString::to_string).eq(old.rules.iter().map(ToString::to_string))
+            && format!("{:?}", self.groups) == format!("{:?}", old.groups)
+            && self.proxy_defs.iter().map(|(n, d)| format!("{n}={}", d.to_line("identity"))).eq(old.proxy_defs.iter().map(|(n, d)| format!("{n}={}", d.to_line("identity"))))
+            && self.selected.read().unwrap().clone() == old.selected.read().unwrap().clone();
+        let def = |r: &Router, name: &str| r.guard.config.defs.iter().find(|d| d.name == name).cloned();
+        let mut closed = 0;
+        for c in crate::live::active() {
+            let Ok(target) = Target::parse_authority(&c.meta.target, 443) else { continue };
+            let Some(now) = self.guard.matches_process(&target, c.meta.client.path.as_deref(), c.meta.client.pid) else { continue };
+            let name = &self.guard.config.defs[now].name;
+            let keep = c.meta.guard.as_deref() == Some(name.as_str())
+                && def(old, name) == def(self, name)
+                && others_same;
+            if !keep && crate::live::close(c.id) { closed += 1; }
+        }
+        if closed > 0 { info!("egress guard: the guards or routing changed; closed {closed} guarded connection(s) to reconnect and be checked again"); }
+    }
+
     pub fn ipv6_enabled(&self) -> bool { self.ipv6 }
 
     /// The `[Egress Guard]` switches, with or without any guard defined.
@@ -2185,6 +2209,32 @@ mod guard_tests {
         router.set_mode(Mode::Global);
         assert!(again.is_closed());
         crate::live::unregister(other.id); crate::live::unregister(guarded_conn.id); crate::live::unregister(again.id);
+    }
+
+    #[test]
+    fn removing_a_guard_keeps_its_open_connections_while_a_new_guard_reroutes() {
+        let two = CONFIG.replace("[Rule]", "claude = domains=\"claude.ai\", mode=route, policy=AI, expect-ip=\"198.51.100.0/28\"\n[Rule]");
+        let base = Router::new(&Config::parse(&two).unwrap()).unwrap();
+        let open = |target: &str, guard: Option<&str>| crate::live::register(crate::live::ConnMeta {
+            network: "TCP", target: target.into(), src: None, rule: "FINAL".into(), policy: "AI".into(),
+            chain: vec![], outbound: "Good".into(), process: None, client: Default::default(), traffic: Default::default(), guard: guard.map(Into::into), name: None, lookup: None
+        });
+        let chat = open("removed.chatgpt.com:443", Some("chatgpt"));
+        let claude = open("kept.claude.ai:443", Some("claude"));
+        let without_chatgpt = two.replace("chatgpt = domains=\"chatgpt.com,openai.com\", mode=route, policy=AI, expect-ip=\"198.51.100.0/28\"\n", "");
+        let removed = Router::new(&Config::parse(&without_chatgpt).unwrap()).unwrap();
+        removed.reroute_after_reload(&base);
+        assert!(!chat.is_closed(), "a conversation whose guard was removed keeps running");
+        assert!(!claude.is_closed(), "an unchanged guard's connections are left alone");
+        let plain = open("newly.example.org:443", None);
+        let added = Router::new(&Config::parse(&without_chatgpt.replace("[Rule]", "example = domains=\"example.org\", mode=route, policy=AI, expect-ip=\"198.51.100.0/28\"\n[Rule]")).unwrap()).unwrap();
+        added.reroute_after_reload(&removed);
+        assert!(plain.is_closed(), "a connection a new guard covers reconnects to be guarded");
+        assert!(!claude.is_closed());
+        let changed = Router::new(&Config::parse(&without_chatgpt.replace("claude.ai\", mode=route, policy=AI, expect-ip=\"198.51.100.0/28", "claude.ai\", mode=route, policy=AI, expect-ip=\"198.51.100.0/29")).unwrap()).unwrap();
+        changed.reroute_after_reload(&removed);
+        assert!(claude.is_closed(), "a guard whose allowed exits changed checks its connections again");
+        for c in [chat, claude, plain] { crate::live::unregister(c.id); }
     }
 
     #[test]
