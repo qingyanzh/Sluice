@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import SwiftUI
 import XCTest
 @testable import SluiceApp

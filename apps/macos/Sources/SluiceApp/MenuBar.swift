@@ -1,175 +1,10 @@
+import SluiceMenuKit
 import AppKit
 import Combine
 import SwiftUI
 
 private extension NSFont {
     var bold: NSFont { NSFontManager.shared.convert(self, toHaveTrait: .boldFontMask) }
-}
-
-enum MenuBarDisplayMode: String, CaseIterable, Identifiable {
-    case iconAndSpeed, iconOnly, speedOnly
-
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .iconAndSpeed: "显示图标和实时速度"
-        case .iconOnly: "仅显示图标"
-        case .speedOnly: "仅显示实时速度"
-        }
-    }
-    var showsIcon: Bool { self != .speedOnly }
-    var showsSpeed: Bool { self != .iconOnly }
-}
-
-func menuBarSpeed(_ bytesPerSecond: Double) -> String {
-    var formatter = RateUnitFormatter.menuBar
-    return formatter.format(bytesPerSecond).text
-}
-
-/// Value-independent geometry. Measure the actual drawing font once, reserving
-/// every supported unit, including the widest five-column number.
-/// The badge always has room, so toggling it cannot move neighbouring items.
-struct MenuBarLayout {
-    let font: NSFont
-    let mode: MenuBarDisplayMode
-    let speedWidth: CGFloat
-    let speedX: CGFloat
-    let imageSize: NSSize
-    let statusItemLength: CGFloat
-
-    init(mode: MenuBarDisplayMode, font: NSFont) {
-        self.mode = mode
-        self.font = font
-        speedWidth = ceil(["KB", "MB", "GB", "TB"].map { unit in "999 \(unit)/s" }.map {
-            ($0 as NSString).size(withAttributes: [.font: font]).width
-        }.max() ?? 0)
-        speedX = mode.showsIcon ? 23 : 0
-        let width = mode.showsSpeed ? speedX + speedWidth : 23
-        imageSize = NSSize(width: width, height: 22)
-        // NSStatusBarButton's image has six points of horizontal inset per side.
-        statusItemLength = width + 12
-    }
-}
-
-/// Pure width computation: rates, connection state, and badge text are deliberately
-/// absent from the inputs. The controller caches this layout between setting changes.
-func menuBarStatusItemWidth(mode: MenuBarDisplayMode, font: NSFont) -> CGFloat {
-    MenuBarLayout(mode: mode, font: font).statusItemLength
-}
-
-/// Sluice's mark for the menu bar: a trunk, a small gap, then two branches from one point,
-/// with the proportions of the app icon (Icon/make-icon.swift, small variant).
-struct SluiceMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        // App-icon units: line width, gap, trunk length and branch reach.
-        let line: CGFloat = 70, gap: CGFloat = 32, trunk: CGFloat = 170
-        let reach = CGSize(width: 176, height: 152)
-        let extent = CGSize(width: trunk + line + gap + reach.width + line, height: reach.height * 2 + line)
-        let scale = min(rect.width / extent.width, rect.height / extent.height)
-        let origin = CGPoint(x: rect.midX - extent.width * scale / 2 + line * scale / 2, y: rect.midY)
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: origin.x + x * scale, y: origin.y + y * scale) }
-        let split = trunk + line + gap
-        var strokes = Path()
-        strokes.move(to: p(0, 0)); strokes.addLine(to: p(trunk, 0))
-        strokes.move(to: p(split, 0)); strokes.addLine(to: p(split + reach.width, -reach.height))
-        strokes.move(to: p(split, 0)); strokes.addLine(to: p(split + reach.width, reach.height))
-        return strokes.strokedPath(StrokeStyle(lineWidth: line * scale, lineCap: .round, lineJoin: .round))
-    }
-}
-
-/// The status item: Sluice's -< mark as a bare monochrome glyph in the menu bar's ink (white
-/// on dark menu bars, black on light), like other status icons. The outbound mode is a small
-/// badge at the lower right, clear of the glyph. Dimmed when not proxying.
-enum MenuBarIcon {
-    static func draw(mode: String, dimmed: Bool, failed: Bool, dark: Bool, ink: NSColor, in rect: NSRect, context: CGContext) {
-        let badged = !mode.isEmpty || failed
-        // The bare -< glyph in the menu bar's ink, no tile behind it.
-        let markRect = badged ? NSRect(x: rect.minX, y: rect.minY + 7, width: 15.5, height: 13)
-                              : NSRect(x: rect.minX + 0.5, y: rect.minY + 4, width: 17, height: 14)
-        context.saveGState()
-        context.beginTransparencyLayer(auxiliaryInfo: nil)
-        ink.setFill()
-        context.addPath(SluiceMark().path(in: markRect).cgPath)
-        context.fillPath()
-        if badged {
-            // A small solid badge under the lower branch, cut free of the glyph by a thin gap.
-            // A small rounded-square tile, like the app icon's, with the letter cut out.
-            let size: CGFloat = 9
-            let badge = NSRect(x: markRect.maxX - 2.8, y: rect.minY + 1.2, width: size, height: size)
-            func tile(_ r: NSRect, _ radius: CGFloat) -> CGPath { CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil) }
-            context.setBlendMode(.clear)
-            context.addPath(tile(badge.insetBy(dx: -1.2, dy: -1.2), 3.2)); context.fillPath()
-            context.setBlendMode(.normal)
-            ink.setFill()
-            context.addPath(tile(badge, 2.4)); context.fillPath()
-            context.setBlendMode(.clear)
-            let text = NSAttributedString(string: failed ? "!" : mode, attributes: [
-                .font: NSFont.systemFont(ofSize: 6.8, weight: .heavy), .foregroundColor: NSColor.black,
-            ])
-            let t = text.size()
-            text.draw(at: NSPoint(x: badge.midX - t.width / 2, y: badge.midY - t.height / 2 + 0.25))
-        }
-        context.setBlendMode(.normal)
-        context.endTransparencyLayer()
-        context.restoreGState()
-    }
-}
-
-
-/// Two rows drawn inside a cached rectangle; changing either rate only changes ink.
-enum MenuBarLabel {
-    /// Drawing order is top to bottom: upload, then download.
-    static func speedRows(mode: MenuBarDisplayMode, upload: String, download: String) -> [String] {
-        mode.showsSpeed ? [upload, download] : []
-    }
-
-    static func image(layout: MenuBarLayout, upload: String, download: String,
-                      modeMark: String, showsMode: Bool, dark: Bool, ink: NSColor, failed: Bool = false) -> NSImage {
-        return NSImage(size: layout.imageSize, flipped: false) { _ in
-            if layout.mode.showsIcon, let context = NSGraphicsContext.current?.cgContext {
-                MenuBarIcon.draw(mode: showsMode ? modeMark : "", dimmed: ink.alphaComponent < 1, failed: failed,
-                                 dark: dark, ink: ink, in: NSRect(x: 0, y: 0, width: 20, height: 22), context: context)
-            }
-            if layout.mode.showsSpeed {
-                let aligned = NSMutableParagraphStyle()
-                aligned.alignment = .right
-                let attributes: [NSAttributedString.Key: Any] = [
-                    .font: layout.font,
-                    .foregroundColor: ink,
-                    .paragraphStyle: aligned,
-                ]
-                for (index, row) in speedRows(mode: layout.mode, upload: upload, download: download).enumerated() {
-                    (row as NSString).draw(in: NSRect(x: layout.speedX, y: CGFloat(11 - index * 11),
-                                                     width: layout.speedWidth, height: 11), withAttributes: attributes)
-                }
-            }
-            return true
-        }
-    }
-}
-
-/// Own the NSStatusItem so AppKit never derives its length from changing content.
-struct MenuBarImageKey: Equatable {
-    let mode: MenuBarDisplayMode
-    let font: NSFont
-    let upload: String
-    let download: String
-    let modeMark: String
-    let showsMode: Bool
-    let dark: Bool
-    let ink: NSColor
-    var failed = false
-}
-
-struct MenuBarImageCache {
-    private var lastKey: MenuBarImageKey?
-
-    mutating func image(for key: MenuBarImageKey, render: () -> NSImage) -> NSImage? {
-        guard key != lastKey else { return nil }
-        // Commit before assigning button.image, which can trigger appearance KVO.
-        lastKey = key
-        return render()
-    }
 }
 
 @MainActor
@@ -192,6 +27,10 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     private var menuIsTracking = false
     private var measurementRefreshers: [(PolicyLatencyLookup) -> Void] = []
     private var menuTimer: Timer?
+    /// The status item lives in SluiceMenuBar.app (MenuBarBridge); nil shows it here.
+    private var bridge: MenuBarBridge?
+    private var serializer = MenuSerializer()
+    private var sentDocument: MenuDocument?
 
     init(core: Core, showDashboard: @escaping () -> Void = {}, showWindow: @escaping (Pane?) -> Void) {
         self.core = core
@@ -223,6 +62,46 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         appearanceObservation = statusItem.button?.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor in self?.scheduleRefresh() }
         }
+        bridge = MenuBarBridge(owner: self)
+    }
+
+    // MARK: SluiceMenuBar.app
+
+    /// The helper came up or went away: one status item shows, the helper's or this one.
+    func helperConnectionChanged() {
+        refreshSettings()
+    }
+
+    /// The helper's menu is opening: build the menu as for our own status item and send it.
+    func helperMenuWillOpen() -> MenuDocument? {
+        guard let menu = statusItem.menu else { return nil }
+        menuIsTracking = false
+        menuNeedsUpdate(menu)
+        menuWillOpen(menu)
+        let document = serializer.document(menu)
+        sentDocument = document
+        return document
+    }
+
+    func helperPerform(_ id: Int) {
+        serializer.actions[id]?()
+    }
+
+    func helperMenuDidClose() {
+        guard let menu = statusItem.menu else { return }
+        menuDidClose(menu)
+        sentDocument = nil
+    }
+
+    /// While the helper's menu is open, the values its rows show (latencies, tests).
+    private func sendMenuUpdate() {
+        guard let bridge, bridge.connected, sentDocument != nil, let menu = statusItem.menu else { return }
+        var serializer = MenuSerializer()
+        let document = serializer.document(menu)
+        guard document != sentDocument else { return }
+        sentDocument = document
+        self.serializer = serializer
+        bridge.sendUpdate(document)
     }
 
     deinit { NSStatusBar.system.removeStatusItem(statusItem) }
@@ -245,7 +124,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
 
     private func refreshSettings() {
         let defaults = core.preferences
-        statusItem.isVisible = ApplicationVisibility(defaults: defaults).menuBar
+        statusItem.isVisible = ApplicationVisibility(defaults: defaults).menuBar && bridge?.connected != true
         let mode = MenuBarDisplayMode(rawValue: defaults.string(forKey: "menuBarDisplayMode") ?? "") ?? .iconAndSpeed
         let font = Self.font(in: defaults)
         if mode != layout.mode || font != layout.font {
@@ -289,6 +168,9 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
                                modeMark: key.modeMark, showsMode: key.showsMode, dark: dark, ink: ink, failed: key.failed)
         }) { button.image = image }
         let label = "Sluice，\(core.displayedCoreState.label)\(showsMode && layout.mode.showsIcon ? "，\(mode.title)" : "")\(layout.mode.showsSpeed ? "，上传每秒 \(core.displayedRates.up.menuText)，下载每秒 \(core.displayedRates.down.menuText)" : "")"
+        bridge?.send(StatusLabel(visible: ApplicationVisibility(defaults: core.preferences).menuBar, displayMode: layout.mode.rawValue,
+                                 fontSize: layout.font.pointSize, upload: key.upload, download: key.download, modeMark: key.modeMark,
+                                 showsMode: key.showsMode, dimmed: dimmed, failed: key.failed, accessibilityLabel: label))
         if accessibilityLabel != label {
             accessibilityLabel = label
             button.setAccessibilityLabel(label)
@@ -306,6 +188,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
                 guard let self else { return }
                 let lookup = self.core.latencyLookup
                 self.measurementRefreshers.forEach { $0(lookup) }
+                self.sendMenuUpdate()
             }
         }
         menuTimer = timer
@@ -708,66 +591,6 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
             color.setFill()
             NSBezierPath(ovalIn: NSRect(x: 3, y: 3, width: 6, height: 6)).fill()
             return true
-        }
-    }
-}
-
-@MainActor
-final class MenuBarAction: NSMenuItem {
-    private let handler: () -> Void
-    // attributedTitle also changes NSMenuItem.title. Always rebuild from the
-    // original label, or each live refresh appends another shortcut to it.
-    let menuTitle: String
-    /// Drawn in the right column with the other details ("⌘M") instead of in AppKit's
-    /// separate key-equivalent column, so everything on the right lines up.
-    let shortcut: String?
-
-    init(title: String, key: String, action: @escaping () -> Void) {
-        handler = action
-        menuTitle = title
-        shortcut = key.isEmpty ? nil : "⌘" + key.uppercased()
-        super.init(title: title, action: #selector(invoke), keyEquivalent: "")
-        target = self
-    }
-
-    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    @objc private func invoke() { handler() }
-}
-
-/// Neutral policy values and latency badges; the outbound-mode badge keeps its
-/// accent. Semantic warning/failure colours adapt to the menu's appearance.
-enum MenuPalette {
-    private static func dynamic(_ light: UInt32, _ dark: UInt32) -> NSColor {
-        NSColor(name: nil) { a in
-            let v = a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-            return NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
-        }
-    }
-    static let mode = dynamic(0x5A86DE, 0x8CB2F8)
-    /// Policy values: secondary text, dark enough to read on the menu's vibrancy (a light
-    /// grey such as #969AA2 washes out against the blurred desktop behind it).
-    static let proxy = dynamic(0x5C6068, 0xC9CDD4)
-    static let direct = proxy
-    static let latencyBackground = dynamic(0xD7D9DD, 0x666B73)
-    static let latencyForeground = dynamic(0x50545C, 0xF3F4F6)
-    // Badge size and spacing, measured for two-digit and three-digit values (287 ms / 303 ms).
-    // Keep these opaque badge fills stable across menu appearances.
-    static let latencyGood = dynamic(0x5DD600, 0x5DD600)
-    static let latencyMedium = dynamic(0xFFA100, 0xFFA100)
-    static let latencyPoor = dynamic(0xED5954, 0xD74F4B)
-    static let reject = dynamic(0xC62828, 0xF0453D)
-    /// Warnings in the menu read as red too: a small orange on menu vibrancy looks brown.
-    static let attention = reject
-    /// Untested latency and shortcuts: the system's secondary label colour; tertiary is too
-    /// faint to read on the menu.
-    static let faint = NSColor.secondaryLabelColor
-
-    static func latency(_ milliseconds: Int?) -> NSColor {
-        switch LatencyClassification(milliseconds: milliseconds) {
-        case .untested: faint
-        case .good: latencyGood
-        case .ok: latencyMedium
-        case .slow, .timeout: latencyPoor
         }
     }
 }

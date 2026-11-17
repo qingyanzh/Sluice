@@ -207,6 +207,12 @@ VERSION=0.2.0 scripts/build-dmg.sh
 
 可选环境变量见 `scripts/build-app.sh` 开头的注释；设置 `SIGN_IDENTITY="Developer ID Application: …"` 即可在本地用正式证书签名。
 
+`scripts/build-app.sh` 使用与主应用相同的 release 配置和架构参数构建 `SluiceMenuBar`，并嵌入
+`Sluice.app/Contents/Library/LoginItems/SluiceMenuBar.app`。它是仅驻留菜单栏的辅助应用
+（`LSUIElement=true`，标识符 `dev.sluice.Sluice.MenuBar`，最低系统版本 macOS 14），由主应用启动，
+用于在其他应用全屏时显示菜单栏菜单；版本号与构建号均与主应用一致。辅助应用使用相同的签名身份和
+签名选项，在主应用之前签名，最后一并通过 `codesign --verify --deep --strict` 验证。
+
 ## Codex 账号扩展的独立发布
 
 “ChatGPT账号管理”使用独立的 Codex 账号扩展程序，不嵌入主应用；构建应用不会自动部署扩展下载源。只有用户明确要求发布或打包时才执行本节的签名、产物准备和部署命令。普通开发可运行 `cd apps/macos && swift test --filter Codex`，不会修改个人 Codex 登录。

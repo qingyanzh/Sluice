@@ -1,14 +1,14 @@
 import AppKit
 
-enum MenuModeBadge: String {
+public enum MenuModeBadge: String {
     case direct = "D", global = "G", rule = "R"
-    static let size = NSSize(width: 24, height: 18)
+    public static let size = NSSize(width: 24, height: 18)
 
-    init(mode: String) {
+    public init(mode: String) {
         switch mode { case "direct": self = .direct; case "global": self = .global; default: self = .rule }
     }
 
-    func draw(in rect: NSRect) {
+    public func draw(in rect: NSRect) {
         // The brand sapphire, softened so the white initial stays crisp in light and dark menus.
         let fill = MenuPalette.mode
         let border = MenuPalette.mode.blended(withFraction: 0.18, of: .black) ?? MenuPalette.mode
@@ -24,21 +24,21 @@ enum MenuModeBadge: String {
 
 /// Compact INI-style latency badges. The entire value
 /// remains in the trailing column, including its background and padding.
-struct MenuLatencyBadge {
-    static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-    let text: String
-    let milliseconds: Int?
+public struct MenuLatencyBadge {
+    public static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    public let text: String
+    public let milliseconds: Int?
 
-    init?(_ text: String?) {
+    public init?(_ text: String?) {
         guard let text else { return nil }
         self.text = text
         if text.hasSuffix(" ms"), let value = Int(text.dropLast(3)), value >= 0 { milliseconds = value }
-        else if [L("超时"), L("失败"), "超时", "失败"].contains(text) { milliseconds = -1 }
-        else if [L("未测试"), "未测试"].contains(text) { milliseconds = nil }
+        else if [MenuKitText.translate("超时"), MenuKitText.translate("失败"), "超时", "失败"].contains(text) { milliseconds = -1 }
+        else if [MenuKitText.translate("未测试"), "未测试"].contains(text) { milliseconds = nil }
         else { return nil }
     }
-    var size: NSSize { NSSize(width: ceil((text as NSString).size(withAttributes: [.font: Self.font]).width) + 12, height: 17) }
-    var fill: NSColor {
+    public var size: NSSize { NSSize(width: ceil((text as NSString).size(withAttributes: [.font: Self.font]).width) + 12, height: 17) }
+    public var fill: NSColor {
         switch LatencyClassification(milliseconds: milliseconds) {
         case .untested: MenuPalette.latencyBackground
         case .good: MenuPalette.latencyGood
@@ -46,13 +46,13 @@ struct MenuLatencyBadge {
         case .slow, .timeout: MenuPalette.latencyPoor
         }
     }
-    var ink: NSColor {
+    public var ink: NSColor {
         switch LatencyClassification(milliseconds: milliseconds) {
         case .untested: MenuPalette.latencyForeground
         case .good, .ok, .slow, .timeout: .white
         }
     }
-    func draw(in rect: NSRect) {
+    public func draw(in rect: NSRect) {
         fill.setFill()
         NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
         let value = NSAttributedString(string: text, attributes: [.font: Self.font, .foregroundColor: ink])
@@ -63,26 +63,27 @@ struct MenuLatencyBadge {
 /// NSMenu supplies tracking, keyboard navigation and the submenu relationship.
 /// This view owns the complete row so a separate native title/arrow gutter
 /// cannot be added after the trailing value.
-@MainActor final class MenuColumnView: NSView {
-    nonisolated static let rowHeight: CGFloat = 24
-    nonisolated static let policyRowHeight: CGFloat = 26
-    static let leadingInset: CGFloat = 24
-    static let columnGap: CGFloat = 24
-    static let arrowGap: CGFloat = 9
-    private(set) weak var item: NSMenuItem?
-    private(set) var name: String
-    private(set) var detail: String?
-    private(set) var detailColor: NSColor
-    private(set) var reservesArrow: Bool
-    private(set) var badge: MenuModeBadge?
+@MainActor public final class MenuColumnView: NSView {
+    public nonisolated static let rowHeight: CGFloat = 24
+    public nonisolated static let policyRowHeight: CGFloat = 26
+    public static let leadingInset: CGFloat = 24
+    public static let columnGap: CGFloat = 24
+    public static let arrowGap: CGFloat = 9
+    public private(set) weak var item: NSMenuItem?
+    public private(set) var name: String
+    public private(set) var detail: String?
+    public private(set) var detailColor: NSColor
+    public private(set) var reservesArrow: Bool
+    public private(set) var badge: MenuModeBadge?
     private var dimmed: Bool
+    public var isDimmed: Bool { dimmed }
     private let selectionBackground = MenuSelectionMaterial()
     private let foreground = MenuRowForeground()
     private let font = NSFont.menuFont(ofSize: 0)
     private var detailFont: NSFont { .monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular) }
 
-    init(item: NSMenuItem, name: String, detail: String?, color: NSColor, dimmed: Bool, reservesArrow: Bool, width: CGFloat, badge: MenuModeBadge? = nil, rowHeight: CGFloat = MenuColumnView.rowHeight) {
-        self.item = item; self.name = L(name); self.detail = detail.map(L); detailColor = color
+    public init(item: NSMenuItem, name: String, detail: String?, color: NSColor, dimmed: Bool, reservesArrow: Bool, width: CGFloat, badge: MenuModeBadge? = nil, rowHeight: CGFloat = MenuColumnView.rowHeight) {
+        self.item = item; self.name = MenuKitText.translate(name); self.detail = detail.map(MenuKitText.translate); detailColor = color
         self.dimmed = dimmed; self.reservesArrow = reservesArrow
         self.badge = badge
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: rowHeight))
@@ -102,25 +103,25 @@ struct MenuLatencyBadge {
         addSubview(foreground)
         setAccessibilityElement(false) // The owning NSMenuItem exposes the label and action.
     }
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
-    func update(name: String, detail: String?, color: NSColor, dimmed: Bool, reservesArrow: Bool, width: CGFloat, badge: MenuModeBadge? = nil, rowHeight: CGFloat = MenuColumnView.rowHeight) {
-        self.name = L(name); self.detail = detail.map(L); detailColor = color
+    public func update(name: String, detail: String?, color: NSColor, dimmed: Bool, reservesArrow: Bool, width: CGFloat, badge: MenuModeBadge? = nil, rowHeight: CGFloat = MenuColumnView.rowHeight) {
+        self.name = MenuKitText.translate(name); self.detail = detail.map(MenuKitText.translate); detailColor = color
         self.dimmed = dimmed; self.reservesArrow = reservesArrow
         self.badge = badge
         setFrameSize(NSSize(width: width, height: rowHeight)); needsDisplay = true
     }
 
-    static func trailingInset(reservesArrow: Bool) -> CGFloat { reservesArrow ? 28 : 12 }
-    static func imageInset(_ item: NSMenuItem) -> CGFloat { item.image.map { $0.size.width + 6 } ?? 0 }
-    static func requiredWidth(item: NSMenuItem, name: String, detail: String?, reservesArrow: Bool, badge: MenuModeBadge? = nil) -> CGFloat {
+    public static func trailingInset(reservesArrow: Bool) -> CGFloat { reservesArrow ? 28 : 12 }
+    public static func imageInset(_ item: NSMenuItem) -> CGFloat { item.image.map { $0.size.width + 6 } ?? 0 }
+    public static func requiredWidth(item: NSMenuItem, name: String, detail: String?, reservesArrow: Bool, badge: MenuModeBadge? = nil) -> CGFloat {
         let font = NSFont.menuFont(ofSize: 0)
         let detailFont = NSFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular)
-        let name = L(name), detail = detail.map(L)
+        let name = MenuKitText.translate(name), detail = detail.map(MenuKitText.translate)
         let nameWidth = (name as NSString).size(withAttributes: [.font: font]).width
         var detailWidth = detail.map { ($0 as NSString).size(withAttributes: [.font: detailFont]).width } ?? 0
-        if MenuLatencyBadge(detail) != nil || detail == L("测试中…") || detail == "测试中…" {
-            let testingWidth = (L("测试中…") as NSString).size(withAttributes: [.font: detailFont]).width
+        if MenuLatencyBadge(detail) != nil || detail == MenuKitText.translate("测试中…") || detail == "测试中…" {
+            let testingWidth = (MenuKitText.translate("测试中…") as NSString).size(withAttributes: [.font: detailFont]).width
             detailWidth = max(detailWidth, MenuLatencyBadge("99999 ms")!.size.width, testingWidth)
         } else if let detail, detail.hasSuffix("B/s") {
             detailWidth = max(detailWidth, ("999 KB/s" as NSString).size(withAttributes: [.font: detailFont]).width)
@@ -129,10 +130,10 @@ struct MenuLatencyBadge {
         return ceil(leadingInset + imageInset(item) + nameWidth + (detail == nil && badge == nil ? 0 : columnGap + detailWidth) + trailingInset(reservesArrow: reservesArrow))
     }
 
-    var arrowRect: NSRect {
+    public var arrowRect: NSRect {
         NSRect(x: bounds.maxX - 19, y: bounds.midY - 4, width: 4, height: 8)
     }
-    var detailRect: NSRect {
+    public var detailRect: NSRect {
         let width = badge == nil ? detail.map { ($0 as NSString).size(withAttributes: [.font: detailFont]).width } ?? 0 : MenuModeBadge.size.width
         let right = bounds.maxX - Self.trailingInset(reservesArrow: reservesArrow)
         let left = bounds.minX + Self.leadingInset + (item.map(Self.imageInset) ?? 0)
@@ -140,19 +141,19 @@ struct MenuLatencyBadge {
         let measuredWidth = badge == nil ? MenuLatencyBadge(detail)?.size.width ?? width : width
         return NSRect(x: max(left, right - measuredWidth), y: bounds.midY - height / 2, width: max(0, min(measuredWidth, right - left)), height: height)
     }
-    var nameRect: NSRect {
+    public var nameRect: NSRect {
         let left = bounds.minX + Self.leadingInset + (item.map(Self.imageInset) ?? 0)
         let right = detail == nil && badge == nil ? bounds.maxX - Self.trailingInset(reservesArrow: reservesArrow) : detailRect.minX - Self.columnGap
         return NSRect(x: left, y: bounds.midY - 8, width: max(0, right - left), height: 16)
     }
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         selectionBackground.frame = bounds.insetBy(dx: 5, dy: 0)
         foreground.frame = bounds
     }
 
-    override func draw(_ dirtyRect: NSRect) {
+    public override func draw(_ dirtyRect: NSRect) {
         // Let AppKit compose the menu's vibrant selection over its native menu
         // material, matching system menus in both light and dark appearances.
         selectionBackground.isHidden = !(item?.isHighlighted == true && item?.isEnabled == true)
@@ -195,12 +196,12 @@ struct MenuLatencyBadge {
         }
     }
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseUp(with event: NSEvent) {
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    public override func mouseUp(with event: NSEvent) {
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         activate()
     }
-    func activate() {
+    public func activate() {
         guard let item, item.isEnabled, item.submenu == nil, let menu = item.menu else { return }
         let index = menu.index(of: item)
         guard index >= 0 else { return }

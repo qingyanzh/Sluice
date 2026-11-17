@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import Charts
 import SwiftUI
 

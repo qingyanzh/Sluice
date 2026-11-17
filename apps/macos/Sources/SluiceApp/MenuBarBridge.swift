@@ -1,0 +1,177 @@
+import AppKit
+import SluiceMenuKit
+
+/// The app's end of the status menu helper (`SluiceMenuBar.app`, see MenuBridgeProtocol): it
+/// starts the helper, answers it with the menu `MenuBarStatusItem` builds, runs the row the
+/// person chose, and sends the status item's label. Without the helper (a development build,
+/// or one that keeps failing) the app shows its own status item as before.
+@MainActor
+final class MenuBarBridge {
+    /// Where build-app.sh places the helper.
+    static let helperPath = "Contents/Library/LoginItems/SluiceMenuBar.app"
+
+    private weak var owner: MenuBarStatusItem?
+    private var port: MenuBridgePort?
+    private let pid = ProcessInfo.processInfo.processIdentifier
+    private(set) var connected = false
+    private var lastLabel: StatusLabel?
+    private var launches: [Date] = []
+    private var watchdog: Timer?
+
+    init?(owner: MenuBarStatusItem) {
+        let helper = Bundle.main.bundleURL.appendingPathComponent(Self.helperPath)
+        // Screenshot launches keep the app's own status item, unless a test asks for the helper.
+        let testing = ProcessInfo.processInfo.environment["SLUICE_E2E_MENUBAR_HELPER"] == "1"
+        guard E2ELaunch.current == nil || testing, FileManager.default.fileExists(atPath: helper.path) else { return nil }
+        self.owner = owner
+        port = MenuBridgePort(name: MenuBridgeNames.app(pid: pid)) { [weak self] data in
+            MainActor.assumeIsolated { self?.receive(data) }
+        }
+        guard port != nil else { return nil }
+        launch(helper)
+        watchdog = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkHelper(helper) }
+        }
+    }
+
+    private func launch(_ helper: URL) {
+        launches = launches.filter { $0.timeIntervalSinceNow > -300 } + [Date()]
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.addsToRecentItems = false
+        configuration.createsNewApplicationInstance = true
+        configuration.arguments = ["--app-pid", String(pid)]
+        NSWorkspace.shared.openApplication(at: helper, configuration: configuration) { _, error in
+            if let error { NSLog("Sluice: menu bar helper did not start: %@", error.localizedDescription) }
+        }
+    }
+
+    /// A helper that quit or crashed: the app shows its own status item, and starts the helper
+    /// again (at most three times in five minutes).
+    private func checkHelper(_ helper: URL) {
+        let alive = MenuBridgePort.exists(MenuBridgeNames.helper(appPID: pid))
+        if connected && !alive {
+            connected = false
+            owner?.helperConnectionChanged()
+        }
+        if !alive && launches.filter({ $0.timeIntervalSinceNow > -300 }).count < 3 { launch(helper) }
+    }
+
+    private func receive(_ data: Data) -> Data? {
+        guard let message = try? JSONDecoder().decode(HelperToApp.self, from: data) else { return nil }
+        switch message {
+        case .hello:
+            connected = true
+            lastLabel = nil
+            owner?.helperConnectionChanged()
+            return nil
+        case .menuWillOpen:
+            guard let document = owner?.helperMenuWillOpen() else { return nil }
+            return try? JSONEncoder().encode(document)
+        case .perform(let id):
+            // After the reply: an action may show a sheet or quit the app.
+            DispatchQueue.main.async { [weak self] in self?.owner?.helperPerform(id) }
+            return nil
+        case .menuDidClose:
+            owner?.helperMenuDidClose()
+            return nil
+        }
+    }
+
+    func send(_ label: StatusLabel) {
+        guard connected, label != lastLabel else { return }
+        lastLabel = label
+        send(.label(label))
+    }
+
+    func sendUpdate(_ document: MenuDocument) {
+        guard connected else { return }
+        send(.update(document))
+    }
+
+    private func send(_ message: AppToHelper) {
+        guard let data = try? JSONEncoder().encode(message) else { return }
+        MenuBridgePort.send(data, to: MenuBridgeNames.helper(appPID: pid))
+    }
+}
+
+/// The app's AppKit menu as rows for the helper. Rows are numbered in order, so the same
+/// menu gives the same ids each time and an update finds its rows.
+@MainActor
+struct MenuSerializer {
+    private(set) var actions: [Int: () -> Void] = [:]
+    private var next = 0
+
+    mutating func document(_ menu: NSMenu) -> MenuDocument {
+        actions = [:]; next = 0
+        return MenuDocument(rows: rows(menu), minimumWidth: menu.minimumWidth)
+    }
+
+    private mutating func rows(_ menu: NSMenu) -> [MenuRowData] {
+        menu.items.map { row($0) }
+    }
+
+    private mutating func row(_ item: NSMenuItem) -> MenuRowData {
+        next += 1
+        let id = next
+        if item.isSeparatorItem { return MenuRowData(id: id, kind: .separator, title: "") }
+        if item.isSectionHeader { return MenuRowData(id: id, kind: .sectionHeader, title: item.title) }
+        if let test = item.view as? MenuLatencyTestView {
+            actions[id] = { [weak test] in test?.runTest() }
+            return MenuRowData(id: id, kind: .latencyTest, title: item.title, enabled: item.isEnabled,
+                               actionable: true, test: .init(testing: test.isTestingNow, failed: test.failedNow))
+        }
+        var data = MenuRowData(id: id, kind: .item, title: (item as? MenuBarAction)?.menuTitle ?? item.title,
+                               enabled: item.isEnabled, checked: item.state == .on)
+        if let action = item as? MenuBarAction {
+            data.actionable = true
+            actions[id] = { [weak action] in action?.run() }
+        }
+        if let image = item.image {
+            data.image = Self.png(image)
+            data.imageIsTemplate = image.isTemplate
+        }
+        if let view = item.view as? MenuColumnView {
+            data.column = .init(name: view.name, detail: view.detail, color: Self.token(view.detailColor), dimmed: view.isDimmed,
+                                reservesArrow: view.reservesArrow, width: view.frame.width, badge: view.badge?.rawValue,
+                                rowHeight: view.frame.height)
+        } else if let title = item.attributedTitle, title.length > 0,
+                  let color = title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor {
+            data.titleColor = Self.token(color)
+        }
+        data.accessibilityLabel = item.accessibilityLabel()
+        if let submenu = item.submenu {
+            data.submenu = rows(submenu)
+            data.submenuMinimumWidth = submenu.minimumWidth
+        }
+        return data
+    }
+
+    /// The image as the menu draws it: its point size (at most 32 pt) at 2x, as PNG. An app
+    /// icon's TIFF carries every size up to 1024 px, megabytes per row.
+    static func png(_ image: NSImage) -> Data? {
+        let size = NSSize(width: min(max(image.size.width, 1), 32), height: min(max(image.size.height, 1), 32))
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(origin: .zero, size: size))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    static func token(_ color: NSColor) -> MenuColorToken {
+        switch color {
+        case MenuPalette.mode: .mode
+        case MenuPalette.reject: .reject
+        case MenuPalette.latencyGood: .latencyGood
+        case MenuPalette.latencyMedium: .latencyMedium
+        case MenuPalette.latencyPoor: .latencyPoor
+        case MenuPalette.proxy: .proxy
+        case .labelColor: .label
+        default: .secondary
+        }
+    }
+}
