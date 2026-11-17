@@ -151,8 +151,8 @@ controls may fade, while enabled supporting text should remain legible.
   with a faint shadow on the page, white in the card's own family on a card (never a warm tone
   on a card); never pure white and
   never a bordered box inside a button. Pop-up choices are glass menus, not the accent-filled
-  system pop-up. Bar tracks take their bar's own hue at about 13 %, except quota bars and rings, whose track is
-  always light grey (`DS.quotaTrack`). Colour fills remain only where they
+  system pop-up. Bar tracks take their bar's own hue at about 13 %, except quota bars and rings and the token usage share
+  bars, whose track is always light grey (`DS.quotaTrack`). Colour fills remain only where they
   mean something: state badges, alerts, the exit in use. Secondary buttons follow where they sit
   (`EnvironmentValues.onCard`, set by cards, sheets and popovers): each context has its own
   glass fill (`DS.controlFill(onCard:)`): on a white card a white `#FFFFFF` that belongs to the
