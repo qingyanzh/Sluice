@@ -233,7 +233,7 @@ final class GuardPresetFeedTests: XCTestCase {
         state.status = status
         XCTAssertEqual(state.recentLeaks.count, 1, "a leak from just now is shown")
         XCTAssertEqual(status.monitor?.carried, 12)
-        XCTAssertEqual(status.monitor?.violations?.first?.kindText, "应被守护却未经守护")
+        XCTAssertEqual(status.monitor?.violations?.first?.kindText, "应受守护的连接未经守护")
         let older = try JSONDecoder().decode(GuardStatus.Monitor.self, from: Data(#"{"sweeps":1,"sees_all":true,"leaks":[],"others":[]}"#.utf8))
         XCTAssertNil(older.violations, "a core without the audit still decodes")
     }

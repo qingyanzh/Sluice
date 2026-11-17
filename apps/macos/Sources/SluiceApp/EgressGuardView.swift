@@ -57,14 +57,14 @@ struct EgressGuardView: View {
                 Notice(tone: DS.fail, icon: "exclamationmark.octagon",
                        title: L("\(leak.displayName) 未经过 Sluice 连接了 \(EgressGuardSettings.Entry(name: leak.guard ?? "").title)"),
                        detail: L("\(leak.remote)（\(leak.network.uppercased())），共 \(leak.count) 次") + (more > 0 ? L("；另有 \(more) 处") : "")
-                        + (core.summary.enhancedMode ? L("。它绕过了隧道，开启严格模式和断网保护可阻止。") : L("。它不读取系统代理设置，开启增强模式后才经过 Sluice。"))) {
+                        + (core.summary.enhancedMode ? L("。该连接绕过了隧道，开启严格模式和断网保护可阻止。") : L("。该程序不使用系统代理，需开启增强模式。"))) {
                     if !core.summary.enhancedMode {
                         Button("开启增强模式") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }.glassButton(prominent: true)
                     }
                 }
             }
             if let confirmation = state.confirmation {
-                Notice(tone: DS.ok, icon: "checkmark.shield", title: confirmation, detail: L("它的全部连接从此按该服务守护")) {
+                Notice(tone: DS.ok, icon: "checkmark.shield", title: confirmation, detail: L("其全部连接将按该服务守护")) {
                     Button("好") { state.confirmation = nil }.glassButton()
                 }
                 .transition(.opacity)
@@ -72,7 +72,7 @@ struct EgressGuardView: View {
             ForEach(state.suspects) { suspect in
                 Notice(tone: DS.warn, icon: "questionmark.app.dashed",
                        title: L("\(suspect.displayName) 访问了 \(EgressGuardSettings.Entry(name: suspect.guard).title)，已临时守护"),
-                       detail: L("它不在守护的应用里（\(suspect.path)）。加入后长期守护；不属于该服务的应用可以忽略。")) {
+                       detail: L("该程序不在守护列表中（\(suspect.path)）。加入后持续守护；不属于该服务时可忽略。")) {
                     Button("忽略") { Task { await core.dismissSuspect(suspect) } }.glassButton()
                     Button("加入守护") { Task { error = await core.confirmSuspect(suspect) } }.glassButton(prominent: true)
                         .disabled(!core.canChangeProfile)
@@ -173,15 +173,15 @@ struct EgressGuardView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10, alignment: .top), GridItem(.flexible(), alignment: .top)], spacing: 10) {
                 tile("严格模式", icon: "shield.lefthalf.filled", detail: "Sluice 未运行或被绕过时仍拦截，需增强模式",
                      isOn: settings.strict, enabled: true) { s, on in s.strict = on }
-                tile("断网保护", icon: "wifi.slash", detail: "Sluice 退出或节点不可用时阻断流量，不回落直连",
+                tile("断网保护", icon: "wifi.slash", detail: "Sluice 退出或节点不可用时阻断流量，不回退为直连",
                      isOn: settings.killSwitch, enabled: settings.strict, trailing: AnyView(killSwitchBadge(settings))) { s, on in s.killSwitch = on }
-                tile("拦截应用内加密 DNS", icon: "lock.doc", detail: "强制走系统 DNS，确保按域名识别",
+                tile("拦截应用内加密 DNS", icon: "lock.shield", detail: "强制使用系统 DNS，确保按域名识别",
                      isOn: settings.blockEncryptedDNS, enabled: settings.strict) { s, on in s.blockEncryptedDNS = on }
-                tile("DNS 本地回答", icon: "text.bubble", detail: "受守护域名本地解析，不发往上游",
+                tile("DNS 本地应答", icon: "network.badge.shield.half.filled", detail: "受守护域名本地解析，不发往上游",
                      isOn: settings.localDNS, enabled: true) { s, on in s.localDNS = on }
-                tile("阻止 IPv6 绕行", icon: "arrow.triangle.branch", detail: "IPv6 流量一律进隧道，下次开启增强模式生效",
+                tile("阻止 IPv6 绕行", icon: "arrow.triangle.merge", detail: "IPv6 流量全部经隧道，下次开启增强模式时生效",
                      isOn: settings.blockIPv6Bypass, enabled: true, trailing: enhancedOnlyBadge(settings.blockIPv6Bypass)) { s, on in s.blockIPv6Bypass = on }
-                tile("防 WebRTC 泄漏", icon: "video.slash", detail: "STUN/TURN 请求只走代理，网页无法获取真实 IP",
+                tile("防 WebRTC 泄漏", icon: "antenna.radiowaves.left.and.right.slash", detail: "STUN/TURN 请求仅经代理，网页无法获取真实 IP",
                      isOn: settings.blockWebRTCLeak, enabled: true, trailing: enhancedOnlyBadge(settings.blockWebRTCLeak)) { s, on in s.blockWebRTCLeak = on }
                 shareTile
                 monitorTile
@@ -280,7 +280,7 @@ struct EgressGuardView: View {
         } else {
             HStack(spacing: 6) {
                 if let other = state.killSwitchConflict, !state.killSwitchOn {
-                    StatusBadge(text: L("与 \(other) 冲突"), tone: DS.warn).help(L("会拦截其他代理软件的流量，退出后重开增强模式"))
+                    StatusBadge(text: L("与 \(other) 冲突"), tone: DS.warn).help(L("将拦截其他代理软件的流量，退出后重新开启增强模式"))
                 } else {
                     StatusBadge(text: L(state.killSwitchOn ? "已开启" : "未开启"), tone: state.killSwitchOn ? DS.accent : (core.killSwitchWanted ? DS.warn : .secondary))
                 }
@@ -330,13 +330,13 @@ struct EgressGuardView: View {
             .buttonStyle(.plain)
             .popover(isPresented: $pickingFromTile, arrowEdge: .bottom) { guardAppPicker(core.guardSettings) { pickingFromTile = false } }
             Button { startAdding(nil) } label: {
-                presetTile(icon: AnyView(symbolTile("plus")), title: L("自定义"), detail: L("自填应用和域名"))
+                presetTile(icon: AnyView(symbolTile("plus")), title: L("自定义"), detail: L("自定义应用与域名"))
             }.buttonStyle(.plain)
     }
 
     private func presetDetail(_ preset: EgressGuardPreset) -> String {
         let apps = GuardApps(preset.apps).count
-        if preset.id == "mail" { return L("邮件里的像素、图片和链接") }
+        if preset.id == "mail" { return L("邮件中的跟踪像素、图片与链接") }
         return apps > 0 ? L("\(apps) 个应用 · \(preset.domains.count) 个域名") : L("\(preset.domains.count) 个域名")
     }
 
@@ -462,14 +462,14 @@ struct EgressGuardView: View {
 
     /// A node whose server left over the address family not allowed: why, and the two fixes.
     private func dualStackNotice(_ entry: EgressGuardSettings.Entry, node: String, dual: DualStackExit) -> some View {
-        Notice(tone: DS.warn, icon: "arrow.triangle.branch", title: dual.title(node), detail: dual.detail) {
+        Notice(tone: DS.warn, icon: "network", title: dual.title(node), detail: dual.detail) {
             Button(dual.forceLabel) { Task { await core.forceExitFamily(guard: entry.name, family: dual.wanted) } }
                 .glassButton(prominent: true).disabled(!core.canChangeProfile)
-                .help(L("节点只能用这种地址访问服务；Sluice 经节点查询地址后把 IP 交给节点"))
+                .help(L("经节点解析目标域名，仅以该版本的 IP 交由节点连接"))
             if let label = dual.allowLabel, let range = dual.other, !entry.expect.contains(range) {
                 Button(label) { Task { await core.allowExit(guard: entry.name, range: range) } }
                     .glassButton().disabled(!core.canChangeProfile)
-                    .help(L("把 \(range) 加入允许的出口：服务会看到这个地址"))
+                    .help(L("将 \(range) 加入允许的出口，目标服务将看到该地址"))
             }
         }
     }
@@ -494,7 +494,7 @@ struct EgressGuardView: View {
             Circle().fill(matching.isEmpty ? DS.ink3 : DS.ok).frame(width: 6, height: 6)
             Text(range).font(DS.small.monospacedDigit()).textSelection(.enabled)
             Spacer(minLength: 8)
-            Text(matching.isEmpty ? L(core.state == .running ? "暂无节点出口相符" : "Sluice 运行时检测")
+            Text(matching.isEmpty ? L(core.state == .running ? "暂无已验证节点" : "Sluice 运行时检测")
                  : matching.map { subscriptionShortLabel($0.node) }.joined(separator: "、"))
                 .font(DS.caption).foregroundStyle(matching.isEmpty ? DS.ink3 : DS.ink2).lineLimit(1).truncationMode(.tail)
                 .help(matching.map { subscriptionNodeLabel($0.node) }.joined(separator: "\n"))
@@ -509,12 +509,12 @@ struct EgressGuardView: View {
 
     static let collapsedExits = 4
 
-    /// "按规则分流 · 只守护", or "固定出口节点 · IPEqual 等 2 项".
+    /// "遵循规则 · 仅验证", or "固定出口节点 · IPEqual 等 2 项".
     static func routeSummary(_ entry: EgressGuardSettings.Entry) -> String {
-        guard entry.route else { return L("按规则分流 · 只守护") }
-        guard let first = entry.nodes.first else { return L("接管路由 · 未设置") }
+        guard entry.route else { return L("遵循规则 · 仅验证") }
+        guard let first = entry.nodes.first else { return L("指定出口 · 未设置") }
         let name = subscriptionNodeLabel(first)
-        return entry.nodes.count == 1 ? L("接管路由 · \(name)") : L("接管路由 · \(name) 等 \(entry.nodes.count) 项")
+        return entry.nodes.count == 1 ? L("指定出口 · \(name)") : L("指定出口 · \(name) 等 \(entry.nodes.count) 项")
     }
 
     @ViewBuilder private func presetIcon(_ preset: EgressGuardPreset, size: CGFloat) -> some View {
@@ -722,7 +722,9 @@ struct EgressGuardEditor: View {
     init(entry: EgressGuardSettings.Entry, isNew: Bool, existing: [String], guardsMail: Bool = false,
          save: @escaping (EgressGuardSettings.Entry, Bool?) -> Void, cancel: @escaping () -> Void) {
         var entry = entry
-        if isNew && entry.exitFamily == nil { entry.exitFamily = entry.allowedFamily }
+        // Not chosen yet (new, or saved before the choice existed): the family the allowed
+        // exits are all in, as recommended; mixed exits leave it to the node.
+        if entry.exitFamily == nil { entry.exitFamily = entry.allowedFamily ?? "any" }
         _entry = State(initialValue: entry)
         self.isNew = isNew; self.existing = existing; self.guardsMail = guardsMail; self.save = save; self.cancel = cancel
         _includeMail = State(initialValue: false)
@@ -751,34 +753,35 @@ struct EgressGuardEditor: View {
         // A new guard whose allowed exits are all of one family leaves over that family, until
         // the choice is made by hand.
         .onChange(of: entry.expect) { _, _ in
-            if isNew && !familyPicked { entry.exitFamily = entry.allowedFamily }
+            if !familyPicked { entry.exitFamily = entry.allowedFamily ?? "any" }
             // A family none of the allowed exits is in cannot be kept (the core refuses it).
-            if let family = entry.exitFamily, !entry.expect.contains(where: { $0.contains(":") == (family == "ipv6") }) { entry.exitFamily = nil }
+            if let family = entry.exitFamily, family != "any", !entry.expect.contains(where: { $0.contains(":") == (family == "ipv6") }) { entry.exitFamily = "any" }
         }
     }
 
     // MARK: Exit family
 
-    /// Which address the node leaves from when its server has both (`exit-family=`).
+    /// Which address the node leaves from when its server has both (`exit-family=`). All three
+    /// choices always show; a family none of the allowed exits is in cannot be picked.
     private var familySection: some View {
         let has4 = entry.expect.contains { !$0.contains(":") }, has6 = entry.expect.contains { $0.contains(":") }
-        return group("出口地址类型", hint: "节点服务器同时有 IPv4 和 IPv6 时，访问服务用哪一个") {
-            HStack(alignment: .top, spacing: 12) {
-                if has4 {
-                    choice(selected: entry.exitFamily == "ipv4", icon: "4.circle", title: "只用 IPv4",
-                           detail: "节点只能用 IPv4 访问服务，适合固定 IPv4 出口") { pickFamily("ipv4") }
-                }
-                if has6 {
-                    choice(selected: entry.exitFamily == "ipv6", icon: "6.circle", title: "只用 IPv6",
-                           detail: "节点只能用 IPv6 访问服务") { pickFamily("ipv6") }
-                }
-                choice(selected: entry.exitFamily == nil, icon: "arrow.left.arrow.right", title: "由节点决定",
-                       detail: "节点自己选择；同时有两种地址的节点可能被判为出口不符") { pickFamily(nil) }
+        let recommended = entry.allowedFamily
+        return group("出口 IP 版本", hint: "节点为双栈（同时具备 IPv4 与 IPv6）时，连接目标服务所用的版本") {
+            HStack(alignment: .top, spacing: 10) {
+                choice(selected: entry.exitFamily == "ipv4", icon: nil, title: "仅 IPv4",
+                       detail: has4 ? "经节点解析 A 记录，以 IPv4 出站" : "允许的出口中无 IPv4 地址",
+                       badge: recommended == "ipv4" ? "推荐" : nil, enabled: has4) { pickFamily("ipv4") }
+                choice(selected: entry.exitFamily == "ipv6", icon: nil, title: "仅 IPv6",
+                       detail: has6 ? "经节点解析 AAAA 记录，以 IPv6 出站" : "允许的出口中无 IPv6 地址",
+                       badge: recommended == "ipv6" ? "推荐" : nil, enabled: has6) { pickFamily("ipv6") }
+                choice(selected: entry.exitFamily == "any", icon: nil, title: "自动",
+                       detail: "由节点选择版本；双栈节点可能不匹配") { pickFamily("any") }
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func pickFamily(_ family: String?) {
+    private func pickFamily(_ family: String) {
         familyPicked = true
         withAnimation(DS.spring) { entry.exitFamily = family }
     }
@@ -837,9 +840,9 @@ struct EgressGuardEditor: View {
                     TextField(L("IP 或网段，如 203.0.113.7"), text: $newExit)
                         .textFieldStyle(.plain).font(DS.code).onSubmit(addExit)
                     Button("添加", action: addExit).glassButton().disabled(normalisedExit == nil)
-                    Button { findingExits = true } label: { Label("获取出口 IP…", systemImage: "scope") }
+                    Button { findingExits = true } label: { Label("检测出口 IP…", systemImage: "network") }
                         .glassButton().disabled(core.state != .running)
-                        .help(core.state == .running ? L("实测所选节点的出口 IP") : L("Sluice 运行时才能实测"))
+                        .help(core.state == .running ? L("实测所选节点的出口 IP") : L("需在 Sluice 运行时检测"))
                         .popover(isPresented: $findingExits, arrowEdge: .bottom) {
                             let catalog = core.nodeCatalog
                             ExitFinder(catalog: catalog, ownNodes: entry.route ? catalog.expand(currentExit == .custom ? customNodes : entry.nodes) : [],
@@ -866,7 +869,7 @@ struct EgressGuardEditor: View {
     private var newExitProblem: String? {
         let t = newExit.trimmingCharacters(in: .whitespaces)
         if t.isEmpty { return nil }
-        if entry.expect.contains(t) { return L("已经在列表里") }
+        if entry.expect.contains(t) { return L("已在列表中") }
         return EgressGuardSettings.isAddressOrRange(t) ? nil : L("不是有效的 IP 或网段")
     }
     private func addExit() { if let e = normalisedExit { entry.expect.append(e); newExit = "" } }
@@ -912,19 +915,19 @@ struct EgressGuardEditor: View {
 
     private var routingSection: some View {
         VStack(alignment: .leading, spacing: 26) {
-            group("流量走向", hint: nil) {
+            group("路由方式", hint: nil) {
                 HStack(alignment: .top, spacing: 12) {
-                    choice(selected: !entry.route, icon: "eye", title: "按规则分流",
-                           detail: "按现有规则转发，出口不符即拦截") { entry.route = false }
-                    choice(selected: entry.route, icon: "point.3.connected.trianglepath.dotted", title: "接管路由",
-                           detail: "只经所选出口转发，出口不符的节点自动跳过") {
+                    choice(selected: !entry.route, icon: "arrow.triangle.branch", title: "遵循规则",
+                           detail: "按现有规则转发，出口不匹配时拦截") { entry.route = false }
+                    choice(selected: entry.route, icon: "point.3.connected.trianglepath.dotted", title: "指定出口",
+                           detail: "仅经所选出口转发，自动跳过出口不匹配的节点") {
                         entry.route = true
                         deriveExitChoice()
                     }
                 }
             }
             if entry.route {
-                group("出口", hint: "出口不符的节点跳过；全部不符则拦截") { exitPanel }
+                group("出口", hint: "跳过出口不匹配的节点；均不匹配时拦截") { exitPanel }
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
@@ -939,7 +942,7 @@ struct EgressGuardEditor: View {
         let groups = catalog.groups.filter { $0.name != savedOwnGroup && $0.name != ownGroupName }
         return VStack(alignment: .leading, spacing: 14) {
             VStack(spacing: 0) {
-                exitOption(selected: currentExit == .custom, icon: "checklist", title: L("自定义节点组"),
+                exitOption(selected: currentExit == .custom, icon: "rectangle.stack.badge.plus", title: L("自定义节点组"),
                            detail: customNodes.isEmpty ? L("选择节点与调度方式") : L("\(customNodes.count) 项 · \(GroupSection.kindLabel(customType))")) {
                     withAnimation(DS.spring) { exitChoice = .custom }
                 }
@@ -1036,7 +1039,7 @@ struct EgressGuardEditor: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("调度方式").font(DS.labelStrong)
-                    Text(L(customType == "fallback" ? "按顺序使用首个可用的相符节点" : customType == "url-test" ? "定时测速，使用最快的相符节点" : "在策略页手动选择，出口不符时顺延"))
+                    Text(L(customType == "fallback" ? "按顺序选用首个已验证节点" : customType == "url-test" ? "定时测速，选用延迟最低的已验证节点" : "在策略页手动选择，出口不匹配时顺延至下一节点"))
                         .font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -1099,25 +1102,29 @@ struct EgressGuardEditor: View {
     }
 
 
-    private func choice(selected: Bool, icon: String, title: String, detail: String, action: @escaping () -> Void) -> some View {
+    private func choice(selected: Bool, icon: String?, title: String, detail: String, badge: String? = nil, enabled: Bool = true,
+                        action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Image(systemName: icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(selected ? DS.accent : DS.ink2)
-                    Text(L(title)).font(DS.labelStrong).foregroundStyle(DS.ink)
-                    Spacer()
+                    if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(selected ? DS.accent : DS.ink2) }
+                    Text(L(title)).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1)
+                    if let badge { Text(L(badge)).font(DS.caption).foregroundStyle(DS.accent) }
+                    Spacer(minLength: 4)
                     Image(systemName: selected ? "largecircle.fill.circle" : "circle").foregroundStyle(selected ? DS.accent : DS.ink3)
                 }
                 Text(L(detail)).font(DS.caption).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 68, alignment: .topLeading)
+            // Side by side, the cards share the tallest one's height.
+            .frame(maxWidth: .infinity, minHeight: 68, maxHeight: .infinity, alignment: .topLeading)
             .groupedCard()
             .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.accent.opacity(selected ? 0.5 : 0), lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         }
         .buttonStyle(.plain)
+        .disabled(!enabled).opacity(enabled ? 1 : 0.45)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -1224,7 +1231,7 @@ struct EgressGuardEditor: View {
                 // A guard made from an older preset: offer the apps and domains it learned since.
                 if let missing = entry.preset?.missingApps(in: entry), !missing.isEmpty {
                     HStack(spacing: 8) {
-                        Text(L("推荐另外守护 \(missing.count) 个应用：") + missing.map { id in
+                        Text(L("建议同时守护 \(missing.count) 个应用：") + missing.map { id in
                             AppLookup.url(for: id).map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") } ?? id
                         }.joined(separator: "、"))
                             .font(DS.caption).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
@@ -1235,7 +1242,7 @@ struct EgressGuardEditor: View {
                 }
                 if let missing = entry.preset?.missingDomains(in: entry), !missing.isEmpty {
                     HStack(spacing: 8) {
-                        Text(L("推荐另外守护 \(missing.count) 个域名：") + missing.joined(separator: "、"))
+                        Text(L("建议同时守护 \(missing.count) 个域名：") + missing.joined(separator: "、"))
                             .font(DS.caption).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 6)
                         Button(L("全部加入")) { withAnimation(DS.spring) { entry.domains += missing } }
@@ -1282,7 +1289,7 @@ struct EgressGuardEditor: View {
     private var advancedSection: some View {
         DisclosureGroup(isExpanded: $advanced) {
             VStack(alignment: .leading, spacing: 14) {
-                field("检测地址", hint: "返回调用方 IP 的 https 地址；留空用 ipify") {
+                field("检测地址", hint: "返回调用方 IP 的 HTTPS URL；留空使用 ipify") {
                     TextField(EgressGuardSettings.defaultProbe, text: $probeText).textFieldStyle(.sheetCode)
                 }
                 field("应用端口", hint: "仅守护发往这些端口的连接；留空为全部") {
@@ -1291,7 +1298,7 @@ struct EgressGuardEditor: View {
                 Toggle(isOn: $entry.udp) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("允许 UDP（QUIC、语音通话）").font(DS.small)
-                        Text("默认拦截 UDP，应用回落到 TCP").font(DS.caption).foregroundStyle(DS.ink3)
+                        Text("默认拦截 UDP，应用将回退至 TCP").font(DS.caption).foregroundStyle(DS.ink3)
                     }
                 }.toggleStyle(.switch).controlSize(.small).tint(DS.accent)
             }
@@ -1334,13 +1341,13 @@ struct EgressGuardEditor: View {
         if r.name.isEmpty || r.name.contains(where: { !($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) { return L("名称只能包含字母、数字、短横线和下划线") }
         if isNew, existing.contains(r.name) { return L("已有同名的出口守护") }
         if r.expect.isEmpty { return L("请添加至少一个允许的出口 IP") }
-        if r.route, r.nodes.isEmpty { return L(currentExit == .custom ? "接管路由需要挑选至少一个节点" : "接管路由需要选一个策略组") }
+        if r.route, r.nodes.isEmpty { return L(currentExit == .custom ? "指定出口需至少选择一个节点" : "指定出口需选择一个策略组") }
         if r.route, currentExit == .custom {
             if ownGroupName.contains(where: { ",=[]#\n".contains($0) }) { return L("组名不能包含逗号、等号、方括号或 #") }
             if ownGroupName != savedOwnGroup, core.nodeCatalog.isGroup(ownGroupName) || configGroup(ownGroupName) != nil { return L("已有同名的策略组") }
         }
         if r.apps.isEmpty && r.domains.isEmpty { return L("至少添加一个应用或域名") }
-        if let probe = r.probe, !probe.hasPrefix("https://") { return L("检测地址必须是 https 地址") }
+        if let probe = r.probe, !probe.hasPrefix("https://") { return L("检测地址须为 HTTPS URL") }
         let portItems = portsText.split(whereSeparator: { $0 == "," || $0 == " " })
         if portItems.contains(where: { Int($0).map { !(1...65535).contains($0) } ?? true }) { return L("端口必须是 1–65535 的数字") }
         if !r.ports.isEmpty, r.apps.isEmpty { return L("端口只限定应用，请先添加应用") }

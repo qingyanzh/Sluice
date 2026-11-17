@@ -83,6 +83,8 @@ final class EgressGuardTests: XCTestCase {
         XCTAssertTrue(settings.entries[0].line.hasSuffix("exit-family=ipv4"))
         settings.entries[0].expect = ["2001:db8::9/128"]
         XCTAssertFalse(settings.entries[0].line.contains("exit-family"), "the core refuses a family no allowed exit is in")
+        settings.entries[0].exitFamily = "any"
+        XCTAssertEqual(EgressGuardSettings(settings.applied(to: text)).entries[0].exitFamily, "any", "the node's choice, picked as such, is kept")
         settings.entries[0].exitFamily = nil
         XCTAssertNil(EgressGuardSettings(settings.applied(to: text)).entries[0].exitFamily)
     }
@@ -93,14 +95,14 @@ final class EgressGuardTests: XCTestCase {
         let node = try XCTUnwrap(status.guards.first?.nodes.first)
         XCTAssertEqual(status.guards.first?.exitFamily, "any")
         let dual = try XCTUnwrap(node.dualStackExit)
-        XCTAssertEqual(node.stateText, "节点用 IPv6 访问服务")
+        XCTAssertEqual(node.stateText, "以 IPv6 出站")
         XCTAssertEqual(dual.wanted, "ipv4")
-        XCTAssertEqual(dual.forceLabel, "强制走 IPv4")
-        XCTAssertEqual(dual.allowLabel, "允许这个 IPv6")
+        XCTAssertEqual(dual.forceLabel, "改为仅 IPv4")
+        XCTAssertEqual(dual.allowLabel, "加入允许的出口")
         XCTAssertEqual(dual.other, "2602:feda:30::892/128")
         XCTAssertNil(DualStackExit(ips: ["134.195.101.102", "2602:feda:30::892"]).allowLabel, "switching: only forcing a family settles it")
         XCTAssertEqual(ConnectionNote.guardText("US-01 leaves over both IPv4 and IPv6 (2602:feda:30::892); allowed: 134.195.101.102/32"),
-                       "出口守护拦截：US-01 的服务器同时有 IPv4 和 IPv6，访问服务时用了 2602:feda:30::892，允许的出口是 134.195.101.102/32")
+                       "出口守护拦截：US-01 为双栈节点，以 2602:feda:30::892 出站，不在允许的出口 134.195.101.102/32 内")
     }
 
     func testValidatesAddressesAndRanges() {
@@ -116,8 +118,8 @@ final class EgressGuardTests: XCTestCase {
         XCTAssertEqual(ConnectionNote.guardText("exit 203.0.113.7 verified"), "出口守护：出口 203.0.113.7 已核实")
         XCTAssertEqual(ConnectionNote.guardText("exit 198.51.100.4 of HK 01 is outside 203.0.113.0/28"),
                        "出口守护拦截：HK 01 的出口 198.51.100.4 不在允许范围 203.0.113.0/28 内")
-        XCTAssertEqual(ConnectionNote.guardText("JP rotates its exit (203.0.113.1, 203.0.113.2)"), "出口守护拦截：JP 的出口在轮换（203.0.113.1, 203.0.113.2）")
-        XCTAssertEqual(ConnectionNote.guardText("JP exits from this machine's own address"), "出口守护拦截：JP 的出口是本机地址")
+        XCTAssertEqual(ConnectionNote.guardText("JP rotates its exit (203.0.113.1, 203.0.113.2)"), "出口守护拦截：JP 的出口不固定（203.0.113.1, 203.0.113.2）")
+        XCTAssertEqual(ConnectionNote.guardText("JP exits from this machine's own address"), "出口守护拦截：JP 的出口为本机公网 IP")
         XCTAssertEqual(ConnectionNote.guardText("could not check the exit of JP: probe timed out"), "出口守护拦截：无法检测 JP 的出口：probe timed out")
         XCTAssertEqual(ConnectionNote.guardText("guarded UDP is blocked; the app falls back to TCP"), "出口守护拦截了 UDP，应用会改用 TCP")
         let verified = ConnectionNote(kind: "guard", node: "Good", ms: nil, detail: "exit 203.0.113.7 verified")
@@ -137,7 +139,7 @@ final class EgressGuardTests: XCTestCase {
         let status = try JSONDecoder().decode(GuardStatus.self, from: Data(json.utf8))
         let g = try XCTUnwrap(status.status(of: "chatgpt"))
         XCTAssertEqual(g.blocked, 3)
-        XCTAssertEqual(g.nodes.map(\.stateText), ["出口相符", "出口不在允许范围内", "尚未检测"])
+        XCTAssertEqual(g.nodes.map(\.stateText), ["出口已验证", "出口不在允许范围内", "未检测"])
         XCTAssertEqual(g.nodes.map(\.isProblem), [false, true, false])
         XCTAssertEqual(status.real, ["192.0.2.50"])
     }
@@ -177,12 +179,12 @@ final class EgressGuardTests: XCTestCase {
         let facts = RequestFacts(try JSONDecoder().decode(Connection.self, from: Data(json.utf8)))
         let entries = RequestMenu.entries(for: facts, policies: [], canEditRules: true, canClose: false,
                                           guards: [RequestGuardTarget(name: "chatgpt", title: "ChatGPT")])
-        guard let submenu = entries.first(where: { if case .submenu("交给出口守护", _) = $0 { return true }; return false }),
+        guard let submenu = entries.first(where: { if case .submenu("加入出口守护", _) = $0 { return true }; return false }),
               case .submenu(_, let guards) = submenu, case .submenu("ChatGPT", let items) = guards.first else { return XCTFail("no guard submenu") }
         XCTAssertEqual(items.first, .action("此主机 u1.ct.mailer.example", enabled: true, .guardHost("u1.ct.mailer.example", guard: "chatgpt")))
         XCTAssertTrue(items.contains { if case .action(_, _, .guardApp(let path, "chatgpt")) = $0 { return path.contains("Mail.app") }; return false })
         XCTAssertFalse(RequestMenu.entries(for: facts, policies: [], canEditRules: true, canClose: false).contains {
-            if case .submenu("交给出口守护", _) = $0 { return true }; return false
+            if case .submenu("加入出口守护", _) = $0 { return true }; return false
         }, "nothing to hand to without guards")
     }
 
