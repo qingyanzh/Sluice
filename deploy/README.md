@@ -66,6 +66,21 @@ The backup timer keeps 14 daily copies in `/var/lib/sluice/backups`; copy them o
 host too. Restore by stopping `sluice-account`, replacing `/var/lib/sluice/accounts.db`
 with a backup, and starting it again.
 
+### Pre-deployment cleanup
+
+Before every server deployment, check `df -h / /data`, inspect large build-cache
+and temporary directories with `du`, and confirm whether any builds or tests are
+running. Remove confirmed obsolete failed-build outputs, old compiler caches and
+completed transfer archives. Keep caches used by active jobs; clean them only
+after those jobs finish. Preserve the current release and rollback releases,
+live databases and backups, published installers, appcasts, and extension files.
+Do not prune downloads or backups by age as part of routine cleanup.
+
+Check disk usage again and confirm `sluice-account` and `sluice-gateway` are
+active before uploading the new release. Report the space reclaimed with the
+release result. Website synchronization must preserve the independently deployed
+`website/extensions/` directory.
+
 ### Production data disk
 
 The systemd deployment at `sluice.top` mounts its ext4 data disk at `/data` by UUID

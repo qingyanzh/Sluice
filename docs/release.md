@@ -82,6 +82,8 @@ VERSION=0.1.14 scripts/site-release.sh deploy/downloads
 
 ### 0.5 部署到网关服务器
 
+每次部署前都先检查服务器磁盘空间及构建进程，清理已确认无用的失败构建残留、过期编译缓存和传输临时文件。正在使用的缓存、当前和回滚版本、数据库与备份、下载包及独立扩展文件必须保留。清理后重新检查 `df -h / /data` 和两个服务的状态，再开始上传；操作边界见[部署文档](../deploy/README.md#pre-deployment-cleanup)。
+
 服务器用 systemd 运行 `sluice-account` / `sluice-gateway`，静态文件按请求从磁盘读取：
 
 - 网站：`/srv/sluice/website`
@@ -92,7 +94,7 @@ VERSION=0.1.14 scripts/site-release.sh deploy/downloads
 **仅应用/内核变更时**（`server/`、`website/` 无代码变化），只需两步，无需重编服务或切库：
 
 ```bash
-rsync -az --delete website/ root@SERVER:/srv/sluice/website/
+rsync -az --delete --exclude=/extensions/ website/ root@SERVER:/srv/sluice/website/
 scp dist/Sluice-0.1.14-*.dmg deploy/downloads/appcast*.xml deploy/downloads/SHA256SUMS \
     root@SERVER:/srv/sluice/downloads/
 ```
