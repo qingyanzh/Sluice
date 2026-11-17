@@ -171,24 +171,36 @@ struct ExitFinder: View {
         .background(DS.sheet).sharpScrollEdges()
     }
 
+    /// One-click selections, and below them what the rule lookup found, on a line of its own
+    /// with the node's full name (a bare, cut-off name beside the buttons read as a stray label).
     private var shortcuts: some View {
-        HStack(spacing: 8) {
-            if !ownNodes.isEmpty {
-                Button { selected = Set(ownNodes) } label: { Label(L("当前出口节点 \(ownNodes.count)"), systemImage: "point.3.connected.trianglepath.dotted") }
-                    .tintedButton()
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if !ownNodes.isEmpty {
+                    Button { selected = Set(ownNodes) } label: { Label(L("当前出口节点 \(ownNodes.count)"), systemImage: "point.3.connected.trianglepath.dotted") }
+                        .tintedButton()
+                        .help(L("选中本守护当前使用的全部出口节点"))
+                }
+                if let domain {
+                    Button {
+                        Task {
+                            guard let api = core.api, let route = try? await api.route("\(domain):443") else { note = L("未能获取规则命中的节点"); return }
+                            if ["DIRECT", "REJECT"].contains(route.outbound) { note = L(route.outbound == "DIRECT" ? "\(domain) 按规则直连，没有可检测的节点" : "\(domain) 按规则被拒绝，没有可检测的节点") }
+                            else { selected = [route.outbound]; note = L("已选中 \(domain) 按规则使用的节点：\(subscriptionNodeLabel(route.outbound))") }
+                        }
+                    } label: { Label("规则命中的节点", systemImage: "arrow.triangle.branch") }
+                        .tintedButton()
+                        .help(L("按当前规则查出访问 \(domain) 所用的节点并选中"))
+                }
+                Spacer(minLength: 0)
             }
-            if let domain {
-                Button {
-                    Task {
-                        guard let api = core.api, let route = try? await api.route("\(domain):443") else { note = L("未能获取规则命中的节点"); return }
-                        if ["DIRECT", "REJECT"].contains(route.outbound) { note = L(route.outbound == "DIRECT" ? "规则为直连" : "规则为拒绝") }
-                        else { selected = [route.outbound]; note = subscriptionShortLabel(route.outbound) }
-                    }
-                } label: { Label("规则命中的节点", systemImage: "arrow.triangle.branch") }
-                    .tintedButton()
+            if let note {
+                Label { Text(verbatim: note).lineLimit(1).truncationMode(.middle) } icon: { Image(systemName: "info.circle") }
+                    .font(DS.caption).foregroundStyle(DS.ink2).help(note)
+                    .transition(.opacity)
             }
-            if let note { Text(verbatim: note).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1) }
         }
+        .animation(DS.spring, value: note)
     }
 
     private var resultList: some View {
