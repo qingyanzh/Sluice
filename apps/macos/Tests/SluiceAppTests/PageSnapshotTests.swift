@@ -57,6 +57,8 @@ final class PageSnapshotTests: XCTestCase {
             ("profile", AnyView(ConfigView(draft: draft))),
             ("settings", AnyView(OverviewView())),
             ("extensions", AnyView(ExtensionsView())),
+            ("guard-editor", AnyView(EgressGuardEditor(entry: EgressGuardSettings.Entry(name: "chatgpt", domains: ["chatgpt.com"], expect: ["203.0.115.164/32"], route: true),
+                                                       isNew: false, existing: [], save: { _, _ in }, cancel: {}))),
             ("dashboard", AnyView(DashboardView())),
         ]
         var geo = StructuredConfig.Rule(); geo.type = "GEOIP"; geo.value = "CN"; geo.policy = "DIRECT"; geo.options = "no-resolve"
@@ -84,7 +86,7 @@ final class PageSnapshotTests: XCTestCase {
                     TogglePill(title: "系统代理", icon: "globe", on: true, warning: true) {}
                 }
                 HStack(spacing: 10) {
-                    StatusBadge(text: "已开启", tone: DS.accent); StatusBadge(text: "出口相符", tone: DS.ok)
+                    StatusBadge(text: "已开启", tone: DS.accent); StatusBadge(text: "出口已验证", tone: DS.ok)
                     StatusBadge(text: "终身授权", tone: DS.violet); StatusBadge(text: "127.0.0.1:6170")
                     StatusBadge(text: "需要更新", tone: DS.warn); StatusBadge(text: "1 处泄漏", tone: DS.fail)
                 }

@@ -26,7 +26,8 @@ struct EgressGuardSettings: Equatable {
         var ips: [String] = []
         /// The vendor's code-signing Team IDs: every program it signed is the service's (`teams=`).
         var teams: [String] = []
-        /// Which address the exit uses (`exit-family=`): "ipv4", "ipv6", or nil for the node's choice.
+        /// Which address the exit uses (`exit-family=`): "ipv4", "ipv6", "any" (the node's
+        /// choice, picked as such), or nil when never chosen (the core treats it as "any").
         var exitFamily: String?
         var id: String { name }
 
@@ -54,7 +55,8 @@ struct EgressGuardSettings: Equatable {
             if !ips.isEmpty { parts.append("ips=\"\(ips.joined(separator: ","))\"") }
             if !teams.isEmpty { parts.append("teams=\"\(teams.joined(separator: ","))\"") }
             // The core refuses a family none of the allowed exits is in; leave it out then.
-            if let exitFamily, expect.contains(where: { $0.contains(":") == (exitFamily == "ipv6") }) { parts.append("exit-family=\(exitFamily)") }
+            if exitFamily == "any" { parts.append("exit-family=any") }
+            else if let exitFamily, expect.contains(where: { $0.contains(":") == (exitFamily == "ipv6") }) { parts.append("exit-family=\(exitFamily)") }
             return "\(name) = \(parts.joined(separator: ", "))"
         }
 
@@ -123,7 +125,7 @@ struct EgressGuardSettings: Equatable {
                     case "teams": entry.teams = list.map { $0.uppercased() }
                     case "exit-family":
                         let family = v.lowercased()
-                        entry.exitFamily = ["ipv4", "4"].contains(family) ? "ipv4" : ["ipv6", "6"].contains(family) ? "ipv6" : nil
+                        entry.exitFamily = ["ipv4", "4"].contains(family) ? "ipv4" : ["ipv6", "6"].contains(family) ? "ipv6" : family == "any" ? "any" : nil
                     case "nodes": entry.nodes = v.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                     default: break
                     }
@@ -445,7 +447,7 @@ struct GuardStatus: Decodable, Equatable {
             if reason.hasPrefix("guarded ICMP") { return "ICMP 已拦截" }
             if reason.hasPrefix("guarded IPv6") { return "IPv6 已拦截" }
             if reason.contains("sends it directly") { return "规则直连" }
-            if reason.contains("not checked yet") { return "尚未检测" }
+            if reason.contains("not checked yet") { return "未检测" }
             if reason.hasPrefix("could not check") { return "检测失败" }
             return "已拦截"
         }
@@ -516,9 +518,9 @@ struct GuardStatus: Decodable, Equatable {
             var id: String { "\(`guard`)|\(target)|\(timeMs)|\(kind)" }
             var kindText: String {
                 switch kind {
-                case "unguarded": L("应被守护却未经守护")
-                case "direct": L("受守护却直连")
-                default: L("受守护却经过出口不符的节点")
+                case "unguarded": L("应受守护的连接未经守护")
+                case "direct": L("受守护连接直连")
+                default: L("受守护连接经过出口不匹配的节点")
                 }
             }
             enum CodingKeys: String, CodingKey { case `guard`, kind, why, target, process, path, outbound, timeMs = "time_ms" }
@@ -574,12 +576,12 @@ extension GuardStatus.Node {
     var stateText: String {
         if let dual = dualStackExit { return dual.state }
         return switch state {
-        case "verified": allowed ? L("出口相符") : L("待复检")
+        case "verified": allowed ? L("出口已验证") : L("待重新验证")
         case "mismatch": L("出口不在允许范围内")
-        case "unstable": L("出口在轮换")
-        case "leak": L("出口是本机地址")
+        case "unstable": L("出口不固定")
+        case "leak": L("出口为本机公网 IP")
         case "failed": L("检测失败")
-        default: L("尚未检测")
+        default: L("未检测")
         }
     }
     var isProblem: Bool { EgressGuardState.problemStates.contains(state ?? "") }
@@ -598,17 +600,17 @@ struct DualStackExit: Equatable {
     var seen: String? { v4.isEmpty ? "IPv6" : v6.isEmpty ? "IPv4" : nil }
     /// The family the guard should keep to: the other one, or IPv4 when it switched.
     var wanted: String { seen == "IPv4" ? "ipv6" : "ipv4" }
-    var state: String { seen.map { L("节点用 \($0) 访问服务") } ?? L("节点在 IPv4 和 IPv6 之间切换") }
+    var state: String { seen.map { L("以 \($0) 出站") } ?? L("出站 IP 版本不固定") }
     func title(_ node: String) -> String {
-        seen.map { L("\(subscriptionNodeLabel(node)) 用 \($0) 访问服务") } ?? L("\(subscriptionNodeLabel(node)) 在 IPv4 和 IPv6 之间切换")
+        seen.map { L("\(subscriptionNodeLabel(node)) 以 \($0) 出站") } ?? L("\(subscriptionNodeLabel(node)) 出站 IP 版本不固定")
     }
     var detail: String {
-        L("这台节点服务器同时有 IPv4 和 IPv6 出口，访问服务时用了 \(ips.joined(separator: "、"))，不在允许范围内，请求已拦截。你本机的地址没有泄露。")
+        L("该节点为双栈（同时具备 IPv4 与 IPv6 出口），连接目标服务时使用了 \(ips.joined(separator: "、"))，不在允许的出口内，请求已拦截。本机地址未暴露。")
     }
     /// The address to allow instead, as a range: the exit it used in the other family.
     var other: String? { (seen == "IPv6" ? v6.first.map { "\($0)/128" } : seen == "IPv4" ? v4.first.map { "\($0)/32" } : nil) }
-    var forceLabel: String { wanted == "ipv6" ? L("强制走 IPv6") : L("强制走 IPv4") }
-    var allowLabel: String? { seen.map { L("允许这个 \($0)") } }
+    var forceLabel: String { wanted == "ipv6" ? L("改为仅 IPv6") : L("改为仅 IPv4") }
+    var allowLabel: String? { seen.map { _ in L("加入允许的出口") } }
 }
 
 /// A guard's apps as people know them: the apps installed here (one row each, with the parts
@@ -809,7 +811,7 @@ extension HelperClient {
             let title = EgressGuardSettings.Entry(name: name).title
             let enhanced = core?.summary.enhancedMode ?? false
             AppEvents.shared.post(.error, title: L("\(leak.displayName) 未经过 Sluice 连接了 \(title)"),
-                                  hint: L(enhanced ? "\(leak.remote)：它绕过了隧道，开启断网保护可阻止" : "\(leak.remote)：它不读取系统代理设置，开启增强模式后才经过 Sluice"),
+                                  hint: L(enhanced ? "\(leak.remote)：该连接绕过了隧道，开启断网保护可阻止" : "\(leak.remote)：该程序不使用系统代理，需开启增强模式"),
                                   action: enhanced ? nil : AppEventAction(title: "开启增强模式") { [weak self] in Task { _ = await self?.core?.setEnhancedMode(true) } },
                                   key: "guard.leak.\(name).\(leak.path ?? leak.process)")
         }
@@ -822,7 +824,7 @@ extension HelperClient {
             let title = EgressGuardSettings.Entry(name: suspect.guard).title
             core?.appendLog(level: "APP", message: "egress guard: \(suspect.path) reached \(suspect.guard) without being guarded; guarding it until confirmed")
             AppEvents.shared.post(.warning, title: L("\(suspect.displayName) 访问了 \(title)，已临时守护"),
-                                  hint: L("它不在守护的应用里；确认后长期守护，或在出口守护页忽略"),
+                                  hint: L("该程序不在守护列表中；确认后持续守护，或在出口守护页忽略"),
                                   action: AppEventAction(title: "加入守护") { [weak self] in Task { _ = await self?.core?.confirmSuspect(suspect) } },
                                   key: "guard.suspect.\(suspect.key)")
         }
@@ -919,7 +921,7 @@ extension Core {
     /// Guards a request can be handed to, for its menu: (name, title).
     var guardMenuTargets: [RequestGuardTarget] { guardSettings.entries.map { RequestGuardTarget(name: $0.name, title: $0.title) } }
 
-    /// "交给出口守护": adds a request's host, or its app, to a guard.
+    /// "加入出口守护": adds a request's host, or its app, to a guard.
     func handToGuard(_ intent: RequestIntent) {
         Task {
             let error: String?
@@ -941,23 +943,23 @@ extension Core {
         }
     }
 
-    /// "强制走 IPv4": the guard keeps to the family its allowed exits are in (`exit-family=`).
+    /// "改为仅 IPv4": the guard keeps to the family its allowed exits are in (`exit-family=`).
     func forceExitFamily(guard name: String, family: String) async {
         let error = await updateGuard { s in
             guard let i = s.entries.firstIndex(where: { $0.name == name }) else { return }
             s.entries[i].exitFamily = family
         }
-        if let error { lastActionError = L("没有改为只用 \(family == "ipv6" ? "IPv6" : "IPv4")：\(error)") }
+        if let error { lastActionError = L("未能改为仅 \(family == "ipv6" ? "IPv6" : "IPv4")：\(error)") }
         await refreshGuardStatus()
     }
 
-    /// "允许这个 IPv6": the address the node used is added to the allowed exits.
+    /// "加入允许的出口": the address the node used is added to the allowed exits.
     func allowExit(guard name: String, range: String) async {
         let error = await updateGuard { s in
             guard let i = s.entries.firstIndex(where: { $0.name == name }), !s.entries[i].expect.contains(range) else { return }
             s.entries[i].expect.append(range)
         }
-        if let error { lastActionError = L("没有加入允许的出口：\(error)") }
+        if let error { lastActionError = L("未能加入允许的出口：\(error)") }
         await refreshGuardStatus()
     }
 
@@ -1037,7 +1039,7 @@ extension Core {
         // The question is answered: its notice goes, the answer takes its place.
         EgressGuardState.shared.settle(suspect, confirmation: title)
         AppEvents.shared.remove(keysWithPrefix: "guard.suspect.\(suspect.key)")
-        AppEvents.shared.post(.info, title: title, hint: L("它的全部连接从此按该服务守护"), key: "guard.confirmed.\(suspect.key)")
+        AppEvents.shared.post(.info, title: title, hint: L("其全部连接将按该服务守护"), key: "guard.confirmed.\(suspect.key)")
         // A bundle or a script names the app the same on every Mac; an executable name may not.
         if let preset, !suspect.app.hasPrefix("exe:") {
             await GuardReporter.shared.send([.init(preset: preset, kind: "app", value: suspect.app)])
@@ -1148,7 +1150,7 @@ extension Core {
         guard settings.strict, !settings.entries.isEmpty else { return nil }
         if !summary.enhancedMode { return L("严格模式需增强模式，否则部分应用会绕开 Sluice") }
         if settings.killSwitch, !summary.networkExtension, !EgressGuardState.shared.killSwitchOn, isActive {
-            if let other = EgressGuardState.shared.killSwitchConflict { return L("断网保护未开启：\(other) 正在运行，退出它后点“立即检测”") }
+            if let other = EgressGuardState.shared.killSwitchConflict { return L("断网保护未开启：\(other) 正在运行，退出后点“立即检测”") }
             return L("断网保护未开启")
         }
         return nil
@@ -1166,7 +1168,7 @@ extension Core {
             EgressGuardState.shared.killSwitchConflict = other
             appendLog(level: "WARN", message: "egress guard kill switch not turned on: \(other) is running", recordEvent: false)
             AppEvents.shared.post(.warning, title: L("断网保护没有开启：\(other) 正在运行"),
-                                  hint: L("会拦截其他代理软件的流量，退出 \(other) 后重开增强模式"),
+                                  hint: L("将拦截其他代理软件的流量，退出 \(other) 后重新开启增强模式"),
                                   key: "guard.killswitch")
             return
         }
@@ -1319,7 +1321,7 @@ struct DashboardFocus: Equatable {
         let refusing: Bool = latest.map { nowMs - $0 < 60_000 } ?? false
         return !running ? ("未运行", DS.ink3)
             : refusing ? ("正在拦截", DS.warn)
-            : nodes.contains(where: \.allowed) ? ("出口相符", DS.ok)
+            : nodes.contains(where: \.allowed) ? ("出口已验证", DS.ok)
             : nodes.contains(where: { $0.isProblem || $0.state == "failed" }) ? ("请求已拦截", DS.fail)
             : ("等待检测", DS.ink3)
     }

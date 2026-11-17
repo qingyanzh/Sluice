@@ -76,7 +76,7 @@ struct NodeChecklist: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18, pinnedViews: []) {
                     if let wholeGroups, !catalog.groups.filter({ matches($0.name) }).isEmpty {
-                        PickerSection(title: "整组加入 · 跟随组的成员和当前选择") {
+                        PickerSection(title: "加入整组 · 随组成员与当前选择更新") {
                             ForEach(catalog.groups.filter { matches($0.name) }) { group in
                                 let isTaken = taken.contains(group.name)
                                 PickerRow(title: subscriptionNodeLabel(group.name),
@@ -124,14 +124,14 @@ struct NodeChecklist: View {
                 PickerRow(title: subscriptionNodeLabel(node), ticked: taken.contains(node) ? nil : selected.contains(node),
                           takenNote: taken.contains(node) ? "已加入" : nil,
                           action: { if selected.contains(node) { selected.remove(node) } else { selected.insert(node) } }) {
-                    Image(systemName: "circle.hexagongrid").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink2)
+                    Image(systemName: "server.rack").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink2)
                 }
             }
         }
     }
 }
 
-/// "获取出口 IP": pick nodes, check what each one's exit is, then choose which to allow.
+/// "检测出口 IP": pick nodes, check what each one's exit is, then choose which to allow.
 /// Nothing is added before you have seen the results.
 struct ExitFinder: View {
     @EnvironmentObject private var core: Core
@@ -176,7 +176,7 @@ struct ExitFinder: View {
         VStack(spacing: 0) {
             if phase == .choosing {
                 shortcuts.padding(.horizontal, 20).padding(.top, 16)
-                NodeChecklist(catalog: catalog, selected: $selected, prompt: "搜索要测出口的节点")
+                NodeChecklist(catalog: catalog, selected: $selected, prompt: "搜索要检测出口的节点")
             } else {
                 resultList.padding(.top, 6)
             }
@@ -196,11 +196,11 @@ struct ExitFinder: View {
             if let domain {
                 Button {
                     Task {
-                        guard let api = core.api, let route = try? await api.route("\(domain):443") else { note = L("未取得规则节点"); return }
+                        guard let api = core.api, let route = try? await api.route("\(domain):443") else { note = L("未能获取规则命中的节点"); return }
                         if ["DIRECT", "REJECT"].contains(route.outbound) { note = L(route.outbound == "DIRECT" ? "规则为直连" : "规则为拒绝") }
                         else { selected = [route.outbound]; note = subscriptionShortLabel(route.outbound) }
                     }
-                } label: { Label("规则所用节点", systemImage: "arrow.triangle.branch") }
+                } label: { Label("规则命中的节点", systemImage: "arrow.triangle.branch") }
                     .tintedButton()
             }
             if let note { Text(verbatim: note).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1) }
@@ -209,7 +209,7 @@ struct ExitFinder: View {
 
     private var resultList: some View {
         ScrollView {
-            PickerSection(title: "检测结果 · 勾选要加入的出口") {
+            PickerSection(title: "检测结果 · 选择要加入的出口") {
                 ForEach(results) { result in resultRow(result) }
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
@@ -223,7 +223,7 @@ struct ExitFinder: View {
                 Group {
                     if result.running { ProgressView().controlSize(.small) }
                     else if !result.reached { Image(systemName: "exclamationmark.circle").foregroundStyle(DS.fail) }
-                    else { Image(systemName: "circle.hexagongrid").foregroundStyle(DS.ink2) }
+                    else { Image(systemName: "server.rack").foregroundStyle(DS.ink2) }
                 }
                 .font(.system(size: 13, weight: .medium)).frame(width: 28)
                 VStack(alignment: .leading, spacing: 1) {
@@ -236,25 +236,38 @@ struct ExitFinder: View {
                             Text(verbatim: ip).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
                             Text(verbatim: ip.contains(":") ? "IPv6" : "IPv4").font(DS.caption).foregroundStyle(DS.ink3)
                         }
-                        .help(L("访问服务时节点实际使用的地址，守护检测看到的就是它"))
+                        .help(L("节点连接目标服务时使用的地址，即守护检测所见的出口"))
                     } else if !result.reached {
-                        Text(verbatim: result.error ?? L("未取得出口")).font(DS.caption).foregroundStyle(DS.fail).lineLimit(1).help(result.error ?? "")
+                        Text(verbatim: result.error ?? L("未能获取出口")).font(DS.caption).foregroundStyle(DS.fail).lineLimit(1).help(result.error ?? "")
                     }
                 }
                 Spacer(minLength: 8)
                 if result.v4 != nil && result.v6 != nil {
                     Text("双栈").font(DS.caption).foregroundStyle(DS.warn)
-                        .help(L("这台节点服务器同时有 IPv4 和 IPv6 出口，访问服务时可能用其中任意一个"))
+                        .help(L("该节点同时具备 IPv4 与 IPv6 出口，未指定 IP 版本时可能以任一版本出站"))
                 }
             }
             .padding(.horizontal, 12).frame(minHeight: 40)
             if !result.running {
                 ForEach([("IPv4", result.v4), ("IPv6", result.v6)], id: \.0) { label, ip in
                     if let ip { familyLine(label, ip: ip) }
+                    // The server has no exit of this family (an IPv4-only server is common):
+                    // nothing to allow, and the other family is unaffected.
+                    else if result.reached { missingLine(label) }
                 }
             }
         }
         .padding(.bottom, 4)
+    }
+
+    private func missingLine(_ label: String) -> some View {
+        HStack(spacing: 8) {
+            Text(verbatim: label).font(DS.caption).foregroundStyle(DS.ink3).frame(width: 34, alignment: .leading)
+            Text(L("无 \(label) 出口")).font(DS.caption).foregroundStyle(DS.ink3)
+            Spacer(minLength: 8)
+        }
+        .padding(.leading, 52).padding(.trailing, 12).frame(minHeight: 26)
+        .help(L("该节点不具备 \(label) 出口；选择“仅 \(label)”将无法连接"))
     }
 
     private func familyLine(_ label: String, ip: String) -> some View {
@@ -269,7 +282,7 @@ struct ExitFinder: View {
                 Text(verbatim: ip).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 if known {
-                    Text("已在列表").font(DS.caption).foregroundStyle(DS.ink3)
+                    Text("已在列表中").font(DS.caption).foregroundStyle(DS.ink3)
                 } else {
                     Image(systemName: on ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 15)).foregroundStyle(on ? DS.accent : DS.ink3.opacity(0.7))

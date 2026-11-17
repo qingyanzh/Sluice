@@ -176,7 +176,7 @@ enum RequestMenu {
         let guarding = guardEntries(for: facts, guards: guards, enabled: canEditRules)
         if !guarding.isEmpty {
             out.append(.separator)
-            out.append(.submenu("交给出口守护", guarding))
+            out.append(.submenu("加入出口守护", guarding))
         }
         if let id = facts.activeID {
             out.append(.separator)

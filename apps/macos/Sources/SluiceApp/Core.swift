@@ -84,13 +84,13 @@ struct ConnectionNote: Decodable, Equatable, Hashable {
         let node = { (name: String) in subscriptionNodeLabel(name) }
         if let m = match("exit (.+) verified") { return L("出口守护：出口 \(m[0]) 已核实") }
         if let m = match("(.+) leaves over both IPv4 and IPv6 \\((.+)\\); allowed: (.+)") {
-            return L("出口守护拦截：\(node(m[0])) 的服务器同时有 IPv4 和 IPv6，访问服务时用了 \(m[1])，允许的出口是 \(m[2])")
+            return L("出口守护拦截：\(node(m[0])) 为双栈节点，以 \(m[1]) 出站，不在允许的出口 \(m[2]) 内")
         }
         if let m = match("exit (.+) of (.+) is outside (.+)") { return L("出口守护拦截：\(node(m[1])) 的出口 \(m[0]) 不在允许范围 \(m[2]) 内") }
-        if let m = match("(.+) rotates its exit \\((.+)\\)") { return L("出口守护拦截：\(node(m[0])) 的出口在轮换（\(m[1])）") }
-        if let m = match("(.+) exits from this machine's own address") { return L("出口守护拦截：\(node(m[0])) 的出口是本机地址") }
+        if let m = match("(.+) rotates its exit \\((.+)\\)") { return L("出口守护拦截：\(node(m[0])) 的出口不固定（\(m[1])）") }
+        if let m = match("(.+) exits from this machine's own address") { return L("出口守护拦截：\(node(m[0])) 的出口为本机公网 IP") }
         if let m = match("could not check the exit of ([^:]+): (.*)") { return L("出口守护拦截：无法检测 \(node(m[0])) 的出口：\(m[1])") }
-        if let m = match("the exit of (.+) is not checked yet") { return L("出口守护拦截：\(node(m[0])) 的出口尚未检测") }
+        if let m = match("the exit of (.+) is not checked yet") { return L("出口守护拦截：\(node(m[0])) 的出口未检测") }
         if let m = match("the check of (.+) expired") { return L("出口守护拦截：\(node(m[0])) 的检测已过期") }
         if detail.hasPrefix("guarded UDP is blocked") { return L("出口守护拦截了 UDP，应用会改用 TCP") }
         if detail.hasPrefix("guarded ICMP is blocked") { return L("出口守护拦截了 ICMP") }
