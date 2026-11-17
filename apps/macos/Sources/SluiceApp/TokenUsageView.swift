@@ -193,7 +193,7 @@ struct TokenUsageSection: View {
                         TokenAmount(text: TokenReport.tokens(line.counts.total)).fixedSize()
                     }.font(DS.small)
                     GeometryReader { proxy in
-                        Capsule().fill(DS.series[0].opacity(0.13))
+                        Capsule().fill(DS.quotaTrack)
                             .overlay(alignment: .leading) {
                                 Capsule().fill(DS.series[0])
                                     .frame(width: proxy.size.width * CGFloat(line.counts.total) / CGFloat(max(total, 1)))
