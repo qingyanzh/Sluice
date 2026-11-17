@@ -123,7 +123,9 @@ struct GroupSection: View {
                     .help("测试这个策略组里每个选项的延迟")
             }
             if expanded.wrappedValue {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 8)], spacing: 8) {
+                // Compact chips in columns of 160–260 pt: two options take two short chips on the left,
+                // not two half-width bars; long subscription lists still line up in a grid.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 160, maximum: 260), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 8) {
                     ForEach(group.options.filter { filter.isEmpty || subscriptionNodeLabel(group.group).localizedCaseInsensitiveContains(filter) || subscriptionNodeLabel($0.name).localizedCaseInsensitiveContains(filter) }, id: \.name) { OptionChip(group: group, option: $0, interactive: interactive) }
                 }
             }
@@ -170,14 +172,15 @@ struct OptionChip: View {
 
     private var content: some View {
         let chosen = group.selected == option.name
-        return HStack(spacing: 8) {
-            if chosen { Image(systemName: "checkmark").font(DS.caption).foregroundStyle(DS.accent) }
+        return HStack(spacing: 6) {
+            if chosen { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.accent) }
             Text(subscriptionShortLabel(option.name)).font((chosen ? DS.labelStrong : DS.label))
+                .foregroundStyle(chosen ? DS.ink : DS.ink2)
                 .lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 4)
-            LatencyBadge(latency: option.latencyMs, testing: interactive && (core.testingGroups.contains(group.group) || core.testingNodes.contains(option.name)))
+            Spacer(minLength: 6)
+            LatencyBadge(latency: option.latencyMs, testing: interactive && (core.testingGroups.contains(group.group) || core.testingNodes.contains(option.name)), compact: true)
         }
-        .padding(.horizontal, 12).frame(height: 36)
+        .padding(.horizontal, 11).frame(height: 32)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .rowHighlight(selected: chosen, hovering: hovering && group.isSelectable, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .overlay {

@@ -502,8 +502,9 @@ impl Reloader {
         activate(&router, &cfg, path);
         let old = std::mem::replace(&mut *self.handle.0.write().unwrap(), router.clone());
         // Only when a guarded connection's path could differ now (guards, rules, groups or
-        // nodes changed): toggling a guard's switches or other settings interrupts nothing.
-        if !router.routes_like(&old) { router.reroute_guarded("the guards or routing changed"); }
+        // nodes changed): toggling a guard's switches or other settings interrupts nothing, and
+        // removing a guard leaves the connections it covered running.
+        if !router.routes_like(&old) { router.reroute_after_reload(&old); }
         let mut subscriptions = cfg.subscriptions.clone();
         subscription::mark_changes(&self.subscriptions.read().unwrap(), &mut subscriptions);
         *self.subscriptions.write().unwrap() = subscriptions;

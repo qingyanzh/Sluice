@@ -28,6 +28,8 @@ enum DS {
     static let compactControlHeight: CGFloat = 28
     static let largeControlHeight: CGFloat = 36
     static let spring = Animation.spring(response: 0.32, dampingFraction: 0.82)
+    /// A segmented control's thumb sliding to the picked segment: slower than `spring`, so the move is seen.
+    static let slide = Animation.spring(response: 0.5, dampingFraction: 0.86)
     /// Entrance: cards rise into place one after another.
     static let entrance = Animation.spring(response: 0.5, dampingFraction: 0.86)
 
@@ -529,6 +531,34 @@ struct RoundIconStyle: ButtonStyle {
                 .modifier(RoundIconSurface(prominent: prominent, hovering: hovering && enabled))
                 .opacity(enabled ? 1 : 0.45)
                 // One press feedback everywhere: 97 % and a slight fade; hover changes only the tone.
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .opacity(configuration.isPressed ? 0.85 : 1)
+                .animation(DS.spring, value: configuration.isPressed)
+                .animation(DS.spring, value: hovering)
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+/// The "more" (…) menu beside a card's buttons: a bare symbol at rest, so it does not compete
+/// with the buttons next to it; a small glass capsule appears under it only on hover.
+struct MoreIconStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration) }
+
+    private struct Look: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
+        var body: some View {
+            configuration.label
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(hovering && enabled ? DS.ink : DS.ink3)
+                .frame(width: 28, height: 22)
+                .background {
+                    if hovering && enabled { Color.clear.controlSurface(Capsule()).transition(.opacity) }
+                }
+                .contentShape(Capsule())
+                .opacity(enabled ? 1 : 0.45)
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .opacity(configuration.isPressed ? 0.85 : 1)
                 .animation(DS.spring, value: configuration.isPressed)
