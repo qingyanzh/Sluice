@@ -4,6 +4,52 @@ import XCTest
 @testable import SluiceApp
 
 final class MenuBarBridgeTests: XCTestCase {
+    @MainActor func testHelperAppearanceNotificationsDoNotStartARedrawLoop() throws {
+        // A separate PID/port keeps this off the running app and its network state.
+        let helperURL = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("SluiceMenuBar")
+        guard FileManager.default.isExecutableFile(atPath: helperURL.path) else { throw XCTSkip("SluiceMenuBar executable is not built") }
+        let pid = ProcessInfo.processInfo.processIdentifier
+        var hello = false
+        let port = try XCTUnwrap(MenuBridgePort(name: MenuBridgeNames.app(pid: pid)) { data in
+            if let message = try? JSONDecoder().decode(HelperToApp.self, from: data), case .hello = message { hello = true }
+            return nil
+        })
+        let helper = Process()
+        helper.executableURL = helperURL
+        helper.arguments = ["--app-pid", String(pid)]
+        try helper.run()
+        defer {
+            if helper.isRunning { helper.terminate(); helper.waitUntilExit() }
+            port.invalidate()
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while !hello && helper.isRunning && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertTrue(hello, "the helper must complete its handshake")
+        guard hello else { return }
+        var label = StatusLabel(visible: true, displayMode: "iconAndSpeed", fontSize: 9,
+                                upload: "0 B/s", download: "0 B/s", modeMark: "R", showsMode: true,
+                                dimmed: false, failed: false, accessibilityLabel: "Sluice test")
+        func sendLabel() throws {
+            let data = try JSONEncoder().encode(AppToHelper.label(label))
+            XCTAssertNotNil(MenuBridgePort.send(data, to: MenuBridgeNames.helper(appPID: pid)) as Any?)
+        }
+        func cpuSeconds() throws -> Double {
+            var info = proc_taskinfo()
+            let size = MemoryLayout<proc_taskinfo>.size
+            XCTAssertEqual(proc_pidinfo(helper.processIdentifier, PROC_PIDTASKINFO, 0, &info, Int32(size)), Int32(size))
+            return Double(info.pti_total_user + info.pti_total_system) / 1_000_000_000
+        }
+        try sendLabel()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let before = try cpuSeconds()
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        label.upload = "12 KB/s"; label.download = "2 MB/s"; label.modeMark = "G"
+        try sendLabel()
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        XCTAssertTrue(helper.isRunning)
+        XCTAssertLessThan(try cpuSeconds() - before, 0.75, "unchanged appearance must not invalidate the image cache and consume a core")
+    }
+
     private func roundTrip<T: Codable>(_ value: T) throws -> T {
         try JSONDecoder().decode(T.self, from: JSONEncoder().encode(value))
     }

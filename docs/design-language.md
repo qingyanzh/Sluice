@@ -45,17 +45,21 @@ periods using the actual service window, such as “五小时额度” and “�
   sync action overlays a native progress indicator over its hidden idle icon.
 - Use `appHelp` for informational text, fields, badges and rows, `actionHelp`
   for compact action glyphs, and `adaptiveAction` for toolbar buttons. All three
-  show their complete localized text immediately, including on disabled controls
-  and desktop cards. Native log cells use the same presenter. Use `DS.floating`,
+  show their complete localized text after 1.5 seconds of continuous hover, including
+  on disabled controls and desktop cards. Native log cells use the same presenter. Use `DS.floating`,
   `DS.smallRadius`, `DS.small` / `DS.smallStrong`, and `DS.ink` / `DS.ink2` so help
   follows the app's light and dark appearance.
 - Measure wrapped help at its proposed width before setting the floating window's
-  height. Keep it inside the visible screen, with 12 pt content padding and a
-  maximum width of 380 pt. Very long help is limited to the available screen height.
+  height. Short help uses its natural single-line width; allow for glyph overhang
+  and fractional-pixel rounding. Draw help in a manually sized native view so the
+  panel cannot enter a hosting-controller intrinsic-size/constraint feedback loop.
+  Share `DS.smallPointSize` with the SwiftUI small fonts. Keep it inside the visible
+  screen, with 12 pt content padding and a maximum width of 380 pt. Very long help is limited to the available screen height.
   Hints never move controls, take focus, or intercept clicks. Leaving, clicking,
   scrolling, changing windows, or removing the control cancels them. Empty help
-  creates no window. Retain accessible names and explanations, and use the shared
-  presenter throughout the app instead of installing an additional system tooltip.
+  creates no window. Cancel pending timers as well as visible help; movement within
+  the same control and text refreshes do not restart the delay. Retain accessible
+  names and explanations, and use the shared presenter throughout the app instead of installing an additional system tooltip.
   Hidden kept-alive pages cannot show help. Revalidate the pointer against the
   visible action bounds after page changes or view movement, including when a
   tracking-area exit event is lost.

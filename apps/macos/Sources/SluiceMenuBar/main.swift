@@ -35,8 +35,10 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         item.isVisible = false   // until the app sends what to show
         statusItem = item
+        // Assigning the image can itself trigger appearance KVO. The drawing key
+        // already includes the resolved appearance; retain its cache to break that cycle.
         appearanceObservation = item.button?.observe(\.effectiveAppearance) { [weak self] _, _ in
-            Task { @MainActor in self?.drawLabel(force: true) }
+            Task { @MainActor in self?.drawLabel() }
         }
         send(.hello)
         // The app is gone (quit, crashed, replaced): so is its status item.
@@ -62,7 +64,7 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch message {
         case .label(let label):
             self.label = label
-            drawLabel(force: false)
+            drawLabel()
         case .update(let document):
             guard let shown, document.sameShape(as: shown) else { return }
             self.shown = document
@@ -72,9 +74,9 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: status item
 
-    private func drawLabel(force: Bool) {
+    private func drawLabel() {
         guard let label, let statusItem, let button = statusItem.button else { return }
-        statusItem.isVisible = label.visible
+        if statusItem.isVisible != label.visible { statusItem.isVisible = label.visible }
         let mode = MenuBarDisplayMode(rawValue: label.displayMode) ?? .iconAndSpeed
         let font = NSFont.monospacedDigitSystemFont(ofSize: label.fontSize > 0 ? label.fontSize : 9, weight: .regular)
         if layout?.mode != mode || layout?.font != font {
@@ -83,7 +85,6 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
             statusItem.length = next.statusItemLength
         }
         guard let layout else { return }
-        if force { imageCache = MenuBarImageCache() }
         let dark = button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let ink = (label.failed ? MenuPalette.reject : dark ? NSColor.white : NSColor.black).withAlphaComponent(label.dimmed ? 0.55 : 1)
         let key = MenuBarImageKey(mode: mode, font: font, upload: label.upload, download: label.download, modeMark: label.modeMark,
@@ -92,7 +93,7 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MenuBarLabel.image(layout: layout, upload: label.upload, download: label.download, modeMark: label.modeMark,
                                showsMode: label.showsMode, dark: dark, ink: ink, failed: label.failed)
         }) { button.image = image }
-        button.setAccessibilityLabel(label.accessibilityLabel)
+        if button.accessibilityLabel() != label.accessibilityLabel { button.setAccessibilityLabel(label.accessibilityLabel) }
     }
 
     // MARK: menu
