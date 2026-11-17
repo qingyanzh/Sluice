@@ -68,7 +68,7 @@ struct RuleKind: Identifiable, Equatable {
               placeholder: "^ads[.]example[.]com$", examples: []),
         .init(id: "GEOSITE", category: .domain, title: "域名分类",
               summary: "内置域名库中的一类网站",
-              detail: "如 cn 是中国大陆常见网站，category-ads-all 是广告域名，openai 是 OpenAI 的全部域名。可以写 分类@属性，如 google@cn；前面加 ! 表示取反",
+              detail: "如 cn 是中国大陆常见网站，category-ads-all 是广告域名，openai 是 OpenAI 的全部域名。可以写 分类@属性，如 google@cn，前面加 ! 表示取反",
               placeholder: "category-ads-all",
               examples: ["cn", "geolocation-!cn", "category-ads-all", "openai", "google", "apple", "telegram", "netflix"]),
         .init(id: "URL-REGEX", category: .domain, title: "网址正则",
@@ -121,7 +121,7 @@ struct RuleKind: Identifiable, Equatable {
               placeholder: "com.openai.chat", examples: [], input: .app),
         .init(id: "PROCESS-NAME", category: .source, title: "进程名",
               summary: "可执行文件名相同的进程",
-              detail: "不区分大小写，如 curl、Telegram。只匹配这个进程本身；要包括应用的全部进程，请用“应用”",
+              detail: "不区分大小写，如 curl、Telegram。只匹配这个进程本身，要包括应用的全部进程，请用“应用”",
               placeholder: "curl", examples: ["curl", "git", "ssh"]),
         .init(id: "SRC-IP", category: .source, title: "来源地址",
               summary: "发起请求的设备地址",
@@ -133,7 +133,7 @@ struct RuleKind: Identifiable, Equatable {
               placeholder: "https://example.com/rules.list", examples: [], resolves: true, nestable: false),
         .init(id: "DOMAIN-SET", category: .set, title: "域名列表",
               summary: "一份域名列表中的任一个",
-              detail: "每行一个域名；以 . 开头表示包括子域名。比规则集更快，适合大量域名",
+              detail: "每行一个域名，以 . 开头表示包括子域名。比规则集更快，适合大量域名",
               placeholder: "https://example.com/domains.txt", examples: [], nestable: false),
         .init(id: "AND", category: .logic, title: "同时满足",
               summary: "下面所有条件都满足时命中",
@@ -184,8 +184,8 @@ struct RuleKind: Identifiable, Equatable {
             if value.lowercased().unicodeScalars.contains(where: { !allowed.contains($0) }) { return "分类名只含字母、数字和 - _ . ! @" }
         case "URL-REGEX", "DOMAIN-REGEX":
             if (try? NSRegularExpression(pattern: value)) == nil { return "正则表达式无法解析" }
-        case "IP-CIDR": if !Self.isCIDR(value, v6: false) { return "需要 IPv4 网段，如 192.168.0.0/16；单个地址写 /32" }
-        case "IP-CIDR6": if !Self.isCIDR(value, v6: true) { return "需要 IPv6 网段，如 fc00::/7；单个地址写 /128" }
+        case "IP-CIDR": if !Self.isCIDR(value, v6: false) { return "需要 IPv4 网段，如 192.168.0.0/16，单个地址写 /32" }
+        case "IP-CIDR6": if !Self.isCIDR(value, v6: true) { return "需要 IPv6 网段，如 fc00::/7，单个地址写 /128" }
         case "GEOIP":
             if value.count != 2 || !value.allSatisfy(\.isLetter) { return "需要两位国家或地区代码，如 CN、US" }
         case "IP-ASN":

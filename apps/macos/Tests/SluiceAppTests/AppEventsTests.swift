@@ -62,7 +62,7 @@ import XCTest
         events.post(.status, title: "HTTP 代理服务已启动，监听在 127.0.0.1，端口号 6252。")
         events.post(.info, title: "有新版本 0.2.3 可用")
         events.post(.error, title: "增强模式与其他代理的虚拟网卡冲突",
-                    hint: "关闭其他代理的增强模式，等待虚拟网卡释放后重试；也可以使用系统代理。",
+                    hint: "关闭其他代理的增强模式，等待虚拟网卡释放后重试，也可以使用系统代理。",
                     detail: String(repeating: "198.18.0.1 is already used by utun6\n", count: 80),
                     action: .init(title: "使用系统代理") {})
         let host = NSHostingController(rootView: AppEventsView(events: events, showLogs: {}).background(Color(nsColor: .windowBackgroundColor)))

@@ -215,7 +215,7 @@ struct ProxyChainEditor: View {
                         protocolScope("任意一跳", value: "SOCKS5 · HTTP(S)/HTTP2 CONNECT · SSH · Shadowsocks · Trojan · VMess · VLESS · AnyTLS · Hysteria2 · TUIC · WireGuard · Snell · TrustTunnel · MASQUE")
                     }.padding(.top, 6)
                 }.font(DS.small)
-                Text("UDP：每一跳需支持对应的 TCP 或 UDP 通道；HTTP CONNECT 和 SSH 只支持 TCP").font(DS.small).foregroundStyle(DS.ink3)
+                Text("UDP：每一跳需支持对应的 TCP 或 UDP 通道，HTTP CONNECT 和 SSH 只支持 TCP").font(DS.small).foregroundStyle(DS.ink3)
                 if let error { ErrorText(raw: error) }
                 HStack {
                     Button("取消") { dismiss() }.glassButton().keyboardShortcut(.cancelAction)

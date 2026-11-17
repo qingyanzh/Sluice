@@ -312,7 +312,7 @@ final class LicenseManager: ObservableObject {
     func explainBlocked() {
         if case .stale = status {
             AppEvents.shared.post(.warning, title: L("需要同步授权"),
-                                  hint: L("这台 Mac 已超过 7 天未连接授权服务器；请检查网络后点击重试"),
+                                  hint: L("这台 Mac 已超过 7 天未连接授权服务器，请检查网络后点击重试"),
                                   action: .init(title: L("立即重试")) { [weak self] in
                 Task { await self?.refresh() }
             }, key: "license.blocked")
@@ -321,7 +321,7 @@ final class LicenseManager: ObservableObject {
         let expired: Bool
         if case .expired = status { expired = true } else { expired = false }
         AppEvents.shared.post(.warning, title: expired ? L("授权已到期") : L("登录以开始使用"),
-                              hint: expired ? L("续费后即可继续使用代理功能；订阅、规则和配置都会保留")
+                              hint: expired ? L("续费后即可继续使用代理功能，订阅、规则和配置都会保留")
                                             : L("注册 Sluice 账户即可免费试用 14 天，无需付款信息"),
                               action: .init(title: isSignedIn ? L("续费…") : L("登录…")) { [weak self] in
             guard let self else { return }
@@ -392,7 +392,7 @@ struct AccountSettingsCard: View {
                 SettingsRow(icon: "person.crop.circle", title: "授权验证", detail: "此构建未启用") { EmptyView() }
             case .signedOut:
                 SettingsRow(icon: "person.crop.circle", title: "登录 Sluice 账户",
-                            detail: "注册即可免费试用 14 天；每台登录的 Mac 占用一个授权名额") {
+                            detail: "注册即可免费试用 14 天，每台登录的 Mac 占用一个授权名额") {
                     HStack(spacing: 10) {
                         Button("注册账户") { NSWorkspace.shared.open(license.website.appendingPathComponent("signup.html")) }
                             .glassButton()
@@ -413,7 +413,7 @@ struct AccountSettingsCard: View {
             Button("反激活", role: .destructive) { deactivate() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("这台 Mac 会退出账户并释放一个授权名额，之后可以在另一台 Mac 上登录；系统代理和增强模式会关闭")
+            Text("这台 Mac 会退出账户并释放一个授权名额，之后可以在另一台 Mac 上登录，系统代理和增强模式会关闭")
         }
     }
 
@@ -507,7 +507,7 @@ struct AccountSignInView: View {
             VStack(spacing: 10) {
                 Image(nsImage: NSApplication.shared.applicationIconImage ?? NSImage(named: NSImage.applicationIconName)!).resizable().frame(width: 64, height: 64)
                 Text("登录 Sluice 账户").font(DS.title).foregroundStyle(DS.ink)
-                Text("使用注册时获得的账户密钥登录；这台 Mac 会占用一个授权名额")
+                Text("使用注册时获得的账户密钥登录，这台 Mac 会占用一个授权名额")
                     .font(DS.small).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }

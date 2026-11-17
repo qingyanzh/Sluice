@@ -181,7 +181,7 @@ struct TokenUsageSection: View {
             Spacer(minLength: 0)
         }
         .font(DS.small)
-        .help(L("输入不含缓存；输出含推理"))
+        .help(L("输入不含缓存，输出含推理"))
     }
 
     private func part(_ title: String, _ tokens: Int) -> some View {

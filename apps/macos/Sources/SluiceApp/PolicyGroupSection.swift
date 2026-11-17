@@ -156,7 +156,7 @@ struct OptionChip: View {
         else if core.state != .running {
             Button { core.test(node: option.name) } label: { content }
                 .buttonStyle(PressableStyle()).disabled(!core.canTestNodes || core.isTesting(node: option.name))
-                .help(option.error ?? "点击测试节点；启动代理后可切换选择")
+                .help(option.error ?? "点击测试节点，启动代理后可切换选择")
         } else if group.isSelectable {
             Button {
                 if group.selected != option.name { core.select(group: group.group, option: option.name) }

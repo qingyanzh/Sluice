@@ -42,9 +42,9 @@ struct GroupConfigSheet: View {
 
     static func typeExplanation(_ type: String) -> String {
         switch type {
-        case "select": "在策略页手动选择使用哪个成员；适合需要自己决定出口的场景"
-        case "url-test": "定时测速，自动使用延迟最低的成员；差距在容差内时不切换，避免频繁跳动"
-        case "fallback": "按顺序使用第一个可用的成员，前面的不可用时才顺延；适合有主备之分的节点"
+        case "select": "在策略页手动选择使用哪个成员，适合需要自己决定出口的场景"
+        case "url-test": "定时测速，自动使用延迟最低的成员，差距在容差内时不切换，避免频繁跳动"
+        case "fallback": "按顺序使用第一个可用的成员，前面的不可用时才顺延，适合有主备之分的节点"
         case "load-balance": "把连接分摊到各个成员，适合多条带宽相近的线路"
         case "smart": "根据延迟、失败记录和目标站点的历史自动选择，可用优先级偏向某些节点"
         case "subnet": "按当前网络（Wi-Fi 名称或网段）选择策略，其余网络使用默认策略"
@@ -115,7 +115,7 @@ struct GroupConfigSheet: View {
                 SheetField(label: "策略优先级（可选）", prompt: "HK:0.9;JP:1.2", text: Binding(
                     get: { group.parameter("policy-priority") ?? "" },
                     set: { group.setParameter("policy-priority", to: $0.isEmpty ? "" : "\"\($0)\"") }))
-                Text("根据连接质量、失败记录和目标站点历史自动选择实际代理节点；优先级使用正数，较小值更优，支持正则匹配")
+                Text("根据连接质量、失败记录和目标站点历史自动选择实际代理节点，优先级使用正数，较小值更优，支持正则匹配")
                     .font(DS.caption).foregroundStyle(DS.ink2)
             }
         }
@@ -179,7 +179,7 @@ struct GroupConfigSheet: View {
                     group.networkMappings = conditions
                 }.glassButton()
             }
-            Text("从上到下使用第一个命中的出口；没有匹配项或无法读取网络信息时使用默认出口；SSID/BSSID 支持 * 和 ?；TYPE 为 WIFI、WIRED 或 CELLULAR")
+            Text("从上到下使用第一个命中的出口，没有匹配项或无法读取网络信息时使用默认出口，SSID/BSSID 支持 * 和 ?，TYPE 为 WIFI、WIRED 或 CELLULAR")
                 .font(DS.small).foregroundStyle(DS.ink2)
             List {
                 ForEach(Array(group.networkMappings.enumerated()), id: \.offset) { index, _ in
@@ -191,7 +191,7 @@ struct GroupConfigSheet: View {
                     group.networkMappings = conditions
                 }
             }.scrollBarRoom().listStyle(.plain).scrollContentBackground(.hidden)
-            Text("系统可能要求定位权限才能提供 Wi-Fi 名称；读取不到的条件不会匹配；可用路由器地址或本地 IP 网段作为替代条件")
+            Text("系统可能要求定位权限才能提供 Wi-Fi 名称，读取不到的条件不会匹配，可用路由器地址或本地 IP 网段作为替代条件")
                 .font(DS.caption).foregroundStyle(DS.ink3)
         }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
     }

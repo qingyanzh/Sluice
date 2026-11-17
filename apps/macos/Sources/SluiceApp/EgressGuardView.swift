@@ -56,7 +56,7 @@ struct EgressGuardView: View {
                 let more = state.recentLeaks.count - 1
                 Notice(tone: DS.fail, icon: "exclamationmark.octagon",
                        title: L("\(leak.displayName) 未经过 Sluice 连接了 \(EgressGuardSettings.Entry(name: leak.guard ?? "").title)"),
-                       detail: L("\(leak.remote)（\(leak.network.uppercased())），共 \(leak.count) 次") + (more > 0 ? L("；另有 \(more) 处") : "")
+                       detail: L("\(leak.remote)（\(leak.network.uppercased())），共 \(leak.count) 次") + (more > 0 ? L("，另有 \(more) 处") : "")
                         + (core.summary.enhancedMode ? L("。该连接绕过了隧道，开启严格模式和断网保护可阻止。") : L("。该程序不使用系统代理，需开启增强模式。"))) {
                     if !core.summary.enhancedMode {
                         Button("开启增强模式") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }.glassButton(prominent: true)
@@ -72,7 +72,7 @@ struct EgressGuardView: View {
             ForEach(state.suspects) { suspect in
                 Notice(tone: DS.warn, icon: "questionmark.app.dashed",
                        title: L("\(suspect.displayName) 访问了 \(EgressGuardSettings.Entry(name: suspect.guard).title)，已临时守护"),
-                       detail: L("该程序不在守护列表中（\(suspect.path)）。加入后持续守护；不属于该服务时可忽略。")) {
+                       detail: L("该程序不在守护列表中（\(suspect.path)）。加入后持续守护，不属于该服务时可忽略。")) {
                     Button("忽略") { Task { await core.dismissSuspect(suspect) } }.glassButton()
                     Button("加入守护") { Task { error = await core.confirmSuspect(suspect) } }.glassButton(prominent: true)
                         .disabled(!core.canChangeProfile)
@@ -208,7 +208,7 @@ struct EgressGuardView: View {
                 }
                 Text(monitor.map { m in
                     L("每 4 秒复核 \(m.carried ?? 0) 条连接，断开 \(m.violationTotal ?? 0) 条")
-                        + "；" + (others.isEmpty ? L("无程序绕过 Sluice") : L("\(others.count) 个无关程序未经 Sluice"))
+                        + "，" + (others.isEmpty ? L("无程序绕过 Sluice") : L("\(others.count) 个无关程序未经 Sluice"))
                         + (!m.seesOthers ? L("（无法查看其他程序，监测未生效）") : m.seesAll ? "" : L("（仅当前用户的程序）"))
                 } ?? L("复核连接是否合规，并检查本机有无程序绕过 Sluice"))
                     .font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
@@ -775,7 +775,7 @@ struct EgressGuardEditor: View {
                        detail: has6 ? "经节点解析 AAAA 记录，以 IPv6 出站" : "允许的出口中无 IPv6 地址",
                        badge: recommended == "ipv6" ? "推荐" : nil, enabled: has6) { pickFamily("ipv6") }
                 choice(selected: entry.exitFamily == "any", icon: "square.2.layers.3d", title: "自动",
-                       detail: "由节点选择版本；双栈节点可能不匹配") { pickFamily("any") }
+                       detail: "由节点选择版本，双栈节点可能不匹配") { pickFamily("any") }
             }
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -927,7 +927,7 @@ struct EgressGuardEditor: View {
                 }
             }
             if entry.route {
-                group("出口", hint: "跳过出口不匹配的节点；均不匹配时拦截") { exitPanel }
+                group("出口", hint: "跳过出口不匹配的节点，均不匹配时拦截") { exitPanel }
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
@@ -1289,10 +1289,10 @@ struct EgressGuardEditor: View {
     private var advancedSection: some View {
         DisclosureGroup(isExpanded: $advanced) {
             VStack(alignment: .leading, spacing: 14) {
-                field("检测地址", hint: "返回调用方 IP 的 HTTPS URL；留空使用 ipify") {
+                field("检测地址", hint: "返回调用方 IP 的 HTTPS URL，留空使用 ipify") {
                     TextField(EgressGuardSettings.defaultProbe, text: $probeText).textFieldStyle(.sheetCode)
                 }
-                field("应用端口", hint: "仅守护发往这些端口的连接；留空为全部") {
+                field("应用端口", hint: "仅守护发往这些端口的连接，留空为全部") {
                     TextField(L("全部端口"), text: $portsText).textFieldStyle(.sheetCode)
                 }
                 Toggle(isOn: $entry.udp) {

@@ -167,7 +167,7 @@ struct MitmPopover: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(L("解密的主机")).font(DS.smallStrong).foregroundStyle(DS.ink2)
                 if settings.hostnames.isEmpty {
-                    Text(L("还没有主机；添加后，访问它的 HTTPS 请求会被解密")).font(DS.caption).foregroundStyle(DS.ink3)
+                    Text(L("还没有主机，添加后，访问它的 HTTPS 请求会被解密")).font(DS.caption).foregroundStyle(DS.ink3)
                 } else {
                     FlowChips(items: settings.hostnames) { host in apply { $0.hostnames.removeAll { $0 == host } } }
                 }

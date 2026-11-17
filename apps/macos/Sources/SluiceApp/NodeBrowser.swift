@@ -132,7 +132,7 @@ struct NodesView: View {
                 actions(allRecords)
             }
             .padding(.horizontal, DS.gutter).padding(.top, 4).padding(.bottom, 12).alignedWithPageScroll()
-            GuideStrip(icon: "info.circle", text: "节点来自订阅或手动添加，加入策略组后才会承载流量；无需启动代理也能测速",
+            GuideStrip(icon: "info.circle", text: "节点来自订阅或手动添加，加入策略组后才会承载流量，无需启动代理也能测速",
                        action: ("编写策略组", { core.requestedPane = .policy }))
                 .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
             if core.loadingCatalog { ProgressView("正在读取订阅节点…").font(DS.small).padding(.bottom, 8) }

@@ -256,7 +256,7 @@ enum PolicyChanges {
         guard !name.isEmpty, !["DIRECT", "REJECT"].contains(name),
               !reservedPrefixes.contains(where: name.hasPrefix),
               !name.contains(where: { ",=\r\n\"".contains($0) }) else {
-            throw APIError(message: "请填写有效名称；@ 前缀保留给订阅策略")
+            throw APIError(message: "请填写有效名称，@ 前缀保留给订阅策略")
         }
     }
 
