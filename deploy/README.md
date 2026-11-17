@@ -126,6 +126,22 @@ data-disk contents back into the underlying system-disk directories through that
 temporary view. Restore `fstab`, remove the gateway drop-in, reload systemd,
 and unmount the four bind mounts. Recheck the public health endpoint and downloads.
 
+### Installer download throughput
+
+Compare a public HTTPS download with the same request on the origin using
+`curl --resolve sluice.top:443:127.0.0.1`. Use `ss -ti` on the origin during
+the public download to check the TCP congestion algorithm and retransmissions.
+
+The production gateway uses BBR for new TCP connections. Load `tcp_bbr` via
+`/etc/modules-load.d/sluice-downloads.conf` and set
+`net.ipv4.tcp_congestion_control = bbr` in
+`/etc/sysctl.d/60-sluice-downloads.conf` for the reboot configuration. Apply
+the setting to a running host with `sudo modprobe tcp_bbr` and
+`sudo sysctl -w net.ipv4.tcp_congestion_control=bbr`. To roll back on this host,
+remove the two configuration files and set the congestion control back to
+`cubic`. A new connection can resume an existing installer transfer with an
+HTTP range request.
+
 ## After deploying
 
 ```bash

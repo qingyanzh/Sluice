@@ -327,7 +327,7 @@ DNS, avoiding re-entry into an already running Sluice tunnel. No OS settings cha
 - [User guide](docs/user-guide.md): configuration, protocols, usage and compatibility limits.
 - [Privileged helper](docs/helper.md): installation, security and troubleshooting.
 - [Release guide](docs/release.md): builds, signing, notarization and publishing.
-- [Server deployment](deploy/README.md#production-data-disk) covers the production data disk for downloads, build caches and release archives.
+- [Server deployment](deploy/README.md#production-data-disk) covers storage for installers, build caches and release archives, along with [TCP tuning for installer downloads](deploy/README.md#installer-download-throughput).
 - [Test matrix](docs/test-matrix.md): test coverage and validation boundaries.
 - [Design language](docs/design-language.md): interface conventions.
 

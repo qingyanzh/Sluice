@@ -107,6 +107,8 @@ curl -fsSI https://sluice.top/downloads/Sluice-0.1.14-apple-silicon.dmg | head -
 (cd dist && shasum -a 256 Sluice-0.1.14-*.dmg)                   # 与 SHA256SUMS 一致
 ```
 
+从网关以外的网络完整下载一份 DMG，记录用时并核对 SHA-256。若网关本机下载很快、公网下载慢且 `ss -ti` 显示频繁重传，参见[安装包下载的 TCP 调优](../deploy/README.md#installer-download-throughput)。
+
 ## 1. 创建 Developer ID 证书
 
 需要付费的 Apple Developer Program 账号（Account Holder 才能创建 Developer ID 证书）。
