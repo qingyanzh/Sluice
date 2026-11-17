@@ -238,7 +238,7 @@ struct HTTPExchangeSection: View {
                             .disabled(replaying || !exchange.canReplay || core.state != .running)
                             .help(exchange.replayObstacle ?? "通过 Sluice 再发送一次这个请求，结果会出现在请求列表里")
                     }
-                    .buttonStyle(.bordered).controlSize(.small)
+                    .glassButton()
                     if let replayResult { Text(replayResult).font(DS.caption).foregroundStyle(DS.ink2).textSelection(.enabled) }
                     headers("请求头", exchange.requestHeaders, open: $showRequest)
                     headers("响应头", exchange.responseHeaders, open: $showResponse)
@@ -279,7 +279,7 @@ struct HTTPExchangeSection: View {
                     .frame(maxHeight: 240)
                     .background(DS.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.5))
-                    Button("复制正文") { copyText(text) }.buttonStyle(.link).font(DS.caption)
+                    Button("复制正文") { copyText(text) }.inlineLink()
                 } else {
                     Text(body.isOpaque ? "以 \(body.encoding ?? "") 压缩，内核不解码这种格式" : "不是文本内容，无法显示")
                         .font(DS.caption).foregroundStyle(DS.ink3)
@@ -305,7 +305,7 @@ struct HTTPExchangeSection: View {
                 if list.isEmpty { Text("无").font(DS.caption).foregroundStyle(DS.ink3) }
                 else {
                     Button("复制全部") { copyText(list.map { "\($0.name): \($0.value)" }.joined(separator: "\n")) }
-                        .buttonStyle(.link).font(DS.caption)
+                        .inlineLink()
                 }
             }
             .padding(.top, 6).frame(maxWidth: .infinity, alignment: .leading)

@@ -184,9 +184,6 @@ enum DS {
     static let controlOnCard = dynamic(light: hex(0xFFFFFF), dark: hex(0x202226))
     /// The context's fill for a glass button or a selection.
     static func controlFill(onCard: Bool) -> Color { onCard ? controlOnCard : control }
-    static let controlHover = dynamic(light: hex(0xE8EBEF), dark: hex(0x202328))
-    /// The track of segmented controls and the hover of round icon buttons.
-    static let controlTrack = dynamic(light: hex(0xDFE3E9), dark: hex(0x282C31))
     /// Dialog inputs: a cool, near-sheet fill in light mode, lifted gently off the dark sheet
     /// in dark mode. The quiet outline separates the field from the surrounding form.
     static let field = dynamic(light: hex(0xFFFFFF), dark: hex(0x1B1E22))
@@ -505,7 +502,8 @@ struct EmptyState: View {
 // handed straight to `.buttonStyle`. Wrapped (`AnyButtonStyle`) or not, the styles below keep
 // them in a body view instead, so hover and the disabled look work wherever they are used.
 
-/// A 26pt round icon button: accent when it starts something, quiet grey otherwise.
+/// A 30 pt round icon button: the accent gradient when it starts something, otherwise the
+/// context's glass control surface (`controlSurface`).
 struct RoundIconStyle: ButtonStyle {
     var prominent = false
     func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, prominent: prominent) }
@@ -513,6 +511,7 @@ struct RoundIconStyle: ButtonStyle {
     private struct Look: View {
         let configuration: ButtonStyleConfiguration
         let prominent: Bool
+        @Environment(\.isEnabled) private var enabled
         @State private var hovering = false
         var body: some View {
             configuration.label
@@ -520,7 +519,8 @@ struct RoundIconStyle: ButtonStyle {
                 .foregroundStyle(prominent ? Color.white : DS.ink2)
                 .frame(width: 30, height: 30)
                 .background(prominent ? AnyShapeStyle(DS.accentGradient) : AnyShapeStyle(Color.clear), in: Circle())
-                .modifier(RoundIconSurface(prominent: prominent, hovering: hovering))
+                .modifier(RoundIconSurface(prominent: prominent, hovering: hovering && enabled))
+                .opacity(enabled ? 1 : 0.45)
                 // One press feedback everywhere: 97 % and a slight fade; hover changes only the tone.
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .opacity(configuration.isPressed ? 0.85 : 1)

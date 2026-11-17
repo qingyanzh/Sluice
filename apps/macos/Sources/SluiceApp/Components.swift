@@ -469,15 +469,6 @@ extension View {
         modifier(CardSurface(radius: radius, highlighted: highlighted, material: material))
     }
 
-    /// Liquid Glass for the control layer (macOS 26+), frosted material before that.
-    @ViewBuilder
-    func liquidGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
-        if #available(macOS 26, *) {
-            glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
-        } else {
-            background(.regularMaterial, in: shape)
-        }
-    }
 
     /// Liquid Glass behind a control that already draws its own fill (macOS 26); nothing before.
     /// The fill stays underneath, so the control keeps its colour and contrast while the glass
@@ -529,6 +520,17 @@ extension View {
     /// button side by side read as one row of controls.
     func glassMenu(prominent: Bool = false) -> some View {
         menuStyle(.button).glassButton(prominent: prominent).menuIndicator(.visible).fixedSize()
+    }
+
+    /// An inline text action (Expand, Copy body): plain caption text in the accent colour, or in
+    /// faint ink for a destructive or dismissive one (Clear all, Skip this version).
+    func inlineLink(faint: Bool = false) -> some View {
+        buttonStyle(.plain).font(DS.caption).foregroundStyle(faint ? DS.ink3 : DS.accent)
+    }
+
+    /// A row's icon-only pull-down (the "…" menu): the round glass icon button (`RoundIconStyle`).
+    func roundMenu() -> some View {
+        menuStyle(.button).buttonStyle(RoundIconStyle()).menuIndicator(.hidden).fixedSize()
     }
 
     /// An accent-tinted action that is not the main one (`TintedCapsuleStyle`).

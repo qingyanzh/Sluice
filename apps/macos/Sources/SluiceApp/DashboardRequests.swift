@@ -562,7 +562,7 @@ struct DashboardDetailPanel: View {
                 if list.isEmpty { Text(L("无")).font(DS.small).foregroundStyle(DS.ink3).padding(.vertical, 8) }
                 else {
                     Button(L("复制全部")) { copyText(list.map { "\($0.name): \($0.value)" }.joined(separator: "\n")) }
-                        .buttonStyle(.link).font(DS.caption).padding(.top, 8)
+                        .inlineLink().padding(.top, 8)
                 }
             }
         } else { pending }
@@ -577,8 +577,8 @@ struct DashboardDetailPanel: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(10)
                             .quietPanel(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         HStack {
-                            Button(L("复制正文")) { copyText(text) }.buttonStyle(.link)
-                            if exchange.canReplay { Button(L("复制为 cURL")) { copyText(exchange.curlCommand) }.buttonStyle(.link) }
+                            Button(L("复制正文")) { copyText(text) }.inlineLink()
+                            if exchange.canReplay { Button(L("复制为 cURL")) { copyText(exchange.curlCommand) }.inlineLink() }
                         }.font(DS.caption)
                     } else {
                         Text(body.isOpaque ? L("以 \(body.encoding ?? "") 压缩，内核不解码这种格式") : L("不是文本内容，无法显示"))

@@ -92,7 +92,7 @@ struct StructuredConfigEditors: View {
     @ViewBuilder private var selectionSummary: some View {
         if !selection.isEmpty {
             Text("已选 \(selection.count) 项").font(DS.small).foregroundStyle(DS.ink2).fixedSize()
-            Button("取消选择") { selection = []; anchor = nil }.buttonStyle(.link).fixedSize()
+            Button("取消选择") { selection = []; anchor = nil }.inlineLink().fixedSize()
         }
     }
 
@@ -649,7 +649,7 @@ struct SubscriptionsEditor: View {
                 Text("订阅").font(DS.heading)
                 Text("\(subscriptions.count)").font(DS.small.monospacedDigit()).foregroundStyle(DS.ink3)
                 Spacer()
-                Button("在订阅页管理") { core.requestedPane = .subscriptions }.buttonStyle(.link).font(DS.small)
+                Button("在订阅页管理") { core.requestedPane = .subscriptions }.inlineLink()
             }
             Text("删除会同步到文本草稿；完成后点击下方的保存按钮").font(DS.small).foregroundStyle(DS.ink2)
             if subscriptions.isEmpty {

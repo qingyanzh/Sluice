@@ -80,9 +80,9 @@ struct ConfigProfileList: View {
                                 Divider()
                                 Button("删除…", role: .destructive) { delete(name) }.disabled(active)
                             } label: {
-                                Image(systemName: "ellipsis").font(DS.label).foregroundStyle(DS.ink2)
+                                Image(systemName: "ellipsis")
                             }
-                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                            .roundMenu()
                             .actionHelp("配置操作", detail: "复制、重命名或删除本地配置")
                             .disabled(busy)
                             .accessibilityLabel("\(name) 的操作")

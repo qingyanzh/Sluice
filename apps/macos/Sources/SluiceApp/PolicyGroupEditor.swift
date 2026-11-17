@@ -227,7 +227,7 @@ struct GroupConfigSheet: View {
                 var conditions = group.networkMappings
                 conditions.remove(at: index)
                 group.networkMappings = conditions
-            } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless).actionHelp("移除条件", detail: "从当前策略组中移除这条筛选条件")
+            } label: { Image(systemName: "minus") }.buttonStyle(RoundIconStyle()).actionHelp("移除条件", detail: "从当前策略组中移除这条筛选条件")
         }.padding(.vertical, 4)
     }
 
@@ -269,7 +269,7 @@ struct GroupConfigSheet: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(nodesError).font(DS.small).foregroundStyle(DS.warn).lineLimit(2)
                     Spacer()
-                    Button("重试") { Task { await refreshNodes() } }.buttonStyle(.link)
+                    Button("重试") { Task { await refreshNodes() } }.inlineLink()
                 }
             }
             let visible = visibleCandidates
@@ -277,10 +277,10 @@ struct GroupConfigSheet: View {
                 Text("\(visible.count) 项").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
                 Spacer()
                 Button(choosingNodes ? "完成选择" : "批量选择") { choosingNodes.toggle(); nodeSelection = [] }
-                    .buttonStyle(.link).font(DS.small)
+                    .inlineLink()
                 if !choosingNodes {
                     Button("全部添加") { add(visible.map(\.id)) }
-                        .buttonStyle(.link).font(DS.small).disabled(visible.allSatisfy { group.members.contains($0.id) })
+                        .inlineLink().disabled(visible.allSatisfy { group.members.contains($0.id) })
                 }
             }
             if choosingNodes {
@@ -292,7 +292,7 @@ struct GroupConfigSheet: View {
                     Button("添加所选（\(nodeSelection.count)）") {
                         add(visible.filter { nodeSelection.contains($0.id) }.map(\.id)); nodeSelection = []
                     }.disabled(nodeSelection.isEmpty)
-                }.buttonStyle(.link).font(DS.small)
+                }.inlineLink()
             }
             List(visible) { candidate in
                 let added = group.members.contains(candidate.id)
@@ -360,9 +360,9 @@ struct GroupConfigSheet: View {
                 if !choosingMembers { Text(group.type.lowercased() == "fallback" ? L("按顺序优先，可拖动排序") : L(GroupSection.orderHint(group.type))).font(DS.caption).foregroundStyle(DS.ink3) }
                 Spacer()
                 Button(choosingMembers ? "完成选择" : "批量选择") { choosingMembers.toggle(); memberSelection = [] }
-                    .buttonStyle(.link).font(DS.small).disabled(group.members.isEmpty)
+                    .inlineLink().disabled(group.members.isEmpty)
                 if !group.members.isEmpty && !choosingMembers {
-                    Button("清空") { withAnimation(DS.spring) { group.members.removeAll() } }.buttonStyle(.link).font(DS.small)
+                    Button("清空") { withAnimation(DS.spring) { group.members.removeAll() } }.inlineLink(faint: true)
                 }
             }
             if choosingMembers {
@@ -374,7 +374,7 @@ struct GroupConfigSheet: View {
                     Button("移除所选（\(memberSelection.count)）") {
                         group.members.removeAll { memberSelection.contains($0) }; memberSelection = []
                     }.disabled(memberSelection.isEmpty)
-                }.buttonStyle(.link).font(DS.small)
+                }.inlineLink()
             }
             if !group.sources.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -434,8 +434,8 @@ struct GroupConfigSheet: View {
             if missing {
                 StatusBadge(text: "已失效", tone: DS.warn).help("订阅更新后找不到这个节点，运行时会跳过")
             }
-            Button { remove(member) } label: { Image(systemName: "minus.circle") }
-                .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除", detail: "从当前策略组中移除这个成员")
+            Button { remove(member) } label: { Image(systemName: "minus") }
+                .buttonStyle(RoundIconStyle()).actionHelp("移除", detail: "从当前策略组中移除这个成员")
         }
         .padding(.vertical, 2)
     }
@@ -531,7 +531,7 @@ private struct FlowChips: View {
                         Image(systemName: "link").font(.system(size: 10))
                         Text("整个订阅 · \(item)").font(DS.caption)
                         Button { remove(item) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                            .buttonStyle(.borderless).actionHelp("移除订阅", detail: "从当前策略组中移除这个订阅来源")
+                            .buttonStyle(.plain).foregroundStyle(DS.ink3).actionHelp("移除订阅", detail: "从当前策略组中移除这个订阅来源")
                     }
                     .padding(.horizontal, 8).frame(height: 22)
                     .foregroundStyle(DS.accent)
