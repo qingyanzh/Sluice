@@ -259,7 +259,7 @@ struct PolicyView: View {
             }
         }
         .onChange(of: filter) { searchCollapsed = [] }
-        .onAppear(perform: refreshText)
+        .onPageVisibility { if $0 { refreshText() } }
         .task(id: "\(core.configPath)|\(core.state == .running)") {
             refreshText()
             if core.state != .running { await core.loadNodeCatalog() }

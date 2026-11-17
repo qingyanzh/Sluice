@@ -84,7 +84,7 @@ async fn open_after_name(mut sock: TcpStream, router: &Router, target: &Target, 
 async fn open(router: &Router, target: &Target, ctx: &ConnInfo) -> Result<Option<BoxStream>> {
     let r = router.dispatch_with(target, ctx).await;
     if let Err(e) = &r {
-        warn!("{target}: {e:#}");
+        crate::util::warn_failed_connection(&target.to_string(), &format!("{e:#}"));
     }
     r
 }

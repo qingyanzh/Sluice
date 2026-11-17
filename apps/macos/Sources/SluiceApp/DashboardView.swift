@@ -143,12 +143,9 @@ struct DashboardRequestsView: View {
             }
             .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 12)
         }
-        .onAppear {
-            if active { core.observeActiveConnections(true, source: observer) }
-            applyFocus(core.dashboardFocus)
-        }
+        .onAppear { applyFocus(core.dashboardFocus) }
+        .onPageVisibility { visible in core.observeActiveConnections(visible && active, source: observer) }
         .onChange(of: core.dashboardFocus) { _, focus in applyFocus(focus) }
-        .onDisappear { core.observeActiveConnections(false, source: observer) }
         .onChange(of: grouping) { selectedGroup = nil; selection = nil }
         .onChange(of: rows.map(\.id)) {
             if let selection, !rows.contains(where: { $0.id == selection }) { self.selection = nil }

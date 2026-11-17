@@ -29,9 +29,10 @@ enum CompatibilityHelper {
         guard let data = try signingInfo(url)[kSecCodeInfoUnique as String] as? Data else { throw APIError(message: "安装文件缺少签名哈希") }
         return data.map { String(format: "%02x", $0) }.joined()
     }
-    static var needed: Bool {
-        (try? signingInfo(Bundle.main.executableURL!)[kSecCodeInfoTeamIdentifier as String]) == nil
-    }
+    /// The app's own signature does not change while it runs: read it once, not on every
+    /// settings render (reading it hashes the whole executable).
+    static let needed: Bool = (try? signingInfo(Bundle.main.executableURL!)[kSecCodeInfoTeamIdentifier as String]) == nil
+    private static let ownHash: String? = try? hash(Bundle.main.executableURL!)
     static var installed: Bool {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: plistPath)),
               let plistAttributes = try? FileManager.default.attributesOfItem(atPath: plistPath),
@@ -49,7 +50,7 @@ enum CompatibilityHelper {
               let plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
               let environment = plist["EnvironmentVariables"] as? [String: String],
               let recorded = environment["SLUICE_HELPER_CLIENT_CDHASH"],
-              let current = try? hash(Bundle.main.executableURL!) else { return false }
+              let current = ownHash else { return false }
         return recorded == current
     }
 

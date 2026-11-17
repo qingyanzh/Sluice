@@ -434,3 +434,68 @@ mod tests {
         assert!(Target::parse_authority(":80", 80).is_err());
     }
 }
+
+
+/// Logs a failed connection once per target and error a minute. Apps retry hosts that do not
+/// resolve (no A or AAAA records) or do not answer every few seconds; logging each try filled
+/// the log with hundreds of identical warnings. Repeats are counted and reported with the next
+/// line logged for that target.
+pub fn warn_failed_connection(target: &str, error: &str) {
+    if let Some(line) = FAILED_CONNECTIONS.lock().unwrap().note(target, error, std::time::Instant::now()) {
+        log::warn!("{line}");
+    }
+}
+
+static FAILED_CONNECTIONS: std::sync::LazyLock<std::sync::Mutex<RepeatThrottle>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(RepeatThrottle::new(std::time::Duration::from_secs(60), 512)));
+
+/// See `warn_failed_connection`: the line to log now, if any.
+pub struct RepeatThrottle {
+    window: std::time::Duration,
+    capacity: usize,
+    seen: std::collections::HashMap<(String, String), (std::time::Instant, u32)>,
+}
+
+impl RepeatThrottle {
+    pub fn new(window: std::time::Duration, capacity: usize) -> Self {
+        Self { window, capacity, seen: std::collections::HashMap::new() }
+    }
+
+    pub fn note(&mut self, target: &str, error: &str, now: std::time::Instant) -> Option<String> {
+        let key = (target.to_string(), error.to_string());
+        if let Some((since, repeats)) = self.seen.get_mut(&key) {
+            if now.duration_since(*since) < self.window {
+                *repeats += 1;
+                return None;
+            }
+            let repeated = std::mem::take(repeats);
+            *since = now;
+            return Some(if repeated > 0 { format!("{target}: {error} (repeated {repeated} more times in the last minute)") } else { format!("{target}: {error}") });
+        }
+        if self.seen.len() >= self.capacity {
+            let window = self.window;
+            self.seen.retain(|_, (since, _)| now.duration_since(*since) < window);
+            if self.seen.len() >= self.capacity { self.seen.clear(); }
+        }
+        self.seen.insert(key, (now, 0));
+        Some(format!("{target}: {error}"))
+    }
+}
+
+#[cfg(test)]
+mod repeat_throttle_tests {
+    use super::RepeatThrottle;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_failing_host_is_logged_once_a_minute_with_its_repeat_count() {
+        let mut throttle = RepeatThrottle::new(Duration::from_secs(60), 8);
+        let t0 = Instant::now();
+        assert_eq!(throttle.note("a:443", "no A records", t0).as_deref(), Some("a:443: no A records"));
+        for s in 1..10 { assert!(throttle.note("a:443", "no A records", t0 + Duration::from_secs(s * 6)).is_none()); }
+        assert!(throttle.note("a:443", "timed out", t0 + Duration::from_secs(1)).is_some(), "a different error is logged");
+        assert!(throttle.note("b:443", "no A records", t0 + Duration::from_secs(1)).is_some(), "a different host is logged");
+        assert_eq!(throttle.note("a:443", "no A records", t0 + Duration::from_secs(61)).as_deref(),
+                   Some("a:443: no A records (repeated 9 more times in the last minute)"));
+    }
+}

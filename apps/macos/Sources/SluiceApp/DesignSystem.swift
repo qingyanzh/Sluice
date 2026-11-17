@@ -489,32 +489,6 @@ struct EmptyState: View {
     }
 }
 
-struct ErrorBanner: View {
-    let message: String
-    let dismiss: () -> Void
-    var body: some View {
-        let error = FriendlyError.explain(message)
-        HStack(alignment: .center, spacing: 12) {
-            AlertBadge(tone: DS.fail, icon: "exclamationmark")
-            VStack(alignment: .leading, spacing: 2) {
-                Text(error.headline).font(DS.labelStrong).foregroundStyle(DS.ink)
-                if let hint = error.hint { Text(hint).font(DS.small).foregroundStyle(DS.ink2) }
-            }
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-            .help(error.detail ?? "")
-            if let detail = error.detail {
-                Button("复制详情") { copyText(detail) }.buttonStyle(.link).font(DS.small)
-            }
-            Button(action: dismiss) { Image(systemName: "xmark") }
-                .buttonStyle(RoundIconStyle())
-                .actionHelp("关闭", detail: "关闭当前错误提示")
-        }
-        .padding(.vertical, 10).padding(.leading, 18).padding(.trailing, 10)
-        .modifier(AlertSurface(tone: DS.fail))
-        .padding(.horizontal, DS.gutter).padding(.top, 8)
-        .transition(.move(edge: .top).combined(with: .opacity))
-    }
-}
 
 // A button style's own `@State` and `@Environment` are installed only when the style is
 // handed straight to `.buttonStyle`. Wrapped (`AnyButtonStyle`) or not, the styles below keep
@@ -535,7 +509,7 @@ struct RoundIconStyle: ButtonStyle {
                 .foregroundStyle(prominent ? Color.white : DS.ink2)
                 .frame(width: 30, height: 30)
                 .background(prominent ? AnyShapeStyle(DS.accentGradient) : AnyShapeStyle(Color.clear), in: Circle())
-                .background { if !prominent { Color.clear.liquidGlass(in: Circle(), interactive: true) } }
+                .modifier(RoundIconSurface(prominent: prominent, hovering: hovering))
                 // One press feedback everywhere: 97 % and a slight fade; hover changes only the tone.
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .opacity(configuration.isPressed ? 0.85 : 1)
@@ -657,8 +631,8 @@ struct TintedCapsuleStyle: ButtonStyle {
                 .foregroundStyle(enabled ? DS.accent : DS.ink3)
                 .padding(.horizontal, 12)
                 .frame(minHeight: compact ? DS.compactControlHeight : DS.controlHeight)
-                .background(DS.accent.opacity(enabled ? (hovering ? 0.16 : 0.10) : 0.05), in: shape)
-                .overlay(shape.strokeBorder(DS.accent.opacity(enabled ? 0.28 : 0.12), lineWidth: 0.75))
+                // The context's glass control surface with accent words: no blue wash.
+                .controlSurface(shape, interactive: enabled, lifted: hovering && enabled)
                 .contentShape(shape)
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .opacity(configuration.isPressed ? 0.85 : 1)
@@ -721,6 +695,30 @@ extension View {
     }
 }
 
+extension View {
+    /// The surface of every glass control (segmented tracks, pills, round and toolbar buttons,
+    /// search fields): its context's fill (`DS.controlFill`, white on a card, near-white on the
+    /// page) under Liquid Glass, with the same edge as the secondary buttons.
+    func controlSurface<S: InsettableShape>(_ shape: S, interactive: Bool = true, lifted: Bool = false) -> some View {
+        modifier(ControlSurface(shape: shape, interactive: interactive, lifted: lifted))
+    }
+}
+
+private struct ControlSurface<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let interactive: Bool
+    let lifted: Bool
+    @Environment(\.onCard) private var onCard
+    func body(content: Content) -> some View {
+        // Exactly the secondary button's surface (`SecondaryCapsuleStyle`): the same fill, the
+        // same 1 pt edge and the same glass, so every glass control on one background matches.
+        content
+            .solidSurface(shape, tint: lifted ? DS.controlLift : DS.controlFill(onCard: onCard), interactive: interactive)
+            .overlay(shape.strokeBorder(lifted ? Color.primary.opacity(0.2) : DS.stroke, lineWidth: 1))
+            .glassSurface(shape, interactive: interactive)
+    }
+}
+
 /// See `rowHighlight`: the context's control fill (`DS.controlFill`) under a hovered or
 /// selected row, the same as the buttons beside it.
 private struct RowHighlight<S: InsettableShape>: ViewModifier {
@@ -736,5 +734,15 @@ private struct RowHighlight<S: InsettableShape>: ViewModifier {
             }
         }
         .overlay(shape.strokeBorder(selected ? DS.accent.opacity(0.45) : Color.clear, lineWidth: 1))
+    }
+}
+
+/// A round icon button's surface: the accent gradient when prominent, otherwise the context's
+/// glass control surface, lifted under the pointer.
+private struct RoundIconSurface: ViewModifier {
+    let prominent: Bool
+    let hovering: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if prominent { content } else { content.controlSurface(Circle(), lifted: hovering) }
     }
 }

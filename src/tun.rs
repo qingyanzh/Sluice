@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use ipstack::{IpStack, IpStackConfig, IpStackStream, IpStackTcpStream, IpStackUdpStream};
-use log::{debug, warn};
+use log::debug;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tun::AbstractDevice;
 
@@ -94,7 +94,7 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
             }
         }
         Ok(None) => {}
-        Err(e) => warn!("{target}: {e:#}"),
+        Err(e) => crate::util::warn_failed_connection(&target.to_string(), &format!("{e:#}")),
     }
 }
 

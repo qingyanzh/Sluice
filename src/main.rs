@@ -112,6 +112,12 @@ async fn start_tun(
 /// Block lifecycle signals before creating runtime workers. A dedicated sigwait thread
 /// remains responsive even when an async task or a subprocess is busy. Detached/admin
 /// launches may inherit SIGINT ignored, so reset the dispositions first.
+/// `println!` that ignores a closed stdout: the app may stop reading a probe's output, and a
+/// write to a broken pipe must not panic (it used to, leaving a crash report).
+macro_rules! outln {
+    ($($arg:tt)*) => {{ use std::io::Write as _; let _ = writeln!(std::io::stdout(), $($arg)*); }};
+}
+
 fn main() {
     diag::install_panic_hook();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
@@ -148,7 +154,8 @@ fn main() {
     });
     runtime.shutdown_timeout(std::time::Duration::from_millis(500));
     if let Err(e) = result {
-        eprintln!("error: {e:#}");
+        // A closed stderr (the app already gone) must not turn an error exit into a panic.
+        { use std::io::Write as _; let _ = writeln!(std::io::stderr(), "error: {e:#}"); }
         std::process::exit(1);
     }
 }
@@ -160,7 +167,7 @@ async fn run() -> Result<()> {
         ["check", path] | ["check", "--cached", path] => {
             let load = build(read_config(path)?, path, true);
             let (cfg, _) = if args.len() == 3 { sluice::ruleset::with_cached_validation(load).await? } else { load.await? };
-            println!(
+            outln!(
                 "config OK: {} proxies, {} groups, {} rules",
                 cfg.proxies.len(),
                 cfg.groups.len(),
@@ -186,18 +193,18 @@ async fn run() -> Result<()> {
             let (_, router) = build(read_config(path)?, path, true).await?;
             let t = Target::parse_authority(target, 443)?;
             let d = if context.is_empty() { router.decide(&t).await? } else { router.decide_with(&t, &ctx).await? };
-            println!("{t}\n  rule:     {}\n  policy:   {}\n  outbound: {}", d.rule, d.policy, d.outbound);
+            outln!("{t}\n  rule:     {}\n  policy:   {}\n  outbound: {}", d.rule, d.policy, d.outbound);
         }
         ["convert", link] => {
             let (name, def) = subscription::parse_link(link)?;
-            println!("{}", def.to_line(name.as_deref().unwrap_or("Imported")));
+            outln!("{}", def.to_line(name.as_deref().unwrap_or("Imported")));
         }
         ["nodes", path] => {
             let mut cfg = read_config(path)?;
             let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
             sluice::resource_cache::with_profile(path,
                 sluice::resource_cache::transaction(subscription::expand(&mut cfg, base, true))).await?;
-            println!("{}", serde_json::to_string(&cfg.subscription_nodes)?);
+            outln!("{}", serde_json::to_string(&cfg.subscription_nodes)?);
         }
         ["import-profile", source, base, options @ ..] if options.len() <= 2 => {
             let nodes_only = options.contains(&"--nodes-only");
@@ -231,19 +238,19 @@ async fn run() -> Result<()> {
             })).collect();
             let warnings: Vec<_> = cfg.subscriptions.iter().filter_map(|s| s.last_error.as_ref()
                 .map(|error| diag::redact(&format!("{}: {error}", s.group)))).collect();
-            println!("{}", serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"warnings":warnings,"subscriptions":cfg.subscriptions}));
+            outln!("{}", serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"warnings":warnings,"subscriptions":cfg.subscriptions}));
         }
         ["ip-info", "--direct"] => {
             ip_info::prepare_direct_lookup();
             let config = config::Config::parse("[Rule]\nFINAL,DIRECT\n")?;
             let router = router::Router::new(&config)?;
-            println!("{}", ip_info::lookup(&router, "DIRECT", None, "en").await?);
+            outln!("{}", ip_info::lookup(&router, "DIRECT", None, "en").await?);
         }
         ["ip-info", "--direct", "--family", family, "--lang", lang] => {
             ip_info::prepare_direct_lookup();
             let config = config::Config::parse("[Rule]\nFINAL,DIRECT\n")?;
             let router = router::Router::new(&config)?;
-            println!("{}", ip_info::lookup(&router, "DIRECT", Some(family.parse()?), lang).await?);
+            outln!("{}", ip_info::lookup(&router, "DIRECT", Some(family.parse()?), lang).await?);
         }
         ["probe-group", path, group, "--stream"] => {
             use std::io::Write;
@@ -252,10 +259,10 @@ async fn run() -> Result<()> {
             let router = Arc::new(router);
             let url = router.test_url(group).to_string();
             let results = router.check_group_progress(group, 16, |name, result| {
-                println!("{}", api::group_progress_json(name, result, &url));
+                outln!("{}", api::group_progress_json(name, result, &url));
                 let _ = std::io::stdout().flush();
             }).await.ok_or_else(|| anyhow!("no such group {group:?}"))?;
-            println!("{}", api::group_complete_json(&router, group, &results));
+            outln!("{}", api::group_complete_json(&router, group, &results));
         }
         ["probe-group", path, group] => {
             let (_, router) = build(read_config(path)?, path, false).await?;
@@ -263,7 +270,7 @@ async fn run() -> Result<()> {
             let router = Arc::new(router);
             let results = router.check_group(group).await.ok_or_else(|| anyhow!("no such group {group:?}"))?;
             let selected = router.groups().into_iter().find(|g| g.name == *group).unwrap().selected;
-            println!("{}", serde_json::json!({"tested":group,"selected":selected,"test_url":router.test_url(group),"results":results.into_iter().map(|(name,result)|
+            outln!("{}", serde_json::json!({"tested":group,"selected":selected,"test_url":router.test_url(group),"results":results.into_iter().map(|(name,result)|
                 serde_json::json!({"name":name,"latency_ms":result.latency_ms,"error":result.error})).collect::<Vec<_>>()}));
         }
         ["probe", path, node, rest @ ..] if rest.len() <= 1 => {
@@ -274,13 +281,13 @@ async fn run() -> Result<()> {
                 Ok(t) => serde_json::json!({"node":node,"outbound":t.outbound,"test_url":url,"ok":true,"connect_ms":t.connect_ms,"latency_ms":t.latency_ms,"status":t.status,"error":null}),
                 Err(e) => serde_json::json!({"node":node,"outbound":router.resolve(node).ok(),"test_url":url,"ok":false,"connect_ms":null,"latency_ms":null,"status":null,"error":format!("{e:#}")}),
             };
-            println!("{result}");
+            outln!("{result}");
         }
         ["mitm", "gen-ca"] => mitm::gen_ca(false)?,
         ["mitm", "gen-ca", "--force"] => mitm::gen_ca(true)?,
         ["diag", "export", out, rest @ ..] if rest.len() <= 1 => {
             let path = diag::export(std::path::Path::new(out), rest.first().copied())?;
-            println!("{}", path.display());
+            outln!("{}", path.display());
         }
         ["run", path] => {
             let cfg = read_config(path)?;
@@ -316,7 +323,7 @@ async fn run() -> Result<()> {
             if let Some(res) = tasks.join_next().await { res??; }
         }
         _ => {
-            println!("{USAGE}");
+            outln!("{USAGE}");
             std::process::exit(2);
         }
     }

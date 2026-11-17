@@ -115,7 +115,6 @@ struct SubscriptionTrafficCard: View {
                         row(name, today: todays[name] ?? 0, total: total, week: ledger.recent(name))
                     }
                 }
-                Spacer(minLength: 0)
                 if names.count > 4 {
                     Text("另有 \(names.count - 4) 个订阅").font(DS.caption).foregroundStyle(DS.ink3)
                 }

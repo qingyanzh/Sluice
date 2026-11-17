@@ -130,7 +130,7 @@ struct AppEventsButton: View {
             Image(systemName: "bell").font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(shown ? DS.accent : DS.ink)
                 .frame(width: DS.compactControlHeight + 2, height: DS.compactControlHeight)
-                .background { Color.clear.liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: true) }
+                .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), lifted: hovering)
                 .overlay(alignment: .topTrailing) {
                     if unread > 0 {
                         Text(unread > 99 ? "99+" : "\(unread)").font(DS.micro).monospacedDigit()

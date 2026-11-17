@@ -192,8 +192,8 @@ struct SettingsJumpBar: View {
                         if on {
                             // The same white thumb as the segmented controls: no tinted fill.
                             // On the page: the secondary fill, like every selection there.
-                            Capsule().fill(DS.control)
-                                .shadow(color: .black.opacity(0.08), radius: 1.5, y: 0.5)
+                            Capsule().fill(DS.controlLift)
+                                .shadow(color: .black.opacity(0.10), radius: 2, y: 0.5)
                                 .matchedGeometryEffect(id: "selection", in: highlight)
                         }
                     }
@@ -206,8 +206,8 @@ struct SettingsJumpBar: View {
             }
         }
         .padding(3)
-        // Glass behind the labels, not around them, so they stay sharp.
-        .background { Color.clear.liquidGlass(in: Capsule()) }
+        // The page's glass control surface, behind the labels so they stay sharp.
+        .controlSurface(Capsule(), interactive: false)
         .animation(DS.spring, value: current)
         .fixedSize()
     }
@@ -396,15 +396,24 @@ struct MenuBarSettingsCard: View {
 
 /// "Open at login" via SMAppService; only works for the bundled app (dist/Sluice.app).
 struct LoginItemCard: View {
-    @State private var enabled = SMAppService.mainApp.status == .enabled
+    // Read once when shown, not each time the card is re-created (the status checks the
+    // app's signature).
+    @State private var enabled = false
     @State private var error: String?
     var body: some View {
         FeatureCard(icon: "person.crop.circle", title: "登录时打开",
-                    detail: SMAppService.mainApp.status == .requiresApproval
+                    detail: needsApproval
                         ? "请在 系统设置 › 通用 › 登录项 中允许 Sluice" : "登录 macOS 时自动打开 Sluice",
                     isOn: Binding(get: { enabled }, set: set),
                     status: error ?? (enabled ? "已启用" : "已禁用"), statusOn: enabled,
                     statusTone: error == nil ? nil : DS.fail)
+            .onAppear(perform: readStatus)
+    }
+    @State private var needsApproval = false
+    private func readStatus() {
+        let status = SMAppService.mainApp.status
+        enabled = status == .enabled
+        needsApproval = status == .requiresApproval
     }
     private func set(_ on: Bool) {
         do {
@@ -413,7 +422,7 @@ struct LoginItemCard: View {
         } catch {
             self.error = error.localizedDescription
         }
-        enabled = SMAppService.mainApp.status == .enabled
+        readStatus()
     }
 }
 
