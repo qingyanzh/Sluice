@@ -400,7 +400,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         }
         features.addItem(.separator())
         let diagnostics = DiagnosticsExporter.shared
-        add(to: features, "导出诊断信息…", symbol: "stethoscope", enabled: !state.isExporting) { [core, showWindow] in
+        add(to: features, "导出诊断信息…", symbol: "doc.zipper", enabled: !state.isExporting) { [core, showWindow] in
             if core.lastActionError?.hasPrefix("导出诊断信息失败：") == true { core.lastActionError = nil }
             Task {
                 await diagnostics.export(api: core.state == .running ? core.api : nil,

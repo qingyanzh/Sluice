@@ -43,11 +43,11 @@ struct GroupSection: View {
 
     private var kindIcon: String {
         switch group.type {
-        case "select": "hand.tap"
-        case "url-test": "bolt"
-        case "fallback": "arrow.uturn.down"
+        case "select": "checklist"
+        case "url-test": "speedometer"
+        case "fallback": "list.number"
         case "load-balance": "scale.3d"
-        case "smart": "sparkles"
+        case "smart": "cpu"
         case "subnet", "ssid": "network"
         default: "square.stack"
         }

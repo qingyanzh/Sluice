@@ -544,7 +544,7 @@ struct AccountSignInView: View {
 
             VStack(spacing: 10) {
                 HStack(spacing: 18) {
-                    benefit("gift", "免费试用 14 天")
+                    benefit("calendar.badge.clock", "免费试用 14 天")
                     benefit("laptopcomputer", "按设备授权")
                     benefit("wifi.slash", "离线可用 7 天")
                 }

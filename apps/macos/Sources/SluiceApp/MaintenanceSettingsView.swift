@@ -93,7 +93,7 @@ struct DiagnosticsSettingsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsRow(icon: "stethoscope", title: "诊断信息",
+            SettingsRow(icon: "doc.zipper", title: "诊断信息",
                         detail: "收集日志、崩溃报告、已脱敏的配置与网络快照，保存为本地 ZIP 文件，分享前请检查文件内容") {
                 exportButton
             }

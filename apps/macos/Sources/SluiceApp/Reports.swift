@@ -313,7 +313,7 @@ struct ReportsSettingsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FeatureCard(icon: "ladybug", title: "自动发送崩溃报告",
+            FeatureCard(icon: "arrow.up.doc", title: "自动发送崩溃报告",
                         detail: "Sluice 或内核崩溃后，下次启动时自动把崩溃报告发给开发者；关闭时每次都会先询问；报告不含节点、密码、配置和访问记录",
                         isOn: $reports.autoSendCrashes,
                         status: reports.autoSendCrashes ? "已开启" : "每次询问", statusOn: reports.autoSendCrashes)

@@ -41,11 +41,11 @@ struct ConfigBatchEditSheet: View {
                 } else {
                     field("修改类型", enabled: $changeType) {
                         SheetPicker(selection: $groupType, choices: [
-                            SheetChoice(value: "select", title: "手动选择", icon: "hand.tap"),
-                            SheetChoice(value: "url-test", title: "自动测速", icon: "bolt"),
-                            SheetChoice(value: "fallback", title: "故障转移", icon: "arrow.triangle.branch"),
+                            SheetChoice(value: "select", title: "手动选择", icon: "checklist"),
+                            SheetChoice(value: "url-test", title: "自动测速", icon: "speedometer"),
+                            SheetChoice(value: "fallback", title: "故障转移", icon: "list.number"),
                             SheetChoice(value: "load-balance", title: "负载均衡", icon: "scale.3d"),
-                            SheetChoice(value: "smart", title: "智能策略", icon: "sparkles"),
+                            SheetChoice(value: "smart", title: "智能策略", icon: "cpu"),
                         ])
                     }
                     field("修改测速地址", enabled: $changeURL) {
