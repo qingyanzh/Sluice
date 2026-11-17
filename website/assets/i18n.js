@@ -320,7 +320,7 @@ window.SLUICE_EN = {
   "dl.universal": "Universal", "dl.universalText": "Both architectures in one, for handing out to several Macs.",
   "dl.get": "Download", "dl.verify": "After downloading you can check the", "dl.sums": "SHA-256 checksums", "dl.install": "Install and set up",
   "dl.i1": "Open the DMG and drag Sluice into Applications", "dl.i1t": "Enhanced mode needs Sluice to run from the Applications folder.",
-  "dl.i2": "Control-click and choose Open the first time", "dl.i2t": "The beta is not notarised yet, so macOS asks once.",
+  "dl.i2": "Control-click and choose Open the first time", "dl.i2t": "This installer is not notarised by Apple yet. macOS asks for confirmation when you first open it.",
   "dl.i3": "Add a subscription", "dl.i3t": "Paste the subscription URL on the Subscriptions page; Sluice imports only its nodes.",
   "dl.i4": "Write a group and turn on the system proxy", "dl.i4t": "Pick nodes on the Policy page, then turn on the system proxy.",
   "dl.req": "Requirements", "dl.r1": "System", "dl.r1v": "macOS 14 Sonoma or later",
