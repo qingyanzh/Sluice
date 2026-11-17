@@ -191,8 +191,8 @@ struct ProxyChainEditor: View {
                                        ? [SheetChoice(value: hop.node, title: subscriptionNodeLabel(hop.node))] : []),
                                     placeholder: "选择节点")
                                     .accessibilityLabel(L("第 \(index + 1) 跳"))
-                                Button { hops.removeAll { $0.id == hop.id } } label: { Image(systemName: "minus.circle") }
-                                    .buttonStyle(.borderless).foregroundStyle(DS.ink2).disabled(hops.count <= 2).actionHelp("移除节点", detail: "从链路中移除这个中转节点")
+                                Button { hops.removeAll { $0.id == hop.id } } label: { Image(systemName: "minus") }
+                                    .buttonStyle(RoundIconStyle()).disabled(hops.count <= 2).actionHelp("移除节点", detail: "从链路中移除这个中转节点")
                             }.padding(.vertical, 10).padding(.horizontal, 16)
                                 .rowHighlight(selected: false, hovering: hoveredHop == hop.id, in: Rectangle())
                                 .opacity(draggedHop == hop.id ? 0.6 : 1)

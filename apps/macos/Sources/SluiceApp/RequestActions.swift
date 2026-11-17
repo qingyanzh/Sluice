@@ -372,7 +372,7 @@ struct RequestInspector: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .menuStyle(.button).buttonStyle(.bordered).controlSize(.small).fixedSize(horizontal: false, vertical: true)
+                .menuStyle(.button).glassButton().menuIndicator(.visible).fixedSize(horizontal: false, vertical: true)
 
                 section("路由", tint: nil, icon: "arrow.triangle.branch") {
                     row("出站") { OutboundTag(name: facts.outbound) }

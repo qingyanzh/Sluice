@@ -299,9 +299,11 @@ private struct DesktopCardRoot: View {
                         .foregroundStyle(floating ? DS.accent : DS.ink2)
                         .rotationEffect(.degrees(45))
                         .frame(width: 22, height: 22)
-                        .background(Circle().fill(DS.surface)
-                            .shadow(color: .black.opacity(0.12), radius: 3, y: 1))
-                        .overlay(Circle().strokeBorder(floating ? DS.accent.opacity(0.35) : DS.hairline, lineWidth: 0.75))
+                        // The glass control surface of a card; the shadow is cast by a shape
+                        // behind it, so the pin stands off the card's corner.
+                        .controlSurface(Circle())
+                        .background(Circle().fill(DS.controlOnCard).shadow(color: .black.opacity(0.12), radius: 3, y: 1))
+                        .environment(\.onCard, true)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)

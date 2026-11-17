@@ -109,7 +109,7 @@ struct GroupSection: View {
                         if let onRule { Button("关联专用规则…", action: onRule) }
                         if let onReferences { Divider(); Button("查看引用与执行链", action: onReferences) }
                     } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .roundMenu()
                     .actionHelp("策略组操作", detail: "编辑、复制策略组，或查看引用与执行链")
                     .accessibilityLabel("\(subscriptionNodeLabel(group.group)) 的操作")
                 }

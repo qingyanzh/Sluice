@@ -177,7 +177,7 @@ struct MitmPopover: View {
                 }
                 if let host = suggestedHost, !settings.covers(host) {
                     Button { apply { $0.include(host); $0.enabled = true } } label: { Label(L("解密当前请求的主机 \(host)"), systemImage: "plus") }
-                        .buttonStyle(.link).font(DS.small).disabled(busy)
+                        .inlineLink().disabled(busy)
                 }
             }
             Divider()
@@ -220,7 +220,7 @@ struct MitmPopover: View {
                 case .untrusted:
                     Button(L("信任证书…")) { NSWorkspace.shared.open(MitmCertificate.certificate) }
                         .help(L("在“钥匙串访问”中打开证书，把“信任”里的 SSL 设为“始终信任”"))
-                    Button(L("重新检查")) { reload() }.buttonStyle(.link)
+                    Button(L("重新检查")) { reload() }.inlineLink()
                 case .trusted: EmptyView()
                 }
             }

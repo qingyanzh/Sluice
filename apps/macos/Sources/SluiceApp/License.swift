@@ -556,7 +556,7 @@ struct AccountSignInView: View {
                     Text("·").foregroundStyle(DS.ink3)
                     Button("稍后") { done() }.keyboardShortcut(.cancelAction)
                 }
-                .buttonStyle(.link).font(DS.small)
+                .inlineLink()
             }
             .padding(.top, 18).padding(.bottom, 22)
         }

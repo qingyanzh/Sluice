@@ -166,7 +166,7 @@ controls may fade, while enabled supporting text should remain legible.
   soft neutral shadows (contact, grounding, wide lift); no white sheen. A shadow is always
   cast by a shape in the view's `background`, never added to a view that holds text: on
   text it puts a faint offset copy under every glyph and the words look soft. Text never sits inside a glass effect either: glass goes
-  behind it (`.background { Color.clear.liquidGlass(in:) }`), since text rendered within glass
+  behind it (`controlSurface`, `glassTile(in:)`, or `.background { Color.clear.glassEffect(.clear, in:) }`), since text rendered within glass
   takes on its vibrancy and reads soft. Table columns sized as a share of the width are
   rounded to whole points, so no column's text starts between pixels. A list scrolling inside
   a card or popover hides its scroll bar (`nestedScroll()`) so it never covers the row's
@@ -312,15 +312,20 @@ Controls, from strongest to quietest:
 1. **Primary** — `glassButton(prominent: true)`: the one action that moves the page or
    sheet forward (Add, Save, Turn on enhanced mode). At most one per card, sheet or header.
 2. **Secondary** — `glassButton()`: every other push button (Check, Edit, Copy, Cancel).
-   An icon-only secondary button (trash) carries a `.help`.
+   An icon-only button (remove a row, copy) is the round glass icon button
+   (`RoundIconStyle`) and carries a `.help`; a row's "…" menu is the same round button
+   (`roundMenu()`). Never `.bordered`, `.borderless` or `.borderlessButton`.
 3. **Tinted** — `tintedButton()` / `tintedMenu()`: accent text on a soft accent wash, for an
    accent-coloured action that is not the single main one, where several sit side by side
    (each account's "Switch" on the account card).
 4. **Pull-down** — `glassMenu()` (or `glassMenu(prominent: true)` when the menu is the
    primary action, such as "添加守护"): a menu beside buttons looks like those buttons.
    Never leave a bare `.menuStyle(.button)` next to glass buttons.
-5. **Inline link** — `.buttonStyle(.plain)` text in `DS.caption` and `DS.accent` (Expand,
-   Fill from these nodes); faint `DS.ink3` for destructive inline actions (Clear all).
+5. **Inline link** — `inlineLink()`: plain text in `DS.caption` and `DS.accent` (Expand,
+   Fill from these nodes); `inlineLink(faint: true)` in `DS.ink3` for destructive or
+   dismissive inline actions (Clear all, Skip this version). Never `.buttonStyle(.link)`,
+   whose system link blue is not the accent. The small `xmark` that removes a chip or
+   dismisses a hint is plain `DS.ink3` too.
 6. **Row affordance** — a plain button covering the whole row, with a faint chevron when it
    opens details (popover or sheet).
 7. **Switch** — `Toggle` with `.switch`, `.controlSize(.small)`, `.tint(DS.accent)`; it

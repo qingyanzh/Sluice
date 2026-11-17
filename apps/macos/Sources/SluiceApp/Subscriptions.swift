@@ -189,8 +189,8 @@ private struct SubscriptionNoticeBanner: View {
                     .font(DS.caption).foregroundStyle(DS.ink3)
                 Spacer(minLength: 8)
                 Button(expanded ? "收起" : "查看变动") { withAnimation(DS.spring) { expanded.toggle() } }
-                    .buttonStyle(.link).font(DS.small)
-                Button(action: dismiss) { Image(systemName: "xmark") }.buttonStyle(.borderless).actionHelp("关闭提示", detail: "关闭本条订阅更新提示")
+                    .inlineLink()
+                Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }.buttonStyle(.plain).foregroundStyle(DS.ink3).actionHelp("关闭提示", detail: "关闭本条订阅更新提示")
             }
             if expanded {
                 HStack(alignment: .top, spacing: 24) {
@@ -270,7 +270,7 @@ private struct SubscriptionCard: View {
                             .font(DS.small).foregroundStyle(DS.ink2)
                     }
                     Spacer()
-                    Button("复制详情") { copyText(raw) }.buttonStyle(.link).font(DS.small)
+                    Button("复制详情") { copyText(raw) }.inlineLink()
                 }
                 .padding(10)
                 .background(DS.fail.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
@@ -295,8 +295,8 @@ private struct SubscriptionCard: View {
             Button("复制订阅地址") { copyText(source.url) }
             Divider()
             Button("删除订阅", role: .destructive, action: delete)
-        } label: { Image(systemName: "ellipsis").frame(width: 28, height: 28) }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        } label: { Image(systemName: "ellipsis") }
+            .roundMenu()
             .actionHelp("更多操作", detail: "修改订阅名称、复制地址或删除订阅")
     }
 
@@ -548,7 +548,7 @@ struct GuideStrip: View {
             Image(systemName: icon).foregroundStyle(DS.ink3)
             Text(text).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            if let action { Button(action.0, action: action.1).buttonStyle(.link).font(DS.smallStrong) }
+            if let action { Button(action.0, action: action.1).inlineLink() }
         }
         .padding(.vertical, 10).padding(.horizontal, 14)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))

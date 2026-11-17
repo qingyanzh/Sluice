@@ -415,7 +415,7 @@ struct UpdateView: View {
                     Button("稍后") { driver.later() }.buttonStyle(secondary).keyboardShortcut(.cancelAction)
                     Button("下载并安装") { driver.install() }.buttonStyle(primary).keyboardShortcut(.defaultAction)
                 }
-                Button("跳过此版本") { driver.skip() }.buttonStyle(.link).font(DS.small).foregroundStyle(DS.ink3)
+                Button("跳过此版本") { driver.skip() }.inlineLink(faint: true)
             case .checking, .downloading:
                 Button("取消") { driver.cancelDownload() }.buttonStyle(secondary).keyboardShortcut(.cancelAction)
             case .ready:
