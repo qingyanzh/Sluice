@@ -260,8 +260,9 @@ enum DS {
     static let navigationSelected = Font.system(size: 14, weight: .semibold)
     static let label = Font.system(size: 14, weight: .regular)
     static let labelStrong = Font.system(size: 14, weight: .medium)
-    static let small = Font.system(size: 13, weight: .regular)
-    static let smallStrong = Font.system(size: 13, weight: .medium)
+    static let smallPointSize: CGFloat = 13
+    static let small = Font.system(size: smallPointSize, weight: .regular)
+    static let smallStrong = Font.system(size: smallPointSize, weight: .medium)
     static let caption = Font.system(size: 12, weight: .regular)
     static let captionStrong = Font.system(size: 12, weight: .medium)
     /// Uppercase identifiers in tables and rows (HTTPS, DOMAIN-SUFFIX, VLESS): one tag style.

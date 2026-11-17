@@ -71,7 +71,7 @@ python3 scripts/ci/subscription_live.py --core /absolute/path/sluice --sources /
 
 ## 2. 执行环境与本地夹具
 
-`ActionControlsTests` 验证工具栏窄→宽→窄切换时文字自动收起与恢复、按钮不越界、悬停完整说明立即显示、换按钮时替换旧说明、禁用控件仍能显示提示、空提示不创建窗口，以及提示不拦截点击、控件移除后清理。另用浅色与深色的多行说明和长列表检查提示窗口高度。`NodePickerTests` 验证取消或替换选择后清除规则选中说明，以及迟到的查询不恢复旧选择。`NodesLayoutTests` 覆盖节点页宽窄布局及各页面最小宽度，`ConfigLayoutTests` 覆盖长配置编辑器布局。共用实现：`apps/macos/Sources/SluiceApp/ActionControls.swift` · `AdaptiveToolbar`、`ActionHelpPresenter`。 提示与节点选择相关 Swift 回归 44 项通过，浅色、深色的完整说明及 18 行清单截图均已检查。
+`ActionControlsTests` 验证工具栏窄→宽→窄切换时文字自动收起与恢复、按钮不越界、连续悬停 1.5 秒后显示完整说明、等待期间刷新不重新计时、换按钮后重新等待、禁用控件仍能显示提示、空提示不创建窗口，以及提示不拦截点击、控件移除后清理。另用浅色与深色的多行说明和长列表检查提示窗口高度，并反复显示、更新和关闭提示以验证短说明不换行、原生浮窗没有 hosting-controller 布局约束反馈。离开控件、关闭窗口、应用失活或移除控件均取消未显示的提示。`NodePickerTests` 验证取消或替换选择后清除规则选中说明，以及迟到的查询不恢复旧选择。`NodesLayoutTests` 覆盖节点页宽窄布局及各页面最小宽度，`ConfigLayoutTests` 覆盖长配置编辑器布局。共用实现：`apps/macos/Sources/SluiceApp/ActionControls.swift` · `AdaptiveToolbar`、`ActionHelpPresenter`。 本轮相关 Swift 回归共 38 项通过，浅色、深色的完整说明、短说明及 18 行清单截图均已检查。`MenuBarBridgeTests` · `testHelperAppearanceNotificationsDoNotStartARedrawLoop` 使用独立 PID 的 Mach 端口启动辅助进程，更新速度与模式并检查其 CPU 时间；图像赋值引起的外观通知不得清空缓存并反复重绘。相同隔离夹具下，修复前静置 CPU 为 97–98%，修复后为 0.0%；本轮不修改系统代理、Helper 或 TUN。
 
 - “需外网”表示该行指定的测试是否需要公网；“否”不表示可以在装有其他代理软件的机器上改动系统网络。“需无其他代理软件的机器”是执行条件，不能以关闭界面代替隔离机器。涉及系统代理、增强模式/TUN、辅助程序安装，或真实代理节点/公网订阅的测试必须带此标记执行。
 - 本地只用 DIRECT/REJECT 出站、loopback、`python3 -m http.server 18080 --bind 127.0.0.1 --directory <临时目录>` 和 `file://` 订阅；HTTP API 请求显式使用 `curl --noproxy '*'`，避免环境代理。配置、日志、证书与导出文件放临时目录；测试不得改动个人配置。依赖安装/构建联网不计入用例“需外网”。

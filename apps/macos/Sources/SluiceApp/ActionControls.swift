@@ -39,7 +39,7 @@ private struct ActionLabelStyle: LabelStyle {
 }
 
 extension View {
-    /// Keep the title accessible in icon mode and share the app's immediate help.
+    /// Keep the title accessible in icon mode and share the app's delayed help.
     func adaptiveAction(_ title: String, help: String) -> some View {
         labelStyle(ActionLabelStyle()).actionHelp(title, detail: help)
     }
@@ -100,7 +100,7 @@ final class ActionHelpAnchorView: NSView {
     private func track(_ event: NSEvent) {
         guard active, event.window === window, !isHiddenOrHasHiddenAncestor,
               bounds.intersection(visibleRect).contains(convert(event.locationInWindow, from: nil)) else { endHover(); return }
-        if !hovering || !ActionHelpPresenter.shared.isShowing(from: self) { beginHover() }
+        if !hovering || !ActionHelpPresenter.shared.isTracking(from: self) { beginHover() }
     }
 
     func beginHover() {
@@ -125,25 +125,36 @@ final class ActionHelpAnchorView: NSView {
 /// never expands the control's hit target over a neighbouring action.
 @MainActor final class ActionHelpPresenter {
     static let shared = ActionHelpPresenter()
+    static let hoverDelay: Duration = .milliseconds(1500)
+    private let delay: Duration
     private weak var anchor: NSView?
     private var panel: NSPanel?
+    private var pending: Task<Void, Never>?
+    private var title = ""
+    private var detail = ""
     private var eventMonitor: Any?
     private var observers: [NSObjectProtocol] = []
     private(set) var visibleTitle: String?
     private(set) var visibleDetail: String?
 
-    func isShowing(from source: NSView) -> Bool { anchor === source }
+    init(delay: Duration = ActionHelpPresenter.hoverDelay) { self.delay = delay }
+
+    /// Includes the waiting period, so mouse movement does not restart its timer.
+    func isTracking(from source: NSView) -> Bool { anchor === source }
 
     func refresh(from anchor: NSView, title: String, detail: String) {
         // A click may already have dismissed the hint while the pointer remains
         // inside the button. Its new state must not immediately reopen the hint.
         guard self.anchor === anchor else { return }
-        show(from: anchor, title: title, detail: detail)
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { hide(); return }
+        self.title = title; self.detail = detail
+        if panel != nil { present() }
     }
 
     func show(from anchor: NSView, title: String, detail: String) {
         guard let window = anchor.window, !anchor.isHiddenOrHasHiddenAncestor,
               !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { hide(from: anchor); return }
+        if self.anchor === anchor { refresh(from: anchor, title: title, detail: detail); return }
         if let current = self.anchor, current !== anchor, current.window === window {
             let currentRect = current.convert(current.bounds.intersection(current.visibleRect), to: nil)
             let nextRect = anchor.convert(anchor.bounds.intersection(anchor.visibleRect), to: nil)
@@ -152,16 +163,7 @@ final class ActionHelpAnchorView: NSView {
         }
         hide()
         self.anchor = anchor
-        visibleTitle = title.isEmpty ? nil : title
-        visibleDetail = detail.isEmpty || detail == title ? nil : detail
-        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true
-        panel.ignoresMouseEvents = true; panel.hidesOnDeactivate = true
-        panel.appearance = window.effectiveAppearance
-        self.panel = panel
-        render(title: title, detail: visibleDetail)
-        window.addChildWindow(panel, ordered: .above)
-        panel.orderFront(nil)
+        self.title = title; self.detail = detail
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseEntered, .mouseExited, .leftMouseDragged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown]) { [weak self] event in
             if [.mouseMoved, .mouseEntered, .mouseExited, .leftMouseDragged].contains(event.type) {
                 self?.dismissIfOutside(screenPoint: NSEvent.mouseLocation)
@@ -172,6 +174,36 @@ final class ActionHelpAnchorView: NSView {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.hide() }
             })
+        }
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hide() }
+        })
+        if delay == .zero { present() }
+        else {
+            pending = Task { [weak self, delay] in
+                do { try await Task.sleep(for: delay) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.present()
+            }
+        }
+    }
+
+    private func present() {
+        guard let anchor, let window = anchor.window, !anchor.isHiddenOrHasHiddenAncestor else { hide(); return }
+        pending = nil
+        visibleTitle = title.isEmpty ? nil : title
+        visibleDetail = detail.isEmpty || detail == title ? nil : detail
+        if panel == nil {
+            let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true
+            panel.ignoresMouseEvents = true; panel.hidesOnDeactivate = true
+            self.panel = panel
+        }
+        panel?.appearance = window.effectiveAppearance
+        render(title: title, detail: visibleDetail)
+        if let panel {
+            if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
+            panel.orderFront(nil)
         }
     }
 
@@ -185,10 +217,12 @@ final class ActionHelpAnchorView: NSView {
 
     func hide(from source: NSView? = nil) {
         if let source, anchor !== source { return }
+        pending?.cancel(); pending = nil
         if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }; eventMonitor = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }; observers = []
         if let panel { panel.parent?.removeChildWindow(panel); panel.orderOut(nil) }
         panel = nil; anchor = nil; visibleTitle = nil; visibleDetail = nil
+        title = ""; detail = ""
     }
 
     private func render(title: String, detail: String?) {
@@ -196,11 +230,11 @@ final class ActionHelpAnchorView: NSView {
         let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
         let screen = window.screen?.visibleFrame ?? rect.insetBy(dx: -400, dy: -400)
         let limit = NSSize(width: min(380, screen.width - 16), height: screen.height - 16)
-        let controller = NSHostingController(rootView: ActionHelpBubble(title: title, detail: detail, maxLines: max(1, Int((limit.height - 100) / 16))))
-        controller.sizingOptions = []
-        let fitted = controller.sizeThatFits(in: limit)
-        let size = NSSize(width: ceil(min(fitted.width, limit.width)), height: ceil(min(fitted.height, limit.height)))
-        panel.contentViewController = controller
+        // A help window owns its frame. A hosting controller's intrinsic-size and
+        // window constraint passes can feed back into one another on macOS.
+        let bubble = ActionHelpBubble(title: title, detail: detail, limit: limit)
+        let size = bubble.frame.size
+        panel.contentView = bubble
         let x = min(max(rect.midX - size.width / 2, screen.minX + 8), screen.maxX - size.width - 8)
         let below = rect.minY - size.height - 6
         let y = below >= screen.minY + 8 ? below : min(rect.maxY + 6, screen.maxY - size.height - 8)
@@ -208,18 +242,54 @@ final class ActionHelpAnchorView: NSView {
     }
 }
 
-private struct ActionHelpBubble: View {
-    let title: String
-    let detail: String?
-    let maxLines: Int
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if !title.isEmpty { Text(title).font(DS.smallStrong).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
-            if let detail { Text(detail).font(DS.small).foregroundStyle(DS.ink2).lineLimit(maxLines).fixedSize(horizontal: false, vertical: true) }
+/// Manually sized text avoids SwiftUI intrinsic-size feedback in the floating panel.
+/// Measurement and drawing share the same fonts, paragraph style and exact width.
+private final class ActionHelpBubble: NSView {
+    private let heading: NSAttributedString
+    private let explanation: NSAttributedString
+    private let headingRect: NSRect
+    private let explanationRect: NSRect
+    override var isFlipped: Bool { true }
+
+    init(title: String, detail: String?, limit: NSSize) {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byWordWrapping
+        func text(_ value: String, weight: NSFont.Weight, color: NSColor) -> NSAttributedString {
+            NSAttributedString(string: value, attributes: [.font: NSFont.systemFont(ofSize: DS.smallPointSize, weight: weight),
+                                                         .foregroundColor: color, .paragraphStyle: style])
         }
-        .foregroundStyle(DS.ink).padding(12)
-        .background(DS.floating, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
-        .fixedSize(horizontal: false, vertical: true)
+        heading = text(title, weight: .medium, color: NSColor(DS.ink))
+        explanation = text(detail ?? "", weight: .regular, color: NSColor(DS.ink2))
+        // Measure explicit lines first. A short hint gets its natural width, with
+        // two extra points for glyph overhang and fractional-pixel rounding.
+        let naturalWidth = [heading, explanation].filter { $0.length > 0 }.flatMap { value in
+            value.string.components(separatedBy: "\n").map { line in
+                NSAttributedString(string: line, attributes: value.attributes(at: 0, effectiveRange: nil)).size().width
+            }
+        }.max() ?? 0
+        let width = min(limit.width, ceil(naturalWidth) + 26)
+        let textWidth = max(1, width - 24)
+        func height(_ value: NSAttributedString) -> CGFloat {
+            guard value.length > 0 else { return 0 }
+            return ceil(value.boundingRect(with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
+                                           options: [.usesLineFragmentOrigin, .usesFontLeading]).height)
+        }
+        let headingHeight = min(height(heading), max(0, limit.height - 24))
+        let gap: CGFloat = heading.length > 0 && explanation.length > 0 ? 5 : 0
+        let detailHeight = min(height(explanation), max(0, limit.height - 24 - headingHeight - gap))
+        headingRect = NSRect(x: 12, y: 12, width: textWidth, height: headingHeight)
+        explanationRect = NSRect(x: 12, y: 12 + headingHeight + gap, width: textWidth, height: detailHeight)
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 24 + headingHeight + gap + detailHeight))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.375, dy: 0.375), xRadius: DS.smallRadius, yRadius: DS.smallRadius)
+        NSColor(DS.floating).setFill(); path.fill()
+        NSColor(DS.hairline).setStroke(); path.lineWidth = 0.75; path.stroke()
+        let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
+        heading.draw(with: headingRect, options: options)
+        explanation.draw(with: explanationRect, options: options)
     }
 }
