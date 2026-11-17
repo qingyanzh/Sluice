@@ -2,7 +2,7 @@
 
 Rule-based network proxy (command-line core and macOS TUN mode).
 
-The current stable release is 1.0.1. Installers are available from [the official download page](https://sluice.top/download.html). The macOS app uses ad-hoc signing and has not yet been notarized by Apple.
+The current stable release is 1.0.2. Installers are available from [the official download page](https://sluice.top/download.html). The macOS app uses ad-hoc signing and has not yet been notarized by Apple.
 
 ## Usage
 
