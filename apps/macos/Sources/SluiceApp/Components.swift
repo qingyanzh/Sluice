@@ -160,7 +160,7 @@ struct StatusFooter: View {
                     Text("Sluice").font(DS.labelStrong).lineLimit(1)
                     if core.displayedEnhancedModeOn {
                         Image(systemName: "shield.lefthalf.filled").font(DS.caption).foregroundStyle(DS.accent)
-                            .help("增强模式").accessibilityLabel("增强模式")
+                            .appHelp("增强模式").accessibilityLabel("增强模式")
                     }
                 }
                 HStack(spacing: 4) {
@@ -868,7 +868,7 @@ struct ResizablePane<Content: View>: View {
                         }
                         .onEnded { _ in dragStart = nil })
                     .onTapGesture(count: 2) { withAnimation(DS.spring) { stored = Double(defaultWidth) } }
-                    .help(L("拖动调整宽度，双击恢复默认"))
+                    .appHelp(L("拖动调整宽度，双击恢复默认"))
             }
     }
 }

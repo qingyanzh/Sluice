@@ -91,7 +91,7 @@ struct NativeLogTable: NSViewRepresentable {
                 }
                 cell.textField?.alignment = .left
             }
-            cell.toolTip = readableNodeReferences(in: line.message)
+            cell.setHelp(readableNodeReferences(in: line.message))
             return cell
         }
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -207,6 +207,15 @@ enum LogSeverity {
 }
 /// A log cell; the level cell draws its colour wash itself, so no cell needs its own layer.
 final class LogCell: NSTableCellView {
+    private let helpAnchor = ActionHelpAnchorView()
+    func setHelp(_ text: String) {
+        if helpAnchor.superview == nil {
+            helpAnchor.frame = bounds
+            helpAnchor.autoresizingMask = [.width, .height]
+            addSubview(helpAnchor)
+        }
+        helpAnchor.update(title: "", detail: text)
+    }
     var tone: NSColor? { didSet { if tone != oldValue { needsDisplay = true } } }
     /// The line as coloured for an unselected row; a selected row shows it all in white.
     private var text = NSAttributedString()

@@ -51,7 +51,7 @@ struct OverviewView: View {
                                     statusOn: core.state == .running && core.summary.apiPort != nil)
                         SettingsRow(icon: "doc.text", title: "当前配置", detail: core.activeProfileName ?? URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent) {
                             Button("显示文件") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
-                                .glassButton().help(core.configPath)
+                                .glassButton().appHelp(core.configPath)
                         }
                     }.entrance(2).id(SettingsSection.service)
                     SettingsGroup(title: "通用") {
@@ -114,12 +114,12 @@ extension OverviewView {
             if let listen = core.summary.httpListen, let (host, port) = SystemProxy.split(listen) {
                 Button { copyText("http://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(port)") } label: {
                     Label("HTTP :\(port)", systemImage: "doc.on.doc").monospacedDigit()
-                }.glassButton().help("复制 HTTP 代理地址")
+                }.glassButton().appHelp("复制 HTTP 代理地址")
             }
             if let listen = core.summary.socksListen, let (host, port) = SystemProxy.split(listen) {
                 Button { copyText("socks5://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(port)") } label: {
                     Label("SOCKS5 :\(port)", systemImage: "doc.on.doc").monospacedDigit()
-                }.glassButton().help("复制 SOCKS5 代理地址")
+                }.glassButton().appHelp("复制 SOCKS5 代理地址")
             }
         }
     }
@@ -201,7 +201,7 @@ struct SettingsJumpBar: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(PressableStyle())
-                .help(L(section.title))
+                .appHelp(L(section.title))
                 .accessibilityLabel(L(section.title))
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
@@ -234,7 +234,7 @@ struct FeatureCard: View {
                     StatusBadge(text: status, tone: statusTone ?? (statusOn ? DS.accent : .secondary))
                         // Shrinks (and truncates) before the buttons beside it do, so narrow windows
                         // never push the row's controls off the card.
-                        .frame(minWidth: 60, maxWidth: 210, alignment: .trailing).layoutPriority(-1).help(status)
+                        .frame(minWidth: 60, maxWidth: 210, alignment: .trailing).layoutPriority(-1).appHelp(status)
                 }
                 if let accessory { accessory.fixedSize() }
                 if let isOn { Toggle(title, isOn: isOn).toggleStyle(.switch).labelsHidden().tint(DS.accent) }

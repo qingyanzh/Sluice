@@ -30,7 +30,7 @@
 //!   GET  /v1/profile                        active config file and the other .conf files beside it
 //!   POST /v1/profile?path=<file>            validate and switch to another config file
 //!   GET  /v1/guard                          egress guards and the checked exit of each node
-//!   POST /v1/guard/check?name=<guard>       check the exits of a guard's nodes now (all guards without name)
+//!   POST /v1/guard/check?name=<guard>       check fixed exits or rule-selected watch nodes (all guards without name)
 //!   POST /v1/guard/exits?policy=<name>[&guard=<name>]  the exits of every node a group (or one node) leads to: `ip` as the
 //!                                           guard's probe sees it (the node picks the family), `v4` and `v6` each family alone
 //!   POST /v1/guard/suspects/dismiss?key=<k> stop guarding a suspected app as the service's (`suspects` in `/v1/guard`)
@@ -39,7 +39,7 @@
 //!
 //! `/v1/guard` is `{"strict","recheck","real":[this machine's public addresses],"guards":[{name,
 //! mode,exit_family,apps,domains,policy,expect,probe,udp,blocked,recent:[{time_ms,target,node,ips,reason,process,
-//! process_path,pid,network,request_id}],nodes:[{node,state,allowed,dual_stack,ips,checked_ms,error}]}],suspects:[{key,guard,app,
+//! process_path,pid,network,request_id}],nodes:[{node,state,allowed,dual_stack,checking,ips,checked_ms,error}]}],suspects:[{key,guard,app,
 //! process,path,bundle,team,script,since_ms}]}`; a suspect is a program that reached a guard's domains without
 //! being one of its apps, guarded as that service's until confirmed or dismissed;
 //! `monitor:{audited,carried,violation_total,violations:[{guard,kind,why,target,process,path,outbound,time_ms}],sweeps,sees_all,leaks:[{guard,process,path,pid,remote,network,first_ms,last_ms,count}],others:[…]}` is the
@@ -447,9 +447,9 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
                 ("404 Not Found", "{\"error\":\"unknown guard\"}".to_string())
             } else {
                 let mut checks = Vec::new();
-                // Route-mode guards check their fixed exit nodes, others their policy's nodes.
+                // Fixed exits, explicit policies, or current rule-selected watch nodes.
                 for (index, _) in defs.iter().enumerate().filter(|(_, d)| name.as_ref().is_none_or(|n| &d.name == n)) {
-                    for node in router.guard_def_nodes(index) { checks.push((index, node)); }
+                    for node in router.guard_check_nodes(index).await { checks.push((index, node)); }
                 }
                 // Each node is checked over its own connections; a handful at a time.
                 let guard = router.guard();

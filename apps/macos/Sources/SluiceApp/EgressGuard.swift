@@ -394,8 +394,9 @@ struct GuardStatus: Decodable, Equatable {
         /// The node's server has both an IPv4 and an IPv6 address and left over the one not
         /// allowed (or over both): `exit-family` or allowing the other address settles it.
         var dualStack = false
+        var checking = false
         var id: String { node }
-        enum CodingKeys: String, CodingKey { case node, state, allowed, ips, error, checkedMs = "checked_ms", dualStack = "dual_stack" }
+        enum CodingKeys: String, CodingKey { case node, state, allowed, ips, error, checking, checkedMs = "checked_ms", dualStack = "dual_stack" }
         init(node: String, state: String?, allowed: Bool, ips: [String], checkedMs: Int64?, error: String?, dualStack: Bool = false) {
             self.node = node; self.state = state; self.allowed = allowed; self.ips = ips; self.checkedMs = checkedMs; self.error = error; self.dualStack = dualStack
         }
@@ -405,6 +406,7 @@ struct GuardStatus: Decodable, Equatable {
             allowed = try c.decode(Bool.self, forKey: .allowed); ips = try c.decode([String].self, forKey: .ips)
             checkedMs = try c.decodeIfPresent(Int64.self, forKey: .checkedMs); error = try c.decodeIfPresent(String.self, forKey: .error)
             dualStack = try c.decodeIfPresent(Bool.self, forKey: .dualStack) ?? false
+            checking = try c.decodeIfPresent(Bool.self, forKey: .checking) ?? false
         }
     }
     /// One refused request (newest first in `Guard.recent`).
@@ -574,6 +576,7 @@ struct GuardStatus: Decodable, Equatable {
 extension GuardStatus.Node {
     /// What the state means, for people.
     var stateText: String {
+        if checking { return L("正在检测") }
         if let dual = dualStackExit { return dual.state }
         return switch state {
         case "verified": allowed ? L("出口已验证") : L("待重新验证")
@@ -969,9 +972,9 @@ extension Core {
         var settings = EgressGuardSettings(original)
         change(&settings)
         let text = settings.applied(to: original)
-        guard text != original else { return nil }
-        if let error = await saveConfig(text, expected: original) { return error }
+        if text != original, let error = await saveConfig(text, expected: original) { return error }
         await syncKillSwitch()
+        if let error = EgressGuardState.shared.killSwitchError { return L("断网保护未能应用：\(error)") }
         return nil
     }
 
@@ -1114,7 +1117,7 @@ extension Core {
     }
 
     func checkGuardNow(_ name: String? = nil) async {
-        guard let api, state == .running else { return }
+        guard let api, state == .running, !EgressGuardState.shared.checking else { return }
         EgressGuardState.shared.checking = true
         defer { EgressGuardState.shared.checking = false }
         do { EgressGuardState.shared.receive(try await api.checkGuard(name: name)) }
@@ -1188,13 +1191,21 @@ extension Core {
     }
 
     /// Turns it off: the user stopped Sluice or enhanced mode, or nothing is guarded strictly.
-    func releaseKillSwitch() async {
+    func releaseKillSwitch(
+        disable: (String) async throws -> Void = { try await HelperClient.setKillSwitch(enabled: false, tunnelSource: $0) },
+        readStatus: () async throws -> Bool = { try await HelperClient.killSwitchStatus() }
+    ) async {
         var on = EgressGuardState.shared.killSwitchOn
-        if !on, HelperClient.bundled { on = (try? await HelperClient.killSwitchStatus()) == true }
-        guard on else { return }
+        if !on, HelperClient.bundled {
+            do { on = try await readStatus() }
+            catch { EgressGuardState.shared.killSwitchError = error.localizedDescription; return }
+        }
+        guard on else { EgressGuardState.shared.killSwitchError = nil; return }
         do {
-            try await HelperClient.setKillSwitch(enabled: false, tunnelSource: tunnelSource)
+            try await disable(tunnelSource)
+            guard try await readStatus() == false else { throw APIError(message: L("系统断网保护仍在生效，请重试")) }
             EgressGuardState.shared.killSwitchOn = false; EgressGuardState.shared.killSwitchError = nil
+            AppEvents.shared.remove(keysWithPrefix: "guard.killswitch")
             appendLog(level: "APP", message: "egress guard kill switch off")
         } catch { EgressGuardState.shared.killSwitchError = error.localizedDescription }
     }
@@ -1299,30 +1310,37 @@ struct DashboardFocus: Equatable {
         let guards = state.status?.guards ?? []
         let blocked = guards.reduce(0) { $0 + $1.blocked }
         let problem = guards.contains { g in !g.nodes.contains(where: \.allowed) && g.nodes.contains { $0.isProblem || $0.state == "failed" } }
+        let checking = guards.contains { $0.nodes.contains(where: \.checking) } || state.checking
         let (title, tone, icon): (String, Color, String) =
             settings.entries.isEmpty ? ("未设置守护", DS.ink3, "lock.shield")
             : core.state != .running ? ("未运行", DS.ink3, "lock.shield")
+            : state.statusError != nil ? ("状态读取失败", DS.warn, "exclamationmark.shield")
             : problem ? ("出口异常", DS.fail, "exclamationmark.shield.fill")
+            : checking && !guards.contains(where: { $0.nodes.contains(where: \.allowed) }) ? ("正在检测出口", DS.ink3, "arrow.clockwise")
             : core.strictModeGap != nil ? ("部分生效", DS.warn, "lock.shield")
             : ("守护中", DS.ok, "lock.shield.fill")
-        let killSwitch = !settings.strict || !settings.killSwitch ? "断网保护已关闭"
+        let killSwitch = state.killSwitchOn ? "断网保护已开启"
+            : !settings.strict || !settings.killSwitch ? "断网保护已关闭"
             : core.summary.networkExtension && core.summary.enhancedMode ? "断网保护由系统隧道提供"
-            : state.killSwitchOn ? "断网保护已开启" : "断网保护未开启"
+            : "断网保护未开启"
         let subline = settings.entries.isEmpty ? L("选择服务并指定允许的出口 IP")
             : [L("\(settings.entries.count) 个服务"), L("已拦截 \(blocked) 次"), L(killSwitch)].joined(separator: " · ")
         return Overall(title: title, tone: tone, icon: icon, subline: subline)
     }
 
     /// One guard's state in two words, and its colour.
-    static func badge(_ status: GuardStatus.Guard?, running: Bool, now: Date = Date()) -> (String, Color) {
+    static func badge(_ status: GuardStatus.Guard?, running: Bool, checking: Bool = false, error: String? = nil, now: Date = Date()) -> (String, Color) {
         let nodes = status?.nodes ?? []
         let nowMs = Int64(now.timeIntervalSince1970 * 1000)
         let latest: Int64? = status?.recent.first?.timeMs
         let refusing: Bool = latest.map { nowMs - $0 < 60_000 } ?? false
         return !running ? ("未运行", DS.ink3)
+            : error != nil ? ("状态读取失败", DS.warn)
+            : checking || nodes.contains(where: \.checking) ? ("正在检测", DS.ink3)
             : refusing ? ("正在拦截", DS.warn)
             : nodes.contains(where: \.allowed) ? ("出口已验证", DS.ok)
             : nodes.contains(where: { $0.isProblem || $0.state == "failed" }) ? ("请求已拦截", DS.fail)
+            : status != nil && nodes.isEmpty ? ("暂无可检测节点", DS.warn)
             : ("等待检测", DS.ink3)
     }
 

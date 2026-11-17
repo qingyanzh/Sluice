@@ -33,16 +33,13 @@ import XCTest
         }
     }
 
-    func testHoverShowsTitleImmediatelyThenDescriptionAndCancelsOnExit() async throws {
+    func testHoverShowsCompleteHelpImmediatelyAndCancelsOnExit() async throws {
         let window = ownerWindow()
         let anchor = try XCTUnwrap(window.contentView)
         let presenter = ActionHelpPresenter()
         defer { presenter.hide() }
-        presenter.show(from: anchor, title: "刷新列表", detail: "重新读取节点和订阅", delay: .milliseconds(20))
+        presenter.show(from: anchor, title: "刷新列表", detail: "重新读取节点和订阅")
         XCTAssertEqual(presenter.visibleTitle, "刷新列表")
-        XCTAssertNil(presenter.visibleDetail)
-        try snapshot(window.childWindows?.first?.contentView, name: "hover-name")
-        try await Task.sleep(for: .milliseconds(60))
         XCTAssertEqual(presenter.visibleDetail, "重新读取节点和订阅")
         try snapshot(window.childWindows?.first?.contentView, name: "hover-description")
         presenter.hide(from: anchor)
@@ -50,21 +47,19 @@ import XCTest
         XCTAssertNil(presenter.visibleDetail)
     }
 
-    func testMovingToAnotherActionCancelsStaleDescriptionAndOldExit() async throws {
+    func testMovingToAnotherActionReplacesCompleteHelpAndIgnoresOldExit() async throws {
         let window = ownerWindow()
         let first = try XCTUnwrap(window.contentView)
         let second = NSView(frame: first.bounds)
         first.addSubview(second)
         let presenter = ActionHelpPresenter()
         defer { presenter.hide() }
-        presenter.show(from: first, title: "刷新", detail: "旧说明", delay: .milliseconds(20))
-        presenter.show(from: second, title: "测速", detail: "新说明", delay: .milliseconds(150))
+        presenter.show(from: first, title: "刷新", detail: "旧说明")
+        presenter.show(from: second, title: "测速", detail: "新说明")
         presenter.hide(from: first)
-        try await Task.sleep(for: .milliseconds(60))
         XCTAssertEqual(presenter.visibleTitle, "测速")
-        XCTAssertNil(presenter.visibleDetail)
+        XCTAssertEqual(presenter.visibleDetail, "新说明")
         presenter.hide(from: second)
-        try await Task.sleep(for: .milliseconds(160))
         XCTAssertNil(presenter.visibleTitle)
         XCTAssertNil(presenter.visibleDetail)
     }
@@ -86,6 +81,87 @@ import XCTest
         XCTAssertEqual(ActionHelpPresenter.shared.visibleTitle, "刷新完成")
         anchor.removeFromSuperview()
         XCTAssertNil(ActionHelpPresenter.shared.visibleTitle)
+    }
+
+    func testInactivePagesAndPointerOutsideTheActionDismissItsHint() throws {
+        let window = ownerWindow()
+        let anchor = ActionHelpAnchorView(frame: NSRect(x: 0, y: 0, width: 34, height: 34))
+        window.contentView?.addSubview(anchor)
+        anchor.update(title: "新建链路", detail: "串联节点")
+        anchor.beginHover()
+        XCTAssertEqual(ActionHelpPresenter.shared.visibleTitle, "新建链路")
+        anchor.update(title: "新建链路", detail: "串联节点", active: false)
+        XCTAssertNil(ActionHelpPresenter.shared.visibleTitle)
+        anchor.beginHover()
+        XCTAssertNil(ActionHelpPresenter.shared.visibleTitle, "a kept-alive hidden page cannot show its hints")
+        anchor.update(title: "新建链路", detail: "串联节点")
+        anchor.beginHover()
+        let outside = window.convertPoint(toScreen: anchor.convert(NSPoint(x: anchor.bounds.maxX + 100, y: 10), to: nil))
+        ActionHelpPresenter.shared.dismissIfOutside(screenPoint: outside)
+        XCTAssertNil(ActionHelpPresenter.shared.visibleTitle, "moving to an unrelated badge clears the old action")
+        anchor.isHidden = true
+        anchor.beginHover()
+        XCTAssertNil(ActionHelpPresenter.shared.visibleTitle)
+    }
+
+    func testMultilineHelpFitsItsWindowInBothAppearances() throws {
+        let window = ownerWindow()
+        let anchor = try XCTUnwrap(window.contentView)
+        let presenter = ActionHelpPresenter()
+        defer { presenter.hide() }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            window.appearance = NSAppearance(named: appearance)
+            let description = "增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）"
+            presenter.show(from: anchor, title: "增强模式", detail: description)
+            let panel = try XCTUnwrap(window.childWindows?.first)
+            XCTAssertGreaterThanOrEqual(panel.frame.height, 70, "both wrapped lines and the title need their full height")
+            XCTAssertLessThanOrEqual(panel.frame.width, 380)
+            XCTAssertEqual(presenter.visibleDetail, description)
+            try snapshot(panel.contentView, name: "hover-\(appearance.rawValue)")
+
+            let lines = (0..<18).map { "应用 \($0) · service\($0).example.com" }.joined(separator: "\n")
+            presenter.show(from: anchor, title: "", detail: lines)
+            XCTAssertNil(presenter.visibleTitle)
+            XCTAssertEqual(presenter.visibleDetail, lines)
+            let listPanel = try XCTUnwrap(window.childWindows?.first)
+            XCTAssertGreaterThan(listPanel.frame.height, 260, "informational lists retain all eighteen lines")
+            try snapshot(listPanel.contentView, name: "hover-list-\(appearance.rawValue)")
+        }
+        presenter.show(from: anchor, title: "", detail: "  \n ")
+        XCTAssertNil(presenter.visibleTitle)
+        XCTAssertNil(presenter.visibleDetail)
+        XCTAssertTrue(window.childWindows?.isEmpty ?? true)
+    }
+
+    func testInformationalHelpUsesTheSharedPresenterOnDisabledControls() throws {
+        let hosting = NSHostingView(rootView: Button("检测") {}.disabled(true).appHelp("需先开启代理"))
+        let window = ownerWindow()
+        window.contentView = hosting
+        defer { window.contentView = nil; ActionHelpPresenter.shared.hide() }
+        settle(hosting)
+        let anchor = try XCTUnwrap(helpAnchors(in: hosting).first)
+        anchor.beginHover()
+        XCTAssertEqual(ActionHelpPresenter.shared.visibleDetail, "需先开启代理")
+        XCTAssertNil(anchor.hitTest(NSPoint(x: 1, y: 1)))
+        anchor.update(title: "", detail: "")
+        XCTAssertNil(ActionHelpPresenter.shared.visibleDetail)
+    }
+
+    func testNestedRowsKeepTheSpecificControlsHelp() throws {
+        let window = ownerWindow()
+        let row = try XCTUnwrap(window.contentView)
+        let button = NSView(frame: NSRect(x: 8, y: 8, width: 20, height: 20))
+        row.addSubview(button)
+        let presenter = ActionHelpPresenter()
+        defer { presenter.hide() }
+        presenter.show(from: row, title: "", detail: "覆盖的服务")
+        presenter.show(from: button, title: "检测", detail: "检测此服务")
+        presenter.show(from: row, title: "", detail: "覆盖的服务")
+        XCTAssertEqual(presenter.visibleTitle, "检测")
+        XCTAssertEqual(presenter.visibleDetail, "检测此服务")
+        presenter.hide(from: button)
+        presenter.show(from: row, title: "", detail: "覆盖的服务")
+        XCTAssertEqual(presenter.visibleDetail, "覆盖的服务")
     }
 
     private func ownerWindow() -> NSWindow {

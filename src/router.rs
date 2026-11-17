@@ -730,6 +730,22 @@ impl Router {
         out
     }
 
+    /// Manual checks also follow the current rule for watch-only guards without a policy.
+    pub async fn guard_check_nodes(&self, index: usize) -> Vec<String> {
+        let Some(def) = self.guard.config.defs.get(index) else { return Vec::new() };
+        if def.route || !def.policy.is_empty() { return self.guard_def_nodes(index); }
+        let mut nodes = Vec::new();
+        for domain in &def.domains {
+            let target = Target::new(domain, 443);
+            if let Ok(decision) = preview_route(self.decide_unguarded(&target, &ConnInfo::default())).await {
+                if !matches!(self.outbounds.get(&decision.outbound), Some(Outbound::Direct | Outbound::BoundDirect(_) | Outbound::Reject) | None)
+                    && !nodes.contains(&decision.outbound) { nodes.push(decision.outbound); }
+            }
+        }
+        for node in self.guard.recently_used(index) { if !nodes.contains(&node) { nodes.push(node); } }
+        nodes
+    }
+
     pub fn guard_policy_nodes(&self, policy: &str) -> Vec<String> {
         fn walk(router: &Router, name: &str, out: &mut Vec<String>, depth: usize) {
             if depth > 16 { return; }
@@ -2172,6 +2188,20 @@ mod guard_tests {
         let mut router = Router::new(&Config::parse(WATCH).unwrap()).unwrap();
         router.set_guard_probe(Arc::new(|node, _| { let a = standard(&node); Box::pin(async move { a }) }));
         router
+    }
+
+    #[tokio::test]
+    async fn manual_checks_follow_watch_rules_and_preserve_the_selected_node() {
+        let router = watching();
+        assert!(router.guard_def_nodes(0).is_empty(), "watch mode has no fixed policy");
+        assert_eq!(router.guard_check_nodes(0).await, ["Good"]);
+        router.select("AI", "Bad").unwrap();
+        assert_eq!(router.guard_check_nodes(0).await, ["Bad"]);
+        router.select("AI", "DIRECT").unwrap();
+        assert!(router.guard_check_nodes(0).await.is_empty(), "direct traffic has no proxy exit to verify");
+        assert_eq!(router.resolve("AI").unwrap(), "DIRECT");
+        let (route, _) = guarded(standard);
+        assert_eq!(route.guard_check_nodes(0).await, route.guard_def_nodes(0));
     }
 
     #[tokio::test]

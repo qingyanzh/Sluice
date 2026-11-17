@@ -19,6 +19,6 @@ struct ApplicationRequestPicker: View {
         } label: {
             Label(selection.map(AppNames.display) ?? L("全部应用"), systemImage: "app.badge")
                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 160)
-        }.help("按发起连接的应用筛选")
+        }.appHelp("按发起连接的应用筛选")
     }
 }

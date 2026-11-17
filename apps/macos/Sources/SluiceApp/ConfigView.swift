@@ -37,7 +37,7 @@ struct ConfigFlow: View {
             }
             .glassButton(prominent: false)
             .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(selection == "文本" ? DS.accent : .clear, lineWidth: 1.5))
-            .help("直接编辑整个配置文件")
+            .appHelp("直接编辑整个配置文件")
             .fixedSize()
         }
     }
@@ -67,7 +67,7 @@ struct ConfigFlow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("\(title)：\(note)")
+        .appHelp("\(title)：\(note)")
     }
 }
 
@@ -106,9 +106,9 @@ struct ConfigView: View {
                     }
                 } trailing: {
                     Button("导入配置…") { importingProfile = true }.glassButton().disabled(draft.busy)
-                        .help("导入配置文件或地址，创建一份新的本地配置")
+                        .appHelp("导入配置文件或地址，创建一份新的本地配置")
                     Button("新建配置…") { profileEdit = .create }.glassButton().disabled(draft.busy)
-                        .help("复制当前配置为一份新配置，便于分场景切换")
+                        .appHelp("复制当前配置为一份新配置，便于分场景切换")
                     Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }.glassButton()
                 }
                 if draft.changedOnDisk {
@@ -153,10 +153,10 @@ struct ConfigView: View {
                             .labelStyle(DotLabelStyle())
                     }
                     Spacer()
-                    Button("还原") { confirmRestore = true }.disabled(draft.busy || (!draft.hasChanges && !draft.changedOnDisk)).help(draft.text == draft.saved ? "没有修改可还原" : "放弃修改，恢复到磁盘上的版本")
+                    Button("还原") { confirmRestore = true }.disabled(draft.busy || (!draft.hasChanges && !draft.changedOnDisk)).appHelp(draft.text == draft.saved ? "没有修改可还原" : "放弃修改，恢复到磁盘上的版本")
                     Button(draft.busy ? "检查中…" : "检查") { run(save: false) }.disabled(draft.busy)
                     Button(draft.busy ? "处理中…" : core.state == .running ? "保存并应用" : "保存") { run(save: true) }.keyboardShortcut("s").disabled(draft.busy || !core.canChangeProfile || draft.text == draft.saved || draft.changedOnDisk)
-                        .help(draft.text == draft.saved ? "没有修改需要保存" : "检查通过后保存，并让运行中的内核重新加载 (⌘S)")
+                        .appHelp(draft.text == draft.saved ? "没有修改需要保存" : "检查通过后保存，并让运行中的内核重新加载 (⌘S)")
                         .glassButton(prominent: true)
                 }
                 .glassButton()

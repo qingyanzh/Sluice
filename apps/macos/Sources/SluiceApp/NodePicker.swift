@@ -149,26 +149,31 @@ struct ExitFinder: View {
     let done: ([String]) -> Void
 
 
-    @State private var selected: Set<String> = []
+    @StateObject private var selection = ExitNodeSelection()
     /// What is being measured and what came back. A reference the measuring task writes to,
     /// so its answers land even when SwiftUI rebuilds this popover while it waits.
     @StateObject private var run = ExitMeasurement()
-    @State private var note: String?
-    private typealias Result = ExitMeasurement.Result
 
     var body: some View {
         VStack(spacing: 0) {
             if run.phase == .choosing {
                 shortcuts.padding(.horizontal, 20).padding(.top, 16)
-                NodeChecklist(catalog: catalog, selected: $selected, prompt: "搜索要检测出口的节点")
+                NodeChecklist(catalog: catalog, selected: $selection.selected, prompt: "搜索要检测出口的节点")
             } else {
                 resultList.padding(.top, 6)
             }
             footer.padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 14)
         }
-        .frame(width: 460, height: 580)
+        .frame(width: 520, height: run.phase == .choosing ? 580 : resultHeight)
         .background(DS.sheet).sharpScrollEdges()
-        .background(DS.sheet).sharpScrollEdges()
+        .onDisappear { selection.cancelLookup() }
+    }
+
+    private var resultHeight: CGFloat {
+        let rows = run.results.reduce(CGFloat.zero) { height, result in
+            height + (result.running ? 64 : result.reached ? 124 : 84)
+        }
+        return min(580, max(220, rows + 116))
     }
 
     /// One-click selections, and below them what the rule lookup found, on a line of its own
@@ -177,38 +182,124 @@ struct ExitFinder: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 if !ownNodes.isEmpty {
-                    Button { selected = Set(ownNodes) } label: { Label(L("当前出口节点 \(ownNodes.count)"), systemImage: "point.3.connected.trianglepath.dotted") }
+                    Button { selection.chooseCurrent(ownNodes) } label: { Label(L("当前出口节点 \(ownNodes.count)"), systemImage: "point.3.connected.trianglepath.dotted") }
                         .tintedButton()
-                        .help(L("选中本守护当前使用的全部出口节点"))
+                        .appHelp(L("选中本守护当前使用的全部出口节点"))
                 }
                 if let domain {
                     Button {
                         Task {
-                            guard let api = core.api, let route = try? await api.route("\(domain):443") else { note = L("未能获取规则命中的节点"); return }
-                            if ["DIRECT", "REJECT"].contains(route.outbound) { note = L(route.outbound == "DIRECT" ? "\(domain) 按规则直连，没有可检测的节点" : "\(domain) 按规则被拒绝，没有可检测的节点") }
-                            else { selected = [route.outbound]; note = L("已选中 \(domain) 按规则使用的节点：\(subscriptionNodeLabel(route.outbound))") }
+                            await selection.chooseRuleNode(domain: domain) {
+                                guard let api = core.api else { throw APIError(message: L("未能获取规则命中的节点")) }
+                                return try await api.route("\(domain):443").outbound
+                            }
                         }
                     } label: { Label("规则命中的节点", systemImage: "arrow.triangle.branch") }
                         .tintedButton()
-                        .help(L("按当前规则查出访问 \(domain) 所用的节点并选中"))
+                        .appHelp(L("按当前规则查出访问 \(domain) 所用的节点并选中"))
                 }
                 Spacer(minLength: 0)
             }
-            if let note {
-                Label { Text(verbatim: note).lineLimit(1).truncationMode(.middle) } icon: { Image(systemName: "info.circle") }
-                    .font(DS.caption).foregroundStyle(DS.ink2).help(note)
+            if let note = selection.note {
+                Label { Text(verbatim: note).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "info.circle") }
+                    .font(DS.caption).foregroundStyle(DS.ink2).appHelp(note)
                     .transition(.opacity)
             }
         }
-        .animation(DS.spring, value: note)
+        .animation(DS.spring, value: selection.note)
     }
 
     private var resultList: some View {
         ScrollView {
-            PickerSection(title: "检测结果 · 选择要加入的出口") {
-                ForEach(run.results) { result in resultRow(result) }
+            ExitFinderResults(results: run.results, chosen: $run.chosen, allowed: allowed)
+                .padding(.horizontal, DS.sheetInset).padding(.vertical, 12)
+        }
+    }
+
+    @ViewBuilder private var footer: some View {
+        HStack(spacing: 10) {
+            switch run.phase {
+            case .choosing:
+                Text(selection.selected.isEmpty ? L("未选择节点") : L("已选 \(selection.selected.count) 个节点")).font(DS.caption).foregroundStyle(DS.ink3)
+                Spacer()
+                Button("取消") { done([]) }.glassButton().keyboardShortcut(.cancelAction)
+                Button(selection.selected.isEmpty ? L("检测") : L("检测 \(selection.selected.count) 个节点")) { Task { await measure() } }
+                    .glassButton(prominent: true).keyboardShortcut(.defaultAction)
+                    .disabled(selection.selected.isEmpty || core.state != .running)
+                    .appHelp(core.state == .running ? "" : L("Sluice 运行时可用"))
+            case .measuring, .results:
+                let ok = run.results.filter(\.reached).count, failed = run.results.filter { !$0.running && !$0.reached }.count
+                let exits = Set(run.results.flatMap { [$0.ipv4, $0.ipv6].compactMap { $0 } }).count
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("\(ok) 个节点 · \(exits) 个出口"))
+                    if failed > 0 { Text(L("\(failed) 个失败")).foregroundStyle(DS.fail) }
+                }
+                .font(DS.caption).foregroundStyle(DS.ink3)
+                Spacer()
+                Button("重新选择") { run.phase = .choosing }.glassButton().disabled(run.phase == .measuring)
+                Button(run.chosen.isEmpty ? L("完成") : L("加入 \(run.chosen.count) 个")) { done(Array(run.chosen).sorted()) }
+                    .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(run.phase == .measuring)
             }
-            .padding(.horizontal, 20).padding(.vertical, 12)
+        }
+    }
+
+    private func measure() async {
+        guard let api = core.api else { return }
+        let nodes = catalog.expand(Array(selection.selected)).sorted { subscriptionNodeLabel($0).localizedStandardCompare(subscriptionNodeLabel($1)) == .orderedAscending }
+        await run.measure(nodes, api: api, guardName: guardName, family: family, allowed: allowed)
+    }
+}
+
+/// A rule lookup may finish after the user changes the checklist.
+@MainActor final class ExitNodeSelection: ObservableObject {
+    @Published var selected: Set<String> = [] {
+        didSet {
+            guard selected != oldValue else { return }
+            note = nil
+            cancelLookup()
+        }
+    }
+    @Published private(set) var note: String?
+    private var generation = UUID()
+
+    func chooseCurrent(_ nodes: [String]) {
+        cancelLookup()
+        note = nil
+        selected = Set(nodes)
+    }
+
+    func cancelLookup() { generation = UUID() }
+
+    func chooseRuleNode(domain: String, lookup: () async throws -> String) async {
+        let request = UUID()
+        generation = request
+        note = nil
+        do {
+            let outbound = try await lookup()
+            guard !Task.isCancelled, generation == request else { return }
+            if ["DIRECT", "REJECT"].contains(outbound) {
+                note = L(outbound == "DIRECT" ? "\(domain) 按规则直连，没有可检测的节点" : "\(domain) 按规则被拒绝，没有可检测的节点")
+            } else {
+                selected = [outbound]
+                note = L("已选中 \(domain) 按规则使用的节点：\(subscriptionNodeLabel(outbound))")
+            }
+        } catch {
+            guard !Task.isCancelled, generation == request else { return }
+            note = L("未能获取规则命中的节点")
+        }
+    }
+}
+
+/// Results share address selection across nodes with the same exit.
+struct ExitFinderResults: View {
+    let results: [ExitMeasurement.Result]
+    @Binding var chosen: Set<String>
+    let allowed: [String]
+    private typealias Result = ExitMeasurement.Result
+
+    var body: some View {
+        PickerSection(title: "选择要加入的出口") {
+            ForEach(results) { result in resultRow(result) }
         }
     }
 
@@ -223,30 +314,23 @@ struct ExitFinder: View {
                 }
                 .font(.system(size: 13, weight: .medium)).frame(width: 28)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: subscriptionNodeLabel(result.node)).font(DS.label).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: subscriptionNodeLabel(result.node)).font(DS.label).foregroundStyle(DS.ink).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     if result.running {
                         Text("检测中").font(DS.caption).foregroundStyle(DS.ink3)
-                    } else if let ip = result.ip {
-                        HStack(spacing: 6) {
-                            Text("实际出口").font(DS.caption).foregroundStyle(DS.ink3)
-                            Text(verbatim: ip).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
-                            Text(verbatim: ip.contains(":") ? "IPv6" : "IPv4").font(DS.caption).foregroundStyle(DS.ink3)
-                        }
-                        .help(L("节点连接目标服务时使用的地址，即守护检测所见的出口"))
                     } else if !result.reached {
-                        Text(verbatim: result.error ?? L("未能获取出口")).font(DS.caption).foregroundStyle(DS.fail).lineLimit(1).help(result.error ?? "")
+                        Text(verbatim: result.error ?? L("未能获取出口")).font(DS.caption).foregroundStyle(DS.fail).lineLimit(1).appHelp(result.error ?? "")
                     }
                 }
                 Spacer(minLength: 8)
                 if result.v4 != nil && result.v6 != nil {
                     Text("双栈").font(DS.caption).foregroundStyle(DS.warn)
-                        .help(L("该节点同时具备 IPv4 与 IPv6 出口，未指定 IP 版本时可能以任一版本出站"))
+                        .appHelp(L("该节点同时具备 IPv4 与 IPv6 出口，未指定 IP 版本时可能以任一版本出站"))
                 }
             }
-            .padding(.horizontal, 12).frame(minHeight: 40)
+            .padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 40)
             if !result.running {
-                ForEach([("IPv4", result.v4), ("IPv6", result.v6)], id: \.0) { label, ip in
-                    if let ip { familyLine(label, ip: ip) }
+                ForEach([("IPv4", result.ipv4), ("IPv6", result.ipv6)], id: \.0) { label, ip in
+                    if let ip { familyLine(label, ip: ip, actual: ip == result.ip) }
                     // The server has no exit of this family (an IPv4-only server is common):
                     // nothing to allow, and the other family is unaffected.
                     else if result.reached { missingLine(label) }
@@ -262,20 +346,21 @@ struct ExitFinder: View {
             Text(L("无 \(label) 出口")).font(DS.caption).foregroundStyle(DS.ink3)
             Spacer(minLength: 8)
         }
-        .padding(.leading, 52).padding(.trailing, 12).frame(minHeight: 26)
-        .help(L("该节点不具备 \(label) 出口，选择“仅 \(label)”将无法连接"))
+        .padding(.leading, 52).padding(.trailing, 12).frame(minHeight: 30)
+        .appHelp(L("该节点不具备 \(label) 出口，选择“仅 \(label)”将无法连接"))
     }
 
-    private func familyLine(_ label: String, ip: String) -> some View {
+    private func familyLine(_ label: String, ip: String, actual: Bool) -> some View {
         let range = Result.range(ip)
-        let known = allowed.contains(range), on = run.chosen.contains(range)
+        let known = allowed.contains(range), on = chosen.contains(range)
         return Button {
             guard !known else { return }
-            if on { run.chosen.remove(range) } else { run.chosen.insert(range) }
+            if on { chosen.remove(range) } else { chosen.insert(range) }
         } label: {
             HStack(spacing: 8) {
                 Text(verbatim: label).font(DS.caption).foregroundStyle(DS.ink3).frame(width: 34, alignment: .leading)
-                Text(verbatim: ip).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                Text(verbatim: ip).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled).lineLimit(1).truncationMode(.middle).appHelp(ip)
+                if actual { Text("实际出口").font(DS.caption).foregroundStyle(DS.ink3) }
                 Spacer(minLength: 8)
                 if known {
                     Text("已在列表中").font(DS.caption).foregroundStyle(DS.ink3)
@@ -284,40 +369,13 @@ struct ExitFinder: View {
                         .font(.system(size: 15)).foregroundStyle(on ? DS.accent : DS.ink3.opacity(0.7))
                 }
             }
-            .padding(.leading, 52).padding(.trailing, 12).frame(minHeight: 26)
+            .padding(.leading, 52).padding(.trailing, 12).frame(minHeight: 30)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .animation(DS.spring, value: on)
     }
 
-    @ViewBuilder private var footer: some View {
-        HStack(spacing: 10) {
-            switch run.phase {
-            case .choosing:
-                Text(selected.isEmpty ? L("未选择节点") : L("已选 \(selected.count) 个节点")).font(DS.caption).foregroundStyle(DS.ink3)
-                Spacer()
-                Button("取消") { done([]) }.glassButton().keyboardShortcut(.cancelAction)
-                Button(selected.isEmpty ? L("检测") : L("检测 \(selected.count) 个节点")) { Task { await measure() } }
-                    .glassButton(prominent: true).keyboardShortcut(.defaultAction)
-                    .disabled(selected.isEmpty || core.state != .running)
-                    .help(core.state == .running ? "" : L("Sluice 运行时可用"))
-            case .measuring, .results:
-                let ok = run.results.filter(\.reached).count, failed = run.results.filter { !$0.running && !$0.reached }.count
-                Text(L("\(ok) 个成功") + (failed > 0 ? " · " + L("\(failed) 个失败") : "")).font(DS.caption).foregroundStyle(DS.ink3)
-                Spacer()
-                Button("重新选择") { run.phase = .choosing }.glassButton().disabled(run.phase == .measuring)
-                Button(run.chosen.isEmpty ? L("完成") : L("加入 \(run.chosen.count) 个")) { done(Array(run.chosen).sorted()) }
-                    .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(run.phase == .measuring)
-            }
-        }
-    }
-
-    private func measure() async {
-        guard let api = core.api else { return }
-        let nodes = catalog.expand(Array(selected)).sorted { subscriptionNodeLabel($0).localizedStandardCompare(subscriptionNodeLabel($1)) == .orderedAscending }
-        await run.measure(nodes, api: api, guardName: guardName, family: family, allowed: allowed)
-    }
 }
 
 /// One run of `ExitFinder`: each node's exits as they come back. Every node ends in an
@@ -338,9 +396,11 @@ final class ExitMeasurement: ObservableObject {
         static func range(_ ip: String) -> String { ip.contains(":") ? "\(ip)/128" : "\(ip)/32" }
         /// The address to pick first: the guard's version, else what the check sees.
         func preferred(_ family: String?) -> String? {
-            switch family { case "ipv4": v4 ?? ip; case "ipv6": v6 ?? ip; default: ip ?? v4 }
+            switch family { case "ipv4": v4 ?? ip; case "ipv6": v6 ?? ip; default: ip ?? v4 ?? v6 }
         }
         var reached: Bool { ip != nil || v4 != nil || v6 != nil }
+        var ipv4: String? { v4 ?? ip.flatMap { $0.contains(":") ? nil : $0 } }
+        var ipv6: String? { v6 ?? ip.flatMap { $0.contains(":") ? $0 : nil } }
     }
 
     @Published var phase = Phase.choosing

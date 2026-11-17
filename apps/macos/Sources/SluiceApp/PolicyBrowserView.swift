@@ -119,7 +119,7 @@ private struct GlobalOutboundPicker: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).frame(maxWidth: 420)
-            .help(MenuPolicyPresentation.optionLabel(route.selected))
+            .appHelp(MenuPolicyPresentation.optionLabel(route.selected))
             .accessibilityLabel("全局出口")
             .disabled(!enabled)
             Spacer(minLength: 0)
@@ -188,7 +188,7 @@ private struct GlobalOutboundOption: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hovering = $0 }
-        .help(MenuPolicyPresentation.optionLabel(name))
+        .appHelp(MenuPolicyPresentation.optionLabel(name))
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }

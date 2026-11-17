@@ -105,6 +105,49 @@ final class EgressGuardTests: XCTestCase {
                        "出口守护拦截：US-01 为双栈节点，以 2400:cb00:30::892 出站，不在允许的出口 203.0.115.102/32 内")
     }
 
+    @MainActor func testGuardBadgesShowRunningChecksReadErrorsAndMissingCandidates() throws {
+        let json = #"{"strict":true,"recheck":60,"real":[],"guards":[{"name":"chatgpt","policy":"AI","expect":["203.0.113.7/32"],"blocked":0,"nodes":[{"node":"Node","state":null,"allowed":false,"dual_stack":false,"checking":true,"ips":[],"checked_ms":null,"error":null}]}]}"#
+        let status = try JSONDecoder().decode(GuardStatus.self, from: Data(json.utf8))
+        let entry = try XCTUnwrap(status.guards.first)
+        XCTAssertTrue(entry.nodes[0].checking)
+        XCTAssertEqual(EgressGuardPresentation.badge(entry, running: true).0, "正在检测")
+        XCTAssertEqual(EgressGuardPresentation.badge(entry, running: true, error: "无法读取").0, "状态读取失败")
+        XCTAssertEqual(EgressGuardPresentation.badge(entry, running: false).0, "未运行")
+        let empty = try JSONDecoder().decode(GuardStatus.Guard.self, from: Data(#"{"name":"empty","policy":"","expect":[],"blocked":0,"nodes":[]}"#.utf8))
+        XCTAssertEqual(EgressGuardPresentation.badge(empty, running: true).0, "暂无可检测节点")
+    }
+
+    @MainActor func testDisablingProtectionConfirmsSystemRulesAreGoneAndReportsFailure() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let path = root.appendingPathComponent("guard.conf")
+        try config.write(to: path, atomically: true, encoding: .utf8)
+        let suite = "GuardRelease.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(path.path, forKey: "configPath")
+        let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
+        let state = EgressGuardState.shared
+        let wasOn = state.killSwitchOn, previousError = state.killSwitchError
+        defer {
+            state.killSwitchOn = wasOn; state.killSwitchError = previousError
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        var disabled = false
+        state.killSwitchOn = true
+        await core.releaseKillSwitch(disable: { _ in disabled = true }, readStatus: { true })
+        XCTAssertTrue(disabled)
+        XCTAssertTrue(state.killSwitchOn, "a successful RPC alone does not confirm that the rules were removed")
+        XCTAssertNotNil(state.killSwitchError)
+        var settings = core.guardSettings
+        settings.killSwitch = false
+        XCTAssertTrue(EgressGuardPresentation.overall(settings, core: core, state: state).subline.contains("断网保护已开启"),
+                      "the page reports the system rule that remains active even after the preference was saved off")
+        await core.releaseKillSwitch(disable: { _ in }, readStatus: { false })
+        XCTAssertFalse(state.killSwitchOn)
+        XCTAssertNil(state.killSwitchError)
+    }
+
     func testValidatesAddressesAndRanges() {
         for good in ["203.0.113.7", "203.0.113.0/24", "2001:db8::1", "2001:db8::/48"] {
             XCTAssertTrue(EgressGuardSettings.isAddressOrRange(good), good)

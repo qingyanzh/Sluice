@@ -34,7 +34,7 @@ struct ColumnResizeHandle: View {
                 .onChanged { value in resize(value.translation.width - last); last = value.translation.width }
                 .onEnded { _ in last = 0 })
             .onTapGesture(count: 2, perform: reset)
-            .help("拖动调整列宽，双击恢复默认")
+            .appHelp("拖动调整列宽，双击恢复默认")
             .accessibilityLabel("调整列宽")
     }
 }

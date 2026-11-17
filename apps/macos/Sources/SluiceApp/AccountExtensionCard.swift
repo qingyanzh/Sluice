@@ -54,7 +54,7 @@ struct AccountExtensionCard: View {
                 Text("安装位置").font(DS.caption).foregroundStyle(DS.ink3)
                 Text(manager.installationDirectory.path).font(DS.small).foregroundStyle(DS.ink2)
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                    .help(manager.installationDirectory.path)
+                    .appHelp(manager.installationDirectory.path)
             }.frame(maxWidth: .infinity, alignment: .leading)
             Button("更改…") { Task { await manager.chooseInstallationDirectory() } }.glassButton()
             if !manager.usesDefaultDirectory {

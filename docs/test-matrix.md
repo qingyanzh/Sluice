@@ -65,9 +65,13 @@ python3 scripts/ci/subscription_live.py --core /absolute/path/sluice --sources /
 
 参考服务端边界也须保留：[v2fly 的 Mux 数据报读取上限为 2048 字节](https://github.com/v2fly/v2ray-core/blob/master/common/mux/reader.go)，该参考用例按此测试；Sluice 的 VMess 4096 字节数据报另与 sing-box 验证。[Hysteria 官方服务端的 UDP 回复缓冲区](https://github.com/apernet/hysteria/blob/master/core/server/udp.go) 对包含头部后的大包有额外限制；官方参考验证到 3072 字节，4096 字节另与 sing-box 验证。不能把参考实现丢包通过降低所有用例大小隐藏起来。
 
+`guard::tests::status_keeps_node_state_and_dual_stack_types_and_exposes_running_checks` 验证守护状态中的节点状态、双栈布尔值和检测进度；`router::guard_tests::manual_checks_follow_watch_rules_and_preserve_the_selected_node` 验证无固定策略的仅验证守护能按当前规则执行手动检查，且不更改节点选择。`EgressGuardTests` 覆盖检测中、状态读取失败、无候选节点，以及模拟系统规则撤销失败与再次成功；不操作本机 pf。`ActionControlsTests` 覆盖隐藏页面与指针移出后的悬停提示清理，`NodePickerTests` 的可选截图覆盖守护页宽窄布局和重复出口的检测结果。
+
+该组本地回归中，Rust 守护相关 51 项通过，Swift 相关 33 项通过，`cargo clippy --all-targets -- -D warnings` 通过，并检查了守护页宽窄布局及出口结果截图。入口测试 `inbound::tests::a_proxy_request_for_a_bare_address_is_guarded_by_the_name_it_sends` 两次在建立 loopback TCP 连接时超时，独立 Python TCP 连接同样超时，该项未通过。断网保护撤销使用模拟 Helper 响应验证，本轮未执行真实 pf、系统代理或 TUN 接管。
+
 ## 2. 执行环境与本地夹具
 
-`ActionControlsTests` 验证工具栏窄→宽→窄切换时文字自动收起与恢复、按钮不越界、悬停名称立即显示与说明延迟显示、换按钮时取消旧说明，以及提示不拦截点击、控件移除后清理。`NodesLayoutTests` 覆盖节点页宽窄布局及各页面最小宽度，`ConfigLayoutTests` 覆盖长配置编辑器布局。共用实现：`apps/macos/Sources/SluiceApp/ActionControls.swift` · `AdaptiveToolbar`、`ActionHelpPresenter`。
+`ActionControlsTests` 验证工具栏窄→宽→窄切换时文字自动收起与恢复、按钮不越界、悬停完整说明立即显示、换按钮时替换旧说明、禁用控件仍能显示提示、空提示不创建窗口，以及提示不拦截点击、控件移除后清理。另用浅色与深色的多行说明和长列表检查提示窗口高度。`NodePickerTests` 验证取消或替换选择后清除规则选中说明，以及迟到的查询不恢复旧选择。`NodesLayoutTests` 覆盖节点页宽窄布局及各页面最小宽度，`ConfigLayoutTests` 覆盖长配置编辑器布局。共用实现：`apps/macos/Sources/SluiceApp/ActionControls.swift` · `AdaptiveToolbar`、`ActionHelpPresenter`。 提示与节点选择相关 Swift 回归 44 项通过，浅色、深色的完整说明及 18 行清单截图均已检查。
 
 - “需外网”表示该行指定的测试是否需要公网；“否”不表示可以在装有其他代理软件的机器上改动系统网络。“需无其他代理软件的机器”是执行条件，不能以关闭界面代替隔离机器。涉及系统代理、增强模式/TUN、辅助程序安装，或真实代理节点/公网订阅的测试必须带此标记执行。
 - 本地只用 DIRECT/REJECT 出站、loopback、`python3 -m http.server 18080 --bind 127.0.0.1 --directory <临时目录>` 和 `file://` 订阅；HTTP API 请求显式使用 `curl --noproxy '*'`，避免环境代理。配置、日志、证书与导出文件放临时目录；测试不得改动个人配置。依赖安装/构建联网不计入用例“需外网”。

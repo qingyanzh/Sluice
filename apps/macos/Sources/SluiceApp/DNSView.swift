@@ -50,7 +50,7 @@ struct DNSView: View {
             }
             Table(rows) {
                 TableColumn("域名") { entry in
-                    Text(entry.name).font(DS.label).textSelection(.enabled).help(entry.name)
+                    Text(entry.name).font(DS.label).textSelection(.enabled).appHelp(entry.name)
                         .contextMenu { Button("复制域名") { copyText(entry.name) } }
                 }
                 .width(min: 160, ideal: 240)
@@ -60,7 +60,7 @@ struct DNSView: View {
                 .width(min: 54, ideal: 70, max: 240)
                 TableColumn("解析结果") { entry in
                     let answers = entry.answers.joined(separator: ", ")
-                    Text(answers).font(DS.label).textSelection(.enabled).help(answers)
+                    Text(answers).font(DS.label).textSelection(.enabled).appHelp(answers)
                         .contextMenu { Button("复制解析结果") { copyText(answers) } }
                 }
                 .width(min: 160, ideal: 300)

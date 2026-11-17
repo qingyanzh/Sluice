@@ -307,7 +307,7 @@ struct ActivityView: View {
                         Text("全部请求")
                         Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .medium))
                     }
-                }.buttonStyle(.plain).font(DS.small).foregroundStyle(DS.ink2).help("查看全部请求")
+                }.buttonStyle(.plain).font(DS.small).foregroundStyle(DS.ink2).appHelp("查看全部请求")
             }
             if rows.isEmpty {
                 VStack(spacing: 6) {
@@ -396,7 +396,7 @@ struct DashboardCard<Content: View>: View {
                 if let action {
                     Button(L(action.title), systemImage: action.icon, action: action.perform)
                         .buttonStyle(.plain).font(DS.caption).foregroundStyle(DS.ink2)
-                        .disabled(!actionEnabled).fixedSize().help(action.title)
+                        .disabled(!actionEnabled).fixedSize().appHelp(action.title)
                 }
             }
             // Content sits in the middle of the space under the title, so a short card has even

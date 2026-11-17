@@ -17,7 +17,7 @@ struct DesktopCardToggle: View {
 
     var body: some View {
         TogglePill(title: L("桌面卡片"), icon: "rectangle.on.rectangle", on: on) { on.toggle() }
-            .help(L(on ? "隐藏桌面上的\(L(kind.title))" : "在桌面显示\(L(kind.title))"))
+            .appHelp(L(on ? "隐藏桌面上的\(L(kind.title))" : "在桌面显示\(L(kind.title))"))
     }
 }
 
@@ -307,7 +307,7 @@ private struct DesktopCardRoot: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .help(L(floating ? "固定在窗口上方，点按放回桌面" : "放在桌面，点按固定到窗口上方"))
+                .appHelp(L(floating ? "固定在窗口上方，点按放回桌面" : "放在桌面，点按固定到窗口上方"))
                 // On the card's corner, in the shadow margin, so it never covers the content.
                 .offset(x: 7, y: -7)
                 .transition(.opacity)
@@ -369,7 +369,7 @@ private struct OpensRow<Content: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(L(help))
+        .appHelp(L(help))
     }
 }
 
@@ -441,14 +441,14 @@ struct GuardDesktopCard: View {
         let shown = Array(entries.prefix(extra > 0 ? 3 : 4))
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], alignment: .leading, spacing: 6) {
             ForEach(shown) { entry in
-                let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running)
+                let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError)
                 chip {
                     GuardIcon(entry: entry, size: 14)
                     Text(verbatim: L(entry.title)).font(DS.small).foregroundStyle(DS.ink).lineLimit(1)
                     Spacer(minLength: 2)
                     Circle().fill(tone).frame(width: 6, height: 6)
                 }
-                .help(L(entry.title) + " · " + L(text))
+                .appHelp(L(entry.title) + " · " + L(text))
             }
             if extra > 0 {
                 chip { Text(L("另有 \(extra + 1) 个服务")).font(DS.small).foregroundStyle(DS.ink3).lineLimit(1); Spacer(minLength: 0) }
@@ -479,7 +479,7 @@ struct GuardDesktopCard: View {
         let shown = Array(entries.prefix(entries.count > 5 ? 4 : 5))
         return VStack(spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, entry in
-                let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running)
+                let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError)
                 HStack(spacing: 8) {
                     GuardIcon(entry: entry, size: 16)
                     Text(verbatim: L(entry.title)).font(DS.small).lineLimit(1)
@@ -588,7 +588,7 @@ private struct QuotaGauge: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .help(quota.resetText(at: Date()) ?? quota.title)
+        .appHelp(quota.resetText(at: Date()) ?? quota.title)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(quota.title)
         .accessibilityValue(quota.remaining.map { String(format: L("剩余 %.0f%%"), $0) } ?? L("未获取"))
@@ -629,7 +629,7 @@ private struct AccountRowButton: View {
                         // An informational note stays a quiet tag; a failure replaces the quotas.
                         if !compact, let status = summary.status, status.tone != DS.fail, !summary.quotas.isEmpty {
                             CardTag(text: status.tone == DS.ink3 ? L("未运行") : status.text, tone: status.tone == DS.ink3 ? DS.ink3 : status.tone)
-                                .help(status.text)
+                                .appHelp(status.text)
                         }
                     }
                 }
@@ -645,7 +645,7 @@ private struct AccountRowButton: View {
         // The hover wash reaches past the row without making the card any taller.
         .padding(.horizontal, compact ? -6 : -8).padding(.vertical, -4)
         .onHover { hovering = $0 }
-        .help(L("查看全部账号并切换"))
+        .appHelp(L("查看全部账号并切换"))
         .popover(isPresented: $open, arrowEdge: .bottom) {
             AccountList(summary: summary) { open = false }
         }

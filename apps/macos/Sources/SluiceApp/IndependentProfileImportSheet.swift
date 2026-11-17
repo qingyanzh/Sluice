@@ -29,7 +29,7 @@ struct IndependentProfileImportSheet: View {
                 Button("选择文件…", action: chooseFile).glassButton()
             }
             Toggle("仅导入节点", isOn: $nodesOnly)
-                .help("导入节点订阅，沿用本机网络设置，使用新的默认出口，不导入来源的 DNS、策略组和规则")
+                .appHelp("导入节点订阅，沿用本机网络设置，使用新的默认出口，不导入来源的 DNS、策略组和规则")
             VStack(alignment: .leading, spacing: 6) {
                 importPoint("link", "节点作为订阅导入，随来源自动更新")
                 if nodesOnly {

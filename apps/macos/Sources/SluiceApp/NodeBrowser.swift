@@ -301,7 +301,7 @@ struct NodeBrowserRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
-        .help("查看 \(node.name) 的详情")
+        .appHelp("查看 \(node.name) 的详情")
     }
 }
 
@@ -365,7 +365,7 @@ struct NodeDetailSheet: View {
                         Task { await core.loadNodeCatalog(); changed() }
                     } label: { Label("刷新节点", systemImage: "arrow.triangle.2.circlepath") }
                         .glassButton().disabled(core.loadingCatalog || core.reloading)
-                        .help("重新下载订阅并重载配置")
+                        .appHelp("重新下载订阅并重载配置")
                 } else {
                     if let endpoint = node.copyableEndpoint {
                         Button("复制服务器") { copyText(endpoint) }.glassButton()
