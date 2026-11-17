@@ -207,7 +207,7 @@ struct ActivityView: View {
             byApp[app, default: App()].count += 1
             byApp[app, default: App()].down += connection.rateDown
         }
-        let apps = byApp.sorted { $0.value.count == $1.value.count ? $0.key < $1.key : $0.value.count > $1.value.count }.prefix(4)
+        let apps = byApp.sorted { $0.value.count == $1.value.count ? $0.key < $1.key : $0.value.count > $1.value.count }.prefix(3)
         let total = max(core.traffic?.active ?? 0, core.activeConnections.count)
         let routes: [(String, Int, Color)] = [("代理", proxied, DS.accent), ("直连", direct, DS.ok), ("拒绝", rejected, DS.fail)]
         return DashboardCard(title: "活动连接", icon: "point.3.connected.trianglepath.dotted", tint: DS.Hue.teal.color, note: "实时") {

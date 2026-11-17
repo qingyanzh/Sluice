@@ -55,6 +55,12 @@ python3 scripts/ci/subscription_live.py --core /absolute/path/sluice --sources /
 
 五个经授权的真实来源在仅节点、完整配置两种模式均通过转换与内核校验。两种模式各对 10 个节点执行一次 HTTPS 探测，20 次全部成功。完整配置用来源提供的 GeoSite、GeoIP 和 `.srs` 文件验证了广告拦截、中国域名及 IP 直连、UDP 443 拒绝和默认代理。公开规则文件从原地址下载后放入独立缓存，以便规则匹配检查可复现。`profile_import::tests::every_yaml_proxy_kind_builds_in_node_and_complete_profile_imports` 使用 18 个出站样本验证两种导入模式都能构建出站。
 
+`profile_import::tests::imports_clash_obfs_nodes_and_preserves_group_intent` 验证两种导入模式都能构建带 `client-fingerprint` 的 simple-obfs 节点，并覆盖完整导入的三种负载均衡策略和初始策略选择。`yaml_nodes::tests::stream_tls_options_and_udp_policy_survive_every_supported_layer` 覆盖 TCP、WS、HTTPUpgrade、gRPC、XHTTP 的 TLS 参数与 UDP 开关。`tuic::tests::memory_peer_verifies_v5_exporter_and_relays_tcp_and_both_udp_modes` 使用内存 QUIC 链路验证 TUIC v5 的 exporter 认证、TCP 和两种 UDP 模式；不涉及本机接管。`profile_import::tests::full_yaml_import_reports_node_and_group_incompatibilities_together` 验证遇到会影响传输或路由的未知设置时，错误会同时列出节点和策略组问题。
+
+`router::tests::balance_preview_and_guard_paths_do_not_consume_extra_connections` 验证路由预览、守护健康候选与真实连接不重复消耗轮询；`router::tests::guarded_sticky_sessions_use_the_client_source_address` 验证守护路由按客户端地址保持粘性。
+
+当前导入兼容回归在 macOS 上验证了 YAML 节点 24 项、完整/节点导入 24 项、原生配置 23 项、订阅 45 项和 TUIC v5 内存 QUIC 互通 5 项；DNS 回退使用注入的上游响应验证完整查询路径。该轮未执行真实节点网络互通或本机网络接管。完整 `cargo test` 在本机回环 TCP 连接超时的环境下未能跑完，不能视为全套通过。
+
 早前的逐节点实际链路检查通过每节点五轮 HTTPS、1 MiB 下载和四并发。三个 Clash 来源明确关闭 UDP。两个 JSON 来源的四个节点对 `1.1.1.1`、`8.8.8.8`、`9.9.9.9` 的 UDP DNS 均超时，同一节点用官方 sing-box 测得相同结果。
 
 参考服务端边界也须保留：[v2fly 的 Mux 数据报读取上限为 2048 字节](https://github.com/v2fly/v2ray-core/blob/master/common/mux/reader.go)，该参考用例按此测试；Sluice 的 VMess 4096 字节数据报另与 sing-box 验证。[Hysteria 官方服务端的 UDP 回复缓冲区](https://github.com/apernet/hysteria/blob/master/core/server/udp.go) 对包含头部后的大包有额外限制；官方参考验证到 3072 字节，4096 字节另与 sing-box 验证。不能把参考实现丢包通过降低所有用例大小隐藏起来。

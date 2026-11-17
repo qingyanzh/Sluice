@@ -88,13 +88,18 @@ struct TrafficStatsView: View {
     }
 
     private var policyPicker: some View {
-        Picker("策略", selection: $policy) {
-            Text("全部流量").tag(nil as String?)
-            ForEach(policyNames, id: \.self) { name in
-                Text(subscriptionNodeLabel(name)).tag(Optional(name))
-            }
-        }
-        .font(DS.label).disabled(core.statsFallback || core.stats == nil)
+        // A glass menu like the buttons around it, not the accent-filled system pop-up.
+        Menu {
+            Picker("策略", selection: $policy) {
+                Text("全部流量").tag(nil as String?)
+                ForEach(policyNames, id: \.self) { name in
+                    Text(subscriptionNodeLabel(name)).tag(Optional(name))
+                }
+            }.pickerStyle(.inline).labelsHidden()
+        } label: { Text(policy.map(subscriptionNodeLabel) ?? L("全部流量")) }
+        .glassMenu()
+        .accessibilityLabel("策略")
+        .disabled(core.statsFallback || core.stats == nil)
     }
 
     private func rateLegend(_ samples: [TrafficRatePoint]) -> some View {

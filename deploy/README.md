@@ -66,6 +66,66 @@ The backup timer keeps 14 daily copies in `/var/lib/sluice/backups`; copy them o
 host too. Restore by stopping `sluice-account`, replacing `/var/lib/sluice/accounts.db`
 with a backup, and starting it again.
 
+### Production data disk
+
+The systemd deployment at `sluice.top` mounts its ext4 data disk at `/data` by UUID
+in `/etc/fstab`. Bind mounts keep the paths used by the gateway, upload commands,
+builds and rollback procedures.
+
+| Deployment path | Directory on the data disk |
+| --- | --- |
+| `/srv/sluice/downloads` | `/data/sluice/downloads` |
+| `/opt/sluice-build` | `/data/sluice/ops/build` |
+| `/opt/sluice-releases` | `/data/sluice/ops/releases` |
+| `/root/sluice-upgrade-backups` | `/data/sluice/ops/upgrade-backups` |
+
+Keep the website in `/srv/sluice/website`, and the live account database and its
+timer-managed backups in `/var/lib/sluice`. The release rollback snapshots under
+`/root/sluice-upgrade-backups` are separate from the account backup timer. Keep
+`/data/sluice/ops` owned by root with mode `0700`.
+
+To reproduce this layout, mount the data disk at `/data` first and create the
+directories on both sides of the table. When migrating an existing host, pause
+release uploads, builds and rollback backup jobs. Copy each directory's contents
+with `rsync -aHAXSx --numeric-ids` and compare the copies with
+`rsync -aHAXSx --numeric-ids --dry-run --checksum --delete --itemize-changes`.
+An unchanged copy produces no itemized changes. Keep the originals through
+verification.
+
+Add the following bind mounts to `/etc/fstab` after the data disk entry.
+
+```fstab
+/data/sluice/downloads             /srv/sluice/downloads        none bind,nofail,x-systemd.requires-mounts-for=/data 0 0
+/data/sluice/ops/build             /opt/sluice-build            none bind,nofail,x-systemd.requires-mounts-for=/data 0 0
+/data/sluice/ops/releases          /opt/sluice-releases         none bind,nofail,x-systemd.requires-mounts-for=/data 0 0
+/data/sluice/ops/upgrade-backups   /root/sluice-upgrade-backups  none bind,nofail,x-systemd.requires-mounts-for=/data 0 0
+```
+
+Add `/etc/systemd/system/sluice-gateway.service.d/10-downloads-mount.conf` so the
+gateway waits for its downloads mount at startup.
+
+```ini
+[Unit]
+RequiresMountsFor=/srv/sluice/downloads
+```
+
+Run `sudo findmnt --verify`, then `sudo systemctl daemon-reload`. Start each
+mount unit with `sudo systemctl start "$(systemd-escape --path --suffix=mount "$path")"`,
+where `path` is the corresponding deployment path in the table. Confirm the
+mounts with `findmnt`, check `df -h / /data`, and verify the public account
+health endpoint and the three appcasts. Use `sha256sum -c SHA256SUMS` from
+`/srv/sluice/downloads` to verify the current installers against the release manifest.
+
+During migration, mounting over an existing directory hides the original files.
+Confirm the live gateway serves the files on the data disk before removing the
+originals. Use a temporary non-recursive bind mount of `/` to access the hidden
+system-disk directories, then unmount that temporary view.
+
+To revert the layout, pause writes, check system-disk capacity, and sync the current
+data-disk contents back into the underlying system-disk directories through that
+temporary view. Restore `fstab`, remove the gateway drop-in, reload systemd,
+and unmount the four bind mounts. Recheck the public health endpoint and downloads.
+
 ## After deploying
 
 ```bash

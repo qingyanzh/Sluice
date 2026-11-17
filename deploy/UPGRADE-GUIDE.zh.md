@@ -124,6 +124,8 @@ systemctl list-units 'sluice-*' --no-pager 2>/dev/null
 - 能看到 `sluice-account.service`、`sluice-gateway.service` → 按 **B. systemd** 执行。
 - 两者都没有 → 停下来报告。
 
+生产网关的下载目录 `/srv/sluice/downloads`、构建缓存 `/opt/sluice-build`、历史发布目录 `/opt/sluice-releases` 和升级回滚备份 `/root/sluice-upgrade-backups` 都绑定挂载到 `/data` 下。开始上传、构建或备份前，用 `mountpoint -q` 检查要写入的挂载点。网站和账户数据库分别继续使用 `/srv/sluice/website` 和 `/var/lib/sluice/accounts.db`。磁盘布局和开机挂载方式见[部署文档](README.md#production-data-disk)。
+
 找到仓库所在目录（下文称 `$REPO`），例如：
 
 ```bash

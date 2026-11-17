@@ -535,8 +535,7 @@ private struct FlowChips: View {
                     }
                     .padding(.horizontal, 8).frame(height: 22)
                     .foregroundStyle(DS.accent)
-                    .background(DS.accent.opacity(0.10), in: Capsule())
-                    .overlay(Capsule().strokeBorder(DS.accent.opacity(0.22), lineWidth: 0.5))
+                    .quietPanel(in: Capsule())
                 }
             }
         }

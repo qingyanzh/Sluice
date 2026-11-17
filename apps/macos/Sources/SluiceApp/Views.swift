@@ -201,7 +201,7 @@ struct Sidebar: View {
                 if on {
                     Color.clear
                         // A translucent neutral lift on the sidebar glass: no tint of its own.
-                        .wellSurface(DS.control, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                        .wellSurface(DS.selectionOnPage, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.rimTop, lineWidth: 0.5))
                         // The current page carries a short accent marker on its leading edge.
                         .overlay(alignment: .leading) {
@@ -286,7 +286,7 @@ struct MainView: View {
                 }
                 .fixedSize()
                 .padding(3)
-                .liquidGlass(in: RoundedRectangle(cornerRadius: DS.controlRadius + 3, style: .continuous))
+                .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius + 3, style: .continuous), clear: true)
     }
 
     /// Measured on a release build: opening activity took about 230 ms and requests 215 ms each

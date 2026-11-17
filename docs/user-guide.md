@@ -407,6 +407,8 @@ Spread = load-balance, HK-SS, JP-Trojan
 | `smart` | 综合真实 TCP 首响应、UDP 首回复、探测历史与失败惩罚，按目标站点选择并保持相近质量下的稳定出口 |
 | `subnet` | 根据当前出站网络的 SSID、BSSID、网关、网络类型或本机地址范围，按条件声明顺序选择出口 |
 
+`load-balance` 另可用 `strategy=consistent-hashing|round-robin|sticky-sessions`（三选一，不与 `persistent=true` 同用）；普通原生配置未指定时仍采用默认随机选择。
+
 `load-balance` 的 `persistent=true` 使用目标主机与节点名的稳定哈希，节点顺序变化不会重新分配目标；失败节点会从候选池排除，全部失败时重新尝试完整池。
 
 组可以嵌套；`smart` 成员必须是实际代理节点，不能是内置策略、普通策略组或链路组，错误成员会明确报错。被当前路由方案引用的测速自动组按 `interval` 秒探测，默认 600 秒，最小 10 秒；`select` 只沿当前选项继续查找，切换到新的自动组后会及时探测。规则模式从所有规则入口查找，全局模式从选定的全局出口查找，直接连接模式不安排内核后台组探测。默认测试地址为 `https://www.gstatic.com/generate_204`。探测地址支持 `http://` 和 `https://`；HTTPS 会正常校验证书。可在“策略”点“测试”或“测试全部”，主动测试不受引用关系限制；这里测的是经节点访问测试地址的 HTTP HEAD 响应耗时，包含连接、代理握手（HTTPS 还包括目标 TLS 握手），不是 ICMP Ping 或带宽。只有 HTTP 2xx 响应计为成功，重定向及错误响应显示失败。节点详情可查看实际出站、测试地址和 HTTP 状态。AnyTLS 等协议可能复用已建立的会话，后续测速不保证重新完成代理 TLS 握手；节点名称也不能证明实际出口国家。
@@ -1000,9 +1002,15 @@ HTTP/SOCKS5/API 监听地址，以及增强模式开关、`tun-mtu`、`fake-ip-r
 
 点击“新建组”选择类型、固定成员和多个订阅来源，可选择只保存、设为默认出口或关联专用规则。订阅导入组由来源维护；用“复制为我的组”建立可编辑副本，再调整成员、筛选及测速参数。复制后的上游组引用仍会跟随订阅更新，自己的组定义保存在当前配置中。保存先校验引用及循环，失败时保留表单；外部文件变化时拒绝覆盖。
 
-在“导入独立配置”中勾选“仅导入节点”，可读取分享链接、原生/Surge 节点、Clash YAML 和 sing-box JSON。该模式沿用本机网络与 DNS 设置，创建可选节点的默认出口。命令行对应 `sluice import-profile <来源> <本机配置> <配置名> --nodes-only`。取消勾选可导入完整的原生/Surge、Clash 或 sing-box 配置。两种模式共用节点解析与参数校验。连通性仍取决于服务端，来源中的 `udp=false` 会在转发时执行。
+在“导入独立配置”中勾选“仅导入节点”，可读取分享链接、原生/Surge 节点、Clash YAML 和 sing-box JSON。该模式沿用本机网络与 DNS 设置，创建可选节点的默认出口。命令行对应 `sluice import-profile <来源> <本机配置> <配置名> --nodes-only`。取消勾选可导入完整的原生/Surge、Clash 或 sing-box 配置。两种模式共用节点解析与参数校验，并在预览成功前构建实际出站，提前检查加密、TLS 和传输参数。连通性仍取决于服务端，来源中的 `udp=false` 会在转发时执行。
 
 “导入独立配置”创建新方案，“添加节点来源”给当前方案增加节点和策略组。原生 Sluice 配置可直接使用。Surge 输入保留受支持的 DNS、Host、MITM、重写和 Map Local。Clash 输入转换受支持的策略组、规则、hosts、DNS、GeoSite 与 GeoIP 数据。sing-box 输入转换 selector、urltest、有序路由、DNS 规则和目标域名/IP 型 `.srs` 二进制规则集。两种外部格式沿用当前配置的监听端口、增强模式和本机接管设置。相对文件路径按来源解析。远程配置使用的私钥和证书应放在本地，或使用内嵌 `ca-p12`。遇到无法转换的活动选项、规则或节点时，应用显示对应报错。策略和规则可以编辑，节点随订阅更新。导入完成后可手动启用。
+
+Clash YAML 的普通 Shadowsocks、simple-obfs 和 v2ray-plugin 节点可带 `client-fingerprint`，因为这些传输不会使用该字段。Shadow TLS 等会使用该字段的插件若明确指定了指纹，导入会提示不支持。完整导入会在同一条错误里列出检查到的节点和策略组兼容问题。`load-balance` 保留 `consistent-hashing`、`round-robin`、`sticky-sessions` 三种 `strategy`；Clash 未指定时采用 `consistent-hashing`。一致哈希按目标的可注册域名稳定选择，轮询只选健康节点，粘性会话按来源地址和目标域名缓存 10 分钟。哈希具体分配可能与来源内核不同。`select` 的 `default-selected` 会成为初始选择，用户之后仍可切换。
+
+TLS 节点的 `alpn` 与 `client-fingerprint` 会保留到原生配置；普通 TLS 的 `chrome` 使用 Chrome 风格的密码套件与密钥组顺序，并不提供完整 uTLS 指纹模拟。证书校验仍按节点设置执行；不支持的指纹或与传输不兼容的 ALPN 会在导入时拒绝。`udp=false` 包括经过中继链的流量都会生效。
+
+Clash 的 `dns.fallback` 与 `fallback-filter` 保存在 `[DNS Fallback]`。主答为空、失败、命中污染 IP 段或 GeoIP 筛选时才选择备用答复；指定的域名和 GeoSite 直接用备用。默认 CN 筛选可使用内置数据库，其他国家需要 `geoip-db`。`nameserver-policy` 和 Host 的专用服务器优先，不受普通回退筛选影响。
 
 完整配置的 DNS 分流保存在 `[DNS Rule]`。每行是一个 JSON 对象，可用 `match` 指定域名、域名规则集或 `FINAL`，用 `servers` 指定服务器，用可选的 `outbound` 为 DoH 或 DoT 指定出站。导入会保留来源指定的引导 DNS。若它无法在 1.5 秒内解析代理节点地址，`dns-bootstrap-system-fallback = true` 允许仅对这个地址使用系统 DNS。可在 `[General]` 改为 `false`。普通请求继续按导入的 DNS 分流解析。
 
