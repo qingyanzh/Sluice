@@ -99,7 +99,7 @@ struct GroupSection: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(expanded.wrappedValue ? "折叠" : "展开")策略组 \(subscriptionNodeLabel(group.group))")
-                .help(expanded.wrappedValue ? "折叠成员列表" : "展开成员列表")
+                .appHelp(expanded.wrappedValue ? "折叠成员列表" : "展开成员列表")
                 Spacer(minLength: 8)
                 if onEdit != nil || onCopy != nil || onDefault != nil || onRule != nil || onReferences != nil {
                     Menu {
@@ -120,7 +120,7 @@ struct GroupSection: View {
                 if interactive && core.testingGroups.contains(group.group) { ProgressView().controlSize(.small).accessibilityLabel("正在测试") }
                 Button(interactive && core.testingGroups.contains(group.group) ? "测试中…" : "测试") { core.test(group: group.group) }.glassButton()
                     .disabled(!interactive || !core.canTestNodes || !core.testingNodes.isEmpty || core.testingGroups.contains(group.group))
-                    .help("测试这个策略组里每个选项的延迟")
+                    .appHelp("测试这个策略组里每个选项的延迟")
             }
             if expanded.wrappedValue {
                 // Compact chips in columns of 160–260 pt: two options take two short chips on the left,
@@ -156,17 +156,17 @@ struct OptionChip: View {
         else if core.state != .running {
             Button { core.test(node: option.name) } label: { content }
                 .buttonStyle(PressableStyle()).disabled(!core.canTestNodes || core.isTesting(node: option.name))
-                .help(option.error ?? "点击测试节点，启动代理后可切换选择")
+                .appHelp(option.error ?? "点击测试节点，启动代理后可切换选择")
         } else if group.isSelectable {
             Button {
                 if group.selected != option.name { core.select(group: group.group, option: option.name) }
             } label: { content }
             .buttonStyle(PressableStyle())
             .disabled(core.reloading || core.restarting)
-            .help(option.error ?? (group.selected == option.name ? "当前选择" : "切换到 \(subscriptionNodeLabel(option.name))"))
+            .appHelp(option.error ?? (group.selected == option.name ? "当前选择" : "切换到 \(subscriptionNodeLabel(option.name))"))
         } else {
             content
-                .help(option.error ?? "自动选择 · 当前：\(subscriptionNodeLabel(group.selected))")
+                .appHelp(option.error ?? "自动选择 · 当前：\(subscriptionNodeLabel(group.selected))")
         }
     }
 

@@ -167,7 +167,7 @@ struct ProxyChainEditor: View {
                             let index = hops.firstIndex(where: { $0.id == hop.id }) ?? 0
                             HStack(spacing: 12) {
                                 Image(systemName: "line.3.horizontal").foregroundStyle(DS.ink3)
-                                    .frame(width: 28, height: 40).contentShape(Rectangle()).help("拖拽调整顺序")
+                                    .frame(width: 28, height: 40).contentShape(Rectangle()).appHelp("拖拽调整顺序")
                                     .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("proxyChainHops"))
                                         .onChanged { value in
                                             draggedHop = hop.id

@@ -216,7 +216,7 @@ struct Sidebar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
-        .help(p == .overview ? "设置  ⌘," : "\(p.title)  ⌘\((Pane.ordered.firstIndex(of: p) ?? 0) + 1)")
+        .appHelp(p == .overview ? "设置  ⌘," : "\(p.title)  ⌘\((Pane.ordered.firstIndex(of: p) ?? 0) + 1)")
         .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovered = inside ? p : (hovered == p ? nil : hovered) } }
     }
 }
@@ -371,6 +371,7 @@ struct MainView: View {
                     }
                 }
                 .onChange(of: current, initial: true) {
+                    ActionHelpPresenter.shared.hide()
                     if Self.keptAlive.contains(current) && !keptPanes.contains(current) { keptPanes.append(current) }
                 }
                 // The sidebar switches panes inside withAnimation; the swap itself is never animated.

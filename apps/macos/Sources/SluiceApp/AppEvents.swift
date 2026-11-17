@@ -148,7 +148,7 @@ struct AppEventsButton: View {
         .onHover { hovering = $0 }
         .accessibilityLabel(L("事件"))
         .accessibilityValue(unread > 0 ? L("\(unread) 条未读") : "")
-        .help("查看状态、警告与错误")
+        .appHelp("查看状态、警告与错误")
         .popover(isPresented: $shown, arrowEdge: .bottom) {
             AppEventsView(events: events) {
                 shown = false
@@ -315,7 +315,7 @@ struct NoticeStrip: View {
                 .presentationBackground(DS.sheet).environment(\.onCard, true)
         }
         .transition(.opacity)
-        .help([top.title, top.hint, top.standing ? L("开启 Sluice 的系统代理会替换它") : nil].compactMap { $0 }.joined(separator: "\n"))
+        .appHelp([top.title, top.hint, top.standing ? L("开启 Sluice 的系统代理会替换它") : nil].compactMap { $0 }.joined(separator: "\n"))
     }
 
     private func row(_ top: Item, position: String?, tone: Color) -> some View {
@@ -345,10 +345,10 @@ struct NoticeStrip: View {
                     .contentTransition(.numericText())
             }
             Button { events.toggleList() } label: { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)) }
-                .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L("查看全部事件"))
+                .buttonStyle(.plain).foregroundStyle(DS.ink3).appHelp(L("查看全部事件"))
             if let id = top.eventID {
                 Button { events.markRead(id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                    .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L("知道了"))
+                    .buttonStyle(.plain).foregroundStyle(DS.ink3).appHelp(L("知道了"))
             }
         }
         .padding(.horizontal, 12).frame(height: 30)

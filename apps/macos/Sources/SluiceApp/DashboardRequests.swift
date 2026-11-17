@@ -120,7 +120,7 @@ struct RequestStatusDot: View {
     @Environment(\.backgroundProminence) private var prominence
     var body: some View {
         let (tone, text): (Color, String) = row.outbound == "REJECT" ? (DS.fail, "已拒绝") : row.open ? (DS.accent, "进行中") : (DS.ink3.opacity(0.55), "已完成")
-        Circle().fill(prominence == .increased ? Color.white.opacity(row.open || row.outbound == "REJECT" ? 1 : 0.6) : tone).frame(width: 6, height: 6).help(L(text)).accessibilityLabel(L(text))
+        Circle().fill(prominence == .increased ? Color.white.opacity(row.open || row.outbound == "REJECT" ? 1 : 0.6) : tone).frame(width: 6, height: 6).appHelp(L(text)).accessibilityLabel(L(text))
     }
 }
 
@@ -178,7 +178,7 @@ struct ClientCell: View {
             Image(nsImage: AppNames.icon(process)).resizable().interpolation(.high).frame(width: 17, height: 17)
             Text(verbatim: ApplicationRequestFilter.key(process)).lineLimit(1).truncationMode(.tail).cellForeground(DS.ink)
         }
-        .help(AppNames.path(process) ?? AppNames.explanation(process) ?? process ?? "")
+        .appHelp(AppNames.path(process) ?? AppNames.explanation(process) ?? process ?? "")
     }
 }
 
@@ -237,7 +237,7 @@ struct DashboardDetailPanel: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).disabled(!enabled)
-                    .help(enabled ? "" : L("只有明文 HTTP 或经 MITM 解密的请求才有这一项"))
+                    .appHelp(enabled ? "" : L("只有明文 HTTP 或经 MITM 解密的请求才有这一项"))
                 }
                 Spacer()
             }
@@ -320,7 +320,7 @@ struct DashboardDetailPanel: View {
         .font(DS.small)
         .padding(.horizontal, 10).frame(height: 30)
         .quietPanel(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .help(row.rule)
+        .appHelp(row.rule)
     }
 
     /// Everything one can do with the request, in one row.
@@ -332,7 +332,7 @@ struct DashboardDetailPanel: View {
                 .fixedSize()
             if !rules.isEmpty {
                 Menu { RequestMenuItems(entries: rules) { core.perform($0) } } label: { Label("新建规则", systemImage: "plus.rectangle.on.rectangle") }
-                    .fixedSize().help(L("用这个请求的域名、IP、端口或应用新建一条规则，放在规则列表最前面"))
+                    .fixedSize().appHelp(L("用这个请求的域名、IP、端口或应用新建一条规则，放在规则列表最前面"))
             }
             if let filter {
                 Menu {
@@ -343,11 +343,11 @@ struct DashboardDetailPanel: View {
             if let exchange, exchange.canReplay {
                 Button { copyText(exchange.curlCommand) } label: { Label("复制 cURL", systemImage: "terminal") }.fixedSize()
                 Button { Task { replayNote = await core.replay(exchange) } } label: { Label("重放", systemImage: "arrow.clockwise") }.fixedSize()
-                    .help(L("用同样的方法、头和正文再发一次这个请求"))
+                    .appHelp(L("用同样的方法、头和正文再发一次这个请求"))
             }
             if let path = row.processPath {
                 Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) } label: { Label("在访达中显示", systemImage: "folder") }
-                    .fixedSize().help(path)
+                    .fixedSize().appHelp(path)
             }
             if let id = facts.activeID {
                 Button(role: .destructive) { core.closeConnection(id) } label: { Label("断开", systemImage: "xmark.circle") }.disabled(!canClose).fixedSize()

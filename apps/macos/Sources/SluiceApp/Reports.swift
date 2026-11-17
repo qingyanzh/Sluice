@@ -397,7 +397,7 @@ struct SendDiagnosticsSheet: View {
                             attachmentError = nil
                             reports.resetDiagnostics()
                         }
-                        .labelStyle(.iconOnly).help("移除附件")
+                        .labelStyle(.iconOnly).appHelp("移除附件")
                     }
                     .font(DS.small).disabled(sending)
                 }

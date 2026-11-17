@@ -2593,3 +2593,17 @@
 "%@ 按规则被拒绝，没有可检测的节点" = "The rules reject %@, so there is no node to check";
 "选中本守护当前使用的全部出口节点" = "Selects every exit node this guard uses now";
 "按当前规则查出访问 %@ 所用的节点并选中" = "Looks up and selects the node the current rules use for %@";
+"出口守护未能应用" = "Could not apply egress guard";
+"无法读取守护状态" = "Could not read guard status";
+"状态读取失败" = "Could not read status";
+"断网保护未能应用" = "Could not apply kill switch";
+"断网保护未能应用：%@" = "Could not apply kill switch: %@";
+"系统断网保护仍在生效，请重试" = "The system kill switch is still active. Try again";
+"断网保护正在阻断本机流量，关闭下方“断网保护”开关可撤销拦截" = "The kill switch is blocking traffic on this Mac. Turn it off below to remove the block";
+"开启后阻止流量直连，关闭后撤销系统断网保护" = "Blocks direct traffic while on. Turning it off removes the system kill switch";
+"正在检测出口" = "Checking exits";
+"正在检测" = "Checking";
+"暂无可检测节点" = "No nodes available to check";
+"选择要加入的出口" = "Choose exits to allow";
+"%lld 个节点 · %lld 个出口" = "%lld nodes · %lld exits";
+"%@ 个节点 · %@ 个出口" = "%@ nodes · %@ exits";

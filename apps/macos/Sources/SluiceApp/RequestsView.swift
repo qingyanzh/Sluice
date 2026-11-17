@@ -42,7 +42,7 @@ struct OutboundTag: View {
                 .foregroundStyle(selected ? .white : DS.ink)
                 .lineLimit(1).truncationMode(.middle)
         }
-        .help(subscriptionNodeLabel(name))
+        .appHelp(subscriptionNodeLabel(name))
     }
 }
 
@@ -63,7 +63,7 @@ struct RequestRow: View {
                         let parts = RequestFacts.split(connection.target)
                         (Text(parts.host).font(DS.labelStrong).foregroundStyle(DS.ink)
                          + Text(parts.port.map { ":\($0)" } ?? "").font(DS.label).foregroundStyle(DS.ink3))
-                            .lineLimit(1).truncationMode(.middle).help(connection.target)
+                            .lineLimit(1).truncationMode(.middle).appHelp(connection.target)
                         Spacer(minLength: 4)
                         OutboundTag(name: connection.outbound)
                     }
@@ -73,7 +73,7 @@ struct RequestRow: View {
                         RuleCell(type: connection.rule.split(separator: ",", maxSplits: 1).first.map(String.init) ?? connection.rule,
                                  value: connection.rule.split(separator: ",", maxSplits: 1).dropFirst().first.map(String.init) ?? "")
                             .font(DS.caption).foregroundStyle(DS.ink3)
-                            .help("匹配的规则：\(connection.rule)")
+                            .appHelp("匹配的规则：\(connection.rule)")
                         Spacer(minLength: 4)
                         // Fixed, right-aligned columns: figures line up row after row.
                         if let up = connection.up {

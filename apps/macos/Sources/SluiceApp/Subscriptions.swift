@@ -248,7 +248,7 @@ private struct SubscriptionCard: View {
                 }
                 Spacer(minLength: 12)
                 Button("编辑", action: edit).glassButton().disabled(source.isLegacy)
-                    .help(source.isLegacy ? "旧式订阅请在配置文本中修改" : "修改地址、过滤条件和更新间隔")
+                    .appHelp(source.isLegacy ? "旧式订阅请在配置文本中修改" : "修改地址、过滤条件和更新间隔")
                 menu
             }
             // Usage and the three facts read as one strip, so a card stays short and
@@ -348,7 +348,7 @@ private struct SubscriptionCard: View {
             }
         }
         .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
-        .help(status?.total == nil ? "服务商未提供完整流量信息" : "")
+        .appHelp(status?.total == nil ? "服务商未提供完整流量信息" : "")
     }
 
     private func tile(_ title: String, value: String, note: String, tone: Color = .primary) -> some View {
@@ -357,7 +357,7 @@ private struct SubscriptionCard: View {
             Text(value).font(DS.labelStrong.monospacedDigit()).foregroundStyle(tone).lineLimit(1).minimumScaleFactor(0.85)
             Text(note.isEmpty ? " " : note).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
         }
-        .help(note)
+        .appHelp(note)
         .padding(.horizontal, 14)
         .frame(width: 116, alignment: .leading)
     }

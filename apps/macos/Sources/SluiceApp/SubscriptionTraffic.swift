@@ -176,7 +176,7 @@ struct SubscriptionTrafficCard: View {
                             RoundedRectangle(cornerRadius: 2, style: .continuous)
                                 .fill(index == week.count - 1 ? tint : tint.opacity(0.28))
                                 .frame(width: 12, height: max(2, 30 * CGFloat(bytes) / CGFloat(peak)))
-                                .help("\(SubscriptionTrafficLedger.day(Date().addingTimeInterval(-Double(week.count - 1 - index) * 86400))) · \(formatBytes(Double(bytes)))")
+                                .appHelp("\(SubscriptionTrafficLedger.day(Date().addingTimeInterval(-Double(week.count - 1 - index) * 86400))) · \(formatBytes(Double(bytes)))")
                         }
                     }
                     .frame(height: 30, alignment: .bottom)
@@ -209,7 +209,7 @@ struct SubscriptionTrafficCard: View {
                     .font(DS.captionStrong.monospacedDigit()).foregroundStyle(remaining == nil ? DS.ink3 : tint)
             }
             .frame(width: 46, height: 46)
-            .help(remaining == nil ? L("服务商未提供流量信息") : L("套餐已用"))
+            .appHelp(remaining == nil ? L("服务商未提供流量信息") : L("套餐已用"))
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
                 if let used = status?.used, let plan = status?.total, plan > 0 {
@@ -227,7 +227,7 @@ struct SubscriptionTrafficCard: View {
                         RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                             .fill(index == week.count - 1 ? tint : tint.opacity(0.3))
                             .frame(width: 5, height: max(2, 20 * CGFloat(bytes) / CGFloat(peak)))
-                            .help("\(SubscriptionTrafficLedger.day(Date().addingTimeInterval(-Double(week.count - 1 - index) * 86400))) · \(formatBytes(Double(bytes)))")
+                            .appHelp("\(SubscriptionTrafficLedger.day(Date().addingTimeInterval(-Double(week.count - 1 - index) * 86400))) · \(formatBytes(Double(bytes)))")
                     }
                 }
                 .frame(height: 20, alignment: .bottom)

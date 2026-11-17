@@ -133,12 +133,12 @@ struct RuleView: View {
                             Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 16, height: 16).alignmentGuide(.firstTextBaseline) { $0.height - 3 }
                             Text(verbatim: AppNames.appName(at: url)).font(DS.small.weight(hit ? .semibold : .regular)).lineLimit(1)
                                 .foregroundStyle(hit ? Color.white : DS.ink)
-                        }.help(rule.value)
+                        }.appHelp(rule.value)
                     } else if rule.value.isEmpty {
                         Text("其余所有请求").font(DS.small).foregroundStyle(hit ? Color.white : DS.ink2).lineLimit(1)
                     } else {
                         Text(verbatim: rule.value).font(hit ? DS.codeStrong : DS.code)
-                            .foregroundStyle(hit ? Color.white : DS.ink).lineLimit(1).truncationMode(.middle).help(rule.value)
+                            .foregroundStyle(hit ? Color.white : DS.ink).lineLimit(1).truncationMode(.middle).appHelp(rule.value)
                     }
                     if !rule.options.isEmpty {
                         Text(verbatim: rule.options).font(DS.codeSmall).foregroundStyle(hit ? Color.white.opacity(0.8) : DS.ink3).lineLimit(1).layoutPriority(-1)
@@ -176,11 +176,11 @@ struct RuleView: View {
                     .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: false)
                     .frame(minWidth: 180, maxWidth: .infinity)
                 Button(testing ? "测试中…" : "测试", action: check).glassButton(prominent: true).disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || testing)
-                    .help(target.isEmpty ? "先输入要测试的主机" : "查看目标会匹配哪条规则，不会真正建立连接")
+                    .appHelp(target.isEmpty ? "先输入要测试的主机" : "查看目标会匹配哪条规则，不会真正建立连接")
                 Spacer(minLength: 8)
                 Text(core.state == .running ? "内核判定" : "离线匹配")
                     .font(DS.caption).foregroundStyle(DS.ink2)
-                    .help(core.state == .running ? "由运行中的内核判定" : "内核未运行：按配置自上而下离线匹配，策略组的实际选择以运行时为准")
+                    .appHelp(core.state == .running ? "由运行中的内核判定" : "内核未运行：按配置自上而下离线匹配，策略组的实际选择以运行时为准")
             }
                 if let result {
                     HStack(spacing: 6) {

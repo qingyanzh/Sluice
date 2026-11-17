@@ -65,7 +65,7 @@ struct TrafficStatsView: View {
                     }
                     if let error = core.statsError {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(FriendlyError.explain(error).headline).foregroundStyle(DS.fail).help(error)
+                            Text(FriendlyError.explain(error).headline).foregroundStyle(DS.fail).appHelp(error)
                             Text("每 5 秒自动重试，已有数据保留至下次刷新成功")
                                 .foregroundStyle(DS.ink2)
                         }.font(DS.small)
@@ -170,7 +170,7 @@ struct TrafficStatsView: View {
     private var totalsTable: some View {
         Table(totals) {
             TableColumn("策略") { row in
-                Text(row.name.map(subscriptionNodeLabel) ?? "全部流量").font(DS.label).lineLimit(1).help(row.name.map(subscriptionNodeLabel) ?? "全部流量")
+                Text(row.name.map(subscriptionNodeLabel) ?? "全部流量").font(DS.label).lineLimit(1).appHelp(row.name.map(subscriptionNodeLabel) ?? "全部流量")
             }.width(min: 100, ideal: 240)
             TableColumn("上传") { row in
                 Text(formatBytes(Double(row.up))).font(DS.label.monospacedDigit())

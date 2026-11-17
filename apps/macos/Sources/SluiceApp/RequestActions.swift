@@ -362,7 +362,7 @@ struct RequestInspector: View {
                         Menu {
                             RequestMenuItems(entries: rules) { core.perform($0) }
                         } label: { Label("新建规则", systemImage: "plus.rectangle.on.rectangle") }
-                            .help(canEdit ? "用这个请求的域名、IP、端口或应用新建一条规则，放在规则列表最前面" : "内核正在启动或应用配置，暂时不能修改规则")
+                            .appHelp(canEdit ? "用这个请求的域名、IP、端口或应用新建一条规则，放在规则列表最前面" : "内核正在启动或应用配置，暂时不能修改规则")
                     }
                     if let filter {
                         Menu {
@@ -396,7 +396,7 @@ struct RequestInspector: View {
                 if let id = facts.activeID {
                     Button("断开连接", role: .destructive) { core.closeConnection(id) }
                         .glassButton().disabled(!canClose)
-                        .help(canClose ? "立即关闭这条连接" : "连接已结束")
+                        .appHelp(canClose ? "立即关闭这条连接" : "连接已结束")
                 }
             }
             .padding(DS.cardPadding)

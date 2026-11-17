@@ -188,7 +188,7 @@ struct IPInfoContent: View {
                         if let first = items.first {
                             HStack(alignment: .top, spacing: 12) {
                                 Label(first.displayName, systemImage: first.interfaceSymbol).font(DS.small).foregroundStyle(DS.ink2)
-                                    .help(L("网络接口：\(name)")).frame(minWidth: 80, alignment: .leading)
+                                    .appHelp(L("网络接口：\(name)")).frame(minWidth: 80, alignment: .leading)
                                 VStack(alignment: .leading, spacing: 5) {
                                     ForEach(items) { item in
                                         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -252,7 +252,7 @@ private struct IPAddressTile: View {
             }
             Text(info?.ip ?? (disabled ? L("已关闭") : loading ? L("正在检测…") : L("未检测到地址")))
                 .font(info == nil ? DS.label : DS.labelStrong.monospaced()).foregroundStyle(info == nil ? DS.ink3 : DS.ink)
-                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).help(error ?? "")
+                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).appHelp(error ?? "")
             if let info {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if let flag = info.flag { Text(flag).font(DS.label) }

@@ -49,7 +49,7 @@ struct SavedAccountsHeader: View {
     private var toolbar: some View {
         HStack(spacing: 8) {
             Button("保存当前账户", action: capture).glassButton()
-            Button("添加账号…", action: add).glassButton(prominent: true).help(addHelp)
+            Button("添加账号…", action: add).glassButton(prominent: true).appHelp(addHelp)
             AccountRefreshButton(title: "刷新状态", idleHelp: refreshHelp, refresh: refresh)
             Button(action: open) {
                 Text(openTitle).frame(minWidth: 94)
@@ -97,7 +97,7 @@ private struct AccountRefreshButton: View {
         }
         .glassButton()
         .disabled(refreshing || unavailableHelp != nil)
-        .help(error ?? unavailableHelp ?? idleHelp ?? "")
+        .appHelp(error ?? unavailableHelp ?? idleHelp ?? "")
         .task(id: result) {
             guard result != nil else { return }
             do { try await Task.sleep(for: .seconds(error == nil ? 3 : 8)) }
@@ -171,7 +171,7 @@ struct SavedAccountCard: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(label).font(DS.labelStrong).lineLimit(1).truncationMode(.middle).help(label)
+                    Text(label).font(DS.labelStrong).lineLimit(1).truncationMode(.middle).appHelp(label)
                     Spacer(minLength: 0)
                     if let plan, !plan.isEmpty {
                         Text(plan.prefix(1).uppercased() + String(plan.dropFirst()))
@@ -180,12 +180,12 @@ struct SavedAccountCard: View {
                             .padding(.horizontal, 10).frame(height: 24)
                             .background(DS.accent.opacity(0.10), in: Capsule())
                             .overlay(Capsule().strokeBorder(DS.accent.opacity(0.22), lineWidth: 0.5))
-                            .help(plan)
+                            .appHelp(plan)
                     }
                     if let currentBadge { StatusBadge(text: currentBadge, tone: DS.accent).fixedSize() }
                 }.frame(minHeight: 24)
                 Text(detail).font(DS.caption).foregroundStyle(DS.ink2)
-                    .lineLimit(1, reservesSpace: true).truncationMode(.middle).textSelection(.enabled).help(detail)
+                    .lineLimit(1, reservesSpace: true).truncationMode(.middle).textSelection(.enabled).appHelp(detail)
                     .accessibilityHidden(detail.isEmpty)
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -205,10 +205,10 @@ struct SavedAccountCard: View {
                 else if let checkedAt {
                     Text(L("更新于：") + Self.compactDate(checkedAt)).foregroundStyle(DS.ink3)
                         .fixedSize()
-                        .help(checkedAt.formatted(date: .complete, time: .shortened))
+                        .appHelp(checkedAt.formatted(date: .complete, time: .shortened))
                 } else { Text("用量尚未获取").foregroundStyle(DS.ink3) }
                 if let usageError {
-                    Text(L(usageError)).foregroundStyle(DS.warn).help(L(usageError))
+                    Text(L(usageError)).foregroundStyle(DS.warn).appHelp(L(usageError))
                 }
             }.font(DS.caption).lineLimit(1, reservesSpace: true)
             if usageNote == nil {
@@ -228,7 +228,7 @@ struct SavedAccountCard: View {
                                     }
                                     if let expiry = card.expiresAt {
                                         Text(L("到期：") + expiry.formatted(date: .numeric, time: .shortened))
-                                            .help(expiry.formatted(date: .complete, time: .complete))
+                                            .appHelp(expiry.formatted(date: .complete, time: .complete))
                                     } else { Text(L(card.noExpiry ? "无到期限制" : "到期时间未提供")) }
                                 }.foregroundStyle(DS.ink2)
                             }
@@ -257,7 +257,7 @@ struct SavedAccountCard: View {
                 }.glassMenu().actionHelp("更多", detail: "修改备注或移除账号")
                 if currentBadge == nil {
                     Button("切换", action: activate).glassButton(prominent: true)
-                        .disabled(!canSwitch).help("退出并切换账号")
+                        .disabled(!canSwitch).appHelp("退出并切换账号")
                 }
             }
         }
@@ -338,7 +338,7 @@ struct SavedAccountQuotaRow: View {
                     Text(quota.resetText(at: context.date) ?? "")
                         .font(DS.caption).monospacedDigit().foregroundStyle(DS.ink3)
                         .lineLimit(1, reservesSpace: true)
-                        .help(quota.resetsAt?.formatted(date: .complete, time: .shortened) ?? "")
+                        .appHelp(quota.resetsAt?.formatted(date: .complete, time: .shortened) ?? "")
                         .accessibilityHidden(quota.resetsAt == nil)
                 }
             }

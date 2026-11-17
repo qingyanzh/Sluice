@@ -236,7 +236,7 @@ struct HTTPExchangeSection: View {
                             Task { replayResult = await core.replay(exchange); replaying = false }
                         } label: { Label(replaying ? "重放中…" : "重放", systemImage: "arrow.clockwise") }
                             .disabled(replaying || !exchange.canReplay || core.state != .running)
-                            .help(exchange.replayObstacle ?? "通过 Sluice 再发送一次这个请求，结果会出现在请求列表里")
+                            .appHelp(exchange.replayObstacle ?? "通过 Sluice 再发送一次这个请求，结果会出现在请求列表里")
                     }
                     .glassButton()
                     if let replayResult { Text(replayResult).font(DS.caption).foregroundStyle(DS.ink2).textSelection(.enabled) }

@@ -43,12 +43,22 @@ periods using the actual service window, such as “五小时额度” and “�
 - Loading feedback belongs in the action's icon area. Keep the title upright and
   reserve the same icon space while busy; never rotate the entire label. The license
   sync action overlays a native progress indicator over its hidden idle icon.
-- Use `actionHelp` for compact action glyphs and `adaptiveAction` for toolbar
-  buttons. Hover shows the localized action name immediately in a floating hint,
-  then adds its description after 650 ms. The hint must not move controls, take
-  focus, or intercept clicks. Leaving, clicking, scrolling, changing windows, or
-  removing the control cancels it. Disabled actions retain names and explanations.
-  Provide an accessibility label and hint; do not layer native `.help` over it.
+- Use `appHelp` for informational text, fields, badges and rows, `actionHelp`
+  for compact action glyphs, and `adaptiveAction` for toolbar buttons. All three
+  show their complete localized text immediately, including on disabled controls
+  and desktop cards. Native log cells use the same presenter. Use `DS.floating`,
+  `DS.smallRadius`, `DS.small` / `DS.smallStrong`, and `DS.ink` / `DS.ink2` so help
+  follows the app's light and dark appearance.
+- Measure wrapped help at its proposed width before setting the floating window's
+  height. Keep it inside the visible screen, with 12 pt content padding and a
+  maximum width of 380 pt. Very long help is limited to the available screen height.
+  Hints never move controls, take focus, or intercept clicks. Leaving, clicking,
+  scrolling, changing windows, or removing the control cancels them. Empty help
+  creates no window. Retain accessible names and explanations, and use the shared
+  presenter throughout the app instead of installing an additional system tooltip.
+  Hidden kept-alive pages cannot show help. Revalidate the pointer against the
+  visible action bounds after page changes or view movement, including when a
+  tracking-area exit event is lost.
 
 The command palette (`CommandPalette`, ⌘K) is a 580 pt card 84 pt below the window top over
 a light scrim: a 54 pt search row, grouped 44 pt result rows with the highlighted row lifted on Liquid Glass with an accent
@@ -317,7 +327,7 @@ Controls, from strongest to quietest:
    sheet forward (Add, Save, Turn on enhanced mode). At most one per card, sheet or header.
 2. **Secondary** — `glassButton()`: every other push button (Check, Edit, Copy, Cancel).
    An icon-only button (remove a row, copy) is the round glass icon button
-   (`RoundIconStyle`) and carries a `.help`; a row's "…" menu is the same round button
+   (`RoundIconStyle`) and carries `actionHelp` or `appHelp`; a row's "…" menu is the same round button
    (`roundMenu()`). Never `.bordered`, `.borderless` or `.borderlessButton`.
 3. **Tinted** — `tintedButton()` / `tintedMenu()`: accent text on a soft accent wash, for an
    accent-coloured action that is not the single main one, where several sit side by side

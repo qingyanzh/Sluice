@@ -1136,6 +1136,7 @@ impl Guard {
     pub fn status_json(&self, nodes: &dyn Fn(&str) -> Vec<String>) -> String {
         use crate::live::json_str;
         let exits = self.exits.lock().unwrap();
+        let locks = self.locks.lock().unwrap();
         let guards: Vec<String> = self.config.defs.iter().enumerate().map(|(index, d)| {
             let sources: Vec<&String> = if d.route { d.nodes.iter().collect() } else { (!d.policy.is_empty()).then_some(&d.policy).into_iter().collect() };
             let mut shown: Vec<String> = Vec::new();
@@ -1143,12 +1144,17 @@ impl Guard {
             let mut seen: Vec<String> = exits.keys().filter(|(i, _)| *i == index).map(|(_, n)| n.clone()).collect();
             seen.sort();
             for node in seen { if !shown.contains(&node) { shown.push(node); } }
+            for (i, node) in locks.keys() {
+                if *i == index && !shown.contains(node) { shown.push(node.clone()); }
+            }
             let node_items: Vec<String> = shown.iter().map(|node| {
                 let exit = exits.get(&(index, node.clone()));
                 let fresh = exit.is_some_and(|e| e.state == State::Verified && e.checked.elapsed() < self.config.recheck);
-                format!("{{\"node\":{},\"state\":{},\"allowed\":{fresh},\"dual_stack\":{},\"ips\":[{}],\"checked_ms\":{},\"error\":{}}}",
-                    json_str(node), exit.is_some_and(|e| dual_stack(d, e)),
+                let checking = locks.get(&(index, node.clone())).is_some_and(|lock| lock.try_lock().is_err());
+                format!("{{\"node\":{},\"state\":{},\"allowed\":{fresh},\"dual_stack\":{},\"checking\":{checking},\"ips\":[{}],\"checked_ms\":{},\"error\":{}}}",
+                    json_str(node),
                     exit.map_or("null".into(), |e| format!("\"{}\"", e.state.name())),
+                    exit.is_some_and(|e| dual_stack(d, e)),
                     exit.map_or(String::new(), |e| e.ips.iter().map(|ip| json_str(&ip.to_string())).collect::<Vec<_>>().join(",")),
                     exit.map_or("null".into(), |e| e.checked_ms.to_string()),
                     exit.and_then(|e| e.error.as_deref()).map_or("null".into(), json_str))
@@ -1496,6 +1502,32 @@ mod tests {
         assert!(!dual_stack(&d, &exit(State::Mismatch, &["198.51.100.9"])), "another IPv4 is just a wrong node");
         assert!(!dual_stack(&d, &exit(State::Unstable, &["203.0.113.1", "203.0.113.2"])), "rotating within IPv4");
         assert!(!dual_stack(&d, &exit(State::Verified, &["203.0.113.1"])));
+    }
+
+    #[test]
+    fn status_keeps_node_state_and_dual_stack_types_and_exposes_running_checks() {
+        let guard = Guard::new(GuardConfig { defs: vec![def()], ..Default::default() });
+        let status = || {
+            let json = guard.status_json(&|_| vec!["Node".into()]);
+            serde_json::from_str::<serde_json::Value>(&json).unwrap()["guards"][0]["nodes"][0].clone()
+        };
+        assert!(status()["state"].is_null());
+        assert_eq!(status()["dual_stack"], false);
+        assert_eq!(status()["checking"], false);
+        let lock = guard.lock_for(0, "Node");
+        let held = lock.try_lock().unwrap();
+        assert_eq!(status()["checking"], true);
+        drop(held);
+        for state in [State::Verified, State::Mismatch, State::Failed] {
+            guard.record(0, "Node", Exit { state, ips: vec!["203.0.113.7".parse().unwrap()], error: None,
+                checked: Instant::now(), checked_ms: 123 });
+            let node = status();
+            assert_eq!(node["state"], state.name());
+            assert!(node["dual_stack"].is_boolean());
+            assert_eq!(node["checking"], false);
+            assert_eq!(node["allowed"], state == State::Verified);
+            assert_eq!(node["checked_ms"], 123);
+        }
     }
 
     #[test]

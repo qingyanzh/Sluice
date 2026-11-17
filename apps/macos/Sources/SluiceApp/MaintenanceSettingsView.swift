@@ -33,7 +33,7 @@ struct UpdateSettingsCard: View {
         Button(updater.availableVersion == nil ? "检查更新…" : "查看更新…", systemImage: "arrow.down.circle") { updater.checkForUpdates() }
             .glassButton(prominent: true)
             .disabled(!updater.canCheck)
-            .help(updater.isAvailable ? "打开软件更新窗口" : "此构建未配置软件更新")
+            .appHelp(updater.isAvailable ? "打开软件更新窗口" : "此构建未配置软件更新")
     }
 
     private var lastCheck: some View {
@@ -60,11 +60,11 @@ struct HelperSettingsCard: View {
                 Button("卸载", role: .destructive) { helper.uninstall() }
                     .glassButton().foregroundStyle(DS.fail)
                     .disabled(helper.busy || core.takeoverBusy || core.isActive || !helper.canUninstall)
-                    .help(core.isActive ? "维护辅助程序前，请先关闭系统代理和增强模式" : "卸载辅助程序")
+                    .appHelp(core.isActive ? "维护辅助程序前，请先关闭系统代理和增强模式" : "卸载辅助程序")
                 Button(helper.busy ? "正在处理…" : helper.status.action) { helper.performAction() }
                     .glassButton(prominent: helper.status != .ready)
                     .disabled(helper.busy || core.takeoverBusy || core.isActive)
-                    .help(core.isActive ? "维护辅助程序前，请先关闭系统代理和增强模式" : helper.status.detail)
+                    .appHelp(core.isActive ? "维护辅助程序前，请先关闭系统代理和增强模式" : helper.status.detail)
             }.fixedSize(horizontal: true, vertical: false)
         }
         .onAppear { helper.refresh() }
@@ -158,10 +158,10 @@ struct DiagnosticsSettingsCard: View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok).frame(width: 30).padding(.top, 2)
             VStack(alignment: .leading, spacing: 4) {
-                Text("已导出 · \(file.lastPathComponent)").font(DS.label).lineLimit(2).truncationMode(.middle).textSelection(.enabled).help(file.lastPathComponent)
+                Text("已导出 · \(file.lastPathComponent)").font(DS.label).lineLimit(2).truncationMode(.middle).textSelection(.enabled).appHelp(file.lastPathComponent)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(file.deletingLastPathComponent().path).font(DS.caption).foregroundStyle(DS.ink3)
-                    .lineLimit(1).truncationMode(.middle).help(file.path)
+                    .lineLimit(1).truncationMode(.middle).appHelp(file.path)
             }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
     }

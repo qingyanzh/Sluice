@@ -432,7 +432,7 @@ struct GroupConfigSheet: View {
             }
             Spacer(minLength: 6)
             if missing {
-                StatusBadge(text: "已失效", tone: DS.warn).help("订阅更新后找不到这个节点，运行时会跳过")
+                StatusBadge(text: "已失效", tone: DS.warn).appHelp("订阅更新后找不到这个节点，运行时会跳过")
             }
             Button { remove(member) } label: { Image(systemName: "minus") }
                 .buttonStyle(RoundIconStyle()).actionHelp("移除", detail: "从当前策略组中移除这个成员")

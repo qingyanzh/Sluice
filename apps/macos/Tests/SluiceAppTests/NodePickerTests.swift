@@ -43,6 +43,37 @@ import XCTest
         XCTAssertTrue(catalog.isGroup("Auto") && !catalog.isGroup("HK1"))
     }
 
+    func testRuleSelectionNoticeClearsWhenNodesAreDeselectedOrReplaced() async {
+        let selection = ExitNodeSelection()
+        await selection.chooseRuleNode(domain: "chatgpt.com", lookup: { "HK1" })
+        XCTAssertEqual(selection.selected, ["HK1"])
+        XCTAssertNotNil(selection.note)
+        selection.selected.remove("HK1")
+        XCTAssertNil(selection.note)
+        await selection.chooseRuleNode(domain: "chatgpt.com", lookup: { "HK1" })
+        selection.chooseCurrent(["JP1"])
+        XCTAssertEqual(selection.selected, ["JP1"])
+        XCTAssertNil(selection.note)
+    }
+
+    func testLateRuleLookupDoesNotRestoreCancelledSelection() async throws {
+        let selection = ExitNodeSelection()
+        selection.selected = ["HK1"]
+        let started = expectation(description: "route lookup started")
+        var reply: CheckedContinuation<String, Never>?
+        let lookup = Task {
+            await selection.chooseRuleNode(domain: "chatgpt.com") {
+                await withCheckedContinuation { continuation in reply = continuation; started.fulfill() }
+            }
+        }
+        await fulfillment(of: [started], timeout: 2)
+        selection.selected = []
+        try XCTUnwrap(reply).resume(returning: "JP1")
+        await lookup.value
+        XCTAssertTrue(selection.selected.isEmpty)
+        XCTAssertNil(selection.note)
+    }
+
     func testScreensRender() async throws {
         guard let folder = ProcessInfo.processInfo.environment["SLUICE_ACTION_SNAPSHOTS"] else { return }
         let (core, root) = try makeCore()
@@ -50,7 +81,13 @@ import XCTest
         let entry = core.guardSettings.entries[0]
         let screens: [(String, AnyView, NSSize)] = [
             ("guard-editor", AnyView(EgressGuardEditor(entry: entry, isNew: false, existing: ["chatgpt"], save: { _, _ in }, cancel: {})), NSSize(width: 600, height: 680)),
-            ("exit-finder", AnyView(ExitFinder(catalog: core.nodeCatalog, ownNodes: ["HK1", "JP1"], domain: "chatgpt.com", allowed: [], done: { _ in })), NSSize(width: 460, height: 560)),
+            ("exit-finder", AnyView(ExitFinder(catalog: core.nodeCatalog, ownNodes: ["HK1", "JP1"], domain: "chatgpt.com", allowed: [], done: { _ in })), NSSize(width: 520, height: 580)),
+            ("exit-results", AnyView(ExitFinderResults(results: [
+                .init(node: "RESIP / 美国 Verizon · 主线 AnyTLS", ip: "203.0.113.7", v4: "203.0.113.7", running: false),
+                .init(node: "RESIP / 美国 Verizon · 备用 AnyTLS", ip: "203.0.113.7", v4: "203.0.113.7", running: false)
+            ], chosen: .constant(["203.0.113.7/32"]), allowed: []).padding(DS.sheetInset)), NSSize(width: 520, height: 300)),
+            ("guard-page", AnyView(ScrollView { EgressGuardView().padding(DS.gutter) }), NSSize(width: 1140, height: 1000)),
+            ("guard-page-narrow", AnyView(ScrollView { EgressGuardView().padding(DS.gutter) }), NSSize(width: 500, height: 1000)),
             ("route-node-picker", AnyView(RouteNodePicker(catalog: core.nodeCatalog, taken: ["AI"], done: { _ in })), NSSize(width: 460, height: 580)),
             ("app-picker", AnyView(AppPicker(title: "选择要守护的应用", multiple: true, taken: ["com.apple.safari"], done: { _ in })), NSSize(width: 420, height: 540)),
         ]

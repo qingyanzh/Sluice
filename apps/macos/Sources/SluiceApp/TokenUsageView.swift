@@ -164,7 +164,7 @@ struct TokenUsageSection: View {
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityLabel("\(TokenReport.title(bucket.start, scale: scale)) \(loaded ? TokenReport.tokens(total) : "—")")
-                .help(L("查看此期间的来源、模型和账号"))
+                .appHelp(L("查看此期间的来源、模型和账号"))
             }
         }
         // The same height before the logs are read and with no bars, so the page never jumps.
@@ -181,7 +181,7 @@ struct TokenUsageSection: View {
             Spacer(minLength: 0)
         }
         .font(DS.small)
-        .help(L("输入不含缓存，输出含推理"))
+        .appHelp(L("输入不含缓存，输出含推理"))
     }
 
     private func part(_ title: String, _ tokens: Int) -> some View {
@@ -197,7 +197,7 @@ struct TokenUsageSection: View {
             ForEach(lines.prefix(6)) { line in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(line.name).lineLimit(1).truncationMode(.middle).help(line.name)
+                        Text(line.name).lineLimit(1).truncationMode(.middle).appHelp(line.name)
                         Spacer(minLength: 6)
                         TokenAmount(text: TokenReport.tokens(line.counts.total)).fixedSize()
                     }.font(DS.small)

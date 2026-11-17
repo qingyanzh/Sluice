@@ -219,7 +219,7 @@ struct MitmPopover: View {
                     }.disabled(busy)
                 case .untrusted:
                     Button(L("信任证书…")) { NSWorkspace.shared.open(MitmCertificate.certificate) }
-                        .help(L("在“钥匙串访问”中打开证书，把“信任”里的 SSL 设为“始终信任”"))
+                        .appHelp(L("在“钥匙串访问”中打开证书，把“信任”里的 SSL 设为“始终信任”"))
                     Button(L("重新检查")) { reload() }.inlineLink()
                 case .trusted: EmptyView()
                 }
@@ -260,7 +260,7 @@ private struct FlowChips: View {
                 HStack(spacing: 4) {
                     Text(host).font(DS.code).lineLimit(1)
                     Button { remove(host) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                        .buttonStyle(.plain).foregroundStyle(DS.ink3).help(L("移除"))
+                        .buttonStyle(.plain).foregroundStyle(DS.ink3).appHelp(L("移除"))
                 }
                 .padding(.horizontal, 8).frame(height: 24)
                 .quietPanel(in: Capsule())
