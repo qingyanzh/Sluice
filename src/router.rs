@@ -1856,9 +1856,15 @@ impl Router {
     pub fn set_network_environment(&self, environment: crate::policy::NetworkEnvironment) {
         let mut network = self.network.write().unwrap();
         if *network != environment {
-            info!("outgoing network environment changed on {}", environment.interface);
-            // Exits and this machine's own address may both differ on another network.
-            if self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.guard.invalidate_all(); }
+            let changes = environment.changes(&network);
+            info!("outgoing network environment changed on {} ({})", environment.interface, changes.join(", "));
+            if self.network_initialized.load(std::sync::atomic::Ordering::Acquire) {
+                // On another network this machine's own address may differ, and guarded
+                // connections are checked again from scratch. The same network seen again
+                // (Wi-Fi roaming, IPv6 temporary addresses) keeps the checked exits and the
+                // open connections; only the own address is looked up again.
+                if environment.moved_from(&network) { self.guard.invalidate_all(); } else { self.guard.forget_real(); }
+            }
             *network = environment;
         }
         crate::dns::set_network(&network);

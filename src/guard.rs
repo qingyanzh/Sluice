@@ -695,7 +695,10 @@ impl Guard {
         let now_ms = crate::live::now_ms();
         let mut found = Vec::new();
         for flow in flows {
-            if flow.pid == own_pid || !leaves_for_internet(flow.remote.ip(), self.fake_range) || carried.contains(&(flow.udp, flow.local.port())) {
+            // A socket bound to the tunnel's address can only leave through Sluice: one this
+            // core does not carry was opened through a core before a restart and is dead.
+            if flow.pid == own_pid || !leaves_for_internet(flow.remote.ip(), self.fake_range)
+                || in_tunnel(flow.local.ip(), self.fake_range) || carried.contains(&(flow.udp, flow.local.port())) {
                 monitor.pending.remove(flow);
                 continue;
             }
@@ -1006,16 +1009,14 @@ impl Guard {
         let _held = lock.lock().await;
         if !force && self.allows(index, node) && !self.wants_refresh(index, node) { return; }
         let def = self.config.defs[index].clone();
-        let real = self.real_addresses(router).await;
-        let mut samples = Vec::with_capacity(SAMPLES);
-        for _ in 0..SAMPLES {
-            let sample = tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, node, &def.probe)).await
-                .map_err(|_| "probe timed out".to_string()).and_then(|r| r.map_err(|e| crate::diag::redact(&format!("{e:#}"))));
-            let stop = sample.is_err();
-            samples.push(sample);
-            // Two failures cannot become a pass; stop early.
-            if stop && samples.iter().filter(|s| s.is_err()).count() > SAMPLES - 2 { break; }
-        }
+        // The probes (each its own connection) and the look-up of this machine's own address
+        // run at once: a check takes about one probe, so a guarded request that waits for it
+        // (`WAIT`) is rarely refused after a restart or a network change.
+        let probe = || async {
+            tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, node, &def.probe)).await
+                .map_err(|_| "probe timed out".to_string()).and_then(|r| r.map_err(|e| crate::diag::redact(&format!("{e:#}"))))
+        };
+        let (real, samples) = tokio::join!(self.real_addresses(router), futures_util::future::join_all((0..SAMPLES).map(|_| probe())));
         let (state, ips, error) = judge(&def, &samples, &real);
         self.record(index, node, Exit { state, ips, error, checked: Instant::now(), checked_ms: crate::live::now_ms() });
     }
@@ -1220,11 +1221,17 @@ fn split_target(target: &str) -> (String, u16) {
 
 /// Whether a socket's peer is out on the internet: not this Mac, the local network, a
 /// multicast group, or Sluice's own fake addresses.
+/// Sluice's own range: the fake addresses and the tunnel's address (198.18.0.0/15 by default).
+fn in_tunnel(ip: IpAddr, fake: Option<ipnet::IpNet>) -> bool {
+    let ip = crate::process::canonical(ip);
+    fake.is_some_and(|net| net.contains(&ip)) || "198.18.0.0/15".parse::<ipnet::IpNet>().is_ok_and(|n| n.contains(&ip))
+}
+
 fn leaves_for_internet(ip: IpAddr, fake: Option<ipnet::IpNet>) -> bool {
     // `::127.0.0.1` and `::ffff:10.0.0.1` are IPv4: judged as such (a socket list read
     // elsewhere may not have done it).
     let ip = crate::process::canonical(ip);
-    if fake.is_some_and(|net| net.contains(&ip)) || "198.18.0.0/15".parse::<ipnet::IpNet>().is_ok_and(|n| n.contains(&ip)) { return false; }
+    if in_tunnel(ip, fake) { return false; }
     match ip {
         IpAddr::V4(v4) => !(v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_multicast() || v4.is_broadcast()
             || v4.is_unspecified() || v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64),
@@ -1677,6 +1684,7 @@ mod tests {
             flow(11, "192.168.1.5:50004", "192.168.1.1:80"),      // the local network
             flow(11, "127.0.0.1:50005", "127.0.0.1:6152"),        // to Sluice's proxy
             flow(10, "198.18.0.1:50006", "149.154.167.51:443"),   // carried through the tunnel
+            flow(10, "198.18.0.1:50008", "149.154.167.51:443"),   // through the tunnel of a core before a restart
             flow(99, "192.168.1.5:50007", "149.154.167.51:443"),  // Sluice itself
         ];
         let carried: std::collections::HashSet<(bool, u16)> = [(false, 50006)].into();
