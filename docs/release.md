@@ -1,5 +1,7 @@
 # 发布流程
 
+当前正式发布版本为 `1.0.1`，官网提供 Apple 芯片、Intel 和通用安装包，并通过三个 Sparkle 签名更新源分发。应用目前使用 ad-hoc 签名，尚未完成 Apple 公证，下载页应如实说明首次打开时的确认步骤。
+
 推送 `v*` tag 会触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)：
 
 1. 用 `scripts/build-dmg.sh`（`UNIVERSAL=1`）构建 arm64 + x86_64 通用版 Rust 内核与 Sluice.app，版本号取自 tag（`v1.2.3` → `CFBundleShortVersionString=1.2.3`），`CFBundleVersion` 取 UTC 时间戳（Sparkle 用它比较新旧）；
