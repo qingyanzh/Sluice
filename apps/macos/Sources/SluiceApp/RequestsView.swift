@@ -26,16 +26,23 @@ struct RequestsView: View {
     }
 }
 
-/// An outbound name as plain text in ink: no colour, no box.
+/// The one outbound label, the same on every page (rules, requests, the dashboard, details):
+/// a small dot in the route's colour (`Semantic.outbound`: DIRECT teal, REJECT red, proxies
+/// sapphire) and the short name in regular 13 pt ink. Never bold: the name is a value in the
+/// row, not its title. In a selected row both turn white.
 struct OutboundTag: View {
     let name: String
     @Environment(\.backgroundProminence) private var prominence
     var body: some View {
         let selected = prominence == .increased
-        Text(subscriptionShortLabel(name)).font(DS.small.weight(.medium))
-            .foregroundStyle(selected ? .white : DS.ink)
-            .lineLimit(1).truncationMode(.middle)
-            .help(subscriptionNodeLabel(name))
+        HStack(spacing: 6) {
+            Circle().fill(selected ? Color.white : Semantic.outbound(name).opacity(0.85))
+                .frame(width: 6, height: 6)
+            Text(subscriptionShortLabel(name)).font(DS.small)
+                .foregroundStyle(selected ? .white : DS.ink)
+                .lineLimit(1).truncationMode(.middle)
+        }
+        .help(subscriptionNodeLabel(name))
     }
 }
 

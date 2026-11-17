@@ -270,7 +270,7 @@ struct DashboardRequestsView: View {
             TableColumn("客户端", value: \.application) { ClientCell(process: $0.process) }.width(min: 92, ideal: 108)
             TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).help($0.displayURL) }.width(min: 150, ideal: 180)
             TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue).help($0.rule) }.width(min: 110, ideal: 160)
-            TableColumn("策略", value: \.outbound) { OutboundText(name: $0.outbound).help($0.policy) }.width(min: 64, ideal: 80)
+            TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).help($0.policy) }.width(min: 64, ideal: 80)
             TableColumn("协议", value: \.network) { ProtocolBadge(text: $0.protocolTag) }.width(min: 48, ideal: 52)
             TableColumn("上传", value: \.up) { FigureText(text: formatBytes(Double($0.up))) }.width(min: 50, ideal: 58)
             TableColumn("下载", value: \.down) { FigureText(text: formatBytes(Double($0.down))) }.width(min: 50, ideal: 58)
@@ -315,7 +315,7 @@ private struct DashboardTrafficView: View {
         VStack(spacing: 0) {
             PaneHeader(title: "流量统计", subtitle: "累计流量 · 自内核启动", compact: true)
             Table(core.stats?.policies ?? []) {
-                TableColumn("策略") { Text(subscriptionNodeLabel($0.name)) }
+                TableColumn("策略") { OutboundTag(name: $0.name) }
                 TableColumn("上传") { Text(formatBytes(Double($0.up))).monospacedDigit() }
                 TableColumn("下载") { Text(formatBytes(Double($0.down))).monospacedDigit() }
             }.font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds((core.stats?.policies ?? []).isEmpty ? .disabled : .enabled)

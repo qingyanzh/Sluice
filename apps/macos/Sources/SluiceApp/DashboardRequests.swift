@@ -169,17 +169,6 @@ struct RuleCell: View {
     }
 }
 
-/// An outbound in a table cell: a dot in its colour, then the short name.
-struct OutboundText: View {
-    let name: String
-    @Environment(\.backgroundProminence) private var prominence
-    var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(OnSelection.ink(DS.ink3, prominence)).frame(width: 5, height: 5)
-            Text(subscriptionShortLabel(name)).lineLimit(1).truncationMode(.middle).cellForeground(DS.ink)
-        }
-    }
-}
 
 /// The client column: the app's icon and name.
 struct ClientCell: View {
@@ -320,9 +309,11 @@ struct DashboardDetailPanel: View {
             RuleCell(type: row.ruleType, value: row.ruleValue).fixedSize()
             ForEach(chain.indices, id: \.self) { i in
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.ink3)
-                Text(chain[i]).foregroundStyle(i == chain.count - 1 ? (row.outbound == "REJECT" ? DS.fail : DS.ink) : DS.ink2)
-                    .fontWeight(i == chain.count - 1 ? .medium : .regular)
-                    .lineLimit(1).truncationMode(.middle)
+                if i == chain.count - 1 {
+                    OutboundTag(name: row.outbound)
+                } else {
+                    Text(chain[i]).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -394,7 +385,7 @@ struct DashboardDetailPanel: View {
             group("路由") {
                 field("规则") { RuleCell(type: row.ruleType, value: row.ruleValue) }
                 field("策略") { Text(subscriptionNodeLabel(row.policy.components(separatedBy: " → ").first ?? row.policy)) }
-                field("出站") { OutboundText(name: row.outbound) }
+                field("出站") { OutboundTag(name: row.outbound) }
                 if row.httpID != nil {
                     field("HTTP") { HStack(spacing: 6) { Text(exchange?.method ?? "…"); httpStatus; Text(exchange?.durationMs.map { "\($0) ms" } ?? "").foregroundStyle(DS.ink2) } }
                 }

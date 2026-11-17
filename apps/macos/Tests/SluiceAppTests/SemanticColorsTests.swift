@@ -16,8 +16,9 @@ final class SemanticColorsTests: XCTestCase {
         XCTAssertNil(RoutingLog("config reloaded (file changed): 3 proxies, 2 groups, 9 rules"))
         let text = full.attributed().string
         XCTAssertTrue(text.hasPrefix("HTTPS api.example.com:443"))
-        XCTAssertTrue(text.contains("● DOMAIN-SUFFIX example.com") && text.hasSuffix("Proxy › HK 01"))
-        XCTAssertFalse(RoutingLog("a.test:443 -> Proxy [FINAL] via JP")!.attributed().string.contains("●"), "neutral rules get no dot")
+        XCTAssertTrue(text.contains("● DOMAIN-SUFFIX example.com") && text.hasSuffix("Proxy › ● HK 01"))
+        XCTAssertFalse(RoutingLog("a.test:443 -> Proxy [FINAL] via JP")!.attributed().string.contains("● FINAL"), "neutral rules get no dot")
+        XCTAssertTrue(RoutingLog("a.test:443 -> Proxy [FINAL] via JP")!.attributed().string.hasSuffix("● JP"), "the outbound keeps its route dot")
     }
 
     func testEachKindKeepsItsColourRole() {

@@ -211,8 +211,11 @@ controls may fade, while enabled supporting text should remain legible.
   only in charts and state dots, and lists that are read line by line carry no colour.
   `tagWash` (a light wash of a tag's own colour, no outline) is the one tag surface where a
   tag needs one.
-  - Outbounds (`OutboundTag`) are the name in ink, no box and no colour; `OutboundText`
-    keeps DIRECT green and REJECT red where a single word must say the state.
+  - Outbounds use one label everywhere (`OutboundTag`): a 6 pt dot in the route's colour
+    (`Semantic.outbound`: DIRECT teal, REJECT red, proxies and groups sapphire) and the short
+    name in regular 13 pt ink (`DS.small`), never bold, so it weighs the same as the value
+    beside it. The name stays in ink; only the dot carries the colour.
+    The log's routing line (`RoutingLog.attributed`) ends the same way: `● name` in regular weight.
   - Rule types (`RuleTypeTag`) are a small monospaced grey label, no box and no colour, in
     rules, requests and the dashboard alike. `Semantic.ruleType` remains for charts.
   - Protocols (`ProtocolBadge`) are neutral; the word tells them apart.
