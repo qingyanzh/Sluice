@@ -477,11 +477,11 @@ enum HelperPrompt {
             action = L("更新")
         case .failed:
             title = L("代理辅助程序需要修复")
-            hint = L("辅助程序已安装，但现在无法响应，常见原因是更新 Sluice 后旧的辅助程序仍在运行；点「修复」重新安装，macOS 会请求一次管理员授权")
+            hint = L("辅助程序已安装，但现在无法响应，常见原因是更新 Sluice 后旧的辅助程序仍在运行，点「修复」重新安装，macOS 会请求一次管理员授权")
             action = L("修复")
         default:
             title = L("需要安装代理辅助程序")
-            hint = L("系统代理和增强模式通过辅助程序切换网络设置；安装时 macOS 会请求一次管理员授权，之后切换不再需要输入密码")
+            hint = L("系统代理和增强模式通过辅助程序切换网络设置，安装时 macOS 会请求一次管理员授权，之后切换不再需要输入密码")
             action = L("安装")
         }
         let failureDetail: String?

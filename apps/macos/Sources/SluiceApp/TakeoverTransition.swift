@@ -174,7 +174,7 @@ struct TakeoverSnapshot {
             if proxyTouched && (restoreProxy || !proxyReleased) {
                 await recover("恢复系统代理", { try await actions.proxy(restoreProxy) })
             }
-            throw APIError(message: originalError + (failures.isEmpty ? "" : "\n恢复未完成：" + failures.joined(separator: "；")))
+            throw APIError(message: originalError + (failures.isEmpty ? "" : "\n恢复未完成：" + failures.joined(separator: "，")))
         }
     }
 }

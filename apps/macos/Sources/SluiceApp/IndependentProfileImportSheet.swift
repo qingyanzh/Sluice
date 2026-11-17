@@ -22,14 +22,14 @@ struct IndependentProfileImportSheet: View {
         VStack(alignment: .leading, spacing: 18) {
             SheetHeader(icon: "doc.badge.plus", title: "导入配置", detail: nodesOnly ? L("从订阅节点创建一份新配置") : L("导入节点、策略组和规则，生成一份新配置，当前配置保持不变"))
             SheetField(label: "配置名称", prompt: "例如 工作、旅行", text: $name)
-            Text("导入的订阅默认使用相同名称；之后可在订阅页修改，原生配置保留已有订阅名称")
+            Text("导入的订阅默认使用相同名称，之后可在订阅页修改，原生配置保留已有订阅名称")
                 .font(DS.small).foregroundStyle(DS.ink2)
             HStack(alignment: .bottom) {
                 SheetField(label: "订阅或配置地址", prompt: "https://… 或 file://…", text: $source)
                 Button("选择文件…", action: chooseFile).glassButton()
             }
             Toggle("仅导入节点", isOn: $nodesOnly)
-                .help("导入节点订阅，沿用本机网络设置，使用新的默认出口；不导入来源的 DNS、策略组和规则")
+                .help("导入节点订阅，沿用本机网络设置，使用新的默认出口，不导入来源的 DNS、策略组和规则")
             VStack(alignment: .leading, spacing: 6) {
                 importPoint("link", "节点作为订阅导入，随来源自动更新")
                 if nodesOnly {
@@ -37,7 +37,7 @@ struct IndependentProfileImportSheet: View {
                     importPoint("gearshape", "沿用本机网络与 DNS 设置，来源的其他设置不导入")
                 } else {
                     importPoint("square.stack.3d.up", "策略组和规则复制为你自己的，可以随意编辑")
-                    importPoint("gearshape", "监听端口和增强模式沿用本机；DNS、Host、重写设置随配置导入")
+                    importPoint("gearshape", "监听端口和增强模式沿用本机，DNS、Host、重写设置随配置导入")
                 }
             }
             if let prepared {

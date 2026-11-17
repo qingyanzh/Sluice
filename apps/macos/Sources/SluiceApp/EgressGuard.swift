@@ -824,7 +824,7 @@ extension HelperClient {
             let title = EgressGuardSettings.Entry(name: suspect.guard).title
             core?.appendLog(level: "APP", message: "egress guard: \(suspect.path) reached \(suspect.guard) without being guarded; guarding it until confirmed")
             AppEvents.shared.post(.warning, title: L("\(suspect.displayName) 访问了 \(title)，已临时守护"),
-                                  hint: L("该程序不在守护列表中；确认后持续守护，或在出口守护页忽略"),
+                                  hint: L("该程序不在守护列表中，确认后持续守护，或在出口守护页忽略"),
                                   action: AppEventAction(title: "加入守护") { [weak self] in Task { _ = await self?.core?.confirmSuspect(suspect) } },
                                   key: "guard.suspect.\(suspect.key)")
         }

@@ -316,7 +316,7 @@ extension Core {
         case .decrypt(let host):
             Task {
                 if let error = await updateMitm({ $0.include(host); $0.enabled = true }) { lastActionError = L("没有加入解密列表：\(error)") }
-                else if MitmCertificate.state() != .trusted && !mitmSettings.customCA { lastActionError = L("已加入解密列表；还需要在面板的 MITM 设置里生成并信任证书，解密才会生效") }
+                else if MitmCertificate.state() != .trusted && !mitmSettings.customCA { lastActionError = L("已加入解密列表，还需要在面板的 MITM 设置里生成并信任证书，解密才会生效") }
             }
         case .addRule(let type, let value, let policy):
             Task {

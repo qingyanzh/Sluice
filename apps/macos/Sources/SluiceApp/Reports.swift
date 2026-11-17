@@ -66,7 +66,7 @@ final class ReportCenter: ObservableObject {
         if !autoSendCrashes {
             pendingCrashes = Array((found + pendingCrashes).prefix(5))
             events.post(.warning, title: L("Sluice 上次意外退出"),
-                        hint: L("发送崩溃报告可以帮助我们找到并修复问题；报告只包含崩溃时的调用栈、应用和 macOS 版本、Mac 型号，不包含你的节点、密码、配置或访问记录"),
+                        hint: L("发送崩溃报告可以帮助我们找到并修复问题，报告只包含崩溃时的调用栈、应用和 macOS 版本、Mac 型号，不包含你的节点、密码、配置或访问记录"),
                         action: .init(title: L("发送")) { [weak self] in
                 guard let self, !pendingCrashes.isEmpty else { return }
                 let reports = pendingCrashes
@@ -314,7 +314,7 @@ struct ReportsSettingsCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             FeatureCard(icon: "arrow.up.doc", title: "自动发送崩溃报告",
-                        detail: "Sluice 或内核崩溃后，下次启动时自动把崩溃报告发给开发者；关闭时每次都会先询问；报告不含节点、密码、配置和访问记录",
+                        detail: "Sluice 或内核崩溃后，下次启动时自动把崩溃报告发给开发者，关闭时每次都会先询问，报告不含节点、密码、配置和访问记录",
                         isOn: $reports.autoSendCrashes,
                         status: reports.autoSendCrashes ? "已开启" : "每次询问", statusOn: reports.autoSendCrashes)
             Divider().padding(.horizontal, DS.cardPadding)
@@ -328,7 +328,7 @@ struct ReportsSettingsCard: View {
             }
             switch reports.diagnostics {
             case .sent(let id):
-                Label("已发送，编号 \(id)；如需跟进，请在邮件中附上这个编号", systemImage: "checkmark.circle.fill")
+                Label("已发送，编号 \(id)，如需跟进，请在邮件中附上这个编号", systemImage: "checkmark.circle.fill")
                     .font(DS.small).foregroundStyle(DS.ok).textSelection(.enabled)
                     .padding(.horizontal, DS.cardPadding).padding(.bottom, 14)
             case .failed(let message):
@@ -367,7 +367,7 @@ struct SendDiagnosticsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             SheetHeader(icon: "paperplane", title: "发送诊断信息",
-                        detail: "会附上最近的日志、崩溃报告、已脱敏的配置与网络快照；节点密码、密钥、订阅地址和服务器地址都会被遮盖")
+                        detail: "会附上最近的日志、崩溃报告、已脱敏的配置与网络快照，节点密码、密钥、订阅地址和服务器地址都会被遮盖")
             VStack(alignment: .leading, spacing: 6) {
                 SheetLabel("遇到了什么问题？")
                 TextEditor(text: $text)
@@ -381,7 +381,7 @@ struct SendDiagnosticsSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 SheetField(label: "联系邮箱", prompt: "name@example.com", text: $contact)
                     .sheetInvalid(!contactValid).disabled(sending)
-                Text(contactValid ? "我们会通过这个邮箱回复你；留空则不回复" : "邮箱格式不正确").font(DS.small)
+                Text(contactValid ? "我们会通过这个邮箱回复你，留空则不回复" : "邮箱格式不正确").font(DS.small)
                     .foregroundStyle(contactValid ? DS.ink3 : DS.fail)
             }
             VStack(alignment: .leading, spacing: 6) {
@@ -401,7 +401,7 @@ struct SendDiagnosticsSheet: View {
                     }
                     .font(DS.small).disabled(sending)
                 }
-                Text("最多 5 个图片或文件；附件按原样发送，请先遮盖敏感信息；附件原始大小与最终报告各限 8 MB")
+                Text("最多 5 个图片或文件，附件按原样发送，请先遮盖敏感信息，附件原始大小与最终报告各限 8 MB")
                     .font(DS.small).foregroundStyle(DS.ink3)
             }
             SheetFooter(error: formError, primary: sending ? "正在发送…" : "发送", enabled: !sending && contactValid,

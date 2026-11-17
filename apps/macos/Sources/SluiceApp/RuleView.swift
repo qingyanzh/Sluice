@@ -51,7 +51,7 @@ struct RuleView: View {
                                 ProgressView("正在加载规则…").font(DS.small).frame(height: 180)
                             } else if rulesLoaded && rows.isEmpty {
                                 EmptyState(icon: "line.3.horizontal.decrease.circle", title: rules.isEmpty ? "没有规则" : "没有匹配的规则",
-                                           detail: rules.isEmpty ? "规则决定流量交给哪个策略组；在配置中添加第一条规则" : "试试其他关键词，或清除搜索查看全部规则",
+                                           detail: rules.isEmpty ? "规则决定流量交给哪个策略组，在配置中添加第一条规则" : "试试其他关键词，或清除搜索查看全部规则",
                                            action: rules.isEmpty ? ("在配置中添加", { draft.editorMode = "规则"; pane = .profile }) : ("清除搜索", { filter = "" }))
                                     .frame(height: 180)
                             }
@@ -193,7 +193,7 @@ struct RuleView: View {
                     .transition(.opacity)
                 }
             if offline {
-                Text("离线预览会跳过 GEOSITE、GEOIP、规则集和需要 DNS 解析的规则；实际路由以启动后的内核结果为准")
+                Text("离线预览会跳过 GEOSITE、GEOIP、规则集和需要 DNS 解析的规则，实际路由以启动后的内核结果为准")
                     .font(DS.caption).foregroundStyle(DS.warn).fixedSize(horizontal: false, vertical: true)
             }
             if let error, result == nil { ErrorText(raw: error) }

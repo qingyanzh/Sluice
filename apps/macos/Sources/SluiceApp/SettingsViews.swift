@@ -326,7 +326,7 @@ struct LanguageCard: View {
                             titleVisibility: .visible) {
             Button("立即重新打开") { pending?.apply() }
             Button("取消", role: .cancel) { pending = nil }
-        } message: { Text("代理会短暂断开；重新打开后，按「打开应用时开启代理」的设置恢复") }
+        } message: { Text("代理会短暂断开，重新打开后，按「打开应用时开启代理」的设置恢复") }
     }
 }
 
@@ -337,7 +337,7 @@ struct DesktopCardsSettingsCard: View {
             row(.guardStatus, icon: "lock.shield", detail: "在桌面显示守护状态、各服务的出口和最近一次拦截")
             Divider().padding(.leading, 64)
             row(.accounts, icon: "person.crop.rectangle.stack", detail: "在桌面显示 ChatGPT 与 Claude 的当前账号和额度，可以直接切换")
-            Text("卡片在桌面图标之上、所有窗口之下，回到桌面即可看到；拖动卡片空白处移动位置，右键可改大小或隐藏")
+            Text("卡片在桌面图标之上、所有窗口之下，回到桌面即可看到，拖动卡片空白处移动位置，右键可改大小或隐藏")
                 .font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20).padding(.bottom, 16)
         }.tint(DS.accent)

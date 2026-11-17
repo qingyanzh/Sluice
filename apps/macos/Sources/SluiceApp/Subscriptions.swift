@@ -115,7 +115,7 @@ struct SubscriptionsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.gap) {
                     if !sources.isEmpty {
-                        GuideStrip(icon: "info.circle", text: "订阅只提供节点，并按设定间隔自动更新；要决定流量使用哪些节点，请在「策略」页编写策略组",
+                        GuideStrip(icon: "info.circle", text: "订阅只提供节点，并按设定间隔自动更新，要决定流量使用哪些节点，请在「策略」页编写策略组",
                                    action: ("前往策略", { core.requestedPane = .policy }))
                     }
                     if let error { ErrorText(raw: error).transition(.opacity) }
@@ -266,7 +266,7 @@ private struct SubscriptionCard: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(error.headline).font(DS.smallStrong)
                         Text([error.hint.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "。.")) }, status?.nodeCount ?? 0 > 0 ? L("当前继续使用上次下载的节点") : nil]
-                            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: L("；")))
+                            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: L("，")))
                             .font(DS.small).foregroundStyle(DS.ink2)
                     }
                     Spacer()

@@ -23,7 +23,7 @@ enum AppNames {
     /// Why a client is named as it is, for its tooltip; nil when its path says it.
     static func explanation(_ process: String?) -> String? {
         if process == systemClient {
-            return L("以其他用户身份运行的进程，多为系统服务（如推送、iCloud）；只开系统代理时内核以当前用户运行，macOS 不让它看到这些进程；开启增强模式后可以识别")
+            return L("以其他用户身份运行的进程，多为系统服务（如推送、iCloud），只开系统代理时内核以当前用户运行，macOS 不让它看到这些进程，开启增强模式后可以识别")
         }
         if device(process) != nil { return L("局域网中的其他设备经 Sluice 上网") }
         return nil

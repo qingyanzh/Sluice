@@ -80,7 +80,7 @@
 "↓" = "↓";
 "↓ 下载" = "↓ Download";
 "「%@」已更新：%@" = "\"%@\" updated: %@";
-"「%@」没有删除，配置没有改动；如果有规则直接使用它，请先在配置中修改这些规则" = "\"%@\" was not deleted and the config is unchanged. If rules use it directly, change those rules in the config first.";
+"「%@」没有删除，配置没有改动，如果有规则直接使用它，请先在配置中修改这些规则" = "\"%@\" was not deleted and the config is unchanged. If rules use it directly, change those rules in the config first.";
 "上传" = "Upload";
 "上传 + 下载" = "Upload + Download";
 "上次 " = "Last";
@@ -131,7 +131,7 @@
 "保存规则" = "Save Rule";
 "修复辅助程序" = "Repair Helper";
 "修改了监听端口或增强模式，请关闭并重新开启系统代理" = "Listen ports or enhanced mode changed; turn the system proxy off and on again";
-"修改会同步到文本草稿；完成后点击下方的保存按钮" = "Changes sync to the text draft; click Save below when done";
+"修改会同步到文本草稿，完成后点击下方的保存按钮" = "Changes sync to the text draft; click Save below when done";
 "修改名称…" = "Rename…";
 "修改后会立即重新下载订阅" = "The subscription is downloaded again right after saving";
 "修改地址、过滤条件和更新间隔" = "Edit the address, filter and update interval";
@@ -206,7 +206,7 @@
 "删除" = "Delete";
 "删除…" = "Delete…";
 "删除「%@」？" = "Delete \"%@\"?";
-"删除会同步到文本草稿；完成后点击下方的保存按钮" = "Deletions sync to the text draft; click Save below when done";
+"删除会同步到文本草稿，完成后点击下方的保存按钮" = "Deletions sync to the text draft; click Save below when done";
 "删除节点" = "Delete Node";
 "删除节点「%@」？" = "Delete node \"%@\"?";
 "删除订阅" = "Delete Subscription";
@@ -329,8 +329,8 @@
 "容差需要填写非负整数毫秒" = "Tolerance must be a non-negative whole number of milliseconds";
 "容差（毫秒）" = "Tolerance (ms)";
 "导入配置文件或地址，创建一份新的本地配置" = "Import a configuration file or URL to create a new local profile";
-"文件夹中的 .conf 配置会自动加入列表；其他格式请使用「导入配置」；切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启" = "Files with a .conf extension appear automatically; use Import Profile for other formats. Switching restores that profile's node selections and restarts the core if listener or enhanced-mode settings change";
-"导入的订阅默认使用相同名称；之后可在订阅页修改，原生配置保留已有订阅名称" = "Imported subscriptions use the same name by default; rename them on the Subscriptions page. Native profiles keep their subscription names";
+"文件夹中的 .conf 配置会自动加入列表，其他格式请使用「导入配置」，切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启" = "Files with a .conf extension appear automatically; use Import Profile for other formats. Switching restores that profile's node selections and restarts the core if listener or enhanced-mode settings change";
+"导入的订阅默认使用相同名称，之后可在订阅页修改，原生配置保留已有订阅名称" = "Imported subscriptions use the same name by default; rename them on the Subscriptions page. Native profiles keep their subscription names";
 "导入节点、策略组和规则，生成一份新配置，当前配置保持不变" = "Imports nodes, groups and rules into a new profile; the current profile stays unchanged";
 "导入配置" = "Import Profile";
 "导入配置…" = "Import Profile…";
@@ -380,7 +380,7 @@
 "引用与执行链" = "References and Chain";
 "引用了不存在的节点或策略组" = "Refers to a node or group that does not exist";
 "当前使用" = "In Use";
-"当前内核不支持策略统计，仅显示应用运行期间采集的总体流量；历史只保存在内存中" = "This core does not report per-policy stats; only overall traffic collected while the app runs is shown, kept in memory";
+"当前内核不支持策略统计，仅显示应用运行期间采集的总体流量，历史只保存在内存中" = "This core does not report per-policy stats; only overall traffic collected while the app runs is shown, kept in memory";
 "当前所有流量都会直连，添加订阅可以批量导入，也可以粘贴单个节点链接" = "All traffic goes direct for now. Add a subscription to import nodes in bulk, or paste a single node link";
 "当前版本：%@" = "Current version: %@";
 "当前节点" = "Current Node";
@@ -555,7 +555,7 @@
 "检查" = "Check";
 "检查中…" = "Checking…";
 "检查更新…" = "Check for Updates…";
-"检查网络是否可用；如订阅需要代理才能访问，可先开启系统代理再更新" = "Check the network; if the subscription needs a proxy to reach, turn on the system proxy first and update again";
+"检查网络是否可用，如订阅需要代理才能访问，可先开启系统代理再更新" = "Check the network; if the subscription needs a proxy to reach, turn on the system proxy first and update again";
 "检查网络连接，或确认域名拼写正确" = "Check the network connection, or check the domain spelling";
 "检查网络连接，或稍后再试" = "Check the network connection, or try again later";
 "检查通过后保存，并让运行中的内核重新加载 (⌘S)" = "Check, save, and let the running core reload (⌘S)";
@@ -594,7 +594,7 @@
 "每 %@" = "Every %@";
 "每 %lld 天" = "Every %lld days";
 "每 %lld 小时" = "Every %lld hours";
-"每 5 秒自动重试；已有数据保留至下次刷新成功" = "Retries every 5 seconds; existing data stays until the next refresh succeeds";
+"每 5 秒自动重试，已有数据保留至下次刷新成功" = "Retries every 5 seconds; existing data stays until the next refresh succeeds";
 "每个策略的累计上传与下载流量" = "Total upload and download per policy";
 "每秒自动刷新" = "Refreshes every second";
 "没有修改可还原" = "Nothing to restore";
@@ -659,7 +659,7 @@
 "清除日志" = "Clear Log";
 "清除筛选" = "Clear Filters";
 "清除筛选查看全部连接" = "Clear filters to see all connections";
-"点击测试节点；启动代理后可切换选择" = "Click to test the node; switch after the proxy starts";
+"点击测试节点，启动代理后可切换选择" = "Click to test the node; switch after the proxy starts";
 "用于切换策略、读取流量和测试规则" = "Switches policies, reads traffic and tests rules";
 "由运行中的内核判定" = "Decided by the running core";
 "界面检查" = "UI Inspection";
@@ -679,10 +679,10 @@
 "直连" = "Direct";
 "磁盘上的配置已更新" = "Config updated on disk";
 "离线匹配" = "Offline Match";
-"离线预览会跳过 GEOSITE、GEOIP、规则集和需要 DNS 解析的规则；实际路由以启动后的内核结果为准" = "Offline preview skips GEOSITE, GEOIP, rule sets and rules that need DNS; actual routing follows the running core";
+"离线预览会跳过 GEOSITE、GEOIP、规则集和需要 DNS 解析的规则，实际路由以启动后的内核结果为准" = "Offline preview skips GEOSITE, GEOIP, rule sets and rules that need DNS; actual routing follows the running core";
 "移除" = "Remove";
 "移除 %@ 个节点" = "%@ nodes removed";
-"稍后再试；已下载的节点仍可继续使用" = "Try again later; downloaded nodes keep working";
+"稍后再试，已下载的节点仍可继续使用" = "Try again later; downloaded nodes keep working";
 "稍等几分钟后再更新" = "Wait a few minutes before updating";
 "稳定版" = "Stable";
 "端口 %@ 已被 %@(%@) 占用" = "Port %@ is used by %@ (%@)";
@@ -744,7 +744,7 @@
 "节点" = "Nodes";
 "节点作为订阅导入，随来源自动更新" = "Nodes import as a subscription and update with the source";
 "节点来源、流量与到期" = "Node sources, traffic and expiry";
-"节点来自订阅或手动添加，加入策略组后才会承载流量；无需启动代理也能测速" = "Nodes come from subscriptions or are added by hand; they carry traffic once in a group. Latency tests work without starting the proxy";
+"节点来自订阅或手动添加，加入策略组后才会承载流量，无需启动代理也能测速" = "Nodes come from subscriptions or are added by hand; they carry traffic once in a group. Latency tests work without starting the proxy";
 "节点过滤" = "Node Filter";
 "节点过滤不是有效的正则表达式" = "The node filter is not a valid regular expression";
 "节点过滤（正则，可选）" = "Node filter (regex, optional)";
@@ -761,7 +761,7 @@
 "规则 (%@)" = "Rules (%@)";
 "规则判定" = "Rule-Based";
 "规则引用 %@" = "Used by %@ rules";
-"规则把流量交给策略组，策略组决定使用哪个节点；未命中规则的流量走默认出口" = "Rules hand traffic to groups and groups pick the node; traffic matching no rule uses the default outbound";
+"规则把流量交给策略组，策略组决定使用哪个节点，未命中规则的流量走默认出口" = "Rules hand traffic to groups and groups pick the node; traffic matching no rule uses the default outbound";
 "规则插入在 FINAL 之前，只处理匹配的请求" = "Rules are inserted before FINAL and handle only matching requests";
 "规则测试失败\n%@" = "Rule test failed.\n%@";
 "规则类型" = "Rule Type";
@@ -773,9 +773,9 @@
 "订阅「%@」已更新" = "Subscription \"%@\" updated";
 "订阅信息" = "Subscription Info";
 "订阅内容为空，或节点过滤条件过严" = "The subscription is empty, or the node filter is too strict";
-"订阅及其节点引用会从草稿中移除；没有剩余成员的策略组会拒绝连接" = "The subscription and its node references are removed from the draft; groups left without members reject connections";
+"订阅及其节点引用会从草稿中移除，没有剩余成员的策略组会拒绝连接" = "The subscription and its node references are removed from the draft; groups left without members reject connections";
 "订阅只导入节点，以及流量和到期信息" = "Subscriptions import only nodes, plus traffic and expiry";
-"订阅只提供节点，并按设定间隔自动更新；要决定流量使用哪些节点，请在「策略」页编写策略组" = "Subscriptions only supply nodes and update on their interval; to decide which nodes carry traffic, write groups on the Policy page";
+"订阅只提供节点，并按设定间隔自动更新，要决定流量使用哪些节点，请在「策略」页编写策略组" = "Subscriptions only supply nodes and update on their interval; to decide which nodes carry traffic, write groups on the Policy page";
 "订阅名称" = "Subscription Name";
 "订阅名称不能包含 |、逗号、等号、双引号或换行" = "Subscription names cannot contain |, commas, equals signs, double quotes or line breaks";
 "订阅地址" = "Subscription URL";
@@ -821,7 +821,7 @@
 "请填写 HTTP/HTTPS、file:// 地址，或选择本地配置文件" = "Enter an HTTP/HTTPS or file:// URL, or choose a local profile file";
 "请填写域名，如 example.com" = "Enter a domain, e.g. example.com";
 "请填写有效名称，不能包含逗号或等号" = "Enter a valid name without commas or equals signs";
-"请填写有效名称；@ 前缀保留给订阅策略" = "Enter a valid name; the @ prefix is reserved for subscription groups";
+"请填写有效名称，@ 前缀保留给订阅策略" = "Enter a valid name; the @ prefix is reserved for subscription groups";
 "请填写有效的值和策略，字段不能包含换行或多余的逗号" = "Enter a valid value and policy; fields cannot contain line breaks or extra commas";
 "请填写有效的规则值" = "Enter a valid rule value";
 "请填写有效的订阅名称，不能包含 |、逗号、等号或换行" = "Enter a valid subscription name without |, commas, equals signs or line breaks";
@@ -846,11 +846,11 @@
 "软件更新" = "Software Update";
 "软件更新正在进行，请查看更新窗口" = "A software update is in progress; see the update window";
 "载入磁盘版本" = "Load Disk Version";
-"辅助程序不可用：%@；请从已安装的 Sluice.app 运行，并在设置中修复辅助程序" = "Helper unavailable: %@. Run the installed Sluice.app and repair the helper in Settings";
+"辅助程序不可用：%@，请从已安装的 Sluice.app 运行，并在设置中修复辅助程序" = "Helper unavailable: %@. Run the installed Sluice.app and repair the helper in Settings";
 "辅助程序安装文件签名无效，请重新安装 Sluice" = "The helper installer signature is invalid; reinstall Sluice";
 "辅助程序已注册，但无法连接或启动\n%@" = "The helper is registered but cannot be reached or started.\n%@";
 "辅助程序已获授权，可切换系统代理和增强模式，无需重复输入密码" = "The helper is authorised; switch system proxy and enhanced mode without entering a password again";
-"辅助程序已重新注册，但仍无法启动；请在设置中修复辅助程序\n%@" = "The helper was registered again but still cannot start. Repair the helper in Settings.\n%@";
+"辅助程序已重新注册，但仍无法启动，请在设置中修复辅助程序\n%@" = "The helper was registered again but still cannot start. Repair the helper in Settings.\n%@";
 "辅助程序未以管理员权限运行，请重新安装辅助程序" = "The helper is not running with administrator rights; reinstall the helper";
 "辅助程序注册后仍不可用，请重试或重新安装 Sluice.app" = "The helper is still unavailable after registering; try again or reinstall Sluice.app";
 "过滤规则不是有效的正则表达式" = "The filter is not a valid regular expression";
@@ -868,7 +868,7 @@
 "进程与客户端" = "Processes and Clients";
 "进程名称" = "Process Name";
 "连接参数可在配置页编辑，切换节点请前往策略页" = "Edit connection settings on the Config page; switch nodes on the Policy page";
-"连接建立后会显示在这里；UDP 不在此列表中" = "Connections appear here once established; UDP is not listed";
+"连接建立后会显示在这里，UDP 不在此列表中" = "Connections appear here once established; UDP is not listed";
 "经过 Sluice 的连接和 UDP 会话会显示在这里" = "Connections and UDP flows routed through Sluice appear here";
 "连接耗时" = "Connect Time";
 "连接超时" = "Connection timed out";
@@ -891,7 +891,7 @@
 "配置保存在本地 profiles 文件夹中，文件扩展名 .conf 会自动添加" = "Profiles are stored in the local profiles folder; the .conf extension is added for you";
 "配置名称" = "Profile Name";
 "配置已保存" = "Config saved";
-"配置已保存，但应用失败；请重试载入配置\n%@" = "The config was saved, but applying it failed. Try loading the config again.\n%@";
+"配置已保存，但应用失败，请重试载入配置\n%@" = "The config was saved, but applying it failed. Try loading the config again.\n%@";
 "配置已更新，请重新展开后查看" = "The config was updated; expand again to view it";
 "配置已被其他操作修改，请重试" = "The config was changed by another action; try again";
 "配置文件将从本地永久删除" = "The profile file will be permanently deleted";
@@ -920,12 +920,12 @@
 "香港 01" = "HK 01";
 "默认出口" = "Default Outbound";
 "默认出口 · 规则引用 2 · 组引用 1" = "Default outbound · used by 2 rules · used by 1 group";
-"；当前继续使用上次下载的节点" = "; downloaded nodes stay in use";
+"，当前继续使用上次下载的节点" = "; downloaded nodes stay in use";
 "语言" = "Language";
 "界面语言，切换后重新打开 Sluice" = "Interface language; Sluice reopens to apply it";
 "切换语言需要重新打开 Sluice" = "Changing the language reopens Sluice";
 "立即重新打开" = "Reopen Now";
-"代理会短暂断开；重新打开后，按「打开应用时开启代理」的设置恢复" = "The proxy disconnects briefly; after reopening it resumes as set in Turn On Proxy at Launch";
+"代理会短暂断开，重新打开后，按「打开应用时开启代理」的设置恢复" = "The proxy disconnects briefly; after reopening it resumes as set in Turn On Proxy at Launch";
 "只读预览" = "Read-only preview";
 "展开" = "Expand";
 "折叠" = "Collapse";
@@ -1037,7 +1037,7 @@
 
 "已选 %lld 项" = "%lld Selected";
 
-"已选 %lld 项；仅修改勾选的字段，其他内容保持原样" = "%lld selected. Only checked fields will be changed";
+"已选 %lld 项，仅修改勾选的字段，其他内容保持原样" = "%lld selected. Only checked fields will be changed";
 
 "修改策略" = "Change Policy";
 
@@ -1065,7 +1065,7 @@
 
 "选择已失效，请重新选择" = "The selection is no longer valid. Please select the rows again";
 
-"请填写有效字段；字段不能包含换行，测试间隔必须为非负整数" = "Enter valid fields without line breaks and a nonnegative test interval";
+"请填写有效字段，字段不能包含换行，测试间隔必须为非负整数" = "Enter valid fields without line breaks and a nonnegative test interval";
 
 "所选策略组仍被规则或其他策略组引用，请先修改引用" = "Selected groups are still referenced by rules or other groups. Update those references first";
 
@@ -1095,7 +1095,7 @@
 
 "允许 IPv6 解析与出站连接，随当前配置保存" = "Allow IPv6 DNS and outbound connections; saved with this profile";
 
-"按顺序连接：入口 → 中转 → 出口；拖动成员可调整顺序，仅代理 TCP" = "Connect in order: entry → intermediate → exit. Drag to reorder. TCP only";
+"按顺序连接：入口 → 中转 → 出口，拖动成员可调整顺序，仅代理 TCP" = "Connect in order: entry → intermediate → exit. Drag to reorder. TCP only";
 
 "本机网络" = "Local network";
 
@@ -1129,7 +1129,7 @@
 
 "在 Dock 中显示 Sluice，方便打开主窗口" = "Show Sluice in the Dock to open the main window";
 
-"至少保留一个入口；关闭最后一个时会自动显示另一个" = "Keep at least one entry point; hiding the last one automatically shows the other";
+"至少保留一个入口，关闭最后一个时会自动显示另一个" = "Keep at least one entry point; hiding the last one automatically shows the other";
 
 "启用 IPv6" = "Enable IPv6";
 
@@ -1237,50 +1237,50 @@
 "%lld 跳" = "%lld hops";
 
 /* Startup and operation troubleshooting */
-"监听端口和增强模式沿用本机；DNS、Host、重写设置随配置导入" = "Keep local listener ports and enhanced mode; import DNS, Host and rewrite settings from the profile";
+"监听端口和增强模式沿用本机，DNS、Host、重写设置随配置导入" = "Keep local listener ports and enhanced mode; import DNS, Host and rewrite settings from the profile";
 "远程资源更新失败，已使用缓存" = "Remote resources could not be updated; using cached content";
 "订阅更新失败" = "Subscription update failed";
 "订阅已无法使用" = "A subscription can no longer be used";
-"以下订阅已过期或流量用尽，代理可能无法正常工作\n在「订阅」页续费、购买流量或更换订阅，然后点「全部更新」；具体订阅见下方详情" = "The subscriptions below have expired or used up their traffic, so the proxy may not work.\nRenew, buy traffic or swap the subscription under Subscriptions, then tap Update All. See the details below.";
-"当前先使用已下载的订阅或规则，内容可能不是最新\n确认网络可以上网；如该地址需要代理，先启动已有配置，再到「订阅」中重试更新；具体下载失败原因见下方详情" = "Previously downloaded subscriptions or rules are being used and may be out of date.\nCheck your internet connection. If this address requires a proxy, start a working profile first, then retry the subscription update. See the details below for the download error.";
+"以下订阅已过期或流量用尽，代理可能无法正常工作\n在「订阅」页续费、购买流量或更换订阅，然后点「全部更新」，具体订阅见下方详情" = "The subscriptions below have expired or used up their traffic, so the proxy may not work.\nRenew, buy traffic or swap the subscription under Subscriptions, then tap Update All. See the details below.";
+"当前先使用已下载的订阅或规则，内容可能不是最新\n确认网络可以上网，如该地址需要代理，先启动已有配置，再到「订阅」中重试更新，具体下载失败原因见下方详情" = "Previously downloaded subscriptions or rules are being used and may be out of date.\nCheck your internet connection. If this address requires a proxy, start a working profile first, then retry the subscription update. See the details below for the download error.";
 "网络尚未就绪，增强模式无法启动" = "The network is not ready for enhanced mode";
-"检查 Wi-Fi、网线或热点是否已连接，并用浏览器确认可以上网\n切换网络或唤醒后，等待网络恢复再开启增强模式；仍失败时，到系统网络设置检查是否已获取 IP 地址和路由" = "Check your Wi-Fi, Ethernet or hotspot connection and confirm you can browse the web.\nAfter waking or switching networks, wait for the connection to recover before enabling enhanced mode. If it still fails, check that the network has an IP address and a route in System Settings.";
+"检查 Wi-Fi、网线或热点是否已连接，并用浏览器确认可以上网\n切换网络或唤醒后，等待网络恢复再开启增强模式，仍失败时，到系统网络设置检查是否已获取 IP 地址和路由" = "Check your Wi-Fi, Ethernet or hotspot connection and confirm you can browse the web.\nAfter waking or switching networks, wait for the connection to recover before enabling enhanced mode. If it still fails, check that the network has an IP address and a route in System Settings.";
 "增强模式与其他代理的虚拟网卡冲突" = "Enhanced mode conflicts with another proxy tunnel";
 "关闭其他代理或 VPN 软件的增强模式，等待其虚拟网卡释放后重试\n如需同时运行多个代理，请让其他代理保持普通模式，只由一个程序开启增强模式" = "Disable enhanced mode in other proxy or VPN apps, wait for its virtual interface to close, then try again.\nIf you run multiple proxies, keep the others in normal mode and enable enhanced mode in only one app.";
 "找不到当前配置文件" = "The current configuration file could not be found";
 "在「配置」中重新选择或导入配置，确认文件没有被移动或删除，再启动" = "Select or import a configuration again in Configuration. Check that the file has not been moved or deleted, then start again.";
 "无法启动 Sluice 内核" = "The Sluice core could not be started";
-"重新安装完整的 Sluice.app，并从「应用程序」文件夹打开\n若系统阻止运行，请在系统设置的「隐私与安全性」中查看提示；仍失败时导出诊断信息" = "Reinstall the complete Sluice.app and open it from Applications.\nIf macOS blocks it, check Privacy & Security in System Settings. If it still fails, export diagnostics.";
+"重新安装完整的 Sluice.app，并从「应用程序」文件夹打开\n若系统阻止运行，请在系统设置的「隐私与安全性」中查看提示，仍失败时导出诊断信息" = "Reinstall the complete Sluice.app and open it from Applications.\nIf macOS blocks it, check Privacy & Security in System Settings. If it still fails, export diagnostics.";
 "配置缺少必要的监听设置" = "Required listener settings are missing";
-"在「配置 · 文本」的 [General] 中设置 api-listen，并设置 http-listen 或 socks5-listen；保存并重新启动" = "Set api-listen and either http-listen or socks5-listen in the [General] section under Configuration · Text, save, then restart.";
+"在「配置 · 文本」的 [General] 中设置 api-listen，并设置 http-listen 或 socks5-listen，保存并重新启动" = "Set api-listen and either http-listen or socks5-listen in the [General] section under Configuration · Text, save, then restart.";
 "内核未能及时就绪" = "The core did not become ready in time";
-"在「日志」中查看启动期间的第一条下载、DNS 或监听错误\n确认网络可用；订阅或规则下载超时时，使用已有可用配置启动，再更新远程资源" = "Check Logs for the first download, DNS or listener error during startup.\nConfirm your internet connection works. If subscription or rule downloads time out, start a working profile first, then update remote resources.";
+"在「日志」中查看启动期间的第一条下载、DNS 或监听错误\n确认网络可用，订阅或规则下载超时时，使用已有可用配置启动，再更新远程资源" = "Check Logs for the first download, DNS or listener error during startup.\nConfirm your internet connection works. If subscription or rule downloads time out, start a working profile first, then update remote resources.";
 "内核未能正常停止" = "The core did not stop normally";
-"稍等片刻后重试；若仍无法停止，先关闭系统代理，再退出并重新打开 Sluice\n如网络仍异常，检查系统代理和 DNS 是否恢复，并导出诊断信息" = "Wait a moment and try again. If it still cannot stop, disable the system proxy, then quit and reopen Sluice.\nIf the network still fails, check that system proxy and DNS settings were restored, and export diagnostics.";
+"稍等片刻后重试，若仍无法停止，先关闭系统代理，再退出并重新打开 Sluice\n如网络仍异常，检查系统代理和 DNS 是否恢复，并导出诊断信息" = "Wait a moment and try again. If it still cannot stop, disable the system proxy, then quit and reopen Sluice.\nIf the network still fails, check that system proxy and DNS settings were restored, and export diagnostics.";
 "订阅或规则下载超时" = "A subscription or rule download timed out";
-"确认当前网络能够访问下载地址，必要时更换网络\n如该地址需要代理，先启动已有可用配置，再更新订阅或规则；已有缓存时可继续使用缓存" = "Check that the download address is reachable on your network, or try another network.\nIf the address requires a proxy, start a working profile first, then update subscriptions or rules. Cached content can still be used when available.";
+"确认当前网络能够访问下载地址，必要时更换网络\n如该地址需要代理，先启动已有可用配置，再更新订阅或规则，已有缓存时可继续使用缓存" = "Check that the download address is reachable on your network, or try another network.\nIf the address requires a proxy, start a working profile first, then update subscriptions or rules. Cached content can still be used when available.";
 "查看错误详情中的端口和程序名称，退出占用该端口的程序，或在「配置 · 常规」中更换对应的监听端口，然后重启内核" = "Check the port and process name in the error details. Quit the process using that port, or change the corresponding listener port under Configuration · General, then restart the core.";
-"确认 Wi-Fi、网线或热点已联网，并检查地址拼写\n在系统网络设置中检查 DNS；切换网络后等待连接恢复再试，避免 DNS 指向已退出的代理" = "Check that your Wi-Fi, Ethernet or hotspot has internet access and that the address is spelled correctly.\nCheck DNS in system network settings. After switching networks, wait for connectivity to recover and ensure DNS does not point to a proxy that has stopped.";
+"确认 Wi-Fi、网线或热点已联网，并检查地址拼写\n在系统网络设置中检查 DNS，切换网络后等待连接恢复再试，避免 DNS 指向已退出的代理" = "Check that your Wi-Fi, Ethernet or hotspot has internet access and that the address is spelled correctly.\nCheck DNS in system network settings. After switching networks, wait for connectivity to recover and ensure DNS does not point to a proxy that has stopped.";
 "代理辅助程序尚不可用" = "The proxy helper is not available yet";
 "从「应用程序」文件夹运行 Sluice，在设置的「代理辅助程序」中查看状态并修复，按系统提示完成授权\n若提示等待批准，前往系统设置的「通用 → 登录项与扩展」允许 Sluice 后重试" = "Run Sluice from Applications. Check and repair the Proxy Helper in Settings, and complete any authorization prompts.\nIf approval is pending, allow Sluice under General → Login Items & Extensions in System Settings, then try again.";
 "排查与解决" = "Troubleshooting and solutions";
 "错误详情" = "Error details";
 "知道了" = "OK";
-"在「配置 · 文本」中检查该行及其引用的节点、策略组；保存并校验通过后重试" = "Check this line and its node or policy group references under Configuration · Text. Save and validate the configuration, then try again.";
-"在「日志」中查看本次操作的错误；按提示检查配置或网络后重试；仍无法解决时，可在设置中导出诊断信息" = "Check the error for this operation in Logs, correct the configuration or network issue, then try again. If it persists, export diagnostics in Settings.";
-"请查看下方错误详情，并在「日志」中查看本次操作的第一条错误；仍无法解决时，可在设置中导出诊断信息" = "Check the error details below and the first error for this operation in Logs. If it persists, export diagnostics in Settings.";
+"在「配置 · 文本」中检查该行及其引用的节点、策略组，保存并校验通过后重试" = "Check this line and its node or policy group references under Configuration · Text. Save and validate the configuration, then try again.";
+"在「日志」中查看本次操作的错误，按提示检查配置或网络后重试，仍无法解决时，可在设置中导出诊断信息" = "Check the error for this operation in Logs, correct the configuration or network issue, then try again. If it persists, export diagnostics in Settings.";
+"请查看下方错误详情，并在「日志」中查看本次操作的第一条错误，仍无法解决时，可在设置中导出诊断信息" = "Check the error details below and the first error for this operation in Logs. If it persists, export diagnostics in Settings.";
 "请查看日志中的具体错误，或在设置中导出诊断信息" = "Check the specific error in Logs, or export diagnostics in Settings.";
 
 /* Account & license */
 "账户与授权" = "Account & License";
 "此构建未启用授权验证" = "This build doesn't check licenses";
 "登录 Sluice 账户" = "Sign in to Sluice";
-"注册即可免费试用 14 天；每台登录的 Mac 占用一个授权名额" = "Sign up for a free 14-day trial; each signed-in Mac takes one license seat";
+"注册即可免费试用 14 天，每台登录的 Mac 占用一个授权名额" = "Sign up for a free 14-day trial; each signed-in Mac takes one license seat";
 "注册账户" = "Sign Up";
 "登录…" = "Sign In…";
 "反激活这台 Mac？" = "Deactivate this Mac?";
 "反激活" = "Deactivate";
-"这台 Mac 会退出账户并释放一个授权名额，之后可以在另一台 Mac 上登录；系统代理和增强模式会关闭" = "This Mac signs out and frees a license seat you can use on another Mac. System proxy and enhanced mode turn off.";
+"这台 Mac 会退出账户并释放一个授权名额，之后可以在另一台 Mac 上登录，系统代理和增强模式会关闭" = "This Mac signs out and frees a license seat you can use on another Mac. System proxy and enhanced mode turn off.";
 "立即同步授权" = "Sync license now";
 "续费…" = "Renew…";
 "管理账户" = "Manage Account";
@@ -1297,7 +1297,7 @@
 "有效期至 %@" = "Valid until %@";
 "上次同步：%@" = "Last synced: %@";
 "尚未同步" = "Not synced yet";
-"使用注册时获得的账户密钥登录；这台 Mac 会占用一个授权名额" = "Sign in with the account key you got at sign-up. This Mac takes one license seat.";
+"使用注册时获得的账户密钥登录，这台 Mac 会占用一个授权名额" = "Sign in with the account key you got at sign-up. This Mac takes one license seat.";
 "邮箱" = "Email";
 "账户密钥" = "Account key";
 "找回密钥" = "Recover Key";
@@ -1310,9 +1310,9 @@
 "登录已过期，请重新登录" = "Your session expired; sign in again";
 "无法连接授权服务器，请检查网络" = "Can't reach the license server; check your network";
 "授权已到期" = "Your license has expired";
-"续费后即可继续使用代理功能；订阅、规则和配置都会保留" = "Renew to keep using the proxy. Your subscriptions, rules and configurations are kept.";
+"续费后即可继续使用代理功能，订阅、规则和配置都会保留" = "Renew to keep using the proxy. Your subscriptions, rules and configurations are kept.";
 "需要同步授权" = "License sync needed";
-"这台 Mac 已超过 7 天未连接授权服务器；请检查网络后点击重试" = "This Mac hasn't reached the license server for over 7 days. Check your network and retry.";
+"这台 Mac 已超过 7 天未连接授权服务器，请检查网络后点击重试" = "This Mac hasn't reached the license server for over 7 days. Check your network and retry.";
 "立即重试" = "Retry Now";
 "登录以开始使用" = "Sign in to get started";
 "注册 Sluice 账户即可免费试用 14 天，无需付款信息" = "Create a Sluice account for a free 14-day trial. No payment details needed.";
@@ -1353,7 +1353,7 @@
 "代理辅助程序需要修复" = "The Proxy Helper Needs Repair";
 "修复" = "Repair";
 "需要安装代理辅助程序" = "Install the Proxy Helper";
-"系统代理和增强模式通过辅助程序切换网络设置；安装时 macOS 会请求一次管理员授权，之后切换不再需要输入密码" = "The system proxy and enhanced mode change network settings through a helper. macOS asks for an administrator once when it's installed; switching never asks again.";
+"系统代理和增强模式通过辅助程序切换网络设置，安装时 macOS 会请求一次管理员授权，之后切换不再需要输入密码" = "The system proxy and enhanced mode change network settings through a helper. macOS asks for an administrator once when it's installed; switching never asks again.";
 "安装" = "Install";
 "辅助程序未能安装" = "The Helper Couldn't Be Installed";
 "请检查网络后重试，或在「设置 › 代理辅助程序」中手动修复" = "Check your network and retry, or repair it manually under Settings › Proxy Helper.";
@@ -1376,7 +1376,7 @@
 "暂不提示这个版本" = "Don't remind me about this version";
 "更新到 Sluice %@…" = "Update to Sluice %@…";
 "Sluice 上次意外退出" = "Sluice quit unexpectedly last time";
-"发送崩溃报告可以帮助我们找到并修复问题；报告只包含崩溃时的调用栈、应用和 macOS 版本、Mac 型号，不包含你的节点、密码、配置或访问记录" = "Sending the crash report helps us find and fix the problem. It holds only the call stack at the crash, the app and macOS versions and the Mac model — not your nodes, passwords, configuration or browsing.";
+"发送崩溃报告可以帮助我们找到并修复问题，报告只包含崩溃时的调用栈、应用和 macOS 版本、Mac 型号，不包含你的节点、密码、配置或访问记录" = "Sending the crash report helps us find and fix the problem. It holds only the call stack at the crash, the app and macOS versions and the Mac model — not your nodes, passwords, configuration or browsing.";
 "发送" = "Send";
 "不发送" = "Don't Send";
 "以后自动发送，不再询问" = "Send automatically from now on";
@@ -1388,27 +1388,27 @@
 "诊断包和附件打包后须在 8 MB 以内，请移除部分附件再试" = "The complete report must be 8 MB or less. Remove some attachments and try again.";
 "无法打包反馈附件，请重试" = "Couldn't bundle the feedback attachments. Try again.";
 "无法读取文件：%@" = "Couldn't read file: %@";
-"最多 5 个图片或文件；附件按原样发送，请先遮盖敏感信息；附件原始大小与最终报告各限 8 MB" = "Add up to 5 images or files. Attachments are sent as provided. Redact sensitive information first. The original attachments and the final report each have an 8 MB limit.";
+"最多 5 个图片或文件，附件按原样发送，请先遮盖敏感信息，附件原始大小与最终报告各限 8 MB" = "Add up to 5 images or files. Attachments are sent as provided. Redact sensitive information first. The original attachments and the final report each have an 8 MB limit.";
 "用户提交的诊断信息" = "Diagnostics sent by the user";
 "发送失败，请稍后再试" = "Couldn't send; try again later";
 "自动发送崩溃报告" = "Send crash reports automatically";
-"Sluice 或内核崩溃后，下次启动时自动把崩溃报告发给开发者；关闭时每次都会先询问；报告不含节点、密码、配置和访问记录" = "After Sluice or its core crashes, send the report to the developers at the next launch; when off, Sluice asks each time. Reports never include nodes, passwords, configuration or browsing.";
+"Sluice 或内核崩溃后，下次启动时自动把崩溃报告发给开发者，关闭时每次都会先询问，报告不含节点、密码、配置和访问记录" = "After Sluice or its core crashes, send the report to the developers at the next launch; when off, Sluice asks each time. Reports never include nodes, passwords, configuration or browsing.";
 "已开启" = "On";
 "每次询问" = "Ask each time";
 "发送诊断信息给开发者" = "Send diagnostics to the developers";
 "遇到问题时，把已脱敏的日志和配置摘要连同你的描述一起发送，方便我们排查" = "When something goes wrong, send redacted logs and a configuration summary with your description so we can look into it.";
 "正在发送…" = "Sending…";
 "描述问题并发送…" = "Describe the problem and send…";
-"已发送，编号 %@；如需跟进，请在邮件中附上这个编号" = "Sent as %@. Include this ID if you write to us about it.";
+"已发送，编号 %@，如需跟进，请在邮件中附上这个编号" = "Sent as %@. Include this ID if you write to us about it.";
 "发送失败：%@" = "Couldn't send: %@";
 "发送诊断信息" = "Send Diagnostics";
-"会附上最近的日志、崩溃报告、已脱敏的配置与网络快照；节点密码、密钥、订阅地址和服务器地址都会被遮盖" = "Recent logs, crash reports, the redacted configuration and a network snapshot are attached. Node passwords, keys, subscription URLs and server addresses are masked.";
+"会附上最近的日志、崩溃报告、已脱敏的配置与网络快照，节点密码、密钥、订阅地址和服务器地址都会被遮盖" = "Recent logs, crash reports, the redacted configuration and a network snapshot are attached. Node passwords, keys, subscription URLs and server addresses are masked.";
 "遇到了什么问题？" = "What went wrong?";
 "例如：什么时候开始、做了什么操作、哪些网站或应用受影响" = "For example: when it started, what you did, and which sites or apps are affected";
 "新版本可用" = "A New Version Is Available";
 "安装时 Sluice 会自动重新打开，代理只会短暂断开" = "Sluice reopens by itself after installing; the proxy pauses only briefly";
 "联系邮箱" = "Contact Email";
-"我们会通过这个邮箱回复你；留空则不回复" = "We'll reply to this address; leave it empty for no reply";
+"我们会通过这个邮箱回复你，留空则不回复" = "We'll reply to this address; leave it empty for no reply";
 "邮箱格式不正确" = "That email address doesn't look right";
 "测速" = "Test";
 "测速中…" = "Testing…";
@@ -1424,7 +1424,7 @@
 "已用完" = "Used up";
 "服务商未提供流量信息" = "No usage data from the provider";
 "当前继续使用上次下载的节点" = "the nodes from the last download are still in use";
-"；" = "; ";
+"，" = "; ";
 "。" = ".";
 "未运行" = "Not running";
 "需要更新" = "Update Needed";
@@ -1448,10 +1448,10 @@
 "主要额度" = "Primary quota";
 "从文件安装…" = "Install from File…";
 "保存当前账号" = "Save Current Account";
-"保存的账号可在此切换；请先退出 Codex 再切换，完成后重新打开；对话文件会保留，能否跨账号续接需由 Codex 验证" = "Switch between saved accounts here. Quit Codex first, then reopen it after switching. Conversation files are preserved; continuing across accounts depends on Codex.";
+"保存的账号可在此切换，请先退出 Codex 再切换，完成后重新打开，对话文件会保留，能否跨账号续接需由 Codex 验证" = "Switch between saved accounts here. Quit Codex first, then reopen it after switching. Conversation files are preserved; continuing across accounts depends on Codex.";
 "修改备注…" = "Edit Label…";
 "修改账号备注" = "Edit Account Label";
-"先保存 Codex 当前账号，或在浏览器中登录其他账号；添加账号不会替换桌面应用的当前登录" = "Save the current Codex account, or sign in to another account in your browser. Adding an account preserves the current desktop sign-in.";
+"先保存 Codex 当前账号，或在浏览器中登录其他账号，添加账号不会替换桌面应用的当前登录" = "Save the current Codex account, or sign in to another account in your browser. Adding an account preserves the current desktop sign-in.";
 "其他额度" = "Additional quota";
 "切换 Codex 账号？" = "Switch Codex Account?";
 "切换登录信息后重新打开 Codex" = "Reopen Codex after switching sign-in credentials";
@@ -1460,7 +1460,7 @@
 "剩余 %.0f%%" = "%.0f%% remaining";
 "卸载 ChatGPT账号管理" = "Uninstall ChatGPT Accounts";
 "卸载…" = "Uninstall…";
-"卸载后删除扩展程序；默认保留已保存账号，重新安装后可继续使用" = "Uninstalling removes the extension executable. Saved accounts are kept by default for reuse after reinstalling.";
+"卸载后删除扩展程序，默认保留已保存账号，重新安装后可继续使用" = "Uninstalling removes the extension executable. Saved accounts are kept by default for reuse after reinstalling.";
 "卸载扩展" = "Uninstall Extension";
 "取消操作" = "Cancel Operation";
 "另一个账号操作正在进行，请稍后重试" = "Another account operation is in progress. Try again later.";
@@ -1469,7 +1469,7 @@
 "启用扩展" = "Enable Extension";
 "安装扩展失败，原扩展保持不变" = "Installation failed. The existing extension is preserved.";
 "已保存账号" = "Saved Accounts";
-"已移除 Sluice 保存的账号；Codex 当前登录和对话保持不变" = "The account saved by Sluice was removed. The current Codex sign-in and conversations are preserved.";
+"已移除 Sluice 保存的账号，Codex 当前登录和对话保持不变" = "The account saved by Sluice was removed. The current Codex sign-in and conversations are preserved.";
 "当前仅支持 ChatGPT 账号的文件凭据，请先在 Codex 中登录" = "Only file-based ChatGPT credentials are supported. Sign in to Codex first.";
 "所选文件不是有效的 macOS 扩展程序" = "The selected file is not a valid macOS extension executable.";
 "打开 ChatGPT" = "Open ChatGPT";
@@ -1511,12 +1511,12 @@
 "未找到 Codex 桌面应用，请先安装 Codex" = "The Codex desktop app was not found. Install Codex first.";
 "本地安装" = "Local installation";
 "本地登录" = "Local sign-in";
-"权限：读取与替换 Codex 登录文件、保存账号到钥匙串、连接官方登录和用量服务；对话内容不上传至 Sluice" = "Permissions: read and replace the Codex sign-in file, save accounts in Keychain, and connect to official sign-in and usage services. Conversations are not uploaded to Sluice.";
+"权限：读取与替换 Codex 登录文件、保存账号到钥匙串、连接官方登录和用量服务，对话内容不上传至 Sluice" = "Permissions: read and replace the Codex sign-in file, save accounts in Keychain, and connect to official sign-in and usage services. Conversations are not uploaded to Sluice.";
 "检查扩展更新" = "Check Extension Updates";
 "正在处理，登录时请在浏览器中完成授权…" = "Working. Complete authorization in your browser when signing in…";
 "用量尚未获取" = "Usage has not been retrieved";
 "用量更新于：" = "Usage updated: ";
-"登录信息已切换，请重新打开 Codex 验证；原对话文件未改动" = "Sign-in credentials were switched. Reopen Codex to verify. Existing conversation files were preserved.";
+"登录信息已切换，请重新打开 Codex 验证，原对话文件未改动" = "Sign-in credentials were switched. Reopen Codex to verify. Existing conversation files were preserved.";
 "登录其他账号…" = "Sign In to Another Account…";
 "登录未完成，请重试" = "Sign-in did not complete. Try again.";
 "目标账号不属于 Codex 配置指定的工作区，已取消切换" = "The account does not belong to the workspace required by Codex. Switching was cancelled.";
@@ -1524,17 +1524,17 @@
 "移除账号" = "Remove Account";
 "移除账号…" = "Remove Account…";
 "管理已有 Codex 桌面应用的账号、用量与登录切换" = "Manage accounts, usage, and sign-in switching for your existing Codex desktop app.";
-"请先保存工作并退出 Codex 及其命令行会话；切换会先保存当前账号凭据，再替换登录信息；原对话文件保持不变，但跨账号续接和云端历史可能受限" = "Save your work and quit Codex and its CLI sessions first. Switching saves the current credentials before replacing sign-in information. Conversation files are preserved, but cross-account continuation and cloud history may be restricted.";
+"请先保存工作并退出 Codex 及其命令行会话，切换会先保存当前账号凭据，再替换登录信息，原对话文件保持不变，但跨账号续接和云端历史可能受限" = "Save your work and quit Codex and its CLI sessions first. Switching saves the current credentials before replacing sign-in information. Conversation files are preserved, but cross-account continuation and cloud history may be restricted.";
 "请先在 Codex 桌面应用中登录，再保存当前账号" = "Sign in to the Codex desktop app before saving the current account.";
 "请先退出 Codex 桌面应用和正在运行的 Codex CLI，再切换账号" = "Quit the Codex desktop app and all running Codex CLI sessions before switching accounts.";
 "请先退出 Codex，再刷新状态" = "Quit Codex, then refresh the status.";
-"请在 Codex 配置中设置 cli_auth_credentials_store = \"file\"；此版本不切换系统钥匙串或临时凭据" = "Set cli_auth_credentials_store = \"file\" in the Codex configuration. This version does not switch OS Keychain or ephemeral credentials.";
+"请在 Codex 配置中设置 cli_auth_credentials_store = \"file\"，此版本不切换系统钥匙串或临时凭据" = "Set cli_auth_credentials_store = \"file\" in the Codex configuration. This version does not switch OS Keychain or ephemeral credentials.";
 "请输入账号备注" = "Enter an account label.";
 "账号凭据与记录不一致，已取消切换" = "The credentials do not match the account record. Switching was cancelled.";
 "账号列表损坏，已停止操作以保护现有凭据" = "The account list is damaged. The operation was stopped to protect existing credentials.";
 "账号备注" = "Account label";
 "账号已保存，当前桌面登录保持不变" = "The account was saved. The current desktop sign-in is preserved.";
-"账号授权已过期，请重新登录；当前桌面登录信息保持不变" = "Authorization expired. Sign in again. The current desktop sign-in is preserved.";
+"账号授权已过期，请重新登录，当前桌面登录信息保持不变" = "Authorization expired. Sign in again. The current desktop sign-in is preserved.";
 "账号操作失败，请检查文件权限、钥匙串授权或重新安装扩展" = "The account operation failed. Check file permissions and Keychain authorization, or reinstall the extension.";
 "账号路径包含符号链接，已停止操作以保护原文件" = "The account path contains a symbolic link. The operation was stopped to protect the original file.";
 "还没有保存账号" = "No Saved Accounts";
@@ -1883,7 +1883,7 @@
 
 "网络设置尚未恢复" = "Network settings have not been restored";
 
-"请在系统设置的当前网络服务中检查代理和 DNS，恢复为接管前的设置；仍无法联网时，在日志中查看恢复失败的具体原因" = "Check proxy and DNS settings for your current network service in System Settings and restore the settings used before takeover. If the connection still fails, check the log for the recovery error.";
+"请在系统设置的当前网络服务中检查代理和 DNS，恢复为接管前的设置，仍无法联网时，在日志中查看恢复失败的具体原因" = "Check proxy and DNS settings for your current network service in System Settings and restore the settings used before takeover. If the connection still fails, check the log for the recovery error.";
 
 "增强模式内核已启动" = "Enhanced mode core started";
 
@@ -1901,7 +1901,7 @@
 
 /* Egress guard */
 "出口守护" = "Egress Guard";
-"受守护的应用和域名只经过出口 IP 已核实的节点；出口不匹配、轮换或无法检测时一律拦截，不会以真实 IP 连接" = "Guarded apps and domains only go through nodes whose exit IP is verified; a wrong, rotating or unchecked exit is blocked, so they never connect from your real IP";
+"受守护的应用和域名只经过出口 IP 已核实的节点，出口不匹配、轮换或无法检测时一律拦截，不会以真实 IP 连接" = "Guarded apps and domains only go through nodes whose exit IP is verified; a wrong, rotating or unchecked exit is blocked, so they never connect from your real IP";
 "立即检测" = "Check Now";
 "检测中…" = "Checking…";
 "重新检测每个节点的出口" = "Check every node's exit again";
@@ -1912,7 +1912,7 @@
 "由系统隧道提供" = "Provided by the system tunnel";
 "未开启" = "Off";
 "解除" = "Turn Off";
-"Sluice 未运行，本机应用现在都无法联网；解除后恢复直接联网" = "Sluice is not running, so apps on this Mac are offline; turning this off lets them connect directly";
+"Sluice 未运行，本机应用现在都无法联网，解除后恢复直接联网" = "Sluice is not running, so apps on this Mac are offline; turning this off lets them connect directly";
 "本机 IP" = "This Mac's IP";
 "未检测" = "Not checked";
 "隐藏" = "Hide";
@@ -1924,7 +1924,7 @@
 "添加守护" = "Add Guard";
 "自定义…" = "Custom…";
 "还没有受守护的服务" = "Nothing is guarded yet";
-"选择一个服务，指定它必须使用的策略组和出口 IP；之后它的请求只走出口已验证的节点" = "Pick a service and set the group and exit IP it must use. Its requests then only go through nodes with that exit";
+"选择一个服务，指定它必须使用的策略组和出口 IP，之后它的请求只走出口已验证的节点" = "Pick a service and set the group and exit IP it must use. Its requests then only go through nodes with that exit";
 "策略 %@" = "Policy %@";
 "允许的出口" = "Allowed exits";
 "覆盖" = "Covers";
@@ -1946,17 +1946,17 @@
 "添加出口守护：%@" = "Add Egress Guard: %@";
 "编辑出口守护：%@" = "Edit Egress Guard: %@";
 "字母、数字和短横线" = "Letters, digits and hyphens";
-"只能使用这个策略组里的节点；组里不能含有 DIRECT" = "Only nodes of this group are used; it must not contain DIRECT";
+"只能使用这个策略组里的节点，组里不能含有 DIRECT" = "Only nodes of this group are used; it must not contain DIRECT";
 "用当前出口填入" = "Use Current Exit";
-"IP 或网段，多个用逗号分隔；出口不在其中的节点不会被使用" = "IPs or ranges, separated by commas. Nodes whose exit is not in them are never used";
+"IP 或网段，多个用逗号分隔，出口不在其中的节点不会被使用" = "IPs or ranges, separated by commas. Nodes whose exit is not in them are never used";
 "添加应用…" = "Add App…";
 "这些应用的全部连接都受守护，包括它们的辅助进程" = "Every connection of these apps is guarded, their helper processes included";
-"每行一个，含其全部子域名；浏览器访问这些域名也受守护" = "One per line, subdomains included; browsers visiting them are guarded too";
+"每行一个，含其全部子域名，浏览器访问这些域名也受守护" = "One per line, subdomains included; browsers visiting them are guarded too";
 "高级" = "Advanced";
 "检测地址" = "Probe URL";
-"返回访问者 IP 的 https 地址；用服务自己的接入点最准确，留空使用 ipify" = "An https URL that answers with the visitor's IP; the service's own edge is most accurate, empty uses ipify";
+"返回访问者 IP 的 https 地址，用服务自己的接入点最准确，留空使用 ipify" = "An https URL that answers with the visitor's IP; the service's own edge is most accurate, empty uses ipify";
 "允许 UDP（QUIC、语音通话）" = "Allow UDP (QUIC, voice calls)";
-"默认拦截 UDP，应用会改用 TCP；只在节点的 UDP 出口与 TCP 相同时开启" = "UDP is blocked by default and apps fall back to TCP. Only allow it when the node's UDP exit equals its TCP exit";
+"默认拦截 UDP，应用会改用 TCP，只在节点的 UDP 出口与 TCP 相同时开启" = "UDP is blocked by default and apps fall back to TCP. Only allow it when the node's UDP exit equals its TCP exit";
 "名称只能包含字母、数字、短横线和下划线" = "The name may only contain letters, digits, hyphens and underscores";
 "已有同名的出口守护" = "An egress guard with this name exists";
 "请选择策略" = "Choose a policy";
@@ -1972,7 +1972,7 @@
 "严格模式需要增强模式：只开系统代理时，不遵循代理设置的应用不经过 Sluice" = "Strict mode needs enhanced mode: with only the system proxy, apps that ignore it bypass Sluice";
 "断网保护未开启" = "The kill switch is off";
 "退出后保留断网保护？" = "Keep the kill switch after quitting?";
-"保留时，在再次打开 Sluice 之前，本机应用都无法联网，受守护的应用不会以真实 IP 连接；解除后，所有应用恢复直接联网" = "If kept, apps on this Mac stay offline until Sluice opens again, so guarded apps never connect from your real IP. If turned off, every app connects directly.";
+"保留时，在再次打开 Sluice 之前，本机应用都无法联网，受守护的应用不会以真实 IP 连接，解除后，所有应用恢复直接联网" = "If kept, apps on this Mac stay offline until Sluice opens again, so guarded apps never connect from your real IP. If turned off, every app connects directly.";
 "解除并退出" = "Turn Off and Quit";
 "保留并退出" = "Keep and Quit";
 "立即检测出口" = "Check Exits Now";
@@ -1995,9 +1995,9 @@
 "选择其他应用…" = "Choose Another App…";
 "从运行中的应用添加" = "Add a Running App";
 "同时保护邮件与 Safari 加载的网页内容" = "Also protect web content loaded by Mail and Safari";
-"邮件里的跟踪像素、远程图片和链接，以及 Safari 浏览的网页，都走同一出口；收发信不受影响；出口异常时它们也会被拦截" = "Tracking pixels, remote images and links in mail, and pages browsed in Safari, use the same exit; sending and receiving mail is not affected. They are blocked too when the exit is wrong";
+"邮件里的跟踪像素、远程图片和链接，以及 Safari 浏览的网页，都走同一出口，收发信不受影响，出口异常时它们也会被拦截" = "Tracking pixels, remote images and links in mail, and pages browsed in Safari, use the same exit; sending and receiving mail is not affected. They are blocked too when the exit is wrong";
 "应用端口" = "App ports";
-"仅验证应用发往这些端口的连接，如 80, 443；留空表示全部端口；域名不受此限" = "Only guard the app's connections to these ports, e.g. 80, 443; empty means every port. Domains are not limited";
+"仅验证应用发往这些端口的连接，如 80, 443，留空表示全部端口，域名不受此限" = "Only guard the app's connections to these ports, e.g. 80, 443; empty means every port. Domains are not limited";
 "全部端口" = "All ports";
 "端口必须是 1–65535 的数字" = "Ports must be numbers from 1 to 65535";
 "端口只限定应用，请先添加应用" = "Ports only limit apps; add an app first";
@@ -2006,8 +2006,8 @@
 "此应用 %@" = "This App %@";
 "没有找到这个进程所属的应用" = "No app found for this process";
 "没有加入出口守护：%@" = "Not added to the egress guard: %@";
-"看门狗只放行出口 IP 已核实的节点；出口不匹配、轮换或无法检测时拦截，不会以真实 IP 连接；默认不改变流量路径" = "The watchdog only lets traffic through nodes with a verified exit IP; a wrong, rotating or unchecked exit is blocked, so it never connects from your real IP. By default it does not change where traffic goes";
-"Sluice 不运行、或应用绕开 Sluice 时也不放行；需要增强模式" = "Blocked even when Sluice is not running or an app bypasses it; needs enhanced mode";
+"看门狗只放行出口 IP 已核实的节点，出口不匹配、轮换或无法检测时拦截，不会以真实 IP 连接，默认不改变流量路径" = "The watchdog only lets traffic through nodes with a verified exit IP; a wrong, rotating or unchecked exit is blocked, so it never connects from your real IP. By default it does not change where traffic goes";
+"Sluice 不运行、或应用绕开 Sluice 时也不放行，需要增强模式" = "Blocked even when Sluice is not running or an app bypasses it; needs enhanced mode";
 "Sluice 停止或崩溃时，本机应用不能直接联网" = "When Sluice stops or crashes, apps on this Mac cannot connect directly";
 "拦截应用内加密 DNS" = "Block In-App Encrypted DNS";
 "浏览器的安全 DNS 和 853 端口改用系统 DNS，否则受守护的域名可能认不出来" = "Browsers' secure DNS and port 853 fall back to the system DNS; otherwise guarded names may go unrecognised";
@@ -2027,7 +2027,7 @@
 "所选策略当前节点的出口" = "The exit of the chosen policy's current node";
 "指定出口需要选择策略" = "Taking over routing needs a policy";
 "只放行出口 IP 已核实的节点，不让对方拿到真实 IP" = "Only nodes with a verified exit IP carry guarded traffic, so services never see your real IP";
-"选择一个服务或应用，填写它必须使用的出口 IP；之后它只经过出口已验证的节点，不符就拦截" = "Pick a service or app and enter the exit IPs it must use. It then only goes through nodes with those exits and is blocked otherwise";
+"选择一个服务或应用，填写它必须使用的出口 IP，之后它只经过出口已验证的节点，不符就拦截" = "Pick a service or app and enter the exit IPs it must use. It then only goes through nodes with those exits and is blocked otherwise";
 "服务" = "Services";
 "正在运行的应用" = "Running Apps";
 "指定出口 · %@" = "Takes over routing · %@";
@@ -2045,7 +2045,7 @@
 "编辑出口守护" = "Edit Egress Guard";
 "字母、数字、短横线和下划线" = "Letters, digits, hyphens and underscores";
 "允许的出口 IP" = "Allowed Exit IPs";
-"只有出口在这里的节点能承载它的流量；可以填写多个 IP 或网段" = "Only nodes whose exit is listed here carry its traffic. Add as many IPs or ranges as needed";
+"只有出口在这里的节点能承载它的流量，可以填写多个 IP 或网段" = "Only nodes whose exit is listed here carry its traffic. Add as many IPs or ranges as needed";
 "IP 或网段，如 203.0.113.7" = "IP or range, e.g. 203.0.113.7";
 "规则当前使用的出口" = "Exit the Rules Use Now";
 "从节点获取" = "Get from a Node";
@@ -2054,15 +2054,15 @@
 "已在列表中" = "Already in the list";
 "不是有效的 IP 或网段" = "Not a valid IP or range";
 "路由方式" = "Where Traffic Goes";
-"按你的规则和出站模式分流；看门狗只检查规则选中的节点，出口不匹配就拦截，从不改道" = "Follows your rules and outbound mode; the watchdog only checks the node they chose and blocks it when the exit is wrong, never rerouting";
-"固定走一个策略组，不看规则；当前节点出口不匹配时，自动改用组里出口已验证的节点" = "Always uses one group, ignoring the rules; when the current node's exit is wrong, another node of the group with a verified exit is used";
+"按你的规则和出站模式分流，看门狗只检查规则选中的节点，出口不匹配就拦截，从不改道" = "Follows your rules and outbound mode; the watchdog only checks the node they chose and blocks it when the exit is wrong, never rerouting";
+"固定走一个策略组，不看规则，当前节点出口不匹配时，自动改用组里出口已验证的节点" = "Always uses one group, ignoring the rules; when the current node's exit is wrong, another node of the group with a verified exit is used";
 "请选择" = "Choose";
 "组里不能含有 DIRECT" = "The group must not contain DIRECT";
 "保护对象" = "What Is Guarded";
 "应用的全部连接（含辅助进程）和这些域名（含子域名）都受守护" = "Every connection of these apps (helpers included) and these domains (subdomains included) is guarded";
 "添加正在运行的应用" = "Add a Running App";
 "添加域名，如 openai.com" = "Add a domain, e.g. openai.com";
-"邮件里的跟踪像素、远程图片和链接，以及 Safari 浏览的网页，都走同样的出口；收发信不受影响" = "Tracking pixels, remote images and links in mail, and pages browsed in Safari, use the same exits; sending and receiving mail is not affected";
+"邮件里的跟踪像素、远程图片和链接，以及 Safari 浏览的网页，都走同样的出口，收发信不受影响" = "Tracking pixels, remote images and links in mail, and pages browsed in Safari, use the same exits; sending and receiving mail is not affected";
 "Safari 与邮件的网页内容" = "Safari and Mail web content";
 "未安装的应用" = "App not installed";
 "请添加至少一个允许的出口 IP" = "Add at least one allowed exit IP";
@@ -2081,7 +2081,7 @@
 "选择要守护的服务，指定它必须使用的出口 IP" = "Choose a service to guard and the exit IPs it must use";
 "%lld 个服务" = "%lld services";
 "保护选项" = "Protection";
-"Sluice 不运行或应用绕开它时也不放行；需要增强模式" = "Blocked even when Sluice is not running or an app bypasses it; needs enhanced mode";
+"Sluice 不运行或应用绕开它时也不放行，需要增强模式" = "Blocked even when Sluice is not running or an app bypasses it; needs enhanced mode";
 "浏览器的安全 DNS 改用系统 DNS，受守护的域名才认得出" = "Browsers' secure DNS falls back to the system DNS, so guarded names stay recognisable";
 "受守护域名的查询由 Sluice 回答，不发给上游" = "Sluice answers lookups for guarded names; nothing goes upstream";
 "邮件中的跟踪像素、图片与链接" = "Pixels, images and links in mail";
@@ -2104,7 +2104,7 @@
 "遵循规则" = "Follow the Rules";
 "仅验证：路径由你的规则和出站模式决定，看门狗只检查选中的节点，出口不匹配就拦截，从不改道" = "Watch only: your rules and outbound mode choose the path; the watchdog only checks the chosen node, blocking it when the exit is wrong and never rerouting";
 "固定出口节点" = "Fixed Exit Nodes";
-"指定出口：不看规则，只用下面列出的节点；按顺序使用第一个出口已验证的节点" = "Takes over routing: ignores the rules and uses only the nodes below, the first with a verified exit in order";
+"指定出口：不看规则，只用下面列出的节点，按顺序使用第一个出口已验证的节点" = "Takes over routing: ignores the rules and uses only the nodes below, the first with a verified exit in order";
 "策略组 · %lld 个选项，当前 %@" = "Policy group · %lld options, now %@";
 "策略组 · %lld 个选项" = "Policy group · %lld options";
 "单个节点" = "Single node";
@@ -2115,7 +2115,7 @@
 "加入单个节点" = "Add a Single Node";
 "用它们的出口填写" = "Fill In Their Exits";
 "实测这些节点的出口，加入允许的出口 IP" = "Measure these nodes' exits and add them to the allowed exit IPs";
-"加入策略组时，跟随组内成员和当前选中的节点；组里不能含有 DIRECT" = "A group follows its members and current choice; it must not contain DIRECT";
+"加入策略组时，跟随组内成员和当前选中的节点，组里不能含有 DIRECT" = "A group follows its members and current choice; it must not contain DIRECT";
 "本机未安装：" = "Not installed here:";
 "也匹配未安装的版本：" = "Also matches editions not installed:";
 "固定出口节点需要至少加入一个策略组或节点" = "Fixed exit nodes need at least one policy group or node";
@@ -2125,9 +2125,9 @@
 "经 %@" = "via %@";
 "出口 " = "exit ";
 "断网保护没有开启：%@ 正在运行" = "Kill switch not on: %@ is running";
-"断网保护会拦下其他代理软件自己的流量，同时运行会让它不断重试、占满网络；退出 %@ 后重新开启增强模式即可" = "The kill switch blocks other proxy apps' own traffic; running both makes them retry endlessly and can flood the network. Quit %@ and turn enhanced mode on again";
+"断网保护会拦下其他代理软件自己的流量，同时运行会让它不断重试、占满网络，退出 %@ 后重新开启增强模式即可" = "The kill switch blocks other proxy apps' own traffic; running both makes them retry endlessly and can flood the network. Quit %@ and turn enhanced mode on again";
 "与 %@ 冲突" = "Conflicts with %@";
-"断网保护会拦下其他代理软件自己的流量；退出它后重新开启增强模式" = "The kill switch blocks other proxy apps' own traffic; quit it and turn enhanced mode on again";
+"断网保护会拦下其他代理软件自己的流量，退出它后重新开启增强模式" = "The kill switch blocks other proxy apps' own traffic; quit it and turn enhanced mode on again";
 "（最近一次，共 %lld 次）" = " (latest of %lld)";
 "路径" = "Path";
 "出口 IP" = "Exit IP";
@@ -2166,7 +2166,7 @@
 "桌面卡片" = "Desktop Cards";
 "在桌面显示守护状态、各服务的出口和最近一次拦截" = "Show the guard's state, each service's exit and the latest block on the desktop";
 "在桌面显示 ChatGPT 与 Claude 的当前账号和额度，可以直接切换" = "Show the current ChatGPT and Claude accounts and their quotas on the desktop, and switch from there";
-"卡片在桌面图标之上、所有窗口之下，回到桌面即可看到；拖动卡片空白处移动位置，右键可改大小或隐藏" = "Cards sit above desktop icons and below every window, so they show when you go to the desktop. Drag a card's background to move it; right-click to resize or hide it";
+"卡片在桌面图标之上、所有窗口之下，回到桌面即可看到，拖动卡片空白处移动位置，右键可改大小或隐藏" = "Cards sit above desktop icons and below every window, so they show when you go to the desktop. Drag a card's background to move it; right-click to resize or hide it";
 "隐藏出口守护卡片" = "Hide Egress Guard Card";
 "在桌面显示出口守护卡片" = "Show Egress Guard Card on Desktop";
 "守护状态与最近一次拦截" = "Guard state and the latest block";
@@ -2187,7 +2187,7 @@
 "在“扩展”中安装并启用 ChatGPT 或 Claude 账号管理后，这里显示当前账号和额度" = "Install and enable ChatGPT or Claude account management in Extensions to see the current account and quotas here";
 "账号" = "Accounts";
 "系统进程" = "System process";
-"以其他用户身份运行的进程，多为系统服务（如推送、iCloud）；只开系统代理时内核以当前用户运行，macOS 不让它看到这些进程；开启增强模式后可以识别" = "A process running as another user, usually a system service (push, iCloud). With only the system proxy on, the core runs as you and macOS hides these processes from it; enhanced mode can identify them";
+"以其他用户身份运行的进程，多为系统服务（如推送、iCloud），只开系统代理时内核以当前用户运行，macOS 不让它看到这些进程，开启增强模式后可以识别" = "A process running as another user, usually a system service (push, iCloud). With only the system proxy on, the core runs as you and macOS hides these processes from it; enhanced mode can identify them";
 "局域网中的其他设备经 Sluice 上网" = "Another device on the local network using Sluice";
 "选择应用…" = "Choose Apps…";
 "选择要守护的应用" = "Choose an App to Guard";
@@ -2208,9 +2208,9 @@
 "应用分流没有保存" = "App routing wasn't saved";
 "部分应用需要增强模式" = "Some apps need enhanced mode";
 "只开系统代理时，不遵循代理设置的应用（如会议软件的音视频）不经过 Sluice，也就无法按应用分流" = "With only the system proxy on, apps that ignore proxy settings (such as meeting audio and video) bypass Sluice and can't be routed by app";
-"这些规则写在配置 [Rule] 的最前面，优先于其他规则；在规则页可以看到它们；应用的辅助进程也按同一走向" = "These rules go at the top of [Rule], ahead of the others; the Rules page shows them. An app's helper processes follow the same route.";
+"这些规则写在配置 [Rule] 的最前面，优先于其他规则，在规则页可以看到它们，应用的辅助进程也按同一走向" = "These rules go at the top of [Rule], ahead of the others; the Rules page shows them. An app's helper processes follow the same route.";
 "按应用决定路由方式" = "Route traffic by app";
-"国内的会议、聊天、下载软件可以直连，省流量也更快；不用写规则和策略组" = "Send local meeting, chat and download apps direct to save traffic and go faster, with no rules or groups to write";
+"国内的会议、聊天、下载软件可以直连，省流量也更快，不用写规则和策略组" = "Send local meeting, chat and download apps direct to save traffic and go faster, with no rules or groups to write";
 "常用直连应用" = "Often sent direct";
 "音视频会议" = "Video meetings";
 "聊天与文件" = "Chat and files";
@@ -2232,7 +2232,7 @@
 "已加入" = "Added";
 "检测出口 IP" = "Find Exit IPs";
 "检测出口 IP…" = "Find Exit IPs…";
-"选择节点，Sluice 会经每个节点实测它的出口 IP；看过结果再决定加入哪些" = "Pick nodes and Sluice measures each one's exit IP; add the ones you want after seeing the results";
+"选择节点，Sluice 会经每个节点实测它的出口 IP，看过结果再决定加入哪些" = "Pick nodes and Sluice measures each one's exit IP; add the ones you want after seeing the results";
 "勾选要加入“允许的出口”的 IP" = "Tick the IPs to add to Allowed Exits";
 "本守护的出口节点（%lld）" = "This guard's exit nodes (%lld)";
 "规则当前使用的节点" = "Node the rules use now";
@@ -2249,7 +2249,7 @@
 "加入 %lld 个出口" = "Add %lld Exits";
 "选择节点，实测它们的出口 IP，再决定加入哪些" = "Pick nodes, measure their exit IPs, then choose which to add";
 "添加出口节点" = "Add Exit Nodes";
-"加入整个策略组时，跟随组内成员和它当前选中的节点；也可以只挑几个节点" = "A whole group follows its members and its current choice; or pick single nodes";
+"加入整个策略组时，跟随组内成员和它当前选中的节点，也可以只挑几个节点" = "A whole group follows its members and its current choice; or pick single nodes";
 "添加 %lld 项" = "Add %lld";
 "新建守护专用策略组" = "New Policy Group for This Guard";
 "新建守护专用策略组…" = "New Policy Group for This Guard…";
@@ -2262,26 +2262,26 @@
 "创建并使用" = "Create and Use";
 "使用策略组" = "Use a Policy Group";
 "指定节点" = "Chosen Nodes";
-"仅验证：路径由规则和出站模式决定；出口不匹配就拦截，从不改道" = "Watch only: the rules and outbound mode pick the path; a wrong exit is blocked, never rerouted";
+"仅验证：路径由规则和出站模式决定，出口不匹配就拦截，从不改道" = "Watch only: the rules and outbound mode pick the path; a wrong exit is blocked, never rerouted";
 "指定出口：用一个策略组，它的自动选择和故障转移照常工作，只放行出口已验证的节点" = "Takes over routing through one policy group; its automatic choice and fallback keep working, and only matching exits get through";
 "指定出口：不看规则，按顺序使用列出的第一个出口已验证的节点" = "Takes over routing: ignores the rules and uses the first listed node whose exit matches";
 "配置里还没有策略组，可以新建一个守护专用的" = "The profile has no policy groups yet; create one for this guard";
 "当前 %@" = "Now %@";
 "含直连，守护时跳过" = "Has DIRECT, skipped";
-"组当前选中的节点出口不匹配时，按组内顺序换用下一个出口已验证的节点；都不相符就拦截" = "When the group's current node has the wrong exit, the next matching node in the group is used; if none match, traffic is blocked";
+"组当前选中的节点出口不匹配时，按组内顺序换用下一个出口已验证的节点，都不相符就拦截" = "When the group's current node has the wrong exit, the next matching node in the group is used; if none match, traffic is blocked";
 "添加节点…" = "Add Nodes…";
-"加入策略组时，跟随组内成员和当前选中的节点；组里的 DIRECT 不会被使用" = "A group follows its members and current choice; DIRECT in a group is never used";
+"加入策略组时，跟随组内成员和当前选中的节点，组里的 DIRECT 不会被使用" = "A group follows its members and current choice; DIRECT in a group is never used";
 "仅验证：路径由你的规则和出站模式决定，出口不匹配就拦截，从不改道" = "Watch only: your rules and outbound mode pick the path; a wrong exit is blocked, never rerouted";
-"不看规则，只用你选的策略组或节点承载它的流量；只放行出口已验证的节点" = "Ignores the rules and carries its traffic through the group or nodes you choose; only matching exits get through";
+"不看规则，只用你选的策略组或节点承载它的流量，只放行出口已验证的节点" = "Ignores the rules and carries its traffic through the group or nodes you choose; only matching exits get through";
 "自己挑节点" = "Pick Nodes";
 "挑几个节点，选好组内怎么选" = "Pick some nodes and how to choose among them";
 "%lld 项 · %@" = "%lld items · %@";
-"出口不匹配的节点会被跳过：组当前选中的节点不符时，按组内顺序换用下一个相符的节点；都不相符就拦截" = "Nodes with the wrong exit are skipped: if the group's current node doesn't match, the next matching one in order is used; if none match, traffic is blocked";
+"出口不匹配的节点会被跳过：组当前选中的节点不符时，按组内顺序换用下一个相符的节点，都不相符就拦截" = "Nodes with the wrong exit are skipped: if the group's current node doesn't match, the next matching one in order is used; if none match, traffic is blocked";
 "策略组 · %lld 个节点" = "Group · %lld nodes";
 "按顺序使用第一个可用且出口已验证的节点" = "Uses the first working node whose exit matches";
 "定时测速，在出口已验证的节点里用最快的" = "Tests regularly and uses the fastest matching node";
-"在策略页手动选择；选中的节点出口不匹配时按顺序换用" = "Choose on the Policy page; a wrong exit moves on in order";
-"；保存时写成策略组「%@」，之后在这里修改" = ". Saved as the policy group “%@”; change it here";
+"在策略页手动选择，选中的节点出口不匹配时按顺序换用" = "Choose on the Policy page; a wrong exit moves on in order";
+"，保存时写成策略组「%@」，之后在这里修改" = ". Saved as the policy group “%@”; change it here";
 "指定出口需至少选择一个节点" = "Pick at least one node to take over routing";
 "指定出口需选择一个策略组" = "Choose a policy group to take over routing";
 "指定出口 · 未设置" = "Takes over routing · not set";
@@ -2403,7 +2403,7 @@
 "没有额度信息" = "No quota information";
 
 "仅导入节点" = "Import nodes only";
-"导入节点订阅，沿用本机网络设置，使用新的默认出口；不导入来源的 DNS、策略组和规则" = "Import a node subscription with local network settings and a new default policy; source DNS, policy groups and rules are not imported";
+"导入节点订阅，沿用本机网络设置，使用新的默认出口，不导入来源的 DNS、策略组和规则" = "Import a node subscription with local network settings and a new default policy; source DNS, policy groups and rules are not imported";
 "创建可选节点的默认出口，来源的策略组和规则不导入" = "Create a default policy for choosing nodes; source policy groups and rules are not imported";
 "沿用本机网络与 DNS 设置，来源的其他设置不导入" = "Keep local network and DNS settings; other source settings are not imported";
 "从订阅节点创建一份新配置" = "Create a new profile from subscription nodes";
@@ -2416,7 +2416,7 @@
 "新增 %lld 个域名" = "%lld domains added";
 "移除 %lld 个已废弃项" = "%lld retired entries removed";
 "与服务器共享守护发现" = "Share Guard Findings";
-"发现的服务应用和新地址提交给服务器，所有设备同步最新清单；不含账号和其他请求" = "Found service apps and new hosts go to the server so every Mac shares the latest list; no account or other requests";
+"发现的服务应用和新地址提交给服务器，所有设备同步最新清单，不含账号和其他请求" = "Found service apps and new hosts go to the server so every Mac shares the latest list; no account or other requests";
 "新增 %lld 个地址段" = "%lld address ranges added";
 "按出口 IP 校验节点，防止真实 IP 暴露" = "Checks each node's exit IP so your real IP never shows";
 "Sluice 未运行或被绕过时仍拦截，需增强模式" = "Still blocks when Sluice is off or bypassed; needs enhanced mode";
@@ -2425,10 +2425,10 @@
 "受守护域名本地解析，不发往上游" = "Guarded names resolve locally, never sent upstream";
 "匿名上报新发现的应用与地址，同步到所有设备" = "Anonymously reports newly found apps and hosts; syncs to every Mac";
 "出口须在以下 IP 或网段内" = "The exit must be within these IPs or ranges";
-"跳过出口不匹配的节点；均不匹配时拦截" = "Nodes with a wrong exit are skipped; if none match, traffic is blocked";
+"跳过出口不匹配的节点，均不匹配时拦截" = "Nodes with a wrong exit are skipped; if none match, traffic is blocked";
 "应用（含辅助进程）与域名（含子域名）" = "Apps (with helpers) and domains (with subdomains)";
-"返回调用方 IP 的 HTTPS URL；留空使用 ipify" = "An https URL returning the caller's IP; empty uses ipify";
-"仅守护发往这些端口的连接；留空为全部" = "Only connections to these ports; empty for all";
+"返回调用方 IP 的 HTTPS URL，留空使用 ipify" = "An https URL returning the caller's IP; empty uses ipify";
+"仅守护发往这些端口的连接，留空为全部" = "Only connections to these ports; empty for all";
 "移除后按普通规则转发，可能直连" = "Its traffic then follows the rules and may go direct";
 "默认拦截 UDP，应用将回退至 TCP" = "UDP is blocked by default; apps fall back to TCP";
 "共享发现" = "Share Findings";
@@ -2436,8 +2436,8 @@
 
 /* Egress guard suspects */
 "%@ 访问了 %@，已临时守护" = "%1$@ used %2$@ and is guarded for now";
-"该程序不在守护列表中；确认后持续守护，或在出口守护页忽略" = "It is not one of the guarded apps. Add it for good, or ignore it on the Egress Guard page.";
-"该程序不在守护列表中（%@）。加入后持续守护；不属于该服务时可忽略。" = "It is not one of the guarded apps (%@). Add it to guard it for good; ignore it if it does not belong to this service.";
+"该程序不在守护列表中，确认后持续守护，或在出口守护页忽略" = "It is not one of the guarded apps. Add it for good, or ignore it on the Egress Guard page.";
+"该程序不在守护列表中（%@）。加入后持续守护，不属于该服务时可忽略。" = "It is not one of the guarded apps (%@). Add it to guard it for good; ignore it if it does not belong to this service.";
 "加入守护" = "Add to Guard";
 "忽略" = "Ignore";
 "已加入 %@ 的守护" = "Added to the %@ guard";
@@ -2448,14 +2448,14 @@
 "%@：该连接绕过了隧道，开启断网保护可阻止" = "%@: it went around the tunnel. Turn on the kill switch to stop this.";
 "%@：该程序不使用系统代理，需开启增强模式" = "%@: it ignores the system proxy. Turn on Enhanced Mode so it passes through Sluice.";
 "%@（%@），共 %lld 次" = "%1$@ (%2$@), %3$lld times";
-"；另有 %lld 处" = "; %lld more";
+"，另有 %lld 处" = "; %lld more";
 "。该连接绕过了隧道，开启严格模式和断网保护可阻止。" = ". It went around the tunnel; strict mode with the kill switch stops this.";
 "。该程序不使用系统代理，需开启增强模式。" = ". It ignores the system proxy; turn on Enhanced Mode so it passes through Sluice.";
 "全机监测" = "Whole-Mac Monitor";
 "%lld 处泄漏" = "%lld leaks";
 "未发现泄漏" = "No leaks";
 "每 4 秒检查本机所有连接，未发现绕过 Sluice 的程序" = "Checks every connection on this Mac every 4 seconds; nothing goes around Sluice";
-"每 4 秒检查本机所有连接；%lld 个无关程序未经过 Sluice" = "Checks every connection on this Mac every 4 seconds; %lld unrelated programs go around Sluice";
+"每 4 秒检查本机所有连接，%lld 个无关程序未经过 Sluice" = "Checks every connection on this Mac every 4 seconds; %lld unrelated programs go around Sluice";
 "（仅当前用户的程序）" = " (this user’s programs only)";
 "检查本机所有连接，发现绕过 Sluice 的守护流量" = "Checks every connection on this Mac for guarded traffic that goes around Sluice";
 
@@ -2520,7 +2520,7 @@
 "读缓存" = "Cache read";
 "写缓存" = "Cache write";
 "输出" = "Output";
-"输入不含缓存；输出含推理" = "Input excludes cache; output includes reasoning";
+"输入不含缓存，输出含推理" = "Input excludes cache; output includes reasoning";
 "按来源" = "By Source";
 "按模型" = "By Model";
 "按账号" = "By Account";
@@ -2567,7 +2567,7 @@
 "经节点解析 AAAA 记录，以 IPv6 出站" = "Resolves AAAA records through the node and exits over IPv6";
 "允许的出口中无 IPv4 地址" = "No IPv4 address among the allowed exits";
 "允许的出口中无 IPv6 地址" = "No IPv6 address among the allowed exits";
-"由节点选择版本；双栈节点可能不匹配" = "The node resolves the name and picks the version; a dual-stack node may fail the exit check";
+"由节点选择版本，双栈节点可能不匹配" = "The node resolves the name and picks the version; a dual-stack node may fail the exit check";
 "以 %@ 出站" = "Exits over %@";
 "%@ 以 %@ 出站" = "%@ exits over %@";
 "出站 IP 版本不固定" = "IP version varies";
@@ -2587,4 +2587,4 @@
 "节点连接目标服务时使用的地址，即守护检测所见的出口" = "The address the node reaches the service from, as the guard's check sees it";
 "该节点同时具备 IPv4 与 IPv6 出口，未指定 IP 版本时可能以任一版本出站" = "This node has both IPv4 and IPv6 exits and may use either when no IP version is set";
 "无 %@ 出口" = "No %@ exit";
-"该节点不具备 %@ 出口；选择“仅 %@”将无法连接" = "This node has no %@ exit; \"%@ only\" will not connect";
+"该节点不具备 %@ 出口，选择“仅 %@”将无法连接" = "This node has no %@ exit; \"%@ only\" will not connect";

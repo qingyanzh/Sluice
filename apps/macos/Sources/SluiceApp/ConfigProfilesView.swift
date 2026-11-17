@@ -96,7 +96,7 @@ struct ConfigProfileList: View {
             Divider().opacity(0.6)
             Label("点击切换配置", systemImage: "info.circle")
                 .font(DS.caption).foregroundStyle(DS.ink3)
-                .help(L("文件夹中的 .conf 配置会自动加入列表；其他格式请使用「导入配置」；切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启"))
+                .help(L("文件夹中的 .conf 配置会自动加入列表，其他格式请使用「导入配置」，切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启"))
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .card()

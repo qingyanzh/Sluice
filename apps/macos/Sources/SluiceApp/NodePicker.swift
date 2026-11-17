@@ -148,33 +148,17 @@ struct ExitFinder: View {
     var family: String? = nil
     let done: ([String]) -> Void
 
-    private struct Result: Identifiable {
-        let node: String
-        /// As the guard's check sees it, the node picking the family.
-        var ip: String?
-        var error: String?
-        var v4: String?
-        var v6: String?
-        var running = true
-        var id: String { node }
-        static func range(_ ip: String) -> String { ip.contains(":") ? "\(ip)/128" : "\(ip)/32" }
-        /// The address to pick first: the guard's family, else what the check sees.
-        func preferred(_ family: String?) -> String? {
-            switch family { case "ipv4": v4 ?? ip; case "ipv6": v6 ?? ip; default: ip ?? v4 }
-        }
-        var reached: Bool { ip != nil || v4 != nil || v6 != nil }
-    }
 
     @State private var selected: Set<String> = []
-    @State private var results: [Result] = []
-    @State private var chosen: Set<String> = []
-    @State private var phase = Phase.choosing
+    /// What is being measured and what came back. A reference the measuring task writes to,
+    /// so its answers land even when SwiftUI rebuilds this popover while it waits.
+    @StateObject private var run = ExitMeasurement()
     @State private var note: String?
-    private enum Phase { case choosing, measuring, results }
+    private typealias Result = ExitMeasurement.Result
 
     var body: some View {
         VStack(spacing: 0) {
-            if phase == .choosing {
+            if run.phase == .choosing {
                 shortcuts.padding(.horizontal, 20).padding(.top, 16)
                 NodeChecklist(catalog: catalog, selected: $selected, prompt: "搜索要检测出口的节点")
             } else {
@@ -210,7 +194,7 @@ struct ExitFinder: View {
     private var resultList: some View {
         ScrollView {
             PickerSection(title: "检测结果 · 选择要加入的出口") {
-                ForEach(results) { result in resultRow(result) }
+                ForEach(run.results) { result in resultRow(result) }
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
         }
@@ -267,15 +251,15 @@ struct ExitFinder: View {
             Spacer(minLength: 8)
         }
         .padding(.leading, 52).padding(.trailing, 12).frame(minHeight: 26)
-        .help(L("该节点不具备 \(label) 出口；选择“仅 \(label)”将无法连接"))
+        .help(L("该节点不具备 \(label) 出口，选择“仅 \(label)”将无法连接"))
     }
 
     private func familyLine(_ label: String, ip: String) -> some View {
         let range = Result.range(ip)
-        let known = allowed.contains(range), on = chosen.contains(range)
+        let known = allowed.contains(range), on = run.chosen.contains(range)
         return Button {
             guard !known else { return }
-            if on { chosen.remove(range) } else { chosen.insert(range) }
+            if on { run.chosen.remove(range) } else { run.chosen.insert(range) }
         } label: {
             HStack(spacing: 8) {
                 Text(verbatim: label).font(DS.caption).foregroundStyle(DS.ink3).frame(width: 34, alignment: .leading)
@@ -297,7 +281,7 @@ struct ExitFinder: View {
 
     @ViewBuilder private var footer: some View {
         HStack(spacing: 10) {
-            switch phase {
+            switch run.phase {
             case .choosing:
                 Text(selected.isEmpty ? L("未选择节点") : L("已选 \(selected.count) 个节点")).font(DS.caption).foregroundStyle(DS.ink3)
                 Spacer()
@@ -307,12 +291,12 @@ struct ExitFinder: View {
                     .disabled(selected.isEmpty || core.state != .running)
                     .help(core.state == .running ? "" : L("Sluice 运行时可用"))
             case .measuring, .results:
-                let ok = results.filter(\.reached).count, failed = results.filter { !$0.running && !$0.reached }.count
+                let ok = run.results.filter(\.reached).count, failed = run.results.filter { !$0.running && !$0.reached }.count
                 Text(L("\(ok) 个成功") + (failed > 0 ? " · " + L("\(failed) 个失败") : "")).font(DS.caption).foregroundStyle(DS.ink3)
                 Spacer()
-                Button("重新选择") { phase = .choosing }.glassButton().disabled(phase == .measuring)
-                Button(chosen.isEmpty ? L("完成") : L("加入 \(chosen.count) 个")) { done(Array(chosen).sorted()) }
-                    .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(phase == .measuring)
+                Button("重新选择") { run.phase = .choosing }.glassButton().disabled(run.phase == .measuring)
+                Button(run.chosen.isEmpty ? L("完成") : L("加入 \(run.chosen.count) 个")) { done(Array(run.chosen).sorted()) }
+                    .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(run.phase == .measuring)
             }
         }
     }
@@ -320,31 +304,77 @@ struct ExitFinder: View {
     private func measure() async {
         guard let api = core.api else { return }
         let nodes = catalog.expand(Array(selected)).sorted { subscriptionNodeLabel($0).localizedStandardCompare(subscriptionNodeLabel($1)) == .orderedAscending }
+        await run.measure(nodes, api: api, guardName: guardName, family: family, allowed: allowed)
+    }
+}
+
+/// One run of `ExitFinder`: each node's exits as they come back. Every node ends in an
+/// answer or an error within `deadline`, so no row is left waiting.
+@MainActor
+final class ExitMeasurement: ObservableObject {
+    enum Phase { case choosing, measuring, results }
+
+    struct Result: Identifiable {
+        let node: String
+        /// As the guard's check sees it, the node picking the version.
+        var ip: String?
+        var error: String?
+        var v4: String?
+        var v6: String?
+        var running = true
+        var id: String { node }
+        static func range(_ ip: String) -> String { ip.contains(":") ? "\(ip)/128" : "\(ip)/32" }
+        /// The address to pick first: the guard's version, else what the check sees.
+        func preferred(_ family: String?) -> String? {
+            switch family { case "ipv4": v4 ?? ip; case "ipv6": v6 ?? ip; default: ip ?? v4 }
+        }
+        var reached: Bool { ip != nil || v4 != nil || v6 != nil }
+    }
+
+    @Published var phase = Phase.choosing
+    @Published var results: [Result] = []
+    @Published var chosen: Set<String> = []
+    /// The core checks a node in about 8 seconds at most; past this the row says it timed out.
+    nonisolated static let deadline: Duration = .seconds(25)
+
+    func measure(_ nodes: [String], api: APIClient, guardName: String?, family: String?, allowed: [String]) async {
         results = nodes.map { Result(node: $0) }
         chosen = []
         phase = .measuring
         // A few nodes at a time; each answer shows as it comes.
         var queue = nodes[...]
-        let guardName = guardName
         await withTaskGroup(of: (String, NodeExit?, String?).self) { group in
             func next() {
                 guard let node = queue.popFirst() else { return }
-                group.addTask {
-                    do { return (node, try await api.measureExits(policy: node, guard: guardName).first, nil) }
-                    catch { return (node, nil, error.localizedDescription) }
-                }
+                group.addTask { await Self.exits(of: node, api: api, guardName: guardName) }
             }
             for _ in 0..<4 { next() }
             for await (node, exit, error) in group {
                 if let index = results.firstIndex(where: { $0.node == node }) {
                     results[index].ip = exit?.ip; results[index].v4 = exit?.v4; results[index].v6 = exit?.v6
-                    results[index].error = exit?.error ?? error; results[index].running = false
+                    results[index].error = exit?.error ?? error ?? (exit == nil ? L("内核未返回该节点") : nil)
+                    results[index].running = false
                     if let ip = results[index].preferred(family), !allowed.contains(Result.range(ip)) { chosen.insert(Result.range(ip)) }
                 }
                 next()
             }
         }
         phase = .results
+    }
+
+    /// One node's exits, or why there are none: an error, or no answer within `deadline`.
+    nonisolated private static func exits(of node: String, api: APIClient, guardName: String?) async -> (String, NodeExit?, String?) {
+        await withTaskGroup(of: (NodeExit?, String?)?.self) { race in
+            race.addTask {
+                do { return (try await api.measureExits(policy: node, guard: guardName).first, nil) }
+                catch { return (nil, error.localizedDescription) }
+            }
+            race.addTask { try? await Task.sleep(for: deadline); return nil }
+            let first = await race.next() ?? nil
+            race.cancelAll()
+            guard let first else { return (node, nil, L("检测超时")) }
+            return (node, first.0, first.1)
+        }
     }
 }
 

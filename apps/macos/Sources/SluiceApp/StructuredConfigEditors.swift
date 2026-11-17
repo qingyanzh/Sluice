@@ -23,7 +23,7 @@ struct StructuredConfigEditors: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             editorToolbar
-            Text("修改会同步到文本草稿；完成后点击下方的保存按钮")
+            Text("修改会同步到文本草稿，完成后点击下方的保存按钮")
                 .font(DS.small).foregroundStyle(DS.ink2)
             if document.unparsedCount(in: section) > 0 {
                 Label("部分行无法显示为表格，已保留原文，请在文本中编辑", systemImage: "info.circle")
@@ -422,7 +422,7 @@ struct RuleConfigSheet: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("不解析域名（no-resolve）").font(DS.label)
                                 Text(noResolve.wrappedValue ? "访问域名时直接跳过这条规则，只判断直接访问 IP 的请求，更快且不会提前发出 DNS 查询"
-                                                            : "访问域名时先解析出 IP 再判断；放在域名规则之后可以减少解析")
+                                                            : "访问域名时先解析出 IP 再判断，放在域名规则之后可以减少解析")
                                     .font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
                             }
                         }.toggleStyle(.switch).controlSize(.small)
@@ -651,7 +651,7 @@ struct SubscriptionsEditor: View {
                 Spacer()
                 Button("在订阅页管理") { core.requestedPane = .subscriptions }.inlineLink()
             }
-            Text("删除会同步到文本草稿；完成后点击下方的保存按钮").font(DS.small).foregroundStyle(DS.ink2)
+            Text("删除会同步到文本草稿，完成后点击下方的保存按钮").font(DS.small).foregroundStyle(DS.ink2)
             if subscriptions.isEmpty {
                 EmptyState(icon: "link", title: "还没有订阅", detail: "在订阅页添加订阅，再到策略页编写策略组",
                            action: ("前往订阅", { core.requestedPane = .subscriptions }))
@@ -675,7 +675,7 @@ struct SubscriptionsEditor: View {
             }
             Button("取消", role: .cancel) { pendingDelete = nil }
         } message: {
-            Text("订阅及其节点引用会从草稿中移除；没有剩余成员的策略组会拒绝连接")
+            Text("订阅及其节点引用会从草稿中移除，没有剩余成员的策略组会拒绝连接")
         }
     }
 
