@@ -174,7 +174,11 @@ struct RoutingLog: Equatable {
         if !ruleValue.isEmpty { add(" " + ruleValue, DS.ink2) }
         add("  →  ", DS.ink3)
         if subscriptionNodeLabel(policy) != subscriptionNodeLabel(outbound) { add(subscriptionNodeLabel(policy) + " › ", DS.ink2) }
-        add(subscriptionNodeLabel(outbound), plain || Semantic.outbound(outbound) == DS.accent ? DS.ink : Semantic.outbound(outbound), bold: true)
+        // The outbound as everywhere else (`OutboundTag`): a dot in the route's colour, then the
+        // name in regular ink. The dot stays coloured in the plain log too: it is the outbound's
+        // one mark, not a category hue.
+        add("● ", Semantic.outbound(outbound).opacity(0.85))
+        add(subscriptionNodeLabel(outbound), DS.ink)
         return out
     }
 }

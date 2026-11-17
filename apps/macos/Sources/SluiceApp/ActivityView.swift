@@ -325,7 +325,11 @@ struct ActivityView: View {
                             if topBy == 0 {
                                 Image(nsImage: AppNames.icon(apps[row.key])).resizable().frame(width: 16, height: 16)
                             }
-                            Text(subscriptionNodeLabel(row.key)).font(DS.small).lineLimit(1).truncationMode(.middle)
+                            if topBy == 0 {
+                                Text(subscriptionNodeLabel(row.key)).font(DS.small).lineLimit(1).truncationMode(.middle)
+                            } else {
+                                OutboundTag(name: row.key)
+                            }
                             Spacer(minLength: 10)
                             HStack(alignment: .firstTextBaseline, spacing: 4) {
                                 Text("\(row.value)").font(DS.smallStrong.monospacedDigit())

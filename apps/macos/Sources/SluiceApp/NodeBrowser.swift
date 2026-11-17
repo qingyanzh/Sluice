@@ -336,7 +336,13 @@ struct NodeDetailSheet: View {
                 if let result = core.nodeTests[node.reference] {
                     row("连接耗时", result.connectMs.map { "\($0) ms" } ?? "—")
                     row("响应延迟", result.latencyMs.map { "\($0) ms" } ?? "—")
-                    if let outbound = result.outbound { row("实际出站", subscriptionNodeLabel(outbound)) }
+                    if let outbound = result.outbound {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("实际出站").font(DS.label).foregroundStyle(DS.ink2)
+                            Spacer(minLength: 16)
+                            OutboundTag(name: outbound)
+                        }
+                    }
                     if let status = result.status { row("HTTP 状态", String(status)) }
                     if let url = result.testURL { row("测试地址", url) }
                     if let error = result.error {
