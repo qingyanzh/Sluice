@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds dist/Sluice.app: the SwiftUI app with the Rust core embedded in Contents/Resources
-# and Sparkle.framework in Contents/Frameworks.
+# Sparkle.framework in Contents/Frameworks, and the menu bar app in Contents/Library/LoginItems.
 #
 # Environment (all optional):
 #   VERSION=1.2.3          CFBundleShortVersionString (default: Cargo.toml version; a leading "v" is dropped)
@@ -79,6 +79,7 @@ esac
 # sandboxed/CI harnesses and fails with "sandbox_apply: Operation not permitted". The
 # Package.swift here is trusted, so building without that nested sandbox is safe.
 (cd apps/macos && swift build --disable-sandbox "${swift_args[@]}")
+(cd apps/macos && swift build --disable-sandbox "${swift_args[@]}" --product SluiceMenuBar)
 bin=$(cd apps/macos && swift build --disable-sandbox "${swift_args[@]}" --show-bin-path)
 bin=apps/macos/${bin#"$PWD/apps/macos/"}
 
@@ -89,6 +90,28 @@ cp "$bin/SluiceApp" "$app/Contents/MacOS/Sluice"
 # Privileged helper for enhanced mode, registered by the app with SMAppService (docs/helper.md).
 cp "$bin/SluiceHelper" "$app/Contents/MacOS/SluiceHelper"
 cp apps/macos/Helper/dev.sluice.Sluice.helper.plist "$app/Contents/Library/LaunchDaemons/"
+# Menu-bar-only app: the main app launches it with --app-pid (MenuBarBridge.swift).
+menu_app="$app/Contents/Library/LoginItems/SluiceMenuBar.app"
+mkdir -p "$menu_app/Contents/MacOS" "$menu_app/Contents/Resources"
+cp "$bin/SluiceMenuBar" "$menu_app/Contents/MacOS/SluiceMenuBar"
+cp apps/macos/Icon/Sluice.icns "$menu_app/Contents/Resources/Sluice.icns"
+cat > "$menu_app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>dev.sluice.Sluice.MenuBar</string>
+  <key>CFBundleExecutable</key><string>SluiceMenuBar</string>
+  <key>CFBundleName</key><string>SluiceMenuBar</string>
+  <key>CFBundleIconFile</key><string>Sluice</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>LSUIElement</key><true/>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$build</string>
+</dict>
+</plist>
+PLIST
 # Cached SwiftPM artifacts can have framework symlinks flattened into copies.
 # Copy the canonical version and rebuild the links before signing.
 framework="$app/Contents/Frameworks/Sparkle.framework"
@@ -165,6 +188,7 @@ codesign "${opts[@]}" "$app/Contents/Frameworks/Sparkle.framework"
 codesign "${opts[@]}" --identifier dev.sluice.core --entitlements apps/macos/Entitlements/core.entitlements "$app/Contents/Resources/sluice"
 scripts/record-core-cdhash.sh "$app/Contents/MacOS/SluiceHelper" "$app/Contents/Resources/sluice"
 codesign "${opts[@]}" --identifier dev.sluice.Sluice.helper "$app/Contents/MacOS/SluiceHelper"
+codesign "${opts[@]}" --identifier dev.sluice.Sluice.MenuBar "$menu_app"
 for provider in Codex Claude; do
   extension_binary="dist/Extensions/Sluice${provider}Extension"
   mkdir -p dist/Extensions

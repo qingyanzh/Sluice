@@ -2,21 +2,24 @@ import AppKit
 
 /// A real control handles clicks without dismissing native menu tracking. Its
 /// icon/text share the same columns as the node rows, including hover selection.
-@MainActor final class MenuLatencyTestView: NSView {
-    let button = MenuLatencyButton(title: "测试延迟", target: nil, action: nil)
+@MainActor public final class MenuLatencyTestView: NSView {
+    public let button = MenuLatencyButton(title: "测试延迟", target: nil, action: nil)
     private let isTesting: () -> Bool
     private let failure: () -> Bool
     private let action: () -> Void
-    var refreshResults: (() -> Void)?
+    public var refreshResults: (() -> Void)?
+    /// The values the view shows, read for the menu bar helper.
+    public var isTestingNow: Bool { isTesting() }
+    public var failedNow: Bool { failure() }
     private let selectionBackground = MenuSelectionMaterial()
     private var tracking: NSTrackingArea?
     private var timer: Timer?
     private var sawTesting = false
     private var resultRefreshed = false
-    private(set) var hovered = false
-    var titleLeadingInset: CGFloat { MenuColumnView.leadingInset + 18 }
+    public private(set) var hovered = false
+    public var titleLeadingInset: CGFloat { MenuColumnView.leadingInset + 18 }
 
-    init(isTesting: @escaping () -> Bool, failure: @escaping () -> Bool, action: @escaping () -> Void) {
+    public init(isTesting: @escaping () -> Bool, failure: @escaping () -> Bool, action: @escaping () -> Void) {
         self.isTesting = isTesting; self.failure = failure; self.action = action
         super.init(frame: NSRect(x: 0, y: 0, width: 220, height: MenuColumnView.policyRowHeight))
         autoresizingMask = [.width]
@@ -38,26 +41,26 @@ import AppKit
         addSubview(button)
         refresh()
     }
-    required init?(coder: NSCoder) { nil }
-    override func layout() {
+    public required init?(coder: NSCoder) { nil }
+    public override func layout() {
         super.layout()
         selectionBackground.frame = bounds.insetBy(dx: 5, dy: 0)
         button.frame = bounds
     }
-    override func updateTrackingAreas() {
+    public override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
         let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
         tracking = area; addTrackingArea(area)
     }
-    override func mouseEntered(with event: NSEvent) { setHovered(true) }
-    override func mouseExited(with event: NSEvent) { setHovered(false) }
-    func setHovered(_ value: Bool) {
+    public override func mouseEntered(with event: NSEvent) { setHovered(true) }
+    public override func mouseExited(with event: NSEvent) { setHovered(false) }
+    public func setHovered(_ value: Bool) {
         hovered = value
         selectionBackground.isHidden = !value
         button.needsDisplay = true
     }
-    override func viewDidMoveToWindow() {
+    public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         timer?.invalidate(); timer = nil
         guard window != nil else { setHovered(false); return }
@@ -69,27 +72,27 @@ import AppKit
         RunLoop.main.add(timer, forMode: .common)
         RunLoop.main.add(timer, forMode: .eventTracking)
     }
-    @objc func runTest() {
+    @objc public func runTest() {
         guard !isTesting() else { return }
         sawTesting = true; resultRefreshed = false
         action()
         refreshResults?()
         refresh()
     }
-    func refresh() {
+    public func refresh() {
         let testing = isTesting()
         if testing { sawTesting = true }
         button.isEnabled = !testing
         button.title = testing ? "测试中… 请稍候" : failure() ? "测试失败 · 点击重试" : sawTesting ? "测试完成 · 重新测试" : "测试延迟"
-        button.setAccessibilityLabel(L(button.title))
+        button.setAccessibilityLabel(MenuKitText.translate(button.title))
         button.needsDisplay = true
         if sawTesting && !testing && !resultRefreshed { resultRefreshed = true; refreshResults?() }
     }
 }
 
-@MainActor final class MenuLatencyButton: NSButton {
+@MainActor public final class MenuLatencyButton: NSButton {
     weak var owner: MenuLatencyTestView?
-    override func draw(_ dirtyRect: NSRect) {
+    public override func draw(_ dirtyRect: NSRect) {
         let selected = owner?.hovered == true || isHighlighted
         let ink: NSColor = selected ? .selectedMenuItemTextColor : isEnabled ? .labelColor : .secondaryLabelColor
         let symbol = NSImage(systemSymbolName: "speedometer", accessibilityDescription: nil)?
@@ -105,7 +108,7 @@ import AppKit
         }
         let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingTail
         let leading = owner?.titleLeadingInset ?? MenuColumnView.leadingInset + 18
-        (L(title) as NSString).draw(in: NSRect(x: leading, y: bounds.midY - 8, width: max(0, bounds.width - leading - 12), height: 16),
+        (MenuKitText.translate(title) as NSString).draw(in: NSRect(x: leading, y: bounds.midY - 8, width: max(0, bounds.width - leading - 12), height: 16),
                                    withAttributes: [.font: font ?? .menuFont(ofSize: 0), .foregroundColor: ink, .paragraphStyle: paragraph])
     }
 }

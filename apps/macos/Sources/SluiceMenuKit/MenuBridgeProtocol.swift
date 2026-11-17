@@ -1,0 +1,190 @@
+import AppKit
+import Foundation
+
+// The status menu shown by `SluiceMenuBar.app`, a menu-bar-only helper inside Sluice.app.
+// macOS 26 keeps a status menu of an app with a Dock icon off another app's full-screen
+// Space (it opens, takes the keyboard, and shows nothing); a menu-bar-only process is not
+// affected, so the helper owns the status item and the app sends it what to show.
+//
+// The app still builds its menu with AppKit (`MenuBarStatusItem`), never shows it, and
+// sends it as data (`MenuRowData`): the helper rebuilds an identical menu and sends back the
+// id of the chosen row. While the menu is open the app sends it again whenever a value in
+// it changes (latencies, tests), and the helper updates the rows in place.
+
+/// The colours a menu row uses, by role (`MenuPalette`), so each side resolves them in its
+/// own appearance.
+public enum MenuColorToken: String, Codable, Sendable {
+    case label, secondary, mode, proxy, reject, attention, latencyGood, latencyMedium, latencyPoor
+}
+
+/// One row: a native item, optionally drawn by `MenuColumnView` (two columns) or the latency
+/// test button, with a submenu of rows.
+public struct MenuRowData: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable { case item, separator, sectionHeader, latencyTest }
+
+    public struct Column: Codable, Equatable, Sendable {
+        public var name: String
+        public var detail: String?
+        public var color: MenuColorToken
+        public var dimmed: Bool
+        public var reservesArrow: Bool
+        public var width: Double
+        public var badge: String?
+        public var rowHeight: Double
+        public init(name: String, detail: String?, color: MenuColorToken, dimmed: Bool, reservesArrow: Bool,
+                    width: Double, badge: String?, rowHeight: Double) {
+            self.name = name; self.detail = detail; self.color = color; self.dimmed = dimmed
+            self.reservesArrow = reservesArrow; self.width = width; self.badge = badge; self.rowHeight = rowHeight
+        }
+    }
+
+    public struct LatencyTest: Codable, Equatable, Sendable {
+        public var testing: Bool
+        public var failed: Bool
+        public init(testing: Bool, failed: Bool) { self.testing = testing; self.failed = failed }
+    }
+
+    public var id: Int
+    public var kind: Kind
+    public var title: String
+    /// Plain titles in a colour of their own (a failure line).
+    public var titleColor: MenuColorToken?
+    /// PNG of the item's image at its menu size, 2x (symbols are templates, process icons and dots are not).
+    public var image: Data?
+    public var imageIsTemplate: Bool
+    public var enabled: Bool
+    public var checked: Bool
+    /// The row runs an action in the app when chosen.
+    public var actionable: Bool
+    public var column: Column?
+    public var test: LatencyTest?
+    public var accessibilityLabel: String?
+    public var submenu: [MenuRowData]?
+    public var submenuMinimumWidth: Double?
+
+    public init(id: Int, kind: Kind, title: String, titleColor: MenuColorToken? = nil, image: Data? = nil,
+                imageIsTemplate: Bool = false, enabled: Bool = true, checked: Bool = false, actionable: Bool = false,
+                column: Column? = nil, test: LatencyTest? = nil, accessibilityLabel: String? = nil,
+                submenu: [MenuRowData]? = nil, submenuMinimumWidth: Double? = nil) {
+        self.id = id; self.kind = kind; self.title = title; self.titleColor = titleColor; self.image = image
+        self.imageIsTemplate = imageIsTemplate; self.enabled = enabled; self.checked = checked; self.actionable = actionable
+        self.column = column; self.test = test; self.accessibilityLabel = accessibilityLabel
+        self.submenu = submenu; self.submenuMinimumWidth = submenuMinimumWidth
+    }
+
+    /// Same rows in the same places: only values differ, so the open menu can be updated in place.
+    public func sameShape(as other: MenuRowData) -> Bool {
+        id == other.id && kind == other.kind && (submenu?.count ?? -1) == (other.submenu?.count ?? -1)
+            && zip(submenu ?? [], other.submenu ?? []).allSatisfy { $0.sameShape(as: $1) }
+    }
+}
+
+public struct MenuDocument: Codable, Equatable, Sendable {
+    public var rows: [MenuRowData]
+    public var minimumWidth: Double
+    public init(rows: [MenuRowData], minimumWidth: Double) { self.rows = rows; self.minimumWidth = minimumWidth }
+
+    public func sameShape(as other: MenuDocument) -> Bool {
+        rows.count == other.rows.count && zip(rows, other.rows).allSatisfy { $0.sameShape(as: $1) }
+    }
+}
+
+/// What the status item shows; the helper draws it in its own menu bar appearance.
+public struct StatusLabel: Codable, Equatable, Sendable {
+    public var visible: Bool
+    public var displayMode: String
+    public var fontSize: Double
+    public var upload: String
+    public var download: String
+    public var modeMark: String
+    public var showsMode: Bool
+    public var dimmed: Bool
+    public var failed: Bool
+    public var accessibilityLabel: String
+    public init(visible: Bool, displayMode: String, fontSize: Double, upload: String, download: String, modeMark: String,
+                showsMode: Bool, dimmed: Bool, failed: Bool, accessibilityLabel: String) {
+        self.visible = visible; self.displayMode = displayMode; self.fontSize = fontSize; self.upload = upload
+        self.download = download; self.modeMark = modeMark; self.showsMode = showsMode; self.dimmed = dimmed
+        self.failed = failed; self.accessibilityLabel = accessibilityLabel
+    }
+}
+
+/// App → helper.
+public enum AppToHelper: Codable, Sendable {
+    case label(StatusLabel)
+    /// The open menu's rows again, with new values.
+    case update(MenuDocument)
+}
+
+/// Helper → app. `menuWillOpen` is answered with the `MenuDocument` to show.
+public enum HelperToApp: Codable, Sendable {
+    case hello
+    case menuWillOpen
+    case perform(Int)
+    case menuDidClose
+}
+
+/// Local Mach message ports between the app and its helper, named after the app's process
+/// id so a second copy of Sluice (a preview build) never talks to another's helper.
+public enum MenuBridgeNames {
+    public static let helperBundleIdentifier = "dev.sluice.Sluice.MenuBar"
+    public static func app(pid: Int32) -> String { "dev.sluice.Sluice.menubar.\(pid).app" }
+    public static func helper(appPID: Int32) -> String { "dev.sluice.Sluice.menubar.\(appPID).helper" }
+    public static let messageID: Int32 = 1
+}
+
+/// A local CFMessagePort that hands every request to `handle` on the main thread and replies
+/// with what it returns.
+public final class MenuBridgePort: @unchecked Sendable {
+    public typealias Handler = (Data) -> Data?
+    private var port: CFMessagePort?
+    private var source: CFRunLoopSource?
+    private let handler: Handler
+
+    public init?(name: String, handler: @escaping Handler) {
+        self.handler = handler
+        var context = CFMessagePortContext(version: 0, info: nil, retain: nil, release: nil, copyDescription: nil)
+        context.info = Unmanaged.passUnretained(self).toOpaque()
+        var shouldFree: DarwinBoolean = false
+        guard let port = CFMessagePortCreateLocal(nil, name as CFString, { _, _, data, info in
+            guard let info, let data else { return nil }
+            let owner = Unmanaged<MenuBridgePort>.fromOpaque(info).takeUnretainedValue()
+            guard let reply = owner.handler(data as Data) else { return nil }
+            return Unmanaged.passRetained(reply as CFData)
+        }, &context, &shouldFree) else { return nil }
+        self.port = port
+        let source = CFMessagePortCreateRunLoopSource(nil, port, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        self.source = source
+    }
+
+    public func invalidate() {
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let port { CFMessagePortInvalidate(port) }
+        port = nil; source = nil
+    }
+
+    deinit { invalidate() }
+
+    /// Sends `data` to the port named `name`; with `waitsForReply`, returns the reply.
+    @discardableResult
+    public static func send(_ data: Data, to name: String, waitsForReply: Bool = false, timeout: CFTimeInterval = 1) -> Data?? {
+        guard let remote = CFMessagePortCreateRemote(nil, name as CFString) else { return nil }
+        defer { CFMessagePortInvalidate(remote) }
+        guard waitsForReply else {
+            let status = CFMessagePortSendRequest(remote, MenuBridgeNames.messageID, data as CFData, timeout, 0, nil, nil)
+            return status == kCFMessagePortSuccess ? .some(nil) : nil
+        }
+        var reply: Unmanaged<CFData>?
+        let status = CFMessagePortSendRequest(remote, MenuBridgeNames.messageID, data as CFData, timeout, timeout,
+                                              CFRunLoopMode.defaultMode.rawValue, &reply)
+        guard status == kCFMessagePortSuccess else { return nil }
+        return .some(reply?.takeRetainedValue() as Data?)
+    }
+
+    public static func exists(_ name: String) -> Bool {
+        guard let remote = CFMessagePortCreateRemote(nil, name as CFString) else { return false }
+        CFMessagePortInvalidate(remote)
+        return true
+    }
+}

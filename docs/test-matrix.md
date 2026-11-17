@@ -134,13 +134,14 @@ FINAL,REJECT
 | 编号 | 操作 | 预期 | 需外网 | 源码 | 结果（日期） |
 | --- | --- | --- | --- | --- | --- |
 | T-21 | 设置中打开“登录时打开”，注销后重新登录 | 应用自动启动，菜单栏图标出现；上次退出时主窗口已关闭的，登录后也会打开主窗口；之后点按程序坞或访达里的图标能显示主窗口；关闭开关后不再启动；待批准状态有提示 | 否 | `apps/macos/Sources/SluiceApp/SettingsViews.swift` `LoginItemCard.body`；`apps/macos/Sources/SluiceApp/SluiceApp.swift` `AppDelegate.showMainWindow` |  |
-| T-22 | 依次使用三种菜单栏显示模式 | 图标和速度、仅图标、仅速度显示正确，宽度稳定不跳动 | 否 | `apps/macos/Sources/SluiceApp/MenuBar.swift` `MenuBarLabel.image` |  |
+| T-22 | 依次使用三种菜单栏显示模式 | 图标和速度、仅图标、仅速度显示正确，宽度稳定不跳动 | 否 | `apps/macos/Sources/SluiceMenuKit/MenuBar.swift` · `MenuBarLabel.image` |  |
 | T-23 | 打开“未接管时显示灰色图标”，分别在浅色和深色菜单栏下开关接管 | 未接管时图标变灰，接管后恢复；两种外观都清晰 | 否 | `apps/macos/Sources/SluiceApp/SettingsViews.swift` `MenuBarSettingsCard.body` |  |
 | T-24 | 菜单打开时持续有流量和测速 | 菜单不闪烁、不重排，键盘可进入子菜单；关闭菜单后状态更新 | 否 | `apps/macos/Sources/SluiceApp/MenuBar.swift` `MenuBarStatusItem.menuNeedsUpdate` |  |
 | T-25 | 分别隐藏菜单栏图标和 Dock 图标 | 立即生效；隐藏最后一个入口时另一个自动显示；重启应用后保持 | 否 | `apps/macos/Sources/SluiceApp/ApplicationVisibility.swift` `ApplicationVisibilitySettingsCard` |  |
 | T-26 | 设置和菜单栏中“检查更新…” | Sparkle 读取 appcast，签名校验通过，能下载并安装新版本 | 是 | `apps/macos/Sources/SluiceApp/Updater.swift` `CheckForUpdatesButton.body` |  |
 | T-27 | 导出诊断信息（设置和菜单栏） | 生成的文件包含日志和配置摘要，不含节点凭据 | 否 | `apps/macos/Sources/SluiceApp/DiagnosticsExport.swift` `DiagnosticsExporter` |  |
 | T-28 | 账户登录、席位占满、离线超过令牌有效期 | 登录占用席位；席位满时提示；许可证失效后关闭接管 | 是 | `apps/macos/Sources/SluiceApp/License.swift` `LicenseManager` |  |
+| T-29 | 在 macOS 26 保持 Sluice 的 Dock 图标可见，让另一个应用全屏，点 Sluice 菜单栏图标并切换菜单栏显示模式；退出 Sluice；重新打开后用 `kill -9` 结束 SluiceMenuBar | 全屏应用上方正常显示菜单，所选显示模式生效；退出 Sluice 后图标消失；辅助程序被结束后主应用自己的图标恢复，辅助程序重启成功后由它继续显示 | 否 | `apps/macos/Sources/SluiceMenuBar/main.swift` · `MenuBarHelper.menuNeedsUpdate`、`MenuBarHelper.perform`、`MenuBarHelper.applicationDidFinishLaunching`<br>`apps/macos/Sources/SluiceApp/MenuBarBridge.swift` · `MenuBarBridge.checkHelper`<br>`apps/macos/Sources/SluiceApp/MenuBar.swift` · `MenuBarStatusItem.helperConnectionChanged` |  |
 
 ### 真实节点与外部服务
 

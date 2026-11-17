@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import AppKit
 import Combine
 import XCTest

@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import AppKit
 import Combine
 import Network
@@ -255,6 +256,7 @@ struct SluiceApp: App {
     @StateObject private var core = Core(attachment: E2ELaunch.current, discoverExisting: true)
 
     init() {
+        MenuKitText.translate = Localization.translate
         // `Sluice --helper status|register|unregister|hello` manages the helper without the UI.
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--helper") { exit(HelperClient.command(args.count > i + 1 ? args[i + 1] : "")) }
