@@ -68,12 +68,11 @@ outlined badge and show the active account in green. Claude cards use the signed
 email as their title; organization and default-profile names stay out of the card.
 Stack quota windows and align metadata and reset rows even while data is loading.
 Use visible text for actions and place the More menu alongside refresh and switch.
-Quota tracks use green above 50% remaining, the accent blue from 20% through 50%, and red
-below 20%, darkening slightly as the quota falls. Account quotas and subscription traffic share
+Quota tracks use the accent blue from 40% remaining and red below 40%, darkening slightly as
+the quota falls (no green). Account quotas and subscription traffic share
 the one bar (`QuotaBar`); the unfilled part of every quota bar and ring is one light grey
-(`DS.quotaTrack`), whatever the fill colour. Use 94%
-opacity for the green fill to offset its greater visual density relative to the status
-text; keep status text at full opacity. Adapt all three to the theme.
+(`DS.quotaTrack`), whatever the fill colour. Subscription traffic fills from what is used and
+follows the same line: blue until 60% is used, red after. Adapt both colours to the theme.
 Five-hour reset countdowns show hours and minutes; weekly countdowns show days, hours
 and minutes. Update every minute, round partial minutes up, and keep the exact reset
 date in the tooltip. Once the reset time passes, show a waiting status until refreshed.

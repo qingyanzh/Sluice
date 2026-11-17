@@ -34,24 +34,21 @@ final class CodexQuotaPresentationTests: XCTestCase {
                 0.2126 * color.linearRed + 0.7152 * color.linearGreen + 0.0722 * color.linearBlue
             }
 
+            // Blue from 40% left, red below; no green.
             let blue = DS.accent.resolve(in: environment)
-            for remaining in [20.0, 35, 50] {
+            for remaining in [40.0, 50, 75, 100] {
                 XCTAssertEqual(tint(remaining), blue)
             }
-            let green = DS.ok.opacity(0.94).resolve(in: environment)
-            for remaining in [50.01, 75, 100] {
-                XCTAssertEqual(tint(remaining), green)
-            }
-            let red = tint(19.99)
+            let red = tint(39.99)
             XCTAssertGreaterThan(red.linearRed, red.linearBlue)
             XCTAssertGreaterThan(red.linearBlue, red.linearGreen)
 
-            let brightness = [19.99, 10, 0].map { luminance(tint($0)) }
+            let brightness = [39.99, 20, 0].map { luminance(tint($0)) }
             for (higherQuota, lowerQuota) in zip(brightness, brightness.dropFirst()) {
                 XCTAssertGreaterThan(higherQuota, lowerQuota)
             }
             XCTAssertEqual(tint(-1), tint(0))
-            XCTAssertEqual(tint(101), green)
+            XCTAssertEqual(tint(101), blue)
         }
     }
 
