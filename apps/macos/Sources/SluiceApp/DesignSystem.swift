@@ -105,20 +105,22 @@ enum DS {
     static let warnFill = dynamic(light: hex(0xD08A1E), dark: hex(0xEFB05C))
     static let fail = dynamic(light: hex(0xBB3F44), dark: hex(0xF08687))
     private static let quotaRed = (light: hex(0xBB3F44), dark: hex(0xF08687))
+    /// Below this share left (percent) a quota turns red.
+    static let quotaLow = 40.0
 
     /// The unfilled part of every quota bar and ring (account quotas, subscription traffic) and
     /// of the token usage share bars (source, model, account):
     /// one light grey, whatever colour the fill is, so the remainder reads as neutral track.
     static let quotaTrack = Color.primary.opacity(0.08)
 
+    /// The quota scale, by what is left: the accent blue from 40%, red below, darkening slightly
+    /// as the quota runs out. Subscription traffic uses the same line (red once less than 40% of
+    /// the plan is left, i.e. more than 60% used).
     static func quotaTint(remaining: Double) -> Color {
         let percent = min(100, max(0, remaining))
-        // A broad solid fill looks denser than thin status text in the same green.
-        // Blend the quota fill slightly with its track to bring their perceived tones closer.
-        guard percent <= 50 else { return ok.opacity(0.94) }
-        guard percent < 20 else { return accent }
+        guard percent < quotaLow else { return accent }
         let base = quotaRed
-        let brightness = 0.94 + 0.06 * percent / 20
+        let brightness = 0.94 + 0.06 * percent / quotaLow
         func shade(_ component: CGFloat) -> CGFloat {
             let linear = component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
             let dimmed = linear * brightness
