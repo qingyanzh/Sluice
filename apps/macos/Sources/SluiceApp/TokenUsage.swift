@@ -134,8 +134,98 @@ enum TokenLogParser {
     }
 }
 
+/// What Sluice has already counted, kept in its own file so the numbers outlive the logs:
+/// Codex and Claude delete or move session files, and a day whose logs are gone must not read
+/// as a day without use. Each session file's counted tokens are kept in 5-minute slots under the
+/// file's name (a session Codex moves into `archived_sessions` keeps its name, so it is not
+/// counted twice), with the Claude message ids it counted, so a resumed session that copies those
+/// messages does not count them again after the original file is gone.
+struct TokenLedger: Codable, Equatable, Sendable {
+    struct Slot: Codable, Equatable, Sendable {
+        /// Start of the 5-minute slot, seconds since 1970.
+        var t: Int
+        var source: String
+        var model: String
+        var account: String?
+        var input: Int
+        var cacheRead: Int
+        var cacheWrite: Int
+        var output: Int
+    }
+
+    struct File: Codable, Equatable, Sendable {
+        var tool: String
+        var slots: [Slot]
+        /// Claude: the message ids this file's tokens were counted under.
+        var ids: [String]?
+    }
+
+    var version = 1
+    var files: [String: File] = [:]
+
+    static let slotLength = 300
+
+    /// A file's ledger key: its tool and name, wherever it lies now.
+    static func key(_ url: URL, tool: TokenTool) -> String { tool.rawValue + ":" + url.lastPathComponent }
+
+    static func file(_ events: [TokenEvent], tool: TokenTool) -> File {
+        var slots: [String: Slot] = [:]
+        var order: [String] = []
+        for event in events {
+            let t = Int(event.date.timeIntervalSince1970) / slotLength * slotLength
+            let key = "\(t)|\(event.source)|\(event.model)|\(event.account ?? "")"
+            if slots[key] == nil {
+                order.append(key)
+                slots[key] = Slot(t: t, source: event.source, model: event.model, account: event.account,
+                                  input: 0, cacheRead: 0, cacheWrite: 0, output: 0)
+            }
+            slots[key]!.input += event.counts.input
+            slots[key]!.cacheRead += event.counts.cacheRead
+            slots[key]!.cacheWrite += event.counts.cacheWrite
+            slots[key]!.output += event.counts.output
+        }
+        let ids = tool == .claude ? events.compactMap(\.id) : nil
+        return File(tool: tool.rawValue, slots: order.compactMap { slots[$0] }, ids: ids)
+    }
+
+    static func events(_ file: File) -> [TokenEvent] {
+        file.slots.map { slot in
+            TokenEvent(date: Date(timeIntervalSince1970: TimeInterval(slot.t)), source: slot.source, model: slot.model,
+                       account: slot.account, id: nil,
+                       counts: TokenCounts(input: slot.input, cacheRead: slot.cacheRead, cacheWrite: slot.cacheWrite, output: slot.output))
+        }
+    }
+
+    /// Drops what is older than `since`, and files left with nothing.
+    mutating func prune(since: Date) {
+        let cutoff = Int(since.timeIntervalSince1970)
+        for (key, var file) in files {
+            file.slots.removeAll { $0.t + Self.slotLength <= cutoff }
+            if file.slots.isEmpty { files[key] = nil } else { files[key] = file }
+        }
+    }
+
+    static func load(_ url: URL) -> TokenLedger {
+        guard let data = try? Data(contentsOf: url),
+              let ledger = try? JSONDecoder().decode(TokenLedger.self, from: data) else { return TokenLedger() }
+        return ledger
+    }
+
+    func save(_ url: URL) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    static var standardURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Sluice/token-usage.json")
+    }
+}
+
 /// Reads the logs, then only what was appended since. One file's events are kept with it,
-/// so a file that shrank or was replaced is simply read again.
+/// so a file that shrank or was replaced is simply read again. What was counted goes into the
+/// ledger, which still supplies a file's tokens after the file itself is deleted.
 actor TokenLogScanner {
     struct Root: Sendable {
         let tool: TokenTool
@@ -150,11 +240,14 @@ actor TokenLogScanner {
 
     private let roots: [Root]
     private let horizon: TimeInterval
+    private let ledgerURL: URL?
+    private var ledger: TokenLedger?
     private var files: [String: FileState] = [:]
 
-    init(roots: [Root], horizon: TimeInterval = TokenReport.horizon) {
+    init(roots: [Root], horizon: TimeInterval = TokenReport.horizon, ledgerURL: URL? = nil) {
         self.roots = roots
         self.horizon = horizon
+        self.ledgerURL = ledgerURL
     }
 
     static func standard(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> TokenLogScanner {
@@ -162,24 +255,53 @@ actor TokenLogScanner {
             Root(tool: .codex, directory: home.appendingPathComponent(".codex/sessions")),
             Root(tool: .codex, directory: home.appendingPathComponent(".codex/archived_sessions")),
             Root(tool: .claude, directory: home.appendingPathComponent(".claude/projects")),
-        ])
+        ], ledgerURL: TokenLedger.standardURL)
     }
 
-    /// Every event of the last `horizon`, per tool, with Claude's repeated messages counted once.
+    /// Every event of the last `horizon`, per tool, with Claude's repeated messages counted once:
+    /// from the logs still on disk, and from the ledger for logs that are gone.
     func scan(now: Date = .now) -> [TokenTool: [TokenEvent]] {
-        var seen = Set<String>()
-        var result: [TokenTool: [TokenEvent]] = [:]
+        let since = now.addingTimeInterval(-horizon)
+        var stored = ledger ?? ledgerURL.map(TokenLedger.load) ?? TokenLedger()
+        stored.prune(since: since)
+        var found: [(root: Root, url: URL, key: String)] = []
+        var present = Set<String>()
         for root in roots {
-            for url in logs(in: root.directory, since: now.addingTimeInterval(-horizon)) {
-                let events = read(url, tool: root.tool)
-                for event in events where event.date >= now.addingTimeInterval(-horizon) {
-                    if let id = event.id {
-                        guard seen.insert(root.tool.rawValue + id).inserted else { continue }
-                    }
-                    result[root.tool, default: []].append(event)
-                }
+            for url in logs(in: root.directory, since: since) {
+                let key = TokenLedger.key(url, tool: root.tool)
+                // The same session in two places (moved while being read): the first one counts.
+                guard present.insert(key).inserted else { continue }
+                found.append((root, url, key))
             }
         }
+        // Files gone from disk keep what they counted, ids included.
+        var next = TokenLedger()
+        var seen = Set<String>()
+        var result: [TokenTool: [TokenEvent]] = [:]
+        for (key, file) in stored.files where !present.contains(key) {
+            guard let tool = TokenTool(rawValue: file.tool) else { continue }
+            next.files[key] = file
+            for id in file.ids ?? [] { seen.insert(tool.rawValue + id) }
+            result[tool, default: []] += TokenLedger.events(file)
+        }
+        for (root, url, key) in found {
+            var counted: [TokenEvent] = []
+            for event in read(url, tool: root.tool) where event.date >= since {
+                if let id = event.id {
+                    guard seen.insert(root.tool.rawValue + id).inserted else { continue }
+                }
+                counted.append(event)
+            }
+            result[root.tool, default: []] += counted
+            if counted.isEmpty {
+                // A file still on disk with nothing in range: keep what it had, if anything.
+                if let old = stored.files[key] { next.files[key] = old }
+            } else {
+                next.files[key] = TokenLedger.file(counted, tool: root.tool)
+            }
+        }
+        if next != ledger, let ledgerURL { next.save(ledgerURL) }
+        ledger = next
         return result
     }
 

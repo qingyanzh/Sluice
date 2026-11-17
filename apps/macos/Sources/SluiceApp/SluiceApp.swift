@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     @MainActor
     func installMenuBar(core: Core, openWindow: OpenWindowAction) {
         self.core = core
-        if E2ELaunch.current == nil { AccountUsageRefresh.shared.start() }
+        if E2ELaunch.current == nil { AccountUsageRefresh.shared.start(); TokenUsageStore.shared.startRecording() }
         openMainWindow = { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
         if problemObserver == nil {
             problemObserver = core.$problemNotice.compactMap { $0?.id }.removeDuplicates()
