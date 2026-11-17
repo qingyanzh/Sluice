@@ -143,7 +143,7 @@ struct TokenUsageSection: View {
     private func part(_ title: String, _ tokens: Int) -> some View {
         HStack(spacing: 5) {
             Text(title).foregroundStyle(DS.ink2)
-            Text(TokenReport.tokens(tokens)).font(DS.smallStrong).monospacedDigit()
+            TokenAmount(text: TokenReport.tokens(tokens))
         }
     }
 
@@ -155,7 +155,7 @@ struct TokenUsageSection: View {
                     HStack(spacing: 6) {
                         Text(line.name).lineLimit(1).truncationMode(.middle).help(line.name)
                         Spacer(minLength: 6)
-                        Text(TokenReport.tokens(line.counts.total)).font(DS.smallStrong).monospacedDigit().fixedSize()
+                        TokenAmount(text: TokenReport.tokens(line.counts.total)).fixedSize()
                     }.font(DS.small)
                     GeometryReader { proxy in
                         Capsule().fill(DS.series[0].opacity(0.13))
@@ -171,5 +171,20 @@ struct TokenUsageSection: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A token figure such as "227.0M": the number in the given weight, the unit (M, B, T) after it
+/// smaller and quieter, as in the period totals.
+struct TokenAmount: View {
+    let text: String
+    var font: Font = DS.smallStrong
+    var body: some View {
+        if let unit = text.last, "MBT".contains(unit) {
+            Text(verbatim: String(text.dropLast())).font(font).monospacedDigit()
+                + Text(verbatim: " " + String(unit)).font(DS.caption.weight(.medium)).foregroundStyle(DS.ink3)
+        } else {
+            Text(verbatim: text).font(font).monospacedDigit()
+        }
     }
 }

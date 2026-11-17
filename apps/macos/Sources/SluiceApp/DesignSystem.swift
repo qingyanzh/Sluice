@@ -166,8 +166,19 @@ enum DS {
     /// The secondary fill for buttons and selections on the page: a neutral white just above
     /// the page tone (never a cool blue-grey, which showed through the glass), and the white it
     /// lifts to under the pointer. Buttons on cards have no fill (`onCard`).
-    static let control = dynamic(light: hex(0xFBFBF9), dark: hex(0x1A1A1C))
+    static let control = dynamic(light: hex(0xF5F5F3), dark: hex(0x1A1A1C))
     static let controlLift = dynamic(light: hex(0xFFFFFF), dark: hex(0x222225))
+    /// A selected segment or a hovered control on the page: a gentle step above the page tone,
+    /// not a bright white.
+    static let controlRaisedOnPage = dynamic(light: hex(0xFCFCFB), dark: hex(0x222225))
+    /// The context's raised tone, for hover: white on a card, a gentle step on the page.
+    static func controlRaised(onCard: Bool) -> Color { onCard ? controlLift : controlRaisedOnPage }
+    /// The selected segment or row: in tune with its background but not the same. On the warm
+    /// page a soft warm white a step above it; on a white card a white in the card's own family.
+    /// Both lift on a faint shadow. No warm tone on a card.
+    static let selectionOnPage = dynamic(light: hex(0xFAFAF8), dark: hex(0x26272B))
+    static let selectionOnCard = dynamic(light: hex(0xFFFFFF), dark: hex(0x24262A))
+    static func selectionFill(onCard: Bool) -> Color { onCard ? selectionOnCard : selectionOnPage }
     /// The fill for buttons and selections on a card: white, in the card's own white family
     /// (a touch brighter than the card), so a control on a card belongs to it.
     static let controlOnCard = dynamic(light: hex(0xFFFFFF), dark: hex(0x202226))
@@ -597,12 +608,14 @@ struct SecondaryCapsuleStyle: ButtonStyle {
                 // The fill matches where the button sits (`DS.controlFill`): white on a white
                 // card, a step above the page on the page. Under the pointer it lifts.
                 .solidSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous),
-                               tint: hovering && enabled ? DS.controlLift : DS.controlFill(onCard: onCard), interactive: enabled)
+                               tint: hovering && enabled ? DS.controlRaised(onCard: onCard) : DS.controlFill(onCard: onCard), interactive: enabled)
                 .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
                     .strokeBorder(hovering && enabled ? Color.primary.opacity(0.2) : DS.stroke, lineWidth: 1))
                 .shadow(color: .black.opacity(hovering && enabled ? 0.08 : 0), radius: 4, y: 1.5)
                 .animation(.easeOut(duration: 0.15), value: hovering)
-                .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled)
+                // Clear glass: the regular kind lays a white sheen over the fill and reads whiter
+                // than the background it sits on.
+                .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled, clear: true)
                 .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.55)
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .animation(DS.spring, value: configuration.isPressed)
@@ -681,7 +694,7 @@ extension View {
     @ViewBuilder
     func glassTile<S: InsettableShape>(in shape: S) -> some View {
         if #available(macOS 26, *) {
-            background { Color.clear.glassEffect(.regular, in: shape) }
+            background { Color.clear.glassEffect(.clear, in: shape) }
         } else {
             quietPanel(in: shape)
         }
@@ -713,9 +726,9 @@ private struct ControlSurface<S: InsettableShape>: ViewModifier {
         // Exactly the secondary button's surface (`SecondaryCapsuleStyle`): the same fill, the
         // same 1 pt edge and the same glass, so every glass control on one background matches.
         content
-            .solidSurface(shape, tint: lifted ? DS.controlLift : DS.controlFill(onCard: onCard), interactive: interactive)
+            .solidSurface(shape, tint: lifted ? DS.controlRaised(onCard: onCard) : DS.controlFill(onCard: onCard), interactive: interactive)
             .overlay(shape.strokeBorder(lifted ? Color.primary.opacity(0.2) : DS.stroke, lineWidth: 1))
-            .glassSurface(shape, interactive: interactive)
+            .glassSurface(shape, interactive: interactive, clear: true)
     }
 }
 
@@ -729,7 +742,7 @@ private struct RowHighlight<S: InsettableShape>: ViewModifier {
     func body(content: Content) -> some View {
         content.background {
             if selected || hovering {
-                shape.fill(DS.controlFill(onCard: onCard))
+                shape.fill(DS.selectionFill(onCard: onCard))
                     .overlay(shape.strokeBorder(DS.hairline, lineWidth: 0.75))
             }
         }
@@ -744,5 +757,16 @@ private struct RoundIconSurface: ViewModifier {
     let hovering: Bool
     @ViewBuilder func body(content: Content) -> some View {
         if prominent { content } else { content.controlSurface(Circle(), lifted: hovering) }
+    }
+}
+
+/// The selected tab or segment of a hand-made strip: the context's selection tone
+/// (`DS.selectionFill`) with a faint shadow, as in `GlassSegmented`.
+struct SelectionFill<S: Shape>: View {
+    let shape: S
+    @Environment(\.onCard) private var onCard
+    var body: some View {
+        shape.fill(DS.selectionFill(onCard: onCard))
+            .shadow(color: .black.opacity(0.10), radius: 2, y: 0.5)
     }
 }

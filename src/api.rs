@@ -689,7 +689,7 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
             }
         }
         ("GET", "/v1/route") => match query_param(query, "target").map(|t| Target::parse_authority(&t, 443)) {
-            Some(Ok(t)) => match router.decide_with(&t, &route_ctx(query)).await {
+            Some(Ok(t)) => match crate::router::preview_route(router.decide_with(&t, &route_ctx(query))).await {
                 Ok(d) => (
                     "200 OK",
                     format!(

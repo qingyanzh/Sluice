@@ -15,12 +15,24 @@ fn object<'a>(value: &'a Value, what: &str) -> Result<&'a Map<String, Value>> {
 }
 
 fn keys(map: &Map<String, Value>, allowed: &[&str], what: &str) -> Result<()> {
-    for key in map.keys() {
-        if !allowed.contains(&key.as_str()) {
-            bail!("unsupported sing-box {what} option {key:?}");
-        }
+    let unsupported = map.keys().filter(|key| !allowed.contains(&key.as_str()))
+        .map(|key| format!("{key:?}")).collect::<Vec<_>>();
+    if !unsupported.is_empty() {
+        bail!("unsupported sing-box {what} option(s) {}", unsupported.join(", "));
     }
     Ok(())
+}
+
+fn inactive_dial_option(key: &str, value: &Value) -> bool {
+    match key {
+        "tcp_multi_path" | "udp_fragment" | "bind_address_no_port" => value == false,
+        "bind_interface" | "inet4_bind_address" | "inet6_bind_address" | "detour" => value == "",
+        "routing_mark" => value.as_u64() == Some(0),
+        "domain_strategy" => matches!(value.as_str(), Some("" | "as_is")),
+        "multiplex" => value.as_object().is_some()
+            && value.get("enabled").is_none_or(|enabled| enabled == false),
+        _ => false,
+    }
 }
 
 fn copy(from: &Map<String, Value>, to: &mut Map<String, Value>, names: &[(&str, &str)]) {
@@ -152,7 +164,10 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("sing-box outbound requires type"))?;
     if kind == "wireguard" {
-        return wireguard(map);
+        let options = map.iter().filter(|(key, value)| !inactive_dial_option(key, value)
+            && !(key.as_str() == "tcp_fast_open" && *value == false))
+            .map(|(key, value)| (key.clone(), value.clone())).collect();
+        return wireguard(&options);
     }
     let specific: &[&str] = match kind {
         "anytls" => &[
@@ -188,11 +203,13 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
         "tls",
         "transport",
         "tcp_fast_open",
+        "network",
     ];
-    for key in map.keys() {
-        if !common.contains(&key.as_str()) && !specific.contains(&key.as_str()) {
-            bail!("unsupported sing-box {kind} option {key:?}");
-        }
+    let unsupported = map.iter().filter(|(key, value)| !common.contains(&key.as_str())
+        && !specific.contains(&key.as_str()) && !inactive_dial_option(key, value))
+        .map(|(key, _)| format!("{key:?}")).collect::<Vec<_>>();
+    if !unsupported.is_empty() {
+        bail!("unsupported sing-box {kind} option(s) {}", unsupported.join(", "));
     }
     let mut out = Map::new();
     out.insert(
@@ -204,6 +221,13 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
             other => other,
         }),
     );
+    if let Some(network) = map.get("network") {
+        match network.as_str() {
+            Some("tcp") => { out.insert("udp".into(), false.into()); }
+            Some("udp") => bail!("sing-box UDP-only {kind} nodes require a TCP policy that cannot be represented"),
+            _ => bail!("sing-box network must be tcp or udp"),
+        }
+    }
     copy(
         map,
         &mut out,
@@ -272,9 +296,10 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
         }
         // VLESS uses XUDP (command Mux), including for Vision users. Other
         // explicitly requested encodings must not silently change framing.
-        if kind != "vless" || encoding != "xudp" {
+        if !matches!(kind, "vless" | "vmess") || encoding != "xudp" {
             bail!("sing-box packet_encoding is not implemented for {kind}");
         }
+        out.insert("packet-encoding".into(), encoding.clone());
     }
     if let Some(obfs) = map.get("obfs") {
         if kind == "hysteria2" {
@@ -317,55 +342,68 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
             ],
             "TLS",
         )?;
+        for key in ["enabled", "insecure"] {
+            if tls.get(key).is_some_and(|value| !value.is_boolean()) {
+                bail!("sing-box TLS {key} must be boolean");
+            }
+        }
         if matches!(kind, "anytls" | "trojan" | "hysteria2" | "tuic")
             && tls.get("enabled") == Some(&Value::Bool(false))
         {
             bail!("{kind} requires TLS");
         }
-        if tls.get("alpn").is_some() && kind != "anytls" {
-            bail!("custom TLS ALPN for {kind} cannot be imported");
-        }
-        copy(
-            tls,
-            &mut out,
-            &[
-                ("enabled", "tls"),
-                ("server_name", "sni"),
-                ("insecure", "skip-cert-verify"),
-                ("alpn", "alpn"),
-            ],
-        );
-        if let Some(reality) = tls.get("reality") {
-            let reality = object(reality, "reality")?;
-            keys(reality, &["enabled", "public_key", "short_id"], "REALITY")?;
-            if reality.get("enabled") == Some(&Value::Bool(true)) {
-                if kind != "vless" {
-                    bail!("REALITY is supported only for VLESS");
+        // Disabled TLS suboptions have no effect in the source configuration.
+        if tls.get("enabled") == Some(&Value::Bool(false)) {
+            out.insert("tls".into(), false.into());
+        } else {
+            copy(
+                tls,
+                &mut out,
+                &[
+                    ("enabled", "tls"),
+                    ("server_name", "sni"),
+                    ("insecure", "skip-cert-verify"),
+                    ("alpn", "alpn"),
+                ],
+            );
+            if let Some(reality) = tls.get("reality") {
+                let reality = object(reality, "reality")?;
+                keys(reality, &["enabled", "public_key", "short_id"], "REALITY")?;
+                if reality.get("enabled").is_some_and(|value| !value.is_boolean()) {
+                    bail!("sing-box REALITY enabled must be boolean");
                 }
-                let mut opts = Map::new();
-                copy(
-                    reality,
-                    &mut opts,
-                    &[("public_key", "public-key"), ("short_id", "short-id")],
-                );
-                out.insert("reality-opts".into(), Value::Object(opts));
+                if reality.get("enabled") == Some(&Value::Bool(true)) {
+                    if kind != "vless" {
+                        bail!("REALITY is supported only for VLESS");
+                    }
+                    let mut opts = Map::new();
+                    copy(
+                        reality,
+                        &mut opts,
+                        &[("public_key", "public-key"), ("short_id", "short-id")],
+                    );
+                    out.insert("reality-opts".into(), Value::Object(opts));
+                }
             }
-        }
-        if let Some(utls) = tls.get("utls") {
-            let utls = object(utls, "utls")?;
-            keys(utls, &["enabled", "fingerprint"], "uTLS")?;
-            if utls.get("enabled") == Some(&Value::Bool(true)) {
-                let fingerprint = utls
-                    .get("fingerprint")
-                    .and_then(Value::as_str)
-                    .unwrap_or("chrome");
-                if fingerprint != "chrome" {
-                    bail!("only the Chrome-like TLS profile is supported");
+            if let Some(utls) = tls.get("utls") {
+                let utls = object(utls, "utls")?;
+                keys(utls, &["enabled", "fingerprint"], "uTLS")?;
+                if utls.get("enabled").is_some_and(|value| !value.is_boolean()) {
+                    bail!("sing-box uTLS enabled must be boolean");
                 }
-                if kind == "anytls" {
-                    out.insert("client-fingerprint".into(), fingerprint.into());
-                } else if !out.contains_key("reality-opts") {
-                    bail!("uTLS for {kind} is not implemented");
+                if utls.get("enabled") == Some(&Value::Bool(true)) {
+                    let fingerprint = utls
+                        .get("fingerprint")
+                        .and_then(Value::as_str)
+                        .unwrap_or("chrome");
+                    if fingerprint != "chrome" {
+                        bail!("only the Chrome-like TLS profile is supported");
+                    }
+                    if matches!(kind, "anytls" | "vless" | "vmess" | "trojan") {
+                        out.insert("client-fingerprint".into(), fingerprint.into());
+                    } else {
+                        bail!("uTLS for {kind} is not implemented");
+                    }
                 }
             }
         }
@@ -376,11 +414,19 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
             .get("type")
             .and_then(Value::as_str)
             .ok_or_else(|| anyhow!("transport needs type"))?;
-        keys(
-            transport,
-            &["type", "path", "headers", "service_name", "host"],
-            "transport",
-        )?;
+        let allowed: &[&str] = match kind {
+            "ws" => &["type", "path", "headers", "max_early_data", "early_data_header_name"],
+            "httpupgrade" => &["type", "path", "headers", "host"],
+            "grpc" => &["type", "service_name"],
+            _ => bail!("unsupported sing-box transport {kind:?}"),
+        };
+        keys(transport, allowed, "transport")?;
+        if transport.get("max_early_data").is_some_and(|value| value.as_u64() != Some(0)) {
+            bail!("sing-box WebSocket early data is not implemented");
+        }
+        if transport.get("early_data_header_name").is_some_and(|value| value.as_str().is_none()) {
+            bail!("early_data_header_name must be text");
+        }
         out.insert("network".into(), kind.into());
         let mut opts = Map::new();
         match kind {
@@ -391,7 +437,11 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
                     &[("path", "path"), ("headers", "headers")],
                 );
                 if let Some(host) = transport.get("host") {
-                    opts.insert("headers".into(), serde_json::json!({"Host": host}));
+                    let host = host.as_str().ok_or_else(|| anyhow!("HTTPUpgrade host must be text"))?;
+                    let headers = opts.entry("headers").or_insert_with(|| Value::Object(Map::new()));
+                    let headers = headers.as_object_mut().ok_or_else(|| anyhow!("transport headers must be an object"))?;
+                    headers.retain(|key, _| !key.eq_ignore_ascii_case("host"));
+                    headers.insert("Host".into(), host.into());
                 }
                 if kind == "httpupgrade" {
                     out.insert("network".into(), "ws".into());
@@ -491,6 +541,75 @@ mod tests {
             assert!(nodes.is_empty());
             assert_eq!(skipped.len(), 1);
             assert!(!skipped[0].contains("do-not-print"));
+        }
+    }
+
+    #[test]
+    fn http_upgrade_keeps_authentication_headers_when_host_is_separate() {
+        let source = serde_json::json!({"outbounds": [{
+            "type": "trojan", "tag": "Upgrade", "server": "proxy.example", "server_port": 443,
+            "password": "fixture", "tls": {"enabled": true},
+            "transport": {"type": "httpupgrade", "path": "/upgrade", "host": "cdn.example",
+                "headers": {"Authorization": "Bearer fixture", "X-Client": "import", "host": "old.example"}}
+        }]});
+        let (nodes, skipped, _) = parse_with_metadata(&source.to_string(), false).unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        let (_, roundtrip) = crate::config::parse_proxy(&nodes[0].1.to_line("Upgrade")).unwrap();
+        let crate::config::ProxyDef::Trojan { layer: Some(crate::transport::Layer::HttpUpgrade(ws)), .. } = roundtrip else { panic!() };
+        assert_eq!(ws.host.as_deref(), Some("cdn.example"));
+        assert_eq!(ws.headers, [("Authorization".into(), "Bearer fixture".into()), ("X-Client".into(), "import".into())]);
+    }
+
+    #[test]
+    fn inactive_common_options_and_tcp_only_policy_roundtrip_across_protocols() {
+        for protocol in ["shadowsocks", "trojan", "vmess", "vless", "anytls", "hysteria2", "tuic"] {
+            let mut outbound = serde_json::json!({"type": protocol, "tag": "Node", "server": "proxy.example",
+                "server_port": 443, "tcp_fast_open": false, "tcp_multi_path": false, "routing_mark": 0,
+                "domain_strategy": "as_is", "bind_interface": "", "detour": "", "udp_fragment": false,
+                "multiplex": {"enabled": false, "protocol": "h2mux"}});
+            let fields = outbound.as_object_mut().unwrap();
+            match protocol {
+                "shadowsocks" => { fields.insert("method".into(), "aes-256-gcm".into()); fields.insert("password".into(), "fixture".into()); }
+                "vmess" | "vless" | "tuic" => {
+                    fields.insert("uuid".into(), "11111111-1111-1111-1111-111111111111".into());
+                    if protocol == "tuic" { fields.insert("password".into(), "fixture".into()); }
+                    else { fields.insert("packet_encoding".into(), "xudp".into()); }
+                }
+                _ => { fields.insert("password".into(), "fixture".into()); }
+            }
+            if matches!(protocol, "shadowsocks" | "trojan" | "vmess" | "vless" | "anytls") {
+                fields.insert("network".into(), "tcp".into());
+            }
+            let (nodes, skipped, _) = parse_with_metadata(&serde_json::json!({"outbounds": [outbound]}).to_string(), false).unwrap();
+            assert!(skipped.is_empty(), "{protocol}: {skipped:?}");
+            assert_eq!(nodes.len(), 1);
+            let (name, proxy) = &nodes[0];
+            let (_, roundtrip) = crate::config::parse_proxy(&proxy.to_line(name)).unwrap();
+            assert_eq!(proxy.udp_enabled(), roundtrip.udp_enabled());
+            if matches!(protocol, "shadowsocks" | "trojan" | "vmess" | "vless" | "anytls") {
+                assert!(!roundtrip.udp_enabled(), "{protocol}");
+            }
+        }
+    }
+
+    #[test]
+    fn active_dial_settings_and_wrong_transport_fields_are_rejected() {
+        for extra in [
+            serde_json::json!({"tcp_multi_path": true}),
+            serde_json::json!({"routing_mark": 42}),
+            serde_json::json!({"multiplex": {"enabled": true}}),
+            serde_json::json!({"multiplex": false}),
+            serde_json::json!({"transport": {"type": "grpc", "path": "/ignored"}}),
+            serde_json::json!({"transport": {"type": "ws", "max_early_data": 2048}}),
+            serde_json::json!({"tls": {"enabled": true, "utls": {"enabled": "true"}}}),
+        ] {
+            let mut outbound = serde_json::json!({"type": "trojan", "tag": "Node", "server": "proxy.example",
+                "server_port": 443, "password": "do-not-print"});
+            outbound.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let (nodes, errors, _) = parse_with_metadata(&serde_json::json!({"outbounds": [outbound]}).to_string(), false).unwrap();
+            assert!(nodes.is_empty());
+            assert_eq!(errors.len(), 1);
+            assert!(!errors[0].contains("do-not-print"));
         }
     }
 }

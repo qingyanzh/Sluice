@@ -406,10 +406,15 @@ impl std::fmt::Display for Server {
 
 /// A server plus the connections it keeps open: DoH reuses one h2 connection, DoT keeps a
 /// few idle TLS connections (RFC 7766 §6.2.1), one query at a time on each.
+#[cfg(test)]
+type TestExchange = Arc<dyn Fn(&[u8]) -> Result<Vec<u8>> + Send + Sync>;
+
 struct Upstream {
     server: Server,
     h2: tokio::sync::Mutex<Option<h2::client::SendRequest<Bytes>>>,
     dot: std::sync::Mutex<Vec<(BoxStream, Instant)>>,
+    #[cfg(test)]
+    test_exchange: Option<TestExchange>,
 }
 
 /// An idle DoT connection older than this is dropped rather than tried: servers close
@@ -422,7 +427,7 @@ const DOT_POOL: usize = 4;
 
 impl Upstream {
     fn new(server: Server) -> Arc<Self> {
-        Arc::new(Upstream { server, h2: tokio::sync::Mutex::new(None), dot: std::sync::Mutex::new(Vec::new()) })
+        Arc::new(Upstream { server, h2: tokio::sync::Mutex::new(None), dot: std::sync::Mutex::new(Vec::new()), #[cfg(test)] test_exchange: None })
     }
 
     fn idle_dot(&self) -> Option<BoxStream> {
@@ -852,6 +857,141 @@ pub struct RuleConfig {
     pub outbound: Option<String>,
 }
 
+/// Clash's response-based primary/fallback selection, separate from DNS policy rules.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FallbackConfig {
+    pub servers: Vec<String>,
+    #[serde(default = "fallback_geoip_default")]
+    pub geoip: bool,
+    #[serde(default = "fallback_country_default")]
+    pub geoip_code: String,
+    #[serde(default)]
+    pub ipcidr: Vec<String>,
+    #[serde(default)]
+    pub domains: Vec<String>,
+    #[serde(default)]
+    pub geosite: Vec<String>,
+}
+
+fn fallback_geoip_default() -> bool { true }
+fn fallback_country_default() -> String { "CN".into() }
+
+/// Validate imported fields before remote databases have been materialized locally.
+pub fn validate_fallback_config(config: &FallbackConfig) -> Result<()> {
+    if config.servers.is_empty() { bail!("DNS fallback requires at least one server"); }
+    for server in &config.servers { Server::parse(server)?; }
+    if config.geoip_code.len() != 2 || !config.geoip_code.bytes().all(|b| b.is_ascii_alphabetic()) {
+        bail!("DNS fallback geoip_code requires a two-letter country code");
+    }
+    for cidr in &config.ipcidr { crate::rule::Cidr::parse(cidr)?; }
+    for domain in &config.domains { clash_domain_rule(domain)?; }
+    for tag in &config.geosite { crate::geosite::normalize_tag(tag)?; }
+    Ok(())
+}
+
+struct Fallback {
+    servers: Vec<Arc<Upstream>>,
+    country: String,
+    geoip: Option<maxminddb::Reader<Vec<u8>>>,
+    blocked: Vec<crate::rule::Cidr>,
+    domains: Vec<crate::rule::Matcher>,
+}
+
+/// DomainTrie patterns: `*` spans one label; `.` spans subdomains; `+.` includes the apex.
+pub(crate) fn clash_domain_rule(pattern: &str) -> Result<String> {
+    if pattern.is_empty() || pattern.ends_with('.') || pattern.contains([',', '\r', '\n'])
+        || pattern.chars().any(char::is_whitespace) {
+        bail!("invalid Clash DNS domain pattern {pattern:?}");
+    }
+    let pattern = pattern.to_ascii_lowercase();
+    let (prefix, rest) = if let Some(rest) = pattern.strip_prefix("+.") {
+        ("(?:[^.]+\\.)*", rest)
+    } else if let Some(rest) = pattern.strip_prefix('.') {
+        ("(?:[^.]+\\.)+", rest)
+    } else { ("", pattern.as_str()) };
+    let mut labels = Vec::new();
+    for label in rest.split('.') {
+        if label.is_empty() || label.contains('+') || (label.contains('*') && label != "*") {
+            bail!("invalid Clash DNS wildcard {pattern:?}");
+        }
+        labels.push(if label == "*" { "[^.]+".into() } else { regex::escape(label) });
+    }
+    if prefix.is_empty() && !rest.contains('*') { return Ok(format!("DOMAIN,{rest}")); }
+    Ok(format!("DOMAIN-REGEX,^{prefix}{}$", labels.join("\\.")))
+}
+
+impl Fallback {
+    fn new(config: &FallbackConfig, cfg: &Config) -> Result<Self> {
+        validate_fallback_config(config)?;
+        let country = config.geoip_code.to_ascii_uppercase();
+        if country.len() != 2 || !country.bytes().all(|b| b.is_ascii_alphabetic()) {
+            bail!("DNS fallback geoip_code requires a two-letter country code");
+        }
+        let geoip = if config.geoip {
+            let path = cfg.general.geoip_db.as_deref().unwrap_or("builtin:cn");
+            if path == "builtin:cn" {
+                if country != "CN" { bail!("DNS fallback geoip_code {country} requires a full geoip-db"); }
+                Some(maxminddb::Reader::from_source(include_bytes!("../resources/geoip-cn.mmdb").to_vec())?)
+            } else {
+                Some(maxminddb::Reader::open_readfile(path).with_context(|| format!("DNS fallback geoip-db {path}"))?)
+            }
+        } else { None };
+        let mut rules = config.domains.iter().map(|domain| {
+            crate::rule::Rule::parse(&format!("{},DIRECT", clash_domain_rule(domain)?))
+        }).collect::<Result<Vec<_>>>()?;
+        for tag in &config.geosite {
+            rules.push(crate::rule::Rule::parse(&format!("GEOSITE,{},DIRECT", crate::geosite::normalize_tag(tag)?))?);
+        }
+        let domains = crate::geosite::configure_rules(&rules, cfg.general.geosite_db.as_deref())
+            .into_iter().map(|rule| rule.matcher).collect();
+        Ok(Self {
+            servers: config.servers.iter().map(|server| Server::parse(server).map(Upstream::new)).collect::<Result<_>>()?,
+            blocked: config.ipcidr.iter().map(|cidr| crate::rule::Cidr::parse(cidr)).collect::<Result<_>>()?,
+            country, geoip, domains,
+        })
+    }
+
+    fn only_fallback(&self, name: &str) -> Result<bool> {
+        for rule in &self.domains {
+            match domain_rule_matches(rule, name) {
+                Some(true) => return Ok(true),
+                Some(false) => {},
+                None => bail!("DNS fallback domain database is not loaded"),
+            }
+        }
+        Ok(false)
+    }
+
+    fn accepts(&self, response: &[u8]) -> bool {
+        if response.get(3).is_none_or(|flags| flags & 0x0f != 0) { return false; }
+        let ips = answer_ips(response);
+        !ips.is_empty() && ips.into_iter().all(|ip| {
+            !self.blocked.iter().any(|cidr| cidr.contains(ip)) && self.geoip.as_ref().is_none_or(|reader| {
+                reader.lookup::<maxminddb::geoip2::Country>(ip).ok()
+                    .and_then(|result| result.country).and_then(|country| country.iso_code) == Some(self.country.as_str())
+            })
+        })
+    }
+}
+
+/// Poll both groups concurrently, but a fast fallback never outraces a valid primary.
+async fn select_fallback(
+    filter: &Fallback,
+    only_fallback: bool,
+    primary: impl std::future::Future<Output = Result<Vec<u8>>>,
+    fallback: impl std::future::Future<Output = Result<Vec<u8>>>,
+) -> Result<Vec<u8>> {
+    if only_fallback { return fallback.await; }
+    tokio::pin!(primary, fallback);
+    let (answer, backup) = tokio::select! {
+        result = &mut primary => (result, None),
+        result = &mut fallback => (primary.await, Some(result)),
+    };
+    if answer.as_ref().is_ok_and(|answer| filter.accepts(answer)) { return answer; }
+    match backup { Some(answer) => answer, None => fallback.await }
+}
+
 struct DnsRule {
     matcher: crate::rule::Matcher,
     servers: Vec<Arc<Upstream>>,
@@ -899,6 +1039,7 @@ pub struct Resolver {
     bootstrap_system_fallback: bool,
     proxy_endpoint_cache: Mutex<Cache>,
     rules: Vec<DnsRule>,
+    fallback: Option<Fallback>,
     /// `encrypted-dns-server`: used instead of `plain` when set.
     encrypted: Vec<Arc<Upstream>>,
     hosts: Hosts,
@@ -978,6 +1119,7 @@ impl Resolver {
             bootstrap_system_fallback: g.dns_bootstrap_system_fallback,
             proxy_endpoint_cache: Mutex::new(Cache::default()),
             rules,
+            fallback: cfg.dns_fallback.as_ref().map(|config| Fallback::new(config, cfg)).transpose()?,
             encrypted,
             hosts,
             per_domain,
@@ -991,6 +1133,9 @@ impl Resolver {
     pub(crate) fn rule_sets(&self) -> Vec<Arc<crate::ruleset::RuleSet>> {
         let mut sets = Vec::new();
         for rule in &self.rules { rule.matcher.collect_rule_sets(&mut sets); }
+        if let Some(fallback) = &self.fallback {
+            for rule in &fallback.domains { rule.collect_rule_sets(&mut sets); }
+        }
         sets
     }
 
@@ -1027,6 +1172,7 @@ impl Resolver {
             bootstrap_system_fallback: false,
             proxy_endpoint_cache: Mutex::new(Cache::default()),
             rules: Vec::new(),
+            fallback: None,
             encrypted: Vec::new(),
             hosts: Hosts::default(),
             per_domain: HashMap::new(),
@@ -1039,7 +1185,7 @@ impl Resolver {
 
     /// Whether anything is configured beyond the system resolver.
     fn is_configured(&self) -> bool {
-        !self.dns_ipv6 || !self.ipv6 || !self.rules.is_empty() || !self.bootstrap.is_empty() || !self.plain.is_empty() || !self.encrypted.is_empty() || !self.hosts.is_empty() || !self.networks.is_empty()
+        self.fallback.is_some() || !self.dns_ipv6 || !self.ipv6 || !self.rules.is_empty() || !self.bootstrap.is_empty() || !self.plain.is_empty() || !self.encrypted.is_empty() || !self.hosts.is_empty() || !self.networks.is_empty()
     }
 
     /// The servers for a query about `name`, and whether they came from `[Host]`.
@@ -1096,6 +1242,33 @@ impl Resolver {
         let mut wire = query.to_vec();
         wire[..2].copy_from_slice(&[0, 0]);
         let wire: Arc<[u8]> = wire.into();
+        let primary = self.query_upstreams(&q, ups, wire.clone(), outbound.clone(), proxy_endpoint);
+        let filter = self.fallback_for(&q, selected);
+        let mut response = if let Some(filter) = filter {
+            select_fallback(filter, filter.only_fallback(&q.name)?, primary,
+                self.query_upstreams(&q, filter.servers.clone(), wire, outbound, proxy_endpoint)).await?
+        } else { primary.await? };
+        response[..2].copy_from_slice(&q.id.to_be_bytes());
+        if proxy_endpoint {
+            if !answer_ips(&response).is_empty() {
+                self.proxy_endpoint_cache.lock().unwrap().put(&q.name, q.qtype, &response, Instant::now());
+            }
+        } else if !bootstrapping() {
+            with_cache(|cache| cache.put(&q.name, q.qtype, &response, Instant::now()));
+        }
+        Ok(response)
+    }
+
+    fn fallback_for(&self, q: &Question, selected: Option<&DnsRule>) -> Option<&Fallback> {
+        if bootstrapping() || !matches!(q.qtype, TYPE_A | TYPE_AAAA)
+            || matches!(self.hosts.lookup(&q.name), Some(HostValue::Server(_)))
+            || selected.is_some_and(|rule| !matches!(rule.matcher, crate::rule::Matcher::Final)) {
+            return None;
+        }
+        self.fallback.as_ref()
+    }
+
+    async fn query_upstreams(&self, q: &Question, ups: Vec<Arc<Upstream>>, wire: Arc<[u8]>, outbound: Option<String>, proxy_endpoint: bool) -> Result<Vec<u8>> {
         let mut set = tokio::task::JoinSet::new();
         for up in ups {
             let (wire, follow) = (wire.clone(), follows_rules(outbound.is_some(), self.follow_outbound, proxy_endpoint));
@@ -1115,16 +1288,8 @@ impl Resolver {
         while let Some(joined) = set.join_next().await {
             let Ok((server, took, res)) = joined else { continue };
             match res {
-                Ok(mut resp) if resp.len() >= 12 && resp[2] & 0x80 != 0 => {
+                Ok(resp) if resp.len() >= 12 && resp[2] & 0x80 != 0 => {
                     debug!("DNS {} {} answered by {server} in {}ms", q.name, type_name(q.qtype), took.as_millis());
-                    resp[..2].copy_from_slice(&q.id.to_be_bytes());
-                    if proxy_endpoint {
-                        if !answer_ips(&resp).is_empty() {
-                            self.proxy_endpoint_cache.lock().unwrap().put(&q.name, q.qtype, &resp, Instant::now());
-                        }
-                    } else if !bootstrapping() {
-                        with_cache(|c| c.put(&q.name, q.qtype, &resp, Instant::now()));
-                    }
                     set.abort_all();
                     return Ok(resp);
                 }
@@ -1181,6 +1346,8 @@ impl Resolver {
 
 /// Sends one id-0 query to one upstream, within [`UPSTREAM_TIMEOUT`].
 async fn ask(up: Arc<Upstream>, wire: Arc<[u8]>, follow: bool) -> Result<Vec<u8>> {
+    #[cfg(test)]
+    if let Some(exchange) = &up.test_exchange { return exchange(&wire); }
     let run = async {
         match &up.server {
             Server::Udp(addr) => Ok(udp_exchange(&wire, addr).await?),
@@ -1554,6 +1721,119 @@ mod tests {
         drop(data);
         assert_eq!(domain_rule_matches(condition, "example.test"), Some(false));
         assert_eq!(domain_rule_matches(condition, "outside.test"), Some(true));
+    }
+
+    fn fallback_test_config() -> Config {
+        let mut config = Config::parse("[DNS Rule]\n{\"match\":\"DOMAIN,policy.fallback.test\",\"servers\":[\"1.1.1.1\"]}\n{\"match\":\"FINAL\",\"servers\":[\"1.1.1.1\"]}\n[Host]\nhost.fallback.test=server:1.1.1.1\n").unwrap();
+        config.dns_fallback = Some(serde_json::from_value(serde_json::json!({
+            "servers": ["8.8.8.8"], "geoip": false, "ipcidr": ["240.0.0.0/4"],
+            "domains": ["+.forced.fallback.test"]
+        })).unwrap());
+        config
+    }
+
+    fn test_upstream(handler: impl Fn(&[u8]) -> Result<Vec<u8>> + Send + Sync + 'static) -> Arc<Upstream> {
+        let mut upstream = Upstream::new(Server::parse("1.1.1.1").unwrap());
+        Arc::get_mut(&mut upstream).unwrap().test_exchange = Some(Arc::new(handler));
+        upstream
+    }
+
+    #[tokio::test]
+    async fn fallback_query_filters_final_answers_and_preserves_policy_host_and_cache() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let primary_count = Arc::new(AtomicUsize::new(0));
+        let backup_count = Arc::new(AtomicUsize::new(0));
+        let primary = { let count = primary_count.clone(); test_upstream(move |wire| {
+            count.fetch_add(1, Ordering::SeqCst);
+            let question = parse_question(wire).unwrap();
+            if question.name.starts_with("error.") { bail!("fixture upstream failure"); }
+            let ips = if question.name.starts_with("empty.") { vec![] }
+                else if question.name.starts_with("clean.") { vec![v("1.2.3.4")] }
+                else { vec![v("240.0.0.7")] };
+            Ok(build_response(wire, &question, &ips, 60))
+        }) };
+        let backup = { let count = backup_count.clone(); test_upstream(move |wire| {
+            count.fetch_add(1, Ordering::SeqCst);
+            let question = parse_question(wire).unwrap();
+            Ok(build_response(wire, &question, &[v("8.8.4.4")], 60))
+        }) };
+        let mut resolver = Resolver::new(&fallback_test_config()).unwrap();
+        for rule in &mut resolver.rules { rule.servers = vec![primary.clone()]; }
+        for server in resolver.per_domain.values_mut() { *server = primary.clone(); }
+        resolver.fallback.as_mut().unwrap().servers = vec![backup];
+        // Use the endpoint-local cache to keep these tests independent of the installed resolver.
+        PROXY_ENDPOINT.scope((), async {
+            for (name, expected) in [
+                ("clean.fallback.test", "1.2.3.4"), ("polluted.fallback.test", "8.8.4.4"),
+                ("empty.fallback.test", "8.8.4.4"), ("error.fallback.test", "8.8.4.4"),
+                ("policy.fallback.test", "240.0.0.7"), ("host.fallback.test", "240.0.0.7"),
+            ] {
+                let reply = resolver.query(&query(name, TYPE_A)).await.unwrap();
+                assert_eq!(answer_ips(&reply), [v(expected)], "{name}");
+                assert_eq!(be16(&reply, 0), Some(0x1234));
+            }
+            let before = primary_count.load(Ordering::SeqCst);
+            let reply = resolver.query(&query("nested.forced.fallback.test", TYPE_A)).await.unwrap();
+            assert_eq!(answer_ips(&reply), [v("8.8.4.4")]);
+            assert_eq!(primary_count.load(Ordering::SeqCst), before, "forced fallback must not contact primary");
+            let backups = backup_count.load(Ordering::SeqCst);
+            resolver.query(&query("polluted.fallback.test", TYPE_A)).await.unwrap();
+            assert_eq!(backup_count.load(Ordering::SeqCst), backups, "chosen backup response is cached");
+        }).await;
+    }
+
+    #[tokio::test]
+    async fn fallback_fast_backup_never_outpaces_a_clean_primary() {
+        let filter = Fallback::new(fallback_test_config().dns_fallback.as_ref().unwrap(), &Config::default()).unwrap();
+        let wire = query("timing.fallback.test", TYPE_A);
+        let q = parse_question(&wire).unwrap();
+        let primary = build_response(&wire, &q, &[v("1.2.3.4")], 60);
+        let backup = build_response(&wire, &q, &[v("8.8.4.4")], 60);
+        let response = select_fallback(&filter, false, async {
+            tokio::task::yield_now().await;
+            Ok(primary)
+        }, async { Ok(backup) }).await.unwrap();
+        assert_eq!(answer_ips(&response), [v("1.2.3.4")]);
+    }
+
+    #[test]
+    fn fallback_geoip_domains_and_structure_are_checked_offline() {
+        let mut config = fallback_test_config();
+        let fallback = config.dns_fallback.as_mut().unwrap();
+        fallback.geoip = true;
+        let filter = Fallback::new(fallback, &Config::default()).unwrap();
+        let wire = query("geo.fallback.test", TYPE_A);
+        let q = parse_question(&wire).unwrap();
+        assert!(filter.accepts(&build_response(&wire, &q, &[v("223.5.5.5")], 60)));
+        assert!(!filter.accepts(&build_response(&wire, &q, &[v("8.8.8.8")], 60)));
+        assert!(!filter.accepts(&build_response(&wire, &q, &[v("223.5.5.5"), v("8.8.8.8")], 60)));
+        for (pattern, matches, misses) in [
+            ("*.example.test", "a.example.test", "deep.a.example.test"),
+            ("+.example.test", "example.test", "other.test"),
+            (".example.test", "deep.a.example.test", "example.test"),
+        ] {
+            let rule = crate::rule::Rule::parse(&format!("{},DIRECT", clash_domain_rule(pattern).unwrap())).unwrap();
+            assert!(rule.matcher.match_domain(matches));
+            assert!(!rule.matcher.match_domain(misses));
+        }
+        for invalid in ["a*b.test", "a..test", "+", "a.test."] { assert!(clash_domain_rule(invalid).is_err()); }
+        fallback.geosite = vec!["fixture".into()];
+        let filter = Fallback::new(fallback, &Config::default()).unwrap();
+        assert!(filter.only_fallback("unloaded.test").is_err());
+        let mut sets = Vec::new();
+        for rule in &filter.domains { rule.collect_rule_sets(&mut sets); }
+        assert_eq!(sets.len(), 1);
+        let mut data = sets[0].data.write().unwrap();
+        data.geosite_loaded = true;
+        data.exact.insert("listed.test".into());
+        drop(data);
+        assert!(filter.only_fallback("listed.test").unwrap());
+        assert!(!filter.only_fallback("unlisted.test").unwrap());
+        fallback.geoip_code = "US".into();
+        validate_fallback_config(fallback).unwrap(); // Import validation does not open the database.
+        assert!(Fallback::new(fallback, &Config::default()).is_err());
+        fallback.ipcidr = vec!["invalid".into()];
+        assert!(validate_fallback_config(fallback).is_err());
     }
 
     #[test]

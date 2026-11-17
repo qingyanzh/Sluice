@@ -11,7 +11,7 @@ use log::{info, warn};
 use serde::Serialize;
 
 use crate::api::percent_decode;
-use crate::config::{parse_proxy, Config, ProxyDef};
+use crate::config::{parse_proxy, Config, GroupDef, GroupKind, ProxyDef};
 use crate::ruleset::fetch_validated;
 use crate::transport::{Layer, WsOpts, XhttpMode, XhttpOpts};
 
@@ -95,9 +95,65 @@ pub fn group_reference(source: &str, name: &str) -> String {
     format!("{prefix}/group/{component}")
 }
 
-/// Import topology only: upstream listeners, DNS, MITM and rules never override
-/// the active profile. All node/group references stay inside the source namespace.
-pub(crate) fn import_groups(cfg: &mut Config, source: &str, text: &str) -> Result<()> {
+fn parse_yaml_group(item: &serde_yaml::Value, complete: bool) -> Result<GroupDef> {
+    let value = |key| item.get(key).and_then(serde_yaml::Value::as_str);
+    let name = value("name").ok_or_else(|| anyhow!("subscription group needs a name"))?;
+    let kind = value("type").ok_or_else(|| anyhow!("subscription group {name:?} needs a type"))?;
+    if item.get("use").and_then(serde_yaml::Value::as_sequence).is_some_and(|v| !v.is_empty()) {
+        bail!("subscription group {name:?}: external proxy-providers are not imported; supply a config with inline proxies");
+    }
+    let priority = value("policy-priority").map(|value| format!(", policy-priority=\"{value}\"")).unwrap_or_default();
+    let mut group = crate::config::parse_group(&format!("Temporary = {kind}, REJECT{priority}"))?;
+    if complete {
+        let mut unsupported = Vec::new();
+        for key in item.as_mapping().ok_or_else(|| anyhow!("proxy group must be a mapping"))?.keys() {
+            let key = key.as_str().ok_or_else(|| anyhow!("group keys must be text"))?;
+            if !matches!(key, "name" | "type" | "proxies" | "url" | "interval" | "tolerance" |
+                "policy-priority" | "strategy" | "default-selected") {
+                unsupported.push(format!("{key:?}"));
+            }
+        }
+        if !unsupported.is_empty() {
+            bail!("YAML group {name:?} options {} cannot be converted without changing behavior", unsupported.join(", "));
+        }
+        if item.get("proxies").and_then(serde_yaml::Value::as_sequence).is_none() {
+            bail!("group {name:?} requires a proxies list");
+        }
+    }
+    group.name = name.into();
+    group.options = item.get("proxies").and_then(serde_yaml::Value::as_sequence).map(|items| {
+        items.iter().map(|v| v.as_str().map(String::from).ok_or_else(|| anyhow!("group {name:?}: member must be a name"))).collect::<Result<Vec<_>>>()
+    }).transpose()?.unwrap_or_default();
+    if let Some(strategy) = item.get("strategy") {
+        let parsed = strategy.as_str().map(crate::config::BalanceStrategy::parse).transpose();
+        match parsed {
+            Ok(Some(strategy)) if group.kind == GroupKind::LoadBalance => group.strategy = Some(strategy),
+            _ if complete => bail!("group {name:?}: strategy requires load-balance and consistent-hashing, round-robin or sticky-sessions"),
+            _ => {}
+        }
+    } else if group.kind == GroupKind::LoadBalance {
+        group.strategy = Some(crate::config::BalanceStrategy::ConsistentHashing);
+    }
+    if let Some(default) = item.get("default-selected") {
+        let index = default.as_str().and_then(|name| group.options.iter().position(|option| option == name));
+        match (group.kind == GroupKind::Select, index) {
+            (true, Some(index)) => {
+                // Sluice initially selects the first option and restores any saved choice on reload.
+                group.options[..=index].rotate_right(1);
+            }
+            _ if complete => bail!("group {name:?}: default-selected requires a select group and must name one of its members"),
+            _ => {}
+        }
+    }
+    if let Some(url) = value("url") { group.url = url.into(); }
+    if let Some(interval) = item.get("interval").and_then(serde_yaml::Value::as_u64) { group.interval_secs = interval.max(10); }
+    if let GroupKind::UrlTest { ref mut tolerance_ms } = group.kind {
+        if let Some(tolerance) = item.get("tolerance").and_then(serde_yaml::Value::as_u64) { *tolerance_ms = tolerance; }
+    }
+    Ok(group)
+}
+
+pub(crate) fn parse_group_defs(source: &str, text: &str, complete: bool) -> Result<Vec<GroupDef>> {
     let decoded = b64_str(text);
     let text = if text.contains("proxy-groups:") || text.contains("[Proxy Group]") { text }
         else { decoded.as_deref().unwrap_or(text) };
@@ -106,25 +162,16 @@ pub(crate) fn import_groups(cfg: &mut Config, source: &str, text: &str) -> Resul
         let document: serde_yaml::Value = serde_yaml::from_str(text)?;
         let items = document.get("proxy-groups").and_then(serde_yaml::Value::as_sequence)
             .ok_or_else(|| anyhow!("subscription {source:?}: proxy-groups must be a list"))?;
+        let mut errors = Vec::new();
         for item in items {
-            let value = |key| item.get(key).and_then(serde_yaml::Value::as_str);
-            let name = value("name").ok_or_else(|| anyhow!("subscription group needs a name"))?;
-            let kind = value("type").ok_or_else(|| anyhow!("subscription group {name:?} needs a type"))?;
-            if item.get("use").and_then(serde_yaml::Value::as_sequence).is_some_and(|v| !v.is_empty()) {
-                bail!("subscription group {name:?}: external proxy-providers are not imported; supply a config with inline proxies");
+            match parse_yaml_group(item, complete) {
+                Ok(group) => groups.push(group),
+                Err(error) if !complete => return Err(error),
+                Err(error) => errors.push(format!("{error:#}")),
             }
-            let priority = value("policy-priority").map(|value| format!(", policy-priority=\"{value}\"")).unwrap_or_default();
-            let mut group = crate::config::parse_group(&format!("Temporary = {kind}, REJECT{priority}"))?;
-            group.name = name.into();
-            group.options = item.get("proxies").and_then(serde_yaml::Value::as_sequence).map(|items| {
-                items.iter().map(|v| v.as_str().map(String::from).ok_or_else(|| anyhow!("group {name:?}: member must be a name"))).collect::<Result<Vec<_>>>()
-            }).transpose()?.unwrap_or_default();
-            if let Some(url) = value("url") { group.url = url.into(); }
-            if let Some(interval) = item.get("interval").and_then(serde_yaml::Value::as_u64) { group.interval_secs = interval.max(10); }
-            if let crate::config::GroupKind::UrlTest { ref mut tolerance_ms } = group.kind {
-                if let Some(tolerance) = item.get("tolerance").and_then(serde_yaml::Value::as_u64) { *tolerance_ms = tolerance; }
-            }
-            groups.push(group);
+        }
+        if !errors.is_empty() {
+            bail!("YAML proxy group import failed: {}", errors.join("; "));
         }
     } else {
         let mut section = "";
@@ -135,6 +182,17 @@ pub(crate) fn import_groups(cfg: &mut Config, source: &str, text: &str) -> Resul
             }
         }
     }
+    Ok(groups)
+}
+
+/// Import topology only: upstream listeners, DNS, MITM and rules never override
+/// the active profile. All node/group references stay inside the source namespace.
+pub(crate) fn import_groups(cfg: &mut Config, source: &str, text: &str) -> Result<()> {
+    let groups = parse_group_defs(source, text, false)?;
+    import_group_defs(cfg, source, groups)
+}
+
+pub(crate) fn import_group_defs(cfg: &mut Config, source: &str, groups: Vec<GroupDef>) -> Result<()> {
     let mut names = HashSet::new();
     for group in &groups {
         if !names.insert(group.name.clone()) { bail!("subscription {source:?}: duplicate group {:?}", group.name); }
@@ -495,13 +553,15 @@ pub fn parse_link(line: &str) -> Result<(Option<String>, ProxyDef)> {
         "tuic" => {
             let link = split_link(body)?;
             let mut params = std::collections::HashMap::new();
-            let (uuid,password) = link.user.as_deref().ok_or_else(|| anyhow!("TUIC link requires userinfo"))?.split_once(':').ok_or_else(|| anyhow!("TUIC link requires uuid:password"))?;
-            params.insert("uuid".into(),uuid.into()); params.insert("password".into(),password.into());
+            let (uuid, password) = link.user.as_deref().ok_or_else(|| anyhow!("TUIC link requires userinfo"))?
+                .split_once(':').ok_or_else(|| anyhow!("TUIC v5 link requires uuid:password"))?;
+            params.insert("uuid".into(), uuid.into());
+            params.insert("password".into(), password.into());
             for (key,value) in &link.query { match key.as_str() {
-                "sni" | "udp-relay-mode" | "congestion-controller" | "congestion-control" => {params.insert(key.clone(),value.clone());},
+                "sni" | "udp-relay-mode" | "congestion-controller" | "congestion-control" | "disable-sni" | "heartbeat-interval" | "request-timeout" => {params.insert(key.clone(),value.clone());},
                 "congestion_control" | "congestion_controller" => {params.insert("congestion-controller".into(),value.clone());},
                 "allow_insecure" | "allow-insecure" | "insecure" => {params.insert("skip-cert-verify".into(),value.clone());},
-                "alpn" if value=="h3" => {},
+                "alpn" => { params.insert("alpn".into(), value.split(',').collect::<Vec<_>>().join("|")); },
                 _ => bail!("unsupported TUIC URL option {key}"),
             } }
             Ok((link.name,ProxyDef::Tuic(crate::tuic::Tuic::parse(link.host,link.port,&mut params)?)))
@@ -880,7 +940,7 @@ fn expansion_summary(group: &str, count: usize, source: &str, note: &str) -> Str
     crate::diag::redact(&format!("group {group}: {count} nodes from {source}{note}"))
 }
 
-fn summarize(skipped: &[String]) -> String {
+pub(crate) fn summarize(skipped: &[String]) -> String {
     if skipped.is_empty() {
         return String::new();
     }

@@ -173,7 +173,8 @@ fn conditions(
                 for item in items {
                     let raw = rule_value(item)?;
                     let mut raw = raw.to_string();
-                    if key == "ip_cidr" && !raw.contains('/') {
+                    if key == "protocol" && raw.eq_ignore_ascii_case("tls") { raw = "HTTPS".into(); }
+                    if matches!(key.as_str(), "ip_cidr" | "source_ip_cidr") && !raw.contains('/') {
                         let ip: std::net::IpAddr = raw.parse()?;
                         raw.push_str(if ip.is_ipv4() { "/32" } else { "/128" });
                     }
@@ -239,7 +240,8 @@ fn conditions(
                 }
             }
             "rules" => bail!("nested rules require type=logical"),
-            "type" | "mode" | "invert" | "action" | "outbound" | "server" | "clash_mode" => {
+            "clash_mode" => bail!("nested or DNS clash_mode rules cannot be represented"),
+            "type" | "mode" | "invert" | "action" | "outbound" | "server" => {
                 continue
             }
             other => bail!("unsupported sing-box rule condition {other:?}"),
@@ -248,7 +250,9 @@ fn conditions(
             target.push(rule);
         }
     }
-    for category in [destination, ports, ip, source] {
+    // sing-box ORs domain and destination-IP matchers within a default rule.
+    destination.extend(ip);
+    for category in [destination, ports, source] {
         if let Some(rule) = combine("OR", category) {
             groups.push(rule);
         }
@@ -267,8 +271,9 @@ fn rule_sets(
     route: &Object,
     source: &str,
     policy: impl Fn(&str) -> Result<String>,
-) -> Result<HashMap<String, String>> {
+) -> Result<(HashMap<String, String>, Option<u64>)> {
     let mut sets = HashMap::new();
+    let mut intervals = HashSet::new();
     for value in optional_list(route, "rule_set")? {
         let set = object(value, "route.rule_set")?;
         fields(
@@ -286,7 +291,12 @@ fn rule_sets(
         )?;
         let tag = text(set, "tag")?;
         let url = match text(set, "type")? {
-            "remote" => profile_import::absolute_reference(source, text(set, "url")?)?,
+            "remote" => {
+                let interval = set.get("update_interval").map(duration).transpose()?.unwrap_or(86400);
+                ensure!(interval > 0, "rule-set update_interval must be positive");
+                intervals.insert(interval);
+                profile_import::absolute_reference(source, text(set, "url")?)?
+            }
             "local" => profile_import::absolute_reference(source, text(set, "path")?)?,
             other => bail!("unsupported sing-box rule set type {other:?}"),
         };
@@ -309,7 +319,8 @@ fn rule_sets(
             "duplicate sing-box rule set tag {tag:?}"
         );
     }
-    Ok(sets)
+    ensure!(intervals.len() <= 1, "different sing-box rule-set update intervals cannot share one Sluice refresh schedule");
+    Ok((sets, intervals.into_iter().next()))
 }
 
 fn dns_servers(dns: &Object) -> Result<HashMap<String, (String, Option<String>)>> {
@@ -333,7 +344,7 @@ fn dns_servers(dns: &Object) -> Result<HashMap<String, (String, Option<String>)>
         )?;
         let tag = text(item, "tag")?;
         let server = if let Some(legacy) = item.get("address").and_then(Value::as_str) {
-            legacy.to_string()
+            if legacy == "local" { "system".into() } else { legacy.to_string() }
         } else {
             let kind = text(item, "type")?;
             if kind == "local" {
@@ -404,6 +415,11 @@ pub(super) fn convert(body: &str, source: &str, local: &str, source_name: &str) 
         "unsupported sing-box nodes: {}",
         skipped.join("; ")
     );
+    let mut checked_nodes = nodes.clone();
+    crate::subscription::resolve_source_paths(&mut checked_nodes, source, std::path::Path::new("."))?;
+    let checked = Config { proxies: checked_nodes,
+        rules: vec![crate::rule::Rule::parse("FINAL,REJECT")?], ..Default::default() };
+    crate::router::Router::new(&checked)?;
     let mut policies: HashMap<String, String> = nodes
         .iter()
         .map(|(name, _)| (name.clone(), node_reference(source_name, name)))
@@ -531,7 +547,7 @@ pub(super) fn convert(body: &str, source: &str, local: &str, source_name: &str) 
         ],
         "route",
     )?;
-    let sets = rule_sets(route, source, policy)?;
+    let (sets, refresh_interval) = rule_sets(route, source, policy)?;
     let final_policy = if let Some(tag) = route.get("final") {
         policy(rule_value(tag)?)?
     } else if let Some(first) = outbounds
@@ -570,7 +586,8 @@ pub(super) fn convert(body: &str, source: &str, local: &str, source_name: &str) 
         };
         if let Some(mode) = value.get("clash_mode") {
             ensure!(
-                value.len() == 2 && matches!(mode.as_str(), Some("Direct" | "Global" | "Rule")),
+                value.keys().all(|key| matches!(key.as_str(), "clash_mode" | "action" | "outbound"))
+                    && matches!(mode.as_str(), Some("Direct" | "Global" | "Rule")),
                 "unsupported sing-box clash_mode conditions"
             );
             routes.push(format!("OUTBOUND-MODE,{},{outbound}", rule_value(mode)?));
@@ -578,12 +595,18 @@ pub(super) fn convert(body: &str, source: &str, local: &str, source_name: &str) 
         }
         let matcher = conditions(value, &sets, 0)
             .with_context(|| format!("sing-box route rule {}", index + 1))?
-            .ok_or_else(|| anyhow!("sing-box route rule {} has no conditions", index + 1))?;
+            .unwrap_or_else(|| "FINAL".into());
         routes.push(format!("{matcher},{outbound}"));
     }
     routes.push(format!("FINAL,{final_policy}"));
 
     let mut general = profile_import::local_general(local);
+    if let Some(interval) = refresh_interval {
+        profile_import::replace_general(&mut general, "rule-set-update-interval", &interval.to_string())?;
+    }
+    if route.contains_key("default_domain_resolver") && !doc.contains_key("dns") {
+        bail!("default_domain_resolver requires its named DNS server");
+    }
     if sniff {
         for key in ["sniff-tls", "sniff-http", "sniff-quic"] {
             profile_import::replace_general(&mut general, key, "1-65535")?;
@@ -640,8 +663,7 @@ pub(super) fn convert(body: &str, source: &str, local: &str, source_name: &str) 
                 item.get("action").is_none_or(|v| v == "route"),
                 "unsupported sing-box DNS action"
             );
-            let matcher = conditions(item, &sets, 0)?
-                .ok_or_else(|| anyhow!("sing-box DNS rule requires conditions"))?;
+            let matcher = conditions(item, &sets, 0)?.unwrap_or_else(|| "FINAL".into());
             dns_rules.push(make_rule(matcher, text(item, "server")?)?);
         }
         if let Some(tag) = dns.get("final").or_else(|| {
@@ -653,6 +675,9 @@ pub(super) fn convert(body: &str, source: &str, local: &str, source_name: &str) 
             dns_rules.push(make_rule("FINAL".into(), rule_value(tag)?)?);
         }
         if let Some(value) = route.get("default_domain_resolver") {
+            if let Some(options) = value.as_object() {
+                fields(options, &["server"], "route.default_domain_resolver")?;
+            }
             let tag = value
                 .as_str()
                 .or_else(|| value.get("server").and_then(Value::as_str))
@@ -676,4 +701,61 @@ pub(super) fn convert(body: &str, source: &str, local: &str, source_name: &str) 
     profile_import::append_dns_rules(&mut output, &dns_rules)?;
     Config::parse(&output)?;
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn domains_and_destination_ips_share_or_semantics_with_a_port_condition() {
+        let source = serde_json::json!({"outbounds": [
+            {"type": "direct", "tag": "direct"}, {"type": "block", "tag": "block"}],
+            "route": {"final": "direct", "rules": [{"domain": ["example.test"], "ip_cidr": ["192.0.2.0/24"],
+                "port": [443], "outbound": "block"}]}});
+        let imported = convert(&source.to_string(), "https://example.test/profile", "", "Fixture").unwrap();
+        let config = Config::parse(&imported).unwrap();
+        let router = crate::router::Router::new(&config).unwrap();
+        for (host, port, expected) in [("example.test", 443, "REJECT"), ("192.0.2.3", 443, "REJECT"),
+            ("192.0.2.3", 80, "DIRECT"), ("198.51.100.2", 443, "DIRECT")] {
+            let decision = router.decide(&crate::util::Target::new(host, port)).await.unwrap();
+            assert_eq!(decision.outbound, expected, "{host}:{port}");
+        }
+    }
+
+    #[test]
+    fn explicit_mode_actions_and_unconditional_routes_keep_their_order() {
+        let source = serde_json::json!({"outbounds": [
+            {"type": "direct", "tag": "direct"}, {"type": "block", "tag": "block"}],
+            "route": {"final": "direct", "rules": [
+                {"clash_mode": "Global", "action": "route", "outbound": "block"},
+                {"outbound": "block"}]}});
+        let imported = convert(&source.to_string(), "https://example.test/profile", "", "Fixture").unwrap();
+        assert!(imported.contains("OUTBOUND-MODE,Global,REJECT\nFINAL,REJECT\nFINAL,DIRECT"));
+        Config::parse(&imported).unwrap();
+    }
+
+    #[test]
+    fn rule_set_refresh_and_unconditional_dns_routes_are_preserved() {
+        let source = serde_json::json!({"outbounds": [{"type": "direct", "tag": "direct"}],
+            "route": {"rule_set": [{"tag": "office", "type": "remote", "format": "binary",
+                "url": "https://example.test/office.srs", "update_interval": "2h"}],
+                "rules": [{"rule_set": ["office"], "outbound": "direct"}]},
+            "dns": {"servers": [{"tag": "plain", "type": "udp", "server": "1.1.1.1"}],
+                "rules": [{"server": "plain"}]}});
+        let imported = convert(&source.to_string(), "https://example.test/profile", "", "Fixture").unwrap();
+        let config = Config::parse(&imported).unwrap();
+        assert_eq!(config.general.rule_set_update_interval, Some(7200));
+        assert_eq!(config.dns_rules[0].matcher, "FINAL");
+        assert_eq!(config.dns_rules[0].servers, ["1.1.1.1"]);
+    }
+
+    #[test]
+    fn default_resolver_options_are_checked_before_conversion() {
+        let source = serde_json::json!({"outbounds": [{"type": "direct", "tag": "direct"}],
+            "route": {"default_domain_resolver": {"server": "plain", "strategy": "ipv6_only"}},
+            "dns": {"servers": [{"tag": "plain", "type": "udp", "server": "1.1.1.1"}]}});
+        assert!(convert(&source.to_string(), "https://example.test/profile", "", "Fixture")
+            .unwrap_err().to_string().contains("default_domain_resolver.strategy"));
+    }
 }

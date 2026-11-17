@@ -83,7 +83,9 @@ VERSION=0.1.14 scripts/site-release.sh deploy/downloads
 服务器用 systemd 运行 `sluice-account` / `sluice-gateway`，静态文件按请求从磁盘读取：
 
 - 网站：`/srv/sluice/website`
-- 下载目录（DMG + appcast + SHA256SUMS）：`/srv/sluice/downloads`
+- 下载目录（DMG + appcast + SHA256SUMS）：`/srv/sluice/downloads`，绑定挂载自数据盘上的 `/data/sluice/downloads`。
+
+上传前在网关上运行 `mountpoint -q /srv/sluice/downloads`，确认下载目录已挂载。服务器上的构建缓存、历史发布目录和升级回滚备份也使用数据盘，路径和挂载配置见[部署文档](../deploy/README.md#production-data-disk)。
 
 **仅应用/内核变更时**（`server/`、`website/` 无代码变化），只需两步，无需重编服务或切库：
 

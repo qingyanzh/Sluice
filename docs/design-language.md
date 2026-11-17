@@ -143,15 +143,21 @@ controls may fade, while enabled supporting text should remain legible.
   hovered or selected row of a list is lifted on Liquid Glass, and a selected one gets an
   accent edge (`rowHighlight(selected:hovering:in:)`). Every other glass control (segmented tracks, the settings bar, toolbar pills and
   the bell, round icon buttons, search fields, accent-worded buttons) uses one surface,
-  `controlSurface`: its context's fill under Liquid Glass with a fine edge; a selection is a
-  white thumb lifted out of the track. Bar tracks take their bar's own hue at about 13 %. Colour fills remain only where they
+  `controlSurface`: its context's fill (the warm page tone `#F5F5F3` on the page, white on a
+  card), the secondary button's 1 pt edge and clear Liquid Glass (the regular kind lays a white
+  sheen over the fill), so every control on one background looks the same. A selection is in
+  tune with its background but not the same (`DS.selectionFill`): soft warm white `#FAFAF8`
+  with a faint shadow on the page, white in the card's own family on a card (never a warm tone
+  on a card); never pure white and
+  never a bordered box inside a button. Pop-up choices are glass menus, not the accent-filled
+  system pop-up. Bar tracks take their bar's own hue at about 13 %. Colour fills remain only where they
   mean something: state badges, alerts, the exit in use. Secondary buttons follow where they sit
   (`EnvironmentValues.onCard`, set by cards, sheets and popovers): each context has its own
   glass fill (`DS.controlFill(onCard:)`): on a white card a white `#FFFFFF` that belongs to the
-  card; on the page `DS.control` `#FBFBF9`, a step above the warm page tone and never a cool
-  blue-grey. Selections follow the same rule: a segmented control's thumb, the settings bar,
-  the selected sidebar row and hovered or selected rows (`rowHighlight`) take their context's
-  fill; under the pointer a button lifts (`DS.controlLift`) with a slightly stronger edge; primary buttons keep their
+  card; on the page `DS.control`, the page tone itself, never a cool blue-grey. Selections
+  (a segmented thumb, the settings bar, the selected sidebar row, selected or hovered rows)
+  use `DS.selectionFill` as described above; under the pointer a button lifts gently
+  (`DS.controlRaised`) with a slightly stronger edge; primary buttons keep their
   gradient under clear Liquid Glass. Dark: page `#0E1114`, sheets `#131519`, cards `#171A1E`, fields
   `#1B1E22`, wells `#202328` and `#282C31`. Inks: `#1D232C` / `#E9EBEF`, `#50565E` /
   `#B7BBC1`, `#63686F` / `#8E939A`. The dark page is never pure black; every text colour holds 4.5:1 on each surface it sits on. Values are defined in

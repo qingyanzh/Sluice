@@ -192,7 +192,7 @@ struct SettingsJumpBar: View {
                         if on {
                             // The same white thumb as the segmented controls: no tinted fill.
                             // On the page: the secondary fill, like every selection there.
-                            Capsule().fill(DS.controlLift)
+                            Capsule().fill(DS.selectionOnPage)
                                 .shadow(color: .black.opacity(0.10), radius: 2, y: 0.5)
                                 .matchedGeometryEffect(id: "selection", in: highlight)
                         }
@@ -377,9 +377,13 @@ struct MenuBarSettingsCard: View {
     var body: some View {
         VStack(spacing: 0) {
             SettingsRow(icon: "menubar.rectangle", title: "显示内容", detail: "选择顶部状态栏显示的内容") {
-                Picker("菜单栏显示", selection: $displayMode) {
-                    ForEach(MenuBarDisplayMode.allCases) { Text($0.title).tag($0) }
-                }.labelsHidden().controlSize(.large).flexibleWidth().frame(width: 220)
+                Menu {
+                    Picker("菜单栏显示", selection: $displayMode) {
+                        ForEach(MenuBarDisplayMode.allCases) { Text($0.title).tag($0) }
+                    }.pickerStyle(.inline).labelsHidden()
+                } label: { Text(displayMode.title) }
+                .glassMenu()
+                .accessibilityLabel("菜单栏显示")
             }
             Divider().padding(.leading, 64)
             SettingsRow(icon: "arrow.triangle.branch", title: "出站模式", detail: "显示当前的出站模式") {

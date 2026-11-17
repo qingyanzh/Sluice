@@ -13,13 +13,19 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 use tokio_rustls::TlsConnector;
 
-use crate::trojan::tls_client_config;
 use rustls::ClientConfig;
 use crate::util::BoxStream;
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME: usize = 16 * 1024;
 const MAX_HANDSHAKE: usize = 16 * 1024;
+
+/// TLS options carried across imports without changing a protocol's own fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TlsOptions {
+    pub alpn: Option<Vec<String>>,
+    pub client_fingerprint: Option<String>,
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct WsOpts {
@@ -121,6 +127,9 @@ pub struct Transport {
     server: String,
     port: u16,
     tls: Option<(Arc<ClientConfig>, ServerName<'static>)>,
+    tls_verifier: Option<Arc<dyn rustls::client::danger::ServerCertVerifier>>,
+    custom_identity: bool,
+    requires_http2: bool,
     /// Replaces `tls` when set.
     reality: Option<crate::reality::RealityOpts>,
     layer: Option<Layer>,
@@ -151,23 +160,30 @@ impl Transport {
         layer: Option<Layer>,
         reality: Option<crate::reality::RealityOpts>,
     ) -> Result<Self> {
-        let default_host = sni.clone().unwrap_or_else(|| server.clone());
+        let default_host = sni.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| server.clone());
         let tls = tls && reality.is_none();
         // gRPC needs HTTP/2, which TLS servers only speak when the client offers ALPN h2.
-        let alpn: &[&[u8]] = if matches!(layer, Some(Layer::Grpc { .. } | Layer::Xhttp(_))) { &[b"h2"] } else { &[] };
-        let tls = if tls { Some(tls_client_config(&server, sni, skip_cert_verify, alpn)?) } else { None };
-        Ok(Transport { server, port, tls, reality, layer, default_host, #[cfg(test)] test_wire: None })
+        let requires_http2 = matches!(layer, Some(Layer::Grpc { .. } | Layer::Xhttp(_)));
+        let alpn: &[&[u8]] = if requires_http2 { &[b"h2"] } else { &[] };
+        let tls_verifier = tls.then(|| certificate_verifier(skip_cert_verify, false)).transpose()?;
+        let tls = tls_verifier.as_ref().map(|verifier| {
+            stream_tls_config(&server, sni, alpn, None, verifier.clone())
+        }).transpose()?;
+        Ok(Transport { server, port, tls, tls_verifier, custom_identity: false, requires_http2,
+                       reality, layer, default_host, #[cfg(test)] test_wire: None })
     }
 
     pub fn http2(server: String, port: u16, tls: bool, sni: Option<String>, skip: bool) -> Result<Self> {
-        let mut transport = Self::new(server.clone(), port, false, sni.clone(), skip, None)?;
-        if tls { transport.tls = Some(tls_client_config(&server, sni, skip, &[b"h2"])?); }
+        let mut transport = Self::new(server, port, tls, sni, skip, None)?;
+        transport.requires_http2 = true;
+        if let Some((config, _)) = &mut transport.tls { Arc::make_mut(config).alpn_protocols = vec![b"h2".to_vec()]; }
         Ok(transport)
     }
 
     pub fn http2_identity(server: String, port: u16, sni: Option<String>, skip: bool, identity: &crate::h3_tunnel::ClientIdentity) -> Result<Self> {
         let mut transport = Self::http2(server, port, true, sni, skip)?;
         if let Some((config, _)) = &mut transport.tls { identity.apply(Arc::make_mut(config))?; }
+        transport.custom_identity = true;
         Ok(transport)
     }
 
@@ -181,9 +197,53 @@ impl Transport {
             static NOTICE: std::sync::Once = std::sync::Once::new();
             NOTICE.call_once(|| log::info!("AnyTLS tfo is accepted for compatibility; outbound TCP uses a normal connect"));
         }
-        let default_host = sni.clone().unwrap_or_else(|| server.clone());
-        let tls = Some(anytls_tls_config(&server, sni, skip, &protocols, fingerprint)?);
-        Ok(Transport { server, port, tls, reality: None, layer: None, default_host, #[cfg(test)] test_wire: None })
+        let default_host = sni.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| server.clone());
+        let tls_verifier = certificate_verifier(skip, true)?;
+        let tls = Some(stream_tls_config(&server, sni, &protocols, fingerprint, tls_verifier.clone())?);
+        Ok(Transport { server, port, tls, tls_verifier: Some(tls_verifier), custom_identity: false, requires_http2: false,
+                       reality: None, layer: None, default_host, #[cfg(test)] test_wire: None })
+    }
+
+    /// Apply imported TLS settings while preserving certificate verification and client identity.
+    pub fn with_tls_options(mut self, options: &TlsOptions) -> Result<Self> {
+        let fingerprint = options.client_fingerprint.as_deref();
+        // Validate even when the ordinary TLS config is replaced by REALITY.
+        let _ = tls_crypto_provider(fingerprint)?;
+        if let Some(alpn) = &options.alpn {
+            if alpn.iter().any(|value| value.is_empty() || value.len() > 255) {
+                bail!("invalid TLS ALPN protocol length");
+            }
+            if self.tls.is_some() && self.requires_http2 && !alpn.iter().any(|value| value == "h2") {
+                bail!("the selected stream transport requires ALPN h2");
+            }
+        }
+        if self.reality.is_some() {
+            if options.alpn.as_ref().is_some_and(|alpn| alpn != &["h2", "http/1.1"]) {
+                bail!("REALITY currently offers ALPN h2,http/1.1");
+            }
+            return Ok(self);
+        }
+        let Some((config, _)) = &mut self.tls else {
+            if options.alpn.as_ref().is_some_and(|alpn| !alpn.is_empty())
+                || fingerprint.is_some_and(|value| !matches!(value, "" | "none")) {
+                bail!("TLS settings require TLS to be enabled");
+            }
+            return Ok(self);
+        };
+        if fingerprint.is_some() {
+            if self.custom_identity { bail!("changing the TLS profile after a custom certificate identity is unsupported"); }
+            let provider = tls_crypto_provider(fingerprint)?;
+            let verifier = self.tls_verifier.as_ref().expect("TLS transport has a verifier").clone();
+            let mut updated = ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions()?
+                .dangerous().with_custom_certificate_verifier(verifier)
+                .with_client_cert_resolver(config.client_auth_cert_resolver.clone());
+            updated.alpn_protocols = config.alpn_protocols.clone();
+            *config = Arc::new(updated);
+        }
+        if let Some(alpn) = &options.alpn {
+            Arc::make_mut(config).alpn_protocols = alpn.iter().map(|value| value.as_bytes().to_vec()).collect();
+        }
+        Ok(self)
     }
 
     /// TLS/protocol tests can run in sandboxes which forbid loopback socket binds.
@@ -206,7 +266,7 @@ impl Transport {
             (Some(r), _) => crate::reality::connect(tcp, r).await?,
             (None, Some((config, sni))) => {
                 let stream = TlsConnector::from(config.clone()).connect(sni.clone(), tcp).await?;
-                if config.alpn_protocols == [b"h2".to_vec()] && stream.get_ref().1.alpn_protocol() != Some(b"h2") {
+                if self.requires_http2 && stream.get_ref().1.alpn_protocol() != Some(b"h2") {
                     bail!("proxy server did not negotiate HTTP/2");
                 }
                 Box::new(stream)
@@ -270,15 +330,9 @@ impl rustls::client::danger::ServerCertVerifier for AnyTlsNoVerify {
     }
 }
 
-fn anytls_tls_config(
-    server: &str,
-    sni: Option<String>,
-    skip: bool,
-    alpn: &[&[u8]],
-    fingerprint: Option<&str>,
-) -> Result<(Arc<ClientConfig>, ServerName<'static>)> {
+fn tls_crypto_provider(fingerprint: Option<&str>) -> Result<Arc<rustls::crypto::CryptoProvider>> {
     if fingerprint.is_some_and(|fp| !matches!(fp, "" | "none" | "chrome")) {
-        bail!("AnyTLS client-fingerprint supports only none or the Chrome-like profile");
+        bail!("client-fingerprint supports only none or the Chrome-like profile");
     }
     let mut provider = rustls::crypto::ring::default_provider();
     if fingerprint.is_some_and(|fp| !fp.is_empty() && fp != "none") {
@@ -297,22 +351,43 @@ fn anytls_tls_config(
         ];
         provider.kx_groups = vec![kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1];
     }
-    let builder = ClientConfig::builder_with_provider(Arc::new(provider))
-        .with_safe_default_protocol_versions()?;
-    let mut config = if skip {
-        builder.dangerous().with_custom_certificate_verifier(Arc::new(AnyTlsNoVerify)).with_no_client_auth()
+    Ok(Arc::new(provider))
+}
+
+fn certificate_verifier(skip: bool, relaxed_signatures: bool) -> Result<Arc<dyn rustls::client::danger::ServerCertVerifier>> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    if skip && relaxed_signatures {
+        Ok(Arc::new(AnyTlsNoVerify))
+    } else if skip {
+        Ok(Arc::new(crate::trojan::NoVerify(provider)))
     } else {
-        let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-        builder.with_root_certificates(roots).with_no_client_auth()
-    };
-    // No implicit ALPN: AnyTLS servers need not speak HTTP. Explicit ALPN keeps
-    // the user's preference order, including h2 before http/1.1 for Chrome.
+        let roots = Arc::new(rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() });
+        Ok(rustls::client::WebPkiServerVerifier::builder_with_provider(roots, provider).build()?)
+    }
+}
+
+fn stream_tls_config(
+    server: &str,
+    sni: Option<String>,
+    alpn: &[&[u8]],
+    fingerprint: Option<&str>,
+    verifier: Arc<dyn rustls::client::danger::ServerCertVerifier>,
+) -> Result<(Arc<ClientConfig>, ServerName<'static>)> {
+    let mut config = ClientConfig::builder_with_provider(tls_crypto_provider(fingerprint)?)
+        .with_safe_default_protocol_versions()?
+        .dangerous().with_custom_certificate_verifier(verifier).with_no_client_auth();
     config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
     let name = sni.filter(|s| !s.is_empty()).unwrap_or_else(|| server.to_string());
     // ServerName::IpAddress suppresses the SNI extension, including explicit IP SNI.
     let name = name.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(&name);
-    let name = ServerName::try_from(name.to_string()).map_err(|_| anyhow::anyhow!("invalid AnyTLS sni {name:?}"))?;
+    let name = ServerName::try_from(name.to_string()).map_err(|_| anyhow::anyhow!("invalid TLS sni {name:?}"))?;
     Ok((Arc::new(config), name))
+}
+
+#[cfg(test)]
+fn anytls_tls_config(server: &str, sni: Option<String>, skip: bool, alpn: &[&[u8]], fingerprint: Option<&str>)
+    -> Result<(Arc<ClientConfig>, ServerName<'static>)> {
+    stream_tls_config(server, sni, alpn, fingerprint, certificate_verifier(skip, true)?)
 }
 
 impl Transport {
@@ -835,6 +910,55 @@ mod tests {
         }
         assert!(anytls_tls_config("proxy.example", Some("bad name".into()), true, &[], None).is_err());
         assert!(Transport::anytls("h".into(), 443, None, true, &["".into()], false, None).is_err());
+    }
+
+    #[test]
+    fn imported_tls_options_offer_requested_alpn_without_replacing_the_verifier() {
+        for skip in [false, true] {
+            let transport = Transport::new("proxy.example".into(), 443, true, Some("tls.example".into()), skip, None).unwrap();
+            let verifier = transport.tls_verifier.clone().unwrap();
+            let options = TlsOptions { alpn: Some(vec!["http/1.1".into(), "h2".into()]), client_fingerprint: Some("chrome".into()) };
+            let transport = transport.with_tls_options(&options).unwrap();
+            assert!(Arc::ptr_eq(&verifier, transport.tls_verifier.as_ref().unwrap()));
+            let (config, name) = transport.tls.unwrap();
+            let mut client = rustls::ClientConnection::new(config, name).unwrap();
+            let mut wire = Vec::new();
+            client.write_tls(&mut wire).unwrap();
+            let mut acceptor = rustls::server::Acceptor::default();
+            acceptor.read_tls(&mut &wire[..]).unwrap();
+            let accepted = acceptor.accept().unwrap().unwrap();
+            let hello = accepted.client_hello();
+            assert_eq!(hello.server_name(), Some("tls.example"));
+            assert_eq!(hello.alpn().unwrap().collect::<Vec<_>>(), [b"http/1.1".as_slice(), b"h2".as_slice()]);
+            assert_eq!(&hello.cipher_suites()[..3], &[
+                rustls::CipherSuite::TLS13_AES_128_GCM_SHA256,
+                rustls::CipherSuite::TLS13_AES_256_GCM_SHA384,
+                rustls::CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
+            ]);
+        }
+        let http2 = || Transport::http2("proxy.example".into(), 443, true, None, false).unwrap();
+        assert!(http2().with_tls_options(&TlsOptions { alpn: Some(vec!["http/1.1".into()]), ..Default::default() }).is_err());
+        assert!(http2().with_tls_options(&TlsOptions { alpn: Some(vec!["".into()]), ..Default::default() }).is_err());
+        assert!(http2().with_tls_options(&TlsOptions { client_fingerprint: Some("firefox".into()), ..Default::default() }).is_err());
+    }
+
+    #[tokio::test]
+    async fn ordinary_tls_skip_still_rejects_forged_handshake_signatures_with_a_profile() {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let cert = rcgen::generate_simple_self_signed(vec!["proxy.example".into()]).unwrap();
+            let certified = rustls::sign::CertifiedKey::new(vec![cert.cert.der().clone()], Arc::new(InvalidSignatureKey(None)));
+            let server = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_protocol_versions(&[&rustls::version::TLS13]).unwrap().with_no_client_auth()
+                .with_cert_resolver(Arc::new(rustls::sign::SingleCertAndKey::from(certified)));
+            let transport = Transport::new("proxy.example".into(), 443, true, None, true, None).unwrap()
+                .with_tls_options(&TlsOptions { client_fingerprint: Some("chrome".into()), ..Default::default() }).unwrap();
+            let (client, name) = transport.tls.unwrap();
+            let (local, remote) = tokio::io::duplex(65536);
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server));
+            let (server, client) = tokio::join!(acceptor.accept(remote), TlsConnector::from(client).connect(name, local));
+            assert!(server.is_err());
+            assert!(client.is_err());
+        }).await.unwrap();
     }
 
     // The server deliberately signs with invalid bytes, optionally using a legacy

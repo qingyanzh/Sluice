@@ -20,12 +20,20 @@ pub struct Tuic {
     password: String,
     sni: Option<String>,
     skip: bool,
+    alpn: Vec<String>,
+    disable_sni: bool,
+    heartbeat: Duration,
+    request_timeout: Duration,
     stream_udp: bool,
     congestion: Congestion,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Congestion { Cubic, NewReno, Bbr }
+enum Congestion {
+    Cubic,
+    NewReno,
+    Bbr,
+}
 
 impl Congestion {
     fn parse(value: &str) -> Result<Self> {
@@ -38,7 +46,11 @@ impl Congestion {
     }
 
     fn name(self) -> &'static str {
-        match self { Self::Cubic => "cubic", Self::NewReno => "new_reno", Self::Bbr => "bbr" }
+        match self {
+            Self::Cubic => "cubic",
+            Self::NewReno => "new_reno",
+            Self::Bbr => "bbr",
+        }
     }
 
     fn factory(self) -> Arc<dyn quinn::congestion::ControllerFactory + Send + Sync> {
@@ -51,6 +63,9 @@ impl Congestion {
 }
 impl Tuic {
     pub fn parse(server: String, port: u16, options: &mut HashMap<String, String>) -> Result<Self> {
+        if server.is_empty() || port == 0 {
+            bail!("TUIC needs a server and a nonzero port");
+        }
         let uuid = crate::vless::parse_uuid(
             &options
                 .remove("uuid")
@@ -73,16 +88,58 @@ impl Tuic {
             }
         }
         let congestion = Congestion::parse(congestion.or(alias).as_deref().unwrap_or("cubic"))?;
+        let alpn: Vec<String> = options
+            .remove("alpn")
+            .map(|value| value.split('|').map(String::from).collect())
+            .unwrap_or_else(|| vec!["h3".into()]);
+        if alpn.iter().any(|value| {
+            value.is_empty()
+                || value.len() > 255
+                || value.chars().any(|ch| ch.is_control() || ch == ',')
+        }) || alpn.iter().map(|value| 1 + value.len()).sum::<usize>() > 65535
+        {
+            bail!("TUIC alpn must be nonempty protocols of at most 255 bytes, separated by | without empty items");
+        }
+        let millis = |value: Option<String>, name: &str, default: u64| -> Result<Duration> {
+            let value = value
+                .map(|value| value.parse::<u64>())
+                .transpose()
+                .map_err(|_| anyhow!("invalid TUIC {name}"))?
+                .unwrap_or(default);
+            let duration = Duration::from_millis(value);
+            if value == 0 || std::time::Instant::now().checked_add(duration).is_none() {
+                bail!("TUIC {name} is out of range");
+            }
+            Ok(duration)
+        };
+        let heartbeat = millis(
+            options.remove("heartbeat-interval"),
+            "heartbeat-interval",
+            10_000,
+        )?;
+        let request_timeout = millis(options.remove("request-timeout"), "request-timeout", 8_000)?;
+        let _: quinn::IdleTimeout = heartbeat
+            .checked_mul(3)
+            .ok_or_else(|| anyhow!("TUIC heartbeat-interval is too large"))?
+            .try_into()?;
+        let boolean = |value: Option<String>, name: &str| -> Result<bool> {
+            match value.as_deref() {
+                None | Some("false" | "0") => Ok(false),
+                Some("true" | "1") => Ok(true),
+                _ => bail!("TUIC {name} must be true or false"),
+            }
+        };
         Ok(Self {
             server,
             port,
             uuid,
             password,
             sni: options.remove("sni"),
-            skip: matches!(
-                options.remove("skip-cert-verify").as_deref(),
-                Some("true" | "1")
-            ),
+            skip: boolean(options.remove("skip-cert-verify"), "skip-cert-verify")?,
+            alpn,
+            disable_sni: boolean(options.remove("disable-sni"), "disable-sni")?,
+            heartbeat,
+            request_timeout,
             stream_udp: mode == "quic",
             congestion,
         })
@@ -96,6 +153,9 @@ impl Tuic {
             format!("uuid={uuid}"),
             format!("password={}", self.password),
             format!("congestion-controller={}", self.congestion.name()),
+            format!("alpn={}", self.alpn.join("|")),
+            format!("heartbeat-interval={}", self.heartbeat.as_millis()),
+            format!("request-timeout={}", self.request_timeout.as_millis()),
             format!(
                 "udp-relay-mode={}",
                 if self.stream_udp { "quic" } else { "native" }
@@ -106,6 +166,9 @@ impl Tuic {
         }
         if self.skip {
             parts.push("skip-cert-verify=true".into());
+        }
+        if self.disable_sni {
+            parts.push("disable-sni=true".into());
         }
         parts
     }
@@ -133,17 +196,28 @@ impl Tuic {
                 Arc::new(quinn::TokioRuntime),
             )?,
         };
-        let tls = crate::trojan::quic_tls_config(self.skip, b"h3")?;
+        let mut tls = crate::trojan::quic_tls_config(self.skip, b"h3")?;
+        tls.alpn_protocols = self
+            .alpn
+            .iter()
+            .map(|protocol| protocol.as_bytes().to_vec())
+            .collect();
+        tls.enable_sni = !self.disable_sni;
         let mut client = quinn::ClientConfig::new(Arc::new(
             quinn::crypto::rustls::QuicClientConfig::try_from(tls)?,
         ));
         let mut transport = quinn::TransportConfig::default();
         transport.congestion_controller_factory(self.congestion.factory());
-        transport.keep_alive_interval(Some(Duration::from_secs(10)));
-        transport.max_idle_timeout(Some(Duration::from_secs(30).try_into()?));
+        transport.keep_alive_interval(Some(self.heartbeat));
+        transport.max_idle_timeout(Some(
+            self.heartbeat
+                .checked_mul(3)
+                .ok_or_else(|| anyhow!("TUIC heartbeat-interval is too large"))?
+                .try_into()?,
+        ));
         client.transport_config(Arc::new(transport));
         let connection = tokio::time::timeout(
-            Duration::from_secs(10),
+            self.request_timeout,
             endpoint.connect_with(client, peer, self.sni.as_deref().unwrap_or(&self.server))?,
         )
         .await??;
@@ -151,15 +225,20 @@ impl Tuic {
         connection
             .export_keying_material(&mut token, &self.uuid, self.password.as_bytes())
             .map_err(|_| anyhow!("TUIC TLS exporter failed"))?;
-        let mut auth = connection.open_uni().await?;
-        let mut command = vec![5, 0];
-        command.extend_from_slice(&self.uuid);
-        command.extend_from_slice(&token);
-        auth.write_all(&command).await?;
-        auth.finish()?;
+        tokio::time::timeout(self.request_timeout, async {
+            let mut auth = connection.open_uni().await?;
+            let mut command = vec![5, 0];
+            command.extend_from_slice(&self.uuid);
+            command.extend_from_slice(&token);
+            auth.write_all(&command).await?;
+            auth.finish()?;
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
         let heartbeat = connection.clone();
+        let heartbeat_interval = self.heartbeat;
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(10));
+            let mut interval = tokio::time::interval(heartbeat_interval);
             loop {
                 tokio::select! {
                     _ = heartbeat.closed() => break,
@@ -171,10 +250,14 @@ impl Tuic {
     }
     pub async fn connect(&self, target: &Target) -> Result<BoxStream> {
         let (endpoint, connection) = self.dial().await?;
-        let (mut send, recv) = connection.open_bi().await?;
         let mut header = vec![5, 1];
         encode_address(target, &mut header)?;
-        send.write_all(&header).await?;
+        let (send, recv) = tokio::time::timeout(self.request_timeout, async {
+            let (mut send, recv) = connection.open_bi().await?;
+            send.write_all(&header).await?;
+            Ok::<_, anyhow::Error>((send, recv))
+        })
+        .await??;
         Ok(crate::util::keep_stream(
             Box::new(tokio::io::join(recv, send)),
             (endpoint, connection),
@@ -381,32 +464,8 @@ fn reassemble(
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    #[test]
-    fn congestion_controllers_are_real_quinn_factories_and_roundtrip_all_import_formats() {
-        for name in ["cubic", "new_reno", "bbr"] {
-            let line = format!("T=tuic,localhost,443,uuid=01010101-0101-0101-0101-010101010101,password=secret,congestion-controller={name}");
-            let (_, proxy) = crate::config::parse_proxy(&line).unwrap();
-            let crate::config::ProxyDef::Tuic(node) = proxy else { panic!() };
-            let factory = node.congestion.factory();
-            let controller = factory.build(std::time::Instant::now(), 1200);
-            assert!(controller.initial_window() > 0);
-            let controller = controller.into_any();
-            assert!(match name { "cubic" => controller.is::<quinn::congestion::Cubic>(), "new_reno" => controller.is::<quinn::congestion::NewReno>(), _ => controller.is::<quinn::congestion::Bbr>() });
-            assert!(node.parts().contains(&format!("congestion-controller={name}")));
-            let link = format!("tuic://01010101-0101-0101-0101-010101010101:secret@localhost:443?congestion_control={name}");
-            let (_, crate::config::ProxyDef::Tuic(imported)) = crate::subscription::parse_link(&link).unwrap() else { panic!() };
-            assert_eq!(imported.congestion, node.congestion);
-            let yaml = format!("proxies:\n - name: T\n   type: tuic\n   server: tuic.example\n   port: 443\n   uuid: 01010101-0101-0101-0101-010101010101\n   password: secret\n   congestion-controller: {name}\n");
-            let (nodes, skipped) = crate::yaml_nodes::parse(&yaml).unwrap();
-            assert!(skipped.is_empty());
-            let crate::config::ProxyDef::Tuic(imported) = &nodes[0].1 else { panic!() };
-            assert_eq!(imported.congestion, node.congestion);
-        }
-        assert!(crate::config::parse_proxy("T=tuic,localhost,443,uuid=01010101-0101-0101-0101-010101010101,password=p,congestion-controller=unknown").is_err());
-        assert!(crate::config::parse_proxy("T=tuic,localhost,443,uuid=01010101-0101-0101-0101-010101010101,password=p,congestion-controller=bbr,congestion-control=cubic").is_err());
-    }
-    #[tokio::test]
-    async fn quic_peer_verifies_exporter_auth_and_relays_tcp_udp_over_a_udp_path() {
+
+    fn server_config() -> quinn::ServerConfig {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let key = rustls::pki_types::PrivateKeyDer::Pkcs8(
             rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()),
@@ -419,86 +478,263 @@ mod tests {
         .with_no_client_auth()
         .with_single_cert(vec![cert.cert.der().clone()], key)
         .unwrap();
-        tls.alpn_protocols = vec![b"h3".to_vec()];
-        let config = quinn::ServerConfig::with_crypto(Arc::new(
+        tls.alpn_protocols = vec![b"tuic-test".to_vec()];
+        quinn::ServerConfig::with_crypto(Arc::new(
             quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap(),
-        ));
-        let endpoint = quinn::Endpoint::server(config, "127.0.0.1:0".parse().unwrap()).unwrap();
-        let port = endpoint.local_addr().unwrap().port();
-        let peer = tokio::spawn(async move {
+        ))
+    }
+
+    #[tokio::test]
+    async fn memory_peer_verifies_v5_exporter_and_relays_tcp_and_both_udp_modes() {
+        for stream_udp in [false, true] {
             for udp in [false, true] {
-                let connection = endpoint.accept().await.unwrap().await.unwrap();
-                let mut auth = connection.accept_uni().await.unwrap();
-                let mut bytes = [0; 50];
-                auth.read_exact(&mut bytes).await.unwrap();
-                assert_eq!(&bytes[..2], &[5, 0]);
-                assert_eq!(&bytes[2..18], &[1; 16]);
-                let mut expected = [0; 32];
-                connection
-                    .export_keying_material(&mut expected, &[1; 16], b"secret")
-                    .unwrap();
-                assert_eq!(&bytes[18..], &expected);
-                if udp {
-                    loop {
-                        let data = connection.read_datagram().await.unwrap();
-                        if data.get(..2) == Some(&[5, 2]) {
-                            connection.send_datagram(data).unwrap();
-                            break;
+                let (path, endpoint) = crate::quic_pipe::test_server(server_config()).unwrap();
+                let peer = tokio::spawn(async move {
+                    let connection = endpoint.accept().await.unwrap().await.unwrap();
+                    let negotiated = connection
+                        .handshake_data()
+                        .unwrap()
+                        .downcast::<quinn::crypto::rustls::HandshakeData>()
+                        .unwrap();
+                    assert_eq!(
+                        negotiated.protocol.as_deref(),
+                        Some(b"tuic-test".as_slice())
+                    );
+                    assert!(
+                        negotiated.server_name.is_none(),
+                        "disable-sni must reach TLS"
+                    );
+                    let mut auth = connection.accept_uni().await.unwrap();
+                    let bytes = auth.read_to_end(50).await.unwrap();
+                    assert_eq!(bytes.len(), 50);
+                    assert_eq!(&bytes[..2], &[5, 0]);
+                    assert_eq!(&bytes[2..18], &[1; 16]);
+                    let mut expected = [0; 32];
+                    connection
+                        .export_keying_material(&mut expected, &[1; 16], b"secret")
+                        .unwrap();
+                    assert_eq!(&bytes[18..], &expected);
+                    if udp {
+                        for expected in [b"ping".to_vec(), (0..5000).map(|i| i as u8).collect()] {
+                            let mut frames = Vec::new();
+                            let mut payloads = Vec::new();
+                            let mut association = None;
+                            let mut packet_id = None;
+                            loop {
+                                let raw = if stream_udp {
+                                    connection
+                                        .accept_uni()
+                                        .await
+                                        .unwrap()
+                                        .read_to_end(65535 + 300)
+                                        .await
+                                        .unwrap()
+                                } else {
+                                    let raw = connection.read_datagram().await.unwrap();
+                                    if raw.as_ref() == [5, 4] {
+                                        continue;
+                                    }
+                                    raw.to_vec()
+                                };
+                                // This peer parses the wire directly rather than using our codecs.
+                                assert_eq!(&raw[..2], &[5, 2]);
+                                let this_association =
+                                    u16::from_be_bytes(raw[2..4].try_into().unwrap());
+                                assert_eq!(
+                                    *association.get_or_insert(this_association),
+                                    this_association
+                                );
+                                let this_id = u16::from_be_bytes(raw[4..6].try_into().unwrap());
+                                assert_eq!(*packet_id.get_or_insert(this_id), this_id);
+                                let total = usize::from(raw[6]);
+                                let index = usize::from(raw[7]);
+                                assert!(total > 0 && index < total);
+                                if payloads.is_empty() {
+                                    payloads.resize(total, None);
+                                }
+                                assert_eq!(payloads.len(), total);
+                                assert!(payloads[index].is_none());
+                                let start = if index == 0 {
+                                    assert_eq!(&raw[10..12], &[0, 11]);
+                                    assert_eq!(&raw[12..23], b"example.com");
+                                    assert_eq!(&raw[23..25], &5353u16.to_be_bytes());
+                                    25
+                                } else {
+                                    assert_eq!(raw[10], 0xff);
+                                    11
+                                };
+                                assert_eq!(
+                                    usize::from(u16::from_be_bytes(raw[8..10].try_into().unwrap())),
+                                    raw.len() - start
+                                );
+                                payloads[index] = Some(raw[start..].to_vec());
+                                frames.push(raw);
+                                if payloads.iter().all(Option::is_some) {
+                                    break;
+                                }
+                            }
+                            assert_eq!(
+                                payloads
+                                    .into_iter()
+                                    .flat_map(Option::unwrap)
+                                    .collect::<Vec<_>>(),
+                                expected
+                            );
+                            if expected.len() == 5000 && !stream_udp {
+                                assert!(frames.len() > 1);
+                            }
+                            // Reverse the fragments to exercise the client's network receive path.
+                            for frame in frames.into_iter().rev() {
+                                if stream_udp {
+                                    let mut stream = connection.open_uni().await.unwrap();
+                                    stream.write_all(&frame).await.unwrap();
+                                    stream.finish().unwrap();
+                                } else {
+                                    connection.send_datagram(Bytes::from(frame)).unwrap();
+                                }
+                            }
                         }
+                    } else {
+                        let (mut send, mut recv) = connection.accept_bi().await.unwrap();
+                        let mut request = [0; 21];
+                        recv.read_exact(&mut request).await.unwrap();
+                        assert_eq!(&request[..4], &[5, 1, 0, 11]);
+                        assert_eq!(&request[4..15], b"example.com");
+                        assert_eq!(&request[15..17], &443u16.to_be_bytes());
+                        assert_eq!(&request[17..], b"ping");
+                        send.write_all(b"pong").await.unwrap();
+                        send.finish().unwrap();
                     }
-                } else {
-                    let (mut send, mut recv) = connection.accept_bi().await.unwrap();
-                    let mut bytes = vec![0; 2 + 1 + 1 + 11 + 2 + 4];
-                    recv.read_exact(&mut bytes).await.unwrap();
-                    assert_eq!(&bytes[..2], &[5, 1]);
-                    assert_eq!(&bytes[4..15], b"example.com");
-                    assert_eq!(&bytes[17..], b"ping");
-                    send.write_all(b"pong").await.unwrap();
-                    send.finish().unwrap();
+                    connection.closed().await;
+                });
+                let mode = if stream_udp { "quic" } else { "native" };
+                let (_, crate::config::ProxyDef::Tuic(node)) = crate::config::parse_proxy(&format!(
+                    "T=tuic,127.0.0.1,443,uuid=01010101-0101-0101-0101-010101010101,password=secret,sni=localhost,skip-cert-verify=true,alpn=tuic-test,disable-sni=true,udp-relay-mode={mode}"
+                )).unwrap() else { panic!() };
+                let exchange = async {
+                    if udp {
+                        let mut pipe = crate::quic_pipe::through(path, node.open_udp())
+                            .await
+                            .unwrap();
+                        for payload in [b"ping".to_vec(), (0..5000).map(|i| i as u8).collect()] {
+                            pipe.tx
+                                .send(Packet {
+                                    addr: Target::new("example.com", 5353),
+                                    data: payload.clone(),
+                                })
+                                .await
+                                .unwrap();
+                            let response = pipe.rx.recv().await.unwrap();
+                            assert_eq!(response.addr.to_string(), "example.com:5353");
+                            assert_eq!(response.data, payload);
+                        }
+                    } else {
+                        let mut wire = crate::quic_pipe::through(
+                            path,
+                            node.connect(&Target::new("example.com", 443)),
+                        )
+                        .await
+                        .unwrap();
+                        wire.write_all(b"ping").await.unwrap();
+                        let mut response = [0; 4];
+                        wire.read_exact(&mut response).await.unwrap();
+                        assert_eq!(&response, b"pong");
+                    }
+                };
+                let result = tokio::time::timeout(Duration::from_secs(4), exchange).await;
+                peer.abort();
+                if let Err(error) = peer.await {
+                    assert!(error.is_cancelled(), "peer failed: {error}");
                 }
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                result.unwrap();
             }
-        });
-        let node = Tuic {
-            server: "127.0.0.1".into(),
-            port,
-            uuid: [1; 16],
-            password: "secret".into(),
-            sni: Some("localhost".into()),
-            skip: true,
-            stream_udp: false,
-            congestion: Congestion::Cubic,
-        };
-        let mut wire = crate::quic_pipe::through(
-            crate::udp::direct(),
-            node.connect(&Target::new("example.com", 443)),
+        }
+    }
+
+    #[tokio::test]
+    async fn request_timeout_bounds_an_unresponsive_handshake() {
+        let (path, _blackhole) = pipe_pair();
+        let (_, crate::config::ProxyDef::Tuic(node)) = crate::config::parse_proxy(
+            "T=tuic,127.0.0.1,443,uuid=01010101-0101-0101-0101-010101010101,password=p,request-timeout=20"
+        ).unwrap() else { panic!() };
+        let result = tokio::time::timeout(
+            Duration::from_secs(1),
+            crate::quic_pipe::through(path, node.open_udp()),
         )
-        .await
-        .unwrap();
-        wire.write_all(b"ping").await.unwrap();
-        let mut bytes = [0; 4];
-        tokio::time::timeout(Duration::from_secs(3), wire.read_exact(&mut bytes))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(&bytes, b"pong");
-        let mut pipe = crate::quic_pipe::through(crate::udp::direct(), node.open_udp())
-            .await
-            .unwrap();
-        pipe.tx
-            .send(Packet {
-                addr: Target::new("example.com", 5353),
-                data: b"udp".to_vec(),
-            })
-            .await
-            .unwrap();
-        let reply = tokio::time::timeout(Duration::from_secs(3), pipe.rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(reply.addr.to_string(), "example.com:5353");
-        assert_eq!(reply.data, b"udp");
-        peer.await.unwrap();
+        .await;
+        assert!(result.unwrap().is_err());
+    }
+
+    #[test]
+    fn quic_options_roundtrip_and_reject_invalid_values() {
+        let base = "T=tuic,tuic.example,443,uuid=01010101-0101-0101-0101-010101010101,password=secret";
+        let line = format!("{base},alpn=h3|tuic,heartbeat-interval=12000,request-timeout=7000,disable-sni=true,skip-cert-verify=1");
+        let (_, proxy) = crate::config::parse_proxy(&line).unwrap();
+        let exported = proxy.to_line("T");
+        let (_, imported) = crate::config::parse_proxy(&exported).unwrap();
+        assert_eq!(exported, imported.to_line("T"));
+        let yaml = "proxies:\n- name: T\n  type: tuic\n  server: tuic.example\n  port: 443\n  uuid: 01010101-0101-0101-0101-010101010101\n  password: secret\n  alpn: [h3, tuic]\n  heartbeat-interval: 12000\n  request-timeout: 7000\n  disable-sni: true\n  skip-cert-verify: true\n";
+        let (nodes, skipped) = crate::yaml_nodes::parse(yaml).unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(nodes[0].1.to_line("T"), exported);
+        let (_, linked) = crate::subscription::parse_link("tuic://01010101-0101-0101-0101-010101010101:secret@tuic.example:443?alpn=h3%2Ctuic&heartbeat-interval=12000&request-timeout=7000&disable-sni=true&insecure=1").unwrap();
+        assert_eq!(linked.to_line("T"), exported);
+        for option in [
+            "alpn=",
+            "alpn=h3||tuic",
+            "alpn=|h3",
+            "alpn=h3|",
+            "heartbeat-interval=0",
+            "request-timeout=0",
+            "heartbeat-interval=18446744073709551615",
+            "skip-cert-verify=perhaps",
+            "disable-sni=perhaps",
+        ] {
+            assert!(
+                crate::config::parse_proxy(&format!("{base},{option}")).is_err(),
+                "{option}"
+            );
+        }
+        assert!(crate::config::parse_proxy(&format!("{base},alpn={}", "a".repeat(256))).is_err());
+        assert!(crate::config::parse_proxy(&format!("{base},alpn={}", "a".repeat(255))).is_ok());
+    }
+    #[test]
+    fn congestion_controllers_are_real_quinn_factories_and_roundtrip_all_import_formats() {
+        for name in ["cubic", "new_reno", "bbr"] {
+            let line = format!("T=tuic,localhost,443,uuid=01010101-0101-0101-0101-010101010101,password=secret,congestion-controller={name}");
+            let (_, proxy) = crate::config::parse_proxy(&line).unwrap();
+            let crate::config::ProxyDef::Tuic(node) = proxy else {
+                panic!()
+            };
+            let factory = node.congestion.factory();
+            let controller = factory.build(std::time::Instant::now(), 1200);
+            assert!(controller.initial_window() > 0);
+            let controller = controller.into_any();
+            assert!(match name {
+                "cubic" => controller.is::<quinn::congestion::Cubic>(),
+                "new_reno" => controller.is::<quinn::congestion::NewReno>(),
+                _ => controller.is::<quinn::congestion::Bbr>(),
+            });
+            assert!(node
+                .parts()
+                .contains(&format!("congestion-controller={name}")));
+            let link = format!("tuic://01010101-0101-0101-0101-010101010101:secret@localhost:443?congestion_control={name}");
+            let (_, crate::config::ProxyDef::Tuic(imported)) =
+                crate::subscription::parse_link(&link).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(imported.congestion, node.congestion);
+            let yaml = format!("proxies:\n - name: T\n   type: tuic\n   server: tuic.example\n   port: 443\n   uuid: 01010101-0101-0101-0101-010101010101\n   password: secret\n   congestion-controller: {name}\n");
+            let (nodes, skipped) = crate::yaml_nodes::parse(&yaml).unwrap();
+            assert!(skipped.is_empty());
+            let crate::config::ProxyDef::Tuic(imported) = &nodes[0].1 else {
+                panic!()
+            };
+            assert_eq!(imported.congestion, node.congestion);
+        }
+        assert!(crate::config::parse_proxy("T=tuic,localhost,443,uuid=01010101-0101-0101-0101-010101010101,password=p,congestion-controller=unknown").is_err());
+        assert!(crate::config::parse_proxy("T=tuic,localhost,443,uuid=01010101-0101-0101-0101-010101010101,password=p,congestion-controller=bbr,congestion-control=cubic").is_err());
     }
     #[test]
     fn fragmented_datagrams_reassemble_out_of_order_and_validate_sessions() {

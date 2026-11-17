@@ -242,8 +242,7 @@ struct DashboardDetailPanel: View {
                             .padding(.horizontal, 12).frame(height: 24)
                             .background {
                                 if tab == item {
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.surface)
-                                        .shadow(color: .black.opacity(0.10), radius: 0.8, y: 0.5)
+                                    SelectionFill(shape: RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 }
                             }
                             .contentShape(Rectangle())
@@ -253,7 +252,7 @@ struct DashboardDetailPanel: View {
                 }
                 Spacer()
             }
-            .padding(2).quietPanel(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(2).controlSurface(RoundedRectangle(cornerRadius: 8, style: .continuous), interactive: false)
             .fixedSize(horizontal: true, vertical: false)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14).padding(.bottom, 10)

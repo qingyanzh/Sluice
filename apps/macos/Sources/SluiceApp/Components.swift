@@ -439,9 +439,9 @@ struct GlassSegmented<T: Hashable>: View {
                     .background {
                         if on {
                             // The selection lifts out of the track: white with a soft shadow.
-                            Color.clear.wellSurface(DS.controlLift, in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
+                            Color.clear.wellSurface(DS.selectionFill(onCard: onCard), in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
                                 .shadow(color: .black.opacity(0.10), radius: 2, y: 0.5)
-                                .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
+                                .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous), clear: true)
                                 .matchedGeometryEffect(id: "thumb", in: ns)
                         }
                     }

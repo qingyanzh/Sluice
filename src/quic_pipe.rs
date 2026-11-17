@@ -39,6 +39,18 @@ pub fn supplied() -> bool {
     PATH.try_with(|_| ()).is_ok()
 }
 
+/// In-memory QUIC peer for protocol tests, independent of the host's firewall and DNS.
+#[cfg(test)]
+pub(crate) fn test_server(config: quinn::ServerConfig) -> Result<(UdpPipe, quinn::Endpoint)> {
+    let (client, server) = crate::udp::pipe_pair();
+    let peer = "127.0.0.1:4444".parse().unwrap();
+    let socket = DatagramSocket::new(server, peer, Target::from(peer));
+    let endpoint = quinn::Endpoint::new_with_abstract_socket(
+        quinn::EndpointConfig::default(), Some(config), socket, Arc::new(quinn::TokioRuntime),
+    )?;
+    Ok((client, endpoint))
+}
+
 pub struct DatagramSocket {
     tx: tokio::sync::mpsc::Sender<Packet>,
     rx: Mutex<tokio::sync::mpsc::Receiver<Packet>>,

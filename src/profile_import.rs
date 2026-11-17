@@ -44,7 +44,7 @@ fn reject_unimported_sections(text: &str) -> Result<()> {
         }
         if line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") { continue; }
         if !matches!(section, "[General]" | "[Proxy]" | "[Proxy Group]" | "[Rule]" |
-            "[Host]" | "[Network DNS]" | "[DNS Rule]" | "[MITM]" | "[URL Rewrite]" | "[Header Rewrite]" | "[Body Rewrite]" | "[Map Local]") {
+            "[Host]" | "[Network DNS]" | "[DNS Rule]" | "[DNS Fallback]" | "[MITM]" | "[URL Rewrite]" | "[Header Rewrite]" | "[Body Rewrite]" | "[Map Local]") {
             bail!("line {}: section {} is not converted by profile import; remove it or recreate it manually in Sluice", index + 1,
                 if section.is_empty() { "outside a section" } else { section });
         }
@@ -62,7 +62,7 @@ pub(crate) fn replace_general(lines: &mut Vec<String>, key: &str, value: &str) -
     Ok(())
 }
 
-fn portable_settings(body: &str, source: &str, yaml: Option<&serde_yaml::Value>, lines: &mut Vec<String>, dns_rules: &mut Vec<crate::dns::RuleConfig>) -> Result<Vec<String>> {
+fn portable_settings(body: &str, source: &str, yaml: Option<&serde_yaml::Value>, lines: &mut Vec<String>, dns_rules: &mut Vec<crate::dns::RuleConfig>, fallback: &mut Option<crate::dns::FallbackConfig>) -> Result<Vec<String>> {
     let mut hosts = Vec::new();
     if let Some(yaml) = yaml {
         let map = yaml.as_mapping().ok_or_else(|| anyhow!("YAML profile must be a mapping"))?;
@@ -115,7 +115,8 @@ fn portable_settings(body: &str, source: &str, yaml: Option<&serde_yaml::Value>,
             for key in dns_map.keys() {
                 let key = key.as_str().ok_or_else(|| anyhow!("DNS keys must be text"))?;
                 if !matches!(key, "enable" | "listen" | "ipv6" | "nameserver" | "fake-ip-filter" | "respect-rules" |
-                    "enhanced-mode" | "fake-ip-range" | "default-nameserver" | "proxy-server-nameserver" | "nameserver-policy") {
+                    "enhanced-mode" | "fake-ip-range" | "default-nameserver" | "proxy-server-nameserver" | "nameserver-policy" |
+                    "fallback" | "fallback-filter") {
                     bail!("YAML DNS setting {key:?} cannot be converted without changing its behavior");
                 }
             }
@@ -133,6 +134,29 @@ fn portable_settings(body: &str, source: &str, yaml: Option<&serde_yaml::Value>,
                 if servers.is_empty() { bail!("DNS server list is empty"); }
                 Ok(servers)
             };
+            if let Some(servers) = dns.get("fallback").filter(|value| !value.as_sequence().is_some_and(Vec::is_empty)) {
+                let mut config = crate::dns::FallbackConfig {
+                    servers: yaml_servers(servers)?, geoip: true, geoip_code: "CN".into(),
+                    ipcidr: Vec::new(), domains: Vec::new(), geosite: Vec::new(),
+                };
+                if let Some(filter) = dns.get("fallback-filter") {
+                    let filter = filter.as_mapping().ok_or_else(|| anyhow!("fallback-filter must be a mapping"))?;
+                    for (key, value) in filter {
+                        match key.as_str() {
+                            Some("geoip") => config.geoip = value.as_bool().ok_or_else(|| anyhow!("fallback-filter.geoip must be true or false"))?,
+                            Some("geoip-code") => config.geoip_code = value.as_str().ok_or_else(|| anyhow!("fallback-filter.geoip-code must be text"))?.into(),
+                            Some(key @ ("ipcidr" | "domain" | "geosite")) => {
+                                let values = value.as_sequence().ok_or_else(|| anyhow!("fallback-filter.{key} must be a list"))?.iter()
+                                    .map(|value| value.as_str().map(String::from).ok_or_else(|| anyhow!("fallback-filter.{key} entries must be text")))
+                                    .collect::<Result<Vec<_>>>()?;
+                                match key { "ipcidr" => config.ipcidr = values, "domain" => config.domains = values, _ => config.geosite = values }
+                            }
+                            _ => bail!("unsupported fallback-filter option"),
+                        }
+                    }
+                }
+                *fallback = Some(config);
+            }
             if let Some(mode) = dns.get("enhanced-mode") {
                 if mode != "fake-ip" { bail!("unsupported Clash DNS enhanced-mode"); }
             }
@@ -155,10 +179,8 @@ fn portable_settings(body: &str, source: &str, yaml: Option<&serde_yaml::Value>,
                             });
                         }
                     } else {
-                        let (kind, name) = condition.strip_prefix("+.").or_else(|| condition.strip_prefix('.'))
-                            .map_or(("DOMAIN", condition), |name| ("DOMAIN-SUFFIX", name));
-                        if name.contains([',', '*', '?', '\r', '\n']) { bail!("unsupported DNS policy pattern {name:?}"); }
-                        dns_rules.push(crate::dns::RuleConfig { matcher: format!("{kind},{name}"), servers: yaml_servers(values)?, outbound: None });
+                        let matcher = crate::dns::clash_domain_rule(condition)?;
+                        dns_rules.push(crate::dns::RuleConfig { matcher, servers: yaml_servers(values)?, outbound: None });
                     }
                 }
             }
@@ -268,49 +290,14 @@ fn rebase_resources(body: &str, source: &str) -> Result<String> {
     Ok(output.join("\n"))
 }
 
-fn validate_group_members(body: &str, nodes: &HashSet<&str>) -> Result<()> {
-    let groups: Vec<(String, Vec<String>)> = if crate::yaml_nodes::looks_like(body) {
-        let yaml: serde_yaml::Value = serde_yaml::from_str(body)?;
-        let mut groups = Vec::new();
-        if let Some(items) = yaml.get("proxy-groups") {
-            for item in items.as_sequence().ok_or_else(|| anyhow!("proxy-groups must be a list"))? {
-                let map = item.as_mapping().ok_or_else(|| anyhow!("proxy group must be a mapping"))?;
-                for key in map.keys() {
-                    let key = key.as_str().ok_or_else(|| anyhow!("group keys must be text"))?;
-                    if !matches!(key, "name" | "type" | "proxies" | "url" | "interval" | "tolerance" | "policy-priority") {
-                        bail!("YAML group option {key:?} cannot be converted without changing its behavior");
-                    }
-                }
-                let name = item.get("name").and_then(serde_yaml::Value::as_str).ok_or_else(|| anyhow!("group requires name"))?;
-                let members = item.get("proxies").and_then(serde_yaml::Value::as_sequence).ok_or_else(|| anyhow!("group {name:?} requires a proxies list"))?
-                    .iter().map(|v| v.as_str().map(String::from).ok_or_else(|| anyhow!("group member must be text"))).collect::<Result<_>>()?;
-                groups.push((name.into(), members));
-            }
-        }
-        groups
-    } else {
-        section(body, "[Proxy Group]").iter().map(|line| {
-            let group = crate::config::parse_group(line)?;
-            Ok((group.name, group.options))
-        }).collect::<Result<_>>()?
-    };
-    let names: HashSet<_> = groups.iter().map(|(name, _)| name.as_str()).collect();
-    for (name, members) in &groups {
-        for member in members {
+fn validate_group_members(groups: &[GroupDef], nodes: &HashSet<&str>) -> Result<()> {
+    let names: HashSet<_> = groups.iter().map(|group| group.name.as_str()).collect();
+    for group in groups {
+        for member in &group.options {
             if !matches!(member.as_str(), "DIRECT" | "REJECT") && !names.contains(member.as_str()) && !nodes.contains(member.as_str()) {
-                bail!("group {name:?} refers to unavailable member {member:?}; no partial profile was imported");
+                bail!("group {:?} refers to unavailable member {member:?}; no partial profile was imported", group.name);
             }
         }
-    }
-    Ok(())
-}
-
-fn validate_yaml_node_options(body: &str) -> Result<()> {
-    if !crate::yaml_nodes::looks_like(body) { return Ok(()); }
-    let yaml: serde_yaml::Value = serde_yaml::from_str(body)?;
-    let nodes = yaml.get("proxies").and_then(serde_yaml::Value::as_sequence).ok_or_else(|| anyhow!("proxies must be a list"))?;
-    for node in nodes {
-        crate::yaml_nodes::validate_options(node).context("YAML node options cannot be converted without changing behavior")?;
     }
     Ok(())
 }
@@ -347,7 +334,9 @@ pub fn convert_nodes_named(body: &str, source: &str, local: &str, base: &Path, n
     }
     if source.contains(['"', '\r', '\n']) { bail!("source address contains unsupported quotes or newlines"); }
     let (mut nodes, skipped, _) = crate::subscription::parse_with_metadata(&decoded(body), source);
-    if !skipped.is_empty() { bail!("subscription has {} unsupported node entry/entries: {}", skipped.len(), skipped.join("; ")); }
+    if !skipped.is_empty() {
+        bail!("subscription has node entries that cannot be converted{}", crate::subscription::summarize(&skipped));
+    }
     if nodes.is_empty() { bail!("source has no supported nodes"); }
     let names: HashSet<_> = nodes.iter().map(|(name, _)| name).collect();
     if names.len() != nodes.len() { bail!("subscription contains duplicate node names"); }
@@ -358,7 +347,7 @@ pub fn convert_nodes_named(body: &str, source: &str, local: &str, base: &Path, n
     crate::router::Router::new(&config)?;
     let general = local_general(local);
     let mut output = format!("# Node subscription import\n[General]\n{}\n", general.join("\n"));
-    for name in ["[Host]", "[Network DNS]"] {
+    for name in ["[Host]", "[Network DNS]", "[DNS Fallback]"] {
         let lines = section(local, name);
         if !lines.is_empty() {
             output.push_str(&format!("\n{name}\n{}\n", lines.join("\n")));
@@ -374,7 +363,8 @@ pub fn convert_nodes_named(body: &str, source: &str, local: &str, base: &Path, n
     }
     append_dns_rules(&mut output, &dns_rules)?;
     output.push_str(&format!("\n[Subscription]\n{name} = policy-path=\"{source}\"\n\n[Proxy Group]\n默认出口 = select, use={name}\n\n[Rule]\nFINAL,默认出口\n"));
-    Config::parse(&output)?;
+    let checked = Config::parse(&output)?;
+    validate_imported_fallback(&checked)?;
     Ok(output)
 }
 
@@ -402,17 +392,28 @@ pub fn convert_named(body: &str, source: &str, local: &str, source_name: &str) -
         let line = line.trim(); line.starts_with('[') && line.ends_with(']')
     }) { reject_unimported_sections(&body)?; }
     validate_source(source, source_name)?;
-    validate_yaml_node_options(&body)?;
     let (nodes, skipped, _) = crate::subscription::parse_with_metadata(&body, source);
-    if !skipped.is_empty() { bail!("profile has {} unsupported node entry/entries; no partial profile was imported: {}", skipped.len(), skipped.join("; ")); }
+    let group_defs = crate::subscription::parse_group_defs(source_name, &body, true);
+    if !skipped.is_empty() {
+        let node_errors = crate::subscription::summarize(&skipped);
+        if let Err(group_error) = group_defs {
+            bail!("profile has node entries that cannot be converted{node_errors}\n{group_error:#}");
+        }
+        bail!("profile has node entries that cannot be converted{node_errors}");
+    }
+    let group_defs = group_defs?;
+    let mut checked_nodes = nodes.clone();
+    crate::subscription::resolve_source_paths(&mut checked_nodes, source, Path::new("."))?;
+    let checked = Config { proxies: checked_nodes, rules: vec![Rule::parse("FINAL,REJECT")?], ..Config::default() };
+    crate::router::Router::new(&checked)?;
     let node_names: HashSet<_> = nodes.iter().map(|(name, _)| name.as_str()).collect();
     if node_names.len() != nodes.len() { bail!("profile contains duplicate node names"); }
-    validate_group_members(&body, &node_names)?;
+    validate_group_members(&group_defs, &node_names)?;
     let mut topology = Config { subscription_nodes: nodes.iter().map(|(name, def)| crate::subscription::SubscriptionNode {
         id: node_reference(source_name, name), name: name.clone(), source: source_name.into(),
         kind: String::new(), server: String::new(), port: 0, aliases: Vec::new(), udp: def.udp_enabled(),
     }).collect(), ..Config::default() };
-    crate::subscription::import_groups(&mut topology, source_name, &body)?;
+    crate::subscription::import_group_defs(&mut topology, source_name, group_defs)?;
     if nodes.is_empty() && topology.groups.is_empty() { bail!("source has no supported nodes or policy groups"); }
     // Imported groups become local groups under their upstream names.
     let owned = owned_names(&topology.groups, source_name);
@@ -455,7 +456,8 @@ pub fn convert_named(body: &str, source: &str, local: &str, source_name: &str) -
     }
     let mut general = local_general(local);
     let mut dns_rules = Vec::new();
-    let hosts = portable_settings(&body, source, yaml.as_ref(), &mut general, &mut dns_rules)?;
+    let mut fallback = None;
+    let hosts = portable_settings(&body, source, yaml.as_ref(), &mut general, &mut dns_rules, &mut fallback)?;
     if yaml.is_some() && general.iter().all(|line| !line.starts_with("geoip-db")) && converted.iter().any(|line| line.starts_with("GEOIP,CN,")) {
         replace_general(&mut general, "geoip-db", "builtin:cn")?;
     }
@@ -471,12 +473,25 @@ pub fn convert_named(body: &str, source: &str, local: &str, source_name: &str) -
     output.push_str(&format!("\n[Rule]\n{}\n", converted.join("\n")));
     if !hosts.is_empty() { output.push_str(&format!("\n[Host]\n{}\n", hosts.join("\n"))); }
     append_dns_rules(&mut output, &dns_rules)?;
-    for name in ["Host", "Network DNS", "DNS Rule", "MITM", "URL Rewrite", "Header Rewrite", "Body Rewrite", "Map Local"] {
+    if let Some(fallback) = fallback { append_section(&mut output, "DNS Fallback", &[serde_json::to_string(&fallback)?]); }
+    for name in ["Host", "Network DNS", "DNS Rule", "DNS Fallback", "MITM", "URL Rewrite", "Header Rewrite", "Body Rewrite", "Map Local"] {
         let lines = section(&body, &format!("[{name}]"));
         if !lines.is_empty() { output.push_str(&format!("\n[{name}]\n{}\n", lines.join("\n"))); }
     }
-    Config::parse(&output)?;
+    let checked = Config::parse(&output)?;
+    validate_imported_fallback(&checked)?;
     Ok(output)
+}
+
+fn validate_imported_fallback(config: &Config) -> Result<()> {
+    if let Some(fallback) = &config.dns_fallback {
+        crate::dns::validate_fallback_config(fallback)?;
+        if fallback.geoip && !fallback.geoip_code.eq_ignore_ascii_case("CN")
+            && config.general.geoip_db.as_deref().is_none_or(|path| path == "builtin:cn") {
+            bail!("DNS fallback geoip_code {} requires a full geoip-db", fallback.geoip_code);
+        }
+    }
+    Ok(())
 }
 
 /// `@Source/group/Name` → `Name`, made unique against built-ins and each other.
@@ -527,6 +542,7 @@ fn group_line(group: &GroupDef, local: &dyn Fn(&str) -> String) -> String {
         if !priorities.is_empty() { parts.push(format!("policy-priority=\"{}\"", priorities.iter().map(|(pattern, factor)| format!("{pattern}:{factor}")).collect::<Vec<_>>().join(";"))); }
     }
     if group.persistent { parts.push("persistent=true".into()); }
+    if let Some(strategy) = group.strategy { parts.push(format!("strategy={}", strategy.name())); }
     if !matches!(group.kind, GroupKind::Select) || group.url != crate::config::DEFAULT_TEST_URL {
         parts.push(format!("url=\"{}\"", group.url));
     }
@@ -779,22 +795,22 @@ mod tests {
 
     #[tokio::test]
     async fn every_yaml_proxy_kind_builds_in_node_and_complete_profile_imports() {
-        let body = r#"proxies:
+        let fixture = r#"proxies:
   - {name: socks, type: socks5, server: proxy.test, port: 1080}
-  - {name: sockstls, type: socks5, server: proxy.test, port: 443, tls: true}
+  - {name: sockstls, type: socks5, server: proxy.test, port: 443, tls: true, udp: false, servername: tls.test, alpn: [h2, http/1.1], client-fingerprint: chrome}
   - {name: http, type: http, server: proxy.test, port: 8080}
-  - {name: https, type: https, server: proxy.test, port: 443}
-  - {name: http2, type: http2, server: proxy.test, port: 443}
+  - {name: https, type: https, server: proxy.test, port: 443, username: user, password: fixture, servername: tls.test, alpn: [h2, http/1.1], client-fingerprint: chrome}
+  - {name: http2, type: http2, server: proxy.test, port: 443, servername: tls.test, alpn: [h2, http/1.1], client-fingerprint: chrome}
   - {name: ssh, type: ssh, server: proxy.test, port: 22, username: user, password: fixture, host-key: 'SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'}
-  - {name: ss, type: ss, server: proxy.test, port: 443, cipher: aes-256-gcm, password: fixture}
+  - {name: ss, type: ss, server: proxy.test, port: 443, cipher: aes-256-gcm, password: fixture, udp: false, udp-over-tcp: false, plugin: obfs, plugin-opts: {mode: tls, host: cover.test}}
   - {name: ssr, type: ssr, server: proxy.test, port: 443, cipher: aes-256-cfb, password: fixture, protocol: origin, obfs: plain}
-  - {name: trojan, type: trojan, server: proxy.test, port: 443, password: fixture}
-  - {name: anytls, type: anytls, server: proxy.test, port: 443, password: fixture}
-  - {name: vless, type: vless, server: proxy.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111}
-  - {name: vmess, type: vmess, server: proxy.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, cipher: aes-128-gcm}
-  - {name: hysteria2, type: hysteria2, server: proxy.test, port: 443, password: fixture}
-  - {name: tuic, type: tuic, server: proxy.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, password: fixture}
-  - {name: wireguard, type: wireguard, server: proxy.test, port: 51820, private-key: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=, public-key: CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=, ip: 10.7.0.2}
+  - {name: trojan, type: trojan, server: proxy.test, port: 443, password: fixture, udp: false, network: ws, ws-opts: {path: /tunnel, headers: {Host: cover.test}}, servername: tls.test, alpn: [h2, http/1.1], client-fingerprint: chrome}
+  - {name: anytls, type: anytls, server: proxy.test, port: 443, password: fixture, udp: false, servername: tls.test, alpn: [h2, http/1.1], client-fingerprint: chrome}
+  - {name: vless, type: vless, server: proxy.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, encryption: '', packet-encoding: xudp, tls: true, udp: false, network: grpc, grpc-opts: {grpc-service-name: tunnel}, servername: tls.test, alpn: [h2, http/1.1], client-fingerprint: chrome}
+  - {name: vmess, type: vmess, server: proxy.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, cipher: aes-128-gcm, packet-encoding: xudp, global-padding: false, authenticated-length: false, tls: true, udp: false, network: xhttp, xhttp-opts: {path: /upload, mode: stream-one}, servername: tls.test, alpn: [h2, http/1.1], client-fingerprint: chrome}
+  - {name: hysteria2, type: hysteria2, server: proxy.test, port: 443, password: fixture, udp: false, obfs: salamander, obfs-password: mask, ports: '443,8443-8445', hop-interval: 15}
+  - {name: tuic, type: tuic, server: proxy.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, password: fixture, udp: false, udp-relay-mode: quic, congestion-controller: bbr, alpn: [h3], heartbeat-interval: 10000, request-timeout: 8000}
+  - {name: wireguard, type: wireguard, server: proxy.test, port: 51820, private-key: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=, public-key: CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=, ip: 10.7.0.2, ipv6: 'fd00::2', mtu: 1380, persistent-keepalive: 30, reserved: [1, 2, 3], allowed-ips: ['0.0.0.0/0', '::/0']}
   - {name: snell, type: snell, server: proxy.test, port: 443, psk: fixture, version: 4}
   - {name: trust-tunnel, type: trust-tunnel, server: proxy.test, port: 443, username: user, password: fixture}
   - {name: masque, type: masque, server: proxy.test, port: 443, local-address: auto}
@@ -802,19 +818,210 @@ proxy-groups:
   - {name: Proxy, type: select, proxies: [wireguard, masque, anytls]}
 rules: ['DOMAIN-SUFFIX,local.test,DIRECT', 'MATCH,Proxy']
 "#;
+        let body = fixture.replace("server: proxy.test,", "server: proxy.test, ip-version: dual, tfo: false, mptcp: false, smux: {enabled: false, protocol: h2mux}, interface-name: '', routing-mark: 0, dialer-proxy: '',");
         let path = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-import-{}.yaml", rand::random::<u64>())));
-        std::fs::write(&path, body).unwrap();
+        std::fs::write(&path, &body).unwrap();
         let source = url::Url::from_file_path(&*path).unwrap();
         let base = path.parent().unwrap();
         for full in [false, true] {
-            let text = if full { convert_named(body, source.as_str(), BASE, "Fixture") }
-                else { convert_nodes_named(body, source.as_str(), BASE, base, "Fixture") }.unwrap();
+            let text = if full { convert_named(&body, source.as_str(), BASE, "Fixture") }
+                else { convert_nodes_named(&body, source.as_str(), BASE, base, "Fixture") }.unwrap();
             let mut cfg = Config::parse(&text).unwrap();
             crate::subscription::expand(&mut cfg, base, true).await.unwrap();
             assert_eq!(cfg.subscription_nodes.len(), 18);
+            for name in ["sockstls", "https", "http2", "trojan", "vless", "vmess"] {
+                let reference = node_reference("Fixture", name);
+                let proxy = &cfg.proxies.iter().find(|(name, _)| name == &reference).unwrap().1;
+                let options = proxy.tls_options();
+                assert_eq!(options.alpn, Some(vec!["h2".into(), "http/1.1".into()]), "{reference}");
+                assert_eq!(options.client_fingerprint.as_deref(), Some("chrome"), "{reference}");
+                let (_, restored) = crate::config::parse_proxy(&proxy.to_line(&reference)).unwrap();
+                assert_eq!(restored.tls_options(), options, "{reference}");
+                assert_eq!(restored.udp_enabled(), proxy.udp_enabled(), "{reference}");
+            }
+            for name in ["sockstls", "ss", "trojan", "anytls", "vless", "vmess", "hysteria2", "tuic"] {
+                let reference = node_reference("Fixture", name);
+                let proxy = &cfg.proxies.iter().find(|(name, _)| name == &reference).unwrap().1;
+                assert!(!proxy.udp_enabled(), "{reference}");
+            }
             let router = crate::router::Router::new(&cfg).unwrap();
             let decision = router.decide(&crate::util::Target::new("internal.local.test", 443)).await.unwrap();
             assert_eq!(decision.outbound, if full { "DIRECT".to_owned() } else { node_reference("Fixture", "socks") });
+        }
+    }
+
+    #[tokio::test]
+    async fn imports_clash_obfs_nodes_and_preserves_group_intent() {
+        let body = r#"proxies:
+  - {name: A, type: ss, server: a.example, port: 443, cipher: chacha20-ietf-poly1305, password: fixture, udp: false, client-fingerprint: chrome, plugin: obfs, plugin-opts: {mode: tls, host: cover.example}}
+  - {name: B, type: ss, server: b.example, port: 443, cipher: chacha20-ietf-poly1305, password: fixture, client-fingerprint: firefox}
+proxy-groups:
+  - {name: Pool, type: load-balance, proxies: [A, B], strategy: consistent-hashing}
+  - {name: Main, type: select, proxies: [DIRECT, Pool, A], default-selected: Pool}
+rules: ['MATCH,Main']
+"#;
+        let path = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-clash-import-{}.yaml", rand::random::<u64>())));
+        std::fs::write(&path, body).unwrap();
+        let source = url::Url::from_file_path(&*path).unwrap();
+        let base = path.parent().unwrap();
+        let full = convert_named(body, source.as_str(), BASE, "Fixture").unwrap();
+        let nodes_only = convert_nodes_named(body, source.as_str(), BASE, base, "Fixture").unwrap();
+        for text in [&full, &nodes_only] {
+            let mut cfg = Config::parse(text).unwrap();
+            crate::subscription::expand(&mut cfg, base, true).await.unwrap();
+            assert_eq!(cfg.subscription_nodes.len(), 2);
+            let proxy = &cfg.proxies.iter().find(|(name, _)| name == "@Fixture/A").unwrap().1;
+            assert!(!proxy.udp_enabled());
+            assert!(matches!(proxy.underlying(), crate::config::ProxyDef::Shadowsocks {
+                plugin: Some(crate::obfs::SsPlugin::Obfs { tls: true, host, .. }), ..
+            } if host == "cover.example"));
+            let router = crate::router::Router::new(&cfg).unwrap();
+            if text == &full {
+                let pool = cfg.groups.iter().find(|group| group.name == "Pool").unwrap();
+                assert_eq!(pool.strategy, Some(crate::config::BalanceStrategy::ConsistentHashing));
+                let main = cfg.groups.iter().find(|group| group.name == "Main").unwrap();
+                assert_eq!(main.options, ["Pool", "DIRECT", "@Fixture/A"]);
+                assert_eq!(router.groups().iter().find(|group| group.name == "Main").unwrap().selected, "Pool");
+            } else {
+                assert_eq!(cfg.groups.len(), 1);
+                assert_eq!(cfg.rules[0].policy, "默认出口");
+            }
+        }
+    }
+
+    #[test]
+    fn full_yaml_import_reports_node_and_group_incompatibilities_together() {
+        let body = r#"proxies:
+  - {name: A, type: ss, server: a.example, port: 443, cipher: aes-256-gcm, password: fixture, client-fingerprint: chrome, plugin: shadow-tls}
+  - {name: B, type: ss, server: b.example, port: 443, cipher: aes-256-gcm, password: fixture, udp-over-tcp: true, routing-mark: 42}
+proxy-groups:
+  - {name: Pool, type: load-balance, proxies: [A, B], strategy: unknown}
+  - {name: Main, type: select, proxies: [Pool, DIRECT], default-selected: Missing}
+rules: ['MATCH,Main']
+"#;
+        let error = convert(body, "https://example.test/clash.yaml", BASE).unwrap_err().to_string();
+        for reason in ["ss client-fingerprint", "udp-over-tcp", "routing-mark", "consistent-hashing", "default-selected"] {
+            assert!(error.contains(reason), "{error}");
+        }
+        assert!(!error.contains("fixture"));
+    }
+
+    #[test]
+    fn mixed_mainstream_node_errors_abort_both_import_modes_without_exposing_secrets() {
+        let body = r#"proxies:
+  - {name: Good, type: ss, server: proxy.test, port: 443, cipher: aes-256-gcm, password: private-fixture}
+  - {name: MissingUUID, type: vmess, server: proxy.test, port: 443}
+  - {name: InvalidTransport, type: vless, server: proxy.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, network: kcp}
+  - {name: InvalidObfs, type: hysteria2, server: proxy.test, port: 443, password: private-fixture, obfs: salamander}
+  - {name: ActiveRouting, type: socks5, server: proxy.test, port: 1080, routing-mark: 42}
+proxy-groups:
+  - {name: Main, type: select, proxies: [Good, DIRECT]}
+rules: ['MATCH,Main']
+"#;
+        for full in [false, true] {
+            let error = if full { convert(body, "https://example.test/mainstream.yaml", BASE) }
+                else { convert_nodes_named(body, "https://example.test/mainstream.yaml", BASE, Path::new("."), "Fixture") }
+                .unwrap_err().to_string();
+            for reason in ["missing uuid", "transport", "missing obfs-password", "routing-mark"] {
+                assert!(error.contains(reason), "full={full}, {reason}: {error}");
+            }
+            assert!(!error.contains("private-fixture"), "{error}");
+        }
+    }
+
+    #[test]
+    fn invalid_tls_profiles_fail_before_either_import_mode_succeeds() {
+        for (options, reason) in [
+            ("tls: true, client-fingerprint: firefox", "client-fingerprint"),
+            ("tls: false, alpn: [h2]", "TLS"),
+            ("tls: true, network: grpc, alpn: [http/1.1]", "h2"),
+            ("tls: true, alpn: [17]", "alpn"),
+            ("tls: true, alpn: ['']", "ALPN"),
+        ] {
+            let body = format!("proxies: [{{name: Node, type: vmess, server: proxy.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, {options}}}]\nproxy-groups: [{{name: Main, type: select, proxies: [Node]}}]\nrules: ['MATCH,Main']\n");
+            for full in [false, true] {
+                let error = if full { convert(&body, "https://example.test/tls.yaml", BASE) }
+                    else { convert_nodes_named(&body, "https://example.test/tls.yaml", BASE, Path::new("."), "Fixture") }
+                    .unwrap_err();
+                assert!(format!("{error:#}").contains(reason), "full={full}, {options}: {error:#}");
+            }
+        }
+    }
+
+    #[test]
+    fn clash_dns_fallback_filters_and_policy_patterns_survive_native_roundtrip() {
+        let body = format!(r#"{SOURCE}
+dns:
+  enable: true
+  nameserver: [192.0.2.53]
+  fallback: ['https://dns.example/dns-query', 198.51.100.53]
+  fallback-filter:
+    geoip: false
+    geoip-code: CN
+    ipcidr: ['240.0.0.0/4', '2001:db8::/32']
+    domain: ['+.fallback.test', '*.blocked.test', '.subdomains.test']
+  nameserver-policy:
+    '+.office.test': [192.0.2.54]
+    '*.one-label.test': 192.0.2.55
+    '.subdomains.test': 192.0.2.56
+    exact.test: 192.0.2.57
+"#);
+        let imported = convert(&body, "https://example.test/dns.yaml", BASE).unwrap();
+        let cfg = Config::parse(&imported).unwrap();
+        let fallback = cfg.dns_fallback.as_ref().unwrap();
+        assert_eq!(fallback.servers, ["https://dns.example/dns-query", "198.51.100.53"]);
+        assert!(!fallback.geoip);
+        assert_eq!(fallback.geoip_code, "CN");
+        assert_eq!(fallback.ipcidr, ["240.0.0.0/4", "2001:db8::/32"]);
+        assert_eq!(fallback.domains, ["+.fallback.test", "*.blocked.test", ".subdomains.test"]);
+        assert_eq!(cfg.dns_rules.len(), 5);
+        for (index, (pattern, hits, misses)) in [
+            ("+.office.test", vec!["office.test", "a.office.test", "a.b.office.test"], vec!["notoffice.test"]),
+            ("*.one-label.test", vec!["a.one-label.test"], vec!["one-label.test", "a.b.one-label.test"]),
+            (".subdomains.test", vec!["a.subdomains.test", "a.b.subdomains.test"], vec!["subdomains.test"]),
+            ("exact.test", vec!["exact.test"], vec!["a.exact.test"]),
+        ].into_iter().enumerate() {
+            let matcher = &cfg.dns_rules[index].matcher;
+            assert_eq!(*matcher, crate::dns::clash_domain_rule(pattern).unwrap());
+            let matches = |name: &str| match matcher.strip_prefix("DOMAIN-REGEX,") {
+                Some(regex) => regex::Regex::new(regex).unwrap().is_match(name),
+                None => matcher.strip_prefix("DOMAIN,") == Some(name),
+            };
+            for name in hits { assert!(matches(name), "{pattern}: {name}"); }
+            for name in misses { assert!(!matches(name), "{pattern}: {name}"); }
+        }
+        assert_eq!(cfg.dns_rules[4].matcher, "FINAL");
+        assert_eq!(cfg.dns_rules[4].servers, ["192.0.2.53"]);
+        let native = convert(&imported, "file:///tmp/imported.conf", "").unwrap();
+        let restored = Config::parse(&native).unwrap();
+        assert_eq!(serde_json::to_value(restored.dns_fallback).unwrap(), serde_json::to_value(&cfg.dns_fallback).unwrap());
+        let nodes = convert_nodes_named(SOURCE, "https://example.test/nodes.yaml", &imported, Path::new("."), "Fixture").unwrap();
+        let nodes_cfg = Config::parse(&nodes).unwrap();
+        assert_eq!(serde_json::to_value(nodes_cfg.dns_fallback).unwrap(), serde_json::to_value(cfg.dns_fallback).unwrap());
+    }
+
+    #[test]
+    fn dns_fallback_defaults_and_invalid_filters_are_checked_during_import() {
+        let default = format!("{SOURCE}\ndns:\n  nameserver: [192.0.2.53]\n  fallback: [198.51.100.53]\n");
+        let cfg = Config::parse(&convert(&default, "https://example.test/dns.yaml", BASE).unwrap()).unwrap();
+        let fallback = cfg.dns_fallback.unwrap();
+        assert!(fallback.geoip);
+        assert_eq!(fallback.geoip_code, "CN");
+        for (filter, reason) in [
+            ("geoip: false, ipcidr: [not-a-cidr]", "CIDR"),
+            ("geoip: false, domain: ['bad.*label.test']", "wildcard"),
+            ("geoip: false, domain: ['bad.test.']", "domain"),
+            ("geoip: false, geoip-code: invalid", "country"),
+            ("geoip: true, geoip-code: US", "geoip-db"),
+            ("geoip: false, unknown-filter: true", "fallback-filter"),
+        ] {
+            let body = format!("{default}  fallback-filter: {{{filter}}}\n");
+            let error = convert(&body, "https://example.test/dns.yaml", BASE).unwrap_err();
+            assert!(format!("{error:#}").to_ascii_lowercase().contains(&reason.to_ascii_lowercase()), "{filter}: {error:#}");
+        }
+        for condition in ["bad.*label.test", "bad.test.", "bad domain.test"] {
+            let body = format!("{SOURCE}\ndns:\n  nameserver-policy:\n    '{condition}': 192.0.2.53\n");
+            assert!(convert(&body, "https://example.test/dns.yaml", BASE).is_err(), "{condition}");
         }
     }
 

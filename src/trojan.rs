@@ -17,7 +17,7 @@ use crate::util::{BoxStream, Target};
 
 /// Accepts any certificate; only used with `skip-cert-verify=true`.
 #[derive(Debug)]
-struct NoVerify(Arc<CryptoProvider>);
+pub(crate) struct NoVerify(pub(crate) Arc<CryptoProvider>);
 
 impl ServerCertVerifier for NoVerify {
     fn verify_server_cert(

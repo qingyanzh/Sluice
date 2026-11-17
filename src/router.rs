@@ -20,6 +20,15 @@ use crate::vless::VlessServer;
 use crate::vmess::VmessServer;
 use crate::util::{connect_tcp, BoxStream, Host, Target};
 
+tokio::task_local! {
+    static PREVIEW_ROUTE: bool;
+}
+
+/// Previewing routes and choosing probe targets must not consume connection choices.
+pub(crate) async fn preview_route<T>(future: impl Future<Output = T>) -> T {
+    PREVIEW_ROUTE.scope(true, future).await
+}
+
 // Built once at startup and kept in a map; boxing the big variants would buy nothing.
 #[allow(clippy::large_enum_variant)]
 pub enum Outbound {
@@ -56,6 +65,7 @@ pub struct Router {
     proxy_defs: Vec<(String, ProxyDef)>,
     ipv6: bool,
     selected: RwLock<HashMap<String, String>>,
+    balance: std::sync::Mutex<crate::balance::State>,
     /// Last health-check result and full error chain per option name.
     latency: RwLock<HashMap<String, HealthCheck>>,
     quality: crate::policy::SharedHistory,
@@ -197,8 +207,10 @@ impl Router {
     pub fn new(cfg: &Config) -> Result<Self> {
         let mut outbounds = HashMap::from([("DIRECT".to_string(), Outbound::Direct), ("REJECT".to_string(), Outbound::Reject)]);
         for (name, def) in &cfg.proxies {
+            let tls_options = def.tls_options();
+            let configure_tls = |transport: Transport| transport.with_tls_options(&tls_options);
             let ob = match def.underlying().clone() {
-                ProxyDef::UdpDisabled(_) => unreachable!(),
+                ProxyDef::UdpDisabled(_) | ProxyDef::TlsConfigured { .. } => unreachable!(),
                 ProxyDef::WireGuard(config) => Outbound::WireGuard(crate::wireguard::WireGuard::new(config)),
                 ProxyDef::Tuic(config) => Outbound::Tuic(config),
                 ProxyDef::Masque(config) => Outbound::Masque(crate::masque::Masque::new(config)?),
@@ -206,13 +218,13 @@ impl Router {
                 ProxyDef::Snell(config) => Outbound::Snell(crate::snell::Snell::new(config)?),
                 ProxyDef::Ssh(config) => Outbound::Ssh(config),
                 ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify } => {
-                    Outbound::Upstream(crate::upstream::Upstream::new(Transport::new(server, port, tls, sni, skip_cert_verify, None)?, crate::upstream::Protocol::Socks5, username, password)?)
+                    Outbound::Upstream(crate::upstream::Upstream::new(configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, None)?)?, crate::upstream::Protocol::Socks5, username, password)?)
                 }
                 ProxyDef::H2Connect { server, port, username, password, tls, sni, skip_cert_verify } => {
-                    Outbound::Upstream(crate::upstream::Upstream::new(Transport::http2(server, port, tls, sni, skip_cert_verify)?, crate::upstream::Protocol::H2Connect, username, password)?)
+                    Outbound::Upstream(crate::upstream::Upstream::new(configure_tls(Transport::http2(server, port, tls, sni, skip_cert_verify)?)?, crate::upstream::Protocol::H2Connect, username, password)?)
                 }
                 ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify } => {
-                    Outbound::Upstream(crate::upstream::Upstream::new(Transport::new(server, port, tls, sni, skip_cert_verify, None)?, crate::upstream::Protocol::HttpConnect, username, password)?)
+                    Outbound::Upstream(crate::upstream::Upstream::new(configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, None)?)?, crate::upstream::Protocol::HttpConnect, username, password)?)
                 }
 
                 ProxyDef::Shadowsocks { server, port, method, password, plugin } => {
@@ -228,7 +240,7 @@ impl Router {
                     Outbound::AnyTls(crate::anytls::AnyTlsServer::new(transport, &password, udp).with_padding_scheme(padding_scheme.as_deref())?)
                 }
                 ProxyDef::Trojan { server, port, password, sni, skip_cert_verify, layer } => {
-                    Outbound::Trojan(TrojanServer::new(Transport::new(server, port, true, sni, skip_cert_verify, layer)?, &password))
+                    Outbound::Trojan(TrojanServer::new(configure_tls(Transport::new(server, port, true, sni, skip_cert_verify, layer)?)?, &password))
                 }
                 ProxyDef::Vless { server, port, uuid, tls, sni, skip_cert_verify, layer, reality, flow } => {
                     let reality = match reality {
@@ -240,7 +252,7 @@ impl Router {
                         None => None,
                     };
                     Outbound::Vless(VlessServer::new(
-                        Transport::with_reality(server, port, tls, sni, skip_cert_verify, layer, reality)?,
+                        configure_tls(Transport::with_reality(server, port, tls, sni, skip_cert_verify, layer, reality)?)?,
                         &uuid,
                         flow.as_deref(),
                     )?)
@@ -249,7 +261,7 @@ impl Router {
                     Outbound::Hysteria2(Hy2Server::new(server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval)?)
                 }
                 ProxyDef::Vmess { server, port, uuid, method, tls, sni, skip_cert_verify, layer, alter_id } => {
-                    let transport = Transport::new(server, port, tls, sni, skip_cert_verify, layer)?;
+                    let transport = configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, layer)?)?;
                     Outbound::Vmess(VmessServer::new(transport, &uuid, &method, alter_id)?)
                 }
             };
@@ -329,6 +341,7 @@ impl Router {
             proxy_targets: cfg.proxies.iter().map(|(name, def)| (name.clone(), def.endpoint())).collect(),
             proxy_defs: cfg.proxies.clone(),
             selected: RwLock::new(selected),
+            balance: std::sync::Mutex::new(Default::default()),
             latency: RwLock::new(HashMap::new()),
             quality: Arc::new(std::sync::Mutex::new(crate::policy::QualityHistory::default())),
             network: RwLock::new(Default::default()),
@@ -728,7 +741,11 @@ impl Router {
     /// Candidate nodes for a guarded connection: the policy's current choice first, then the
     /// rest of its nodes; REJECT is never a candidate.
     fn guard_nodes(&self, policy: &str, target: &Target) -> Vec<String> {
-        let mut out: Vec<String> = self.resolve_path_for(policy, Some(target)).ok().and_then(|p| p.last().cloned()).into_iter().collect();
+        self.guard_nodes_from(policy, target, None)
+    }
+
+    fn guard_nodes_from(&self, policy: &str, target: &Target, source: Option<IpAddr>) -> Vec<String> {
+        let mut out: Vec<String> = self.resolve_path_from(policy, Some(target), source).ok().and_then(|p| p.last().cloned()).into_iter().collect();
         for node in self.guard_policy_nodes(policy) { if !out.contains(&node) { out.push(node); } }
         out.retain(|n| !matches!(self.outbounds.get(n), Some(Outbound::Reject) | None));
         out
@@ -865,9 +882,13 @@ impl Router {
     /// Route mode: a verified node of the guard's policy (its current choice first), or REJECT.
     /// A route-mode guard's candidates: each entry's nodes in order (a group's current choice first).
     fn guard_route_nodes(&self, index: usize, target: &Target) -> Vec<(String, String)> {
+        self.guard_route_nodes_from(index, target, None)
+    }
+
+    fn guard_route_nodes_from(&self, index: usize, target: &Target, source: Option<IpAddr>) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = Vec::new();
         for entry in &self.guard.config.defs[index].nodes {
-            for node in self.guard_nodes(entry, target) {
+            for node in self.guard_nodes_from(entry, target, source) {
                 if !out.iter().any(|(n, _)| *n == node) { out.push((node, entry.clone())); }
             }
         }
@@ -876,14 +897,15 @@ impl Router {
 
     async fn guard_route(&self, index: usize, target: &Target, ctx: &ConnInfo) -> Decision {
         let label = self.guard.config.defs[index].nodes.join(", ");
-        let nodes = self.guard_route_nodes(index, target);
+        let source = ctx.src.map(|address| address.ip());
+        let nodes = self.guard_route_nodes_from(index, target, source);
         let Some((current, _)) = nodes.first() else { return self.guard_reject(index, target, ctx, &label, None, format!("policy {label} has no node")) };
         self.guard_ensure(index, current).await;
         let def = &self.guard.config.defs[index];
         match nodes.iter().find(|(n, _)| self.guard.allows(index, n)) {
             Some((node, entry)) => {
                 self.guard.note_use(index, node);
-                let mut path = self.resolve_path_for(entry, Some(target)).unwrap_or_default();
+                let mut path = PREVIEW_ROUTE.sync_scope(true, || self.resolve_path_from(entry, Some(target), source)).unwrap_or_default();
                 if path.last() != Some(node) { path = if entry == node { vec![node.clone()] } else { vec![entry.clone(), node.clone()] }; }
                 Decision {
                     rule: crate::guard::rule_name(&def.name), policy: entry.clone(), outbound: node.clone(),
@@ -909,6 +931,10 @@ impl Router {
     }
 
     fn resolve_path_for(&self, policy: &str, target: Option<&Target>) -> Result<Vec<String>> {
+        self.resolve_path_from(policy, target, None)
+    }
+
+    fn resolve_path_from(&self, policy: &str, target: Option<&Target>, source: Option<IpAddr>) -> Result<Vec<String>> {
         let selected = self.selected.read().unwrap();
         let latency = self.latency.read().unwrap();
         let mut cur = policy.to_string();
@@ -919,6 +945,7 @@ impl Router {
                 return Ok(path);
             }
             let g = self.group(&cur).ok_or_else(|| anyhow!("unknown policy {cur:?}"))?;
+            if g.options.is_empty() { bail!("group {:?} has no options", g.name); }
             cur = if let GroupKind::Subnet { default, entries } = &g.kind {
                 let network = self.network.read().unwrap();
                 entries.iter().find(|(condition, _)| network.matches(condition)).map_or(default, |(_, policy)| policy).clone()
@@ -926,6 +953,16 @@ impl Router {
                 let host = target.map(Target::host_str);
                 self.quality.lock().unwrap().candidates(&g.options, &selected[&cur], host.as_deref(), priorities)[0].clone()
             } else if g.kind == GroupKind::LoadBalance {
+                if let Some(strategy) = g.strategy {
+                    let healthy: Vec<_> = g.options.iter().map(|option| latency.get(option).is_none_or(|value| value.latency_ms.is_some())).collect();
+                    let mut balance = self.balance.lock().unwrap();
+                    cur = if PREVIEW_ROUTE.try_with(|preview| *preview).unwrap_or(false) {
+                        balance.clone().choose(strategy, &g.name, &g.options, &healthy, target, source)
+                    } else {
+                        balance.choose(strategy, &g.name, &g.options, &healthy, target, source)
+                    };
+                    continue;
+                }
                 // Untested options count as healthy; if all failed, try any.
                 let healthy: Vec<&String> =
                     g.options.iter().filter(|o| latency.get(*o).is_none_or(|l| l.latency_ms.is_some())).collect();
@@ -1045,7 +1082,7 @@ impl Router {
             }
             Mode::Global if !explicit_mode => {
                 let policy = self.global_policy();
-                let path = self.resolve_path_for(&policy, Some(target))?;
+                let path = self.resolve_path_from(&policy, Some(target), ctx.src.map(|address| address.ip()))?;
                 return Ok(Decision { rule: "GLOBAL-MODE".into(), outbound: path.last().unwrap().clone(), policy, process: None, traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(), path, guard: None });
             }
             _ => {}
@@ -1054,7 +1091,7 @@ impl Router {
         let policy = if matches!(rule.matcher, Matcher::OutboundMode(Mode::Global)) {
             self.global_policy.read().unwrap().clone().unwrap_or_else(|| rule.policy.clone())
         } else { rule.policy.clone() };
-        let path = self.resolve_path_for(&policy, Some(target))?;
+        let path = self.resolve_path_from(&policy, Some(target), ctx.src.map(|address| address.ip()))?;
         Ok(Decision {
             rule: rule.to_string(),
             policy,
@@ -1448,6 +1485,7 @@ impl Router {
                 url: g.url.clone(), interval: g.interval_secs,
                 tolerance: if let GroupKind::UrlTest { tolerance_ms } = g.kind { Some(tolerance_ms) } else { None },
                 parameters: match &g.kind {
+                    GroupKind::LoadBalance if g.strategy.is_some() => vec![format!("strategy={}", g.strategy.unwrap().name())],
                     GroupKind::Subnet { default, entries } => std::iter::once(format!("default={default}")).chain(entries.iter().map(|(condition, policy)| format!("{condition}={policy}"))).collect(),
                     GroupKind::Smart { priorities } if !priorities.is_empty() => vec![format!("policy-priority=\"{}\"", priorities.iter().map(|(pattern, factor)| format!("{pattern}:{factor}")).collect::<Vec<_>>().join(";"))],
                     _ => Vec::new(),
@@ -1713,14 +1751,14 @@ impl Router {
                     for index in 0..router.guard.config.defs.len() {
                         let def = &router.guard.config.defs[index];
                         let probe_target = Target::new(def.domains.first().map_or("guard.invalid", String::as_str), 443);
-                        let mut nodes: Vec<String> = if def.route {
+                        let mut nodes: Vec<String> = preview_route(async { if def.route {
                             router.guard_route_nodes(index, &probe_target).into_iter().take(1).map(|(n, _)| n).collect()
                         } else if !def.policy.is_empty() {
                             router.guard_nodes(&def.policy, &probe_target).into_iter().take(1).collect()
                         } else if !def.domains.is_empty() {
                             // Watch mode: whatever the rules would pick for the service right now.
                             router.decide_unguarded(&probe_target, &ConnInfo::default()).await.ok().map(|d| d.outbound).into_iter().collect()
-                        } else { Vec::new() };
+                        } else { Vec::new() } }).await;
                         for node in router.guard.recently_used(index) { if !nodes.contains(&node) { nodes.push(node); } }
                         let direct = |n: &String| matches!(router.outbounds.get(n), Some(Outbound::Direct | Outbound::BoundDirect(_) | Outbound::Reject));
                         for node in nodes.iter().filter(|n| !direct(n)) {
@@ -2377,6 +2415,46 @@ mod tests {
             let cfg = Config::parse(&format!("[Proxy Group]\nNested = select,DIRECT\nSmart = smart,{member}\n[Rule]\nFINAL,Smart\n")).unwrap();
             assert!(Router::new(&cfg).err().unwrap().to_string().contains("requires proxy nodes"));
         }
+    }
+
+    #[tokio::test]
+    async fn balance_preview_and_guard_paths_do_not_consume_extra_connections() {
+        let text = "[Proxy]\nA=trojan,a.example,443,password=p\nB=trojan,b.example,443,password=p\n[Proxy Group]\nPool=load-balance,A,B,strategy=round-robin\n[Egress Guard]\nchatgpt=domains=chatgpt.com,mode=route,nodes=Pool,expect-ip=198.51.100.0/28\n[Rule]\nFINAL,Pool\n";
+        let r = router(text);
+        r.set_network_environment(Default::default());
+        for node in ["A", "B"] {
+            r.guard.record_exit_for_test(0, node, crate::guard::State::Verified);
+        }
+        let target = Target::new("api.chatgpt.com", 443);
+        let ctx = ConnInfo::new(Proto::Tcp, Some("192.0.2.1:1234".parse().unwrap()), None, 0);
+        for _ in 0..3 {
+            assert_eq!(preview_route(r.decide_with(&target, &ctx)).await.unwrap().outbound, "A");
+            let candidates = preview_route(async { r.guard_route_nodes(0, &target) }).await;
+            assert_eq!(candidates[0].0, "A");
+        }
+        assert_eq!(r.decide_with(&target, &ctx).await.unwrap().outbound, "A");
+        assert_eq!(r.decide_with(&target, &ctx).await.unwrap().outbound, "B");
+        assert_eq!(r.decide_with(&target, &ctx).await.unwrap().outbound, "A");
+    }
+
+    #[tokio::test]
+    async fn guarded_sticky_sessions_use_the_client_source_address() {
+        let r = router("[Proxy]\nA=trojan,a.example,443,password=p\nB=trojan,b.example,443,password=p\n[Proxy Group]\nPool=load-balance,A,B,strategy=sticky-sessions\n[Egress Guard]\nchatgpt=domains=chatgpt.com,mode=route,nodes=Pool,expect-ip=198.51.100.0/28\n[Rule]\nFINAL,Pool\n");
+        r.set_network_environment(Default::default());
+        for node in ["A", "B"] { r.guard.record_exit_for_test(0, node, crate::guard::State::Verified); }
+        let target = Target::new("api.chatgpt.com", 443);
+        let mut expected = crate::balance::State::default();
+        let options = vec!["A".into(), "B".into()];
+        let mut choices = HashSet::new();
+        for last in 1..=32 {
+            let source: IpAddr = format!("192.0.2.{last}").parse().unwrap();
+            let wanted = expected.choose(crate::config::BalanceStrategy::StickySessions, "Pool", &options, &[true, true], Some(&target), Some(source));
+            let ctx = ConnInfo::new(Proto::Tcp, Some(std::net::SocketAddr::new(source, 1234)), None, 0);
+            let actual = r.decide_with(&target, &ctx).await.unwrap().outbound;
+            assert_eq!(actual, wanted);
+            choices.insert(actual);
+        }
+        assert_eq!(choices.len(), 2, "distinct sources must reach both members");
     }
 
     #[test]

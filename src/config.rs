@@ -47,6 +47,7 @@ pub struct General {
 
 #[derive(Debug, Clone)]
 pub enum ProxyDef {
+    TlsConfigured { inner: Box<ProxyDef>, options: crate::transport::TlsOptions },
     /// Preserve an explicit per-node UDP policy without changing TCP transport.
     UdpDisabled(Box<ProxyDef>),
     Masque(crate::masque::Config),
@@ -110,12 +111,20 @@ pub enum ProxyDef {
 
 impl ProxyDef {
     pub fn underlying(&self) -> &Self {
-        match self { Self::UdpDisabled(inner) => inner.underlying(), _ => self }
+        match self { Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } => inner.underlying(), _ => self }
     }
     pub fn underlying_mut(&mut self) -> &mut Self {
-        match self { Self::UdpDisabled(inner) => inner.underlying_mut(), _ => self }
+        match self { Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } => inner.underlying_mut(), _ => self }
+    }
+    pub fn tls_options(&self) -> crate::transport::TlsOptions {
+        match self {
+            Self::TlsConfigured { options, .. } => options.clone(),
+            Self::UdpDisabled(inner) => inner.tls_options(),
+            _ => Default::default(),
+        }
     }
     pub fn udp_enabled(&self) -> bool {
+        if let Self::TlsConfigured { inner, .. } = self { return inner.udp_enabled(); }
         if let Self::Snell(config) = self { return config.supports_udp(); }
         !matches!(self, Self::UdpDisabled(_) | Self::AnyTls { udp: false, .. }
             | Self::HttpConnect { .. } | Self::H2Connect { .. } | Self::Ssh(_))
@@ -124,6 +133,7 @@ impl ProxyDef {
     pub fn endpoint(&self) -> crate::util::Target {
         let (server, port) = match self {
             Self::UdpDisabled(inner) => return inner.endpoint(),
+            Self::TlsConfigured { inner, .. } => return inner.endpoint(),
             Self::Masque(config) => (&config.server, &config.port),
             Self::TrustTunnel(config) => (&config.server, &config.port),
             Self::Snell(config) => (&config.server, &config.port),
@@ -143,6 +153,12 @@ impl ProxyDef {
     /// Renders the proxy as a `[Proxy]` line that `parse_proxy` reads back.
     pub fn to_line(&self, name: &str) -> String {
         if let Self::UdpDisabled(inner) = self { return format!("{}, udp=false", inner.to_line(name)); }
+        if let Self::TlsConfigured { inner, options } = self {
+            let mut line = inner.to_line(name);
+            if let Some(alpn) = &options.alpn { line.push_str(&format!(", alpn={}", serde_json::to_string(&alpn.join("|")).expect("string serialization"))); }
+            if let Some(fingerprint) = &options.client_fingerprint { line.push_str(&format!(", client-fingerprint={}", serde_json::to_string(fingerprint).expect("string serialization"))); }
+            return line;
+        }
         let mut parts: Vec<String> = Vec::new();
         let tls_bits = |parts: &mut Vec<String>, sni: &Option<String>, skip: bool| {
             if let Some(s) = sni {
@@ -179,7 +195,7 @@ impl ProxyDef {
             }
         };
         match self {
-            Self::UdpDisabled(_) => unreachable!(),
+            Self::UdpDisabled(_) | Self::TlsConfigured { .. } => unreachable!(),
             ProxyDef::Masque(config) => parts.extend(config.parts()),
             ProxyDef::TrustTunnel(config) => parts.extend(config.parts()),
             ProxyDef::Snell(config) => parts.extend(config.parts()),
@@ -326,6 +342,8 @@ pub struct GroupDef {
     pub options: Vec<String>,
     /// Rendezvous hash by destination host for load-balance.
     pub persistent: bool,
+    /// Imported Clash load-balancing semantics, separate from native persistent hashing.
+    pub strategy: Option<BalanceStrategy>,
     pub url: String,
     pub interval_secs: u64,
     /// Subscription URL or file whose nodes are appended to `options`.
@@ -338,6 +356,28 @@ pub struct GroupDef {
     pub sources: Vec<String>,
     pub node_filter: Option<String>,
     pub import_groups: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BalanceStrategy { ConsistentHashing, RoundRobin, StickySessions }
+
+impl BalanceStrategy {
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "consistent-hashing" => Ok(Self::ConsistentHashing),
+            "round-robin" => Ok(Self::RoundRobin),
+            "sticky-sessions" => Ok(Self::StickySessions),
+            _ => bail!("unsupported load-balance strategy {value:?}"),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ConsistentHashing => "consistent-hashing",
+            Self::RoundRobin => "round-robin",
+            Self::StickySessions => "sticky-sessions",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -375,6 +415,7 @@ impl GroupDef {
         }
         parts.extend(self.options.iter().cloned());
         if self.persistent { parts.push("persistent=true".into()); }
+        if let Some(strategy) = self.strategy { parts.push(format!("strategy={}", strategy.name())); }
         parts.push(format!("url=\"{}\"", self.url));
         parts.push(format!("interval={}", self.interval_secs));
         if let GroupKind::UrlTest { tolerance_ms } = self.kind {
@@ -405,6 +446,7 @@ pub struct Config {
     /// servers to use while it matches. The first matching line wins.
     pub network_dns: Vec<(String, String)>,
     pub dns_rules: Vec<crate::dns::RuleConfig>,
+    pub dns_fallback: Option<crate::dns::FallbackConfig>,
     pub mitm: crate::mitm::MitmConfig,
     pub rewrites: crate::rewrite::Rewrites,
     pub subscriptions: Vec<crate::subscription::SubscriptionInfo>,
@@ -500,6 +542,12 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
             Some(_) => bail!("udp must be true or false"),
         }
     } else { false };
+    let stream_tls_options = if matches!(parts[0].to_ascii_lowercase().as_str(), "trojan" | "vmess" | "vless" | "socks5" | "socks5-tls" | "http" | "https" | "http2") {
+        Some(crate::transport::TlsOptions {
+            alpn: params.remove("alpn").map(|value| value.split('|').map(String::from).collect()),
+            client_fingerprint: params.remove("client-fingerprint"),
+        })
+    } else { None };
     let mut take = |k: &str| params.remove(k);
     let layer = if matches!(take("grpc").as_deref(), Some("true" | "1")) {
         Some(Layer::Grpc { service: take("grpc-service-name").ok_or_else(|| anyhow!("grpc=true needs grpc-service-name"))? })
@@ -667,6 +715,10 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
         unknown.sort_unstable();
         bail!("unsupported proxy parameter(s): {}", unknown.join(", "));
     }
+    let def = match stream_tls_options.filter(|options| options.alpn.is_some() || options.client_fingerprint.is_some()) {
+        Some(options) => ProxyDef::TlsConfigured { inner: Box::new(def), options },
+        None => def,
+    };
     Ok((name.to_string(), if udp_disabled { ProxyDef::UdpDisabled(Box::new(def)) } else { def }))
 }
 
@@ -746,7 +798,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         regex::Regex::new(re).map_err(|e| anyhow!("bad policy-regex-filter: {e}"))?;
     }
     let supported = ["policy-path", "use", "node-filter", "user-agent", "policy-regex-filter",
-        "url", "interval", "update-interval", "import-groups", "tolerance", "persistent", "policy-priority"];
+        "url", "interval", "update-interval", "import-groups", "tolerance", "persistent", "policy-priority", "strategy"];
     let mut unknown: Vec<_> = params.keys().filter(|key| !supported.contains(&key.as_str())).map(String::as_str).collect();
     unknown.sort_unstable();
     if !unknown.is_empty() { bail!("unsupported group parameter(s): {}", unknown.join(", ")); }
@@ -756,11 +808,16 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
     };
     if params.contains_key("policy-priority") && !matches!(kind, GroupKind::Smart { .. }) { bail!("policy-priority requires a smart group"); }
     if persistent && kind != GroupKind::LoadBalance { bail!("persistent requires a load-balance group"); }
+    let strategy = params.get("strategy").map(|value| BalanceStrategy::parse(value)).transpose()?;
+    if strategy.is_some() && (kind != GroupKind::LoadBalance || persistent) {
+        bail!("strategy requires a load-balance group without persistent=true");
+    }
     Ok(GroupDef {
         name: name.to_string(),
         kind,
         options,
         persistent,
+        strategy,
         url: params.get("url").cloned().unwrap_or_else(|| DEFAULT_TEST_URL.to_string()),
         interval_secs: num("interval", 600)?.max(10),
         policy_path,
@@ -789,7 +846,7 @@ impl Config {
             if line.starts_with('[') && line.ends_with(']') {
                 section = line[1..line.len() - 1].trim().to_string();
                 if !matches!(section.as_str(), "General" | "Proxy" | "Proxy Group" | "Subscription" |
-                    "Host" | "Network DNS" | "DNS Rule" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local" | "Egress Guard") {
+                    "Host" | "Network DNS" | "DNS Rule" | "DNS Fallback" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local" | "Egress Guard") {
                     bail!("line {}: unsupported section [{}]", i + 1, section);
                 }
                 continue;
@@ -873,6 +930,10 @@ impl Config {
                     cfg.network_dns.push((k.to_string(), v.to_string()));
                 }
                 "DNS Rule" => cfg.dns_rules.push(serde_json::from_str(line).with_context(ctx)?),
+                "DNS Fallback" => {
+                    let fallback = serde_json::from_str(line).with_context(ctx)?;
+                    if cfg.dns_fallback.replace(fallback).is_some() { bail!("[DNS Fallback] accepts one configuration"); }
+                }
                 "Rule" => cfg.rules.push(Rule::parse(line).with_context(ctx)?),
                 "MITM" => {
                     let (k, v) = split_kv(line).with_context(ctx)?;

@@ -24,6 +24,27 @@ fn flag(v: &Value, key: &str) -> bool {
     matches!(v.get(key), Some(Value::Bool(true))) || s(v, key).is_some_and(|x| x == "true" || x == "1")
 }
 
+fn explicitly_disabled(v: &Value) -> bool {
+    matches!(v, Value::Bool(false)) || v.as_u64() == Some(0) || matches!(v.as_str(), Some("false" | "0"))
+}
+
+/// Clash exporters may write inactive options explicitly on every node.
+fn is_default_option(kind: &str, key: &str, value: &Value) -> bool {
+    match key {
+        "tfo" | "mptcp" => explicitly_disabled(value),
+        "smux" => value.as_mapping().is_some()
+            && value.get("enabled").is_none_or(explicitly_disabled),
+        "interface-name" | "dialer-proxy" => value.as_str() == Some(""),
+        "routing-mark" => value.as_i64() == Some(0) || value.as_str() == Some("0"),
+        "ip-version" => matches!(value.as_str(), Some("" | "dual")),
+        "udp-over-tcp" if kind == "ss" => explicitly_disabled(value),
+        "global-padding" | "authenticated-length" if kind == "vmess" => explicitly_disabled(value),
+        "encryption" if kind == "vless" => value.as_str() == Some(""),
+        "packet-encoding" if matches!(kind, "vmess" | "vless") => value.as_str() == Some("xudp"),
+        _ => false,
+    }
+}
+
 fn need(v: &Value, key: &str) -> Result<String> {
     s(v, key).ok_or_else(|| anyhow!("missing {key}"))
 }
@@ -95,26 +116,43 @@ fn plugin_opts(v: &Value) -> String {
 pub(crate) fn validate_options(v: &Value) -> Result<()> {
     let kind = need(v, "type")?;
     let specific: &[&str] = match kind.as_str() {
-        "ss" => &["cipher", "password", "plugin", "plugin-opts"],
+        "ss" => &["cipher", "password", "plugin", "plugin-opts", "client-fingerprint"],
         "ssr" => &["cipher", "password", "protocol", "protocol-param", "obfs", "obfs-param"],
-        "trojan" => &["password", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "grpc-opts", "xhttp-opts"],
-        "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "grpc-opts", "xhttp-opts"],
-        "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "grpc-opts", "xhttp-opts", "client-fingerprint"],
+        "trojan" => &["password", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
+        "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
+        "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
         "anytls" => &["password", "tls", "sni", "servername", "skip-cert-verify", "tfo", "alpn", "client-fingerprint", "padding-scheme"],
         "hysteria2" => &["password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval"],
-        "tuic" => &["uuid", "password", "sni", "servername", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control"],
+        "tuic" => &["uuid", "password", "sni", "servername", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control", "alpn", "disable-sni", "heartbeat-interval", "request-timeout"],
         "wireguard" => &["private-key", "public-key", "pre-shared-key", "mtu", "keepalive", "persistent-keepalive", "ip", "ipv6", "reserved", "allowed-ips", "local-address"],
         "snell" => &["psk", "version", "reuse", "udp-port", "obfs-opts"],
         "ssh" => &["username", "password", "private-key", "host-key", "known-hosts"],
         "trusttunnel" | "trust-tunnel" => &["username", "password", "sni", "servername", "skip-cert-verify", "http-version"],
         "masque" => &["username", "password", "sni", "servername", "skip-cert-verify", "http-version", "path", "mtu", "local-address", "ip", "ipv6", "client-cert", "client-key", "ca-cert"],
-        "socks5" | "http" | "https" | "http2" => &["username", "password", "tls", "sni", "servername", "skip-cert-verify"],
+        "socks5" | "http" | "https" | "http2" => &["username", "password", "tls", "sni", "servername", "skip-cert-verify", "alpn", "client-fingerprint"],
         _ => bail!("{kind} not supported"),
     };
-    for key in v.as_mapping().ok_or_else(|| anyhow!("node must be a mapping"))?.keys() {
+    let mut unsupported = Vec::new();
+    for (key, value) in v.as_mapping().ok_or_else(|| anyhow!("node must be a mapping"))? {
         let key = key.as_str().ok_or_else(|| anyhow!("node option keys must be text"))?;
-        if !matches!(key, "name" | "type" | "server" | "port" | "udp") && !specific.contains(&key) {
-            bail!("unsupported YAML {kind} node option {key:?}");
+        if !matches!(key, "name" | "type" | "server" | "port" | "udp") && !specific.contains(&key)
+            && !is_default_option(&kind, key, value) {
+            unsupported.push(format!("{key:?}"));
+        }
+    }
+    match unsupported.as_slice() {
+        [] => {}
+        [key] => bail!("unsupported YAML {kind} node option {key}"),
+        _ => bail!("unsupported YAML {kind} node options {}", unsupported.join(", ")),
+    }
+    if kind == "ss" {
+        if let Some(fingerprint) = v.get("client-fingerprint").filter(|value| !value.is_null()) {
+            let fingerprint = fingerprint.as_str().ok_or_else(|| anyhow!("ss client-fingerprint must be text"))?;
+            // Mihomo does not use this field for plain SS, simple-obfs, or v2ray-plugin.
+            if !fingerprint.is_empty() && !matches!(s(v, "plugin").as_deref().map(str::trim),
+                None | Some("" | "obfs" | "obfs-local" | "simple-obfs" | "v2ray-plugin")) {
+                bail!("ss client-fingerprint is not supported with this plugin");
+            }
         }
     }
     for key in ["tls", "skip-cert-verify", "tfo", "udp"] {
@@ -128,7 +166,7 @@ pub(crate) fn validate_options(v: &Value) -> Result<()> {
     if flag(v, "udp") && matches!(kind.as_str(), "http" | "https" | "http2" | "ssh") {
         bail!("{kind} does not support UDP");
     }
-    if kind == "vless" {
+    if kind == "vless" && v.get("reality-opts").is_some() {
         if let Some(fp) = s(v, "client-fingerprint").filter(|s| !s.is_empty() && s != "none") {
             if fp != "chrome" || v.get("reality-opts").is_none() { bail!("VLESS client-fingerprint is only supported by the Chrome-like REALITY handshake"); }
         }
@@ -168,13 +206,24 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
         kind @ ("tuic" | "wireguard" | "snell" | "ssh" | "trusttunnel" | "trust-tunnel" | "masque") => {
             let mut params = std::collections::HashMap::new();
             let keys: &[&str] = match kind {
-                "tuic" => &["uuid", "password", "sni", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control"],
+                "tuic" => &["uuid", "password", "sni", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control", "disable-sni", "heartbeat-interval", "request-timeout"],
                 "wireguard" => &["private-key", "public-key", "pre-shared-key", "mtu", "keepalive", "local-address"],
                 "snell" => &["psk", "version", "reuse", "udp-port"],
                 "ssh" => &["username", "password", "private-key", "host-key", "known-hosts"],
                 _ => &["username", "password", "sni", "skip-cert-verify", "path", "mtu", "http-version", "local-address", "client-cert", "client-key", "ca-cert"],
             };
             for key in keys { if let Some(value) = s(v, key) { params.insert(if *key == "pre-shared-key" { "preshared-key".into() } else { key.to_string() }, value); } }
+            if kind == "tuic" {
+                if let Some(value) = v.get("alpn") {
+                    let values = value.as_sequence().map_or_else(|| vec![value], |values| values.iter().collect());
+                    let values = values.iter().map(|value| value.as_str().ok_or_else(|| anyhow!("TUIC alpn must contain text")))
+                        .collect::<Result<Vec<_>>>()?;
+                    if values.iter().any(|value| value.is_empty() || value.len() > 255 || value.contains('|')) {
+                        bail!("invalid TUIC ALPN protocol");
+                    }
+                    params.insert("alpn".into(), values.join("|"));
+                }
+            }
             if let Some(sni) = sni { params.insert("sni".into(), sni); }
             if kind == "wireguard" {
                 if let Some(keepalive) = s(v, "persistent-keepalive") {
@@ -303,7 +352,23 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
         }
         other => bail!("{other} not supported"),
     };
-    let def = if v.get("udp").is_some() && !flag(v, "udp") && need(v, "type")? != "anytls" { ProxyDef::UdpDisabled(Box::new(def)) } else { def };
+    let kind = need(v, "type")?;
+    let def = if matches!(kind.as_str(), "trojan" | "vmess" | "vless" | "socks5" | "http" | "https" | "http2")
+        && (v.get("alpn").is_some() || v.get("client-fingerprint").is_some()) {
+        let alpn = v.get("alpn").map(|value| -> Result<Vec<String>> {
+            let values = value.as_sequence().map_or_else(|| vec![value], |values| values.iter().collect());
+            values.into_iter().map(|value| {
+                let value = value.as_str().ok_or_else(|| anyhow!("TLS alpn must contain text"))?;
+                if value.is_empty() || value.len() > 255 || value.contains('|') { bail!("invalid TLS ALPN protocol"); }
+                Ok(value.to_string())
+            }).collect()
+        }).transpose()?;
+        let fingerprint = v.get("client-fingerprint").filter(|value| !value.is_null()).map(|value| {
+            value.as_str().map(String::from).ok_or_else(|| anyhow!("client-fingerprint must be text"))
+        }).transpose()?;
+        ProxyDef::TlsConfigured { inner: Box::new(def), options: crate::transport::TlsOptions { alpn, client_fingerprint: fingerprint } }
+    } else { def };
+    let def = if v.get("udp").is_some() && !flag(v, "udp") && kind != "anytls" { ProxyDef::UdpDisabled(Box::new(def)) } else { def };
     Ok((name, def))
 }
 
@@ -354,18 +419,138 @@ mod tests {
         assert_eq!(format!("{back:?}"), format!("{expected:?}"), "{line}");
     }
 
+    #[test]
+    fn stream_tls_options_and_udp_policy_survive_every_supported_layer() {
+        let uuid = "11111111-1111-1111-1111-111111111111";
+        let transports = [
+            ("network: tcp", "None"),
+            ("network: ws, ws-opts: {path: /socket, headers: {Host: cover.test}}", "Ws("),
+            ("network: ws, ws-opts: {path: /upgrade, v2ray-http-upgrade: true}", "HttpUpgrade("),
+            ("network: grpc, grpc-opts: {grpc-service-name: tunnel}", "Grpc {"),
+            ("network: xhttp, xhttp-opts: {path: /upload, mode: stream-one}", "Xhttp("),
+        ];
+        for (kind, credentials) in [
+            ("trojan", "password: fixture".to_owned()),
+            ("vmess", format!("uuid: {uuid}, alterId: 0, cipher: auto")),
+            ("vless", format!("uuid: {uuid}, packet-encoding: xudp")),
+        ] {
+            for (transport, layer_name) in transports {
+                for udp in [false, true] {
+                    let yaml = format!("proxies: [{{name: Test, type: {kind}, server: proxy.test, port: 443, {credentials}, tls: true, servername: tls.test, skip-cert-verify: true, alpn: [h2, http/1.1], client-fingerprint: chrome, udp: {udp}, {transport}}}]");
+                    let (nodes, skipped) = parse(&yaml).unwrap();
+                    assert!(skipped.is_empty(), "{kind} {transport}: {skipped:?}");
+                    assert_eq!(nodes.len(), 1);
+                    let proxy = &nodes[0].1;
+                    assert_eq!(proxy.udp_enabled(), udp, "{kind} {transport}");
+                    assert_eq!(proxy.tls_options(), crate::transport::TlsOptions {
+                        alpn: Some(vec!["h2".into(), "http/1.1".into()]),
+                        client_fingerprint: Some("chrome".into()),
+                    });
+                    let layer = match proxy.underlying() {
+                        ProxyDef::Trojan { layer, .. } | ProxyDef::Vmess { layer, .. } | ProxyDef::Vless { layer, .. } => layer,
+                        other => panic!("unexpected underlying protocol: {other:?}"),
+                    };
+                    assert!(format!("{layer:?}").contains(layer_name), "{kind} {transport}: {layer:?}");
+                    let line = proxy.to_line("Test");
+                    let (_, restored) = crate::config::parse_proxy(&line).unwrap();
+                    assert_eq!(restored.tls_options(), proxy.tls_options(), "{line}");
+                    assert_eq!(restored.udp_enabled(), udp, "{line}");
+                    assert_eq!(format!("{:?}", restored.underlying()), format!("{:?}", proxy.underlying()), "{line}");
+                    let cfg = crate::config::Config::parse(&format!("[Proxy]\n{line}\n[Rule]\nFINAL,Test\n")).unwrap();
+                    crate::router::Router::new(&cfg).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn standard_tls_proxies_preserve_alpn_fingerprint_and_credentials() {
+        for kind in ["socks5", "http", "https", "http2"] {
+            let yaml = format!("proxies: [{{name: Test, type: {kind}, server: proxy.test, port: 443, tls: true, username: user, password: 'p,a=1', servername: tls.test, skip-cert-verify: true, udp: false, alpn: [h2, http/1.1], client-fingerprint: chrome}}]");
+            let (nodes, skipped) = parse(&yaml).unwrap();
+            assert!(skipped.is_empty(), "{kind}: {skipped:?}");
+            let proxy = &nodes[0].1;
+            assert!(!proxy.udp_enabled());
+            assert_eq!(proxy.tls_options().client_fingerprint.as_deref(), Some("chrome"));
+            assert_eq!(proxy.tls_options().alpn, Some(vec!["h2".into(), "http/1.1".into()]));
+            match proxy.underlying() {
+                ProxyDef::Socks5 { username, password, tls, sni, .. }
+                | ProxyDef::HttpConnect { username, password, tls, sni, .. }
+                | ProxyDef::H2Connect { username, password, tls, sni, .. } => {
+                    assert!(*tls);
+                    assert_eq!(username.as_deref(), Some("user"));
+                    assert_eq!(password.as_deref(), Some("p,a=1"));
+                    assert_eq!(sni.as_deref(), Some("tls.test"));
+                }
+                other => panic!("unexpected underlying protocol: {other:?}"),
+            }
+            let line = proxy.to_line("Test");
+            let (_, restored) = crate::config::parse_proxy(&line).unwrap();
+            assert_eq!(restored.to_line("Test"), line);
+            let cfg = crate::config::Config::parse(&format!("[Proxy]\n{line}\n[Rule]\nFINAL,Test\n")).unwrap();
+            crate::router::Router::new(&cfg).unwrap();
+        }
+    }
+
+    #[test]
+    fn reality_chrome_tls_wrapper_preserves_vision_and_udp_policy() {
+        let yaml = "proxies: [{name: Test, type: vless, server: proxy.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, tls: true, servername: www.example.com, flow: xtls-rprx-vision, client-fingerprint: chrome, alpn: [h2, http/1.1], udp: false, reality-opts: {public-key: 9I6Pn-IkB7bhN8WjQWdKJhwFS7VS9qGcApt5SmR43G4, short-id: abcd}}]";
+        let (nodes, skipped) = parse(yaml).unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        let proxy = &nodes[0].1;
+        assert!(!proxy.udp_enabled());
+        assert_eq!(proxy.tls_options().client_fingerprint.as_deref(), Some("chrome"));
+        assert!(matches!(proxy.underlying(), ProxyDef::Vless { reality: Some(reality), flow: Some(flow), .. }
+            if reality.short_id == "abcd" && flow == "xtls-rprx-vision"));
+        let line = proxy.to_line("Test");
+        let (_, restored) = crate::config::parse_proxy(&line).unwrap();
+        assert_eq!(restored.to_line("Test"), line);
+        let cfg = crate::config::Config::parse(&format!("[Proxy]\n{line}\n[Rule]\nFINAL,Test\n")).unwrap();
+        crate::router::Router::new(&cfg).unwrap();
+    }
+
+    #[test]
+    fn mixed_mainstream_nodes_report_every_invalid_entry_and_keep_valid_order() {
+        let yaml = r#"proxies:
+  - {name: SS, type: ss, server: proxy.test, port: 443, cipher: aes-256-gcm, password: private-fixture}
+  - {name: MissingUUID, type: vmess, server: proxy.test, port: 443}
+  - {name: Trojan, type: trojan, server: proxy.test, port: 443, password: private-fixture}
+  - {name: BadTransport, type: vless, server: proxy.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, network: kcp}
+  - {name: Hysteria2, type: hysteria2, server: proxy.test, port: 443, password: private-fixture}
+  - {name: InvalidObfs, type: hysteria2, server: proxy.test, port: 443, password: private-fixture, obfs: salamander}
+  - {name: AnyTLS, type: anytls, server: proxy.test, port: 443, password: private-fixture}
+  - {name: UnknownActiveOption, type: socks5, server: proxy.test, port: 1080, routing-mark: 42}
+"#;
+        let (nodes, skipped) = parse(yaml).unwrap();
+        assert_eq!(nodes.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["SS", "Trojan", "Hysteria2", "AnyTLS"]);
+        assert_eq!(skipped.len(), 4, "{skipped:?}");
+        for reason in ["missing uuid", "transport", "missing obfs-password", "routing-mark"] {
+            assert!(skipped.iter().any(|error| error.contains(reason)), "{reason}: {skipped:?}");
+        }
+        assert!(!skipped.join("\n").contains("private-fixture"));
+    }
+
     #[tokio::test]
     async fn udp_disabled_survives_roundtrip_and_cannot_bypass_a_relay() {
-        let (nodes, skipped) = parse("proxies: [{name: Test, type: vless, server: proxy.example, port: 443, uuid: 00000000-0000-0000-0000-000000000001, udp: false}]").unwrap();
-        assert!(skipped.is_empty());
-        let line = nodes[0].1.to_line("Test");
-        let (_, def) = crate::config::parse_proxy(&line).unwrap();
-        assert!(!def.udp_enabled());
-        let cfg = crate::config::Config::parse(&format!("[Proxy]\n{line}\nOther = direct\n[Proxy Group]\nChain = relay, Test, Other\n[Rule]\nFINAL,Test\n")).unwrap();
-        let router = crate::router::Router::new(&cfg).unwrap();
-        let target = crate::util::Target::new("127.0.0.1", 53);
-        assert!(router.open_udp("Test", &target).await.err().unwrap().to_string().contains("UDP disabled"));
-        assert!(router.open_udp("Chain", &target).await.err().unwrap().to_string().contains("UDP disabled"));
+        for options in [
+            "type: vless, uuid: 00000000-0000-0000-0000-000000000001",
+            "type: vless, uuid: 00000000-0000-0000-0000-000000000001, tls: true, alpn: [h2, http/1.1], client-fingerprint: chrome",
+            "type: trojan, password: fixture, alpn: [h2, http/1.1], client-fingerprint: chrome",
+            "type: socks5, tls: true, alpn: [h2, http/1.1], client-fingerprint: chrome",
+            "type: anytls, password: fixture, alpn: [h2, http/1.1], client-fingerprint: chrome",
+        ] {
+            let (nodes, skipped) = parse(&format!("proxies: [{{name: Test, server: proxy.example, port: 443, udp: false, {options}}}]")).unwrap();
+            assert!(skipped.is_empty(), "{options}: {skipped:?}");
+            let line = nodes[0].1.to_line("Test");
+            let (_, def) = crate::config::parse_proxy(&line).unwrap();
+            assert!(!def.udp_enabled());
+            let cfg = crate::config::Config::parse(&format!("[Proxy]\n{line}\nOther = direct\n[Proxy Group]\nChain = relay, Test, Other\nLast = relay, Other, Test\n[Rule]\nFINAL,Test\n")).unwrap();
+            let router = crate::router::Router::new(&cfg).unwrap();
+            let target = crate::util::Target::new("127.0.0.1", 53);
+            for outbound in ["Test", "Chain", "Last"] {
+                assert!(router.open_udp(outbound, &target).await.err().unwrap().to_string().contains("UDP disabled"), "{options}: {outbound}");
+            }
+        }
     }
 
     #[test]
@@ -411,7 +596,9 @@ mod tests {
 
     #[test]
     fn protocol_options_and_invalid_flags_are_not_silently_discarded() {
-        for extra in ["tls: null", "skip-cert-verify: maybe", "multiplex: true", "network: ws, ws-opts: {max-early-data: 2048}"] {
+        for extra in ["tls: null", "skip-cert-verify: maybe", "multiplex: true", "network: ws, ws-opts: {max-early-data: 2048}",
+            "tfo: true", "mptcp: true", "smux: {enabled: true}", "smux: false", "routing-mark: 42", "ip-version: ipv6",
+            "packet-encoding: packetaddr", "encryption: custom"] {
             let yaml = format!("proxies:\n- {{name: Test, type: vless, server: h, port: 443, uuid: u, {extra}}}");
             let (nodes, skipped) = parse(&yaml).unwrap();
             assert!(nodes.is_empty(), "{extra}"); assert_eq!(skipped.len(), 1);

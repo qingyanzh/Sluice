@@ -197,7 +197,7 @@ struct SavedAccountCard: View {
                 HStack(spacing: 4) {
                     Text("近 7 天 Token").foregroundStyle(DS.ink2)
                     Spacer(minLength: 4)
-                    Text(tokenNote).font(DS.smallStrong).monospacedDigit()
+                    TokenAmount(text: tokenNote)
                 }.font(DS.small)
             }
             HStack(spacing: 6) {
