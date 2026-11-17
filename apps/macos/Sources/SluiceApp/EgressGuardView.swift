@@ -768,13 +768,13 @@ struct EgressGuardEditor: View {
         let recommended = entry.allowedFamily
         return group("出口 IP 版本", hint: "节点为双栈（同时具备 IPv4 与 IPv6）时，连接目标服务所用的版本") {
             HStack(alignment: .top, spacing: 10) {
-                choice(selected: entry.exitFamily == "ipv4", icon: nil, title: "仅 IPv4",
+                choice(selected: entry.exitFamily == "ipv4", icon: "square.2.layers.3d.bottom.filled", title: "仅 IPv4",
                        detail: has4 ? "经节点解析 A 记录，以 IPv4 出站" : "允许的出口中无 IPv4 地址",
                        badge: recommended == "ipv4" ? "推荐" : nil, enabled: has4) { pickFamily("ipv4") }
-                choice(selected: entry.exitFamily == "ipv6", icon: nil, title: "仅 IPv6",
+                choice(selected: entry.exitFamily == "ipv6", icon: "square.2.layers.3d.top.filled", title: "仅 IPv6",
                        detail: has6 ? "经节点解析 AAAA 记录，以 IPv6 出站" : "允许的出口中无 IPv6 地址",
                        badge: recommended == "ipv6" ? "推荐" : nil, enabled: has6) { pickFamily("ipv6") }
-                choice(selected: entry.exitFamily == "any", icon: nil, title: "自动",
+                choice(selected: entry.exitFamily == "any", icon: "square.2.layers.3d", title: "自动",
                        detail: "由节点选择版本；双栈节点可能不匹配") { pickFamily("any") }
             }
             .fixedSize(horizontal: false, vertical: true)

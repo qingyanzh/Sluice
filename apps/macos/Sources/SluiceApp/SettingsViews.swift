@@ -156,7 +156,7 @@ enum SettingsSection: String, CaseIterable, Hashable {
         case .entry: "dock.rectangle"
         case .desktop: "rectangle.on.rectangle"
         case .menuBar: "menubar.rectangle"
-        case .diagnostics: "stethoscope"
+        case .diagnostics: "wrench.and.screwdriver"
         }
     }
 }

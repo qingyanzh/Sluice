@@ -30,7 +30,7 @@ struct ConfigFlow: View {
             arrow
             step("规则", icon: "list.bullet", value: "\(rules) 条", note: "分配流量", tab: "规则", compact: compact)
             arrow
-            step("默认出口", icon: "flag.checkered", value: fallback.map(subscriptionShortLabel) ?? "未设置", note: "未命中规则时", tab: "规则", compact: compact)
+            step("默认出口", icon: "arrow.right.to.line", value: fallback.map(subscriptionShortLabel) ?? "未设置", note: "未命中规则时", tab: "规则", compact: compact)
             Spacer(minLength: compact ? 6 : 12)
             Button { withAnimation(DS.spring) { selection = "文本" } } label: {
                 Label("文本", systemImage: "doc.plaintext")

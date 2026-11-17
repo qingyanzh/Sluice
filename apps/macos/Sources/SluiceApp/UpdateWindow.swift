@@ -359,7 +359,7 @@ struct UpdateView: View {
         switch driver.phase {
         case .found(_, let notes, _) where !notes.isEmpty:
             VStack(alignment: .leading, spacing: 10) {
-                Label("更新内容", systemImage: "sparkles").font(DS.smallStrong).foregroundStyle(DS.ink2)
+                Label("更新内容", systemImage: "list.bullet.rectangle").font(DS.smallStrong).foregroundStyle(DS.ink2)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 7) {
                         ForEach(Array(Self.noteLines(notes).enumerated()), id: \.offset) { _, line in

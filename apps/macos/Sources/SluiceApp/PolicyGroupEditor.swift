@@ -53,9 +53,9 @@ struct GroupConfigSheet: View {
     }
 
     private static let kinds: [(String, String, String)] = [
-        ("select", "手动选择", "hand.tap"), ("url-test", "自动测速", "bolt"),
-        ("fallback", "故障转移", "arrow.triangle.branch"), ("load-balance", "负载均衡", "scale.3d"),
-        ("smart", "智能策略", "sparkles"), ("subnet", "网络环境", "network"),
+        ("select", "手动选择", "checklist"), ("url-test", "自动测速", "speedometer"),
+        ("fallback", "故障转移", "list.number"), ("load-balance", "负载均衡", "scale.3d"),
+        ("smart", "智能策略", "cpu"), ("subnet", "网络环境", "network"),
     ]
 
     var body: some View {
