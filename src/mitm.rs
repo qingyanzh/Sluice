@@ -30,13 +30,15 @@ use bytes::Bytes;
 use http::header::{self, HeaderMap, HeaderValue};
 use http::{Request, Response, StatusCode, Uri, Version};
 use http_body_util::{combinators::BoxBody, BodyExt, Empty, Full};
-use hyper::body::Incoming;
+use hyper::body::{Body as _, Incoming};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use log::debug;
 use rcgen::{BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose, SanType};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::ServerConfig;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::sync::oneshot;
+use tokio::time::{Duration, Instant};
 
 use crate::rewrite::{Rewrites, UrlOutcome};
 use crate::router::Router;
@@ -53,6 +55,7 @@ pub mod quic_sni;
 
 /// Largest body buffered for a `[Body Rewrite]`; bigger ones pass through unchanged.
 const MAX_REWRITE_BODY: usize = 8 * 1024 * 1024;
+const RESPONSE_HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Default)]
 pub struct MitmConfig {
@@ -478,6 +481,63 @@ where B: hyper::body::Body<Data = Bytes, Error = hyper::Error> + Send + Sync + '
     }).boxed()
 }
 
+/// Signal when Hyper has consumed the upload. A slow streaming upload must not
+/// spend the response-header budget, and an early response need not wait for EOF.
+struct UploadBody {
+    inner: Body,
+    complete: Option<oneshot::Sender<Instant>>,
+}
+
+impl UploadBody {
+    fn finish(&mut self) {
+        if let Some(complete) = self.complete.take() { let _ = complete.send(Instant::now()); }
+    }
+}
+
+impl hyper::body::Body for UploadBody {
+    type Data = Bytes;
+    type Error = hyper::Error;
+
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut TaskCx<'_>) -> Poll<Option<Result<hyper::body::Frame<Bytes>, hyper::Error>>> {
+        let frame = Pin::new(&mut self.inner).poll_frame(cx);
+        if matches!(frame, Poll::Ready(None) | Poll::Ready(Some(Err(_)))) || self.inner.is_end_stream() {
+            self.finish();
+        }
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool { self.inner.is_end_stream() }
+    fn size_hint(&self) -> hyper::body::SizeHint { self.inner.size_hint() }
+}
+
+impl Drop for UploadBody {
+    fn drop(&mut self) { self.finish(); }
+}
+
+fn upload_body(body: Body) -> (Body, oneshot::Receiver<Instant>) {
+    let (complete, receiver) = oneshot::channel();
+    let mut upload = UploadBody { inner: body, complete: Some(complete) };
+    if upload.inner.is_end_stream() { upload.finish(); }
+    (upload.boxed(), receiver)
+}
+
+async fn response_headers<T>(
+    response: impl std::future::Future<Output = Result<T, hyper::Error>>,
+    uploaded: oneshot::Receiver<Instant>,
+    timeout: Duration,
+) -> Result<T> {
+    tokio::pin!(response);
+    tokio::select! {
+        // An origin can respond before the upload ends (e.g. a 413 or an upgrade).
+        biased;
+        result = &mut response => Ok(result?),
+        completed = uploaded => {
+            let deadline = completed.unwrap_or_else(|_| Instant::now()) + timeout;
+            Ok(tokio::time::timeout_at(deadline, response).await.context("MITM response headers timed out")??)
+        }
+    }
+}
+
 fn simple(status: StatusCode, location: Option<&str>) -> Response<Body> {
     let mut r = Response::new(Empty::new().map_err(|n| match n {}).boxed());
     *r.status_mut() = status;
@@ -618,6 +678,7 @@ impl Session {
             },
         };
 
+        let (body, uploaded) = upload_body(body);
         let authority = uri.authority().map(|a| a.as_str().to_string()).unwrap_or_else(|| host.clone());
         let up = match &sender {
             Sender::H1(_) => {
@@ -633,16 +694,18 @@ impl Session {
                 Request::from_parts(parts, body)
             }
         };
-        let sent = match &mut sender {
-            Sender::H1(s) => s.send_request(up).await,
-            Sender::H2(s) => s.send_request(up).await,
-        };
+        let sent = response_headers(async {
+            match &mut sender {
+                Sender::H1(s) => s.send_request(up).await,
+                Sender::H2(s) => s.send_request(up).await,
+            }
+        }, uploaded, RESPONSE_HEADER_TIMEOUT).await;
         let mut resp = match sent {
             Ok(resp) => resp,
             Err(error) => {
                 exchange.error = Some(error.to_string());
                 crate::conns::attach_http(d.record, exchange);
-                return Err(error.into());
+                return Err(error);
             }
         };
         exchange.status = Some(resp.status().as_u16());
@@ -697,7 +760,18 @@ impl Session {
     }
 
     async fn connect(&self, outbound: &str, target: &Target, https: bool, upgrade: bool) -> Result<Option<Sender>> {
-        let Some(stream) = self.router.connect(outbound, target).await? else { return Ok(None) };
+        self.setup_upstream(self.router.connect(outbound, target), target, https, upgrade, crate::router::OPEN_TIMEOUT).await
+    }
+
+    async fn setup_upstream(&self, opening: impl std::future::Future<Output = Result<Option<BoxStream>>>, target: &Target, https: bool, upgrade: bool, timeout: Duration) -> Result<Option<Sender>> {
+        // One absolute budget covers the proxy's own handshake, destination TLS,
+        // and the HTTP handshake; no stage gets to restart the clock.
+        tokio::time::timeout(timeout, self.connect_upstream(opening, target, https, upgrade))
+            .await.context("MITM upstream setup timed out")?
+    }
+
+    async fn connect_upstream(&self, opening: impl std::future::Future<Output = Result<Option<BoxStream>>>, target: &Target, https: bool, upgrade: bool) -> Result<Option<Sender>> {
+        let Some(stream) = opening.await? else { return Ok(None) };
         let (stream, h2): (BoxStream, bool) = if https {
             let skip = self.router.mitm().is_some_and(|m| m.skip_verify);
             // Upgrades (WebSocket) need HTTP/1.1 end to end.
@@ -767,6 +841,135 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Prefixed<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn upstream_setup_deadline_closes_stalled_proxy_and_origin_tls() {
+        use tokio::io::AsyncReadExt;
+        for stalled_open in [false, true] {
+            let (client, mut server) = tokio::io::duplex(4096);
+            let router = Arc::new(Router::new(&crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap()).unwrap());
+            let target = Target::new("origin.test", 443);
+            let session = Session::new(router, ConnInfo::new(Proto::Https, None, None, 443), "https", target.clone());
+            let peer = tokio::spawn(async move {
+                let mut bytes = Vec::new();
+                server.read_to_end(&mut bytes).await.unwrap();
+                assert_eq!(bytes.is_empty(), stalled_open, "origin TLS starts only after outbound setup");
+            });
+            let opening = async move {
+                if stalled_open { std::future::pending::<()>().await; }
+                Ok(Some(Box::new(client) as BoxStream))
+            };
+            let result = session.setup_upstream(opening, &target, true, false, Duration::from_millis(60)).await;
+            assert!(matches!(result, Err(ref error) if error.to_string().contains("setup timed out")));
+            tokio::time::timeout(Duration::from_secs(2), peer).await.expect("timing out drops the upstream socket").unwrap();
+        }
+    }
+
+    async fn test_sender(h2: bool, stream: tokio::io::DuplexStream) -> Sender {
+        let io = TokioIo::new(stream);
+        if h2 {
+            let (sender, connection) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io).await.unwrap();
+            tokio::spawn(connection);
+            Sender::H2(sender)
+        } else {
+            let (sender, connection) = hyper::client::conn::http1::handshake(io).await.unwrap();
+            tokio::spawn(connection);
+            Sender::H1(sender)
+        }
+    }
+
+    async fn test_send(sender: &mut Sender, body: Body, timeout: Duration) -> Result<Response<Incoming>> {
+        let (body, uploaded) = upload_body(body);
+        let request = Request::post("http://test/upload").header(header::HOST, "test").body(body).unwrap();
+        response_headers(async {
+            match sender {
+                Sender::H1(sender) => sender.send_request(request).await,
+                Sender::H2(sender) => sender.send_request(request).await,
+            }
+        }, uploaded, timeout).await
+    }
+
+    #[tokio::test]
+    async fn silent_response_headers_time_out_for_http1_and_http2() {
+        for h2 in [false, true] {
+            let (client, server) = tokio::io::duplex(4096);
+            let service = hyper::service::service_fn(|request: Request<Incoming>| async {
+                request.into_body().collect().await.unwrap();
+                std::future::pending::<Result<Response<Body>, Infallible>>().await
+            });
+            let peer = tokio::spawn(async move {
+                if h2 {
+                    let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new()).serve_connection(TokioIo::new(server), service).await;
+                } else {
+                    let _ = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(server), service).await;
+                }
+            });
+            let mut sender = test_sender(h2, client).await;
+            let result = test_send(&mut sender, full(b"uploaded".to_vec()), Duration::from_millis(60)).await;
+            assert!(matches!(result, Err(ref error) if error.to_string().contains("response headers timed out")));
+            drop(sender);
+            peer.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn response_deadline_excludes_slow_uploads_and_streaming_responses() {
+        for h2 in [false, true] {
+            let (client, server) = tokio::io::duplex(4096);
+            let service = hyper::service::service_fn(|request: Request<Incoming>| async {
+                let body = request.into_body().collect().await.unwrap().to_bytes();
+                assert_eq!(body, "slow upload");
+                // Headers arrive immediately, but the response body takes longer
+                // than the header budget and must still be delivered completely.
+                let stream = futures_util::stream::once(async {
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                    Ok::<_, hyper::Error>(hyper::body::Frame::data(Bytes::from_static(b"slow response")))
+                });
+                Ok::<_, Infallible>(Response::new(http_body_util::StreamBody::new(stream).boxed()))
+            });
+            let peer = tokio::spawn(async move {
+                if h2 {
+                    let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new()).serve_connection(TokioIo::new(server), service).await;
+                } else {
+                    let _ = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(server), service).await;
+                }
+            });
+            let mut sender = test_sender(h2, client).await;
+            let stream = futures_util::stream::once(async {
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                Ok::<_, hyper::Error>(hyper::body::Frame::data(Bytes::from_static(b"slow upload")))
+            });
+            let upload = http_body_util::StreamBody::new(stream).boxed();
+            let response = test_send(&mut sender, upload, Duration::from_millis(60)).await.unwrap();
+            assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "slow response");
+            drop(sender);
+            peer.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn early_response_does_not_wait_for_upload_completion() {
+        for h2 in [false, true] {
+            let (client, server) = tokio::io::duplex(4096);
+            let service = hyper::service::service_fn(|_request: Request<Incoming>| async {
+                Ok::<_, Infallible>(simple(StatusCode::PAYLOAD_TOO_LARGE, None))
+            });
+            let peer = tokio::spawn(async move {
+                if h2 {
+                    let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new()).serve_connection(TokioIo::new(server), service).await;
+                } else {
+                    let _ = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(server), service).await;
+                }
+            });
+            let mut sender = test_sender(h2, client).await;
+            let stream = futures_util::stream::pending::<Result<hyper::body::Frame<Bytes>, hyper::Error>>();
+            let response = tokio::time::timeout(Duration::from_secs(1), test_send(&mut sender, http_body_util::StreamBody::new(stream).boxed(), Duration::from_millis(60)))
+                .await.expect("an early reply does not wait for the upload").unwrap();
+            assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+            drop(sender);
+            peer.abort();
+        }
+    }
 
     fn cfg(hosts: &str) -> MitmConfig {
         let mut c = MitmConfig::new();

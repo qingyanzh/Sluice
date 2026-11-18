@@ -714,13 +714,30 @@ pub struct Hosts {
 
 /// Glob match with `*` (any run of characters) and `?` (one character).
 fn glob(pat: &[u8], s: &[u8]) -> bool {
-    match (pat.first(), s.first()) {
-        (None, None) => true,
-        (Some(b'*'), _) => glob(&pat[1..], s) || (!s.is_empty() && glob(pat, &s[1..])),
-        (Some(b'?'), Some(_)) => glob(&pat[1..], &s[1..]),
-        (Some(a), Some(b)) if a == b => glob(&pat[1..], &s[1..]),
-        _ => false,
+    // Only the latest star needs retrying: extending an earlier star cannot help
+    // after a later star has already matched. No recursion or exponential branches.
+    let (mut p, mut i) = (0, 0);
+    let mut star = None;
+    let mut retry = 0;
+    while i < s.len() {
+        if pat.get(p) == Some(&b'*') {
+            // Adjacent stars have the same meaning as a single star.
+            while pat.get(p) == Some(&b'*') { p += 1; }
+            star = Some(p);
+            retry = i;
+        } else if pat.get(p).is_some_and(|c| *c == b'?' || *c == s[i]) {
+            p += 1;
+            i += 1;
+        } else if let Some(next) = star {
+            retry += 1;
+            i = retry;
+            p = next;
+        } else {
+            return false;
+        }
     }
+    while pat.get(p) == Some(&b'*') { p += 1; }
+    p == pat.len()
 }
 
 impl Hosts {
@@ -1425,6 +1442,46 @@ pub async fn resolve_a(name: &str, upstream: &[SocketAddr]) -> Result<Vec<IpAddr
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn wildcard_matching_handles_pathological_patterns_without_recursion() {
+        assert!(!glob(b"*a*a*a*a*a*a*a*ab", &[b'a'; 20]));
+        let pattern = format!("{}b", "*a".repeat(120));
+        let name = "a".repeat(253);
+        assert!(!glob(pattern.as_bytes(), name.as_bytes()));
+        assert!(glob(pattern.as_bytes(), format!("{name}b").as_bytes()));
+        assert!(glob("*".repeat(100_000).as_bytes(), b"example.com"));
+        assert!(!glob(format!("{}b", "*".repeat(100_000)).as_bytes(), b"example.com"));
+    }
+
+    #[test]
+    fn iterative_wildcards_preserve_existing_match_semantics() {
+        fn reference(p: &[u8], s: &[u8]) -> bool {
+            match (p.first(), s.first()) {
+                (None, None) => true,
+                (Some(b'*'), _) => reference(&p[1..], s) || (!s.is_empty() && reference(p, &s[1..])),
+                (Some(b'?'), Some(_)) => reference(&p[1..], &s[1..]),
+                (Some(a), Some(b)) if a == b => reference(&p[1..], &s[1..]),
+                _ => false,
+            }
+        }
+        fn words(alphabet: &[u8], depth: usize) -> Vec<Vec<u8>> {
+            let mut all = vec![Vec::new()];
+            let mut level = vec![Vec::new()];
+            for _ in 0..depth {
+                level = level.iter().flat_map(|prefix| alphabet.iter().map(move |c| {
+                    let mut next = prefix.clone(); next.push(*c); next
+                })).collect();
+                all.extend(level.clone());
+            }
+            all
+        }
+        for p in words(b"ab*?", 5) {
+            for s in words(b"ab", 4) {
+                assert_eq!(glob(&p, &s), reference(&p, &s), "pattern {p:?}, name {s:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_proxys_own_name_is_never_resolved_through_a_proxy() {

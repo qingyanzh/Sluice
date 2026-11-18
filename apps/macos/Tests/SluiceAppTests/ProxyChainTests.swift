@@ -4,6 +4,34 @@ import SwiftUI
 
 final class ProxyChainTests: XCTestCase {
     private let text = "[Proxy]\nEntry=ss,127.0.0.1,1,encrypt-method=aes-128-gcm,password=fixture\nExit=ss,127.0.0.1,2,encrypt-method=aes-128-gcm,password=fixture\n[Rule]\nFINAL,DIRECT\n"
+    func testDuplicateLocalNodeNamesProduceAValidationError() throws {
+        XCTAssertEqual(try ProxyChainChanges.localNodeKinds(in: text).count, 2)
+        let duplicate = text.replacingOccurrences(of: "Exit=ss", with: "Entry=ss")
+        XCTAssertThrowsError(try ProxyChainChanges.localNodeKinds(in: duplicate)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("Entry"))
+            XCTAssertTrue(error.localizedDescription.contains("重复"))
+        }
+    }
+
+    func testEmptyAndSingleMemberRelaysCanBeEditedAndReceiveAnIntermediateHop() throws {
+        let empty = try XCTUnwrap(StructuredConfig("[Proxy Group]\nChain=relay\n").chainNodes.first?.value)
+        XCTAssertTrue(empty.members.isEmpty)
+        for members in [empty.members, ["Entry"], ["Entry", "Exit"]] {
+            var hops = ProxyChainHop.editable(members)
+            XCTAssertEqual(hops.count, 2)
+            XCTAssertEqual(Array(hops.prefix(members.count)).map(\.node), members)
+            let first = hops[0].id, last = hops[1].id
+            ProxyChainHop.insertRelay(in: &hops)
+            XCTAssertEqual(hops.count, 3)
+            XCTAssertEqual(hops.first?.id, first)
+            XCTAssertEqual(hops.last?.id, last)
+            XCTAssertEqual(hops[1].node, "")
+        }
+        var emptyHops: [ProxyChainHop] = []
+        ProxyChainHop.insertRelay(in: &emptyHops)
+        XCTAssertEqual(emptyHops.map(\.node), [""])
+    }
+
     func testChainRequiresDistinctOrderedProxyMembersAndAvoidsNameCollisions() throws {
         var group = StructuredConfig.Group(); group.name = "Chain"; group.type = "relay"; group.members = ["Entry", "Exit"]
         try ProxyChainChanges.validate(group)

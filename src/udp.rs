@@ -16,6 +16,8 @@ use tokio::sync::mpsc;
 use crate::util::{resolve, udp_socket, BoxStream, Host, Target};
 
 pub const MAX_PACKET: usize = 65535;
+// A single framed datagram must not retain a stalled stream indefinitely.
+const STREAM_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// One datagram: `addr` is the destination going out and the source coming back.
 #[derive(Debug)]
@@ -356,57 +358,61 @@ impl Framing {
 
 /// Carries a UDP association over an already-negotiated stream using `framing`. With
 /// `first_frame_sent`, the opening frame went out with the protocol header already.
-pub fn over_stream(stream: BoxStream, framing: Framing, mut rx: mpsc::Receiver<Packet>, tx: mpsc::Sender<Packet>, first_frame_sent: bool) {
+pub fn over_stream(stream: BoxStream, framing: Framing, rx: mpsc::Receiver<Packet>, tx: mpsc::Sender<Packet>, first_frame_sent: bool) {
+    tokio::spawn(relay_stream(stream, framing, rx, tx, first_frame_sent, STREAM_WRITE_TIMEOUT));
+}
+
+async fn relay_stream(stream: BoxStream, framing: Framing, mut rx: mpsc::Receiver<Packet>, tx: mpsc::Sender<Packet>, first_frame_sent: bool, write_timeout: std::time::Duration) {
     let (mut rd, mut wr) = tokio::io::split(stream);
     let label = framing.label();
-    let framing = Arc::new(framing);
-    let f = framing.clone();
-    let upstream = label.clone();
-    tokio::spawn(async move {
+    let upload = async {
         let mut first = !first_frame_sent;
         let mut sent = u64::from(first_frame_sent);
         while let Some(p) = rx.recv().await {
-            let frame = match f.encode(first, &p) {
+            let frame = match framing.encode(first, &p) {
                 Ok(frame) => frame,
                 Err(e) => {
-                    debug!("UDP {upstream}: encode packet to {} ({} bytes): {e:#}", p.addr, p.data.len());
+                    debug!("UDP {label}: encode packet to {} ({} bytes): {e:#}", p.addr, p.data.len());
                     continue;
                 }
             };
             first = false;
-            if let Err(e) = async {
+            if let Err(e) = tokio::time::timeout(write_timeout, async {
                 wr.write_all(&frame).await?;
                 wr.flush().await
-            }
-            .await
+            })
+            .await.unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "UDP stream write timed out")))
             {
-                debug!("UDP {upstream}: write packet to {} ({} bytes) after {sent} sent: {e}", p.addr, p.data.len());
+                debug!("UDP {label}: write packet to {} ({} bytes) after {sent} sent: {e}", p.addr, p.data.len());
                 return;
             }
-            if sent == 0 { debug!("UDP {upstream}: first packet sent to {} ({} bytes)", p.addr, p.data.len()); }
+            if sent == 0 { debug!("UDP {label}: first packet sent to {} ({} bytes)", p.addr, p.data.len()); }
             sent += 1;
         }
-        let _ = wr.shutdown().await;
-        debug!("UDP {upstream}: upstream closed, {sent} packets sent");
-    });
-    tokio::spawn(async move {
+        debug!("UDP {label}: upstream closed, {sent} packets sent");
+    };
+    let download = async {
         let mut received = 0u64;
         loop {
-            tokio::select! {
-                _ = tx.closed() => break,
-                r = framing.decode(&mut rd) => match r {
-                    Ok(Some(p)) => {
-                        if received == 0 { debug!("UDP {label}: first reply from {} ({} bytes)", p.addr, p.data.len()); }
-                        received += 1;
-                        if tx.send(p).await.is_err() { break }
-                    }
-                    Ok(None) => break,
-                    Err(e) => { debug!("UDP {label}: read reply after {received} received: {e}"); break }
-                },
+            match framing.decode(&mut rd).await {
+                Ok(Some(p)) => {
+                    if received == 0 { debug!("UDP {label}: first reply from {} ({} bytes)", p.addr, p.data.len()); }
+                    received += 1;
+                    if tx.send(p).await.is_err() { break }
+                }
+                Ok(None) => break,
+                Err(e) => { debug!("UDP {label}: read reply after {received} received: {e}"); break }
             }
         }
         debug!("UDP {label}: downstream closed, {received} packets received");
-    });
+    };
+    // Cancelling either future drops any blocked write, decode, or channel send.
+    // Both stream halves are released together on every terminal event.
+    tokio::select! {
+        _ = tx.closed() => {},
+        _ = upload => {},
+        _ = download => {},
+    }
 }
 
 /// XUDP over a stream that `connect` opens once the first packet is known: Xray only
@@ -545,6 +551,103 @@ mod tests {
         client.tx.send(Packet { addr: Target::new("stun.example", 19302), data: b"query".to_vec() }).await.unwrap();
         let packet = tokio::time::timeout(std::time::Duration::from_secs(1), Framing::Trojan.decode(&mut wire)).await.unwrap().unwrap().unwrap();
         assert_eq!(packet.data, b"query");
+    }
+
+    fn query() -> Packet {
+        Packet { addr: Target::new("stun.example", 19302), data: b"query".to_vec() }
+    }
+
+    #[tokio::test]
+    async fn blocked_stream_upload_stops_on_association_drop_or_remote_eof() {
+        for remote_eof in [false, true] {
+            let (local, mut remote) = tokio::io::duplex(1);
+            let (dropped, drop_seen) = tokio::sync::oneshot::channel::<()>();
+            let local = crate::util::keep_stream(Box::new(local), dropped);
+            let (mut client, side) = pipe_pair();
+            over_stream(local, Framing::Trojan, side.rx, side.tx, false);
+            client.tx.send(query()).await.unwrap();
+            // The frame cannot fit: observe upload start, then stop reading.
+            remote.read_u8().await.unwrap();
+            if remote_eof {
+                remote.shutdown().await.unwrap();
+                assert!(tokio::time::timeout(std::time::Duration::from_secs(1), client.rx.recv()).await.unwrap().is_none());
+                assert!(client.tx.is_closed());
+            } else {
+                drop(client);
+            }
+            tokio::time::timeout(std::time::Duration::from_secs(1), drop_seen).await.unwrap().unwrap_err();
+        }
+    }
+
+    #[tokio::test]
+    async fn stream_upload_deadline_closes_both_directions() {
+        let (local, mut remote) = tokio::io::duplex(1);
+        let (dropped, drop_seen) = tokio::sync::oneshot::channel::<()>();
+        let local = crate::util::keep_stream(Box::new(local), dropped);
+        let (mut client, side) = pipe_pair();
+        let relay = tokio::spawn(relay_stream(local, Framing::Trojan, side.rx, side.tx, false, std::time::Duration::from_millis(20)));
+        client.tx.send(query()).await.unwrap();
+        remote.read_u8().await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(1), relay).await.unwrap().unwrap();
+        drop_seen.await.unwrap_err();
+        assert!(client.tx.is_closed());
+        assert!(client.rx.recv().await.is_none());
+    }
+
+    // Writes succeed, but flush never completes: its deadline and cancellation
+    // must be the same as for write_all, including with buffered transports.
+    struct PendingFlush {
+        wire: tokio::io::DuplexStream,
+        started: Option<tokio::sync::oneshot::Sender<()>>,
+    }
+
+    impl AsyncRead for PendingFlush {
+        fn poll_read(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.wire).poll_read(cx, buf)
+        }
+    }
+
+    impl tokio::io::AsyncWrite for PendingFlush {
+        fn poll_write(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
+            std::pin::Pin::new(&mut self.wire).poll_write(cx, buf)
+        }
+        fn poll_flush(mut self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+            if let Some(started) = self.started.take() { let _ = started.send(()); }
+            std::task::Poll::Pending
+        }
+        fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.wire).poll_shutdown(cx)
+        }
+    }
+
+    #[tokio::test]
+    async fn blocked_flush_stops_on_association_drop_and_deadline() {
+        for deadline in [false, true] {
+            let (local, _remote) = tokio::io::duplex(4096);
+            let (started, flush_seen) = tokio::sync::oneshot::channel();
+            let (dropped, drop_seen) = tokio::sync::oneshot::channel::<()>();
+            let local = crate::util::keep_stream(Box::new(PendingFlush { wire: local, started: Some(started) }), dropped);
+            let (client, side) = pipe_pair();
+            let timeout = if deadline { std::time::Duration::from_millis(20) } else { STREAM_WRITE_TIMEOUT };
+            let relay = tokio::spawn(relay_stream(local, Framing::Trojan, side.rx, side.tx, false, timeout));
+            client.tx.send(query()).await.unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(1), flush_seen).await.unwrap().unwrap();
+            if !deadline { drop(client); }
+            tokio::time::timeout(std::time::Duration::from_secs(1), relay).await.unwrap().unwrap();
+            drop_seen.await.unwrap_err();
+        }
+    }
+
+    #[tokio::test]
+    async fn upload_channel_closure_stops_silent_stream_download() {
+        let (local, _remote) = tokio::io::duplex(4096);
+        let (dropped, drop_seen) = tokio::sync::oneshot::channel::<()>();
+        let local = crate::util::keep_stream(Box::new(local), dropped);
+        let (mut client, side) = pipe_pair();
+        over_stream(local, Framing::Trojan, side.rx, side.tx, false);
+        drop(client.tx);
+        tokio::time::timeout(std::time::Duration::from_secs(1), drop_seen).await.unwrap().unwrap_err();
+        assert!(client.rx.recv().await.is_none());
     }
 
     #[tokio::test]

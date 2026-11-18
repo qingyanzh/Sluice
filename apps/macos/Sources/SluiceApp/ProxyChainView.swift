@@ -1,6 +1,18 @@
 import SwiftUI
 
 enum ProxyChainChanges {
+    static func localNodeKinds(in text: String) throws -> [String: String] {
+        var kinds: [String: String] = [:]
+        var duplicates = Set<String>()
+        for line in ConfigText.lines(of: "Proxy", in: text) {
+            let node = NodeRecord(line: line, id: line)
+            if kinds.updateValue(node.kind, forKey: node.name) != nil { duplicates.insert(node.name) }
+        }
+        guard duplicates.isEmpty else {
+            throw APIError(message: "本地节点名称重复，请先修改配置：\(duplicates.sorted().joined(separator: "、"))")
+        }
+        return kinds
+    }
     static func validate(_ group: StructuredConfig.Group) throws {
         guard group.isRelay, (2...16).contains(group.members.count), group.sources.isEmpty,
               group.parameter("policy-path") == nil, !group.members.contains(where: { $0.isEmpty || ["DIRECT", "REJECT"].contains($0) }),
@@ -115,6 +127,14 @@ private struct ChainNodeChoice: Identifiable {
 struct ProxyChainHop: Identifiable, Equatable {
     let id = UUID()
     var node: String
+
+    static func editable(_ members: [String]) -> [Self] {
+        (members + Array(repeating: "", count: max(0, 2 - members.count))).map { Self(node: $0) }
+    }
+
+    static func insertRelay(in hops: inout [Self]) {
+        hops.insert(Self(node: ""), at: min(hops.count, max(1, hops.count - 1)))
+    }
 }
 
 enum ProxyChainReorder {
@@ -149,7 +169,7 @@ struct ProxyChainEditor: View {
     @State private var hopFrames: [UUID: CGRect] = [:]
     init(group: StructuredConfig.Group, path: String, snapshot: String, originalName: String?) {
         _group = State(initialValue: group)
-        _hops = State(initialValue: group.members.map { ProxyChainHop(node: $0) })
+        _hops = State(initialValue: ProxyChainHop.editable(group.members))
         self.path = path; self.snapshot = snapshot; self.originalName = originalName
     }
     var body: some View {
@@ -205,7 +225,7 @@ struct ProxyChainEditor: View {
                 }.scrollBarRoom().coordinateSpace(name: "proxyChainHops")
                     .onPreferenceChange(ProxyChainHopFrames.self) { hopFrames = $0 }
                 if loading { ProgressView("正在读取节点…").controlSize(.small).padding(.horizontal, 24) }
-                Button("添加中转", systemImage: "plus") { hops.insert(ProxyChainHop(node: ""), at: max(1, hops.count - 1)) }
+                Button("添加中转", systemImage: "plus") { ProxyChainHop.insertRelay(in: &hops) }
                     .glassButton().disabled(hops.count >= 16).padding(.horizontal, 24)
             }.padding(.vertical, 16).frame(minHeight: 240, maxHeight: .infinity)
             Divider()
@@ -238,7 +258,9 @@ struct ProxyChainEditor: View {
         defer { loading = false }
         let document = StructuredConfig(snapshot)
         let groupNames = Set(document.groups.map { $0.value.name })
-        let kinds = Dictionary(uniqueKeysWithValues: ConfigText.lines(of: "Proxy", in: snapshot).map { NodeRecord(line: $0, id: $0) }.map { ($0.name, $0.kind) })
+        let kinds: [String: String]
+        do { kinds = try ProxyChainChanges.localNodeKinds(in: snapshot) }
+        catch { self.error = error.localizedDescription; return }
         var result = document.policies.filter { !groupNames.contains($0) && !["DIRECT", "REJECT"].contains($0) }
             .map { ChainNodeChoice(id: $0, title: $0, source: L("本地节点"), protocolName: kinds[$0] ?? "") }
         do {
@@ -250,7 +272,10 @@ struct ProxyChainEditor: View {
     }
     private func save() {
         group.members = hops.map(\.node)
-        do { try ProxyChainChanges.validate(group) } catch { self.error = error.localizedDescription; return }
+        do {
+            _ = try ProxyChainChanges.localNodeKinds(in: snapshot)
+            try ProxyChainChanges.validate(group)
+        } catch { self.error = error.localizedDescription; return }
         saving = true
         Task {
             let error = await core.saveProxyChain(group, originalName: originalName, path: path, expected: snapshot)

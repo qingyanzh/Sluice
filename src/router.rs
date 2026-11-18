@@ -56,6 +56,7 @@ pub enum Outbound {
 }
 
 pub struct Router {
+    maintenance: Arc<Maintenance>,
     rules: Vec<Rule>,
     sniff_tls: Vec<crate::rule::PortRange>,
     sniff_http: Vec<crate::rule::PortRange>,
@@ -83,6 +84,40 @@ pub struct Router {
     http_capture: bool,
     rewrites: Arc<crate::rewrite::Rewrites>,
     guard: crate::guard::Guard,
+}
+
+/// Maintenance has a lifetime independent of the router's data-plane owners.
+#[derive(Default)]
+struct Maintenance {
+    stopped: tokio_util::sync::CancellationToken,
+    polling: RwLock<()>,
+}
+
+impl Maintenance {
+    fn retire(&self) {
+        // Wait only for a synchronous poll, never for network I/O. Once this returns,
+        // an old audit/sweep cannot close or publish anything after the router swap.
+        let _exclusive = self.polling.write().unwrap();
+        self.stopped.cancel();
+    }
+
+    async fn run<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        let stopped = self.stopped.cancelled();
+        tokio::pin!(work, stopped);
+        std::future::poll_fn(|cx| {
+            let _active = self.polling.read().unwrap();
+            if stopped.as_mut().poll(cx).is_ready() { return std::task::Poll::Ready(None); }
+            // Check cancellation on every resumption, including after awaited probes,
+            // network captures and sleeps. The lock covers synchronous guard effects
+            // in this poll, and is released whenever the work yields.
+            work.as_mut().poll(cx).map(Some)
+        }).await
+    }
+
+    fn spawn(self: &Arc<Self>, work: impl Future<Output = ()> + Send + 'static) {
+        let maintenance = self.clone();
+        tokio::spawn(async move { maintenance.run(work).await; });
+    }
 }
 
 /// Outbound mode: `Rule` follows the rules, `Direct` sends everything direct,
@@ -335,6 +370,7 @@ impl Router {
             outbounds.insert(group.name.clone(), Outbound::Relay);
         }
         let router = Router {
+            maintenance: Arc::new(Maintenance::default()),
             dns: Arc::new(crate::dns::Resolver::new(cfg)?),
             sniff_tls: cfg.general.sniff_tls.clone(),
             sniff_http: cfg.general.sniff_http.clone(),
@@ -1719,7 +1755,12 @@ impl Router {
 
     /// Manual checks use a bounded worker pool and publish each completed option
     /// immediately. Automatic selection is still evaluated from the full result set.
-    pub async fn check_group_progress<F>(self: &Arc<Self>, name: &str, concurrency: usize, mut progress: F) -> Option<Vec<(String, HealthCheck)>>
+    pub async fn check_group_progress<F>(self: &Arc<Self>, name: &str, concurrency: usize, progress: F) -> Option<Vec<(String, HealthCheck)>>
+    where F: FnMut(&str, &HealthCheck) + Send {
+        self.check_group_inner(name, concurrency, progress, false).await
+    }
+
+    async fn check_group_inner<F>(self: &Arc<Self>, name: &str, concurrency: usize, mut progress: F, background: bool) -> Option<Vec<(String, HealthCheck)>>
     where F: FnMut(&str, &HealthCheck) + Send {
         let g = self.group(name).cloned()?;
         if matches!(g.kind, GroupKind::Relay | GroupKind::Subnet { .. }) {
@@ -1741,7 +1782,15 @@ impl Router {
                 }
             }
             let (me, o, url) = (self.clone(), o.clone(), option_probe_url(&g.kind, o, &g.url));
-            set.spawn(async move { (i, me.probe(&o, &url).await) });
+            set.spawn(async move {
+                let result = if background {
+                    // JoinSet workers are separately polled tasks; they need the same
+                    // cancellation barrier as their maintenance parent.
+                    me.maintenance.run(me.probe(&o, &url)).await
+                        .unwrap_or_else(|| HealthCheck::from_result(Err(anyhow!("router retired"))))
+                } else { me.probe(&o, &url).await };
+                (i, result)
+            });
         }
         while let Some(joined) = set.join_next().await {
             match joined {
@@ -1821,7 +1870,7 @@ impl Router {
             // Keeps each guard's selected node checked, and refreshes verified nodes before
             // they expire, so guarded requests rarely wait for a check.
             let weak = Arc::downgrade(self);
-            tokio::spawn(async move {
+            self.maintenance.spawn(async move {
                 loop {
                     let Some(router) = weak.upgrade() else { break };
                     let recheck = router.guard.config.recheck;
@@ -1856,7 +1905,7 @@ impl Router {
             // The last net: every connected socket on this Mac, checked for ones Sluice is not
             // carrying (`Guard::sweep`).
             let weak = Arc::downgrade(self);
-            tokio::spawn(async move {
+            self.maintenance.spawn(async move {
                 let own = std::process::id() as i32;
                 loop {
                     tokio::time::sleep(Duration::from_secs(4)).await;
@@ -1882,7 +1931,7 @@ impl Router {
         }
         if self.watches_network() {
             let weak = Arc::downgrade(self);
-            tokio::spawn(async move {
+            self.maintenance.spawn(async move {
                 loop {
                     let Some(router) = weak.upgrade() else { break; };
                     router.refresh_network_environment().await;
@@ -1892,7 +1941,7 @@ impl Router {
             });
         }
         let weak = Arc::downgrade(self);
-        tokio::spawn(async move {
+        self.maintenance.spawn(async move {
             let mut checked = HashMap::<String, Instant>::new();
             let mut running = std::collections::HashSet::new();
             let mut tasks = tokio::task::JoinSet::new();
@@ -1906,14 +1955,21 @@ impl Router {
                 for group in router.groups.iter().filter(|g| !matches!(g.kind, GroupKind::Select | GroupKind::Relay | GroupKind::Subnet { .. }) && needed.contains(&g.name)) {
                     if running.contains(&group.name) || checked.get(&group.name).is_some_and(|last| last.elapsed().as_secs() < group.interval_secs) { continue; }
                     let (name, owner) = (group.name.clone(), router.clone());
+                    let maintenance = router.maintenance.clone();
                     checked.insert(name.clone(), Instant::now()); running.insert(name.clone());
-                    tasks.spawn(async move { owner.check_group(&name).await; name });
+                    tasks.spawn(async move {
+                        maintenance.run(owner.check_group_inner(&name, 4, |_, _| {}, true)).await;
+                        name
+                    });
                 }
                 drop(router);
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
     }
+
+    /// Stops background enforcement and sampling without touching existing streams.
+    pub(crate) fn retire(&self) { self.maintenance.retire(); }
 
     /// `subnet` groups and `[Network DNS]` both follow the outgoing network.
     fn watches_network(&self) -> bool {
@@ -2040,6 +2096,42 @@ mod guard_tests {
     }
 
     fn chatgpt() -> Target { Target::new("api.chatgpt.com", 443) }
+
+    #[tokio::test]
+    async fn retirement_cancels_guard_checks_waiting_for_a_probe() {
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let dropped = Arc::new(AtomicUsize::new(0));
+        struct PendingProbe(Arc<AtomicUsize>);
+        impl Drop for PendingProbe {
+            fn drop(&mut self) { self.0.fetch_add(1, Ordering::SeqCst); }
+        }
+        let mut router = Router::new(&Config::parse(&CONFIG.replace("chatgpt", "retirement-probe")).unwrap()).unwrap();
+        router.set_guard_probe(Arc::new({
+            let (started, release, dropped) = (started.clone(), release.clone(), dropped.clone());
+            move |_, _| {
+                let (started, release, pending) = (started.clone(), release.clone(), PendingProbe(dropped.clone()));
+                Box::pin(async move {
+                    let _pending = pending;
+                    started.notify_one();
+                    release.notified().await;
+                    Ok("198.51.100.1".parse().unwrap())
+                })
+            }
+        }));
+        let router = Arc::new(router);
+        router.spawn_health_checks();
+        tokio::time::timeout(Duration::from_secs(1), started.notified()).await.unwrap();
+        router.retire();
+        // Make the awaited probe ready too: cancellation must win over its result.
+        release.notify_waiters();
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while dropped.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        assert!(router.guard.exit(0, "Good").is_none(), "a retired check must not record or publish its result");
+    }
 
     #[tokio::test]
     async fn guarded_traffic_takes_a_verified_node_whatever_the_rules_and_mode_say() {

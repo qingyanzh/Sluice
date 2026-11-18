@@ -2,9 +2,52 @@ import AppKit
 import SwiftUI
 import XCTest
 import SluiceCodexShared
+import SluiceClaudeShared
 @testable import SluiceApp
 
 final class CodexExtensionTests: XCTestCase {
+    @MainActor func testBothWorkersVerifyOffMainActorAndCanBeCancelledBeforeLaunch() async throws {
+        for kind in [AccountExtensionKind.codex, .claude] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let suite = "BackgroundVerification." + UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            defaults.set(true, forKey: kind.enabledKey)
+            let receipt = CodexExtensionManager.Receipt(version: "test", sha256: String(repeating: "a", count: 64), size: 1)
+            let binary = root.appendingPathComponent(receipt.sha256).appendingPathComponent(kind.executableName)
+            try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
+            // If cancellation fails, launching this non-binary must produce a different error.
+            try Data([0]).write(to: binary)
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: binary.path)
+            try JSONEncoder().encode(receipt).write(to: root.appendingPathComponent("installed.json"))
+            let started = expectation(description: "\(kind) verification began")
+            let release = DispatchSemaphore(value: 0)
+            let manager = CodexExtensionManager(root: root, defaults: defaults, kind: kind) { directory, requestedKind in
+                XCTAssertFalse(Thread.isMainThread, "Receipt I/O, hashing and signature validation must not block the UI")
+                XCTAssertEqual(directory, root)
+                XCTAssertEqual(requestedKind, kind)
+                started.fulfill()
+                XCTAssertEqual(release.wait(timeout: .now() + 5), .success, "MainActor must remain free to cancel")
+                return .init(binary: binary, receipt: receipt)
+            }
+            let request = Task { @MainActor in
+                if kind == .codex { await manager.perform(.init(.status)) }
+                else {
+                    do { _ = try await manager.executeClaude(.init(.status)); XCTFail("Cancelled verification must not launch") }
+                    catch { XCTAssertEqual((error as? ClaudeUsage.Failure)?.message, "已取消") }
+                }
+            }
+            await fulfillment(of: [started], timeout: 2)
+            XCTAssertTrue(manager.busy)
+            manager.cancel()
+            release.signal()
+            await request.value
+            XCTAssertFalse(manager.busy)
+            if kind == .codex { XCTAssertEqual(manager.error, "已取消") }
+        }
+    }
+
     func testLegacyWorkerMessagesUseChatGPTDesktopNameAndKeepCodexCLIName() {
         XCTAssertEqual(
             ChatGPTAccountCopy.workerMessage("请先退出 Codex 桌面应用和正在运行的 Codex CLI，再切换账号。"),
