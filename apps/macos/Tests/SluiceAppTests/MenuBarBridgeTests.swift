@@ -4,6 +4,106 @@ import XCTest
 @testable import SluiceApp
 
 final class MenuBarBridgeTests: XCTestCase {
+    @MainActor private final class HandoffOwner: MenuBarBridgeOwner {
+        let fallback = MenuBarFallback()
+        let menu = NSMenu()
+        weak var bridge: MenuBarBridge?
+        var changes: [Bool] = []
+        var prefetches = 0
+        let label = StatusLabel(visible: true, displayMode: "iconAndSpeed", fontSize: 9,
+                                upload: "0 KB/s", download: "0 KB/s", modeMark: "R", showsMode: true,
+                                dimmed: false, failed: false, accessibilityLabel: "Sluice handoff test")
+
+        func refresh() {
+            fallback.update(enabled: true, helperConnected: bridge?.connected == true,
+                            menu: menu, length: 22, appearanceChanged: {})
+        }
+        func helperConnectionChanged() {
+            changes.append(bridge?.connected == true)
+            refresh()
+            bridge?.send(label)
+        }
+        func helperMenuWillOpen() -> MenuDocument? { MenuDocument(rows: [], minimumWidth: 320) }
+        func helperPerform(_ id: Int) {}
+        func helperMenuDidClose() {}
+        func prefetchSoon() { prefetches += 1 }
+    }
+
+    @MainActor func testHelperEndpointRecoversWithoutHelloAndRemovesFallbackItem() throws {
+        let owner = HandoffOwner()
+        var launches = 0
+        let bridge = try XCTUnwrap(MenuBarBridge(owner: owner, helper: FileManager.default.temporaryDirectory,
+                                                launchApplication: { _ in launches += 1 }))
+        owner.bridge = bridge
+        owner.refresh()
+        let original = try XCTUnwrap(owner.fallback.item)
+        XCTAssertFalse(bridge.connected)
+        XCTAssertEqual(launches, 1)
+
+        let name = MenuBridgeNames.helper(appPID: ProcessInfo.processInfo.processIdentifier)
+        var labels: [StatusLabel] = []
+        func endpoint() throws -> MenuBridgePort {
+            try XCTUnwrap(MenuBridgePort(name: name) { data in
+                if let message = try? JSONDecoder().decode(AppToHelper.self, from: data), case .label(let label) = message {
+                    labels.append(label)
+                }
+                return nil
+            })
+        }
+        func awaitLabels(_ count: Int) {
+            let deadline = Date().addingTimeInterval(2)
+            while labels.count < count && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            XCTAssertEqual(labels.count, count)
+        }
+        let first = try endpoint()
+        defer { first.invalidate() }
+        // No hello: a missed handshake must still hand ownership to the helper.
+        bridge.checkHelper()
+        XCTAssertTrue(bridge.connected)
+        XCTAssertNil(owner.fallback.item, "The original status item must be removed, not merely hidden")
+        awaitLabels(1)
+        bridge.checkHelper()
+        XCTAssertEqual(owner.changes, [true])
+        XCTAssertEqual(launches, 1, "An existing helper must not be launched again")
+
+        first.invalidate()
+        bridge.checkHelper()
+        XCTAssertFalse(bridge.connected)
+        let restored = try XCTUnwrap(owner.fallback.item)
+        XCTAssertFalse(restored === original)
+        XCTAssertTrue(restored.menu === owner.menu, "The same menu must remain available across handoffs")
+
+        let second = try endpoint()
+        defer { second.invalidate() }
+        bridge.checkHelper()
+        XCTAssertTrue(bridge.connected)
+        XCTAssertNil(owner.fallback.item)
+        awaitLabels(2)
+        XCTAssertEqual(labels, [owner.label, owner.label], "Reconnect must resend even an unchanged label")
+        XCTAssertEqual(owner.changes, [true, false, true])
+        XCTAssertEqual(owner.prefetches, 2)
+
+        let hello = try JSONEncoder().encode(HelperToApp.hello)
+        XCTAssertNotNil(MenuBridgePort.send(hello, to: MenuBridgeNames.app(pid: ProcessInfo.processInfo.processIdentifier)) as Any?)
+        let deadline = Date().addingTimeInterval(2)
+        while owner.changes.count < 4 && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        awaitLabels(3)
+        XCTAssertNil(owner.fallback.item, "Repeated hello must not recreate the app's icon")
+    }
+
+    @MainActor func testHelperAndDisabledVisibilityNeverAllocateFallbackItems() {
+        let fallback = MenuBarFallback()
+        let menu = NSMenu()
+        for length: CGFloat in [22, 72, 54] {
+            fallback.update(enabled: true, helperConnected: true, menu: menu, length: length, appearanceChanged: {})
+            XCTAssertNil(fallback.item, "Display-mode changes must not recreate the original icon")
+        }
+        fallback.update(enabled: true, helperConnected: false, menu: menu, length: 22, appearanceChanged: {})
+        XCTAssertNotNil(fallback.item)
+        fallback.update(enabled: false, helperConnected: false, menu: menu, length: 22, appearanceChanged: {})
+        XCTAssertNil(fallback.item)
+    }
+
     @MainActor func testHelperAppearanceNotificationsDoNotStartARedrawLoop() throws {
         // A separate PID/port keeps this off the running app and its network state.
         let helperURL = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("SluiceMenuBar")

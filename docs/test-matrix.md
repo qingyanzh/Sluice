@@ -20,6 +20,8 @@ CI（`.github/workflows/ci.yml`）每次推送运行内核测试、clippy、`scr
 
 `RequestListMergeTests` 验证最近请求在部分、乱序和较旧快照中保留编号与顺序、原行更新流量和结束状态，以及内核重启复用编号时保留历史。`RulesLogsPageTests` 验证长日志生成横向滚动范围，跟随新日志时保留横向位置，同时保持选中记录、列宽和完整复制。
 
+`MenuBarBridgeTests` 的接管回归使用测试进程独立的 Mach 端口模拟辅助程序：首次握手遗漏仍能接管，连接断开才创建主应用图标，恢复时移除该图标并重发未变化的状态文字；重复握手、菜单栏显示模式切换和隐藏图标都不会额外创建回退图标。菜单对象跨接管保留，测试不操作正在运行的 Sluice 或本机网络。
+
 `E2ELaunchTests` 用本地控制 API 验证 `ready=false` 时保持启动中，`ready=true` 后才显示运行中。`ProblemNoticeTests` 验证唤醒后延迟到达的错误保持静默，手动启动的错误仍显示。`ReportCenterTests` 覆盖诊断包与同名附件的 ZIP 内容、无附件兼容路径、超限文件及非普通文件拒绝。
 
 `HelperSystemProxyTests` 验证系统网络偏好设置锁忙时用新会话重试、达到等待上限后停止，以及权限错误立即返回。`ProxyLeaseTests` 和 `TakeoverTransitionTests` 验证未取得锁时保留现有代理租约，以及模式切换已有步骤完成时仍能恢复原模式。

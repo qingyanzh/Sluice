@@ -7,18 +7,48 @@ private extension NSFont {
     var bold: NSFont { NSFontManager.shared.convert(self, toHaveTrait: .boldFontMask) }
 }
 
+/// Only allocates the app's status item while the menu helper is unavailable.
+/// The menu itself belongs to the owner and survives every handoff.
 @MainActor
-final class MenuBarStatusItem: NSObject, NSMenuDelegate {
+final class MenuBarFallback {
+    private(set) var item: NSStatusItem?
+    private var appearanceObservation: NSKeyValueObservation?
+
+    func update(enabled: Bool, helperConnected: Bool, menu: NSMenu, length: CGFloat,
+                appearanceChanged: @escaping () -> Void) {
+        guard enabled && !helperConnected else {
+            appearanceObservation = nil
+            if let item { NSStatusBar.system.removeStatusItem(item) }
+            item = nil
+            return
+        }
+        if item == nil {
+            let created = NSStatusBar.system.statusItem(withLength: length)
+            created.menu = menu
+            created.button?.imagePosition = .imageOnly
+            item = created
+            appearanceObservation = created.button?.observe(\.effectiveAppearance) { _, _ in
+                Task { @MainActor in appearanceChanged() }
+            }
+        }
+        item?.length = length
+    }
+
+    deinit { if let item { NSStatusBar.system.removeStatusItem(item) } }
+}
+
+@MainActor
+final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     nonisolated static let mainMinimumWidth: CGFloat = 320
     nonisolated static let policyMinimumWidth: CGFloat = 260
     private let core: Core
     private let menuModel: MenuBarModel
     private let showWindow: (Pane?) -> Void
     private let showDashboard: () -> Void
-    private let statusItem: NSStatusItem
+    private let menu = NSMenu()
+    private let fallback = MenuBarFallback()
     private var layout: MenuBarLayout
     private var subscriptions = Set<AnyCancellable>()
-    private var appearanceObservation: NSKeyValueObservation?
     private var showsMode = true
     private var dimWhenNotProxying = true
     private var imageCache = MenuBarImageCache()
@@ -44,13 +74,9 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         let mode = MenuBarDisplayMode(rawValue: defaults.string(forKey: "menuBarDisplayMode") ?? "") ?? .iconAndSpeed
         let font = Self.font(in: defaults)
         layout = MenuBarLayout(mode: mode, font: font)
-        statusItem = NSStatusBar.system.statusItem(withLength: layout.statusItemLength)
         super.init()
-        let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
-        statusItem.menu = menu
-        statusItem.button?.imagePosition = .imageOnly
         refreshSettings()
         core.enableAutomaticLatencyTesting()
         // objectWillChange fires before @Published values are assigned. Deliver on
@@ -62,9 +88,6 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
             .receive(on: DispatchQueue.main).sink { [weak self] _ in
                 self?.refreshSettings()
             }.store(in: &subscriptions)
-        appearanceObservation = statusItem.button?.observe(\.effectiveAppearance) { [weak self] _, _ in
-            Task { @MainActor in self?.scheduleRefresh() }
-        }
         bridge = MenuBarBridge(owner: self)
         // The menu's choices changed: the helper's copy is rebuilt.
         menuModel.$value.dropFirst().removeDuplicates().sink { [weak self] _ in self?.prefetchSoon() }.store(in: &subscriptions)
@@ -74,12 +97,15 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
 
     /// The helper came up or went away: one status item shows, the helper's or this one.
     func helperConnectionChanged() {
+        if bridge?.connected != true {
+            prefetchWork?.cancel()
+            helperMenuDidClose()
+        }
         refreshSettings()
     }
 
     /// The helper's menu is opening: build the menu as for our own status item and send it.
     func helperMenuWillOpen() -> MenuDocument? {
-        guard let menu = statusItem.menu else { return nil }
         prefetchWork?.cancel()
         menuIsTracking = false
         menuNeedsUpdate(menu)
@@ -96,7 +122,8 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         prefetchWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, let bridge = self.bridge, bridge.connected, self.sentDocument == nil, let menu = self.statusItem.menu else { return }
+                guard let self, let bridge = self.bridge, bridge.connected, self.sentDocument == nil else { return }
+                let menu = self.menu
                 self.prefetching = true
                 self.menuNeedsUpdate(menu)
                 self.prefetching = false
@@ -115,7 +142,6 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     }
 
     func helperMenuDidClose() {
-        guard let menu = statusItem.menu else { return }
         menuDidClose(menu)
         sentDocument = nil
         prefetchSoon()
@@ -123,7 +149,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
 
     /// While the helper's menu is open, the values its rows show (latencies, tests).
     private func sendMenuUpdate() {
-        guard let bridge, bridge.connected, sentDocument != nil, let menu = statusItem.menu else { return }
+        guard let bridge, bridge.connected, sentDocument != nil else { return }
         var serializer = MenuSerializer()
         let document = serializer.document(menu)
         guard document != sentDocument else { return }
@@ -131,8 +157,6 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         self.serializer = serializer
         bridge.sendUpdate(document)
     }
-
-    deinit { NSStatusBar.system.removeStatusItem(statusItem) }
 
     func inspectMenu() {
         guard E2ELaunch.current != nil else { return }
@@ -152,12 +176,19 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
 
     private func refreshSettings() {
         let defaults = core.preferences
-        statusItem.isVisible = ApplicationVisibility(defaults: defaults).menuBar && bridge?.connected != true
         let mode = MenuBarDisplayMode(rawValue: defaults.string(forKey: "menuBarDisplayMode") ?? "") ?? .iconAndSpeed
         let font = Self.font(in: defaults)
         if mode != layout.mode || font != layout.font {
             layout = MenuBarLayout(mode: mode, font: font)
-            statusItem.length = layout.statusItemLength
+        }
+        let previousItem = fallback.item
+        fallback.update(enabled: ApplicationVisibility(defaults: defaults).menuBar,
+                        helperConnected: bridge?.connected == true, menu: menu, length: layout.statusItemLength) { [weak self] in
+            self?.scheduleRefresh()
+        }
+        if previousItem !== fallback.item {
+            imageCache = MenuBarImageCache()
+            accessibilityLabel = nil
         }
         showsMode = defaults.object(forKey: "menuBarShowOutboundMode") as? Bool ?? true
         dimWhenNotProxying = defaults.object(forKey: "menuBarDimWhenNotProxying") as? Bool ?? true
@@ -175,8 +206,8 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     }
 
     private func refreshImage() {
-        guard let button = statusItem.button else { return }
-        let dark = button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let button = fallback.item?.button
+        let dark = (button?.effectiveAppearance ?? NSApp.effectiveAppearance).bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let dimmed = MenuPolicyPresentation.dimsIcon(enabled: dimWhenNotProxying, systemProxy: core.displayedSystemProxyOn, enhanced: core.displayedEnhancedModeOn)
         let ink = (core.displayedCoreState.isFailed ? MenuPalette.reject : dark ? NSColor.white : NSColor.black)
             .withAlphaComponent(dimmed ? 0.55 : 1)
@@ -191,7 +222,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
                                   download: layout.mode.showsSpeed ? core.displayedRates.down.menuText : "",
                                   modeMark: showsMode && layout.mode.showsIcon ? mark : "",
                                   showsMode: showsMode, dark: dark, ink: ink, failed: core.displayedCoreState.isFailed)
-        if let image = imageCache.image(for: key, render: {
+        if let button, let image = imageCache.image(for: key, render: {
             MenuBarLabel.image(layout: layout, upload: key.upload, download: key.download,
                                modeMark: key.modeMark, showsMode: key.showsMode, dark: dark, ink: ink, failed: key.failed)
         }) { button.image = image }
@@ -201,7 +232,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
                                  showsMode: key.showsMode, dimmed: dimmed, failed: key.failed, accessibilityLabel: label))
         if accessibilityLabel != label {
             accessibilityLabel = label
-            button.setAccessibilityLabel(label)
+            button?.setAccessibilityLabel(label)
         }
     }
 
