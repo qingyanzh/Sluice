@@ -31,6 +31,9 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     private var bridge: MenuBarBridge?
     private var serializer = MenuSerializer()
     private var sentDocument: MenuDocument?
+    private var prefetchWork: DispatchWorkItem?
+    /// Building the menu ahead of a click: no latency tests start.
+    private var prefetching = false
 
     init(core: Core, showDashboard: @escaping () -> Void = {}, showWindow: @escaping (Pane?) -> Void) {
         self.core = core
@@ -63,6 +66,8 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
             Task { @MainActor in self?.scheduleRefresh() }
         }
         bridge = MenuBarBridge(owner: self)
+        // The menu's choices changed: the helper's copy is rebuilt.
+        menuModel.$value.dropFirst().removeDuplicates().sink { [weak self] _ in self?.prefetchSoon() }.store(in: &subscriptions)
     }
 
     // MARK: SluiceMenuBar.app
@@ -75,12 +80,34 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     /// The helper's menu is opening: build the menu as for our own status item and send it.
     func helperMenuWillOpen() -> MenuDocument? {
         guard let menu = statusItem.menu else { return nil }
+        prefetchWork?.cancel()
         menuIsTracking = false
         menuNeedsUpdate(menu)
         menuWillOpen(menu)
         let document = serializer.document(menu)
         sentDocument = document
         return document
+    }
+
+    /// The menu the helper shows the moment it is clicked, rebuilt shortly after its choices
+    /// change (not its live rates and latencies, which the open menu receives as updates).
+    func prefetchSoon() {
+        guard bridge?.connected == true, sentDocument == nil else { return }
+        prefetchWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let bridge = self.bridge, bridge.connected, self.sentDocument == nil, let menu = self.statusItem.menu else { return }
+                self.prefetching = true
+                self.menuNeedsUpdate(menu)
+                self.prefetching = false
+                var serializer = MenuSerializer()
+                let document = serializer.document(menu)
+                self.serializer = serializer
+                bridge.sendPrefetch(document)
+            }
+        }
+        prefetchWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
     }
 
     func helperPerform(_ id: Int) {
@@ -91,6 +118,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
         guard let menu = statusItem.menu else { return }
         menuDidClose(menu)
         sentDocument = nil
+        prefetchSoon()
     }
 
     /// While the helper's menu is open, the values its rows show (latencies, tests).
@@ -201,7 +229,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard !menuIsTracking else { return }
         measurementRefreshers = []
-        core.scheduleAutomaticLatencyTests()
+        if !prefetching { core.scheduleAutomaticLatencyTests() }
         // Freeze menu choices during tracking; the fixed-width status label
         // continues receiving live rates independently.
         menuModel.refresh()

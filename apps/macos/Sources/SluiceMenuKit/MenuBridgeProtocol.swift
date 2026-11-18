@@ -114,6 +114,9 @@ public enum AppToHelper: Codable, Sendable {
     case label(StatusLabel)
     /// The open menu's rows again, with new values.
     case update(MenuDocument)
+    /// The menu as it would open now, sent ahead of time: the helper shows it at once on a
+    /// click and asks for the current one in the background (`menuWillOpen`).
+    case prefetch(MenuDocument)
 }
 
 /// Helper → app. `menuWillOpen` is answered with the `MenuDocument` to show.
