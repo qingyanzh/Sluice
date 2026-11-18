@@ -321,6 +321,7 @@ Surfaces, from back to front:
 | Icon tile | The symbol beside a title or option | `glassTile(in:)` |
 | Input | Dialog fields and choices | `DS.field`, `DS.fieldStroke`, `DS.smallRadius` |
 | Selected / hovered row | The chosen or pointed-at option of a set | `rowHighlight(selected:hovering:in:)` |
+| Popover | Lists, pickers and details that open from a control | `solidPopover(isPresented:)`: the sheet surface, never the system's frosted material |
 
 Never put a card inside a card; inside a card, group rows in a hairline panel. Radii come from
 `DS.radius`, `DS.smallRadius` and `DS.controlRadius`, never from literals.
@@ -337,8 +338,11 @@ Controls, from strongest to quietest:
    accent-coloured action that is not the single main one, where several sit side by side
    (each account's "Switch" on the account card).
 4. **Pull-down** — `glassMenu()` (or `glassMenu(prominent: true)` when the menu is the
-   primary action, such as "添加守护"): a menu beside buttons looks like those buttons.
-   Never leave a bare `.menuStyle(.button)` next to glass buttons.
+   primary action, such as "添加守护"): a menu beside buttons looks like those buttons, with
+   a small down chevron after its title so it reads as one that opens a list.
+   Never leave a bare `.menuStyle(.button)` next to glass buttons. A choice list that redraws with live data or nests
+   groups (such as “添加守护” with “更多服务”) is a `solidPopover` list instead of a system menu:
+   a system menu is rebuilt on every redraw (its submenus close) and is always frosted.
 5. **Inline link** — `inlineLink()`: plain text in `DS.caption` and `DS.accent` (Expand,
    Fill from these nodes); `inlineLink(faint: true)` in `DS.ink3` for destructive or
    dismissive inline actions (Clear all, Skip this version). Never `.buttonStyle(.link)`,

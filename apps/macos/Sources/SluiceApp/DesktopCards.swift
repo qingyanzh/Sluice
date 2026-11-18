@@ -193,9 +193,13 @@ enum SystemWidgets {
         let center = NotificationCenter.default
         tokens[kind] = [
             center.addObserver(forName: NSWindow.didResizeNotification, object: panel, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let corner = self?.topLeft[kind] else { return }
-                    panel.setFrameTopLeftPoint(corner)
+                // The resize arrives inside a Core Animation commit: moving the window there
+                // opens a second transaction (AppKit logs it), so move it on the next turn.
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let corner = self?.topLeft[kind], panel.frame.origin.y + panel.frame.height != corner.y || panel.frame.minX != corner.x else { return }
+                        panel.setFrameTopLeftPoint(corner)
+                    }
                 }
             },
             center.addObserver(forName: NSWindow.didMoveNotification, object: panel, queue: .main) { [weak self] _ in
@@ -646,7 +650,7 @@ private struct AccountRowButton: View {
         .padding(.horizontal, compact ? -6 : -8).padding(.vertical, -4)
         .onHover { hovering = $0 }
         .appHelp(L("查看全部账号并切换"))
-        .popover(isPresented: $open, arrowEdge: .bottom) {
+        .solidPopover(isPresented: $open, arrowEdge: .bottom) {
             AccountList(summary: summary) { open = false }
         }
     }

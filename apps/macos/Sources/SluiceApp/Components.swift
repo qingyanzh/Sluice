@@ -529,9 +529,15 @@ extension View {
     }
 
     /// A pull-down menu drawn as the same glass push button as its neighbours, so a menu and a
-    /// button side by side read as one row of controls.
+    /// button side by side read as one row of controls; a chevron after the title marks it as
+    /// one that opens a menu.
     func glassMenu(prominent: Bool = false) -> some View {
-        menuStyle(.button).glassButton(prominent: prominent).menuIndicator(.visible).fixedSize()
+        // A custom button style draws no system indicator: the style adds the chevron itself.
+        Group {
+            if prominent { menuStyle(.button).buttonStyle(PrimaryCapsuleStyle(chevron: true)) }
+            else { menuStyle(.button).buttonStyle(SecondaryCapsuleStyle(chevron: true)) }
+        }
+        .menuIndicator(.hidden).fixedSize()
     }
 
     /// An inline text action (Expand, Copy body): plain caption text in the accent colour, or in
@@ -543,6 +549,15 @@ extension View {
     /// A row's icon-only pull-down (the "…" menu): a bare symbol with glass on hover (`MoreIconStyle`).
     func roundMenu() -> some View {
         menuStyle(.button).buttonStyle(MoreIconStyle()).menuIndicator(.hidden).fixedSize()
+    }
+
+    /// A popover on the sheet surface instead of the system's frosted material, so lists and
+    /// details that open from a page look like the page (docs/design-language.md, Surfaces).
+    func solidPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge = .top,
+                                     @ViewBuilder content: @escaping () -> Content) -> some View {
+        popover(isPresented: isPresented, arrowEdge: arrowEdge) {
+            content().presentationBackground(DS.sheet).environment(\.onCard, true)
+        }
     }
 
     /// An accent-tinted action that is not the main one (`TintedCapsuleStyle`).

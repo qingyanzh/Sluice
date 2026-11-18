@@ -585,16 +585,25 @@ struct PrimaryCapsuleStyle: ButtonStyle {
     var large = false
     /// Stretch to the container's width (a form's main action).
     var fill = false
-    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, large: large, fill: fill) }
+    /// A pull-down (`glassMenu`): a small chevron after the title says it opens a menu.
+    var chevron = false
+    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, large: large, fill: fill, chevron: chevron) }
 
     private struct Look: View {
         let configuration: ButtonStyleConfiguration
         let large: Bool
         let fill: Bool
+        let chevron: Bool
         @Environment(\.isEnabled) private var enabled
         @State private var hovering = false
         var body: some View {
-            configuration.label
+            HStack(spacing: 5) {
+                configuration.label
+                if chevron {
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Color.white.opacity(0.85))
+                        .accessibilityHidden(true)
+                }
+            }
                 .font(large ? DS.labelStrong : DS.smallStrong)
                 .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
                 .foregroundStyle(.white)
@@ -627,17 +636,26 @@ struct SecondaryCapsuleStyle: ButtonStyle {
     var large = false
     /// Stretch to the container's width (dialog actions).
     var fill = false
-    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, large: large, fill: fill) }
+    /// A pull-down (`glassMenu`): a small chevron after the title says it opens a menu.
+    var chevron = false
+    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, large: large, fill: fill, chevron: chevron) }
 
     private struct Look: View {
         let configuration: ButtonStyleConfiguration
         let large: Bool
         let fill: Bool
+        let chevron: Bool
         @Environment(\.isEnabled) private var enabled
         @State private var hovering = false
         @Environment(\.onCard) private var onCard
         var body: some View {
-            configuration.label
+            HStack(spacing: 5) {
+                configuration.label
+                if chevron {
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(DS.ink2)
+                        .accessibilityHidden(true)
+                }
+            }
                 .font(large ? DS.labelStrong : DS.smallStrong)
                 .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
                 .foregroundStyle(DS.ink)

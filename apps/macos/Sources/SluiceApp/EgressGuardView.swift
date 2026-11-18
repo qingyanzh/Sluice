@@ -27,6 +27,8 @@ struct EgressGuardView: View {
     @State private var editingIsNew = false
     @State private var removing: EgressGuardSettings.Entry?
     @State private var pickingFromMenu = false
+    @State private var addingFromList = false
+    @State private var showingMoreInList = false
     @State private var pickingFromTile = false
     @State private var showingMorePresets = false
     @AppStorage(GuardReporter.enabledKey) private var shareFindings = true
@@ -359,7 +361,7 @@ struct EgressGuardView: View {
                 presetTile(icon: AnyView(symbolTile("app.badge")), title: L("其他应用"), detail: L("从正在运行或已安装的应用中选择"))
             }
             .buttonStyle(.plain)
-            .popover(isPresented: $pickingFromTile, arrowEdge: .bottom) { guardAppPicker(core.guardSettings) { pickingFromTile = false } }
+            .solidPopover(isPresented: $pickingFromTile, arrowEdge: .bottom) { guardAppPicker(core.guardSettings) { pickingFromTile = false } }
             Button { startAdding(nil) } label: {
                 presetTile(icon: AnyView(symbolTile("plus")), title: L("自定义"), detail: L("自定义应用与域名"))
             }.buttonStyle(.plain)
@@ -390,22 +392,24 @@ struct EgressGuardView: View {
         .contentShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
     }
 
+    /// “添加守护”: a list on the sheet surface rather than a system menu. A system menu is
+    /// rebuilt whenever this page redraws (every second, with live data), which closed or shook
+    /// its “更多服务” submenu, and it is always frosted; this list redraws only when it changes.
     private func addMenu(_ settings: EgressGuardSettings) -> some View {
-        Menu {
-            let open = EgressGuardPreset.all.filter { p in !settings.entries.contains { $0.name == p.id } }
-            ForEach(open.filter(\.isCommon)) { preset in Button(L(preset.title)) { startAdding(preset) } }
-            let more = open.filter { !$0.isCommon }
-            if !more.isEmpty {
-                Menu("更多服务") { ForEach(more) { preset in Button(L(preset.title)) { startAdding(preset) } } }
+        let open = EgressGuardPreset.all.filter { p in !settings.entries.contains { $0.name == p.id } }
+        return Button { addingFromList = true } label: { Label("添加守护", systemImage: "plus") }
+            .buttonStyle(PrimaryCapsuleStyle(chevron: true)).fixedSize()
+            .disabled(!core.canChangeProfile)
+            .solidPopover(isPresented: $addingFromList, arrowEdge: .bottom) {
+                AddGuardList(common: open.filter(\.isCommon), more: open.filter { !$0.isCommon }, showsMore: $showingMoreInList,
+                             choose: { preset in addingFromList = false; startAdding(preset) },
+                             pickApp: { addingFromList = false; DispatchQueue.main.async { pickingFromMenu = true } },
+                             custom: { addingFromList = false; startAdding(nil) })
+                    .equatable()
             }
-            Divider()
-            // The picker stays open while you look; a submenu of apps does not.
-            Button("选择应用…") { DispatchQueue.main.async { pickingFromMenu = true } }
-            Divider()
-            Button("自定义…") { startAdding(nil) }
-        } label: { Label("添加守护", systemImage: "plus") }
-            .glassMenu(prominent: true).disabled(!core.canChangeProfile)
-            .popover(isPresented: $pickingFromMenu, arrowEdge: .bottom) { guardAppPicker(settings) { pickingFromMenu = false } }
+            .background {
+                Color.clear.solidPopover(isPresented: $pickingFromMenu, arrowEdge: .bottom) { guardAppPicker(settings) { pickingFromMenu = false } }
+            }
     }
 
     /// Picks one app to start a guard from; apps already guarded are shown as taken.
@@ -554,6 +558,79 @@ struct EgressGuardView: View {
     }
 }
 
+/// The services a new guard can start from, then picking an app or a custom guard. Equatable
+/// on the services shown, so the page's live updates leave it alone while it is open.
+private struct AddGuardList: View, Equatable {
+    let common: [EgressGuardPreset]
+    let more: [EgressGuardPreset]
+    @Binding var showsMore: Bool
+    let choose: (EgressGuardPreset) -> Void
+    let pickApp: () -> Void
+    let custom: () -> Void
+
+    static func == (a: Self, b: Self) -> Bool { a.common.map(\.id) == b.common.map(\.id) && a.more.map(\.id) == b.more.map(\.id) && a.showsMore == b.showsMore }
+
+    private static let rowHeight: CGFloat = 32
+
+    var body: some View {
+        let rows = common.count + (more.isEmpty ? 0 : 1 + (showsMore ? more.count : 0)) + 2
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(common) { preset in
+                    ListRow(title: L(preset.title)) { GuardIcon(entry: preset.entry(policy: "", expect: []), size: 20) } action: { choose(preset) }
+                }
+                if !more.isEmpty {
+                    Divider().padding(.vertical, 4)
+                    ListRow(title: L("更多服务"), trailing: showsMore ? "chevron.up" : "chevron.down", secondary: true) {
+                        Image(systemName: "square.grid.2x2").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink2).frame(width: 20, height: 20)
+                    } action: { withAnimation(DS.spring) { showsMore.toggle() } }
+                    if showsMore {
+                        ForEach(more) { preset in
+                            ListRow(title: L(preset.title)) { GuardIcon(entry: preset.entry(policy: "", expect: []), size: 20) } action: { choose(preset) }
+                        }
+                    }
+                }
+                Divider().padding(.vertical, 4)
+                ListRow(title: L("选择应用…")) {
+                    Image(systemName: "app.badge").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink2).frame(width: 20, height: 20)
+                } action: { pickApp() }
+                ListRow(title: L("自定义…")) {
+                    Image(systemName: "plus").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink2).frame(width: 20, height: 20)
+                } action: { custom() }
+            }
+            .padding(6)
+        }
+        .nestedScroll()
+        .frame(width: 240, height: min(CGFloat(rows) * Self.rowHeight + 34, 470))
+    }
+
+    /// One choice: icon, title, an optional trailing symbol; lifted under the pointer.
+    private struct ListRow<Icon: View>: View {
+        let title: String
+        var trailing: String? = nil
+        var secondary = false
+        @ViewBuilder let icon: Icon
+        let action: () -> Void
+        @State private var hovering = false
+        var body: some View {
+            Button(action: action) {
+                HStack(spacing: 10) {
+                    icon
+                    Text(title).font(DS.label).foregroundStyle(secondary ? DS.ink2 : DS.ink).lineLimit(1)
+                    Spacer(minLength: 6)
+                    if let trailing { Image(systemName: trailing).font(.system(size: 9, weight: .bold)).foregroundStyle(DS.ink3) }
+                }
+                .padding(.horizontal, 8)
+                .frame(height: AddGuardList.rowHeight)
+                .rowHighlight(selected: false, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+            .onHover { hovering = $0 }
+        }
+    }
+}
+
 /// A guard's icon: its app's, else a quiet globe.
 struct GuardIcon: View {
     let entry: EgressGuardSettings.Entry
@@ -598,7 +675,7 @@ struct BlockFeed: View {
                     ForEach(Array(rows.enumerated()), id: \.element.block.id) { index, row in
                         Button { open = row.block.id } label: { line(row.block, count: row.count).contentShape(Rectangle()) }
                             .buttonStyle(.plain)
-                            .popover(isPresented: Binding(get: { open == row.block.id }, set: { if !$0 { open = nil } }), arrowEdge: .trailing) {
+                            .solidPopover(isPresented: Binding(get: { open == row.block.id }, set: { if !$0 { open = nil } }), arrowEdge: .trailing) {
                                 BlockDetail(block: row.block, count: row.count)
                             }
                         if index < rows.count - 1 { Divider().opacity(0.4) }
@@ -875,7 +952,7 @@ struct EgressGuardEditor: View {
                     Button { findingExits = true } label: { Label("检测出口 IP…", systemImage: "network") }
                         .glassButton().disabled(core.state != .running)
                         .appHelp(core.state == .running ? L("实测所选节点的出口 IP") : L("需在 Sluice 运行时检测"))
-                        .popover(isPresented: $findingExits, arrowEdge: .bottom) {
+                        .solidPopover(isPresented: $findingExits, arrowEdge: .bottom) {
                             let catalog = core.nodeCatalog
                             ExitFinder(catalog: catalog, ownNodes: entry.route ? catalog.expand(currentExit == .custom ? customNodes : entry.nodes) : [],
                                        domain: entry.domains.first, allowed: entry.expect,
@@ -1029,7 +1106,7 @@ struct EgressGuardEditor: View {
                 Spacer()
                 Button { pickingNodes = true } label: { Label("添加节点", systemImage: "plus") }
                     .tintedButton()
-                    .popover(isPresented: $pickingNodes, arrowEdge: .bottom) {
+                    .solidPopover(isPresented: $pickingNodes, arrowEdge: .bottom) {
                         RouteNodePicker(catalog: catalog, taken: Set(customNodes)) { names in
                             pickingNodes = false
                             withAnimation(DS.spring) { for name in names where !customNodes.contains(name) { customNodes.append(name) } }
@@ -1229,7 +1306,7 @@ struct EgressGuardEditor: View {
                 }
                 HStack(spacing: 8) {
                     Button { pickingApps = true } label: { Label("添加应用…", systemImage: "plus") }.glassButton()
-                        .popover(isPresented: $pickingApps, arrowEdge: .bottom) {
+                        .solidPopover(isPresented: $pickingApps, arrowEdge: .bottom) {
                             AppPicker(title: "添加要守护的应用", multiple: true, taken: Set(entry.apps)) { apps in
                                 pickingApps = false
                                 withAnimation(DS.spring) { for app in apps where !entry.apps.contains(app.bundleID) { entry.apps.append(app.bundleID) } }

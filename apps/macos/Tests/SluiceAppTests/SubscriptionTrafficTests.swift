@@ -106,6 +106,34 @@ final class SubscriptionTrafficTests: XCTestCase {
 }
 
 final class SubscriptionTrafficOrderTests: XCTestCase {
+    func testProfileSwitchShowsOnlyActiveSubscriptionsAndKeepsPersistedHistory() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let yesterday = now.addingTimeInterval(-86400)
+        var ledger = SubscriptionTrafficLedger()
+        ledger.days = [SubscriptionTrafficLedger.day(now): ["A": 50, "B": 10],
+                       SubscriptionTrafficLedger.day(yesterday): ["A": 100, "Old": 99]]
+        let firstProfile = [SubscriptionStatus(group: "A", url: "https://a.test/sub")]
+        let secondProfile = ["Empty", "B", "Another"].map { SubscriptionStatus(group: $0, url: "https://b.test/sub") }
+        XCTAssertEqual(ledger.sources(for: firstProfile, now: now), ["A"])
+        // Historical sources must not leave empty rings in the new profile.
+        // Active sources with no traffic still appear, after the busiest source.
+        XCTAssertEqual(ledger.sources(for: secondProfile, now: now), ["B", "Another", "Empty"])
+        XCTAssertTrue(ledger.sources(for: [], now: now).isEmpty)
+
+        ledger = try JSONDecoder().decode(SubscriptionTrafficLedger.self, from: JSONEncoder().encode(ledger))
+        XCTAssertEqual(ledger.sources(for: firstProfile, now: now), ["A"])
+        XCTAssertEqual(ledger.recent("A", count: 2, now: now), [100, 50])
+    }
+
+    func testRenameAliasesDoNotReplaceActiveProfileSubscriptionNames() {
+        var ledger = SubscriptionTrafficLedger()
+        ledger.days[SubscriptionTrafficLedger.day()] = ["A": 42]
+        ledger.rename("A", to: "Work")
+        XCTAssertEqual(ledger.sources(for: [SubscriptionStatus(group: "Work", url: "")]), ["Work"])
+        // A different profile can still have a subscription named A.
+        XCTAssertEqual(ledger.sources(for: [SubscriptionStatus(group: "A", url: "")]), ["A"])
+    }
+
     func testSourcesAreBusiestTodayFirstThenByName() {
         var ledger = SubscriptionTrafficLedger()
         let today = SubscriptionTrafficLedger.day()

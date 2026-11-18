@@ -421,6 +421,8 @@ struct GuardStatus: Decodable, Equatable {
         var processPath: String? = nil
         var pid: Int? = nil
         var network: String? = nil
+        /// Refused only because the node's exit had not been checked yet (`Router::guard_reason`).
+        var waitedForCheck: Bool { reason.hasSuffix("is not checked yet") }
         /// The refused request's id in the recent requests, once the core logged it.
         var requestID: Int? = nil
         var id: String { "\(timeMs)|\(target)|\(node ?? "")|\(process ?? "")" }
@@ -1332,8 +1334,12 @@ struct DashboardFocus: Equatable {
     static func badge(_ status: GuardStatus.Guard?, running: Bool, checking: Bool = false, error: String? = nil, now: Date = Date()) -> (String, Color) {
         let nodes = status?.nodes ?? []
         let nowMs = Int64(now.timeIntervalSince1970 * 1000)
-        let latest: Int64? = status?.recent.first?.timeMs
-        let refusing: Bool = latest.map { nowMs - $0 < 60_000 } ?? false
+        let latest = status?.recent.first
+        // A request refused only because the first exit check was still running (just after a
+        // launch, or a new network) is not a block once the exit is verified: it is not
+        // "正在拦截". The refusal stays in the recent list, where it happened.
+        let waitedForCheck = latest?.waitedForCheck == true && nodes.contains(where: \.allowed)
+        let refusing: Bool = !waitedForCheck && (latest.map { nowMs - $0.timeMs < 60_000 } ?? false)
         return !running ? ("未运行", DS.ink3)
             : error != nil ? ("状态读取失败", DS.warn)
             : checking || nodes.contains(where: \.checking) ? ("正在检测", DS.ink3)
