@@ -144,12 +144,13 @@ through the loopback control API, so the config needs `api-listen`.
   app visibility and appearance. The switches use the same installed helper and remain
   clickable while a previous switch is completing. First helper installation or approval
   requires a one-time macOS authorization.
-- **Requests**: recent routing decisions and live connections, with filtering.
+  Toolbar mode switches and desktop-card toggles share the standard secondary glass button style used by Save current account and Refresh status, without an additional shared background; their on state changes the label, icon and dot only.
+- **Requests**: recent routing decisions and live connections, with filtering. Recent requests retain stable IDs and ordering across partial or delayed refreshes; up to 2000 records remain available across core restarts.
 - **Policy**: routing mode, `select` groups, latency and health checks.
 - **Subscriptions** and **Nodes**: add sources, share links or proxy lines; see usage and
   expiry.
 - **Rules**: the ordered rule list, top to bottom, first match wins.
-- **Logs** and **DNS Cache**: core output and cached resolutions.
+- **Logs** and **DNS Cache**: core output and cached resolutions. Long log messages scroll horizontally, retaining the horizontal position while following new lines.
 - **Profile**: edit the file. Changes are validated with `sluice check` before saving, then
   applied by hot reload.
 - **Extensions › ChatGPT Accounts**: install, disable, update or remove the separate ChatGPT desktop account extension.

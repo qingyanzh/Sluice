@@ -76,6 +76,13 @@ final class RulesLogsPageTests: XCTestCase {
         }
         let tableView = try XCTUnwrap(table(in: controller.view))
         let coordinator = try XCTUnwrap(tableView.dataSource as? NativeLogTable.Coordinator)
+        let scroll = try XCTUnwrap(tableView.enclosingScrollView)
+        XCTAssertTrue(scroll.hasHorizontalScroller)
+        XCTAssertGreaterThan(tableView.bounds.width, scroll.contentSize.width + 400,
+                             "Long messages must create scrollable content beyond the viewport")
+        scroll.contentView.scroll(to: NSPoint(x: 400, y: scroll.documentVisibleRect.minY))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        XCTAssertEqual(scroll.documentVisibleRect.minX, 400, accuracy: 1)
         XCTAssertEqual(tableView.numberOfRows, 2000)
         XCTAssertGreaterThan(tableView.bounds.width, 900, "The native table must expand with its window")
         XCTAssertNotNil(tableView.headerView, "Column dividers must be visible for dragging")
@@ -90,6 +97,8 @@ final class RulesLogsPageTests: XCTestCase {
         XCTAssertEqual(timeColumn.width, 140, accuracy: 1, "Log refresh must preserve a user's column width")
         XCTAssertEqual(tableView.selectedRowIndexes, IndexSet(integer: 1998), "Selection follows ID after trimming old logs")
         coordinator.update(lines: next, follow: true)
+        XCTAssertEqual(scroll.documentVisibleRect.minX, 400, accuracy: 1,
+                       "Following new logs must preserve horizontal browsing")
         tableView.selectRowIndexes(IndexSet(integer: 1999), byExtendingSelection: false)
         XCTAssertTrue(coordinator.selectedText(clicked: false).contains("latest\ncomplete message"))
         let level = try XCTUnwrap(coordinator.tableView(tableView, viewFor: tableView.tableColumns[1], row: 1999) as? NSTableCellView)
@@ -99,6 +108,19 @@ final class RulesLogsPageTests: XCTestCase {
         XCTAssertTrue(levelFont.fontDescriptor.symbolicTraits.contains(.bold) || (levelFont.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any])?[.weight] as? CGFloat ?? 0 > 0.2,
                       "Warnings are marked even in the unfiltered table")
         XCTAssertEqual(message.textField?.textColor, NSColor.labelColor, "Long message text stays neutral")
+        let longLine = LogLine(id: 2001, time: "12:00:02", level: "INFO", message: String(repeating: "长日志 example ", count: 100))
+        coordinator.update(lines: Array(next.dropFirst()) + [longLine], follow: true)
+        let messageColumn = try XCTUnwrap(tableView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("message")))
+        let longCell = try XCTUnwrap(coordinator.tableView(tableView, viewFor: messageColumn, row: 1999) as? NSTableCellView)
+        let textWidth = try XCTUnwrap(longCell.textField?.attributedStringValue.size().width)
+        XCTAssertGreaterThan(textWidth, 4000, "Messages may exceed the former column width limit")
+        XCTAssertGreaterThanOrEqual(messageColumn.width, textWidth + LogHeaderCell.inset + 4)
+        XCTAssertEqual(scroll.documentVisibleRect.minX, 400, accuracy: 1,
+                       "New longer logs must not reset horizontal browsing while following")
+        panel.setContentSize(NSSize(width: 720, height: 600))
+        controller.view.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThanOrEqual(messageColumn.width, textWidth + LogHeaderCell.inset + 4,
+                                    "Resizing the window must not squeeze away the scrollable message")
         coordinator.update(lines: [], follow: true)
         XCTAssertEqual(tableView.numberOfRows, 0)
     }

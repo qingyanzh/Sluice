@@ -195,6 +195,12 @@ controls may fade, while enabled supporting text should remain legible.
   colour step small.
   The window toolbar draws no band of its own; the page colour runs up behind the title. Text is a soft
   ink, never pure black or white. Glass belongs on interactive controls.
+  System Proxy and Enhanced Mode each use a single `TogglePill` control surface directly on
+  the toolbar, without a shared glass tray or extra padded background. Put the pill's glass
+  behind its content so the words, symbol and state dot stay crisp. `TogglePill` uses
+  `SecondaryCapsuleStyle(compact: true)`, the same button style as Save current account and
+  Refresh status, and the desktop-card toggle uses it too. Fill, edge and hover treatment
+  are shared; an enabled mode changes only its label, symbol and dot to the accent colour.
 - Filled primary controls use `DS.accentGradient`, three close steps from a lighter sapphire
   into a deep indigo (hue 256 → 274), with a bright top edge and an accent glow that
   strengthens on hover; white text holds 4.5:1 across it. Buttons and Liquid Glass controls

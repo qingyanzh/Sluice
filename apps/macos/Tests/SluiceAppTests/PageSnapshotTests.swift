@@ -86,6 +86,11 @@ final class PageSnapshotTests: XCTestCase {
                     TogglePill(title: "系统代理", icon: "globe", on: true, warning: true) {}
                 }
                 HStack(spacing: 10) {
+                    TogglePill(title: "桌面卡片", icon: "rectangle.on.rectangle", on: true) {}
+                    Button("保存当前账户") {}.glassButton()
+                    Button("刷新状态") {}.glassButton()
+                }
+                HStack(spacing: 10) {
                     StatusBadge(text: "已开启", tone: DS.accent); StatusBadge(text: "出口已验证", tone: DS.ok)
                     StatusBadge(text: "终身授权", tone: DS.violet); StatusBadge(text: "127.0.0.1:6170")
                     StatusBadge(text: "需要更新", tone: DS.warn); StatusBadge(text: "1 处泄漏", tone: DS.fail)
