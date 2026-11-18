@@ -212,10 +212,13 @@ struct OptionChip: View {
         let chosen = group.selected == option.name
         return HStack(spacing: 6) {
             if chosen { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.accent) }
-            Text(NodeNames.compact(option.name, among: group.options.map(\.name))).font((chosen ? DS.labelStrong : DS.label))
-                .foregroundStyle(chosen ? DS.ink : DS.ink2)
-                .lineLimit(2).truncationMode(.tail).multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .horizontal) {
+                Text(subscriptionShortLabel(option.name)).lineLimit(1).fixedSize()
+                Text(NodeNames.compact(option.name, among: group.options.map(\.name)))
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            .font(chosen ? DS.labelStrong : DS.label)
+            .foregroundStyle(chosen ? DS.ink : DS.ink2)
             Spacer(minLength: 6)
             LatencyBadge(latency: option.latencyMs, testing: interactive && (core.testingGroups.contains(group.group) || core.testingNodes.contains(option.name)), compact: true)
                 .fixedSize()
