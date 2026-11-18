@@ -64,6 +64,7 @@ final class MenuBarBridge {
             connected = true
             lastLabel = nil
             owner?.helperConnectionChanged()
+            owner?.prefetchSoon()
             return nil
         case .menuWillOpen:
             guard let document = owner?.helperMenuWillOpen() else { return nil }
@@ -89,9 +90,19 @@ final class MenuBarBridge {
         send(.update(document))
     }
 
+    func sendPrefetch(_ document: MenuDocument) {
+        guard connected else { return }
+        send(.prefetch(document))
+    }
+
+    /// Sending waits on the helper; off the main thread, a helper that hangs never stalls the
+    /// app. One queue keeps messages in order.
+    private let outbox = DispatchQueue(label: "dev.sluice.menubar.outbox", qos: .userInitiated)
+
     private func send(_ message: AppToHelper) {
         guard let data = try? JSONEncoder().encode(message) else { return }
-        MenuBridgePort.send(data, to: MenuBridgeNames.helper(appPID: pid))
+        let name = MenuBridgeNames.helper(appPID: pid)
+        outbox.async { MenuBridgePort.send(data, to: name, timeout: 0.3) }
     }
 }
 

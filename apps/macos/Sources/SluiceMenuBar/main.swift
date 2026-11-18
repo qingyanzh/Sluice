@@ -13,6 +13,9 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var layout: MenuBarLayout?
     private var imageCache = MenuBarImageCache()
     private var shown: MenuDocument?
+    /// The menu the app built ahead of time (`prefetch`), shown at once on a click.
+    private var prefetched: MenuDocument?
+    private var openMenu: NSMenu?
     /// Rows of the open menu by id, to update their values in place.
     private var items: [Int: NSMenuItem] = [:]
     private var tests: [Int: MenuRowData.LatencyTest] = [:]
@@ -66,9 +69,9 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.label = label
             drawLabel()
         case .update(let document):
-            guard let shown, document.sameShape(as: shown) else { return }
-            self.shown = document
-            for row in Self.flatten(document.rows) { update(row) }
+            show(document)
+        case .prefetch(let document):
+            prefetched = document
         }
     }
 
@@ -99,12 +102,34 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: menu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        openMenu = menu
+        if let prefetched {
+            // Open at once with the menu built ahead of time; the current one follows.
+            build(prefetched, in: menu)
+            let request = (try? JSONEncoder().encode(HelperToApp.menuWillOpen)) ?? Data()
+            let name = MenuBridgeNames.app(pid: appPID)
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let reply = MenuBridgePort.send(request, to: name, waitsForReply: true) ?? nil,
+                      let document = try? JSONDecoder().decode(MenuDocument.self, from: reply) else { return }
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.show(document) } }
+            }
+            return
+        }
         guard let reply = send(.menuWillOpen, waitsForReply: true),
               let document = try? JSONDecoder().decode(MenuDocument.self, from: reply) else {
             menu.removeAllItems()
             menu.addItem(withTitle: MenuKitText.translate("Sluice 没有响应"), action: nil, keyEquivalent: "").isEnabled = false
             return
         }
+        build(document, in: menu)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        openMenu = nil
+        _ = send(.menuDidClose)
+    }
+
+    private func build(_ document: MenuDocument, in menu: NSMenu) {
         shown = document
         items = [:]; tests = [:]
         menu.removeAllItems()
@@ -112,8 +137,15 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for row in document.rows { menu.addItem(makeItem(row)) }
     }
 
-    func menuDidClose(_ menu: NSMenu) {
-        _ = send(.menuDidClose)
+    /// New values for the open menu: in place when its rows are the same, else rebuilt.
+    private func show(_ document: MenuDocument) {
+        guard let menu = openMenu else { return }
+        if let shown, document.sameShape(as: shown) {
+            self.shown = document
+            for row in Self.flatten(document.rows) { update(row) }
+        } else {
+            build(document, in: menu)
+        }
     }
 
     private func makeItem(_ row: MenuRowData) -> NSMenuItem {
