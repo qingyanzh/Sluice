@@ -33,6 +33,7 @@ final class CodexExtensionManager: ObservableObject {
     private let defaultRoot: URL
     private let defaults: UserDefaults
     private let desktop: any CodexDesktopSession
+    private let launchVerifier: @Sendable (URL, AccountExtensionKind) throws -> VerifiedLaunch
     private var worker: CodexWorkerSession?
     private var downloadSession: URLSession?
     private var cancelRequested = false
@@ -41,14 +42,23 @@ final class CodexExtensionManager: ObservableObject {
     private var compatibleClaudeDigest: String?
     private var enabledKey: String { kind.enabledKey }
 
-    struct Receipt: Codable {
+    struct Receipt: Codable, Sendable {
         var version: String
         var sha256: String
         var size: Int
     }
+    struct VerifiedLaunch: Sendable {
+        let binary: URL
+        let receipt: Receipt
+    }
+
     init(root: URL? = nil, defaults: UserDefaults = .standard,
-         desktop: (any CodexDesktopSession)? = nil, kind: AccountExtensionKind = .codex) {
+         desktop: (any CodexDesktopSession)? = nil, kind: AccountExtensionKind = .codex,
+         launchVerifier: @escaping @Sendable (URL, AccountExtensionKind) throws -> VerifiedLaunch = {
+             try CodexExtensionManager.verifyLaunch(in: $0, kind: $1)
+         }) {
         self.kind = kind
+        self.launchVerifier = launchVerifier
         let root = root ?? kind.defaultDirectory
         defaultRoot = root; self.defaults = defaults; self.desktop = desktop ?? LocalCodexDesktopSession()
         if let saved = defaults.string(forKey: kind.locationKey), saved.hasPrefix("/"),
@@ -64,21 +74,25 @@ final class CodexExtensionManager: ObservableObject {
 
     var usesDefaultDirectory: Bool { root.resolvingSymlinksInPath().path == defaultRoot.resolvingSymlinksInPath().path }
     var canCancel: Bool { switchPhase != .activating && switchPhase != .opening }
-    private var receiptURL: URL { receiptURL(in: root) }
     private func receiptURL(in directory: URL) -> URL { directory.appendingPathComponent("installed.json") }
-    private func receipt() throws -> Receipt {
-        try rejectSymlinks(receiptURL)
-        let receipt = try JSONDecoder().decode(Receipt.self, from: Data(contentsOf: receiptURL))
+    private func receipt() throws -> Receipt { try Self.receipt(in: root) }
+    nonisolated private static func receipt(in directory: URL) throws -> Receipt {
+        let url = directory.appendingPathComponent("installed.json")
+        try rejectSymlinks(url)
+        let receipt = try JSONDecoder().decode(Receipt.self, from: Data(contentsOf: url))
         guard Self.validDigest(receipt.sha256) else { throw CodexFailure("安装记录损坏，请重新安装") }
         return receipt
     }
     private func executable(_ receipt: Receipt, in directory: URL? = nil) -> URL {
-        (directory ?? root).appendingPathComponent(receipt.sha256).appendingPathComponent(kind.executableName)
+        Self.executable(receipt, in: directory ?? root, kind: kind)
     }
-    static func validDigest(_ value: String) -> Bool {
+    nonisolated private static func executable(_ receipt: Receipt, in directory: URL, kind: AccountExtensionKind) -> URL {
+        directory.appendingPathComponent(receipt.sha256).appendingPathComponent(kind.executableName)
+    }
+    nonisolated static func validDigest(_ value: String) -> Bool {
         value.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
-    static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+    nonisolated static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
     static func trustedURL(_ url: URL) -> Bool {
         AccountExtensionKind.codex.trusts(url)
     }
@@ -308,7 +322,9 @@ final class CodexExtensionManager: ObservableObject {
         }
     }
 
-    private func rejectSymlinks(_ url: URL) throws {
+    private func rejectSymlinks(_ url: URL) throws { try Self.rejectSymlinks(url) }
+
+    nonisolated private static func rejectSymlinks(_ url: URL) throws {
         var path = url
         while path.path != "/" {
             if let values = try? path.resourceValues(forKeys: [.isSymbolicLinkKey]), values.isSymbolicLink == true {
@@ -324,7 +340,18 @@ final class CodexExtensionManager: ObservableObject {
     }
 
     private func verify(_ receipt: Receipt, in directory: URL? = nil) throws {
-        let binary = executable(receipt, in: directory)
+        try Self.verify(receipt, in: directory ?? root, kind: kind)
+    }
+
+    /// Receipt I/O, hashing and Security.framework validation run together on a worker.
+    nonisolated static func verifyLaunch(in directory: URL, kind: AccountExtensionKind) throws -> VerifiedLaunch {
+        let receipt = try receipt(in: directory)
+        try verify(receipt, in: directory, kind: kind)
+        return VerifiedLaunch(binary: executable(receipt, in: directory, kind: kind), receipt: receipt)
+    }
+
+    nonisolated private static func verify(_ receipt: Receipt, in directory: URL, kind: AccountExtensionKind) throws {
+        let binary = executable(receipt, in: directory, kind: kind)
         try rejectSymlinks(binary)
         let attrs = try FileManager.default.attributesOfItem(atPath: binary.path)
         guard (attrs[.size] as? NSNumber)?.intValue == receipt.size,
@@ -540,12 +567,13 @@ final class CodexExtensionManager: ObservableObject {
 
     private func executeReply(_ request: CodexExtensionRequest,
                               onProgress: (@MainActor @Sendable (CodexSnapshot) -> Void)? = nil) async throws -> CodexExtensionReply {
-        let receipt = try receipt(); try verify(receipt)
-        let binary = executable(receipt), session = CodexWorkerSession()
+        let directory = root, kind = kind, verify = launchVerifier
+        let session = CodexWorkerSession()
         worker = session
         return try await withTaskCancellationHandler {
             try await Task.detached {
-                try await session.run(binary: binary, request: request, open: { url in
+                let launch = try verify(directory, kind)
+                return try await session.run(binary: launch.binary, request: request, open: { url in
                     await MainActor.run { _ = NSWorkspace.shared.open(url) }
                 }, onProgress: onProgress)
             }.value
@@ -573,11 +601,9 @@ final class CodexExtensionManager: ObservableObject {
         progressMessage = "处理中…"
         defer { busy = false; isRefreshing = false; worker = nil }
         do {
-            let record = try receipt()
-            try verify(record)
+            let directory = root, kind = kind, verify = launchVerifier
             let session = CodexWorkerSession()
             worker = session
-            let binary = executable(record)
             let center = NSWorkspace.shared.notificationCenter
             let terminationObserver = desktopPID.map { pid in
                 center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: nil) { notification in
@@ -588,6 +614,10 @@ final class CodexExtensionManager: ObservableObject {
             }
             defer { if let terminationObserver { center.removeObserver(terminationObserver) } }
             return try await withTaskCancellationHandler {
+                let launch = try await Task.detached { try verify(directory, kind) }.value
+                try Task.checkCancellation()
+                guard !cancelRequested else { throw CancellationError() }
+                let binary = launch.binary, record = launch.receipt
                 if request.action != .status && compatibleClaudeDigest != record.sha256 {
                     let hello = try await Task.detached { try await session.runClaude(binary: binary, request: .init(.status)) }.value
                     guard hello.supportsDesktopAccounts else {

@@ -122,6 +122,98 @@ final class TokenUsageTests: XCTestCase {
         XCTAssertEqual(totals(events).0, 0); XCTAssertEqual(totals(events).1, 0)
     }
 
+    func testScannerPrunesEventsButKeepsCodexBaselineAndEvictsMovedDeletedAndAgedPaths() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let session = root.appendingPathComponent("session.jsonl")
+        let now = Date()
+        let stamp = { ISO8601DateFormatter().string(from: $0) }
+        func append(_ object: [String: Any]) throws {
+            let handle = try FileHandle(forWritingTo: session)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: line(object) + Data([10]))
+        }
+        try (line(codexTotal(stamp(now - 120), input: 100, cached: 0, output: 0)) + Data([10])
+             + line(codexTotal(stamp(now - 20), input: 150, cached: 0, output: 0)) + Data([10])).write(to: session)
+        let scanner = TokenLogScanner(roots: [.init(tool: .codex, directory: root)], horizon: 60,
+                                      ledgerURL: root.appendingPathComponent("ledger.json"))
+        let initial = await scanner.scan(now: now)
+        XCTAssertEqual(initial[.codex]?.map(\.counts.total), [50], "old totals still establish the initial baseline")
+        let initialCache = await scanner.cacheUsage()
+        XCTAssertEqual(initialCache.events, 1, "old events must never enter the cache")
+        // The first event leaves the horizon while the file remains active. Its total must
+        // still be the baseline for the next appended event, even though it leaves RAM.
+        let later = now + 100
+        try append(codexTotal(stamp(later), input: 200, cached: 0, output: 0))
+        try FileManager.default.setAttributes([.modificationDate: later], ofItemAtPath: session.path)
+        var events = await scanner.scan(now: later)
+        XCTAssertEqual(events[.codex]?.map(\.counts.total), [50])
+        var cache = await scanner.cacheUsage()
+        XCTAssertEqual(cache.events, 1)
+        let moved = root.appendingPathComponent("archive/session.jsonl")
+        try FileManager.default.createDirectory(at: moved.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: session, to: moved)
+        events = await scanner.scan(now: later)
+        XCTAssertEqual(events[.codex]?.map(\.counts.total), [50])
+        cache = await scanner.cacheUsage()
+        XCTAssertEqual(cache.files, 1, "the old path must be evicted after ledger reconciliation")
+        try FileManager.default.removeItem(at: moved)
+        events = await scanner.scan(now: later)
+        XCTAssertEqual(events[.codex]?.reduce(0) { $0 + $1.counts.total }, 50, "usage survives eviction in the ledger")
+        cache = await scanner.cacheUsage()
+        XCTAssertEqual(cache.files, 0)
+        try Data().write(to: session)
+        _ = await scanner.scan(now: now)
+        cache = await scanner.cacheUsage()
+        XCTAssertEqual(cache.files, 1)
+        _ = await scanner.scan(now: now + 1000)
+        cache = await scanner.cacheUsage()
+        XCTAssertEqual(cache.files, 0, "aged-out logs must also leave the cache")
+    }
+
+    func testChunkedReadsPreserveSplitLinesAndBoundUnterminatedLines() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let session = root.appendingPathComponent("session.jsonl")
+        let now = Date()
+        let at = ISO8601DateFormatter().string(from: now)
+        let usage = line(codexTotal(at, input: 100, cached: 0, output: 0))
+        // Force the usage line across a read boundary, then split the next one across scans.
+        var data = Data(repeating: 32, count: TokenLogScanner.readChunkSize - 20)
+        data.append(10)
+        data.append(usage); data.append(10)
+        let appended = line(codexTotal(at, input: 180, cached: 0, output: 0))
+        data.append(appended.prefix(appended.count / 2))
+        try data.write(to: session)
+        let scanner = TokenLogScanner(roots: [.init(tool: .codex, directory: root)])
+        var events = await scanner.scan(now: now)
+        XCTAssertEqual(events[.codex]?.map(\.counts.total), [100])
+        func append(_ data: Data) throws {
+            let handle = try FileHandle(forWritingTo: session)
+            defer { try? handle.close() }
+            try handle.seekToEnd(); try handle.write(contentsOf: data)
+        }
+        try append(Data(appended.suffix(from: appended.count / 2)) + Data([10]))
+        events = await scanner.scan(now: now)
+        XCTAssertEqual(events[.codex]?.map(\.counts.total), [100, 80])
+        // No newline for more than the line budget: discard it without keeping or rereading it.
+        try append(Data(repeating: 120, count: TokenLogScanner.maxLineSize + TokenLogScanner.readChunkSize))
+        _ = await scanner.scan(now: now)
+        var cache = await scanner.cacheUsage()
+        XCTAssertEqual(cache.bufferedBytes, 0)
+        try append(usage + Data([10]) + line(codexTotal(at, input: 200, cached: 0, output: 0)) + Data([10]))
+        events = await scanner.scan(now: now)
+        XCTAssertEqual(events[.codex]?.map(\.counts.total), [100, 80, 20], "skip through the oversized line's newline and resume")
+        cache = await scanner.cacheUsage()
+        XCTAssertEqual(cache.bufferedBytes, 0)
+        try (line(codexTotal(at, input: 12, cached: 0, output: 0)) + Data([10])).write(to: session)
+        events = await scanner.scan(now: now)
+        XCTAssertEqual(events[.codex]?.map(\.counts.total), [12], "truncation resets the offset and cumulative baseline")
+    }
+
     func testReportGroupsByDayWeekMonthSourceModelAndAccount() {
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!
         let now = ISO8601DateFormatter().date(from: "2026-11-16T12:00:00Z")!

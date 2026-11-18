@@ -50,12 +50,14 @@ pub struct RotatingLog {
     keep: usize,
     file: Option<File>,
     size: u64,
+    /// When the open file was last checked for having been deleted.
+    checked: std::time::Instant,
 }
 
 impl RotatingLog {
     pub fn open(dir: &Path, max_bytes: u64, keep: usize) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
-        let mut log = RotatingLog { dir: dir.to_path_buf(), max_bytes, keep, file: None, size: 0 };
+        let mut log = RotatingLog { dir: dir.to_path_buf(), max_bytes, keep, file: None, size: 0, checked: std::time::Instant::now() };
         log.reopen()?;
         Ok(log)
     }
@@ -86,7 +88,23 @@ impl RotatingLog {
         self.reopen()
     }
 
+    /// A cleanup tool may delete the log (or its folder) while Sluice runs: every write would
+    /// then go to a file no one can read. At most every few seconds, a deleted file (no links
+    /// left) is replaced with a new one in a recreated folder.
+    fn reopen_if_deleted(&mut self) -> io::Result<()> {
+        if self.checked.elapsed() < std::time::Duration::from_secs(5) { return Ok(()); }
+        self.checked = std::time::Instant::now();
+        use std::os::unix::fs::MetadataExt;
+        let deleted = self.file.as_ref().is_none_or(|f| f.metadata().map_or(true, |m| m.nlink() == 0));
+        if deleted {
+            fs::create_dir_all(&self.dir)?;
+            self.reopen()?;
+        }
+        Ok(())
+    }
+
     fn write_file(&mut self, buf: &[u8]) -> io::Result<()> {
+        self.reopen_if_deleted()?;
         if self.size > 0 && self.size + buf.len() as u64 > self.max_bytes {
             self.rotate()?;
         }
@@ -807,6 +825,19 @@ mod tests {
             assert!(fs::metadata(dir.join(n)).unwrap().len() <= 100);
         }
         assert!(fs::read_to_string(dir.join("sluice.log")).unwrap().contains("line 049"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_deleted_log_and_folder_come_back() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-gone-{}", std::process::id())));
+        let _ = fs::remove_dir_all(&dir);
+        let mut log = RotatingLog::open(&dir, 1 << 20, 2).unwrap();
+        log.write_file(b"before\n").unwrap();
+        fs::remove_dir_all(&dir).unwrap();   // a cleanup tool
+        log.checked -= std::time::Duration::from_secs(10);
+        log.write_file(b"after\n").unwrap();
+        assert_eq!(fs::read_to_string(dir.join("sluice.log")).unwrap(), "after\n");
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -22,6 +22,23 @@ fn check_startup() -> Result<()> {
 /// Survives a crash so the next start can put the user's DNS settings back.
 const DNS_BACKUP: &str = "/var/tmp/sluice-dns-backup";
 
+/// Shared with SluiceHelper. Never unlink the lock file: the inode is the lock.
+/// SystemGuard retains it until DNS restoration and teardown have completed.
+fn dns_journal_lock(path: &str) -> Result<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
+        .mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(std::io::Error::last_os_error()).context("DNS journal is owned by a running core or recovery");
+    }
+    Ok(file)
+}
+
+fn owns_dns_journal(path: &str, generation: &str) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|text| text == generation)
+}
+
 fn sh(cmd: &str, args: &[&str]) -> Result<String> {
     // Network tools occasionally hang during service changes. Never let one prevent
     // the remaining routes/DNS services from being restored on shutdown.
@@ -145,10 +162,12 @@ fn set_dns(service: &str, servers: &[String]) -> Result<()> {
 
 /// Restores DNS, retrying briefly; the backup file is kept unless every service was
 /// restored, so the next start can finish the job.
-fn restore_dns(backup: &[(String, Vec<String>)]) {
+fn restore_dns(backup: &[(String, Vec<String>)], generation: &str) {
+    if !owns_dns_journal(DNS_BACKUP, generation) { return; }
     // Restore services together before the shutdown watchdog can terminate us.
     // Each command is bounded to 2 s; one retry stays within the 8 s exit budget.
-    if restore_dns_services(backup, &set_dns, std::time::Duration::from_millis(300)) {
+    if restore_dns_services(backup, &set_dns, std::time::Duration::from_millis(300))
+        && owns_dns_journal(DNS_BACKUP, generation) {
         let _ = std::fs::remove_file(DNS_BACKUP);
     }
 }
@@ -198,6 +217,11 @@ pub fn raise_fd_limit() {
 
 /// Puts DNS back if a previous run died without cleaning up.
 pub fn restore_stale_backup() {
+    let Ok(_lock) = dns_journal_lock(&format!("{DNS_BACKUP}.lock")) else { return };
+    restore_stale_backup_locked();
+}
+
+fn restore_stale_backup_locked() {
     let Ok(text) = std::fs::read_to_string(DNS_BACKUP) else { return };
     let backup: Vec<(String, Vec<String>)> = text
         .lines()
@@ -207,7 +231,7 @@ pub fn restore_stale_backup() {
         })
         .collect();
     warn!("restoring DNS settings left over from a previous run");
-    restore_dns(&backup);
+    restore_dns(&backup, &text);
 }
 
 /// Routes and DNS pointing the system at the TUN, reverted when dropped.
@@ -215,6 +239,8 @@ pub struct SystemGuard {
     routes: Vec<String>,
     tun: String,
     dns_backup: Vec<(String, Vec<String>)>,
+    dns_journal: Option<String>,
+    _dns_lock: std::fs::File,
     /// Interface we added an interface-scoped default route for, to remove on exit.
     scoped_default: Option<String>,
     /// IPv6 counterparts, set when the machine has IPv6 and we capture it too.
@@ -422,12 +448,18 @@ impl SystemGuard {
             routes: Vec::new(),
             tun: tun.to_string(),
             dns_backup: Vec::new(),
+            dns_journal: None,
+            _dns_lock: dns_journal_lock(&format!("{DNS_BACKUP}.lock"))?,
             scoped_default: None,
             routes6: Vec::new(),
             scoped_default6: None,
             excluded_routes4: Vec::new(),
             excluded_routes6: Vec::new(),
         };
+        // The startup recovery may have run before another core finished. Recheck
+        // under our lifetime lock, and never overwrite a failed recovery journal.
+        restore_stale_backup_locked();
+        if std::path::Path::new(DNS_BACKUP).exists() { bail!("DNS recovery is incomplete; backup kept"); }
         check_startup()?;
         let physical = crate::policy::physical_network();
         *PINNED.lock().unwrap() = Some((egress.to_string(), (physical.interface == egress).then_some(physical.router).flatten()));
@@ -493,7 +525,8 @@ impl SystemGuard {
         let services = network_services()?;
         guard.dns_backup = services.iter().map(|s| (s.clone(), get_dns(s))).collect();
         let text: String = guard.dns_backup.iter().map(|(s, d)| format!("{s}\t{}\n", d.join("\t"))).collect();
-        std::fs::write(DNS_BACKUP, text).context("write DNS backup")?;
+        std::fs::write(DNS_BACKUP, &text).context("write DNS backup")?;
+        guard.dns_journal = Some(text);
         for s in &services {
             check_startup()?;
             set_dns(s, &[dns_ip.to_string()])?;
@@ -509,7 +542,7 @@ impl Drop for SystemGuard {
         *PINNED.lock().unwrap() = None;
         // DNS must stop pointing at the fake-IP listener before route cleanup,
         // which may exhaust the shutdown deadline on slow network services.
-        restore_dns(&self.dns_backup);
+        if let Some(generation) = &self.dns_journal { restore_dns(&self.dns_backup, generation); }
         let mut commands: Vec<Vec<String>> = Vec::new();
         for net in &self.routes {
             commands.push(vec!["-n".into(), "delete".into(), "-net".into(), net.clone(), "-interface".into(), self.tun.clone()]);
@@ -543,6 +576,26 @@ impl Drop for SystemGuard {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn dns_journal_lock_excludes_live_owner_and_checks_generation() {
+        let dir = std::env::temp_dir().join(format!("sluice-dns-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("backup");
+        let lock_path = dir.join("backup.lock");
+        let lock_path = lock_path.to_str().unwrap();
+        let owner = dns_journal_lock(lock_path).unwrap();
+        assert!(dns_journal_lock(lock_path).is_err(), "recovery must not enter while a core owns tunnel DNS");
+        std::fs::write(&path, "old generation").unwrap();
+        assert!(owns_dns_journal(path.to_str().unwrap(), "old generation"));
+        std::fs::write(&path, "replacement generation").unwrap();
+        assert!(!owns_dns_journal(path.to_str().unwrap(), "old generation"));
+        drop(owner);
+        assert!(std::path::Path::new(lock_path).exists(), "the lock inode is permanent");
+        let next = dns_journal_lock(lock_path).unwrap();
+        drop(next);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_network_change_restarts_enhanced_mode_only_on_another_interface() {

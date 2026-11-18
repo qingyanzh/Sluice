@@ -51,14 +51,34 @@ private let coreDNSBackup = "/var/tmp/sluice-dns-backup"
 
 /// Restores DNS from the core's backup when the core itself didn't (crash, SIGKILL).
 /// Kept idempotent: a normal core exit already removed the file, so this is a no-op.
-func restoreStaleDNS() {
-    guard let text = try? String(contentsOfFile: coreDNSBackup, encoding: .utf8), !text.isEmpty else { return }
-    var allOK = true
-    for (service, servers) in parseDNSBackup(text) {
-        if !setDNSServers(service: service, servers: servers) { allOK = false }
+@discardableResult
+func restoreStaleDNS() -> Bool { restoreDNSBackup(at: coreDNSBackup, set: setDNSServers) }
+
+/// This lock file is permanent: unlinking it would create two independent locks.
+/// The Rust SystemGuard holds the same lock for the lifetime of tunnel DNS.
+func restoreDNSBackup(at path: String, set: (String, [String]) -> Bool) -> Bool {
+    let fd = open(path + ".lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    guard fd >= 0 else { return false }
+    defer { close(fd) }
+    guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { return false }
+    defer { flock(fd, LOCK_UN) }
+    guard let snapshot = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
+        return !FileManager.default.fileExists(atPath: path)
     }
-    if allOK { try? FileManager.default.removeItem(atPath: coreDNSBackup) }
-    else { log("restoring DNS from the core backup failed; keeping \(coreDNSBackup)") }
+    guard let text = String(data: snapshot, encoding: .utf8) else { return false }
+    let entries = parseDNSBackup(text)
+    guard text.isEmpty || !entries.isEmpty else { return false }
+    var allOK = true
+    for (service, servers) in entries {
+        if !set(service, servers) { allOK = false }
+    }
+    // Never erase a different generation, even if an uncooperative writer replaced it.
+    guard allOK, (try? Data(contentsOf: URL(fileURLWithPath: path))) == snapshot else {
+        log("restoring DNS failed or backup changed; keeping \(path)")
+        return false
+    }
+    do { try FileManager.default.removeItem(atPath: path); return true }
+    catch { return false }
 }
 
 /// The core's backup is `service<TAB>dns1<TAB>dns2…` per line. Empty DNS lists mean
@@ -79,7 +99,100 @@ private func setDNSServers(service: String, servers: [String]) -> Bool {
     p.arguments = args
     p.standardOutput = FileHandle.nullDevice
     p.standardError = FileHandle.nullDevice
-    do { try p.run(); p.waitUntilExit(); return p.terminationStatus == 0 } catch { return false }
+    do {
+        try p.run()
+        let deadline = ContinuousClock.now + .seconds(2)
+        while p.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
+        if p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit(); return false }
+        p.waitUntilExit()
+        return p.terminationStatus == 0
+    } catch { return false }
+}
+
+/// Confined to the pipe's reader. At most two files of `limit` bytes, including
+/// during a single run; reopening checks inode identity so external cleanup heals
+/// on the next write. Opening never follows a planted file or directory symlink.
+final class RotatingCoreLog {
+    let path: String
+    let previousPath: String
+    let limit: Int
+    private var handle: FileHandle?
+    private var size = 0
+
+    init(path: String, limit: Int = 10 * 1024 * 1024) throws {
+        precondition(limit > 0)
+        self.path = path
+        self.previousPath = URL(fileURLWithPath: path).deletingPathExtension().appendingPathExtension("previous.log").path
+        self.limit = limit
+        try ensureDirectory()
+        try rotate()
+        try reopenIfNeeded()
+    }
+
+    deinit { try? handle?.close() }
+
+    private func ensureDirectory() throws {
+        let directory = URL(fileURLWithPath: path).deletingLastPathComponent().path
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o755])
+        var st = stat()
+        guard lstat(directory, &st) == 0, st.st_mode & S_IFMT == S_IFDIR,
+              st.st_uid == geteuid(), st.st_mode & 0o022 == 0 else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+    }
+
+    private func rotate() throws {
+        try? handle?.close(); handle = nil
+        if rename(path, previousPath) != 0, errno != ENOENT { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        // A previous installation may have produced an unbounded log. Keep only
+        // a bounded prefix when adopting it so the budget applies immediately.
+        let fd = open(previousPath, O_WRONLY | O_NOFOLLOW | O_CLOEXEC)
+        if fd >= 0 {
+            defer { close(fd) }
+            var st = stat()
+            guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG,
+                  st.st_uid == geteuid(), st.st_nlink == 1 else { throw CocoaError(.fileWriteNoPermission) }
+            if st.st_size > limit, ftruncate(fd, off_t(limit)) != 0 { throw POSIXError(.EIO) }
+        }
+        size = 0
+    }
+
+    private func reopenIfNeeded() throws {
+        var named = stat(), opened = stat()
+        if let handle, lstat(path, &named) == 0,
+           fstat(handle.fileDescriptor, &opened) == 0,
+           named.st_dev == opened.st_dev, named.st_ino == opened.st_ino {
+            size = Int(opened.st_size)
+            return
+        }
+        try? handle?.close(); handle = nil
+        try ensureDirectory()
+        let fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard fstat(fd, &opened) == 0, opened.st_mode & S_IFMT == S_IFREG,
+              opened.st_uid == geteuid(), opened.st_nlink == 1 else {
+            close(fd); throw CocoaError(.fileWriteNoPermission)
+        }
+        handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        size = Int(opened.st_size)
+    }
+
+    func write(_ data: Data) throws {
+        var offset = 0
+        do {
+            while offset < data.count {
+                try reopenIfNeeded()
+                if size >= limit { try rotate(); try reopenIfNeeded() }
+                let count = min(data.count - offset, limit - size)
+                try handle?.write(contentsOf: data.subdata(in: offset..<(offset + count)))
+                size += count; offset += count
+            }
+        } catch {
+            try? handle?.close(); handle = nil
+            throw error
+        }
+    }
 }
 
 // MARK: daemon
@@ -96,18 +209,25 @@ final class CoreRunner: NSObject {
         self.proxyQueue.asyncAfter(deadline: .now() + delay, execute: action)
     }, report: log)
     private var process: Process?
+    private var outputDrain: DispatchGroup?
+    private let recoverDNS: () -> Bool
     private var appWatch: ProcessWatch?
     private var owner: UUID?
     private var stopReplies: [(String?) -> Void] = []
 
-    override init() {
+    override convenience init() { self.init(recoverDNS: restoreStaleDNS) }
+
+    init(recoverDNS: @escaping () -> Bool, recoverAuxiliaryState: Bool = true) {
+        self.recoverDNS = recoverDNS
         super.init()
         // A previous enhanced-mode run may have left DNS pointing at the dead
         // fake-IP resolver (core killed before restoring). Recover it up front.
-        DispatchQueue.global().async { restoreStaleDNS() }
-        proxyQueue.async { self.proxyLease.recoverOrphanedState() }
-        // Before anything else connects: a kill switch that was on stays on after a reboot.
-        killSwitchQueue.async { KillSwitch.restoreAtLaunch() }
+        queue.async { _ = self.recoverDNS() }
+        if recoverAuxiliaryState {
+            proxyQueue.async { self.proxyLease.recoverOrphanedState() }
+            // A kill switch that was on stays on after a reboot.
+            killSwitchQueue.async { KillSwitch.restoreAtLaunch() }
+        }
     }
 
     private let killSwitchQueue = DispatchQueue(label: "kill-switch")
@@ -165,6 +285,13 @@ final class CoreRunner: NSObject {
             if let p = self.process, p.isRunning {
                 return reply(p.processIdentifier, coreLog, "the core is already running")
             }
+            // A termination callback may still be queued after isRunning turned false.
+            // Finish the old output and recovery here before launching a replacement;
+            // that callback must check identity before touching the next generation.
+            self.outputDrain?.wait()
+            guard self.recoverDNS() else { return reply(0, "", "DNS recovery is incomplete; retry after recovery") }
+            self.process = nil
+            self.appWatch?.cancel(); self.appWatch = nil
             let stagedCore: URL
             do {
                 stagedCore = try stageCore(from: coreBinary, in: coreStageDirectory, teamID: ownTeamID())
@@ -174,48 +301,44 @@ final class CoreRunner: NSObject {
             }
             var launched = false
             defer { if !launched { try? FileManager.default.removeItem(at: stagedCore.deletingLastPathComponent()) } }
-            let logURL = URL(fileURLWithPath: coreLog)
-            let fm = FileManager.default
-            try? fm.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                    attributes: [.posixPermissions: 0o755])
-            // Keep the preceding process's final errors across automatic recovery.
-            // Recreate rather than open, so a planted symlink is never followed.
-            let previousLog = logURL.deletingPathExtension().appendingPathExtension("previous.log")
-            try? fm.removeItem(at: previousLog)
-            if fm.fileExists(atPath: logURL.path) { try? fm.moveItem(at: logURL, to: previousLog) }
-            try? fm.removeItem(at: logURL)
-            guard fm.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o644]),
-                  let out = FileHandle(forWritingAtPath: logURL.path) else {
-                return reply(0, "", "can't write \(logURL.path)")
-            }
-            defer { try? out.close() }
+            let writer: RotatingCoreLog
+            do { writer = try RotatingCoreLog(path: coreLog) }
+            catch { return reply(0, "", "can't write \(coreLog): \(error.localizedDescription)") }
+            let output = Pipe()
+            let drained = DispatchGroup()
             let p = Process()
             p.executableURL = stagedCore
             p.arguments = ["run", config]
             p.currentDirectoryURL = URL(fileURLWithPath: config).deletingLastPathComponent()
             p.standardInput = FileHandle.nullDevice
-            p.standardOutput = out
-            p.standardError = out
-            // Keep the original inode open: a recovery may rotate core.log before
-            // the termination callback runs, so never reopen the current log path.
-            let exitFD = dup(out.fileDescriptor)
-            let exitLog = exitFD >= 0 ? FileHandle(fileDescriptor: exitFD, closeOnDealloc: true) : nil
-            p.terminationHandler = { proc in
-                let reason = proc.terminationReason == .uncaughtSignal ? "signal" : "exit"
-                let record = "\nSluiceHelper: core \(proc.processIdentifier) ended: \(reason) \(proc.terminationStatus)\n"
-                _ = try? exitLog?.seekToEnd()
-                try? exitLog?.write(contentsOf: Data(record.utf8))
-                try? exitLog?.close()
+            p.standardOutput = output
+            p.standardError = output
+            do { try p.run() } catch { return reply(0, "", "couldn't launch the core: \(error.localizedDescription)") }
+            // No work is enqueued per chunk: one background reader drains the pipe,
+            // keeping memory bounded even when the core logs faster than disk can write.
+            try? output.fileHandleForWriting.close()
+            drained.enter()
+            DispatchQueue.global(qos: .utility).async {
+                defer { drained.leave() }
+                defer { try? output.fileHandleForReading.close() }
+                do {
+                    while let data = try output.fileHandleForReading.read(upToCount: 64 * 1024), !data.isEmpty {
+                        do { try writer.write(data) } catch { log("core log write failed: \(error.localizedDescription)") }
+                    }
+                } catch { log("core output read failed: \(error.localizedDescription)") }
+                p.waitUntilExit()
+                let reason = p.terminationReason == .uncaughtSignal ? "signal" : "exit"
+                try? writer.write(Data("\nSluiceHelper: core \(p.processIdentifier) ended: \(reason) \(p.terminationStatus)\n".utf8))
                 try? FileManager.default.removeItem(at: stagedCore.deletingLastPathComponent())
-                log("core \(proc.processIdentifier) exited with \(proc.terminationStatus)")
-                // The core restores DNS on a graceful exit; after a SIGKILL or crash
-                // its backup is still present and the helper (root) restores it instead.
-                DispatchQueue.global().async { restoreStaleDNS() }
+                log("core \(p.processIdentifier) exited with \(p.terminationStatus)")
                 self.queue.async {
-                    if self.process === proc { self.process = nil; self.appWatch?.cancel(); self.appWatch = nil }
+                    guard self.process === p else { return }
+                    _ = self.recoverDNS()
+                    self.process = nil; self.outputDrain = nil
+                    self.appWatch?.cancel(); self.appWatch = nil
                 }
             }
-            do { try p.run() } catch { return reply(0, "", "couldn't launch the core: \(error.localizedDescription)") }
+            self.outputDrain = drained
             launched = true
             self.process = p
             self.owner = owner
@@ -258,9 +381,15 @@ final class CoreRunner: NSObject {
         owner = nil
         if !stopReplies.isEmpty { stopReplies.append(reply); return }
         guard let p = process else { return reply(nil) }
-        guard p.isRunning else { p.waitUntilExit(); process = nil; return reply(nil) }
+        guard p.isRunning else {
+            p.waitUntilExit(); outputDrain?.wait()
+            _ = recoverDNS()
+            process = nil; outputDrain = nil
+            return reply(nil)
+        }
         stopReplies.append(reply)
         p.terminate()
+        let drained = outputDrain
         DispatchQueue.global().async {
             let deadline = ContinuousClock.now + .seconds(10)
             while p.isRunning && ContinuousClock.now < deadline { usleep(50_000) }
@@ -268,9 +397,12 @@ final class CoreRunner: NSObject {
             let killDeadline = ContinuousClock.now + .seconds(2)
             while p.isRunning && ContinuousClock.now < killDeadline { usleep(50_000) }
             let error = p.isRunning ? "core \(p.processIdentifier) did not exit after SIGKILL" : nil
-            if error == nil { p.waitUntilExit() }
+            if error == nil { p.waitUntilExit(); drained?.wait() }
             self.queue.async {
-                if error == nil, self.process === p { self.process = nil }
+                if error == nil, self.process === p {
+                    _ = self.recoverDNS()
+                    self.process = nil; self.outputDrain = nil
+                }
                 let replies = self.stopReplies
                 self.stopReplies = []
                 for reply in replies { reply(error) }

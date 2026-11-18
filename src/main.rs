@@ -301,10 +301,10 @@ async fn run() -> Result<()> {
             let g = cfg.general;
             let mut tasks = tokio::task::JoinSet::new();
             if let Some(addr) = g.http_listen.clone() {
-                tasks.spawn(inbound::serve("HTTP", addr, handle.clone(), inbound::http_conn));
+                tasks.spawn(inbound::serve("HTTP", addr, handle.clone(), inbound::Protocol::Http));
             }
             if let Some(addr) = g.socks5_listen.clone() {
-                tasks.spawn(inbound::serve("SOCKS5", addr, handle.clone(), inbound::socks5_conn));
+                tasks.spawn(inbound::serve("SOCKS5", addr, handle.clone(), inbound::Protocol::Socks5));
             }
             if let Some(addr) = g.api_listen.clone() {
                 tasks.spawn(api::serve(addr, reloader.clone()));

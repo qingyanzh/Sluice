@@ -24,13 +24,13 @@ ad-hoc 构建优先复用已能正常握手的辅助程序；不可用时使用�
 ## 流程
 
 1. 首次打开增强模式时，App 调用 `SMAppService.daemon(plistName:).register()`，系统提示用户到「系统设置 › 通用 › 登录项与扩展」允许 Sluice。在用户批准之前，App 打开该设置页并提示完成首次批准，不再自动回退到反复弹出的密码框。
-2. 批准后，App 通过 Mach 服务 `dev.sluice.Sluice.helper`（`NSXPCConnection`，`.privileged`）发送 `start(config:appPID:)`。Helper 将 `Contents/Resources/sluice` 复制到受保护的暂存目录，校验副本签名后，以 root 运行副本的 `run <config>`。核心路径由 Helper 自己决定，调用方不能指定要执行的程序。核心输出写到 `/Library/Logs/Sluice/core.log`（root 拥有，0644），App 跟读这个文件。 资源缓存按配置文件所属用户定位到同一份 `~/Library/Caches/Sluice`，不使用 Helper 自己的 HOME；root 通过固定目录描述符和原子替换写入，缓存文件归该用户所有、权限为 `0600`，不跟随缓存目录或临时文件符号链接。下载、配置构建失败或任务取消时保留旧缓存。
+2. 批准后，App 通过 Mach 服务 `dev.sluice.Sluice.helper`（`NSXPCConnection`，`.privileged`）发送 `start(config:appPID:)`。Helper 将 `Contents/Resources/sluice` 复制到受保护的暂存目录，校验副本签名后，以 root 运行副本的 `run <config>`。核心路径由 Helper 自己决定，调用方不能指定要执行的程序。Helper 通过管道读取核心的 stdout/stderr，写到 `/Library/Logs/Sluice/core.log`（root 拥有，0644）；运行中每满 10 MiB 轮转到 `core.previous.log`，两份文件各不超过 10 MiB。文件或日志目录被清理后，下次输出自动重建；App 在后台有界跟读这个文件。 资源缓存按配置文件所属用户定位到同一份 `~/Library/Caches/Sluice`，不使用 Helper 自己的 HOME；root 通过固定目录描述符和原子替换写入，缓存文件归该用户所有、权限为 `0600`，不跟随缓存目录或临时文件符号链接。下载、配置构建失败或任务取消时保留旧缓存。
 3. 停止时调用 `stop`：Helper 发送 SIGINT，核心恢复路由和 DNS；如果 10 秒内没退出就 SIGKILL（utun 随进程关闭，DNS 备份在下次启动时恢复）。
 4. **App 崩溃保护**：Helper 用 `DispatchSource.makeProcessSource(.exit)` 监视 App 的 PID，App 一退出（包括崩溃、被强杀）就停掉增强模式核心，并恢复仍由 Sluice 接管的系统代理。普通系统代理同样绑定实际开启代理的 App 进程和 XPC 连接；无关的状态查询连接断开不会触发恢复。代理租约独立于核心重启。
 5. 系统代理也通过同一个 Helper 的 `setSystemProxy` XPC 接口设置：仅接受本机回环地址和有效端口，通过 SystemConfiguration 在持锁事务中更新网络服务。首次接管前，将各服务的 HTTP/HTTPS/SOCKS/PAC/WPAD 原设置保存到 root 所有、仅所有者可读写的 `/Library/Application Support/Sluice/ProxyState/system-proxy.plist`；重复开启不会用 Sluice 自己的设置覆盖原值。关闭时按协议组恢复仍由 Sluice 接管的字段，保留其他程序后来改动的代理以及例外列表；恢复失败保留备份。正常退出时先同步请求恢复代理，再关闭内核监听；崩溃或所属连接断开时由 Helper 恢复。Helper 重启会恢复残留备份，恢复失败按 1、2、4、8、16、30 秒退避重试（此后保持 30 秒），新的接管会取消旧恢复任务。辅助程序协议版本为 6（新增出口守护的断网保护），旧版需更新后才能使用新流程：应用发现辅助程序版本过旧时不自动重装，而是用对话框询问，用户点“更新”后才重新注册或安装（兼容安装会请求一次管理员授权）。新版本 Sluice 第一次启动时（`HelperUpgrade`，按 `CFBundleVersion` 记录上次登记时的构建），先发送 `hello`：能应答就只记录构建号；不能应答时，SMAppService 方式直接注销并重新注册，兼容方式弹出更新对话框。这样旧构建留下的登记（ad-hoc 签名下按代码签名识别）不会让新应用连不上辅助程序。没有备份的旧安装只能安全解除匹配的 Sluice 代理，无法重建从未记录的原设置。辅助程序不可用时明确提示批准或修复。
 6. 点击系统代理会先等待内核控制 API 就绪，再设置系统代理；验证或启动失败时不修改代理。开启增强模式时记录此前是否已启用 Sluice 普通系统代理：关闭增强模式后，仅此前已启用时回到普通代理，否则退出接管并恢复原系统代理。关闭系统代理也会退出增强模式。
-7. **出口守护的断网保护**：`setKillSwitch(enabled:tunnelSource:)` 在 pf 锚点 `com.apple/250.SluiceGuard`（系统自带 `/etc/pf.conf` 会加载 `com.apple/*`）写入规则，`killSwitchStatus` 查询状态。开启后，用户进程（uid ≥ 501）的 TCP 和 UDP 只能以隧道地址段（`tunnelSource`，应用传入配置的假 IP 段，Helper 只接受 /8 到 /32 的 IPv4 网段）为源地址发出，或发往本机、私有和链路本地网段、组播与广播；其余立即拒绝。root 运行的核心和系统账户不受影响。Helper 用 `pfctl -E` 取得引用令牌，解除时用 `pfctl -X` 归还，不关闭其他程序启用的 pf。状态记录在暂存目录的 `kill-switch` 文件；核心退出时保持，Helper 启动时（含开机）按记录重新装上，只有显式关闭才解除。规则文本见 `KillSwitch.rules`。
-8. 模式重启前先解除系统代理，等待旧内核清理后启动新内核，确认就绪再接回系统代理。恢复失败时不让代理指向未就绪的监听端口。TUN 退出先并行恢复各网络服务 DNS，再删除路由，减少退出时残留假 IP DNS 的风险。
+7. **出口守护的断网保护**：`setKillSwitch(enabled:tunnelSource:)` 在 pf 锚点 `com.apple/250.SluiceGuard`（系统自带 `/etc/pf.conf` 会加载 `com.apple/*`）写入规则，`killSwitchStatus` 查询状态。开启后，用户进程（uid ≥ 501）的 TCP 和 UDP 只能以隧道地址段（`tunnelSource`，应用传入配置的假 IP 段，Helper 只接受 /8 到 /32 的 IPv4 网段）为源地址发出，或发往本机、私有和链路本地网段、组播与广播；其余立即拒绝。root 运行的核心和系统账户不受影响。Helper 用 `pfctl -E` 取得引用令牌，解除时用 `pfctl -X` 归还，不关闭其他程序启用的 pf。解除时先确认锚点已清空，再移除启用状态；清空失败保留状态和引用令牌，归还引用失败则保留令牌供重试，并返回对应错误。状态记录在暂存目录的 `kill-switch` 文件；核心退出时保持，Helper 启动时（含开机）按记录重新装上，只有显式关闭才解除。规则文本见 `KillSwitch.rules`。
+8. 模式重启前先解除系统代理，等待旧内核清理后启动新内核，确认就绪再接回系统代理。Helper 的启动、退出恢复和下一次启动在同一串行队列执行；DNS 恢复未完成时拒绝启动替代内核。Helper 与 Rust 内核共用 `/var/tmp/sluice-dns-backup.lock` 的文件锁，内核在接管 DNS 期间持锁，恢复时仅删除仍属于本次恢复的备份，避免旧恢复覆盖新 DNS。恢复失败时不让代理指向未就绪的监听端口。TUN 退出先并行恢复各网络服务 DNS，再删除路由，减少退出时残留假 IP DNS 的风险。
 
 网络偏好设置锁忙或会话已过期时，Helper 用新会话重试，累计退避最多 2.5 秒。取得锁后才读取并写入网络服务和代理备份。若始终无法取得锁，本次操作不变更代理租约。应用只恢复这次切换中已经变更的步骤，保留仍在工作的内核和代理。
 
@@ -72,6 +72,6 @@ ad-hoc 构建优先复用已能正常握手的辅助程序；不可用时使用�
 
 辅助程序的安装、更新和就绪检查属于同一次提示流程：处理期间重复触发不会再次打开安装提示；安装后仍未就绪时显示明确失败，不自动循环要求授权。静默网络恢复不会因 root 内核启动失败反复弹出辅助程序提示。
 
-单个 XPC 请求超时只结束该请求，不注销应用持有的共享连接，避免误触发「所有者连接断开 → 停止 root 内核」。真实连接失效和应用退出仍按原规则清理。每次启动 root 内核前，将旧 `core.log` 保留为 `core.previous.log`；诊断包同时包含两者。Helper 将实际退出码或终止信号写入对应进程原日志，即使已旋转也不会混入新进程日志。
+单个 XPC 请求超时只结束该请求，不注销应用持有的共享连接，避免误触发「所有者连接断开 → 停止 root 内核」。真实连接失效和应用退出仍按原规则清理。每次启动 root 内核前，将旧 `core.log` 保留为 `core.previous.log`（接管旧版超大日志时限制到 10 MiB）；诊断包同时包含两者。Helper 排空旧进程输出并写入实际退出码或终止信号后才允许新进程使用日志，避免混入新进程日志。SSE 不可用时，App 在后台每次最多读取最近 256 KiB、保留至多 2000 行，按字节线性分行；超出 64 KiB 的单行会截断。文件轮转、截断或积压超限时从最近记录继续并显示缺口提示。
 
 启动时清理遗留内核由正式应用的根 `Core` 实例显式启用（`discoverExisting: true`），许可证到期回调也只由该实例注册。测试和预览创建的实例默认不发现或停止现有内核，也不覆盖正式应用的到期处理；即使测试配置与正在运行的应用使用相同 API 端口，构造状态对象也不会触发关闭请求。

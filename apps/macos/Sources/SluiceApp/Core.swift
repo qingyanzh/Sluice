@@ -4,6 +4,74 @@ import Foundation
 import ServiceManagement
 import SwiftUI
 
+/// Byte-based incremental splitting: each incoming byte is visited once, UTF-8
+/// may straddle reads, and even output without a newline has bounded storage.
+struct CoreLogLines: Sendable {
+    static let maxLineBytes = 64 * 1024
+    private(set) var partial = Data()
+    private var discarding = false
+
+    mutating func append(_ data: Data) -> [String] {
+        var result: [String] = []
+        for byte in data {
+            if byte == 10 {
+                result.append(String(decoding: partial, as: UTF8.self) + (discarding ? " [日志行过长，已截断]" : ""))
+                partial.removeAll(keepingCapacity: true)
+                discarding = false
+            } else if partial.count < Self.maxLineBytes {
+                partial.append(byte)
+            } else { discarding = true }
+        }
+        return result
+    }
+
+    mutating func finish() -> String? {
+        guard !partial.isEmpty || discarding else { return nil }
+        let line = String(decoding: partial, as: UTF8.self) + (discarding ? " [日志行过长，已截断]" : "")
+        self = Self()
+        return line
+    }
+}
+
+/// Used only by a detached worker; the MainActor receives complete, bounded lines.
+struct CoreLogTail: Sendable {
+    static let maxReadBytes = 256 * 1024
+    var offset: UInt64 = 0
+    private var device: Int32?
+    private var inode: UInt64?
+    var splitter = CoreLogLines()
+
+    mutating func read(path: String, flush: Bool = false) -> (lines: [String], skipped: Bool) {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return ([], false) }
+        defer { try? handle.close() }
+        var st = stat()
+        guard fstat(handle.fileDescriptor, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return ([], false) }
+        let size = UInt64(max(0, st.st_size))
+        let replaced = inode != nil && (inode != UInt64(st.st_ino) || device != st.st_dev)
+        var skipped = replaced || size < offset
+        if skipped { offset = 0; splitter = CoreLogLines() }
+        device = st.st_dev; inode = UInt64(st.st_ino)
+        let budget = UInt64(Self.maxReadBytes)
+        let tailOnly = size - offset > budget
+        if tailOnly {
+            offset = size - budget
+            splitter = CoreLogLines()
+            skipped = true
+        }
+        do {
+            try handle.seek(toOffset: offset)
+            let data = try handle.read(upToCount: Self.maxReadBytes) ?? Data()
+            offset += UInt64(data.count)
+            // A tail cut may start in the middle of a line or UTF-8 scalar.
+            let complete = tailOnly ? data.firstIndex(of: 10).map { Data(data[data.index(after: $0)...]) } ?? Data() : data
+            var lines = splitter.append(complete)
+            if flush, let last = splitter.finish() { lines.append(last) }
+            if lines.count > 2000 { lines = Array(lines.suffix(2000)); skipped = true }
+            return (lines, skipped)
+        } catch { return ([], skipped) }
+    }
+}
+
 /// Governs automatic network recovery so a flapping physical path cannot restart
 /// the core or reopen the failure popup in a tight loop. A successful recovery
 /// starts a short cooldown; each consecutive failure doubles the wait up to a
@@ -634,7 +702,10 @@ final class Core: ObservableObject {
     private var rootPID: Int32?
     private var rootViaHelper = false
     private var rootLog = Core.logDir.appendingPathComponent("core.log").path
-    private var logOffset: UInt64 = 0
+    private var logTail = CoreLogTail()
+    private var logReadID: UUID?
+    private var logReadTask: Task<Void, Never>?
+    private var logSessionID = UUID()
     private var stopping = false
     /// The core is stopped only to start again (a switch that restarts it): the kill switch
     /// stays on in between, so apps cannot open direct connections in that gap.
@@ -664,7 +735,7 @@ final class Core: ObservableObject {
     private var runningSummary: ConfigSummary?
     private var requestsDirty = true
     private var latencyRevision = 0
-    private var pending = ""
+    private var outputLines = CoreLogLines()
     private var nextID = 0
     private let maxLines = 2000
     // Prefer the API until the core explicitly reports 404.
@@ -936,7 +1007,7 @@ final class Core: ObservableObject {
         }
 
         usesConnectionAPI = true
-        pending = ""
+        outputLines = CoreLogLines()
         startupError = nil
         resetStats()
         runningSummary = summary
@@ -1007,7 +1078,7 @@ final class Core: ObservableObject {
     private func startPrivileged() {
         state = .starting
         stopping = false
-        logOffset = 0
+        logTail = CoreLogTail(); logSessionID = UUID()
         Task {
             do {
                 try await EnhancedModePreflight.check(readConfig())
@@ -1059,14 +1130,36 @@ final class Core: ObservableObject {
         guard !alive(pid) else { throw APIError(message: "内核停止超时 (pid \(pid))") }
     }
 
-    /// Reads whatever the root core appended to its log since last time.
-    private func followLog() {
-        guard let h = FileHandle(forReadingAtPath: rootLog) else { return }
-        defer { try? h.close() }
-        try? h.seek(toOffset: logOffset)
-        let data = h.readDataToEndOfFile()
-        logOffset += UInt64(data.count)
-        if let text = String(data: data, encoding: .utf8), !text.isEmpty { ingest(text) }
+    /// Read and split a bounded tail away from the MainActor. A stale read can
+    /// never append one process's output to the replacement process's session.
+    private func followLog(flush: Bool = false) async {
+        guard let pid = rootPID else { return }
+        let path = rootLog, session = logSessionID
+        while let inFlight = logReadTask {
+            await inFlight.value
+            // Stopping must read again after an earlier poll, so the final error
+            // and partial line are not lost when those two callers overlap.
+            guard flush else { return }
+        }
+        guard rootPID == pid, logSessionID == session else { return }
+        let cursor = logTail, readID = UUID()
+        logReadID = readID
+        let task = Task {
+            defer {
+                if logReadID == readID { logReadID = nil; logReadTask = nil }
+            }
+            let (next, result) = await Task.detached(priority: .utility) {
+                var next = cursor
+                let result = next.read(path: path, flush: flush)
+                return (next, result)
+            }.value
+            guard rootPID == pid, rootLog == path, logSessionID == session else { return }
+            logTail = next
+            if result.skipped { appendLog(level: "INFO", message: "日志已轮转或积压过多，已从最近的日志继续", recordEvent: false) }
+            for line in result.lines { parse(line) }
+        }
+        logReadTask = task
+        await task.value
     }
 
     /// kill(pid, 0) on a root process from a user process fails with EPERM while it lives.
@@ -1095,7 +1188,10 @@ final class Core: ObservableObject {
                     } else {
                         try await Core.stopRoot(pid: pid, viaHelper: viaHelper)
                     }
-                    if rootPID == pid { followLog(); exited(code: 0) }
+                    if rootPID == pid {
+                        await followLog(flush: true)
+                        if rootPID == pid { exited(code: 0) }
+                    }
                 } catch {
                     guard rootPID == pid else { return }
                     stopping = false
@@ -1180,7 +1276,7 @@ final class Core: ObservableObject {
 
     private func exited(code: Int32, statusKnown: Bool = true) {
         let wasStopping = stopping
-        if !pending.isEmpty { parse(pending); pending = "" }
+        if let last = outputLines.finish() { parse(last) }
         pollTask?.cancel()
         eventTask?.cancel()
         eventTask = nil
@@ -1410,10 +1506,6 @@ final class Core: ObservableObject {
                 }
             } catch {
                 guard !Task.isCancelled, monitoringID == generation else { return }
-                // Resume at the end of the root log: SSE already delivered earlier lines.
-                if rootPID != nil, eventsConnected {
-                    logOffset = (try? FileManager.default.attributesOfItem(atPath: rootLog)[.size] as? NSNumber)?.uint64Value ?? logOffset
-                }
                 setEventsConnected(false)
                 eventRefreshTask?.cancel()
                 eventRefreshTask = nil
@@ -1535,9 +1627,11 @@ final class Core: ObservableObject {
         }
         while !Task.isCancelled, MonitoringPolicy.shouldPoll(state: state) {
             if let pid = rootPID {
-                if !eventsConnected { followLog() }
+                if !eventsConnected { await followLog() }
+                guard monitoringID == generation, rootPID == pid else { return }
                 if !Core.alive(pid) {
-                    followLog()
+                    await followLog(flush: true)
+                    guard rootPID == pid else { return }
                     exited(code: stopping ? 0 : 1, statusKnown: stopping)
                     return
                 }
@@ -3389,12 +3483,7 @@ final class Core: ObservableObject {
     private var startupError: String?
 
     private func ingest(_ text: String) {
-        pending += text
-        while let nl = pending.firstIndex(of: "\n") {
-            let line = String(pending[..<nl])
-            pending = String(pending[pending.index(after: nl)...])
-            parse(line)
-        }
+        for line in outputLines.append(Data(text.utf8)) { parse(line) }
     }
 
     private static let logPattern = #/^\[(\S+)\s+(\w+)\s*\]\s(.*)$/#

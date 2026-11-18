@@ -1,6 +1,7 @@
 //! Local HTTP and SOCKS5 proxy listeners.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{bail, Result};
 use log::{debug, info, warn};
@@ -8,7 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use std::collections::HashMap;
 
 use tokio::net::{TcpStream, UdpSocket};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 use crate::mitm::{intercept_for, Intercept, Prefixed};
 use crate::udp::{parse_socks_addr, Packet, UdpPipe, MAX_PACKET};
@@ -20,24 +21,74 @@ use crate::util::{BoxStream, Target};
 
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_UDP_FLOWS: usize = 4096;
+const MAX_HANDSHAKES: usize = 256;
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+static HANDSHAKES: std::sync::LazyLock<Arc<Semaphore>> =
+    std::sync::LazyLock::new(|| Arc::new(Semaphore::new(MAX_HANDSHAKES)));
 
-pub async fn serve<F, Fut>(name: &'static str, addr: String, handle: Arc<RouterHandle>, handler: F) -> Result<()>
-where
-    F: Fn(TcpStream, Arc<Router>) -> Fut + Copy + Send + 'static,
-    Fut: std::future::Future<Output = Result<()>> + Send + 'static,
-{
+#[derive(Clone, Copy)]
+pub enum Protocol { Http, Socks5 }
+
+/// Admission is shared by both listeners (and in-process listeners using the public
+/// connection handlers). Drop the permit once negotiation ends, before any relay.
+struct Handshake {
+    _permit: OwnedSemaphorePermit,
+    deadline: tokio::time::Instant,
+}
+
+impl Handshake {
+    fn admit(slots: &Arc<Semaphore>) -> Result<Self> {
+        Ok(Self {
+            _permit: slots.clone().try_acquire_owned().map_err(|_| anyhow::anyhow!("too many proxy handshakes"))?,
+            deadline: tokio::time::Instant::now() + HANDSHAKE_TIMEOUT,
+        })
+    }
+
+    async fn run<T>(self, negotiation: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+        tokio::time::timeout_at(self.deadline, negotiation).await
+            .map_err(|_| anyhow::anyhow!("proxy handshake timed out"))?
+    }
+}
+
+/// Resource exhaustion and other accept failures must not bring down the core.
+/// Retry with a bounded delay; a successful accept resets the backoff.
+async fn accept_with_backoff<T, F, Fut>(name: &str, mut accept: F) -> T
+where F: FnMut() -> Fut, Fut: std::future::Future<Output = std::io::Result<T>> {
+    let mut delay = Duration::from_millis(10);
+    loop {
+        match accept().await {
+            Ok(connection) => return connection,
+            Err(error) => {
+                warn!("{name} accept: {error}; retrying in {delay:?}");
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_secs(1));
+            }
+        }
+    }
+}
+
+pub async fn serve(name: &'static str, addr: String, handle: Arc<RouterHandle>, protocol: Protocol) -> Result<()> {
     let listener = crate::util::listen_tcp(&addr, std::time::Duration::ZERO)
         .await
         .map_err(|e| crate::util::listen_error(name, &addr, e))?;
     info!("{name} proxy listening on {addr}");
     loop {
-        let (sock, peer) = listener.accept().await?;
+        let (sock, peer) = accept_with_backoff(name, || listener.accept()).await;
+        let Ok(handshake) = Handshake::admit(&HANDSHAKES) else {
+            // Refuse excess clients before spawning tasks or resolving their owners.
+            drop(sock);
+            continue;
+        };
         let _ = sock.set_nodelay(true);
         // Who it is, while the client is surely still connected.
         if let Ok(local) = sock.local_addr() { crate::process::prefetch_owner(false, peer, local.port()); }
         let router = handle.current();
         tokio::spawn(async move {
-            if let Err(e) = handler(sock, router).await {
+            let result = match protocol {
+                Protocol::Http => http_conn_admitted(sock, router, handshake).await,
+                Protocol::Socks5 => socks5_conn_admitted(sock, router, handshake).await,
+            };
+            if let Err(e) = result {
                 debug!("{name} {peer}: {e:#}");
             }
         });
@@ -89,13 +140,13 @@ async fn open(router: &Router, target: &Target, ctx: &ConnInfo) -> Result<Option
     r
 }
 
-pub async fn http_conn(mut sock: TcpStream, router: Arc<Router>) -> Result<()> {
+async fn http_head<S: tokio::io::AsyncRead + Unpin>(sock: &mut S) -> Result<Option<(Vec<u8>, usize)>> {
     let mut buf = Vec::with_capacity(4096);
     let head_end = loop {
         let mut tmp = [0u8; 4096];
         let n = sock.read(&mut tmp).await?;
         if n == 0 {
-            return Ok(());
+            return Ok(None);
         }
         buf.extend_from_slice(&tmp[..n]);
         if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
@@ -105,6 +156,15 @@ pub async fn http_conn(mut sock: TcpStream, router: Arc<Router>) -> Result<()> {
             bail!("request head too large");
         }
     };
+    Ok(Some((buf, head_end)))
+}
+
+pub async fn http_conn(sock: TcpStream, router: Arc<Router>) -> Result<()> {
+    http_conn_admitted(sock, router, Handshake::admit(&HANDSHAKES)?).await
+}
+
+async fn http_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake: Handshake) -> Result<()> {
+    let Some((buf, head_end)) = handshake.run(http_head(&mut sock)).await? else { return Ok(()) };
     let head = std::str::from_utf8(&buf[..head_end])?.to_string();
     let body = buf[head_end..].to_vec();
     let mut lines = head.split("\r\n");
@@ -324,7 +384,7 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
     Ok(())
 }
 
-pub async fn socks5_conn(mut sock: TcpStream, router: Arc<Router>) -> Result<()> {
+async fn socks5_request<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(sock: &mut S) -> Result<(u8, Target)> {
     let mut hdr = [0u8; 2];
     sock.read_exact(&mut hdr).await?;
     if hdr[0] != 5 {
@@ -363,14 +423,22 @@ pub async fn socks5_conn(mut sock: TcpStream, router: Arc<Router>) -> Result<()>
         }
     };
     let port = sock.read_u16().await?;
-    if req[1] == 3 {
+    Ok((req[1], Target::new(&host, port)))
+}
+
+pub async fn socks5_conn(sock: TcpStream, router: Arc<Router>) -> Result<()> {
+    socks5_conn_admitted(sock, router, Handshake::admit(&HANDSHAKES)?).await
+}
+
+async fn socks5_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake: Handshake) -> Result<()> {
+    let (command, target) = handshake.run(socks5_request(&mut sock)).await?;
+    if command == 3 {
         return socks5_udp_associate(sock, router).await;
     }
-    if req[1] != 1 {
+    if command != 1 {
         sock.write_all(&[5, 7, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
-        bail!("unsupported SOCKS command {} (only CONNECT and UDP ASSOCIATE)", req[1]);
+        bail!("unsupported SOCKS command {command} (only CONNECT and UDP ASSOCIATE)");
     }
-    let target = Target::new(&host, port);
     if let Some(kind) = intercept_for(&router, &target) {
         let base = tcp_info(&sock, if matches!(kind, Intercept::Tls) { Proto::Https } else { Proto::Http });
         base.process().await;   // before the reply, as in `open_after_name`
@@ -398,7 +466,86 @@ pub async fn socks5_conn(mut sock: TcpStream, router: Arc<Router>) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+
+    fn short_handshake(slots: &Arc<Semaphore>) -> Handshake {
+        let mut handshake = Handshake::admit(slots).unwrap();
+        handshake.deadline = tokio::time::Instant::now() + Duration::from_millis(60);
+        handshake
+    }
+
+    #[tokio::test]
+    async fn handshake_admission_is_bounded_and_released_before_relay() {
+        let slots = Arc::new(Semaphore::new(2));
+        let first = Handshake::admit(&slots).unwrap();
+        let second = Handshake::admit(&slots).unwrap();
+        assert!(Handshake::admit(&slots).is_err());
+        let (mut client, mut server) = tokio::io::duplex(1024);
+        client.write_all(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n").await.unwrap();
+        let (head, _) = first.run(http_head(&mut server)).await.unwrap().unwrap();
+        assert!(head.starts_with(b"CONNECT"));
+        let next = Handshake::admit(&slots).expect("negotiated connection no longer consumes a slot");
+        // The negotiated socket remains usable, independently of admission.
+        client.write_all(b"relay").await.unwrap();
+        let mut data = [0; 5];
+        server.read_exact(&mut data).await.unwrap();
+        assert_eq!(&data, b"relay");
+        drop((second, next));
+        assert_eq!(slots.available_permits(), 2);
+    }
+
+    #[tokio::test]
+    async fn http_idle_and_trickling_headers_hit_the_absolute_deadline() {
+        let slots = Arc::new(Semaphore::new(1));
+        for trickle in [false, true] {
+            let (mut client, mut server) = tokio::io::duplex(1024);
+            let writer = tokio::spawn(async move {
+                loop {
+                    if trickle && client.write_all(b"a").await.is_err() { return; }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            });
+            let result = short_handshake(&slots).run(http_head(&mut server)).await;
+            assert!(result.unwrap_err().to_string().contains("timed out"));
+            assert_eq!(slots.available_permits(), 1);
+            writer.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn socks_deadline_covers_greeting_methods_request_address_and_port() {
+        let slots = Arc::new(Semaphore::new(1));
+        for partial in [
+            &b""[..], &b"\x05"[..], &b"\x05\x02\x00"[..],
+            &b"\x05\x01\x00"[..], &b"\x05\x01\x00\x05\x01"[..],
+            &b"\x05\x01\x00\x05\x01\x00\x03\x04ab"[..],
+            &b"\x05\x01\x00\x05\x01\x00\x01\x7f\x00\x00\x01\x00"[..],
+        ] {
+            let (mut client, mut server) = tokio::io::duplex(1024);
+            client.write_all(partial).await.unwrap();
+            let result = short_handshake(&slots).run(socks5_request(&mut server)).await;
+            assert!(result.unwrap_err().to_string().contains("timed out"), "{partial:?}");
+            assert_eq!(slots.available_permits(), 1);
+        }
+        let (mut client, mut server) = tokio::io::duplex(1024);
+        client.write_all(b"\x05\x01\x00\x05\x01\x00\x03\x04test\x01\xbb").await.unwrap();
+        let (command, target) = short_handshake(&slots).run(socks5_request(&mut server)).await.unwrap();
+        assert_eq!(command, 1);
+        assert_eq!(target.to_string(), "test:443");
+        assert_eq!(slots.available_permits(), 1);
+    }
+
+    #[tokio::test]
+    async fn accept_errors_are_retried_instead_of_stopping_the_listener() {
+        let mut attempts = 0;
+        let result = accept_with_backoff("test", || {
+            attempts += 1;
+            std::future::ready(if attempts < 3 {
+                Err(std::io::Error::from_raw_os_error(libc::EMFILE))
+            } else { Ok(42) })
+        }).await;
+        assert_eq!(result, 42);
+        assert_eq!(attempts, 3);
+    }
 
     fn tls_hello(name: &str) -> Vec<u8> {
         let tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))

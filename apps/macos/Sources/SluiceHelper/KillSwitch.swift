@@ -67,14 +67,27 @@ enum KillSwitch {
     }
 
     static func release() throws {
-        let (flushed, output) = pfctl(["-a", anchor, "-F", "all"])
-        if let token = try? String(contentsOfFile: tokenFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
-            _ = pfctl(["-X", token])
-        }
-        try? FileManager.default.removeItem(atPath: tokenFile)
-        try? FileManager.default.removeItem(atPath: stateFile)
-        guard flushed == 0 else { throw Failure(message: "pfctl could not remove the kill switch: \(output)") }
+        try release(stateFile: stateFile, tokenFile: tokenFile, run: { pfctl($0) })
         log("kill switch off")
+    }
+
+    /// Keep each durable record until its corresponding pf operation succeeds.
+    /// Once the anchor is empty, `engaged` is false even if returning our pf
+    /// reference fails; its token remains available for a later retry.
+    static func release(stateFile: String, tokenFile: String,
+                        run: ([String]) -> (Int32, String)) throws {
+        let (flushed, output) = run(["-a", anchor, "-F", "all"])
+        guard flushed == 0 else { throw Failure(message: "pfctl could not remove the kill switch: \(output)") }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: stateFile) { try fm.removeItem(atPath: stateFile) }
+        if fm.fileExists(atPath: tokenFile) {
+            let token = try String(contentsOfFile: tokenFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !token.isEmpty {
+                let (released, output) = run(["-X", token])
+                guard released == 0 else { throw Failure(message: "pfctl could not release its reference: \(output)") }
+            }
+            try fm.removeItem(atPath: tokenFile)
+        }
     }
 
     /// pf forgets anchors at reboot; the helper starts at boot and loads it again.

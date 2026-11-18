@@ -20,3 +20,37 @@ final class KillSwitchTests: XCTestCase {
         }
     }
 }
+
+extension KillSwitchTests {
+    func testReleaseRetainsRecoverableStateUntilEachPfOperationSucceeds() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let state = dir.appendingPathComponent("state").path, token = dir.appendingPathComponent("token").path
+        try "198.18.0.0/15".write(toFile: state, atomically: true, encoding: .utf8)
+        try "1234\n".write(toFile: token, atomically: true, encoding: .utf8)
+        var calls: [[String]] = []
+        XCTAssertThrowsError(try KillSwitch.release(stateFile: state, tokenFile: token) { args in
+            calls.append(args); return (1, "flush failed")
+        })
+        XCTAssertEqual(calls, [["-a", KillSwitch.anchor, "-F", "all"]])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: state))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: token))
+        calls = []
+        XCTAssertThrowsError(try KillSwitch.release(stateFile: state, tokenFile: token) { args in
+            calls.append(args)
+            if args.first == "-X" {
+                XCTAssertFalse(FileManager.default.fileExists(atPath: state), "the anchor is already empty")
+                return (1, "reference failed")
+            }
+            return (0, "")
+        })
+        XCTAssertEqual(calls.last, ["-X", "1234"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: state))
+        XCTAssertEqual(try String(contentsOfFile: token), "1234\n")
+        calls = []
+        try KillSwitch.release(stateFile: state, tokenFile: token) { args in calls.append(args); return (0, "") }
+        XCTAssertEqual(calls.last, ["-X", "1234"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: token))
+    }
+}

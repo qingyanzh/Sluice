@@ -19,6 +19,30 @@ use crate::util::BoxStream;
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME: usize = 16 * 1024;
 const MAX_HANDSHAKE: usize = 16 * 1024;
+// gun peers normally send small stream chunks. Bound each received protobuf
+// message to 1 MiB; pending may also hold one 16 KiB ingestion chunk.
+const MAX_GRPC_MESSAGE: usize = 1024 * 1024;
+const MAX_GRPC_PENDING: usize = 5 + MAX_GRPC_MESSAGE + MAX_FRAME;
+
+/// Own every worker, including the H2 driver, through setup and the returned
+/// stream's lifetime. Aborting cancels even a blocked remote read/write or
+/// flow-control wait, and drops its transport handles on the next task poll.
+#[derive(Default)]
+struct StreamTasks(Vec<tokio::task::JoinHandle<()>>);
+
+impl StreamTasks {
+    fn spawn(&mut self, worker: impl std::future::Future<Output = ()> + Send + 'static) {
+        self.0.push(tokio::spawn(worker));
+    }
+}
+
+impl Drop for StreamTasks {
+    fn drop(&mut self) {
+        for worker in &self.0 {
+            worker.abort();
+        }
+    }
+}
 
 /// TLS options carried across imports without changing a protocol's own fields.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -427,7 +451,8 @@ pub fn gun_frame(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Pulls complete gun messages out of `buf`, returning their payloads.
+/// Pulls complete gun messages out of `buf`, returning their payloads. Received
+/// protobuf messages (including the bytes-field header) may be at most 1 MiB.
 pub fn take_gun_messages(buf: &mut Vec<u8>) -> std::io::Result<Vec<Vec<u8>>> {
     let bad = |m: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("grpc: {m}"));
     let mut out = Vec::new();
@@ -436,6 +461,9 @@ pub fn take_gun_messages(buf: &mut Vec<u8>) -> std::io::Result<Vec<Vec<u8>>> {
             return Ok(out);
         }
         let len = u32::from_be_bytes([buf[1], buf[2], buf[3], buf[4]]) as usize;
+        if len > MAX_GRPC_MESSAGE {
+            return Err(bad("message exceeds 1 MiB receive limit"));
+        }
         if buf.len() < 5 + len {
             return Ok(out);
         }
@@ -449,6 +477,9 @@ pub fn take_gun_messages(buf: &mut Vec<u8>) -> std::io::Result<Vec<Vec<u8>>> {
         let (mut size, mut shift, mut i) = (0usize, 0, 1);
         loop {
             let b = *msg.get(i).ok_or_else(|| bad("truncated length"))?;
+            if shift >= usize::BITS || (b & 0x7f) as usize > (usize::MAX >> shift) {
+                return Err(bad("protobuf length overflow"));
+            }
             size |= ((b & 0x7f) as usize) << shift;
             i += 1;
             if b & 0x80 == 0 {
@@ -456,14 +487,24 @@ pub fn take_gun_messages(buf: &mut Vec<u8>) -> std::io::Result<Vec<Vec<u8>>> {
             }
             shift += 7;
         }
-        out.push(msg.get(i..i + size).ok_or_else(|| bad("truncated message"))?.to_vec());
+        let end = i.checked_add(size).ok_or_else(|| bad("protobuf length overflow"))?;
+        out.push(msg.get(i..end).ok_or_else(|| bad("truncated message"))?.to_vec());
     }
+}
+
+fn append_gun_chunk(pending: &mut Vec<u8>, chunk: &[u8]) -> std::io::Result<Vec<Vec<u8>>> {
+    if pending.len().checked_add(chunk.len()).is_none_or(|len| len > MAX_GRPC_PENDING) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "grpc: pending buffer exceeds receive limit"));
+    }
+    pending.extend_from_slice(chunk);
+    take_gun_messages(pending)
 }
 
 /// Opens the gun call and bridges it to a plain byte stream.
 async fn grpc(stream: BoxStream, service: &str, authority: &str, tls: bool) -> Result<BoxStream> {
     let (client, conn) = h2::client::handshake(stream).await?;
-    tokio::spawn(async move {
+    let mut tasks = StreamTasks::default();
+    tasks.spawn(async move {
         if let Err(e) = conn.await {
             debug!("grpc connection closed: {e}");
         }
@@ -480,7 +521,7 @@ async fn grpc(stream: BoxStream, service: &str, authority: &str, tls: bool) -> R
 
     let (app, inner) = tokio::io::duplex(64 * 1024);
     let (mut ird, mut iwr) = tokio::io::split(inner);
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut buf = vec![0u8; MAX_FRAME];
         loop {
             let n = match ird.read(&mut buf).await {
@@ -505,7 +546,7 @@ async fn grpc(stream: BoxStream, service: &str, authority: &str, tls: bool) -> R
         }
         let _ = send.send_data(bytes::Bytes::new(), true);
     });
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let result: Result<()> = async {
             let resp = response.await?;
             if resp.status() != 200 {
@@ -516,9 +557,10 @@ async fn grpc(stream: BoxStream, service: &str, authority: &str, tls: bool) -> R
             while let Some(chunk) = body.data().await {
                 let chunk = chunk?;
                 let _ = body.flow_control().release_capacity(chunk.len());
-                pending.extend_from_slice(&chunk);
-                for msg in take_gun_messages(&mut pending)? {
-                    iwr.write_all(&msg).await?;
+                for part in chunk.chunks(MAX_FRAME) {
+                    for msg in append_gun_chunk(&mut pending, part)? {
+                        iwr.write_all(&msg).await?;
+                    }
                 }
             }
             Ok(())
@@ -529,7 +571,7 @@ async fn grpc(stream: BoxStream, service: &str, authority: &str, tls: bool) -> R
         }
         let _ = iwr.shutdown().await;
     });
-    Ok(Box::new(app))
+    Ok(crate::util::keep_stream(Box::new(app), tasks))
 }
 
 /// Sends `data` on an HTTP/2 stream, waiting for flow-control credit; false once the stream is gone.
@@ -591,7 +633,8 @@ async fn xhttp(stream: BoxStream, opts: &XhttpOpts, authority: &str, secure: boo
         m => m,
     };
     let (client, conn) = h2::client::handshake(stream).await?;
-    tokio::spawn(async move {
+    let mut tasks = StreamTasks::default();
+    tasks.spawn(async move {
         if let Err(e) = conn.await {
             debug!("xhttp connection closed: {e}");
         }
@@ -624,7 +667,7 @@ async fn xhttp(stream: BoxStream, opts: &XhttpOpts, authority: &str, secure: boo
         let (resp, _) = first.send_request(request("GET", &session, None)?, true)?;
         let up = if mode == XhttpMode::StreamUp {
             let (resp, send) = client.clone().ready().await?.send_request(request("POST", &session, None)?, false)?;
-            tokio::spawn(async move {
+            tasks.spawn(async move {
                 match drain_h2(resp).await {
                     Ok(s) if s != 200 => debug!("xhttp stream-up refused: HTTP {s}"),
                     _ => {}
@@ -637,7 +680,7 @@ async fn xhttp(stream: BoxStream, opts: &XhttpOpts, authority: &str, secure: boo
         (resp, up)
     };
 
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut buf = vec![0u8; MAX_FRAME * 4];
         let mut send = up;
         let mut seq = 0u64;
@@ -677,7 +720,7 @@ async fn xhttp(stream: BoxStream, opts: &XhttpOpts, authority: &str, secure: boo
             let _ = send.send_data(bytes::Bytes::new(), true);
         }
     });
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let result: Result<()> = async {
             let resp = down.await?;
             if resp.status() != 200 {
@@ -697,7 +740,7 @@ async fn xhttp(stream: BoxStream, opts: &XhttpOpts, authority: &str, secure: boo
         }
         let _ = iwr.shutdown().await;
     });
-    Ok(Box::new(app))
+    Ok(crate::util::keep_stream(Box::new(app), tasks))
 }
 
 fn accept_key(key: &str) -> String {
@@ -831,9 +874,10 @@ fn frame_stream(stream: BoxStream, leftover: Vec<u8>) -> BoxStream {
     let wr = Arc::new(Mutex::new(wr));
     let (app, inner) = tokio::io::duplex(64 * 1024);
     let (mut ird, mut iwr) = tokio::io::split(inner);
+    let mut tasks = StreamTasks::default();
 
     let out = wr.clone();
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut buf = vec![0u8; MAX_FRAME];
         loop {
             let n = match ird.read(&mut buf).await {
@@ -849,7 +893,7 @@ fn frame_stream(stream: BoxStream, leftover: Vec<u8>) -> BoxStream {
         let _ = w.shutdown().await;
     });
 
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut rd = std::io::Cursor::new(leftover).chain(rd);
         loop {
             match read_frame(&mut rd).await {
@@ -868,7 +912,7 @@ fn frame_stream(stream: BoxStream, leftover: Vec<u8>) -> BoxStream {
         let _ = iwr.shutdown().await;
         debug!("websocket closed");
     });
-    Box::new(app)
+    crate::util::keep_stream(Box::new(app), tasks)
 }
 
 #[cfg(test)]
@@ -1051,6 +1095,118 @@ mod tests {
             wire.extend(partial);
             assert_eq!(take_gun_messages(&mut wire).unwrap(), vec![b"next".to_vec()]);
             assert!(wire.is_empty());
+        }
+    }
+
+    #[test]
+    fn gun_rejects_oversized_headers_and_malformed_varints() {
+        for len in [MAX_GRPC_MESSAGE as u32 + 1, u32::MAX] {
+            let mut header = vec![0];
+            header.extend_from_slice(&len.to_be_bytes());
+            assert_eq!(take_gun_messages(&mut header).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+            assert_eq!(header.len(), 5); // Reject before waiting for any payload.
+        }
+        for length in [vec![0x80; 16], vec![0xff; 16], [vec![0xff; 9], vec![1]].concat(), vec![0x80]] {
+            let proto = [vec![0x0a], length].concat();
+            let mut wire = vec![0];
+            wire.extend_from_slice(&(proto.len() as u32).to_be_bytes());
+            wire.extend(proto);
+            assert_eq!(take_gun_messages(&mut wire).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+        }
+        let mut pending = vec![0; MAX_GRPC_PENDING];
+        assert!(append_gun_chunk(&mut pending, &[0]).is_err());
+        assert_eq!(pending.len(), MAX_GRPC_PENDING); // Check before extending.
+    }
+
+    #[test]
+    fn gun_receive_limit_allows_fragmented_and_coalesced_messages() {
+        let payload = vec![b'x'; MAX_GRPC_MESSAGE - 4]; // tag + three-byte varint
+        let frame = gun_frame(&payload);
+        assert_eq!(frame.len(), MAX_GRPC_MESSAGE + 5);
+        let wire = [frame, gun_frame(b"next")].concat();
+        for fragment in [1, MAX_FRAME - 1, MAX_FRAME] {
+            let mut pending = Vec::new();
+            let mut received = Vec::new();
+            for chunk in wire.chunks(fragment) {
+                received.extend(append_gun_chunk(&mut pending, chunk).unwrap());
+                assert!(pending.len() <= MAX_GRPC_MESSAGE + 5);
+            }
+            assert_eq!(received, [payload.clone(), b"next".to_vec()]);
+            assert!(pending.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_h2_adapters_closes_silent_transport() {
+        use std::time::Duration;
+        for headers in [false, true] {
+            for mode in [None, Some(XhttpMode::PacketUp), Some(XhttpMode::StreamUp), Some(XhttpMode::StreamOne)] {
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    let (local, remote) = tokio::io::duplex(4096);
+                    let (dropped, drop_seen) = tokio::sync::oneshot::channel::<()>();
+                    let local = crate::util::keep_stream(Box::new(local), dropped);
+                    let (seen, mut requests) = tokio::sync::mpsc::unbounded_channel();
+                    let server = tokio::spawn(async move {
+                        // Never read uploads or grant stream credit. Retain both
+                        // responses and requests so the peer stays open and silent.
+                        let mut connection = h2::server::Builder::new().initial_window_size(0)
+                            .handshake::<_, bytes::Bytes>(remote).await.unwrap();
+                        let (mut reqs, mut replies, mut bodies) = (Vec::new(), Vec::new(), Vec::new());
+                        while let Some(Ok((req, mut reply))) = connection.accept().await {
+                            reqs.push(req);
+                            if headers {
+                                bodies.push(reply.send_response(http::Response::new(()), false).unwrap());
+                            } else {
+                                replies.push(reply);
+                            }
+                            let _ = seen.send(());
+                        }
+                    });
+                    let mut app = if let Some(mode) = mode {
+                        xhttp(local, &XhttpOpts { mode, padding: (0, 0), ..Default::default() }, "proxy.test", false, false).await.unwrap()
+                    } else {
+                        grpc(local, "gun", "proxy.test", false).await.unwrap()
+                    };
+                    let count = if mode == Some(XhttpMode::StreamUp) { 2 } else { 1 };
+                    for _ in 0..count { requests.recv().await.unwrap(); }
+                    // Exercise upload capacity waits (or packet-up's POST wait)
+                    // while downlink waits for response headers or body DATA.
+                    app.write_all(b"upload").await.unwrap();
+                    tokio::task::yield_now().await;
+                    drop(app);
+                    assert!(drop_seen.await.is_err(), "adapter {mode:?}, headers={headers} retained transport");
+                    server.abort();
+                }).await.unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_h2_adapter_setup_drops_connection_driver() {
+        let (local, remote) = tokio::io::duplex(4096);
+        let (dropped, drop_seen) = tokio::sync::oneshot::channel::<()>();
+        let local = crate::util::keep_stream(Box::new(local), dropped);
+        assert!(grpc(local, "gun", "bad host", false).await.is_err());
+        tokio::time::timeout(std::time::Duration::from_secs(1), drop_seen).await.unwrap().unwrap_err();
+        drop(remote);
+    }
+
+    #[tokio::test]
+    async fn dropping_websocket_cancels_silent_reader_and_blocked_writer() {
+        for blocked_write in [false, true] {
+            let (local, _silent_remote) = tokio::io::duplex(1);
+            let (dropped, drop_seen) = tokio::sync::oneshot::channel::<()>();
+            let local = crate::util::keep_stream(Box::new(local), dropped);
+            let mut app = frame_stream(local, Vec::new());
+            if blocked_write {
+                app.write_all(b"upload").await.unwrap();
+            } else {
+                // A write half-close must still allow a response until full drop.
+                app.shutdown().await.unwrap();
+            }
+            tokio::task::yield_now().await;
+            drop(app);
+            tokio::time::timeout(std::time::Duration::from_secs(1), drop_seen).await.unwrap().unwrap_err();
         }
     }
 

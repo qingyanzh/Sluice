@@ -21,3 +21,67 @@ final class DNSRestoreTests: XCTestCase {
         XCTAssertTrue(parseDNSBackup("").isEmpty)
     }
 }
+
+extension DNSRestoreTests {
+    private func backupPath() throws -> String {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("dns-backup").path
+        try "Wi-Fi\t192.0.2.53\n".write(toFile: path, atomically: true, encoding: .utf8)
+        return path
+    }
+
+    func testLiveCoreLockPreventsRecoveryAndJournalRemoval() throws {
+        let path = try backupPath()
+        let fd = open(path + ".lock", O_RDWR | O_CREAT, 0o600)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        defer { close(fd) }
+        XCTAssertEqual(flock(fd, LOCK_EX | LOCK_NB), 0)
+        XCTAssertFalse(restoreDNSBackup(at: path) { _, _ in XCTFail("live DNS must not be restored"); return true })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+        XCTAssertEqual(flock(fd, LOCK_UN), 0)
+        XCTAssertTrue(restoreDNSBackup(at: path) { _, _ in true })
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path + ".lock"), "never unlink the lock inode")
+    }
+
+    func testEmptyJournalCanBeRemovedWithoutChangingDNS() throws {
+        let path = try backupPath()
+        try "".write(toFile: path, atomically: true, encoding: .utf8)
+        XCTAssertTrue(restoreDNSBackup(at: path) { _, _ in XCTFail("no DNS was changed"); return false })
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+    }
+
+    func testFailedRestoreAndReplacementGenerationKeepJournal() throws {
+        let path = try backupPath()
+        XCTAssertFalse(restoreDNSBackup(at: path) { _, _ in false })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+        XCTAssertFalse(restoreDNSBackup(at: path) { _, _ in
+            try! "Ethernet\t203.0.113.53\n".write(toFile: path, atomically: true, encoding: .utf8)
+            return true
+        })
+        XCTAssertEqual(try String(contentsOfFile: path), "Ethernet\t203.0.113.53\n")
+    }
+
+    func testLaunchWaitsForInitialRecoveryAndRefusesIncompleteRecovery() {
+        let entered = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0)
+        let response = DispatchSemaphore(value: 0)
+        var calls = 0 // confined to CoreRunner's serial queue
+        let runner = CoreRunner(recoverDNS: {
+            calls += 1
+            if calls == 1 { entered.signal(); _ = resume.wait(timeout: .now() + 3) }
+            return false
+        }, recoverAuxiliaryState: false)
+        XCTAssertEqual(entered.wait(timeout: .now() + 2), .success)
+        runner.start(config: "/unused", appPID: getpid()) { pid, _, error in
+            XCTAssertEqual(pid, 0)
+            XCTAssertTrue(error?.contains("DNS recovery is incomplete") == true)
+            response.signal()
+        }
+        XCTAssertEqual(response.wait(timeout: .now() + 0.05), .timedOut)
+        resume.signal()
+        XCTAssertEqual(response.wait(timeout: .now() + 2), .success)
+        XCTAssertEqual(calls, 2)
+    }
+}

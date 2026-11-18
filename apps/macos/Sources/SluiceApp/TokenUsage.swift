@@ -236,7 +236,12 @@ actor TokenLogScanner {
         var offset = 0
         var codex = TokenLogParser.CodexState()
         var events: [TokenEvent] = []
+        var partial = Data()
+        var skippingLongLine = false
     }
+
+    static let readChunkSize = 64 * 1024
+    static let maxLineSize = 4 * 1024 * 1024
 
     private let roots: [Root]
     private let horizon: TimeInterval
@@ -286,7 +291,7 @@ actor TokenLogScanner {
         }
         for (root, url, key) in found {
             var counted: [TokenEvent] = []
-            for event in read(url, tool: root.tool) where event.date >= since {
+            for event in read(url, tool: root.tool, since: since) {
                 if let id = event.id {
                     guard seen.insert(root.tool.rawValue + id).inserted else { continue }
                 }
@@ -302,7 +307,16 @@ actor TokenLogScanner {
         }
         if next != ledger, let ledgerURL { next.save(ledgerURL) }
         ledger = next
+        // The ledger owns historical usage; parser state is needed only for current paths.
+        let paths = Set(found.map { $0.url.path })
+        files = files.filter { paths.contains($0.key) }
         return result
+    }
+
+    /// Cache sizes for regression checks, without exposing session contents.
+    func cacheUsage() -> (files: Int, events: Int, bufferedBytes: Int) {
+        (files.count, files.values.reduce(0) { $0 + $1.events.count },
+         files.values.reduce(0) { $0 + $1.partial.count })
     }
 
     private func logs(in directory: URL, since: Date) -> [URL] {
@@ -318,11 +332,12 @@ actor TokenLogScanner {
         return found.sorted { $0.path < $1.path }
     }
 
-    private func read(_ url: URL, tool: TokenTool) -> [TokenEvent] {
+    private func read(_ url: URL, tool: TokenTool, since: Date) -> [TokenEvent] {
         let path = url.path
         let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.intValue ?? 0
         var state = files[path] ?? FileState()
         if size < state.offset { state = FileState() }   // replaced or truncated: read it again
+        state.events.removeAll { $0.date < since }
         guard size > state.offset, let handle = try? FileHandle(forReadingFrom: url) else {
             files[path] = state
             return state.events
@@ -330,17 +345,39 @@ actor TokenLogScanner {
         defer { try? handle.close() }
         do {
             try handle.seek(toOffset: UInt64(state.offset))
-            guard let data = try handle.readToEnd() else { files[path] = state; return state.events }
             let markers = tool == .codex ? TokenLogParser.codexMarkers : TokenLogParser.claudeMarkers
-            var codex = state.codex
-            var added: [TokenEvent] = []
-            let consumed = TokenLogParser.completeLines(data, markers: markers) { line in
-                let event = tool == .codex ? TokenLogParser.codexLine(line, state: &codex) : TokenLogParser.claudeLine(line)
-                if let event { added.append(event) }
+            // Stop at the size observed above, even if a busy session keeps growing.
+            while state.offset < size {
+                guard let chunk = try handle.read(upToCount: min(Self.readChunkSize, size - state.offset)), !chunk.isEmpty else { break }
+                var start = chunk.startIndex
+                while start < chunk.endIndex {
+                    let newline = chunk[start...].firstIndex(of: 0x0A)
+                    let end = newline ?? chunk.endIndex
+                    let fragment = chunk[start..<end]
+                    if !state.skippingLongLine {
+                        if state.partial.count + fragment.count <= Self.maxLineSize {
+                            state.partial.append(contentsOf: fragment)
+                        } else {
+                            // Conversation lines can be arbitrarily large. Discard through the
+                            // next newline, including across scans, then resume normally.
+                            state.partial = Data()
+                            state.skippingLongLine = true
+                        }
+                    }
+                    if let newline {
+                        if !state.skippingLongLine, markers.contains(where: { state.partial.range(of: $0) != nil }) {
+                            let event = tool == .codex ? TokenLogParser.codexLine(state.partial, state: &state.codex)
+                                : TokenLogParser.claudeLine(state.partial)
+                            // Parsing old totals still advances Codex's cumulative baseline.
+                            if let event, event.date >= since { state.events.append(event) }
+                        }
+                        state.partial = Data()
+                        state.skippingLongLine = false
+                        start = chunk.index(after: newline)
+                    } else { break }
+                }
+                state.offset += chunk.count
             }
-            state.codex = codex
-            state.offset += consumed
-            state.events += added
         } catch {}
         files[path] = state
         return state.events

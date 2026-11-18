@@ -499,8 +499,12 @@ impl Reloader {
         self.carry_choices(&router, path);
         save_selections(&router, path)?;
         if let Some(resolver) = resolver { crate::dns::install(resolver); }
+        let old = self.handle.current();
+        // A probe can read the handle through DNS; do not hold its write lock while
+        // waiting for an old maintenance poll to finish.
+        old.retire();
+        *self.handle.0.write().unwrap() = router.clone();
         activate(&router, &cfg, path);
-        let old = std::mem::replace(&mut *self.handle.0.write().unwrap(), router.clone());
         // Only when a guarded connection's path could differ now (guards, rules, groups or
         // nodes changed): toggling a guard's switches or other settings interrupts nothing, and
         // removing a guard leaves the connections it covered running.
@@ -636,6 +640,47 @@ impl Reloader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn reload_retires_the_old_routers_audit_without_closing_its_connections() {
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-retired-audit-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&root).unwrap();
+        let text = "[Proxy]\nNode = trojan, 203.0.113.1, 443, password=fixture\n\
+            [Egress Guard]\nretired = domains=retired-audit.invalid, policy=Node, expect-ip=198.51.100.1\n\
+            [Rule]\nFINAL,DIRECT\n";
+        let path = write(&root, "test.conf", text);
+        let cfg = Config::parse(text).unwrap();
+        let mut router = Router::new(&cfg).unwrap();
+        router.set_guard_probe(Arc::new(|node, _| Box::pin(async move {
+            Ok(if node == "DIRECT" { "192.0.2.1" } else { "198.51.100.1" }.parse().unwrap())
+        })));
+        let core = Reloader::start(router, &cfg, &path);
+        let old = core.handle.current(); // A long-lived relay can retain this owner.
+        let open = |guard: Option<&str>| crate::live::register(crate::live::ConnMeta {
+            network: "tcp", target: "retired-audit.invalid:443".into(),
+            outbound: if guard.is_some() { "Node" } else { "DIRECT" }.into(),
+            guard: guard.map(Into::into), ..Default::default()
+        });
+        let before = open(None);
+        let direct = |_: &str| false;
+        assert_eq!(old.guard().audit(std::slice::from_ref(&before), &direct, Instant::now()).len(), 1,
+                   "the old guard would close an unguarded connection to this domain");
+        crate::live::unregister(before.id);
+        // No connection marked with the removed guard is registered: tests run in parallel
+        // and share the live list, and another test's Router would audit (and close) it.
+        let next = Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
+        let replacement = Router::new(&next).unwrap();
+        core.install(next, replacement, &path, "remove guard", false).unwrap();
+        assert!(!Arc::ptr_eq(&old, &core.handle.current()));
+        let after = open(None);
+        let monitor = old.guard().status_json(&|_| Vec::new());
+        // Cross the real audit/sweep tick while the retired Router remains strongly owned.
+        tokio::time::sleep(Duration::from_millis(4250)).await;
+        assert!(!after.is_closed(), "the retired audit must not enforce a removed guard on new connections");
+        assert_eq!(old.guard().status_json(&|_| Vec::new()), monitor, "retired maintenance does not audit or sweep again");
+        assert_eq!(old.decide(&crate::util::Target::new("unrelated.invalid", 443)).await.unwrap().outbound, "DIRECT");
+        crate::live::unregister(after.id);
+    }
 
     #[test]
     fn only_a_real_sleep_renews_connections() {
