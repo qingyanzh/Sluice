@@ -634,21 +634,24 @@ struct PrimaryCapsuleStyle: ButtonStyle {
 /// reads as clickable next to helper text. Disabled is clearly faded (say why in `.help`).
 struct SecondaryCapsuleStyle: ButtonStyle {
     var large = false
+    /// Toolbar status buttons share this style at the compact control height.
+    var compact = false
     /// Stretch to the container's width (dialog actions).
     var fill = false
     /// A pull-down (`glassMenu`): a small chevron after the title says it opens a menu.
     var chevron = false
-    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, large: large, fill: fill, chevron: chevron) }
+    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, large: large, compact: compact, fill: fill, chevron: chevron) }
 
     private struct Look: View {
         let configuration: ButtonStyleConfiguration
         let large: Bool
+        let compact: Bool
         let fill: Bool
         let chevron: Bool
         @Environment(\.isEnabled) private var enabled
         @State private var hovering = false
-        @Environment(\.onCard) private var onCard
         var body: some View {
+            let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
             HStack(spacing: 5) {
                 configuration.label
                 if chevron {
@@ -659,19 +662,17 @@ struct SecondaryCapsuleStyle: ButtonStyle {
                 .font(large ? DS.labelStrong : DS.smallStrong)
                 .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
                 .foregroundStyle(DS.ink)
-                .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
-                .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
-                // The fill matches where the button sits (`DS.controlFill`): white on a white
-                // card, a step above the page on the page. Under the pointer it lifts.
-                .solidSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous),
-                               tint: hovering && enabled ? DS.controlRaised(onCard: onCard) : DS.controlFill(onCard: onCard), interactive: enabled)
-                .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
-                    .strokeBorder(hovering && enabled ? Color.primary.opacity(0.2) : DS.stroke, lineWidth: 1))
-                .shadow(color: .black.opacity(hovering && enabled ? 0.08 : 0), radius: 4, y: 1.5)
+                .padding(.horizontal, compact ? 10 : large ? 18 : 14).padding(.vertical, compact ? 0 : 4)
+                .frame(maxWidth: fill ? .infinity : nil,
+                       minHeight: compact ? DS.compactControlHeight : large ? DS.largeControlHeight : DS.controlHeight)
+                // One shared fill, rim and clear glass for regular and toolbar buttons.
+                // Keep the glass and hover shadow behind the label so its colour stays crisp.
+                .background {
+                    Color.clear.controlSurface(shape, interactive: enabled, lifted: hovering && enabled)
+                        .shadow(color: .black.opacity(hovering && enabled ? 0.08 : 0), radius: 4, y: 1.5)
+                }
+                .contentShape(shape)
                 .animation(.easeOut(duration: 0.15), value: hovering)
-                // Clear glass: the regular kind lays a white sheen over the fill and reads whiter
-                // than the background it sits on.
-                .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled, clear: true)
                 .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.55)
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .animation(DS.spring, value: configuration.isPressed)

@@ -3454,21 +3454,33 @@ final class Core: ObservableObject {
     /// `limit`), so the list never empties itself. Requests from an earlier run of the core
     /// get negative ids (they can no longer be asked about).
     nonisolated static func mergedConnections(old: [Connection], fresh: [Connection], limit: Int) -> [Connection] {
-        guard let freshMin = fresh.map(\.id).min(), let freshMax = fresh.map(\.id).max() else { return old }
+        guard !fresh.isEmpty else { return old }
         let current = old.filter { $0.id > 0 }
+        var byID = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         var kept = old.filter { $0.id < 0 }
-        if let oldMax = current.map(\.id).max(), freshMax < oldMax || freshMin > oldMax + 100_000 {
+        // A lower maximum can be a delayed/partial snapshot. Only a later request
+        // reusing an ID, or later timestamps with reset IDs, establish a new run.
+        let reusedID = fresh.contains { request in
+            guard let previous = byID[request.id], previous.startMs > 0 else { return false }
+            return request.startMs > previous.startMs
+        }
+        let resetIDs = (fresh.map(\.id).max() ?? 0) < (current.map(\.id).max() ?? 0)
+            && (fresh.map(\.startMs).min() ?? 0) > (current.map(\.startMs).max() ?? 0)
+        if reusedID || resetIDs {
             // A new core: everything shown so far belongs to the earlier one.
             var next = (kept.map(\.id).min() ?? 0) - 1
             for var connection in current {
                 connection.id = next; connection.hasHTTP = false
                 kept.append(connection); next -= 1
             }
-            return Array((kept + fresh).suffix(limit))
+            byID = [:]
         }
-        // The same core: keep what fell off its list.
-        kept += current.filter { $0.id < freshMin }
-        return Array((kept + fresh).suffix(limit))
+        // Update in place by identity; a snapshot's omissions never delete rows.
+        for request in fresh {
+            if let previous = byID[request.id], previous.startMs > request.startMs { continue }
+            byID[request.id] = request
+        }
+        return Array((kept + byID.values.sorted { $0.id < $1.id }).suffix(limit))
     }
 
     func clearLogs() { logFlushTask?.cancel(); logFlushTask = nil; pendingLogs = []; logs = [] }

@@ -111,8 +111,6 @@ struct TogglePill: View {
     /// On, but not doing its job (e.g. system proxy set while the core is stopped).
     var warning = false
     let action: () -> Void
-    @State private var hovering = false
-    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         // On is the accent, like every switch; green is kept for checks that passed.
@@ -125,16 +123,10 @@ struct TogglePill: View {
                 Circle().fill(on || warning ? tone : DS.ink3.opacity(0.5)).frame(width: 6, height: 6).frame(width: 10, height: 10)
             }
             .foregroundStyle(on || warning ? tone : DS.ink)
-            .padding(.horizontal, 10).frame(height: DS.compactControlHeight)
-            // The context's glass control surface, no tinted fill: the dot and words carry the state.
-            .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled, lifted: hovering && enabled)
-            .opacity(enabled ? 1 : 0.5)
-            .contentShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             .animation(DS.spring, value: on)
-            .animation(.easeOut(duration: 0.15), value: hovering)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        // Same surface and interaction as ordinary glass buttons, at toolbar height.
+        .buttonStyle(SecondaryCapsuleStyle(compact: true))
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

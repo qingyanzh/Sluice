@@ -11,8 +11,7 @@ struct NativeLogTable: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
-        // The message column fills the width and wraps nothing sideways: no horizontal bar.
-        scroll.hasHorizontalScroller = false
+        scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         let table = LogTableView()
@@ -35,7 +34,7 @@ struct NativeLogTable: NSViewRepresentable {
             column.headerCell = LogHeaderCell(textCell: name == "time" ? "时间" : name == "level" ? "级别" : "内容")
             column.width = width
             column.minWidth = name == "message" ? 120 : 54
-            column.maxWidth = 4000
+            column.maxWidth = name == "message" ? .greatestFiniteMagnitude : 4000
             column.resizingMask = [.userResizingMask, .autoresizingMask]
             table.addTableColumn(column)
         }
@@ -59,6 +58,16 @@ struct NativeLogTable: NSViewRepresentable {
         weak var scroll: NSScrollView?
         private(set) var lines: [LogLine] = []
         private var following = false
+        private var messageWidths: [Int: (line: LogLine, width: CGFloat)] = [:]
+
+        private func messageText(_ line: LogLine) -> NSAttributedString {
+            if let routing = RoutingLog(line.message) { return routing.attributed(plain: true) }
+            let text = readableNodeReferences(in: line.message).replacingOccurrences(of: "\n", with: "  ")
+            let level = LogLevel(line.level)
+            return NSAttributedString(string: text, attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: level == .error ? .medium : .regular),
+                .foregroundColor: NSColor(level == .debug ? DS.ink2 : DS.ink)])
+        }
         func numberOfRows(in tableView: NSTableView) -> Int { lines.count }
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard lines.indices.contains(row), let column = tableColumn else { return nil }
@@ -81,14 +90,7 @@ struct NativeLogTable: NSViewRepresentable {
                 cell.textField?.alignment = .left
                 cell.tone = quiet ? nil : NSColor(level.color)
             default:
-                if let routing = RoutingLog(line.message) {
-                    cell.setText(routing.attributed(plain: true))
-                } else {
-                    let text = readableNodeReferences(in: line.message).replacingOccurrences(of: "\n", with: "  ")
-                    let color: Color = level == .debug ? DS.ink2 : DS.ink
-                    cell.setText(NSAttributedString(string: text, attributes: [
-                        .font: NSFont.monospacedSystemFont(ofSize: 12, weight: level == .error ? .medium : .regular), .foregroundColor: NSColor(color)]))
-                }
+                cell.setText(messageText(line))
                 cell.textField?.alignment = .left
             }
             cell.setHelp(readableNodeReferences(in: line.message))
@@ -132,12 +134,30 @@ struct NativeLogTable: NSViewRepresentable {
             let selected = Set(table.selectedRowIndexes.compactMap { lines.indices.contains($0) ? lines[$0].id : nil })
             lines = next
             if changed {
+                // Measure only new/changed messages, without creating offscreen cells.
+                // The minimum keeps the last column from squeezing long lines back
+                // into the viewport when AppKit resizes the table.
+                messageWidths = Dictionary(uniqueKeysWithValues: next.map { line in
+                    let width: CGFloat
+                    if let cached = messageWidths[line.id], cached.line == line { width = cached.width }
+                    else { width = ceil(messageText(line).size().width) }
+                    return (line.id, (line: line, width: width))
+                })
+                if let column = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("message")) {
+                    column.minWidth = max(120, (messageWidths.values.map(\.width).max() ?? 0) + LogHeaderCell.inset + 4)
+                    column.width = max(column.width, column.minWidth)
+                    table.tile()
+                }
                 table.reloadData()
                 let indexes = IndexSet(lines.indices.filter { selected.contains(lines[$0].id) })
                 table.selectRowIndexes(indexes, byExtendingSelection: false)
             }
             following = follow
-            if follow, !lines.isEmpty { table.scrollRowToVisible(lines.count - 1) }
+            if follow, !lines.isEmpty {
+                table.scrollRowToVisible(lines.count - 1)
+                scroll.contentView.scroll(to: NSPoint(x: origin.x, y: scroll.documentVisibleRect.minY))
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
             else if let anchor, let row = lines.firstIndex(where: { $0.id == anchor }) {
                 scroll.contentView.scroll(to: NSPoint(x: origin.x, y: table.rect(ofRow: row).minY + anchorOffset))
                 scroll.reflectScrolledClipView(scroll.contentView)

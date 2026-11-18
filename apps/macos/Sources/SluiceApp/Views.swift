@@ -263,7 +263,7 @@ struct MainView: View {
     @State private var keptPanes: [Pane] = []
     @AppStorage("appearance") private var appearance = Appearance.system
 
-    /// System Proxy and Enhanced Mode, in their own glass pill group.
+    /// System Proxy and Enhanced Mode, each with its own control surface.
     private var topPills: some View {
         HStack(spacing: 10) {
             // Notices sit beside the modes, off the pages, so every page keeps one control row.
@@ -277,16 +277,14 @@ struct MainView: View {
     }
 
     private var modePills: some View {
-                HStack(spacing: 8) {
-                    TogglePill(title: "系统代理", icon: "network", on: core.displayedSystemProxyOn,
-                               warning: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running && core.state != .starting) { core.setSystemProxy(!core.displayedSystemProxyOn) }
-                        .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-                        .actionHelp("系统代理", detail: core.systemProxyOn && core.pendingTakeover == nil && core.state != .running ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
-                    EnhancedModePill()
-                }
-                .fixedSize()
-                .padding(3)
-                .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius + 3, style: .continuous), clear: true)
+        HStack(spacing: 8) {
+            TogglePill(title: "系统代理", icon: "network", on: core.displayedSystemProxyOn,
+                       warning: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running && core.state != .starting) { core.setSystemProxy(!core.displayedSystemProxyOn) }
+                .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
+                .actionHelp("系统代理", detail: core.systemProxyOn && core.pendingTakeover == nil && core.state != .running ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
+            EnhancedModePill()
+        }
+        .fixedSize()
     }
 
     /// Measured on a release build: opening activity took about 230 ms and requests 215 ms each
