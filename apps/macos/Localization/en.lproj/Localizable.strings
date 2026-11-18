@@ -2527,7 +2527,7 @@
 "另有 %lld 项" = "%lld more";
 "近 7 天 Token" = "Tokens, last 7 days";
 "统计本机 Codex 会话（ChatGPT 应用与 codex 命令），不含普通对话" = "Codex sessions on this Mac (the ChatGPT app and the codex command); ordinary chats excluded";
-"统计本机 Claude Code 会话（Claude 桌面端与 claude 命令），不含普通对话" = "Claude Code sessions on this Mac (the Claude app and the claude command); ordinary chats excluded";
+"统计本机 Claude Code 会话（Claude 应用与 claude 命令），不含普通对话" = "Claude Code sessions on this Mac (the Claude app and the claude command); ordinary chats excluded";
 "未保存的账号" = "Unsaved account";
 "未区分账号" = "Not attributed";
 "未知模型" = "Unknown model";
@@ -2607,3 +2607,13 @@
 "选择要加入的出口" = "Choose exits to allow";
 "%lld 个节点 · %lld 个出口" = "%lld nodes · %lld exits";
 "%@ 个节点 · %@ 个出口" = "%@ nodes · %@ exits";
+"Claude 应用" = "Claude app";
+"VS Code 扩展" = "VS Code extension";
+"其他来源" = "Other";
+"Codex 命令行（非交互）" = "Codex CLI (non-interactive)";
+"10 分钟下载" = "Downloaded, 10 min";
+"10 分钟上传" = "Uploaded, 10 min";
+"下载峰值" = "Peak download";
+"上传峰值" = "Peak upload";
+"合计" = "Total";
+"占比" = "Share";

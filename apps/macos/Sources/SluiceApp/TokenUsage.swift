@@ -496,18 +496,18 @@ struct TokenReport: Equatable, Sendable {
             switch raw {
             case "Codex Desktop": return "ChatGPT 应用"
             case "codex_cli_rs", "codex-tui", "codex_tui": return "Codex 命令行"
-            case "codex_exec": return "codex exec"
-            case "codex_vscode": return "VS Code 插件"
-            case "", "codex": return "Codex"
+            case "codex_exec": return "Codex 命令行（非交互）"
+            case "codex_vscode": return "VS Code 扩展"
+            case "", "codex": return "其他来源"
             default: return raw
             }
         case .claude:
             switch raw {
-            case "claude-desktop": return "Claude 桌面端"
+            case "claude-desktop": return "Claude 应用"
             case "cli": return "Claude Code 命令行"
-            case "claude-vscode": return "VS Code 插件"
+            case "claude-vscode": return "VS Code 扩展"
             case "sdk-ts", "sdk-py", "sdk-cli": return "Agent SDK"
-            case "": return "未知来源"
+            case "": return "其他来源"
             default: return raw
             }
         }

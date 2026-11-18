@@ -3,51 +3,6 @@ import Charts
 import ServiceManagement
 import SwiftUI
 
-/// Content-sized columns keep small groups compact instead of stretching their
-/// options across the card. Re-measure at the capped width to allow two-line names.
-struct PolicyOptionsLayout: Layout {
-    var spacing: CGFloat = 8
-    var minimumTileWidth: CGFloat = 120
-    var maximumTileWidth: CGFloat = 320
-
-    func frames(width: CGFloat, subviews: Subviews) -> [CGRect] {
-        var frames: [CGRect] = []
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        for subview in subviews {
-            let ideal = subview.sizeThatFits(.unspecified)
-            let tileWidth = min(width, max(minimumTileWidth, min(maximumTileWidth, ceil(ideal.width))))
-            let height = ceil(subview.sizeThatFits(ProposedViewSize(width: tileWidth, height: nil)).height)
-            if x > 0 && x + tileWidth > width {
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            frames.append(CGRect(x: x, y: y, width: tileWidth, height: height))
-            x += tileWidth + spacing
-            rowHeight = max(rowHeight, height)
-        }
-        return frames
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let idealWidth = subviews.reduce(CGFloat.zero) { width, subview in
-            width + max(minimumTileWidth, min(maximumTileWidth, ceil(subview.sizeThatFits(.unspecified).width)))
-        } + CGFloat(max(0, subviews.count - 1)) * spacing
-        let width = max(1, proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? idealWidth)
-        let frames = frames(width: width, subviews: subviews)
-        return CGSize(width: width, height: frames.map(\.maxY).max() ?? 0)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (subview, frame) in zip(subviews, frames(width: max(1, bounds.width), subviews: subviews)) {
-            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
-                          anchor: .topLeading, proposal: ProposedViewSize(frame.size))
-        }
-    }
-}
-
 /// A policy group with every option laid out, so the current choice, latency and
 /// availability compare at a glance. Manual groups switch by clicking an option.
 struct GroupSection: View {
@@ -62,6 +17,8 @@ struct GroupSection: View {
     var onDefault: (() -> Void)? = nil
     var onRule: (() -> Void)? = nil
     var onReferences: (() -> Void)? = nil
+    /// Inside a popover (a card's members): no collapse arrow and no card of its own.
+    var embedded = false
 
     /// What the order of a group's members means for its type, as a short hint.
     static func orderHint(_ type: String) -> String {
@@ -86,8 +43,9 @@ struct GroupSection: View {
         }
     }
 
-    private var kindIcon: String {
-        switch group.type {
+    private var kindIcon: String { Self.kindIcon(group.type) }
+    static func kindIcon(_ type: String) -> String {
+        switch type {
         case "select": "checklist"
         case "url-test": "speedometer"
         case "fallback": "list.number"
@@ -100,8 +58,9 @@ struct GroupSection: View {
 
     /// How the group chooses, as a category hue: by hand, by measurement, by spreading
     /// load, or by learning.
-    private var kindTint: Color {
-        switch group.type {
+    private var kindTint: Color { Self.kindTint(group.type) }
+    static func kindTint(_ type: String) -> Color {
+        switch type {
         case "url-test", "fallback": DS.teal
         case "load-balance": DS.magenta
         case "smart": DS.violet
@@ -118,11 +77,14 @@ struct GroupSection: View {
                     withAnimation(DS.spring) { expanded.wrappedValue.toggle() }
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: "chevron.right")
-                            .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
-                            .font(DS.caption).foregroundStyle(DS.ink2)
+                        if !embedded {
+                            Image(systemName: "chevron.right")
+                                .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
+                                .font(DS.caption).foregroundStyle(DS.ink2)
+                        }
                         IconTile(symbol: kindIcon, size: 28, tint: kindTint)
-                        VStack(alignment: .leading, spacing: 4) {
+                        // Two lines: the name, then how it chooses and where it is used.
+                        VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 8) {
                                 Text(subscriptionShortLabel(group.group)).font(DS.heading).lineLimit(1)
                                 if let source = PolicyOrganization.importedSource(of: group.group) {
@@ -130,19 +92,18 @@ struct GroupSection: View {
                                         .padding(.horizontal, 7).frame(height: 18)
                                         .quietPanel(in: Capsule())
                                 }
+                                if let usage, usage.contains("默认出口") {
+                                    Text(L("默认出口")).font(DS.caption.weight(.medium)).foregroundStyle(DS.accent)
+                                }
                             }
-                            Text(group.isSelectable ? "\(Self.kindLabel(group.type)) · \(!interactive ? "只读预览" : core.state == .running ? "点击选项切换" : "点击选项测速")" : "\(Self.kindLabel(group.type)) · \(group.selectionDescription)")
-                                .font(DS.caption).foregroundStyle(DS.ink2)
-                            if group.isSelectable && !expanded.wrappedValue {
-                                Text("当前：\(subscriptionShortLabel(group.selected)) · \(group.options.count) 个选项")
-                                    .font(DS.caption).foregroundStyle(DS.accent).lineLimit(1)
-                            }
-                            if let usage { Text(usage).font(DS.caption).foregroundStyle(usage.contains("默认出口") ? DS.accent : DS.ink3) }
+                            Text(subline).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
+                                .appHelp(subline)
                         }
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .allowsHitTesting(!embedded)
                 .accessibilityLabel("\(expanded.wrappedValue ? "折叠" : "展开")策略组 \(subscriptionNodeLabel(group.group))")
                 .appHelp(expanded.wrappedValue ? "折叠成员列表" : "展开成员列表")
                 Spacer(minLength: 8)
@@ -168,14 +129,40 @@ struct GroupSection: View {
                     .appHelp("测试这个策略组里每个选项的延迟")
             }
             if expanded.wrappedValue {
-                PolicyOptionsLayout {
-                    ForEach(group.options.filter { filter.isEmpty || subscriptionNodeLabel(group.group).localizedCaseInsensitiveContains(filter) || subscriptionNodeLabel($0.name).localizedCaseInsensitiveContains(filter) }, id: \.name) { OptionChip(group: group, option: $0, interactive: interactive) }
+                // Columns of one width, so tiles line up from row to row.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileWidth(for: group)), spacing: 8)], alignment: .leading, spacing: 8) {
+                    ForEach(group.options.filter { filter.isEmpty || subscriptionNodeLabel(group.group).localizedCaseInsensitiveContains(filter) || subscriptionNodeLabel($0.name).localizedCaseInsensitiveContains(filter) }, id: \.name) {
+                        OptionChip(group: group, option: $0, interactive: interactive)
+                    }
                 }
             }
         }
         .padding(DS.cardPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glass()
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .modifier(GroupCardSurface(embedded: embedded))
+    }
+
+    /// One width for a group's tiles, from its longest (shortened) name: names fit on one line
+    /// and are never cut where they differ; tiles line up in columns.
+    static func tileWidth(for group: PolicyGroup) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        let names = group.options.map { NodeNames.compact($0.name, among: group.options.map(\.name)) }
+        let text = names.map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) }.max() ?? 0
+        // Padding, the check mark and the latency badge around the name.
+        return min(340, max(150, text + 22 + 16 + 6 + 70))
+    }
+
+    /// How the group chooses, what clicking does or what it picked, where it is used, and
+    /// (collapsed) the current choice, as one caption line.
+    private var subline: String {
+        var parts = [L(Self.kindLabel(group.type))]
+        parts.append(group.isSelectable ? L(!interactive ? "只读预览" : core.state == .running ? "点击选项切换" : "点击选项测速") : group.selectionDescription)
+        if group.isSelectable && !expanded.wrappedValue {
+            parts.append(L("当前：\(subscriptionShortLabel(group.selected))"))
+            parts.append(L("\(group.options.count) 个选项"))
+        }
+        if let usage, !usage.contains("默认出口") { parts.append(usage) }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -225,15 +212,15 @@ struct OptionChip: View {
         let chosen = group.selected == option.name
         return HStack(spacing: 6) {
             if chosen { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.accent) }
-            Text(subscriptionShortLabel(option.name)).font((chosen ? DS.labelStrong : DS.label))
+            Text(NodeNames.compact(option.name, among: group.options.map(\.name))).font((chosen ? DS.labelStrong : DS.label))
                 .foregroundStyle(chosen ? DS.ink : DS.ink2)
-                .lineLimit(2).truncationMode(.middle).multilineTextAlignment(.leading)
+                .lineLimit(2).truncationMode(.tail).multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 6)
             LatencyBadge(latency: option.latencyMs, testing: interactive && (core.testingGroups.contains(group.group) || core.testingNodes.contains(option.name)), compact: true)
                 .fixedSize()
         }
-        .padding(.horizontal, 11).padding(.vertical, 7).frame(minHeight: 32)
+        .padding(.horizontal, 11).padding(.vertical, 7).frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .rowHighlight(selected: chosen, hovering: hovering && group.isSelectable, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .overlay {
@@ -248,3 +235,170 @@ struct OptionChip: View {
 }
 
 // MARK: nodes
+
+
+/// Node names in a group, shortened where they repeat. Subscription nodes often share a long
+/// prefix (“美国 Verizon 63.67.160.164 · 主线 AnyTLS”, “… · 备用 AnyTLS”): the shared part is
+/// abbreviated and the part that tells them apart is kept in full. The full name is in the
+/// tile's help.
+enum NodeNames {
+    static func compact(_ name: String, among names: [String]) -> String {
+        let label = subscriptionShortLabel(name)
+        let segments = parts(label)
+        guard segments.count > 1 else { return label }
+        // The longest run of leading segments this name shares with another node.
+        let shared = names.filter { $0 != name }.map { other -> Int in
+            let theirs = parts(subscriptionShortLabel(other))
+            return zip(segments, theirs).prefix { $0 == $1 }.count
+        }.max() ?? 0
+        guard shared > 0, shared < segments.count else { return label }
+        let lead = abbreviated(segments[0])
+        return ([lead + "…"] + segments[shared...]).joined(separator: " · ")
+    }
+
+    /// Only the part that tells a node from its siblings (“主线 AnyTLS”), for narrow places;
+    /// the name itself when nothing is shared.
+    static func distinct(_ name: String, among names: [String]) -> String {
+        let label = subscriptionShortLabel(name)
+        let segments = parts(label)
+        guard segments.count > 1 else { return label }
+        let shared = names.filter { $0 != name }.map { other in
+            zip(segments, parts(subscriptionShortLabel(other))).prefix { $0 == $1 }.count
+        }.max() ?? 0
+        guard shared > 0, shared < segments.count else { return label }
+        return segments[shared...].joined(separator: " · ")
+    }
+
+    private static func parts(_ label: String) -> [String] {
+        label.components(separatedBy: "·").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    /// The first words of a shared segment, enough to say where the nodes are (“美国 Verizon”).
+    private static func abbreviated(_ segment: String) -> String {
+        var out = ""
+        for word in segment.split(separator: " ") {
+            let next = out.isEmpty ? String(word) : out + " " + word
+            if next.count > 12 && !out.isEmpty { break }
+            out = next
+            if out.count >= 8 { break }
+        }
+        return out
+    }
+}
+
+
+/// A policy group as a card of one size in the page's grid: what it is, what it uses now and how
+/// its members are doing. A double click opens every member (`GroupSection`) to switch or test.
+struct PolicyGroupCard: View {
+    @EnvironmentObject var core: Core
+    let group: PolicyGroup
+    var filter = ""
+    var usage: String? = nil
+    var onEdit: (() -> Void)? = nil
+    var onCopy: (() -> Void)? = nil
+    var onDefault: (() -> Void)? = nil
+    var onRule: (() -> Void)? = nil
+    var onReferences: (() -> Void)? = nil
+    @State private var showingMembers = false
+    @State private var hovering = false
+
+    static let height: CGFloat = 148
+
+    var body: some View {
+        let current = group.options.first { $0.name == group.selected }
+        let failed = group.options.filter { ($0.latencyMs ?? 0) < 0 }.count
+        let tested = group.options.filter { $0.latencyMs != nil }.count
+        let testing = core.testingGroups.contains(group.group)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                IconTile(symbol: GroupSection.kindIcon(group.type), size: 28, tint: GroupSection.kindTint(group.type))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(subscriptionShortLabel(group.group)).font(DS.heading).lineLimit(1).truncationMode(.middle)
+                        if usage?.contains("默认出口") == true {
+                            Text(L("默认出口")).font(DS.caption.weight(.medium)).foregroundStyle(DS.accent).fixedSize()
+                        }
+                    }
+                    Text(subline).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
+                }
+                Spacer(minLength: 4)
+                if onEdit != nil || onCopy != nil || onDefault != nil || onRule != nil || onReferences != nil {
+                    Menu {
+                        Button("查看节点") { showingMembers = true }
+                        Divider()
+                        if let onEdit { Button("编辑策略组", action: onEdit) }
+                        if let onCopy { Button("复制为我的组…", action: onCopy) }
+                        if let onDefault { Button("设为默认出口", action: onDefault) }
+                        if let onRule { Button("关联专用规则…", action: onRule) }
+                        if let onReferences { Divider(); Button("查看引用与执行链", action: onReferences) }
+                    } label: { Image(systemName: "ellipsis") }
+                    .roundMenu()
+                    .actionHelp("策略组操作", detail: "查看节点、编辑或复制策略组，或查看引用与执行链")
+                    .accessibilityLabel("\(subscriptionNodeLabel(group.group)) 的操作")
+                }
+            }
+            Spacer(minLength: 10)
+            // What the group uses now, the figure people look for.
+            HStack(spacing: 8) {
+                Text(L("当前")).font(DS.caption).foregroundStyle(DS.ink3)
+                Text(group.selected.isEmpty ? L("未选择") : NodeNames.distinct(group.selected, among: group.options.map(\.name)))
+                    .font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                    .appHelp(subscriptionNodeLabel(group.selected))
+                Spacer(minLength: 6)
+                LatencyBadge(latency: current?.latencyMs, testing: testing || core.testingNodes.contains(group.selected), compact: true).fixedSize()
+            }
+            .padding(.horizontal, 10).frame(height: 32)
+            .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            Spacer(minLength: 10)
+            HStack(spacing: 8) {
+                Text(counts(tested: tested, failed: failed)).font(DS.caption.monospacedDigit())
+                    .foregroundStyle(failed == 0 ? DS.ink2 : failed == tested ? DS.fail : DS.warn)
+                Spacer(minLength: 6)
+                Button(testing ? "测试中…" : "测试") { core.test(group: group.group) }
+                    .buttonStyle(SecondaryCapsuleStyle()).controlSize(.small)
+                    .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || testing)
+                    .appHelp("测试这个策略组里每个选项的延迟")
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height, alignment: .topLeading)
+        .glass(highlighted: hovering)
+        .contentShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+        .onHover { hovering = $0 }
+        .onTapGesture(count: 2) { showingMembers = true }
+        .appHelp(L("双击查看节点并切换"))
+        .accessibilityAction(named: L("查看节点")) { showingMembers = true }
+        .solidPopover(isPresented: $showingMembers, arrowEdge: .trailing) {
+            ScrollView {
+                GroupSection(group: group, filter: filter, interactive: true, usage: usage, embedded: true)
+                    .environment(\.onCard, true)
+            }
+            .nestedScroll()
+            .frame(width: 560).frame(maxHeight: 560)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(4)
+        }
+    }
+
+    /// How it chooses and where it is used.
+    private var subline: String {
+        var parts = [L(GroupSection.kindLabel(group.type))]
+        if let usage, !usage.contains("默认出口") { parts.append(usage) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func counts(tested: Int, failed: Int) -> String {
+        let options = L("\(group.options.count) 个选项")
+        guard tested > 0 else { return options }
+        return options + " · " + (failed == 0 ? L("\(tested) 个可用") : L("\(tested - failed) 个可用 · \(failed) 个失败"))
+    }
+}
+
+
+/// The group's own card on a page; none inside a popover, which is the surface there.
+private struct GroupCardSurface: ViewModifier {
+    let embedded: Bool
+    func body(content: Content) -> some View {
+        if embedded { content } else { content.glass() }
+    }
+}

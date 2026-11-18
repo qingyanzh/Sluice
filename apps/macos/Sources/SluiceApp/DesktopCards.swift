@@ -843,7 +843,9 @@ struct AccountsDesktopCard: View {
         let snapshot = codex.snapshot
         let current = snapshot?.accounts.first { $0.id == snapshot?.currentID }
         let others = (snapshot?.accounts ?? []).filter { $0.id != snapshot?.currentID }
-        let status: (text: String, tone: Color)? = codex.busy ? (L(codex.progressMessage), DS.ink2)
+        // A routine usage refresh shows only the spinner, as the Claude card does; words are for
+        // what the person started (switching, installing).
+        let status: (text: String, tone: Color)? = codex.busy && !codex.isRefreshing ? (L(codex.progressMessage), DS.ink2)
             : codex.error.map { (L($0), DS.fail) }
             ?? snapshot?.credentialWarning.map { (L($0), DS.warn) }
         return AccountSummary(
