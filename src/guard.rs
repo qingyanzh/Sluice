@@ -1007,6 +1007,22 @@ impl Guard {
     }
 
     fn record(&self, index: usize, node: &str, exit: Exit) {
+        // A check that could not measure (probe timed out, TLS reset) says nothing about the
+        // exit. While the last verified result is still valid it stands: no connection is closed
+        // and no request refused for a moment's packet loss; the background loop keeps checking
+        // (it starts at half the interval) and only a wrong exit, or no success before the
+        // result expires, revokes it.
+        if exit.state == State::Failed {
+            let exits = self.exits.lock().unwrap();
+            if let Some(was) = exits.get(&(index, node.to_string())).filter(|w| w.state == State::Verified && w.checked.elapsed() < self.config.recheck) {
+                let age = was.checked.elapsed().as_secs();
+                drop(exits);
+                log::info!("egress guard {}: could not check {node} ({}); its exit verified {age}s ago still stands",
+                           self.config.defs[index].name, exit.error.as_deref().unwrap_or(""));
+                return;
+            }
+            drop(exits);
+        }
         let was = self.exits.lock().unwrap().insert((index, node.to_string()), exit.clone());
         let def = &self.config.defs[index];
         let ips: Vec<String> = exit.ips.iter().map(ToString::to_string).collect();
@@ -1477,6 +1493,28 @@ mod tests {
         let mut c = GuardConfig::default();
         c.set(r#"chatgpt = apps="com.openai.chat", domains="chatgpt.com,*.openai.com", policy=IPEqual, expect-ip="203.0.113.0/28,2001:db8::/64""#).unwrap();
         c.defs.remove(0)
+    }
+
+    #[test]
+    fn a_check_that_cannot_measure_keeps_a_valid_verified_exit() {
+        let mut c = GuardConfig::default();
+        c.set(r#"chatgpt = domains="chatgpt.com", policy=P, expect-ip=203.0.113.7/32"#).unwrap();
+        let g = Guard::new(c);
+        g.record_exit_for_test(0, "N", State::Verified);
+        let conn = crate::live::register(crate::live::ConnMeta { network: "tcp", target: "chatgpt.com:443".into(),
+            outbound: "N".into(), guard: Some("chatgpt".into()), ..Default::default() });
+        let failed = |state| Exit { state, ips: vec!["198.51.100.4".parse().unwrap()], error: Some("probe timed out".into()),
+                                    checked: Instant::now(), checked_ms: 0 };
+        g.record(0, "N", failed(State::Failed));
+        assert!(g.allows(0, "N"), "a timed-out probe does not revoke an exit verified moments ago");
+        assert!(!conn.is_closed(), "and does not close its connections");
+        g.record(0, "N", failed(State::Mismatch));
+        assert!(!g.allows(0, "N"), "a wrong exit is revoked at once");
+        assert!(conn.is_closed());
+        crate::live::unregister(conn.id);
+        // Without a valid verified result a failure is recorded as before.
+        g.record(0, "M", failed(State::Failed));
+        assert_eq!(g.exit(0, "M").map(|e| e.state), Some(State::Failed));
     }
 
     #[test]
