@@ -1,6 +1,15 @@
 import AppKit
 import SluiceMenuKit
 
+@MainActor
+protocol MenuBarBridgeOwner: AnyObject {
+    func helperConnectionChanged()
+    func helperMenuWillOpen() -> MenuDocument?
+    func helperPerform(_ id: Int)
+    func helperMenuDidClose()
+    func prefetchSoon()
+}
+
 /// The app's end of the status menu helper (`SluiceMenuBar.app`, see MenuBridgeProtocol): it
 /// starts the helper, answers it with the menu `MenuBarStatusItem` builds, runs the row the
 /// person chose, and sends the status item's label. Without the helper (a development build,
@@ -8,9 +17,11 @@ import SluiceMenuKit
 @MainActor
 final class MenuBarBridge {
     /// Where build-app.sh places the helper.
-    static let helperPath = "Contents/Library/LoginItems/SluiceMenuBar.app"
+    nonisolated static let helperPath = "Contents/Library/LoginItems/SluiceMenuBar.app"
 
-    private weak var owner: MenuBarStatusItem?
+    private weak var owner: (any MenuBarBridgeOwner)?
+    private let helper: URL
+    private let launchApplication: @MainActor (URL) -> Void
     private var port: MenuBridgePort?
     private let pid = ProcessInfo.processInfo.processIdentifier
     private(set) var connected = false
@@ -18,24 +29,34 @@ final class MenuBarBridge {
     private var launches: [Date] = []
     private var watchdog: Timer?
 
-    init?(owner: MenuBarStatusItem) {
-        let helper = Bundle.main.bundleURL.appendingPathComponent(Self.helperPath)
+    init?(owner: any MenuBarBridgeOwner,
+          helper: URL = Bundle.main.bundleURL.appendingPathComponent(MenuBarBridge.helperPath),
+          launchApplication: @escaping @MainActor (URL) -> Void = MenuBarBridge.openHelper) {
         // Screenshot launches keep the app's own status item, unless a test asks for the helper.
         let testing = ProcessInfo.processInfo.environment["SLUICE_E2E_MENUBAR_HELPER"] == "1"
         guard E2ELaunch.current == nil || testing, FileManager.default.fileExists(atPath: helper.path) else { return nil }
         self.owner = owner
+        self.helper = helper
+        self.launchApplication = launchApplication
         port = MenuBridgePort(name: MenuBridgeNames.app(pid: pid)) { [weak self] data in
             MainActor.assumeIsolated { self?.receive(data) }
         }
         guard port != nil else { return nil }
         launch(helper)
         watchdog = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkHelper(helper) }
+            MainActor.assumeIsolated { self?.checkHelper() }
         }
     }
 
+    deinit { watchdog?.invalidate() }
+
     private func launch(_ helper: URL) {
         launches = launches.filter { $0.timeIntervalSinceNow > -300 } + [Date()]
+        launchApplication(helper)
+    }
+
+    private static func openHelper(_ helper: URL) {
+        let pid = ProcessInfo.processInfo.processIdentifier
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         configuration.addsToRecentItems = false
@@ -48,23 +69,31 @@ final class MenuBarBridge {
 
     /// A helper that quit or crashed: the app shows its own status item, and starts the helper
     /// again (at most three times in five minutes).
-    private func checkHelper(_ helper: URL) {
+    func checkHelper() {
         let alive = MenuBridgePort.exists(MenuBridgeNames.helper(appPID: pid))
-        if connected && !alive {
-            connected = false
-            owner?.helperConnectionChanged()
-        }
+        // Recover even if the one-shot hello was lost, or a transient lookup
+        // failure previously enabled fallback while the helper stayed alive.
+        setConnected(alive)
         if !alive && launches.filter({ $0.timeIntervalSinceNow > -300 }).count < 3 { launch(helper) }
+    }
+
+    private func setConnected(_ now: Bool) {
+        guard connected != now else { return }
+        connected = now
+        lastLabel = nil
+        owner?.helperConnectionChanged()
+        if now { owner?.prefetchSoon() }
     }
 
     private func receive(_ data: Data) -> Data? {
         guard let message = try? JSONDecoder().decode(HelperToApp.self, from: data) else { return nil }
         switch message {
         case .hello:
-            connected = true
+            // A restarted helper needs the label again even if its old endpoint
+            // disappeared and returned between watchdog checks.
             lastLabel = nil
-            owner?.helperConnectionChanged()
-            owner?.prefetchSoon()
+            if connected { owner?.helperConnectionChanged(); owner?.prefetchSoon() }
+            else { setConnected(true) }
             return nil
         case .menuWillOpen:
             guard let document = owner?.helperMenuWillOpen() else { return nil }
