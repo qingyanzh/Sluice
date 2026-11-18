@@ -3,6 +3,51 @@ import Charts
 import ServiceManagement
 import SwiftUI
 
+/// Content-sized columns keep small groups compact instead of stretching their
+/// options across the card. Re-measure at the capped width to allow two-line names.
+struct PolicyOptionsLayout: Layout {
+    var spacing: CGFloat = 8
+    var minimumTileWidth: CGFloat = 120
+    var maximumTileWidth: CGFloat = 320
+
+    func frames(width: CGFloat, subviews: Subviews) -> [CGRect] {
+        var frames: [CGRect] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let ideal = subview.sizeThatFits(.unspecified)
+            let tileWidth = min(width, max(minimumTileWidth, min(maximumTileWidth, ceil(ideal.width))))
+            let height = ceil(subview.sizeThatFits(ProposedViewSize(width: tileWidth, height: nil)).height)
+            if x > 0 && x + tileWidth > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            frames.append(CGRect(x: x, y: y, width: tileWidth, height: height))
+            x += tileWidth + spacing
+            rowHeight = max(rowHeight, height)
+        }
+        return frames
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let idealWidth = subviews.reduce(CGFloat.zero) { width, subview in
+            width + max(minimumTileWidth, min(maximumTileWidth, ceil(subview.sizeThatFits(.unspecified).width)))
+        } + CGFloat(max(0, subviews.count - 1)) * spacing
+        let width = max(1, proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? idealWidth)
+        let frames = frames(width: width, subviews: subviews)
+        return CGSize(width: width, height: frames.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, frames(width: max(1, bounds.width), subviews: subviews)) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+}
+
 /// A policy group with every option laid out, so the current choice, latency and
 /// availability compare at a glance. Manual groups switch by clicking an option.
 struct GroupSection: View {
@@ -123,9 +168,7 @@ struct GroupSection: View {
                     .appHelp("测试这个策略组里每个选项的延迟")
             }
             if expanded.wrappedValue {
-                // Compact chips in columns of 160–260 pt: two options take two short chips on the left,
-                // not two half-width bars; long subscription lists still line up in a grid.
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 160, maximum: 260), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 8) {
+                PolicyOptionsLayout {
                     ForEach(group.options.filter { filter.isEmpty || subscriptionNodeLabel(group.group).localizedCaseInsensitiveContains(filter) || subscriptionNodeLabel($0.name).localizedCaseInsensitiveContains(filter) }, id: \.name) { OptionChip(group: group, option: $0, interactive: interactive) }
                 }
             }
@@ -149,6 +192,17 @@ struct OptionChip: View {
             Button(core.testingNodes.contains(option.name) ? "测试中…" : "测试节点") { core.test(node: option.name) }
                 .disabled(!interactive || !core.canTestNodes || core.testingNodes.contains(option.name))
         }
+        .appHelp(help)
+    }
+
+    private var help: String {
+        let name = subscriptionNodeLabel(option.name)
+        let hint: String
+        if !interactive { return [name, option.error].compactMap { $0 }.joined(separator: "\n") }
+        if core.state != .running { hint = "点击测试节点，启动代理后可切换选择" }
+        else if group.isSelectable { hint = group.selected == option.name ? "当前选择" : "切换到 \(name)" }
+        else { hint = "自动选择 · 当前：\(subscriptionNodeLabel(group.selected))" }
+        return [name, option.error ?? hint].joined(separator: "\n")
     }
 
     @ViewBuilder private var optionContent: some View {
@@ -156,17 +210,14 @@ struct OptionChip: View {
         else if core.state != .running {
             Button { core.test(node: option.name) } label: { content }
                 .buttonStyle(PressableStyle()).disabled(!core.canTestNodes || core.isTesting(node: option.name))
-                .appHelp(option.error ?? "点击测试节点，启动代理后可切换选择")
         } else if group.isSelectable {
             Button {
                 if group.selected != option.name { core.select(group: group.group, option: option.name) }
             } label: { content }
             .buttonStyle(PressableStyle())
             .disabled(core.reloading || core.restarting)
-            .appHelp(option.error ?? (group.selected == option.name ? "当前选择" : "切换到 \(subscriptionNodeLabel(option.name))"))
         } else {
             content
-                .appHelp(option.error ?? "自动选择 · 当前：\(subscriptionNodeLabel(group.selected))")
         }
     }
 
@@ -176,11 +227,13 @@ struct OptionChip: View {
             if chosen { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.accent) }
             Text(subscriptionShortLabel(option.name)).font((chosen ? DS.labelStrong : DS.label))
                 .foregroundStyle(chosen ? DS.ink : DS.ink2)
-                .lineLimit(1).truncationMode(.middle)
+                .lineLimit(2).truncationMode(.middle).multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 6)
             LatencyBadge(latency: option.latencyMs, testing: interactive && (core.testingGroups.contains(group.group) || core.testingNodes.contains(option.name)), compact: true)
+                .fixedSize()
         }
-        .padding(.horizontal, 11).frame(height: 32)
+        .padding(.horizontal, 11).padding(.vertical, 7).frame(minHeight: 32)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .rowHighlight(selected: chosen, hovering: hovering && group.isSelectable, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .overlay {

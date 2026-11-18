@@ -606,7 +606,7 @@ extension RuleConfigSheet {
             }
             Spacer()
             Button(rule.value.isEmpty ? "选择应用…" : "更换…") { pickingApp = true }.glassButton()
-                .popover(isPresented: $pickingApp, arrowEdge: .bottom) {
+                .solidPopover(isPresented: $pickingApp, arrowEdge: .bottom) {
                     AppPicker(title: "选择应用") { apps in
                         pickingApp = false
                         if let app = apps.first { rule.value = app.bundleID }

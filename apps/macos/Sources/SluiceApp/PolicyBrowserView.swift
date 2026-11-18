@@ -126,7 +126,7 @@ private struct GlobalOutboundPicker: View {
         }
         // Host the popover outside its trigger button so its controls do not
         // inherit the button's transient disabled state while presenting.
-        .popover(isPresented: $presented, arrowEdge: .bottom) {
+        .solidPopover(isPresented: $presented, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
                     Image(systemName: "arrow.up.right.circle").font(DS.heading).foregroundStyle(DS.accent)

@@ -117,6 +117,18 @@ final class EgressGuardTests: XCTestCase {
         XCTAssertEqual(EgressGuardPresentation.badge(empty, running: true).0, "暂无可检测节点")
     }
 
+    @MainActor func testRefusalWhileTheFirstCheckRanIsNotShownAsBlocking() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let ms = Int64(now.timeIntervalSince1970 * 1000) - 5_000
+        func status(reason: String) throws -> GuardStatus.Guard {
+            let json = #"{"name":"chatgpt","policy":"","expect":["203.0.113.7/32"],"blocked":1,"nodes":[{"node":"Node","state":"verified","allowed":true,"dual_stack":false,"checking":false,"ips":["203.0.113.7"],"checked_ms":1,"error":null}],"recent":[{"time_ms":\#(ms),"target":"chatgpt.com:443","node":"Node","ips":[],"reason":"\#(reason)"}]}"#
+            return try JSONDecoder().decode(GuardStatus.Guard.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(EgressGuardPresentation.badge(try status(reason: "the exit of Node is not checked yet"), running: true, now: now).0, "出口已验证",
+                       "waiting for the first check after a launch is not a block once the exit is verified")
+        XCTAssertEqual(EgressGuardPresentation.badge(try status(reason: "exit 198.51.100.4 of Node is outside 203.0.113.7/32"), running: true, now: now).0, "正在拦截")
+    }
+
     @MainActor func testDisablingProtectionConfirmsSystemRulesAreGoneAndReportsFailure() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

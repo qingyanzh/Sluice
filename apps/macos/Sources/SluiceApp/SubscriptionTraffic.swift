@@ -85,6 +85,14 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
         let todays = days[week[0]] ?? [:]
         return names.sorted { (todays[$0] ?? 0, $1) > (todays[$1] ?? 0, $0) }
     }
+
+    /// Only the active profile's subscriptions belong on the card. Keep other
+    /// sources' history in the ledger so switching back can show it again.
+    func sources(for subscriptions: [SubscriptionStatus], now: Date = Date()) -> [String] {
+        let names = Set(subscriptions.map(\.group))
+        let todays = days[Self.day(now)] ?? [:]
+        return names.sorted { (todays[$0] ?? 0, $1) > (todays[$1] ?? 0, $0) }
+    }
 }
 
 /// Today's traffic per subscription, with a seven-day bar for each.
@@ -95,9 +103,7 @@ struct SubscriptionTrafficCard: View {
     var body: some View {
         let ledger = core.subscriptionTraffic
         let todays = ledger.days[SubscriptionTrafficLedger.day()] ?? [:]
-        // Today's bytes looked up once per source, not once per comparison.
-        let names = Array(Set(ledger.sources() + core.subscriptions.map { ledger.canonicalSource($0.group) }))
-            .sorted { (todays[$0] ?? 0, $1) > (todays[$1] ?? 0, $0) }
+        let names = ledger.sources(for: core.subscriptions)
         let total = names.map { todays[$0] ?? 0 }.reduce(0, +)
         DashboardCard(title: "订阅流量", icon: "chart.bar.xaxis", tint: DS.Hue.violet.color, note: "今日 · \(formatBytes(Double(total)))",
                       action: ("重置", "arrow.counterclockwise", { confirmReset = true }),
@@ -137,7 +143,7 @@ struct SubscriptionTrafficCard: View {
     /// figures, and the last seven days as a small chart.
     private func single(_ name: String, today: UInt64, week: [UInt64]) -> some View {
         let peak = max(week.max() ?? 0, 1)
-        let status = core.subscriptions.first { core.subscriptionTraffic.canonicalSource($0.group) == name }
+        let status = core.subscriptions.first { $0.group == name }
         let remaining = status?.usedFraction.map { max(0, min(100, (1 - $0) * 100)) }
         let tint = remaining.map { DS.quotaTint(remaining: $0) } ?? DS.ink3
         return HStack(alignment: .center, spacing: 20) {
@@ -194,7 +200,7 @@ struct SubscriptionTrafficCard: View {
     /// beside the last seven days.
     private func row(_ name: String, today: UInt64, total: UInt64, week: [UInt64]) -> some View {
         let peak = max(week.max() ?? 0, 1)
-        let status = core.subscriptions.first { core.subscriptionTraffic.canonicalSource($0.group) == name }
+        let status = core.subscriptions.first { $0.group == name }
         let remaining = status?.usedFraction.map { max(0, min(100, (1 - $0) * 100)) }
         let tint = remaining.map { DS.quotaTint(remaining: $0) } ?? DS.ink3
         return HStack(spacing: 12) {

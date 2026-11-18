@@ -98,7 +98,7 @@ struct ConfigView: View {
                         .glassMenu()
                         .accessibilityLabel("当前配置")
                         Button("管理配置…") { managingProfiles = true }.glassButton()
-                            .popover(isPresented: $managingProfiles) {
+                            .solidPopover(isPresented: $managingProfiles) {
                                 ConfigProfileList(busy: draft.busy, switchProfile: { managingProfiles = false; requestSwitch($0) },
                                                   edit: { managingProfiles = false; profileEdit = $0 }, delete: { pendingDelete = $0 })
                                     .frame(width: 280, height: 420).padding(12)

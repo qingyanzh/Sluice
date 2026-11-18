@@ -169,7 +169,7 @@ struct DashboardRequestsView: View {
                 }
                 Button { mitmShown.toggle() } label: { Label(core.mitmSettings.active ? "MITM 已开启" : "MITM", systemImage: core.mitmSettings.active ? "lock.open.fill" : "lock.open") }
                     .adaptiveAction("MITM", help: "HTTPS 解密与 HTTP 抓包的设置")
-                    .popover(isPresented: $mitmShown, arrowEdge: .bottom) {
+                    .solidPopover(isPresented: $mitmShown, arrowEdge: .bottom) {
                         MitmPopover(suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environmentObject(core)
                     }
                 Button { core.reload() } label: { Label("重载配置", systemImage: "arrow.triangle.2.circlepath") }

@@ -139,7 +139,7 @@ Official updates select an Apple Silicon or Intel package for the Mac's hardware
 runs the core as a child process; enhanced mode uses a privileged helper. The app controls both
 through the loopback control API, so the config needs `api-listen`.
 
-- **Activity**: running state, live traffic, start/stop, and listen addresses.
+- **Activity**: running state, live traffic, start/stop, and listen addresses. Subscription traffic shows only the active profile's subscriptions; switching profiles keeps recorded history for switching back.
 - **Settings**: system proxy and enhanced-mode takeover, helper status, launch at login,
   app visibility and appearance. The switches use the same installed helper and remain
   clickable while a previous switch is completing. First helper installation or approval
