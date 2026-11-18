@@ -194,6 +194,7 @@ private struct GlobalOutboundOption: View {
 }
 
 struct PolicyView: View {
+    @Environment(\.pageWidth) private var pageWidth
     @EnvironmentObject var core: Core
     @ObservedObject var draft: ConfigDraft
     @State private var filter = ""
@@ -282,16 +283,17 @@ struct PolicyView: View {
         }
     }
 
+    /// Every group as a card of one size, in config order, as many to a row as fit; a double
+    /// click opens its members.
     private func groupList(_ groups: [PolicyGroup], organization: PolicyOrganization) -> some View {
-        let collapseState = PolicyGroupCollapseState(data: collapsedGroups)
-        return LazyVStack(spacing: DS.gap) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: DS.gap)], spacing: DS.gap) {
             ForEach(groups) { group in
                 let owned = organization.source(of: group.group) == nil
-                GroupSection(group: group, expanded: expansion(for: group.group, state: collapseState), filter: filter, interactive: true, usage: organization.usage(of: group.group),
-                             onEdit: owned ? { edit(group) } : nil,
-                             onCopy: owned ? nil : { copy(group) },
-                             onDefault: organization.defaultPolicy != group.group ? { makeDefault(group) } : nil,
-                             onRule: { references(group, link: true) }, onReferences: { references(group, link: false) })
+                PolicyGroupCard(group: group, filter: filter, usage: organization.usage(of: group.group),
+                                onEdit: owned ? { edit(group) } : nil,
+                                onCopy: owned ? nil : { copy(group) },
+                                onDefault: organization.defaultPolicy != group.group ? { makeDefault(group) } : nil,
+                                onRule: { references(group, link: true) }, onReferences: { references(group, link: false) })
             }
         }
     }

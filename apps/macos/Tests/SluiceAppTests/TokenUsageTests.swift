@@ -250,7 +250,8 @@ final class TokenUsageTests: XCTestCase {
         XCTAssertEqual(TokenReport.tokens(2_500_000_000_000), "2.50T")
         XCTAssertEqual(TokenReport.tokens(5_000_000_000_000_000), "5000.0T", "T is the largest unit")
         XCTAssertEqual(TokenReport.amount(1_234_000_000).unit, "B")
-        XCTAssertEqual(TokenReport.sourceName("claude-desktop", tool: .claude), "Claude 桌面端")
+        XCTAssertEqual(TokenReport.sourceName("claude-desktop", tool: .claude), "Claude 应用")
+        XCTAssertEqual(TokenReport.sourceName("codex_exec", tool: .codex), "Codex 命令行（非交互）")
         XCTAssertEqual(TokenReport.sourceName("cli", tool: .claude), "Claude Code 命令行")
         XCTAssertEqual(TokenReport.sourceName("something-new", tool: .codex), "something-new")
     }

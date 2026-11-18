@@ -79,7 +79,7 @@ struct TokenUsageSection: View {
 
     private var origin: String {
         tool == .codex ? L("统计本机 Codex 会话（ChatGPT 应用与 codex 命令），不含普通对话")
-                       : L("统计本机 Claude Code 会话（Claude 桌面端与 claude 命令），不含普通对话")
+                       : L("统计本机 Claude Code 会话（Claude 应用与 claude 命令），不含普通对话")
     }
 
     var body: some View {

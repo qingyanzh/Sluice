@@ -106,7 +106,7 @@ final class CodexExtensionManager: ObservableObject {
         guard !busy else { return }
         busy = true; error = nil; feedback = nil
         progressMessage = "更改安装位置…"
-        defer { busy = false }
+        defer { busy = false; progressMessage = "处理中…" }
         let panel = NSOpenPanel()
         panel.title = L("扩展安装位置"); panel.prompt = L("选择位置")
         panel.message = kind == .codex ? L("在所选文件夹内创建 codex-desktop") : L("在所选文件夹内创建 claude-desktop")
@@ -122,7 +122,7 @@ final class CodexExtensionManager: ObservableObject {
         guard !busy else { throw CodexFailure("操作进行中，稍后重试") }
         busy = true; error = nil; feedback = nil
         progressMessage = "更改安装位置…"
-        defer { busy = false }
+        defer { busy = false; progressMessage = "处理中…" }
         try relocate(to: kind.directory(in: parent))
     }
 
@@ -130,7 +130,7 @@ final class CodexExtensionManager: ObservableObject {
         guard !busy else { return }
         busy = true; error = nil; feedback = nil
         progressMessage = "恢复安装位置…"
-        defer { busy = false }
+        defer { busy = false; progressMessage = "处理中…" }
         do { try relocate(to: defaultRoot) }
         catch { self.error = (error as? CodexFailure)?.message ?? "位置未更改，检查文件夹权限" }
     }
@@ -224,7 +224,7 @@ final class CodexExtensionManager: ObservableObject {
         guard !busy else { return }
         busy = true; error = nil; feedback = nil; cancelRequested = false
         progressMessage = "下载扩展…"
-        defer { busy = false }
+        defer { busy = false; progressMessage = "处理中…" }
         do {
             let manifestData = try await fetch(kind.feed, limit: 65_536)
             let manifest = try JSONDecoder().decode(CodexExtensionManifest.self, from: manifestData)
@@ -271,7 +271,7 @@ final class CodexExtensionManager: ObservableObject {
         guard !busy else { return }
         busy = true; error = nil; feedback = nil; cancelRequested = false
         progressMessage = "安装扩展…"
-        defer { busy = false }
+        defer { busy = false; progressMessage = "处理中…" }
         let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
         panel.title = L("选择扩展文件"); panel.prompt = L("安装扩展")
         panel.message = L("选择官方扩展文件，⌘⇧G 可输入路径")
@@ -645,7 +645,7 @@ final class CodexExtensionManager: ObservableObject {
         guard installed, !busy else { return }
         busy = true; error = nil; feedback = nil
         progressMessage = "卸载扩展…"
-        defer { busy = false; worker = nil }
+        defer { busy = false; worker = nil; progressMessage = "处理中…" }
         do {
             let record = try receipt()
             if eraseAccounts && kind == .codex { _ = try await execute(CodexExtensionRequest(.erase)) }
