@@ -1293,7 +1293,7 @@
     reportSearch.oninput = debounce(() => loadReports());
     $("[data-more-reports]", root).onclick = () => loadReports(true);
     const size = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : n ? `${n} B` : "—";
-    const reportKind = (k) => `<span class="badge ${k === "diagnostics" ? "" : "fail"}">${esc(label("report.", k))}</span>`;
+    const reportKind = (k) => `<span class="badge ${["diagnostics", "import-compat"].includes(k) ? "" : "fail"}">${esc(label("report.", k))}</span>`;
     const reportStatus = (st) => `<span class="badge ${st === "open" ? "warn" : st === "resolved" ? "ok" : ""}">${esc(label("report.", st))}</span>`;
     async function loadReports(append = false) {
       const table = $("[data-reports]", root);

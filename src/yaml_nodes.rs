@@ -56,10 +56,21 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
         None | Some("tcp") => Ok(None),
         Some("ws") => {
             let opts = v.get("ws-opts");
-            let path = opts.and_then(|o| s(o, "path")).unwrap_or_else(|| "/".into());
-            let host = opts.and_then(|o| o.get("headers")).and_then(|h| s(h, "Host").or_else(|| s(h, "host")));
+            let modern_path = opts.and_then(|o| s(o, "path"));
+            let legacy_path = s(v, "ws-path");
+            if modern_path.is_some() && legacy_path.is_some() && modern_path != legacy_path {
+                bail!("conflicting WebSocket paths in ws-opts and ws-path");
+            }
+            let path = modern_path.or(legacy_path).unwrap_or_else(|| "/".into());
+            let modern_headers = opts.and_then(|o| o.get("headers"));
+            let legacy_headers = v.get("ws-headers");
+            if modern_headers.is_some() && legacy_headers.is_some() && modern_headers != legacy_headers {
+                bail!("conflicting WebSocket headers in ws-opts and ws-headers");
+            }
+            let headers_value = modern_headers.or(legacy_headers);
+            let host = headers_value.and_then(|h| s(h, "Host").or_else(|| s(h, "host")));
             let mut headers = Vec::new();
-            if let Some(map) = opts.and_then(|o| o.get("headers")) {
+            if let Some(map) = headers_value {
                 for (key, value) in map.as_mapping().ok_or_else(|| anyhow!("WS headers must be a mapping"))? {
                     let key = key.as_str().ok_or_else(|| anyhow!("WS header name must be text"))?;
                     if key.eq_ignore_ascii_case("host") { continue; }
@@ -118,9 +129,9 @@ pub(crate) fn validate_options(v: &Value) -> Result<()> {
     let specific: &[&str] = match kind.as_str() {
         "ss" => &["cipher", "password", "plugin", "plugin-opts", "client-fingerprint"],
         "ssr" => &["cipher", "password", "protocol", "protocol-param", "obfs", "obfs-param"],
-        "trojan" => &["password", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
-        "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
-        "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
+        "trojan" => &["password", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
+        "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
+        "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
         "anytls" => &["password", "tls", "sni", "servername", "skip-cert-verify", "tfo", "alpn", "client-fingerprint", "padding-scheme"],
         "hysteria2" => &["password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval"],
         "tuic" => &["uuid", "password", "sni", "servername", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control", "alpn", "disable-sni", "heartbeat-interval", "request-timeout"],
@@ -417,6 +428,25 @@ mod tests {
         let (back_name, back) = crate::config::parse_proxy(&line).unwrap();
         assert_eq!(&back_name, name);
         assert_eq!(format!("{back:?}"), format!("{expected:?}"), "{line}");
+    }
+
+    #[test]
+    fn clash_legacy_websocket_fields_match_modern_options() {
+        let base = "name: Test, type: vmess, server: proxy.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, network: ws";
+        for options in [
+            "ws-path: /socket, ws-headers: {Host: cover.test}",
+            "ws-path: /socket, ws-headers: {Host: cover.test}, ws-opts: {path: /socket, headers: {Host: cover.test}}",
+        ] {
+            let yaml = format!("proxies: [{{{base}, {options}}}]");
+            let (nodes, skipped) = parse(&yaml).unwrap();
+            assert!(skipped.is_empty(), "{skipped:?}");
+            assert!(matches!(&nodes[0].1, ProxyDef::Vmess { layer: Some(Layer::Ws(ws)), .. }
+                if ws.path == "/socket" && ws.host.as_deref() == Some("cover.test")));
+        }
+        let conflicting = format!("proxies: [{{{base}, ws-path: /old, ws-opts: {{path: /new}}}}]");
+        let (nodes, skipped) = parse(&conflicting).unwrap();
+        assert!(nodes.is_empty());
+        assert!(skipped[0].contains("conflicting WebSocket paths"));
     }
 
     #[test]

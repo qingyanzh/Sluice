@@ -154,6 +154,12 @@ fn parse_yaml_group(item: &serde_yaml::Value, complete: bool) -> Result<GroupDef
 }
 
 pub(crate) fn parse_group_defs(source: &str, text: &str, complete: bool) -> Result<Vec<GroupDef>> {
+    let (groups, skipped) = parse_group_defs_report(source, text, complete)?;
+    if skipped > 0 && !complete { bail!("one or more proxy groups cannot be imported"); }
+    Ok(groups)
+}
+
+pub(crate) fn parse_group_defs_report(source: &str, text: &str, complete: bool) -> Result<(Vec<GroupDef>, usize)> {
     let decoded = b64_str(text);
     let text = if text.contains("proxy-groups:") || text.contains("[Proxy Group]") { text }
         else { decoded.as_deref().unwrap_or(text) };
@@ -162,27 +168,30 @@ pub(crate) fn parse_group_defs(source: &str, text: &str, complete: bool) -> Resu
         let document: serde_yaml::Value = serde_yaml::from_str(text)?;
         let items = document.get("proxy-groups").and_then(serde_yaml::Value::as_sequence)
             .ok_or_else(|| anyhow!("subscription {source:?}: proxy-groups must be a list"))?;
-        let mut errors = Vec::new();
+        let mut skipped = 0;
         for item in items {
             match parse_yaml_group(item, complete) {
                 Ok(group) => groups.push(group),
                 Err(error) if !complete => return Err(error),
-                Err(error) => errors.push(format!("{error:#}")),
+                Err(_) => skipped += 1,
             }
         }
-        if !errors.is_empty() {
-            bail!("YAML proxy group import failed: {}", errors.join("; "));
-        }
+        return Ok((groups, skipped));
     } else {
         let mut section = "";
+        let mut skipped = 0;
         for line in text.lines().map(str::trim) {
             if line.starts_with('[') && line.ends_with(']') { section = line; continue; }
             if section == "[Proxy Group]" && !line.is_empty() && !line.starts_with(['#', ';']) && !line.starts_with("//") {
-                groups.push(crate::config::parse_group(line)?);
+                match crate::config::parse_group(line) {
+                    Ok(group) => groups.push(group),
+                    Err(error) if !complete => return Err(error),
+                    Err(_) => skipped += 1,
+                }
             }
         }
+        return Ok((groups, skipped));
     }
-    Ok(groups)
 }
 
 /// Import topology only: upstream listeners, DNS, MITM and rules never override

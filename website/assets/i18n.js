@@ -109,7 +109,7 @@ window.SLUICE_ZH = {
   "admin.preview": "内容预览", "admin.truncated": "（只显示前 256 KB）", "admin.noPreview": "附件是压缩包，请下载后查看。", "admin.triage": "处理",
   "admin.triageNote": "处理说明，如“已在 0.1.9 修复”", "admin.deleteReport": "删除报告", "admin.deleteReportConfirm": "删除报告 {id} 及其附件？此操作无法撤销。",
   "admin.reportDeleted": "报告已删除", "admin.reportSaved": "报告已更新", "admin.reportDanger": "删除", "admin.bd.reports30": "近 30 天的崩溃报告", "admin.activeDays": "近 30 天活跃", "admin.activeDaysValue": "{n} 天",
-  "report.crash": "应用崩溃", "report.core": "内核异常", "report.diagnostics": "诊断日志", "report.open": "待处理", "report.resolved": "已解决", "report.ignored": "已忽略",
+  "report.crash": "应用崩溃", "report.core": "内核异常", "report.diagnostics": "诊断日志", "report.import-compat": "导入兼容", "report.open": "待处理", "report.resolved": "已解决", "report.ignored": "已忽略",
   "audit.report.update": "处理报告", "audit.report.delete": "删除报告"
 };
 
@@ -402,7 +402,7 @@ window.SLUICE_EN = {
   "admin.preview": "Preview", "admin.truncated": "(first 256 KB)", "admin.noPreview": "The attachment is an archive; download it to look inside.", "admin.triage": "Triage",
   "admin.triageNote": "Note, e.g. “fixed in 0.1.9”", "admin.deleteReport": "Delete report", "admin.deleteReportConfirm": "Delete report {id} and its attachment? This can't be undone.",
   "admin.reportDeleted": "Report deleted", "admin.reportSaved": "Report updated", "admin.reportDanger": "Delete", "admin.bd.reports30": "Crash reports in the last 30 days", "admin.activeDays": "Active, 30 days", "admin.activeDaysValue": "{n} days",
-  "report.crash": "App crash", "report.core": "Core failure", "report.diagnostics": "Diagnostics", "report.open": "Open", "report.resolved": "Resolved", "report.ignored": "Ignored",
+  "report.crash": "App crash", "report.core": "Core failure", "report.diagnostics": "Diagnostics", "report.import-compat": "Import compatibility", "report.open": "Open", "report.resolved": "Resolved", "report.ignored": "Ignored",
   "audit.report.update": "Report triaged", "audit.report.delete": "Report deleted"
 };
 

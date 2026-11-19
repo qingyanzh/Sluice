@@ -2,7 +2,8 @@ import AppKit
 import Combine
 import Foundation
 
-/// Crash and diagnostics reports sent to the Sluice team, only with the user's consent.
+/// Crash and diagnostics reports sent with the user's consent, plus categorized import
+/// compatibility counters that contain no source configuration data.
 ///
 /// - Crashes: at launch, macOS crash reports (`.ips`) for the app or the core and the core's
 ///   own panic reports (already redacted by the core) that appeared since the last check.
@@ -263,6 +264,22 @@ final class ReportCenter: ObservableObject {
     }
 
     func resetDiagnostics() { if diagnostics != .sending { diagnostics = .idle } }
+
+    /// Automatically sends only the importer's categorized counters, never source text.
+    func submitImportIssues(in profile: String) async {
+        let prefix = "# sluice-import-issues: "
+        guard let line = profile.split(separator: "\n").first(where: { $0.hasPrefix(prefix) }),
+              let data = String(line.dropFirst(prefix.count)).data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Int], !object.isEmpty,
+              let payload = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
+        let fingerprint = "\(LicenseManager.appVersion):\(payload.base64EncodedString())"
+        let key = "reports.sentImportIssues"
+        var sent = defaults.stringArray(forKey: key) ?? []
+        guard !sent.contains(fingerprint) else { return }
+        guard (try? await uploader(Report(kind: "import-compat", summary: "Profile import compatibility"), payload)) != nil else { return }
+        sent.append(fingerprint)
+        defaults.set(Array(sent.suffix(32)), forKey: key)
+    }
 
     // MARK: upload
 
