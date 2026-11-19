@@ -1023,9 +1023,9 @@ HTTP/SOCKS5/API 监听地址，以及增强模式开关、`tun-mtu`、`fake-ip-r
 
 在“导入独立配置”中勾选“仅导入节点”，可读取分享链接、原生/Surge 节点、Clash YAML 和 sing-box JSON。该模式沿用本机网络与 DNS 设置，创建可选节点的默认出口。命令行对应 `sluice import-profile <来源> <本机配置> <配置名> --nodes-only`。取消勾选可导入完整的原生/Surge、Clash 或 sing-box 配置。两种模式共用节点解析与参数校验，并在预览成功前构建实际出站，提前检查加密、TLS 和传输参数。连通性仍取决于服务端，来源中的 `udp=false` 会在转发时执行。
 
-“导入独立配置”创建新方案，“添加节点来源”给当前方案增加节点和策略组。原生 Sluice 配置可直接使用。Surge 输入保留受支持的 DNS、Host、MITM、重写和 Map Local。Clash 输入转换受支持的策略组、规则、hosts、DNS、GeoSite 与 GeoIP 数据。sing-box 输入转换 selector、urltest、有序路由、DNS 规则和目标域名/IP 型 `.srs` 二进制规则集。两种外部格式沿用当前配置的监听端口、增强模式和本机接管设置。相对文件路径按来源解析。远程配置使用的私钥和证书应放在本地，或使用内嵌 `ca-p12`。遇到无法转换的活动选项、规则或节点时，应用显示对应报错。策略和规则可以编辑，节点随订阅更新。导入完成后可手动启用。
+“导入独立配置”创建新方案，“添加节点来源”给当前方案增加节点和策略组。原生 Sluice 配置可直接使用。Surge 输入保留受支持的 DNS、Host、MITM、重写和 Map Local。Clash 输入转换受支持的策略组、规则、hosts、DNS、GeoSite 与 GeoIP 数据；VMess/VLESS/Trojan 的 WebSocket 兼容旧式 `ws-path`、`ws-headers` 及新式 `ws-opts`，两套参数冲突时跳过该节点并计入未转换节点数量。sing-box 输入转换 selector、urltest、有序路由、DNS 规则和目标域名/IP 型 `.srs` 二进制规则集。两种外部格式沿用当前配置的监听端口、增强模式和本机接管设置。相对文件路径按来源解析。远程配置使用的私钥和证书应放在本地，或使用内嵌 `ca-p12`。遇到无法转换的单项时保留其他可用内容；预览只显示实际丢失的节点、组成员、策略组或规则的汇总数量，无法组成有效配置时才报错。策略和规则可以编辑，节点随订阅更新。导入完成后可手动启用。
 
-Clash YAML 的普通 Shadowsocks、simple-obfs 和 v2ray-plugin 节点可带 `client-fingerprint`，因为这些传输不会使用该字段。Shadow TLS 等会使用该字段的插件若明确指定了指纹，导入会提示不支持。完整导入会在同一条错误里列出检查到的节点和策略组兼容问题。`load-balance` 保留 `consistent-hashing`、`round-robin`、`sticky-sessions` 三种 `strategy`；Clash 未指定时采用 `consistent-hashing`。一致哈希按目标的可注册域名稳定选择，轮询只选健康节点，粘性会话按来源地址和目标域名缓存 10 分钟。哈希具体分配可能与来源内核不同。`select` 的 `default-selected` 会成为初始选择，用户之后仍可切换。
+Clash YAML 的普通 Shadowsocks、simple-obfs 和 v2ray-plugin 节点可带 `client-fingerprint`，因为这些传输不会使用该字段。Shadow TLS 等会使用该字段的插件若明确指定了指纹，导入会提示不支持。完整导入会在预览中汇总节点和策略组兼容问题。`load-balance` 保留 `consistent-hashing`、`round-robin`、`sticky-sessions` 三种 `strategy`；Clash 未指定时采用 `consistent-hashing`。一致哈希按目标的可注册域名稳定选择，轮询只选健康节点，粘性会话按来源地址和目标域名缓存 10 分钟。哈希具体分配可能与来源内核不同。`select` 的 `default-selected` 会成为初始选择，用户之后仍可切换。
 
 TLS 节点的 `alpn` 与 `client-fingerprint` 会保留到原生配置；普通 TLS 的 `chrome` 使用 Chrome 风格的密码套件与密钥组顺序，并不提供完整 uTLS 指纹模拟。证书校验仍按节点设置执行；不支持的指纹或与传输不兼容的 ALPN 会在导入时拒绝。`udp=false` 包括经过中继链的流量都会生效。
 
@@ -1079,6 +1079,7 @@ Clash 的 `dns.fallback` 与 `fallback-filter` 保存在 `[DNS Fallback]`。主�
 - 遇到问题时，在“设置 › 诊断”中点击“描述问题并发送…”，写下现象，Sluice 会先遮盖描述和摘要中的链接、令牌及密码，再附上已脱敏的诊断包一起发送，并显示一个报告编号；联系支持时附上这个编号。“联系邮箱”默认是账户邮箱，可以改成其他地址，开发者会通过它回复；留空则不回复。诊断包遮盖了密码、密钥、订阅地址和服务器地址，但日志中可能有访问过的域名。
 - 可点击“添加附件…”选择最多 5 个截图或文件，发送前也可以移除。附件按原样上传，请先遮盖其中的敏感信息。附件原始大小合计和最终报告 ZIP 各限 8 MB。发送失败时，描述和附件仍可在当前表单中修改后重试。
 - 已登录时报告与账户关联，未登录时匿名发送；报告保存 90 天，删除账户时一并删除。只想自己查看时，用“导出诊断信息…”保存到本地即可。导出成功提示可点击右侧“×”关闭，已保存的 ZIP 文件仍保留，也可点击“在 Finder 中显示”定位文件。
+- Clash YAML 和 Surge INI 配置导入会尽量跳过无法转换的单项并保留其他可用内容。预览仅在实际丢失节点、策略组或规则时显示数量；服务商附带的流量提示项被过滤时不提示。其他兼容性问题静默提交类别、字段名与计数供后续改进，不含字段值、配置正文、订阅地址、节点、域名或凭据；报告按常规规则记录应用/系统版本和设备型号，已登录时关联账户，保存 90 天。
 
 ### 增强模式诊断与网络恢复
 
@@ -1111,7 +1112,7 @@ Sluice 使用 Surge 风格的配置语法，功能范围以本指南和当前实
 
 | 范围 | 当前边界 |
 | --- | --- |
-| 配置导入 | 原生配置及受支持的 Surge DNS/Host/MITM/重写、YAML DNS/hosts 均可保留或转换；未知活动功能明确拒绝。脚本、Module、供应商专有功能仍需相应执行引擎，不能承诺任意其他客户端配置都可完整无损运行。 |
+| 配置导入 | 原生配置及受支持的 Surge DNS/Host/MITM/重写、YAML DNS/hosts 均可保留或转换；未知活动功能按项记录兼容问题，其他可用部分继续导入。脚本、Module、供应商专有功能仍需相应执行引擎，不能承诺任意其他客户端配置都可完整无损运行。 |
 | 自动策略 | 支持 `select`、`url-test`、`fallback`、`load-balance`、`relay`、`smart` 和 `subnet`。智能评分采用本地首响应/失败历史模型，不采集系统重传比例；网络环境读取当前以 macOS 为准，不支持运营商条件。 |
 | HTTP 自动化 | 支持 MITM、静态重写和 Map Local；未实现 `[Script]` 的 JavaScript 请求、响应、规则、DNS、事件及定时钩子，也没有 Module 配置叠加机制。实现方案见[脚本与 Module 的实现设计](#脚本与-module-的实现设计尚未实现)。 |
 | DNS 环境切换 | 支持加密 DNS、`[Host]`、`always-real-ip` 和按网络切换上游的 `[Network DNS]`；不支持按网络切换其他 `[General]` 设置。 |

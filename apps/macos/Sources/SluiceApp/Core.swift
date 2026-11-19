@@ -2393,6 +2393,7 @@ final class Core: ObservableObject {
         guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
         guard configPath == path else { throw APIError(message: "当前配置已切换，请重新准备导入") }
         if let error = await validate(output) { throw APIError(message: error) }
+        Task { await ReportCenter.shared.submitImportIssues(in: output) }
         let catalog = try await subscriptionCatalog(in: output)
         return PreparedProfileImport(text: output, nodes: catalog.nodes.count + ConfigText.lines(of: "Proxy", in: output).count,
                                      groups: catalog.groups.count, rules: StructuredConfig(output).rules.count)

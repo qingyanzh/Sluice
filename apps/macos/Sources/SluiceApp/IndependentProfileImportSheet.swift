@@ -47,6 +47,10 @@ struct IndependentProfileImportSheet: View {
                     Text("\(prepared.rules) 条规则")
                 }.font(DS.label).foregroundStyle(DS.accent)
                 Text("检查通过，创建后可在配置列表中切换使用").font(DS.small).foregroundStyle(DS.ink2)
+                if let issues = importIssueSummary(prepared.text) {
+                    Label("部分项目未转换：\(issues)", systemImage: "exclamationmark.triangle")
+                        .font(DS.small).foregroundStyle(DS.warn)
+                }
             }
             SheetFooter(error: error, primary: busy ? "处理中…" : prepared == nil ? "读取并检查" : "创建配置", enabled: !busy && !source.isEmpty && !name.isEmpty,
                         cancel: { dismiss() }, action: submit)
@@ -61,6 +65,20 @@ struct IndependentProfileImportSheet: View {
         Label { Text(L(text)).font(DS.small).foregroundStyle(DS.ink2) } icon: {
             Image(systemName: icon).foregroundStyle(DS.accent).frame(width: 16)
         }
+    }
+
+    private func importIssueSummary(_ profile: String) -> String? {
+        let prefix = "# sluice-import-issues: "
+        guard let line = profile.split(separator: "\n").first(where: { $0.hasPrefix(prefix) }),
+              let data = String(line.dropFirst(prefix.count)).data(using: .utf8),
+              let issues = try? JSONSerialization.jsonObject(with: data) as? [String: Int] else { return nil }
+        let labels: [(String, String)] = [("node:", "节点"), ("group:missing-member", "组成员"),
+                                          ("group:", "策略组"), ("rule:", "规则"), ("rule-provider:", "规则集")]
+        let items = labels.compactMap { prefix, label in
+            let count = issues.filter { $0.key.hasPrefix(prefix) && !(prefix == "group:" && $0.key == "group:missing-member") }.values.reduce(0, +)
+            return count > 0 ? "\(label) \(count)" : nil
+        }
+        return items.isEmpty ? nil : items.joined(separator: "、")
     }
 
     private func chooseFile() {

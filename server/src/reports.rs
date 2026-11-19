@@ -23,7 +23,7 @@ use crate::store::Store;
 
 /// Largest upload the account service accepts (the gateway allows the same for this path).
 pub const MAX_REPORT: usize = 8 * 1024 * 1024;
-pub const KINDS: &[&str] = &["crash", "core", "diagnostics"];
+pub const KINDS: &[&str] = &["crash", "core", "diagnostics", "import-compat"];
 const KEEP_SECONDS: i64 = 90 * 86400;
 const KEEP_BYTES: i64 = 1024 * 1024 * 1024;
 /// Uploads one client IP may make an hour, and one account a day.
