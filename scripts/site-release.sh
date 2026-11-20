@@ -2,7 +2,8 @@
 # Publishes the current DMGs to the website: copies them into the downloads folder the
 # gateway serves, writes SHA256SUMS and the Sparkle appcast.xml (the app's update feed,
 # https://sluice.top/downloads/appcast.xml), and updates the version, file names and sizes
-# on website/download.html, website/index.html and the English strings.
+# on website/download.html, website/index.html and the English strings. It also
+# publishes the signed smart-profile templates (scripts/publish-templates.sh).
 #
 #   scripts/site-release.sh [downloads-dir]      (default: deploy/downloads)
 #
@@ -43,6 +44,8 @@ elif [[ -n ${SPARKLE_ED_KEY_FILE:-} ]]; then
   key_args=(--ed-key-file "$SPARKLE_ED_KEY_FILE")
 fi
 python3 -I scripts/generate-appcasts.py "$version" "$build" "$site" "$target" "$sign_update" ${key_args[@]+"${key_args[@]}"}
+# Smart-profile templates go out with the release, signed with the same key.
+scripts/publish-templates.sh "$target"
 
 python3 -I - "$version" "$target" "$build" <<'PY'
 import glob, os, re, sys

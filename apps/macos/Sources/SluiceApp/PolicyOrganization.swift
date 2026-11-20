@@ -52,8 +52,19 @@ struct PolicyOrganization {
     /// - `@Source/Name`: imported from an independent `[Subscription]` source;
     /// - a group with `policy-path`: a legacy group that is its own source.
     func source(of name: String) -> String? {
+        // A local definition under a source group's name overrides it and is the user's own.
+        if isOverride(name) { return nil }
         if let imported = Self.importedSource(of: name) { return imported }
         return legacySources.contains(name) ? name : nil
+    }
+
+    /// A local group written under a source group's reference (`@Source/group/Name`).
+    func isOverride(_ name: String) -> Bool {
+        Self.isGroupReference(name) && document.groups.contains { $0.value.name == name }
+    }
+
+    static func isGroupReference(_ name: String) -> Bool {
+        name.hasPrefix("@") && name.split(separator: "/", maxSplits: 2).dropFirst().first == "group"
     }
 
     static func importedSource(of name: String) -> String? {
@@ -249,12 +260,13 @@ enum PolicyChanges {
         }
     }
 
-    /// Built-in policies and the `@` prefix (subscription groups) are reserved;
-    /// separators would break the config line.
+    /// Built-in policies and the `@` prefix (subscription groups) are reserved, except a
+    /// source group's own reference, which a local version overrides; separators would
+    /// break the config line.
     private static func validateName(_ name: String) throws {
         let reservedPrefixes = ["@", "#", ";", "//", "["]
         guard !name.isEmpty, !["DIRECT", "REJECT"].contains(name),
-              !reservedPrefixes.contains(where: name.hasPrefix),
+              PolicyOrganization.isGroupReference(name) || !reservedPrefixes.contains(where: name.hasPrefix),
               !name.contains(where: { ",=\r\n\"".contains($0) }) else {
             throw APIError(message: "请填写有效名称，@ 前缀保留给订阅策略")
         }

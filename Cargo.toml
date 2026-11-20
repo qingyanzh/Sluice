@@ -53,6 +53,8 @@ url = "2"
 regex = "1"
 # Clash/mihomo group filters use look-around, which `regex` does not support.
 fancy-regex = "0.19"
+# Ed25519 checks of signed templates (already used by rustls).
+ring = "0.17"
 # mihomo `.mrs` rule sets are zstd-compressed.
 ruzstd = "0.9.1"
 serde_yaml = "0.9"

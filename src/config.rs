@@ -351,6 +351,8 @@ pub struct GroupDef {
     pub user_agent: Option<String>,
     /// Only subscription nodes whose name matches this regex are kept.
     pub policy_filter: Option<String>,
+    /// Subscription nodes whose name matches this regex are left out.
+    pub policy_exclude: Option<String>,
     pub update_interval_secs: u64,
     /// Named subscription sources whose nodes are flattened into this group.
     pub sources: Vec<String>,
@@ -396,6 +398,7 @@ pub struct SubscriptionDef {
     pub path: String,
     pub user_agent: Option<String>,
     pub filter: Option<String>,
+    pub exclude: Option<String>,
     pub update_interval_secs: u64,
     pub import_groups: bool,
     pub import_rules: bool,
@@ -433,7 +436,7 @@ impl GroupDef {
         if let GroupKind::UrlTest { tolerance_ms } = self.kind {
             parts.push(format!("tolerance={tolerance_ms}"));
         }
-        for (key, value) in [("policy-path", &self.policy_path), ("user-agent", &self.user_agent), ("policy-regex-filter", &self.policy_filter)] {
+        for (key, value) in [("policy-path", &self.policy_path), ("user-agent", &self.user_agent), ("policy-regex-filter", &self.policy_filter), ("policy-regex-exclude", &self.policy_exclude)] {
             if let Some(value) = value {
                 parts.push(format!("{key}=\"{value}\""));
             }
@@ -820,7 +823,10 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
     if let Some(re) = params.get("policy-regex-filter") {
         crate::util::NameFilter::new(re).map_err(|e| anyhow!("bad policy-regex-filter: {e}"))?;
     }
-    let supported = ["policy-path", "use", "node-filter", "node-exclude-filter", "node-exclude-type", "user-agent", "policy-regex-filter",
+    if let Some(re) = params.get("policy-regex-exclude") {
+        crate::util::NameFilter::new(re).map_err(|e| anyhow!("bad policy-regex-exclude: {e}"))?;
+    }
+    let supported = ["policy-path", "policy-regex-exclude", "use", "node-filter", "node-exclude-filter", "node-exclude-type", "user-agent", "policy-regex-filter",
         "url", "interval", "update-interval", "import-groups", "import-rules", "template", "tolerance", "persistent", "policy-priority", "strategy"];
     let mut unknown: Vec<_> = params.keys().filter(|key| !supported.contains(&key.as_str())).map(String::as_str).collect();
     unknown.sort_unstable();
@@ -846,6 +852,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         policy_path,
         user_agent,
         policy_filter: params.get("policy-regex-filter").cloned(),
+        policy_exclude: params.get("policy-regex-exclude").cloned(),
         update_interval_secs: num("update-interval", 86400)?.max(60),
         sources,
         node_filter,
@@ -951,7 +958,7 @@ impl Config {
                         bail!("{}: subscription only accepts source parameters", ctx());
                     }
                     cfg.providers.push(SubscriptionDef { name: name.into(), path, user_agent: group.user_agent,
-                        filter: group.policy_filter, update_interval_secs: group.update_interval_secs, import_groups: group.import_groups, import_rules: group.import_rules, template: group.template });
+                        filter: group.policy_filter, exclude: group.policy_exclude, update_interval_secs: group.update_interval_secs, import_groups: group.import_groups, import_rules: group.import_rules, template: group.template });
                     if group.import_rules && !group.import_groups { bail!("{}: import-rules needs import-groups=true", ctx()); }
                     if group.template && !group.import_rules { bail!("{}: template needs import-groups=true and import-rules=true", ctx()); }
                 }

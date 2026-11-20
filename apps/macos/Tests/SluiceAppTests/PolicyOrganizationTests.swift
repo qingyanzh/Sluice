@@ -90,4 +90,15 @@ final class PolicyOrganizationTests: XCTestCase {
         let output = PolicyChanges.setDefault("Work", in: "[Rule]\nFINAL,DIRECT\nFINAL,REJECT\n")
         XCTAssertEqual(StructuredConfig(output).rules.map { $0.value.policy }, ["Work", "Work"])
     }
+
+    func testALocalVersionUnderASourceGroupsNameIsTheUsersOwn() {
+        let text = "[Subscription]\nAir = policy-path=\"https://a.example\", import-groups=true, import-rules=true\n[Proxy Group]\n@Air/group/Main = select, DIRECT\n[Rule]\nSUBSCRIPTION-RULES,Air\nFINAL,DIRECT\n"
+        let model = PolicyOrganization(document: StructuredConfig(text), groups: [], nodes: [])
+        XCTAssertTrue(model.isOverride("@Air/group/Main"))
+        XCTAssertNil(model.source(of: "@Air/group/Main"))
+        XCTAssertEqual(model.source(of: "@Air/group/Other"), "Air")
+        XCTAssertFalse(model.isOverride("@Air/HK"))
+        XCTAssertTrue(PolicyOrganization.isGroupReference("@Sluice%20模板/group/AI"))
+        XCTAssertFalse(PolicyOrganization.isGroupReference("@Air/HK"))
+    }
 }

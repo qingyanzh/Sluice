@@ -1,4 +1,5 @@
 # Sluice 智能配置模板（中国大陆）
+# sluice-template-min-app: 1.0.10
 # 节点来自本配置的订阅；地区按节点名称识别，没有节点的地区组不显示。
 # 组名和规则原文是覆盖与停用的依据：改动名称或规则时，同步 smart-global.yaml 和 docs/user-guide.md。
 

@@ -1,5 +1,7 @@
 import SwiftUI
 
+enum ProfileSheetRequest { case create, importFull }
+
 /// The top of the sidebar: which profile every page shows, where its groups and rules
 /// come from, and the ways to switch, create and import profiles.
 struct ProfileSwitcher: View {
@@ -44,6 +46,11 @@ struct ProfileSwitcher: View {
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .accessibilityLabel("当前配置：\(active)，\(subtitle)")
         .appHelp("当前配置决定各页面显示的订阅、策略组和规则，点击切换、新建或导入配置")
+        .onChange(of: core.requestedProfileSheet) { _, request in
+            guard let request else { return }
+            core.requestedProfileSheet = nil
+            if request == .create { creating = true } else { importing = true }
+        }
         .sheet(isPresented: $creating) { NewProfileSheet(importFull: { importing = true }) }
         .sheet(isPresented: $importing) { IndependentProfileImportSheet() }
         .confirmationDialog("切换配置会放弃「配置文件」中未保存的修改", isPresented: Binding(

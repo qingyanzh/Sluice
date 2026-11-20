@@ -14,6 +14,8 @@ struct PaletteCommand: Identifiable, Equatable {
         case events
         case checkGuard
         case desktopCard(DesktopCardKind, Bool)
+        case newProfile
+        case importProfile
     }
     enum Section: Int { case action, page, mode, profile, node }
 
@@ -88,7 +90,14 @@ enum CommandPaletteModel {
                                   keywords: "desktop card widget account 桌面 卡片 账号", action: .desktopCard(.accounts, !s.accountCardShown)))
         out.append(PaletteCommand(id: "events", section: .action, title: "查看事件", subtitle: "状态、警告与错误",
                                   icon: "bell", keywords: "events notifications 事件 通知", action: .events))
-        for pane in Pane.ordered {
+        if !s.busy {
+            out.append(PaletteCommand(id: "profile.new", section: .action, title: "新建配置", subtitle: "智能配置或空白的自定义配置",
+                                      icon: "doc.badge.plus", keywords: "new profile smart custom 新建 智能 自定义 配置", action: .newProfile))
+            out.append(PaletteCommand(id: "profile.import", section: .action, title: "导入完整配置", subtitle: "沿用 Clash、Surge 等配置的策略组和规则",
+                                      icon: "square.and.arrow.down", keywords: "import profile clash surge 导入 完整 配置", action: .importProfile))
+        }
+        // The subscriptions view lives on the nodes page but is still worth finding by name.
+        for pane in Pane.ordered + [.subscriptions] {
             out.append(PaletteCommand(id: "pane." + pane.rawValue, section: .page, title: pane.title, subtitle: pane.subtitle,
                                       icon: pane.icon, keywords: pane.rawValue, action: .pane(pane)))
         }
@@ -292,7 +301,9 @@ struct CommandPalette: View {
         let command = results[highlighted]
         close()
         switch command.action {
-        case .pane(let target): withAnimation(DS.spring) { pane = target }
+        case .pane(let target): withAnimation(DS.spring) { pane = NodesPage.open(target) }
+        case .newProfile: core.requestedProfileSheet = .create
+        case .importProfile: core.requestedProfileSheet = .importFull
         case .mode(let mode): core.setMode(mode)
         case .select(let group, let option): core.select(group: group, option: option)
         case .systemProxy(let on): core.setSystemProxy(on)

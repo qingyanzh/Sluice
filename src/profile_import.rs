@@ -415,7 +415,8 @@ pub(crate) fn provider_subscriptions(yaml: &serde_yaml::Value, source: &str, sou
             match key.as_str().unwrap_or_default() {
                 "type" | "url" | "path" | "interval" | "filter" => {}
                 // Health checks run per group in Sluice; downloads follow the active rules.
-                key @ ("health-check" | "proxy" | "size-limit" | "exclude-filter" | "exclude-type") => issues.push(issue_key("provider-degraded", key)),
+                key @ ("health-check" | "proxy" | "size-limit" | "exclude-type") => issues.push(issue_key("provider-degraded", key)),
+                "exclude-filter" => {}
                 "override" if value.as_mapping().is_none_or(|m| m.is_empty()) => {}
                 "header" => for (name, values) in value.as_mapping().map(|m| m.iter()).into_iter().flatten() {
                     let first = values.as_sequence().and_then(|v| v.first()).or(Some(values)).and_then(serde_yaml::Value::as_str);
@@ -433,18 +434,20 @@ pub(crate) fn provider_subscriptions(yaml: &serde_yaml::Value, source: &str, sou
             Some(kind) => { skip.get_or_insert(issue_key("provider-type", kind)); None }
             None => None,
         };
-        let filter = provider.get("filter").map(crate::subscription::clash_patterns);
-        let filter = match filter {
+        let mut patterns = |key: &str| match provider.get(key).map(crate::subscription::clash_patterns) {
             Some(Ok(filter)) => filter,
-            Some(Err(key)) => { skip.get_or_insert(key); None }
+            Some(Err(issue)) => { skip.get_or_insert(issue); None }
             None => None,
         };
+        let filter = patterns("filter");
+        let exclude = patterns("exclude-filter");
         let location = location.filter(|l| !l.contains(['"', '\r', '\n']));
         if let Some(key) = skip.or_else(|| location.is_none().then(|| "provider:invalid".to_string())) { issues.push(key); continue; }
         let name = subscription_name(clash, &mut taken);
         let mut line = format!("{name} = policy-path=\"{}\"", location.unwrap_or_default());
         if let Some(interval) = provider.get("interval").and_then(serde_yaml::Value::as_u64) { line.push_str(&format!(", update-interval={}", interval.max(60))); }
         if let Some(filter) = filter { line.push_str(&format!(", policy-regex-filter=\"{filter}\"")); }
+        if let Some(exclude) = exclude { line.push_str(&format!(", policy-regex-exclude=\"{exclude}\"")); }
         if let Some(agent) = user_agent { line.push_str(&format!(", user-agent=\"{agent}\"")); }
         out.push(ProviderSubscription { clash: clash.to_string(), name, line });
     }
@@ -1326,7 +1329,7 @@ proxies:
   - {name: A, type: ss, server: a.example, port: 8388, cipher: aes-128-gcm, password: fixture, tfo: true}
   - {name: B, type: ss, server: b.example, port: 8388, cipher: aes-128-gcm, password: fixture}
 proxy-providers:
-  air: {type: file, path: ./air.yaml, interval: 3600, health-check: {enable: true, url: 'https://probe.example/'}}
+  air: {type: file, path: ./air.yaml, interval: 3600, exclude-filter: "过期", health-check: {enable: true, url: 'https://probe.example/'}}
 proxy-groups:
   - {name: G1, <<: *base}
   - {name: G2, type: select, proxies: [B], icon: 'https://icons.example/g2.png', hidden: false}
@@ -1350,7 +1353,7 @@ rules:
         assert_eq!(counts["provider-degraded:health-check"], 1);
         assert_eq!(counts["group-degraded:lazy"], 1);
         assert_eq!((counts["format:clash"], counts["count:groups"], counts["count:rules"]), (1, 5, 5));
-        assert!(imported.contains("air = policy-path=\"file:///tmp/source/air.yaml\", update-interval=3600"), "{imported}");
+        assert!(imported.contains("air = policy-path=\"file:///tmp/source/air.yaml\", update-interval=3600, policy-regex-exclude=\"过期\""), "{imported}");
         let cfg = Config::parse(&imported).unwrap();
         let group = |name: &str| cfg.groups.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group("G1").options, ["@Fixture/A", "DIRECT"]);

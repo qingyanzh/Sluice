@@ -2893,6 +2893,7 @@ dependencies = [
  "rc4",
  "rcgen",
  "regex",
+ "ring",
  "russh",
  "rustls",
  "ruzstd",

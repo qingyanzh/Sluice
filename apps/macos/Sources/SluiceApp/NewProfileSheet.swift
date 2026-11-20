@@ -44,6 +44,19 @@ struct NewProfileSheet: View {
             SheetField(label: "配置名称", prompt: "例如 工作、旅行", text: $name)
             SheetField(label: mode == .smart ? "订阅地址" : "订阅地址（可选）",
                        prompt: mode == .smart ? "https://…，可填写多个，每行一个" : "https://…，留空则不导入节点", text: $subscriptions, multiline: mode == .smart)
+            let known = core.knownSubscriptions().filter { !addresses.contains($0.url) }
+            if !known.isEmpty {
+                Menu("使用其他配置中的订阅") {
+                    ForEach(known, id: \.url) { source in
+                        Button(source.name) {
+                            if mode == .custom { subscriptions = source.url }
+                            else { subscriptions = (addresses + [source.url]).joined(separator: "\n") }
+                        }
+                    }
+                }
+                .glassMenu().fixedSize()
+                .appHelp("订阅属于各自的配置，这里可以把其他配置里的订阅地址加进来")
+            }
             if mode == .smart {
                 VStack(alignment: .leading, spacing: 8) {
                     SheetLabel("分流方式")

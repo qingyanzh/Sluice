@@ -616,12 +616,13 @@ FINAL,Proxy
 
 ### 智能配置
 
-智能配置由两部分组成：你的订阅只提供节点；策略组和规则来自 Sluice 内置模板（`[Subscription]` 中 `Sluice 模板 = policy-path="sluice:template/smart-cn", template=true, import-groups=true, import-rules=true`，其他地区为 `smart-global`），每次载入时重新生成，随应用更新改进。模板组的 `include-all-providers` 取本配置的全部节点订阅。
+智能配置由两部分组成：你的订阅只提供节点；策略组和规则来自 Sluice 内置模板（`[Subscription]` 中 `Sluice 模板 = policy-path="sluice:template/smart-cn", template=true, import-groups=true, import-rules=true`，其他地区为 `smart-global`），每次载入时重新生成。模板随应用内置，也会从 `https://sluice.top/downloads/templates/` 获取更新：只有用发布密钥签名、没有被改动、所需应用版本不高于当前版本，并且只包含策略组和规则的模板才会使用，模板不能添加节点、DNS、HTTPS 解密或监听设置。第一次使用时直接用内置模板，不等待网络；在“节点”→“订阅”点“全部更新”或到了更新间隔时才下载，下载或校验失败继续使用已有的模板。模板组的 `include-all-providers` 取本配置的全部节点订阅。
 
 - **地区**：按节点名称识别香港、台湾、日本、新加坡、美国、韩国，其余归入“其他地区”。没有节点的地区组不显示，也不出现在其他组的成员里。“自动选择”和各地区组按延迟自动选择，不包含名称标有 2 倍及以上倍率（如 `x2`、`10x`、`3倍`、`高倍`）的节点；这些节点仍在“全部节点”中可选。
 - **服务**：AI（OpenAI、Anthropic 及境外 AI 服务）、Telegram、流媒体、Google、Apple、Microsoft 各有一组，广告拦截默认拒绝。AI 默认依次选美国、日本、新加坡、台湾、韩国、其他地区，不经香港；全部节点都在香港时只能经默认出口。
 - **中国大陆**：局域网、中国大陆的网站（GeoSite `cn`）和地址（GeoIP `CN`）直连，Apple、Microsoft 默认直连。“其他地区”的模板没有这些直连规则。
-- **修改**：选择会保存；规则可在“规则”页停用或在本机前后添加；也可以在 `[Proxy Group]` 用 `@Sluice%20模板/group/<组名>` 写一个本地版本覆盖模板中的组。这些修改在模板更新后保留。在“配置文件”页的配置操作菜单中“停止跟随模板…”会把模板的组和规则转为本地条目（见下文“托管配置”的停止跟随）。
+- **订阅过滤**：订阅可写 `policy-regex-exclude="<正则>"` 去掉名称匹配的节点，与 `policy-regex-filter` 可同时使用；导入 Clash 的 provider `exclude-filter` 会转成它。
+- **修改**：选择会保存；规则可在“规则”页停用或在本机前后添加；也可以在“策略”页组菜单中选“在本机修改此组…”，以同名的本地版本覆盖模板中的组（写在 `[Proxy Group]` 的 `@Sluice%20模板/group/<组名>`），删除这个本地版本即恢复模板的组。这些修改在模板更新后保留。在“配置文件”页的配置操作菜单中“停止跟随模板…”会把模板的组和规则转为本地条目（见下文“托管配置”的停止跟随）。
 
 命令行对应 `sluice smart-profile <本机配置> <smart-cn|smart-global> <名称=订阅地址>...`，输出新配置，不写文件。
 

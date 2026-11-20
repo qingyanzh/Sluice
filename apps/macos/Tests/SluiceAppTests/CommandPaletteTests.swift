@@ -21,6 +21,16 @@ final class CommandPaletteTests: XCTestCase {
         XCTAssertFalse(commands.contains { $0.section == .mode || $0.section == .node || $0.action == .reload })
     }
 
+    func testProfilesCanBeCreatedAndImportedAndSubscriptionsFoundByName() {
+        var state = CommandPaletteModel.Snapshot()
+        XCTAssertTrue(CommandPaletteModel.commands(state).contains { $0.action == .newProfile })
+        XCTAssertTrue(CommandPaletteModel.commands(state).contains { $0.action == .importProfile })
+        XCTAssertTrue(CommandPaletteModel.commands(state).contains { $0.action == .pane(.subscriptions) })
+        XCTAssertEqual(CommandPaletteModel.filter(CommandPaletteModel.commands(state), query: "新建").first?.action, .newProfile)
+        state.busy = true
+        XCTAssertFalse(CommandPaletteModel.commands(state).contains { $0.action == .newProfile || $0.action == .importProfile })
+    }
+
     func testRunningCoreOffersOtherModesAndOnlyUnselectedOptionsOfSelectableGroups() throws {
         var state = CommandPaletteModel.Snapshot()
         state.running = true; state.canChangeRouting = true; state.mode = "rule"
