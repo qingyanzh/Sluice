@@ -162,7 +162,7 @@ fn parse_yaml_group(item: &serde_yaml::Value, sources: &GroupSources) -> std::re
             || option.as_str() == Some("") || option.as_i64() == Some(0);
         match key {
             "name" | "type" | "proxies" | "url" | "interval" | "tolerance" | "policy-priority" | "strategy" |
-            "default-selected" | "use" | "filter" | "exclude-filter" | "exclude-type" |
+            "default-selected" | "use" | "filter" | "exclude-filter" | "exclude-type" | "sluice-region" |
             "include-all" | "include-all-proxies" | "include-all-providers" => {}
             key if GROUP_COSMETIC.contains(&key) => {}
             key if GROUP_DEGRADABLE.contains(&key) => degraded.push(issue_key("group-degraded", key)),
@@ -198,6 +198,12 @@ fn parse_yaml_group(item: &serde_yaml::Value, sources: &GroupSources) -> std::re
     if group.options.is_empty() && group.sources.is_empty() { return Err("group:empty".into()); }
     if let Some(filter) = item.get("filter") { group.node_filter = clash_patterns(filter)?; }
     if let Some(filter) = item.get("exclude-filter") { group.node_exclude_filter = clash_patterns(filter)?; }
+    // Sluice templates mark region groups, so a node's confirmed exit decides its region.
+    if let Some(region) = item.get("sluice-region") {
+        let region = region.as_str().map(str::to_ascii_uppercase).filter(|r| r == "OTHER" || (r.len() == 2 && r.bytes().all(|b| b.is_ascii_alphabetic())))
+            .ok_or("group-option:sluice-region")?;
+        group.node_region = Some(region);
+    }
     if let Some(types) = item.get("exclude-type") {
         let types: Vec<_> = types.as_str().ok_or("group-option:exclude-type")?.split('|').map(str::trim).filter(|t| !t.is_empty()).map(str::to_ascii_lowercase).collect();
         if types.iter().any(|t| !t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) { return Err("group-option:exclude-type".into()); }
@@ -1096,6 +1102,8 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     let chained: HashMap<String, String> = cfg.groups.iter()
         .filter(|g| g.kind == GroupKind::Relay && g.options.len() == 2 && g.options[1].starts_with('@'))
         .map(|g| (g.options[1].clone(), g.name.clone())).collect();
+    // The regions some group stands for; a node exiting elsewhere is "other".
+    let regions: HashSet<String> = cfg.groups.iter().filter_map(|g| g.node_region.clone()).filter(|r| r != "OTHER").collect();
     // Groups the dialer itself goes through cannot offer that node: the chain would
     // need itself as its first hop.
     let mut dialer_paths: HashMap<String, HashSet<String>> = HashMap::new();
@@ -1112,7 +1120,14 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     for g in &mut cfg.groups {
         let filter = g.node_filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
         let exclude = g.node_exclude_filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
-        let wanted = |n: &SubscriptionNode| filter.as_ref().is_none_or(|re| re.is_match(&n.name))
+        // A region group's name filter only guesses; a confirmed exit region decides.
+        let region_of = |n: &SubscriptionNode| cfg.node_regions.get(&node_identity(n));
+        let in_region = |n: &SubscriptionNode| match (&g.node_region, region_of(n)) {
+            (Some(region), Some(exit)) if region == "OTHER" => Some(!regions.contains(exit.as_str())),
+            (Some(region), Some(exit)) => Some(region == exit),
+            _ => None,
+        };
+        let wanted = |n: &SubscriptionNode| in_region(n).unwrap_or_else(|| filter.as_ref().is_none_or(|re| re.is_match(&n.name)))
             && !exclude.as_ref().is_some_and(|re| re.is_match(&n.name))
             && !g.node_exclude_type.iter().any(|kind| node_is_type(n, kind));
         for source in &g.sources {
@@ -1225,6 +1240,12 @@ fn usable_nodes(source: &str, nodes: Vec<(String, ProxyDef)>, skipped: &mut Vec<
             false
         }
     }).collect()
+}
+
+/// Which server a node is apart from its name, as the app records confirmed exits:
+/// the same `kind|host|port` as `Router::node_identity`.
+pub fn node_identity(node: &SubscriptionNode) -> String {
+    format!("{}|{}|{}", node.kind.to_ascii_lowercase(), node.server.to_ascii_lowercase(), node.port)
 }
 
 /// Clash `exclude-type` names against the native protocol keyword of a node.

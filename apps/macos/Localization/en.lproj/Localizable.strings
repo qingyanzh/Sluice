@@ -2679,3 +2679,16 @@
 "智能配置或空白的自定义配置" = "A smart profile or a blank custom one";
 "导入完整配置" = "Import Complete Profile";
 "沿用 Clash、Surge 等配置的策略组和规则" = "Keep the groups and rules of a Clash, Surge or similar profile";
+"确认出口地区" = "Confirm Exit Regions";
+"确认中…" = "Confirming…";
+"确认中 %lld/%lld" = "Confirming %lld/%lld";
+"经每个节点查询它的出口地址，按实际地区放进智能配置的地区组" = "Look up each node’s exit address through it and put it in the smart profile’s group for its actual region";
+"确认出口地区？" = "Confirm Exit Regions?";
+"经每个节点查询" = "Look Up Through Each Node";
+"Sluice 会经每个订阅节点访问 ipify.org 和 ipwho.is 查询出口地址，每个节点产生少量流量。结果按服务器只保存在本机，智能配置的地区组按它归类，名称和实际地区不同的节点会放到实际地区。" = "Sluice asks ipify.org and ipwho.is for the exit address through each subscription node, using a little traffic per node. Results are kept on this Mac by server, and the smart profile’s region groups follow them: a node whose name says another region goes to its actual one.";
+"请先启动代理，再确认出口地区" = "Start the proxy before confirming exit regions";
+"正在确认出口地区" = "Exit regions are being confirmed";
+"没有可确认的订阅节点" = "There are no subscription nodes to confirm";
+"无法保存出口地区：" = "Could not save exit regions: ";
+"已确认 %lld 个节点的出口地区" = "Confirmed the exit region of %lld nodes";
+"已确认 %lld 个节点的出口地区，%lld 个节点没有查到" = "Confirmed the exit region of %lld nodes; %lld could not be looked up";

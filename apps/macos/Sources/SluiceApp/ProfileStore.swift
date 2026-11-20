@@ -80,7 +80,7 @@ final class ProfileStore {
     /// The core's record of which server each chosen node is (see `SelectionFiles`).
     func selectionNodesURL(for name: String) -> URL { url(for: name).appendingPathExtension("selection-nodes.json") }
     /// Files kept beside a profile that follow it when it is copied, renamed or deleted.
-    func stateURLs(for name: String) -> [URL] { [selectionsURL(for: name), selectionNodesURL(for: name)] }
+    func stateURLs(for name: String) -> [URL] { [selectionsURL(for: name), selectionNodesURL(for: name), url(for: name).appendingPathExtension("node-regions.json")] }
 
     func validateAvailableName(_ name: String) throws {
         try Self.validateName(name)
