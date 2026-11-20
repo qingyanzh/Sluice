@@ -280,11 +280,27 @@ struct AddSubscriptionSheet: View {
     @State private var intervalHours = 24
     @State private var error: String?
     @State private var busy = false
+    @State private var shared = true
+    @State private var library: [SubscriptionSource] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             SheetHeader(icon: "link", title: "添加订阅", detail: "只导入节点与流量、到期信息")
             SheetField(label: "订阅地址", prompt: "https://…", text: $url)
+            let used = Set(SubscriptionSource.all(in: core.readConfig(), statuses: [], library: library).map(\.name))
+            let available = library.filter { !used.contains($0.name) }
+            if !available.isEmpty {
+                Menu("从订阅库选择") {
+                    ForEach(available, id: \.name) { entry in
+                        Button(entry.name) {
+                            url = entry.url; name = entry.name; userAgent = entry.userAgent
+                            intervalHours = max(1, entry.intervalSeconds / 3600); shared = true
+                        }
+                    }
+                }
+                .glassMenu().fixedSize()
+                .appHelp("订阅库里的订阅可以在多份配置中使用，地址只需保存一次")
+            }
             HStack(alignment: .top, spacing: 12) {
                 SheetField(label: "名称", prompt: "Subscription", text: $name)
                 SheetField(label: "节点过滤（正则，可选）", prompt: "例如 香港|HK", text: $filter)
@@ -293,16 +309,19 @@ struct AddSubscriptionSheet: View {
                 SheetField(label: "User-Agent（可选）", prompt: "留空使用默认值", text: $userAgent)
                 SubscriptionIntervalPicker(hours: $intervalHours)
             }
+            Toggle("存入订阅库，其他配置也能使用", isOn: $shared)
+                .appHelp("订阅库保存地址、User-Agent 和更新间隔，修改一次，使用它的配置都会生效；节点过滤只属于这份配置")
             SheetFooter(error: error, primary: busy ? "下载中…" : "添加", enabled: !busy && !url.isEmpty, cancel: { dismiss() }) {
                 busy = true
                 Task {
-                    error = await core.addSubscription(name: name, url: url, filter: filter, userAgent: userAgent, intervalHours: intervalHours)
+                    error = await core.addSubscription(name: name, url: url, filter: filter, userAgent: userAgent, intervalHours: intervalHours, shared: shared)
                     busy = false
                     if error == nil { dismiss() }
                 }
             }
         }
         .padding(28).fittedSheet(width: 560)
+        .onAppear { library = core.subscriptionLibrary.entries }
     }
 }
 

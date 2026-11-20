@@ -130,6 +130,13 @@ struct GroupSection: View {
                     .disabled(!interactive || !core.canTestNodes || !core.testingNodes.isEmpty || core.testingGroups.contains(group.group))
                     .appHelp("测试这个策略组里每个选项的延迟")
             }
+            if let note = group.noteText {
+                Label { Text(note).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true) }
+                    icon: { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(DS.warn) }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(DS.warn.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            }
             if expanded.wrappedValue {
                 // Columns of one width, so tiles line up from row to row.
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileWidth(for: group)), spacing: 8)], alignment: .leading, spacing: 8) {

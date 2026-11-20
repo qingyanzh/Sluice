@@ -191,6 +191,7 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
         ],
         "socks" | "http" => &["username", "password", "version"],
         "hysteria2" => &["password", "obfs", "server_ports", "hop_interval"],
+        "hysteria" => &["auth", "auth_str", "obfs", "up", "up_mbps", "down", "down_mbps", "recv_window_conn", "recv_window", "disable_mtu_discovery", "server_ports", "hop_interval"],
         "tuic" => &["uuid", "password", "congestion_control", "udp_relay_mode"],
         "ssh" => &["user", "password", "private_key_path", "host_key"],
         _ => bail!("sing-box outbound type {kind:?} is not supported"),
@@ -253,6 +254,12 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
             ("user", "username"),
             ("private_key_path", "private-key"),
             ("host_key", "host-key"),
+            ("auth_str", "auth-str"),
+            ("auth", "auth"),
+            ("up_mbps", "up"),
+            ("down_mbps", "down"),
+            ("up", "up"),
+            ("down", "down"),
         ],
     );
     if kind == "socks" && map.get("version").is_some_and(|v| v != "5") {
@@ -347,7 +354,7 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
                 bail!("sing-box TLS {key} must be boolean");
             }
         }
-        if matches!(kind, "anytls" | "trojan" | "hysteria2" | "tuic")
+        if matches!(kind, "anytls" | "trojan" | "hysteria" | "hysteria2" | "tuic")
             && tls.get("enabled") == Some(&Value::Bool(false))
         {
             bail!("{kind} requires TLS");
@@ -366,6 +373,8 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
                     ("alpn", "alpn"),
                 ],
             );
+            // QUIC protocols always use TLS; their Clash form has no `tls` switch.
+            if matches!(kind, "hysteria" | "hysteria2" | "tuic") { out.remove("tls"); }
             if let Some(reality) = tls.get("reality") {
                 let reality = object(reality, "reality")?;
                 keys(reality, &["enabled", "public_key", "short_id"], "REALITY")?;
@@ -466,7 +475,7 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
 pub fn parse_with_metadata(
     text: &str,
     local_source: bool,
-) -> Result<(crate::yaml_nodes::Nodes, Vec<String>, Vec<String>)> {
+) -> Result<(crate::yaml_nodes::Nodes, Vec<crate::subscription::SkippedNode>, Vec<String>)> {
     let doc: Value = serde_json::from_str(text)?;
     let items = |key: &str| {
         doc.get(key).map_or(Ok(&[][..]), |item| {
@@ -499,7 +508,10 @@ pub fn parse_with_metadata(
                     nodes.push((name, proxy));
                 }
             }
-            Err(error) => skipped.push(format!("{error:#}")),
+            Err(error) => {
+                let name = item.get("tag").and_then(Value::as_str).map_or_else(|| format!("node {}", nodes.len() + skipped.len() + 1), str::to_string);
+                skipped.push(crate::subscription::SkippedNode::from_error(name, &error));
+            }
         }
     }
     Ok((nodes, skipped, notices))

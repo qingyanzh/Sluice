@@ -368,7 +368,7 @@ macOS 应用通过 `127.0.0.1` 上的 API 管理内核，应保留示例中的 `
 
 ### 在应用中导入
 
-打开“节点”→“添加节点”，粘贴**一个**分享链接或**一行**代理定义，再点击“添加”。当前可识别 `ss://`、`ssr://`、`vmess://`、`vless://`、`trojan://`、`anytls://`、`hysteria2://`（也接受 `hy2://`）、`tuic://`、`wireguard://`（也接受 `wg://`）、`snell://`、`ssh://`，以及 `socks5://`、`socks5-tls://`、`http://`、`https://` 代理地址；订阅里的分享链接同样按这些格式解析。具体参数仍需在内核支持范围内；Shadowsocks 支持内置混淆和部分 SIP003 插件，不能保证任意插件均可用。
+打开“节点”→“添加节点”，粘贴**一个**分享链接或**一行**代理定义，再点击“添加”。当前可识别 `ss://`、`ssr://`、`vmess://`、`vless://`、`trojan://`、`anytls://`、`hysteria2://`（也接受 `hy2://`）、`hysteria://`（Hysteria v1）、`tuic://`、`wireguard://`（也接受 `wg://`）、`snell://`、`ssh://`，以及 `socks5://`、`socks5-tls://`、`http://`、`https://` 代理地址；订阅里的分享链接同样按这些格式解析。具体参数仍需在内核支持范围内；Shadowsocks 支持内置混淆和部分 SIP003 插件，不能保证任意插件均可用。
 
 - `wireguard://私钥@服务器:端口?publickey=…&address=10.0.0.2/32,fd00::2/128`：v2rayN、Hiddify 等客户端的写法。地址可以不带前缀长度（按单个地址处理），`reserved` 写成 `1,2,3` 或三字节的 base64 均可，`presharedkey`、`mtu`、`keepalive` 可选；`allowedips` 只接受全隧道 `0.0.0.0/0,::/0`。
 - `ssh://用户名:密码@服务器:端口?hk=…`：`hk` 可以是 `SHA256:` 开头的主机指纹，也可以是 OpenSSH 格式的主机公钥（自动换算成指纹）。链接里不能带私钥；使用私钥登录时，在配置中写 `private-key=<文件路径>`。
@@ -409,6 +409,7 @@ HK-SS = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=change-me
 JP-Trojan = trojan, jp.example.com, 443, password=change-me, sni=jp.example.com
 SG-VMess = vmess, sg.example.com, 443, username=b831381d-6324-4d53-ad4f-8cda48b30811, encrypt-method=auto, tls=true, sni=sg.example.com
 KR-Hy2 = hysteria2, kr.example.com, 443, password=change-me, sni=kr.example.com
+TW-Hy1 = hysteria, tw.example.com, 443, auth=change-me, up=20, down=100, sni=tw.example.com
 CDN-VMess = vmess, cdn.example.com, 443, username=b831381d-6324-4d53-ad4f-8cda48b30811, tls=true, ws=true, ws-path=/ray, ws-headers=Host:cdn.example.com
 US-VLESS = vless, us.example.com, 443, uuid=b831381d-6324-4d53-ad4f-8cda48b30811, tls=true, sni=us.example.com
 
@@ -479,6 +480,7 @@ VMess 的 `encrypt-method` 支持 `auto`、`aes-128-gcm`、`chacha20-poly1305`�
 | Shadowsocks + ShadowTLS v3 | 支持 | 直连服务端 UDP 端口 | TCP | 只支持 v3；TCP 外层为真实 TLS 1.3 握手，UDP 不经过 ShadowTLS |
 | Trojan / VLESS / VMess / AnyTLS | 支持 | 使用各自流式 UDP 协议 | TCP | 保留各协议已有的目标地址、UDP 开关限制 |
 | Hysteria2 | 支持 | 支持 | UDP | 支持入口及后续跳端口跳跃；前缀须提供 UDP 通道 |
+| Hysteria v1 | 支持 | 支持 | UDP | 协议版本 3（官方 v1.x）；`auth` 认证，可选 xplus 混淆（`obfs=`）、端口跳跃和自定义 ALPN（默认 `hysteria`）；`up`/`down` 必填，单位 Mbps，服务端按 `down` 向本机发送；只支持 `protocol: udp`，faketcp、wechat-video 不支持；本机发送使用 QUIC 默认拥塞控制，不是 Brutal |
 | TUIC v5 | 支持 | 原生 datagram 或 QUIC stream | UDP | ALPN h3，UUID + TLS exporter 认证；可选 Cubic、NewReno、BBR 拥塞控制 |
 | WireGuard | 支持 | 支持 | UDP | BoringTun + 进程内 IP 栈；支持 ICMP Echo；显式指定每个 IP 家族的本地地址 |
 | Snell | v1–v5 | v3/v4 UDP；v5 QUIC 代理 | TCP；v5 QUIC 另需 UDP | 支持 http/tls obfs、v2/v4/v5 TCP 复用；v5 使用原生 QUIC 首包封装 |
@@ -629,7 +631,29 @@ FINAL,Proxy
 
 ### 订阅与策略组
 
-订阅只导入节点和流量、到期信息，不导入订阅自带的策略组和规则。策略组在「策略」页自行编写，成员可以来自不同订阅。旧配置中显式写了 `import-groups=true` 的订阅仍会导入其策略组。订阅按 `update-interval` 自动更新；节点有增减时，“节点”页的“订阅”会显示变动，并发送系统通知。
+#### 订阅库
+
+订阅库让多份配置共用同一条订阅：地址、User-Agent 和更新间隔只保存一次，改一次，使用它的配置都会生效。它是配置目录里的 `subscriptions.library` 文件，写法和 `[Subscription]` 相同；配置里用 `名称 = library` 引用，后面可以接这份配置自己的 `policy-regex-filter`、`policy-regex-exclude`（不写时用库里的过滤）。引用里不能再写地址、User-Agent 或更新间隔。
+
+```ini
+# subscriptions.library
+[Subscription]
+机场 = policy-path="https://example.com/sub", update-interval=86400
+
+# 某份配置
+[Subscription]
+机场 = library, policy-regex-filter="日本|JP"
+```
+
+- 新建智能配置时，订阅都存入订阅库；地址已在库里时直接引用原来那条。“添加订阅”默认勾选“存入订阅库，其他配置也能使用”，也可以从“从订阅库选择”里挑。
+- “订阅”卡片上标有“订阅库”的订阅，编辑地址、User-Agent 和更新间隔会改库里的那条，表单里会列出还有哪些配置在用；节点过滤只改这份配置。修改名称时，所有使用它的配置里的策略组、规则和节点选择一起改名；某份配置里已有同名项目时不会改。
+- “节点”→“订阅”页右上角的“订阅库”（命令面板里也能找到）列出库里的全部订阅和使用它们的配置，可以改名、编辑、复制地址，删除没有配置在用的订阅。各配置里还有自己保存的订阅时，可以“全部合并到订阅库”：相同地址和 User-Agent 只保存一份，名称不同时改用库里的名称；托管配置和模板的来源保持不变。
+- 导入配置（包括带订阅的自定义配置）时，它的节点订阅也存入订阅库；托管配置的来源不变。
+- 订阅的下载缓存按地址和 User-Agent 保存在本机用户的缓存目录里，多份配置使用同一订阅时共用同一份下载。
+- 自己的订阅可以在卡片菜单里选“移到订阅库…”；库里已有同一地址时，这个订阅先改成库里的名称（策略组引用和节点选择跟着改）。
+- 在一份配置里删除引用只影响这份配置，订阅库里的那条保留。引用了库里没有的名称时，这条订阅显示“订阅库中没有”，配置其余部分照常载入。
+
+订阅只导入节点和流量、到期信息，不导入订阅自带的策略组和规则。策略组在「策略」页自行编写，成员可以来自不同订阅。旧配置中显式写了 `import-groups=true` 的订阅仍会导入其策略组。订阅按 `update-interval` 自动更新；节点有增减时，“节点”页的“订阅”会显示变动，并发送系统通知。订阅里 Sluice 暂不支持的节点（例如 Hysteria v1、mieru 协议，或带 smux 多路复用的节点）和参数无效的节点会被跳过，不出现在任何策略组里；“订阅”卡片会列出“N 个节点无法使用，已跳过”和原因，可展开查看节点名称或复制详情。Sluice 只上报这些节点的协议名或参数名及数量（不含节点名称、地址或任何参数值），用来决定先支持哪些协议。
 
 旧配置兼容：显式导入时支持 `select`、`url-test`、`fallback`、`load-balance`、`smart`，以及原生/Surge 配置中的 `subnet`（保留条件顺序与出口引用），保留成员顺序、嵌套引用及受支持的测速参数。导入后组名形如 `@Airport-A/group/Main`，界面显示“Airport-A / Main · 策略组”，与其他订阅的同名组隔离。编辑策略组时可在“添加成员”中引用这些组；“策略”页停止状态下也能查看组结构，启动后可切换选择。停止状态下可点击节点、组的“测试”或“测试全部”执行独立测速。
 
@@ -1068,7 +1092,7 @@ HTTP/SOCKS5/API 监听地址，以及增强模式开关、`tun-mtu`、`fake-ip-r
 
 “导入完整配置”创建新方案，“添加节点来源”给当前方案增加节点和策略组。原生 Sluice 配置可直接使用。Surge 输入保留受支持的 DNS、Host、重写和 Map Local；`[MITM]` 会启用 HTTPS 解密，只从本地文件（`file://`）导入，远程来源的 `[MITM]` 不导入并计入兼容问题。Clash 输入转换受支持的策略组、规则、hosts、DNS、GeoSite 与 GeoIP 数据；VMess/VLESS/Trojan 的 WebSocket 兼容旧式 `ws-path`、`ws-headers` 及新式 `ws-opts`，两套参数冲突时跳过该节点并计入未转换节点数量。sing-box 输入转换 selector、urltest、有序路由、DNS 规则和目标域名/IP 型 `.srs` 二进制规则集。两种外部格式沿用当前配置的监听端口、增强模式和本机接管设置。相对文件路径按来源解析。远程配置使用的私钥和证书应放在本地，或使用内嵌 `ca-p12`。遇到无法转换的单项时保留其他可用内容；预览显示实际丢失的节点、组成员、策略组、订阅或规则的汇总数量，以及未使用的性能参数数量。导入后默认出口（`FINAL` 指向的组）如果已经没有任何可用节点，所有未匹配流量都会被拒绝，此时导入直接报错，不生成配置；来源本身写的是 `FINAL,REJECT` 时除外。策略和规则可以编辑，节点随订阅更新。导入完成后可手动启用。
 
-Clash 节点的参数分三类处理。只影响性能的参数（`tfo`、`mptcp`、`fast-open`、`ip-version` 的 `ipv4-prefer`/`ipv6-prefer`、Hysteria2 的 `up`/`down`、TUIC 的 `reduce-rtt` 等、WebSocket 的 early data、REALITY 的 `support-x25519mlkem768`）不使用，节点照常导入，预览中计为“性能参数未使用”。会改变加密、TLS、传输或路由的参数（如 `smux`、`dialer-proxy`、非空的 `interface-name`、`routing-mark`）不受支持时跳过该节点。VLESS 的 `encryption: none` 与留空相同。
+Clash 节点的参数分三类处理。只影响性能的参数（`tfo`、`mptcp`、`fast-open`、`ip-version` 的 `ipv4-prefer`/`ipv6-prefer`、Hysteria2 的 `up`/`down`、TUIC 的 `reduce-rtt` 等、WebSocket 的 early data、REALITY 的 `support-x25519mlkem768`）不使用，节点照常导入，预览中计为“性能参数未使用”。会改变加密、TLS、传输或路由的参数（如 `smux`、`dialer-proxy`、非空的 `interface-name`、`routing-mark`）不受支持时跳过该节点。Hysteria v1 的 `recv-window-conn`、`recv-window`、`disable_mtu_discovery` 属于性能参数，`auth`（base64）和 `auth-str` 都可用。VLESS 的 `encryption: none` 与留空相同。
 
 只有 `proxy-providers`、没有 `proxies:` 的配置也按 Clash 配置导入。`type: direct` 的节点导入为直连出口（可带 `interface-name`）。带 `dialer-proxy` 的节点转换为同名的 `relay` 链路（先经过 dialer 指定的策略，再到该节点），引用它和 `include-all` 带入它的组都使用这条链路；dialer 自身经过的组里不放这个节点，否则链路需要以自己为第一跳。dialer 不可用时这个节点不导入，不会改为直连使用。订阅更新时，单个无法使用的节点（如格式错误的 UUID）会被跳过并记录，不会让整份配置载入失败。
 

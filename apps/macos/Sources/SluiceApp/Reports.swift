@@ -281,6 +281,23 @@ final class ReportCenter: ObservableObject {
         defaults.set(Array(sent.suffix(32)), forKey: key)
     }
 
+    /// Subscription entries Sluice could not use, counted by protocol or option name only
+    /// (never names, servers or values), so the missing protocols that matter most come first.
+    /// Sent once per distinct set of counts per app version.
+    func submitSubscriptionIssues(_ counts: [String: Int]) async {
+        guard !counts.isEmpty else { return }
+        var object = counts
+        object["format:subscription"] = 1
+        guard let payload = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
+        let fingerprint = "\(LicenseManager.appVersion):\(payload.base64EncodedString())"
+        let key = "reports.sentSubscriptionIssues"
+        var sent = defaults.stringArray(forKey: key) ?? []
+        guard !sent.contains(fingerprint) else { return }
+        guard (try? await uploader(Report(kind: "import-compat", summary: "Subscription node compatibility"), payload)) != nil else { return }
+        sent.append(fingerprint)
+        defaults.set(Array(sent.suffix(32)), forKey: key)
+    }
+
     /// A conversion that produced no usable profile, counted once per app version a day.
     func submitImportFailure() async {
         let day = Int(Date().timeIntervalSince1970 / 86400)

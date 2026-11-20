@@ -689,6 +689,8 @@ final class Core: ObservableObject {
     @Published var requestedPane: Pane?
     /// A profile sheet another part of the app asks the sidebar's profile switcher to open.
     @Published var requestedProfileSheet: ProfileSheetRequest?
+    /// Set by the command palette: the subscriptions page opens the library window.
+    @Published var requestedSubscriptionLibrary = false
     /// A request to select in the dashboard's recent requests, consumed when the dashboard shows it.
     @Published var dashboardFocus: DashboardFocus?
     @Published var autoStart: Bool {
@@ -2418,9 +2420,159 @@ final class Core: ObservableObject {
     func knownSubscriptions() -> [(name: String, url: String)] {
         guard let store = try? profiles() else { return [] }
         var seen: Set<String> = []
-        return profileNames.flatMap { name in SubscriptionSource.all(in: (try? store.read(name)) ?? "", statuses: []) }
+        let library = subscriptionLibrary.entries
+        return (library + profileNames.flatMap { name in SubscriptionSource.all(in: (try? store.read(name)) ?? "", statuses: [], library: library) })
             .filter { !$0.isLegacy && Self.isSubscriptionURL($0.url) && seen.insert($0.url).inserted }
             .map { ($0.name, $0.url) }
+    }
+
+    /// Every local profile's text, by name.
+    func profileTexts() -> [(profile: String, text: String)] {
+        guard let store = try? profiles() else { return [] }
+        return profileNames.compactMap { name in (try? store.read(name)).map { (name, $0) } }
+    }
+
+    /// The library next to the profiles, which the core reads next to the active one.
+    var subscriptionLibrary: SubscriptionLibrary {
+        SubscriptionLibrary(directory: URL(fileURLWithPath: configPath).deletingLastPathComponent())
+    }
+
+    /// Profiles that refer to the library entry `name`.
+    func libraryUsers(of name: String) -> [String] { SubscriptionLibrary.users(of: name, in: profileTexts()) }
+
+    /// Every library entry with the profiles that use it.
+    func libraryOverview() -> [(entry: SubscriptionSource, users: [String])] {
+        let texts = profileTexts()
+        return subscriptionLibrary.entries.map { ($0, SubscriptionLibrary.users(of: $0.name, in: texts)) }
+    }
+
+    /// Saves `updated` as profile `name`: through the core when it is the active profile
+    /// (validated and reloaded), otherwise straight to its file. `renamed` maps old
+    /// subscription names to new ones, so saved node choices follow.
+    private func saveProfileText(_ name: String, _ updated: String, expected: String, renamed: [String: String]) async -> String? {
+        guard updated != expected else { return nil }
+        let map = { (value: String) in renamed.reduce(value) { SubscriptionChanges.reference($0, from: $1.key, to: $1.value) } }
+        do {
+            let store = try profiles()
+            if name == activeProfileName {
+                let selected = groups.filter(\.isSelectable).map { ($0.group, $0.selected) }
+                if let error = await saveConfig(updated, expected: expected) { return error }
+                if !renamed.isEmpty {
+                    if state == .running, let api {
+                        for (group, option) in selected where map(group) != group || map(option) != option {
+                            if groups.contains(where: { $0.group == map(group) && $0.options.contains(where: { $0.name == map(option) }) }) {
+                                try? await api.select(group: map(group), option: map(option))
+                            }
+                        }
+                        if let fresh = try? await api.policies() { updateGroups(fresh) }
+                    } else {
+                        try SelectionFiles(config: URL(fileURLWithPath: configPath)).rename(map)
+                    }
+                }
+            } else {
+                try store.replace(name, contents: updated, expected: expected)
+                if !renamed.isEmpty { try SelectionFiles(config: store.url(for: name)).rename(map) }
+            }
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    /// Renames a library entry and every profile's reference to it. The new entry is added
+    /// before profiles change and the old one removed after, so no profile ever refers to
+    /// a name the library lacks.
+    func renameLibrarySubscription(_ old: String, to new: String) async -> String? {
+        guard canChangeProfile else { return "内核正在应用配置，请稍后再试" }
+        let new = new.trimmingCharacters(in: .whitespaces)
+        guard new != old else { return nil }
+        do { try SubscriptionChanges.validateName(new) } catch { return error.localizedDescription }
+        let library = subscriptionLibrary
+        let libraryText = library.read()
+        let entries = SubscriptionLibrary.entries(in: libraryText)
+        guard let entry = entries.first(where: { $0.name == old }) else { return "订阅库中没有「\(old)」" }
+        guard !entries.contains(where: { $0.name == new }) else { return "订阅库里已有名为「\(new)」的订阅" }
+        let texts = profileTexts()
+        let users = SubscriptionLibrary.users(of: old, in: texts)
+        var plans: [(profile: String, expected: String, updated: String)] = []
+        for (profile, text) in texts where users.contains(profile) {
+            guard !ConfigText.names(in: text).contains(new) else { return "配置「\(profile)」里已有名为「\(new)」的项目" }
+            do { plans.append((profile, text, try SubscriptionChanges.rename(old, to: new, in: text))) }
+            catch { return "配置「\(profile)」没有改动：\(error.localizedDescription)" }
+        }
+        let copy = SubscriptionLibrary.entryLine(name: new, url: entry.url, filter: entry.filter, userAgent: entry.userAgent, intervalSeconds: entry.intervalSeconds)
+        do { try library.write(ConfigText.insert(copy, into: "Subscription", of: libraryText)) } catch { return "订阅库无法保存：\(error.localizedDescription)" }
+        var failures: [String] = []
+        for plan in plans.sorted(by: { a, _ in a.profile != activeProfileName }) {
+            if let error = await saveProfileText(plan.profile, plan.updated, expected: plan.expected, renamed: [old: new]) {
+                failures.append("「\(plan.profile)」：\(error)")
+            }
+        }
+        if !failures.isEmpty {
+            return "订阅库中「\(old)」和「\(new)」都保留了，以下配置没有改名：\n" + failures.joined(separator: "\n")
+        }
+        do { try library.write(ConfigText.remove(old, from: "Subscription", of: library.read())) } catch { return "订阅库无法保存：\(error.localizedDescription)" }
+        renameSubscriptionTraffic(from: old, to: new)
+        Task { await loadNodeCatalog(force: true) }
+        return nil
+    }
+
+    /// Edits a library entry's address, User-Agent and interval for every profile that
+    /// uses it, then reloads the active profile when it is one of them.
+    func editLibraryEntry(_ name: String, url: String, userAgent: String, intervalHours: Int) async -> String? {
+        let url = url.trimmingCharacters(in: .whitespaces)
+        let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
+        guard Self.isSubscriptionURL(url) else { return "订阅地址需要以 http://、https:// 或 file:// 开头" }
+        guard ![url, userAgent].contains(where: { $0.contains(where: { "\r\n\"".contains($0) }) }) else { return "地址和 User-Agent 不能包含换行或双引号" }
+        let library = subscriptionLibrary
+        let text = library.read()
+        guard let entry = SubscriptionLibrary.entries(in: text).first(where: { $0.name == name }) else { return "订阅库中没有「\(name)」" }
+        if let other = SubscriptionLibrary.entry(for: url, userAgent: userAgent, in: text), other.name != name { return "订阅库里的「\(other.name)」已经使用这个地址" }
+        let line = SubscriptionLibrary.entryLine(name: name, url: url, filter: entry.filter, userAgent: userAgent, intervalSeconds: max(1, intervalHours) * 3600)
+        guard let updated = ConfigText.replace(name, in: "Subscription", with: line, of: text) else { return "订阅库中没有「\(name)」" }
+        do { try library.write(updated) } catch { return "订阅库无法保存：\(error.localizedDescription)" }
+        if state == .running, let active = activeProfileName, libraryUsers(of: name).contains(active) { reload() }
+        Task { await loadNodeCatalog(force: true) }
+        return nil
+    }
+
+    /// Removes a library entry no profile uses.
+    func deleteLibrarySubscription(_ name: String) -> String? {
+        let users = libraryUsers(of: name)
+        guard users.isEmpty else { return "「\(name)」正被 \(users.joined(separator: "、")) 使用，先在这些配置中删除它" }
+        let library = subscriptionLibrary
+        let text = library.read()
+        let updated = ConfigText.remove(name, from: "Subscription", of: text)
+        guard updated != text else { return "订阅库中没有「\(name)」" }
+        do { try library.write(updated) } catch { return "订阅库无法保存：\(error.localizedDescription)" }
+        return nil
+    }
+
+    /// Moves the profiles' own subscriptions into the library (all profiles, or `only`).
+    /// Returns how many moved and the problems, profile by profile.
+    func migrateSubscriptionsToLibrary(only: String? = nil) async -> (moved: Int, problems: [String]) {
+        guard canChangeProfile else { return (0, ["内核正在应用配置，请稍后再试"]) }
+        let library = subscriptionLibrary
+        var moved = 0
+        var problems: [String] = []
+        let texts = profileTexts().filter { only == nil || $0.profile == only }
+        for (profile, text) in texts.sorted(by: { a, _ in a.profile != activeProfileName }) {
+            let libraryText = library.read()
+            let migration = SubscriptionLibrary.migrate(text, library: libraryText)
+            guard migration.moved > 0 else {
+                if !migration.skipped.isEmpty { problems.append("「\(profile)」：\(migration.skipped.joined(separator: "、")) 与已有名称冲突，留在配置里") }
+                continue
+            }
+            if migration.library != libraryText {
+                do { try library.write(migration.library) } catch { problems.append("订阅库无法保存：\(error.localizedDescription)"); break }
+            }
+            if let error = await saveProfileText(profile, migration.text, expected: text, renamed: migration.renamed) {
+                problems.append("「\(profile)」没有改动：\(error)")
+                continue
+            }
+            moved += migration.moved
+            if !migration.skipped.isEmpty { problems.append("「\(profile)」：\(migration.skipped.joined(separator: "、")) 与已有名称冲突，留在配置里") }
+        }
+        Task { await loadNodeCatalog(force: true) }
+        return (moved, problems)
     }
 
     /// A smart profile: nodes from `addresses`, groups and rules from the Sluice template.
@@ -2429,10 +2581,15 @@ final class Core: ObservableObject {
         let store = try profiles()
         try store.validateAvailableName(name)
         var used: Set<String> = []
+        let library = subscriptionLibrary
+        var libraryText = library.read()
         let subscriptions = try addresses.enumerated().map { index, address -> String in
             let address = address.hasPrefix("/") ? URL(fileURLWithPath: address).absoluteString : address
             guard Self.isSubscriptionURL(address), !address.contains(where: { "\"\r\n".contains($0) }) else {
                 throw APIError(message: "订阅地址需要以 http://、https:// 或 file:// 开头")
+            }
+            if let entry = SubscriptionLibrary.entry(for: address, in: libraryText), used.insert(entry.name).inserted {
+                return "\(entry.name)=\(address)"
             }
             // Named after the provider's host, so the nodes page reads like the provider.
             var base = URL(string: address)?.host.map { $0.split(separator: ".").dropLast().last.map(String.init) ?? $0 } ?? "订阅"
@@ -2442,8 +2599,19 @@ final class Core: ObservableObject {
             while !used.insert(label).inserted { label = "\(base) \(n)"; n += 1 }
             return "\(label)=\(address)"
         }
-        let (status, output) = await runDownloadTool(binary.path, ["smart-profile", configPath, template.rawValue] + subscriptions)
-        guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let (status, generated) = await runDownloadTool(binary.path, ["smart-profile", configPath, template.rawValue] + subscriptions)
+        guard status == 0 else { throw APIError(message: generated.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        // Every subscription goes to the library, so other profiles can use it too.
+        var output = generated
+        for pair in subscriptions {
+            guard let split = pair.firstIndex(of: "=") else { continue }
+            let (label, address) = (String(pair[..<split]), String(pair[pair.index(after: split)...]))
+            let added = SubscriptionLibrary.adding(name: label, url: address, to: libraryText)
+            guard added.name == label, let referenced = SubscriptionLibrary.referencing(label, as: label, filter: "", in: output) else { continue }
+            libraryText = added.text
+            output = referenced
+        }
+        if libraryText != library.read() { try library.write(libraryText) }
         if let error = await validate(output) { throw APIError(message: error) }
         try store.create(name: name, contents: output)
         refreshProfiles()
@@ -2508,6 +2676,8 @@ final class Core: ObservableObject {
         if let error = await validate(text) { throw APIError(message: error) }
         try store.create(name: name, contents: text)
         refreshProfiles()
+        // Its node sources go to the library like every new subscription; managed sources stay.
+        _ = await migrateSubscriptionsToLibrary(only: name)
     }
 
     func duplicateProfile(_ name: String, as newName: String) throws {
@@ -3107,10 +3277,31 @@ final class Core: ObservableObject {
     }
 
     /// Store the source independently (nodes only); the FINAL select group uses its nodes.
-    func addSubscription(name: String, url: String, filter: String, userAgent: String = "", intervalHours: Int = 24) async -> String? {
+    func addSubscription(name: String, url: String, filter: String, userAgent: String = "", intervalHours: Int = 24, shared: Bool = true) async -> String? {
         let url = url.trimmingCharacters(in: .whitespaces)
         guard Self.isSubscriptionURL(url) else { return "订阅地址需要以 http://、https:// 或 file:// 开头" }
         var text = readConfig()
+        if shared {
+            guard ![url, filter, userAgent].contains(where: { $0.contains(where: { "\r\n\"".contains($0) }) }) else { return "订阅地址、过滤规则和 User-Agent 不能包含换行或双引号" }
+            let library = subscriptionLibrary
+            let base = name.trimmingCharacters(in: .whitespaces).isEmpty ? "Subscription" : name.trimmingCharacters(in: .whitespaces)
+            guard !base.contains(where: { "|,=\r\n\"".contains($0) }) else { return "订阅名称不能包含 |、逗号、等号、双引号或换行" }
+            // The library entry's name is what profiles refer to; reuse an entry for the same address.
+            var libraryText = library.read()
+            let existing = SubscriptionLibrary.entry(for: url, userAgent: userAgent.trimmingCharacters(in: .whitespaces), in: libraryText)
+            var entryName = existing?.name ?? base
+            if existing == nil, StructuredConfig(text).subscriptionNames.contains(entryName) || SubscriptionLibrary.entries(in: libraryText).contains(where: { $0.name == entryName }) {
+                entryName = uniqueName(base, in: text + "\n" + libraryText)
+            }
+            guard !StructuredConfig(text).subscriptionNames.contains(entryName) else { return "这份配置已经在使用订阅库中的「\(entryName)」" }
+            if existing == nil {
+                libraryText = SubscriptionLibrary.adding(name: entryName, url: url, userAgent: userAgent.trimmingCharacters(in: .whitespaces), intervalSeconds: max(1, intervalHours) * 3600, to: libraryText).text
+                do { try library.write(libraryText) } catch { return "订阅库无法保存：\(error.localizedDescription)" }
+            }
+            text = ConfigText.insert(SubscriptionLibrary.referenceLine(name: entryName, filter: filter.trimmingCharacters(in: .whitespaces)), into: "Subscription", of: text)
+            text = ConfigText.addSourceToFinalGroup(entryName, in: text)
+            return Core.explain(await saveConfig(text), as: "订阅没有添加，配置没有改动，请确认地址可以访问，且内容是节点列表")
+        }
         let group = uniqueName(name.trimmingCharacters(in: .whitespaces).isEmpty ? "Subscription" : name, in: text)
         guard !group.contains(where: { "|,=\r\n\"".contains($0) }) else { return "订阅名称不能包含 |、逗号、等号、双引号或换行" }
         guard !url.contains(where: { "\r\n\"".contains($0) }), !filter.contains(where: { "\r\n\"".contains($0) }) else { return "订阅地址和过滤规则不能包含换行或双引号" }
@@ -3232,6 +3423,8 @@ final class Core: ObservableObject {
             for notice in announced { events.post(.info, title: "订阅「\(notice.source)」已更新", detail: notice.summary) }
         }
         announceUnusableSubscriptions(fresh)
+        let counts = SkippedNode.reportCounts(fresh)
+        if !counts.isEmpty { Task { await ReportCenter.shared.submitSubscriptionIssues(counts) } }
     }
 
     /// A failed subscription refresh falls back to cached nodes and retries on its own, so

@@ -15,6 +15,7 @@ use crate::rule::{ConnInfo, Matcher, Rule};
 use crate::ss::SsServer;
 use crate::transport::Transport;
 use crate::trojan::TrojanServer;
+use crate::hysteria::HysteriaServer;
 use crate::hysteria2::Hy2Server;
 use crate::vless::VlessServer;
 use crate::vmess::VmessServer;
@@ -52,6 +53,7 @@ pub enum Outbound {
     Vless(VlessServer),
     Vmess(VmessServer),
     Hysteria2(Hy2Server),
+    Hysteria(HysteriaServer),
     Relay,
 }
 
@@ -203,6 +205,8 @@ pub struct GroupStatus {
     pub interval: u64,
     pub tolerance: Option<u64>,
     pub parameters: Vec<String>,
+    /// `GroupDef::note`.
+    pub note: Option<&'static str>,
 }
 
 fn kind_name(k: &GroupKind) -> &'static str {
@@ -299,6 +303,9 @@ pub(crate) fn build_outbound(name: &str, def: &ProxyDef) -> Result<Outbound> {
         }
         ProxyDef::Hysteria2 { server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval } => {
             Outbound::Hysteria2(Hy2Server::new(server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval)?)
+        }
+        ProxyDef::Hysteria { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval } => {
+            Outbound::Hysteria(HysteriaServer::new(crate::hysteria::Settings { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval })?)
         }
         ProxyDef::Vmess { server, port, uuid, method, tls, sni, skip_cert_verify, layer, alter_id } => {
             let transport = configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, layer)?)?;
@@ -458,6 +465,12 @@ impl Router {
                     let wire = crate::quic_pipe::through_route(path, prefix, isolated.connect(target)).await?;
                     Ok(crate::util::keep_stream(wire, isolated))
                 },
+                Outbound::Hysteria(node) => {
+                    let path = if node.hopping() { self.hopping_udp_prefix(prefix)? } else { self.nodes_udp(prefix, endpoint).await? };
+                    let isolated = node.isolated();
+                    let wire = crate::quic_pipe::through_route(path, prefix, isolated.connect(target)).await?;
+                    Ok(crate::util::keep_stream(wire, isolated))
+                },
                 Outbound::Tuic(node) => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
                     crate::quic_pipe::through_route(path, prefix, node.connect(target)).await
@@ -577,6 +590,12 @@ impl Router {
                     crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
                 },
                 Outbound::Hysteria2(node) => {
+                    let path = if node.hopping() { self.hopping_udp_prefix(prefix)? } else { self.nodes_udp(prefix, endpoint).await? };
+                    let isolated = node.isolated();
+                    let pipe = crate::quic_pipe::through_route(path, prefix, isolated.open_udp()).await?;
+                    Ok(crate::udp::keep_pipe(pipe, isolated))
+                },
+                Outbound::Hysteria(node) => {
                     let path = if node.hopping() { self.hopping_udp_prefix(prefix)? } else { self.nodes_udp(prefix, endpoint).await? };
                     let isolated = node.isolated();
                     let pipe = crate::quic_pipe::through_route(path, prefix, isolated.open_udp()).await?;
@@ -1434,6 +1453,7 @@ impl Router {
             Outbound::Vless(v) => v.open_udp(first),
             Outbound::Vmess(v) => v.open_udp(first),
             Outbound::Hysteria2(h) => h.open_udp().await?,
+            Outbound::Hysteria(h) => h.open_udp().await?,
         }) }.await;
         if self.smart_node(outbound) {
             return match result {
@@ -1582,6 +1602,7 @@ impl Router {
             Outbound::Vless(v) => v.connect(target).await?,
             Outbound::Vmess(v) => v.connect(target).await?,
             Outbound::Hysteria2(h) => h.connect(target).await?,
+            Outbound::Hysteria(h) => h.connect(target).await?,
         };
         Ok(Some(stream))
         })
@@ -1611,7 +1632,7 @@ impl Router {
                     self.quality.lock().unwrap().candidates(&g.options, &selected[&g.name], None, priorities)[0].clone()
                 } else { selected[&g.name].clone() },
                 options: g.options.iter().map(|o| OptionStatus { name: o.clone(), latency: latency.get(o).map(|r| r.latency_ms), error: latency.get(o).and_then(|r| r.error.clone()) }).collect(),
-                url: g.url.clone(), interval: g.interval_secs,
+                url: g.url.clone(), interval: g.interval_secs, note: g.note,
                 tolerance: if let GroupKind::UrlTest { tolerance_ms } = g.kind { Some(tolerance_ms) } else { None },
                 parameters: match &g.kind {
                     GroupKind::LoadBalance if g.strategy.is_some() => vec![format!("strategy={}", g.strategy.unwrap().name())],

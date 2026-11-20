@@ -46,7 +46,7 @@ struct NewProfileSheet: View {
                        prompt: mode == .smart ? "https://…，可填写多个，每行一个" : "https://…，留空则不导入节点", text: $subscriptions, multiline: mode == .smart)
             let known = core.knownSubscriptions().filter { !addresses.contains($0.url) }
             if !known.isEmpty {
-                Menu("使用其他配置中的订阅") {
+                Menu("使用订阅库或其他配置中的订阅") {
                     ForEach(known, id: \.url) { source in
                         Button(source.name) {
                             if mode == .custom { subscriptions = source.url }
@@ -55,7 +55,7 @@ struct NewProfileSheet: View {
                     }
                 }
                 .glassMenu().fixedSize()
-                .appHelp("订阅属于各自的配置，这里可以把其他配置里的订阅地址加进来")
+                .appHelp("智能配置的订阅会存入订阅库，多份配置共用一份地址")
             }
             if mode == .smart {
                 VStack(alignment: .leading, spacing: 8) {

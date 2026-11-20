@@ -95,6 +95,21 @@ pub enum ProxyDef {
         ports: Option<String>,
         hop_interval: Option<u64>,
     },
+    /// Hysteria v1. `auth`: the auth bytes as text; `obfs`: xplus password; `alpn`:
+    /// `hysteria` when unset; rates in Mbps (the server paces its sending at `down`).
+    Hysteria {
+        server: String,
+        port: u16,
+        auth: String,
+        sni: Option<String>,
+        skip_cert_verify: bool,
+        obfs: Option<String>,
+        alpn: Option<String>,
+        up_mbps: u64,
+        down_mbps: u64,
+        ports: Option<String>,
+        hop_interval: Option<u64>,
+    },
     Vmess {
         server: String,
         port: u16,
@@ -145,7 +160,7 @@ impl ProxyDef {
             Self::H2Connect { server, port, .. } | Self::Socks5 { server, port, .. } | Self::HttpConnect { server, port, .. }
             | Self::Shadowsocks { server, port, .. } | Self::Trojan { server, port, .. }
             | Self::AnyTls { server, port, .. } | Self::Vless { server, port, .. }
-            | Self::Vmess { server, port, .. } | Self::Hysteria2 { server, port, .. } => (server, port),
+            | Self::Vmess { server, port, .. } | Self::Hysteria2 { server, port, .. } | Self::Hysteria { server, port, .. } => (server, port),
         };
         crate::util::Target::new(server, *port)
     }
@@ -286,6 +301,16 @@ impl ProxyDef {
                     parts.push(format!("port-hopping-interval={i}"));
                 }
             }
+            ProxyDef::Hysteria { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval } => {
+                parts.extend(["hysteria".into(), server.clone(), port.to_string(), format!("auth={auth}")]);
+                parts.push(format!("up={up_mbps}"));
+                parts.push(format!("down={down_mbps}"));
+                tls_bits(&mut parts, sni, *skip_cert_verify);
+                if let Some(o) = obfs { parts.push(format!("obfs={o}")); }
+                if let Some(a) = alpn { parts.push(format!("alpn={a}")); }
+                if let Some(p) = ports { parts.push(format!("port-hopping={}", p.replace(',', ";"))); }
+                if let Some(i) = hop_interval { parts.push(format!("port-hopping-interval={i}")); }
+            }
             ProxyDef::Vmess { server, port, uuid, method, tls, sni, skip_cert_verify, layer, alter_id } => {
                 parts.extend(["vmess".into(), server.clone(), port.to_string(), format!("username={uuid}")]);
                 parts.push(format!("encrypt-method={method}"));
@@ -371,6 +396,11 @@ pub struct GroupDef {
     /// Only for `[Subscription]`: a template of groups and rules with no nodes of its
     /// own; its `include-all-providers` groups take the profile's other subscriptions.
     pub template: bool,
+    /// Set while loading, never parsed: why the group is not what it was written as.
+    /// `regions-unavailable`: a template group that picks among region groups lost all
+    /// of them because no subscription has nodes there (an AI group when every node is
+    /// in Hong Kong), so only its fallback members remain.
+    pub note: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -406,6 +436,10 @@ pub struct SubscriptionDef {
     pub import_groups: bool,
     pub import_rules: bool,
     pub template: bool,
+    /// `Name = library[, filters]`: address, User-Agent and update interval come from the
+    /// shared subscription library (`subscription::LIBRARY_FILE` next to the profile),
+    /// filled in by `subscription::resolve_library` before the profile is expanded.
+    pub shared: bool,
 }
 
 pub const DEFAULT_TEST_URL: &str = "https://www.gstatic.com/generate_204";
@@ -737,7 +771,26 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
                 None => None,
             },
         }},
-        other => bail!("unsupported proxy type {other:?} (supported: socks5, http, https, http2, ssh, ss, ssr, trojan, anytls, vless, vmess, hysteria2, tuic, wireguard, snell, trust-tunnel, masque)"),
+        "hysteria" => ProxyDef::Hysteria {
+            server,
+            port,
+            auth: take("auth").ok_or_else(|| anyhow!("hysteria needs auth"))?,
+            sni: take("sni"),
+            skip_cert_verify: matches!(take("skip-cert-verify").as_deref(), Some("true" | "1")),
+            obfs: take("obfs").filter(|o| !o.is_empty()),
+            alpn: take("alpn").filter(|a| !a.is_empty()),
+            up_mbps: crate::hysteria::parse_rate_mbps(&take("up").ok_or_else(|| anyhow!("hysteria needs up (Mbps)"))?)?,
+            down_mbps: crate::hysteria::parse_rate_mbps(&take("down").ok_or_else(|| anyhow!("hysteria needs down (Mbps)"))?)?,
+            ports: match take("port-hopping") {
+                Some(p) => { crate::udphop::parse_ports(&p)?; Some(p.replace(';', ",")) }
+                None => None,
+            },
+            hop_interval: match take("port-hopping-interval") {
+                Some(i) => Some(i.trim_end_matches('s').parse().map_err(|_| anyhow!("bad port-hopping-interval {i:?}"))?),
+                None => None,
+            },
+        },
+        other => bail!("unsupported proxy type {other:?} (supported: socks5, http, https, http2, ssh, ss, ssr, trojan, anytls, vless, vmess, hysteria, hysteria2, tuic, wireguard, snell, trust-tunnel, masque)"),
     };
     if !params.is_empty() {
         let mut unknown: Vec<_> = params.keys().map(String::as_str).collect();
@@ -885,6 +938,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
             Some("true") => true,
             _ => bail!("template must be true or false"),
         },
+        note: None,
     })
 }
 
@@ -964,13 +1018,28 @@ impl Config {
                     if name.is_empty() || name.contains(['|', ',', '=', '\r', '\n']) {
                         bail!("{}: invalid subscription name", ctx());
                     }
+                    let shared_params = params.strip_prefix("library").filter(|rest| rest.trim().is_empty() || rest.trim_start().starts_with(','))
+                        .map(|rest| rest.trim_start().trim_start_matches(',').trim());
+                    if let Some(rest) = shared_params {
+                        let rest_lower = rest.to_ascii_lowercase();
+                        if ["policy-path", "user-agent", "update-interval", "import-groups", "import-rules", "template"].iter().any(|k| rest_lower.contains(k)) {
+                            bail!("{}: a library subscription takes only policy-regex-filter and policy-regex-exclude here; set its address, user-agent and update-interval in the library", ctx());
+                        }
+                        let filters = if rest.is_empty() { String::new() } else { format!(", {rest}") };
+                        let group = parse_group(&format!("{name} = select, policy-path=library{filters}")).with_context(ctx)?;
+                        if !group.options.is_empty() || !group.sources.is_empty() { bail!("{}: subscription only accepts source parameters", ctx()); }
+                        cfg.providers.push(SubscriptionDef { name: name.into(), path: String::new(), user_agent: None,
+                            filter: group.policy_filter, exclude: group.policy_exclude, update_interval_secs: group.update_interval_secs,
+                            import_groups: false, import_rules: false, template: false, shared: true });
+                        continue;
+                    }
                     let group = parse_group(&format!("{name} = select, {params}")).with_context(ctx)?;
                     let path = group.policy_path.ok_or_else(|| anyhow!("{}: subscription needs policy-path", ctx()))?;
                     if path.is_empty() || !group.options.is_empty() || !group.sources.is_empty() {
                         bail!("{}: subscription only accepts source parameters", ctx());
                     }
                     cfg.providers.push(SubscriptionDef { name: name.into(), path, user_agent: group.user_agent,
-                        filter: group.policy_filter, exclude: group.policy_exclude, update_interval_secs: group.update_interval_secs, import_groups: group.import_groups, import_rules: group.import_rules, template: group.template });
+                        filter: group.policy_filter, exclude: group.policy_exclude, update_interval_secs: group.update_interval_secs, import_groups: group.import_groups, import_rules: group.import_rules, template: group.template, shared: false });
                     if group.import_rules && !group.import_groups { bail!("{}: import-rules needs import-groups=true", ctx()); }
                     if group.template && !group.import_rules { bail!("{}: template needs import-groups=true and import-rules=true", ctx()); }
                 }

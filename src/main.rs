@@ -204,6 +204,7 @@ async fn run() -> Result<()> {
         ["nodes", path] => {
             let mut cfg = read_config(path)?;
             let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
+            subscription::resolve_library(&mut cfg, base)?;
             sluice::resource_cache::with_profile(path,
                 sluice::resource_cache::transaction(subscription::expand(&mut cfg, base, true))).await?;
             outln!("{}", serde_json::to_string(&cfg.subscription_nodes)?);
@@ -249,6 +250,7 @@ async fn run() -> Result<()> {
                 let mut cfg = config::Config::parse(&std::fs::read_to_string(path)?)?;
                 let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
                 reload::load_node_regions(&mut cfg, path);
+                subscription::resolve_library(&mut cfg, base)?;
                 subscription::with_refresh(rest == ["--refresh"], subscription::expand(&mut cfg, base, false)).await?;
                 let router = router::Router::new(&cfg)?;
                 Ok((cfg, router))
@@ -256,7 +258,7 @@ async fn run() -> Result<()> {
             reload::restore_selections(&router, path);
             router.refresh_network_environment().await;
             let groups: Vec<_> = router.groups().into_iter().map(|g| serde_json::json!({
-                "group":g.name, "type":g.kind, "selected":g.selected,"url":g.url,"interval":g.interval,"tolerance":g.tolerance,"parameters":g.parameters,
+                "group":g.name, "type":g.kind, "selected":g.selected,"url":g.url,"interval":g.interval,"tolerance":g.tolerance,"parameters":g.parameters,"note":g.note,
                 "options":g.options.into_iter().map(|o| serde_json::json!({"name":o.name,"latency_ms":null})).collect::<Vec<_>>()
             })).collect();
             let warnings: Vec<_> = cfg.subscriptions.iter().filter_map(|s| s.last_error.as_ref()
