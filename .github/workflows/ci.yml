@@ -121,15 +121,16 @@ jobs:
       - run: chmod +x target/release/sluice
       - run: brew install shadowsocks-rust xray hysteria simple-obfs v2ray
       - run: brew install sing-box
-      - name: Install reference AnyTLS and mihomo servers
+      - name: Install reference AnyTLS, Hysteria v1 and mihomo servers
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           bash scripts/ci/install-anytls.sh "$RUNNER_TEMP/anytls-bin"
           echo "$RUNNER_TEMP/anytls-bin" >> "$GITHUB_PATH"
+          bash scripts/ci/install-hysteria1.sh "$RUNNER_TEMP/anytls-bin"
           brew install mihomo
       - name: Validate interop shell scripts
-        run: bash -n scripts/ci/interop.sh scripts/ci/install-anytls.sh
+        run: bash -n scripts/ci/interop.sh scripts/ci/install-anytls.sh scripts/ci/install-hysteria1.sh
       - uses: actions/setup-go@v5
         with:
           go-version: stable

@@ -1,6 +1,7 @@
-//! Hysteria2 "Salamander" obfuscation: every UDP packet becomes
-//! `salt(8) | payload XOR BLAKE2b-256(password | salt)` (key repeated every 32 bytes).
-//! Implemented as a socket wrapper under quinn, so QUIC itself is unaware of it.
+//! Hysteria packet obfuscation, as a socket wrapper under quinn so QUIC itself is unaware
+//! of it. Hysteria2 "Salamander": `salt(8) | payload XOR BLAKE2b-256(password | salt)`.
+//! Hysteria v1 "xplus": `salt(16) | payload XOR SHA-256(password | salt)`. Both repeat
+//! the 32-byte key over the payload.
 
 use std::fmt;
 use std::io::{self, IoSliceMut};
@@ -15,13 +16,30 @@ use rand::RngCore;
 
 type Blake2b256 = Blake2b<blake2::digest::consts::U32>;
 
-const SALT: usize = 8;
+/// Which obfuscation a wrapped socket applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scheme { Salamander, XPlus }
 
-fn keystream(password: &[u8], salt: &[u8]) -> [u8; 32] {
-    let mut h = Blake2b256::new();
-    h.update(password);
-    h.update(salt);
-    h.finalize().into()
+impl Scheme {
+    fn salt(self) -> usize { match self { Scheme::Salamander => 8, Scheme::XPlus => 16 } }
+
+    fn keystream(self, password: &[u8], salt: &[u8]) -> [u8; 32] {
+        match self {
+            Scheme::Salamander => {
+                let mut h = Blake2b256::new();
+                h.update(password);
+                h.update(salt);
+                h.finalize().into()
+            }
+            Scheme::XPlus => {
+                use sha2::Digest as _;
+                let mut h = sha2::Sha256::new();
+                h.update(password);
+                h.update(salt);
+                h.finalize().into()
+            }
+        }
+    }
 }
 
 fn xor(data: &mut [u8], key: &[u8; 32]) {
@@ -30,40 +48,51 @@ fn xor(data: &mut [u8], key: &[u8; 32]) {
     }
 }
 
-pub fn obfuscate(password: &[u8], payload: &[u8]) -> Vec<u8> {
-    let mut out = vec![0u8; SALT + payload.len()];
-    rand::thread_rng().fill_bytes(&mut out[..SALT]);
-    out[SALT..].copy_from_slice(payload);
-    let key = keystream(password, &out[..SALT]);
-    xor(&mut out[SALT..], &key);
+pub fn obfuscate(password: &[u8], payload: &[u8]) -> Vec<u8> { obfuscate_with(Scheme::Salamander, password, payload) }
+
+pub fn obfuscate_with(scheme: Scheme, password: &[u8], payload: &[u8]) -> Vec<u8> {
+    let salt = scheme.salt();
+    let mut out = vec![0u8; salt + payload.len()];
+    rand::thread_rng().fill_bytes(&mut out[..salt]);
+    out[salt..].copy_from_slice(payload);
+    let key = scheme.keystream(password, &out[..salt]);
+    xor(&mut out[salt..], &key);
     out
 }
 
 /// Reverses [`obfuscate`] in place; returns the payload length (0 if too short).
-pub fn deobfuscate_in_place(password: &[u8], packet: &mut [u8]) -> usize {
-    if packet.len() <= SALT {
+pub fn deobfuscate_in_place(password: &[u8], packet: &mut [u8]) -> usize { deobfuscate_with(Scheme::Salamander, password, packet) }
+
+pub fn deobfuscate_with(scheme: Scheme, password: &[u8], packet: &mut [u8]) -> usize {
+    let salt = scheme.salt();
+    if packet.len() <= salt {
         return 0;
     }
-    let key = keystream(password, &packet[..SALT]);
-    xor(&mut packet[SALT..], &key);
-    packet.copy_within(SALT.., 0);
-    packet.len() - SALT
+    let key = scheme.keystream(password, &packet[..salt]);
+    xor(&mut packet[salt..], &key);
+    packet.copy_within(salt.., 0);
+    packet.len() - salt
 }
 
 pub struct Salamander {
     inner: Arc<dyn AsyncUdpSocket>,
     password: Vec<u8>,
+    scheme: Scheme,
 }
 
 impl Salamander {
     pub fn new(inner: Arc<dyn AsyncUdpSocket>, password: &str) -> Self {
-        Salamander { inner, password: password.as_bytes().to_vec() }
+        Self::with_scheme(inner, password, Scheme::Salamander)
+    }
+
+    pub fn with_scheme(inner: Arc<dyn AsyncUdpSocket>, password: &str, scheme: Scheme) -> Self {
+        Salamander { inner, password: password.as_bytes().to_vec(), scheme }
     }
 }
 
 impl fmt::Debug for Salamander {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Salamander")
+        write!(f, "{:?}", self.scheme)
     }
 }
 
@@ -74,7 +103,7 @@ impl AsyncUdpSocket for Salamander {
 
     fn try_send(&self, transmit: &Transmit) -> io::Result<()> {
         // max_transmit_segments() is 1, so each transmit is exactly one datagram.
-        let contents = obfuscate(&self.password, transmit.contents);
+        let contents = obfuscate_with(self.scheme, &self.password, transmit.contents);
         self.inner.try_send(&Transmit {
             destination: transmit.destination,
             ecn: transmit.ecn,
@@ -90,7 +119,7 @@ impl AsyncUdpSocket for Salamander {
             other => return other,
         };
         for (buf, m) in bufs.iter_mut().zip(meta.iter_mut()).take(n) {
-            let len = deobfuscate_in_place(&self.password, &mut buf[..m.len]);
+            let len = deobfuscate_with(self.scheme, &self.password, &mut buf[..m.len]);
             m.len = len;
             m.stride = len;
         }
@@ -130,5 +159,19 @@ mod tests {
         let n = deobfuscate_in_place(b"wrong", &mut other);
         assert_ne!(&other[..n], &payload[..]);
         assert_eq!(deobfuscate_in_place(b"x", &mut [1, 2, 3]), 0);
+    }
+
+    /// Matches apernet/hysteria v1 `XPlusObfuscator`: 16-byte salt, SHA-256(key | salt).
+    #[test]
+    fn xplus_matches_the_v1_layout() {
+        use sha2::Digest as _;
+        let payload = b"hello hysteria v1, longer than one 32-byte key block".to_vec();
+        let mut wire = obfuscate_with(Scheme::XPlus, b"pw", &payload);
+        assert_eq!(wire.len(), payload.len() + 16);
+        let key: [u8; 32] = sha2::Sha256::digest([b"pw".as_slice(), &wire[..16]].concat()).into();
+        let manual: Vec<u8> = wire[16..].iter().enumerate().map(|(i, c)| c ^ key[i % 32]).collect();
+        assert_eq!(manual, payload);
+        let n = deobfuscate_with(Scheme::XPlus, b"pw", &mut wire);
+        assert_eq!(&wire[..n], &payload[..]);
     }
 }

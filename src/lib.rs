@@ -9,6 +9,7 @@ pub mod config;
 pub mod conns;
 pub mod diag;
 pub mod dns;
+pub mod hysteria;
 pub mod hysteria2;
 pub mod inbound;
 pub mod ip_info;

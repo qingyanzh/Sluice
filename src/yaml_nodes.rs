@@ -1,5 +1,6 @@
 //! YAML subscriptions: the `proxies:` list, mapped onto Sluice's proxy types.
 
+use base64::Engine as _;
 use anyhow::{anyhow, bail, Result};
 use serde_yaml::Value;
 
@@ -70,6 +71,7 @@ fn is_default_option(kind: &str, key: &str, value: &Value) -> bool {
         "global-padding" | "authenticated-length" if kind == "vmess" => explicitly_disabled(value),
         "packet-encoding" if matches!(kind, "vmess" | "vless") => value.as_str() == Some("xudp"),
         "encryption" if kind == "vless" => matches!(value.as_str(), Some("" | "none")),
+        "protocol" if kind == "hysteria" => matches!(value.as_str(), Some("" | "udp")),
         _ => false,
     }
 }
@@ -82,6 +84,7 @@ fn is_degradable_option(kind: &str, key: &str, value: &Value) -> bool {
         "tfo" | "mptcp" | "fast-open" => true,
         "ip-version" => matches!(value.as_str(), Some("ipv4-prefer" | "ipv6-prefer")),
         "up" | "down" => kind == "hysteria2",
+        "recv-window-conn" | "recv-window" | "disable_mtu_discovery" | "disable-mtu-discovery" => kind == "hysteria",
         "reduce-rtt" | "max-udp-relay-packet-size" | "max-open-streams" => kind == "tuic",
         _ => false,
     }
@@ -102,6 +105,7 @@ fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
         "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
         "anytls" => &["password", "tls", "sni", "servername", "skip-cert-verify", "tfo", "alpn", "client-fingerprint", "padding-scheme"],
         "hysteria2" => &["password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval"],
+        "hysteria" => &["auth-str", "auth_str", "auth", "obfs", "alpn", "up", "down", "sni", "servername", "skip-cert-verify", "ports", "hop-interval"],
         "tuic" => &["uuid", "password", "sni", "servername", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control", "alpn", "disable-sni", "heartbeat-interval", "request-timeout"],
         "wireguard" => &["private-key", "public-key", "pre-shared-key", "mtu", "keepalive", "persistent-keepalive", "ip", "ipv6", "reserved", "allowed-ips", "local-address"],
         "snell" => &["psk", "version", "reuse", "udp-port", "obfs-opts"],
@@ -463,6 +467,29 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
             };
             ProxyDef::Hysteria2 { server, port, password: need(v, "password")?, sni, skip_cert_verify: skip, obfs, ports, hop_interval }
         }
+        "hysteria" => {
+            let auth = match (s(v, "auth-str").or_else(|| s(v, "auth_str")), s(v, "auth")) {
+                (Some(text), _) => text,
+                (None, Some(encoded)) => {
+                    let bytes = base64::engine::general_purpose::STANDARD.decode(encoded.trim()).map_err(|_| anyhow!("hysteria auth is not base64"))?;
+                    String::from_utf8(bytes).map_err(|_| anyhow!("hysteria auth is not text"))?
+                }
+                (None, None) => String::new(),
+            };
+            let ports = s(v, "ports");
+            if let Some(p) = &ports { crate::udphop::parse_ports(p)?; }
+            let alpn = match v.get("alpn") {
+                Some(Value::Sequence(list)) => list.first().and_then(Value::as_str).map(str::to_string),
+                _ => s(v, "alpn"),
+            };
+            ProxyDef::Hysteria {
+                server, port, auth, sni, skip_cert_verify: skip, obfs: s(v, "obfs"), alpn,
+                up_mbps: crate::hysteria::parse_rate_mbps(&need(v, "up")?)?,
+                down_mbps: crate::hysteria::parse_rate_mbps(&need(v, "down")?)?,
+                ports,
+                hop_interval: s(v, "hop-interval").map(|i| i.parse().map_err(|_| anyhow!("bad hop-interval {i:?}"))).transpose()?,
+            }
+        }
         other => bail!("{other} not supported"),
     };
     let kind = need(v, "type")?;
@@ -490,12 +517,12 @@ pub type Nodes = Vec<(String, ProxyDef)>;
 
 /// Parses the `proxies:` list; returns nodes and per-node skip reasons.
 #[cfg(test)]
-pub fn parse(text: &str) -> Result<(Nodes, Vec<String>)> {
+pub fn parse(text: &str) -> Result<(Nodes, Vec<crate::subscription::SkippedNode>)> {
     let (nodes, skipped, _) = parse_with_metadata(text, false)?;
     Ok((nodes, skipped))
 }
 
-pub fn parse_with_metadata(text: &str, local_source: bool) -> Result<(Nodes, Vec<String>, Vec<String>)> {
+pub fn parse_with_metadata(text: &str, local_source: bool) -> Result<(Nodes, Vec<crate::subscription::SkippedNode>, Vec<String>)> {
     let doc = load(text)?;
     // `proxies:` followed only by comments is an empty list.
     let list = match doc.get("proxies") {
@@ -513,7 +540,11 @@ pub fn parse_with_metadata(text: &str, local_source: bool) -> Result<(Nodes, Vec
         }
         match proxy(item) {
             Ok(n) => nodes.push(n),
-            Err(e) => skipped.push(format!("{e:#}")),
+            Err(e) => {
+                let (family, key) = issue_key(item);
+                let name = s(item, "name").unwrap_or_else(|| format!("node {}", nodes.len() + skipped.len() + 1));
+                skipped.push(crate::subscription::SkippedNode::new(name, crate::subscription::issue_key(family, &key), &e));
+            }
         }
     }
     Ok((nodes, skipped, notices))
@@ -664,7 +695,7 @@ mod tests {
         for reason in ["missing uuid", "transport", "missing obfs-password", "routing-mark"] {
             assert!(skipped.iter().any(|error| error.contains(reason)), "{reason}: {skipped:?}");
         }
-        assert!(!skipped.join("\n").contains("private-fixture"));
+        assert!(!skipped.iter().any(|n| n.contains("private-fixture")));
     }
 
     #[tokio::test]

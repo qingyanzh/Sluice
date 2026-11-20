@@ -68,8 +68,11 @@ struct SubscriptionStatus: Decodable, Identifiable, Hashable {
     var lastError: String? = nil
     var nodeCount: Int = 0
     var change: Change? = nil
+    /// Entries the core left out because it cannot use them (an unsupported protocol or option).
+    var skippedEntries: [SkippedNode]? = nil
 
     var id: String { group }
+    var skipped: [SkippedNode] { skippedEntries ?? [] }
     var used: UInt64? { upload.map { $0 + (download ?? 0) } ?? download }
     /// 0…1 of the plan used, when the provider reports a total.
     var usedFraction: Double? {
@@ -83,7 +86,48 @@ struct SubscriptionStatus: Decodable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey {
         case group, url, upload, download, total, expire, change
         case lastFetch = "last_fetch", lastError = "last_error", nodeCount = "node_count"
+        case skippedEntries = "skipped"
     }
+}
+
+/// One subscription entry Sluice cannot use. `key` names only the protocol or option
+/// (`node-type:hysteria`, `node-option:smux`, `node:invalid`); it is what gets reported.
+struct SkippedNode: Decodable, Hashable {
+    let name: String
+    let key: String
+    let reason: String
+
+    /// Why, in words, for the subscription card.
+    var explanation: String { Self.explain(key) }
+
+    static func explain(_ key: String) -> String {
+        let (family, value) = key.split(separator: ":", maxSplits: 1).map(String.init).splitPair
+        switch family {
+        case "node-type": return String(format: L("暂不支持 %@ 协议"), protocolName(value))
+        case "node-option": return String(format: L("暂不支持 %@"), optionName(value))
+        default: return L("节点参数无效")
+        }
+    }
+
+    private static func protocolName(_ value: String) -> String {
+        ["hysteria": "Hysteria v1", "mieru": "mieru", "juicity": "Juicity", "vless": "VLESS", "vmess": "VMess", "ss": "Shadowsocks",
+         "ssr": "ShadowsocksR", "tuic": "TUIC", "wireguard": "WireGuard", "naive": "NaïveProxy", "brook": "Brook"][value] ?? value
+    }
+
+    private static func optionName(_ value: String) -> String {
+        ["smux": L("smux 多路复用"), "plugin": L("该插件"), "flow": L("该 flow")][value] ?? String(format: L("参数 %@"), value)
+    }
+
+    /// Counts per report key across sources, the only thing that is reported.
+    static func reportCounts(_ statuses: [SubscriptionStatus]) -> [String: Int] {
+        var counts: [String: Int] = [:]
+        for status in statuses { for node in status.skipped { counts[node.key, default: 0] += 1 } }
+        return counts
+    }
+}
+
+private extension Array where Element == String {
+    var splitPair: (String, String) { (first ?? "", count > 1 ? self[1] : "") }
 }
 
 func subscriptionNodeLabel(_ reference: String) -> String {
@@ -161,8 +205,19 @@ struct PolicyGroup: Decodable, Identifiable, Hashable {
     var tolerance: UInt64? = nil
     /// Ordered strategy-specific parameters; optional for older cores.
     var parameters: [String]? = nil
+    /// Why the core changed the group while loading (`regions-unavailable`); newer cores only.
+    var note: String? = nil
 
     var id: String { group }
+    /// The note in words, for the policy page.
+    var noteText: String? {
+        switch note {
+        case "regions-unavailable"?:
+            let names = options.map { subscriptionShortLabel($0.name) }.joined(separator: L("、"))
+            return String(format: L("订阅里没有本组可选地区的节点，现在只能经 %@。AI 等服务通常不对中国大陆和香港提供服务，可能无法使用；可以添加有其他地区节点的订阅，或在“节点”页确认出口地区。"), names)
+        default: return nil
+        }
+    }
     var isSelectable: Bool { type == "select" }
     var selectionDescription: String {
         let name = subscriptionShortLabel(selected)

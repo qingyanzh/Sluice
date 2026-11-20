@@ -1,10 +1,10 @@
 #!/bin/bash
 # Interop test against real servers on a proxy-free machine: Shadowsocks (ssserver), VMess /
-# VLESS / Trojan incl. WebSocket, gRPC, XHTTP (Xray) and Hysteria2 (official server). For each node it checks
+# VLESS / Trojan incl. WebSocket, gRPC, XHTTP (Xray), Hysteria2 and Hysteria v1 (official servers). For each node it checks
 # HTTPS, a 10 MB download, UDP DNS (public targets) and full-cone UDP (two local ports on one
 # association) through Sluice's SOCKS5 inbound, then the control API (scripts/ci/api_check.py).
 # Shadowsocks plugins (obfs-server, v2ray-plugin), ShadowTLS v3 (sing-box), ShadowsocksR (original Python server) and legacy VMess (v2fly's v2ray, alterId > 0) too.
-# Needs: ssserver, obfs-server, v2ray-plugin, v2ray, xray, hysteria on PATH and a built ./target/release/sluice.
+# Needs: ssserver, obfs-server, v2ray-plugin, v2ray, xray, hysteria, hysteria1 (v1, install-hysteria1.sh) on PATH and a built ./target/release/sluice.
 set -u
 cd "$(dirname "$0")/../.."
 source scripts/ci/api_auth.sh
@@ -105,6 +105,28 @@ P = select, DIRECT, SS-AES256, SS-CHACHA, VMess, VLESS, Trojan-TLS, VMess-WS-TLS
 [Rule]
 FINAL,P
 EOF
+
+# Hysteria v1: plain and xplus-obfuscated, with the same certificate.
+cat > "$work/hy1.json" <<EOF
+{"listen":"127.0.0.1:19470","cert":"$work/cert.pem","key":"$work/key.pem","auth":{"mode":"password","config":{"password":"hy1-auth"}},"up_mbps":500,"down_mbps":500}
+EOF
+cat > "$work/hy1-obfs.json" <<EOF
+{"listen":"127.0.0.1:19471","cert":"$work/cert.pem","key":"$work/key.pem","obfs":"hy1-mask","auth":{"mode":"password","config":{"password":"hy1-auth"}},"up_mbps":500,"down_mbps":500}
+EOF
+python3 - "$work/sluice.conf" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+nodes = ("Hysteria1 = hysteria, 127.0.0.1, 19470, auth=hy1-auth, up=100, down=200, sni=test.local, skip-cert-verify=true\n"
+         "Hy1-Obfs = hysteria, 127.0.0.1, 19471, auth=hy1-auth, up=100, down=200, sni=test.local, skip-cert-verify=true, obfs=hy1-mask\n")
+text = path.read_text().replace("[Proxy Group]\n", nodes + "[Proxy Group]\n", 1)
+lines = text.splitlines()
+for i, line in enumerate(lines):
+    if line.startswith("P = select,"):
+        lines[i] = line + ", Hysteria1, Hy1-Obfs"
+path.write_text("\n".join(lines) + "\n")
+PY
 
 # AnyTLS uses the same certificate and checks as the other interop servers. Extend
 # the generated config here so the existing node list stays independent.
@@ -321,6 +343,8 @@ V2RAY_VMESS_AEAD_FORCED=false v2ray run -c "$work/v2ray.json" > "$work/v2ray.log
 xray run -c "$work/xray.json" > "$work/xray.log" 2>&1 &
 hysteria server -c "$work/hy.yaml" > "$work/hy.log" 2>&1 &
 hysteria server -c "$work/hy-obfs.yaml" > "$work/hy-obfs.log" 2>&1 &
+hysteria1 server -c "$work/hy1.json" > "$work/hy1.log" 2>&1 &
+hysteria1 server -c "$work/hy1-obfs.json" > "$work/hy1-obfs.log" 2>&1 &
 # Port hopping, as a real server deploys it: pf redirects the whole range to one listener.
 echo "rdr pass on lo0 inet proto udp from any to 127.0.0.1 port 19450:19459 -> 127.0.0.1 port 19444" | sudo pfctl -Ef - 2>&1 | grep -v ALTQ || true
 cat > "$work/xray-client.json" <<EOF
@@ -352,7 +376,7 @@ echo "REALITY control: xray $xray_ok/20, sluice $sluice_ok/20 $([ $control_fail 
 
 fails=$control_fail
 printf '%-20s %-6s %-12s %s / %s\n' NODE HTTPS DOWNLOAD UDP CONE
-for node in DIRECT SS-AES256 SS-CHACHA VMess VLESS Trojan-TLS VMess-WS-TLS VLESS-WS VLESS-gRPC-TLS VMess-gRPC VLESS-REALITY VLESS-REALITY-Vision VLESS-TLS-Vision VLESS-XHTTP-TLS VLESS-XHTTP-StreamUp VLESS-XHTTP-REALITY Hysteria2 Hy2-Obfs Hy2-Hopping SS-Obfs-HTTP SS-Obfs-TLS SS-V2rayPlugin VMess-Legacy VLESS-HTTPUpgrade; do
+for node in DIRECT SS-AES256 SS-CHACHA VMess VLESS Trojan-TLS VMess-WS-TLS VLESS-WS VLESS-gRPC-TLS VMess-gRPC VLESS-REALITY VLESS-REALITY-Vision VLESS-TLS-Vision VLESS-XHTTP-TLS VLESS-XHTTP-StreamUp VLESS-XHTTP-REALITY Hysteria2 Hy2-Obfs Hy2-Hopping Hysteria1 Hy1-Obfs SS-Obfs-HTTP SS-Obfs-TLS SS-V2rayPlugin VMess-Legacy VLESS-HTTPUpgrade; do
     log_start=$(wc -l < "$work/sluice.log")
     api_curl 16170 -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=$node" > /dev/null
     https=$(curl -s -m 15 -o /dev/null -w '%{http_code}' --socks5-hostname 127.0.0.1:16153 https://example.com/)

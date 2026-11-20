@@ -515,12 +515,14 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
                         })
                         .collect();
                     format!(
-                        "{{\"group\":{},\"type\":\"{}\",\"selected\":{},\"url\":{},\"interval\":{},\"tolerance\":{},\"parameters\":{},\"options\":[{}]}}",
+                        "{{\"group\":{},\"type\":\"{}\",\"selected\":{},\"url\":{},\"interval\":{},\"tolerance\":{},\"parameters\":{},{}\"options\":[{}]}}",
                         json_str(&g.name),
                         g.kind,
                         json_str(&g.selected),
                         json_str(&g.url), g.interval, g.tolerance.map_or("null".into(), |v| v.to_string()),
-                        serde_json::to_string(&g.parameters).unwrap(), opts.join(",")
+                        serde_json::to_string(&g.parameters).unwrap(),
+                        g.note.map_or(String::new(), |note| format!("\"note\":{},", json_str(note))),
+                        opts.join(",")
                     )
                 })
                 .collect();
@@ -932,6 +934,7 @@ mod tests {
     async fn subscriptions_endpoint_exposes_metadata_additively() {
         let cfg = crate::config::Config {
             subscriptions: vec![crate::subscription::SubscriptionInfo {
+                skipped: Vec::new(),
                 group: "Airport".into(), url: "http://127.0.0.1/sub".into(),
                 metadata: crate::ruleset::FetchMetadata { upload: Some(10), download: Some(20), total: Some(100), expire: Some(1800000000), update_interval_hours: Some(6), last_fetch: Some(1700000000) },
                 last_error: Some("HTTP 403: 禁止访问".into()), node_count: 2, notices: vec![], nodes: vec![], groups: vec![], rules: None, change: None,

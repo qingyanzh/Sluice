@@ -1562,6 +1562,45 @@ rule-providers:
     }
 
     #[tokio::test]
+    async fn smart_profiles_list_the_subscription_entries_they_cannot_use() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-smart-skip-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        let yaml = dir.join("机场.yaml");
+        std::fs::write(&yaml, concat!(
+            "proxies:\n",
+            "  - {name: 🇭🇰 香港 01, type: trojan, server: a.example, port: 443, password: x}\n",
+            "  - {name: 🇭🇰 香港 Juicity, type: juicity, server: b.example, port: 443, uuid: secret-auth, password: x}\n",
+            "  - {name: 🇯🇵 日本 smux, type: ss, server: c.example, port: 443, cipher: aes-128-gcm, password: secret-pw, smux: {enabled: true}}\n",
+            "  - {name: 🇺🇸 美国 mieru, type: mieru, server: d.example, port: 2999, transport: TCP, username: u, password: secret-pw}\n",
+            "  - {name: 🇸🇬 新加坡 坏, type: vless, server: e.example, port: 443, uuid: not-a-uuid}\n",
+            "  - {name: 🇯🇵 排除, type: juicity, server: f.example, port: 443, uuid: x, password: x}\n",
+        )).unwrap();
+        let links = dir.join("links.txt");
+        std::fs::write(&links, "trojan://x@g.example:443#%E6%97%A5%E6%9C%AC%2002\njuicity://h.example:443?uuid=secret#%E9%A6%99%E6%B8%AF%20Ju\nss://bad#坏链接\n").unwrap();
+        let subs = vec![("机场".to_string(), url::Url::from_file_path(&yaml).unwrap().to_string()),
+                        ("链接".to_string(), url::Url::from_file_path(&links).unwrap().to_string())];
+        let text = smart_profile(BASE, "smart-cn", &subs).unwrap()
+            .replace(&format!("机场 = policy-path=\"{}\"", subs[0].1), &format!("机场 = policy-path=\"{}\", policy-regex-exclude=\"排除\"", subs[0].1));
+        let mut cfg = Config::parse(&text).unwrap();
+        crate::subscription::expand(&mut cfg, &dir, true).await.unwrap();
+        let info = |name: &str| cfg.subscriptions.iter().find(|s| s.group == name).unwrap().clone();
+        let airport = info("机场");
+        assert_eq!(airport.node_count, 1);
+        let entries: Vec<_> = airport.skipped.iter().map(|n| (n.name.as_str(), n.key.as_str())).collect();
+        assert_eq!(entries, [("🇭🇰 香港 Juicity", "node-type:juicity"), ("🇯🇵 日本 smux", "node-option:smux"),
+                             ("🇺🇸 美国 mieru", "node-type:mieru"), ("🇸🇬 新加坡 坏", "node:invalid")],
+                   "a filtered-out entry is not listed");
+        let links = info("链接");
+        assert_eq!(links.node_count, 1);
+        let entries: Vec<_> = links.skipped.iter().map(|n| (n.name.as_str(), n.key.as_str())).collect();
+        assert_eq!(entries, [("香港 Ju", "node-type:juicity"), ("坏链接", "node:invalid")]);
+        // The API shows names and reasons locally; report keys never carry values.
+        let json = serde_json::to_string(&airport).unwrap();
+        assert!(json.contains("\"skipped\":[{\"name\":\"🇭🇰 香港 Juicity\""), "{json}");
+        assert!(cfg.subscriptions.iter().flat_map(|s| &s.skipped).all(|n| !n.key.contains("secret") && !n.key.contains("example")));
+    }
+
+    #[tokio::test]
     async fn smart_profiles_hold_up_with_one_node_unknown_names_and_many_nodes() {
         let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-smart-edge-{}", rand::random::<u64>())));
         std::fs::create_dir_all(&*dir).unwrap();
@@ -1569,6 +1608,16 @@ rule-providers:
         assert_eq!(group_names(&cfg).iter().filter(|g| ["香港", "日本", "美国"].contains(&g.as_str())).count(), 0);
         assert_eq!(members(&cfg, "其他地区"), ["节点 1"]);
         assert_eq!(members(&cfg, "AI"), ["其他地区", "默认出口"]);
+        let note = |cfg: &Config, name: &str| cfg.groups.iter().find(|g| g.name == group_reference(SMART_TEMPLATE_NAME, name)).unwrap().note;
+        assert_eq!(note(&cfg, "AI"), None, "an unknown region still leaves AI a region to pick");
+        // Every node in Hong Kong: AI keeps only the default egress and says so; the
+        // groups that still reach a region (Telegram via 香港) carry no note.
+        let (cfg, router) = smart(&dir, "smart-cn", &[("香港机场", &["🇭🇰 香港 01", "HK 02", "香港 03 x2"])]).await;
+        assert_eq!(members(&cfg, "AI"), ["默认出口"]);
+        assert_eq!(note(&cfg, "AI"), Some("regions-unavailable"));
+        assert!(cfg.groups.iter().filter(|g| !g.name.ends_with("/AI")).all(|g| g.note.is_none()));
+        let ai = router.groups().into_iter().find(|g| g.name == group_reference(SMART_TEMPLATE_NAME, "AI")).unwrap();
+        assert_eq!(ai.note, Some("regions-unavailable"));
         let many: Vec<String> = (0..1000).map(|i| format!("{} {i:03}", ["香港", "日本", "美国", "Node"][i % 4])).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         let (cfg, router) = smart(&dir, "smart-global", &[("大机场", &many)]).await;

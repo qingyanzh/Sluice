@@ -27,6 +27,9 @@ pub struct SubscriptionInfo {
     pub node_count: usize,
     /// Informational entries supplied as pseudo-nodes by the provider.
     pub notices: Vec<String>,
+    /// Entries left out because Sluice cannot use them, after the source's filters.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub skipped: Vec<SkippedNode>,
     /// Node names from this fetch, compared on the next update.
     #[serde(skip)]
     pub nodes: Vec<String>,
@@ -38,6 +41,67 @@ pub struct SubscriptionInfo {
     pub rules: Option<usize>,
     /// The latest update that added or removed nodes, groups or rules.
     pub change: Option<SubscriptionChange>,
+}
+
+/// A subscription entry Sluice cannot use. `key` is a report key that names only the
+/// protocol or option (`node-type:hysteria`, `node-option:smux`, `node:invalid`), never a
+/// value from the entry; `reason` is the parser's message, shown locally.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SkippedNode {
+    pub name: String,
+    pub key: String,
+    pub reason: String,
+}
+
+impl SkippedNode {
+    pub(crate) fn new(name: impl Into<String>, key: String, error: &anyhow::Error) -> Self {
+        SkippedNode { name: name.into(), key, reason: format!("{error:#}") }
+    }
+
+    /// An entry from a text line or link, whose key comes from the parser's message.
+    pub(crate) fn from_error(name: impl Into<String>, error: &anyhow::Error) -> Self {
+        let reason = format!("{error:#}");
+        SkippedNode { name: name.into(), key: key_from_error(&reason), reason }
+    }
+
+    pub fn contains(&self, text: &str) -> bool { self.reason.contains(text) }
+}
+
+/// Tests compare skipped entries by the parser's message.
+#[cfg(test)]
+impl PartialEq<&str> for SkippedNode {
+    fn eq(&self, other: &&str) -> bool { self.reason == *other }
+}
+
+impl std::fmt::Display for SkippedNode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.reason) }
+}
+
+/// The report key for a parser message: an unknown protocol, the first unsupported
+/// option, or `node:invalid` for anything else (a bad key, a missing field, ...).
+pub(crate) fn key_from_error(message: &str) -> String {
+    let first_word = |rest: &str| rest.trim_start_matches([' ', ':', '"']).split([',', ' ', '"', ')', ';', '=']).next().unwrap_or_default().to_ascii_lowercase();
+    if let Some(rest) = message.strip_prefix("unsupported proxy type") { return issue_key("node-type", &first_word(rest)); }
+    if let Some(rest) = message.strip_prefix("unsupported sing-box type") { return issue_key("node-type", &first_word(rest)); }
+    if let Some(rest) = message.strip_prefix("sing-box outbound type") { return issue_key("node-type", &first_word(rest)); }
+    if let Some((scheme, _)) = message.split_once(":// not supported") { return issue_key("node-type", &scheme.to_ascii_lowercase()); }
+    for marker in ["parameter(s)", "option(s)", "URL option"] {
+        if let Some((_, rest)) = message.split_once(marker) {
+            if message.starts_with("unsupported") { return issue_key("node-option", &first_word(rest)); }
+        }
+    }
+    "node:invalid".into()
+}
+
+/// The name a link carries: the `#fragment`, or a VMess link's `ps`.
+fn link_name(line: &str) -> Option<String> {
+    if let Some((_, fragment)) = line.rsplit_once('#') {
+        let name = percent_decode(fragment);
+        if !name.trim().is_empty() { return Some(name.trim().to_string()); }
+    }
+    let body = line.strip_prefix("vmess://")?;
+    let json: serde_json::Value = serde_json::from_str(&b64_str(body)?).ok()?;
+    json.get("ps").and_then(serde_json::Value::as_str).map(str::to_string)
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -619,22 +683,57 @@ fn parse_anytls(body: &str) -> Result<(Option<String>, ProxyDef)> {
     Ok((l.name, def))
 }
 
-fn parse_hy2(body: &str) -> Result<(Option<String>, ProxyDef)> {
-    // `host:20000-50000` / `host:443,8443` is a port-hopping spec; the first port stands in
-    // as the plain port so split_link can parse the rest.
+/// `host:20000-50000` / `host:443,8443` is a port-hopping spec; the first port stands in
+/// as the plain port so split_link can parse the rest.
+fn hop_link(body: &str) -> Result<(String, Option<String>)> {
     let end = body.find(['/', '?', '#']).unwrap_or(body.len());
-    let mut ports = None;
-    let rewritten;
-    let body = match body[..end].rsplit_once(':') {
+    match body[..end].rsplit_once(':') {
         Some((head, spec)) if spec.contains(['-', ',']) => {
             let first = crate::udphop::parse_ports(spec)?[0];
-            ports = Some(spec.to_string());
-            rewritten = format!("{head}:{first}{}", &body[end..]);
-            rewritten.as_str()
+            Ok((format!("{head}:{first}{}", &body[end..]), Some(spec.to_string())))
         }
-        _ => body,
+        _ => Ok((body.to_string(), None)),
+    }
+}
+
+/// `hysteria://host:port?auth=…&peer=sni&insecure=1&upmbps=10&downmbps=50&alpn=hysteria
+/// &obfs=xplus&obfsParam=…&protocol=udp#name` (Hysteria v1's URI scheme).
+fn parse_hysteria(body: &str) -> Result<(Option<String>, ProxyDef)> {
+    let (body, ports) = hop_link(body)?;
+    let l = split_link(&body)?;
+    let q = &l.query;
+    let get = |k: &str| q.get(k).cloned().filter(|v| !v.is_empty());
+    if let Some(protocol) = get("protocol").filter(|p| p != "udp") {
+        bail!("unsupported hysteria URL option protocol={protocol}");
+    }
+    let obfs = match get("obfs").as_deref() {
+        None | Some("none") => None,
+        Some("xplus") => Some(get("obfsparam").or_else(|| get("obfs-password")).ok_or_else(|| anyhow!("hysteria obfs=xplus without obfsParam"))?),
+        Some(other) => bail!("unsupported hysteria URL option obfs={other}"),
     };
-    let l = split_link(body)?;
+    let rate = |keys: [&str; 2]| -> Result<u64> {
+        let value = keys.iter().find_map(|k| get(k)).ok_or_else(|| anyhow!("hysteria link without {}", keys[0]))?;
+        crate::hysteria::parse_rate_mbps(&value)
+    };
+    let def = ProxyDef::Hysteria {
+        auth: get("auth").or(l.user).unwrap_or_default(),
+        sni: get("peer").or_else(|| get("sni")),
+        skip_cert_verify: truthy(q.get("insecure")),
+        obfs,
+        alpn: get("alpn").map(|a| a.split(',').next().unwrap_or_default().to_string()),
+        up_mbps: rate(["upmbps", "up"])?,
+        down_mbps: rate(["downmbps", "down"])?,
+        ports: ports.or_else(|| get("mport")),
+        hop_interval: None,
+        server: l.host,
+        port: l.port,
+    };
+    Ok((l.name, def))
+}
+
+fn parse_hy2(body: &str) -> Result<(Option<String>, ProxyDef)> {
+    let (body, ports) = hop_link(body)?;
+    let l = split_link(&body)?;
     let q = &l.query;
     let obfs = match q.get("obfs").map(String::as_str) {
         None | Some("") | Some("none") => None,
@@ -717,6 +816,7 @@ pub fn parse_link(line: &str) -> Result<(Option<String>, ProxyDef)> {
         "trojan" => parse_trojan(body),
         "anytls" => parse_anytls(body),
         "hysteria2" | "hy2" => parse_hy2(body),
+        "hysteria" => parse_hysteria(body),
         "wireguard" | "wg" => parse_wireguard(body),
         "ssh" => parse_ssh_link(body),
         "snell" => parse_snell_link(body),
@@ -854,12 +954,12 @@ fn node_is_metadata(name: &str, def: &ProxyDef, local_source: bool) -> bool {
 }
 
 /// Parses a subscription body; returns named nodes and a list of skip reasons.
-pub fn parse(text: &str) -> (Vec<(String, ProxyDef)>, Vec<String>) {
+pub fn parse(text: &str) -> (Vec<(String, ProxyDef)>, Vec<SkippedNode>) {
     let (nodes, skipped, _) = parse_with_metadata(text, "");
     (nodes, skipped)
 }
 
-pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, ProxyDef)>, Vec<String>, Vec<String>) {
+pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, ProxyDef)>, Vec<SkippedNode>, Vec<String>) {
     let local_source = match url::Url::parse(source) {
         Ok(url) => url.scheme() == "file" || url.host_str().is_some_and(is_loopback),
         Err(_) => !source.is_empty() && !source.contains("://"),
@@ -873,10 +973,10 @@ pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, Pro
         &decoded
     };
     if crate::yaml_nodes::looks_like(text) {
-        return crate::yaml_nodes::parse_with_metadata(text, local_source).unwrap_or_else(|e| (Vec::new(), vec![format!("{e:#}")], Vec::new()));
+        return crate::yaml_nodes::parse_with_metadata(text, local_source).unwrap_or_else(|e| (Vec::new(), vec![SkippedNode::new("", "node:invalid".into(), &e)], Vec::new()));
     }
     if crate::singbox_nodes::looks_like(text) {
-        return crate::singbox_nodes::parse_with_metadata(text, local_source).unwrap_or_else(|e| (Vec::new(), vec![format!("{e:#}")], Vec::new()));
+        return crate::singbox_nodes::parse_with_metadata(text, local_source).unwrap_or_else(|e| (Vec::new(), vec![SkippedNode::new("", "node:invalid".into(), &e)], Vec::new()));
     }
     let profile = text.starts_with("#!MANAGED-CONFIG") || text.lines().any(|l| l.trim().eq_ignore_ascii_case("[Proxy]"));
     let mut in_proxy = !profile;
@@ -891,7 +991,8 @@ pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, Pro
             let kind = value.split(',').next().unwrap_or_default().trim();
             if matches!(kind.to_ascii_lowercase().as_str(), "direct" | "reject" | "reject-tinygif" | "reject-drop") { continue; }
         }
-        let parsed = if !profile && line.contains("://") {
+        let link = !profile && line.contains("://");
+        let parsed = if link {
             parse_link(line).map(|(name, def)| (name.unwrap_or_else(|| format!("node {}", nodes.len() + 1)), def))
         } else {
             parse_proxy(line)
@@ -901,11 +1002,58 @@ pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, Pro
             Ok(n) => nodes.push(n),
             Err(e) => {
                 warn!("subscription entry skipped: {e:#}");
-                skipped.push(format!("{e:#}"));
+                let name = if link { link_name(line) } else { line.split_once('=').map(|(name, _)| name.trim().to_string()) };
+                skipped.push(SkippedNode::from_error(name.unwrap_or_else(|| format!("node {}", nodes.len() + skipped.len() + 1)), &e));
             }
         }
     }
     (nodes, skipped, notices)
+}
+
+/// The shared subscription library, next to the profiles: `[Subscription]` lines with
+/// a source's address, User-Agent and update interval, referenced from any profile as
+/// `Name = library`.
+pub const LIBRARY_FILE: &str = "subscriptions.library";
+/// Stands in for the address of a library reference the library does not have.
+const LIBRARY_MISSING: &str = "sluice-library-missing:";
+
+/// The library's subscriptions. A missing file is an empty library.
+pub fn read_library(dir: &Path) -> Result<Vec<crate::config::SubscriptionDef>> {
+    let path = dir.join(LIBRARY_FILE);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(anyhow!(e).context(format!("read {}", path.display()))),
+    };
+    let cfg = Config::parse(&text).map_err(|e| e.context(format!("subscription library {}", path.display())))?;
+    if let Some(bad) = cfg.providers.iter().find(|p| p.shared || p.import_groups || p.template) {
+        bail!("subscription library {}: {:?} must be a plain node source", path.display(), bad.name);
+    }
+    Ok(cfg.providers)
+}
+
+/// Fills in each `Name = library` reference from the library in `dir`: its address,
+/// User-Agent and update interval, and its filters unless the profile sets its own. A
+/// name the library lacks loads as a subscription with an error and no nodes.
+pub fn resolve_library(cfg: &mut Config, dir: &Path) -> Result<()> {
+    if !cfg.providers.iter().any(|p| p.shared) { return Ok(()); }
+    let library = read_library(dir)?;
+    for provider in cfg.providers.iter_mut().filter(|p| p.shared && p.path.is_empty()) {
+        match library.iter().find(|entry| entry.name == provider.name) {
+            Some(entry) => {
+                provider.path = entry.path.clone();
+                provider.user_agent = entry.user_agent.clone();
+                provider.update_interval_secs = entry.update_interval_secs;
+                if provider.filter.is_none() { provider.filter = entry.filter.clone(); }
+                if provider.exclude.is_none() { provider.exclude = entry.exclude.clone(); }
+            }
+            None => {
+                warn!("subscription {:?} is not in the subscription library", provider.name);
+                provider.path = format!("{LIBRARY_MISSING}{}", provider.name);
+            }
+        }
+    }
+    Ok(())
 }
 
 tokio::task_local! { static FORCE_REFRESH: bool; }
@@ -996,9 +1144,8 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
                     (String::new(), Default::default(), Some(format!("{e:#}")))
                 }
             };
-            let (mut nodes, skipped, notices) = parse_with_metadata(&text, &source);
+            let (mut nodes, mut skipped, notices) = parse_with_metadata(&text, &source);
             resolve_source_paths(&mut nodes, &source, base)?;
-            let mut skipped = skipped;
             let nodes = usable_nodes(&source, nodes, &mut skipped);
             note = summarize(&skipped);
             let mut names = Vec::new();
@@ -1009,17 +1156,19 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
                 cfg.proxies.push((unique.clone(), def.clone()));
                 names.push((name, unique, def));
             }
-            imported.insert(key.clone(), (names, metadata, last_error, notices, text));
+            imported.insert(key.clone(), (names, metadata, last_error, notices, text, skipped));
         }
         let filter = cfg.groups[gi].policy_filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
         let exclude = cfg.groups[gi].policy_exclude.as_deref().map(crate::util::NameFilter::new).transpose()?;
-        let (names, metadata, last_error, notices, text) = &imported[&key];
+        let (names, metadata, last_error, notices, text, skipped) = &imported[&key];
         let picked: Vec<_> = names.iter().filter(|(_, alias, _)| filter.as_ref().is_none_or(|re| re.is_match(alias))
             && !exclude.as_ref().is_some_and(|re| re.is_match(alias))).collect();
+        let skipped: Vec<_> = skipped.iter().filter(|n| filter.as_ref().is_none_or(|re| re.is_match(&n.name))
+            && !exclude.as_ref().is_some_and(|re| re.is_match(&n.name))).cloned().collect();
         let group_name = cfg.groups[gi].name.clone();
         info!("{}", expansion_summary(&group_name, picked.len(), &source, &note));
         cfg.subscriptions.push(SubscriptionInfo {
-            group: group_name.clone(), url: source, metadata: metadata.clone(), last_error: last_error.clone(), node_count: picked.len(), notices: notices.clone(),
+            group: group_name.clone(), url: source, metadata: metadata.clone(), last_error: last_error.clone(), node_count: picked.len(), notices: notices.clone(), skipped,
             nodes: picked.iter().map(|(name, _, _)| name.clone()).collect(), groups: Vec::new(), rules: None, change: None,
         });
         cfg.groups[gi].options.extend(picked.iter().map(|(_, alias, _)| alias.clone()));
@@ -1036,7 +1185,14 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         if cfg.groups[gi].import_groups { import_groups(cfg, &group_name, text)?; }
     }
     for provider in cfg.providers.clone() {
-        let result = fetch_validated(&provider.path, base, max_age(provider.update_interval_secs), provider.user_agent.as_deref(), |text| validate_download(text, &provider.path)).await;
+        if provider.shared && provider.path.is_empty() {
+            bail!("subscription {:?} refers to the subscription library, which was not read", provider.name);
+        }
+        let result = if provider.path.starts_with(LIBRARY_MISSING) {
+            Err(anyhow!("订阅库中没有「{}」", provider.name))
+        } else {
+            fetch_validated(&provider.path, base, max_age(provider.update_interval_secs), provider.user_agent.as_deref(), |text| validate_download(text, &provider.path)).await
+        };
         let (text, metadata, last_error) = match result {
             Ok(r) => (r.text, r.metadata, r.last_error),
             Err(e) if strict => return Err(e.context(format!("subscription {:?}", provider.name))),
@@ -1046,16 +1202,17 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
                 (String::new(), Default::default(), Some(error))
             }
         };
-        let (mut nodes, skipped, notices) = parse_with_metadata(&text, &provider.path);
+        let (mut nodes, mut skipped, notices) = parse_with_metadata(&text, &provider.path);
         resolve_source_paths(&mut nodes, &provider.path, base)?;
-        let mut skipped = skipped;
         let mut nodes = usable_nodes(&provider.name, nodes, &mut skipped);
         let filter = provider.filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
         let exclude = provider.exclude.as_deref().map(crate::util::NameFilter::new).transpose()?;
         nodes.retain(|(name, _)| filter.as_ref().is_none_or(|re| re.is_match(name)) && !exclude.as_ref().is_some_and(|re| re.is_match(name)));
         info!("{}", expansion_summary(&provider.name, nodes.len(), &provider.path, &summarize(&skipped)));
         cfg.subscriptions.push(SubscriptionInfo { group: provider.name.clone(), url: provider.path.clone(),
-            metadata, last_error, node_count: nodes.len(), notices, nodes: nodes.iter().map(|(n, _)| n.clone()).collect(),
+            metadata, last_error, node_count: nodes.len(), notices,
+            skipped: skipped.iter().filter(|n| filter.as_ref().is_none_or(|re| re.is_match(&n.name)) && !exclude.as_ref().is_some_and(|re| re.is_match(&n.name))).cloned().collect(),
+            nodes: nodes.iter().map(|(n, _)| n.clone()).collect(),
             groups: Vec::new(), rules: None, change: None });
         register_nodes(cfg, &provider.name, &nodes)?;
         if provider.import_groups {
@@ -1166,6 +1323,10 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
 fn prune_empty_template_groups(cfg: &mut Config) {
     let prefixes: Vec<String> = cfg.providers.iter().filter(|p| p.template).map(|p| group_reference(&p.name, "")).collect();
     if prefixes.is_empty() { return; }
+    let regions: HashSet<String> = cfg.groups.iter().filter(|g| g.node_region.is_some()).map(|g| g.name.clone()).collect();
+    let picks_regions: HashSet<String> = cfg.groups.iter()
+        .filter(|g| g.node_region.is_none() && prefixes.iter().any(|p| g.name.starts_with(p.as_str())) && g.options.iter().any(|o| regions.contains(o)))
+        .map(|g| g.name.clone()).collect();
     loop {
         let used: HashSet<&str> = cfg.rules.iter().map(|r| r.policy.as_str()).collect();
         let empty: HashSet<String> = cfg.groups.iter()
@@ -1178,6 +1339,10 @@ fn prune_empty_template_groups(cfg: &mut Config) {
             g.options.retain(|o| !empty.contains(o));
             if g.options.is_empty() { g.options.push("REJECT".into()); }
         }
+    }
+    for g in cfg.groups.iter_mut().filter(|g| picks_regions.contains(&g.name) && !g.options.iter().any(|o| regions.contains(o))) {
+        info!("template group {:?}: no region it picks from has nodes; only {:?} remain", g.name, g.options);
+        g.note = Some("regions-unavailable");
     }
 }
 
@@ -1231,12 +1396,12 @@ fn source_rules(cfg: &Config, provider: &crate::config::SubscriptionDef, text: &
 
 /// Nodes whose settings cannot be used (a malformed UUID or key, ...) are left out with
 /// a warning, so one broken entry does not stop the whole profile from loading.
-fn usable_nodes(source: &str, nodes: Vec<(String, ProxyDef)>, skipped: &mut Vec<String>) -> Vec<(String, ProxyDef)> {
+fn usable_nodes(source: &str, nodes: Vec<(String, ProxyDef)>, skipped: &mut Vec<SkippedNode>) -> Vec<(String, ProxyDef)> {
     nodes.into_iter().filter(|(name, def)| match crate::router::build_outbound(name, def) {
         Ok(_) => true,
         Err(e) => {
             warn!("subscription {source:?}: node {name:?} skipped: {e:#}");
-            skipped.push(format!("{e:#}"));
+            skipped.push(SkippedNode::from_error(name.clone(), &e));
             false
         }
     }).collect()
@@ -1265,12 +1430,12 @@ fn expansion_summary(group: &str, count: usize, source: &str, note: &str) -> Str
     crate::diag::redact(&format!("group {group}: {count} nodes from {source}{note}"))
 }
 
-pub(crate) fn summarize(skipped: &[String]) -> String {
+pub(crate) fn summarize(skipped: &[SkippedNode]) -> String {
     if skipped.is_empty() {
         return String::new();
     }
     let mut reasons: Vec<(&String, usize)> = Vec::new();
-    for r in skipped {
+    for r in skipped.iter().map(|n| &n.reason) {
         match reasons.iter_mut().find(|(s, _)| *s == r) {
             Some((_, n)) => *n += 1,
             None => reasons.push((r, 1)),
@@ -1283,6 +1448,37 @@ pub(crate) fn summarize(skipped: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn library_references_take_the_source_from_the_shared_file_and_filters_from_the_profile() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-library-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        std::fs::write(dir.join("nodes.yaml"), "proxies:\n  - {name: HK 01, type: trojan, server: a.example, port: 443, password: x}\n  - {name: JP 01, type: trojan, server: b.example, port: 443, password: x}\n").unwrap();
+        std::fs::write(dir.join(LIBRARY_FILE), "[Subscription]\n机场 = policy-path=nodes.yaml, user-agent=Library, update-interval=7200, policy-regex-exclude=JP\n").unwrap();
+        // Two profiles, one with its own filter.
+        for (line, nodes) in [("机场 = library", vec!["HK 01"]), ("机场 = library, policy-regex-exclude=HK", vec!["JP 01"])] {
+            let mut cfg = Config::parse(&format!("[Subscription]\n{line}\n[Proxy Group]\nP = select, use=机场\n[Rule]\nFINAL,P\n")).unwrap();
+            assert!(cfg.providers[0].shared && cfg.providers[0].path.is_empty());
+            resolve_library(&mut cfg, &dir).unwrap();
+            let p = &cfg.providers[0];
+            assert_eq!((p.path.as_str(), p.user_agent.as_deref(), p.update_interval_secs), ("nodes.yaml", Some("Library"), 7200));
+            expand(&mut cfg, &dir, true).await.unwrap();
+            assert_eq!(cfg.subscriptions[0].nodes, nodes, "{line}");
+        }
+        // A name the library lacks: an error on that source, the profile still loads.
+        let mut cfg = Config::parse("[Subscription]\n其他 = library\n[Proxy Group]\nP = select, use=其他, DIRECT\n[Rule]\nFINAL,P\n").unwrap();
+        resolve_library(&mut cfg, &dir).unwrap();
+        expand(&mut cfg, &dir, false).await.unwrap();
+        assert_eq!(cfg.subscriptions[0].last_error.as_deref(), Some("订阅库中没有「其他」"));
+        assert!(expand(&mut Config::parse("[Subscription]\n其他 = library\n").unwrap(), &dir, true).await.is_err(), "unresolved references never fetch");
+        // A reference keeps only filters; the library holds only plain sources.
+        for bad in ["A = library, policy-path=x", "A = library, user-agent=x", "A = library, update-interval=60", "A = library, import-groups=true"] {
+            assert!(Config::parse(&format!("[Subscription]\n{bad}\n")).is_err(), "{bad}");
+        }
+        std::fs::write(dir.join(LIBRARY_FILE), "[Subscription]\nB = library\n").unwrap();
+        assert!(read_library(&dir).is_err());
+        assert!(read_library(&dir.join("missing")).unwrap().is_empty());
+    }
     use base64::engine::general_purpose::STANDARD;
 
     const NOTICES: &[&str] = &[
@@ -1359,6 +1555,7 @@ mod tests {
     #[test]
     fn updates_record_added_and_removed_nodes_and_keep_the_last_change() {
         let info = |nodes: &[&str], error: Option<&str>| SubscriptionInfo {
+            skipped: Vec::new(),
             group: "A".into(), url: "u".into(), metadata: Default::default(), last_error: error.map(Into::into),
             node_count: nodes.len(), notices: vec![], nodes: nodes.iter().map(|n| n.to_string()).collect(), groups: vec![], rules: None, change: None,
         };

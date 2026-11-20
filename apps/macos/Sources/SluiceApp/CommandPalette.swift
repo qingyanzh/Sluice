@@ -16,6 +16,7 @@ struct PaletteCommand: Identifiable, Equatable {
         case desktopCard(DesktopCardKind, Bool)
         case newProfile
         case importProfile
+        case subscriptionLibrary
     }
     enum Section: Int { case action, page, mode, profile, node }
 
@@ -95,6 +96,8 @@ enum CommandPaletteModel {
                                       icon: "doc.badge.plus", keywords: "new profile smart custom 新建 智能 自定义 配置", action: .newProfile))
             out.append(PaletteCommand(id: "profile.import", section: .action, title: "导入完整配置", subtitle: "沿用 Clash、Surge 等配置的策略组和规则",
                                       icon: "square.and.arrow.down", keywords: "import profile clash surge 导入 完整 配置", action: .importProfile))
+            out.append(PaletteCommand(id: "subscriptions.library", section: .action, title: "订阅库", subtitle: "多份配置共用的订阅，改名、编辑或合并",
+                                      icon: "books.vertical", keywords: "subscription library shared 订阅库 共享 合并", action: .subscriptionLibrary))
         }
         // The subscriptions view lives on the nodes page but is still worth finding by name.
         for pane in Pane.ordered + [.subscriptions] {
@@ -304,6 +307,9 @@ struct CommandPalette: View {
         case .pane(let target): withAnimation(DS.spring) { pane = NodesPage.open(target) }
         case .newProfile: core.requestedProfileSheet = .create
         case .importProfile: core.requestedProfileSheet = .importFull
+        case .subscriptionLibrary:
+            withAnimation(DS.spring) { pane = NodesPage.open(.subscriptions) }
+            core.requestedSubscriptionLibrary = true
         case .mode(let mode): core.setMode(mode)
         case .select(let group, let option): core.select(group: group, option: option)
         case .systemProxy(let on): core.setSystemProxy(on)
