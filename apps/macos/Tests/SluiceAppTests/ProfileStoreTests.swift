@@ -42,6 +42,58 @@ final class ProfileStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: store.selectionsURL(for: "Default")), choices)
     }
 
+    func testNodeIdentitiesFollowTheProfileAndRenamesMoveBothFiles() throws {
+        let store = try makeStore()
+        let identities = Data(#"{"@Air/HK":"trojan|hk.example|443"}"#.utf8)
+        try identities.write(to: store.selectionNodesURL(for: "Default"))
+        try store.duplicate("Default", as: "Work")
+        XCTAssertEqual(try Data(contentsOf: store.selectionNodesURL(for: "Work")), identities)
+        try store.rename("Work", to: "Travel")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.selectionNodesURL(for: "Work").path))
+        XCTAssertEqual(try Data(contentsOf: store.selectionNodesURL(for: "Travel")), identities)
+        try store.delete("Travel")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.selectionNodesURL(for: "Travel").path))
+
+        // A detached profile's groups get local names; choices and identities move with them.
+        try Data(#"{"@Air/group/Main":"@Air/group/HK","Proxy":"@Air/HK"}"#.utf8).write(to: store.selectionsURL(for: "Default"))
+        let files = SelectionFiles(config: store.url(for: "Default"))
+        try files.rename { ["@Air/group/Main": "Main", "@Air/group/HK": "HK"][$0] ?? $0 }
+        let choices = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: files.selections))
+        XCTAssertEqual(choices, ["Main": "HK", "Proxy": "@Air/HK"])
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(contentsOf: files.nodes)), ["@Air/HK": "trojan|hk.example|443"])
+    }
+
+    func testProfileKindComesFromSubscriptionsThatLoadRules() {
+        XCTAssertEqual(ProfileKind.of("[Subscription]\nAir = policy-path=\"https://a.example/sub\"\n[Rule]\nFINAL,DIRECT\n"), .custom)
+        let managed = "[Subscription]\nAir = policy-path=\"https://a.example/clash.yaml\", import-groups=true, import-rules=true\nNodes = policy-path=\"https://b.example/sub\"\n[Rule]\nSUBSCRIPTION-RULES,Air\nFINAL,默认出口\n"
+        XCTAssertEqual(ProfileKind.of(managed), .managed(sources: ["Air"]))
+        XCTAssertEqual(ProfileKind.of(managed).label, "跟随来源")
+        XCTAssertEqual(ProfileKind.of("# import-rules=true in a comment\n[Rule]\nFINAL,DIRECT\n"), .custom)
+    }
+
+    func testSmartProfilesFollowTheirTemplateAndRulesCanBeSkipped() {
+        let smart = "[Subscription]\n机场 = policy-path=\"https://a.example/sub\"\nSluice 模板 = policy-path=\"sluice:template/smart-cn\", template=true, import-groups=true, import-rules=true\n[Rule]\nSUBSCRIPTION-RULES,Sluice 模板\nFINAL,默认出口\n"
+        XCTAssertEqual(ProfileKind.of(smart), .smart(template: "Sluice 模板"))
+        XCTAssertEqual(ProfileKind.of(smart).followed, ["Sluice 模板"])
+        XCTAssertEqual(ProfileKind.custom.followed, [])
+        let skipped = ManagedRules.setSkipped("ab12", source: "Sluice 模板", true, in: smart)!
+        XCTAssertTrue(skipped.contains("SUBSCRIPTION-RULES,Sluice 模板,skip=ab12\n"))
+        XCTAssertEqual(ManagedRules.skipped(source: "Sluice 模板", in: skipped), ["ab12"])
+        let two = ManagedRules.setSkipped("cd34", source: "Sluice 模板", true, in: skipped)!
+        XCTAssertEqual(ManagedRules.skipped(source: "Sluice 模板", in: two), ["ab12", "cd34"])
+        XCTAssertEqual(ManagedRules.skipped(source: "Sluice 模板", in: ManagedRules.setSkipped("ab12", source: "Sluice 模板", false, in: two)!), ["cd34"])
+        XCTAssertEqual(ManagedRules.clearSkipped(source: "Sluice 模板", in: two), smart)
+        XCTAssertNil(ManagedRules.setSkipped("ab12", source: "其他", true, in: smart))
+    }
+
+    func testTheSubscriptionsPageOpensOnTheNodesPage() {
+        XCTAssertEqual(NodesPage.open(.subscriptions), .nodes)
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: NodesPage.sourcesKey))
+        XCTAssertEqual(NodesPage.open(.nodes), .nodes)
+        XCTAssertFalse(UserDefaults.standard.bool(forKey: NodesPage.sourcesKey))
+        XCTAssertFalse(Pane.ordered.contains(.subscriptions))
+    }
+
     func testMigrationCopiesOriginalAndDoesNotRepeat() throws {
         let store = try makeStore()
         XCTAssertEqual(try store.names(), ["Default"])

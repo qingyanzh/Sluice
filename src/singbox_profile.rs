@@ -409,17 +409,21 @@ pub(super) fn convert(body: &str, source: &str, local: &str, source_name: &str) 
         &["log", "dns", "inbounds", "outbounds", "route", "endpoints"],
         "profile",
     )?;
-    let (nodes, skipped, _) = crate::subscription::parse_with_metadata(body, source);
-    ensure!(
-        skipped.is_empty(),
-        "unsupported sing-box nodes: {}",
-        skipped.join("; ")
-    );
-    let mut checked_nodes = nodes.clone();
-    crate::subscription::resolve_source_paths(&mut checked_nodes, source, std::path::Path::new("."))?;
-    let checked = Config { proxies: checked_nodes,
-        rules: vec![crate::rule::Rule::parse("FINAL,REJECT")?], ..Default::default() };
-    crate::router::Router::new(&checked)?;
+    let (parsed, skipped, _) = crate::subscription::parse_with_metadata(body, source);
+    // Unsupported nodes are left out one by one; groups and rules lose only them.
+    let mut issues: Vec<String> = skipped.iter().map(|_| "node:unsupported".to_string()).collect();
+    let mut nodes = Vec::new();
+    for (name, def) in parsed {
+        let mut candidate = vec![(name.clone(), def.clone())];
+        let builds = crate::subscription::resolve_source_paths(&mut candidate, source, std::path::Path::new(".")).is_ok()
+            && crate::router::build_outbound(&candidate[0].0, &candidate[0].1).is_ok();
+        if builds { nodes.push((name, def)); } else { issues.push("node:invalid".into()); }
+    }
+    let skipped_tags: HashSet<String> = optional_list(doc, "outbounds")?.iter().chain(optional_list(doc, "endpoints")?)
+        .filter(|o| !matches!(o.get("type").and_then(Value::as_str), Some("direct" | "block" | "selector" | "urltest" | "dns")))
+        .filter_map(|o| o.get("tag").and_then(Value::as_str))
+        .filter(|tag| !nodes.iter().any(|(name, _)| name == tag))
+        .map(String::from).collect();
     let mut policies: HashMap<String, String> = nodes
         .iter()
         .map(|(name, _)| (name.clone(), node_reference(source_name, name)))
@@ -469,14 +473,29 @@ pub(super) fn convert(body: &str, source: &str, local: &str, source_name: &str) 
             "duplicate sing-box policy tag {tag:?}"
         );
     }
+    // Groups whose members were all left out are left out too, until nothing changes.
+    let mut empty: HashSet<String> = HashSet::new();
+    loop {
+        let before = empty.len();
+        for (group, _, name) in &groups {
+            let alive = optional_list(group, "outbounds")?.iter().filter_map(|m| m.as_str()).any(|tag| {
+                policies.get(tag).is_some_and(|p| !empty.contains(p))
+            });
+            if !alive { empty.insert(name.clone()); }
+        }
+        if empty.len() == before { break; }
+    }
+    for name in &empty { issues.push("group:emptied".into()); policies.retain(|_, p| p != name); }
     let policy = |tag: &str| {
         policies
             .get(tag)
             .cloned()
             .ok_or_else(|| anyhow!("unknown sing-box policy {tag:?}"))
     };
+    let missing = |tag: &str| skipped_tags.contains(tag) || !policies.contains_key(tag);
     let mut group_lines = Vec::new();
     for (group, kind, name) in groups {
+        if empty.contains(&name) { continue; }
         let allowed: &[&str] = if kind == "selector" {
             &["type", "tag", "outbounds", "default"]
         } else {
@@ -491,16 +510,18 @@ pub(super) fn convert(body: &str, source: &str, local: &str, source_name: &str) 
             ]
         };
         fields(group, allowed, "policy group")?;
-        let mut members = optional_list(group, "outbounds")?
-            .iter()
-            .map(|member| policy(rule_value(member)?))
-            .collect::<Result<Vec<_>>>()?;
+        let mut members = Vec::new();
+        for member in optional_list(group, "outbounds")? {
+            let tag = rule_value(member)?;
+            if missing(tag) { issues.push("group:missing-member".into()); continue; }
+            members.push(policy(tag)?);
+        }
         ensure!(
             !members.is_empty(),
             "sing-box group {name:?} has no members"
         );
-        if let Some(default) = group.get("default") {
-            let default = policy(rule_value(default)?)?;
+        if let Some(default) = group.get("default").map(rule_value).transpose()?.filter(|tag| !missing(tag)) {
+            let default = policy(default)?;
             let index = members
                 .iter()
                 .position(|member| *member == default)
@@ -549,7 +570,7 @@ pub(super) fn convert(body: &str, source: &str, local: &str, source_name: &str) 
     )?;
     let (sets, refresh_interval) = rule_sets(route, source, policy)?;
     let final_policy = if let Some(tag) = route.get("final") {
-        policy(rule_value(tag)?)?
+        policy(rule_value(tag)?).context("sing-box route.final has no usable node")?
     } else if let Some(first) = outbounds
         .first()
         .and_then(|o| o.get("tag"))
@@ -580,6 +601,7 @@ pub(super) fn convert(body: &str, source: &str, local: &str, source_name: &str) 
             continue;
         }
         let outbound = match action {
+            "route" if missing(text(value, "outbound")?) => { issues.push("rule:missing-policy".into()); continue; }
             "route" => policy(text(value, "outbound")?)?,
             "reject" => "REJECT".into(),
             other => bail!("unsupported sing-box routing action {other:?}"),
@@ -699,6 +721,13 @@ pub(super) fn convert(body: &str, source: &str, local: &str, source_name: &str) 
     profile_import::append_section(&mut output, "Proxy Group", &group_lines);
     profile_import::append_section(&mut output, "Rule", &routes);
     profile_import::append_dns_rules(&mut output, &dns_rules)?;
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    for issue in issues { *counts.entry(issue).or_default() += 1; }
+    counts.insert("format:singbox".into(), 1);
+    counts.insert("count:nodes".into(), nodes.len());
+    counts.insert("count:groups".into(), group_lines.len());
+    counts.insert("count:rules".into(), routes.len());
+    output.push_str(&format!("\n# sluice-import-issues: {}\n", serde_json::to_string(&counts)?));
     Config::parse(&output)?;
     Ok(output)
 }
@@ -748,6 +777,27 @@ mod tests {
         assert_eq!(config.general.rule_set_update_interval, Some(7200));
         assert_eq!(config.dns_rules[0].matcher, "FINAL");
         assert_eq!(config.dns_rules[0].servers, ["1.1.1.1"]);
+    }
+
+    #[test]
+    fn unsupported_outbounds_are_left_out_without_failing_the_profile() {
+        let source = serde_json::json!({"outbounds": [
+            {"type": "anytls", "tag": "Good", "server": "good.example", "server_port": 443, "password": "fixture", "tls": {"enabled": true}},
+            {"type": "naive", "tag": "Naive", "server": "naive.example", "server_port": 443},
+            {"type": "selector", "tag": "Only", "outbounds": ["Naive"]},
+            {"type": "selector", "tag": "Main", "outbounds": ["Naive", "Only", "Good"], "default": "Naive"}],
+            "route": {"final": "Main", "rules": [{"domain_suffix": ["only.example"], "outbound": "Only"}]}});
+        let imported = convert(&source.to_string(), "https://example.test/profile", "", "Fixture").unwrap();
+        let config = Config::parse(&imported).unwrap();
+        assert_eq!(config.groups.len(), 1);
+        assert_eq!(config.groups[0].options, [node_reference("Fixture", "Good")]);
+        assert_eq!(config.rules.len(), 1);
+        for key in ["\"node:unsupported\":1", "\"group:emptied\":1", "\"rule:missing-policy\":1", "\"format:singbox\":1"] {
+            assert!(imported.contains(key), "{key}: {imported}");
+        }
+        let unusable = serde_json::json!({"outbounds": [{"type": "naive", "tag": "Naive", "server": "n.example", "server_port": 443}],
+            "route": {"final": "Naive"}});
+        assert!(convert(&unusable.to_string(), "https://example.test/profile", "", "Fixture").is_err());
     }
 
     #[test]

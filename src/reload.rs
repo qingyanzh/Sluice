@@ -163,12 +163,22 @@ fn selections(router: &Router) -> std::collections::BTreeMap<String, String> {
     router.groups().into_iter().filter(|g| g.kind == "select").map(|g| (g.name, g.selected)).collect()
 }
 
-pub fn restore_selections(router: &Router, path: &str) {
-    let path = selection_path(path);
+/// Beside the selections: the identity of each chosen node, so a renamed node is
+/// still chosen after an update (see [`Router::restore_selections_by_identity`]).
+fn identity_path(path: &str) -> std::path::PathBuf {
+    let mut name = std::path::PathBuf::from(path).into_os_string();
+    name.push(".selection-nodes.json");
+    name.into()
+}
+
+pub fn restore_selections(router: &Router, config: &str) {
+    let path = selection_path(config);
+    let identities: std::collections::BTreeMap<String, String> = std::fs::read(identity_path(config)).ok()
+        .and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
     match std::fs::read(&path) {
         Ok(data) => {
             match serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&data) {
-                Ok(saved) => router.restore_selections(&saved),
+                Ok(saved) => router.restore_selections_by_identity(&saved, &identities),
                 Err(e) => warn!("invalid selections {}: {e}", path.display()),
             }
         }
@@ -178,9 +188,20 @@ pub fn restore_selections(router: &Router, path: &str) {
 }
 
 fn save_selections(router: &Router, config: &str) -> Result<()> {
+    let selections = selections(router);
+    let identities: std::collections::BTreeMap<String, String> = selections.values()
+        .filter_map(|option| router.node_identity(option).map(|identity| (option.clone(), identity))).collect();
+    write_shared(config, &selection_path(config), &serde_json::to_vec(&selections)?)?;
+    // Only an aid for renamed nodes; selections work without it.
+    if let Err(e) = write_shared(config, &identity_path(config), &serde_json::to_vec(&identities)?) { warn!("{e:#}"); }
+    Ok(())
+}
+
+/// Writes a file beside the config atomically, owned by the config's user even from the root core.
+fn write_shared(config: &str, path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let path = selection_path(config);
+    let path = path.to_path_buf();
     let tmp = path.with_extension(format!("tmp-{}-{}", std::process::id(), rand::random::<u64>()));
     let result = (|| -> Result<()> {
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(&tmp)?;
@@ -192,7 +213,7 @@ fn save_selections(router: &Router, config: &str) -> Result<()> {
                 return Err(std::io::Error::last_os_error().into());
             }
         }
-        file.write_all(&serde_json::to_vec(&selections(router))?)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         std::fs::rename(&tmp, &path)?;
         Ok(())
@@ -1188,6 +1209,26 @@ mod tests {
         let cycle = [("A".into(), "B".into()), ("B".into(), "A".into())].into_iter().collect();
         router.restore_selections(&cycle);
         assert_eq!(selections(&router), saved);
+    }
+
+    #[test]
+    fn a_renamed_node_stays_chosen_by_its_server() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-identity-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        let config = dir.join("p.conf");
+        let config = config.to_str().unwrap();
+        let profile = |hk: &str| Config::parse(&format!("[Proxy]\n{hk} = trojan, hk.example, 443, password=x\nJP 01 = trojan, jp.example, 443, password=x\nSG 01 = trojan, jp.example, 8443, password=x\n[Proxy Group]\nMain = select, JP 01, {hk}, SG 01\n[Rule]\nFINAL,Main\n")).unwrap();
+        let first = Router::new(&profile("HK 01")).unwrap();
+        first.select("Main", "HK 01").unwrap();
+        save_selections(&first, config).unwrap();
+        // The provider renames the node but keeps the server.
+        let renamed = Router::new(&profile("🇭🇰 香港 01")).unwrap();
+        restore_selections(&renamed, config);
+        assert_eq!(selections(&renamed)["Main"], "🇭🇰 香港 01");
+        // Another server is never taken for it.
+        let moved = Router::new(&Config::parse("[Proxy]\nHK 02 = trojan, hk2.example, 443, password=x\nJP 01 = trojan, jp.example, 443, password=x\n[Proxy Group]\nMain = select, JP 01, HK 02\n[Rule]\nFINAL,Main\n").unwrap()).unwrap();
+        restore_selections(&moved, config);
+        assert_eq!(selections(&moved)["Main"], "JP 01");
     }
 
     #[tokio::test]

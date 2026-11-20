@@ -244,68 +244,74 @@ pub struct Decision {
     pub(crate) guard: Option<usize>,
 }
 
+/// The outbound for one proxy definition. Fails when its settings cannot be used
+/// (a malformed UUID or key, an unknown cipher, ...).
+pub(crate) fn build_outbound(name: &str, def: &ProxyDef) -> Result<Outbound> {
+    let tls_options = def.tls_options();
+    let configure_tls = |transport: Transport| transport.with_tls_options(&tls_options);
+    Ok(match def.underlying().clone() {
+        ProxyDef::UdpDisabled(_) | ProxyDef::TlsConfigured { .. } => unreachable!(),
+        ProxyDef::WireGuard(config) => Outbound::WireGuard(crate::wireguard::WireGuard::new(config)),
+        ProxyDef::Tuic(config) => Outbound::Tuic(config),
+        ProxyDef::Masque(config) => Outbound::Masque(crate::masque::Masque::new(config)?),
+        ProxyDef::TrustTunnel(config) => Outbound::TrustTunnel(crate::trust_tunnel::TrustTunnel::new(config)?),
+        ProxyDef::Snell(config) => Outbound::Snell(crate::snell::Snell::new(config)?),
+        ProxyDef::Ssh(config) => Outbound::Ssh(config),
+        ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify } => {
+            Outbound::Upstream(crate::upstream::Upstream::new(configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, None)?)?, crate::upstream::Protocol::Socks5, username, password)?)
+        }
+        ProxyDef::H2Connect { server, port, username, password, tls, sni, skip_cert_verify } => {
+            Outbound::Upstream(crate::upstream::Upstream::new(configure_tls(Transport::http2(server, port, tls, sni, skip_cert_verify)?)?, crate::upstream::Protocol::H2Connect, username, password)?)
+        }
+        ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify } => {
+            Outbound::Upstream(crate::upstream::Upstream::new(configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, None)?)?, crate::upstream::Protocol::HttpConnect, username, password)?)
+        }
+
+        ProxyDef::Shadowsocks { server, port, method, password, plugin } => {
+            Outbound::Shadowsocks(SsServer::new(server, port, &method, &password, plugin)?)
+        }
+        ProxyDef::Direct(config) if config.interface.is_empty() => Outbound::Direct,
+        ProxyDef::Direct(config) => Outbound::BoundDirect(crate::direct::BoundDirect::new(config)),
+        ProxyDef::Ssr(config) => {
+            Outbound::Ssr(crate::ssr::SsrServer::new(config)?)
+        }
+        ProxyDef::AnyTls { server, port, password, sni, skip_cert_verify, tfo, alpn, udp, client_fingerprint, padding_scheme } => {
+            let transport = Transport::anytls(server, port, sni, skip_cert_verify, &alpn, tfo, client_fingerprint.as_deref())?;
+            Outbound::AnyTls(crate::anytls::AnyTlsServer::new(transport, &password, udp).with_padding_scheme(padding_scheme.as_deref())?)
+        }
+        ProxyDef::Trojan { server, port, password, sni, skip_cert_verify, layer } => {
+            Outbound::Trojan(TrojanServer::new(configure_tls(Transport::new(server, port, true, sni, skip_cert_verify, layer)?)?, &password))
+        }
+        ProxyDef::Vless { server, port, uuid, tls, sni, skip_cert_verify, layer, reality, flow } => {
+            let reality = match reality {
+                Some(r) => Some(crate::reality::RealityOpts::parse(
+                    &r.public_key,
+                    &r.short_id,
+                    sni.as_deref().ok_or_else(|| anyhow!("REALITY node {name:?} needs sni"))?,
+                )?),
+                None => None,
+            };
+            Outbound::Vless(VlessServer::new(
+                configure_tls(Transport::with_reality(server, port, tls, sni, skip_cert_verify, layer, reality)?)?,
+                &uuid,
+                flow.as_deref(),
+            )?)
+        }
+        ProxyDef::Hysteria2 { server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval } => {
+            Outbound::Hysteria2(Hy2Server::new(server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval)?)
+        }
+        ProxyDef::Vmess { server, port, uuid, method, tls, sni, skip_cert_verify, layer, alter_id } => {
+            let transport = configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, layer)?)?;
+            Outbound::Vmess(VmessServer::new(transport, &uuid, &method, alter_id)?)
+        }
+    })
+}
+
 impl Router {
     pub fn new(cfg: &Config) -> Result<Self> {
         let mut outbounds = HashMap::from([("DIRECT".to_string(), Outbound::Direct), ("REJECT".to_string(), Outbound::Reject)]);
         for (name, def) in &cfg.proxies {
-            let tls_options = def.tls_options();
-            let configure_tls = |transport: Transport| transport.with_tls_options(&tls_options);
-            let ob = match def.underlying().clone() {
-                ProxyDef::UdpDisabled(_) | ProxyDef::TlsConfigured { .. } => unreachable!(),
-                ProxyDef::WireGuard(config) => Outbound::WireGuard(crate::wireguard::WireGuard::new(config)),
-                ProxyDef::Tuic(config) => Outbound::Tuic(config),
-                ProxyDef::Masque(config) => Outbound::Masque(crate::masque::Masque::new(config)?),
-                ProxyDef::TrustTunnel(config) => Outbound::TrustTunnel(crate::trust_tunnel::TrustTunnel::new(config)?),
-                ProxyDef::Snell(config) => Outbound::Snell(crate::snell::Snell::new(config)?),
-                ProxyDef::Ssh(config) => Outbound::Ssh(config),
-                ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify } => {
-                    Outbound::Upstream(crate::upstream::Upstream::new(configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, None)?)?, crate::upstream::Protocol::Socks5, username, password)?)
-                }
-                ProxyDef::H2Connect { server, port, username, password, tls, sni, skip_cert_verify } => {
-                    Outbound::Upstream(crate::upstream::Upstream::new(configure_tls(Transport::http2(server, port, tls, sni, skip_cert_verify)?)?, crate::upstream::Protocol::H2Connect, username, password)?)
-                }
-                ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify } => {
-                    Outbound::Upstream(crate::upstream::Upstream::new(configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, None)?)?, crate::upstream::Protocol::HttpConnect, username, password)?)
-                }
-
-                ProxyDef::Shadowsocks { server, port, method, password, plugin } => {
-                    Outbound::Shadowsocks(SsServer::new(server, port, &method, &password, plugin)?)
-                }
-                ProxyDef::Direct(config) if config.interface.is_empty() => Outbound::Direct,
-                ProxyDef::Direct(config) => Outbound::BoundDirect(crate::direct::BoundDirect::new(config)),
-                ProxyDef::Ssr(config) => {
-                    Outbound::Ssr(crate::ssr::SsrServer::new(config)?)
-                }
-                ProxyDef::AnyTls { server, port, password, sni, skip_cert_verify, tfo, alpn, udp, client_fingerprint, padding_scheme } => {
-                    let transport = Transport::anytls(server, port, sni, skip_cert_verify, &alpn, tfo, client_fingerprint.as_deref())?;
-                    Outbound::AnyTls(crate::anytls::AnyTlsServer::new(transport, &password, udp).with_padding_scheme(padding_scheme.as_deref())?)
-                }
-                ProxyDef::Trojan { server, port, password, sni, skip_cert_verify, layer } => {
-                    Outbound::Trojan(TrojanServer::new(configure_tls(Transport::new(server, port, true, sni, skip_cert_verify, layer)?)?, &password))
-                }
-                ProxyDef::Vless { server, port, uuid, tls, sni, skip_cert_verify, layer, reality, flow } => {
-                    let reality = match reality {
-                        Some(r) => Some(crate::reality::RealityOpts::parse(
-                            &r.public_key,
-                            &r.short_id,
-                            sni.as_deref().ok_or_else(|| anyhow!("REALITY node {name:?} needs sni"))?,
-                        )?),
-                        None => None,
-                    };
-                    Outbound::Vless(VlessServer::new(
-                        configure_tls(Transport::with_reality(server, port, tls, sni, skip_cert_verify, layer, reality)?)?,
-                        &uuid,
-                        flow.as_deref(),
-                    )?)
-                }
-                ProxyDef::Hysteria2 { server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval } => {
-                    Outbound::Hysteria2(Hy2Server::new(server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval)?)
-                }
-                ProxyDef::Vmess { server, port, uuid, method, tls, sni, skip_cert_verify, layer, alter_id } => {
-                    let transport = configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, layer)?)?;
-                    Outbound::Vmess(VmessServer::new(transport, &uuid, &method, alter_id)?)
-                }
-            };
+            let ob = build_outbound(name, def)?;
             if outbounds.insert(name.clone(), ob).is_some() {
                 bail!("duplicate proxy name {name:?}");
             }
@@ -652,7 +658,7 @@ impl Router {
             });
             match m {
                 Matcher::Final => true,
-                Matcher::Domain(_) | Matcher::DomainSuffix(_) | Matcher::DomainKeyword(_) | Matcher::DomainRegex(_) => {
+                Matcher::Domain(_) | Matcher::DomainSuffix(_) | Matcher::DomainKeyword(_) | Matcher::DomainRegex(_) | Matcher::DomainWildcard { .. } => {
                     domain.is_some_and(|name| m.match_domain(name))
                 }
                 Matcher::IpCidr { cidr, no_resolve, .. } => {
@@ -672,11 +678,21 @@ impl Router {
                 },
                 Matcher::DstPort { range, .. } => range.contains(target.port),
                 Matcher::InPort { range, .. } => ctx.in_port.is_some_and(|p| range.contains(p)),
+                Matcher::SrcPort { range, .. } => ctx.src.is_some_and(|s| range.contains(s.port())),
                 Matcher::SrcIp { cidr, .. } => ctx.src.is_some_and(|s| cidr.contains(s.ip())),
                 Matcher::Protocol(p) => p.covers(ctx.proto),
                 Matcher::OutboundMode(mode) => self.mode() == *mode,
                 Matcher::UrlRegex(re) => ctx.url.as_deref().is_some_and(|u| re.is_match(u)),
                 Matcher::ProcessName(name) => ctx.process().await.is_some_and(|p| p.eq_ignore_ascii_case(name)),
+                Matcher::ProcessNameRegex(re) => ctx.process().await.is_some_and(|p| re.is_match(p)),
+                Matcher::ProcessPath(path) => {
+                    ctx.process().await;
+                    ctx.known_owner().and_then(|o| o.path.as_deref()) == Some(path.as_str())
+                }
+                Matcher::ProcessPathRegex(re) => {
+                    ctx.process().await;
+                    ctx.known_owner().and_then(|o| o.path.as_deref()).is_some_and(|p| re.is_match(p))
+                }
                 Matcher::ProcessBundle(id) => {
                     ctx.process().await;
                     ctx.known_owner().and_then(|o| o.path.as_deref()).and_then(crate::guard::cached_bundle_identifier).as_deref() == Some(id.as_str())
@@ -1629,13 +1645,35 @@ impl Router {
             && (group.kind != GroupKind::Relay || self.relay_nodes(&group.name, &mut Vec::new()).is_ok())) && self.validate_subnet_paths().is_ok()
     }
 
+    /// Which server a node is, apart from its name: protocol, host and port. Providers
+    /// rename nodes ("HK 01" → "🇭🇰 香港 01") far more often than they move them.
+    pub fn node_identity(&self, name: &str) -> Option<String> {
+        let (_, def) = self.proxy_defs.iter().find(|(n, _)| n == name)?;
+        let kind = def.to_line("n").split_once('=')?.1.split(',').next()?.trim().to_string();
+        let endpoint = def.endpoint();
+        (endpoint.port != 0).then(|| format!("{kind}|{}|{}", endpoint.host_str().to_ascii_lowercase(), endpoint.port))
+    }
+
     pub fn restore_selections(&self, saved: &std::collections::BTreeMap<String, String>) {
+        self.restore_selections_by_identity(saved, &Default::default());
+    }
+
+    /// Restores saved choices. A chosen node that is gone under its old name is found
+    /// again by identity when exactly one option of the group is that server.
+    pub fn restore_selections_by_identity(&self, saved: &std::collections::BTreeMap<String, String>, identities: &std::collections::BTreeMap<String, String>) {
         let previous = self.selected.read().unwrap().clone();
         {
             let mut selected = self.selected.write().unwrap();
             for group in self.groups.iter().filter(|g| g.kind == GroupKind::Select) {
-                if let Some(option) = saved.get(&group.name).filter(|o| group.options.contains(o)) {
+                let Some(option) = saved.get(&group.name) else { continue };
+                if group.options.contains(option) {
                     selected.insert(group.name.clone(), option.clone());
+                } else if let Some(identity) = identities.get(option) {
+                    let same: Vec<_> = group.options.iter().filter(|o| self.node_identity(o).as_ref() == Some(identity)).collect();
+                    if let [renamed] = same.as_slice() {
+                        log::info!("group {:?}: {option:?} is now {renamed:?}", group.name);
+                        selected.insert(group.name.clone(), (*renamed).clone());
+                    }
                 }
             }
         }

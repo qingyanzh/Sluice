@@ -50,7 +50,7 @@ final class PageSnapshotTests: XCTestCase {
             ("policy", AnyView(PolicyView(draft: draft))),
             ("subscriptions", AnyView(SubscriptionsView())),
             ("nodes", AnyView(NodesView(intent: .constant(nil)))),
-            ("rules", AnyView(RuleView(pane: .constant(.rule), draft: draft))),
+            ("rules", AnyView(RuleView())),
             ("guard", AnyView(EgressGuardPage())),
             ("logs", AnyView(LogsView())),
             ("dns", AnyView(DNSView())),

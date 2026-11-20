@@ -34,9 +34,11 @@ final class StructuredConfigTests: XCTestCase {
             "IP-CIDR": "10.0.0.0/8", "IP-CIDR6": "2001:db8::/32", "GEOIP": "CN", "IP-ASN": "AS13335",
             "GEOSITE": "category-ads-all", "RULE-SET": "rules/local.list", "DOMAIN-SET": "https://example.com/domains.txt",
             "DOMAIN-REGEX": "^ads[.]example[.]com$", "GEOIP-DAT": "https://example.com/geoip.dat|CN",
-            "CIDR-SET": "https://example.com/ip.list", "SRS-SET": "https://example.com/rules.srs|Proxy", "OUTBOUND-MODE": "direct",
+            "CIDR-SET": "https://example.com/ip.list", "SRS-SET": "https://example.com/rules.srs|Proxy", "MRS-SET": "https://example.com/rules.mrs", "OUTBOUND-MODE": "direct",
             "DST-PORT": "443", "DEST-PORT": "80-90", "IN-PORT": "6252", "SRC-IP": "192.168.1.2",
-            "PROTOCOL": "TCP", "NETWORK": "udp", "PROCESS-NAME": "Safari", "PROCESS-BUNDLE": "com.tencent.meeting", "URL-REGEX": "^https://(a|b).example/(foo,bar)$",
+            "PROTOCOL": "TCP", "NETWORK": "udp", "PROCESS-NAME": "Safari",
+            "DOMAIN-WILDCARD": "*.example.com", "SRC-PORT": "50000-60000", "SRC-IP-CIDR": "192.168.0.0/16",
+            "PROCESS-NAME-REGEX": "^Safari$", "PROCESS-PATH": "/usr/bin/curl", "PROCESS-PATH-REGEX": "^/Applications/", "PROCESS-BUNDLE": "com.tencent.meeting", "URL-REGEX": "^https://(a|b).example/(foo,bar)$",
             "AND": "((DOMAIN,example.com),(OR,((DST-PORT,443),(DST-PORT,80))))",
             "OR": "((DOMAIN,a.test),(DOMAIN,b.test))", "NOT": "((DOMAIN,ads.test))",
         ]

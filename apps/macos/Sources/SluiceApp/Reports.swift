@@ -281,6 +281,17 @@ final class ReportCenter: ObservableObject {
         defaults.set(Array(sent.suffix(32)), forKey: key)
     }
 
+    /// A conversion that produced no usable profile, counted once per app version a day.
+    func submitImportFailure() async {
+        let day = Int(Date().timeIntervalSince1970 / 86400)
+        let key = "reports.sentImportFailure"
+        let fingerprint = "\(LicenseManager.appVersion):\(day)"
+        guard defaults.string(forKey: key) != fingerprint,
+              let payload = try? JSONSerialization.data(withJSONObject: ["fatal:import": 1], options: [.sortedKeys]) else { return }
+        guard (try? await uploader(Report(kind: "import-compat", summary: "Profile import failure"), payload)) != nil else { return }
+        defaults.set(fingerprint, forKey: key)
+    }
+
     // MARK: upload
 
     /// `POST /v1/reports` with metadata in the query and the file as the body.

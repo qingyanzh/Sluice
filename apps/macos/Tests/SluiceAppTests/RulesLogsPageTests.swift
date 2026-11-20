@@ -16,7 +16,7 @@ final class RulesLogsPageTests: XCTestCase {
         defaults.set(config.path, forKey: "configPath")
         defer { defaults.removePersistentDomain(forName: suite) }
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
-        let controller = NSHostingController(rootView: RuleView(pane: .constant(.rule), draft: ConfigDraft()).environmentObject(core))
+        let controller = NSHostingController(rootView: RuleView().environmentObject(core))
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 720, height: 600), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
         panel.isReleasedWhenClosed = false
         defer { panel.close() }

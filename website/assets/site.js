@@ -1295,7 +1295,19 @@
     const size = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : n ? `${n} B` : "—";
     const reportKind = (k) => `<span class="badge ${["diagnostics", "import-compat"].includes(k) ? "" : "fail"}">${esc(label("report.", k))}</span>`;
     const reportStatus = (st) => `<span class="badge ${st === "open" ? "warn" : st === "resolved" ? "ok" : ""}">${esc(label("report.", st))}</span>`;
+    // Import compatibility: counters summed per key, shown while that kind is picked.
+    async function loadCompat() {
+      const card = $("[data-compat]", root);
+      card.hidden = chipValue("[data-report-kind]") !== "import-compat";
+      if (card.hidden) return;
+      try {
+        const { keys } = await A("GET", "/import-compat?days=30");
+        $("[data-compat-table]", root).innerHTML = head("admin.compatKey", "admin.compatReports", "admin.compatDevices", "admin.compatCount") + (keys.length ? keys.map((k) =>
+          `<tr><td class="mono">${esc(k.key)}</td><td>${esc(String(k.reports))}</td><td>${esc(String(k.devices))}</td><td>${esc(String(k.count))}</td></tr>`).join("") : empty(4));
+      } catch (err) { fail(err); }
+    }
     async function loadReports(append = false) {
+      if (!append) loadCompat();
       const table = $("[data-reports]", root);
       if (!append) reportRows = [];
       try {

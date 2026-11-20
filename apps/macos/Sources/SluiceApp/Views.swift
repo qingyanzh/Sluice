@@ -48,8 +48,8 @@ enum Pane: String, CaseIterable, Identifiable {
         case .overview: "接管方式、代理服务、启动与外观"
         case .requests: ""
         case .policy: "出站模式与策略组"
-        case .subscriptions: "节点来源、流量与到期"
-        case .nodes: "全部可用节点"
+        case .subscriptions: "节点来源、流量与到期（在「节点」页）"
+        case .nodes: "全部可用节点与它们的订阅"
         case .rule: "自上而下匹配，命中即停止"
         case .logs: "内核输出"
         case .dns: "缓存的域名解析与剩余有效期"
@@ -62,7 +62,8 @@ enum Pane: String, CaseIterable, Identifiable {
     /// Sidebar sections, INI-style: an untitled top group, then titled groups.
     static let sections: [(String?, [Pane])] = [
         (nil, [.activity]),
-        ("代理", [.requests, .policy, .subscriptions, .nodes, .rule, .egressGuard]),
+        // Subscriptions are a view of the nodes page (`.subscriptions` still opens it there).
+        ("代理", [.requests, .policy, .nodes, .rule, .egressGuard]),
         ("工具", [.logs, .dns, .profile]),
         // Extensions, by kind: account switching is the first; later ones join this group.
         ("扩展", [.extensions]),
@@ -107,10 +108,16 @@ struct Sidebar: View {
     @Binding var pane: Pane?
     /// Opens the command palette; nil hides the search row (previews and tests).
     var openPalette: (() -> Void)?
+    /// The profile switcher's guard for unsaved text; nil hides the switcher.
+    var draft: ConfigDraft?
     @Namespace private var ns
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if let draft {
+                ProfileSwitcher(draft: draft, pane: $pane)
+                    .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 2)
+            }
             if let openPalette {
                 Button(action: openPalette) {
                     HStack(spacing: 8) {
@@ -298,9 +305,8 @@ struct MainView: View {
                 case .overview: OverviewView()
                 case .requests: RequestsView()
                 case .policy: PolicyView(draft: configDraft)
-                case .subscriptions: SubscriptionsView()
-                case .nodes: NodesView(intent: $nodesIntent)
-                case .rule: RuleView(pane: $pane, draft: configDraft)
+                case .subscriptions, .nodes: NodesPage(intent: $nodesIntent)
+                case .rule: RuleView()
                 case .logs: LogsView()
                 case .dns: DNSView()
                 case .profile: ConfigView(draft: configDraft)
@@ -311,7 +317,7 @@ struct MainView: View {
 
     var body: some View {
         NavigationSplitView {
-            Sidebar(pane: $pane, openPalette: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } })
+            Sidebar(pane: $pane, openPalette: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } }, draft: configDraft)
                 .navigationSplitViewColumnWidth(min: DS.sidebarMinWidth, ideal: DS.sidebarWidth, max: DS.sidebarWidth + 40)
                 .background {
                     // ⌘1…⌘9 jump to panes in sidebar order.
@@ -402,7 +408,7 @@ struct MainView: View {
         .background(WindowGlass(vivid: false))
         .onAppear {
             if let requested = core.requestedPane {
-                pane = requested
+                pane = NodesPage.open(requested)
                 core.requestedPane = nil
             }
             core.refreshSystemProxy()
@@ -414,7 +420,7 @@ struct MainView: View {
         }
         .onChange(of: core.requestedPane) { _, requested in
             if let requested {
-                pane = requested
+                pane = NodesPage.open(requested)
                 core.requestedPane = nil
             }
         }

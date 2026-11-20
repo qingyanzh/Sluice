@@ -355,7 +355,17 @@ pub struct GroupDef {
     /// Named subscription sources whose nodes are flattened into this group.
     pub sources: Vec<String>,
     pub node_filter: Option<String>,
+    /// Source nodes whose name matches this regex are left out.
+    pub node_exclude_filter: Option<String>,
+    /// Source nodes of these protocol types (`ss`, `http`, ...) are left out.
+    pub node_exclude_type: Vec<String>,
     pub import_groups: bool,
+    /// Only for `[Subscription]`: the source's rules are loaded at each
+    /// `SUBSCRIPTION-RULES,<name>` line of `[Rule]`.
+    pub import_rules: bool,
+    /// Only for `[Subscription]`: a template of groups and rules with no nodes of its
+    /// own; its `include-all-providers` groups take the profile's other subscriptions.
+    pub template: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -388,6 +398,8 @@ pub struct SubscriptionDef {
     pub filter: Option<String>,
     pub update_interval_secs: u64,
     pub import_groups: bool,
+    pub import_rules: bool,
+    pub template: bool,
 }
 
 pub const DEFAULT_TEST_URL: &str = "https://www.gstatic.com/generate_204";
@@ -429,6 +441,8 @@ impl GroupDef {
         parts.push(format!("update-interval={}", self.update_interval_secs));
         if !self.sources.is_empty() { parts.push(format!("use={}", self.sources.join("|"))); }
         if let Some(filter) = &self.node_filter { parts.push(format!("node-filter=\"{filter}\"")); }
+        if let Some(filter) = &self.node_exclude_filter { parts.push(format!("node-exclude-filter=\"{filter}\"")); }
+        if !self.node_exclude_type.is_empty() { parts.push(format!("node-exclude-type={}", self.node_exclude_type.join("|"))); }
         if self.import_groups { parts.push("import-groups=true".into()); }
         format!("{} = {}", self.name, parts.join(", "))
     }
@@ -440,6 +454,11 @@ pub struct Config {
     pub proxies: Vec<(String, ProxyDef)>,
     pub groups: Vec<GroupDef>,
     pub rules: Vec<Rule>,
+    /// `SUBSCRIPTION-RULES,<name>[,skip=<id>|<id>]` lines: where in `rules` that
+    /// subscription's rules go, and the source rules left out (by [`crate::profile_import::rule_id`]).
+    pub rule_imports: Vec<(usize, String, Vec<String>)>,
+    /// For each rule after loading: the subscription and source rule ID it came from.
+    pub rule_origins: Vec<Option<(String, String)>>,
     /// `[Host]` lines: name or wildcard pattern, and its value (addresses or `server:...`).
     pub hosts: Vec<(String, String)>,
     /// `[Network DNS]` lines: a network condition (as in `subnet` groups) and the DNS
@@ -786,7 +805,11 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
     let policy_path = params.get("policy-path").cloned();
     let sources: Vec<String> = params.get("use").map(|v| v.split('|').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default();
     let node_filter = params.get("node-filter").cloned();
-    if let Some(filter) = &node_filter { regex::Regex::new(filter).context("bad node-filter")?; }
+    if let Some(filter) = &node_filter { crate::util::NameFilter::new(filter).context("bad node-filter")?; }
+    let node_exclude_filter = params.get("node-exclude-filter").cloned();
+    if let Some(filter) = &node_exclude_filter { crate::util::NameFilter::new(filter).context("bad node-exclude-filter")?; }
+    let node_exclude_type: Vec<String> = params.get("node-exclude-type").map(|v| v.split('|').map(str::trim)
+        .filter(|s| !s.is_empty()).map(str::to_ascii_lowercase).collect()).unwrap_or_default();
     let user_agent = params.get("user-agent").cloned();
     if let Some(value) = &user_agent {
         http::HeaderValue::from_str(value).context("bad user-agent")?;
@@ -795,10 +818,10 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         bail!("group {name:?} has no options");
     }
     if let Some(re) = params.get("policy-regex-filter") {
-        regex::Regex::new(re).map_err(|e| anyhow!("bad policy-regex-filter: {e}"))?;
+        crate::util::NameFilter::new(re).map_err(|e| anyhow!("bad policy-regex-filter: {e}"))?;
     }
-    let supported = ["policy-path", "use", "node-filter", "user-agent", "policy-regex-filter",
-        "url", "interval", "update-interval", "import-groups", "tolerance", "persistent", "policy-priority", "strategy"];
+    let supported = ["policy-path", "use", "node-filter", "node-exclude-filter", "node-exclude-type", "user-agent", "policy-regex-filter",
+        "url", "interval", "update-interval", "import-groups", "import-rules", "template", "tolerance", "persistent", "policy-priority", "strategy"];
     let mut unknown: Vec<_> = params.keys().filter(|key| !supported.contains(&key.as_str())).map(String::as_str).collect();
     unknown.sort_unstable();
     if !unknown.is_empty() { bail!("unsupported group parameter(s): {}", unknown.join(", ")); }
@@ -826,10 +849,22 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         update_interval_secs: num("update-interval", 86400)?.max(60),
         sources,
         node_filter,
+        node_exclude_filter,
+        node_exclude_type,
         import_groups: match params.get("import-groups").map(String::as_str) {
             None | Some("false") => false,
             Some("true") => true,
             _ => bail!("import-groups must be true or false"),
+        },
+        import_rules: match params.get("import-rules").map(String::as_str) {
+            None | Some("false") => false,
+            Some("true") => true,
+            _ => bail!("import-rules must be true or false"),
+        },
+        template: match params.get("template").map(String::as_str) {
+            None | Some("false") => false,
+            Some("true") => true,
+            _ => bail!("template must be true or false"),
         },
     })
 }
@@ -900,7 +935,11 @@ impl Config {
                     }
                 }
                 "Proxy" => cfg.proxies.push(parse_proxy(line).with_context(ctx)?),
-                "Proxy Group" => cfg.groups.push(parse_group(line).with_context(ctx)?),
+                "Proxy Group" => {
+                    let group = parse_group(line).with_context(ctx)?;
+                    if group.import_rules || group.template { bail!("{}: import-rules and template are only available in [Subscription]", ctx()); }
+                    cfg.groups.push(group);
+                }
                 "Subscription" => {
                     let (name, params) = split_kv(line).with_context(ctx)?;
                     if name.is_empty() || name.contains(['|', ',', '=', '\r', '\n']) {
@@ -912,7 +951,9 @@ impl Config {
                         bail!("{}: subscription only accepts source parameters", ctx());
                     }
                     cfg.providers.push(SubscriptionDef { name: name.into(), path, user_agent: group.user_agent,
-                        filter: group.policy_filter, update_interval_secs: group.update_interval_secs, import_groups: group.import_groups });
+                        filter: group.policy_filter, update_interval_secs: group.update_interval_secs, import_groups: group.import_groups, import_rules: group.import_rules, template: group.template });
+                    if group.import_rules && !group.import_groups { bail!("{}: import-rules needs import-groups=true", ctx()); }
+                    if group.template && !group.import_rules { bail!("{}: template needs import-groups=true and import-rules=true", ctx()); }
                 }
                 "Host" => {
                     let (k, v) = split_kv(line).with_context(ctx)?;
@@ -934,7 +975,23 @@ impl Config {
                     let fallback = serde_json::from_str(line).with_context(ctx)?;
                     if cfg.dns_fallback.replace(fallback).is_some() { bail!("[DNS Fallback] accepts one configuration"); }
                 }
-                "Rule" => cfg.rules.push(Rule::parse(line).with_context(ctx)?),
+                "Rule" => match line.split_once(',').filter(|(kind, _)| kind.trim().eq_ignore_ascii_case("SUBSCRIPTION-RULES")) {
+                    // Filled in from the subscription when it is loaded.
+                    Some((_, rest)) => {
+                        let mut parts = rest.split(',').map(str::trim);
+                        let name = parts.next().unwrap_or_default().to_string();
+                        let mut skip = Vec::new();
+                        for part in parts {
+                            match part.split_once('=') {
+                                Some(("skip", ids)) => skip.extend(ids.split('|').map(str::trim).filter(|id| !id.is_empty()).map(String::from)),
+                                _ => bail!("{}: SUBSCRIPTION-RULES only accepts skip=<id>|<id>", ctx()),
+                            }
+                        }
+                        if name.is_empty() { bail!("{}: SUBSCRIPTION-RULES needs a subscription name", ctx()); }
+                        cfg.rule_imports.push((cfg.rules.len(), name, skip));
+                    }
+                    None => cfg.rules.push(Rule::parse(line).with_context(ctx)?),
+                },
                 "MITM" => {
                     let (k, v) = split_kv(line).with_context(ctx)?;
                     if !matches!(k, "hostname" | "ca-p12" | "ca-passphrase" | "ca-cert" | "ca-key" | "skip-server-cert-verify" | "h2" | "enable" | "http-capture") {

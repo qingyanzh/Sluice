@@ -41,6 +41,22 @@ enum SubscriptionChanges {
             rule.policy = reference(rule.policy, from: old, to: new, legacy: source.isLegacy)
             document.setRule(rule, at: entry.id)
         }
-        return document.serialise()
+        return renameRuleImports(old, to: new, in: document.serialise())
+    }
+
+    /// `SUBSCRIPTION-RULES,<name>` lines name the source whose rules load there.
+    static func renameRuleImports(_ old: String, to new: String, in text: String) -> String {
+        var section = ""
+        return text.components(separatedBy: "\n").map { line in
+            let trimmed = StructuredConfig.trim(line)
+            if trimmed.hasPrefix("["), trimmed.hasSuffix("]") { section = trimmed; return line }
+            guard section == "[Rule]", let comma = trimmed.firstIndex(of: ","),
+                  trimmed[..<comma].uppercased() == "SUBSCRIPTION-RULES" else { return line }
+            // `SUBSCRIPTION-RULES,<name>[,skip=…]`: only the name changes.
+            var fields = trimmed[trimmed.index(after: comma)...].split(separator: ",", omittingEmptySubsequences: false).map { StructuredConfig.trim(String($0)) }
+            guard fields.first == old else { return line }
+            fields[0] = new
+            return "SUBSCRIPTION-RULES," + fields.joined(separator: ",")
+        }.joined(separator: "\n")
     }
 }

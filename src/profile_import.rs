@@ -4,11 +4,11 @@
 //! and rules are copied once as ordinary local groups and rules, so the result
 //! behaves exactly like a profile the user wrote and can be edited freely.
 use std::{collections::HashSet, path::Path};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, ensure, Result};
 use base64::Engine;
 use crate::config::{Config, GroupDef, GroupKind};
 use crate::rule::Rule;
-use crate::subscription::{group_reference, node_reference};
+use crate::subscription::{group_reference, issue_key, node_reference};
 
 fn decoded(text: &str) -> String {
     let text = text.trim_start_matches('\u{feff}');
@@ -32,9 +32,9 @@ const PORTABLE_GENERAL: &[&str] = &[
     "dns-server", "dns-bootstrap-server", "dns-bootstrap-system-fallback", "dns-ipv6", "encrypted-dns-server", "encrypted-dns-follow-outbound-mode", "always-real-ip",
 ];
 
-/// Keep sections understood by the importer. Unknown sections are reported in the
-/// generated profile and do not prevent importing independent supported sections.
-fn reject_unimported_sections(text: &str) -> Result<Vec<String>> {
+/// Sections the importer does not convert, as report keys. They do not prevent
+/// importing the other sections.
+fn unimported_sections(text: &str) -> Vec<String> {
     let mut section = "";
     let mut skipped = Vec::new();
     for raw in text.lines() {
@@ -50,7 +50,7 @@ fn reject_unimported_sections(text: &str) -> Result<Vec<String>> {
             skipped.push(format!("section:{label}"));
         }
     }
-    Ok(skipped)
+    skipped
 }
 
 pub(crate) fn replace_general(lines: &mut Vec<String>, key: &str, value: &str) -> Result<()> {
@@ -76,7 +76,11 @@ fn portable_settings(body: &str, source: &str, yaml: Option<&serde_yaml::Value>,
                 "port" | "socks-port" | "mixed-port" | "redir-port" | "tproxy-port" | "allow-lan" | "bind-address" |
                 "external-controller" | "external-ui" | "secret" | "tun" |
                 "mode" | "unified-delay" | "tcp-concurrent" | "find-process-mode" | "profile" |
-                "sniffer" | "geodata-mode" | "geo-auto-update" | "geo-update-interval" | "geox-url" | "skip-proxy" | "udp") {
+                "sniffer" | "geodata-mode" | "geo-auto-update" | "geo-update-interval" | "geox-url" | "skip-proxy" | "udp" |
+                "proxy-providers" | "external-ui-url" | "external-ui-name" | "external-controller-cors" | "external-controller-tls" |
+                "external-controller-unix" | "external-controller-pipe" | "external-doh-server" | "authentication" | "skip-auth-prefixes" |
+                "lan-allowed-ips" | "lan-disallowed-ips" | "inbound-tfo" | "inbound-mptcp" | "keep-alive-interval" | "keep-alive-idle" |
+                "disable-keep-alive" | "global-ua" | "etag-support" | "clash-for-android" | "tls" | "sub-rules" | "experimental") {
                 issues.push(format!("setting:{key}"));
             }
         }
@@ -119,11 +123,12 @@ fn portable_settings(body: &str, source: &str, yaml: Option<&serde_yaml::Value>,
                 let key = key.as_str().ok_or_else(|| anyhow!("DNS keys must be text"))?;
                 if !matches!(key, "enable" | "listen" | "ipv6" | "nameserver" | "fake-ip-filter" | "respect-rules" | "use-hosts" |
                     "enhanced-mode" | "fake-ip-range" | "default-nameserver" | "proxy-server-nameserver" | "nameserver-policy" |
-                    "fallback" | "fallback-filter") {
+                    "fallback" | "fallback-filter" | "cache-algorithm" | "prefer-h3" | "fake-ip-ttl" | "use-system-hosts" | "fake-ip-filter-mode") {
                     issues.push(format!("dns:{key}"));
                 }
             }
             if dns.get("use-hosts").is_some_and(|value| value.as_bool() != Some(true)) { issues.push("dns:use-hosts".into()); }
+            if dns.get("fake-ip-filter-mode").is_some_and(|value| value.as_str() != Some("blacklist")) { issues.push("dns:fake-ip-filter-mode".into()); }
             if dns.get("enable").and_then(serde_yaml::Value::as_bool) == Some(false) { issues.push("dns:enable".into()); }
             let yaml_servers = |value: &serde_yaml::Value| -> Result<Vec<String>> {
                 let values = value.as_sequence().map_or_else(|| vec![value], |items| items.iter().collect());
@@ -311,6 +316,7 @@ pub(crate) fn append_dns_rules(output: &mut String, rules: &[crate::dns::RuleCon
     Ok(())
 }
 
+#[cfg(test)]
 pub fn convert(body: &str, source: &str, local: &str) -> Result<String> {
     convert_named(body, source, local, "导入来源")
 }
@@ -318,11 +324,7 @@ pub fn convert(body: &str, source: &str, local: &str) -> Result<String> {
 /// Explicit subscription import: only nodes are portable. Foreign DNS, listeners,
 /// rules and groups are not silently treated as equivalent local settings.
 pub fn convert_nodes_named(body: &str, source: &str, local: &str, base: &Path, name: &str) -> Result<String> {
-    if name.trim().is_empty() || name != name.trim() || name.contains(['|', ',', '=', '"', '\r', '\n'])
-        || name.starts_with(['#', ';', '[', '@']) || name.starts_with("//") || matches!(name, "DIRECT" | "REJECT") {
-        bail!("invalid subscription name");
-    }
-    if source.contains(['"', '\r', '\n']) { bail!("source address contains unsupported quotes or newlines"); }
+    validate_source(source, name)?;
     let (parsed_nodes, skipped, _) = crate::subscription::parse_with_metadata(&decoded(body), source);
     let mut nodes = Vec::new();
     let mut node_names = HashSet::new();
@@ -331,7 +333,7 @@ pub fn convert_nodes_named(body: &str, source: &str, local: &str, base: &Path, n
         if !node_names.insert(node_name.clone()) { invalid_count += 1; continue; }
         let mut candidate = vec![(node_name.clone(), def.clone())];
         if crate::subscription::resolve_source_paths(&mut candidate, source, base).is_err()
-            || crate::router::Router::new(&Config { proxies: candidate, rules: vec![Rule::parse("FINAL,REJECT")?], ..Config::default() }).is_err() {
+            || crate::router::build_outbound(&candidate[0].0, &candidate[0].1).is_err() {
             invalid_count += 1;
             continue;
         }
@@ -377,13 +379,314 @@ fn validate_source(source: &str, source_name: &str) -> Result<()> {
     Ok(())
 }
 
-fn safe_issue_key(family: &str, key: &str) -> String {
-    let key = if !key.is_empty() && key.len() <= 48 && key.bytes().all(|byte|
-        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) { key } else { "other" };
-    format!("{family}:{key}")
+/// A Clash `proxy-providers` entry imported as a subscription of the new profile.
+#[derive(Debug, Clone)]
+pub(crate) struct ProviderSubscription {
+    pub clash: String,
+    pub name: String,
+    pub line: String,
 }
 
+/// A subscription name made from a Clash provider name: delimiters removed, and
+/// unique against `taken`. The same source always yields the same names, so a
+/// managed profile can find them again on every update.
+fn subscription_name(raw: &str, taken: &mut HashSet<String>) -> String {
+    let cleaned: String = raw.chars().map(|c| if matches!(c, '|' | ',' | '=' | '"' | '/' | '@' | '#' | ';' | '[') || c.is_control() { ' ' } else { c }).collect();
+    let mut base = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if base.is_empty() || matches!(base.as_str(), "DIRECT" | "REJECT") { base = "订阅".into(); }
+    let mut name = base.clone();
+    let mut i = 2;
+    while !taken.insert(name.clone()) { name = format!("{base} {i}"); i += 1; }
+    name
+}
+
+/// `proxy-providers` of a Clash profile as subscriptions named after them.
+/// Providers that would change their nodes in ways Sluice cannot repeat are left out.
+pub(crate) fn provider_subscriptions(yaml: &serde_yaml::Value, source: &str, source_name: &str, issues: &mut Vec<String>) -> Vec<ProviderSubscription> {
+    let Some(map) = yaml.get("proxy-providers").and_then(serde_yaml::Value::as_mapping) else { return Vec::new() };
+    let mut taken: HashSet<String> = [source_name.to_string(), "默认出口".into()].into_iter().collect();
+    let mut out = Vec::new();
+    for (clash, provider) in map {
+        let Some(clash) = clash.as_str() else { issues.push("provider:invalid".into()); continue };
+        let text = |key: &str| provider.get(key).and_then(serde_yaml::Value::as_str);
+        let mut skip = None;
+        let mut user_agent = None;
+        for (key, value) in provider.as_mapping().map(|m| m.iter()).into_iter().flatten() {
+            match key.as_str().unwrap_or_default() {
+                "type" | "url" | "path" | "interval" | "filter" => {}
+                // Health checks run per group in Sluice; downloads follow the active rules.
+                key @ ("health-check" | "proxy" | "size-limit" | "exclude-filter" | "exclude-type") => issues.push(issue_key("provider-degraded", key)),
+                "override" if value.as_mapping().is_none_or(|m| m.is_empty()) => {}
+                "header" => for (name, values) in value.as_mapping().map(|m| m.iter()).into_iter().flatten() {
+                    let first = values.as_sequence().and_then(|v| v.first()).or(Some(values)).and_then(serde_yaml::Value::as_str);
+                    match (name.as_str(), first) {
+                        (Some(name), Some(agent)) if name.eq_ignore_ascii_case("user-agent") && !agent.contains(['"', '\r', '\n']) => user_agent = Some(agent.to_string()),
+                        _ => skip = Some("provider-option:header".to_string()),
+                    }
+                },
+                key => skip = Some(issue_key("provider-option", key)),
+            }
+        }
+        let location = match text("type") {
+            Some("http") => text("url").map(String::from),
+            Some("file") => text("path").and_then(|path| absolute_reference(source, path).ok()),
+            Some(kind) => { skip.get_or_insert(issue_key("provider-type", kind)); None }
+            None => None,
+        };
+        let filter = provider.get("filter").map(crate::subscription::clash_patterns);
+        let filter = match filter {
+            Some(Ok(filter)) => filter,
+            Some(Err(key)) => { skip.get_or_insert(key); None }
+            None => None,
+        };
+        let location = location.filter(|l| !l.contains(['"', '\r', '\n']));
+        if let Some(key) = skip.or_else(|| location.is_none().then(|| "provider:invalid".to_string())) { issues.push(key); continue; }
+        let name = subscription_name(clash, &mut taken);
+        let mut line = format!("{name} = policy-path=\"{}\"", location.unwrap_or_default());
+        if let Some(interval) = provider.get("interval").and_then(serde_yaml::Value::as_u64) { line.push_str(&format!(", update-interval={}", interval.max(60))); }
+        if let Some(filter) = filter { line.push_str(&format!(", policy-regex-filter=\"{filter}\"")); }
+        if let Some(agent) = user_agent { line.push_str(&format!(", user-agent=\"{agent}\"")); }
+        out.push(ProviderSubscription { clash: clash.to_string(), name, line });
+    }
+    out
+}
+
+/// Rule policies a Clash profile spells differently.
+fn rule_policy(policy: &str) -> &str {
+    match policy { "REJECT-DROP" | "REJECT-TINYGIF" => "REJECT", "COMPATIBLE" => "DIRECT", other => other }
+}
+
+/// Mihomo `SUB-RULE,(condition),name`: the rules under `sub-rules: name`, each
+/// combined with the condition. When none of them matches, matching goes on with
+/// the next rule, as in mihomo.
+fn expand_sub_rule(fields: &[String], yaml: Option<&serde_yaml::Value>, depth: usize) -> std::result::Result<Vec<String>, String> {
+    let condition = fields.get(1).and_then(|c| c.strip_prefix('(')?.strip_suffix(')')).ok_or("rule:invalid")?;
+    let name = fields.get(2).ok_or("rule:invalid")?;
+    let lines = yaml.and_then(|y| y.get("sub-rules")).and_then(|s| s.get(name.as_str())).and_then(serde_yaml::Value::as_sequence)
+        .ok_or("rule:missing-sub-rules")?;
+    if depth > 4 { return Err("rule:sub-rule-depth".into()); }
+    let mut out = Vec::new();
+    for line in lines {
+        let parts: Vec<String> = crate::rule::split_top(line.as_str().ok_or("rule:invalid-entry")?).into_iter().map(String::from).collect();
+        match parts.first().map(|k| k.to_ascii_uppercase()).as_deref() {
+            Some("SUB-RULE") => for inner in expand_sub_rule(&parts, yaml, depth + 1)? {
+                let parts: Vec<String> = crate::rule::split_top(&inner).into_iter().map(String::from).collect();
+                let policy = parts.last().cloned().unwrap_or_default();
+                out.push(format!("AND,(({condition}),({})),{policy}", parts[..parts.len() - 1].join(",")));
+            },
+            Some("MATCH" | "FINAL") => out.push(format!("AND,(({condition})),{}", parts.get(1).ok_or("rule:invalid")?)),
+            Some(_) if parts.len() >= 3 => {
+                let mut matcher = vec![parts[0].clone(), parts[1].clone()];
+                matcher.extend(parts[3..].iter().cloned());
+                out.push(format!("AND,(({condition}),({})),{}", matcher.join(","), parts[2]));
+            }
+            _ => return Err("rule:invalid".into()),
+        }
+    }
+    Ok(out)
+}
+
+/// Rule lines for an inline provider's `payload`, each sent to `policy`.
+fn inline_rules(provider: &serde_yaml::Value, behavior: &str, policy: &str, options: &[String]) -> std::result::Result<Vec<String>, String> {
+    let payload = provider.get("payload").and_then(serde_yaml::Value::as_sequence).ok_or("rule-provider:payload")?;
+    let suffix = if options.is_empty() { String::new() } else { format!(",{}", options.join(",")) };
+    payload.iter().map(|entry| {
+        let entry = entry.as_str().ok_or("rule-provider:payload")?.trim();
+        Ok(match behavior {
+            "domain" => match entry.strip_prefix("+.").filter(|rest| !rest.contains('*')) {
+                Some(rest) => format!("DOMAIN-SUFFIX,{rest},{policy}"),
+                None => format!("{},{policy}", crate::dns::clash_domain_rule(entry).map_err(|_| "rule-provider:payload")?),
+            },
+            "ipcidr" => format!("IP-CIDR,{entry},{policy}{suffix}"),
+            _ => {
+                let parts: Vec<&str> = crate::rule::split_top(entry);
+                let mut line = vec![parts[0].to_string(), parts.get(1).copied().unwrap_or_default().to_string(), policy.to_string()];
+                line.extend(parts.iter().skip(2).map(|p| p.to_string()));
+                line.join(",")
+            }
+        })
+    }).collect()
+}
+
+/// The native set rule for a remote or file rule provider: its type and source.
+fn provider_set(provider: &serde_yaml::Value, source: &str) -> std::result::Result<(String, String), String> {
+    let kind = match provider.get("behavior").and_then(serde_yaml::Value::as_str).unwrap_or("classical") {
+        "domain" => "DOMAIN-SET", "ipcidr" => "CIDR-SET", "classical" => "RULE-SET", _ => return Err("rule-provider:behavior".into()),
+    };
+    let Some(reference) = provider.get("url").or_else(|| provider.get("path")).and_then(serde_yaml::Value::as_str) else {
+        return Err(issue_key("rule-provider-type", provider.get("type").and_then(serde_yaml::Value::as_str).unwrap_or_default()));
+    };
+    let reference = absolute_reference(source, reference).map_err(|_| "rule-provider:reference".to_string())?;
+    match provider.get("format").and_then(serde_yaml::Value::as_str) {
+        None | Some("yaml" | "text") => Ok((kind.into(), reference)),
+        Some("mrs") => Ok(("MRS-SET".into(), reference)),
+        Some(format) => Err(issue_key("rule-provider-format", format)),
+    }
+}
+
+/// `((RULE-SET,name),(DST-PORT,443))`: providers named inside AND/OR/NOT become their sets.
+fn logical_sets(value: &str, yaml: Option<&serde_yaml::Value>, source: &str) -> std::result::Result<String, String> {
+    let inner = value.strip_prefix('(').and_then(|v| v.strip_suffix(')')).ok_or("rule:invalid")?;
+    let mut parts = Vec::new();
+    for sub in crate::rule::split_top(inner) {
+        let body = sub.strip_prefix('(').and_then(|v| v.strip_suffix(')')).ok_or("rule:invalid")?;
+        let mut fields: Vec<String> = crate::rule::split_top(body).into_iter().map(String::from).collect();
+        match fields[0].to_ascii_uppercase().as_str() {
+            "RULE-SET" if fields.len() > 1 => {
+                let provider = yaml.and_then(|v| v.get("rule-providers")).and_then(|v| v.get(&fields[1])).ok_or("rule:missing-provider")?;
+                if provider.get("type").and_then(serde_yaml::Value::as_str) == Some("inline") { return Err("rule-provider:inline-nested".into()); }
+                let (kind, set) = provider_set(provider, source)?;
+                fields[0] = kind;
+                fields[1] = set;
+            }
+            "AND" | "OR" | "NOT" if fields.len() > 1 => fields[1] = logical_sets(&fields[1], yaml, source)?,
+            _ => {}
+        }
+        parts.push(format!("({})", fields.join(",")));
+    }
+    Ok(format!("({})", parts.join(",")))
+}
+
+/// Converts the rules of a YAML or INI source. `resolve` maps a source policy name
+/// to a local policy, or `None` when it is unavailable. Used both when a profile is
+/// imported and, for managed profiles, each time the source is loaded.
+pub(crate) fn convert_rules(body: &str, yaml: Option<&serde_yaml::Value>, source: &str, resolve: &dyn Fn(&str) -> Option<String>, issues: &mut Vec<String>) -> Result<Vec<String>> {
+    Ok(convert_rules_with_ids(body, yaml, source, resolve, issues)?.into_iter().map(|(_, line)| line).collect())
+}
+
+/// A source rule's stable ID: the same rule text always has the same ID, whatever
+/// Sluice converts it to, so a local "skip this rule" survives updates and upgrades.
+pub(crate) fn rule_id(source_line: &str) -> String {
+    use blake2::Digest;
+    let digest = blake2::Blake2s256::digest(source_line.trim().as_bytes());
+    digest.iter().take(6).map(|b| format!("{b:02x}")).collect()
+}
+
+/// [`convert_rules`], each converted rule with the ID of the source rule it came from.
+pub(crate) fn convert_rules_with_ids(body: &str, yaml: Option<&serde_yaml::Value>, source: &str, resolve: &dyn Fn(&str) -> Option<String>, issues: &mut Vec<String>) -> Result<Vec<(String, String)>> {
+    let rules: Vec<String> = if yaml.and_then(|value| value.get("mode")).and_then(serde_yaml::Value::as_str).is_some_and(|mode| mode != "rule") {
+        Vec::new()
+    } else if let Some(yaml) = yaml {
+        yaml.get("rules").and_then(serde_yaml::Value::as_sequence).map(|items| items.iter().filter_map(|value| {
+            match value.as_str() {
+                Some(rule) => Some(rule.to_string()),
+                None => { issues.push("rule:invalid-entry".into()); None }
+            }
+        }).collect()).unwrap_or_default()
+    } else { section(body, "[Rule]") };
+    let mut lines = Vec::new();
+    for line in rules {
+        let id = rule_id(&line);
+        let fields: Vec<String> = crate::rule::split_top(&line).into_iter().map(String::from).collect();
+        if fields[0].eq_ignore_ascii_case("SUB-RULE") {
+            match expand_sub_rule(&fields, yaml, 0) {
+                Ok(expanded) => lines.extend(expanded.into_iter().map(|rule| (id.clone(), rule))),
+                Err(key) => issues.push(key),
+            }
+        } else { lines.push((id, line)); }
+    }
+    let mut converted = Vec::new();
+    for (id, line) in lines {
+        let mut fields: Vec<String> = crate::rule::split_top(&line).into_iter().map(String::from).collect();
+        if fields.first().is_some_and(|v| v.eq_ignore_ascii_case("MATCH")) { fields[0] = "FINAL".into(); }
+        let is_final = fields[0].eq_ignore_ascii_case("FINAL");
+        let index = if is_final { 1 } else { 2 };
+        if let Some(policy) = fields.get_mut(index) { *policy = rule_policy(policy).to_string(); }
+        let provider = (fields[0] == "RULE-SET").then(|| yaml.and_then(|v| v.get("rule-providers")).and_then(|v| v.get(&fields[1]))).flatten();
+        // Provider names are not rule values; check the policy and options alone.
+        let probe = if provider.is_some() { format!("DOMAIN,provider.invalid,{}", fields[2..].join(",")) } else { fields.join(",") };
+        let parsed = match Rule::parse(&probe) {
+            Ok(rule) => rule,
+            Err(error) if error.to_string().starts_with("unsupported rule type") => { issues.push(issue_key("rule-type", &fields[0].to_ascii_uppercase())); continue; }
+            Err(_) => { issues.push("rule:invalid".into()); continue; }
+        };
+        fields[index] = match parsed.policy.as_str() {
+            "DIRECT" | "REJECT" => parsed.policy.clone(),
+            name => match resolve(name) {
+                Some(policy) => policy,
+                None => { issues.push("rule:missing-policy".into()); continue; }
+            },
+        };
+        if fields[0].eq_ignore_ascii_case("GEOIP") {
+            if let Some(db) = yaml.and_then(|yaml| yaml.get("geox-url")).and_then(|geo| geo.get("geoip")).and_then(serde_yaml::Value::as_str) {
+                fields[0] = "GEOIP-DAT".into();
+                fields[1] = format!("{}|{}", absolute_reference(source, db)?, fields[1]);
+            }
+        }
+        if let Some(provider) = provider {
+            if provider.get("type").and_then(serde_yaml::Value::as_str) == Some("inline") {
+                let behavior = provider.get("behavior").and_then(serde_yaml::Value::as_str).unwrap_or("classical");
+                match inline_rules(provider, behavior, &fields[2], &fields[3..]) {
+                    Ok(rules) => converted.extend(rules.into_iter().map(|rule| (id.clone(), rule))),
+                    Err(key) => issues.push(key),
+                }
+                continue;
+            }
+            match provider_set(provider, source) {
+                Ok((kind, value)) => { fields[0] = kind; fields[1] = value; }
+                Err(key) => { issues.push(key); continue; }
+            }
+        } else if matches!(fields[0].as_str(), "AND" | "OR" | "NOT") && fields.len() > 1 {
+            match logical_sets(&fields[1], yaml, source) {
+                Ok(value) => fields[1] = value,
+                Err(key) => { issues.push(key); continue; }
+            }
+        } else if matches!(fields[0].as_str(), "RULE-SET" | "DOMAIN-SET" | "CIDR-SET") {
+            fields[1] = absolute_reference(source, &fields[1])?;
+        }
+        converted.push((id, fields.join(",")));
+        if is_final { break; }
+    }
+    Ok(converted)
+}
+
+/// Whether traffic sent to `policy` can reach a node: some member, followed through
+/// groups, is a node, `DIRECT`, or a subscription the group draws nodes from.
+fn reaches_a_node(config: &Config, policy: &str, seen: &mut HashSet<String>) -> bool {
+    if policy == "DIRECT" { return true; }
+    if policy == "REJECT" || !seen.insert(policy.to_string()) { return false; }
+    let Some(group) = config.groups.iter().find(|g| g.name == policy) else { return true };
+    if !group.sources.is_empty() || group.policy_path.is_some() { return true; }
+    match &group.kind {
+        GroupKind::Subnet { default, entries } => std::iter::once(default).chain(entries.iter().map(|(_, p)| p)).any(|p| reaches_a_node(config, p, seen)),
+        _ => group.options.iter().any(|option| reaches_a_node(config, option, seen)),
+    }
+}
+
+/// The source's default route must still lead somewhere. An import that would send
+/// all unmatched traffic to REJECT is refused instead of shown as a usable profile.
+fn check_default_route(config: &Config, source_final: Option<&str>) -> Result<()> {
+    let Some(last) = config.rules.last() else { return Ok(()) };
+    if source_final == Some("REJECT") || reaches_a_node(config, &last.policy, &mut HashSet::new()) { return Ok(()); }
+    bail!("导入后默认出口「{}」没有可用节点，所有未匹配的流量都会被拒绝。来源中的节点或策略组可能都不受支持", last.policy)
+}
+
+fn source_format(body: &str) -> &'static str {
+    if crate::yaml_nodes::looks_like(body) { "clash" }
+    else if body.lines().any(|line| { let line = line.trim(); line.starts_with('[') && line.ends_with(']') }) { "surge" }
+    else { "links" }
+}
+
+/// The policy of the source's own FINAL rule, as written there.
+fn source_final(body: &str, yaml: Option<&serde_yaml::Value>, source: &str) -> Option<String> {
+    let rules = convert_rules(body, yaml, source, &|name| Some(name.to_string()), &mut Vec::new()).ok()?;
+    rules.last()?.strip_prefix("FINAL,").map(|rest| rest.split(',').next().unwrap_or_default().to_string())
+}
+
+/// Surge's `#!MANAGED-CONFIG <url> interval=<seconds> strict=<bool>` first line.
+fn managed_interval(body: &str) -> Option<u64> {
+    let header = body.lines().next()?.trim().strip_prefix("#!MANAGED-CONFIG")?;
+    header.split_whitespace().find_map(|part| part.strip_prefix("interval=")?.parse().ok())
+}
+
+#[cfg(test)]
 pub fn convert_named(body: &str, source: &str, local: &str, source_name: &str) -> Result<String> {
+    convert_profile(body, source, local, source_name, false)
+}
+
+/// Imports a whole profile. A managed import keeps policy groups and rules with the
+/// source, refreshed on every update; otherwise they are copied once as local entries.
+pub fn convert_profile(body: &str, source: &str, local: &str, source_name: &str, managed: bool) -> Result<String> {
     let body = decoded(body);
     if crate::singbox_nodes::looks_like(&body) {
         validate_source(source, source_name)?;
@@ -394,21 +697,27 @@ pub fn convert_named(body: &str, source: &str, local: &str, source_name: &str) -
         Config::parse(&body)?;
         return Ok(body);
     }
-    let mut issues = Vec::new();
-    if !crate::yaml_nodes::looks_like(&body) && body.lines().any(|line| {
-        let line = line.trim(); line.starts_with('[') && line.ends_with(']')
-    }) { issues.extend(reject_unimported_sections(&body)?); }
     validate_source(source, source_name)?;
+    let format = source_format(&body);
+    let mut issues = Vec::new();
+    if format == "surge" { issues.extend(unimported_sections(&body)); }
+    let yaml = if format == "clash" { Some(crate::yaml_nodes::load(&body)?) } else { None };
+    let providers = yaml.as_ref().map(|yaml| provider_subscriptions(yaml, source, source_name, &mut issues)).unwrap_or_default();
+
     let (parsed_nodes, skipped, notices) = crate::subscription::parse_with_metadata(&body, source);
     let notice_names: HashSet<_> = notices.iter().map(String::as_str).collect();
-    issues.extend(skipped.iter().map(|_| "node:unsupported".to_string()));
-    let group_defs = match crate::subscription::parse_group_defs_report(source_name, &body, true) {
-        Ok((groups, skipped)) => {
-            for _ in 0..skipped { issues.push("group:unsupported".into()); }
-            groups
-        }
-        Err(_) => { issues.push("groups:unsupported".into()); Vec::new() }
-    };
+    match yaml.as_ref().and_then(|yaml| yaml.get("proxies")).and_then(serde_yaml::Value::as_sequence) {
+        Some(items) => for item in items {
+            if crate::yaml_nodes::proxy(item).is_err() {
+                if item.get("name").and_then(serde_yaml::Value::as_str).is_some_and(|name| notice_names.contains(name)) { continue; }
+                let (family, key) = crate::yaml_nodes::issue_key(item);
+                issues.push(issue_key(family, &key));
+            } else {
+                issues.extend(crate::yaml_nodes::degraded_options(item).iter().map(|key| issue_key("node-degraded", key)));
+            }
+        },
+        None => issues.extend(skipped.iter().map(|_| "node:unsupported".to_string())),
+    }
     let mut checked_names = HashSet::new();
     let mut nodes = Vec::new();
     for (name, def) in parsed_nodes {
@@ -418,106 +727,24 @@ pub fn convert_named(body: &str, source: &str, local: &str, source_name: &str) -
         }
         let mut candidate = vec![(name.clone(), def.clone())];
         if crate::subscription::resolve_source_paths(&mut candidate, source, Path::new(".")).is_err()
-            || crate::router::Router::new(&Config { proxies: candidate, rules: vec![Rule::parse("FINAL,REJECT")?], ..Config::default() }).is_err() {
+            || crate::router::build_outbound(&candidate[0].0, &candidate[0].1).is_err() {
             issues.push("node:invalid".into());
             continue;
         }
         nodes.push((name, def));
     }
     let node_names: HashSet<_> = nodes.iter().map(|(name, _)| name.as_str()).collect();
-    if node_names.len() != nodes.len() { bail!("profile contains duplicate node names"); }
-    let mut unique_groups = HashSet::new();
-    let group_defs = group_defs.into_iter().filter(|group| {
-        let unique = unique_groups.insert(group.name.clone());
-        if !unique { issues.push("group:duplicate-name".into()); }
-        unique
-    }).collect::<Vec<_>>();
-    let group_defs = group_defs.into_iter().filter(|group| {
-        let portable = group.policy_path.is_none() && group.sources.is_empty();
-        if !portable { issues.push("group:nested-source".into()); }
-        portable
-    }).collect::<Vec<_>>();
-    let mut usable_groups: HashSet<String> = group_defs.iter().map(|group| group.name.clone()).collect();
-    loop {
-        let before = usable_groups.len();
-        let available = usable_groups.clone();
-        usable_groups.retain(|name| group_defs.iter().find(|group| &group.name == name).is_some_and(|group| {
-            let valid = |member: &str| matches!(member, "DIRECT" | "REJECT") || node_names.contains(member) || available.contains(member);
-            match &group.kind {
-                GroupKind::Subnet { default, entries } => valid(default) && entries.iter().all(|(_, policy)| valid(policy)),
-                _ => true,
-            }
-        }));
-        if usable_groups.len() == before { break; }
-    }
-    if usable_groups.len() != group_defs.len() { issues.push("group:missing-member".into()); }
-    let group_defs = group_defs.into_iter().filter_map(|mut group| {
-        if !usable_groups.contains(&group.name) { return None; }
-        group.options.retain(|member| {
-            let valid = matches!(member.as_str(), "DIRECT" | "REJECT") || node_names.contains(member.as_str()) || usable_groups.contains(member);
-            if !valid && !notice_names.contains(member.as_str()) { issues.push("group:missing-member".into()); }
-            valid
-        });
-        Some(group)
-    }).collect::<Vec<_>>();
-    let mut topology = Config { subscription_nodes: nodes.iter().map(|(name, def)| crate::subscription::SubscriptionNode {
-        id: node_reference(source_name, name), name: name.clone(), source: source_name.into(),
-        kind: String::new(), server: String::new(), port: 0, aliases: Vec::new(), udp: def.udp_enabled(),
-    }).collect(), ..Config::default() };
-    crate::subscription::import_group_defs(&mut topology, source_name, group_defs)?;
-    if nodes.is_empty() && topology.groups.is_empty() { bail!("source has no supported nodes or policy groups"); }
-    // Imported groups become local groups under their upstream names.
-    let owned = owned_names(&topology.groups, source_name);
-    let group_ids: HashSet<_> = owned.values().cloned().collect();
-    let own = |reference: &str| owned.get(reference).cloned().unwrap_or_else(|| reference.to_string());
-    let yaml: Option<serde_yaml::Value> = if crate::yaml_nodes::looks_like(&body) { Some(serde_yaml::from_str(&body)?) } else { None };
-    let rules: Vec<String> = if yaml.as_ref().and_then(|value| value.get("mode")).and_then(serde_yaml::Value::as_str).is_some_and(|mode| mode != "rule") {
-        Vec::new()
-    } else if let Some(yaml) = &yaml {
-        yaml.get("rules").and_then(serde_yaml::Value::as_sequence).map(|items| items.iter().filter_map(|value| {
-            match value.as_str() {
-                Some(rule) => Some(rule.to_string()),
-                None => { issues.push("rule:invalid-entry".into()); None }
-            }
-        }).collect()).unwrap_or_default()
-    } else { section(&body, "[Rule]") };
-    let mut converted = Vec::new();
-    let mut has_final = false;
-    for line in rules {
-        let mut fields: Vec<String> = crate::rule::split_top(&line).into_iter().map(String::from).collect();
-        if fields.first().is_some_and(|v| v.eq_ignore_ascii_case("MATCH")) { fields[0] = "FINAL".into(); }
-        let parsed = match Rule::parse(&fields.join(",")) {
-            Ok(rule) => rule,
-            Err(_) => { issues.push("rule:unsupported".into()); continue; }
-        };
-        let is_final = fields[0].eq_ignore_ascii_case("FINAL");
-        let index = if is_final { 1 } else { 2 };
-        fields[index] = match parsed.policy.as_str() {
-            "DIRECT" | "REJECT" => parsed.policy.clone(),
-            name if group_ids.contains(&own(&group_reference(source_name, name))) => own(&group_reference(source_name, name)),
-            name if node_names.contains(name) => node_reference(source_name, name),
-            _ => { issues.push("rule:missing-policy".into()); continue; }
-        };
-        has_final |= is_final;
-        if fields[0].eq_ignore_ascii_case("GEOIP") {
-            if let Some(db) = yaml.as_ref().and_then(|yaml| yaml.get("geox-url")).and_then(|geo| geo.get("geoip")).and_then(serde_yaml::Value::as_str) {
-                fields[0] = "GEOIP-DAT".into();
-                fields[1] = format!("{}|{}", absolute_reference(source, db)?, fields[1]);
-            }
-        }
-        if matches!(fields[0].as_str(), "RULE-SET" | "DOMAIN-SET" | "CIDR-SET") {
-            if let Some(provider) = yaml.as_ref().and_then(|v| v.get("rule-providers")).and_then(|v| v.get(&fields[1])) {
-                let behavior = provider.get("behavior").and_then(serde_yaml::Value::as_str).unwrap_or("classical");
-                match behavior { "domain" => fields[0] = "DOMAIN-SET".into(), "ipcidr" => fields[0] = "CIDR-SET".into(), "classical" => {}, _ => { issues.push("rule-provider:behavior".into()); continue; } }
-                let Some(reference) = provider.get("url").or_else(|| provider.get("path")).and_then(serde_yaml::Value::as_str) else {
-                    issues.push("rule-provider:reference".into());
-                    continue;
-                };
-                fields[1] = absolute_reference(source, reference)?;
-            } else { fields[1] = absolute_reference(source, &fields[1])?; }
-        }
-        converted.push(fields.join(","));
-    }
+    let sources = crate::subscription::GroupSources {
+        inline: Some(source_name.to_string()),
+        providers: providers.iter().map(|p| (p.clash.clone(), p.name.clone())).collect(),
+    };
+    let (group_defs, group_issues) = match crate::subscription::parse_group_defs_report(source_name, &body, &sources) {
+        Ok(result) => result,
+        Err(_) => (Vec::new(), vec!["group:invalid".to_string()]),
+    };
+    issues.extend(group_issues);
+    if nodes.is_empty() && providers.is_empty() && group_defs.is_empty() { bail!("source has no supported nodes or policy groups"); }
+
     let mut general = local_general(local);
     let mut dns_rules = Vec::new();
     let mut fallback = None;
@@ -541,57 +768,305 @@ pub fn convert_named(body: &str, source: &str, local: &str, source_name: &str) -
             hosts
         }
         Err(_) => {
-            issues.push("settings:invalid".into());
+            issues.push("setting:invalid".into());
             Vec::new()
         }
     };
-    if yaml.is_some() && general.iter().all(|line| !line.starts_with("geoip-db")) && converted.iter().any(|line| line.starts_with("GEOIP,CN,")) {
-        replace_general(&mut general, "geoip-db", "builtin:cn")?;
-    }
+    // Keys that only hold `&anchors` for other entries are not settings.
+    let anchors = crate::yaml_nodes::anchor_holders(&body);
+    issues.retain(|issue| !issue.strip_prefix("setting:").is_some_and(|key| anchors.contains(key)));
+
+    let mut subscriptions = vec![format!("{source_name} = policy-path=\"{source}\"")];
+    if let Some(interval) = managed_interval(&body) { subscriptions[0].push_str(&format!(", update-interval={}", interval.max(60))); }
+    subscriptions.extend(providers.iter().map(|p| p.line.clone()));
+    let source_final = source_final(&body, yaml.as_ref(), source);
+    let (groups, converted, group_count, rule_count) = if managed {
+        subscriptions[0].push_str(", import-groups=true, import-rules=true");
+        // Checked the way each load will read it: groups under the source, rules after them.
+        let mut topology = topology_of(source_name, &node_names);
+        crate::subscription::import_group_defs(&mut topology, source_name, group_defs)?;
+        let group_ids: HashSet<String> = topology.groups.iter().map(|g| g.name.clone()).collect();
+        let resolve = |name: &str| {
+            let group = group_reference(source_name, name);
+            if group_ids.contains(&group) { Some(group) } else { node_names.contains(name).then(|| node_reference(source_name, name)) }
+        };
+        let rules = convert_rules(&body, yaml.as_ref(), source, &resolve, &mut issues)?;
+        let counts = (topology.groups.len(), rules.len());
+        // The local FINAL only carries traffic while the source has never loaded.
+        let fallback = format!("默认出口 = select, use={source_name}");
+        topology.rules = rules.iter().map(|line| Rule::parse(line)).collect::<Result<_>>()?;
+        if !rules.last().is_some_and(|line| line.starts_with("FINAL,")) { topology.rules.push(Rule::parse("FINAL,默认出口")?); }
+        topology.groups.push(crate::config::parse_group(&fallback)?);
+        check_default_route(&topology, source_final.as_deref())?;
+        (vec![fallback], vec![format!("SUBSCRIPTION-RULES,{source_name}"), "FINAL,默认出口".into()], counts.0, counts.1)
+    } else {
+        let copied = copied_topology(&body, yaml.as_ref(), source, source_name, &node_names, &notice_names, group_defs, source_final.as_deref(), &CopyOptions::default(), &mut issues)?;
+        let groups: Vec<String> = copied.groups.into_iter().map(|(_, line)| line).collect();
+        (groups.clone(), copied.rules.clone(), groups.len(), copied.rules.len())
+    };
+
     let general = general.join("\n");
-    let mut output = format!("# Imported profile: local device settings retained; groups and rules copied as editable local entries.\n[General]\n{general}\n\n[Subscription]\n{source_name} = policy-path=\"{source}\"\n");
-    let mut groups: Vec<String> = topology.groups.iter().map(|g| group_line(g, &own)).collect();
-    if !has_final {
-        let group = topology.groups.first().map_or_else(|| format!("默认出口 = select, use={source_name}"), |g| format!("默认出口 = select, {}", own(&g.name)));
-        groups.push(group);
-        converted.push("FINAL,默认出口".into());
-    }
+    let header = if managed { "# Managed profile: policy groups and rules follow the source; local device settings retained." }
+        else { "# Imported profile: local device settings retained; groups and rules copied as editable local entries." };
+    let mut output = format!("{header}\n[General]\n{general}\n\n[Subscription]\n{}\n", subscriptions.join("\n"));
     if !groups.is_empty() { output.push_str(&format!("\n[Proxy Group]\n{}\n", groups.join("\n"))); }
     output.push_str(&format!("\n[Rule]\n{}\n", converted.join("\n")));
     if !hosts.is_empty() { output.push_str(&format!("\n[Host]\n{}\n", hosts.join("\n"))); }
     append_dns_rules(&mut output, &dns_rules)?;
     if let Some(fallback) = fallback { append_section(&mut output, "DNS Fallback", &[serde_json::to_string(&fallback)?]); }
     for name in ["Host", "Network DNS", "DNS Rule", "DNS Fallback", "MITM", "URL Rewrite", "Header Rewrite", "Body Rewrite", "Map Local"] {
+        // HTTPS decryption from a remote source needs the user's own decision.
+        if name == "MITM" && !source.starts_with("file:") && !section(&body, "[MITM]").is_empty() { issues.push("section:MITM".into()); continue; }
         let lines = section(&body, &format!("[{name}]"));
         if !lines.is_empty() { output.push_str(&format!("\n[{name}]\n{}\n", lines.join("\n"))); }
     }
-    if !issues.is_empty() {
-        let mut counts = std::collections::BTreeMap::<String, usize>::new();
-        for issue in issues {
-            let category = match issue.split_once(':') {
-                Some(("group", "missing-member")) => "group:missing-member".to_string(),
-                Some(("group", "duplicate-name")) => "group:duplicate-name".to_string(),
-                Some(("group", "nested-source")) => "group:unsupported".to_string(),
-                Some(("rule", "missing-policy")) => "rule:missing-policy".to_string(),
-                Some(("rule-provider", _)) => "rule-provider:unsupported".to_string(),
-                Some(("setting", key)) => safe_issue_key("setting", key),
-                Some(("dns", key)) => safe_issue_key("dns", key),
-                Some(("section", key)) => safe_issue_key("section", key),
-                Some(("settings", _)) => "setting:invalid".to_string(),
-                Some(("sniffer", _)) => "sniffer:unsupported".to_string(),
-                Some(("node", _)) => "node:unsupported".to_string(),
-                Some(("group", _)) | Some(("groups", _)) => "group:unsupported".to_string(),
-                Some(("rule", _)) => "rule:unsupported".to_string(),
-                _ => "other:unsupported".to_string(),
-            };
-            *counts.entry(category).or_default() += 1;
-        }
-        let encoded = serde_json::to_string(&counts)?;
-        output.push_str(&format!("\n# sluice-import-issues: {encoded}\n"));
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    for issue in issues {
+        let (family, key) = issue.split_once(':').unwrap_or(("other", "unsupported"));
+        *counts.entry(issue_key(family, key)).or_default() += 1;
     }
+    counts.insert(issue_key("format", format), 1);
+    counts.insert("count:nodes".into(), nodes.len());
+    counts.insert("count:groups".into(), group_count);
+    counts.insert("count:rules".into(), rule_count);
+    output.push_str(&format!("\n# sluice-import-issues: {}\n", serde_json::to_string(&counts)?));
     let checked = Config::parse(&output)?;
     validate_imported_fallback(&checked)?;
     Ok(output)
+}
+
+/// The source's nodes as the subscription catalog that group import checks members against.
+fn topology_of(source_name: &str, node_names: &HashSet<&str>) -> Config {
+    Config { subscription_nodes: node_names.iter().map(|name| crate::subscription::SubscriptionNode {
+        id: node_reference(source_name, name), name: name.to_string(), source: source_name.into(),
+        kind: String::new(), server: String::new(), port: 0, aliases: Vec::new(), udp: true,
+    }).collect(), ..Config::default() }
+}
+
+/// Groups and rules copied once as local entries named after the source's own.
+/// How a source's groups and rules are copied into a profile.
+#[derive(Default)]
+struct CopyOptions {
+    /// Local names already used in the profile.
+    taken: HashSet<String>,
+    /// Source rules left out, by [`rule_id`].
+    skip: HashSet<String>,
+    /// The profile has its own FINAL: none is added when the source lacks one.
+    has_final: bool,
+}
+
+/// A source's groups (with the reference each replaces) and rules as local entries.
+struct Copied {
+    groups: Vec<(String, String)>,
+    rules: Vec<String>,
+    /// `@Source/group/Name` → its local name.
+    owned: std::collections::HashMap<String, String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn copied_topology(body: &str, yaml: Option<&serde_yaml::Value>, source: &str, source_name: &str, node_names: &HashSet<&str>,
+    notice_names: &HashSet<&str>, group_defs: Vec<GroupDef>, source_final: Option<&str>, options: &CopyOptions, issues: &mut Vec<String>) -> Result<Copied> {
+    let mut usable_groups: HashSet<String> = group_defs.iter().map(|group| group.name.clone()).collect();
+    loop {
+        let before = usable_groups.len();
+        let available = usable_groups.clone();
+        usable_groups.retain(|name| group_defs.iter().find(|group| &group.name == name).is_some_and(|group| {
+            let valid = |member: &str| matches!(member, "DIRECT" | "REJECT") || node_names.contains(member) || available.contains(member);
+            match &group.kind {
+                GroupKind::Subnet { default, entries } => valid(default) && entries.iter().all(|(_, policy)| valid(policy)),
+                _ => true,
+            }
+        }));
+        if usable_groups.len() == before { break; }
+    }
+    if usable_groups.len() != group_defs.len() { issues.push("group:missing-member".into()); }
+    let group_defs = group_defs.into_iter().filter_map(|mut group| {
+        if !usable_groups.contains(&group.name) { return None; }
+        let had_members = !group.options.is_empty();
+        group.options.retain(|member| {
+            let valid = matches!(member.as_str(), "DIRECT" | "REJECT") || node_names.contains(member.as_str()) || usable_groups.contains(member)
+                || member.strip_prefix(&node_reference(source_name, "")).is_some_and(|node| node_names.contains(unescape(node).as_str()));
+            if !valid && !notice_names.contains(member.as_str()) { issues.push("group:missing-member".into()); }
+            valid
+        });
+        if had_members && group.options.is_empty() && group.sources.is_empty() { issues.push("group:emptied".into()); }
+        Some(group)
+    }).collect::<Vec<_>>();
+    let mut topology = topology_of(source_name, node_names);
+    crate::subscription::import_group_defs(&mut topology, source_name, group_defs)?;
+    // Imported groups become local groups under their upstream names.
+    let owned = owned_names(&topology.groups, source_name, &options.taken);
+    let group_ids: HashSet<_> = owned.values().cloned().collect();
+    let own = |reference: &str| owned.get(reference).cloned().unwrap_or_else(|| reference.to_string());
+    let resolve = |name: &str| {
+        let local = own(&group_reference(source_name, name));
+        if group_ids.contains(&local) { Some(local) } else { node_names.contains(name).then(|| node_reference(source_name, name)) }
+    };
+    let mut converted: Vec<String> = convert_rules_with_ids(body, yaml, source, &resolve, issues)?.into_iter()
+        .filter(|(id, _)| !options.skip.contains(id)).map(|(_, line)| line).collect();
+    let mut groups: Vec<(String, String)> = topology.groups.iter().map(|g| (g.name.clone(), group_line(g, &own))).collect();
+    let mut check = Config { groups: topology.groups.iter().map(|g| {
+        let mut g = g.clone();
+        g.name = own(&g.name);
+        g.options = g.options.iter().map(|o| own(o)).collect();
+        if let GroupKind::Subnet { default, entries } = &mut g.kind {
+            *default = own(default);
+            for (_, policy) in entries.iter_mut() { *policy = own(policy); }
+        }
+        g
+    }).collect(), ..Config::default() };
+    if !converted.last().is_some_and(|line| line.starts_with("FINAL,")) {
+        if options.has_final { return Ok(Copied { groups, rules: converted, owned }); }
+        let group = topology.groups.first().map_or_else(|| format!("默认出口 = select, use={source_name}"), |g| format!("默认出口 = select, {}", own(&g.name)));
+        check.groups.push(crate::config::parse_group(&group)?);
+        groups.push(("默认出口".into(), group));
+        converted.push("FINAL,默认出口".into());
+    }
+    check.rules = vec![Rule::parse(converted.last().expect("FINAL rule"))?];
+    check_default_route(&check, source_final)?;
+    Ok(Copied { groups, rules: converted, owned })
+}
+
+/// The subscription a smart profile's groups and rules come from.
+pub const SMART_TEMPLATE_NAME: &str = "Sluice 模板";
+
+/// A smart profile: nodes from `subscriptions` (name, address), groups and rules from
+/// a Sluice template (`sluice:template/smart-cn` or `smart-global`), followed on every
+/// update. Device settings come from `local`. The local default only carries traffic
+/// until the template has loaded once, which for a built-in template is never needed.
+pub fn smart_profile(local: &str, variant: &str, subscriptions: &[(String, String)]) -> Result<String> {
+    ensure!(matches!(variant, "smart-cn" | "smart-global"), "unknown smart template {variant:?}");
+    ensure!(!subscriptions.is_empty(), "a smart profile needs at least one subscription");
+    let mut names = HashSet::new();
+    let mut lines = Vec::new();
+    for (name, source) in subscriptions {
+        validate_source(source, name)?;
+        ensure!(name != SMART_TEMPLATE_NAME && names.insert(name.as_str()), "subscription name {name:?} is used twice");
+        lines.push(format!("{name} = policy-path=\"{source}\""));
+    }
+    lines.push(format!("{SMART_TEMPLATE_NAME} = policy-path=\"sluice:template/{variant}\", template=true, import-groups=true, import-rules=true"));
+    let all: Vec<&str> = subscriptions.iter().map(|(name, _)| name.as_str()).collect();
+    let output = format!("# Smart profile: groups and rules follow the Sluice template; nodes come from the subscriptions.\n[General]\n{}\n\n[Subscription]\n{}\n\n[Proxy Group]\n默认出口 = select, use={}\n\n[Rule]\nSUBSCRIPTION-RULES,{SMART_TEMPLATE_NAME}\nFINAL,默认出口\n",
+        local_general(local).join("\n"), lines.join("\n"), all.join("|"));
+    Config::parse(&output)?;
+    Ok(output)
+}
+
+/// A managed profile turned into an ordinary local one.
+#[derive(Debug, serde::Serialize)]
+pub struct Detached {
+    pub text: String,
+    /// Upstream group references and the local names they became, for saved selections.
+    pub renames: std::collections::BTreeMap<String, String>,
+}
+
+/// Replaces `from` with `to` where it stands as a whole policy reference.
+fn replace_reference(text: &str, from: &str, to: &str) -> String {
+    let boundary = |c: Option<char>| c.is_none_or(|c| c.is_whitespace() || matches!(c, ',' | '=' | '"' | '|' | '(' | ')' | ':'));
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(from) {
+        out.push_str(&rest[..at]);
+        let before = out.chars().last();
+        let after = rest[at + from.len()..].chars().next();
+        out.push_str(if boundary(before) && boundary(after) { to } else { from });
+        rest = &rest[at + from.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Stops following the sources of a managed profile: their groups and rules become
+/// local entries where they were loaded, local overrides and skipped rules are kept,
+/// and every reference moves to the local names. `sources` holds each managed
+/// subscription's text, as last downloaded.
+pub fn detach(local: &str, sources: &std::collections::HashMap<String, String>) -> Result<Detached> {
+    let config = Config::parse(local)?;
+    let mut text = local.to_string();
+    let mut renames = std::collections::BTreeMap::new();
+    let mut taken: HashSet<String> = config.groups.iter().map(|g| g.name.clone()).filter(|n| !n.starts_with('@')).collect();
+    for provider in config.providers.iter().filter(|p| p.import_groups || p.import_rules) {
+        let body = decoded(sources.get(&provider.name).ok_or_else(|| anyhow!("subscription {:?} has not been downloaded yet", provider.name))?);
+        ensure!(!crate::singbox_nodes::looks_like(&body), "subscription {:?} is a sing-box profile, which is not managed", provider.name);
+        let body = rebase_resources(&body, &provider.path)?;
+        let yaml = if crate::yaml_nodes::looks_like(&body) { Some(crate::yaml_nodes::load(&body)?) } else { None };
+        let mut issues = Vec::new();
+        let (parsed, _, notices) = crate::subscription::parse_with_metadata(&body, &provider.path);
+        let node_list: Vec<String> = parsed.into_iter().filter(|(name, def)| crate::router::build_outbound(name, def).is_ok()).map(|(name, _)| name).collect();
+        let node_names: HashSet<&str> = node_list.iter().map(String::as_str).collect();
+        let notice_names: HashSet<&str> = notices.iter().map(String::as_str).collect();
+        let group_defs = if provider.import_groups {
+            // A template draws on the profile's own node subscriptions, as when it is loaded.
+            let subs = if provider.template {
+                config.providers.iter().filter(|p| !p.template && !p.import_groups).map(|p| (p.name.clone(), p.name.clone())).collect()
+            } else {
+                yaml.as_ref().map(|y| provider_subscriptions(y, &provider.path, &provider.name, &mut Vec::new())).unwrap_or_default()
+                    .into_iter().filter(|p| config.providers.iter().any(|known| known.name == p.name)).map(|p| (p.clash, p.name)).collect()
+            };
+            let sources = crate::subscription::GroupSources { inline: Some(provider.name.clone()), providers: subs };
+            crate::subscription::parse_group_defs_report(&provider.name, &body, &sources)?.0
+        } else { Vec::new() };
+        let skip: HashSet<String> = config.rule_imports.iter().filter(|(_, name, _)| name == &provider.name).flat_map(|(_, _, skip)| skip.iter().cloned()).collect();
+        let options = CopyOptions { taken: taken.clone(), skip, has_final: true };
+        let copied = copied_topology(&body, yaml.as_ref(), &provider.path, &provider.name, &node_names, &notice_names, group_defs, None, &options, &mut issues)?;
+        taken.extend(copied.owned.values().cloned());
+        let overridden: HashSet<&str> = config.groups.iter().map(|g| g.name.as_str()).filter(|n| copied.owned.contains_key(*n)).collect();
+        let group_lines: Vec<&str> = copied.groups.iter().filter(|(reference, _)| !overridden.contains(reference.as_str())).map(|(_, line)| line.as_str()).collect();
+        let (rules, final_rule): (Vec<&String>, Option<&String>) = if provider.import_rules {
+            let end = copied.rules.iter().position(|r| r.starts_with("FINAL,")).unwrap_or(copied.rules.len());
+            (copied.rules[..end].iter().collect(), copied.rules.get(end))
+        } else { (Vec::new(), None) };
+        text = detach_text(&text, &provider.name, &group_lines, &rules, final_rule)?;
+        renames.extend(copied.owned);
+    }
+    for (from, to) in &renames { text = replace_reference(&text, from, to); }
+    Config::parse(&text)?;
+    Ok(Detached { text, renames })
+}
+
+/// One subscription's part of [`detach`], as a text edit that keeps the rest as written.
+fn detach_text(text: &str, name: &str, groups: &[&str], rules: &[&String], final_rule: Option<&String>) -> Result<String> {
+    let flags = regex::Regex::new(r",\s*import-(?:groups|rules)\s*=\s*true")?;
+    let mut out: Vec<String> = Vec::new();
+    let mut section = String::new();
+    let mut groups_written = false;
+    let last_final = {
+        let mut current = String::new();
+        let mut index = None;
+        for (i, line) in text.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') { current = trimmed.to_string(); }
+            else if current == "[Rule]" && trimmed.to_ascii_uppercase().starts_with("FINAL,") { index = Some(i); }
+        }
+        index
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if section == "[Proxy Group]" && !groups_written { out.extend(groups.iter().map(|g| g.to_string())); groups_written = true; }
+            section = trimmed.to_string();
+            out.push(line.to_string());
+            continue;
+        }
+        match section.as_str() {
+            "[Subscription]" if trimmed.split_once('=').is_some_and(|(n, _)| n.trim() == name) => out.push(flags.replace_all(line, "").into_owned()),
+            "[Rule]" if trimmed.split(',').next().is_some_and(|k| k.trim().eq_ignore_ascii_case("SUBSCRIPTION-RULES"))
+                && trimmed.split(',').nth(1).is_some_and(|n| n.trim() == name) => out.extend(rules.iter().map(|r| r.to_string())),
+            "[Rule]" if Some(i) == last_final && final_rule.is_some() => out.push(final_rule.expect("checked").clone()),
+            _ => out.push(line.to_string()),
+        }
+    }
+    if section == "[Proxy Group]" && !groups_written { out.extend(groups.iter().map(|g| g.to_string())); groups_written = true; }
+    if !groups_written && !groups.is_empty() {
+        // Groups go before [Rule], where a profile written by the importer has them.
+        let at = out.iter().position(|l| l.trim() == "[Rule]").unwrap_or(out.len());
+        let mut block = vec!["[Proxy Group]".to_string()];
+        block.extend(groups.iter().map(|g| g.to_string()));
+        block.push(String::new());
+        out.splice(at..at, block);
+    }
+    Ok(out.join("\n") + "\n")
 }
 
 fn validate_imported_fallback(config: &Config) -> Result<()> {
@@ -606,9 +1081,9 @@ fn validate_imported_fallback(config: &Config) -> Result<()> {
 }
 
 /// `@Source/group/Name` → `Name`, made unique against built-ins and each other.
-fn owned_names(groups: &[GroupDef], source: &str) -> std::collections::HashMap<String, String> {
+fn owned_names(groups: &[GroupDef], source: &str, local: &HashSet<String>) -> std::collections::HashMap<String, String> {
     let prefix = group_reference(source, "");
-    let mut taken: HashSet<String> = ["DIRECT", "REJECT", "默认出口"].into_iter().map(String::from).collect();
+    let mut taken: HashSet<String> = ["DIRECT", "REJECT", "默认出口"].into_iter().map(String::from).chain(local.iter().cloned()).collect();
     groups.iter().map(|g| {
         let base = g.name.strip_prefix(&prefix).map(unescape)
             .unwrap_or_else(|| g.name.clone()).replace([',', '=', '"', '\r', '\n'], " ");
@@ -622,7 +1097,7 @@ fn owned_names(groups: &[GroupDef], source: &str) -> std::collections::HashMap<S
 }
 
 /// Undoes the `%XX` escaping of reference components.
-fn unescape(value: &str) -> String {
+pub(crate) fn unescape(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -661,12 +1136,29 @@ fn group_line(group: &GroupDef, local: &dyn Fn(&str) -> String) -> String {
         parts.push(format!("interval={}", group.interval_secs));
     }
     if let GroupKind::UrlTest { tolerance_ms } = group.kind { parts.push(format!("tolerance={tolerance_ms}")); }
+    if !group.sources.is_empty() { parts.push(format!("use={}", group.sources.join("|"))); }
+    if let Some(filter) = &group.node_filter { parts.push(format!("node-filter=\"{filter}\"")); }
+    if let Some(filter) = &group.node_exclude_filter { parts.push(format!("node-exclude-filter=\"{filter}\"")); }
+    if !group.node_exclude_type.is_empty() { parts.push(format!("node-exclude-type={}", group.node_exclude_type.join("|"))); }
     format!("{} = {}", local(&group.name), parts.join(", "))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn issues(profile: &str) -> std::collections::BTreeMap<String, usize> {
+        profile.lines().find_map(|line| line.strip_prefix("# sluice-import-issues: "))
+            .map(|json| serde_json::from_str(json).unwrap()).unwrap_or_default()
+    }
+
+    /// Whether the import reports a node, group, rule or setting it left out.
+    fn has_lost(profile: &str) -> bool {
+        issues(profile).keys().any(|key| {
+            let family = key.split(':').next().unwrap_or_default();
+            !matches!(family, "format" | "count") && !family.ends_with("-degraded")
+        })
+    }
+
     const BASE: &str = "[General]\napi-listen = 127.0.0.1:6170\nenhanced-mode = false\n[Rule]\nFINAL,DIRECT\n";
     const SOURCE: &str = "proxies:\n  - {name: HK, type: trojan, server: hk.example, port: 443, password: fixture}\nproxy-groups:\n  - {name: Main, type: select, proxies: [HK, DIRECT]}\nrules:\n  - DOMAIN-SUFFIX,office.test,Main\n  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - MATCH,Main\n";
 
@@ -716,7 +1208,11 @@ mod tests {
     #[test]
     fn preserves_ini_dns_host_mitm_and_rewrites_in_whole_profile() {
         let source = "[General]\ndns-server = 1.1.1.1\nipv6 = false\nhttp-port = 9999\n[Proxy]\nHK = trojan, hk.example, 443, password=fixture\n[Proxy Group]\nMain = select, HK, DIRECT\n[Host]\ninternal.example = 10.0.0.1\n[MITM]\nhostname = *.example.com\nca-p12 = Zml4dHVyZQ==\nh2 = true\n[URL Rewrite]\n^https://example.com/old https://example.com/new 302\n[Header Rewrite]\nhttp-request ^https://example.com/ header-add X-Test yes\n[Body Rewrite]\nhttp-response ^https://example.com/ old new\n[Map Local]\n^https://example.com/local data-type=text, data=fixture\n[Rule]\nFINAL,Main\n";
-        let imported = convert(source, "https://example.test/config", BASE).unwrap();
+        let remote = convert(source, "https://example.test/config", BASE).unwrap();
+        // HTTPS decryption is only taken from a file the user picked.
+        assert!(Config::parse(&remote).unwrap().mitm.ca_p12.is_none());
+        assert_eq!(issues(&remote).get("section:MITM"), Some(&1));
+        let imported = convert(source, "file:///tmp/source/config.conf", BASE).unwrap();
         let cfg = Config::parse(&imported).unwrap();
         assert_eq!(cfg.general.dns_server, ["1.1.1.1"]);
         assert_eq!(cfg.general.ipv6, Some(false));
@@ -745,12 +1241,12 @@ mod tests {
             SOURCE.replace("proxies: [HK, DIRECT]", "proxies: [HK, Missing]"),
             SOURCE.replace("type: trojan", "type: unsupported") ] {
             let imported = convert(&unsupported, "https://example.test/profile", BASE).unwrap();
-            assert!(imported.contains("sluice-import-issues"), "{unsupported}");
+            assert!(has_lost(&imported), "{unsupported}");
         }
         for option in ["dialer-proxy: Other", "smux: {enabled: true}", "interface-name: en1", "routing-mark: 42"] {
             let unsupported = SOURCE.replace("password: fixture", &format!("password: fixture, {option}"))
                 .replace("proxy-groups:", "  - {name: Good, type: trojan, server: good.example, port: 443, password: fixture}\nproxy-groups:");
-            assert!(convert(&unsupported, "https://example.test/profile", BASE).unwrap().contains("sluice-import-issues"));
+            assert!(has_lost(&convert(&unsupported, "https://example.test/profile", BASE).unwrap()));
         }
     }
 
@@ -769,7 +1265,7 @@ mod tests {
     fn imports_ini_sections_independently_and_reports_unconverted_sections() {
         let source = "[Proxy]\nP = trojan, host, 443, password=x\n[Rule]\nFINAL,P\n[Script]\ncron = type=cron,script-path=test.js\n";
         let imported = convert(source, "https://example.test/profile", BASE).unwrap();
-        assert!(imported.contains("sluice-import-issues"));
+        assert!(has_lost(&imported));
         assert!(imported.contains("FINAL,@导入来源/P"));
         assert!(!imported.contains("script-path"));
     }
@@ -825,6 +1321,306 @@ mod tests {
         assert!(!imported.contains("group:missing-member"));
     }
 
+    const MIHOMO: &str = r#"base: &base {type: select, proxies: [A, DIRECT]}
+proxies:
+  - {name: A, type: ss, server: a.example, port: 8388, cipher: aes-128-gcm, password: fixture, tfo: true}
+  - {name: B, type: ss, server: b.example, port: 8388, cipher: aes-128-gcm, password: fixture}
+proxy-providers:
+  air: {type: file, path: ./air.yaml, interval: 3600, health-check: {enable: true, url: 'https://probe.example/'}}
+proxy-groups:
+  - {name: G1, <<: *base}
+  - {name: G2, type: select, proxies: [B], icon: 'https://icons.example/g2.png', hidden: false}
+  - {name: G3, type: select, include-all: true, filter: "B`P", exclude-filter: "expired"}
+  - {name: G4, type: url-test, use: [air], lazy: true, timeout: 3000}
+  - {name: Final, type: select, proxies: [G1, G2, G3, G4, REJECT-DROP]}
+rules:
+  - DOMAIN-WILDCARD,*.foo.example,G1
+  - SRC-IP-CIDR,10.0.0.0/8,DIRECT
+  - PROCESS-PATH,/usr/bin/curl,DIRECT
+  - DOMAIN-SUFFIX,bar.example,G2
+  - MATCH,Final
+"#;
+
+    #[test]
+    fn mihomo_merge_keys_providers_and_group_filters_convert_without_losing_groups() {
+        let imported = convert_named(MIHOMO, "file:///tmp/source/config.yaml", BASE, "Fixture").unwrap();
+        assert!(!has_lost(&imported), "{imported}");
+        let counts = issues(&imported);
+        assert_eq!(counts["node-degraded:tfo"], 1);
+        assert_eq!(counts["provider-degraded:health-check"], 1);
+        assert_eq!(counts["group-degraded:lazy"], 1);
+        assert_eq!((counts["format:clash"], counts["count:groups"], counts["count:rules"]), (1, 5, 5));
+        assert!(imported.contains("air = policy-path=\"file:///tmp/source/air.yaml\", update-interval=3600"), "{imported}");
+        let cfg = Config::parse(&imported).unwrap();
+        let group = |name: &str| cfg.groups.iter().find(|g| g.name == name).unwrap();
+        assert_eq!(group("G1").options, ["@Fixture/A", "DIRECT"]);
+        assert_eq!(group("G3").sources, ["Fixture", "air"]);
+        assert_eq!(group("G3").node_filter.as_deref(), Some("(?:B)|(?:P)"));
+        assert_eq!(group("G3").node_exclude_filter.as_deref(), Some("expired"));
+        assert_eq!(group("G4").sources, ["air"]);
+        assert_eq!(group("Final").options, ["G1", "G2", "G3", "G4", "REJECT"]);
+        assert_eq!(cfg.rules[0].matcher.to_string(), "DOMAIN-WILDCARD,*.foo.example");
+        assert!(cfg.rules[0].matcher.match_domain("a.b.foo.example"));
+        assert_eq!(cfg.rules[1].matcher.to_string(), "SRC-IP,10.0.0.0/8");
+        assert_eq!(cfg.rules[2].matcher.to_string(), "PROCESS-PATH,/usr/bin/curl");
+    }
+
+    #[test]
+    fn sub_rules_inline_providers_and_mrs_sets_convert() {
+        let source = r#"proxies:
+  - {name: HK, type: trojan, server: hk.example, port: 443, password: fixture}
+proxy-groups:
+  - {name: Main, type: select, proxies: [HK, DIRECT]}
+rule-providers:
+  ads: {type: inline, behavior: domain, payload: ['+.ads.example', 'exact.example', '*.one.example']}
+  lan: {type: inline, behavior: ipcidr, payload: ['10.0.0.0/8', '192.168.0.0/16']}
+  apps: {type: inline, behavior: classical, payload: ['PROCESS-NAME,curl', 'DOMAIN-KEYWORD,tracker']}
+  cn: {type: http, behavior: domain, format: mrs, url: 'https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs'}
+  jp: {type: http, behavior: ipcidr, format: mrs, url: 'https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geoip/jp.mrs'}
+  own: {type: http, behavior: domain, format: mrs, url: 'https://rules.example/own.mrs'}
+sub-rules:
+  web:
+    - DOMAIN-SUFFIX,google.com,Main
+    - MATCH,DIRECT
+rules:
+  - RULE-SET,ads,REJECT
+  - RULE-SET,lan,DIRECT,no-resolve
+  - RULE-SET,apps,Main
+  - RULE-SET,cn,DIRECT
+  - RULE-SET,jp,Main,no-resolve
+  - RULE-SET,own,Main
+  - SUB-RULE,(NETWORK,tcp),web
+  - MATCH,Main
+"#;
+        let imported = convert(source, "https://example.test/profile", BASE).unwrap();
+        let cfg = Config::parse(&imported).unwrap();
+        let rules: Vec<String> = cfg.rules.iter().map(|r| format!("{},{}", r.matcher, r.policy)).collect();
+        assert_eq!(rules[..10], [
+            "DOMAIN-SUFFIX,ads.example,REJECT".to_string(), "DOMAIN,exact.example,REJECT".into(), r"DOMAIN-REGEX,^[^.]+\.one\.example$,REJECT".into(),
+            "IP-CIDR,10.0.0.0/8,DIRECT".into(), "IP-CIDR,192.168.0.0/16,DIRECT".into(),
+            "PROCESS-NAME,curl,Main".into(), "DOMAIN-KEYWORD,tracker,Main".into(),
+            "MRS-SET,https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs,DIRECT".into(),
+            "MRS-SET,https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geoip/jp.mrs,Main".into(),
+            "MRS-SET,https://rules.example/own.mrs,Main".into(),
+        ], "{imported}");
+        assert_eq!(rules[10], "AND,((PROTOCOL,TCP),(DOMAIN-SUFFIX,google.com)),Main");
+        assert_eq!(rules[11], "AND,((PROTOCOL,TCP)),DIRECT");
+        assert_eq!(rules.len(), 13);
+        assert!(matches!(&cfg.rules[3].matcher, crate::rule::Matcher::IpCidr { no_resolve: true, .. }));
+        assert!(matches!(&cfg.rules[8].matcher, crate::rule::Matcher::RuleSet { no_resolve: true, .. }));
+        assert!(!has_lost(&imported), "{imported}");
+    }
+
+    #[tokio::test]
+    async fn provider_only_profiles_lookaround_filters_and_dialer_chains_match_mihomo() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-provider-only-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        std::fs::write(dir.join("nodes.yaml"), "proxies:\n  - {name: 🇭🇰 香港 01, type: ss, server: 203.0.113.1, port: 443, cipher: aes-128-gcm, password: x}\n  - {name: HK-02 x2, type: trojan, server: 203.0.113.2, port: 443, password: x}\n  - {name: 日本 01, type: ss, server: 203.0.113.3, port: 443, cipher: aes-128-gcm, password: x}\n  - {name: Broken, type: vless, server: 203.0.113.4, port: 443, uuid: uuid}\n").unwrap();
+        // No `proxies:` of its own, mihomo-style filters, empty-fallback and a chained landing node.
+        let source = r#"proxy-providers:
+  air: {type: file, path: ./nodes.yaml}
+x-hk: &hk "^(?i)(?=.*(香港|(?<![a-zA-Z])hk(?![a-zA-Z])))(?!.*(x2)).*$"
+proxy-groups:
+  - {name: 香港, type: url-test, include-all: true, filter: *hk, empty-fallback: REJECT}
+  - {name: 全部, type: select, include-all: true}
+  - {name: 链路, type: select, proxies: [落地]}
+rules: ['AND,((RULE-SET,ads),(NETWORK,UDP)),REJECT', 'MATCH,全部']
+rule-providers:
+  ads: {type: file, behavior: domain, path: ./ads.list}
+"#.replace("proxy-providers:", "proxies:\n  - {name: 落地, type: trojan, server: 203.0.113.9, port: 443, password: x, dialer-proxy: 香港}\nproxy-providers:");
+        std::fs::write(dir.join("ads.list"), "ads.example\n").unwrap();
+        std::fs::write(dir.join("config.yaml"), &source).unwrap();
+        let url = url::Url::from_file_path(dir.join("config.yaml")).unwrap();
+        for managed in [false, true] {
+            let text = convert_profile(&source, url.as_str(), BASE, "Fixture", managed).unwrap();
+            assert!(!has_lost(&text), "{text}");
+            let mut cfg = Config::parse(&text).unwrap();
+            crate::subscription::expand(&mut cfg, &dir, true).await.unwrap();
+            let members = |name: &str| cfg.groups.iter().find(|g| g.name == name || g.name == group_reference("Fixture", name))
+                .unwrap().options.iter().map(|o| local_name(o)).collect::<Vec<_>>();
+            assert_eq!(members("香港"), ["🇭🇰 香港 01"], "managed={managed}");
+            // The landing node is offered as its relay, except inside the dialer's own path.
+            assert_eq!(members("全部"), ["落地", "🇭🇰 香港 01", "HK-02 x2", "日本 01"], "managed={managed}");
+            assert_eq!(members("落地"), ["香港", "落地"]);
+            assert!(!cfg.subscription_nodes.iter().any(|n| n.name == "Broken"), "a node that cannot be built is skipped");
+            assert_eq!(cfg.rules[0].matcher.to_string().split(',').next(), Some("AND"));
+            crate::router::Router::new(&cfg).unwrap();
+        }
+    }
+
+    fn local_name(reference: &str) -> String {
+        reference.strip_prefix('@').and_then(|r| r.split_once('/')).map_or_else(|| reference.to_string(), |(_, rest)| unescape(rest.strip_prefix("group/").unwrap_or(rest)))
+    }
+
+    #[tokio::test]
+    async fn detaching_a_managed_profile_keeps_overrides_skips_and_routes() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-detach-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        std::fs::write(dir.join("air.yaml"), "proxies:\n  - {name: P1, type: trojan, server: p1.example, port: 443, password: fixture}\n").unwrap();
+        std::fs::write(dir.join("config.yaml"), MIHOMO).unwrap();
+        let url = url::Url::from_file_path(dir.join("config.yaml")).unwrap();
+        let managed = convert_profile(MIHOMO, url.as_str(), BASE, "Fixture", true).unwrap();
+        // The user's own rule, a skipped source rule and a local version of G2.
+        let skipped = rule_id("DOMAIN-SUFFIX,bar.example,G2");
+        let local = managed
+            .replace("[Rule]\nSUBSCRIPTION-RULES,Fixture", &format!("[Rule]\nDOMAIN,mine.example,DIRECT\nSUBSCRIPTION-RULES,Fixture,skip={skipped}"))
+            .replace("[Proxy Group]\n", "[Proxy Group]\n@Fixture/group/G2 = select, DIRECT, @Fixture/B\n");
+        let load = |text: String| { let dir = &dir; async move {
+            let mut cfg = Config::parse(&text).unwrap();
+            crate::subscription::expand(&mut cfg, dir, true).await.unwrap();
+            (crate::router::Router::new(&cfg).unwrap(), cfg)
+        } };
+        let (before, cfg) = load(local.clone()).await;
+        assert!(cfg.rule_origins.iter().flatten().all(|(_, id)| id != &skipped));
+        let sources = std::collections::HashMap::from([("Fixture".to_string(), MIHOMO.to_string())]);
+        let detached = detach(&local, &sources).unwrap();
+        assert!(!detached.text.contains("import-rules") && !detached.text.contains("SUBSCRIPTION-RULES"), "{}", detached.text);
+        assert_eq!(detached.renames["@Fixture/group/G2"], "G2");
+        assert!(detached.text.contains("G2 = select, DIRECT, @Fixture/B"), "the local version replaces the upstream G2");
+        let (after, cfg) = load(detached.text.clone()).await;
+        assert_eq!(cfg.rules[0].matcher.to_string(), "DOMAIN,mine.example");
+        assert_eq!(cfg.rules.last().unwrap().policy, "Final");
+        for host in ["mine.example", "a.foo.example", "x.bar.example", "other.example"] {
+            let (a, b) = (route(&before, host).await, route(&after, host).await);
+            assert_eq!(a, b, "{host}");
+        }
+    }
+
+    async fn smart(dir: &std::path::Path, variant: &str, subscriptions: &[(&str, &[&str])]) -> (Config, crate::router::Router) {
+        let mut subs = Vec::new();
+        for (index, (name, nodes)) in subscriptions.iter().enumerate() {
+            let file = dir.join(format!("{name}.yaml"));
+            let list: String = nodes.iter().enumerate().map(|(i, n)| format!("  - {{name: \"{n}\", type: trojan, server: n{i}.s{index}.example, port: 443, password: x}}\n")).collect();
+            std::fs::write(&file, format!("proxies:\n{list}")).unwrap();
+            subs.push((name.to_string(), url::Url::from_file_path(&file).unwrap().to_string()));
+        }
+        let text = smart_profile(BASE, variant, &subs).unwrap();
+        let mut cfg = Config::parse(&text).unwrap();
+        crate::subscription::expand(&mut cfg, dir, true).await.unwrap();
+        let router = crate::router::Router::new(&cfg).unwrap();
+        (cfg, router)
+    }
+
+    fn group_names(cfg: &Config) -> Vec<String> {
+        let prefix = group_reference(SMART_TEMPLATE_NAME, "");
+        cfg.groups.iter().filter_map(|g| g.name.strip_prefix(&prefix).map(unescape)).collect()
+    }
+
+    fn members(cfg: &Config, name: &str) -> Vec<String> {
+        let reference = group_reference(SMART_TEMPLATE_NAME, name);
+        cfg.groups.iter().find(|g| g.name == reference).unwrap().options.iter()
+            .map(|o| o.strip_prefix('@').and_then(|r| r.split_once('/')).map_or_else(|| o.clone(), |(_, rest)| unescape(rest.strip_prefix("group/").unwrap_or(rest)))).collect()
+    }
+
+    #[tokio::test]
+    async fn smart_profiles_show_only_regions_that_have_nodes_and_leave_out_high_rates() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-smart-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        let (cfg, router) = smart(&dir, "smart-cn", &[
+            ("机场A", &["🇭🇰 香港 01", "HK-02 x2", "香港 家宽 0.5x", "🇯🇵 日本 东京 01", "US-SJC 01", "Frankfurt 01"]),
+            ("机场B", &["🇸🇬 新加坡 01", "美国 高倍率 10x"]),
+        ]).await;
+        let groups = group_names(&cfg);
+        assert!(!groups.contains(&"台湾".to_string()) && !groups.contains(&"韩国".to_string()), "{groups:?}");
+        assert_eq!(members(&cfg, "香港"), ["🇭🇰 香港 01", "香港 家宽 0.5x"]);
+        assert_eq!(members(&cfg, "美国"), ["US-SJC 01"]);
+        assert_eq!(members(&cfg, "其他地区"), ["Frankfurt 01"]);
+        assert_eq!(members(&cfg, "全部节点").len(), 8);
+        assert!(!members(&cfg, "自动选择").iter().any(|n| n.contains("x2") || n.contains("10x")));
+        assert_eq!(members(&cfg, "默认出口"), ["自动选择", "香港", "日本", "新加坡", "美国", "其他地区", "全部节点", "DIRECT"]);
+        // AI never defaults to Hong Kong.
+        assert_eq!(members(&cfg, "AI")[0], "美国");
+        // GeoSite data is not loaded in tests; the rules themselves are checked.
+        let rules: Vec<String> = cfg.rules.iter().map(|r| format!("{},{}", r.matcher, r.policy)).collect();
+        assert!(rules.contains(&"GEOSITE,cn,DIRECT".to_string()) && rules.contains(&"GEOIP,CN,DIRECT".to_string()));
+        assert!(rules.contains(&format!("GEOSITE,openai,{}", group_reference(SMART_TEMPLATE_NAME, "AI"))));
+        router.resolve(&group_reference(SMART_TEMPLATE_NAME, "AI")).unwrap();
+        assert_eq!(cfg.rules.last().unwrap().policy, group_reference(SMART_TEMPLATE_NAME, "默认出口"));
+    }
+
+    #[tokio::test]
+    async fn smart_profiles_hold_up_with_one_node_unknown_names_and_many_nodes() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-smart-edge-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        let (cfg, _) = smart(&dir, "smart-cn", &[("单个", &["节点 1"])]).await;
+        assert_eq!(group_names(&cfg).iter().filter(|g| ["香港", "日本", "美国"].contains(&g.as_str())).count(), 0);
+        assert_eq!(members(&cfg, "其他地区"), ["节点 1"]);
+        assert_eq!(members(&cfg, "AI"), ["其他地区", "默认出口"]);
+        let many: Vec<String> = (0..1000).map(|i| format!("{} {i:03}", ["香港", "日本", "美国", "Node"][i % 4])).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let (cfg, router) = smart(&dir, "smart-global", &[("大机场", &many)]).await;
+        assert_eq!(members(&cfg, "全部节点").len(), 1000);
+        assert_eq!(members(&cfg, "香港").len(), 250);
+        assert!(!cfg.rules.iter().any(|r| r.matcher.to_string() == "GEOIP,CN"), "the global template routes China like elsewhere");
+        router.resolve(&group_reference(SMART_TEMPLATE_NAME, "默认出口")).unwrap();
+        assert!(smart_profile(BASE, "smart-moon", &[("A".into(), "https://a.example".into())]).is_err());
+        assert!(smart_profile(BASE, "smart-cn", &[]).is_err());
+    }
+
+    #[test]
+    fn references_are_renamed_only_where_they_stand_alone() {
+        assert_eq!(replace_reference("A = select, @S/group/X, @S/group/XY\nOR,((DOMAIN,a)),@S/group/X", "@S/group/X", "X"),
+            "A = select, X, @S/group/XY\nOR,((DOMAIN,a)),X");
+    }
+
+    #[test]
+    fn an_import_whose_default_route_reaches_no_node_is_refused() {
+        let source = "proxies:\n  - {name: A, type: mieru, server: a.example, port: 443}\n  - {name: B, type: trojan, server: b.example, port: 443, password: fixture}\nproxy-groups:\n  - {name: Main, type: select, proxies: [A]}\n  - {name: Other, type: select, proxies: [B]}\nrules: ['DOMAIN,b.example,Other', 'MATCH,Main']\n";
+        let error = convert(source, "https://example.test/profile", BASE).unwrap_err().to_string();
+        assert!(error.contains("没有可用节点"), "{error}");
+        assert!(convert_profile(source, "https://example.test/profile", BASE, "Fixture", true).is_err());
+        // A source that rejects unmatched traffic on purpose keeps doing so.
+        let rejecting = source.replace("MATCH,Main", "MATCH,REJECT");
+        assert!(convert(&rejecting, "https://example.test/profile", BASE).is_ok());
+    }
+
+    #[test]
+    fn surge_managed_header_sets_the_update_interval() {
+        let source = "#!MANAGED-CONFIG https://example.test/surge.conf interval=43200 strict=true\n[Proxy]\nHK = trojan, hk.example, 443, password=fixture\n[Proxy Group]\nMain = select, HK\n[Rule]\nFINAL,Main\n";
+        for managed in [false, true] {
+            let imported = convert_profile(source, "https://example.test/surge.conf", BASE, "Fixture", managed).unwrap();
+            assert_eq!(Config::parse(&imported).unwrap().providers[0].update_interval_secs, 43200);
+            assert_eq!(issues(&imported)["format:surge"], 1);
+        }
+    }
+
+    async fn route(router: &crate::router::Router, host: &str) -> String {
+        router.decide(&crate::util::Target::new(host, 443)).await.unwrap().outbound
+    }
+
+    #[tokio::test]
+    async fn managed_profile_loads_source_groups_and_rules_on_every_update() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-managed-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        std::fs::write(dir.join("air.yaml"), "proxies:\n  - {name: P1, type: trojan, server: p1.example, port: 443, password: fixture}\n").unwrap();
+        let source = url::Url::from_file_path(dir.join("config.yaml")).unwrap();
+        std::fs::write(dir.join("config.yaml"), MIHOMO).unwrap();
+        let managed = convert_profile(MIHOMO, source.as_str(), BASE, "Fixture", true).unwrap();
+        assert!(managed.contains("import-groups=true, import-rules=true"));
+        assert!(managed.contains("[Rule]\nSUBSCRIPTION-RULES,Fixture\nFINAL,默认出口\n"), "{managed}");
+        assert_eq!(issues(&managed)["count:rules"], 5);
+        // The user's own rule before the source rules wins over them.
+        let local = managed.replace("[Rule]\n", "[Rule]\nDOMAIN-SUFFIX,bar.example,DIRECT\n");
+        let load = || async {
+            let mut cfg = Config::parse(&local).unwrap();
+            crate::subscription::expand(&mut cfg, &dir, true).await.unwrap();
+            let router = crate::router::Router::new(&cfg).unwrap();
+            (cfg, router)
+        };
+        let (cfg, router) = load().await;
+        assert_eq!(cfg.rules.len(), 6);
+        assert_eq!(cfg.rules.last().unwrap().policy, group_reference("Fixture", "Final"));
+        assert_eq!(route(&router, "a.bar.example").await, "DIRECT");
+        assert_eq!(route(&router, "x.foo.example").await, node_reference("Fixture", "A"));
+        let g4 = cfg.groups.iter().find(|g| g.name == group_reference("Fixture", "G4")).unwrap();
+        assert_eq!(g4.options, [node_reference("air", "P1")]);
+        // A later source change reaches the profile without importing again.
+        std::fs::write(dir.join("config.yaml"), MIHOMO.replace("  - MATCH,Final", "  - DOMAIN,new.example,G2\n  - MATCH,Final")).unwrap();
+        let (cfg, router) = load().await;
+        assert_eq!(cfg.rules.len(), 7);
+        assert_eq!(route(&router, "new.example").await, node_reference("Fixture", "B"));
+    }
+
     #[test]
     fn imported_issue_keys_cannot_contain_source_values() {
         let source = format!("{SOURCE}\nsecret.example/credential: true\n");
@@ -832,23 +1628,23 @@ mod tests {
         let issue_line = imported.lines().find(|line| line.starts_with("# sluice-import-issues:")).unwrap();
         assert!(issue_line.contains("setting:other"));
         assert!(!issue_line.contains("secret.example"));
-        assert_eq!(safe_issue_key("setting", "experimental"), "setting:experimental");
+        assert_eq!(issue_key("setting", "experimental"), "setting:experimental");
     }
 
     #[test]
     fn client_wrapper_metadata_does_not_create_compatibility_notices() {
         let source = format!("{SOURCE}\ncfw-a: true\ncfw-b: example\n");
         let imported = convert(&source, "https://example.test/profile", BASE).unwrap();
-        assert!(!imported.contains("sluice-import-issues"));
+        assert!(!has_lost(&imported));
     }
 
     #[test]
     fn native_profiles_keep_their_own_rules_and_settings() {
         assert_eq!(convert(BASE, "file:///tmp/original.conf", "").unwrap(), BASE);
         let invalid = SOURCE.replace("DOMAIN-SUFFIX,office.test,Main", "UNSUPPORTED,office.test,Main");
-        assert!(convert(&invalid, "https://example.test/config", BASE).unwrap().contains("sluice-import-issues"));
+        assert!(has_lost(&convert(&invalid, "https://example.test/config", BASE).unwrap()));
         let missing = SOURCE.replace("MATCH,Main", "MATCH,Unknown");
-        assert!(convert(&missing, "https://example.test/config", BASE).unwrap().contains("sluice-import-issues"));
+        assert!(has_lost(&convert(&missing, "https://example.test/config", BASE).unwrap()));
     }
 
     #[test]
@@ -892,7 +1688,7 @@ mod tests {
         assert_eq!(cfg.network_dns, [("SSID:Office".into(), "192.0.2.53".into())]);
         assert_eq!(cfg.rules.len(),1); assert_eq!(cfg.rules[0].policy,"默认出口");
         assert!(!imported.contains("Unknown")); assert!(!imported.contains("nameserver-policy"));
-        assert!(convert(source,"https://subscription.example/anytls",BASE).unwrap().contains("sluice-import-issues"));
+        assert!(has_lost(&convert(source,"https://subscription.example/anytls",BASE).unwrap()));
         assert!(convert_nodes_named(&source.replace("password: secret","password: secret, multiplex: true"),"https://subscription.example/anytls",BASE,Path::new("."),"测试订阅").is_err());
     }
 
@@ -1043,7 +1839,7 @@ rules: ['MATCH,Main']
 "#;
         let imported = convert(body, "https://example.test/clash.yaml", BASE).unwrap();
         assert!(imported.contains("[Subscription]"));
-        assert!(imported.contains("sluice-import-issues"));
+        assert!(has_lost(&imported));
         assert!(!imported.contains("private-fixture"));
     }
 
@@ -1064,7 +1860,7 @@ rules: ['MATCH,Main']
                 else { convert_nodes_named(body, "https://example.test/mainstream.yaml", BASE, Path::new("."), "Fixture") }
                 .unwrap();
             assert!(imported.contains("[Subscription]"), "full={full}");
-            assert!(imported.contains("sluice-import-issues"), "full={full}");
+            assert!(has_lost(&imported), "full={full}");
             assert!(!imported.contains("private-fixture"), "{imported}");
         }
     }
@@ -1078,11 +1874,11 @@ rules: ['MATCH,Main']
             "tls: true, alpn: [17]",
             "tls: true, alpn: ['']",
         ] {
-            let body = format!("proxies: [{{name: Node, type: vmess, server: proxy.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, {options}}}, {{name: Good, type: trojan, server: good.example, port: 443, password: fixture}}]\nproxy-groups: [{{name: Main, type: select, proxies: [Node]}}]\nrules: ['MATCH,Main']\n");
+            let body = format!("proxies: [{{name: Node, type: vmess, server: proxy.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, {options}}}, {{name: Good, type: trojan, server: good.example, port: 443, password: fixture}}]\nproxy-groups: [{{name: Main, type: select, proxies: [Node, Good]}}]\nrules: ['MATCH,Main']\n");
             for full in [false, true] {
                 let result = if full { convert(&body, "https://example.test/tls.yaml", BASE) }
                     else { convert_nodes_named(&body, "https://example.test/tls.yaml", BASE, Path::new("."), "Fixture") };
-                assert!(result.unwrap().contains("sluice-import-issues"), "full={full}, {options}");
+                assert!(has_lost(&result.unwrap()), "full={full}, {options}");
             }
         }
     }
@@ -1156,11 +1952,11 @@ dns:
         ] {
             let body = format!("{default}  fallback-filter: {{{filter}}}\n");
             let imported = convert(&body, "https://example.test/dns.yaml", BASE).unwrap();
-            assert!(imported.contains("sluice-import-issues"), "{filter}");
+            assert!(has_lost(&imported), "{filter}");
         }
         for condition in ["bad.*label.test", "bad.test.", "bad domain.test"] {
             let body = format!("{SOURCE}\ndns:\n  nameserver-policy:\n    '{condition}': 192.0.2.53\n");
-            assert!(convert(&body, "https://example.test/dns.yaml", BASE).unwrap().contains("sluice-import-issues"), "{condition}");
+            assert!(has_lost(&convert(&body, "https://example.test/dns.yaml", BASE).unwrap()), "{condition}");
         }
     }
 

@@ -1107,3 +1107,28 @@ async fn guard_presets_are_shared_reported_and_retired() {
     let token = sign_in(&s, "someone@example.com", &user).await.json["token"].as_str().unwrap().to_string();
     assert_eq!(call(&s, "GET", "/v1/admin/guard", None, Some(&token), "en").await.status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn import_compatibility_counters_are_summed_per_key_across_devices() {
+    let s = service();
+    let admin_key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
+    let key = sign_up(&s, "compat@example.com").await;
+    let first = device_sign_in(&s, "compat@example.com", &key, "mac-a").await.json["token"].as_str().unwrap().to_string();
+    let other = sign_up(&s, "compat-b@example.com").await;
+    let second = device_sign_in(&s, "compat-b@example.com", &other, "mac-b").await.json["token"].as_str().unwrap().to_string();
+    for (device, body) in [(&first, r#"{"format:clash":1,"node-option:smux":3}"#), (&first, r#"{"format:clash":1,"node-option:smux":1}"#),
+                           (&second, r#"{"format:surge":1,"node-option:smux":2,"rule-type:SUB-RULE":1}"#)] {
+        let (st, _, _) = call_raw(&s, "POST", "/v1/reports?kind=import-compat&app_version=1.0.11&summary=Profile%20import%20compatibility", body.as_bytes().to_vec(), Some(device), &[]).await;
+        assert_eq!(st, StatusCode::CREATED);
+    }
+    let user = sign_in(&s, "compat@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    assert_eq!(get(&s, "/v1/admin/import-compat", &user).await.status, StatusCode::FORBIDDEN);
+    let summary = get(&s, "/v1/admin/import-compat?days=30", &admin).await.json;
+    let keys = summary["keys"].as_array().unwrap();
+    assert_eq!(keys[0], json!({ "key": "node-option:smux", "count": 6, "reports": 3, "devices": 2 }));
+    let find = |key: &str| keys.iter().find(|k| k["key"] == key).cloned().unwrap();
+    assert_eq!(find("format:clash")["devices"], 1);
+    assert_eq!(find("rule-type:SUB-RULE")["count"], 1);
+    assert!(get(&s, "/v1/admin/import-compat?version=0.9", &admin).await.json["keys"].as_array().unwrap().is_empty());
+}

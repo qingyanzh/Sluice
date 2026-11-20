@@ -120,7 +120,7 @@ struct NodesView: View {
         let allRecords = records.filter { !$0.isSubscription } + core.catalogNodes.map(NodeRecord.init(subscription:))
         let visible = allRecords.filter { $0.matches(query) && (category == 0 || (category == 3 ? $0.isChain : category == 1 ? $0.canDelete && !$0.isChain : !$0.canDelete)) }
         VStack(spacing: 0) {
-            PaneHeader(title: "节点", subtitle: "\(allRecords.count) 个节点") { EmptyView() }
+            PaneHeader(title: "节点", subtitle: "\(allRecords.count) 个节点") { NodesPageSwitch() } trailing: { EmptyView() }
             // One toolbar row: what to show on the left, what to do on the right.
             AdaptiveToolbar(spacing: 10) {
                 GlassSegmented(options: [(0, "全部", nil), (1, "手动", nil), (2, "订阅", nil), (3, "链路", nil)], selection: $category)
@@ -413,4 +413,30 @@ func humanInterval(_ seconds: Int) -> String {
     if seconds >= 3600, seconds % 3600 == 0 { return "\(seconds / 3600) 小时" }
     if seconds >= 60, seconds % 60 == 0 { return "\(seconds / 60) 分钟" }
     return "\(seconds) 秒"
+}
+
+/// The nodes page: every node, or the subscriptions they come from.
+struct NodesPage: View {
+    @Binding var intent: NodesIntent?
+    @AppStorage(NodesPage.sourcesKey) private var sources = false
+    static let sourcesKey = "nodesPage.sources"
+
+    var body: some View {
+        if sources { SubscriptionsView() } else { NodesView(intent: $intent) }
+    }
+
+    /// The sidebar page for a requested one: the subscriptions view opens on the nodes page.
+    static func open(_ pane: Pane) -> Pane {
+        if pane == .subscriptions { UserDefaults.standard.set(true, forKey: sourcesKey); return .nodes }
+        if pane == .nodes { UserDefaults.standard.set(false, forKey: sourcesKey) }
+        return pane
+    }
+}
+
+/// "节点 | 订阅" at the start of the nodes page's header row.
+struct NodesPageSwitch: View {
+    @AppStorage(NodesPage.sourcesKey) private var sources = false
+    var body: some View {
+        GlassSegmented(options: [(false, "节点", "globe.asia.australia"), (true, "订阅", "link")], selection: $sources).frame(width: 170)
+    }
 }

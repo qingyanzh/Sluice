@@ -6,9 +6,38 @@ use serde_yaml::Value;
 use crate::config::ProxyDef;
 use crate::transport::{Layer, WsOpts, XhttpMode, XhttpOpts};
 
-/// Whether `text` looks like a YAML config (a top-level `proxies:` key).
+/// Whether `text` looks like a Clash YAML config: a top-level `proxies:` key, or the
+/// groups or providers of a profile whose nodes all come from providers.
 pub fn looks_like(text: &str) -> bool {
-    text.lines().any(|l| l.trim_end() == "proxies:" || l.starts_with("proxies: "))
+    text.lines().any(|l| ["proxies:", "proxy-groups:", "proxy-providers:"].iter().any(|key| {
+        l.strip_prefix(key).is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t', '#']))
+    }))
+}
+
+/// Parses a YAML profile with `<<: *anchor` merge keys applied, as Clash does.
+pub(crate) fn load(text: &str) -> Result<Value> {
+    let mut doc: Value = serde_yaml::from_str(text).map_err(|e| anyhow!("YAML: {e}"))?;
+    doc.apply_merge().map_err(|e| anyhow!("YAML merge: {e}"))?;
+    Ok(doc)
+}
+
+/// Top-level keys that hold anchors for other entries (`base: &base {...}`, or a block
+/// of anchored items). Clash ignores unknown top-level keys, and these carry no
+/// settings of their own.
+pub(crate) fn anchor_holders(text: &str) -> std::collections::HashSet<String> {
+    let anchored = regex::Regex::new(r"(?:^\s*|[:\-\[,{]\s*)&[^\s,\]{}]+").expect("anchor pattern");
+    let mut holders = std::collections::HashSet::new();
+    let mut current: Option<&str> = None;
+    for line in text.lines() {
+        if line.trim_start().starts_with('#') || line.trim().is_empty() { continue; }
+        if !line.starts_with([' ', '\t', '-']) {
+            current = line.split_once(':').map(|(key, _)| key.trim());
+        }
+        if let Some(key) = current.filter(|_| anchored.is_match(line.split_once(':').map_or(line, |(_, rest)| rest))) {
+            holders.insert(key.to_string());
+        }
+    }
+    holders
 }
 
 fn s(v: &Value, key: &str) -> Option<String> {
@@ -39,9 +68,98 @@ fn is_default_option(kind: &str, key: &str, value: &Value) -> bool {
         "ip-version" => matches!(value.as_str(), Some("" | "dual")),
         "udp-over-tcp" if kind == "ss" => explicitly_disabled(value),
         "global-padding" | "authenticated-length" if kind == "vmess" => explicitly_disabled(value),
-        "encryption" if kind == "vless" => value.as_str() == Some(""),
         "packet-encoding" if matches!(kind, "vmess" | "vless") => value.as_str() == Some("xudp"),
+        "encryption" if kind == "vless" => matches!(value.as_str(), Some("" | "none")),
         _ => false,
+    }
+}
+
+/// Options that only tune performance. Leaving them out keeps the node's
+/// encryption, TLS, transport and routing as written, so the node is kept and
+/// the option is reported as degraded rather than dropping the node.
+fn is_degradable_option(kind: &str, key: &str, value: &Value) -> bool {
+    match key {
+        "tfo" | "mptcp" | "fast-open" => true,
+        "ip-version" => matches!(value.as_str(), Some("ipv4-prefer" | "ipv6-prefer")),
+        "up" | "down" => kind == "hysteria2",
+        "reduce-rtt" | "max-udp-relay-packet-size" | "max-open-streams" => kind == "tuic",
+        _ => false,
+    }
+}
+
+/// Nested options in the same performance-only category, as `parent.key`.
+const DEGRADABLE_NESTED: &[(&str, &str)] = &[
+    ("ws-opts", "max-early-data"), ("ws-opts", "early-data-header-name"),
+    ("reality-opts", "support-x25519mlkem768"),
+];
+
+fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
+    Some(match kind {
+        "ss" => &["cipher", "password", "plugin", "plugin-opts", "client-fingerprint"],
+        "ssr" => &["cipher", "password", "protocol", "protocol-param", "obfs", "obfs-param"],
+        "trojan" => &["password", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
+        "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
+        "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
+        "anytls" => &["password", "tls", "sni", "servername", "skip-cert-verify", "tfo", "alpn", "client-fingerprint", "padding-scheme"],
+        "hysteria2" => &["password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval"],
+        "tuic" => &["uuid", "password", "sni", "servername", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control", "alpn", "disable-sni", "heartbeat-interval", "request-timeout"],
+        "wireguard" => &["private-key", "public-key", "pre-shared-key", "mtu", "keepalive", "persistent-keepalive", "ip", "ipv6", "reserved", "allowed-ips", "local-address"],
+        "snell" => &["psk", "version", "reuse", "udp-port", "obfs-opts"],
+        "ssh" => &["username", "password", "private-key", "host-key", "known-hosts"],
+        "trusttunnel" | "trust-tunnel" => &["username", "password", "sni", "servername", "skip-cert-verify", "http-version"],
+        "masque" => &["username", "password", "sni", "servername", "skip-cert-verify", "http-version", "path", "mtu", "local-address", "ip", "ipv6", "client-cert", "client-key", "ca-cert"],
+        "socks5" | "http" | "https" | "http2" => &["username", "password", "tls", "sni", "servername", "skip-cert-verify", "alpn", "client-fingerprint"],
+        "direct" => &["interface-name"],
+        _ => return None,
+    })
+}
+
+/// Top-level option keys of a node that would change its behaviour if dropped.
+fn unsupported_options(kind: &str, v: &Value) -> Result<Vec<String>> {
+    let specific = specific_options(kind).ok_or_else(|| anyhow!("{kind} not supported"))?;
+    let mut unsupported = Vec::new();
+    for (key, value) in v.as_mapping().ok_or_else(|| anyhow!("node must be a mapping"))? {
+        let key = key.as_str().ok_or_else(|| anyhow!("node option keys must be text"))?;
+        // `dialer-proxy` becomes a relay chain around the node (see `dialer_chains`).
+        if !matches!(key, "name" | "type" | "server" | "port" | "udp" | "dialer-proxy") && !specific.contains(&key)
+            && !is_default_option(kind, key, value) && !is_degradable_option(kind, key, value) {
+            unsupported.push(key.to_string());
+        }
+    }
+    Ok(unsupported)
+}
+
+/// `(node, dialer)` for each `proxies:` entry with a `dialer-proxy`: the node is reached
+/// through that policy first.
+pub(crate) fn dialer_chains(doc: &Value) -> Vec<(String, String)> {
+    doc.get("proxies").and_then(Value::as_sequence).map(|items| items.iter().filter_map(|item| {
+        Some((s(item, "name")?, s(item, "dialer-proxy")?))
+    }).collect()).unwrap_or_default()
+}
+
+/// Performance-only options of a node that Sluice leaves out, as report keys.
+pub(crate) fn degraded_options(v: &Value) -> Vec<String> {
+    let Some(kind) = s(v, "type") else { return Vec::new() };
+    let Some(map) = v.as_mapping() else { return Vec::new() };
+    let specific = specific_options(&kind).unwrap_or(&[]);
+    let mut keys: Vec<String> = map.iter().filter_map(|(key, value)| {
+        let key = key.as_str()?;
+        (!specific.contains(&key) && !is_default_option(&kind, key, value) && is_degradable_option(&kind, key, value)).then(|| key.to_string())
+    }).collect();
+    for (parent, key) in DEGRADABLE_NESTED {
+        if v.get(*parent).and_then(|o| o.get(*key)).is_some() { keys.push(format!("{parent}-{key}")); }
+    }
+    keys
+}
+
+/// Why a node cannot be imported, as a report key holding only the protocol or
+/// option name (never a value): `node-type:hysteria`, `node-option:smux`.
+pub(crate) fn issue_key(v: &Value) -> (&'static str, String) {
+    let Some(kind) = s(v, "type") else { return ("node", "invalid".into()) };
+    if specific_options(&kind).is_none() { return ("node-type", kind); }
+    match unsupported_options(&kind, v) {
+        Ok(keys) if !keys.is_empty() => ("node-option", keys.into_iter().min().unwrap_or_default()),
+        _ => ("node", "invalid".into()),
     }
 }
 
@@ -126,31 +244,7 @@ fn plugin_opts(v: &Value) -> String {
 /// Never accept an encryption, TLS, routing or transport setting then drop it.
 pub(crate) fn validate_options(v: &Value) -> Result<()> {
     let kind = need(v, "type")?;
-    let specific: &[&str] = match kind.as_str() {
-        "ss" => &["cipher", "password", "plugin", "plugin-opts", "client-fingerprint"],
-        "ssr" => &["cipher", "password", "protocol", "protocol-param", "obfs", "obfs-param"],
-        "trojan" => &["password", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
-        "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
-        "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
-        "anytls" => &["password", "tls", "sni", "servername", "skip-cert-verify", "tfo", "alpn", "client-fingerprint", "padding-scheme"],
-        "hysteria2" => &["password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval"],
-        "tuic" => &["uuid", "password", "sni", "servername", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control", "alpn", "disable-sni", "heartbeat-interval", "request-timeout"],
-        "wireguard" => &["private-key", "public-key", "pre-shared-key", "mtu", "keepalive", "persistent-keepalive", "ip", "ipv6", "reserved", "allowed-ips", "local-address"],
-        "snell" => &["psk", "version", "reuse", "udp-port", "obfs-opts"],
-        "ssh" => &["username", "password", "private-key", "host-key", "known-hosts"],
-        "trusttunnel" | "trust-tunnel" => &["username", "password", "sni", "servername", "skip-cert-verify", "http-version"],
-        "masque" => &["username", "password", "sni", "servername", "skip-cert-verify", "http-version", "path", "mtu", "local-address", "ip", "ipv6", "client-cert", "client-key", "ca-cert"],
-        "socks5" | "http" | "https" | "http2" => &["username", "password", "tls", "sni", "servername", "skip-cert-verify", "alpn", "client-fingerprint"],
-        _ => bail!("{kind} not supported"),
-    };
-    let mut unsupported = Vec::new();
-    for (key, value) in v.as_mapping().ok_or_else(|| anyhow!("node must be a mapping"))? {
-        let key = key.as_str().ok_or_else(|| anyhow!("node option keys must be text"))?;
-        if !matches!(key, "name" | "type" | "server" | "port" | "udp") && !specific.contains(&key)
-            && !is_default_option(&kind, key, value) {
-            unsupported.push(format!("{key:?}"));
-        }
-    }
+    let unsupported: Vec<String> = unsupported_options(&kind, v)?.iter().map(|key| format!("{key:?}")).collect();
     match unsupported.as_slice() {
         [] => {}
         [key] => bail!("unsupported YAML {kind} node option {key}"),
@@ -183,10 +277,10 @@ pub(crate) fn validate_options(v: &Value) -> Result<()> {
         }
     }
     for (name, allowed) in [
-        ("ws-opts", &["path", "headers", "v2ray-http-upgrade"][..]),
+        ("ws-opts", &["path", "headers", "v2ray-http-upgrade", "max-early-data", "early-data-header-name"][..]),
         ("grpc-opts", &["grpc-service-name"][..]),
         ("xhttp-opts", &["path", "host", "mode", "x-padding-bytes"][..]),
-        ("reality-opts", &["public-key", "short-id"][..]),
+        ("reality-opts", &["public-key", "short-id", "support-x25519mlkem768"][..]),
         ("obfs-opts", &["mode", "host"][..]),
     ] {
         if let Some(options) = v.get(name) {
@@ -208,6 +302,14 @@ pub(crate) fn validate_wireguard_routes(value: &Value) -> Result<()> {
 
 pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
     let name = need(v, "name")?;
+    if s(v, "type").as_deref() == Some("direct") {
+        // A named direct exit, optionally bound to one interface.
+        validate_options(v)?;
+        let mut params = std::collections::HashMap::new();
+        if let Some(interface) = s(v, "interface-name") { params.insert("interface".to_string(), interface); }
+        let def = ProxyDef::Direct(crate::direct::Config::parse(&mut params)?);
+        return Ok((name, if v.get("udp").is_some_and(explicitly_disabled) { ProxyDef::UdpDisabled(Box::new(def)) } else { def }));
+    }
     let server = need(v, "server")?;
     let port: u16 = need(v, "port")?.parse().map_err(|_| anyhow!("bad port"))?;
     validate_options(v)?;
@@ -394,8 +496,13 @@ pub fn parse(text: &str) -> Result<(Nodes, Vec<String>)> {
 }
 
 pub fn parse_with_metadata(text: &str, local_source: bool) -> Result<(Nodes, Vec<String>, Vec<String>)> {
-    let doc: Value = serde_yaml::from_str(text).map_err(|e| anyhow!("YAML: {e}"))?;
-    let list = doc.get("proxies").and_then(Value::as_sequence).ok_or_else(|| anyhow!("YAML has no proxies list"))?;
+    let doc = load(text)?;
+    // `proxies:` followed only by comments is an empty list.
+    let list = match doc.get("proxies") {
+        Some(Value::Null) => return Ok((Vec::new(), Vec::new(), Vec::new())),
+        None if doc.get("proxy-groups").is_some() || doc.get("proxy-providers").is_some() => return Ok((Vec::new(), Vec::new(), Vec::new())),
+        other => other.and_then(Value::as_sequence).ok_or_else(|| anyhow!("YAML has no proxies list"))?,
+    };
     let (mut nodes, mut skipped, mut notices) = (Vec::new(), Vec::new(), Vec::new());
     for item in list {
         if let (Some(name), Some(server), Some(port)) = (s(item, "name"), s(item, "server"), s(item, "port").and_then(|p| p.parse().ok())) {
@@ -626,13 +733,26 @@ mod tests {
 
     #[test]
     fn protocol_options_and_invalid_flags_are_not_silently_discarded() {
-        for extra in ["tls: null", "skip-cert-verify: maybe", "multiplex: true", "network: ws, ws-opts: {max-early-data: 2048}",
-            "tfo: true", "mptcp: true", "smux: {enabled: true}", "smux: false", "routing-mark: 42", "ip-version: ipv6",
+        for extra in ["tls: null", "skip-cert-verify: maybe", "multiplex: true",
+            "smux: {enabled: true}", "smux: false", "routing-mark: 42", "ip-version: ipv6",
             "packet-encoding: packetaddr", "encryption: custom"] {
             let yaml = format!("proxies:\n- {{name: Test, type: vless, server: h, port: 443, uuid: u, {extra}}}");
             let (nodes, skipped) = parse(&yaml).unwrap();
             assert!(nodes.is_empty(), "{extra}"); assert_eq!(skipped.len(), 1);
         }
+        // Performance-only options are left out without dropping the node, and reported.
+        for (extra, key) in [("network: ws, ws-opts: {max-early-data: 2048}", "ws-opts-max-early-data"), ("tfo: true", "tfo"),
+            ("mptcp: true", "mptcp"), ("ip-version: ipv4-prefer", "ip-version"), ("encryption: none", "")] {
+            let yaml = format!("proxies:\n- {{name: Test, type: vless, server: h, port: 443, uuid: 11111111-1111-1111-1111-111111111111, {extra}}}");
+            let (nodes, skipped) = parse(&yaml).unwrap();
+            assert_eq!((nodes.len(), skipped.len()), (1, 0), "{extra}: {skipped:?}");
+            let item = &load(&yaml).unwrap()["proxies"][0];
+            assert_eq!(degraded_options(item), if key.is_empty() { vec![] } else { vec![key.to_string()] }, "{extra}");
+        }
+        let item = &load("proxies: [{name: T, type: vless, server: h, port: 443, uuid: u, smux: {enabled: true}}]").unwrap()["proxies"][0];
+        assert_eq!(issue_key(item), ("node-option", "smux".to_string()));
+        let item = &load("proxies: [{name: T, type: mieru, server: h, port: 443}]").unwrap()["proxies"][0];
+        assert_eq!(issue_key(item), ("node-type", "mieru".to_string()));
         let (nodes, skipped) = parse("proxies:\n- {name: Test, type: vmess, server: h, port: 443, uuid: u, alterId: invalid}").unwrap();
         assert!(nodes.is_empty()); assert!(skipped[0].contains("alterId"));
     }
@@ -796,7 +916,9 @@ mod tests {
         for yaml in ["proxies:\n", "# comment\nproxies: []\n", "proxies:   \n", "---\nproxies: [{name: Test}]\n"] {
             assert!(looks_like(yaml), "{yaml:?}");
         }
-        for yaml in ["", "# proxies:\n", "proxy-groups: []\n", "nested:\n  proxies:\n", "proxies-other: []\n"] {
+        // A profile whose nodes all come from providers has groups or providers instead.
+        for yaml in ["proxy-groups: []\n", "proxy-providers:\n  air: {type: http}\n"] { assert!(looks_like(yaml), "{yaml:?}"); }
+        for yaml in ["", "# proxies:\n", "nested:\n  proxies:\n", "proxies-other: []\n", "proxy-groups-x: []\n"] {
             assert!(!looks_like(yaml), "{yaml:?}");
         }
     }

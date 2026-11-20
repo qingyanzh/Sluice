@@ -67,3 +67,4 @@ pub(crate) mod tunnel_udp;
 
 mod srs;
 mod singbox_profile;
+mod mrs;

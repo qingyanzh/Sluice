@@ -16,6 +16,15 @@ struct SubscriptionCatalog: Decodable {
     let groups: [PolicyGroup]
     var warnings: [String]? = nil
     var subscriptions: [SubscriptionStatus]? = nil
+    /// Every rule as loaded, a managed source's included, in matching order.
+    var rules: [CatalogRule]? = nil
+}
+
+struct CatalogRule: Decodable {
+    struct Origin: Decodable { let source: String; let id: String }
+    let rule: String
+    let policy: String
+    var origin: Origin? = nil
 }
 
 /// One subscription source as the core last fetched it. Times are Unix seconds.
@@ -24,6 +33,30 @@ struct SubscriptionStatus: Decodable, Identifiable, Hashable {
         let at: UInt64
         let added: [String]
         let removed: [String]
+        /// Managed sources: policy groups that appeared or went away, and the rule count.
+        var groupsAdded: [String] = []
+        var groupsRemoved: [String] = []
+        var rules: [Int]? = nil
+
+        enum CodingKeys: String, CodingKey {
+            case at, added, removed, rules
+            case groupsAdded = "groups_added", groupsRemoved = "groups_removed"
+        }
+
+        init(at: UInt64, added: [String], removed: [String], groupsAdded: [String] = [], groupsRemoved: [String] = [], rules: [Int]? = nil) {
+            self.at = at; self.added = added; self.removed = removed
+            self.groupsAdded = groupsAdded; self.groupsRemoved = groupsRemoved; self.rules = rules
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            at = try c.decode(UInt64.self, forKey: .at)
+            added = try c.decode([String].self, forKey: .added)
+            removed = try c.decode([String].self, forKey: .removed)
+            groupsAdded = try c.decodeIfPresent([String].self, forKey: .groupsAdded) ?? []
+            groupsRemoved = try c.decodeIfPresent([String].self, forKey: .groupsRemoved) ?? []
+            rules = try c.decodeIfPresent([Int].self, forKey: .rules)
+        }
     }
     let group: String
     let url: String

@@ -11,12 +11,13 @@ struct RuleRow: Identifiable, Sendable, Equatable {
     var matchKey: String { value.isEmpty ? type.uppercased() : "\(type.uppercased()),\(value)" }
     let policy: String
     let options: String
+    /// A managed source's rule: the subscription it loads from and its stable ID.
+    var source: String? = nil
+    var sourceID: String? = nil
 }
 
 struct RuleView: View {
     @EnvironmentObject var core: Core
-    @Binding var pane: Pane?
-    @ObservedObject var draft: ConfigDraft
     @AppStorage("tableColumnShares") private var columnData = Data()
     @State private var rules: [RuleRow] = []
     @State private var rulesLoaded = false
@@ -28,6 +29,8 @@ struct RuleView: View {
     @State private var offline = false
     @State private var error: String?
     @State private var testing = false
+    @State private var editingRules = false
+    @State private var skipped: [String: [String]] = [:]
 
     var body: some View {
         let rows = rules.filter {
@@ -42,7 +45,7 @@ struct RuleView: View {
                     HStack(alignment: .lastTextBaseline) {
                         SectionTitle(text: filter.isEmpty ? "规则 (\(rules.count))" : "规则 (\(rows.count) / \(rules.count))")
                         Spacer()
-                        Text("添加、编辑和排序请在配置中修改").font(DS.small).foregroundStyle(DS.ink3)
+                        Text(skipped.isEmpty ? "本机规则可在「编辑规则」中添加、修改和排序" : "来自来源的规则可在右键菜单中停用").font(DS.small).foregroundStyle(DS.ink3)
                     }
                     // The list is only as tall as its rules: a short list stays short.
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -52,12 +55,19 @@ struct RuleView: View {
                             } else if rulesLoaded && rows.isEmpty {
                                 EmptyState(icon: "line.3.horizontal.decrease.circle", title: rules.isEmpty ? "没有规则" : "没有匹配的规则",
                                            detail: rules.isEmpty ? "规则决定流量交给哪个策略组，在配置中添加第一条规则" : "试试其他关键词，或清除搜索查看全部规则",
-                                           action: rules.isEmpty ? ("在配置中添加", { draft.editorMode = "规则"; pane = .profile }) : ("清除搜索", { filter = "" }))
+                                           action: rules.isEmpty ? ("添加规则", { editingRules = true }) : ("清除搜索", { filter = "" }))
                                     .frame(height: 180)
                             }
                             // Every other row a shade darker instead of lines between them.
                             ForEach(Array(rows.enumerated()), id: \.element.id) { index, rule in
                                 ruleRow(rule).background(index % 2 == 1 ? DS.zebra : .clear)
+                                    .contextMenu {
+                                        if let source = rule.source, let id = rule.sourceID {
+                                            Button("停用这条来自「\(source)」的规则") { setSkipped(id, source: source, true) }
+                                        } else {
+                                            Button("编辑规则…") { editingRules = true }
+                                        }
+                                    }
                             }
                         } header: { rulesHeader }
                     }
@@ -71,10 +81,16 @@ struct RuleView: View {
             PaneHeader(title: "规则", subtitle: Pane.rule.subtitle) {
                 SearchField(prompt: "搜索规则", text: $filter)
             } trailing: {
-                Button { draft.editorMode = "规则"; pane = .profile } label: { Label("在配置中编辑", systemImage: "square.and.pencil") }
-                    .glassButton().adaptiveAction("在配置中编辑", help: "打开配置编辑器修改路由规则")
+                let disabled = skipped.values.map(\.count).reduce(0, +)
+                if disabled > 0 {
+                    Button("恢复已停用的 \(disabled) 条") { restoreSkipped() }.glassButton()
+                        .appHelp("重新启用所有来自来源、已在本机停用的规则")
+                }
+                Button { editingRules = true } label: { Label("编辑规则", systemImage: "square.and.pencil") }
+                    .glassButton().adaptiveAction("编辑规则", help: "添加、修改和排序本机规则").disabled(!core.canChangeProfile)
             }
         }
+        .sheet(isPresented: $editingRules, onDismiss: { Task { await load() } }) { LocalRulesSheet() }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") {
             guard !core.reloading else { return }
             if loadedPath != core.configPath {
@@ -206,7 +222,17 @@ struct RuleView: View {
     private func load() async {
         let path = core.configPath
         do {
-            let loaded = try await RulePageLoader.shared.load(path: path)
+            let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+            let kind = ProfileKind.of(text)
+            // A managed profile's rules are only known once its sources are loaded.
+            let loaded: [RuleRow]
+            if !kind.followed.isEmpty {
+                loaded = try await core.loadedRules(path: path)
+                skipped = Dictionary(uniqueKeysWithValues: kind.followed.map { ($0, ManagedRules.skipped(source: $0, in: text)) }).filter { !$0.value.isEmpty }
+            } else {
+                loaded = try await RulePageLoader.shared.load(path: path)
+                skipped = [:]
+            }
             guard !Task.isCancelled, core.configPath == path else { return }
             rules = loaded
             rulesLoaded = true
@@ -214,6 +240,22 @@ struct RuleView: View {
         } catch {
             guard !Task.isCancelled, core.configPath == path else { return }
             rulesLoadError = "无法读取规则：\(error.localizedDescription)"
+        }
+    }
+
+    private func setSkipped(_ id: String, source: String, _ skip: Bool) {
+        let text = core.readConfig()
+        guard let updated = ManagedRules.setSkipped(id, source: source, skip, in: text) else { return }
+        Task {
+            if let error = await core.saveConfig(updated, expected: text) { rulesLoadError = error } else { await load() }
+        }
+    }
+
+    private func restoreSkipped() {
+        let text = core.readConfig()
+        let updated = skipped.keys.reduce(text) { text, source in ManagedRules.clearSkipped(source: source, in: text) }
+        Task {
+            if let error = await core.saveConfig(updated, expected: text) { rulesLoadError = error } else { await load() }
         }
     }
 
@@ -296,3 +338,71 @@ enum RuleMatcher {
 }
 
 // MARK: logs
+
+/// The local rules of the current profile, edited as a whole and saved together.
+struct LocalRulesSheet: View {
+    @EnvironmentObject var core: Core
+    @Environment(\.dismiss) private var dismiss
+    @State private var original = ""
+    @State private var text = ""
+    @State private var error: String?
+    @State private var saving = false
+
+    var body: some View {
+        let managed = ProfileKind.of(original) != .custom
+        VStack(alignment: .leading, spacing: 16) {
+            SheetHeader(icon: "line.3.horizontal.decrease.circle", title: "编辑规则",
+                        detail: managed ? L("来自来源的规则在原来的位置载入，这里编辑本机规则：写在它之前的优先匹配，之后的在来源规则都没命中时匹配") : L("规则自上而下匹配，命中即停止"))
+            StructuredConfigEditors(text: $text, section: "Rule").frame(minHeight: 420)
+            SheetFooter(error: error, primary: saving ? "保存中…" : "保存", enabled: !saving && text != original, cancel: { dismiss() }, action: save)
+        }
+        .padding(28).fittedSheet(width: 900).interactiveDismissDisabled(saving)
+        .onAppear { original = core.readConfig(); text = original }
+    }
+
+    private func save() {
+        saving = true; error = nil
+        Task {
+            defer { saving = false }
+            if let message = await core.saveConfig(text, expected: original) { error = message } else { dismiss() }
+        }
+    }
+}
+
+/// `SUBSCRIPTION-RULES,<source>,skip=<id>|<id>`: the source rules a managed profile leaves out.
+enum ManagedRules {
+    private static func fields(_ line: String) -> (String, [String])? {
+        let trimmed = StructuredConfig.trim(line)
+        let parts = trimmed.split(separator: ",", omittingEmptySubsequences: false).map { StructuredConfig.trim(String($0)) }
+        guard parts.count >= 2, parts[0].uppercased() == "SUBSCRIPTION-RULES" else { return nil }
+        let ids = parts.dropFirst(2).first { $0.hasPrefix("skip=") }.map { $0.dropFirst(5).split(separator: "|").map(String.init) } ?? []
+        return (parts[1], ids)
+    }
+
+    static func skipped(source: String, in text: String) -> [String] {
+        ConfigText.lines(of: "Rule", in: text).compactMap(fields).first { $0.0 == source }?.1 ?? []
+    }
+
+    private static func rewrite(source: String, in text: String, _ change: ([String]) -> [String]) -> String? {
+        var section = ""
+        var changed = false
+        let lines = text.components(separatedBy: "\n").map { line -> String in
+            let trimmed = StructuredConfig.trim(line)
+            if trimmed.hasPrefix("["), trimmed.hasSuffix("]") { section = trimmed; return line }
+            guard section == "[Rule]", let (name, ids) = fields(line), name == source else { return line }
+            changed = true
+            let kept = change(ids)
+            return "SUBSCRIPTION-RULES,\(name)" + (kept.isEmpty ? "" : ",skip=" + kept.joined(separator: "|"))
+        }
+        return changed ? lines.joined(separator: "\n") : nil
+    }
+
+    /// The profile with one source rule skipped or restored; nil when the source has no rule line.
+    static func setSkipped(_ id: String, source: String, _ skip: Bool, in text: String) -> String? {
+        rewrite(source: source, in: text) { ids in skip ? (ids.contains(id) ? ids : ids + [id]) : ids.filter { $0 != id } }
+    }
+
+    static func clearSkipped(source: String, in text: String) -> String {
+        rewrite(source: source, in: text) { _ in [] } ?? text
+    }
+}

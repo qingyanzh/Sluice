@@ -140,7 +140,7 @@ swiftc "$work/app/window-id.swift" -o "$work/app/window-id"
 # The menu-bar extra uses a native NSMenu, not a popover with a public programmatic
 # presentation binding. Opening it would require the unavailable Accessibility clicks.
 printf '%s\n' 'Native menu-bar menu omitted: no public presentation API; Accessibility clicks unavailable.' > "$work/app/menu-bar.txt"
-panes=(activity requests-recent requests-active policies nodes rules dns stats profiles editor-rules editor-policies settings settings-maintenance logs)
+panes=(activity requests-recent requests-active policies nodes subscriptions rules dns stats profiles settings settings-maintenance logs)
 failures=0
 index=0
 for pane in "${panes[@]}"; do
