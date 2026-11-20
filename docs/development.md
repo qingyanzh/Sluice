@@ -27,7 +27,7 @@
 ## 验证
 
 - 内核：`cargo test --lib -- profile_import singbox subscription:: yaml_nodes rule:: config:: dns::tests mrs:: geosite ruleset::tests::templates reload::tests::a_renamed`，再加 `cargo clippy --all-targets -- -D warnings`。
-- mihomo 对照：`brew install mihomo`，然后 `python3 -I scripts/ci/import_compat.py <模板目录> <工作目录>`。模板来源和上次结果见 `test-matrix.md`：mihomo 能载入的 12 份里 11 份完全一致，proxychain 有 2 处已知差异。
+- mihomo 对照：`brew install mihomo`，`python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/import-compat-corpus.json <模板目录>`，然后 `python3 -I scripts/ci/import_compat.py <模板目录> <工作目录> --baseline scripts/ci/import-compat-baseline.json`（退出码 1 表示有新差异）。CI 每周一跑一次（`import-compat.yml`）。上次结果：mihomo 能载入的 12 份里 11 份完全一致，proxychain 有 2 处已知差异（已记入基线）。
 - 真实 GeoSite 路由抽查：`sluice smart-profile` 生成配置后用 `sluice route <配置> <主机>`。
 - **本机环境的坑**：
   - 这台机器可能有其他开着 TUN 的代理，DNS 会返回 198.18.x.x，127.0.0.1 的连接会超时。需要回环的测试（ruleset/reload 下载、api、process、server 的 gateway 测试）在改动前就失败，不代表回退。
@@ -40,15 +40,22 @@
 
 1. **在真实环境验证**：用真实订阅试智能配置和“确认出口地区”。发布后用“全部更新”确认网站上的签名模板能下载并被采用。给终端开屏幕录制权限后截图确认侧栏切换器、规则页、节点页“订阅”视图和新建配置窗口。
 2. **发布 1.0.11**：按 `release.md` 第 0 节执行，`site-release.sh` 会一并发布签名模板。
-3. **看上报数据决定补哪些**：后台“导入兼容”汇总里影响设备最多的键优先。已知缺口：`smux`、Hysteria v1、mieru 等协议，带 `override` 的 provider，sniffer `override-destination`，Stash 扩展和第三方 `smart` 组。
-4. **把对照测试接进 CI**：新增手动触发的任务，定期拉最新 mihomo 和热门模板跑 `import_compat.py`，出现新差异就报出来。
-5. **共享订阅库**：多份配置共用订阅，每份只引用订阅名。需要改配置的数据模型，单独设计。
-6. **其他格式只导入节点**：Quantumult X、Loon、Xray JSON、SIP008 等，按需求逐个做语法前端，转成 Clash 结构后复用现有管线。
-7. 尚未定的问题：服务器下发的模板是否需要灰度；“确认出口地区”是否要提供定期自动复查（默认关闭）。
+3. **看上报数据决定补哪些**：后台“导入兼容”汇总里影响设备最多的键优先；每周 `import-compat` 任务报出的新差异也在这里处理。可以往 `import-compat-corpus.json` 加更多热门模板（加完重写基线）。已知缺口：`smux`、Hysteria v1、mieru 等协议，带 `override` 的 provider，sniffer `override-destination`，Stash 扩展和第三方 `smart` 组。
+4. **共享订阅库**：多份配置共用订阅，每份只引用订阅名。需要改配置的数据模型，单独设计。
+5. **其他格式只导入节点**：Quantumult X、Loon、Xray JSON、SIP008 等，按需求逐个做语法前端，转成 Clash 结构后复用现有管线。
+6. 尚未定的问题：服务器下发的模板是否需要灰度；“确认出口地区”是否要提供定期自动复查（默认关闭）。
 
 ## 开发记录
 
 新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
+
+### 2026-11-20 mihomo 对照接进 CI
+
+- 模板清单 `scripts/ci/import-compat-corpus.json`（上次的 16 份，取各仓库分支最新版）和下载脚本 `fetch_compat_corpus.py`。
+- `import_compat.py` 加 `--baseline` / `--write-baseline`：基线记每份模板 mihomo 能否载入、原文和两种模式能否导入、已接受的差异；只在有新情况时退出码 1，消失的差异列为已修复；工作目录多一份 `summary.md`。基线在 `scripts/ci/import-compat-baseline.json`。
+- 新 workflow `.github/workflows/import-compat.yml`：每周一 03:17 UTC 和手动触发，macOS 上编译内核、装最新 mihomo、跑对照，摘要写进任务页，产物带 `baseline-now.json` 方便更新基线。
+- **验证**：本机 mihomo 1.19.34 + 当天模板，结果与 11-19 相同，用它写了基线；用基线跑退出码 0；改动基线（删一条已知差异、加一条不存在的差异、改 mihomo 载入状态）后能分别报出新增和已修复，退出码 1。
+- **留下的问题**：workflow 还没在 GitHub 上实际跑过（需要推送后手动触发一次确认）；失败只靠任务失败通知，没有自动开 issue。
 
 ### 2026-11-19 配置导入重构、智能配置与侧栏调整
 

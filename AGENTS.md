@@ -55,7 +55,7 @@ scripts/local-check.sh --help         # 离线综合检查（依赖须已缓存�
 
 - 网站预览：`.claude/launch.json` 里的 `website` 配置（端口 8765，演示模式）。要看后台管理或真实 API，先启动 `account`（端口 8081，管理员是 `admin@sluice.test`，验证码写在它的日志里，数据库在 `server/target/dev-accounts.db`），再启动 `gateway`（端口 8080）。
 - `scripts/build-app.sh` 和 `scripts/build-dmg.sh` 属于打包，按上面的约定，用户要求时才运行。
-- CI（`.github/workflows/ci.yml`）每次推送都跑 `build`（内核测试、clippy、安全检查、`swift test`）和 `server`。`e2e`、`interop`、`tun`、`helper`、`rules`、`mitm`、`subscription` 只在手动触发时运行。
+- CI（`.github/workflows/ci.yml`）每次推送都跑 `build`（内核测试、clippy、安全检查、`swift test`）和 `server`。`e2e`、`interop`、`tun`、`helper`、`rules`、`mitm`、`subscription` 只在手动触发时运行。`.github/workflows/import-compat.yml` 每周一和手动触发时拉最新 mihomo 和公开模板，与 `scripts/ci/import-compat-baseline.json` 对照（见 `docs/test-matrix.md`）。
 - 系统代理、Helper 安装和真实 TUN 接管会改动本机网络，只在没有其他代理软件的机器上测试。用例和验证边界见 `docs/test-matrix.md`。
 
 ## 版本与发布

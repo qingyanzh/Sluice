@@ -1,0 +1,21 @@
+{
+  "comment": "Public Clash/mihomo profiles compared with mihomo by import_compat.py. Each is fetched from its branch head, so upstream edits show up as new differences. `name` is the file stem in the corpus dir and the key in import-compat-baseline.json.",
+  "profiles": [
+    {"name": "666OS_YYDS-mihomo_config_cn_Lite_cn", "url": "https://raw.githubusercontent.com/666OS/YYDS/main/mihomo/config/cn/Lite_cn.yaml"},
+    {"name": "666OS_YYDS-mihomo_config_cn_Mini_cn", "url": "https://raw.githubusercontent.com/666OS/YYDS/main/mihomo/config/cn/Mini_cn.yaml"},
+    {"name": "666OS_YYDS-mihomo_config_cn_Pro_cn", "url": "https://raw.githubusercontent.com/666OS/YYDS/main/mihomo/config/cn/Pro_cn.yaml"},
+    {"name": "666OS_YYDS-mihomo_config_legacy_MihomoPro", "url": "https://raw.githubusercontent.com/666OS/YYDS/main/mihomo/config/legacy/MihomoPro.yaml"},
+    {"name": "666OS_YYDS-mihomo_config_legacy_OneSmart", "url": "https://raw.githubusercontent.com/666OS/YYDS/main/mihomo/config/legacy/OneSmart.yaml"},
+    {"name": "666OS_YYDS-mihomo_config_legacy_OneTouch", "url": "https://raw.githubusercontent.com/666OS/YYDS/main/mihomo/config/legacy/OneTouch.yaml"},
+    {"name": "MetaCubeX_mihomo-docs_config", "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/Meta/docs/config.yaml"},
+    {"name": "Repcz_Tool-Stash_Stash", "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Stash/Stash.yaml"},
+    {"name": "Repcz_Tool-example_mihomo", "url": "https://raw.githubusercontent.com/Repcz/Tool/X/example/mihomo.yaml"},
+    {"name": "Repcz_Tool-mihomo_Client_config", "url": "https://raw.githubusercontent.com/Repcz/Tool/X/mihomo/Client/config.yaml"},
+    {"name": "qichiyuhub_rule-config_mihomo_config_config", "url": "https://raw.githubusercontent.com/qichiyuhub/rule/main/config/mihomo/config/config.yaml"},
+    {"name": "qichiyuhub_rule-config_mihomo_config_mihomo", "url": "https://raw.githubusercontent.com/qichiyuhub/rule/main/config/mihomo/config/mihomo.yaml"},
+    {"name": "qichiyuhub_rule-config_mihomo_other_proxychain", "url": "https://raw.githubusercontent.com/qichiyuhub/rule/main/config/mihomo/other/proxychain.yaml"},
+    {"name": "qichiyuhub_rule-config_mihomo_smart_smart", "url": "https://raw.githubusercontent.com/qichiyuhub/rule/main/config/mihomo/smart/smart.yaml"},
+    {"name": "yyhhyyyyyy_selfproxy-Mihomo_mihomo_multi", "url": "https://raw.githubusercontent.com/yyhhyyyyyy/selfproxy/main/Mihomo/mihomo_multi.yaml"},
+    {"name": "yyhhyyyyyy_selfproxy-Mihomo_mihomo_single", "url": "https://raw.githubusercontent.com/yyhhyyyyyy/selfproxy/main/Mihomo/mihomo_single.yaml"}
+  ]
+}
