@@ -292,6 +292,7 @@ struct PolicyView: View {
                 PolicyGroupCard(group: group, filter: filter, usage: organization.usage(of: group.group),
                                 onEdit: owned ? { edit(group) } : nil,
                                 onCopy: owned ? nil : { copy(group) },
+                                onOverride: owned || PolicyOrganization.importedSource(of: group.group).map { !followed.contains($0) } ?? true ? nil : { override(group) },
                                 onDefault: organization.defaultPolicy != group.group ? { makeDefault(group) } : nil,
                                 onRule: { references(group, link: true) }, onReferences: { references(group, link: false) })
             }
@@ -371,6 +372,17 @@ struct PolicyView: View {
         let original = group.flatMap { selected in StructuredConfig(snapshot).groups.first { $0.value.name == selected.group }?.value }
         editing = PolicyEditRequest(path: core.configPath, text: snapshot, group: original ?? StructuredConfig.Group(), originalName: original?.name, knownGroups: core.policyGroups)
     }
+    /// The sources whose groups this profile loads on every update (a template or a full import).
+    private var followed: [String] { ProfileKind.of(core.readConfig()).followed }
+
+    /// A local version under the source group's own name: everything that uses it keeps
+    /// doing so, and it survives updates of the source.
+    private func override(_ group: PolicyGroup) {
+        let snapshot = core.readConfig()
+        let org = PolicyOrganization(document: StructuredConfig(snapshot), groups: core.policyGroups, nodes: core.catalogNodes)
+        editing = PolicyEditRequest(path: core.configPath, text: snapshot, group: org.ownedCopy(of: group, named: group.group), originalName: nil, knownGroups: core.policyGroups)
+    }
+
     private func copy(_ group: PolicyGroup) {
         let snapshot = core.readConfig()
         let org = PolicyOrganization(document: StructuredConfig(snapshot), groups: core.policyGroups, nodes: core.catalogNodes)

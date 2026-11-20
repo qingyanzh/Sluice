@@ -685,6 +685,8 @@ final class Core: ObservableObject {
     @Published private(set) var profileKinds: [String: ProfileKind] = [:]
     /// A menu bar shortcut to a pane, consumed when the main window appears.
     @Published var requestedPane: Pane?
+    /// A profile sheet another part of the app asks the sidebar's profile switcher to open.
+    @Published var requestedProfileSheet: ProfileSheetRequest?
     /// A request to select in the dashboard's recent requests, consumed when the dashboard shows it.
     @Published var dashboardFocus: DashboardFocus?
     @Published var autoStart: Bool {
@@ -2370,6 +2372,16 @@ final class Core: ObservableObject {
             await loadNodeCatalog(force: true)
             return nil
         } catch { return error.localizedDescription }
+    }
+
+    /// Subscription addresses used by any local profile, once each, with the name they
+    /// have there; templates are not subscriptions a user picks.
+    func knownSubscriptions() -> [(name: String, url: String)] {
+        guard let store = try? profiles() else { return [] }
+        var seen: Set<String> = []
+        return profileNames.flatMap { name in SubscriptionSource.all(in: (try? store.read(name)) ?? "", statuses: []) }
+            .filter { !$0.isLegacy && Self.isSubscriptionURL($0.url) && seen.insert($0.url).inserted }
+            .map { ($0.name, $0.url) }
     }
 
     /// A smart profile: nodes from `addresses`, groups and rules from the Sluice template.

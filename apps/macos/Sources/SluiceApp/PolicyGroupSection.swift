@@ -14,6 +14,7 @@ struct GroupSection: View {
     var usage: String? = nil
     var onEdit: (() -> Void)? = nil
     var onCopy: (() -> Void)? = nil
+    var onOverride: (() -> Void)? = nil
     var onDefault: (() -> Void)? = nil
     var onRule: (() -> Void)? = nil
     var onReferences: (() -> Void)? = nil
@@ -107,10 +108,11 @@ struct GroupSection: View {
                 .accessibilityLabel("\(expanded.wrappedValue ? "折叠" : "展开")策略组 \(subscriptionNodeLabel(group.group))")
                 .appHelp(expanded.wrappedValue ? "折叠成员列表" : "展开成员列表")
                 Spacer(minLength: 8)
-                if onEdit != nil || onCopy != nil || onDefault != nil || onRule != nil || onReferences != nil {
+                if onEdit != nil || onCopy != nil || onOverride != nil || onDefault != nil || onRule != nil || onReferences != nil {
                     Menu {
                         if let onEdit { Button("编辑策略组", action: onEdit) }
                         if let onCopy { Button("复制为我的组…", action: onCopy) }
+                        if let onOverride { Button("在本机修改此组…", action: onOverride) }
                         if let onDefault { Button("设为默认出口", action: onDefault) }
                         if let onRule { Button("关联专用规则…", action: onRule) }
                         if let onReferences { Divider(); Button("查看引用与执行链", action: onReferences) }
@@ -299,6 +301,7 @@ struct PolicyGroupCard: View {
     var usage: String? = nil
     var onEdit: (() -> Void)? = nil
     var onCopy: (() -> Void)? = nil
+    var onOverride: (() -> Void)? = nil
     var onDefault: (() -> Void)? = nil
     var onRule: (() -> Void)? = nil
     var onReferences: (() -> Void)? = nil
@@ -325,12 +328,13 @@ struct PolicyGroupCard: View {
                     Text(subline).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
                 }
                 Spacer(minLength: 4)
-                if onEdit != nil || onCopy != nil || onDefault != nil || onRule != nil || onReferences != nil {
+                if onEdit != nil || onCopy != nil || onOverride != nil || onDefault != nil || onRule != nil || onReferences != nil {
                     Menu {
                         Button("查看节点") { showingMembers = true }
                         Divider()
                         if let onEdit { Button("编辑策略组", action: onEdit) }
                         if let onCopy { Button("复制为我的组…", action: onCopy) }
+                        if let onOverride { Button("在本机修改此组…", action: onOverride) }
                         if let onDefault { Button("设为默认出口", action: onDefault) }
                         if let onRule { Button("关联专用规则…", action: onRule) }
                         if let onReferences { Divider(); Button("查看引用与执行链", action: onReferences) }

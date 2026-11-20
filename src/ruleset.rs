@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use log::{info, warn};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -312,12 +312,74 @@ pub fn builtin_template(source: &str) -> Option<&'static str> {
     }
 }
 
-pub async fn fetch_validated(source: &str, base: &Path, max_age: Duration, user_agent: Option<&str>, validate: impl Fn(&str) -> Result<()>) -> Result<FetchResult> {
-    if source.starts_with("sluice:") {
-        let text = builtin_template(source).ok_or_else(|| anyhow!("unknown built-in source {source:?}"))?.to_string();
-        validate(&text)?;
-        return Ok(FetchResult { text, from: "builtin", metadata: FetchMetadata::default(), last_error: None });
+/// The key the website's templates are signed with: the release (Sparkle) EdDSA key.
+const TEMPLATE_KEY: &str = include_str!("../resources/sparkle-public-key.txt");
+
+/// Where signed templates are published (`<name>.yaml` and `<name>.yaml.sig`).
+fn template_base() -> String {
+    std::env::var("SLUICE_TEMPLATE_BASE").unwrap_or_else(|_| "https://sluice.top/downloads/templates".into())
+}
+
+fn version_parts(version: &str) -> Vec<u64> {
+    version.trim().split(['.', '-']).map_while(|part| part.parse().ok()).collect()
+}
+
+/// A published template is used only when its Ed25519 signature checks out with `key`,
+/// it does not need a newer app (`# sluice-template-min-app: <version>`), and it holds
+/// nothing but groups, rules and anchors: a template can never add nodes, DNS servers,
+/// HTTPS decryption or listeners.
+pub(crate) fn verify_template(text: &str, signature: &str, key: &str) -> Result<()> {
+    use base64::Engine;
+    let engine = base64::engine::general_purpose::STANDARD;
+    let key = engine.decode(key.trim()).map_err(|_| anyhow!("invalid template key"))?;
+    let signature = engine.decode(signature.trim()).map_err(|_| anyhow!("invalid template signature"))?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &key).verify(text.as_bytes(), &signature)
+        .map_err(|_| anyhow!("template signature does not match"))?;
+    if let Some(min) = text.lines().find_map(|line| line.trim().strip_prefix("# sluice-template-min-app:")) {
+        ensure!(version_parts(env!("SLUICE_VERSION")) >= version_parts(min), "template needs Sluice {} or later", min.trim());
     }
+    let doc = crate::yaml_nodes::load(text)?;
+    let map = doc.as_mapping().ok_or_else(|| anyhow!("template must be a mapping"))?;
+    for key in map.keys() {
+        let key = key.as_str().unwrap_or_default();
+        ensure!(matches!(key, "proxy-groups" | "rules") || key.starts_with("x-"), "template may only hold proxy-groups, rules and x- anchors, not {key:?}");
+    }
+    Ok(())
+}
+
+/// A built-in template, or its signed update from the website once one has been
+/// downloaded. Without a downloaded copy the built-in one is used at once and the
+/// website is asked only on an explicit update (`max_age` zero), so a first start never
+/// waits on the network.
+async fn template(source: &str, max_age: Duration, validate: &impl Fn(&str) -> Result<()>) -> Result<FetchResult> {
+    let builtin = builtin_template(source).ok_or_else(|| anyhow!("unknown built-in source {source:?}"))?;
+    let name = source.trim_start_matches("sluice:template/");
+    let url = format!("{}/{name}.yaml", template_base().trim_end_matches('/'));
+    let signature_url = format!("{url}.sig");
+    let downloaded = !crate::resource_cache::candidates(&cache_path(&url, None)).iter().all(|p| crate::resource_cache::read(p).is_err());
+    if (cfg!(not(test)) || std::env::var_os("SLUICE_TEMPLATE_BASE").is_some()) && (downloaded || max_age.is_zero()) {
+        let remote = async {
+            let signature = fetch_cached_validated(&signature_url, max_age, None, &cache_path(&signature_url, None), |text| {
+                use base64::Engine;
+                ensure!(base64::engine::general_purpose::STANDARD.decode(text.trim()).map(|s| s.len()) == Ok(64), "invalid template signature");
+                Ok(())
+            }).await?.text;
+            fetch_cached_validated(&url, max_age, None, &cache_path(&url, None), |text| {
+                verify_template(text, &signature, TEMPLATE_KEY)?;
+                validate(text)
+            }).await
+        };
+        match remote.await {
+            Ok(result) => return Ok(FetchResult { from: "signed", ..result }),
+            Err(e) => warn!("template {name}: using the built-in copy ({e:#})"),
+        }
+    }
+    validate(builtin)?;
+    Ok(FetchResult { text: builtin.to_string(), from: "builtin", metadata: FetchMetadata::default(), last_error: None })
+}
+
+pub async fn fetch_validated(source: &str, base: &Path, max_age: Duration, user_agent: Option<&str>, validate: impl Fn(&str) -> Result<()>) -> Result<FetchResult> {
+    if source.starts_with("sluice:") { return template(source, max_age, &validate).await; }
     if !(source.starts_with("http://") || source.starts_with("https://")) {
         let path = if source.starts_with("file://") {
             url::Url::parse(source)?.to_file_path().map_err(|_| anyhow!("invalid local file URL"))?
@@ -691,6 +753,31 @@ async fn http_get_bytes(source: &str, user_agent: Option<&str>, via: DownloadVia
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn templates_are_used_only_when_signed_compatible_and_limited_to_groups_and_rules() {
+        use base64::Engine;
+        use ring::signature::KeyPair;
+        let engine = base64::engine::general_purpose::STANDARD;
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let pair = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        let key = engine.encode(pair.public_key().as_ref());
+        let sign = |text: &str| engine.encode(pair.sign(text.as_bytes()).as_ref());
+        let template = builtin_template("sluice:template/smart-cn").unwrap();
+        verify_template(template, &sign(template), &key).unwrap();
+        // Any change after signing, another key, or a template that reaches beyond groups and rules.
+        assert!(verify_template(&format!("{template}\n"), &sign(template), &key).is_err());
+        let other = engine.encode(ring::signature::Ed25519KeyPair::from_pkcs8(ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap().as_ref()).unwrap().public_key().as_ref());
+        assert!(verify_template(template, &sign(template), &other).is_err());
+        for extra in ["proxies:\n  - {name: X, type: ss, server: a.example, port: 1, cipher: aes-128-gcm, password: x}\n", "dns: {nameserver: [1.1.1.1]}\n", "proxy-providers: {}\n"] {
+            let text = format!("{template}\n{extra}");
+            assert!(verify_template(&text, &sign(&text), &key).is_err(), "{extra}");
+        }
+        let newer = template.replacen("# sluice-template-min-app: 1.0.10", "# sluice-template-min-app: 99.0", 1);
+        assert!(verify_template(&newer, &sign(&newer), &key).unwrap_err().to_string().contains("99.0"));
+        assert!(verify_template(template, &sign(template), TEMPLATE_KEY).is_err(), "the release key signs real templates only");
+    }
     use std::io::Write;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;

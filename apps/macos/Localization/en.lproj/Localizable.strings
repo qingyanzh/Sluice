@@ -2673,3 +2673,9 @@
 "沿用 Clash、Surge 等配置自带的策略组和规则，创建一份新的本地配置" = "Create a local profile that keeps the groups and rules of a Clash, Surge or similar profile";
 "新建智能配置或空白的自定义配置" = "Create a smart profile or a blank custom one";
 "全部可用节点与它们的订阅" = "Every node and the subscriptions it comes from";
+"使用其他配置中的订阅" = "Use a Subscription from Another Profile";
+"订阅属于各自的配置，这里可以把其他配置里的订阅地址加进来" = "Subscriptions belong to their profile; add the address of one from another profile here";
+"在本机修改此组…" = "Change This Group on This Mac…";
+"智能配置或空白的自定义配置" = "A smart profile or a blank custom one";
+"导入完整配置" = "Import Complete Profile";
+"沿用 Clash、Surge 等配置的策略组和规则" = "Keep the groups and rules of a Clash, Surge or similar profile";

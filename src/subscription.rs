@@ -1006,8 +1006,10 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
             imported.insert(key.clone(), (names, metadata, last_error, notices, text));
         }
         let filter = cfg.groups[gi].policy_filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
+        let exclude = cfg.groups[gi].policy_exclude.as_deref().map(crate::util::NameFilter::new).transpose()?;
         let (names, metadata, last_error, notices, text) = &imported[&key];
-        let picked: Vec<_> = names.iter().filter(|(_, alias, _)| filter.as_ref().is_none_or(|re| re.is_match(alias))).collect();
+        let picked: Vec<_> = names.iter().filter(|(_, alias, _)| filter.as_ref().is_none_or(|re| re.is_match(alias))
+            && !exclude.as_ref().is_some_and(|re| re.is_match(alias))).collect();
         let group_name = cfg.groups[gi].name.clone();
         info!("{}", expansion_summary(&group_name, picked.len(), &source, &note));
         cfg.subscriptions.push(SubscriptionInfo {
@@ -1043,7 +1045,8 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         let mut skipped = skipped;
         let mut nodes = usable_nodes(&provider.name, nodes, &mut skipped);
         let filter = provider.filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
-        nodes.retain(|(name, _)| filter.as_ref().is_none_or(|re| re.is_match(name)));
+        let exclude = provider.exclude.as_deref().map(crate::util::NameFilter::new).transpose()?;
+        nodes.retain(|(name, _)| filter.as_ref().is_none_or(|re| re.is_match(name)) && !exclude.as_ref().is_some_and(|re| re.is_match(name)));
         info!("{}", expansion_summary(&provider.name, nodes.len(), &provider.path, &summarize(&skipped)));
         cfg.subscriptions.push(SubscriptionInfo { group: provider.name.clone(), url: provider.path.clone(),
             metadata, last_error, node_count: nodes.len(), notices, nodes: nodes.iter().map(|(n, _)| n.clone()).collect(),
@@ -1390,6 +1393,17 @@ mod tests {
         assert_eq!(cfg.groups[1].options, ["@Old/group/Main"]);
         assert_eq!(crate::router::Router::new(&cfg).unwrap().resolve("Proxy").unwrap(), "@Old/HK");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn subscription_exclusions_leave_matching_nodes_out() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-exclude-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        std::fs::write(dir.join("source"), "HK 01 = trojan, hk.example, 443, password=p\nHK 过期 = trojan, old.example, 443, password=p\nJP 01 = trojan, jp.example, 443, password=p\n").unwrap();
+        let mut cfg = Config::parse("[Subscription]\nA = policy-path=source, policy-regex-filter=HK, policy-regex-exclude=\"过期\"\n[Proxy Group]\nProxy = select, use=A\n[Rule]\nFINAL,Proxy\n").unwrap();
+        expand(&mut cfg, &dir, true).await.unwrap();
+        assert_eq!(cfg.subscription_nodes.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["HK 01"]);
+        assert!(Config::parse("[Subscription]\nA = policy-path=source, policy-regex-exclude=\"[\"\n[Rule]\nFINAL,DIRECT\n").is_err());
     }
 
     #[test]

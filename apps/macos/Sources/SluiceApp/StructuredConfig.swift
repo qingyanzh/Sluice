@@ -100,7 +100,7 @@ struct StructuredConfig {
                     kind = String(key[..<colon]).uppercased()
                     pattern = StructuredConfig.trim(String(key[key.index(after: colon)...]))
                 } else {
-                    guard !["default", "url", "interval", "tolerance", "policy-priority", "policy-path", "use", "node-filter", "import-groups", "update-interval", "policy-regex-filter", "user-agent"].contains(key.lowercased()) else { return nil }
+                    guard !["default", "url", "interval", "tolerance", "policy-priority", "policy-path", "use", "node-filter", "import-groups", "update-interval", "policy-regex-filter", "policy-regex-exclude", "user-agent"].contains(key.lowercased()) else { return nil }
                     pattern = key
                     legacySSID = true
                 }
