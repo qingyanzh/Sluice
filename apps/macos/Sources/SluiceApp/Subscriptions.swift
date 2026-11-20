@@ -14,6 +14,9 @@ struct SubscriptionNotice: Identifiable, Hashable {
         var parts: [String] = []
         if !change.added.isEmpty { parts.append("新增 \(change.added.count) 个节点") }
         if !change.removed.isEmpty { parts.append("移除 \(change.removed.count) 个节点") }
+        if !change.groupsAdded.isEmpty { parts.append("新增策略组 \(change.groupsAdded.joined(separator: "、"))") }
+        if !change.groupsRemoved.isEmpty { parts.append("移除策略组 \(change.groupsRemoved.joined(separator: "、"))") }
+        if let rules = change.rules, rules.count == 2 { parts.append("规则 \(rules[0]) → \(rules[1]) 条") }
         return parts.joined(separator: "，")
     }
 }
@@ -61,14 +64,6 @@ struct SubscriptionSource: Identifiable {
                                   userAgent: values["user-agent"] ?? "",
                                   intervalSeconds: Int(values["update-interval"] ?? "") ?? 86400, isLegacy: legacy)
     }
-
-    /// The `[Subscription]` line for these settings.
-    func line(url: String, filter: String, userAgent: String, intervalHours: Int) -> String {
-        var line = "\(name) = policy-path=\"\(url)\", update-interval=\(max(1, intervalHours) * 3600)"
-        if !filter.isEmpty { line += ", policy-regex-filter=\"\(filter)\"" }
-        if !userAgent.isEmpty { line += ", user-agent=\"\(userAgent)\"" }
-        return line
-    }
 }
 
 enum SubscriptionFormat {
@@ -106,7 +101,9 @@ struct SubscriptionsView: View {
         let sources = sources
         let nodeCount = sources.compactMap(\.status?.nodeCount).reduce(0, +)
         VStack(spacing: 0) {
-            PaneHeader(title: "订阅", subtitle: sources.isEmpty ? "尚未添加订阅" : "\(sources.count) 个订阅 · \(nodeCount) 个节点") {
+            PaneHeader(title: "节点", subtitle: sources.isEmpty ? "尚未添加订阅" : "\(sources.count) 个订阅 · \(nodeCount) 个节点") {
+                NodesPageSwitch()
+            } trailing: {
                 Button { update() } label: {
                     Label(core.updatingSubscriptions ? "正在更新…" : "全部更新", systemImage: "arrow.triangle.2.circlepath")
                 }.adaptiveAction(core.updatingSubscriptions ? "正在更新…" : "全部更新", help: "更新所有订阅，下载失败时保留旧节点").disabled(sources.isEmpty || core.updatingSubscriptions || !core.canChangeProfile)
@@ -502,11 +499,7 @@ extension Core {
                     }
                     updateGroups(try await api.policies())
                 } else {
-                    let file = URL(fileURLWithPath: path).appendingPathExtension("selections.json")
-                    if let data = try? Data(contentsOf: file), let selections = try? JSONDecoder().decode([String: String].self, from: data) {
-                        let renamed = Dictionary(selections.map { (map($0.key), map($0.value)) }, uniquingKeysWith: { _, last in last })
-                        try JSONEncoder().encode(renamed).write(to: file, options: .atomic)
-                    }
+                    try SelectionFiles(config: URL(fileURLWithPath: path)).rename(map)
                 }
             }
             if state == .running, let api { receiveSubscriptions(try await api.subscriptions()) }

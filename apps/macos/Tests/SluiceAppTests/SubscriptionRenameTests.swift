@@ -31,6 +31,31 @@ final class SubscriptionRenameTests: XCTestCase {
         }
     }
 
+    func testRenameMovesTheManagedRulePositionWithTheSource() throws {
+        let text = "[Subscription]\nAir = policy-path=\"https://a.example/clash.yaml\", import-groups=true, import-rules=true\n[Proxy Group]\n默认出口 = select, use=Air\n[Rule]\nDOMAIN,local.example,DIRECT\nSUBSCRIPTION-RULES,Air\nFINAL,默认出口\n"
+        let renamed = try SubscriptionChanges.rename("Air", to: "Work", in: text)
+        XCTAssertTrue(renamed.contains("Work = policy-path=\"https://a.example/clash.yaml\", import-groups=true, import-rules=true"))
+        XCTAssertTrue(renamed.contains("SUBSCRIPTION-RULES,Work\nFINAL,默认出口"))
+        let skipping = try SubscriptionChanges.rename("Air", to: "Work", in: text.replacingOccurrences(of: "SUBSCRIPTION-RULES,Air", with: "SUBSCRIPTION-RULES,Air,skip=ab12|cd34"))
+        XCTAssertTrue(skipping.contains("SUBSCRIPTION-RULES,Work,skip=ab12|cd34\n"))
+        XCTAssertEqual(StructuredConfig(renamed).unparsedCount(in: "Rule"), 0)
+    }
+
+    func testManagedSourceChangesNameGroupsAndRuleCounts() throws {
+        let json = #"{"at": 10, "added": ["SG"], "removed": [], "groups_added": ["Video"], "groups_removed": ["AI"], "rules": [118, 120]}"#
+        let change = try JSONDecoder().decode(SubscriptionStatus.Change.self, from: Data(json.utf8))
+        XCTAssertEqual(SubscriptionNotice(source: "Air", change: change).summary, "新增 1 个节点，新增策略组 Video，移除策略组 AI，规则 118 → 120 条")
+        let plain = try JSONDecoder().decode(SubscriptionStatus.Change.self, from: Data(#"{"at": 1, "added": [], "removed": ["HK"]}"#.utf8))
+        XCTAssertEqual(SubscriptionNotice(source: "Air", change: plain).summary, "移除 1 个节点")
+    }
+
+    func testImportIssuesSeparateLostItemsFromUnusedOptions() {
+        let issues = ImportIssues(profile: "# sluice-import-issues: {\"count:rules\":5,\"format:clash\":1,\"group-option:use\":1,\"group:missing-member\":2,\"node-degraded:tfo\":3,\"node-type:mieru\":1,\"rule-type:SUB-RULE\":2}\n")
+        XCTAssertEqual(issues.lost, "节点 1、组成员 2、策略组 1、规则 2")
+        XCTAssertEqual(issues.degraded, 3)
+        XCTAssertEqual(issues.rules, 5)
+    }
+
     func testLegacySourceRenamingIncludesTheGroupIdentity() throws {
         let text = "[Proxy Group]\nOld = select, policy-path=nodes.txt, future=yes\nMain = select, Old, @Old/HK, use=Old\n[Rule]\nFINAL,Old\n"
         let changed = try SubscriptionChanges.rename("Old", to: "New", in: text)

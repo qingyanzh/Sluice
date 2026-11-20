@@ -66,6 +66,9 @@ struct RuleKind: Identifiable, Equatable {
         .init(id: "DOMAIN-REGEX", category: .domain, title: "域名正则",
               summary: "按正则表达式匹配域名", detail: "表达式匹配域名，可用 ^ 和 $ 限制开头和结尾。",
               placeholder: "^ads[.]example[.]com$", examples: []),
+        .init(id: "DOMAIN-WILDCARD", category: .domain, title: "域名通配",
+              summary: "按通配符匹配域名", detail: "* 匹配任意字符（包括点），? 匹配一个字符。*.example.com 匹配所有子域名，但不匹配 example.com 本身",
+              placeholder: "*.example.com", examples: ["*.example.com", "api?.example.com"]),
         .init(id: "GEOSITE", category: .domain, title: "域名分类",
               summary: "内置域名库中的一类网站",
               detail: "如 cn 是中国大陆常见网站，category-ads-all 是广告域名，openai 是 OpenAI 的全部域名。可以写 分类@属性，如 google@cn，前面加 ! 表示取反",
@@ -115,6 +118,9 @@ struct RuleKind: Identifiable, Equatable {
         .init(id: "SRS-SET", category: .set, title: "sing-box 二进制规则集",
               summary: "从 .srs 文件匹配域名或 IP", detail: "可在地址后加竖线和已有的策略名指定下载出口。",
               placeholder: "https://example.com/rules.srs", examples: [], resolves: true),
+        .init(id: "MRS-SET", category: .set, title: "mihomo 二进制规则集",
+              summary: "从 .mrs 文件匹配域名或 IP", detail: "mihomo 的 .mrs 规则集，按文件里记录的域名或 IP 网段匹配。",
+              placeholder: "https://example.com/rules.mrs", examples: [], resolves: true, nestable: false),
         .init(id: "PROCESS-BUNDLE", category: .source, title: "应用",
               summary: "这个应用发起的请求，包括它的辅助进程",
               detail: "按应用的包标识符匹配，同一应用的辅助进程和命令行工具也算在内。需要增强模式或应用走系统代理才能识别来源",
@@ -123,6 +129,18 @@ struct RuleKind: Identifiable, Equatable {
               summary: "可执行文件名相同的进程",
               detail: "不区分大小写，如 curl、Telegram。只匹配这个进程本身，要包括应用的全部进程，请用“应用”",
               placeholder: "curl", examples: ["curl", "git", "ssh"]),
+        .init(id: "PROCESS-NAME-REGEX", category: .source, title: "进程名正则",
+              summary: "可执行文件名符合这个正则表达式", detail: "区分大小写，例如 ^(curl|wget)$",
+              placeholder: "^curl$", examples: []),
+        .init(id: "PROCESS-PATH", category: .source, title: "进程路径",
+              summary: "可执行文件的完整路径相同", detail: "如 /usr/bin/curl。需要增强模式或应用走系统代理才能识别来源",
+              placeholder: "/usr/bin/curl", examples: ["/usr/bin/curl"]),
+        .init(id: "PROCESS-PATH-REGEX", category: .source, title: "进程路径正则",
+              summary: "可执行文件的完整路径符合这个正则表达式", detail: "如 ^/Applications/ 匹配“应用程序”文件夹里的全部程序",
+              placeholder: "^/Applications/", examples: []),
+        .init(id: "SRC-PORT", category: .source, title: "来源端口",
+              summary: "发起请求的一端使用的端口", detail: "可写单个端口或范围，如 50000-60000",
+              placeholder: "50000-60000", examples: []),
         .init(id: "SRC-IP", category: .source, title: "来源地址",
               summary: "发起请求的设备地址",
               detail: "局域网其他设备经 Sluice 联网时，按它们的 IP 分流。可写单个地址或网段",
@@ -154,7 +172,7 @@ struct RuleKind: Identifiable, Equatable {
     ]
 
     /// Older or alternative spellings the core reads the same way.
-    static let aliases = ["DEST-PORT": "DST-PORT", "NETWORK": "PROTOCOL"]
+    static let aliases = ["DEST-PORT": "DST-PORT", "NETWORK": "PROTOCOL", "SRC-IP-CIDR": "SRC-IP"]
 
     static func kind(_ type: String) -> RuleKind? {
         let upper = type.uppercased()
@@ -182,7 +200,7 @@ struct RuleKind: Identifiable, Equatable {
         case "GEOSITE":
             let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-_.!@")
             if value.lowercased().unicodeScalars.contains(where: { !allowed.contains($0) }) { return "分类名只含字母、数字和 - _ . ! @" }
-        case "URL-REGEX", "DOMAIN-REGEX":
+        case "URL-REGEX", "DOMAIN-REGEX", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX":
             if (try? NSRegularExpression(pattern: value)) == nil { return "正则表达式无法解析" }
         case "IP-CIDR": if !Self.isCIDR(value, v6: false) { return "需要 IPv4 网段，如 192.168.0.0/16，单个地址写 /32" }
         case "IP-CIDR6": if !Self.isCIDR(value, v6: true) { return "需要 IPv6 网段，如 fc00::/7，单个地址写 /128" }
@@ -191,14 +209,14 @@ struct RuleKind: Identifiable, Equatable {
         case "IP-ASN":
             let digits = value.uppercased().hasPrefix("AS") ? String(value.dropFirst(2)) : value
             if UInt32(digits) == nil { return "需要 ASN 数字，如 13335" }
-        case "DST-PORT", "IN-PORT": if !Self.isPortRange(value) { return "需要端口 0–65535，如 443、8000-9000 或 >1024" }
+        case "DST-PORT", "IN-PORT", "SRC-PORT": if !Self.isPortRange(value) { return "需要端口 0–65535，如 443、8000-9000 或 >1024" }
         case "SRC-IP":
             if !(Self.isIP(value) || Self.isCIDR(value, v6: value.contains(":"))) { return "需要 IP 地址或网段" }
         case "PROTOCOL":
             if !["TCP", "UDP", "HTTP", "HTTPS", "QUIC", "ICMP"].contains(value.uppercased()) { return "协议只能是 TCP、UDP、HTTP、HTTPS、QUIC 或 ICMP" }
         case "PROCESS-BUNDLE":
             if !value.contains(".") || value.contains(" ") { return "需要应用的包标识符，如 com.openai.chat" }
-        case "RULE-SET", "DOMAIN-SET", "CIDR-SET", "SRS-SET", "GEOIP-DAT":
+        case "RULE-SET", "DOMAIN-SET", "CIDR-SET", "SRS-SET", "MRS-SET", "GEOIP-DAT":
             if !(value.hasPrefix("https://") || value.hasPrefix("http://") || value.hasPrefix("/") || value.hasPrefix("~/")) {
                 return "填 https 地址或本机文件的完整路径"
             }

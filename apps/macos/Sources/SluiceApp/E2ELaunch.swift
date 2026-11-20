@@ -15,8 +15,7 @@ struct E2ELaunch {
         "activity": .activity, "requests": .requests, "requests-recent": .requests,
         "requests-active": .requests, "policy": .policy, "policies": .policy,
         "nodes": .nodes, "rule": .rule, "rules": .rule, "dns": .dns,
-        "stats": .activity, "profile": .profile, "profiles": .profile,
-        "editor-rules": .profile, "editor-policies": .profile,
+        "stats": .activity, "profile": .profile, "profiles": .profile, "subscriptions": .subscriptions,
         "settings": .overview, "settings-maintenance": .overview, "logs": .logs,
     ]
     static let current = parse(arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment)
@@ -29,9 +28,6 @@ struct E2ELaunch {
     let nodeTests: URL?
     let preferenceDomain = "dev.sluice.e2e.\(UUID().uuidString)"
     var pane: Pane { Self.destinations[destination]! }
-    var editorMode: String {
-        destination == "editor-rules" ? "规则" : destination == "editor-policies" ? "策略组" : "文本"
-    }
 
     static func parse(arguments: [String], environment: [String: String]) -> Self? {
         guard environment["GITHUB_ACTIONS"] == "true", environment["SLUICE_E2E"] == "1" else { return nil }

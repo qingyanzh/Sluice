@@ -241,6 +241,8 @@ pub enum Matcher {
     DomainSuffix(String),
     DomainKeyword(String),
     DomainRegex(regex::Regex),
+    /// Clash `DOMAIN-WILDCARD`: `*` is any run of characters (dots included), `?` one character.
+    DomainWildcard { pattern: String, regex: regex::Regex },
     IpCidr { cidr: Cidr, raw: String, no_resolve: bool },
     GeoIp { country: String, no_resolve: bool },
     GeoSite { tag: String, set: Arc<RuleSet> },
@@ -249,11 +251,16 @@ pub enum Matcher {
     RuleSet { set: Arc<RuleSet>, no_resolve: bool },
     DstPort { range: PortRange, raw: String },
     InPort { range: PortRange, raw: String },
+    SrcPort { range: PortRange, raw: String },
     SrcIp { cidr: Cidr, raw: String },
     Protocol(Proto),
     OutboundMode(crate::router::Mode),
     /// Executable name, compared case-insensitively.
     ProcessName(String),
+    ProcessNameRegex(regex::Regex),
+    /// Full executable path, as the kernel reports it.
+    ProcessPath(String),
+    ProcessPathRegex(regex::Regex),
     /// The app a client belongs to, by bundle identifier (lowercased): its helper processes
     /// and tools inside the bundle count too.
     ProcessBundle(String),
@@ -311,6 +318,13 @@ impl Matcher {
             "DOMAIN-SUFFIX" => Matcher::DomainSuffix(value.trim_start_matches('.').to_ascii_lowercase()),
             "DOMAIN-KEYWORD" => Matcher::DomainKeyword(value.to_ascii_lowercase()),
             "DOMAIN-REGEX" => Matcher::DomainRegex(regex::Regex::new(value)?),
+            "DOMAIN-WILDCARD" => {
+                let pattern = value.to_ascii_lowercase();
+                let body: String = pattern.chars().map(|c| match c {
+                    '*' => ".*".to_string(), '?' => ".".to_string(), c => regex::escape(&c.to_string()),
+                }).collect();
+                Matcher::DomainWildcard { regex: regex::Regex::new(&format!("^{body}$"))?, pattern }
+            }
             "IP-CIDR" | "IP-CIDR6" => Matcher::IpCidr { cidr: Cidr::parse(value)?, raw: value.to_string(), no_resolve },
             "GEOIP" => Matcher::GeoIp { country: value.to_ascii_uppercase(), no_resolve },
             "GEOSITE" => {
@@ -323,7 +337,8 @@ impl Matcher {
             }
             "DST-PORT" | "DEST-PORT" => Matcher::DstPort { range: PortRange::parse(value)?, raw: value.to_string() },
             "IN-PORT" => Matcher::InPort { range: PortRange::parse(value)?, raw: value.to_string() },
-            "SRC-IP" => {
+            "SRC-PORT" => Matcher::SrcPort { range: PortRange::parse(value)?, raw: value.to_string() },
+            "SRC-IP" | "SRC-IP-CIDR" => {
                 // A bare address means that single host.
                 let cidr = if value.contains('/') {
                     Cidr::parse(value)?
@@ -336,6 +351,9 @@ impl Matcher {
             "PROTOCOL" | "NETWORK" => Matcher::Protocol(Proto::parse(value)?),
             "OUTBOUND-MODE" => Matcher::OutboundMode(crate::router::Mode::parse(&value.to_ascii_lowercase()).ok_or_else(|| anyhow!("invalid outbound mode"))?),
             "PROCESS-NAME" => Matcher::ProcessName(value.to_string()),
+            "PROCESS-NAME-REGEX" => Matcher::ProcessNameRegex(regex::Regex::new(value).map_err(|e| anyhow!("bad PROCESS-NAME-REGEX: {e}"))?),
+            "PROCESS-PATH" => Matcher::ProcessPath(value.to_string()),
+            "PROCESS-PATH-REGEX" => Matcher::ProcessPathRegex(regex::Regex::new(value).map_err(|e| anyhow!("bad PROCESS-PATH-REGEX: {e}"))?),
             "PROCESS-BUNDLE" => Matcher::ProcessBundle(value.to_ascii_lowercase()),
             "URL-REGEX" => Matcher::UrlRegex(regex::Regex::new(value).map_err(|e| anyhow!("bad URL-REGEX: {e}"))?),
             "AND" | "OR" | "NOT" => {
@@ -345,7 +363,8 @@ impl Matcher {
                     .map(|sub| {
                         let body = unwrap_parens(sub).ok_or_else(|| anyhow!("sub-rule {sub:?} must be in parentheses"))?;
                         let p = split_top(body);
-                        Matcher::parse(p[0], p.get(1).copied().unwrap_or(""), p.get(2..).unwrap_or(&[]), true)
+                        // Sets may appear inside a profile's logical rule, not inside a set's own lines.
+                        Matcher::parse(p[0], p.get(1).copied().unwrap_or(""), p.get(2..).unwrap_or(&[]), nested)
                     })
                     .collect::<Result<Vec<_>>>()?;
                 match kind.as_str() {
@@ -361,6 +380,7 @@ impl Matcher {
             "CIDR-SET" if !nested => Matcher::RuleSet { set: RuleSet::new(value, SetKind::IpCidrs), no_resolve },
             "GEOIP-DAT" => Matcher::RuleSet { set: RuleSet::new(value, SetKind::GeoIpDat), no_resolve },
             "SRS-SET" => Matcher::RuleSet { set: RuleSet::new(value, SetKind::SingBoxBinary), no_resolve },
+            "MRS-SET" => Matcher::RuleSet { set: RuleSet::new(value, SetKind::MihomoBinary), no_resolve },
             "DOMAIN-SET" => Matcher::RuleSet { set: RuleSet::new(value, SetKind::Domains), no_resolve },
             _ => bail!("unsupported rule type {kind}"),
         })
@@ -377,6 +397,7 @@ impl Matcher {
             }
             Matcher::DomainKeyword(k) => domain.contains(k.as_str()),
             Matcher::DomainRegex(regex) => regex.is_match(domain),
+            Matcher::DomainWildcard { regex, .. } => regex.is_match(domain),
             _ => false,
         }
     }
@@ -438,6 +459,7 @@ impl fmt::Display for Matcher {
             Matcher::DomainSuffix(v) => write!(f, "DOMAIN-SUFFIX,{v}"),
             Matcher::DomainKeyword(v) => write!(f, "DOMAIN-KEYWORD,{v}"),
             Matcher::DomainRegex(regex) => write!(f, "DOMAIN-REGEX,{}", regex.as_str()),
+            Matcher::DomainWildcard { pattern, .. } => write!(f, "DOMAIN-WILDCARD,{pattern}"),
             Matcher::IpCidr { raw, .. } if raw.contains(':') => write!(f, "IP-CIDR6,{raw}"),
             Matcher::IpCidr { raw, .. } => write!(f, "IP-CIDR,{raw}"),
             Matcher::GeoIp { country, .. } => write!(f, "GEOIP,{country}"),
@@ -449,6 +471,7 @@ impl fmt::Display for Matcher {
                     SetKind::Domains => "DOMAIN-SET",
                     SetKind::IpCidrs => "CIDR-SET",
                     SetKind::SingBoxBinary => "SRS-SET",
+                    SetKind::MihomoBinary => "MRS-SET",
                     SetKind::GeoIpDat => "GEOIP-DAT",
                 };
                 write!(f, "{kind},{}", set.source)?;
@@ -457,10 +480,14 @@ impl fmt::Display for Matcher {
             }
             Matcher::DstPort { raw, .. } => write!(f, "DST-PORT,{raw}"),
             Matcher::InPort { raw, .. } => write!(f, "IN-PORT,{raw}"),
+            Matcher::SrcPort { raw, .. } => write!(f, "SRC-PORT,{raw}"),
             Matcher::SrcIp { raw, .. } => write!(f, "SRC-IP,{raw}"),
             Matcher::Protocol(p) => write!(f, "PROTOCOL,{}", p.name()),
             Matcher::OutboundMode(mode) => write!(f, "OUTBOUND-MODE,{}", mode.name()),
             Matcher::ProcessName(v) => write!(f, "PROCESS-NAME,{v}"),
+            Matcher::ProcessNameRegex(r) => write!(f, "PROCESS-NAME-REGEX,{}", r.as_str()),
+            Matcher::ProcessPath(v) => write!(f, "PROCESS-PATH,{v}"),
+            Matcher::ProcessPathRegex(r) => write!(f, "PROCESS-PATH-REGEX,{}", r.as_str()),
             Matcher::ProcessBundle(v) => write!(f, "PROCESS-BUNDLE,{v}"),
             Matcher::UrlRegex(r) => write!(f, "URL-REGEX,{}", r.as_str()),
             Matcher::And(v) => list(f, "AND", v),
@@ -522,13 +549,26 @@ mod tests {
         }
         assert!(Rule::parse("NOT,((DOMAIN,a.com),(DOMAIN,b.com)),DIRECT").is_err());
         assert!(Rule::parse("AND,(DOMAIN,a.com),DIRECT").is_err());
-        assert!(Rule::parse("AND,((RULE-SET,x.list)),DIRECT").is_err());
+        // A profile's logical rule may name a set (mihomo does); a set's own lines may not.
+        let rule = Rule::parse("AND,((RULE-SET,x.list),(DST-PORT,443),(PROTOCOL,UDP)),REJECT").unwrap();
+        let mut sets = Vec::new();
+        rule.matcher.collect_rule_sets(&mut sets);
+        assert_eq!(sets.len(), 1);
+        assert_eq!(crate::ruleset::SetData::parse("AND,((RULE-SET,x.list)),DIRECT\n", crate::ruleset::SetKind::Rules).1, 1);
         assert!(Rule::parse("URL-REGEX,^http://(a|b)\\.com/,REJECT").is_ok());
         assert!(matches!(Rule::parse("IP-ASN,AS13335,DIRECT,no-resolve").unwrap().matcher, Matcher::IpAsn { asn: 13335, no_resolve: true }));
         assert!(matches!(Rule::parse("SRC-IP,192.168.1.5,DIRECT").unwrap().matcher, Matcher::SrcIp { .. }));
         assert!(Rule::parse("PROTOCOL,SCTP,DIRECT").is_err());
         assert_eq!(Rule::parse("IP-CIDR6,2001:db8::/32,DIRECT").unwrap().to_string(), "IP-CIDR6,2001:db8::/32");
         assert!(matches!(Rule::parse("PROCESS-NAME,curl,REJECT").unwrap().matcher, Matcher::ProcessName(_)));
+        let wildcard = Rule::parse("DOMAIN-WILDCARD,*.Example.com,REJECT").unwrap().matcher;
+        for (domain, hit) in [("a.example.com", true), ("a.b.example.com", true), ("example.com", false), ("aexample.com", false)] {
+            assert_eq!(wildcard.match_domain(domain), hit, "{domain}");
+        }
+        assert!(Rule::parse("DOMAIN-WILDCARD,api?.example.com,REJECT").unwrap().matcher.match_domain("api2.example.com"));
+        for line in ["SRC-PORT,1000-2000", "PROCESS-PATH,/usr/bin/curl", "PROCESS-PATH-REGEX,^/Applications/", "PROCESS-NAME-REGEX,^curl$", "DOMAIN-WILDCARD,*.example.com"] {
+            assert_eq!(Rule::parse(&format!("{line},REJECT")).unwrap().matcher.to_string(), line);
+        }
         let bundle = Rule::parse("PROCESS-BUNDLE,com.Tencent.Meeting,DIRECT").unwrap();
         assert!(matches!(&bundle.matcher, Matcher::ProcessBundle(id) if id == "com.tencent.meeting"));
         assert_eq!(bundle.matcher.to_string(), "PROCESS-BUNDLE,com.tencent.meeting");

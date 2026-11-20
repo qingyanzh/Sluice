@@ -499,3 +499,29 @@ mod repeat_throttle_tests {
                    Some("a:443: no A records (repeated 9 more times in the last minute)"));
     }
 }
+
+/// A node-name filter. Clash and mihomo filters are .NET-style regexes, so look-around
+/// is accepted too; plain patterns keep the faster `regex` engine.
+#[derive(Debug, Clone)]
+pub enum NameFilter {
+    Plain(regex::Regex),
+    Fancy(Box<fancy_regex::Regex>),
+}
+
+impl NameFilter {
+    pub fn new(pattern: &str) -> anyhow::Result<Self> {
+        match regex::Regex::new(pattern) {
+            Ok(re) => Ok(Self::Plain(re)),
+            Err(plain) => fancy_regex::Regex::new(pattern).map(|re| Self::Fancy(Box::new(re)))
+                .map_err(|_| anyhow::anyhow!("{plain}")),
+        }
+    }
+
+    /// Names that take too long to check (backtracking limit) do not match.
+    pub fn is_match(&self, name: &str) -> bool {
+        match self {
+            Self::Plain(re) => re.is_match(name),
+            Self::Fancy(re) => re.is_match(name).unwrap_or(false),
+        }
+    }
+}

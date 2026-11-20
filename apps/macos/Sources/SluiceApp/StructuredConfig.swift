@@ -14,7 +14,7 @@ struct StructuredConfig {
     }
 
     struct Rule: Equatable {
-        static let types = ["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-REGEX", "GEOSITE", "IP-CIDR", "IP-CIDR6", "GEOIP", "GEOIP-DAT", "IP-ASN", "RULE-SET", "DOMAIN-SET", "CIDR-SET", "SRS-SET", "OUTBOUND-MODE", "DST-PORT", "DEST-PORT", "IN-PORT", "SRC-IP", "PROTOCOL", "NETWORK", "PROCESS-NAME", "PROCESS-BUNDLE", "URL-REGEX", "AND", "OR", "NOT", "FINAL"]
+        static let types = ["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-REGEX", "GEOSITE", "IP-CIDR", "IP-CIDR6", "GEOIP", "GEOIP-DAT", "IP-ASN", "RULE-SET", "DOMAIN-SET", "CIDR-SET", "SRS-SET", "MRS-SET", "OUTBOUND-MODE", "DOMAIN-WILDCARD", "DST-PORT", "DEST-PORT", "IN-PORT", "SRC-PORT", "SRC-IP", "SRC-IP-CIDR", "PROTOCOL", "NETWORK", "PROCESS-NAME", "PROCESS-NAME-REGEX", "PROCESS-PATH", "PROCESS-PATH-REGEX", "PROCESS-BUNDLE", "URL-REGEX", "AND", "OR", "NOT", "FINAL"]
         var type = "DOMAIN-SUFFIX"
         var value = ""
         var policy = "DIRECT"
@@ -235,7 +235,9 @@ struct StructuredConfig {
         return (["DIRECT", "REJECT"] + groups.map { $0.value.name } + proxies).filter { !$0.isEmpty && seen.insert($0).inserted }
     }
     func unparsedCount(in section: String) -> Int {
-        indices(in: section).count - (section == "Rule" ? rules.count : groups.count)
+        // A managed source's rules load at its SUBSCRIPTION-RULES line; that line is not a rule to edit.
+        let imports = section == "Rule" ? indices(in: "Rule").filter { Self.trim(lines[$0].text).uppercased().hasPrefix("SUBSCRIPTION-RULES,") }.count : 0
+        return indices(in: section).count - imports - (section == "Rule" ? rules.count : groups.count)
     }
     mutating func setRule(_ rule: Rule, at id: Int? = nil) {
         if let id {

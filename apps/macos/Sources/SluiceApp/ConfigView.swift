@@ -3,89 +3,23 @@ import Charts
 import ServiceManagement
 import SwiftUI
 
-/// The config's structure as the path traffic takes: subscriptions supply nodes,
-/// groups choose among them, rules hand traffic to groups, FINAL catches the rest.
-/// Each step opens its editor below; 文本 is the whole file.
-struct ConfigFlow: View {
-    let document: StructuredConfig
-    @Binding var selection: String
-
-    var body: some View {
-        let rules = document.rules.filter { !$0.value.isFinal }.count
-        let fallback = document.rules.first { $0.value.isFinal }?.value.policy
-        // Always one row that fits the pane: steps share the width, and when it runs short the
-        // icon tiles drop away and labels truncate, instead of the row scrolling sideways.
-        ViewThatFits(in: .horizontal) {
-            row(rules: rules, fallback: fallback, compact: false)
-            row(rules: rules, fallback: fallback, compact: true)
-        }
-        .frame(height: 48)
-    }
-
-    private func row(rules: Int, fallback: String?, compact: Bool) -> some View {
-        HStack(spacing: compact ? 4 : 6) {
-            step("订阅", icon: "link", value: "\(document.subscriptionNames.count) 个", note: "提供节点", tab: "订阅", compact: compact)
-            arrow
-            step("策略组", icon: "square.stack.3d.up", value: "\(document.strategyGroups.count) 个", note: "挑选节点", tab: "策略组", compact: compact)
-            arrow
-            step("规则", icon: "list.bullet", value: "\(rules) 条", note: "分配流量", tab: "规则", compact: compact)
-            arrow
-            step("默认出口", icon: "arrow.right.to.line", value: fallback.map(subscriptionShortLabel) ?? "未设置", note: "未命中规则时", tab: "规则", compact: compact)
-            Spacer(minLength: compact ? 6 : 12)
-            Button { withAnimation(DS.spring) { selection = "文本" } } label: {
-                Label("文本", systemImage: "doc.plaintext")
-            }
-            .glassButton(prominent: false)
-            .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(selection == "文本" ? DS.accent : .clear, lineWidth: 1.5))
-            .appHelp("直接编辑整个配置文件")
-            .fixedSize()
-        }
-    }
-
-    private var arrow: some View {
-        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(DS.ink3)
-    }
-
-    private func step(_ title: String, icon: String, value: String, note: String, tab: String, compact: Bool) -> some View {
-        let on = selection == tab && (title != "默认出口")
-        return Button { withAnimation(DS.spring) { selection = tab } } label: {
-            HStack(spacing: 10) {
-                if !compact {
-                    Image(systemName: icon).font(DS.iconGlyph)
-                        .foregroundStyle(on ? DS.accent : DS.iconRest)
-                        .frame(width: 24, height: 28)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(DS.caption).foregroundStyle(DS.ink2)
-                    Text(value).font(DS.labelStrong.monospacedDigit()).lineLimit(1).truncationMode(.middle)
-                }
-            }
-            .padding(.horizontal, 10).frame(height: 44)
-            .frame(minWidth: compact ? 72 : 118, maxWidth: compact ? .infinity : nil, alignment: .leading)
-            .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-            .rowHighlight(selected: on, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .appHelp("\(title)：\(note)")
-    }
-}
-
 struct ConfigView: View {
     @EnvironmentObject var core: Core
     @ObservedObject var draft: ConfigDraft
     @State private var confirmRestore = false
     @State private var pendingSwitch: String?
     @State private var pendingDelete: String?
+    @State private var pendingDetach: String?
     @State private var profileEdit: ProfileEdit?
     @State private var importingProfile = false
+    @State private var creatingProfile = false
     @State private var managingProfiles = false
 
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 let name = URL(fileURLWithPath: core.configPath).lastPathComponent
-                PaneHeader(title: "配置", subtitle: draft.text == draft.saved ? "\(name) · 已保存" : "\(name) · 有未保存的修改") {
+                PaneHeader(title: "配置文件", subtitle: draft.text == draft.saved ? "\(name) · 已保存" : "\(name) · 有未保存的修改") {
                     // Which profile, on the left, when the window is too narrow for the profile list.
                     if geometry.size.width < 940 {
                         // A glass menu like its neighbours, not the accent-filled system pop-up.
@@ -100,15 +34,16 @@ struct ConfigView: View {
                         Button("管理配置…") { managingProfiles = true }.glassButton()
                             .solidPopover(isPresented: $managingProfiles) {
                                 ConfigProfileList(busy: draft.busy, switchProfile: { managingProfiles = false; requestSwitch($0) },
-                                                  edit: { managingProfiles = false; profileEdit = $0 }, delete: { pendingDelete = $0 })
+                                                  edit: { managingProfiles = false; profileEdit = $0 }, delete: { pendingDelete = $0 },
+                                                  detach: { managingProfiles = false; pendingDetach = $0 })
                                     .frame(width: 280, height: 420).padding(12)
                             }
                     }
                 } trailing: {
-                    Button("导入配置…") { importingProfile = true }.glassButton().disabled(draft.busy)
-                        .appHelp("导入配置文件或地址，创建一份新的本地配置")
-                    Button("新建配置…") { profileEdit = .create }.glassButton().disabled(draft.busy)
-                        .appHelp("复制当前配置为一份新配置，便于分场景切换")
+                    Button("导入完整配置…") { importingProfile = true }.glassButton().disabled(draft.busy)
+                        .appHelp("沿用 Clash、Surge 等配置自带的策略组和规则，创建一份新的本地配置")
+                    Button("新建配置…") { creatingProfile = true }.glassButton().disabled(draft.busy)
+                        .appHelp("新建智能配置或空白的自定义配置")
                     Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }.glassButton()
                 }
                 if draft.changedOnDisk {
@@ -117,27 +52,17 @@ struct ConfigView: View {
                         Button("载入磁盘版本") { confirmRestore = true }.glassButton(prominent: true)
                     }.padding(.horizontal, DS.gutter).padding(.bottom, 12)
                 }
-                ConfigFlow(document: draft.document, selection: $draft.editorMode)
-                    .padding(.horizontal, DS.gutter).padding(.bottom, 14)
                 HStack(alignment: .top, spacing: DS.gap) {
                     if geometry.size.width >= 940 {
                         ResizablePane(key: "config.profiles", defaultWidth: 260, range: 220...400, edge: .trailing) {
                             ConfigProfileList(busy: draft.busy, switchProfile: requestSwitch,
-                                              edit: { profileEdit = $0 }, delete: { pendingDelete = $0 })
+                                              edit: { profileEdit = $0 }, delete: { pendingDelete = $0 }, detach: { pendingDetach = $0 })
                         }
                     }
-                    Group {
-                        if draft.editorMode == "文本" {
-                            ConfigEditor(text: $draft.text, errorLine: draft.message.flatMap { $0.1 ? nil : Core.errorLine(in: $0.0) })
-                                .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-                                .glass()
-                        } else if draft.editorMode == "订阅" {
-                            SubscriptionsEditor(text: $draft.text).disabled(draft.busy)
-                        } else {
-                            StructuredConfigEditors(text: $draft.text, section: draft.editorMode == "规则" ? "Rule" : "Proxy Group", parsedDocument: draft.document)
-                                .disabled(draft.busy)
-                        }
-                    }
+                    // Subscriptions, groups and rules have their own pages; here is the file itself.
+                    ConfigEditor(text: $draft.text, errorLine: draft.message.flatMap { $0.1 ? nil : Core.errorLine(in: $0.0) })
+                        .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+                        .glass()
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, 16)
                 HStack {
@@ -187,6 +112,18 @@ struct ConfigView: View {
         } message: {
             Text("复制草稿会覆盖目标配置，原配置文件保持不变")
         }
+        .confirmationDialog("「\(pendingDetach ?? "")」停止跟随\(pendingDetach.flatMap { core.profileKinds[$0] }.map { if case .smart = $0 { "模板" } else { "来源" } } ?? "来源")？", isPresented: Binding(
+            get: { pendingDetach != nil }, set: { if !$0 { pendingDetach = nil } })) {
+            if let name = pendingDetach {
+                Button("停止跟随") {
+                    pendingDetach = nil
+                    Task { do { try await core.detachProfile(name) } catch { core.lastActionError = error.localizedDescription } }
+                }
+            }
+            Button("取消", role: .cancel) { pendingDetach = nil }
+        } message: {
+            Text("策略组和规则会转为本地条目，可以自由编辑，但之后不再随来源更新；节点仍随订阅更新，节点选择会保留。此操作无法撤销")
+        }
         .confirmationDialog("删除「\(pendingDelete ?? "")」？", isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
             if let name = pendingDelete {
@@ -201,11 +138,10 @@ struct ConfigView: View {
             Text("配置文件将从本地永久删除")
         }
         .sheet(isPresented: $importingProfile) { IndependentProfileImportSheet() }
+        .sheet(isPresented: $creatingProfile) { NewProfileSheet(importFull: { importingProfile = true }) }
         .sheet(item: $profileEdit) { action in
             ProfileNameSheet(action: action) { name in
                 switch action {
-                case .create:
-                    try core.createProfile(name: name, contents: draft.text)
                 case .duplicate(let source):
                     try core.duplicateProfile(source, as: name)
                 case .rename(let source):

@@ -1019,8 +1019,8 @@ fn is_dns_matcher(rule: &crate::rule::Matcher) -> bool {
     use crate::rule::Matcher;
     match rule {
         Matcher::Final | Matcher::Domain(_) | Matcher::DomainSuffix(_) | Matcher::DomainKeyword(_)
-        | Matcher::DomainRegex(_) | Matcher::GeoSite { .. } => true,
-        Matcher::RuleSet { set, .. } => matches!(set.kind, crate::ruleset::SetKind::Domains | crate::ruleset::SetKind::SingBoxBinary),
+        | Matcher::DomainRegex(_) | Matcher::DomainWildcard { .. } | Matcher::GeoSite { .. } => true,
+        Matcher::RuleSet { set, .. } => matches!(set.kind, crate::ruleset::SetKind::Domains | crate::ruleset::SetKind::SingBoxBinary | crate::ruleset::SetKind::MihomoBinary),
         Matcher::And(rules) | Matcher::Or(rules) => rules.iter().all(is_dns_matcher),
         Matcher::Not(rule) => is_dns_matcher(rule),
         _ => false,

@@ -21,7 +21,9 @@ usage:
   sluice convert <share-link>                print a share link as a [Proxy] line
   sluice nodes <config.conf>                 list subscription node references as JSON
   sluice catalog <config.conf>               inspect nodes and groups without listeners
-  sluice import-profile <source> <base.conf> [name] [--nodes-only] import a profile or node subscription
+  sluice detach-profile <config.conf>        print a managed profile as local groups and rules (JSON)
+  sluice smart-profile <base.conf> <smart-cn|smart-global> <name=address>...  print a smart profile
+  sluice import-profile <source> <base.conf> [name] [--nodes-only|--managed] import a profile or node subscription
   sluice probe <config.conf> <node> [url]     test one outbound without starting the proxy
   sluice ip-info --direct                       show public IP and location without starting proxy
   sluice probe-group <config.conf> <group> [--stream] test members without starting the proxy
@@ -208,19 +210,39 @@ async fn run() -> Result<()> {
         }
         ["import-profile", source, base, options @ ..] if options.len() <= 2 => {
             let nodes_only = options.contains(&"--nodes-only");
-            let names: Vec<_> = options.iter().copied().filter(|s| *s != "--nodes-only").collect();
-            if names.len() > 1 { bail!("import-profile accepts one subscription name"); }
+            let managed = options.contains(&"--managed");
+            let names: Vec<_> = options.iter().copied().filter(|s| !s.starts_with("--")).collect();
+            if names.len() > 1 || (nodes_only && managed) || options.iter().any(|s| s.starts_with("--") && !matches!(*s, "--nodes-only" | "--managed")) {
+                bail!("usage: import-profile <source> <base.conf> [name] [--nodes-only | --managed]");
+            }
             let base_text = std::fs::read_to_string(base)?;
             let parent = std::path::Path::new(base).parent().unwrap_or(std::path::Path::new("."));
-            let result = sluice::resource_cache::with_profile(base, ruleset::fetch_validated(source, parent, std::time::Duration::ZERO, None, |body| {
-                let name = names.first().copied().unwrap_or("导入来源");
-                if nodes_only { profile_import::convert_nodes_named(body, source, &base_text, parent, name).map(|_| ()) }
-                else { profile_import::convert_named(body, source, &base_text, name).map(|_| ()) }
-            })).await?;
             let name = names.first().copied().unwrap_or("导入来源");
-            let converted = if nodes_only { profile_import::convert_nodes_named(&result.text, source, &base_text, parent, name)? }
-                else { profile_import::convert_named(&result.text, source, &base_text, name)? };
-            print!("{converted}");
+            let convert = |body: &str| if nodes_only { profile_import::convert_nodes_named(body, source, &base_text, parent, name) }
+                else { profile_import::convert_profile(body, source, &base_text, name, managed) };
+            let result = sluice::resource_cache::with_profile(base, ruleset::fetch_validated(source, parent, std::time::Duration::ZERO, None, |body| convert(body).map(|_| ()))).await?;
+            print!("{}", convert(&result.text)?);
+        }
+        ["smart-profile", base, variant, subscriptions @ ..] if !subscriptions.is_empty() => {
+            let base_text = std::fs::read_to_string(base)?;
+            let subscriptions: Vec<(String, String)> = subscriptions.iter().map(|s| s.split_once('=')
+                .map(|(n, u)| (n.trim().to_string(), u.trim().to_string())).ok_or_else(|| anyhow!("expected name=address, got {s:?}")))
+                .collect::<Result<_>>()?;
+            print!("{}", profile_import::smart_profile(&base_text, variant, &subscriptions)?);
+        }
+        ["detach-profile", path] => {
+            let text = std::fs::read_to_string(path)?;
+            let cfg = config::Config::parse(&text)?;
+            let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
+            // The last download is what the profile shows now; fetch only when there is none.
+            let mut sources = std::collections::HashMap::new();
+            for provider in cfg.providers.iter().filter(|p| p.import_groups || p.import_rules) {
+                let fetched = sluice::resource_cache::with_profile(path, ruleset::fetch_validated(&provider.path, base,
+                    std::time::Duration::from_secs(10 * 365 * 86400), provider.user_agent.as_deref(), |_| Ok(()))).await
+                    .with_context(|| format!("subscription {:?}", provider.name))?;
+                sources.insert(provider.name.clone(), fetched.text);
+            }
+            outln!("{}", serde_json::to_string(&profile_import::detach(&text, &sources)?)?);
         }
         ["catalog", path, rest @ ..] if rest.is_empty() || rest == ["--refresh"] => {
             let (cfg, router) = sluice::resource_cache::with_profile(path, sluice::resource_cache::transaction(async {
@@ -238,7 +260,11 @@ async fn run() -> Result<()> {
             })).collect();
             let warnings: Vec<_> = cfg.subscriptions.iter().filter_map(|s| s.last_error.as_ref()
                 .map(|error| diag::redact(&format!("{}: {error}", s.group)))).collect();
-            outln!("{}", serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"warnings":warnings,"subscriptions":cfg.subscriptions}));
+            let rules: Vec<_> = cfg.rules.iter().enumerate().map(|(i, r)| {
+                let origin = cfg.rule_origins.get(i).cloned().flatten().map(|(source, id)| serde_json::json!({"source": source, "id": id}));
+                serde_json::json!({"rule": r.matcher.to_string(), "policy": r.policy, "origin": origin})
+            }).collect();
+            outln!("{}", serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"rules":rules,"warnings":warnings,"subscriptions":cfg.subscriptions}));
         }
         ["ip-info", "--direct"] => {
             ip_info::prepare_direct_lookup();

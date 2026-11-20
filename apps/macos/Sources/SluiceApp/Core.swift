@@ -681,6 +681,8 @@ final class Core: ObservableObject {
     @Published private(set) var reloading = false
     @Published private(set) var restarting = false
     @Published private(set) var profileNames: [String] = []
+    /// Where each profile's groups and rules come from, read with the list.
+    @Published private(set) var profileKinds: [String: ProfileKind] = [:]
     /// A menu bar shortcut to a pane, consumed when the main window appears.
     @Published var requestedPane: Pane?
     /// A request to select in the dashboard's recent requests, consumed when the dashboard shows it.
@@ -812,6 +814,7 @@ final class Core: ObservableObject {
                                          migratingFrom: URL(fileURLWithPath: configPath))
             profileStore = store
             profileNames = try store.names()
+            profileKinds = Dictionary(uniqueKeysWithValues: profileNames.map { ($0, ((try? store.read($0)).map(ProfileKind.of)) ?? .custom) })
             configPath = store.url(for: store.activeName).path
             profileDirectoryMonitor = ProfileDirectoryMonitor(directory: store.baseDirectory) { [weak self] in
                 self?.refreshProfiles()
@@ -2298,8 +2301,11 @@ final class Core: ObservableObject {
 
     func refreshProfiles() {
         do {
-            let names = try profiles().names()
+            let store = try profiles()
+            let names = try store.names()
             if profileNames != names { profileNames = names }
+            let kinds = Dictionary(uniqueKeysWithValues: names.map { ($0, ((try? store.read($0)).map(ProfileKind.of)) ?? .custom) })
+            if profileKinds != kinds { profileKinds = kinds }
         }
         catch { lastActionError = "无法刷新配置列表：\(error.localizedDescription)" }
     }
@@ -2366,6 +2372,48 @@ final class Core: ObservableObject {
         } catch { return error.localizedDescription }
     }
 
+    /// A smart profile: nodes from `addresses`, groups and rules from the Sluice template.
+    func createSmartProfile(name: String, template: SmartTemplate, addresses: [String]) async throws {
+        guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核") }
+        let store = try profiles()
+        try store.validateAvailableName(name)
+        var used: Set<String> = []
+        let subscriptions = try addresses.enumerated().map { index, address -> String in
+            let address = address.hasPrefix("/") ? URL(fileURLWithPath: address).absoluteString : address
+            guard Self.isSubscriptionURL(address), !address.contains(where: { "\"\r\n".contains($0) }) else {
+                throw APIError(message: "订阅地址需要以 http://、https:// 或 file:// 开头")
+            }
+            // Named after the provider's host, so the nodes page reads like the provider.
+            var base = URL(string: address)?.host.map { $0.split(separator: ".").dropLast().last.map(String.init) ?? $0 } ?? "订阅"
+            if base.isEmpty || base.contains(where: { "|,=\"@#;[".contains($0) }) { base = "订阅" }
+            var label = addresses.count > 1 && base == "订阅" ? "订阅 \(index + 1)" : base
+            var n = 2
+            while !used.insert(label).inserted { label = "\(base) \(n)"; n += 1 }
+            return "\(label)=\(address)"
+        }
+        let (status, output) = await runDownloadTool(binary.path, ["smart-profile", configPath, template.rawValue] + subscriptions)
+        guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        if let error = await validate(output) { throw APIError(message: error) }
+        try store.create(name: name, contents: output)
+        refreshProfiles()
+    }
+
+    /// An empty profile with this device's listeners, optionally with one subscription's nodes.
+    func createCustomProfile(name: String, address: String?) async throws {
+        let store = try profiles()
+        try store.validateAvailableName(name)
+        if let address {
+            let prepared = try await prepareProfileImport(address, name: "订阅", nodesOnly: true)
+            try await importProfile(name: name, text: prepared.text)
+            return
+        }
+        let general = ConfigText.lines(of: "General", in: readConfig())
+        let text = "# Custom profile\n[General]\n" + general.joined(separator: "\n") + "\n\n[Rule]\nFINAL,DIRECT\n"
+        if let error = await validate(text) { throw APIError(message: error) }
+        try store.create(name: name, contents: text)
+        refreshProfiles()
+    }
+
     func createProfile(name: String, contents: String) throws {
         try profiles().create(name: name, contents: contents)
         refreshProfiles()
@@ -2383,20 +2431,23 @@ final class Core: ObservableObject {
         return await runTool(path, args, environment: environment, timeout: timeout)
     }
 
-    func prepareProfileImport(_ source: String, name: String? = nil, nodesOnly: Bool = false) async throws -> PreparedProfileImport {
+    func prepareProfileImport(_ source: String, name: String? = nil, nodesOnly: Bool = false, managed: Bool = false) async throws -> PreparedProfileImport {
         let source = source.trimmingCharacters(in: .whitespacesAndNewlines)
         let address = source.hasPrefix("/") ? URL(fileURLWithPath: source).absoluteString : source
         guard Self.isSubscriptionURL(address), let binary = coreBinary else { throw APIError(message: "请填写 HTTP/HTTPS、file:// 地址，或选择本地配置文件") }
         let path = configPath
         if let name { try SubscriptionChanges.validateName(name) }
-        let (status, output) = await runDownloadTool(binary.path, ["import-profile", address, path] + (name.map { [$0] } ?? []) + (nodesOnly ? ["--nodes-only"] : []))
-        guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let (status, output) = await runDownloadTool(binary.path, ["import-profile", address, path] + (name.map { [$0] } ?? []) + (nodesOnly ? ["--nodes-only"] : managed ? ["--managed"] : []))
+        guard status == 0 else {
+            Task { await ReportCenter.shared.submitImportFailure() }
+            throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
         guard configPath == path else { throw APIError(message: "当前配置已切换，请重新准备导入") }
         if let error = await validate(output) { throw APIError(message: error) }
         Task { await ReportCenter.shared.submitImportIssues(in: output) }
         let catalog = try await subscriptionCatalog(in: output)
         return PreparedProfileImport(text: output, nodes: catalog.nodes.count + ConfigText.lines(of: "Proxy", in: output).count,
-                                     groups: catalog.groups.count, rules: StructuredConfig(output).rules.count)
+                                     groups: catalog.groups.count, rules: ImportIssues(profile: output).rules ?? StructuredConfig(output).rules.count)
     }
 
     func importProfile(name: String, text: String) async throws {
@@ -2429,6 +2480,33 @@ final class Core: ObservableObject {
                 refreshProfiles()
                 throw error
             }
+        }
+        refreshProfiles()
+    }
+
+    /// Stops following a managed profile's sources: its groups and rules become local
+    /// entries (the core's `detach-profile`), and saved choices move to the new names.
+    func detachProfile(_ name: String) async throws {
+        struct Detached: Decodable { let text: String; let renames: [String: String] }
+        let store = try profiles()
+        let text = try store.read(name)
+        guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核") }
+        let (status, output) = await runDownloadTool(binary.path, ["detach-profile", store.url(for: name).path])
+        guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let detached = try JSONDecoder().decode(Detached.self, from: Data(output.utf8))
+        guard try store.read(name) == text else { throw APIError(message: "配置已被修改，没有改动，请重试") }
+        let files = SelectionFiles(config: store.url(for: name))
+        let back = Dictionary(detached.renames.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
+        // Choices are renamed first, so the reload that follows restores them.
+        try files.rename { detached.renames[$0] ?? $0 }
+        if name == activeProfileName {
+            if let error = await saveConfig(detached.text, expected: text) {
+                try? files.rename { back[$0] ?? $0 }
+                throw APIError(message: error)
+            }
+        } else {
+            do { try store.replace(name, contents: detached.text, expected: text) }
+            catch { try? files.rename { back[$0] ?? $0 }; throw error }
         }
         refreshProfiles()
     }
@@ -3001,6 +3079,21 @@ final class Core: ObservableObject {
     /// Resolve the draft's sources without starting a proxy or exposing credentials.
     func subscriptionNodes(in text: String) async throws -> [SubscriptionNode] {
         try await subscriptionCatalog(in: text).nodes
+    }
+
+    /// The rules of the profile at `path` as the core loads them, managed sources included.
+    func loadedRules(path: String) async throws -> [RuleRow] {
+        guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核") }
+        let (status, out) = await runDownloadTool(binary.path, ["catalog", path])
+        guard status == 0 else { throw APIError(message: out.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let rules = try JSONDecoder().decode(SubscriptionCatalog.self, from: Data(out.utf8)).rules ?? []
+        return rules.enumerated().map { index, rule in
+            let parts = StructuredConfig.splitRule(rule.rule)
+            let type = parts.first ?? ""
+            return RuleRow(id: index + 1, type: type, value: type.uppercased() == "FINAL" ? "" : (parts.count > 1 ? parts[1] : ""),
+                           policy: rule.policy, options: parts.dropFirst(2).joined(separator: ","),
+                           source: rule.origin?.source, sourceID: rule.origin?.id)
+        }
     }
 
     func subscriptionCatalog(in text: String) async throws -> SubscriptionCatalog {

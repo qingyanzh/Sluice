@@ -77,6 +77,10 @@ final class ProfileStore {
     }
 
     func selectionsURL(for name: String) -> URL { url(for: name).appendingPathExtension("selections.json") }
+    /// The core's record of which server each chosen node is (see `SelectionFiles`).
+    func selectionNodesURL(for name: String) -> URL { url(for: name).appendingPathExtension("selection-nodes.json") }
+    /// Files kept beside a profile that follow it when it is copied, renamed or deleted.
+    func stateURLs(for name: String) -> [URL] { [selectionsURL(for: name), selectionNodesURL(for: name)] }
 
     func validateAvailableName(_ name: String) throws {
         try Self.validateName(name)
@@ -102,10 +106,14 @@ final class ProfileStore {
         try validateAvailableName(newName)
         try files.copyItem(at: source, to: url(for: newName))
         do {
-            if files.fileExists(atPath: selectionsURL(for: name).path) {
-                try files.copyItem(at: selectionsURL(for: name), to: selectionsURL(for: newName))
+            for (from, to) in zip(stateURLs(for: name), stateURLs(for: newName)) where files.fileExists(atPath: from.path) {
+                try files.copyItem(at: from, to: to)
             }
-        } catch { try? files.removeItem(at: url(for: newName)); throw error }
+        } catch {
+            try? files.removeItem(at: url(for: newName))
+            for url in stateURLs(for: newName) { try? files.removeItem(at: url) }
+            throw error
+        }
     }
 
     func read(_ name: String) throws -> String {
@@ -125,11 +133,17 @@ final class ProfileStore {
         if name == newName { return }
         try validateAvailableName(newName)
         try files.moveItem(at: source, to: url(for: newName))
+        var moved: [(URL, URL)] = []
         do {
-            if files.fileExists(atPath: selectionsURL(for: name).path) {
-                try files.moveItem(at: selectionsURL(for: name), to: selectionsURL(for: newName))
+            for (from, to) in zip(stateURLs(for: name), stateURLs(for: newName)) where files.fileExists(atPath: from.path) {
+                try files.moveItem(at: from, to: to)
+                moved.append((from, to))
             }
-        } catch { try? files.moveItem(at: url(for: newName), to: source); throw error }
+        } catch {
+            for (from, to) in moved { try? files.moveItem(at: to, to: from) }
+            try? files.moveItem(at: url(for: newName), to: source)
+            throw error
+        }
         if activeName == name {
             activeName = newName
             defaults.set(newName, forKey: Self.activeNameKey)
@@ -139,11 +153,13 @@ final class ProfileStore {
     func delete(_ name: String) throws {
         let source = try existingURL(name)
         guard name != activeName else { throw StoreError.activeProfile }
-        let state = selectionsURL(for: name)
-        let backup = try? Data(contentsOf: state)
-        if files.fileExists(atPath: state.path) { try files.removeItem(at: state) }
+        let backups = stateURLs(for: name).map { ($0, try? Data(contentsOf: $0)) }
+        for (url, _) in backups where files.fileExists(atPath: url.path) { try files.removeItem(at: url) }
         do { try files.removeItem(at: source) }
-        catch { if let backup { try? backup.write(to: state, options: .atomic) }; throw error }
+        catch {
+            for (url, backup) in backups { if let backup { try? backup.write(to: url, options: .atomic) } }
+            throw error
+        }
     }
 
     func activate(_ name: String) throws {
@@ -152,5 +168,66 @@ final class ProfileStore {
         _ = try String(contentsOf: source, encoding: .utf8)
         activeName = name
         defaults.set(name, forKey: Self.activeNameKey)
+    }
+}
+
+/// The core's state beside a profile: `<profile>.selections.json` (group → chosen option)
+/// and `<profile>.selection-nodes.json` (chosen node → which server it is).
+struct SelectionFiles {
+    let config: URL
+    var selections: URL { config.appendingPathExtension("selections.json") }
+    var nodes: URL { config.appendingPathExtension("selection-nodes.json") }
+
+    /// Renames groups and options in both files, as when a subscription or a managed
+    /// profile's groups get new names. Missing files are left alone.
+    func rename(_ map: (String) -> String) throws {
+        if let data = try? Data(contentsOf: selections), let saved = try? JSONDecoder().decode([String: String].self, from: data) {
+            let renamed = Dictionary(saved.map { (map($0.key), map($0.value)) }, uniquingKeysWith: { _, last in last })
+            try JSONEncoder().encode(renamed).write(to: selections, options: .atomic)
+        }
+        if let data = try? Data(contentsOf: nodes), let saved = try? JSONDecoder().decode([String: String].self, from: data) {
+            let renamed = Dictionary(saved.map { (map($0.key), $0.value) }, uniquingKeysWith: { _, last in last })
+            try JSONEncoder().encode(renamed).write(to: nodes, options: .atomic)
+        }
+    }
+}
+
+/// Where a profile's groups and rules come from.
+enum ProfileKind: Equatable {
+    /// Written in the profile itself.
+    case custom
+    /// From a Sluice template (`template=true`), with nodes from the other subscriptions.
+    case smart(template: String)
+    /// Loaded from these subscriptions on every update (`import-rules=true`).
+    case managed(sources: [String])
+
+    static func of(_ text: String) -> ProfileKind {
+        let lines = ConfigText.lines(of: "Subscription", in: text)
+        if let template = lines.first(where: { $0.replacingOccurrences(of: " ", with: "").contains("template=true") }),
+           let equal = template.firstIndex(of: "=") {
+            return .smart(template: StructuredConfig.trim(String(template[..<equal])))
+        }
+        let sources = ConfigText.lines(of: "Subscription", in: text).compactMap { line -> String? in
+            guard let equal = line.firstIndex(of: "="), line[equal...].replacingOccurrences(of: " ", with: "").contains("import-rules=true") else { return nil }
+            return StructuredConfig.trim(String(line[..<equal]))
+        }
+        return sources.isEmpty ? .custom : .managed(sources: sources)
+    }
+
+    /// The subscriptions whose groups and rules the profile follows.
+    var followed: [String] {
+        switch self {
+        case .custom: []
+        case .smart(let template): [template]
+        case .managed(let sources): sources
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .custom: "自定义"
+        case .smart: "智能配置"
+        case .managed: "跟随来源"
+        }
     }
 }

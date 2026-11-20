@@ -51,6 +51,10 @@ serde = { version = "1", features = ["derive"] }
 flate2 = "1"
 url = "2"
 regex = "1"
+# Clash/mihomo group filters use look-around, which `regex` does not support.
+fancy-regex = "0.19"
+# mihomo `.mrs` rule sets are zstd-compressed.
+ruzstd = "0.9.1"
 serde_yaml = "0.9"
 blake2 = "0.10"
 h2 = "0.4"

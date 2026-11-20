@@ -89,6 +89,8 @@ pub enum SetKind {
     Domains,
     IpCidrs,
     SingBoxBinary,
+    /// mihomo `.mrs` (domain or IP CIDR behavior).
+    MihomoBinary,
     GeoIpDat,
 }
 
@@ -133,7 +135,7 @@ impl SetData {
                     Ok(cidr) => { d.cidr.push(cidr); true }
                     Err(_) => false,
                 },
-                SetKind::SingBoxBinary | SetKind::GeoIpDat => false,
+                SetKind::SingBoxBinary | SetKind::MihomoBinary | SetKind::GeoIpDat => false,
             };
             if !ok {
                 skipped += 1;
@@ -216,7 +218,7 @@ pub struct RuleSet {
 
 impl RuleSet {
     pub fn new(source: &str, kind: SetKind) -> Arc<Self> {
-        let (source, option) = if matches!(kind, SetKind::SingBoxBinary | SetKind::GeoIpDat) {
+        let (source, option) = if matches!(kind, SetKind::SingBoxBinary | SetKind::MihomoBinary | SetKind::GeoIpDat) {
             source.rsplit_once('|').map_or((source, None), |(source, option)| (source, Some(option.to_owned())))
         } else { (source, None) };
         let (download_via, geoip_tag) = if kind == SetKind::GeoIpDat { (None, option) } else { (option, None) };
@@ -300,7 +302,22 @@ pub async fn fetch(source: &str, base: &Path, max_age: Duration, user_agent: Opt
 
 /// A successful HTTP status does not prove a resource is usable. Validate before
 /// replacing its last-known-good disk cache, and validate cached fallbacks too.
+/// Templates shipped with Sluice, by `sluice:template/<name>`. They work offline and
+/// change with the app.
+pub fn builtin_template(source: &str) -> Option<&'static str> {
+    match source.strip_prefix("sluice:template/")? {
+        "smart-cn" => Some(include_str!("../resources/templates/smart-cn.yaml")),
+        "smart-global" => Some(include_str!("../resources/templates/smart-global.yaml")),
+        _ => None,
+    }
+}
+
 pub async fn fetch_validated(source: &str, base: &Path, max_age: Duration, user_agent: Option<&str>, validate: impl Fn(&str) -> Result<()>) -> Result<FetchResult> {
+    if source.starts_with("sluice:") {
+        let text = builtin_template(source).ok_or_else(|| anyhow!("unknown built-in source {source:?}"))?.to_string();
+        validate(&text)?;
+        return Ok(FetchResult { text, from: "builtin", metadata: FetchMetadata::default(), last_error: None });
+    }
     if !(source.starts_with("http://") || source.starts_with("https://")) {
         let path = if source.starts_with("file://") {
             url::Url::parse(source)?.to_file_path().map_err(|_| anyhow!("invalid local file URL"))?
@@ -444,12 +461,13 @@ pub(crate) async fn load_on(set: &RuleSet, base: &Path, max_age: Duration, route
         info!("GEOSITE {tag}: {n} entries from {}", set.source);
         return Ok(n);
     }
-    if matches!(set.kind, SetKind::SingBoxBinary | SetKind::GeoIpDat) {
+    if matches!(set.kind, SetKind::SingBoxBinary | SetKind::MihomoBinary | SetKind::GeoIpDat) {
         let via = set.download_via.as_deref().map(|policy| Ok::<_, anyhow::Error>(
             (router.ok_or_else(|| anyhow!("rule set download policy {policy:?} is not ready"))?, policy)
         )).transpose()?;
         let data = fetch_binary(&set.source, base, max_age, via, |bytes| match set.kind {
             SetKind::SingBoxBinary => crate::srs::parse(bytes),
+            SetKind::MihomoBinary => crate::mrs::parse(bytes),
             _ => crate::geosite::parse_geoip(bytes, set.geoip_tag.as_deref().ok_or_else(|| anyhow!("GEOIP-DAT requires a country"))?),
         }).await.with_context(|| format!("binary rule set {}", set.source))?;
         let n = data.len();

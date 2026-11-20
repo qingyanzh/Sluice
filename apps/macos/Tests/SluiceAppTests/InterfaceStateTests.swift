@@ -71,14 +71,12 @@ final class InterfaceStateTests: XCTestCase {
     }
 
     @MainActor
-    func testEditorModeSurvivesNavigationWithoutChangingTheDraft() {
+    func testUnsavedTextSurvivesNavigation() {
         let draft = ConfigDraft()
         draft.refresh(path: "a.conf", disk: "[Rule]\nFINAL,DIRECT\n")
         draft.text += "# unsaved\n"
         let unsaved = draft.text
-        draft.editorMode = "规则"
         draft.refresh(path: "a.conf", disk: draft.saved)
-        XCTAssertEqual(draft.editorMode, "规则")
         XCTAssertEqual(draft.text, unsaved)
         XCTAssertTrue(draft.hasChanges)
     }

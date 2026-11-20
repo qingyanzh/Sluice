@@ -263,6 +263,30 @@ impl Store {
         Ok((open, week, by_version))
     }
 
+    /// Import compatibility counters summed over the last `days`: per key, the total
+    /// count, the number of reports and the number of distinct devices, most reports first.
+    pub fn import_compat_summary(&self, days: i64, version: &str, now: i64) -> anyhow::Result<Vec<Value>> {
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT r.device_id, f.data FROM reports r JOIN report_files f ON f.id = r.id
+             WHERE r.kind = 'import-compat' AND r.created >= ?1 AND (?2 = '' OR r.app_version = ?2)")?;
+        let rows = stmt.query_map(params![now - days * 86400, version], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+        let mut keys: std::collections::BTreeMap<String, (i64, i64, std::collections::HashSet<String>)> = Default::default();
+        for row in rows {
+            let (device, data) = row?;
+            let Ok(counts) = serde_json::from_slice::<std::collections::BTreeMap<String, i64>>(&data) else { continue };
+            for (key, count) in counts {
+                let entry = keys.entry(key).or_default();
+                entry.0 += count;
+                entry.1 += 1;
+                entry.2.insert(device.clone());
+            }
+        }
+        let mut out: Vec<_> = keys.into_iter().map(|(key, (count, reports, devices))| (key, count, reports, devices.len() as i64)).collect();
+        out.sort_by(|a, b| b.2.cmp(&a.2).then(b.1.cmp(&a.1)).then(a.0.cmp(&b.0)));
+        Ok(out.into_iter().map(|(key, count, reports, devices)| json!({ "key": key, "count": count, "reports": reports, "devices": devices })).collect())
+    }
+
     /// Every Mac, newest activity first, with its account.
     pub fn list_devices(&self, query: &str, version: &str, limit: i64, offset: i64) -> anyhow::Result<Vec<Value>> {
         let db = self.db();
@@ -311,6 +335,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/admin/reports/{id}", get(admin_detail).post(admin_update).delete(admin_delete))
         .route("/v1/admin/reports/{id}/file", get(admin_file))
         .route("/v1/admin/overview", get(overview))
+        .route("/v1/admin/import-compat", get(import_compat))
         .route("/v1/admin/devices", get(devices))
 }
 
@@ -492,6 +517,21 @@ async fn overview(State(s): State<AppState>, headers: HeaderMap, Query(q): Query
         "devices": { "versions": versions, "os": os, "models": models },
         "reports": { "open": open_reports, "crashes_7d": crashes_7d, "by_version": crashes_by_version },
     })).into_response())
+}
+
+#[derive(Deserialize)]
+struct ImportCompatQuery {
+    #[serde(default = "default_days")] days: i64,
+    #[serde(default)] version: String,
+}
+
+/// What profile imports could not convert, summed across devices.
+async fn import_compat(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<ImportCompatQuery>) -> ApiResult {
+    let lang = lang(&headers);
+    admin(&s, &headers, lang)?;
+    let days = q.days.clamp(1, 90);
+    let keys = s.store.import_compat_summary(days, q.version.trim(), crate::now()).map_err(|e| ApiError::internal(lang, e))?;
+    Ok(Json(json!({ "days": days, "keys": keys })).into_response())
 }
 
 #[derive(Deserialize, Default)]

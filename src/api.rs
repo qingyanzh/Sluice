@@ -934,7 +934,7 @@ mod tests {
             subscriptions: vec![crate::subscription::SubscriptionInfo {
                 group: "Airport".into(), url: "http://127.0.0.1/sub".into(),
                 metadata: crate::ruleset::FetchMetadata { upload: Some(10), download: Some(20), total: Some(100), expire: Some(1800000000), update_interval_hours: Some(6), last_fetch: Some(1700000000) },
-                last_error: Some("HTTP 403: 禁止访问".into()), node_count: 2, notices: vec![], nodes: vec![], change: None,
+                last_error: Some("HTTP 403: 禁止访问".into()), node_count: 2, notices: vec![], nodes: vec![], groups: vec![], rules: None, change: None,
             }], ..crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap()
         };
         let reloader = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "unused.conf");

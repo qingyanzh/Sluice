@@ -1,11 +1,10 @@
 import SwiftUI
 
 enum ProfileEdit: Identifiable {
-    case create, duplicate(String), rename(String)
+    case duplicate(String), rename(String)
 
     var id: String {
         switch self {
-        case .create: "create"
         case .duplicate(let name): "duplicate:\(name)"
         case .rename(let name): "rename:\(name)"
         }
@@ -13,7 +12,6 @@ enum ProfileEdit: Identifiable {
 
     var title: String {
         switch self {
-        case .create: "从当前新建配置"
         case .duplicate: "复制配置"
         case .rename: "重命名配置"
         }
@@ -21,7 +19,6 @@ enum ProfileEdit: Identifiable {
 
     var initialName: String {
         switch self {
-        case .create: ""
         case .duplicate(let name): "\(name) 副本"
         case .rename(let name): name
         }
@@ -34,6 +31,7 @@ struct ConfigProfileList: View {
     let switchProfile: (String) -> Void
     let edit: (ProfileEdit) -> Void
     let delete: (String) -> Void
+    var detach: (String) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -63,7 +61,11 @@ struct ConfigProfileList: View {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(name).font((active ? DS.labelStrong : DS.label))
                                             .lineLimit(2)
-                                        if active { Text("当前使用").font(DS.caption).foregroundStyle(DS.accent) }
+                                        let kind = core.profileKinds[name] ?? .custom
+                                        if active || kind != .custom {
+                                            Text([active ? "当前使用" : nil, kind != .custom ? kind.label : nil].compactMap { $0 }.joined(separator: " · "))
+                                                .font(DS.caption).foregroundStyle(active ? DS.accent : DS.ink2)
+                                        }
                                     }
                                     Spacer(minLength: 0)
                                 }
@@ -77,6 +79,11 @@ struct ConfigProfileList: View {
                                 Button("复制…") { edit(.duplicate(name)) }
                                 Button("重命名…") { edit(.rename(name)) }
                                     .disabled(active && !core.canChangeProfile)
+                                switch core.profileKinds[name] ?? .custom {
+                                case .custom: EmptyView()
+                                case .smart: Button("停止跟随模板…") { detach(name) }.disabled(active && !core.canChangeProfile)
+                                case .managed: Button("停止跟随来源…") { detach(name) }.disabled(active && !core.canChangeProfile)
+                                }
                                 Divider()
                                 Button("删除…", role: .destructive) { delete(name) }.disabled(active)
                             } label: {
@@ -126,10 +133,6 @@ struct ProfileNameSheet: View {
             SheetField(label: "配置名称", prompt: "例如 工作、家庭", text: $name)
                 .focused($focused).disabled(busy)
                 .onSubmit(save)
-            if case .create = action {
-                Text("包含编辑器中尚未保存的修改，新建后可在列表中切换")
-                    .font(DS.small).foregroundStyle(DS.ink2)
-            }
             SheetFooter(error: error, primary: "保存", enabled: !name.isEmpty && !busy,
                         cancel: { dismiss() }, action: save)
         }

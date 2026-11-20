@@ -16,7 +16,8 @@ pub fn normalize_tag(value: &str) -> Result<String> {
     let mut parts = tag.trim_start_matches('!').split('@');
     let valid = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.!".contains(&b));
     let category = parts.next().unwrap_or_default();
-    if !valid(category) || category.contains('!') || tag.starts_with("!!") || !parts.all(valid) {
+    // `!` leads a negated category; inside a name it is part of it (`geolocation-!cn`).
+    if !valid(category) || category.starts_with('!') || tag.starts_with("!!") || !parts.all(valid) {
         bail!("bad GEOSITE category {value:?} (expected category or category@attribute)");
     }
     Ok(tag)
@@ -249,6 +250,8 @@ pub(crate) mod tests {
         }
         for tag in ["", "!", "!!cn", "cn@", "cn/a", "a b", "cn@@ads"] { assert!(normalize_tag(tag).is_err()); }
         assert_eq!(normalize_tag("!CN@ads").unwrap(), "!cn@ads");
+        assert_eq!(normalize_tag("geolocation-!cn").unwrap(), "geolocation-!cn");
+        assert_eq!(normalize_tag("category-ai-!cn").unwrap(), "category-ai-!cn");
         let bad = field(1, &[field(1, b"ADS"), field(2, &[vec![8, 1], field(2, b"[")].concat())].concat());
         assert!(parse(&bad, "ads").is_err());
     }
