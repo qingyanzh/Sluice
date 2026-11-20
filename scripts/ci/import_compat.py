@@ -4,6 +4,7 @@
 Usage:
   import_compat.py <corpus dir> <work dir> [--sluice target/debug/sluice] [--mihomo mihomo]
                    [--mihomo-home target/compat-mihomo] [--only <name part>]
+                   [--baseline scripts/ci/import-compat-baseline.json] [--write-baseline <file>]
 
 Every *.yaml / *.yml in the corpus is a profile as its author published it. Each one is
 normalised the same way for both cores: its proxy providers are replaced by one local
@@ -18,8 +19,16 @@ Then:
 
 The profile is edited as text, a whole top-level block at a time, so anchors and merge
 keys reach both cores as the author wrote them. The original text is also imported on
-its own. Prints one line per profile and writes report.json to the work dir. Exit
-status 1 when any profile fails to import or differs. Stdlib only.
+its own. Prints one line per profile and writes report.json and summary.md to the work
+dir. Exit status 1 when any profile fails to import or differs.
+
+With --baseline, the known state of each profile (whether mihomo loads it, whether each
+import mode works, and the differences already accepted) is read from that file, and
+exit status 1 means something is new: a new difference, a new import error, a change in
+whether mihomo loads it, or a profile the baseline does not list. Differences that went
+away are reported as fixed without failing. --write-baseline saves this run's state. The
+corpus list and the downloader are import-compat-corpus.json and fetch_compat_corpus.py.
+Stdlib only.
 """
 import argparse
 import http.client
@@ -289,6 +298,70 @@ def compare(catalog, mihomo_groups, mihomo_rules, mihomo_proxies=frozenset()):
     return diffs
 
 
+MODES = ("copied", "managed")
+
+
+def state(entry):
+    """What the baseline records for one profile: stable across runs and machines."""
+    mihomo = entry.get("mihomo", {})
+    out = {"mihomo": "rejects" if mihomo.get("error") else "loads" if mihomo else "unknown",
+           "raw": "fails" if entry.get("raw", {}).get("error") or entry.get("error") else "imports"}
+    for mode in MODES:
+        m = entry.get(mode, {})
+        out[mode] = {"error": True} if m.get("error") or entry.get("error") else {"diffs": sorted(m.get("diffs", []))}
+    return out
+
+
+def against(report, baseline):
+    """(new, fixed, missing): what changed since the baseline, as readable lines."""
+    new, fixed = [], []
+    seen = set()
+    for entry in report:
+        name = Path(entry["profile"]).stem
+        seen.add(name)
+        now, was = state(entry), baseline.get(name)
+        if was is None:
+            new.append(f"{name}: not in the baseline (mihomo {now['mihomo']}, " +
+                       ", ".join(f"{m} {'error' if now[m].get('error') else str(len(now[m]['diffs'])) + ' diffs'}" for m in MODES) + ")")
+            continue
+        if now["mihomo"] != was.get("mihomo"):
+            new.append(f"{name}: mihomo {was.get('mihomo')} → {now['mihomo']}" +
+                       (f" ({entry['mihomo']['error'][:160]})" if now["mihomo"] == "rejects" else ""))
+        if now["raw"] != was.get("raw"):
+            (new if now["raw"] == "fails" else fixed).append(f"{name}: the profile as published now {now['raw']}"
+                                                            + (f" ({str(entry.get('raw', {}).get('error'))[:160]})" if now["raw"] == "fails" else ""))
+        for mode in MODES:
+            a, b = was.get(mode, {}), now[mode]
+            if a.get("error") and not b.get("error"):
+                fixed.append(f"{name} [{mode}]: imports again")
+                a = {"diffs": []}
+            if b.get("error"):
+                if not a.get("error"):
+                    new.append(f"{name} [{mode}]: import error: {str(entry.get(mode, {}).get('error') or entry.get('error'))[:200]}")
+                continue
+            before, after = set(a.get("diffs", [])), set(b["diffs"])
+            new += [f"{name} [{mode}]: {d}" for d in sorted(after - before)]
+            fixed += [f"{name} [{mode}]: no longer: {d}" for d in sorted(before - after)]
+    missing = sorted(baseline.keys() - seen)
+    return new, fixed, missing
+
+
+def summary(report, new, fixed, missing):
+    lines = ["# Clash import vs mihomo", ""]
+    if new is not None:
+        lines += ["## New since the baseline", ""] + ([f"- {l}" for l in new] or ["None."]) + [""]
+        lines += ["## Fixed since the baseline", ""] + ([f"- {l}" for l in fixed] or ["None."]) + [""]
+        if missing:
+            lines += ["## Not run (download failed or not in the corpus)", ""] + [f"- {m}" for m in missing] + [""]
+    lines += ["## All profiles", "", "| Profile | mihomo | copied | managed |", "| --- | --- | --- | --- |"]
+    for entry in report:
+        s = state(entry)
+        cells = ["error" if s[m].get("error") else f"{len(s[m]['diffs'])} diffs" if s["mihomo"] == "loads"
+                 else "imports, not compared" for m in MODES]
+        lines.append(f"| {Path(entry['profile']).stem} | {s['mihomo']} | {cells[0]} | {cells[1]} |")
+    return "\n".join(lines) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("corpus", type=Path)
@@ -297,7 +370,11 @@ def main():
     parser.add_argument("--mihomo", default=shutil.which("mihomo") or "mihomo")
     parser.add_argument("--only", default="")
     parser.add_argument("--mihomo-home", default="target/compat-mihomo")
+    parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--write-baseline", type=Path)
     args = parser.parse_args()
+    baseline = json.loads(args.baseline.read_text())["profiles"] if args.baseline else None
+    write_baseline = args.write_baseline.resolve() if args.write_baseline else None
     sluice = str(Path(args.sluice).resolve())
     work = args.work.resolve()
     corpus = args.corpus.resolve()
@@ -363,7 +440,21 @@ def main():
             for m in [entry.get(mode, {})]:
                 m.pop("catalog", None)
     (work / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
-    return 1 if failed else 0
+    if write_baseline:
+        write_baseline.write_text(json.dumps({
+            "comment": "Known state of each profile in import-compat-corpus.json; written by import_compat.py --write-baseline.",
+            "profiles": {Path(e["profile"]).stem: state(e) for e in report}}, ensure_ascii=False, indent=2) + "\n")
+    if baseline is None:
+        (work / "summary.md").write_text(summary(report, None, None, None))
+        return 1 if failed else 0
+    if args.only:
+        baseline = {k: v for k, v in baseline.items() if args.only in k}
+    new, fixed, missing = against(report, baseline)
+    (work / "summary.md").write_text(summary(report, new, fixed, missing))
+    for label, items in (("NEW", new), ("fixed", fixed), ("not run", missing)):
+        for item in items:
+            print(f"{label}: {item}")
+    return 1 if new else 0
 
 
 if __name__ == "__main__":

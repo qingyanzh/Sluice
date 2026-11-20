@@ -1,0 +1,41 @@
+# Imports the public Clash/mihomo profiles in scripts/ci/import-compat-corpus.json, fetched
+# from their branch heads, and compares the result with the latest Homebrew mihomo.
+# Fails only when something is new against scripts/ci/import-compat-baseline.json: a new
+# difference, a new import error, or a profile mihomo now loads or rejects. The summary
+# lists new and fixed items; after checking them, refresh the baseline (docs/test-matrix.md).
+name: Import compatibility
+
+on:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mihomo:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build
+      - run: brew install mihomo && mihomo -v
+      - run: python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/import-compat-corpus.json "$RUNNER_TEMP/corpus"
+      - name: Compare with mihomo
+        run: |
+          python3 -I scripts/ci/import_compat.py "$RUNNER_TEMP/corpus" ci-logs/import-compat \
+            --sluice target/debug/sluice --mihomo "$(command -v mihomo)" \
+            --baseline scripts/ci/import-compat-baseline.json \
+            --write-baseline ci-logs/import-compat/baseline-now.json
+      - if: always()
+        run: cat ci-logs/import-compat/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: import-compat
+          path: |
+            ci-logs/import-compat
+            !ci-logs/import-compat/**/*.sock
