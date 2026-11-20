@@ -123,6 +123,7 @@ async fn build_with_dns(cfg: Config, path: &str, strict: bool, install_dns: bool
 
 async fn build_inner(mut cfg: Config, path: &str, strict: bool, install_dns: bool) -> Result<(Config, Router)> {
     for map in &mut cfg.rewrites.local { map.load(config_dir(path)).await?; }
+    load_node_regions(&mut cfg, path);
     subscription::expand(&mut cfg, config_dir(path), strict).await?;
     for (_, proxy) in &mut cfg.proxies {
         match proxy.underlying_mut() {
@@ -150,6 +151,19 @@ pub async fn build_for_startup(cfg: Config, path: &str) -> Result<(Config, Route
     let (result, refresh) = ruleset::with_startup_cache(build(cfg, path, false)).await;
     let (cfg, router) = result?;
     Ok((cfg, router, refresh))
+}
+
+/// `<profile>.node-regions.json`: exit regions the app confirmed through each node, by
+/// node identity. Only an aid for region groups; a missing or bad file changes nothing.
+pub fn load_node_regions(cfg: &mut Config, config: &str) {
+    let mut name = std::path::PathBuf::from(config).into_os_string();
+    name.push(".node-regions.json");
+    if let Ok(data) = std::fs::read(std::path::PathBuf::from(name)) {
+        match serde_json::from_slice::<std::collections::HashMap<String, String>>(&data) {
+            Ok(regions) => cfg.node_regions = regions.into_iter().map(|(k, v)| (k, v.to_ascii_uppercase())).collect(),
+            Err(e) => warn!("invalid node regions for {config}: {e}"),
+        }
+    }
 }
 
 /// A sibling file is shared by user and helper cores, independent of HOME/uid.

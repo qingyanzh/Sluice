@@ -1143,6 +1143,7 @@ fn group_line(group: &GroupDef, local: &dyn Fn(&str) -> String) -> String {
     if let Some(filter) = &group.node_filter { parts.push(format!("node-filter=\"{filter}\"")); }
     if let Some(filter) = &group.node_exclude_filter { parts.push(format!("node-exclude-filter=\"{filter}\"")); }
     if !group.node_exclude_type.is_empty() { parts.push(format!("node-exclude-type={}", group.node_exclude_type.join("|"))); }
+    if let Some(region) = &group.node_region { parts.push(format!("node-region={region}")); }
     format!("{} = {}", local(&group.name), parts.join(", "))
 }
 
@@ -1490,6 +1491,11 @@ rule-providers:
     }
 
     async fn smart(dir: &std::path::Path, variant: &str, subscriptions: &[(&str, &[&str])]) -> (Config, crate::router::Router) {
+        smart_with_regions(dir, variant, subscriptions, &[]).await
+    }
+
+    /// `regions`: (subscription index, node index, confirmed exit region).
+    async fn smart_with_regions(dir: &std::path::Path, variant: &str, subscriptions: &[(&str, &[&str])], regions: &[(usize, usize, &str)]) -> (Config, crate::router::Router) {
         let mut subs = Vec::new();
         for (index, (name, nodes)) in subscriptions.iter().enumerate() {
             let file = dir.join(format!("{name}.yaml"));
@@ -1499,6 +1505,7 @@ rule-providers:
         }
         let text = smart_profile(BASE, variant, &subs).unwrap();
         let mut cfg = Config::parse(&text).unwrap();
+        cfg.node_regions = regions.iter().map(|(sub, node, region)| (format!("trojan|n{node}.s{sub}.example|443"), region.to_string())).collect();
         crate::subscription::expand(&mut cfg, dir, true).await.unwrap();
         let router = crate::router::Router::new(&cfg).unwrap();
         (cfg, router)
@@ -1539,6 +1546,19 @@ rule-providers:
         assert!(rules.contains(&format!("GEOSITE,openai,{}", group_reference(SMART_TEMPLATE_NAME, "AI"))));
         router.resolve(&group_reference(SMART_TEMPLATE_NAME, "AI")).unwrap();
         assert_eq!(cfg.rules.last().unwrap().policy, group_reference(SMART_TEMPLATE_NAME, "默认出口"));
+    }
+
+    #[tokio::test]
+    async fn confirmed_exit_regions_place_nodes_whatever_their_names_say() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-smart-regions-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        // "香港 01" actually exits in Japan; "Node X" in Germany; "HK-02 x2" really is in Hong Kong.
+        let (cfg, _) = smart_with_regions(&dir, "smart-cn", &[("机场", &["香港 01", "Node X", "HK-02 x2", "香港 03"])],
+            &[(0, 0, "JP"), (0, 1, "DE"), (0, 2, "HK")]).await;
+        assert_eq!(members(&cfg, "日本"), ["香港 01"]);
+        assert_eq!(members(&cfg, "香港"), ["香港 03"], "a high-rate node stays out even when its exit is confirmed");
+        assert_eq!(members(&cfg, "其他地区"), ["Node X"]);
+        assert!(members(&cfg, "默认出口").contains(&"日本".to_string()));
     }
 
     #[tokio::test]

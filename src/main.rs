@@ -248,6 +248,7 @@ async fn run() -> Result<()> {
             let (cfg, router) = sluice::resource_cache::with_profile(path, sluice::resource_cache::transaction(async {
                 let mut cfg = config::Config::parse(&std::fs::read_to_string(path)?)?;
                 let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
+                reload::load_node_regions(&mut cfg, path);
                 subscription::with_refresh(rest == ["--refresh"], subscription::expand(&mut cfg, base, false)).await?;
                 let router = router::Router::new(&cfg)?;
                 Ok((cfg, router))

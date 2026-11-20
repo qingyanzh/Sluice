@@ -361,6 +361,9 @@ pub struct GroupDef {
     pub node_exclude_filter: Option<String>,
     /// Source nodes of these protocol types (`ss`, `http`, ...) are left out.
     pub node_exclude_type: Vec<String>,
+    /// The region this group stands for (`HK`, ... or `OTHER`). A node whose exit
+    /// region is known (`Config::node_regions`) is placed by it instead of `node_filter`.
+    pub node_region: Option<String>,
     pub import_groups: bool,
     /// Only for `[Subscription]`: the source's rules are loaded at each
     /// `SUBSCRIPTION-RULES,<name>` line of `[Rule]`.
@@ -446,6 +449,7 @@ impl GroupDef {
         if let Some(filter) = &self.node_filter { parts.push(format!("node-filter=\"{filter}\"")); }
         if let Some(filter) = &self.node_exclude_filter { parts.push(format!("node-exclude-filter=\"{filter}\"")); }
         if !self.node_exclude_type.is_empty() { parts.push(format!("node-exclude-type={}", self.node_exclude_type.join("|"))); }
+        if let Some(region) = &self.node_region { parts.push(format!("node-region={region}")); }
         if self.import_groups { parts.push("import-groups=true".into()); }
         format!("{} = {}", self.name, parts.join(", "))
     }
@@ -462,6 +466,9 @@ pub struct Config {
     pub rule_imports: Vec<(usize, String, Vec<String>)>,
     /// For each rule after loading: the subscription and source rule ID it came from.
     pub rule_origins: Vec<Option<(String, String)>>,
+    /// Confirmed exit regions of nodes, by node identity (`kind|server|port`), from
+    /// `<profile>.node-regions.json`; see `GroupDef::node_region`.
+    pub node_regions: HashMap<String, String>,
     /// `[Host]` lines: name or wildcard pattern, and its value (addresses or `server:...`).
     pub hosts: Vec<(String, String)>,
     /// `[Network DNS]` lines: a network condition (as in `subnet` groups) and the DNS
@@ -811,6 +818,10 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
     if let Some(filter) = &node_filter { crate::util::NameFilter::new(filter).context("bad node-filter")?; }
     let node_exclude_filter = params.get("node-exclude-filter").cloned();
     if let Some(filter) = &node_exclude_filter { crate::util::NameFilter::new(filter).context("bad node-exclude-filter")?; }
+    let node_region = params.get("node-region").map(|r| r.trim().to_ascii_uppercase());
+    if node_region.as_ref().is_some_and(|r| r != "OTHER" && !(r.len() == 2 && r.bytes().all(|b| b.is_ascii_alphabetic()))) {
+        bail!("node-region must be a two-letter region code or OTHER");
+    }
     let node_exclude_type: Vec<String> = params.get("node-exclude-type").map(|v| v.split('|').map(str::trim)
         .filter(|s| !s.is_empty()).map(str::to_ascii_lowercase).collect()).unwrap_or_default();
     let user_agent = params.get("user-agent").cloned();
@@ -826,7 +837,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
     if let Some(re) = params.get("policy-regex-exclude") {
         crate::util::NameFilter::new(re).map_err(|e| anyhow!("bad policy-regex-exclude: {e}"))?;
     }
-    let supported = ["policy-path", "policy-regex-exclude", "use", "node-filter", "node-exclude-filter", "node-exclude-type", "user-agent", "policy-regex-filter",
+    let supported = ["policy-path", "policy-regex-exclude", "use", "node-filter", "node-exclude-filter", "node-exclude-type", "node-region", "user-agent", "policy-regex-filter",
         "url", "interval", "update-interval", "import-groups", "import-rules", "template", "tolerance", "persistent", "policy-priority", "strategy"];
     let mut unknown: Vec<_> = params.keys().filter(|key| !supported.contains(&key.as_str())).map(String::as_str).collect();
     unknown.sort_unstable();
@@ -858,6 +869,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         node_filter,
         node_exclude_filter,
         node_exclude_type,
+        node_region,
         import_groups: match params.get("import-groups").map(String::as_str) {
             None | Some("false") => false,
             Some("true") => true,

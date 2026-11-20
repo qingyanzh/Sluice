@@ -84,6 +84,8 @@ struct NodesView: View {
     @Binding var intent: NodesIntent?
     @State private var showAddNode = false
     @State private var showAddSub = false
+    @State private var confirmingRegions = false
+    @State private var regionResult: String?
     @State private var records: [NodeRecord] = []
     @State private var loaded = false
     @State private var loadError: String?
@@ -103,11 +105,27 @@ struct NodesView: View {
             }
             .adaptiveAction(core.testingNodes.isEmpty ? "测速" : "测速中…", help: "测试全部节点的延迟，无需启动代理")
             .disabled(!core.canTestNodes || all.isEmpty || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
+            if case .smart = core.profileKinds[core.activeProfileName ?? ""] ?? .custom {
+                Button { confirmingRegions = true } label: {
+                    Label(core.confirmingRegions.map { "确认中 \($0.done)/\($0.total)" } ?? "确认出口地区", systemImage: "mappin.and.ellipse")
+                }
+                .adaptiveAction(core.confirmingRegions == nil ? "确认出口地区" : "确认中…", help: "经每个节点查询它的出口地址，按实际地区放进智能配置的地区组")
+                .disabled(core.state != .running || core.confirmingRegions != nil || all.isEmpty)
+            }
             Button { chainEdit = .make(core: core) } label: { Label("新建链路", systemImage: "link.badge.plus") }
                 .adaptiveAction("新建链路", help: "新建链路：把多个节点按顺序串联成一个节点")
                 .disabled(!core.canChangeProfile || core.updatingProxyChain)
         }
         .glassButton()
+        .confirmationDialog("确认出口地区？", isPresented: $confirmingRegions) {
+            Button("经每个节点查询") { Task { regionResult = await core.confirmNodeRegions() } }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("Sluice 会经每个订阅节点访问 ipify.org 和 ipwho.is 查询出口地址，每个节点产生少量流量。结果按服务器只保存在本机，智能配置的地区组按它归类，名称和实际地区不同的节点会放到实际地区。")
+        }
+        .alert(regionResult ?? "", isPresented: Binding(get: { regionResult != nil }, set: { if !$0 { regionResult = nil } })) {
+            Button("好") { regionResult = nil }
+        }
         .fixedSize()
         Button { showAddNode = true } label: { Label("添加节点", systemImage: "plus") }
             .glassButton(prominent: true).adaptiveAction("添加节点", help: "粘贴分享链接或一行代理定义")

@@ -456,6 +456,8 @@ final class Core: ObservableObject {
     private(set) var displayedConnectionRates: [UInt64: DisplayedRates] { get { live.displayedConnectionRates } set { live.displayedConnectionRates = newValue } }
     @Published private(set) var eventsConnected = false
     @Published private(set) var testingNodes: Set<String> = []
+    /// Progress of "确认出口地区": nodes checked and the total, while it runs.
+    @Published private(set) var confirmingRegions: (done: Int, total: Int)?
     @Published private(set) var nodeTests: [String: NodeTestResult] = [:]
     @Published private(set) var nodeLatencies: [String: Int] = [:]
     @Published private(set) var catalogNodes: [SubscriptionNode] = []
@@ -2208,6 +2210,43 @@ final class Core: ObservableObject {
             do { try await api.setMode(saved); if configPath == path { mode = saved } }
             catch { if configPath == path { appendLog(level: "ERROR", message: "恢复出站模式失败：\(error.localizedDescription)") } }
         }
+    }
+
+    /// Asks each subscription node for its exit address (through that node, as the IP
+    /// page does) and records the exit region by node identity in
+    /// `<profile>.node-regions.json`, which a smart profile's region groups follow.
+    /// Returns a summary, or why it could not run.
+    func confirmNodeRegions() async -> String {
+        guard state == .running, let api else { return L("请先启动代理，再确认出口地区") }
+        guard confirmingRegions == nil else { return L("正在确认出口地区") }
+        let nodes = catalogNodes.compactMap { node -> (String, String)? in
+            guard let kind = node.kind, let server = node.server, let port = node.port else { return nil }
+            return (node.id, "\(kind.lowercased())|\(server.lowercased())|\(port)")
+        }
+        guard !nodes.isEmpty else { return L("没有可确认的订阅节点") }
+        let file = URL(fileURLWithPath: configPath).appendingPathExtension("node-regions.json")
+        var regions = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: file))) ?? [:]
+        confirmingRegions = (0, nodes.count)
+        defer { confirmingRegions = nil }
+        var confirmed = 0, failed = 0
+        // A few at a time, like the core's own exit checks.
+        for batch in stride(from: 0, to: nodes.count, by: 4).map({ Array(nodes[$0..<min($0 + 4, nodes.count)]) }) {
+            let results = await withTaskGroup(of: (String, String?).self) { group in
+                for (id, identity) in batch {
+                    group.addTask { (identity, try? await api.ipInfo(policy: id, family: .ipv4, language: "en").countryCode) }
+                }
+                return await group.reduce(into: [(String, String?)]()) { $0.append($1) }
+            }
+            for (identity, code) in results {
+                if let code, code.count == 2 { regions[identity] = code.uppercased(); confirmed += 1 } else { failed += 1 }
+            }
+            confirmingRegions = (min((confirmingRegions?.done ?? 0) + batch.count, nodes.count), nodes.count)
+        }
+        do { try JSONEncoder().encode(regions).write(to: file, options: .atomic) }
+        catch { return L("无法保存出口地区：") + error.localizedDescription }
+        if confirmed > 0 { reload() }
+        return failed == 0 ? String(format: L("已确认 %lld 个节点的出口地区"), confirmed)
+            : String(format: L("已确认 %lld 个节点的出口地区，%lld 个节点没有查到"), confirmed, failed)
     }
 
     func reload() {
