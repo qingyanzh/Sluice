@@ -766,6 +766,7 @@ FINAL,Proxy
 | --- | --- |
 | `IP-CIDR6` | IPv6 地址段 |
 | `DOMAIN-WILDCARD` / `DOMAIN-REGEX` | 通配符（`*` 匹配任意字符，含点，`?` 匹配一个字符）/ 正则匹配域名 |
+| `MRS-SET` / `SRS-SET` | mihomo / sing-box 二进制规则集，写作 `MRS-SET,地址或文件,策略`；只接受内核能够完整表达的匹配条件 |
 | `GEOSITE` | 域名分类，例如 `GEOSITE,category-ads-all,REJECT`；原生读取 `geosite.dat`，支持 `google@cn` 属性筛选及 `!category` 取反 |
 | `GEOIP` / `IP-ASN` | 国家或 ASN；分别需要 `[General]` 的 `geoip-db` / `asn-db` 指向有效 MaxMind 数据库，否则相应规则不会命中 |
 | `PROCESS-NAME` | 客户端进程名；TUN 模式识别其他用户的进程需要 root |
@@ -782,6 +783,8 @@ FINAL,Proxy
 ```ini
 AND,((DOMAIN,a.com),(DST-PORT,443)),Proxy
 ```
+
+二进制规则集有资源上限：MRS 解压及展开后的域名总字节数各最多 64 MiB，单个域名最多 1024 字节；SRS 解压和域名展开各最多 32 MiB。MRS 用父节点索引恢复叶节点，避免长分支产生平方级内存分配；不完整的 trie、尾随数据和超限内容会被拒绝，MRS 域名不区分 ASCII 大小写。
 
 ### 模块
 

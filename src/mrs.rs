@@ -39,7 +39,7 @@ impl Reader {
 
 pub fn parse(bytes: &[u8]) -> Result<SetData> {
     let mut decoded = Vec::new();
-    ruzstd::decoding::StreamingDecoder::new(bytes).map_err(|e| anyhow!("MRS is not zstd data: {e}"))?
+    ruzstd::decoding::StreamingDecoder::new_with_max_window_size(bytes, LIMIT).map_err(|e| anyhow!("MRS is not zstd data: {e}"))?
         .take(LIMIT + 1).read_to_end(&mut decoded)?;
     ensure!((decoded.len() as u64) <= LIMIT, "MRS rule set exceeds size limit");
     let mut r = Reader(decoded, 0);
@@ -63,6 +63,7 @@ pub fn parse(bytes: &[u8]) -> Result<SetData> {
         2 => bail!("classical MRS rule sets are not defined by mihomo"),
         other => bail!("unknown MRS behavior {other}"),
     }
+    ensure!(r.1 == r.0.len(), "trailing data in MRS rule set");
     Ok(data)
 }
 
@@ -89,27 +90,38 @@ fn domains(r: &mut Reader, data: &mut SetData) -> Result<()> {
     let labels_len = r.length(1)?;
     ensure!(labels_len >= 1, "invalid MRS length");
     let labels = r.take(labels_len)?.to_vec();
-    let mut prefixes: Vec<Vec<u8>> = vec![Vec::new()];
+    // One parent per edge, rather than a copy of every prefix (quadratic for a
+    // single long branch). Materialize only leaves, with explicit expansion limits.
+    let mut parents = vec![0usize];
     let (mut node, mut label) = (0usize, 0usize);
     for index in 0..bitmap.len() * 64 {
-        if node >= prefixes.len() { break; }
+        if node >= parents.len() { break; }
         if bit(&bitmap, index) {
             node += 1;
             continue;
         }
-        let byte = *labels.get(label).ok_or_else(|| anyhow!("MRS labels do not match their bitmap"))?;
-        let mut key = prefixes[node].clone();
-        key.push(byte);
-        prefixes.push(key);
+        ensure!(label < labels.len(), "MRS labels do not match their bitmap");
+        parents.push(node);
         label += 1;
     }
-    ensure!(label == labels.len(), "MRS labels do not match their bitmap");
-    for (node, key) in prefixes.iter().enumerate().skip(1) {
+    ensure!(label == labels.len() && node == parents.len(), "MRS labels do not match their bitmap");
+    ensure!(leaves.len() * 64 >= parents.len(), "truncated MRS leaves");
+    let mut expanded = 0u64;
+    for node in 1..parents.len() {
         if !bit(&leaves, node) { continue; }
-        // Keys are stored reversed one character at a time.
-        let key = String::from_utf8(key.clone()).map_err(|_| anyhow!("MRS domain is not UTF-8"))?;
+        let mut key = Vec::new();
+        let mut current = node;
+        while current != 0 {
+            ensure!(key.len() < 1024, "MRS domain name too long");
+            key.push(labels[current - 1]);
+            current = parents[current];
+        }
+        expanded += key.len() as u64;
+        ensure!(expanded <= LIMIT, "MRS expanded domains exceed size limit");
+        key.reverse();
+        let key = String::from_utf8(key).map_err(|_| anyhow!("MRS domain is not UTF-8"))?;
         let domain: String = key.chars().rev().collect();
-        add(data, &domain)?;
+        add(data, &domain.to_ascii_lowercase())?;
     }
     Ok(())
 }
@@ -190,6 +202,24 @@ mod tests {
         assert!(data.exact.contains("exact.example") && data.exact.contains("例子.测试"));
         assert!(data.exact.contains("google.com"), "the apex mihomo stores for +. is kept");
         assert!(data.regex[0].is_match("a.one.example") && !data.regex[0].is_match("a.b.one.example"));
+    }
+
+    #[test]
+    fn long_branches_and_incomplete_tries_are_rejected_without_prefix_expansion() {
+        assert!(parse(&domain_set(&[&"a".repeat(1025)])).err().unwrap().to_string().contains("too long"));
+        assert!(parse(&domain_set(&["EXAMPLE.COM"])).unwrap().match_domain("example.com"));
+        let encoded = domain_set(&["example.com"]);
+        let mut decoded = Vec::new();
+        ruzstd::decoding::StreamingDecoder::new(encoded.as_slice()).unwrap().read_to_end(&mut decoded).unwrap();
+        decoded.push(0);
+        assert!(parse(&ruzstd::encoding::compress_to_vec(decoded.as_slice(), ruzstd::encoding::CompressionLevel::Fastest)).is_err());
+        // Header + version + leaf vector length + one leaf word: the next u64 is bitmap length.
+        let bitmap_len_at = 4 + 1 + 8 + 8 + 1 + 8 + 8;
+        let words = u64::from_be_bytes(decoded[bitmap_len_at..bitmap_len_at + 8].try_into().unwrap()) as usize;
+        let last_word = bitmap_len_at + 8 + (words - 1) * 8;
+        decoded[last_word..last_word + 8].fill(0);
+        decoded.pop();
+        assert!(parse(&ruzstd::encoding::compress_to_vec(decoded.as_slice(), ruzstd::encoding::CompressionLevel::Fastest)).is_err());
     }
 
     #[test]
