@@ -14,7 +14,14 @@ struct NodeRecord: Identifiable {
     let section: String
     let reference: String
     let importsGroups: Bool
+    /// From the node library (every profile's), as opposed to one profile's own text.
+    var inLibrary = false
     var displayName: String { subscriptionShortLabel(reference) }
+    /// The library item this record is, for renames and removals that reach every profile.
+    var libraryItem: NodeLibrary.Item? {
+        guard inLibrary else { return nil }
+        return isChain ? .chain(name) : isSubscription ? .subscription(name) : .node(name)
+    }
     var canDelete: Bool { section != "Imported" }
 
     var isChain: Bool { section == "Chain" }
@@ -117,7 +124,7 @@ struct NodesView: View {
                 .appHelp("经每个节点查询它的出口地址，按实际地区放进智能配置的地区组。打开“每周自动复查”后，代理运行时每 7 天自动再查一次，不再询问")
                 .disabled(core.confirmingRegions != nil)
             }
-            Button { chainEdit = .make(core: core) } label: { Label("新建链路", systemImage: "link.badge.plus") }
+            Button { chainEdit = .library(core: core) } label: { Label("新建链路", systemImage: "link.badge.plus") }
                 .adaptiveAction("新建链路", help: "新建链路：把多个节点按顺序串联成一个节点")
                 .disabled(!core.canChangeProfile || core.updatingProxyChain)
         }
@@ -204,7 +211,7 @@ struct NodesView: View {
         .sheet(isPresented: $showAddNode, onDismiss: refresh) { AddNodeSheet() }
         .sheet(isPresented: $showAddSub, onDismiss: refresh) { AddSubscriptionSheet() }
         .sheet(item: $chainEdit, onDismiss: refresh) { request in
-            ProxyChainEditor(group: request.group, path: request.path, snapshot: request.text, originalName: request.originalName)
+            ProxyChainEditor(group: request.group, path: request.path, snapshot: request.text, originalName: request.originalName, inLibrary: request.inLibrary)
         }
         .sheet(item: $selected) { NodeDetailSheet(node: $0, latency: latency(for: $0), changed: refresh) }
         .onAppear {
@@ -226,8 +233,11 @@ struct NodesView: View {
     private struct NodeSection { let title: String; let local: Bool; let nodes: [NodeRecord] }
 
     private func nodeSections(_ nodes: [NodeRecord]) -> [NodeSection] {
-        let local = nodes.filter { $0.canDelete && !$0.isChain }
-        let chains = nodes.filter(\.isChain)
+        let local = nodes.filter { $0.canDelete && !$0.isChain && $0.inLibrary }
+        let chains = nodes.filter { $0.isChain && $0.inLibrary }
+        // Nodes and chains a profile still carries itself (from before the node library);
+        // the upgrade moves them into the library.
+        let own = nodes.filter { $0.canDelete && !$0.inLibrary }
         var order: [String] = []
         var bySource: [String: [NodeRecord]] = [:]
         for node in nodes where !node.canDelete {
@@ -235,7 +245,8 @@ struct NodesView: View {
             bySource[node.transport, default: []].append(node)
         }
         return (local.isEmpty ? [] : [NodeSection(title: L("手动添加"), local: true, nodes: local)])
-            + (chains.isEmpty ? [] : [NodeSection(title: L("链路节点"), local: true, nodes: chains)])
+            + (chains.isEmpty ? [] : [NodeSection(title: L("链路"), local: true, nodes: chains)])
+            + (own.isEmpty ? [] : [NodeSection(title: L("仅这份配置"), local: true, nodes: own)])
             + order.map { NodeSection(title: L("订阅 · %@").replacingOccurrences(of: "%@", with: $0), local: false, nodes: bySource[$0] ?? []) }
     }
 
@@ -265,8 +276,9 @@ struct NodesView: View {
 
     private func open(_ node: NodeRecord) {
         if node.isChain {
-            if let chain = StructuredConfig(core.readConfig()).chainNodes.first(where: { $0.value.name == node.name })?.value {
-                chainEdit = .make(core: core, group: chain)
+            let source = node.inLibrary ? core.nodeLibrary.read() : core.readConfig()
+            if let chain = StructuredConfig(source).chainNodes.first(where: { $0.value.name == node.name })?.value {
+                chainEdit = node.inLibrary ? .library(core: core, group: chain) : .make(core: core, group: chain)
             }
         } else { selected = node }
     }
@@ -293,6 +305,18 @@ struct NodesView: View {
         }
         core.refreshSummary()
         records += StructuredConfig(text).chainNodes.map { NodeRecord(chain: $0.value) }
+        // The node library's manual nodes and chains, shared by every profile.
+        let library = NodeLibrary.contents(of: core.nodeLibrary.read())
+        records += library.nodes.map { node in
+            var record = NodeRecord(line: node.line, id: "Library:" + node.name, section: "Proxy")
+            record.inLibrary = true
+            return record
+        }
+        records += library.chains.map { chain in
+            var record = NodeRecord(chain: chain)
+            record.inLibrary = true
+            return record
+        }
         Task { await core.loadNodeCatalog() }
     }
 }
@@ -337,6 +361,8 @@ struct NodeDetailSheet: View {
     @State private var confirmDelete = false
     @State private var working = false
     @State private var error: String?
+    @State private var impact: LibraryRemoval?
+    @State private var renaming = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -374,11 +400,15 @@ struct NodeDetailSheet: View {
                 }
             }
             .padding(DS.cardPadding).glass()
-            Text(node.canDelete ? "连接参数可在配置页编辑，切换节点请前往策略页" : "此节点由订阅「\(node.transport)」管理，随订阅自动更新")
+            Text(node.inLibrary ? L("节点库里的节点，所有配置共用；改名和删除会同步到每份配置") : node.canDelete ? L("这份配置自带的节点，升级迁移时会移进节点库") : String(format: L("此节点由订阅「%@」管理，随订阅自动更新"), node.transport))
                 .font(DS.small).foregroundStyle(DS.ink2)
             if let error { ErrorText(raw: error) }
             HStack {
-                if node.canDelete {
+                if let item = node.libraryItem {
+                    Button(role: .destructive) { impact = LibraryRemoval(item: item, core: core) } label: { Label("删除", systemImage: "trash") }
+                        .glassButton().disabled(working)
+                    Button("修改名称…") { renaming = true }.glassButton().disabled(working || !core.canChangeProfile)
+                } else if node.canDelete {
                     Button(role: .destructive) { confirmDelete = true } label: { Label("删除", systemImage: "trash") }
                         .glassButton().disabled(working)
                 }
@@ -401,6 +431,10 @@ struct NodeDetailSheet: View {
             }
         }
         .padding(24).fittedSheet(width: 480)
+        .sheet(item: $impact) { removal in LibraryRemovalSheet(removal: removal) { changed(); dismiss() } }
+        .sheet(isPresented: $renaming) {
+            if let item = node.libraryItem { LibraryRenameItemSheet(item: item) { changed(); dismiss() } }
+        }
         .confirmationDialog(node.isSubscription ? "删除订阅「\(node.name)」？" : "删除节点「\(node.name)」？",
                             isPresented: $confirmDelete, titleVisibility: .visible) {
             Button(node.isSubscription ? "删除订阅" : "删除节点", role: .destructive) {

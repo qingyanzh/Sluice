@@ -35,6 +35,8 @@ struct SubscriptionSource: Identifiable {
     var isShared = false
     /// A reference whose name the library does not have.
     var isMissingFromLibrary = false
+    /// In the node library: every profile's, edited there.
+    var inLibrary = false
     var status: SubscriptionStatus?
     var id: String { name }
     var host: String { URL(string: url)?.host ?? "本地文件" }
@@ -112,17 +114,29 @@ enum SubscriptionFormat {
 struct SubscriptionsView: View {
     @EnvironmentObject var core: Core
     @State private var text = ""
+    @State private var libraryText = ""
     @State private var adding = false
     @State private var editing: SubscriptionSource?
     @State private var renaming: SubscriptionSource?
     @State private var deleting: SubscriptionSource?
+    @State private var libraryEdit: SubscriptionSource?
+    @State private var libraryRename: NodeLibrary.Item?
+    @State private var removal: LibraryRemoval?
     @State private var error: String?
 
-    @State private var library: [SubscriptionSource] = []
-    @State private var moving: SubscriptionSource?
-    @State private var showingLibrary = false
-
-    private var sources: [SubscriptionSource] { SubscriptionSource.all(in: text, statuses: core.subscriptions, library: library) }
+    /// The node library's subscriptions (every profile's), then any the current profile
+    /// still carries itself, which the upgrade moves into the library. Templates are rules,
+    /// not subscriptions, and are not listed.
+    private var sources: [SubscriptionSource] {
+        let library = NodeLibrary.contents(of: libraryText).subscriptions.map { entry -> SubscriptionSource in
+            var source = entry
+            source.inLibrary = true
+            source.status = core.subscriptions.first { $0.group == entry.name }
+            return source
+        }
+        let own = SubscriptionSource.all(in: text, statuses: core.subscriptions).filter { !$0.url.hasPrefix("sluice:") }
+        return library + own
+    }
 
     var body: some View {
         let sources = sources
@@ -134,14 +148,12 @@ struct SubscriptionsView: View {
                 Button { update() } label: {
                     Label(core.updatingSubscriptions ? "正在更新…" : "全部更新", systemImage: "arrow.triangle.2.circlepath")
                 }.adaptiveAction(core.updatingSubscriptions ? "正在更新…" : "全部更新", help: "更新所有订阅，下载失败时保留旧节点").disabled(sources.isEmpty || core.updatingSubscriptions || !core.canChangeProfile)
-                Button { showingLibrary = true } label: { Label("订阅库", systemImage: "books.vertical") }
-                    .adaptiveAction("订阅库", help: "查看多份配置共用的订阅，改名、编辑或合并")
                 Button { adding = true } label: { Label("添加订阅", systemImage: "plus") }.glassButton(prominent: true).adaptiveAction("添加订阅", help: "添加订阅地址以批量导入节点")
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.gap) {
                     if !sources.isEmpty {
-                        GuideStrip(icon: "info.circle", text: "订阅只提供节点，并按设定间隔自动更新，要决定流量使用哪些节点，请在「策略」页编写策略组",
+                        GuideStrip(icon: "info.circle", text: "订阅属于节点库，所有配置共用；订阅只提供节点，要决定流量使用哪些节点，请在「策略」页编写策略组",
                                    action: ("前往策略", { core.requestedPane = .policy }))
                     }
                     if let error { ErrorText(raw: error).transition(.opacity) }
@@ -150,8 +162,10 @@ struct SubscriptionsView: View {
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
                     ForEach(Array(sources.enumerated()), id: \.element.id) { index, source in
-                        SubscriptionCard(source: source, edit: { editing = source }, rename: { renaming = source }, delete: { deleting = source },
-                                         moveToLibrary: { moving = source })
+                        SubscriptionCard(source: source,
+                                         edit: { if source.inLibrary { libraryEdit = source } else { editing = source } },
+                                         rename: { if source.inLibrary { libraryRename = .subscription(source.name) } else { renaming = source } },
+                                         delete: { if source.inLibrary { removal = LibraryRemoval(item: .subscription(source.name), core: core) } else { deleting = source } })
                             .modifier(Entrance(index: index))
                     }
                 }
@@ -171,10 +185,9 @@ struct SubscriptionsView: View {
         .sheet(isPresented: $adding, onDismiss: refresh) { AddSubscriptionSheet() }
         .sheet(item: $editing, onDismiss: refresh) { SubscriptionEditSheet(source: $0) }
         .sheet(item: $renaming, onDismiss: refresh) { SubscriptionRenameSheet(source: $0) }
-        .sheet(isPresented: $showingLibrary, onDismiss: refresh) { SubscriptionLibrarySheet() }
-        .onChange(of: core.requestedSubscriptionLibrary) { _, wanted in
-            if wanted { showingLibrary = true; core.requestedSubscriptionLibrary = false }
-        }
+        .sheet(item: $libraryEdit, onDismiss: refresh) { LibrarySubscriptionEditSheet(source: $0) }
+        .sheet(item: Binding(get: { libraryRename.map(IdentifiedItem.init) }, set: { libraryRename = $0?.item }), onDismiss: refresh) { LibraryRenameItemSheet(item: $0.item) }
+        .sheet(item: $removal, onDismiss: refresh) { LibraryRemovalSheet(removal: $0) }
         .confirmationDialog("删除订阅「\(deleting?.name ?? "")」？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible) {
             Button("删除订阅", role: .destructive) {
@@ -186,30 +199,16 @@ struct SubscriptionsView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text(deleting?.isShared == true ? "它的节点会从这份配置的所有策略组中移除；订阅库中的这个订阅保留，其他配置不受影响" : "它的节点会从所有策略组中移除，并立即保存配置")
+            Text("这是这份配置自带的订阅，它的节点会从这份配置的所有策略组中移除，并立即保存配置")
         }
-        .confirmationDialog("把「\(moving?.name ?? "")」移到订阅库？", isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } }),
-                            titleVisibility: .visible) {
-            Button("移到订阅库") {
-                guard let source = moving else { return }
-                Task {
-                    error = await core.moveSubscriptionToLibrary(source)
-                    refresh()
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: { Text("地址、User-Agent 和更新间隔存到订阅库，其他配置可以直接使用；节点过滤仍只属于这份配置") }
-        .onAppear {
-            refresh()
-            if core.requestedSubscriptionLibrary { showingLibrary = true; core.requestedSubscriptionLibrary = false }
-        }
+        .onAppear { refresh() }
         .onChange(of: core.configPath) { refresh() }
         .onChange(of: core.reloading) { _, busy in if !busy { refresh() } }
     }
 
     private func refresh() {
         text = core.readConfig()
-        library = core.subscriptionLibrary.entries
+        libraryText = core.nodeLibrary.read()
         Task { await core.loadNodeCatalog() }
     }
 
@@ -269,7 +268,6 @@ private struct SubscriptionCard: View {
     let edit: () -> Void
     let rename: () -> Void
     let delete: () -> Void
-    var moveToLibrary: () -> Void = {}
     @State private var hovering = false
 
     /// One state, one colour: failure red, attention orange, healthy green.
@@ -292,9 +290,9 @@ private struct SubscriptionCard: View {
                     HStack(spacing: 8) {
                         Text(source.name).font(DS.heading).lineLimit(1)
                         StatusBadge(text: health.0, tone: health.1)
-                        if source.isShared {
-                            StatusBadge(text: source.isMissingFromLibrary ? "订阅库中没有" : "订阅库", tone: source.isMissingFromLibrary ? DS.fail : DS.accent)
-                                .appHelp(source.isMissingFromLibrary ? "这份配置引用的订阅不在订阅库里，可以删除它后重新添加" : "地址、User-Agent 和更新间隔保存在订阅库，修改后使用它的配置都会生效")
+                        if !source.inLibrary {
+                            StatusBadge(text: L("仅这份配置"), tone: DS.ink2)
+                                .appHelp("这份配置自带的订阅，升级迁移时会移进节点库，之后所有配置共用")
                         }
                     }
                     Text(source.host).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
@@ -340,7 +338,6 @@ private struct SubscriptionCard: View {
         .contextMenu {
             Button("修改名称…", action: rename).disabled(source.isMissingFromLibrary)
             Button("编辑…", action: edit).disabled(source.isLegacy || source.isMissingFromLibrary)
-            if !source.isShared && !source.isLegacy { Button("移到订阅库…", action: moveToLibrary) }
             Button("复制订阅地址") { copyText(source.url) }
             Button("删除订阅", role: .destructive, action: delete)
         }
@@ -349,7 +346,6 @@ private struct SubscriptionCard: View {
     private var menu: some View {
         Menu {
             Button("修改名称…", action: rename).disabled(!core.canChangeProfile || source.isMissingFromLibrary)
-            if !source.isShared && !source.isLegacy { Button("移到订阅库…", action: moveToLibrary).disabled(!core.canChangeProfile) }
             Button("复制订阅地址") { copyText(source.url) }
             Divider()
             Button("删除订阅", role: .destructive, action: delete)
@@ -733,5 +729,52 @@ private struct SkippedNodesRow: View {
         .padding(10)
         .background(DS.warn.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .appHelp("订阅里这些节点使用了 Sluice 暂不支持的协议或参数，不会出现在策略组里。Sluice 只统计协议和参数名称，用来决定先支持哪些")
+    }
+}
+
+/// An item for `.sheet(item:)`.
+struct IdentifiedItem: Identifiable {
+    let item: NodeLibrary.Item
+    var id: String { item.kind + item.name }
+}
+
+/// Editing a library subscription's source for every profile that uses it.
+private struct LibrarySubscriptionEditSheet: View {
+    @EnvironmentObject var core: Core
+    @Environment(\.dismiss) private var dismiss
+    let source: SubscriptionSource
+    @State private var url = ""
+    @State private var exclude = ""
+    @State private var userAgent = ""
+    @State private var hours = 24
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            SheetHeader(icon: "link", title: source.name, detail: "节点库里的订阅，修改对所有配置生效，保存后重新下载")
+            SheetField(label: "订阅地址", prompt: "https://…", text: $url)
+            HStack(alignment: .top, spacing: 12) {
+                SheetField(label: "排除节点（正则，可选）", prompt: "例如 到期|官网|倍率", text: $exclude)
+                SubscriptionIntervalPicker(hours: $hours)
+            }
+            SheetField(label: "User-Agent（可选）", prompt: "留空使用默认值", text: $userAgent)
+            SheetFooter(error: error, primary: busy ? "正在保存…" : "保存", enabled: !busy && !url.isEmpty && core.canChangeProfile, cancel: { dismiss() }) {
+                busy = true
+                Task {
+                    error = await core.editLibrarySubscription(source.name, url: url, exclude: exclude, userAgent: userAgent, intervalHours: hours)
+                    busy = false
+                    if error == nil { dismiss() }
+                }
+            }
+        }
+        .padding(28).fittedSheet(width: 600).disabled(busy).interactiveDismissDisabled(busy)
+        .onAppear {
+            url = source.url; userAgent = source.userAgent; hours = max(1, source.intervalSeconds / 3600)
+            exclude = ConfigText.lines(of: "Subscription", in: core.nodeLibrary.read())
+                .first { $0.split(separator: "=", maxSplits: 1).first.map { StructuredConfig.trim(String($0)) } == source.name }
+                .flatMap { line in StructuredConfig.Group(line: "\(source.name) = select, " + (line.split(separator: "=", maxSplits: 1).last.map(String.init) ?? ""))?.parameter("policy-regex-exclude") }?
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"")) ?? ""
+        }
     }
 }

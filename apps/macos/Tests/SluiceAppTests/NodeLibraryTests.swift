@@ -151,6 +151,29 @@ final class NodeLibraryCoreTests: XCTestCase {
         XCTAssertFalse(core.nodeLibrary.read().contains("机场"))
     }
 
+    @MainActor func testChainsAreNodesOnlyAndABrokenLibraryNeverReachesTheFile() async throws {
+        let (core, _, cleanup) = try core(["工作": "[General]\napi-listen=127.0.0.1:0\n[Proxy Group]\nMain = select, DIRECT, use=*\n[Rule]\nFINAL,Main\n"], library: library)
+        defer { cleanup() }
+        var chain = StructuredConfig.Group()
+        chain.name = "经自建到香港"; chain.type = "relay"; chain.members = ["自建", "@机场/HK"]
+        let saved = await core.saveLibraryChain(chain, originalName: nil)
+        XCTAssertNil(saved)
+        XCTAssertTrue(core.nodeLibrary.read().contains("经自建到香港 = relay, 自建, @机场/HK"))
+        var throughGroup = chain
+        throughGroup.name = "经组"; throughGroup.members = ["Main", "自建"]
+        let refused = await core.saveLibraryChain(throughGroup, originalName: nil)
+        XCTAssertNotNil(refused, "a policy group is not a hop")
+        let before = core.nodeLibrary.read()
+        let broken = await core.writeLibrary(before + "\n[Rule]\nFINAL,DIRECT\n")
+        XCTAssertNotNil(broken)
+        XCTAssertEqual(core.nodeLibrary.read(), before, "the core's check keeps a broken library out")
+        var renamed = chain
+        renamed.name = "自建香港链"
+        let renameError = await core.saveLibraryChain(renamed, originalName: "经自建到香港")
+        XCTAssertNil(renameError)
+        XCTAssertTrue(core.nodeLibrary.read().contains("自建香港链 = relay"))
+    }
+
     @MainActor func testPastedNodesJoinTheLibraryUnderFreeNames() async throws {
         let (core, _, cleanup) = try core(["工作": "[General]\napi-listen=127.0.0.1:0\n[Proxy Group]\n香港 = select, DIRECT\n[Rule]\nFINAL,香港\n"], library: library)
         defer { cleanup() }
