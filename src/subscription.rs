@@ -1736,6 +1736,15 @@ pub(crate) fn summarize(skipped: &[SkippedNode]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn imported_server_addresses_cannot_inject_config_lines_or_parameters() {
+        for server in ["host\n[General]\nallow-lan = true", "host,password=changed", "host\r\n[Rule]", "", "bad host"] {
+            let yaml = format!("proxies: [{{name: Test, type: ss, server: {}, port: 443, cipher: aes-128-gcm, password: p}}]", serde_json::to_string(server).unwrap());
+            let imported = manual_nodes(&yaml);
+            assert!(imported.nodes.is_empty(), "invalid server was exported: {:?}", imported.nodes);
+            assert!(!imported.skipped.is_empty());
+        }
+    }
     use super::*;
 
     fn library_dir(library: &str) -> crate::util::TestPath {
