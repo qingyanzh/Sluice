@@ -737,7 +737,7 @@ async fn orders_are_bounded_owned_and_tokens_cannot_be_forged() {
     assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 1, "plan": "month" })), Some(&user), "en").await.json["error"], "seats_invalid");
     assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 0 })), Some(&user), "en").await.json["error"], "seats_invalid");
 
-    // At most three orders wait for payment at once.
+    // At most three orders wait for payment at once: a fourth cancels the oldest.
     let mut ids = Vec::new();
     for _ in 0..3 {
         let r = call(&s, "POST", "/v1/orders", Some(json!({ "seats": 1 })), Some(&user), "en").await;
@@ -745,7 +745,13 @@ async fn orders_are_bounded_owned_and_tokens_cannot_be_forged() {
         ids.push(r.json["order"]["id"].as_str().unwrap().to_string());
     }
     let fourth = call(&s, "POST", "/v1/orders", Some(json!({ "seats": 1 })), Some(&user), "en").await;
-    assert_eq!((fourth.status, fourth.json["error"].as_str()), (StatusCode::CONFLICT, Some("too_many_orders")));
+    assert_eq!(fourth.status, StatusCode::CREATED, "{}", fourth.json);
+    let orders = get(&s, "/v1/orders", &user).await.json["orders"].as_array().unwrap().clone();
+    let status = |id: &str| orders.iter().find(|o| o["id"] == id).map(|o| o["status"].as_str().unwrap().to_string());
+    assert_eq!(status(&ids[0]).as_deref(), Some("canceled"), "the oldest order gave way");
+    assert_eq!(orders.iter().filter(|o| o["status"] == "pending").count(), 3);
+    ids.remove(0);
+    ids.push(fourth.json["order"]["id"].as_str().unwrap().to_string());
 
     // Someone else's order looks like no order at all.
     assert_eq!(call(&s, "POST", &format!("/v1/orders/{}/cancel", ids[0]), None, Some(&other), "en").await.status, StatusCode::NOT_FOUND);

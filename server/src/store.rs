@@ -1,6 +1,11 @@
 //! SQLite storage. One file holds accounts, pending codes, sessions and devices.
 //! Times are Unix seconds. Secrets are never stored in plain text.
 
+/// How long a pending order's quoted price holds (seconds).
+pub const ORDER_TTL: i64 = 24 * 3600;
+/// Pending orders one account may have at once.
+pub const MAX_PENDING: i64 = 3;
+
 use std::sync::Mutex;
 
 use anyhow::Result;
@@ -608,6 +613,19 @@ impl Store {
 
     // ----- orders -----
 
+    /// Before a new order: expire this account's pending orders older than `ORDER_TTL`, and
+    /// cancel the oldest ones so at most `MAX_PENDING - 1` remain.
+    pub fn make_room_for_order(&self, account_id: i64, now: i64) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute("UPDATE orders SET status = 'expired' WHERE account_id = ?1 AND status = 'pending' AND created < ?2", params![account_id, now.saturating_sub(ORDER_TTL)])?;
+        tx.execute("UPDATE orders SET status = 'canceled', note = 'replaced by a newer order' WHERE id IN (
+            SELECT id FROM orders WHERE account_id = ?1 AND status = 'pending' ORDER BY created DESC, id DESC LIMIT -1 OFFSET ?2)",
+            params![account_id, MAX_PENDING - 1])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn create_order(&self, id: &str, account_id: i64, plan: &str, mode: &str, seats: i64, amount: i64, currency: &str, now: i64) -> Result<()> {
         self.db().execute(
@@ -645,6 +663,15 @@ impl Store {
     pub fn settle_order(&self, id: &str, payment: Option<&str>, note: &str, now: i64, trial_seconds: i64) -> Result<Option<License>> {
         let mut db = self.db();
         let tx = db.transaction()?;
+        // A quote holds for ORDER_TTL: an older pending order expires instead of being confirmed.
+        if payment.is_some() {
+            let created: Option<i64> = tx.query_row("SELECT created FROM orders WHERE id = ?1 AND status = 'pending'", [id], |r| r.get(0)).optional()?;
+            if created.is_some_and(|c| now.saturating_sub(c) > ORDER_TTL) {
+                tx.execute("UPDATE orders SET status = 'expired' WHERE id = ?1 AND status = 'pending'", [id])?;
+                tx.commit()?;
+                return Ok(None);
+            }
+        }
         let order = tx.query_row("SELECT account_id, plan, mode, seats, status, paid_at FROM orders WHERE id = ?1", [id], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?, r.get::<_, Option<i64>>(5)?))
         }).optional()?;
@@ -836,6 +863,25 @@ fn row_account(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
 #[cfg(test)]
 mod settlement_tests {
     use super::*;
+
+    #[test]
+    fn stale_quotes_expire_and_new_orders_make_room() {
+        let store = Store::open(":memory:").unwrap();
+        let account = store.create_account("ttl@example.com", "hash", "tail", 100).unwrap();
+        store.ensure_license(account.id, 100, 3600).unwrap();
+        store.create_order("old", account.id, "year", "add", 1, 3000, "CNY", 100).unwrap();
+        assert!(store.settle_order("old", Some("bank"), "", 100 + ORDER_TTL + 1, 3600).unwrap().is_none(), "an expired quote is not confirmed");
+        assert_eq!(store.order("old").unwrap().unwrap().0.status, "expired");
+        let now = 100 + 2 * ORDER_TTL;
+        for (i, id) in ["a", "b", "c"].iter().enumerate() {
+            store.make_room_for_order(account.id, now + i as i64).unwrap();
+            store.create_order(id, account.id, "year", "add", 1, 3000, "CNY", now + i as i64).unwrap();
+        }
+        store.make_room_for_order(account.id, now + 10).unwrap();
+        assert_eq!(store.order("a").unwrap().unwrap().0.status, "canceled", "the oldest gives way");
+        assert_eq!(store.order("c").unwrap().unwrap().0.status, "pending");
+        assert!(store.settle_order("c", Some("bank"), "", now + 20, 3600).unwrap().is_some(), "a fresh quote is confirmed");
+    }
 
     #[test]
     fn payment_and_refund_failures_roll_back_status_snapshot_and_license() {

@@ -223,10 +223,8 @@ async fn create_order(State(s): State<AppState>, headers: HeaderMap, body: Bytes
     let now = crate::now();
     let license = s.store.ensure_license(account.id, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
     let amount = quote(&license, &req.plan, req.seats, &req.mode, now).map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code, lang))?;
-    let pending = s.store.orders_for(account.id).map_err(|e| ApiError::internal(lang, e))?.iter().filter(|o| o.status == "pending").count();
-    if pending >= 3 {
-        return Err(ApiError::new(StatusCode::CONFLICT, "too_many_orders", lang));
-    }
+    // Stale quotes expire and the oldest pending orders give way, so a new order always fits.
+    s.store.make_room_for_order(account.id, now).map_err(|e| ApiError::internal(lang, e))?;
     let id = new_order_id(now);
     s.store.create_order(&id, account.id, &req.plan, &req.mode, req.seats, amount, CURRENCY, now).map_err(|e| ApiError::internal(lang, e))?;
     let (order, _) = s.store.order(&id).map_err(|e| ApiError::internal(lang, e))?.expect("created order");
