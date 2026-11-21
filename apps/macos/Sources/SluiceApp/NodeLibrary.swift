@@ -363,13 +363,15 @@ extension Core {
     /// library never reaches the profiles that load it. Checked in a scratch folder beside
     /// the profiles, structurally only: the library's format, names and chain hops, with
     /// nothing downloaded (a new subscription is checked by its preview).
-    func writeLibrary(_ text: String) async -> String? {
+    /// `activeText`: what the active profile is about to become, when the same change
+    /// rewrites it too (it is checked as it will be, not as it is).
+    func writeLibrary(_ text: String, activeText: String? = nil) async -> String? {
         guard let binary = coreBinary else { return L("找不到 Sluice 内核，请重新安装应用") }
         let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent().appendingPathComponent(".sluice-library-check-\(UUID().uuidString)")
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try text.write(to: dir.appendingPathComponent(NodeLibrary.fileName), atomically: true, encoding: .utf8)
-            try readConfig().write(to: dir.appendingPathComponent("check.conf"), atomically: true, encoding: .utf8)
+            try (activeText ?? readConfig()).write(to: dir.appendingPathComponent("check.conf"), atomically: true, encoding: .utf8)
         } catch { return error.localizedDescription }
         defer { try? FileManager.default.removeItem(at: dir) }
         let (status, out) = await runDownloadTool(binary.path, ["check", "--structure", dir.appendingPathComponent("check.conf").path], timeout: 30)

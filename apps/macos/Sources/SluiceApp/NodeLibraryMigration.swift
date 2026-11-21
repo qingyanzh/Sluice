@@ -87,7 +87,14 @@ enum NodeLibraryMigration {
         var key: String { url + "\u{0}" + userAgent }
     }
 
-    static func migrate(profiles: [(name: String, text: String)], library existing: String = "", legacyLibrary: String = "") -> Result {
+    /// Every name a profile defines itself: its subscriptions, nodes and policy groups.
+    /// A profile the move leaves alone keeps these, so the library never takes one.
+    static func ownNames(_ text: String) -> Set<String> {
+        Set(StructuredConfig(text).subscriptionNames + ConfigText.lines(of: "Proxy", in: text).compactMap(lineName)
+            + StructuredConfig(text).groups.map(\.value.name))
+    }
+
+    static func migrate(profiles: [(name: String, text: String)], library existing: String = "", legacyLibrary: String = "", reserved: Set<String> = []) -> Result {
         let smartProfiles = Set(profiles.filter { ProfileKind.of($0.text) != .custom && isSmart($0.text) }.map(\.name))
         // Names every profile's policy groups use (legacy source groups keep theirs as groups).
         var groupNames: Set<String> = []
@@ -95,7 +102,7 @@ enum NodeLibraryMigration {
             for group in StructuredConfig(profile.text).groups.map(\.value) where !group.name.hasPrefix("@") { groupNames.insert(group.name) }
         }
         let current = NodeLibrary.contents(of: existing)
-        var taken: Set<String> = groupNames.union(current.names).union(["DIRECT", "REJECT"])
+        var taken: Set<String> = groupNames.union(current.names).union(["DIRECT", "REJECT"]).union(reserved)
         var library = existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? NodeLibrary.header : existing
         var result = Result(library: library)
         let legacyEntries = Dictionary(SubscriptionLibrary.entries(in: legacyLibrary).map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
@@ -309,5 +316,228 @@ enum NodeLibraryMigration {
             if line.hasPrefix("["), line.hasSuffix("]") { current = String(line.dropFirst().dropLast()); return true }
             return !(current == section && !line.hasPrefix("#") && lineName(line) == name)
         }.joined(separator: "\n")
+    }
+}
+
+/// What the last move into the node library did, for the nodes page and the profile list.
+struct NodeLibraryMigrationReport: Codable, Equatable {
+    var at: Date
+    /// The folder holding every file as it was before.
+    var backup: String
+    var moved: [Int]
+    /// Profiles left as they were, with why: the user decides what to do with them.
+    var needsAttention: [String: String] = [:]
+    /// Things to look at in profiles that did move.
+    var notes: [String: [String]] = [:]
+    var restored = false
+
+    static let key = "nodeLibrary.migration.v1"
+    static let restoreWindow: TimeInterval = 30 * 86400
+    var canRestore: Bool { !restored && Date().timeIntervalSince(at) < Self.restoreWindow && FileManager.default.fileExists(atPath: backup) }
+}
+
+extension Core {
+    var migrationReport: NodeLibraryMigrationReport? {
+        guard let data = preferences.data(forKey: NodeLibraryMigrationReport.key) else { return nil }
+        return try? JSONDecoder().decode(NodeLibraryMigrationReport.self, from: data)
+    }
+
+    private func saveMigrationReport(_ report: NodeLibraryMigrationReport) {
+        objectWillChange.send()
+        if let data = try? JSONEncoder().encode(report) { preferences.set(data, forKey: NodeLibraryMigrationReport.key) }
+    }
+
+    /// Moves every profile's own nodes into the node library, once (see
+    /// `NodeLibraryMigration`). Everything is backed up first; managed imports are detached
+    /// from their last download; a profile that cannot be detached or that the core will not
+    /// load afterwards is left exactly as it was and listed for the user.
+    func migrateToNodeLibraryIfNeeded() async {
+        guard migrationReport == nil, let store = try? profiles(), let binary = coreBinary else { return }
+        let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent()
+        let legacyFile = dir.appendingPathComponent(SubscriptionLibrary.fileName)
+        let legacy = (try? String(contentsOf: legacyFile, encoding: .utf8)) ?? ""
+        var texts = profileTexts()
+        let managed = texts.filter { if case .managed = ProfileKind.of($0.text) { return true }; return false }.map(\.profile)
+        guard texts.contains(where: { NodeLibraryMigration.needsMigration($0.text) }) || !managed.isEmpty || !legacy.isEmpty else {
+            saveMigrationReport(NodeLibraryMigrationReport(at: Date(), backup: "", moved: [0, 0, 0], restored: true))
+            return
+        }
+        // 1. Back up every file this touches.
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let backup = dir.appendingPathComponent(".backup-\(stamp)")
+        do {
+            try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
+            for (name, _) in texts {
+                for file in [store.url(for: name)] + store.stateURLs(for: name) where FileManager.default.fileExists(atPath: file.path) {
+                    try FileManager.default.copyItem(at: file, to: backup.appendingPathComponent(file.lastPathComponent))
+                }
+            }
+            for file in [legacyFile, nodeLibrary.file] where FileManager.default.fileExists(atPath: file.path) {
+                try FileManager.default.copyItem(at: file, to: backup.appendingPathComponent(file.lastPathComponent))
+            }
+        } catch {
+            appendLog(level: "ERROR", message: "节点库迁移没有进行：无法备份（\(error.localizedDescription)）")
+            return
+        }
+        var report = NodeLibraryMigrationReport(at: Date(), backup: backup.path, moved: [0, 0, 0])
+        // 2. Managed imports become custom profiles from their last download.
+        for name in managed {
+            let (status, output) = await runDownloadTool(binary.path, ["detach-profile", store.url(for: name).path])
+            struct Detached: Decodable { let text: String; let renames: [String: String] }
+            guard status == 0, let detached = try? JSONDecoder().decode(Detached.self, from: Data(output.utf8)) else {
+                report.needsAttention[name] = L("这份完整导入的配置无法从来源转换（") + output.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200) + L("），没有改动")
+                texts.removeAll { $0.profile == name }
+                continue
+            }
+            try? SelectionFiles(config: store.url(for: name)).rename { detached.renames[$0] ?? $0 }
+            if let index = texts.firstIndex(where: { $0.profile == name }) { texts[index].text = detached.text }
+        }
+        // 3. The move itself; names of the profiles left alone stay theirs.
+        let originals = profileTexts()
+        func reserved() -> Set<String> {
+            originals.filter { report.needsAttention[$0.profile] != nil }.reduce(into: Set<String>()) { $0.formUnion(NodeLibraryMigration.ownNames($1.text)) }
+        }
+        var result = NodeLibraryMigration.migrate(profiles: texts.map { ($0.profile, $0.text) }, library: nodeLibrary.read(), legacyLibrary: legacy, reserved: reserved())
+        var updated = result.profiles
+        // 5. Every profile must load with the new library, the ones left alone included. One
+        // that does not is left alone too, and the move is worked out again without it.
+        let check = dir.appendingPathComponent(".sluice-migration-check-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: check, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: check) }
+        for _ in 0..<4 {
+            try? result.library.write(to: check.appendingPathComponent(NodeLibrary.fileName), atomically: true, encoding: .utf8)
+            var failed = false
+            let candidates = updated.map { ($0.key, $0.value.text) } + originals.filter { report.needsAttention[$0.profile] != nil }.map { ($0.profile, $0.text) }
+            for (name, text) in candidates {
+                let file = check.appendingPathComponent("check.conf")
+                try? text.write(to: file, atomically: true, encoding: .utf8)
+                let (status, output) = await runDownloadTool(binary.path, ["check", "--structure", file.path])
+                guard status != 0 else { continue }
+                if updated[name] != nil {
+                    report.needsAttention[name] = L("迁移后这份配置无法载入（") + output.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200) + L("），没有改动")
+                    texts.removeAll { $0.profile == name }
+                    failed = true
+                }
+            }
+            guard failed else { break }
+            result = NodeLibraryMigration.migrate(profiles: texts.map { ($0.profile, $0.text) }, library: nodeLibrary.read(), legacyLibrary: legacy, reserved: reserved())
+            updated = result.profiles.filter { report.needsAttention[$0.key] == nil }
+        }
+        // 4. A smart profile's own filter on a subscription: pin the nodes it kept.
+        for request in result.scopeRequests {
+            guard var profile = updated[request.profile] else { continue }
+            let draft = dir.appendingPathComponent(".sluice-scope-\(UUID().uuidString)")
+            try? FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: draft) }
+            let line = ConfigText.lines(of: "Subscription", in: result.library).first { NodeLibraryMigration.lineName($0) == request.subscription } ?? ""
+            var probe = "[Subscription]\n\(line)"
+            if !request.filter.isEmpty { probe += ", policy-regex-filter=\"\(request.filter)\"" }
+            if !request.exclude.isEmpty { probe += ", policy-regex-exclude=\"\(request.exclude)\"" }
+            try? (probe + "\n").write(to: draft.appendingPathComponent("probe.conf"), atomically: true, encoding: .utf8)
+            let (status, output) = await runDownloadTool(binary.path, ["nodes", draft.appendingPathComponent("probe.conf").path])
+            let nodes = status == 0 ? ((try? JSONDecoder().decode([SubscriptionNode].self, from: Data(output.utf8))) ?? []) : []
+            var scope = NodeScope.read(profile.text) ?? NodeScope()
+            if nodes.isEmpty { scope.subscriptions.append(request.subscription); profile.notes.append(String(format: L("订阅「%@」在这份配置里原来有节点过滤，迁移时没能列出它保留的节点，现在使用整个订阅，请在节点范围里调整"), request.subscription)) }
+            for identity in nodes.compactMap(\.identity) where !scope.nodes.contains(identity) { scope.nodes.append(identity) }
+            profile.text = NodeScope.write(scope, in: profile.text)
+            updated[request.profile] = profile
+        }
+        // 6. Write: the library first, then every profile and its saved choices.
+        do { try nodeLibrary.write(result.library) } catch {
+            appendLog(level: "ERROR", message: "节点库迁移没有进行：无法写入节点库（\(error.localizedDescription)）")
+            return
+        }
+        for (name, profile) in updated {
+            guard let original = texts.first(where: { $0.profile == name })?.text else { continue }
+            let current = (try? store.read(name)) ?? original
+            do {
+                try store.replace(name, contents: profile.text, expected: current)
+                let renames = profile.renames
+                if !renames.isEmpty {
+                    try SelectionFiles(config: store.url(for: name)).rename { value in
+                        renames.reduce(value) { result, pair in
+                            pair.key.hasPrefix("@") ? (result.hasPrefix(pair.key) ? pair.value + result.dropFirst(pair.key.count) : result) : (result == pair.key ? pair.value : result)
+                        }
+                    }
+                }
+            } catch {
+                report.needsAttention[name] = L("这份配置没有写入：") + error.localizedDescription
+            }
+            if !profile.notes.isEmpty { report.notes[name] = profile.notes }
+        }
+        if !legacy.isEmpty { try? FileManager.default.removeItem(at: legacyFile) }
+        report.moved = [result.moved.subscriptions, result.moved.nodes, result.moved.chains]
+        saveMigrationReport(report)
+        refreshProfiles()
+        events.post(.info, title: L("节点已移入节点库"),
+                    detail: String(format: L("订阅 %lld 个、节点 %lld 个、链路 %lld 条，现在所有配置共用；需要处理的配置 %lld 份。30 天内可以在节点页恢复到升级前"),
+                                   result.moved.subscriptions, result.moved.nodes, result.moved.chains, report.needsAttention.count))
+        if state == .running { reload() }
+        Task { await loadNodeCatalog(force: true) }
+    }
+
+    /// Puts every file back from the backup the move made, and removes the node library
+    /// when there was none before. Profiles keep working with their own nodes again.
+    func restoreNodeLibraryBackup() async -> String? {
+        guard var report = migrationReport, report.canRestore else { return L("没有可以恢复的备份") }
+        let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent()
+        let backup = URL(fileURLWithPath: report.backup)
+        do {
+            let files = try FileManager.default.contentsOfDirectory(at: backup, includingPropertiesForKeys: nil)
+            if !files.contains(where: { $0.lastPathComponent == NodeLibrary.fileName }) { try? FileManager.default.removeItem(at: nodeLibrary.file) }
+            for file in files {
+                let target = dir.appendingPathComponent(file.lastPathComponent)
+                if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
+                try FileManager.default.copyItem(at: file, to: target)
+            }
+        } catch { return L("没有完全恢复：") + error.localizedDescription }
+        report.restored = true
+        saveMigrationReport(report)
+        refreshProfiles()
+        if state == .running { reload() }
+        Task { await loadNodeCatalog(force: true) }
+        return nil
+    }
+}
+
+extension Core {
+    /// A profile the move left alone, made custom by hand: its managed sources keep only the
+    /// groups and rules already written locally (upstream ones are dropped), then its nodes
+    /// move to the library like everyone else's.
+    func convertKeepingLocalRules(_ name: String) async -> String? {
+        guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
+        do {
+            let store = try profiles()
+            let text = try store.read(name)
+            var current = ""
+            let plain = text.components(separatedBy: "\n").compactMap { raw -> String? in
+                let line = StructuredConfig.trim(raw)
+                if line.hasPrefix("["), line.hasSuffix("]") { current = line; return raw }
+                if current == "[Rule]", line.uppercased().hasPrefix("SUBSCRIPTION-RULES,") { return nil }
+                if current == "[Subscription]", !line.lowercased().contains("template=true") {
+                    return raw.replacingOccurrences(of: #",\s*import-(?:groups|rules)\s*=\s*true"#, with: "", options: .regularExpression)
+                }
+                return raw
+            }.joined(separator: "\n")
+            let others = migrationReport?.needsAttention.keys.filter { $0 != name } ?? []
+            let reserved = others.reduce(into: Set<String>()) { names, other in names.formUnion(NodeLibraryMigration.ownNames((try? store.read(other)) ?? "")) }
+            let result = NodeLibraryMigration.migrate(profiles: [(name, plain)], library: nodeLibrary.read(), reserved: reserved)
+            guard let profile = result.profiles[name] else { return nil }
+            if let error = await writeLibrary(result.library, activeText: name == activeProfileName ? profile.text : nil) { return error }
+            let renames = profile.renames
+            if let error = await saveProfileText(name, profile.text, expected: text, choices: { value in
+                renames.reduce(value) { result, pair in
+                    pair.key.hasPrefix("@") ? (result.hasPrefix(pair.key) ? pair.value + result.dropFirst(pair.key.count) : result) : (result == pair.key ? pair.value : result)
+                }
+            }) { return error }
+            if var report = migrationReport {
+                report.needsAttention.removeValue(forKey: name)
+                if !profile.notes.isEmpty { report.notes[name] = profile.notes }
+                if let data = try? JSONEncoder().encode(report) { objectWillChange.send(); preferences.set(data, forKey: NodeLibraryMigrationReport.key) }
+            }
+            refreshProfiles()
+            Task { await loadNodeCatalog(force: true) }
+            return nil
+        } catch { return error.localizedDescription }
     }
 }

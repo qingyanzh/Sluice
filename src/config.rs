@@ -525,6 +525,10 @@ pub struct Config {
     pub library_chains: Vec<String>,
     /// Single nodes named in `[Node Scope]` that no source has any more (set on load).
     pub node_scope_missing: usize,
+    /// Subscriptions that came from the node library. One that cannot be downloaded is an
+    /// error of that subscription, never of the profile being loaded or checked: every
+    /// profile loads them all, so one broken source must not stop every profile.
+    pub library_subscriptions: Vec<String>,
 }
 
 /// Which nodes a profile's "all nodes" means (`[Node Scope]`): whole subscriptions,

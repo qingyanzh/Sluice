@@ -115,3 +115,102 @@ final class NodeLibraryMigrationTests: XCTestCase {
         XCTAssertTrue(notes[0].contains("Main"))
     }
 }
+
+/// The move with real files and the core: backup, report, saved choices, routing before
+/// and after, and putting everything back.
+final class NodeLibraryMigrationCoreTests: XCTestCase {
+    private var core: URL? {
+        if let path = ProcessInfo.processInfo.environment["SLUICE_CORE"] { return URL(fileURLWithPath: path) }
+        let built = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("target/release/sluice")
+        return FileManager.default.isExecutableFile(atPath: built.path) ? built : nil
+    }
+
+    private func route(_ profile: URL, _ host: String) throws -> String {
+        let process = Process()
+        process.executableURL = try XCTUnwrap(core)
+        process.arguments = ["route", profile.path, host]
+        let pipe = Pipe()
+        process.standardOutput = pipe; process.standardError = pipe
+        try process.run(); process.waitUntilExit()
+        let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        return out.components(separatedBy: "\n").first { $0.contains("outbound:") }?.trimmingCharacters(in: .whitespaces) ?? out
+    }
+
+    @MainActor func testMovingKeepsRoutingAndCanBeUndone() async throws {
+        try XCTSkipIf(core == nil, "needs a built core (SLUICE_CORE or target/release/sluice)")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = root.appendingPathComponent("profiles")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let nodes = root.appendingPathComponent("nodes.txt")
+        try "HK = trojan, hk.example, 443, password=x\nJP = trojan, jp.example, 443, password=x\n".write(to: nodes, atomically: true, encoding: .utf8)
+        let work = "[General]\napi-listen=127.0.0.1:0\n[Subscription]\nA = policy-path=\"\(nodes.absoluteString)\"\n[Proxy]\n自建 = trojan, own.example, 443, password=x\n[Proxy Group]\nMain = select, @A/JP, 自建, use=A\n[Rule]\nDOMAIN,a.example,自建\nFINAL,Main\n"
+        let travel = "[General]\napi-listen=127.0.0.1:0\n[Subscription]\n机场 = policy-path=\"\(nodes.absoluteString)\"\n[Proxy Group]\n出口 = select, @机场/HK, use=机场\n[Rule]\nFINAL,出口\n"
+        try work.write(to: dir.appendingPathComponent("工作.conf"), atomically: true, encoding: .utf8)
+        try travel.write(to: dir.appendingPathComponent("旅行.conf"), atomically: true, encoding: .utf8)
+        try JSONEncoder().encode(["出口": "@机场/HK"]).write(to: dir.appendingPathComponent("旅行.conf.selections.json"))
+        let before = try ["工作": (route(dir.appendingPathComponent("工作.conf"), "a.example"), route(dir.appendingPathComponent("工作.conf"), "b.example")),
+                          "旅行": (route(dir.appendingPathComponent("旅行.conf"), "b.example"), "")]
+        let suite = "Migration.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(dir.appendingPathComponent("工作.conf").path, forKey: "configPath")
+        let app = Core(defaults: defaults, profilesDirectory: dir, discoverExisting: true)
+        await app.migrateToNodeLibraryIfNeeded()
+        let report = try XCTUnwrap(app.migrationReport)
+        XCTAssertEqual(report.moved, [1, 1, 0], "one source for one address, one manual node")
+        XCTAssertTrue(report.needsAttention.isEmpty, "\(report.needsAttention)")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: URL(fileURLWithPath: report.backup).appendingPathComponent("工作.conf").path))
+        let library = NodeLibrary.contents(of: app.nodeLibrary.read())
+        XCTAssertEqual(library.subscriptions.map(\.name), ["A"])
+        let travelAfter = try String(contentsOf: dir.appendingPathComponent("旅行.conf"), encoding: .utf8)
+        XCTAssertTrue(travelAfter.contains("出口 = select, @A/HK, use=A") && !travelAfter.contains("policy-path"), travelAfter)
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(contentsOf: dir.appendingPathComponent("旅行.conf.selections.json"))), ["出口": "@A/HK"])
+        XCTAssertEqual(try route(dir.appendingPathComponent("工作.conf"), "a.example"), before["工作"]!.0, "the same rule, the same exit")
+        XCTAssertEqual(try route(dir.appendingPathComponent("工作.conf"), "b.example"), before["工作"]!.1)
+        XCTAssertEqual(try route(dir.appendingPathComponent("旅行.conf"), "b.example").replacingOccurrences(of: "@A/", with: "@机场/"), before["旅行"]!.0)
+        await app.migrateToNodeLibraryIfNeeded()
+        XCTAssertEqual(app.migrationReport?.at, report.at, "the move happens once")
+        let restored = await app.restoreNodeLibraryBackup()
+        XCTAssertNil(restored)
+        XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent("旅行.conf"), encoding: .utf8), travel)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: app.nodeLibrary.file.path), "there was no node library before")
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(contentsOf: dir.appendingPathComponent("旅行.conf.selections.json"))), ["出口": "@机场/HK"])
+    }
+
+    @MainActor func testFullImportsBecomeCustomOrAreFlaggedWhenTheirSourceCannotBeRead() async throws {
+        try XCTSkipIf(core == nil, "needs a built core (SLUICE_CORE or target/release/sluice)")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = root.appendingPathComponent("profiles")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("clash.yaml")
+        try "proxies:\n  - {name: HK, type: trojan, server: hk.example, port: 443, password: x}\nproxy-groups:\n  - {name: 节点选择, type: select, proxies: [HK]}\nrules:\n  - DOMAIN-SUFFIX,a.example,节点选择\n  - MATCH,DIRECT\n"
+            .write(to: source, atomically: true, encoding: .utf8)
+        let managed = { (url: String) in "[General]\napi-listen=127.0.0.1:0\n[Subscription]\n机场 = policy-path=\"\(url)\", import-groups=true, import-rules=true\n[Proxy Group]\n默认出口 = select, use=机场\n[Rule]\nSUBSCRIPTION-RULES,机场\nFINAL,默认出口\n" }
+        try managed(source.absoluteString).write(to: dir.appendingPathComponent("跟随.conf"), atomically: true, encoding: .utf8)
+        let broken = managed("file:///nonexistent/clash.yaml")
+        try broken.write(to: dir.appendingPathComponent("坏的.conf"), atomically: true, encoding: .utf8)
+        let suite = "Migration.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(dir.appendingPathComponent("跟随.conf").path, forKey: "configPath")
+        let app = Core(defaults: defaults, profilesDirectory: dir, discoverExisting: true)
+        await app.migrateToNodeLibraryIfNeeded()
+        let report = try XCTUnwrap(app.migrationReport)
+        XCTAssertEqual(Array(report.needsAttention.keys), ["坏的"])
+        XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent("坏的.conf"), encoding: .utf8), broken, "left exactly as it was")
+        let followed = try String(contentsOf: dir.appendingPathComponent("跟随.conf"), encoding: .utf8)
+        XCTAssertFalse(followed.contains("import-groups") || followed.contains("SUBSCRIPTION-RULES"), followed)
+        XCTAssertFalse(followed.contains("policy-path"), "its source moved to the library: \(followed)")
+        XCTAssertTrue(followed.contains("DOMAIN-SUFFIX,a.example"), "its rules are local now: \(followed)")
+        XCTAssertTrue(NodeLibrary.contents(of: app.nodeLibrary.read()).subscriptions.contains { $0.url == source.absoluteString })
+        XCTAssertEqual(try route(dir.appendingPathComponent("跟随.conf"), "x.a.example").contains("HK"), true)
+        // The flagged one can be made custom by hand, keeping only what it wrote itself.
+        let converted = await app.convertKeepingLocalRules("坏的")
+        XCTAssertNil(converted)
+        XCTAssertNil(app.migrationReport?.needsAttention["坏的"])
+        XCTAssertFalse(try String(contentsOf: dir.appendingPathComponent("坏的.conf"), encoding: .utf8).contains("import-groups"))
+    }
+}

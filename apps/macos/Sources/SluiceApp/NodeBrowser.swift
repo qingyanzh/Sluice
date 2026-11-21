@@ -101,6 +101,7 @@ struct NodesView: View {
     @State private var selected: NodeRecord?
     @State private var chainEdit: ChainEditorRequest?
     @State private var scopeProfile: String?
+    @State private var confirmRestore = false
 
     /// Titles collapse together only when the complete filter/action row needs room.
     private func actions(_ all: [NodeRecord]) -> some View {
@@ -166,6 +167,12 @@ struct NodesView: View {
             GuideStrip(icon: "info.circle", text: "节点来自订阅或手动添加，加入策略组后才会承载流量，无需启动代理也能测速",
                        action: ("编写策略组", { core.requestedPane = .policy }))
                 .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
+            if let report = core.migrationReport, report.canRestore {
+                GuideStrip(icon: "shippingbox", text: String(format: L("升级时节点已移入节点库：订阅 %lld 个、节点 %lld 个、链路 %lld 条，所有配置共用"), report.moved[0], report.moved[1], report.moved[2])
+                           + (report.needsAttention.isEmpty ? "" : String(format: L("；%lld 份配置需要处理"), report.needsAttention.count)),
+                           action: ("恢复到升级前…", { confirmRestore = true }))
+                    .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
+            }
             if core.scopeMissing > 0, let profile = core.activeProfileName {
                 GuideStrip(icon: "exclamationmark.circle", text: String(format: L("「%@」的节点范围里有 %lld 个节点已经不在订阅里了"), profile, core.scopeMissing),
                            action: ("调整范围", { scopeProfile = profile }))
@@ -220,6 +227,14 @@ struct NodesView: View {
             ProxyChainEditor(group: request.group, path: request.path, snapshot: request.text, originalName: request.originalName, inLibrary: request.inLibrary)
         }
         .sheet(item: $selected) { NodeDetailSheet(node: $0, latency: latency(for: $0), changed: refresh) }
+        .confirmationDialog("恢复到升级前？", isPresented: $confirmRestore, titleVisibility: .visible) {
+            Button("恢复", role: .destructive) {
+                Task { if let error = await core.restoreNodeLibraryBackup() { loadError = error }; refresh() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("所有配置和节点选择恢复成升级前的样子，节点库也恢复原状；升级之后对配置和节点库做的修改会丢失")
+        }
         .sheet(isPresented: Binding(get: { scopeProfile != nil }, set: { if !$0 { scopeProfile = nil } }), onDismiss: refresh) {
             if let scopeProfile { NodeScopeSheet(profile: scopeProfile) }
         }
