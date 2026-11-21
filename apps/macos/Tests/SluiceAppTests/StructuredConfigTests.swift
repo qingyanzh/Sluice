@@ -42,7 +42,7 @@ final class StructuredConfigTests: XCTestCase {
             "AND": "((DOMAIN,example.com),(OR,((DST-PORT,443),(DST-PORT,80))))",
             "OR": "((DOMAIN,a.test),(DOMAIN,b.test))", "NOT": "((DOMAIN,ads.test))",
         ]
-        XCTAssertEqual(Set(values.keys).union(["FINAL"]), Set(StructuredConfig.Rule.types))
+        XCTAssertEqual(Set(values.keys).union(["FINAL", "SCRIPT"]), Set(StructuredConfig.Rule.types))
         for (type, value) in values {
             let rule = try XCTUnwrap(StructuredConfig.Rule(line: "\(type),\(value),Proxy,no-resolve,future-option"))
             XCTAssertEqual(rule.type, type)

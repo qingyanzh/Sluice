@@ -183,7 +183,8 @@
 - **活动页分区**：完整读取 ActivityView、TrafficStats/View、SubscriptionTraffic、IPInfoView、ProxyChainView；修复活动速率与策略合计的 UInt64 溢出、订阅账本的跨节点/跨内核运行/改名累计溢出；IPInfoCard 的任务绑定 pageActive，隐藏后不再每 15 秒查询，返回恢复。全仓引用检索后删除无调用的 inlineStat/statistic 两段旧控件。
 - **节点库分区**：固定异步校验的目标路径，校验前后比对原文、取消后不发布；文本编辑器提交打开时的快照；临时检查目录在准备失败时也清理；修正改名/删除的排序比较，订阅小时转秒限制乘法范围。新增临时文件回归覆盖旧编辑器、校验期间并发修改、取消及成功发布。
 - **迁移分区**：完整读取 NodeLibraryMigration、ProfileStore、ProfileSnapshotLoader、ProfileDirectoryMonitor、ConfigDraft；移除提前改写选择文件的副作用；不再忽略暂存写入错误或四轮后未检查的结果；保留的配置不兼容时中止，过滤节点不能列出时中止。`ProfileFileEdits` 预先准备原文/新字节、检查并发修改、拒绝链接/非普通文件，在写入失败时恢复全部已尝试的文件；迁移最后才删除旧库，恢复备份及双选择文件改名共用此逻辑。未声称多文件断电原子性。
-- **验证**：迁移/范围/文件事务 17 项、Swift build、root config 23 项与 clippy 通过；新增故障注入覆盖最后一次写入后失败、旧库删除回滚、新文件清除、过期快照与选择 JSON 损坏。节点库/范围/订阅/策略纯逻辑 20 项与 Swift build、root clippy、节点行往返通过；另 root clippy、stats 3 项；Swift build、20 项纯流量/IP/速率测试通过（包含新增大计数跨节点/重启/改名持久化回归）。没有运行应用、真实网络或访问实际账户数据。其余分区审查继续，尚未宣称全量完成。
+- **策略分区**：读取 PolicyBrowserView/GroupEditor/GroupSection/Organization/Presentation/Graph/CollapseState、StructuredConfig；关系图用全局访问集合遍历菱形共享子图，避免指数级重复与递归栈；链路显示最多展开 256 次，循环校验改为显式栈。编辑器补列节点库订阅（含空订阅），SCRIPT 规则纳入改名和删除保护。
+- **验证**：策略/结构化配置/节点库 39 项、Swift build、root rule 定向测试与 clippy 通过。迁移/范围/文件事务 17 项、Swift build、root config 23 项与 clippy 通过；新增故障注入覆盖最后一次写入后失败、旧库删除回滚、新文件清除、过期快照与选择 JSON 损坏。节点库/范围/订阅/策略纯逻辑 20 项与 Swift build、root clippy、节点行往返通过；另 root clippy、stats 3 项；Swift build、20 项纯流量/IP/速率测试通过（包含新增大计数跨节点/重启/改名持久化回归）。没有运行应用、真实网络或访问实际账户数据。其余分区审查继续，尚未宣称全量完成。
 
 ### 2026-11-21 Second resume：授权流水、菜单身份与恢复安全（未全量完成）
 

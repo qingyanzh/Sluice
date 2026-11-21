@@ -103,6 +103,15 @@ final class NodeLibraryTests: XCTestCase {
         XCTAssertTrue(NodeLibrary.editingLibrary(.subscription("机场"), to: "主力", in: library).contains("主力 = policy-path=\"https://a.example/sub\""))
     }
 
+    func testScriptRulesParticipateInRenameAndDeletionProtection() {
+        let text = "[Rule]\nSCRIPT,choose,我的香港,requires-resolve\nFINAL,DIRECT\n"
+        let renamed = NodeLibrary.editing(.node("我的香港"), to: "New", inProfile: text)
+        XCTAssertTrue(renamed.contains("SCRIPT,choose,New,requires-resolve"))
+        let impacts = NodeLibrary.impact(ofRemoving: .node("我的香港"), in: [("work", text)])
+        XCTAssertEqual(impacts.first?.rules, ["SCRIPT,choose,我的香港,requires-resolve"])
+        XCTAssertEqual(impacts.first?.blocks, true)
+    }
+
     func testRemovalNamesEveryGroupItEmptiesAndTheRulesAndChainsInTheWay() {
         let impact = NodeLibrary.impact(ofRemoving: .node("我的香港"), in: [("工作", work), ("空", "[Rule]\nFINAL,DIRECT\n")])
         XCTAssertEqual(impact.count, 1, "a profile that never used it is not listed")
