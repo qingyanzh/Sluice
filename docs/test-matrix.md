@@ -22,6 +22,8 @@ CI（`.github/workflows/ci.yml`）每次推送运行内核测试、clippy、`scr
 
 `MenuPeerIdentityTests` 验证同包双向路径、签名团队、符号链接逃逸、实际 Mach 请求/回复的内核 audit trailer，以及未打包发送者无法执行处理器。`MenuBarBridgeTests` 的接管模拟只在打包测试宿主中运行，重连须经身份校验的 ping 回复；真正启动辅助进程的外观测试额外要求 `SLUICE_E2E_MENUBAR_HELPER=1`。本次仅执行纯模型与测试进程自己的 Mach 交换，不启动主应用或菜单辅助程序。
 
+`EntitlementBoundaryTests` 验证供应商流量计数溢出饱和及零台数授权不可用；`LicenseRefreshTests` 用纯内存凭据/偏好和 URLProtocol，覆盖新登录先完成、旧成功/401 后到，以及旧反激活不得清除新登录。它们不读取或改写账号钥匙串、Sluice 偏好或真实 HTTP。
+
 `E2ELaunchTests` 用本地控制 API 验证 `ready=false` 时保持启动中，`ready=true` 后才显示运行中。`ProblemNoticeTests` 验证唤醒后延迟到达的错误保持静默，手动启动的错误仍显示。`ReportCenterTests` 覆盖诊断包与同名附件的 ZIP 内容、无附件兼容路径、超限文件及非普通文件拒绝。
 
 `HelperSystemProxyTests` 验证系统网络偏好设置锁忙时用新会话重试、达到等待上限后停止，以及权限错误立即返回。`ProxyLeaseTests` 和 `TakeoverTransitionTests` 验证未取得锁时保留现有代理租约，以及模式切换已有步骤完成时仍能恢复原模式。
