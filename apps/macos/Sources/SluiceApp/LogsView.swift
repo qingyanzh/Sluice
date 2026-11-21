@@ -1,6 +1,4 @@
 import AppKit
-import Charts
-import ServiceManagement
 import SwiftUI
 
 struct LogsView: View {
