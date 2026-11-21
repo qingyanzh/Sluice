@@ -22,13 +22,62 @@ fn check_startup() -> Result<()> {
 /// Survives a crash so the next start can put the user's DNS settings back.
 const DNS_BACKUP: &str = "/var/tmp/sluice-dns-backup";
 
+const DNS_JOURNAL_LIMIT: u64 = 1024 * 1024;
+
+fn validate_dns_file(file: &std::fs::File) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata()?;
+    anyhow::ensure!(metadata.is_file() && metadata.uid() == unsafe { libc::geteuid() }
+        && metadata.mode() & 0o022 == 0 && metadata.nlink() == 1, "unsafe DNS journal ownership, permissions or file type");
+    Ok(())
+}
+
+/// /var/tmp is public: never follow links, read devices/FIFOs, or trust user-owned files.
+fn read_dns_journal(path: &str) -> Result<Option<String>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK).open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    validate_dns_file(&file)?;
+    anyhow::ensure!(file.metadata()?.len() <= DNS_JOURNAL_LIMIT, "DNS journal exceeds size limit");
+    let mut text = String::new();
+    file.take(DNS_JOURNAL_LIMIT + 1).read_to_string(&mut text)?;
+    anyhow::ensure!(text.len() as u64 <= DNS_JOURNAL_LIMIT, "DNS journal exceeds size limit");
+    Ok(Some(text))
+}
+
+/// Publish a complete private journal without overwriting anything at the public name.
+fn write_dns_journal(path: &str, text: &str) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    anyhow::ensure!(text.len() as u64 <= DNS_JOURNAL_LIMIT, "DNS journal exceeds size limit");
+    let temporary = format!("{path}.{:032x}.tmp", rand::random::<u128>());
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&temporary)?;
+    let result: std::io::Result<()> = (|| {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        // link(2), unlike rename, fails if a file or symlink appeared at path.
+        std::fs::hard_link(&temporary, path)?;
+        Ok(())
+    })();
+    let cleanup = std::fs::remove_file(&temporary);
+    result?;
+    cleanup?;
+    Ok(())
+}
+
 /// Shared with SluiceHelper. Never unlink the lock file: the inode is the lock.
 /// SystemGuard retains it until DNS restoration and teardown have completed.
 fn dns_journal_lock(path: &str) -> Result<std::fs::File> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
-        .mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
+        .mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK).open(path)?;
+    validate_dns_file(&file)?;
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(std::io::Error::last_os_error()).context("DNS journal is owned by a running core or recovery");
     }
@@ -36,7 +85,7 @@ fn dns_journal_lock(path: &str) -> Result<std::fs::File> {
 }
 
 fn owns_dns_journal(path: &str, generation: &str) -> bool {
-    std::fs::read_to_string(path).is_ok_and(|text| text == generation)
+    read_dns_journal(path).is_ok_and(|text| text.as_deref() == Some(generation))
 }
 
 fn sh(cmd: &str, args: &[&str]) -> Result<String> {
@@ -228,7 +277,7 @@ pub fn restore_stale_backup() {
 }
 
 fn restore_stale_backup_locked() {
-    let Ok(text) = std::fs::read_to_string(DNS_BACKUP) else { return };
+    let Ok(Some(text)) = read_dns_journal(DNS_BACKUP) else { return };
     let backup: Vec<(String, Vec<String>)> = text
         .lines()
         .filter_map(|l| {
@@ -587,7 +636,7 @@ impl SystemGuard {
         let services = network_services()?;
         guard.dns_backup = services.iter().map(|s| (s.clone(), get_dns(s))).collect();
         let text: String = guard.dns_backup.iter().map(|(s, d)| format!("{s}\t{}\n", d.join("\t"))).collect();
-        std::fs::write(DNS_BACKUP, &text).context("write DNS backup")?;
+        write_dns_journal(DNS_BACKUP, &text).context("write DNS backup")?;
         guard.dns_journal = Some(text);
         for s in &services {
             check_startup()?;
@@ -687,6 +736,41 @@ mod tests {
         assert!(std::path::Path::new(lock_path).exists(), "the lock inode is permanent");
         let next = dns_journal_lock(lock_path).unwrap();
         drop(next);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn dns_journal_rejects_links_writable_files_and_oversized_input_without_clobbering() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = std::env::temp_dir().join(format!("sluice-dns-security-{:032x}", rand::random::<u128>()));
+        std::fs::create_dir(&dir).unwrap();
+        let backup = dir.join("backup");
+        let target = dir.join("target");
+        std::fs::write(&target, "keep me").unwrap();
+        symlink(&target, &backup).unwrap();
+        let path = backup.to_str().unwrap();
+        assert!(read_dns_journal(path).is_err());
+        assert!(dns_journal_lock(path).is_err());
+        assert!(write_dns_journal(path, "new").is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep me");
+        std::fs::remove_file(&backup).unwrap();
+        write_dns_journal(path, "Wi-Fi\t192.0.2.53\n").unwrap();
+        assert_eq!(read_dns_journal(path).unwrap().unwrap(), "Wi-Fi\t192.0.2.53\n");
+        assert!(write_dns_journal(path, "replacement").is_err());
+        std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(read_dns_journal(path).is_err());
+        assert!(dns_journal_lock(path).is_err());
+        std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::hard_link(&backup, dir.join("alias")).unwrap();
+        assert!(read_dns_journal(path).is_err());
+        std::fs::remove_file(dir.join("alias")).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&backup).unwrap().set_len(DNS_JOURNAL_LIMIT + 1).unwrap();
+        assert!(read_dns_journal(path).is_err());
+        std::fs::remove_file(&backup).unwrap();
+        let fifo = std::ffi::CString::new(path).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert!(read_dns_journal(path).is_err());
+        assert!(dns_journal_lock(path).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -54,31 +54,58 @@ private let coreDNSBackup = "/var/tmp/sluice-dns-backup"
 @discardableResult
 func restoreStaleDNS() -> Bool { restoreDNSBackup(at: coreDNSBackup, set: setDNSServers) }
 
+private func safeDNSFile(_ fd: Int32) -> Bool {
+    var value = stat()
+    return fstat(fd, &value) == 0 && value.st_mode & S_IFMT == S_IFREG
+        && value.st_uid == geteuid() && value.st_mode & 0o022 == 0 && value.st_nlink == 1
+}
+
+private func readDNSJournal(at path: String) throws -> Data? {
+    let dnsJournalLimit = 1024 * 1024
+    let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    if fd < 0 {
+        if errno == ENOENT { return nil }
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    defer { try? handle.close() }
+    var value = stat()
+    guard safeDNSFile(fd), fstat(fd, &value) == 0, value.st_size <= dnsJournalLimit else {
+        throw CocoaError(.fileReadNoPermission)
+    }
+    var data = Data()
+    while let bytes = try handle.read(upToCount: min(64 * 1024, dnsJournalLimit + 1 - data.count)), !bytes.isEmpty {
+        data.append(bytes)
+        guard data.count <= dnsJournalLimit else { throw CocoaError(.fileReadTooLarge) }
+    }
+    return data
+}
+
 /// This lock file is permanent: unlinking it would create two independent locks.
-/// The Rust SystemGuard holds the same lock for the lifetime of tunnel DNS.
+/// Both the lock and journal must belong to this effective user (root in production).
 func restoreDNSBackup(at path: String, set: (String, [String]) -> Bool) -> Bool {
-    let fd = open(path + ".lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    let fd = open(path + ".lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
     guard fd >= 0 else { return false }
     defer { close(fd) }
-    guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { return false }
+    guard safeDNSFile(fd), flock(fd, LOCK_EX | LOCK_NB) == 0 else { return false }
     defer { flock(fd, LOCK_UN) }
-    guard let snapshot = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
-        return !FileManager.default.fileExists(atPath: path)
-    }
-    guard let text = String(data: snapshot, encoding: .utf8) else { return false }
-    let entries = parseDNSBackup(text)
-    guard text.isEmpty || !entries.isEmpty else { return false }
-    var allOK = true
-    for (service, servers) in entries {
-        if !set(service, servers) { allOK = false }
-    }
-    // Never erase a different generation, even if an uncooperative writer replaced it.
-    guard allOK, (try? Data(contentsOf: URL(fileURLWithPath: path))) == snapshot else {
-        log("restoring DNS failed or backup changed; keeping \(path)")
-        return false
-    }
-    do { try FileManager.default.removeItem(atPath: path); return true }
-    catch { return false }
+    do {
+        guard let snapshot = try readDNSJournal(at: path) else { return true }
+        guard let text = String(data: snapshot, encoding: .utf8) else { return false }
+        let entries = parseDNSBackup(text)
+        guard text.isEmpty || !entries.isEmpty else { return false }
+        var allOK = true
+        for (service, servers) in entries {
+            if !set(service, servers) { allOK = false }
+        }
+        // Recheck through the same no-follow/owner boundary before removing this generation.
+        guard allOK, try readDNSJournal(at: path) == snapshot else {
+            log("restoring DNS failed or backup changed; keeping \(path)")
+            return false
+        }
+        try FileManager.default.removeItem(atPath: path)
+        return true
+    } catch { return false }
 }
 
 /// The core's backup is `service<TAB>dns1<TAB>dns2…` per line. Empty DNS lists mean

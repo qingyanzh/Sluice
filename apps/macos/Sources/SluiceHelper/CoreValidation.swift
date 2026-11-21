@@ -76,6 +76,8 @@ func prepareStageDirectory(_ path: String) throws -> URL {
     return directory
 }
 
+private let maximumCoreSize: Int64 = 512 * 1024 * 1024
+
 /// Copy bytes into a fresh, helper-owned file, without preserving source ownership,
 /// ACLs, symlinks or hard links. Only this protected copy is verified and executed.
 func stageCore(from source: String, in directory: String, teamID: String?,
@@ -94,14 +96,19 @@ func stageCore(from source: String, in directory: String, teamID: String?,
         guard fstat(inputFD, &st) == 0, st.st_mode & S_IFMT == S_IFREG else {
             throw CoreValidationError("core binary is not a regular file")
         }
+        guard st.st_size <= maximumCoreSize else { throw CoreValidationError("core binary exceeds the 512 MiB staging limit") }
         let copy = runDirectory.appendingPathComponent("sluice")
         let outputFD = open(copy.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard outputFD >= 0 else { throw CoreValidationError("can't create staged core") }
         let output = FileHandle(fileDescriptor: outputFD, closeOnDealloc: true)
         defer { try? output.close() }
+        var copied: Int64 = 0
         while let bytes = try input.read(upToCount: 1024 * 1024), !bytes.isEmpty {
+            copied += Int64(bytes.count)
+            guard copied <= st.st_size else { throw CoreValidationError("core binary grew during staging") }
             try output.write(contentsOf: bytes)
         }
+        guard copied == st.st_size else { throw CoreValidationError("core binary changed during staging") }
         guard fchmod(outputFD, 0o500) == 0 else { throw CoreValidationError("can't protect staged core") }
         try output.close()
         try validateCore(at: copy, teamID: teamID, expectedHashes: expectedHashes)
