@@ -179,7 +179,9 @@ extension Core {
     }
 
     func refreshModules() async {
-        if state == .running, let api, let modules = try? await api.modules() {
+        if state == .running, let api {
+            let path = configPath, generation = controlGeneration
+            guard let modules = try? await api.modules(), acceptsControlReply(path: path, generation: generation) else { return }
             moduleStatus = modules
         } else {
             await loadNodeCatalog(force: true)

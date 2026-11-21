@@ -748,6 +748,10 @@ final class Core: ObservableObject {
     private var eventTask: Task<Void, Never>?
     private var eventRefreshTask: Task<Void, Never>?
     private var monitoringID = UUID()
+    var controlGeneration: UUID { monitoringID }
+    func acceptsControlReply(path: String, generation: UUID) -> Bool {
+        !Task.isCancelled && state == .running && configPath == path && monitoringID == generation
+    }
     private var systemProxyRefreshID = UUID()
     private var activeConnectionObservers: Set<String> = []
     private var observingActiveConnections: Bool { !activeConnectionObservers.isEmpty }

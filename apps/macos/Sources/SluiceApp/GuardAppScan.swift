@@ -71,6 +71,7 @@ import Foundation
     @discardableResult
     func scan() async -> [String: [String]] {
         guard let core, core.canChangeProfile, !core.guardSettings.entries.isEmpty else { return [:] }
+        let path = core.configPath, generation = core.controlGeneration
         let paths = (core.connections.compactMap(\.processPath) + core.activeConnections.compactMap(\.processPath))
         // A running helper (Claude Helper inside Claude.app) is judged by the core as its outermost
         // app, which the guard already names: take that, not the helper's own identifier, or the
@@ -81,6 +82,7 @@ import Foundation
         let found = await Task.detached(priority: .utility) {
             Self.installedBundleIDs(in: Self.folders) + paths.compactMap(Self.bundleID(ofExecutable:))
         }.value
+        guard !Task.isCancelled, core.configPath == path, core.controlGeneration == generation, core.canChangeProfile else { return [:] }
         let candidates = Set((running + found).map { $0.lowercased() })
         var added: [String: [String]] = [:]
         let error = await core.updateGuard { settings in
@@ -192,8 +194,11 @@ import Foundation
         request.httpBody = try? JSONEncoder().encode(Body(device: Self.installID, items: batch))
         guard let (data, response) = try? await URLSession.sluiceServers.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return }
-        for item in batch { sent["\(item.preset)|\(item.kind)|\(item.value)"] = now }
-        defaults.set(sent, forKey: Self.sentKey)
+        // A different send may have finished while this one awaited HTTP.
+        var latest = defaults.dictionary(forKey: Self.sentKey) as? [String: Double] ?? [:]
+        latest = latest.filter { now - $0.value < 86400 }
+        for item in batch { latest["\(item.preset)|\(item.kind)|\(item.value)"] = now }
+        defaults.set(latest, forKey: Self.sentKey)
         // Something became part of the shared list: take it now rather than at the next poll.
         if let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let published = reply["published"] as? [Any], !published.isEmpty {

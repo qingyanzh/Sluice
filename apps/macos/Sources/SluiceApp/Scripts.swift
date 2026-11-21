@@ -90,8 +90,15 @@ extension APIClient {
 extension Core {
     func refreshScripts() async {
         if state == .running, let api {
-            do { let catalog = try await api.scripts(); scriptStatus = catalog.scripts; scriptingEnabled = catalog.enabled }
-            catch { lastActionError = error.localizedDescription }
+            let path = configPath, generation = controlGeneration
+            do {
+                let catalog = try await api.scripts()
+                guard acceptsControlReply(path: path, generation: generation) else { return }
+                scriptStatus = catalog.scripts; scriptingEnabled = catalog.enabled
+            } catch {
+                guard acceptsControlReply(path: path, generation: generation) else { return }
+                lastActionError = error.localizedDescription
+            }
         } else {
             scriptStatus = ScriptProfile.entries(in: readConfig()); scriptingEnabled = ScriptProfile.enabled(in: readConfig())
             await loadNodeCatalog(force: true)
