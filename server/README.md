@@ -57,6 +57,8 @@ An admin confirming an existing guard entry takes ownership of that decision eve
 
 Report downloads use an ASCII fallback plus an encoded UTF-8 filename, including for names containing controls. Import-compatibility summaries ignore nonpositive counters and saturate totals. Admin endpoints share one authorization check.
 
+Key hashing and verification run in a shared pool of two blocking workers with at most sixteen queued requests. A full queue returns 429 with a retry hint. Cancelling an HTTP request keeps the worker reservation until its Argon2 computation finishes. The timing-equalization hash is initialized there too.
+
 Verified sign-ins commit the current key check, device seat, trial-use marker and session together. A concurrent key rotation or disable prevents the old verification from creating a session, and parallel device logins cannot overbook seats. Trial creation never overwrites an existing license.
 
 ## Production checklist
