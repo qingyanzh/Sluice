@@ -517,6 +517,29 @@ pub struct Config {
     pub subscription_nodes: Vec<crate::subscription::SubscriptionNode>,
     /// `[Egress Guard]`: apps and domains that may only leave through verified exits.
     pub guard: crate::guard::GuardConfig,
+    /// `[Node Scope]`: the nodes `use=*` (and a template's `include-all-providers`)
+    /// takes in this profile. `None` is every node.
+    pub node_scope: Option<NodeScope>,
+    /// Chains (`relay` groups) that came from the node library: nodes, not policies,
+    /// so `use=*` offers them.
+    pub library_chains: Vec<String>,
+    /// Single nodes named in `[Node Scope]` that no source has any more (set on load).
+    pub node_scope_missing: usize,
+}
+
+/// Which nodes a profile's "all nodes" means (`[Node Scope]`): whole subscriptions,
+/// whose new nodes join on update, and single nodes. A subscription node is named by
+/// its server identity (`kind|server|port`, as saved choices are), a manual node or a
+/// chain by its name.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct NodeScope {
+    pub subscriptions: Vec<String>,
+    pub nodes: Vec<String>,
+}
+
+impl NodeScope {
+    pub fn takes_subscription(&self, name: &str) -> bool { self.subscriptions.iter().any(|s| s == name) }
+    pub fn takes_node(&self, key: &str) -> bool { self.nodes.iter().any(|n| n.eq_ignore_ascii_case(key)) }
 }
 
 fn split_kv(line: &str) -> Result<(&str, &str)> {
@@ -954,7 +977,7 @@ impl Config {
             if line.starts_with('[') && line.ends_with(']') {
                 section = line[1..line.len() - 1].trim().to_string();
                 if !matches!(section.as_str(), "General" | "Proxy" | "Proxy Group" | "Subscription" |
-                    "Host" | "Network DNS" | "DNS Rule" | "DNS Fallback" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local" | "Egress Guard") {
+                    "Host" | "Network DNS" | "DNS Rule" | "DNS Fallback" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local" | "Egress Guard" | "Node Scope") {
                     bail!("line {}: unsupported section [{}]", i + 1, section);
                 }
                 continue;
@@ -1046,6 +1069,17 @@ impl Config {
                 "Host" => {
                     let (k, v) = split_kv(line).with_context(ctx)?;
                     cfg.hosts.push((k.to_string(), v.to_string()));
+                }
+                "Node Scope" => {
+                    let (k, v) = split_kv(line).with_context(ctx)?;
+                    let value = unquote(v).trim().to_string();
+                    if value.is_empty() { bail!("{}: [Node Scope] needs a value", ctx()); }
+                    let scope = cfg.node_scope.get_or_insert_with(NodeScope::default);
+                    match k {
+                        "subscription" => scope.subscriptions.push(value),
+                        "node" => scope.nodes.push(value),
+                        other => bail!("{}: [Node Scope] takes subscription = <name> or node = <name or kind|server|port>, not {other:?}", ctx()),
+                    }
                 }
                 "Network DNS" => {
                     let (k, v) = split_kv(line).with_context(ctx)?;

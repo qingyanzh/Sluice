@@ -442,15 +442,7 @@ fn register_nodes(cfg: &mut Config, source: &str, nodes: &[(String, ProxyDef)]) 
             bail!("subscription node reference {id:?} is already used");
         }
         cfg.proxies.push((id.clone(), def.clone()));
-        let line = def.to_line("node");
-        let parts: Vec<_> = line.split_once('=').unwrap().1.split(',').map(str::trim).collect();
-        // A named direct exit has no server of its own.
-        let (server, port) = match parts.get(1..3) {
-            Some([server, port]) if !server.contains('=') => (server.to_string(), port.parse()?),
-            _ => (String::new(), 0),
-        };
-        cfg.subscription_nodes.push(SubscriptionNode { id, name: name.clone(), source: source.into(),
-            kind: parts[0].into(), server, port, aliases: Vec::new(), udp: def.udp_enabled() });
+        cfg.subscription_nodes.push(describe(&id, name, source, def)?);
     }
     Ok(())
 }
@@ -1056,6 +1048,77 @@ pub fn resolve_library(cfg: &mut Config, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The node library, next to the profiles and shared by all of them: subscriptions,
+/// manually added nodes and chains (`relay` groups of nodes). Only the app writes it.
+pub const NODE_LIBRARY_FILE: &str = "nodes.library";
+/// `use=*` and a template's `include-all-providers`: every node in the profile's
+/// `[Node Scope]` (every node without one): subscription nodes, manual nodes, chains.
+pub const ALL_NODES: &str = "*";
+
+/// Adds the node library in `dir` to `cfg`. Its names may not repeat a name the profile
+/// defines; a clash names both instead of picking one. A missing file is an empty library.
+pub fn merge_node_library(cfg: &mut Config, dir: &Path) -> Result<()> {
+    let path = dir.join(NODE_LIBRARY_FILE);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(anyhow!(e).context(format!("read {}", path.display()))),
+    };
+    let library = node_library(&text).map_err(|e| e.context(format!("node library {}", path.display())))?;
+    let mut profile: HashMap<String, &'static str> = HashMap::new();
+    for p in &cfg.providers { profile.insert(p.name.clone(), "订阅"); }
+    for (name, _) in &cfg.proxies { profile.insert(name.clone(), "节点"); }
+    for g in &cfg.groups { profile.insert(g.name.clone(), "策略组"); }
+    let names = library.providers.iter().map(|p| (p.name.as_str(), "订阅"))
+        .chain(library.proxies.iter().map(|(n, _)| (n.as_str(), "节点")))
+        .chain(library.groups.iter().map(|g| (g.name.as_str(), "链路")));
+    for (name, kind) in names {
+        if let Some(theirs) = profile.get(name) {
+            bail!("节点库里的{kind}「{name}」和这份配置里的{theirs}「{name}」同名，请修改其中一个");
+        }
+    }
+    cfg.library_chains.extend(library.groups.iter().map(|g| g.name.clone()));
+    cfg.providers.extend(library.providers);
+    cfg.proxies.extend(library.proxies);
+    cfg.groups.extend(library.groups);
+    Ok(())
+}
+
+/// The node library's text as a config: only subscriptions, nodes and chains, each made
+/// of nodes (library nodes, other library chains, `@subscription/node`).
+pub(crate) fn node_library(text: &str) -> Result<Config> {
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') && line.ends_with(']') && !matches!(&line[1..line.len() - 1], "Subscription" | "Proxy" | "Proxy Group") {
+            bail!("the node library holds only [Subscription], [Proxy] and [Proxy Group] (chains), not {line}");
+        }
+    }
+    let library = Config::parse(text)?;
+    if let Some(bad) = library.providers.iter().find(|p| p.shared || p.import_groups || p.template) {
+        bail!("{:?} in the node library must be a plain node subscription", bad.name);
+    }
+    let nodes: HashSet<&str> = library.proxies.iter().map(|(n, _)| n.as_str()).chain(library.groups.iter().map(|g| g.name.as_str())).collect();
+    for g in &library.groups {
+        if g.kind != GroupKind::Relay { bail!("{:?} in the node library is not a chain; policy groups belong in a profile", g.name); }
+        if let Some(bad) = g.options.iter().find(|o| !o.starts_with('@') && !nodes.contains(o.as_str())) {
+            bail!("chain {:?} goes through {bad:?}, which is not a node; a chain that starts from a policy group belongs in a profile", g.name);
+        }
+    }
+    if !library.rules.is_empty() { bail!("the node library cannot hold rules"); }
+    Ok(library)
+}
+
+/// What a node is apart from its name, for scopes, regions and protocol filters.
+fn describe(id: &str, name: &str, source: &str, def: &ProxyDef) -> Result<SubscriptionNode> {
+    let line = def.to_line("node");
+    let parts: Vec<_> = line.split_once('=').unwrap().1.split(',').map(str::trim).collect();
+    // A named direct exit has no server of its own.
+    let (server, port) = match parts.get(1..3) {
+        Some([server, port]) if !server.contains('=') => (server.to_string(), port.parse()?),
+        _ => (String::new(), 0),
+    };
+    Ok(SubscriptionNode { id: id.into(), name: name.into(), source: source.into(), kind: parts[0].into(), server, port, aliases: Vec::new(), udp: def.udp_enabled() })
+}
+
 tokio::task_local! { static FORCE_REFRESH: bool; }
 
 /// A manual update owns its force-download policy; concurrent background builds
@@ -1120,6 +1183,9 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     for name in cfg.providers.iter().map(|p| &p.name).chain(cfg.groups.iter().filter(|g| g.policy_path.is_some()).map(|g| &g.name)) {
         if !source_names.insert(name.clone()) { bail!("duplicate subscription source {name:?}"); }
     }
+    // Manual nodes (the library's and the profile's own) are the proxies there are before
+    // any subscription adds its nodes.
+    let manual: Vec<(String, ProxyDef)> = cfg.proxies.clone();
     let mut taken: HashSet<String> = cfg.proxies.iter().map(|(n, _)| n.clone()).collect();
     taken.extend(cfg.groups.iter().map(|g| g.name.clone()));
     taken.extend(["DIRECT".to_string(), "REJECT".to_string()]);
@@ -1256,8 +1322,17 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     let concrete: HashSet<String> = cfg.proxies.iter().map(|(name, _)| name.clone()).chain(cfg.groups.iter().map(|g| g.name.clone())).collect();
     // A node reached through a dialer relay is offered as that relay wherever a group
     // takes all of its source's nodes.
+    // Only the relays an import made for `dialer-proxy`, which carry the name of the node
+    // they lead to; library chains and a profile's own relays are nodes or policies of
+    // their own and never stand in for a node.
+    let dialer_relay = |g: &GroupDef| {
+        let escaped = node_reference("x", &g.name);
+        let tail = &escaped["@x/".len()..];
+        g.kind == GroupKind::Relay && g.options.len() == 2 && g.options[1].starts_with('@')
+            && g.options[1].ends_with(&format!("/{tail}")) && !cfg.library_chains.contains(&g.name)
+    };
     let chained: HashMap<String, String> = cfg.groups.iter()
-        .filter(|g| g.kind == GroupKind::Relay && g.options.len() == 2 && g.options[1].starts_with('@'))
+        .filter(|g| dialer_relay(g))
         .map(|g| (g.options[1].clone(), g.name.clone())).collect();
     // The regions some group stands for; a node exiting elsewhere is "other".
     let regions: HashSet<String> = cfg.groups.iter().filter_map(|g| g.node_region.clone()).filter(|r| r != "OTHER").collect();
@@ -1274,7 +1349,11 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         }
         dialer_paths.insert(node.clone(), seen);
     }
+    let all_nodes = AllNodes::new(cfg, &manual)?;
+    cfg.node_scope_missing = all_nodes.missing;
     for g in &mut cfg.groups {
+        let takes_all = g.sources.iter().any(|s| s == ALL_NODES);
+        g.sources.retain(|s| s != ALL_NODES);
         let filter = g.node_filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
         let exclude = g.node_exclude_filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
         // A region group's name filter only guesses; a confirmed exit region decides.
@@ -1287,6 +1366,13 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         let wanted = |n: &SubscriptionNode| in_region(n).unwrap_or_else(|| filter.as_ref().is_none_or(|re| re.is_match(&n.name)))
             && !exclude.as_ref().is_some_and(|re| re.is_match(&n.name))
             && !g.node_exclude_type.iter().any(|kind| node_is_type(n, kind));
+        if takes_all {
+            let picked: Vec<String> = all_nodes.nodes.iter().filter(|(n, _)| wanted(n))
+                .filter(|(n, _)| !dialer_paths.get(&n.id).is_some_and(|path| path.contains(&g.name)))
+                .map(|(n, option)| chained.get(&n.id).filter(|relay| **relay != g.name).cloned().unwrap_or_else(|| option.clone()))
+                .filter(|option| option != &g.name).collect();
+            g.options.extend(picked);
+        }
         for source in &g.sources {
             if !source_names.contains(source) { bail!("group {:?} refers to unknown subscription {source:?}", g.name); }
             let picked: Vec<_> = cfg.subscription_nodes.iter().filter(|n| &n.source == source && wanted(n))
@@ -1315,6 +1401,57 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     }
     prune_empty_template_groups(cfg);
     Ok(())
+}
+
+/// Every node "all nodes" can offer in this profile, in order (subscription nodes by
+/// source, then manual nodes, then library chains), each described for filters and
+/// regions, and narrowed to the profile's `[Node Scope]` when it has one. A chain is
+/// described by its last hop, which is where its traffic leaves.
+struct AllNodes {
+    nodes: Vec<(SubscriptionNode, String)>,
+    /// Single scoped nodes no subscription, manual node or chain has any more.
+    missing: usize,
+}
+
+impl AllNodes {
+    fn new(cfg: &Config, manual: &[(String, ProxyDef)]) -> Result<Self> {
+        let scope = cfg.node_scope.as_ref();
+        let in_scope_sub = |n: &SubscriptionNode| scope.is_none_or(|s| s.takes_subscription(&n.source) || s.takes_node(&node_identity(n)));
+        let mut nodes: Vec<(SubscriptionNode, String)> = Vec::new();
+        let plain: Vec<&str> = cfg.providers.iter().filter(|p| !p.template && !p.import_groups).map(|p| p.name.as_str()).collect();
+        for source in &plain {
+            nodes.extend(cfg.subscription_nodes.iter().filter(|n| &n.source == source && in_scope_sub(n)).map(|n| (n.clone(), n.id.clone())));
+        }
+        let mut by_name: HashMap<&str, SubscriptionNode> = HashMap::new();
+        for (name, def) in manual {
+            let node = describe(name, name, "", def)?;
+            by_name.insert(name.as_str(), node.clone());
+            if scope.is_none_or(|s| s.takes_node(name)) { nodes.push((node, name.clone())); }
+        }
+        let subscription: HashMap<&str, &SubscriptionNode> = cfg.subscription_nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        for chain in &cfg.library_chains {
+            if scope.is_some_and(|s| !s.takes_node(chain)) { continue; }
+            // Follow the last hop through nested chains to the node traffic leaves from.
+            let mut hop = chain.clone();
+            let mut exit = None;
+            for _ in 0..16 {
+                if let Some(n) = subscription.get(hop.as_str()) { exit = Some((*n).clone()); break; }
+                if let Some(n) = by_name.get(hop.as_str()) { exit = Some(n.clone()); break; }
+                match cfg.groups.iter().find(|g| g.name == hop && g.kind == GroupKind::Relay).and_then(|g| g.options.last()) {
+                    Some(last) => hop = last.clone(),
+                    None => break,
+                }
+            }
+            // Filters and regions read the exit's own name and server; the option is the chain.
+            if let Some(mut exit) = exit {
+                exit.id = chain.clone();
+                nodes.push((exit, chain.clone()));
+            }
+        }
+        let missing = scope.map_or(0, |s| s.nodes.iter().filter(|key| !nodes.iter().any(|(n, option)| option == *key || node_identity(n).eq_ignore_ascii_case(key))).count());
+        if missing > 0 { warn!("{missing} node(s) in [Node Scope] are no longer available"); }
+        Ok(AllNodes { nodes, missing })
+    }
 }
 
 /// A template names every region it knows; a profile shows only the regions its
@@ -1350,8 +1487,8 @@ fn prune_empty_template_groups(cfg: &mut Config) {
 /// providers are the profile's own node subscriptions, under their names.
 fn source_groups_context(cfg: &Config, provider: &crate::config::SubscriptionDef, yaml: Option<&serde_yaml::Value>) -> GroupSources {
     if provider.template {
-        let providers = cfg.providers.iter().filter(|p| !p.template && !p.import_groups).map(|p| (p.name.clone(), p.name.clone())).collect();
-        return GroupSources { inline: None, providers };
+        // A template's "all providers" is every node in the profile's scope.
+        return GroupSources { inline: None, providers: vec![(ALL_NODES.to_string(), ALL_NODES.to_string())] };
     }
     let providers = yaml.map(|yaml| crate::profile_import::provider_subscriptions(yaml, &provider.path, &provider.name, &mut Vec::new()))
         .unwrap_or_default().into_iter()
@@ -1448,6 +1585,82 @@ pub(crate) fn summarize(skipped: &[SkippedNode]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn library_dir(library: &str) -> crate::util::TestPath {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-nodelib-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        std::fs::write(dir.join("a.yaml"), "proxies:\n  - {name: 香港 01, type: trojan, server: a1.example, port: 443, password: x}\n  - {name: 日本 01, type: trojan, server: a2.example, port: 443, password: x}\n").unwrap();
+        std::fs::write(dir.join("b.yaml"), "proxies:\n  - {name: 美国 01, type: trojan, server: b1.example, port: 443, password: x}\n").unwrap();
+        std::fs::write(dir.join(NODE_LIBRARY_FILE), library).unwrap();
+        dir
+    }
+
+    const LIBRARY: &str = "[Subscription]\nA = policy-path=a.yaml\nB = policy-path=b.yaml\n[Proxy]\n我的新加坡 = trojan, sg.example, 443, password=x\n[Proxy Group]\n经新加坡到美国 = relay, 我的新加坡, @B/美国%2001\n";
+
+    async fn load(dir: &Path, profile: &str) -> Result<Config> {
+        let mut cfg = Config::parse(profile)?;
+        merge_node_library(&mut cfg, dir)?;
+        expand(&mut cfg, dir, true).await?;
+        Ok(cfg)
+    }
+
+    fn options<'a>(cfg: &'a Config, group: &str) -> Vec<&'a str> {
+        cfg.groups.iter().find(|g| g.name == group).unwrap().options.iter().map(String::as_str).collect()
+    }
+
+    #[tokio::test]
+    async fn the_node_library_is_every_profiles_nodes_and_all_nodes_means_all_of_them() {
+        let dir = library_dir(LIBRARY);
+        let cfg = load(&dir, "[Proxy Group]\n默认出口 = select, use=*\n只要 A = select, use=A\n[Rule]\nFINAL,默认出口\n").await.unwrap();
+        assert_eq!(options(&cfg, "默认出口"), ["@A/香港%2001", "@A/日本%2001", "@B/美国%2001", "我的新加坡", "经新加坡到美国"]);
+        assert_eq!(options(&cfg, "只要 A"), ["@A/香港%2001", "@A/日本%2001"]);
+        assert_eq!(cfg.library_chains, ["经新加坡到美国"]);
+        // A profile's own relay group is a policy, not a node; it is not offered as one.
+        let cfg = load(&dir, "[Proxy Group]\n本地链 = relay, 我的新加坡, @A/日本%2001\n默认出口 = select, use=*\n[Rule]\nFINAL,默认出口\n").await.unwrap();
+        assert!(!options(&cfg, "默认出口").contains(&"本地链"));
+        // Filters and protocol exclusions apply to manual nodes and chains too.
+        let cfg = load(&dir, "[Proxy Group]\n美国 = select, use=*, node-filter=\"美国\"\n[Rule]\nFINAL,美国\n").await.unwrap();
+        assert_eq!(options(&cfg, "美国"), ["@B/美国%2001", "经新加坡到美国"], "a chain is placed by its last hop, its name aside");
+    }
+
+    #[tokio::test]
+    async fn library_names_never_shadow_a_profiles_own() {
+        let dir = library_dir(LIBRARY);
+        for (profile, kind) in [("[Proxy Group]\nA = select, DIRECT\n", "策略组"), ("[Proxy]\n我的新加坡 = trojan, x.example, 443, password=y\n", "节点"),
+                                ("[Subscription]\n经新加坡到美国 = policy-path=b.yaml\n", "订阅")] {
+            let error = load(&dir, profile).await.unwrap_err().to_string();
+            assert!(error.contains("同名") && error.contains(kind), "{error}");
+        }
+        for bad in ["[Rule]\nFINAL,DIRECT\n", "[Proxy Group]\nP = select, DIRECT\n", "[Proxy Group]\nC = relay, 自动选择, @A/香港%2001\n",
+                    "[Subscription]\nT = policy-path=sluice:template/smart-cn, template=true, import-groups=true, import-rules=true\n", "[General]\nhttp-listen = 127.0.0.1:1\n"] {
+            assert!(node_library(bad).is_err(), "{bad}");
+        }
+        let mut cfg = Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
+        merge_node_library(&mut cfg, &dir.join("no-such-dir")).unwrap();
+        assert!(cfg.providers.is_empty(), "no library is an empty library");
+    }
+
+    #[tokio::test]
+    async fn a_node_scope_narrows_all_nodes_by_subscription_server_and_name() {
+        let dir = library_dir(LIBRARY);
+        let profile = "[Node Scope]\nsubscription = B\nnode = trojan|A2.example|443\nnode = 经新加坡到美国\nnode = trojan|gone.example|443\n[Proxy Group]\n默认出口 = select, use=*\n[Rule]\nFINAL,默认出口\n";
+        let cfg = load(&dir, profile).await.unwrap();
+        assert_eq!(options(&cfg, "默认出口"), ["@A/日本%2001", "@B/美国%2001", "经新加坡到美国"], "the identity matches whatever the node is called");
+        assert_eq!(cfg.node_scope_missing, 1);
+        assert!(Config::parse("[Node Scope]\nsomething = A\n").is_err());
+    }
+
+    #[tokio::test]
+    async fn smart_templates_take_manual_nodes_and_chains_into_their_region_groups() {
+        let dir = library_dir(&LIBRARY.replace("我的新加坡 = trojan", "新加坡 自建 = trojan").replace("relay, 我的新加坡", "relay, 新加坡 自建"));
+        let text = crate::profile_import::smart_profile("[General]\napi-listen = 127.0.0.1:0\n", "smart-cn", &[("A".into(), "a.yaml".into())]).unwrap()
+            .replace("A = policy-path=\"a.yaml\"\n", "");
+        let cfg = load(&dir, &text).await.unwrap();
+        let group = |name: &str| options(&cfg, &group_reference(crate::profile_import::SMART_TEMPLATE_NAME, name)).into_iter().map(str::to_string).collect::<Vec<_>>();
+        assert_eq!(group("新加坡"), ["新加坡 自建"], "a manual node joins its region by name");
+        assert_eq!(group("美国"), ["@B/美国%2001", "经新加坡到美国"], "a chain joins the region it leaves from");
+        assert!(group("全部节点").contains(&"@A/香港%2001".to_string()));
+    }
 
     #[tokio::test]
     async fn library_references_take_the_source_from_the_shared_file_and_filters_from_the_profile() {
