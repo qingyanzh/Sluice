@@ -269,7 +269,8 @@ impl Session {
         let (mut wire_rd, mut wire_wr) = tokio::io::split(wire);
         let (key, id) = (self.key, self.id);
         let mut sender = self;
-        tokio::spawn(async move {
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(async move {
             let upload = async move {
                 let mut buf = vec![0u8; MAX_DATA_PAYLOAD];
                 loop {
@@ -287,7 +288,7 @@ impl Session {
             };
             tokio::join!(upload, download);
         });
-        Box::new(app)
+        crate::util::keep_stream(Box::new(app), tasks)
     }
 }
 
@@ -374,6 +375,21 @@ async fn skip<R: AsyncRead + Unpin>(rd: &mut R, mut len: usize) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn dropping_a_stream_cancels_workers_waiting_for_the_server_reply() {
+        let (wire, _peer) = tokio::io::duplex(65536);
+        let (closed, released) = tokio::sync::oneshot::channel::<()>();
+        let wire = crate::util::keep_stream(Box::new(wire), closed);
+        let mut request = vec![5, 1, 0];
+        Target::new("example.test", 443).write_socks_addr(&mut request).unwrap();
+        let session = Session::open(wire, [1; 32], "alice", request).await.unwrap();
+        let stream = session.into_stream();
+        tokio::task::yield_now().await;
+        drop(stream);
+        tokio::time::timeout(std::time::Duration::from_secs(1), released).await
+            .expect("dropping a mieru stream must release a silent peer").unwrap_err();
+    }
 
     /// A mieru server for tests, written from the protocol document.
     async fn serve(mut wire: tokio::io::DuplexStream, key: [u8; 32], username: &str) -> Vec<u8> {
