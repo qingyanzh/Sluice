@@ -468,7 +468,7 @@ macOS 从系统主网络服务读取当前网络；主服务是 VPN 或其他代
 
 ### 协议与链式能力
 
-SSR、VMess 和 mieru 连接关闭时会取消两端加解密任务，并释放未回包的服务端连接。Hysteria2 的 TCP 握手完整读取服务端消息，只保留开头 4 KiB 用于错误提示；缺少消息或填充字节时拒绝握手，UDP 会话随 QUIC 连接或应用接收端关闭而清理。 HTTP/2、HTTP/3 CONNECT 和 sing-mux 流关闭时清理后台转发与会话登记；HTTP/2 握手取消时也释放底层驱动；远端错误消息最多接受 4 KiB，超长消息立即报错。
+SSR、VMess、mieru 和 Snell 连接关闭时会取消两端加解密任务，并释放未回包的服务端连接。Hysteria2 的 TCP 握手完整读取服务端消息，只保留开头 4 KiB 用于错误提示；缺少消息或填充字节时拒绝握手，UDP 会话随 QUIC 连接或应用接收端关闭而清理。 HTTP/2、HTTP/3 CONNECT 和 sing-mux 流关闭时清理后台转发与会话登记；HTTP/2 握手取消时也释放底层驱动；远端错误消息最多接受 4 KiB，超长消息立即报错。
 
 VMess 的 `encrypt-method` 支持 `auto`、`aes-128-gcm`、`chacha20-poly1305`、`none` 和 `zero`；`none` 保留分块框架，`zero` 使用原始正文流，两者均保留 VMess 请求/响应头验证。VLESS 与 VMess 的 UDP 使用 XUDP，数据报可以跨流式分块。所有原生和 YAML 节点均保留显式 `udp=false`，并在 UDP 链路中执行；该开关不影响 TCP。WireGuard/MASQUE 支持 IPv4 分片；IPv6 UDP 在 IP 栈外完成源分片及有界重组，保留数据报边界。重组最多同时保留 32 个数据报，30 秒失效，丢弃重叠分片。WireGuard 与 MASQUE 的链式会话仅按内核已解析的相同前缀复用，不能复用其他出口的连接。切换 WireGuard 前缀时停止旧隧道，避免同一密钥的两条会话反复改变服务端端点。
 

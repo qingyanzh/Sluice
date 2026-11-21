@@ -153,7 +153,8 @@ impl Snell {
         let pool = self.pool.clone();
         let (app, inner) = tokio::io::duplex(65536);
         let (mut input, mut output) = tokio::io::split(inner);
-        tokio::spawn(async move {
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(async move {
             let upload = async {
                 let mut bytes = [0; 0x3fff];
                 loop {
@@ -191,7 +192,7 @@ impl Snell {
                 if pool.len() < 10 { pool.push(IdleSession { read, write, since: Instant::now(), uses }); }
             }
         });
-        Ok(Box::new(app))
+        Ok(crate::util::keep_stream(Box::new(app), tasks))
     }
     pub async fn open_udp(&self) -> Result<UdpPipe> {
         if self.config.version == 5 && !crate::transport::supplied() {
@@ -553,6 +554,23 @@ impl<T: AsyncRead + Unpin> Framing<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn dropped_tcp_streams_release_silent_servers_in_all_versions() {
+        for version in 1..=5 {
+            let config = Config::parse("must-not-dial.invalid".into(), 443, &mut HashMap::from([
+                ("psk".into(), "secret".into()), ("version".into(), version.to_string()),
+            ])).unwrap();
+            let node = Snell::new(config).unwrap();
+            let (raw, _peer) = tokio::io::duplex(65536);
+            let (closed, released) = tokio::sync::oneshot::channel::<()>();
+            let raw = crate::util::keep_stream(Box::new(raw), closed);
+            let stream = crate::transport::through(raw, node.connect(&Target::new("example.test", 443))).await.unwrap();
+            drop(stream);
+            tokio::time::timeout(Duration::from_secs(1), released).await
+                .expect("dropping a Snell stream releases both halves of a silent server").unwrap_err();
+        }
+    }
     #[tokio::test]
     async fn versions_authenticate_frames_preserve_packets_and_detect_tampering() {
         for version in 1..=5 {
@@ -590,12 +608,12 @@ mod tests {
 
     #[tokio::test]
     async fn reusable_tcp_waits_for_lazy_reply_and_never_leaks_previous_session_bytes() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let config = config(listener.local_addr().unwrap().port(), true);
+        let config = config(443, true);
+        let (listener, mut incoming) = tokio::sync::mpsc::unbounded_channel();
         let peer_config = config.clone();
         let peer = tokio::spawn(async move {
-            let (wire, _) = listener.accept().await.unwrap();
-            let (read, write) = tokio::io::split(Box::new(wire) as BoxStream);
+            let wire: BoxStream = incoming.recv().await.unwrap();
+            let (read, write) = tokio::io::split(wire);
             let mut read = Framing::new(read, &peer_config);
             let mut write = Framing::new(write, &peer_config);
             for host in ["one.example", "two.example"] {
@@ -608,8 +626,10 @@ mod tests {
                 assert!(read.read_frame().await.unwrap().is_empty());
                 write.write_frame(&[]).await.unwrap();
             }
+            assert!(incoming.try_recv().is_err(), "both requests reused one connection");
         });
-        let node = Snell::new(config).unwrap();
+        let mut node = Snell::new(config).unwrap();
+        node.transport = node.transport.with_test_wire(listener);
         for (index, host) in ["one.example", "two.example"].iter().enumerate() {
             let mut stream = tokio::time::timeout(Duration::from_secs(1), node.connect(&Target::new(host, 443))).await.unwrap().unwrap();
             stream.write_all(b"ping").await.unwrap();
