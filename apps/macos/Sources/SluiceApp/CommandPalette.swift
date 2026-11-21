@@ -12,6 +12,7 @@ struct PaletteCommand: Identifiable, Equatable {
         case updateSubscriptions
         case profile(String)
         case events
+        case runScript(String)
         case checkGuard
         case desktopCard(DesktopCardKind, Bool)
         case newProfile
@@ -54,6 +55,8 @@ enum CommandPaletteModel {
         var profiles: [String] = []
         var activeProfile = ""
         var hasSubscriptions = false
+        var scripts: [ScriptStatus] = []
+        var scripting = true
         var hasGuards = false
         var guardCardShown = false
         var accountCardShown = false
@@ -77,6 +80,11 @@ enum CommandPaletteModel {
         if s.running, s.hasSubscriptions, !s.busy {
             out.append(PaletteCommand(id: "subscriptions", section: .action, title: "更新全部订阅", subtitle: "立即下载订阅并应用",
                                       icon: "arrow.down.circle", keywords: "update subscription 订阅 更新", action: .updateSubscriptions))
+        }
+        if s.running, s.scripting, !s.busy {
+            for script in s.scripts where script.canRun {
+                out.append(PaletteCommand(id: "script.run." + script.name, section: .action, title: String(format: L("运行脚本「%@」"), script.name), icon: "play.circle", keywords: "cron script run 定时 脚本 运行", action: .runScript(script.name)))
+            }
         }
         if s.running, s.hasGuards {
             out.append(PaletteCommand(id: "guard.check", section: .action, title: "立即检测出口", subtitle: "重新核实受守护服务的节点出口",
@@ -168,7 +176,7 @@ struct CommandPalette: View {
             systemProxyOn: core.displayedSystemProxyOn, mode: core.mode, groups: core.strategyGroups,
             profiles: core.profileNames,
             activeProfile: URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent,
-            hasSubscriptions: !core.subscriptions.isEmpty, hasGuards: !core.guardSettings.entries.isEmpty,
+            hasSubscriptions: !core.subscriptions.isEmpty, scripts: core.scriptStatus, scripting: core.scriptingEnabled, hasGuards: !core.guardSettings.entries.isEmpty,
             guardCardShown: DesktopCards.isEnabled(.guardStatus), accountCardShown: DesktopCards.isEnabled(.accounts))
     }
 
@@ -310,6 +318,7 @@ struct CommandPalette: View {
         case .select(let group, let option): core.select(group: group, option: option)
         case .systemProxy(let on): core.setSystemProxy(on)
         case .reload: core.reload()
+        case .runScript(let name): Task { if let error = await core.runScript(name) { core.lastActionError = error } }
         case .events: core.requestedEvents = true
         case .checkGuard: Task { await core.checkGuardNow() }
         case .desktopCard(let kind, let on): DesktopCards.setEnabled(kind, on)

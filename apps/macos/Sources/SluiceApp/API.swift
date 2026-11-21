@@ -22,6 +22,8 @@ struct SubscriptionCatalog: Decodable {
     var node_scope_missing: Int? = nil
     /// What loading each `[Module]` line did.
     var modules: [ModuleStatus]? = nil
+    var scripts: [ScriptStatus]? = nil
+    var scripting: Bool? = nil
 }
 
 extension SubscriptionNode {

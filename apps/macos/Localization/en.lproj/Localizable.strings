@@ -2945,3 +2945,45 @@
 "选择左边的一个名称" = "Select a name on the left";
 "在规则中查看" = "Show in Rules";
 "规则、策略组和节点之间的引用关系" = "How rules, policy groups and nodes refer to each other";
+
+"脚本" = "Scripts";
+
+"响应" = "Response";
+
+"定时" = "Scheduled";
+
+"没有脚本" = "No scripts";
+
+"在配置文件的 [Script] 中添加脚本，或启用含脚本的模块" = "Add scripts in the profile’s [Script] section or enable a module containing scripts";
+
+"启用脚本" = "Enable script";
+
+"上次运行" = "Last run";
+
+"尚未运行" = "Never run";
+
+"来自模块；开关在本次内核运行期间保留" = "From a module; this switch is kept until the core exits";
+
+"脚本的来源、触发条件与执行结果" = "Script sources, triggers and execution results";
+
+"搜索脚本" = "Search scripts";
+
+"脚本随当前配置运行。请求和响应脚本只执行首个匹配项；出错时保留原请求，规则与 DNS 回退。" = "Scripts run with the current profile. HTTP hooks run the first match; errors preserve requests and let routing and DNS fall back.";
+
+"脚本设置没有保存" = "Script settings were not saved";
+
+"模块脚本的开关在代理运行时可用" = "Module script switches are available while the proxy is running";
+
+"脚本在代理运行时执行" = "Scripts run while the proxy is running";
+
+"脚本内容已更新" = "Script source updated";
+
+"运行脚本「%@」" = "Run script “%@”";
+
+"打开链接" = "Open link";
+
+"已完成" = "Done";
+
+"已跳过" = "Skipped";
+
+"执行出错" = "Execution failed";

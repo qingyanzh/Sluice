@@ -2196,6 +2196,7 @@ impl Router {
     /// Carries group selections and health-check results over from the router being
     /// replaced, wherever the same group and option still exist.
     pub fn inherit_state(&self, old: &Router) {
+        self.scripts.inherit_overrides(&old.scripts);
         self.set_mode(old.mode());
         // Compare the full canonical proxy definition in memory. It includes server,
         // credentials and transport options; never log these identity strings.

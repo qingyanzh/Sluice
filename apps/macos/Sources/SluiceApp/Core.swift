@@ -469,6 +469,8 @@ final class Core: ObservableObject {
     /// Nodes a smart profile's scope names that its sources no longer have.
     @Published private(set) var scopeMissing = 0
     /// What loading each `[Module]` line did, from the running core or the catalog.
+    @Published var scriptStatus: [ScriptStatus] = []
+    @Published var scriptingEnabled = true
     @Published var moduleStatus: [ModuleStatus] = []
     @Published private(set) var catalogGroups: [PolicyGroup] = []
     @Published private(set) var catalogError: String?
@@ -1519,6 +1521,7 @@ final class Core: ObservableObject {
                     // Reconcile events missed during a disconnect before consuming new frames.
                     await self.refreshConnections(api)
                     await self.refreshActiveConnections(api)
+                    await self.refreshScriptNotifications(api)
                 } receive: { frame in
                     guard self.monitoringID == generation,
                           MonitoringPolicy.shouldFollowEvents(state: self.state, windowVisible: self.windowVisible) else { throw CancellationError() }
@@ -1542,6 +1545,12 @@ final class Core: ObservableObject {
         let data = Data(frame.data.utf8)
         let decoder = JSONDecoder()
         switch frame.event {
+        case "notification":
+            if let note = try ScriptNotification.decode(frame) { receiveScriptNotification(note) }
+        case "script_updated":
+            let value = try decoder.decode([String: String].self, from: data)
+            events.post(.info, title: L("脚本内容已更新"), detail: value["name"], key: "script.updated.\(value["name"] ?? "")")
+            Task { await refreshScripts() }
         case "traffic":
             guard rateSource.source == .events else { return }
             let event = try decoder.decode(TrafficEvent.self, from: data)
@@ -1675,6 +1684,10 @@ final class Core: ObservableObject {
                 if !changingMode, let m = try? await api.mode(), !changingMode, mode != m { mode = m }
             }
             guard !Task.isCancelled else { return }
+            if let api, state == .running, tick % 10 == 0 {
+                await refreshScriptNotifications(api)
+                if let catalog = try? await api.scripts() { scriptStatus = catalog.scripts; scriptingEnabled = catalog.enabled }
+            }
             if let api, state == .running, maintenanceDue {
                 if MonitoringPolicy.shouldFollowEvents(state: state, windowVisible: windowVisible), eventTask == nil {
                     eventTask = Task { await self.followEvents(api) }
@@ -3222,6 +3235,7 @@ final class Core: ObservableObject {
             catalogNodes = catalog.nodes; catalogGroups = catalog.groups
             scopeMissing = catalog.node_scope_missing ?? 0
             if state != .running || moduleStatus.isEmpty { moduleStatus = catalog.modules ?? [] }
+            if state != .running { scriptStatus = catalog.scripts ?? ScriptProfile.entries(in: readConfig()); scriptingEnabled = catalog.scripting ?? ScriptProfile.enabled(in: readConfig()) }
             catalogLoadedAt = Date()
             if let fresh = catalog.subscriptions, state != .running { receiveSubscriptions(fresh) }
             for (reference, result) in Array(nodeTests) { recordMeasurement(result, for: reference, at: automaticMeasuredAt[reference] ?? .distantPast) }

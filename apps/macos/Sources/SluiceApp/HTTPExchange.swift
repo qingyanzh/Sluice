@@ -17,6 +17,7 @@ struct HTTPExchange: Decodable, Equatable {
     let durationMs: Int?
     let error: String?
     /// The start of each body, when the core kept one (cores before body previews send none).
+    var scripts: [ScriptRunStatus] = []
     var requestBody: Body?
     var responseBody: Body?
 
@@ -73,7 +74,7 @@ struct HTTPExchange: Decodable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case method, url, status, error
+        case method, url, status, error, scripts
         case requestHeaders = "request_headers", responseHeaders = "response_headers", durationMs = "duration_ms"
         case requestBody = "request_body", responseBody = "response_body"
     }
@@ -94,6 +95,7 @@ struct HTTPExchange: Decodable, Equatable {
                   requestHeaders: try pairs(.requestHeaders), status: try fields.decodeIfPresent(Int.self, forKey: .status),
                   responseHeaders: try pairs(.responseHeaders), durationMs: try fields.decodeIfPresent(Int.self, forKey: .durationMs),
                   error: try fields.decodeIfPresent(String.self, forKey: .error))
+        scripts = try fields.decodeIfPresent([ScriptRunStatus].self, forKey: .scripts) ?? []
         requestBody = try fields.decodeIfPresent(Body.self, forKey: .requestBody)
         responseBody = try fields.decodeIfPresent(Body.self, forKey: .responseBody)
     }
@@ -240,6 +242,13 @@ struct HTTPExchangeSection: View {
                     }
                     .glassButton()
                     if let replayResult { Text(replayResult).font(DS.caption).foregroundStyle(DS.ink2).textSelection(.enabled) }
+                    ForEach(Array(exchange.scripts.enumerated()), id: \.offset) { _, run in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(run.name) · \(run.type) · \(run.ms) ms · \(run.outcomeLabel)").font(DS.codeSmall).foregroundStyle(DS.ink2)
+                            if let error = run.error { Text(error).font(DS.small).foregroundStyle(DS.fail) }
+                            ForEach(Array(run.notes.enumerated()), id: \.offset) { _, note in Text(note).font(DS.codeSmall).foregroundStyle(DS.ink3) }
+                        }.textSelection(.enabled)
+                    }
                     headers("请求头", exchange.requestHeaders, open: $showRequest)
                     headers("响应头", exchange.responseHeaders, open: $showResponse)
                     if let body = exchange.requestBody, !body.isEmpty { bodyView("请求正文", body, open: $showRequestBody) }

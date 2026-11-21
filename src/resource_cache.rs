@@ -147,6 +147,8 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8], uid: u32, modified: Option
     result
 }
 
+pub(crate) fn owner_uid() -> u32 { OWNER.try_with(|owner| owner.uid).unwrap_or_else(|_| unsafe { libc::geteuid() }) }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,5 +258,3 @@ mod tests {
         assert!(!root.join("unsafe").exists());
     }
 }
-
-pub(crate) fn owner_uid() -> u32 { OWNER.try_with(|owner| owner.uid).unwrap_or_else(|_| unsafe { libc::geteuid() }) }

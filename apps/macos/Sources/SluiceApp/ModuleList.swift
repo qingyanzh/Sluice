@@ -64,7 +64,7 @@ struct ModuleEntry: Identifiable, Equatable {
         return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
 
-    private static func split(_ text: String) -> [String] {
+    static func split(_ text: String) -> [String] {
         var out: [String] = []
         var current = ""
         var quoted = false
@@ -184,7 +184,7 @@ extension Core {
 
 /// The rules page's tabs: the profile's rules, and the modules that add to them.
 enum RulesPage: String {
-    case rules, modules, ruleSets
+    case rules, modules, ruleSets, scripts
     static let key = "rules.page"
 }
 
@@ -193,8 +193,9 @@ struct RulesPageSwitch: View {
     var body: some View {
         GlassSegmented(options: [(RulesPage.rules.rawValue, L("规则"), "line.3.horizontal.decrease.circle"),
                                  (RulesPage.ruleSets.rawValue, L("规则集"), "list.bullet.rectangle"),
-                                 (RulesPage.modules.rawValue, L("模块"), "puzzlepiece.extension")],
-                       selection: $page).frame(width: 260)
+                                 (RulesPage.modules.rawValue, L("模块"), "puzzlepiece.extension"),
+                                 (RulesPage.scripts.rawValue, L("脚本"), "curlybraces")],
+                       selection: $page).frame(width: 340)
     }
 }
 
@@ -202,6 +203,7 @@ struct RulesPageView: View {
     @AppStorage(RulesPage.key) private var page = RulesPage.rules.rawValue
     var body: some View {
         switch RulesPage(rawValue: page) ?? .rules {
+        case .scripts: ScriptsView()
         case .modules: ModulesView()
         case .ruleSets: RuleSetsView()
         case .rules: RuleView()

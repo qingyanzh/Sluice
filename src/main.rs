@@ -279,7 +279,7 @@ async fn run() -> Result<()> {
                 let origin = cfg.rule_origins.get(i).cloned().flatten().map(|(source, id)| serde_json::json!({"source": source, "id": id}));
                 serde_json::json!({"rule": r.matcher.to_string(), "policy": r.policy, "origin": origin})
             }).collect();
-            outln!("{}", serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"rules":rules,"warnings":warnings,"subscriptions":cfg.subscriptions,"node_scope_missing":cfg.node_scope_missing,"modules":cfg.module_status}));
+            outln!("{}", serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"rules":rules,"warnings":warnings,"subscriptions":cfg.subscriptions,"node_scope_missing":cfg.node_scope_missing,"modules":cfg.module_status,"scripts":cfg.scripts,"scripting":cfg.general.scripting.unwrap_or(true)}));
         }
         ["ip-info", "--direct"] => {
             ip_info::prepare_direct_lookup();
