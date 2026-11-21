@@ -21,7 +21,7 @@ pub struct ScriptConfig {
     pub debug: bool,
     pub update_interval: u64,
     #[serde(skip)]
-    pub source: Option<String>,
+    pub source: Option<std::sync::Arc<str>>,
     pub hash: Option<String>,
     pub error: Option<String>,
     #[serde(skip)]

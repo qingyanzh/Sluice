@@ -699,6 +699,7 @@ async fn doq_exchange(host: &str, port: u16, msg: &[u8]) -> Result<Vec<u8>> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostValue {
+    Script(String),
     /// Answered locally with these addresses.
     Static(Vec<IpAddr>),
     /// Asked of these servers instead of the default ones.
@@ -746,7 +747,9 @@ impl Hosts {
         for (name, value) in entries {
             let name = name.trim().trim_end_matches('.').to_ascii_lowercase();
             let value = value.trim();
-            let v = if let Some(servers) = value.strip_prefix("server:") {
+            let v = if let Some(script) = value.strip_prefix("script:") {
+                anyhow::ensure!(!script.is_empty(), "DNS script name is empty"); HostValue::Script(script.into())
+            } else if let Some(servers) = value.strip_prefix("server:") {
                 HostValue::Server(servers.split(',').map(Server::parse).collect::<Result<_>>()?)
             } else {
                 let ips = value
@@ -1046,7 +1049,10 @@ fn domain_rule_matches(rule: &crate::rule::Matcher, name: &str) -> Option<bool> 
     }
 }
 
+fn script_allowed(proxy_endpoint: bool) -> bool { !bootstrapping() && !proxy_endpoint && !crate::script::internal() }
+
 pub struct Resolver {
+    scripts: RwLock<std::sync::Weak<crate::script::ScriptHost>>,
     ipv6: bool,
     dns_ipv6: bool,
     always_real_ip: Vec<String>,
@@ -1128,6 +1134,7 @@ impl Resolver {
             }
         }
         Ok(Resolver {
+            scripts: RwLock::new(std::sync::Weak::new()),
             ipv6: g.ipv6.unwrap_or(true),
             dns_ipv6: g.dns_ipv6.or(g.ipv6).unwrap_or(true),
             always_real_ip: g.always_real_ip.iter().map(|s| s.trim_end_matches('.').to_ascii_lowercase()).collect(),
@@ -1181,6 +1188,7 @@ impl Resolver {
 
     fn empty() -> Self {
         Resolver {
+            scripts: RwLock::new(std::sync::Weak::new()),
             ipv6: true,
             dns_ipv6: true,
             always_real_ip: Vec::new(),
@@ -1237,6 +1245,10 @@ impl Resolver {
 
     /// Answers a raw DNS query: `[Host]` static entries, then the cache, then all
     /// upstreams at once (the first good answer wins).
+    pub(crate) fn script_servers(&self) -> Vec<String> { self.plain.iter().chain(&self.encrypted).map(|s| s.server.to_string()).collect() }
+
+    pub(crate) fn set_scripts(&self, host: &Arc<crate::script::ScriptHost>) { *self.scripts.write().unwrap() = Arc::downgrade(host); }
+
     pub async fn query(&self, query: &[u8]) -> Result<Vec<u8>> {
         let q = parse_question(query).ok_or_else(|| anyhow!("malformed DNS query"))?;
         if q.qtype == TYPE_AAAA && !self.dns_ipv6 { return Ok(build_response(query, &q, &[], NEGATIVE_TTL)); }
@@ -1252,9 +1264,28 @@ impl Resolver {
         if let Some(resp) = cached {
             return Ok(resp);
         }
+        let mut script_servers = None;
+        if script_allowed(proxy_endpoint) {
+            if let Some(HostValue::Script(name)) = self.hosts.lookup(&q.name) {
+                let host = self.scripts.read().unwrap().upgrade();
+                if let Some(host) = host {
+                    let output = host.run_named(name,"dns",serde_json::json!({"$domain":q.name})).await;
+                    match crate::script::dns::answer(&output.value) {
+                        Ok(crate::script::dns::Answer::Addresses(ips,ttl)) => {
+                            let response = build_response(query,&q,&ips,ttl.unwrap_or(0));
+                            if ttl.is_some_and(|ttl| ttl>0) { with_cache(|cache| cache.put(&q.name,q.qtype,&response,Instant::now())); }
+                            return Ok(response);
+                        }
+                        Ok(crate::script::dns::Answer::Servers(servers)) => script_servers=Some(servers.into_iter().map(Upstream::new).collect()),
+                        Ok(crate::script::dns::Answer::Fallback) => {},
+                        Err(e) => log::warn!("DNS script {name}: {e}"),
+                    }
+                }
+            }
+        }
         let selected = (!bootstrapping() && !matches!(self.hosts.lookup(&q.name), Some(HostValue::Server(_))))
             .then(|| self.rules.iter().find(|rule| domain_rule_matches(&rule.matcher, &q.name) == Some(true))).flatten();
-        let ups = selected.map(|rule| rule.servers.clone()).unwrap_or_else(|| self.upstreams_for(&q.name));
+        let ups = script_servers.or_else(|| selected.map(|rule| rule.servers.clone())).unwrap_or_else(|| self.upstreams_for(&q.name));
         let outbound = selected.and_then(|rule| rule.outbound.clone());
         let mut wire = query.to_vec();
         wire[..2].copy_from_slice(&[0, 0]);
@@ -1907,5 +1938,28 @@ mod tests {
         }
         let cfg = Config::parse("[Network DNS]\nTYPE:WIRED = not a server!\n").unwrap();
         assert!(Resolver::new(&cfg).is_err());
+    }
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+    #[tokio::test]
+    async fn script_dns_addresses_cache_only_with_ttl_and_internal_queries_bypass() {
+        assert!(script_allowed(false));
+        assert!(!script_allowed(true));
+        assert!(!crate::script::INTERNAL.scope((), async {script_allowed(false)}).await);
+        assert!(!BOOTSTRAP.scope((), async {script_allowed(false)}).await);
+        let mut cfg=Config::parse("[Host]\nscript-cache.example=script:test\nscript-no-cache.example=script:test\n[Script]\ntest=type=dns,script-path=dns.js,timeout=0.1\n[Rule]\nFINAL,DIRECT\n").unwrap();
+        cfg.scripts[0].source=Some("$persistentStore.write(String(Number($persistentStore.read('n')||0)+1),'n');$done($domain==='script-cache.example'?{address:'203.0.113.89',ttl:30}:{address:'203.0.113.89'});".into());
+        let router=Arc::new(crate::router::Router::new(&cfg).unwrap());router.scripts.bind(&router);let dns=router.dns();
+        assert!(dns.scripts.read().unwrap().upgrade().is_some());
+        let output=router.scripts.run_named("test","dns",serde_json::json!({"$domain":"script-cache.example"})).await;
+        assert_eq!(output.value,serde_json::json!({"address":"203.0.113.89","ttl":30}),"{:?}",output.run);
+        assert!(matches!(dns.hosts.lookup("script-cache.example"),Some(HostValue::Script(_))));
+        for name in ["script-cache.example","script-cache.example","script-no-cache.example","script-no-cache.example"] {
+            let (_,query)=build_query(name,TYPE_A).unwrap();let response=dns.query(&query).await.unwrap();assert_eq!(answer_ips(&response),["203.0.113.89".parse::<IpAddr>().unwrap()]);
+        }
+
     }
 }

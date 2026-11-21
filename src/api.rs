@@ -517,6 +517,16 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
             let (updated, failed) = reloader.update_rule_sets().await;
             ("200 OK", serde_json::json!({ "updated": updated, "failed": failed.iter().map(|e| crate::diag::redact(e)).collect::<Vec<_>>() }).to_string())
         }
+        ("GET", "/v1/scripts/notifications") => ("200 OK", crate::script::notifications().to_string()),
+        ("POST", path) if path.starts_with("/v1/scripts/") && path.ends_with("/run") => {
+            let encoded=&path["/v1/scripts/".len()..path.len()-"/run".len()];
+            let name=query_param(&format!("name={encoded}"),"name").unwrap_or_default();
+            match router.scripts.scripts.iter().find(|s| s.name==name && s.kind=="cron") {
+                Some(script) if router.scripts.enabled && script.enabled => {use crate::script::ScriptExecutor; let output=router.scripts.execute(script,serde_json::json!({})).await;("200 OK",serde_json::to_string(&output.run)?)},
+                Some(_) => ("409 Conflict","{\"error\":\"script disabled\"}".into()),
+                None => ("404 Not Found","{\"error\":\"cron script not found\"}".into()),
+            }
+        }
         ("GET", "/v1/scripts") => ("200 OK", router.scripts.status().to_string()),
         ("GET", "/v1/modules") => {
             ("200 OK", serde_json::to_string(&*reloader.modules.read().unwrap())?)

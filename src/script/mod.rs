@@ -1,6 +1,9 @@
 //! Bounded, isolated QuickJS workers shared by HTTP, routing, DNS and scheduled hooks.
 mod config;
 mod store;
+pub(crate) mod dns;
+mod events;
+mod capabilities;
 mod http_client;
 pub(crate) mod http;
 pub use config::ScriptConfig;
@@ -43,6 +46,8 @@ pub struct ScriptHost {
     router: RwLock<Weak<Router>>,
     store: Arc<store::Store>,
     last: Mutex<HashMap<String, ScriptRun>>,
+    runtime: RwLock<Option<tokio::runtime::Handle>>,
+    cron_started: std::sync::atomic::AtomicBool,
 }
 impl ScriptHost {
     pub fn new(cfg: &crate::config::Config) -> Arc<Self> {
@@ -64,16 +69,16 @@ impl ScriptHost {
                         runtime
                     });
                     let output = run(runtime, &mut cache, &job);
-                    let failed = output.run.error.is_some();
+                    let failed = output.run.error.is_some() || runtime.is_job_pending();
                     let _ = job.reply.send(output);
                     if failed { rt = None; }
                 }
             }).expect("script worker thread");
         }
         Arc::new(Self { enabled: cfg.general.scripting.unwrap_or(true), scripts: cfg.scripts.clone(), queue,
-            router: RwLock::new(Weak::new()), store: store::Store::open(cfg.script_store.clone(), cfg.script_store_uid), last: Mutex::new(HashMap::new()) })
+            router: RwLock::new(Weak::new()), store: store::Store::open(cfg.script_store.clone(), cfg.script_store_uid), last: Mutex::new(HashMap::new()), runtime: RwLock::new(None), cron_started: false.into() })
     }
-    pub fn bind(&self, router: &Arc<Router>) { *self.router.write().unwrap() = Arc::downgrade(router); }
+    pub fn bind(&self, router: &Arc<Router>) { *self.router.write().unwrap() = Arc::downgrade(router); *self.runtime.write().unwrap() = tokio::runtime::Handle::try_current().ok(); }
     pub fn first_http(&self, kind: &str, url: &str) -> Option<&ScriptConfig> { self.scripts.iter().find(|s| self.enabled && s.enabled && s.kind == kind && s.regex.as_ref().is_some_and(|r| r.is_match(url))) }
     pub fn has_http(&self) -> bool { self.enabled && self.scripts.iter().any(|s| s.enabled && s.kind.starts_with("http-")) }
     pub fn status(&self) -> Value {
@@ -112,7 +117,7 @@ pub async fn load(cfg: &mut crate::config::Config, base: &std::path::Path, stric
             Ok(result) => {
                 anyhow::ensure!(result.text.len() <= 16*1024*1024, "script source exceeds 16 MB");
                 script.hash = Some(blake3::hash(result.text.as_bytes()).to_hex().to_string());
-                script.source = Some(result.text);
+                script.source = Some(result.text.into());
                 if !script.path.starts_with("http://") && !script.path.starts_with("https://") {
                     script.path = base.join(&script.path).to_string_lossy().into_owned();
                 }
@@ -160,6 +165,7 @@ fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &Job) -> Output 
             globals["$environment"] = json!({"system": if cfg!(target_os="macos") {"macOS"} else {"Linux"}, "sluice-version":env!("CARGO_PKG_VERSION"), "language":"zh-Hans"});
             ctx.eval::<(), _>(format!("Object.assign(globalThis, {});", globals))?;
             ctx.eval::<(), _>(include_str!("bootstrap.js"))?;
+            capabilities::install(&ctx, job)?;
             let source = job.script.source.as_deref().ok_or_else(|| anyhow!("{}", job.script.error.as_deref().unwrap_or("script source not loaded")))?;
             let key = format!("{}:{}", job.script.path, blake3::hash(source.as_bytes()));
             let module = if let Some(bytes) = cache.get(&key) {
@@ -167,8 +173,9 @@ fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &Job) -> Output 
                 unsafe { Module::load(ctx.clone(), bytes) }?
             } else {
                 let module = Module::declare(ctx.clone(), job.script.path.clone(), source)?;
-                if cache.len() >= 64 { cache.clear(); }
-                cache.insert(key, module.write(Default::default())?);
+                if cache.len() >= 64 || cache.values().map(Vec::len).sum::<usize>() > 4*1024*1024 { cache.clear(); }
+                let bytecode = module.write(Default::default())?;
+                if bytecode.len() <= 4*1024*1024 { cache.insert(key, bytecode); }
                 module
             };
             let (_, promise) = module.eval()?;
@@ -257,5 +264,75 @@ mod tests {
     fn script_http_refuses_local_targets_including_mapped_addresses() {
         for ip in ["127.0.0.1","169.254.1.1","::1","fe80::1","::ffff:127.0.0.1","0.0.0.0"] {assert!(!http_client::allowed_ip(ip.parse().unwrap()),"{ip}");}
         for ip in ["192.168.1.2","1.1.1.1","2606:4700:4700::1111"] {assert!(http_client::allowed_ip(ip.parse().unwrap()));}
+    }
+}
+
+pub use events::notifications;
+pub fn validate_references(cfg: &crate::config::Config) -> Result<()> {
+    fn matcher(m: &crate::rule::Matcher, cfg: &crate::config::Config) -> Result<()> {
+        match m {
+            crate::rule::Matcher::Script {name,..} => anyhow::ensure!(cfg.scripts.iter().any(|s| s.name==*name && s.kind=="rule"),"SCRIPT references missing rule script {name:?}"),
+            crate::rule::Matcher::And(v)|crate::rule::Matcher::Or(v)=>for m in v {matcher(m,cfg)?;},
+            crate::rule::Matcher::Not(m)=>matcher(m,cfg)?, _=>{}
+        } Ok(())
+    }
+    for rule in &cfg.rules {matcher(&rule.matcher,cfg)?;}
+    for (_,value) in &cfg.hosts {if let Some(name)=value.strip_prefix("script:") {anyhow::ensure!(cfg.scripts.iter().any(|s| s.name==name && s.kind=="dns"),"Host references missing DNS script {name:?}");}}
+    Ok(())
+}
+
+#[cfg(test)]
+mod phase_two_tests {
+    use super::*;
+    fn router(text:&str,sources:&[&str])->Arc<Router>{
+        let mut cfg=crate::config::Config::parse(text).unwrap();
+        for (script,source) in cfg.scripts.iter_mut().zip(sources) {script.source=Some((*source).into());}
+        let router=Arc::new(Router::new(&cfg).unwrap());router.scripts.bind(&router);router
+    }
+    #[tokio::test]
+    async fn script_rules_cache_per_decision_resolve_and_bypass_internal_requests() {
+        let router=router("[Script]\ncheck=type=rule,script-path=rule.js,timeout=0.1\n[Rule]\nSCRIPT,check,REJECT,requires-resolve\nSCRIPT,check,REJECT,requires-resolve\nFINAL,DIRECT\n",&["const n=Number($persistentStore.read('n')||0)+1;$persistentStore.write(String(n),'n');$done({matched:n===1 && $request.dnsResult==='203.0.113.7' && $request.destPort===443});"]);
+        let target=crate::util::Target::new("203.0.113.7",443);
+        let ctx=crate::rule::ConnInfo::default();
+        assert_eq!(router.decide_with(&target,&ctx).await.unwrap().policy,"REJECT");
+        assert_eq!(router.decide_with(&target,&ctx).await.unwrap().policy,"DIRECT");
+        assert_eq!(router.scripts.store.read("rule.js","n").as_deref(),Some("2"),"repeated rules share one decision's cache");
+        let mut ctx=crate::rule::ConnInfo::default();ctx.internal=true;
+        assert_eq!(router.decide_with(&target,&ctx).await.unwrap().policy,"DIRECT");
+        assert_eq!(router.scripts.store.read("rule.js","n").as_deref(),Some("2"));
+    }
+    #[tokio::test]
+    async fn script_rule_timeout_falls_through_and_global_switch_disables_execution() {
+        let text="[Script]\ncheck=type=rule,script-path=rule.js,timeout=0.02\n[Rule]\nSCRIPT,check,REJECT\nFINAL,DIRECT\n";
+        let router=router(text,&["while(true){}"]);
+        assert_eq!(router.decide(&crate::util::Target::new("203.0.113.7",80)).await.unwrap().policy,"DIRECT");
+        let router=phase_two_tests::router(&format!("[General]\nscripting=false\n{text}"),&["$done({matched:true});"]);
+        assert_eq!(router.decide(&crate::util::Target::new("203.0.113.7",80)).await.unwrap().policy,"DIRECT");
+    }
+    #[test]
+    fn script_dns_answers_are_exclusive_and_typed_and_cron_uses_fixed_clock() {
+        use chrono::TimeZone;
+        assert!(matches!(dns::answer(&json!({"address":"203.0.113.8"})).unwrap(),dns::Answer::Addresses(_,None)));
+        assert!(matches!(dns::answer(&json!({"addresses":["203.0.113.8","2001:db8::8"],"ttl":30})).unwrap(),dns::Answer::Addresses(_,Some(30))));
+        assert!(matches!(dns::answer(&json!({"server":"1.1.1.1"})).unwrap(),dns::Answer::Servers(_)));
+        assert!(matches!(dns::answer(&json!({})).unwrap(),dns::Answer::Fallback));
+        for v in [json!({"address":"1.1.1.1","server":"8.8.8.8"}),json!({"address":"bad"}),json!({"addresses":[]}),json!({"address":"1.1.1.1","ttl":-1})] {assert!(dns::answer(&v).is_err());}
+        let start=chrono::Utc.with_ymd_and_hms(2026,11,21,10,0,29).unwrap();
+        assert_eq!(parse_cron("*/10 * * * * *").unwrap().find_next_occurrence(&start,false).unwrap(),chrono::Utc.with_ymd_and_hms(2026,11,21,10,0,30).unwrap());
+        assert_eq!(parse_cron("5 * * * *").unwrap().find_next_occurrence(&start,false).unwrap(),chrono::Utc.with_ymd_and_hms(2026,11,21,10,5,0).unwrap());
+    }
+    #[tokio::test]
+    async fn script_events_notifications_are_buffered_and_recursion_is_rejected() {
+        let router=router("[Script]\nnotify=type=event,script-path=event.js,event-name=engine-started,timeout=0.1\nlistener=type=event,script-path=listener.js,event-name=notification,timeout=0.1\n[Rule]\nFINAL,DIRECT\n",&["$notification.post('script-test','subtitle','body',{url:'https://example.org'});$done();","$notification.post('recursive','','');$done();"]);
+        let mut events=crate::live::subscribe();router.scripts.fire_event("engine-started",json!({}));
+        let note=tokio::time::timeout(Duration::from_secs(2),async{loop{let e=events.recv().await.unwrap();if e.kind=="notification" && e.data.contains("script-test"){break e;}}}).await.unwrap();
+        assert!(note.data.contains("subtitle"));assert!(notifications().as_array().unwrap().iter().any(|n|n["title"]=="script-test"));
+        tokio::time::timeout(Duration::from_secs(2),async{loop{if router.scripts.last.lock().unwrap().get("listener").is_some(){break;}tokio::task::yield_now().await;}}).await.unwrap();
+        assert!(router.scripts.last.lock().unwrap()["listener"].error.is_some());
+    }
+    #[test]
+    fn script_references_must_exist_and_have_the_right_type() {
+        for text in ["[Rule]\nSCRIPT,missing,REJECT\nFINAL,DIRECT\n","[Host]\na=script:missing\n[Rule]\nFINAL,DIRECT\n"]{assert!(Router::new(&crate::config::Config::parse(text).unwrap()).is_err());}
+        assert!(crate::dns::Resolver::new(&crate::config::Config::parse("[DNS Rule]\n{\"match\":\"SCRIPT,s\",\"servers\":[\"1.1.1.1\"]}\n").unwrap()).is_err());
     }
 }
