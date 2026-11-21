@@ -3,7 +3,8 @@ use super::*;
 use rquickjs::Ctx;
 pub(super) fn install(ctx: &Ctx<'_>, job: &Job) -> Result<()> {
     let router=job.router.clone();let script=job.script.clone();
-    ctx.globals().set("__notify",Function::new(ctx.clone(),move |payload:String| -> String {events::post(&script,router.clone(),&payload).err().map(|e| e.to_string()).unwrap_or_default()})?)?;
+    let posts=std::sync::atomic::AtomicUsize::new(0);
+    ctx.globals().set("__notify",Function::new(ctx.clone(),move |payload:String| -> String {if posts.fetch_add(1,std::sync::atomic::Ordering::Relaxed)>=50 {return "notification limit exceeded".into();} events::post(&script,router.clone(),&payload).err().map(|e| e.to_string()).unwrap_or_default()})?)?;
     let router=job.router.clone();let handle=job.handle.clone();
     ctx.globals().set("__cap",Function::new(ctx.clone(),move |operation:String,args:String| -> String {
         let args:Value=serde_json::from_str(&args).unwrap_or(Value::Null);
@@ -24,7 +25,7 @@ pub(super) fn install(ctx: &Ctx<'_>, job: &Job) -> Result<()> {
                 "mode"=>json!(router.mode().name()),
                 "set-mode"=>if let Some(mode)=crate::router::Mode::parse(text(0)) {router.set_mode(mode);json!(true)} else {json!(false)},
                 "guard"=>serde_json::from_str(&router.guard().status_json(&|p| router.guard_policy_nodes(p)))?,
-                "retest"=>{let group=text(0).to_string();handle.spawn(async move {if let Some(g)=router.groups().into_iter().find(|g| g.name==group) {for option in g.options {let _=router.test_node(&option.name,&g.url,Duration::from_secs(5)).await;}}});json!(true)},
+                "retest"=>{let group=text(0).to_string();if !router.groups().iter().any(|g|g.name==group) {return Ok(json!(false));} handle.spawn(async move {router.check_group(&group).await;});json!(true)},
                 _=>json!(false),
             })
         })();

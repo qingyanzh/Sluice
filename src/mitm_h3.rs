@@ -62,7 +62,10 @@ pub async fn serve(pipe: crate::udp::UdpPipe, peer: SocketAddr, router: Arc<Rout
                     Ok::<_, anyhow::Error>(())
                 };
                 let download = async {
-                    let response = session.handle(request).await;
+                    let response = match session.handle(request).await {
+                        Ok(response)=>response,
+                        Err(error)=>{send.stop_stream(h3::error::Code::H3_REQUEST_CANCELLED); return Err(error);}
+                    };
                     let (mut parts, mut body) = response.into_parts();
                     parts.version = Version::HTTP_3;
                     send.send_response(Response::from_parts(parts, ())).await?;

@@ -32,7 +32,7 @@ fn section(text: &str, wanted: &str) -> Vec<String> {
 #[cfg(test)]
 const PORTABLE_GENERAL: &[&str] = &[
     "geoip-db", "geosite-db", "asn-db", "loglevel", "ipv6", "rule-set-update-interval",
-    "dns-server", "dns-bootstrap-server", "dns-bootstrap-system-fallback", "dns-ipv6", "encrypted-dns-server", "encrypted-dns-follow-outbound-mode", "always-real-ip",
+    "scripting", "dns-server", "dns-bootstrap-server", "dns-bootstrap-system-fallback", "dns-ipv6", "encrypted-dns-server", "encrypted-dns-follow-outbound-mode", "always-real-ip",
 ];
 
 #[cfg(test)]
@@ -619,6 +619,7 @@ pub(crate) fn convert_rules_with_ids(body: &str, yaml: Option<&serde_yaml::Value
     for (id, line) in lines {
         let mut fields: Vec<String> = crate::rule::split_top(&line).into_iter().map(String::from).collect();
         if fields.first().is_some_and(|v| v.eq_ignore_ascii_case("MATCH")) { fields[0] = "FINAL".into(); }
+        if yaml.is_some() && fields[0].eq_ignore_ascii_case("SCRIPT") { issues.push("rule-type:SCRIPT".into()); continue; }
         let is_final = fields[0].eq_ignore_ascii_case("FINAL");
         let index = if is_final { 1 } else { 2 };
         if let Some(policy) = fields.get_mut(index) { *policy = rule_policy(policy).to_string(); }
@@ -1304,7 +1305,7 @@ mod tests {
     }
 
     #[test]
-    fn imports_ini_sections_independently_and_reports_unconverted_sections() {
+    fn imports_script_sections_and_rebases_their_paths() {
         let source = "[Proxy]\nP = trojan, host, 443, password=x\n[Rule]\nFINAL,P\n[Script]\ncron = type=cron,script-path=test.js,cronexp=\"0 * * * *\"\n";
         let imported = convert(source, "https://example.test/profile", BASE).unwrap();
         assert!(!has_lost(&imported));
@@ -2064,5 +2065,18 @@ dns:
         let yaml = SOURCE.replace("  - MATCH,Main", "  - RULE-SET,Office,Main\n  - MATCH,Main\nrule-providers:\n  Office: {type: http, behavior: domain, url: ./office.list}");
         let imported = convert(&yaml, "https://example.test/profiles/config", BASE).unwrap();
         assert!(imported.contains("DOMAIN-SET,https://example.test/profiles/office.list,Main"));
+    }
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+    #[test]
+    fn script_surge_import_keeps_hooks_rules_hosts_and_rebases_paths() {
+        let text="[Proxy]\nP=trojan,example.org,443,password=test\n[Rule]\nSCRIPT,check,P,requires-resolve\nFINAL,P\n[Host]\na.example=script:lookup\n[Script]\ncheck=type=rule,script-path=./check.js\nlookup=type=dns,script-path=./lookup.js\n";
+        let imported=convert(text,"https://example.org/config/profile.conf","").unwrap();let cfg=Config::parse(&imported).unwrap();
+        crate::script::validate_references(&cfg).unwrap();assert_eq!(cfg.scripts[0].path,"https://example.org/config/check.js");
+        assert!(imported.contains("SCRIPT,check,@"));assert_eq!(cfg.hosts[0].1,"script:lookup");
+        for option in ["type=generic","type=dns,engine=webview","type=dns,policy-descriptor=bad"] {assert!(Config::parse(&format!("[Script]\na={option},script-path=a.js\n")).is_err());}
     }
 }

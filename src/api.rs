@@ -191,7 +191,7 @@ pub fn group_complete_json(router: &crate::router::Router, group: &str, results:
 }
 
 /// NDJSON is flushed as options finish; disconnecting drops the probe worker pool.
-async fn group_test_stream(mut sock: TcpStream, router: Arc<crate::router::Router>, group: &str) -> Result<()> {
+async fn group_test_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut sock: S, router: Arc<crate::router::Router>, group: &str) -> Result<()> {
     if !router.groups().iter().any(|g| g.name == group) {
         sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
         return Ok(());
@@ -216,7 +216,7 @@ async fn group_test_stream(mut sock: TcpStream, router: Arc<crate::router::Route
 }
 
 /// Streams events until the client goes away.
-async fn events(mut sock: TcpStream, query: &str) -> Result<()> {
+async fn events<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut sock: S, query: &str) -> Result<()> {
     let types: Option<Vec<String>> = query_param(query, "types").map(|t| t.split(',').map(str::to_string).collect());
     let mut rx = crate::live::subscribe();
     sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n: sluice events\n\n").await?;
@@ -329,7 +329,10 @@ fn authorized(req: &str, token: &str) -> bool {
     })
 }
 
-async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>) -> Result<()> {
+async fn handle(sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>) -> Result<()> {
+    let port=sock.local_addr()?.port();handle_stream(sock,reloader,token,port).await
+}
+async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut sock: S, reloader: Arc<Reloader>, token: Arc<String>, port: u16) -> Result<()> {
     let router = reloader.handle.current();
     let mut buf = vec![0u8; 8192];
     let mut n = 0;
@@ -344,7 +347,6 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
     let mut parts = req.lines().next().unwrap_or_default().split_whitespace();
     let (method, uri) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
     let (path, query) = uri.split_once('?').unwrap_or((uri, ""));
-    let port = sock.local_addr()?.port();
     let host_ok = req.lines().filter_map(|line| line.split_once(':'))
         .filter(|(key, _)| key.eq_ignore_ascii_case("host"))
         .all(|(_, value)| {
@@ -1166,5 +1168,31 @@ mod token_file_tests {
         assert!(path.exists(), "a newer core's token is kept");
         drop(live);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+    #[tokio::test]
+    async fn script_api_lists_runs_and_disables_cron_over_a_duplex_stream() {
+        let mut cfg=crate::config::Config::parse("[Script]\njob=type=cron,script-path=job.js,cronexp=\"0 * * * *\",timeout=0.1\n[Rule]\nFINAL,DIRECT\n").unwrap();
+        cfg.scripts[0].source=Some("$notification.post('api-fixture','','complete');$done();".into());
+        let core=Reloader::start(crate::router::Router::new(&cfg).unwrap(),&cfg,"/tmp/sluice-script-api-unused.conf");
+        async fn call(core:Arc<Reloader>,method:&str,path:&str,authorized:bool)->String {
+            let (mut client,server)=tokio::io::duplex(64*1024);
+            let token=Arc::new("fixture-token".into());
+            let serving=tokio::spawn(handle_stream(server,core,token,6170));
+            let auth=if authorized {"Authorization: Bearer fixture-token\r\n"} else {""};
+            client.write_all(format!("{method} {path} HTTP/1.1\r\nHost: localhost:6170\r\n{auth}\r\n").as_bytes()).await.unwrap();
+            let mut response=String::new();client.read_to_string(&mut response).await.unwrap();serving.await.unwrap().unwrap();response
+        }
+        assert!(call(core.clone(),"GET","/v1/scripts",false).await.contains("\"type\":\"cron\""));
+        assert!(call(core.clone(),"POST","/v1/scripts/job/run",false).await.starts_with("HTTP/1.1 401"));
+        assert!(call(core.clone(),"POST","/v1/scripts/job/run",true).await.contains("\"outcome\":\"done\""));
+        assert!(call(core.clone(),"GET","/v1/scripts/notifications",false).await.contains("api-fixture"));
+        assert!(call(core.clone(),"POST","/v1/scripts/job/enabled?enabled=false",true).await.starts_with("HTTP/1.1 200"));
+        assert!(call(core.clone(),"POST","/v1/scripts/job/run",true).await.starts_with("HTTP/1.1 409"));
+        assert!(call(core,"POST","/v1/scripts/missing/run",true).await.starts_with("HTTP/1.1 404"));
     }
 }

@@ -522,3 +522,18 @@ mod tests {
         assert!(super::preview("[Proxy]\nA = socks5, a, 1\n").is_err());
     }
 }
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+    #[tokio::test]
+    async fn script_modules_prepend_in_order_rebase_local_paths_and_refuse_remote_files() {
+        let dir=crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-script-modules-{}",rand::random::<u64>())));std::fs::create_dir_all(&dir).unwrap();
+        for name in ["one","two"] {std::fs::write(dir.join(format!("{name}.sgmodule")),format!("[Script]\n{name}=type=http-request,script-path={name}.js,pattern=example\n")).unwrap();}
+        let cfg=Config::parse("[Module]\nfirst=one.sgmodule\nsecond=two.sgmodule\n[Script]\nbase=type=dns,script-path=base.js\n[Rule]\nFINAL,DIRECT\n").unwrap();
+        let cfg=apply(cfg,&dir,true).await.unwrap();assert_eq!(cfg.scripts.iter().map(|s|s.name.as_str()).collect::<Vec<_>>(),["one","two","base"]);
+        assert_eq!(cfg.scripts[0].path,dir.join("one.js").to_str().unwrap());
+        for line in ["[Script]\na=type=dns,script-path=/etc/passwd\n","[Map Local]\n^https://example.com/ data-type=file,data=file:///etc/passwd\n"] {assert!(crate::profile_import::rebase_resources(line,"https://example.org/module.sgmodule").is_err());}
+        let remote=crate::profile_import::rebase_resources("[Script]\na=type=dns,script-path=./a.js\n","https://example.org/scripts/module.sgmodule").unwrap();assert!(remote.contains("https://example.org/scripts/a.js"));
+    }
+}

@@ -8,6 +8,8 @@ pub(super) fn post(script: &ScriptConfig, router: Weak<Router>, payload: &str) -
     anyhow::ensure!(script.event_name.as_deref()!=Some("notification"),"notification event scripts cannot post notifications");
     anyhow::ensure!(payload.len()<=64*1024,"notification too large");
     let value:Value=serde_json::from_str(payload)?;
+    anyhow::ensure!(value["options"].is_object() || value["options"].is_null(),"notification options must be an object");
+    for key in ["url","action","text"] {anyhow::ensure!(value["options"].get(key).is_none_or(Value::is_string),"notification {key} must be text");}
     let note=Notification {id:format!("{:016x}",rand::random::<u64>()),time_ms:crate::live::now_ms(),script:script.name.clone(),title:value["title"].as_str().unwrap_or("").into(),subtitle:value["subtitle"].as_str().unwrap_or("").into(),body:value["body"].as_str().unwrap_or("").into(),options:value["options"].clone()};
     let data=json!({"title":note.title,"subtitle":note.subtitle,"body":note.body,"script-options":note.options});
     {let mut notes=buffer().lock().unwrap();notes.push_back(note.clone());while notes.len()>50 {notes.pop_front();}}

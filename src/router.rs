@@ -66,6 +66,8 @@ pub enum Outbound {
 pub type RuleSetUse = (Vec<Arc<crate::ruleset::RuleSet>>, Vec<(usize, String, String)>);
 
 pub struct Router {
+    #[cfg(test)]
+    pub(crate) test_streams: std::sync::Mutex<Option<std::collections::VecDeque<(String,BoxStream)>>>,
     pub scripts: Arc<crate::script::ScriptHost>,
     pub(crate) script_ports: Vec<u16>,
     maintenance: Arc<Maintenance>,
@@ -411,6 +413,8 @@ impl Router {
             outbounds.insert(group.name.clone(), Outbound::Relay);
         }
         let router = Router {
+            #[cfg(test)]
+            test_streams: std::sync::Mutex::new(None),
             scripts: crate::script::ScriptHost::new(cfg),
             script_ports: [&cfg.general.http_listen, &cfg.general.socks5_listen, &cfg.general.api_listen].into_iter().flatten().filter_map(|a| a.rsplit_once(':').and_then(|(_,p)| p.parse().ok())).collect(),
             maintenance: Arc::new(Maintenance::default()),
@@ -1623,6 +1627,8 @@ impl Router {
     fn open_as<'a>(&'a self, outbound: &'a str, target: &'a Target, family: crate::guard::ExitFamily) -> Pin<Box<dyn Future<Output = Result<Option<BoxStream>>> + Send + 'a>> {
         Box::pin(async move {
             use crate::guard::ExitFamily;
+            let pinned=crate::script::pinned(&target.host_str(),target.port).map(|ip|Target {host:Host::Ip(ip),port:target.port});
+            let target=pinned.as_ref().unwrap_or(target);
             let proxied = !matches!(self.outbounds.get(outbound), Some(Outbound::Reject | Outbound::Direct) | None);
             // A node that tunnels addresses (WireGuard, MASQUE) needs the name resolved first.
             // A guarded name is resolved through that same node, never by this machine's DNS.
@@ -1669,6 +1675,14 @@ impl Router {
         // a guard's `exit-family=ipv6` or by an exit check, is the node's business: allowed.
         let remote_v6 = REMOTE_V6.try_with(|v| *v).unwrap_or(false) && !matches!(self.outbounds.get(outbound), Some(Outbound::Direct | Outbound::BoundDirect(_)));
         if !self.ipv6 && !remote_v6 && matches!(target.host, Host::Ip(IpAddr::V6(_))) { bail!("IPv6 is disabled in the current profile"); }
+        #[cfg(test)]
+        {
+            let mut streams=self.test_streams.lock().unwrap();
+            if let Some(streams)=streams.as_mut() {
+                let (expected,stream)=streams.pop_front().ok_or_else(|| anyhow!("test stream queue empty"))?;
+                anyhow::ensure!(expected==outbound,"unexpected test outbound {outbound}");return Ok(Some(stream));
+            }
+        }
         let stream: BoxStream = match &self.outbounds[outbound] {
             Outbound::Reject => return Ok(None),
             Outbound::Relay => self.open_relay(outbound, target).await?,

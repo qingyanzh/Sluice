@@ -158,6 +158,13 @@
 
 ## 开发记录
 
+### 2026-11-21 脚本阶段 4：集成、边界和构建验证
+
+- **做了什么**：补充原创兼容夹具和内存 origin/控制 API 测试。修正 abort 关闭 HTTP/HTTP3 请求并保留记录、模拟响应也走响应脚本与静态重写、显式策略组解析、域名分流与已校验 IP 固定、防止 DNS 重入、跨 HTTP 回调的 Cookie、取消任务、未处理 Promise 异常和资源上限。CLI route 绑定宿主，能调用完整的脚本桥接。
+- **验证**：`cargo test --lib -- script --skip reload:: --skip api::tests::subscriptions_endpoint` 93 项通过（含 200 并发、满队列、QuickJS 中断/内存/Realm、双工 HTTP 顺序/gzip/abort、HTTP 客户端、API 鉴权/手动运行、模块和导入）；另跑 config 23、rule 4、module 3 项通过。`cargo clippy --all-targets -- -D warnings` 通过；Swift build 与 ScriptTests/CommandPaletteTests/ModuleConfigTests/HTTPExchangeTests 共 16 项通过，英文 strings lint 通过。原始 `-- script` 会匹配 subscription，三个已知回环测试失败后中止，以上筛选避开它们。
+- **体积与内存**：ARM64 release 内核约 35.7 MiB、staticlib 88.9 MiB；已编译并链接进 SluiceTunnel（仅构建，不打包、不运行）。20 个脚本、每 worker 16 MiB 限额的独立测试进程 RSS 从 10224 到 32240 KiB；这不是实际 NE 沙盒的常驻内存或系统上限验证。C 构建用 `MACOSX_DEPLOYMENT_TARGET=14.0 CFLAGS=-mmacosx-version-min=14.0`。
+- **留下的问题**：依赖原有 h3 生命周期警告与 russh future-incompat 提示仍在；真实 NE/Helper、系统通知、睡眠后 cron、远程更新和界面视觉留在手工测试清单，不操作本机运行中的 Sluice 或网络。
+
 ### 2026-11-21 脚本应用页与通知
 
 - **做了什么**：`Scripts.swift` / `ScriptsView.swift` 在“规则”增加“脚本”标签，显示类型、触发条件、来源/哈希、上次执行与错误，配置和全局开关写回配置，模块脚本提供本次内核的开关（热重载保留）；cron 可点“运行”或经命令面板执行。HTTP 详情显示脚本执行和 debug 输出。通知 SSE 与断线/隐藏窗口补取共用 ID 去重，进入 `AppEvents` 和 `UNUserNotificationCenter`，只在用户点击时打开 HTTP(S) 链接；新增文案补英文。

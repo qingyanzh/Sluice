@@ -211,6 +211,7 @@ async fn run() -> Result<()> {
                 bail!("route option needs a value");
             }
             let (_, router) = build(read_config(path)?, path, true).await?;
+            let router=std::sync::Arc::new(router);router.scripts.bind(&router);
             let t = Target::parse_authority(target, 443)?;
             let d = if context.is_empty() { router.decide(&t).await? } else { router.decide_with(&t, &ctx).await? };
             outln!("{t}\n  rule:     {}\n  policy:   {}\n  outbound: {}", d.rule, d.policy, d.outbound);

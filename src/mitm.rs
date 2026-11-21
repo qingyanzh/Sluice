@@ -18,6 +18,7 @@
 //! ```
 
 use std::collections::HashMap;
+#[cfg(test)]
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -450,7 +451,7 @@ where
 {
     let svc = hyper::service::service_fn(move |req| {
         let s = session.clone();
-        async move { Ok::<_, Infallible>(s.handle(req.map(|body: Incoming| body.boxed())).await) }
+        async move { s.handle(req.map(|body: Incoming| body.boxed())).await }
     });
     if h2 {
         hyper::server::conn::http2::Builder::new(TokioExecutor::new()).serve_connection(io, svc).await?;
@@ -580,12 +581,13 @@ impl Session {
         Session { router, base, scheme, default, pool: Mutex::new(HashMap::new()) }
     }
 
-    pub(crate) async fn handle(&self, req: Request<Body>) -> Response<Body> {
+    pub(crate) async fn handle(&self, req: Request<Body>) -> Result<Response<Body>> {
         match self.forward(req).await {
-            Ok(r) => r,
+            Ok(r) => Ok(r),
+            Err(e) if e.is::<scripts::ScriptAbort>() => Err(e),
             Err(e) => {
                 debug!("MITM {}: {e:#}", self.default);
-                simple(StatusCode::BAD_GATEWAY, None)
+                Ok(simple(StatusCode::BAD_GATEWAY, None))
             }
         }
     }
@@ -629,7 +631,21 @@ impl Session {
             if !empty { response.headers_mut().insert(header::CONTENT_LENGTH, map.body.len().into()); }
             return Ok(response);
         }
-        let (script_req, mock_response, script_runs) = scripts::request(&self.router, req, &mut url, self.base.internal || crate::script::internal()).await?;
+        let method=req.method().to_string();
+        let original_headers=crate::conns::header_pairs(req.headers());
+        let (script_req, mock_response, script_runs) = match scripts::request(&self.router, req, &mut url, self.base.internal || crate::script::internal()).await {
+            Ok(result)=>result,
+            Err(error)=>{
+                if let Some(abort)=error.downcast_ref::<scripts::ScriptAbort>() {
+                    let ctx=self.base.child(Proto::Http).with_url(url.clone());
+                    if let Ok(decision)=self.router.decide_logged(&self.default,&ctx).await {
+                        decision.traffic.end();
+                        crate::conns::attach_http(decision.record,crate::conns::HttpExchange {method,url,request_headers:original_headers,scripts:vec![abort.run.clone()],error:Some(error.to_string()),..Default::default()});
+                    }
+                }
+                return Err(error);
+            }
+        };
         req = script_req;
         let uri: Uri = url.parse().with_context(|| format!("bad URL {url:?}"))?;
         let https = uri.scheme_str() == Some("https");
@@ -663,7 +679,14 @@ impl Session {
             request_headers: crate::conns::header_pairs(&parts.headers), ..Default::default()
         };
         let script_request = serde_json::json!({"url":url,"method":parts.method.as_str(),"headers":crate::script::http::headers_value(&parts.headers,false)});
-        if let Some(mut response) = mock_response {
+        if let Some(response) = mock_response {
+            let (mut response,run)=scripts::response(&self.router,response,&url,script_request.clone(),self.base.internal || crate::script::internal()).await?;
+            if let Some(run)=run {exchange.scripts.push(run);}
+            if rw.has_body(true,&url) {
+                let (mut parts,body)=response.into_parts();let raw=collect(body).await?;
+                parts.headers.remove(header::CONTENT_LENGTH);
+                response=Response::from_parts(parts,full(rw.rewrite_body(true,&url,&raw)));
+            }
             rw.rewrite_headers(true, &url, response.headers_mut());
             exchange.status = Some(response.status().as_u16());
             exchange.response_headers = crate::conns::header_pairs(response.headers());
@@ -748,7 +771,13 @@ impl Session {
         }
 
         let (resp_parts, resp_body) = resp.into_parts();
-        let (resp, script_run) = scripts::response(&self.router, Response::from_parts(resp_parts, resp_body.boxed()), &url, script_request, self.base.internal || crate::script::internal()).await?;
+        let (resp, script_run) = match scripts::response(&self.router, Response::from_parts(resp_parts, resp_body.boxed()), &url, script_request, self.base.internal || crate::script::internal()).await {
+            Ok(result)=>result,
+            Err(error)=>{
+                if let Some(abort)=error.downcast_ref::<scripts::ScriptAbort>() {exchange.scripts.push(abort.run.clone());}
+                exchange.error=Some(error.to_string());crate::conns::attach_http(d.record,exchange);return Err(error);
+            }
+        };
         if let Some(run) = script_run { exchange.scripts.push(run); }
         let (mut parts, body) = resp.into_parts();
         rw.rewrite_headers(true, &url, &mut parts.headers);
