@@ -103,3 +103,11 @@ struct TrafficHistory {
         baseline = (traffic, time)
     }
 }
+
+/// Persisted byte counters saturate rather than trapping or wrapping after aggregation.
+enum ByteCount {
+    static func adding(_ lhs: UInt64, _ rhs: UInt64) -> UInt64 {
+        let (value, overflow) = lhs.addingReportingOverflow(rhs)
+        return overflow ? .max : value
+    }
+}

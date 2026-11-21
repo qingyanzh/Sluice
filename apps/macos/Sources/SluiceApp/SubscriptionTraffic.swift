@@ -27,7 +27,7 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
         aliases = renamed
         for day in Array(days.keys) {
             if let bytes = days[day]?.removeValue(forKey: old) {
-                days[day, default: [:]][new, default: 0] += bytes
+                days[day, default: [:]][new] = ByteCount.adding(days[day]?[new] ?? 0, bytes)
             }
         }
     }
@@ -46,14 +46,17 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
         var totals: [String: UInt64] = [:]
         for node in nodes {
             guard let source = PolicyOrganization.importedSource(of: node.name) else { continue }
-            totals[source, default: 0] += node.up + node.down
+            totals[source] = ByteCount.adding(totals[source] ?? 0, ByteCount.adding(node.up, node.down))
         }
         let previous = lastRun == run ? lastTotals : [:]
         let today = Self.day(now)
         for (source, total) in totals {
             let before = previous[source] ?? 0
             let delta = total >= before ? total - before : total
-            if delta > 0 { days[today, default: [:]][canonicalSource(source), default: 0] += delta }
+            if delta > 0 {
+                let name = canonicalSource(source)
+                days[today, default: [:]][name] = ByteCount.adding(days[today]?[name] ?? 0, delta)
+             }
         }
         lastTotals = totals
         lastRun = run
@@ -113,7 +116,7 @@ struct SubscriptionTrafficCard: View {
         let ledger = core.subscriptionTraffic
         let todays = ledger.days[SubscriptionTrafficLedger.day()] ?? [:]
         let names = ledger.sources(for: core.subscriptions)
-        let total = names.map { todays[$0] ?? 0 }.reduce(0, +)
+        let total = names.reduce(0.0) { $0 + Double(todays[$1] ?? 0) }
         DashboardCard(title: "订阅流量", icon: "chart.bar.xaxis", tint: DS.Hue.violet.color, note: "今日 · \(formatBytes(Double(total)))",
                       action: ("重置", "arrow.counterclockwise", { confirmReset = true }),
                       actionEnabled: !core.resettingSubscriptionTraffic) {
@@ -127,7 +130,7 @@ struct SubscriptionTrafficCard: View {
             } else {
                 VStack(spacing: 10) {
                     ForEach(names.prefix(4), id: \.self) { name in
-                        row(name, today: todays[name] ?? 0, total: total, week: ledger.recent(name))
+                        row(name, today: todays[name] ?? 0, week: ledger.recent(name))
                     }
                 }
                 if names.count > 4 {
@@ -207,7 +210,7 @@ struct SubscriptionTrafficCard: View {
     /// One subscription: what is used of its plan as a ring, coloured by what is left (green with
     /// plenty left, blue from half, red under a fifth), its used / total, and today's traffic
     /// beside the last seven days.
-    private func row(_ name: String, today: UInt64, total: UInt64, week: [UInt64]) -> some View {
+    private func row(_ name: String, today: UInt64, week: [UInt64]) -> some View {
         let peak = max(week.max() ?? 0, 1)
         let status = core.subscriptions.first { $0.group == name }
         let remaining = status?.usedFraction.map { max(0, min(100, (1 - $0) * 100)) }

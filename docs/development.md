@@ -178,6 +178,11 @@
 
 ## 开发记录
 
+### 2026-11-21 Third resume：继续逐区审查（进行中）
+
+- **活动页分区**：完整读取 ActivityView、TrafficStats/View、SubscriptionTraffic、IPInfoView、ProxyChainView；修复活动速率与策略合计的 UInt64 溢出、订阅账本的跨节点/跨内核运行/改名累计溢出；IPInfoCard 的任务绑定 pageActive，隐藏后不再每 15 秒查询，返回恢复。全仓引用检索后删除无调用的 inlineStat/statistic 两段旧控件。
+- **验证**：root clippy、stats 3 项；Swift build、20 项纯流量/IP/速率测试通过（包含新增大计数跨节点/重启/改名持久化回归）。没有运行应用、真实网络或访问实际账户数据。其余分区审查继续，尚未宣称全量完成。
+
 ### 2026-11-21 Second resume：授权流水、菜单身份与恢复安全（未全量完成）
 
 - **决定与提交**：按 coordinator note 跳过已完成的决定 1；`1bbcaae` 完成授权流水与迁移/乱序退款，管理员编辑和延长在写事务内重读；`3fefb0a` 完成双向 Mach audit token、同包与团队校验及认证 ping。没有恢复旧 stash 或重做前轮提交。

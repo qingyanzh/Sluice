@@ -6,6 +6,21 @@ final class SubscriptionTrafficTests: XCTestCase {
         try! JSONDecoder().decode(TrafficTotal.self, from: Data(#"{"name":"\#(name)","up":\#(bytes),"down":0}"#.utf8))
     }
 
+    func testLargeCountersSaturateAcrossNodesRunsAndRename() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let huge = TrafficTotal(name: "@A/HK", up: .max, down: .max)
+        var ledger = SubscriptionTrafficLedger()
+        ledger.record(nodes: [huge, node("@A/JP", 100)], run: "one", now: now)
+        XCTAssertEqual(ledger.today("A", now: now), .max)
+        ledger.record(nodes: [node("@A/HK", 5), node("@B/JP", 10)], run: "two", now: now)
+        XCTAssertEqual(ledger.today("A", now: now), .max)
+        ledger.rename("A", to: "B")
+        XCTAssertEqual(ledger.today("B", now: now), .max)
+        ledger = try JSONDecoder().decode(SubscriptionTrafficLedger.self, from: JSONEncoder().encode(ledger))
+        ledger.record(nodes: [node("@A/HK", 6), node("@B/JP", 11)], run: "two", now: now)
+        XCTAssertEqual(ledger.today("B", now: now), .max)
+    }
+
     func testAddsGrowthPerSourceAndRestartsWithANewCoreRun() {
         let day = Date(timeIntervalSince1970: 1_800_000_000)
         var ledger = SubscriptionTrafficLedger()
