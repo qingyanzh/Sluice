@@ -2,6 +2,18 @@ import XCTest
 @testable import SluiceApp
 
 final class ModuleConfigTests: XCTestCase {
+    func testModuleFieldsCannotInjectSectionsOrBecomeComments() {
+        for name in ["#hidden", ";hidden", "//hidden", "[General]", "A\n[General]", "A=B", "A,B"] {
+            XCTAssertNotNil(ModuleEntry(name: name, location: "module.sgmodule").problem, name)
+        }
+        for location in ["a\n[General]\nscripting=false", "a\r[Rule]", "a\".sgmodule"] {
+            XCTAssertNotNil(ModuleEntry(name: "Module", location: location).problem, location)
+        }
+        let allowed = ModuleEntry(name: "Module", location: "/tmp/path with spaces,a.sgmodule")
+        XCTAssertNil(allowed.problem)
+        XCTAssertEqual(ModuleEntry.parse(allowed.line), allowed)
+    }
+
     func testLinesRoundTripWithQuotesArgumentsAndIntervals() {
         let line = "广告 = \"https://e.example/a b.sgmodule\", enabled=false, argument=\"policy=%E8%8A%82%E7%82%B9%20%E9%80%89%E6%8B%A9&n=3\", update-interval=3600"
         let entry = ModuleEntry.parse(line)!
@@ -39,5 +51,32 @@ final class ModuleConfigTests: XCTestCase {
         XCTAssertEqual(status[0].title, "Ads")
         XCTAssertEqual(status[0].arguments, [["policy", "REJECT", "Proxy"]])
         XCTAssertEqual(status[0].lines, 3)
+    }
+}
+
+final class ConfigLineInjectionTests: XCTestCase {
+    func testLineSeparatorsAreRejectedByEveryTextEditorBoundary() throws {
+        for separator in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
+            let injected = "Safe" + separator + "[General]"
+            XCTAssertThrowsError(try SubscriptionChanges.validateName(injected))
+            XCTAssertNotNil(NodeLibrary.nameProblem(injected, library: "", profiles: []))
+            XCTAssertNotNil(ModuleEntry(name: injected, location: "a.sgmodule").problem)
+            XCTAssertNotNil(ModuleEntry(name: "Module", location: injected).problem)
+            var lan = LanSettings(); lan.user = injected; lan.password = "secret"
+            XCTAssertNotNil(lan.problem)
+            lan.user = "user"; lan.password = injected
+            XCTAssertNotNil(lan.problem)
+            lan.password = "secret"; lan.allowedIPs = injected
+            XCTAssertNotNil(lan.problem)
+            XCTAssertThrowsError(try RequestRules.adding(type: "PROCESS-NAME", value: injected, policy: "DIRECT", to: ""))
+            XCTAssertThrowsError(try RequestRules.adding(type: "DOMAIN", value: "safe.test", policy: injected, to: ""))
+            var usage = PolicyGroupUse(); usage.ruleType = "PROCESS-NAME"; usage.value = injected
+            XCTAssertThrowsError(try PolicyChanges.associate("DIRECT", usage: usage, in: ""))
+            var group = StructuredConfig.Group(); group.name = injected; group.members = ["DIRECT"]
+            XCTAssertThrowsError(try PolicyChanges.upsert(group, originalName: nil, usage: .init(), in: "", knownGroups: []))
+            var mapping = StructuredConfig.Group.NetworkMapping(); mapping.pattern = injected
+            group.name = "Group"; group.type = "subnet"; group.members = []; group.defaultPolicy = "DIRECT"; group.networkMappings = [mapping]
+            XCTAssertNotNil(group.strategyValidationError)
+        }
     }
 }

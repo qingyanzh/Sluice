@@ -18,6 +18,18 @@ struct ModuleEntry: Identifiable, Equatable {
             && a.arguments.map { "\($0.0)=\($0.1)" } == b.arguments.map { "\($0.0)=\($0.1)" }
     }
 
+    var problem: String? {
+        guard !name.isEmpty, name == name.trimmingCharacters(in: .whitespacesAndNewlines),
+              !["#", ";", "//", "["].contains(where: name.hasPrefix),
+              !name.contains(where: { $0.isNewline || "=,\"\r\n".contains($0) }) else {
+            return L("名称不能为空，也不能以注释或节标题开头，或包含等号、逗号、双引号、换行")
+        }
+        guard !location.isEmpty, !location.contains(where: { $0.isNewline || "\"\r\n".contains($0) }) else {
+            return L("模块地址不能包含双引号或换行")
+        }
+        return nil
+    }
+
     var isRemote: Bool { location.hasPrefix("http://") || location.hasPrefix("https://") }
 
     static func parse(_ line: String) -> ModuleEntry? {
@@ -157,6 +169,7 @@ extension Core {
     /// Saves the profile with `entries` as its `[Module]` section, checked by the core.
     func saveModules(_ entries: [ModuleEntry]) async -> String? {
         guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
+        if let problem = entries.compactMap(\.problem).first { return problem }
         let text = readConfig()
         let updated = ModuleConfig.setting(entries, in: text)
         guard updated != text else { return nil }
@@ -427,7 +440,7 @@ struct AddModuleSheet: View {
 
     private func finish() {
         let finalName = name.trimmingCharacters(in: .whitespaces)
-        guard !finalName.isEmpty, !finalName.contains(where: { "=,\"\r\n".contains($0) }) else { error = L("名称不能为空，也不能包含等号、逗号、双引号或换行"); return }
+        if let problem = ModuleEntry(name: finalName, location: location.trimmingCharacters(in: .whitespaces)).problem { error = problem; return }
         guard !existing.contains(where: { $0.name == finalName }) else { error = L("这份配置里已经有同名的模块"); return }
         let arguments = (preview?.arguments ?? []).compactMap { argument -> (String, String)? in
             guard let key = argument.first, let value = values[key]?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
@@ -467,7 +480,7 @@ struct ModuleArgumentsSheet: View {
                     guard let key = argument.first, let value = values[key]?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
                     return (key, value)
                 }
-                updated.updateInterval = max(1, hours) * 3600
+                updated.updateInterval = SubscriptionSource.intervalSeconds(hours: hours)
                 save(updated)
                 dismiss()
             }

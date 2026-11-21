@@ -2999,3 +2999,7 @@
 
 "无法连接扩展，请重试" = "Could not connect to the extension. Try again.";
 "扩展请求超出大小限制" = "The extension request exceeds the size limit.";
+
+"名称不能为空，也不能以注释或节标题开头，或包含等号、逗号、双引号、换行" = "The name cannot be empty, start with a comment or section heading, or contain equals signs, commas, quotes or line breaks.";
+"模块地址不能包含双引号或换行" = "The module location cannot contain quotes or line breaks.";
+"允许的地址不能包含换行" = "Allowed addresses cannot contain line breaks.";

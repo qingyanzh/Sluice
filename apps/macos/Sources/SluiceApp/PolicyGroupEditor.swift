@@ -493,7 +493,7 @@ struct GroupConfigSheet: View {
         var group = group
         group.name = StructuredConfig.trim(group.name)
         if group.isSubnet { group.type = "subnet" }
-        guard !group.name.isEmpty, !group.name.contains(where: { ",=\r\n".contains($0) }),
+        guard !group.name.isEmpty, !group.name.contains(where: { $0.isNewline || ",=\r\n".contains($0) }),
               !["#", ";", "//", "["].contains(where: group.name.hasPrefix) else {
             error = "请填写有效名称，不能包含逗号或等号"; return
         }

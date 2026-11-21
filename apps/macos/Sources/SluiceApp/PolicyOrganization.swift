@@ -211,7 +211,7 @@ enum PolicyChanges {
     /// Adds a `ruleType,value,name` rule.
     static func associate(_ name: String, usage: PolicyGroupUse, in text: String) throws -> String {
         let value = usage.value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty, !value.contains(where: { ",\r\n".contains($0) }), ruleTypes.contains(usage.ruleType) else {
+        guard !value.isEmpty, !value.contains(where: { $0.isNewline || ",\r\n".contains($0) }), ruleTypes.contains(usage.ruleType) else {
             throw APIError(message: "请填写有效的规则值")
         }
         if usage.ruleType != "PROCESS-NAME", value.contains(where: { "/: #".contains($0) }) {
@@ -275,7 +275,7 @@ enum PolicyChanges {
         let reservedPrefixes = ["@", "#", ";", "//", "["]
         guard !name.isEmpty, !["DIRECT", "REJECT"].contains(name),
               PolicyOrganization.isGroupReference(name) || !reservedPrefixes.contains(where: name.hasPrefix),
-              !name.contains(where: { ",=\r\n\"".contains($0) }) else {
+              !name.contains(where: { $0.isNewline || ",=\r\n\"".contains($0) }) else {
             throw APIError(message: "请填写有效名称，@ 前缀保留给订阅策略")
         }
     }

@@ -439,7 +439,7 @@ extension Core {
         let exclude = exclude.trimmingCharacters(in: .whitespaces)
         let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
         guard Self.isSubscriptionURL(url) else { return L("订阅地址需要以 http://、https:// 或 file:// 开头") }
-        guard ![url, exclude, userAgent].contains(where: { $0.contains(where: { "\r\n\"".contains($0) }) }) else { return L("地址、过滤规则和 User-Agent 不能包含换行或双引号") }
+        guard ![url, exclude, userAgent].contains(where: { $0.contains(where: { $0.isNewline || "\r\n\"".contains($0) }) }) else { return L("地址、过滤规则和 User-Agent 不能包含换行或双引号") }
         if !exclude.isEmpty, (try? NSRegularExpression(pattern: exclude)) == nil { return L("节点过滤不是有效的正则表达式") }
         let text = nodeLibrary.read()
         let subscriptions = NodeLibrary.contents(of: text).subscriptions
@@ -468,7 +468,7 @@ extension Core {
         let filter = filter.trimmingCharacters(in: .whitespaces)
         let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
         guard Self.isSubscriptionURL(url) else { return (nil, L("订阅地址需要以 http://、https:// 或 file:// 开头")) }
-        guard ![url, filter, userAgent].contains(where: { $0.contains(where: { "\r\n\"".contains($0) }) }) else { return (nil, L("地址、过滤规则和 User-Agent 不能包含换行或双引号")) }
+        guard ![url, filter, userAgent].contains(where: { $0.contains(where: { $0.isNewline || "\r\n\"".contains($0) }) }) else { return (nil, L("地址、过滤规则和 User-Agent 不能包含换行或双引号")) }
         if !filter.isEmpty, (try? NSRegularExpression(pattern: filter)) == nil { return (nil, L("节点过滤不是有效的正则表达式")) }
         let library = nodeLibrary
         let text = library.read()
@@ -491,7 +491,7 @@ extension Core {
         let url = url.trimmingCharacters(in: .whitespaces)
         let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
         guard Self.isSubscriptionURL(url) else { throw APIError(message: L("订阅地址需要以 http://、https:// 或 file:// 开头")) }
-        guard ![url, userAgent].contains(where: { $0.contains(where: { "\r\n\"".contains($0) }) }) else { throw APIError(message: L("地址和 User-Agent 不能包含换行或双引号")) }
+        guard ![url, userAgent].contains(where: { $0.contains(where: { $0.isNewline || "\r\n\"".contains($0) }) }) else { throw APIError(message: L("地址和 User-Agent 不能包含换行或双引号")) }
         let name = "Sluice 预览 \(UUID().uuidString.prefix(8))"
         var line = "\(name) = policy-path=\"\(url)\""
         if !userAgent.isEmpty { line += ", user-agent=\"\(userAgent)\"" }
