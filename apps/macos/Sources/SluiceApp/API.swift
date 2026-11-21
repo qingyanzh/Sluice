@@ -18,6 +18,16 @@ struct SubscriptionCatalog: Decodable {
     var subscriptions: [SubscriptionStatus]? = nil
     /// Every rule as loaded, a managed source's included, in matching order.
     var rules: [CatalogRule]? = nil
+    /// Single nodes in the profile's `[Node Scope]` no source has any more.
+    var node_scope_missing: Int? = nil
+}
+
+extension SubscriptionNode {
+    /// What the node is apart from its name, as `[Node Scope]` and saved choices name it.
+    var identity: String? {
+        guard let kind, let server, let port else { return nil }
+        return "\(kind.lowercased())|\(server.lowercased())|\(port)"
+    }
 }
 
 struct CatalogRule: Decodable {

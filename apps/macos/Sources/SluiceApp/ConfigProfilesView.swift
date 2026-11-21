@@ -32,6 +32,7 @@ struct ConfigProfileList: View {
     let edit: (ProfileEdit) -> Void
     let delete: (String) -> Void
     var detach: (String) -> Void = { _ in }
+    @State private var scoping: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -81,7 +82,9 @@ struct ConfigProfileList: View {
                                     .disabled(active && !core.canChangeProfile)
                                 switch core.profileKinds[name] ?? .custom {
                                 case .custom: EmptyView()
-                                case .smart: Button("停止跟随模板…") { detach(name) }.disabled(active && !core.canChangeProfile)
+                                case .smart:
+                                    Button("节点范围…") { scoping = name }.disabled(active && !core.canChangeProfile)
+                                    Button("取消托管…") { detach(name) }.disabled(active && !core.canChangeProfile)
                                 case .managed: Button("停止跟随来源…") { detach(name) }.disabled(active && !core.canChangeProfile)
                                 }
                                 Divider()
@@ -103,11 +106,14 @@ struct ConfigProfileList: View {
             Divider().opacity(0.6)
             Label("点击切换配置", systemImage: "info.circle")
                 .font(DS.caption).foregroundStyle(DS.ink3)
-                .appHelp(L("文件夹中的 .conf 配置会自动加入列表，其他格式请使用「导入配置」，切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启"))
+                .appHelp(L("文件夹中的 .conf 配置会自动加入列表，切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启；节点在节点库里，所有配置共用"))
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .card()
         .frame(maxWidth: .infinity)
+        .sheet(isPresented: Binding(get: { scoping != nil }, set: { if !$0 { scoping = nil } })) {
+            if let scoping { NodeScopeSheet(profile: scoping) }
+        }
     }
 }
 

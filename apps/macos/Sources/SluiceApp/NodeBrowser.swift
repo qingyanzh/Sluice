@@ -100,6 +100,7 @@ struct NodesView: View {
     @State private var category = 0
     @State private var selected: NodeRecord?
     @State private var chainEdit: ChainEditorRequest?
+    @State private var scopeProfile: String?
 
     /// Titles collapse together only when the complete filter/action row needs room.
     private func actions(_ all: [NodeRecord]) -> some View {
@@ -165,6 +166,11 @@ struct NodesView: View {
             GuideStrip(icon: "info.circle", text: "节点来自订阅或手动添加，加入策略组后才会承载流量，无需启动代理也能测速",
                        action: ("编写策略组", { core.requestedPane = .policy }))
                 .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
+            if core.scopeMissing > 0, let profile = core.activeProfileName {
+                GuideStrip(icon: "exclamationmark.circle", text: String(format: L("「%@」的节点范围里有 %lld 个节点已经不在订阅里了"), profile, core.scopeMissing),
+                           action: ("调整范围", { scopeProfile = profile }))
+                    .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
+            }
             if core.loadingCatalog { ProgressView("正在读取订阅节点…").font(DS.small).padding(.bottom, 8) }
             if let loadError = loadError ?? core.catalogError {
                 ErrorText(raw: loadError).alertCard(tone: DS.fail).padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
@@ -214,6 +220,9 @@ struct NodesView: View {
             ProxyChainEditor(group: request.group, path: request.path, snapshot: request.text, originalName: request.originalName, inLibrary: request.inLibrary)
         }
         .sheet(item: $selected) { NodeDetailSheet(node: $0, latency: latency(for: $0), changed: refresh) }
+        .sheet(isPresented: Binding(get: { scopeProfile != nil }, set: { if !$0 { scopeProfile = nil } }), onDismiss: refresh) {
+            if let scopeProfile { NodeScopeSheet(profile: scopeProfile) }
+        }
         .onAppear {
             refresh()
             switch intent {

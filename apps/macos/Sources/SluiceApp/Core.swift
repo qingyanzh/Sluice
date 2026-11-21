@@ -461,6 +461,8 @@ final class Core: ObservableObject {
     @Published private(set) var nodeTests: [String: NodeTestResult] = [:]
     @Published private(set) var nodeLatencies: [String: Int] = [:]
     @Published private(set) var catalogNodes: [SubscriptionNode] = []
+    /// Nodes a smart profile's scope names that its sources no longer have.
+    @Published private(set) var scopeMissing = 0
     @Published private(set) var catalogGroups: [PolicyGroup] = []
     @Published private(set) var catalogError: String?
     @Published private(set) var loadingCatalog = false
@@ -3404,6 +3406,7 @@ final class Core: ObservableObject {
             let catalog = try JSONDecoder().decode(SubscriptionCatalog.self, from: Data(output.utf8))
             guard configPath == path, catalogRevision == revision else { return }
             catalogNodes = catalog.nodes; catalogGroups = catalog.groups
+            scopeMissing = catalog.node_scope_missing ?? 0
             catalogLoadedAt = Date()
             if let fresh = catalog.subscriptions, state != .running { receiveSubscriptions(fresh) }
             for (reference, result) in Array(nodeTests) { recordMeasurement(result, for: reference, at: automaticMeasuredAt[reference] ?? .distantPast) }

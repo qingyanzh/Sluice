@@ -291,6 +291,69 @@ struct NodeLibrary {
     }
 }
 
+/// A smart profile's `[Node Scope]`: whole subscriptions (new nodes join), single
+/// subscription nodes by server identity, manual nodes and chains by name. None means
+/// every node.
+struct NodeScope: Equatable {
+    var subscriptions: [String] = []
+    var nodes: [String] = []
+
+    static func read(_ text: String) -> NodeScope? {
+        let lines = ConfigText.lines(of: "Node Scope", in: text)
+        guard !lines.isEmpty else { return nil }
+        var scope = NodeScope()
+        for line in lines {
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            let key = StructuredConfig.trim(String(line[..<eq]))
+            let value = StructuredConfig.trim(String(line[line.index(after: eq)...])).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            if key == "subscription" { scope.subscriptions.append(value) } else if key == "node" { scope.nodes.append(value) }
+        }
+        return scope
+    }
+
+    /// `text` with this scope as its `[Node Scope]`, or without one for every node.
+    static func write(_ scope: NodeScope?, in text: String) -> String {
+        var current = ""
+        var kept: [String] = []
+        for raw in text.components(separatedBy: "\n") {
+            let line = StructuredConfig.trim(raw)
+            if line.hasPrefix("["), line.hasSuffix("]") { current = line; if current == "[Node Scope]" { continue } }
+            if current == "[Node Scope]" { continue }
+            kept.append(raw)
+        }
+        var out = kept.joined(separator: "\n")
+        guard let scope, !(scope.subscriptions.isEmpty && scope.nodes.isEmpty) else { return out }
+        let body = scope.subscriptions.map { "subscription = \($0)" } + scope.nodes.map { "node = \($0)" }
+        // Before the groups, where a reader looks for what the groups draw on.
+        let section = "[Node Scope]\n" + body.joined(separator: "\n") + "\n\n"
+        if let range = out.range(of: "[Proxy Group]") { out.insert(contentsOf: section, at: range.lowerBound) } else { out += "\n" + section }
+        return out
+    }
+
+    /// The scope for a choice made in the picker: whole subscriptions, and single nodes as
+    /// catalog ids (subscription nodes) or names (manual nodes, chains).
+    static func from(subscriptions: [String], picked: Set<String>, catalog: [SubscriptionNode]) -> NodeScope {
+        let whole = Set(subscriptions)
+        var nodes: [String] = []
+        for id in picked.sorted() {
+            if let node = catalog.first(where: { $0.id == id }) {
+                guard !whole.contains(node.source), let identity = node.identity else { continue }
+                if !nodes.contains(identity) { nodes.append(identity) }
+            } else if !nodes.contains(id) { nodes.append(id) }
+        }
+        return NodeScope(subscriptions: subscriptions, nodes: nodes)
+    }
+
+    /// What the picker shows ticked for this scope: catalog ids and names.
+    func picked(in catalog: [SubscriptionNode]) -> Set<String> {
+        var out = Set<String>()
+        for key in nodes {
+            if key.contains("|") { out.formUnion(catalog.filter { $0.identity == key.lowercased() }.map(\.id)) } else { out.insert(key) }
+        }
+        return out
+    }
+}
+
 /// Applying library edits: the library file, every profile that refers to the item, saved
 /// node choices and the running core.
 extension Core {
@@ -430,6 +493,19 @@ extension Core {
         if let error = await writeLibrary(added.text) { return ([], parsed.skipped, error) }
         libraryChanged()
         return (added.added, parsed.skipped, nil)
+    }
+
+    /// Sets a smart profile's node scope (nil: every node).
+    func setNodeScope(_ scope: NodeScope?, profile: String) async -> String? {
+        guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
+        do {
+            let text = try profiles().read(profile)
+            let updated = NodeScope.write(scope, in: text)
+            guard updated != text else { return nil }
+            if let error = await saveProfileText(profile, updated, expected: text, choices: nil) { return error }
+            Task { await loadNodeCatalog(force: true) }
+            return nil
+        } catch { return error.localizedDescription }
     }
 
     /// What removing `item` would do: per profile, and the library chains through it.
