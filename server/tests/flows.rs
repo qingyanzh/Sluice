@@ -478,12 +478,12 @@ async fn orders_paid_by_an_admin_extend_the_license_and_refunds_take_it_back() {
     let stats = get(&s, "/v1/admin/stats", &admin).await.json;
     assert_eq!((stats["paid_active"].as_i64(), stats["revenue_total"].as_i64(), stats["accounts"].as_i64()), (Some(1), Some(12000), Some(2)));
 
-    // The first payment's snapshot predates the renewal: refunding it must not erase that renewal.
-    let conflict = call(&s, "POST", &format!("/v1/admin/orders/{id}/refund"), Some(json!({})), Some(&admin), "en").await;
-    assert_eq!(conflict.status, StatusCode::CONFLICT);
-    assert_eq!(conflict.json["error"], "refund_conflict");
+    // Refunding an older payment retains the newer year.
+    let older = call(&s, "POST", &format!("/v1/admin/orders/{id}/refund"), Some(json!({})), Some(&admin), "en").await;
+    assert_eq!(older.status, StatusCode::OK);
+    assert_eq!(older.json["seats"], 2);
     let refunded = call(&s, "POST", &format!("/v1/admin/orders/{renew}/refund"), Some(json!({ "note": "asked" })), Some(&admin), "en").await;
-    assert_eq!(refunded.json["days_left"], 365);
+    assert_eq!(refunded.json["kind"], "trial");
 
     let detail = get(&s, "/v1/admin/accounts/kai@example.com", &admin).await.json;
     assert_eq!(detail["orders"].as_array().unwrap().len(), 2);
@@ -692,15 +692,15 @@ async fn lifetime_plans_never_expire_and_refunds_restore_the_previous_license() 
     let back = call(&s, "POST", &format!("/v1/admin/orders/{renew}/refund"), Some(json!({})), Some(&admin), "en").await.json;
     assert_eq!((back["seats"].as_i64(), back["term"]["days_left"].as_i64()), (Some(4), Some(365)));
 
-    // The first order cannot erase the still-paid extra seats and yearly purchase.
-    let conflict = call(&s, "POST", &format!("/v1/admin/orders/{id}/refund"), Some(json!({})), Some(&admin), "en").await;
-    assert_eq!(conflict.status, StatusCode::CONFLICT);
-    assert_eq!(conflict.json["error"], "refund_conflict");
-    // Reverse the remaining purchases before restoring the first order's trial snapshot.
+    // Refund the oldest lifetime purchase before the newer year and extra lifetime seat.
+    let back = call(&s, "POST", &format!("/v1/admin/orders/{id}/refund"), Some(json!({})), Some(&admin), "en").await;
+    assert_eq!(back.status, StatusCode::OK);
+    assert_eq!(back.json["lifetime_seats"], 1);
+    assert_eq!(back.json["term"]["days_left"], 365);
     for order in [first_year, more_lifetime] {
         assert_eq!(call(&s, "POST", &format!("/v1/admin/orders/{order}/refund"), Some(json!({})), Some(&admin), "en").await.status, StatusCode::OK);
     }
-    let back = call(&s, "POST", &format!("/v1/admin/orders/{id}/refund"), Some(json!({})), Some(&admin), "en").await.json;
+    let back = get(&s, "/v1/license", &user).await.json;
     assert_eq!((back["kind"].as_str(), back["seats"].as_i64(), back["lifetime"].as_bool()), (Some("trial"), Some(1), Some(false)));
 }
 

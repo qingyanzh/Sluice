@@ -5,6 +5,7 @@ pub mod account;
 pub mod admin;
 pub mod billing;
 pub mod crypto;
+mod entitlement;
 pub mod gateway;
 pub mod guard;
 pub mod limit;

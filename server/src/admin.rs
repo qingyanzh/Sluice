@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use crate::account::{iso, lang, parse, ApiError, ApiResult, AppState, Service};
 use crate::billing;
 use crate::mail::Lang;
-use crate::store::{Account, License};
+use crate::store::Account;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -134,9 +134,12 @@ async fn set_license(State(s): State<AppState>, headers: HeaderMap, Path(email):
     }
     let a = target(&s, &email, lang)?;
     let now = crate::now();
-    let before = s.store.ensure_license(a.id, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
-    let license = License { kind: req.kind, seats: req.seats, expires: req.expires, lifetime_seats: req.lifetime_seats.unwrap_or(before.lifetime_seats) };
-    s.store.set_license(a.id, &license, now).map_err(|e| ApiError::internal(lang, e))?;
+    let (before, license) = s.store.edit_license(a.id, now, |license| {
+        license.kind = req.kind;
+        license.seats = req.seats;
+        license.expires = req.expires;
+        if let Some(seats) = req.lifetime_seats { license.lifetime_seats = seats; }
+    }).map_err(|e| ApiError::internal(lang, e))?;
     log(&s, &me, "license.set", &a.email, &format!("{} {}×{} +∞×{} → {} {}×{} +∞×{}", iso(before.expires), before.kind, before.seats, before.lifetime_seats,
         iso(license.expires), license.kind, license.seats, license.lifetime_seats), lang)?;
     Ok(Json(billing::license_json(&s, a.id, lang)?).into_response())

@@ -361,10 +361,7 @@ async fn batch(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> Ap
             ("accounts", "extend") => {
                 if !(1..=3650).contains(&req.days) { return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", lang)); }
                 let Some(account) = s.store.account(&id.to_lowercase()).map_err(e)? else { skip(id, "not_found"); continue };
-                let Some(mut license) = s.store.license(account.id).map_err(e)? else { skip(id, "no_term"); continue };
-                if license.seats <= 0 { skip(id, "no_term"); continue; }
-                license.expires = license.expires.max(now) + req.days * 86400;
-                s.store.set_license(account.id, &license, now).map_err(e)?;
+                if !s.store.extend_license(account.id, req.days, now).map_err(e)? { skip(id, "no_term"); continue; }
                 s.store.audit(&me, "license.extend", &account.email, &format!("+{} days {}", req.days, note), now).map_err(e)?;
             }
             ("accounts", action @ ("disable" | "enable" | "end_sessions" | "delete")) => {

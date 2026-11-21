@@ -74,10 +74,18 @@ Verified sign-ins commit the current key check, device seat, trial-use marker an
 - Rate limits live in memory, so run one account service instance. Several instances need
   a shared limiter and a shared database. Identity buckets are bounded; when full, new
   identities are rejected until old buckets expire without resetting existing daily quotas.
-- Refunds restore a snapshot only while the current license still matches what that order granted. Later payments or manual edits return `refund_conflict` (409), as do old orders without a usable snapshot; review those manually. Multiple automatic refunds must follow reverse payment order.
-- Payment and refund status, the previous-license snapshot and license changes commit in
-  one SQLite transaction; a storage failure rolls all of them back. Admin date filters
-  accept real calendar dates in years 1–9999.
+- Entitlements are an append-only ledger (`entitlements`); `licenses` is its transactional
+  projection. Purchases replay their original plan, mode and payment time; refunds omit that
+  purchase, in any order. Absolute admin edits remain authoritative at their position in the
+  ledger; batch extensions remain relative operations. Refunding a purchase before a later
+  absolute admin edit therefore preserves that edit.
+- Startup migrates provable legacy snapshot chains without changing current rights. Ambiguous
+  chains or missing history preserve the current license as a baseline and mark their orders
+  `manual_review`; the console displays this and disables automatic refund. The API returns
+  `refund_conflict` (409) for these records. Review their historic entitlements manually.
+- Payment/refund status, ledger entries and projected license commit in one SQLite transaction;
+  a storage failure rolls all of them back. Admin edits and extensions re-read the license in
+  their write transaction. Admin date filters accept real calendar dates in years 1–9999.
 
 ## Tests
 
