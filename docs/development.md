@@ -242,6 +242,12 @@
 - **下一步**：规则、DNS、事件、cron 与通知，再接应用页；未启动应用或操作本机网络。
 
 新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
+### 2026-11-21 无用代码与文案清理、审查遗留的测试回归
+
+- **删除**：应用里没有任何调用的 `ApplicationRequestPicker.swift`、`AppEvents.hasItems`、`splitRate`/`splitBytes`、`DS.accentFill`、`MenuColumnView.arrowGap`、`RequestMenu.nsMenu`、`ExtensionsView.accountTool`、`TokenLogScanner.completeLines`、`Core.seedRequestsForTesting`/`upRate`/`downRate`（逐个在 Swift、Rust、脚本、CI 和文档里检索确认）；英文文案里中文原文已不在任何源码中的 505 条（只含格式符、无法靠文本确认的条目保留）。设计规范里列出的 `glassTile`、`sidebarSelection`、`warnFill` 保留；系统和 Sparkle 按名称回调的委托方法不算无用。
+- **修复的回归**（审查期间引入、`swift test` 全量运行才发现）：规则编辑器缺少 `SCRIPT` 的类型说明；“规则”页第四个标签（脚本）让页头在最窄窗口下超宽，切换器从 340 缩到 280；出口守护的旧测试仍认为只剩团队标识的守护应被丢弃（团队标识守护是有意支持的，改测试）；菜单桥测试在未打包时期待请求成功，而身份校验会拒绝无法证明来源的请求（改为验证拒绝）。
+- **验证**：`swift build`、`plutil -lint`；`swift test` 全量只剩已知依赖 127.0.0.1 的套件（E2ELaunch、GlobalNodeTest、GroupTestHTTPStream、GuardFlowFeed、StoppedProbe、TakeoverLifecycle）失败，改动前同样失败。
+- **留下的问题**：全量逐行审查仍未完成（桌面卡片、结构化编辑器等界面，内核、导入、MITM、脚本的剩余文件），见 `.codex-brief/audit-result.md`。
 ### 2026-11-21 服务端订单：报价时效与待付上限（审查遗留决定 1）
 
 - **决定**：待付订单的报价 24 小时内有效，过期后状态改为 `expired`，不能再确认付款；每个账户最多 3 笔待付订单，第 4 笔不再报错，而是取消最早的一笔。管理员改授权与付款结算各自在一个事务里、在事务内重新读取当前授权（`settle_order` 已是这样）。

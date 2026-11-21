@@ -251,9 +251,6 @@ struct NoticeStrip: View {
 
     private var items: [Item] { Self.items(core: core, events: events) }
 
-    /// Whether there is anything to show, for the row that holds the strip.
-    @MainActor static func hasItems(core: Core, events: AppEvents) -> Bool { !items(core: core, events: events).isEmpty }
-
     @MainActor static func items(core: Core, events: AppEvents) -> [Item] {
         // Newest first: the strip shows the latest message, and a condition that has been true
         // for a while never holds the slot against something that just happened.

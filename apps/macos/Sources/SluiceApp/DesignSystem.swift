@@ -201,7 +201,6 @@ enum DS {
     static let fieldHighlight = Color.white.opacity(0.12)
     /// Accent backgrounds: a wash behind guidance and selection, a fill behind icons and chips.
     static let accentWash = accent.opacity(0.07)
-    static let accentFill = accent.opacity(0.12)
     /// Informational tone: a calm blue-grey, distinct from the sapphire action colour.
     static let info = dynamic(light: hex(0x526C85), dark: hex(0xA1BBD3))
     /// Icons beside titles and options are bare symbols, no tile: the IP card's globe sets the

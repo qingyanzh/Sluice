@@ -210,7 +210,7 @@ struct RulesPageSwitch: View {
                                  (RulesPage.ruleSets.rawValue, L("规则集"), "list.bullet.rectangle"),
                                  (RulesPage.modules.rawValue, L("模块"), "puzzlepiece.extension"),
                                  (RulesPage.scripts.rawValue, L("脚本"), "curlybraces")],
-                       selection: $page).frame(width: 340)
+                       selection: $page).frame(width: 280)
     }
 }
 

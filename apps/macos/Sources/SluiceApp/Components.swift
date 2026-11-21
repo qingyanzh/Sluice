@@ -801,18 +801,6 @@ struct AnimatedMetricNumber: View, Animatable {
     }
 }
 
-/// "12.3 KB/s" split into number and unit for big displays.
-func splitRate(_ bytes: Double) -> (String, String) {
-    let s = formatBytes(bytes)
-    let parts = s.split(separator: " ")
-    return (String(parts.first ?? ""), parts.count > 1 ? "\(parts[1])/s" : "KB/s")
-}
-
-func splitBytes(_ bytes: Double) -> (String, String) {
-    let parts = formatBytes(bytes).split(separator: " ")
-    return (String(parts.first ?? ""), parts.count > 1 ? String(parts[1]) : "KB")
-}
-
 // MARK: activity
 
 extension String {

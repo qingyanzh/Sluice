@@ -49,7 +49,6 @@ struct ExtensionsView: View {
     @State private var renaming: CodexAccount?
     @State private var newLabel = ""
     @State private var page = ExtensionPage.chatGPT
-    private var accountTool: AccountTool { page == .claude ? .claude : .chatGPT }
 
     var body: some View {
         ScrollView { content }

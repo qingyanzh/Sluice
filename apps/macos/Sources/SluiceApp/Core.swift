@@ -449,10 +449,6 @@ final class Core: ObservableObject {
     private(set) var connections: [Connection] { get { live.connections } set { live.connections = newValue } }
     private(set) var activeConnections: [ActiveConnection] { get { live.activeConnections } set { live.activeConnections = newValue } }
     #if DEBUG
-    /// Sample rows for tests and offscreen renders.
-    func seedRequestsForTesting(recent: [Connection], active: [ActiveConnection] = []) {
-        connections = recent; activeConnections = active
-    }
     #endif
     @Published private(set) var activeConnectionsError: String?
     @Published private(set) var activeConnectionsLoaded = false
@@ -654,8 +650,6 @@ final class Core: ObservableObject {
     @Published private(set) var privileged = false
     /// Smoothed display values. Charts below retain the accepted raw samples.
     private(set) var displayedRates: DisplayedRates { get { live.displayedRates } set { live.displayedRates = newValue } }
-    var upRate: Double { displayedRates.up.value }
-    var downRate: Double { displayedRates.down.value }
     private(set) var traffic: Traffic? { get { live.traffic } set { live.traffic = newValue } }
     /// Last 60 raw per-second samples, oldest first, with stable timestamp IDs.
     private(set) var rateHistory: [TrafficRatePoint] { get { live.rateHistory } set { live.rateHistory = newValue } }
