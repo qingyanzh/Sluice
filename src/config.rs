@@ -48,6 +48,8 @@ pub struct General {
 #[derive(Debug, Clone)]
 pub enum ProxyDef {
     TlsConfigured { inner: Box<ProxyDef>, options: crate::transport::TlsOptions },
+    /// Connections ride a sing-mux session (`smux=true`) over the inner node.
+    Muxed { inner: Box<ProxyDef>, mux: crate::singmux::MuxOptions },
     /// Preserve an explicit per-node UDP policy without changing TCP transport.
     UdpDisabled(Box<ProxyDef>),
     Masque(crate::masque::Config),
@@ -126,20 +128,28 @@ pub enum ProxyDef {
 
 impl ProxyDef {
     pub fn underlying(&self) -> &Self {
-        match self { Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } => inner.underlying(), _ => self }
+        match self { Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } => inner.underlying(), _ => self }
     }
     pub fn underlying_mut(&mut self) -> &mut Self {
-        match self { Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } => inner.underlying_mut(), _ => self }
+        match self { Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } => inner.underlying_mut(), _ => self }
     }
     pub fn tls_options(&self) -> crate::transport::TlsOptions {
         match self {
             Self::TlsConfigured { options, .. } => options.clone(),
-            Self::UdpDisabled(inner) => inner.tls_options(),
+            Self::UdpDisabled(inner) | Self::Muxed { inner, .. } => inner.tls_options(),
             _ => Default::default(),
         }
     }
+    /// The node's sing-mux settings, when it has them.
+    pub fn mux_options(&self) -> Option<&crate::singmux::MuxOptions> {
+        match self {
+            Self::Muxed { mux, .. } => Some(mux),
+            Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } => inner.mux_options(),
+            _ => None,
+        }
+    }
     pub fn udp_enabled(&self) -> bool {
-        if let Self::TlsConfigured { inner, .. } = self { return inner.udp_enabled(); }
+        if let Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } = self { return inner.udp_enabled(); }
         if let Self::Snell(config) = self { return config.supports_udp(); }
         !matches!(self, Self::UdpDisabled(_) | Self::AnyTls { udp: false, .. }
             | Self::HttpConnect { .. } | Self::H2Connect { .. } | Self::Ssh(_))
@@ -148,7 +158,7 @@ impl ProxyDef {
     pub fn endpoint(&self) -> crate::util::Target {
         let (server, port) = match self {
             Self::UdpDisabled(inner) => return inner.endpoint(),
-            Self::TlsConfigured { inner, .. } => return inner.endpoint(),
+            Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } => return inner.endpoint(),
             Self::Masque(config) => (&config.server, &config.port),
             Self::TrustTunnel(config) => (&config.server, &config.port),
             Self::Snell(config) => (&config.server, &config.port),
@@ -168,6 +178,7 @@ impl ProxyDef {
     /// Renders the proxy as a `[Proxy]` line that `parse_proxy` reads back.
     pub fn to_line(&self, name: &str) -> String {
         if let Self::UdpDisabled(inner) = self { return format!("{}, udp=false", inner.to_line(name)); }
+        if let Self::Muxed { inner, mux } = self { return format!("{}, {}", inner.to_line(name), mux.parts().join(", ")); }
         if let Self::TlsConfigured { inner, options } = self {
             let mut line = inner.to_line(name);
             if let Some(alpn) = &options.alpn { line.push_str(&format!(", alpn={}", serde_json::to_string(&alpn.join("|")).expect("string serialization"))); }
@@ -210,7 +221,7 @@ impl ProxyDef {
             }
         };
         match self {
-            Self::UdpDisabled(_) | Self::TlsConfigured { .. } => unreachable!(),
+            Self::UdpDisabled(_) | Self::TlsConfigured { .. } | Self::Muxed { .. } => unreachable!(),
             ProxyDef::Masque(config) => parts.extend(config.parts()),
             ProxyDef::TrustTunnel(config) => parts.extend(config.parts()),
             ProxyDef::Snell(config) => parts.extend(config.parts()),
@@ -820,11 +831,24 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
         },
         other => bail!("unsupported proxy type {other:?} (supported: socks5, http, https, http2, ssh, ss, ssr, trojan, anytls, vless, vmess, hysteria, hysteria2, tuic, wireguard, snell, trust-tunnel, masque)"),
     };
+    let mux = crate::singmux::MuxOptions::take(&mut params)?;
     if !params.is_empty() {
         let mut unknown: Vec<_> = params.keys().map(String::as_str).collect();
         unknown.sort_unstable();
         bail!("unsupported proxy parameter(s): {}", unknown.join(", "));
     }
+    let def = match mux {
+        Some(mux) => {
+            match &def {
+                ProxyDef::Shadowsocks { .. } | ProxyDef::Vmess { .. } | ProxyDef::Trojan { .. } => {}
+                ProxyDef::Vless { flow: Some(_), .. } => bail!("smux cannot be used with a VLESS flow"),
+                ProxyDef::Vless { .. } => {}
+                _ => bail!("smux is only supported on ss, vmess, vless and trojan nodes"),
+            }
+            ProxyDef::Muxed { inner: Box::new(def), mux }
+        }
+        None => def,
+    };
     let def = match stream_tls_options.filter(|options| options.alpn.is_some() || options.client_fingerprint.is_some()) {
         Some(options) => ProxyDef::TlsConfigured { inner: Box::new(def), options },
         None => def,

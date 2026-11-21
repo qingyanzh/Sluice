@@ -136,7 +136,9 @@
 5. ✅ **首页、命令面板、配置文件页**：首页订阅卡片显示全部订阅，过期、将用完、快到期的排前，四条以后收起；命令面板去掉“导入完整配置”，加“添加订阅”“添加节点”；“配置文件”页列表加“节点库”，编辑文本前后经内核校验。侧栏切换器显示“自定义”或“智能配置 · 托管”。
 6. ✅ **英文文案**：新增文案同步写入 `Localization/en.lproj/Localizable.strings`。
 
-**B. 节点协议**：按后台“导入兼容”里 `format:subscription` 报告的设备数排序。已知：smux（sing-mux）、juicity、mieru、Hysteria v1 的 Brutal 拥塞控制。
+**B. 节点协议**：按后台“导入兼容”里 `format:subscription` 报告的设备数排序。
+- ✅ smux（sing-mux）：`src/singmux.rs`，smux 和 h2mux 两种会话、填充、UDP 包带地址模式；yamux 和 Brutal 不做（见开发记录）。
+- juicity、mieru、Hysteria v1 的 Brutal 拥塞控制：待做。
 
 **C. 自定义配置的专业能力**：
 1. **Module**：可复用的规则、重写、MITM、Host 片段，按配置启用（用户指南第 10 节有实现设计）。
@@ -155,6 +157,12 @@
 ## 开发记录
 
 新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
+### 2026-11-21 规划 B：sing-mux 多路复用
+
+- **做了什么**：`src/singmux.rs`。Shadowsocks、VMess、VLESS（无 flow）、Trojan 节点的 `smux=true`（YAML `smux: {enabled: true}`）：每个节点一条会话（`Outbound::Mux`，经节点连接 `sp.mux.sing-box.arpa:444`），连接是会话里的流，流请求为 2 字节标志加 SOCKS 式地址，响应状态在第一次读取时检查（失败时把服务端的错误文字作为读取错误）。会话协议 `smux`（xtaci/smux v1，客户端流号 3、5、7…，帧头小端）和 `h2mux`（HTTP/2 直连，每个流一个 `CONNECT localhost`，默认）；`smux-padding` 按 sing-mux 的规则给前 16 次读写各加 256–767 字节填充；UDP 用包带地址模式（`udp::Framing::SingMux`），`smux-only-tcp` 时走节点自己的 UDP。会话断开后重建；在链路里每个连接单独建会话（`connect_unshared`），否则会绕过链路。配置里是 `ProxyDef::Muxed` 包装，节点行 `smux=true, smux-protocol=…, smux-padding=true, smux-only-tcp=true`。
+- **不做的**：yamux（帧格式和窗口更新要另写一套，订阅里少见）；Brutal（要两端的 Linux 内核模块，macOS 做不了）。这两种节点跳过并写明原因。`max-connections` 等只影响会话分配，不使用。
+- **验证**：`singmux::tests` 用测试服务端跑 smux 和 h2mux、有无填充，三个并发流（含 200 KB）、远端拒绝的错误文字、UDP 每个包保留自己的地址；`yaml_nodes::tests::smux_rides_on_ss_vmess_vless_and_trojan_and_survives_the_node_line`；节点对照样本加了两个 smux 节点，和 mihomo 一致。
+- **留下的问题**：没有和真实的 sing-box、mihomo 服务端互通（等 `CI` 重新启用后加进 interop）。
 ### 2026-11-21 节点库改造第 8 步：验证
 
 - **真实配置迁移**：新增只在设置 `SLUICE_MIGRATION_SAMPLE=<profiles 目录>` 时运行的 `NodeLibraryMigrationCoreTests.testARealProfilesFolderMovesWithTheSameRouting`：把目录复制到临时位置（原目录不写），迁移前后对每份配置的 9 个常见目标跑 `sluice route` 比较。用本机 3 份真实配置运行：移入 2 个订阅，没有需要处理的配置，27 个路由判断全部一致（含经真实订阅节点的出口）。

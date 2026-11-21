@@ -100,11 +100,11 @@ const DEGRADABLE_NESTED: &[(&str, &str)] = &[
 
 fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
-        "ss" => &["cipher", "password", "plugin", "plugin-opts", "client-fingerprint"],
+        "ss" => &["cipher", "password", "plugin", "plugin-opts", "client-fingerprint", "smux"],
         "ssr" => &["cipher", "password", "protocol", "protocol-param", "obfs", "obfs-param"],
-        "trojan" => &["password", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
-        "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "http-opts", "alpn", "client-fingerprint"],
-        "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
+        "trojan" => &["password", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint", "smux"],
+        "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "http-opts", "alpn", "client-fingerprint", "smux"],
+        "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint", "smux"],
         "anytls" => &["password", "tls", "sni", "servername", "skip-cert-verify", "tfo", "alpn", "client-fingerprint", "padding-scheme"],
         "hysteria2" => &["password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval"],
         "hysteria" => &["auth-str", "auth_str", "auth", "obfs", "alpn", "up", "down", "sni", "servername", "skip-cert-verify", "ports", "hop-interval"],
@@ -253,6 +253,27 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
         }
         Some(other) => bail!("transport {other:?} not supported yet"),
     }
+}
+
+/// mihomo's `smux: {enabled, protocol, padding, only-tcp, …}`. The connection-count and
+/// statistics options only tune how sessions are shared and are left out; Brutal needs a
+/// Linux kernel module on both ends and is refused.
+fn smux(v: &Value) -> Result<Option<crate::singmux::MuxOptions>> {
+    let Some(value) = v.get("smux") else { return Ok(None) };
+    let Some(map) = value.as_mapping() else { bail!("smux must be a mapping") };
+    if !flag(value, "enabled") { return Ok(None); }
+    for key in map.keys() {
+        let key = key.as_str().unwrap_or_default();
+        if !matches!(key, "enabled" | "protocol" | "padding" | "only-tcp" | "max-connections" | "min-streams" | "max-streams" | "statistic" | "brutal-opts") {
+            bail!("unsupported smux option {key:?}");
+        }
+    }
+    if value.get("brutal-opts").is_some_and(|b| flag(b, "enabled")) { bail!("smux brutal-opts not supported"); }
+    Ok(Some(crate::singmux::MuxOptions {
+        protocol: crate::singmux::Protocol::parse(&s(value, "protocol").unwrap_or_default())?,
+        padding: flag(value, "padding"),
+        only_tcp: flag(value, "only-tcp"),
+    }))
 }
 
 /// `plugin-opts: {mode: tls, host: x, tls: true}` as SIP003 `mode=tls;host=x;tls`.
@@ -522,6 +543,13 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
         other => bail!("{other} not supported"),
     };
     let kind = need(v, "type")?;
+    let def = match smux(v)? {
+        Some(mux) => {
+            if matches!(&def, ProxyDef::Vless { flow: Some(_), .. }) { bail!("smux cannot be used with a VLESS flow"); }
+            ProxyDef::Muxed { inner: Box::new(def), mux }
+        }
+        None => def,
+    };
     let def = if matches!(kind.as_str(), "trojan" | "vmess" | "vless" | "socks5" | "http" | "https" | "http2")
         && (v.get("alpn").is_some() || v.get("client-fingerprint").is_some()) {
         let alpn = v.get("alpn").map(|value| -> Result<Vec<String>> {
@@ -614,6 +642,38 @@ mod tests {
         let (nodes, skipped) = parse(&conflicting).unwrap();
         assert!(nodes.is_empty());
         assert!(skipped[0].contains("conflicting WebSocket paths"));
+    }
+
+    #[test]
+    fn smux_rides_on_ss_vmess_vless_and_trojan_and_survives_the_node_line() {
+        let uuid = "11111111-1111-1111-1111-111111111111";
+        for node in [
+            "type: ss, cipher: aes-128-gcm, password: x".to_string(),
+            format!("type: vmess, uuid: {uuid}, alterId: 0, cipher: auto"),
+            format!("type: vless, uuid: {uuid}"),
+            "type: trojan, password: x".to_string(),
+        ] {
+            let yaml = format!("proxies: [{{name: M, server: proxy.test, port: 443, {node}, smux: {{enabled: true, protocol: smux, padding: true, max-connections: 4, min-streams: 4, statistic: false}}}}]");
+            let (nodes, skipped) = parse(&yaml).unwrap();
+            assert!(skipped.is_empty(), "{node}: {skipped:?}");
+            let mux = nodes[0].1.mux_options().cloned().unwrap();
+            assert_eq!((mux.protocol, mux.padding, mux.only_tcp), (crate::singmux::Protocol::Smux, true, false));
+            let line = nodes[0].1.to_line("M");
+            assert!(line.contains("smux=true, smux-protocol=smux, smux-padding=true"), "{line}");
+            let (_, back) = crate::config::parse_proxy(&line).unwrap();
+            assert_eq!(back.mux_options(), Some(&mux), "{line}");
+            assert!(crate::router::build_outbound("M", &back).is_ok());
+        }
+        let (nodes, _) = parse("proxies: [{name: M, type: trojan, server: h, port: 443, password: x, smux: {enabled: true, only-tcp: true}}]").unwrap();
+        let mux = nodes[0].1.mux_options().unwrap();
+        assert_eq!((mux.protocol, mux.only_tcp), (crate::singmux::Protocol::H2Mux, true), "h2mux is the default");
+        let (nodes, _) = parse("proxies: [{name: M, type: trojan, server: h, port: 443, password: x, smux: {enabled: false, protocol: smux}}]").unwrap();
+        assert!(nodes[0].1.mux_options().is_none());
+        for refused in [format!("type: vless, uuid: {uuid}, flow: xtls-rprx-vision, tls: true"), "type: hysteria2, password: x".to_string()] {
+            let (nodes, skipped) = parse(&format!("proxies: [{{name: M, server: h, port: 443, {refused}, smux: {{enabled: true}}}}]")).unwrap();
+            assert!(nodes.is_empty() && skipped.len() == 1, "{refused}");
+        }
+        assert!(crate::config::parse_proxy("M = hysteria2, h, 443, password=x, smux=true").is_err());
     }
 
     #[test]
@@ -809,7 +869,7 @@ mod tests {
     #[test]
     fn protocol_options_and_invalid_flags_are_not_silently_discarded() {
         for extra in ["tls: null", "skip-cert-verify: maybe", "multiplex: true",
-            "smux: {enabled: true}", "smux: false", "routing-mark: 42", "ip-version: ipv6",
+            "smux: false", "smux: {enabled: true, protocol: yamux}", "smux: {enabled: true, brutal-opts: {enabled: true}}", "routing-mark: 42", "ip-version: ipv6",
             "packet-encoding: packetaddr", "encryption: custom"] {
             let yaml = format!("proxies:\n- {{name: Test, type: vless, server: h, port: 443, uuid: u, {extra}}}");
             let (nodes, skipped) = parse(&yaml).unwrap();
@@ -824,8 +884,8 @@ mod tests {
             let item = &load(&yaml).unwrap()["proxies"][0];
             assert_eq!(degraded_options(item), if key.is_empty() { vec![] } else { vec![key.to_string()] }, "{extra}");
         }
-        let item = &load("proxies: [{name: T, type: vless, server: h, port: 443, uuid: u, smux: {enabled: true}}]").unwrap()["proxies"][0];
-        assert_eq!(issue_key(item), ("node-option", "smux".to_string()));
+        let item = &load("proxies: [{name: T, type: vless, server: h, port: 443, uuid: u, multiplex: true}]").unwrap()["proxies"][0];
+        assert_eq!(issue_key(item), ("node-option", "multiplex".to_string()));
         let item = &load("proxies: [{name: T, type: mieru, server: h, port: 443}]").unwrap()["proxies"][0];
         assert_eq!(issue_key(item), ("node-type", "mieru".to_string()));
         let (nodes, skipped) = parse("proxies:\n- {name: Test, type: vmess, server: h, port: 443, uuid: u, alterId: invalid}").unwrap();

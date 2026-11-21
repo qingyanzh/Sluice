@@ -1271,7 +1271,7 @@ mod tests {
             let imported = convert(&unsupported, "https://example.test/profile", BASE).unwrap();
             assert!(has_lost(&imported), "{unsupported}");
         }
-        for option in ["dialer-proxy: Other", "smux: {enabled: true}", "interface-name: en1", "routing-mark: 42"] {
+        for option in ["dialer-proxy: Other", "smux: {enabled: true, protocol: yamux}", "interface-name: en1", "routing-mark: 42"] {
             let unsupported = SOURCE.replace("password: fixture", &format!("password: fixture, {option}"))
                 .replace("proxy-groups:", "  - {name: Good, type: trojan, server: good.example, port: 443, password: fixture}\nproxy-groups:");
             assert!(has_lost(&convert(&unsupported, "https://example.test/profile", BASE).unwrap()));
@@ -1616,7 +1616,7 @@ rule-providers:
             "proxies:\n",
             "  - {name: 🇭🇰 香港 01, type: trojan, server: a.example, port: 443, password: x}\n",
             "  - {name: 🇭🇰 香港 Juicity, type: juicity, server: b.example, port: 443, uuid: secret-auth, password: x}\n",
-            "  - {name: 🇯🇵 日本 smux, type: ss, server: c.example, port: 443, cipher: aes-128-gcm, password: secret-pw, smux: {enabled: true}}\n",
+            "  - {name: 🇯🇵 日本 smux, type: ss, server: c.example, port: 443, cipher: aes-128-gcm, password: secret-pw, smux: {enabled: true, protocol: yamux}}\n",
             "  - {name: 🇺🇸 美国 mieru, type: mieru, server: d.example, port: 2999, transport: TCP, username: u, password: secret-pw}\n",
             "  - {name: 🇸🇬 新加坡 坏, type: vless, server: e.example, port: 443, uuid: not-a-uuid-and-longer-than-thirty-bytes}\n",
             "  - {name: 🇯🇵 排除, type: juicity, server: f.example, port: 443, uuid: x, password: x}\n",
@@ -1633,7 +1633,7 @@ rule-providers:
         let airport = info("机场");
         assert_eq!(airport.node_count, 1);
         let entries: Vec<_> = airport.skipped.iter().map(|n| (n.name.as_str(), n.key.as_str())).collect();
-        assert_eq!(entries, [("🇭🇰 香港 Juicity", "node-type:juicity"), ("🇯🇵 日本 smux", "node-option:smux"),
+        assert_eq!(entries, [("🇭🇰 香港 Juicity", "node-type:juicity"), ("🇯🇵 日本 smux", "node:invalid"),
                              ("🇺🇸 美国 mieru", "node-type:mieru"), ("🇸🇬 新加坡 坏", "node:invalid")],
                    "a filtered-out entry is not listed");
         let links = info("链接");

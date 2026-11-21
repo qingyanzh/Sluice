@@ -110,3 +110,5 @@ proxies:
   - {name: "HTTPS", type: http, server: 203.0.113.29, port: 443, username: user, password: pass, tls: true, sni: p.example.com}
   - {name: "SSH", type: ssh, server: 203.0.113.30, port: 22, username: root, password: pass}
   - {name: "Exit via SG", type: ss, server: 203.0.113.31, port: 8388, cipher: aes-256-gcm, password: secret, dialer-proxy: "🇸🇬 VLESS Reality"}
+  - {name: "Trojan smux", type: trojan, server: 203.0.113.32, port: 443, password: secret, sni: t.example.com, smux: {enabled: true, protocol: smux, padding: true, max-connections: 4}}
+  - {name: "VMess h2mux", type: vmess, server: 203.0.113.33, port: 443, uuid: 6f9cfb41-0f4d-4a9b-9a3c-1d1f6f0f1a18, alterId: 0, cipher: auto, smux: {enabled: true, only-tcp: true}}

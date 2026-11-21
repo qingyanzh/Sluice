@@ -222,6 +222,8 @@ pub enum Framing {
     /// Xray XUDP: Mux.Cool frames on session 0 (see [`xudp_frame`]); `Target` stands in
     /// for replies whose frame names no source.
     Xudp(Target),
+    /// sing-mux packet-addr streams: `ATYP addr port len(u16) payload` both ways.
+    SingMux,
 }
 
 /// sing-box common/uot packet format, shared by both directions in non-connect mode.
@@ -268,6 +270,7 @@ impl Framing {
             Self::Trojan => "Trojan".into(),
             Self::Uot => "UoT".into(),
             Self::Xudp(t) => format!("XUDP {t}"),
+            Self::SingMux => "sing-mux".into(),
         }
     }
 
@@ -285,6 +288,13 @@ impl Framing {
                 Ok(out)
             }
             Framing::Uot => uot_frame(&p.addr, &p.data),
+            Framing::SingMux => {
+                let mut out = Vec::with_capacity(p.data.len() + 32);
+                p.addr.write_socks_addr(&mut out)?;
+                out.extend_from_slice(&(p.data.len() as u16).to_be_bytes());
+                out.extend_from_slice(&p.data);
+                Ok(out)
+            }
             Framing::Xudp(_) => xudp_frame(first, &p.addr, &p.data),
         }
     }
@@ -301,6 +311,16 @@ impl Framing {
                     return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "trojan: bad packet delimiter"));
                 }
                 let mut data = vec![0u8; len];
+                r.read_exact(&mut data).await?;
+                Ok(Some(Packet { addr, data }))
+            }
+            Framing::SingMux => {
+                let addr = match read_socks_addr(r).await {
+                    Ok(addr) => addr,
+                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+                    Err(e) => return Err(e),
+                };
+                let mut data = vec![0; r.read_u16().await? as usize];
                 r.read_exact(&mut data).await?;
                 Ok(Some(Packet { addr, data }))
             }

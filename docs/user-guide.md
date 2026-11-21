@@ -472,6 +472,8 @@ VMess 的 `encrypt-method` 支持 `auto`、`aes-128-gcm`、`chacha20-poly1305`�
 建立一条出站连接（包含 TCP 连接和各协议的握手）最长等待 30 秒；`smart` 策略组的候选节点为 10 秒。节点接受了 TCP 连接却不再回应时，请求会在这个时限后失败并写入日志，而不是一直挂起。节点选择（`POST /v1/policies/<组>?select=`）不会等待正在进行的订阅下载或配置重载：选择立即生效，下载完成后换入的新路由会保留它。
 
 所有出站均在 Rust 进程内实现，不依赖外置代理内核。以下是 Sluice 的配置语法，不代表兼容其他客户端的所有同名参数。
+**多路复用（sing-mux）**：Shadowsocks、VMess、VLESS（不带 flow）和 Trojan 节点可以加 `smux=true`，与 sing-box、mihomo 的 `smux: {enabled: true}` 相同：这个节点的所有连接共用一条到服务器的会话（经节点连接 `sp.mux.sing-box.arpa:444`），每个连接是会话里的一个流。`smux-protocol=h2mux`（默认）或 `smux`；`smux-padding=true` 在会话开头的 16 次读写里加入随机填充；`smux-only-tcp=true` 让 UDP 走节点自己的协议，否则 UDP 也在会话里传输（每个包带自己的地址）。会话断开后下一次连接重新建立。yamux 和 Brutal 拥塞控制（`brutal-opts`）不支持，这样的节点会跳过并写明原因；`max-connections`、`min-streams`、`max-streams`、`statistic` 只影响会话怎样分配，不使用。用在链路里时，每个连接经过链路单独建立会话。服务端需要开启 sing-mux（sing-box 入站的 `multiplex`，或 mihomo 监听的同名设置）。
+
 
 | 协议 | TCP | UDP | 后续跳需要的通道 | 当前限制 |
 | --- | --- | --- | --- | --- |
@@ -658,7 +660,7 @@ FINAL,Proxy
 
 ### 订阅与策略组
 
-订阅只提供节点和流量、到期信息，不导入订阅自带的策略组和规则；策略组在「策略」页自行编写，成员可以来自不同订阅。订阅按 `update-interval` 自动更新；节点有增减时，节点页的订阅卡片会显示变动，并发送系统通知。Sluice 不支持的节点（例如 mieru 协议，或带 smux 多路复用的节点）和参数无效的节点会被跳过，不出现在任何策略组里；订阅卡片会列出“N 个节点无法使用，已跳过”和原因，可展开查看节点名称或复制详情。Sluice 只上报这些节点的协议名或参数名及数量（不含节点名称、地址或任何参数值），用来决定先支持哪些协议。
+订阅只提供节点和流量、到期信息，不导入订阅自带的策略组和规则；策略组在「策略」页自行编写，成员可以来自不同订阅。订阅按 `update-interval` 自动更新；节点有增减时，节点页的订阅卡片会显示变动，并发送系统通知。Sluice 不支持的节点（例如 mieru 协议，或使用 yamux 多路复用的节点）和参数无效的节点会被跳过，不出现在任何策略组里；订阅卡片会列出“N 个节点无法使用，已跳过”和原因，可展开查看节点名称或复制详情。Sluice 只上报这些节点的协议名或参数名及数量（不含节点名称、地址或任何参数值），用来决定先支持哪些协议。
 
 订阅内容是完整的 Clash/mihomo 配置时，同样只取节点：`proxies` 里的节点，以及 `proxy-providers` 里各 provider 的节点（载入时一起下载，算在这条订阅名下，界面显示原名）。带 `dialer-proxy` 的节点变成先经过前置节点的链路；前置是来源里的策略组时，这个节点跳过并写明原因。来源里的策略组和规则不使用。
 
@@ -1069,7 +1071,7 @@ Sluice 不导入其他客户端的完整配置：Clash、mihomo、Surge、sing-b
 
 节点解析在添加前会构建实际出站，提前检查加密、TLS 和传输参数；连通性仍取决于服务端，来源中的 `udp=false` 会在转发时执行。
 
-Clash/mihomo 节点的参数分三类处理。只影响性能的参数（`tfo`、`mptcp`、`fast-open`、`ip-version` 的 `ipv4-prefer`/`ipv6-prefer`、Hysteria2 的 `up`/`down`、TUIC 的 `reduce-rtt` 等、WebSocket 的 early data、REALITY 的 `support-x25519mlkem768`）不使用，节点照常添加。会改变加密、TLS、传输或路由的参数（如 `smux`、`dialer-proxy`、非空的 `interface-name`、`routing-mark`）不受支持时跳过该节点。Hysteria v1 的 `recv-window-conn`、`recv-window`、`disable_mtu_discovery` 属于性能参数，`auth`（base64）和 `auth-str` 都可用。VLESS 的 `encryption: none` 与留空相同。
+Clash/mihomo 节点的参数分三类处理。只影响性能的参数（`tfo`、`mptcp`、`fast-open`、`ip-version` 的 `ipv4-prefer`/`ipv6-prefer`、Hysteria2 的 `up`/`down`、TUIC 的 `reduce-rtt` 等、WebSocket 的 early data、REALITY 的 `support-x25519mlkem768`）不使用，节点照常添加。会改变加密、TLS、传输或路由的参数（如 `smux` 的 yamux 协议和 `brutal-opts`、非空的 `interface-name`、`routing-mark`）不受支持时跳过该节点。Hysteria v1 的 `recv-window-conn`、`recv-window`、`disable_mtu_discovery` 属于性能参数，`auth`（base64）和 `auth-str` 都可用。VLESS 的 `encryption: none` 与留空相同。
 
 `type: direct` 的节点添加为直连出口（可带 `interface-name`）。带 `dialer-proxy` 的节点变成同名的链路（先经过前置节点，再到该节点）；前置是来源里的策略组或不可用时，这个节点跳过并写明原因，不会改为直连使用。单个无法使用的节点（如格式错误的 UUID）会被跳过并记录，不影响其他节点。
 
