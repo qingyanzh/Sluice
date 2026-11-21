@@ -123,8 +123,9 @@
 | 8 | 验证：完整测试、截图（要屏幕录制权限）、真实订阅 | 写进开发记录 |
 
 第 4 步分项（按顺序做，每项完成可单独提交）：
-1. **节点页改为全局**：`Subscriptions.swift` / `NodeBrowser.swift` 从 `NodeLibrary.contents` 和内核的 `/v1/subscriptions` 取数据，按订阅分组，加“手动添加”“链路”两组；编辑、改名、删除走 `Core.renameLibraryItem` / `removeLibraryItem`，删除确认框显示 `libraryImpact`（受影响的组、会变空的组、挡住删除的规则和网络策略、经过它的链路）。延迟按节点全局显示。
-2. **添加流程**：页头“添加”菜单（订阅地址 / 粘贴节点 / 从文件导入 / 新建链路）。订阅地址先预览再保存（用临时配置跑 `sluice catalog` 得到节点数、跳过原因、流量），保存走 `addLibrarySubscription`；粘贴和文件走 `addManualNodes`，显示添加了哪些、跳过了哪些。链路编辑器改为写节点库。
+- 4.1、4.2 的实现：节点页从节点库读手动节点和链路（`NodeRecord.inLibrary` / `libraryItem`），配置自带的另成“仅这份配置”一组；订阅页列节点库的订阅（`SubscriptionSource.inLibrary`），配置自带的标“仅这份配置”，模板不列出。共用表单在 `NodeLibraryViews.swift`：`LibraryRemovalSheet`（逐份配置列出受影响的组、会变空的组、挡住删除的规则和网络策略、经过它的链路，有挡住的就不能删）、`LibraryRenameItemSheet`。添加节点走 `Core.addManualNodes`，可读文件，显示添加和跳过的条目；添加订阅先 `Core.previewSubscription`（临时配置跑 `catalog`，看节点数、跳过原因、流量和到期）再 `addLibrarySubscription`；库订阅的编辑走 `editLibrarySubscription`（地址、排除节点、User-Agent、更新间隔）。链路编辑器有节点库模式（`ChainEditorRequest.library`），候选是节点库的节点和链路加订阅节点，保存走 `saveLibraryChain`，可删除。所有节点库写入经 `Core.writeLibrary`：先在配置目录旁的临时文件夹里用 `sluice check --structure`（新增，只检查节点库格式、名称和链路，不下载）和当前配置一起检查，通过才写入。订阅库第一版的入口（“订阅库”按钮、“移到订阅库”）已从界面去掉，代码在第 6 步删。
+1. ✅ **节点页改为全局**：`Subscriptions.swift` / `NodeBrowser.swift` 从 `NodeLibrary.contents` 和内核的 `/v1/subscriptions` 取数据，按订阅分组，加“手动添加”“链路”两组；编辑、改名、删除走 `Core.renameLibraryItem` / `removeLibraryItem`，删除确认框显示 `libraryImpact`（受影响的组、会变空的组、挡住删除的规则和网络策略、经过它的链路）。延迟按节点全局显示。
+2. ✅ **添加流程**：页头“添加”菜单（订阅地址 / 粘贴节点 / 从文件导入 / 新建链路）。订阅地址先预览再保存（用临时配置跑 `sluice catalog` 得到节点数、跳过原因、流量），保存走 `addLibrarySubscription`；粘贴和文件走 `addManualNodes`，显示添加了哪些、跳过了哪些。链路编辑器改为写节点库。
 3. **新建配置窗口**：自定义（默认）可选“空白”（`默认出口 = select, use=*` 加 `FINAL,默认出口`）或“以 Sluice 规则为起点”（模板的组和规则复制成本地内容，不托管）；智能配置标“新手”，节点库为空时同一窗口填订阅地址。配置里不再写订阅。去掉“导入完整配置”入口（`IndependentProfileImportSheet` 在第 6 步删除）。
 4. **智能配置的节点范围**：策略页配置菜单“节点范围…”，用 `NodeChecklist` 按订阅分组勾选，整组或单个节点，写 `[Node Scope]`（整组写 `subscription =`，单个订阅节点写服务器身份，手动节点和链路写名称）；内核报的 `node_scope_missing` 要经 `catalog` / API 传到应用并在节点页提示（内核这一处还没接到输出里）。“取消托管”沿用停止跟随模板，确认框写明不再随模板更新。
 5. **首页、命令面板、配置文件页**：首页订阅卡片显示全部订阅，过期、将用完、快到期的排前，四条以后收起；命令面板去掉“导入完整配置”，加“添加订阅”“添加节点”；“配置文件”页列表加“节点库”，编辑文本前后经内核校验。侧栏切换器显示“自定义”或“智能配置 · 托管”。
@@ -149,6 +150,12 @@
 ## 开发记录
 
 新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
+
+### 2026-11-21 节点库改造第 4 步（4.1、4.2）：节点页和添加流程
+
+- **做了什么**：节点页和订阅页改用节点库；删除和改名用共用表单（逐份配置列影响）；添加节点支持多条和文件，显示跳过原因；添加订阅先预览再保存；链路改存节点库；节点库写入前用新增的 `sluice check --structure` 检查。
+- **验证**：`swift build` 通过；`NodeLibraryCoreTests` 新增 `testChainsAreNodesOnlyAndABrokenLibraryNeverReachesTheFile`（链路只能由节点组成，坏的节点库写不进去）；相关 Swift 测试 39 个通过；clippy 通过。界面没有截图确认。
+- **留下的问题**：新文案的英文在 4.6 一起补。
 
 ### 2026-11-20 节点库改造第 3 步：应用数据层
 
