@@ -7,7 +7,7 @@ use crate::ruleset::SetData;
 
 const LIMIT: usize = 32 << 20;
 
-struct Reader<'a>(&'a [u8]);
+struct Reader<'a>(&'a [u8], usize);
 
 impl<'a> Reader<'a> {
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
@@ -89,6 +89,8 @@ impl<'a> Reader<'a> {
                     current = parents[current - 1];
                 }
                 // The producer reverses Unicode scalars, then encodes UTF-8.
+                self.1 += key.len();
+                ensure!(self.1 <= LIMIT, "SRS expanded domains exceed size limit");
                 key.reverse();
                 let name: String = std::str::from_utf8(&key)?.chars().rev().collect();
                 ensure!(!name.is_empty(), "empty name in SRS domain trie");
@@ -142,7 +144,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<SetData> {
         .take(LIMIT as u64 + 1)
         .read_to_end(&mut plaintext)?;
     ensure!(plaintext.len() <= LIMIT, "SRS rule set exceeds size limit");
-    let mut input = Reader(&plaintext);
+    let mut input = Reader(&plaintext, 0);
     let mut data = SetData::default();
     let count = input.count()?;
     for _ in 0..count {
@@ -177,4 +179,50 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<SetData> {
     }
     ensure!(input.0.is_empty(), "trailing data in SRS rule set");
     Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn trie() -> Vec<u8> {
+        let mut bytes = vec![0, 1]; // version; leaf words
+        bytes.extend(2u64.to_be_bytes()); // node 1 is a leaf
+        bytes.push(1); // edge words
+        bytes.extend(6u64.to_be_bytes()); // root child, end root, end child
+        bytes.extend([1, b'A']); // labels
+        bytes
+    }
+
+    #[test]
+    fn domain_tries_share_an_expansion_budget() {
+        let bytes = trie();
+        let mut reader = Reader(&bytes, 0);
+        let mut data = SetData::default();
+        reader.domains(&mut data).unwrap();
+        assert!(data.match_domain("a"));
+        assert_eq!(reader.1, 1);
+        let mut exhausted = Reader(&bytes, LIMIT);
+        assert!(exhausted.domains(&mut SetData::default()).is_err());
+    }
+
+    #[test]
+    fn compressed_rules_are_bounded_and_reject_truncation_and_trailing_data() {
+        let mut body = vec![1, 0, 2]; // one simple rule, domain item
+        body.extend(trie());
+        body.extend([255, 0]);
+        let encode = |bytes: &[u8]| {
+            let mut out = b"SRS\x04".to_vec();
+            let mut zlib = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+            zlib.write_all(bytes).unwrap();
+            out.extend(zlib.finish().unwrap());
+            out
+        };
+        assert!(parse(&encode(&body)).unwrap().match_domain("a"));
+        assert!(parse(&encode(&body[..body.len() - 1])).is_err());
+        body.push(0);
+        assert!(parse(&encode(&body)).is_err());
+        assert!(Reader(&[255; 10], 0).count().is_err());
+    }
 }
