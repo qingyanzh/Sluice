@@ -14,7 +14,7 @@ Sluice — rule-based network proxy
 
 usage:
   sluice run   <config.conf>                 start the proxy
-  sluice check [--cached] <config.conf>                 validate the config
+  sluice check [--cached|--structure] <config.conf>     validate the config (--structure: with the node library, no downloads)
   sluice route <config.conf> <host[:port]> [--process name] [--src ip:port]
                [--proto TCP|UDP|HTTP|HTTPS|QUIC] [--in-port port] [--url url]
                                            show which rule and outbound a target uses
@@ -22,8 +22,8 @@ usage:
   sluice nodes <config.conf>                 list subscription node references as JSON
   sluice catalog <config.conf>               inspect nodes and groups without listeners
   sluice detach-profile <config.conf>        print a managed profile as local groups and rules (JSON)
-  sluice smart-profile <base.conf> <smart-cn|smart-global> <name=address>...  print a smart profile
-  sluice import-profile <source> <base.conf> [name] [--nodes-only|--managed] import a profile or node subscription
+  sluice smart-profile <base.conf> <smart-cn|smart-global> [name=address]...  print a smart profile (nodes from the node library)
+  sluice import-nodes <file|->              read pasted nodes as node library lines and chains (JSON)
   sluice probe <config.conf> <node> [url]     test one outbound without starting the proxy
   sluice ip-info --direct                       show public IP and location without starting proxy
   sluice probe-group <config.conf> <group> [--stream] test members without starting the proxy
@@ -166,6 +166,14 @@ async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
+        ["check", "--structure", path] => {
+            // The profile and the node library next to it, without downloading or building:
+            // the library's format, name clashes and chain hops.
+            let mut cfg = read_config(path)?;
+            let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
+            subscription::merge_node_library(&mut cfg, base)?;
+            outln!("structure OK: {} subscriptions, {} proxies, {} groups", cfg.providers.len(), cfg.proxies.len(), cfg.groups.len());
+        }
         ["check", path] | ["check", "--cached", path] => {
             let load = build(read_config(path)?, path, true);
             let (cfg, _) = if args.len() == 3 { sluice::ruleset::with_cached_validation(load).await? } else { load.await? };
@@ -197,6 +205,10 @@ async fn run() -> Result<()> {
             let d = if context.is_empty() { router.decide(&t).await? } else { router.decide_with(&t, &ctx).await? };
             outln!("{t}\n  rule:     {}\n  policy:   {}\n  outbound: {}", d.rule, d.policy, d.outbound);
         }
+        ["import-nodes", source] => {
+            let text = if *source == "-" { std::io::read_to_string(std::io::stdin())? } else { std::fs::read_to_string(source)? };
+            outln!("{}", serde_json::to_string(&subscription::manual_nodes(&text))?);
+        }
         ["convert", link] => {
             let (name, def) = subscription::parse_link(link)?;
             outln!("{}", def.to_line(name.as_deref().unwrap_or("Imported")));
@@ -204,27 +216,12 @@ async fn run() -> Result<()> {
         ["nodes", path] => {
             let mut cfg = read_config(path)?;
             let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
-            subscription::resolve_library(&mut cfg, base)?;
+            subscription::merge_node_library(&mut cfg, base)?;
             sluice::resource_cache::with_profile(path,
                 sluice::resource_cache::transaction(subscription::expand(&mut cfg, base, true))).await?;
             outln!("{}", serde_json::to_string(&cfg.subscription_nodes)?);
         }
-        ["import-profile", source, base, options @ ..] if options.len() <= 2 => {
-            let nodes_only = options.contains(&"--nodes-only");
-            let managed = options.contains(&"--managed");
-            let names: Vec<_> = options.iter().copied().filter(|s| !s.starts_with("--")).collect();
-            if names.len() > 1 || (nodes_only && managed) || options.iter().any(|s| s.starts_with("--") && !matches!(*s, "--nodes-only" | "--managed")) {
-                bail!("usage: import-profile <source> <base.conf> [name] [--nodes-only | --managed]");
-            }
-            let base_text = std::fs::read_to_string(base)?;
-            let parent = std::path::Path::new(base).parent().unwrap_or(std::path::Path::new("."));
-            let name = names.first().copied().unwrap_or("导入来源");
-            let convert = |body: &str| if nodes_only { profile_import::convert_nodes_named(body, source, &base_text, parent, name) }
-                else { profile_import::convert_profile(body, source, &base_text, name, managed) };
-            let result = sluice::resource_cache::with_profile(base, ruleset::fetch_validated(source, parent, std::time::Duration::ZERO, None, |body| convert(body).map(|_| ()))).await?;
-            print!("{}", convert(&result.text)?);
-        }
-        ["smart-profile", base, variant, subscriptions @ ..] if !subscriptions.is_empty() => {
+        ["smart-profile", base, variant, subscriptions @ ..] => {
             let base_text = std::fs::read_to_string(base)?;
             let subscriptions: Vec<(String, String)> = subscriptions.iter().map(|s| s.split_once('=')
                 .map(|(n, u)| (n.trim().to_string(), u.trim().to_string())).ok_or_else(|| anyhow!("expected name=address, got {s:?}")))
@@ -250,7 +247,7 @@ async fn run() -> Result<()> {
                 let mut cfg = config::Config::parse(&std::fs::read_to_string(path)?)?;
                 let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
                 reload::load_node_regions(&mut cfg, path);
-                subscription::resolve_library(&mut cfg, base)?;
+                subscription::merge_node_library(&mut cfg, base)?;
                 subscription::with_refresh(rest == ["--refresh"], subscription::expand(&mut cfg, base, false)).await?;
                 let router = router::Router::new(&cfg)?;
                 Ok((cfg, router))
@@ -267,7 +264,7 @@ async fn run() -> Result<()> {
                 let origin = cfg.rule_origins.get(i).cloned().flatten().map(|(source, id)| serde_json::json!({"source": source, "id": id}));
                 serde_json::json!({"rule": r.matcher.to_string(), "policy": r.policy, "origin": origin})
             }).collect();
-            outln!("{}", serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"rules":rules,"warnings":warnings,"subscriptions":cfg.subscriptions}));
+            outln!("{}", serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"rules":rules,"warnings":warnings,"subscriptions":cfg.subscriptions,"node_scope_missing":cfg.node_scope_missing}));
         }
         ["ip-info", "--direct"] => {
             ip_info::prepare_direct_lookup();

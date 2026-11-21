@@ -243,85 +243,134 @@ struct SheetFooter: View {
     }
 }
 
+/// "添加节点": pasted share links, node lines, or a Clash/sing-box snippet, read by the
+/// core (`sluice import-nodes`) into the node library. Shows what was added and why
+/// anything was skipped.
 struct AddNodeSheet: View {
     @EnvironmentObject var core: Core
     @Environment(\.dismiss) private var dismiss
     @State private var input = ""
     @State private var error: String?
     @State private var busy = false
+    @State private var result: (added: [String], skipped: [SkippedNode])?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             SheetHeader(icon: "server.rack", title: "添加节点",
-                        detail: "支持 SOCKS5、HTTP(S)、SS、Trojan、VMess、VLESS、AnyTLS 和 Hysteria2 分享链接或代理配置")
-            SheetField(label: "分享链接或代理行", prompt: "例如 HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=…",
-                       text: $input, multiline: true)
+                        detail: "粘贴分享链接、代理行，或 Clash、sing-box 的节点片段，可以一次多条；节点存入节点库，所有配置共用")
+            HStack(alignment: .bottom) {
+                SheetField(label: "节点", prompt: "例如 trojan://… 或 HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=…",
+                           text: $input, multiline: true)
+                Button("从文件读取…", action: chooseFile).glassButton()
+            }
+            if let result {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !result.added.isEmpty {
+                        Label { Text(String(format: L("已添加 %lld 个：%@"), result.added.count, result.added.prefix(8).joined(separator: L("、")))).font(DS.small) }
+                            icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok) }
+                    }
+                    ForEach(Array(result.skipped.prefix(8).enumerated()), id: \.offset) { _, node in
+                        Label { Text("\(node.name)：\(node.explanation)").font(DS.small).foregroundStyle(DS.ink2) }
+                            icon: { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(DS.warn) }
+                    }
+                    if result.skipped.count > 8 { Text(String(format: L("另有 %lld 条无法使用"), result.skipped.count - 8)).font(DS.small).foregroundStyle(DS.ink3) }
+                }
+            }
             SheetFooter(error: error, example: "HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=你的密码",
-                        primary: busy ? "检查中…" : "添加", enabled: !busy && !input.isEmpty, cancel: { dismiss() }) {
+                        primary: busy ? L("读取中…") : result == nil ? L("添加") : L("完成"), enabled: !busy && (!input.isEmpty || result != nil), cancel: { dismiss() }) {
+                if result != nil, input.isEmpty { dismiss(); return }
                 busy = true
                 Task {
-                    error = await core.addNode(input)
+                    let outcome = await core.addManualNodes(from: input)
                     busy = false
-                    if error == nil { dismiss() }
+                    error = outcome.error
+                    if outcome.error == nil {
+                        result = (outcome.added, outcome.skipped)
+                        if outcome.skipped.isEmpty { dismiss() } else { input = "" }
+                    }
                 }
             }
         }
-        .padding(28).fittedSheet(width: 540)
+        .padding(28).fittedSheet(width: 600).disabled(busy)
+    }
+
+    private func chooseFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url, let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+        input = text
     }
 }
 
+/// "添加订阅": checked before it is saved (nodes, what cannot be used, traffic), then
+/// added to the node library for every profile. The same address and User-Agent is the
+/// subscription already there.
 struct AddSubscriptionSheet: View {
     @EnvironmentObject var core: Core
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var url = ""
-    @State private var filter = ""
+    @State private var exclude = ""
     @State private var userAgent = ""
     @State private var intervalHours = 24
     @State private var error: String?
     @State private var busy = false
-    @State private var shared = true
-    @State private var library: [SubscriptionSource] = []
+    /// The checked subscription, for the address and User-Agent it was checked with.
+    @State private var preview: (url: String, userAgent: String, status: SubscriptionStatus)?
+
+    private var checked: Bool { preview?.url == url.trimmingCharacters(in: .whitespaces) && preview?.userAgent == userAgent.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SheetHeader(icon: "link", title: "添加订阅", detail: "只导入节点与流量、到期信息")
-            SheetField(label: "订阅地址", prompt: "https://…", text: $url)
-            let used = Set(SubscriptionSource.all(in: core.readConfig(), statuses: [], library: library).map(\.name))
-            let available = library.filter { !used.contains($0.name) }
-            if !available.isEmpty {
-                Menu("从订阅库选择") {
-                    ForEach(available, id: \.name) { entry in
-                        Button(entry.name) {
-                            url = entry.url; name = entry.name; userAgent = entry.userAgent
-                            intervalHours = max(1, entry.intervalSeconds / 3600); shared = true
-                        }
-                    }
-                }
-                .glassMenu().fixedSize()
-                .appHelp("订阅库里的订阅可以在多份配置中使用，地址只需保存一次")
-            }
+            SheetHeader(icon: "link", title: "添加订阅", detail: "节点列表或 Clash、Surge、sing-box 的完整配置都可以，只导入节点和流量、到期信息；订阅存入节点库，所有配置共用")
+            SheetField(label: "订阅地址", prompt: "https://… 或 file://…", text: $url)
             HStack(alignment: .top, spacing: 12) {
-                SheetField(label: "名称", prompt: "Subscription", text: $name)
-                SheetField(label: "节点过滤（正则，可选）", prompt: "例如 香港|HK", text: $filter)
+                SheetField(label: "名称", prompt: "留空使用地址的主机名", text: $name)
+                SheetField(label: "排除节点（正则，可选）", prompt: "例如 到期|官网|倍率", text: $exclude)
             }
             HStack(alignment: .top, spacing: 12) {
                 SheetField(label: "User-Agent（可选）", prompt: "留空使用默认值", text: $userAgent)
                 SubscriptionIntervalPicker(hours: $intervalHours)
             }
-            Toggle("存入订阅库，其他配置也能使用", isOn: $shared)
-                .appHelp("订阅库保存地址、User-Agent 和更新间隔，修改一次，使用它的配置都会生效；节点过滤只属于这份配置")
-            SheetFooter(error: error, primary: busy ? "下载中…" : "添加", enabled: !busy && !url.isEmpty, cancel: { dismiss() }) {
+            if let preview, checked {
+                let status = preview.status
+                VStack(alignment: .leading, spacing: 6) {
+                    Label { Text(String(format: L("%lld 个节点"), status.nodeCount)).font(DS.smallStrong) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok) }
+                    if let used = status.used, let total = status.total {
+                        Text(String(format: L("已用 %@ / %@"), SubscriptionFormat.bytes(used), SubscriptionFormat.bytes(total))).font(DS.small).foregroundStyle(DS.ink2)
+                    }
+                    if let expiry = status.expiryDate { Text(SubscriptionFormat.expiry(expiry)).font(DS.small).foregroundStyle(DS.ink2) }
+                    if !status.skipped.isEmpty {
+                        Text(String(format: L("%lld 个节点无法使用：%@"), status.skipped.count, Array(Set(status.skipped.map(\.explanation))).sorted().joined(separator: L("；"))))
+                            .font(DS.small).foregroundStyle(DS.warn)
+                    }
+                }
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            }
+            SheetFooter(error: error, primary: busy ? L("检查中…") : checked ? L("添加") : L("检查订阅"),
+                        enabled: !busy && !url.trimmingCharacters(in: .whitespaces).isEmpty, cancel: { dismiss() }) {
                 busy = true
                 Task {
-                    error = await core.addSubscription(name: name, url: url, filter: filter, userAgent: userAgent, intervalHours: intervalHours, shared: shared)
-                    busy = false
-                    if error == nil { dismiss() }
+                    defer { busy = false }
+                    if !checked {
+                        error = nil
+                        do {
+                            let status = try await core.previewSubscription(url: url, userAgent: userAgent)
+                            preview = (url.trimmingCharacters(in: .whitespaces), userAgent.trimmingCharacters(in: .whitespaces), status)
+                            if let failure = status.lastError { error = failure; preview = nil }
+                            else if status.nodeCount == 0 { error = L("这个订阅里没有可用的节点") }
+                        } catch { self.error = error.localizedDescription }
+                        return
+                    }
+                    let added = await core.addLibrarySubscription(name: name, url: url, filter: exclude, userAgent: userAgent, intervalHours: intervalHours)
+                    error = added.error
+                    if added.error == nil { dismiss() }
                 }
             }
         }
-        .padding(28).fittedSheet(width: 560)
-        .onAppear { library = core.subscriptionLibrary.entries }
+        .padding(28).fittedSheet(width: 600)
     }
 }
 

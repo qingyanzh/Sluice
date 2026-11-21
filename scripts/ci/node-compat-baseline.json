@@ -1,0 +1,83 @@
+{
+ "comment": "Accepted node differences against mihomo per file; written by node_compat.py --write-baseline.",
+ "files": {
+  "666OS_YYDS-mihomo_config_cn_Lite_cn": {
+   "differences": []
+  },
+  "666OS_YYDS-mihomo_config_cn_Mini_cn": {
+   "differences": []
+  },
+  "666OS_YYDS-mihomo_config_cn_Pro_cn": {
+   "differences": []
+  },
+  "666OS_YYDS-mihomo_config_legacy_MihomoPro": {
+   "differences": []
+  },
+  "666OS_YYDS-mihomo_config_legacy_OneSmart": {
+   "differences": []
+  },
+  "666OS_YYDS-mihomo_config_legacy_OneTouch": {
+   "differences": []
+  },
+  "MetaCubeX_mihomo-docs_config": {
+   "differences": [
+    "skipped:dns-out:node-type:dns",
+    "skipped:easytier:node-type:easytier",
+    "skipped:en1-direct:node-option:routing-mark",
+    "skipped:gost-relay-hop:node-type:gost-relay",
+    "skipped:masque-h2:node-option:network",
+    "skipped:masque-h3-l4proxy:node-option:network",
+    "skipped:masque:node-option:private-key",
+    "skipped:mieru:node-type:mieru",
+    "skipped:rematch:node-type:rematch",
+    "skipped:shadowquic:node-type:shadowquic",
+    "skipped:snell-jls:node:invalid",
+    "skipped:snell-restls:node:invalid",
+    "skipped:snell-shadow-tls:node:invalid",
+    "skipped:ss-jls:node:invalid",
+    "skipped:ss4-shadow-tls:node:invalid",
+    "skipped:ss5:node:invalid",
+    "skipped:ssr:node:invalid",
+    "skipped:sudoku:node-type:sudoku",
+    "skipped:tailscale:node-type:tailscale",
+    "skipped:trojan-xtls:node-option:flow",
+    "skipped:trusttunnel:node-option:health-check",
+    "skipped:tuic:node-option:token",
+    "skipped:vmess-h2:node-option:h2-opts",
+    "skipped:vmess-mekya:node-option:mekya-opts",
+    "skipped:vmess-mkcp:node-option:mkcp-opts",
+    "skipped:zerotier:node-type:zerotier"
+   ]
+  },
+  "Repcz_Tool-Stash_Stash": {
+   "differences": []
+  },
+  "Repcz_Tool-example_mihomo": {
+   "differences": []
+  },
+  "Repcz_Tool-mihomo_Client_config": {
+   "differences": []
+  },
+  "node-compat-fixture": {
+   "differences": []
+  },
+  "qichiyuhub_rule-config_mihomo_config_config": {
+   "differences": []
+  },
+  "qichiyuhub_rule-config_mihomo_config_mihomo": {
+   "differences": []
+  },
+  "qichiyuhub_rule-config_mihomo_other_proxychain": {
+   "differences": []
+  },
+  "qichiyuhub_rule-config_mihomo_smart_smart": {
+   "differences": []
+  },
+  "yyhhyyyyyy_selfproxy-Mihomo_mihomo_multi": {
+   "differences": []
+  },
+  "yyhhyyyyyy_selfproxy-Mihomo_mihomo_single": {
+   "differences": []
+  }
+ }
+}

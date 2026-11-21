@@ -347,6 +347,38 @@ pub(crate) fn verify_template(text: &str, signature: &str, key: &str) -> Result<
     Ok(())
 }
 
+/// A staged rollout: a signed template may carry `# sluice-template-rollout: <percent>`,
+/// and only that share of installs take it. Each install falls in a stable bucket from
+/// its own random id and the template's text, so one install keeps its answer for one
+/// template, and a new template draws again. Installs left out keep the template they
+/// had (or the built-in one). No header means every install.
+pub(crate) fn rollout_admits(text: &str, install_id: &str) -> Result<()> {
+    let Some(value) = text.lines().find_map(|line| line.trim().strip_prefix("# sluice-template-rollout:")) else { return Ok(()) };
+    let percent: u16 = value.trim().trim_end_matches('%').parse().map_err(|_| anyhow!("bad template rollout {:?}", value.trim()))?;
+    let mut hash = Sha256::new();
+    hash.update(install_id.as_bytes());
+    hash.update([0]);
+    hash.update(text.as_bytes());
+    let digest = hash.finalize();
+    let bucket = u16::from_be_bytes([digest[0], digest[1]]) % 100;
+    ensure!(bucket < percent.min(100), "template is rolling out to {percent}% of installs; this one keeps its current template");
+    Ok(())
+}
+
+/// A random id for this install, kept in the cache directory; only used to place the
+/// install in a template rollout, never sent anywhere.
+fn install_id() -> String {
+    let path = cache_dir().join("install-id");
+    if let Ok(id) = std::fs::read_to_string(&path) {
+        let id = id.trim();
+        if id.len() >= 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) { return id.to_string(); }
+    }
+    let id = hex::encode(rand::random::<[u8; 16]>());
+    if let Some(dir) = path.parent() { let _ = std::fs::create_dir_all(dir); }
+    let _ = std::fs::write(&path, &id);
+    id
+}
+
 /// A built-in template, or its signed update from the website once one has been
 /// downloaded. Without a downloaded copy the built-in one is used at once and the
 /// website is asked only on an explicit update (`max_age` zero), so a first start never
@@ -364,8 +396,10 @@ async fn template(source: &str, max_age: Duration, validate: &impl Fn(&str) -> R
                 ensure!(base64::engine::general_purpose::STANDARD.decode(text.trim()).map(|s| s.len()) == Ok(64), "invalid template signature");
                 Ok(())
             }).await?.text;
+            let id = install_id();
             fetch_cached_validated(&url, max_age, None, &cache_path(&url, None), |text| {
                 verify_template(text, &signature, TEMPLATE_KEY)?;
+                rollout_admits(text, &id)?;
                 validate(text)
             }).await
         };
@@ -753,6 +787,22 @@ async fn http_get_bytes(source: &str, user_agent: Option<&str>, via: DownloadVia
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn template_rollouts_admit_a_stable_share_of_installs() {
+        let text = |percent: &str| format!("# sluice-template-rollout: {percent}\nproxy-groups: []\nrules: []\n");
+        assert!(rollout_admits("proxy-groups: []\n", "any").is_ok(), "no header: everyone");
+        let ids: Vec<String> = (0..2000).map(|i| format!("{i:032x}")).collect();
+        for (percent, low, high) in [("0", 0, 0), ("20", 300, 500), ("50%", 900, 1100), ("100", 2000, 2000)] {
+            let admitted = ids.iter().filter(|id| rollout_admits(&text(percent), id).is_ok()).count();
+            assert!((low..=high).contains(&admitted), "{percent}: {admitted}");
+        }
+        let one = text("30");
+        assert_eq!(rollout_admits(&one, "abc").is_ok(), rollout_admits(&one, "abc").is_ok(), "an install keeps its answer");
+        let draws: Vec<bool> = (0..40).map(|i| rollout_admits(&format!("{one}# v{i}\n"), "abc").is_ok()).collect();
+        assert!(draws.contains(&true) && draws.contains(&false), "a new template draws again");
+        assert!(rollout_admits(&text("lots"), "abc").is_err());
+    }
 
     #[test]
     fn templates_are_used_only_when_signed_compatible_and_limited_to_groups_and_rules() {

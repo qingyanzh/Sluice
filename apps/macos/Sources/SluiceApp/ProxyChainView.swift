@@ -47,6 +47,18 @@ struct ChainEditorRequest: Identifiable {
     let path: String
     let text: String
     let originalName: String?
+    /// A chain in the node library (every profile's), saved there.
+    var inLibrary = false
+    /// A library chain: new, or `group` edited. Named freely against the library and every profile.
+    @MainActor static func library(core: Core, group: StructuredConfig.Group? = nil) -> Self {
+        let text = core.nodeLibrary.read()
+        var value = group ?? StructuredConfig.Group()
+        if group == nil {
+            value.name = NodeLibrary.unique(L("链路"), taken: NodeLibrary.takenNames(library: text, profiles: core.profileTexts()))
+            value.type = "relay"; value.members = ["", ""]
+        }
+        return Self(group: value, path: core.nodeLibrary.file.path, text: text, originalName: group?.name, inLibrary: true)
+    }
     @MainActor static func make(core: Core, group: StructuredConfig.Group? = nil) -> Self {
         let text = core.readConfig()
         var value = group ?? StructuredConfig.Group()
@@ -167,10 +179,12 @@ struct ProxyChainEditor: View {
     @State private var draggedHop: UUID?
     @State private var hoveredHop: UUID?
     @State private var hopFrames: [UUID: CGRect] = [:]
-    init(group: StructuredConfig.Group, path: String, snapshot: String, originalName: String?) {
+    @State private var removal: LibraryRemoval?
+    let inLibrary: Bool
+    init(group: StructuredConfig.Group, path: String, snapshot: String, originalName: String?, inLibrary: Bool = false) {
         _group = State(initialValue: group)
         _hops = State(initialValue: ProxyChainHop.editable(group.members))
-        self.path = path; self.snapshot = snapshot; self.originalName = originalName
+        self.path = path; self.snapshot = snapshot; self.originalName = originalName; self.inLibrary = inLibrary
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -239,6 +253,10 @@ struct ProxyChainEditor: View {
                 if let error { ErrorText(raw: error) }
                 HStack {
                     Button("取消") { dismiss() }.glassButton().keyboardShortcut(.cancelAction)
+                    if inLibrary, let originalName {
+                        Button(role: .destructive) { removal = LibraryRemoval(item: .chain(originalName), core: core) } label: { Label("删除", systemImage: "trash") }
+                            .glassButton()
+                    }
                     Spacer()
                     Button("保存链路节点") { save() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
                 }
@@ -247,6 +265,7 @@ struct ProxyChainEditor: View {
         .resizableSheet(width: 760, minWidth: 650, minHeight: 540, idealHeight: 660)
         .disabled(saving).interactiveDismissDisabled(saving)
         .task { await load() }
+        .sheet(item: $removal) { removal in LibraryRemovalSheet(removal: removal) { dismiss() } }
     }
     private func protocolScope(_ scope: String, value: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
@@ -256,6 +275,19 @@ struct ProxyChainEditor: View {
     }
     private func load() async {
         defer { loading = false }
+        if inLibrary {
+            // Library nodes, other library chains, and the subscriptions' nodes.
+            let contents = NodeLibrary.contents(of: snapshot)
+            var result = contents.nodes.map { ChainNodeChoice(id: $0.name, title: $0.name, source: L("手动添加"), protocolName: NodeRecord(line: $0.line, id: $0.name).kind) }
+            result += contents.chains.filter { $0.name != originalName }.map { ChainNodeChoice(id: $0.name, title: $0.name, source: L("链路"), protocolName: "") }
+            do {
+                let catalog = try await core.subscriptionCatalog(in: core.readConfig())
+                result += catalog.nodes.map { ChainNodeChoice(id: $0.id, title: $0.name, source: $0.source, protocolName: $0.kind?.uppercased() ?? "") }
+            } catch { self.error = error.localizedDescription }
+            var seen = Set<String>()
+            choices = result.filter { seen.insert($0.id).inserted }
+            return
+        }
         let document = StructuredConfig(snapshot)
         let groupNames = Set(document.groups.map { $0.value.name })
         let kinds: [String: String]
@@ -278,7 +310,9 @@ struct ProxyChainEditor: View {
         } catch { self.error = error.localizedDescription; return }
         saving = true
         Task {
-            let error = await core.saveProxyChain(group, originalName: originalName, path: path, expected: snapshot)
+            let error = inLibrary
+                ? await core.saveLibraryChain(group, originalName: originalName)
+                : await core.saveProxyChain(group, originalName: originalName, path: path, expected: snapshot)
             saving = false
             if let error { self.error = error } else { dismiss() }
         }

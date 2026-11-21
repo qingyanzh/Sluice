@@ -67,5 +67,7 @@ mod balance;
 pub(crate) mod tunnel_udp;
 
 mod srs;
+// Full sing-box profile conversion: no longer offered; kept to build old-style profiles in tests.
+#[cfg(test)]
 mod singbox_profile;
 mod mrs;
