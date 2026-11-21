@@ -199,7 +199,7 @@ fn message(code: &str, lang: Lang) -> &'static str {
         "trial_used" => ("这台 Mac 已经使用过免费试用，请购买方案后继续使用", "This Mac has already used its free trial; buy a plan to continue"),
         "already_lifetime" => ("你已拥有终身授权，无需再次购买", "You already have a lifetime license"),
         "seats_invalid" => ("请选择 1 到 3 台设备的方案", "Choose a plan for 1 to 3 devices"),
-        "refund_conflict" => ("授权已有后续变更或缺少原授权快照，请先核对账户授权", "The license has later changes or no previous snapshot; review the account license first"),
+        "refund_conflict" => ("旧订单授权历史不完整，需要人工核对", "The legacy order has incomplete entitlement history and needs manual review"),
         "order_state" => ("这个订单的状态不允许此操作", "The order's status does not allow this"),
         "no_contact" => ("这份报告没有联系邮箱，无法回复", "This report has no contact address to reply to"),
         "upgrade_nothing" => ("还没有可升级的授权，请直接购买", "There's nothing to upgrade yet; buy a plan instead"),

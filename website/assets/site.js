@@ -1454,7 +1454,7 @@
            <td>${esc(planLabel(o.plan, o.seats))}${modeBadge(o)}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td>
            <td class="muted">${esc([o.method && label("pay.", o.method), o.note].filter(Boolean).join(" · "))}</td>
            <td class="actions">${o.status === "pending" ? `<button class="btn btn-primary" data-paid="${esc(o.id)}">${esc(T("admin.markPaid"))}</button>`
-             : o.status === "paid" ? `<button class="btn btn-secondary" data-refund="${esc(o.id)}">${esc(T("admin.refund"))}</button>` : ""}</td></tr>`).join("") : empty(8));
+             : o.status === "paid" && !o.manual_review ? `<button class="btn btn-secondary" data-refund="${esc(o.id)}">${esc(T("admin.refund"))}</button>` : ""}</td></tr>`).join("") : empty(8));
         addPicks(table, "orders");
         wireCommon(table);
         $$("[data-order]", table).forEach((tr) => (tr.onclick = (e) => { if (e.target.closest("button")) return; openOrder(tr.dataset.order); }));
@@ -1492,7 +1492,7 @@
       const o = d.order;
       $("[data-drawer-title]", drawer).textContent = o.id;
       box.innerHTML = `
-        <div class="drawer-summary">${orderStatus(o.status)}${modeBadge(o)}<span>${esc(planLabel(o.plan, o.seats))} · <b>${money(o.amount)}</b></span></div>
+        <div class="drawer-summary">${orderStatus(o.status)}${o.manual_review ? `<span class="badge warn">${esc(T("admin.manualReview"))}</span>` : ""}${modeBadge(o)}<span>${esc(planLabel(o.plan, o.seats))} · <b>${money(o.amount)}</b></span></div>
         <dl class="kv compact">
           <dt>${esc(T("field.email"))}</dt><dd><button class="link-btn" data-open="${esc(o.email)}">${esc(o.email)}</button></dd>
           <dt>${esc(T("order.created"))}</dt><dd>${esc(time(o.created))}</dd>
@@ -1502,7 +1502,7 @@
           ${d.replaced ? `<dt>${esc(T("admin.licenseBefore"))}</dt><dd>${esc(licSummary({ lifetime_seats: d.replaced.lifetime_seats, term: d.replaced.seats ? d.replaced : null }))}</dd>` : ""}
         </dl>
         <div class="row-actions">${o.status === "pending" ? `<button class="btn btn-primary" data-paid="${esc(o.id)}" data-amount="${o.amount}" data-email="${esc(o.email)}">${esc(T("admin.markPaid"))}</button><button class="btn btn-secondary" data-cancel="${esc(o.id)}">${esc(T("admin.cancelOrder"))}</button>`
-          : o.status === "paid" ? `<button class="btn btn-secondary" data-refund="${esc(o.id)}">${esc(T("admin.refund"))}</button>` : ""}
+          : o.status === "paid" && !o.manual_review ? `<button class="btn btn-secondary" data-refund="${esc(o.id)}">${esc(T("admin.refund"))}</button>` : ""}
           ${o.status !== "paid" ? `<button class="btn btn-danger" type="button" data-delete-order>${esc(T("admin.b.deleteOrders"))}</button>` : ""}</div>
         <h3 class="sub">${esc(T("admin.orderNote"))}</h3>
         <form class="detail-form" data-order-note>

@@ -177,7 +177,7 @@ pub(crate) fn default_plan() -> String { "year".into() }
 fn order_json(o: &crate::store::Order) -> Value {
     json!({
         "id": o.id, "email": o.email, "seats": o.seats, "amount": o.amount, "currency": o.currency, "status": o.status,
-        "created": iso(o.created), "paid_at": o.paid_at.map(iso), "method": o.method, "note": o.note, "plan": o.plan, "mode": o.mode,
+        "created": iso(o.created), "paid_at": o.paid_at.map(iso), "method": o.method, "note": o.note, "plan": o.plan, "mode": o.mode, "manual_review": o.manual_review,
     })
 }
 
@@ -275,7 +275,7 @@ pub fn apply_to(license: &mut License, plan: &str, mode: &str, seats: i64, now: 
             *license = License { kind: "paid".into(), seats: 0, expires: 0, ..license.clone() };
             return;
         }
-        license.lifetime_seats += seats;
+        license.lifetime_seats = license.lifetime_seats.saturating_add(seats);
         if license.kind == "trial" { *license = License { kind: "paid".into(), seats: 0, expires: 0, ..license.clone() }; }
     } else {
         let live_year = license.kind == "paid" && license.expires > now && license.seats > 0;
