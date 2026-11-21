@@ -1476,10 +1476,12 @@ async fn provider_nodes(cfg: &mut Config, provider: &crate::config::Subscription
     // A relative subscription path is a file next to the profile; providers resolve from it.
     let origin = if url::Url::parse(&provider.path).is_ok() || Path::new(&provider.path).is_absolute() { provider.path.clone() }
         else { base.join(&provider.path).to_string_lossy().into_owned() };
-    let specs = crate::profile_import::provider_subscriptions(&doc, &origin, &provider.name, &mut issues);
+    let mut unusable = Vec::new();
+    let specs = crate::profile_import::provider_subscriptions(&doc, &origin, &provider.name, &mut issues, &mut unusable);
     let mut out = Vec::new();
-    for issue in issues {
-        out.push((String::new(), Some(SkippedNode { name: "proxy-providers".into(), key: issue.clone(), reason: format!("provider not used: {issue}") })));
+    // Options that only tune a provider (health checks, size limits) do not skip it.
+    for (name, key) in unusable {
+        out.push((String::new(), Some(SkippedNode { name: name.clone(), key: key.clone(), reason: format!("provider {name:?} not used: {key}") })));
     }
     for spec in specs {
         let def = Config::parse(&format!("[Subscription]\n{}\n", spec.line))?.providers.remove(0);
@@ -1640,7 +1642,7 @@ fn source_groups_context(cfg: &Config, provider: &crate::config::SubscriptionDef
         // A template's "all providers" is every node in the profile's scope.
         return GroupSources { inline: None, providers: vec![(ALL_NODES.to_string(), ALL_NODES.to_string())] };
     }
-    let providers = yaml.map(|yaml| crate::profile_import::provider_subscriptions(yaml, &provider.path, &provider.name, &mut Vec::new()))
+    let providers = yaml.map(|yaml| crate::profile_import::provider_subscriptions(yaml, &provider.path, &provider.name, &mut Vec::new(), &mut Vec::new()))
         .unwrap_or_default().into_iter()
         .filter(|p| cfg.providers.iter().any(|known| known.name == p.name))
         .map(|p| (p.clash, p.name)).collect();
@@ -1792,7 +1794,7 @@ mod tests {
             "proxies:\n  - {name: 自有, type: trojan, server: o.example, port: 443, password: x}\n",
             "proxy-providers:\n",
             "  香港: {type: file, path: hk.yaml, exclude-filter: 高倍}\n",
-            "  日本: {type: file, path: jp.yaml}\n",
+            "  日本: {type: file, path: jp.yaml, health-check: {enable: true, url: 'http://cp.example'}}\n",
             "  坏的: {type: inline, payload: []}\n",
             "proxy-groups:\n  - {name: 全部, type: select, use: [香港, 日本]}\n",
             "rules:\n  - MATCH,全部\n",
@@ -1802,7 +1804,8 @@ mod tests {
         assert_eq!(cfg.subscriptions.len(), 1, "providers do not become subscriptions");
         let info = &cfg.subscriptions[0];
         assert_eq!(info.node_count, 3);
-        assert!(info.skipped.iter().any(|n| n.key.starts_with("provider-")), "an unusable provider is reported: {:?}", info.skipped);
+        assert!(info.skipped.iter().all(|n| n.name != "日本"), "a health check only tunes a provider: {:?}", info.skipped);
+        assert!(info.skipped.iter().any(|n| n.name == "坏的" && n.key.starts_with("provider-")), "an unusable provider is reported by name: {:?}", info.skipped);
         let names: Vec<_> = cfg.subscription_nodes.iter().map(|n| n.name.as_str()).collect();
         assert_eq!(names, ["自有", "香港 01", "香港 01"], "nodes keep their own names for display");
         assert!(cfg.groups.iter().all(|g| !g.name.contains("全部")), "the source's groups and rules are not imported");
