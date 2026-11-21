@@ -350,9 +350,10 @@ pub fn connect(raw: BoxStream, tls: Box<dyn RecordLayer>, uuid: [u8; 16], header
     let (mut rd, mut wr) = tokio::io::split(raw);
     let (app, inner) = tokio::io::duplex(64 * 1024);
     let (mut ird, mut iwr) = tokio::io::split(inner);
+    let mut tasks = tokio::task::JoinSet::new();
 
     let (tls_up, sniff_up) = (tls.clone(), sniff.clone());
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut padder = Padder { uuid: Some(uuid), padding: true, direct: false };
         let mut buf = vec![0u8; MAX_CONTENT];
         // Like Xray, give the first packet a moment to join the header.
@@ -389,7 +390,7 @@ pub fn connect(raw: BoxStream, tls: Box<dyn RecordLayer>, uuid: [u8; 16], header
         let _ = wr.shutdown().await;
     });
 
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut unpad = Unpadder { uuid, state: UnpadState::Start, direct: false };
         // VLESS response header: version, addons length, addons.
         let mut head = Vec::new();
@@ -443,7 +444,7 @@ pub fn connect(raw: BoxStream, tls: Box<dyn RecordLayer>, uuid: [u8; 16], header
         }
         let _ = iwr.shutdown().await;
     });
-    Box::new(app)
+    crate::util::keep_stream(Box::new(app), tasks)
 }
 
 #[cfg(test)]
@@ -465,6 +466,24 @@ mod tests {
         rec.extend((body.len() as u16).to_be_bytes());
         rec.extend(body);
         rec
+    }
+
+    #[tokio::test]
+    async fn dropping_vision_releases_a_silent_peer() {
+        struct Plain;
+        impl RecordLayer for Plain {
+            fn seal(&mut self, data: &[u8]) -> io::Result<Vec<u8>> { Ok(data.to_vec()) }
+            fn open(&mut self, record: &[u8]) -> io::Result<Option<Vec<u8>>> { Ok(Some(record.to_vec())) }
+            fn close(&mut self) -> Vec<u8> { Vec::new() }
+        }
+        let (raw, _peer) = tokio::io::duplex(1);
+        let (owner, released) = tokio::sync::oneshot::channel::<()>();
+        let raw = crate::util::keep_stream(Box::new(raw), owner);
+        let mut app = connect(raw, Box::new(Plain), UUID, vec![0; 20]);
+        app.write_all(b"request").await.unwrap();
+        tokio::task::yield_now().await;
+        drop(app);
+        tokio::time::timeout(Duration::from_secs(1), released).await.unwrap().unwrap_err();
     }
 
     #[test]

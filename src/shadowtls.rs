@@ -118,7 +118,8 @@ fn relay(stream: BoxStream, mut up: HmacSha1, mut down: HmacSha1, mut leftover: 
     let (mut rd, mut wr) = tokio::io::split(stream);
     let (app, inner) = tokio::io::duplex(64 * 1024);
     let (mut ird, mut iwr) = tokio::io::split(inner);
-    tokio::spawn(async move {
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn(async move {
         let mut buf = vec![0u8; MAX_PAYLOAD];
         loop {
             let n = match ird.read(&mut buf).await {
@@ -129,7 +130,7 @@ fn relay(stream: BoxStream, mut up: HmacSha1, mut down: HmacSha1, mut leftover: 
         }
         let _ = wr.shutdown().await;
     });
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         loop {
             let Ok((header, body)) = read_record(&mut rd).await else { break };
             match header[0] {
@@ -150,7 +151,7 @@ fn relay(stream: BoxStream, mut up: HmacSha1, mut down: HmacSha1, mut leftover: 
         }
         let _ = iwr.shutdown().await;
     });
-    Box::new(app)
+    crate::util::keep_stream(Box::new(app), tasks)
 }
 
 /// `17 03 03 len | tag | data`; the tag is fed back into the chain.
@@ -177,6 +178,18 @@ fn open<'a>(h: &mut HmacSha1, body: &'a [u8]) -> Option<&'a [u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn dropping_relay_releases_a_silent_peer() {
+        let (raw, _peer) = tokio::io::duplex(1);
+        let (owner, released) = tokio::sync::oneshot::channel::<()>();
+        let raw = crate::util::keep_stream(Box::new(raw), owner);
+        let mut app = relay(raw, mac(b"pw", &[b"C"]), mac(b"pw", &[b"S"]), None);
+        app.write_all(b"request").await.unwrap();
+        tokio::task::yield_now().await;
+        drop(app);
+        tokio::time::timeout(std::time::Duration::from_secs(1), released).await.unwrap().unwrap_err();
+    }
 
     #[test]
     fn options() {
