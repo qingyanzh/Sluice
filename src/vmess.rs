@@ -471,22 +471,42 @@ async fn connect_cmd(
     let (app, inner) = tokio::io::duplex(64 * 1024);
     let (ird, iwr) = tokio::io::split(inner);
     let (sec, key, iv) = (sess.sec, sess.key, sess.iv);
-    tokio::spawn(async move {
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn(async move {
         if let Err(e) = encrypt_loop(sec, key, iv, head, ird, wr).await {
             debug!("vmess upstream closed: {e:#}");
         }
     });
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         if let Err(e) = decrypt_loop(sess, rd, iwr).await {
             debug!("vmess downstream closed: {e:#}");
         }
     });
-    Ok(Box::new(app))
+    Ok(crate::util::keep_stream(Box::new(app), tasks))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn dropping_the_app_stream_releases_a_silent_peer_in_every_body_mode() {
+        for method in ["aes-128-gcm", "chacha20-poly1305", "none", "zero"] {
+            for alter_id in [0, 1] {
+                let transport = Transport::new("must-not-dial.invalid".into(), 443, false, None, false, None).unwrap();
+                let node = VmessServer::new(transport, "example", method, alter_id).unwrap();
+                let (raw, mut peer) = tokio::io::duplex(65536);
+                let (closed, released) = tokio::sync::oneshot::channel::<()>();
+                let raw = crate::util::keep_stream(Box::new(raw), closed);
+                let stream = crate::transport::through(raw, node.connect(&Target::new("example.test", 443))).await.unwrap();
+                let mut header = [0; 1024];
+                assert!(tokio::time::timeout(std::time::Duration::from_secs(1), peer.read(&mut header)).await.unwrap().unwrap() > 0);
+                drop(stream);
+                tokio::time::timeout(std::time::Duration::from_secs(1), released).await
+                    .expect("dropping a VMess stream must release both halves of a silent peer").unwrap_err();
+            }
+        }
+    }
 
     #[test]
     fn hmac_layer_matches_rfc4231() {
