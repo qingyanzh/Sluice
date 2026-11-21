@@ -1,22 +1,29 @@
 import XCTest
+import Darwin
 @testable import SluiceApp
+
+private final class ReportMemoryDefaults: UserDefaults, @unchecked Sendable {
+    private var values: [String: Any] = [:]
+    override func object(forKey key: String) -> Any? { values[key] }
+    override func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
+    override func stringArray(forKey key: String) -> [String]? { values[key] as? [String] }
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
+    override func removeObject(forKey key: String) { values[key] = nil }
+}
 
 @MainActor
 final class ReportCenterTests: XCTestCase {
     private var dir: URL!
     private var defaults: UserDefaults!
-    private let suite = "ReportCenterTests"
 
     override func setUp() async throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("sluice-report-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        defaults = ReportMemoryDefaults()
     }
 
     override func tearDown() async throws {
         try? FileManager.default.removeItem(at: dir)
-        defaults.removePersistentDomain(forName: suite)
     }
 
     private func write(_ name: String, _ text: String, modified: Date) throws -> URL {
@@ -24,6 +31,33 @@ final class ReportCenterTests: XCTestCase {
         try text.write(to: url, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
         return url
+    }
+
+    func testCrashReadsAreBoundedAndRejectLinksAndPipes() throws {
+        let file = try write("crash-large.txt", "Sluice crash report\n", modified: Date())
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: UInt64(ReportCenter.maxCrashBytes) * 1024)
+        try handle.close()
+        XCTAssertLessThanOrEqual(try XCTUnwrap(ReportCenter.crashReport(file)).1.count, ReportCenter.maxCrashBytes)
+        let link = dir.appendingPathComponent("crash-link.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        XCTAssertNil(ReportCenter.crashReport(link))
+        let fifo = dir.appendingPathComponent("crash-pipe.txt")
+        XCTAssertEqual(mkfifo(fifo.path, 0o600), 0)
+        XCTAssertNil(ReportCenter.crashReport(fifo))
+    }
+    func testMalformedMachOOffsetsAndShortUUIDCommandsAreRejected() throws {
+        let file = dir.appendingPathComponent("binary")
+        var fat = Data([0xca, 0xfe, 0xba, 0xbf, 0, 0, 0, 1] + [UInt8](repeating: 0, count: 8) + [UInt8](repeating: 0xff, count: 8) + [UInt8](repeating: 0, count: 16))
+        try fat.write(to: file)
+        XCTAssertTrue(MachO.uuids(of: file).isEmpty)
+        fat.replaceSubrange(16..<24, with: [0x7f] + [UInt8](repeating: 0xff, count: 7))
+        try fat.write(to: file)
+        XCTAssertTrue(MachO.uuids(of: file).isEmpty)
+        var thin = Data([0xcf, 0xfa, 0xed, 0xfe] + [UInt8](repeating: 0, count: 12) + [1, 0, 0, 0] + [UInt8](repeating: 0, count: 12))
+        thin.append(contentsOf: [0x1b, 0, 0, 0, 8, 0, 0, 0] + [UInt8](repeating: 1, count: 16))
+        try thin.write(to: file)
+        XCTAssertTrue(MachO.uuids(of: file).isEmpty)
     }
 
     func testFirstRunOnlyRecordsTheTimeAndLaterRunsFindNewSluiceCrashes() async throws {

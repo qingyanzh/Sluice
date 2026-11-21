@@ -1325,8 +1325,7 @@ final class Core: ObservableObject {
             let reason = startupError ?? (statusKnown ? "the core exited with status \(code)" : "增强模式内核进程已退出，退出码未知，请查看诊断日志")
             state = .failed(reason)
             if attachment == nil {
-                ReportCenter.shared.coreExited(status: statusKnown ? code : nil, reason: startupError,
-                                               recentLog: logs.suffix(200).map { "\($0.time) \($0.level) \($0.message)" })
+                ReportCenter.shared.coreExited(status: statusKnown ? code : nil, reason: startupError)
             }
             Task {
                 guard let message = await ListenConflict.message(for: reason),
