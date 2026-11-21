@@ -22,7 +22,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use crate::transport::Transport;
 use crate::udp::{write_port_addr, UdpPipe};
 use crate::util::{BoxStream, Target};
-use crate::vless::parse_uuid;
+use crate::vless::parse_user_id;
 
 const TAG: usize = 16;
 const MAX_PAYLOAD: usize = 8192;
@@ -417,7 +417,7 @@ impl VmessServer {
     /// With `alter_id > 0` the legacy header is used, authenticated with the primary id (which
     /// servers accept alongside the derived alter ids).
     pub fn new(transport: Transport, uuid: &str, method: &str, alter_id: u16) -> Result<Self> {
-        let id = parse_uuid(uuid)?;
+        let id = parse_user_id(uuid)?;
         let mut h = Md5::new();
         Digest::update(&mut h, id);
         Digest::update(&mut h, b"c48619fe-8f02-49e0-b9e9-edf763e17e21");

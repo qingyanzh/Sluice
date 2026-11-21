@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download the public profiles listed in import-compat-corpus.json into a corpus dir.
+"""Download the public profiles listed in node-compat-corpus.json into a corpus dir.
 
 Usage: fetch_compat_corpus.py <manifest> <corpus dir>
 
@@ -23,7 +23,7 @@ def main():
     fetched = 0
     for entry in manifest["profiles"]:
         target = corpus / f"{entry['name']}.yaml"
-        request = urllib.request.Request(entry["url"], headers={"User-Agent": "sluice-import-compat"})
+        request = urllib.request.Request(entry["url"], headers={"User-Agent": "sluice-node-compat"})
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
                 body = response.read()

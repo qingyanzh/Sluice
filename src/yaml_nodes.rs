@@ -22,6 +22,7 @@ pub(crate) fn load(text: &str) -> Result<Value> {
     Ok(doc)
 }
 
+#[cfg(test)]
 /// Top-level keys that hold anchors for other entries (`base: &base {...}`, or a block
 /// of anchored items). Clash ignores unknown top-level keys, and these carry no
 /// settings of their own.
@@ -90,6 +91,7 @@ fn is_degradable_option(kind: &str, key: &str, value: &Value) -> bool {
     }
 }
 
+#[cfg(test)]
 /// Nested options in the same performance-only category, as `parent.key`.
 const DEGRADABLE_NESTED: &[(&str, &str)] = &[
     ("ws-opts", "max-early-data"), ("ws-opts", "early-data-header-name"),
@@ -101,7 +103,7 @@ fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
         "ss" => &["cipher", "password", "plugin", "plugin-opts", "client-fingerprint"],
         "ssr" => &["cipher", "password", "protocol", "protocol-param", "obfs", "obfs-param"],
         "trojan" => &["password", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
-        "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
+        "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "http-opts", "alpn", "client-fingerprint"],
         "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint"],
         "anytls" => &["password", "tls", "sni", "servername", "skip-cert-verify", "tfo", "alpn", "client-fingerprint", "padding-scheme"],
         "hysteria2" => &["password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval"],
@@ -141,6 +143,7 @@ pub(crate) fn dialer_chains(doc: &Value) -> Vec<(String, String)> {
     }).collect()).unwrap_or_default()
 }
 
+#[cfg(test)]
 /// Performance-only options of a node that Sluice leaves out, as report keys.
 pub(crate) fn degraded_options(v: &Value) -> Vec<String> {
     let Some(kind) = s(v, "type") else { return Vec::new() };
@@ -209,6 +212,31 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
                 return Ok(Some(Layer::HttpUpgrade(opts_ws)));
             }
             Ok(Some(Layer::Ws(opts_ws)))
+        }
+        // `network: http` is TCP with an HTTP/1.1 head in front (V2Ray's `http` header),
+        // not HTTP/2. Paths and Host values are lists; the first of each is used.
+        Some("http") => {
+            let opts = v.get("http-opts");
+            let first = |key: &str| -> Option<String> {
+                let value = opts?.get(key)?;
+                value.as_sequence().and_then(|l| l.first()).and_then(Value::as_str).or(value.as_str()).map(str::to_string)
+            };
+            if let Some(method) = opts.and_then(|o| s(o, "method")) {
+                if !method.eq_ignore_ascii_case("GET") { bail!("http-opts method {method:?} not supported (only GET)"); }
+            }
+            let mut opts_http = WsOpts { path: first("path").unwrap_or_else(|| "/".into()), ..Default::default() };
+            if let Some(headers) = opts.and_then(|o| o.get("headers")) {
+                for (key, value) in headers.as_mapping().ok_or_else(|| anyhow!("http-opts headers must be a mapping"))? {
+                    let key = key.as_str().ok_or_else(|| anyhow!("HTTP header name must be text"))?;
+                    let value = value.as_sequence().and_then(|l| l.first()).and_then(Value::as_str).or(value.as_str())
+                        .ok_or_else(|| anyhow!("HTTP header value must be text"))?;
+                    if value.contains('|') { bail!("HTTP header values containing | cannot be represented"); }
+                    http::header::HeaderName::from_bytes(key.as_bytes()).map_err(|_| anyhow!("invalid HTTP header name"))?;
+                    http::header::HeaderValue::from_str(value).map_err(|_| anyhow!("invalid HTTP header value"))?;
+                    if key.eq_ignore_ascii_case("host") { opts_http.host = Some(value.into()); } else { opts_http.headers.push((key.into(), value.into())); }
+                }
+            }
+            Ok(Some(Layer::HttpHeader(opts_http)))
         }
         Some("grpc") => Ok(Some(Layer::Grpc {
             service: v.get("grpc-opts").and_then(|o| s(o, "grpc-service-name")).unwrap_or_default(),
@@ -283,6 +311,7 @@ pub(crate) fn validate_options(v: &Value) -> Result<()> {
     for (name, allowed) in [
         ("ws-opts", &["path", "headers", "v2ray-http-upgrade", "max-early-data", "early-data-header-name"][..]),
         ("grpc-opts", &["grpc-service-name"][..]),
+        ("http-opts", &["method", "path", "headers"][..]),
         ("xhttp-opts", &["path", "host", "mode", "x-padding-bytes"][..]),
         ("reality-opts", &["public-key", "short-id", "support-x25519mlkem768"][..]),
         ("obfs-opts", &["mode", "host"][..]),
@@ -585,6 +614,21 @@ mod tests {
         let (nodes, skipped) = parse(&conflicting).unwrap();
         assert!(nodes.is_empty());
         assert!(skipped[0].contains("conflicting WebSocket paths"));
+    }
+
+    #[test]
+    fn vmess_http_camouflage_keeps_its_path_host_and_headers_through_the_node_line() {
+        let yaml = "proxies: [{name: H, type: vmess, server: proxy.test, port: 80, uuid: 11111111-1111-1111-1111-111111111111, alterId: 0, cipher: auto, network: http, http-opts: {method: GET, path: [/video, /x], headers: {Host: [cdn.test, b.test], Referer: [https://cdn.test/]}}}]";
+        let (nodes, skipped) = parse(yaml).unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        let line = nodes[0].1.to_line("H");
+        assert!(line.contains("http-header=true") && line.contains("ws-path=/video") && line.contains("ws-headers=Host:cdn.test|Referer:https://cdn.test/"), "{line}");
+        let (_, back) = crate::config::parse_proxy(&line).unwrap();
+        assert!(matches!(back.underlying(), ProxyDef::Vmess { layer: Some(Layer::HttpHeader(o)), .. }
+            if o.path == "/video" && o.host.as_deref() == Some("cdn.test") && o.headers == vec![("Referer".to_string(), "https://cdn.test/".to_string())]));
+        let post = yaml.replace("method: GET", "method: POST");
+        let (nodes, skipped) = parse(&post).unwrap();
+        assert!(nodes.is_empty() && skipped[0].contains("only GET"), "{skipped:?}");
     }
 
     #[test]

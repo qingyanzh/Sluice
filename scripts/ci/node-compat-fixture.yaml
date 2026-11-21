@@ -1,0 +1,112 @@
+# Nodes for node_compat.py: every protocol and transport Sluice imports, written the way
+# provider subscriptions write them, with documentation addresses and made-up keys. Nothing
+# is contacted. mihomo's own docs/config.yaml (in the corpus) covers its placeholders.
+proxies:
+  - {name: "🇭🇰 香港 SS", type: ss, server: 203.0.113.10, port: 8388, cipher: aes-256-gcm, password: "p@ss,word", udp: true}
+  - {name: "SS 2022", type: ss, server: 203.0.113.11, port: 8389, cipher: 2022-blake3-aes-128-gcm, password: "AAAAAAAAAAAAAAAAAAAAAA=="}
+  - name: "SS obfs"
+    type: ss
+    server: 203.0.113.12
+    port: 8390
+    cipher: chacha20-ietf-poly1305
+    password: secret
+    plugin: obfs
+    plugin-opts: {mode: http, host: bing.com}
+  - name: "SS shadow-tls"
+    type: ss
+    server: 203.0.113.13
+    port: 443
+    cipher: aes-128-gcm
+    password: secret
+    plugin: shadow-tls
+    plugin-opts: {host: cloud.tencent.com, password: shadow, version: 3}
+  - {name: "SSR", type: ssr, server: 203.0.113.14, port: 8391, cipher: aes-256-cfb, password: secret, protocol: auth_aes128_md5, obfs: tls1.2_ticket_auth, obfs-param: example.com}
+  - name: "🇯🇵 日本 VMess WS"
+    type: vmess
+    server: vmess.example.com
+    port: 443
+    uuid: 6f9cfb41-0f4d-4a9b-9a3c-1d1f6f0f1a11
+    alterId: 0
+    cipher: auto
+    tls: true
+    servername: vmess.example.com
+    network: ws
+    ws-opts: {path: /ray, headers: {Host: vmess.example.com}}
+  - name: "VMess gRPC"
+    type: vmess
+    server: 203.0.113.15
+    port: 443
+    uuid: 6f9cfb41-0f4d-4a9b-9a3c-1d1f6f0f1a12
+    alterId: 0
+    cipher: auto
+    tls: true
+    network: grpc
+    grpc-opts: {grpc-service-name: svc}
+  - name: "VMess HTTP"
+    type: vmess
+    server: 203.0.113.16
+    port: 80
+    uuid: 6f9cfb41-0f4d-4a9b-9a3c-1d1f6f0f1a13
+    alterId: 0
+    cipher: auto
+    network: http
+    http-opts: {method: GET, path: ["/"], headers: {Host: ["www.example.com"]}}
+  - name: "🇸🇬 VLESS Reality"
+    type: vless
+    server: 203.0.113.17
+    port: 443
+    uuid: 6f9cfb41-0f4d-4a9b-9a3c-1d1f6f0f1a14
+    network: tcp
+    tls: true
+    udp: true
+    flow: xtls-rprx-vision
+    servername: www.microsoft.com
+    client-fingerprint: chrome
+    reality-opts: {public-key: 4Jx8m6mVYAbN4tXUJpW5E9sVg2mY6r8h0jXg4QvQ1Ec, short-id: 0123abcd}
+  - name: "VLESS WS"
+    type: vless
+    server: vless.example.com
+    port: 443
+    uuid: 6f9cfb41-0f4d-4a9b-9a3c-1d1f6f0f1a15
+    tls: true
+    network: ws
+    ws-opts: {path: "/vl?ed=2048", headers: {Host: vless.example.com}}
+  - name: "VLESS xhttp"
+    type: vless
+    server: 203.0.113.18
+    port: 443
+    uuid: 6f9cfb41-0f4d-4a9b-9a3c-1d1f6f0f1a16
+    tls: true
+    servername: x.example.com
+    network: xhttp
+    xhttp-opts: {path: /x, mode: auto}
+  - {name: "🇺🇸 美国 Trojan", type: trojan, server: 203.0.113.19, port: 443, password: secret, sni: trojan.example.com, udp: true, skip-cert-verify: false}
+  - name: "Trojan WS"
+    type: trojan
+    server: 203.0.113.20
+    port: 443
+    password: secret
+    network: ws
+    sni: t.example.com
+    ws-opts: {path: /tw}
+  - {name: "Hysteria2", type: hysteria2, server: 203.0.113.21, port: 443, password: secret, sni: h2.example.com, obfs: salamander, obfs-password: obfs, up: "50 Mbps", down: "200 Mbps"}
+  - {name: "Hysteria2 ports", type: hysteria2, server: 203.0.113.22, port: 443, ports: "20000-30000", password: secret}
+  - {name: "Hysteria", type: hysteria, server: 203.0.113.23, port: 443, auth-str: secret, up: "30 Mbps", down: "100 Mbps", protocol: udp, sni: h1.example.com}
+  - {name: "TUIC v5", type: tuic, server: 203.0.113.24, port: 443, uuid: 6f9cfb41-0f4d-4a9b-9a3c-1d1f6f0f1a17, password: secret, alpn: [h3], congestion-controller: bbr, udp-relay-mode: native, sni: tuic.example.com}
+  - {name: "AnyTLS", type: anytls, server: 203.0.113.25, port: 443, password: secret, sni: a.example.com, client-fingerprint: chrome}
+  - name: "WireGuard"
+    type: wireguard
+    server: 203.0.113.26
+    port: 51820
+    ip: 172.16.0.2
+    ipv6: fd01::2
+    private-key: eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=
+    public-key: Cr8hWlKvtDt7nrvf+f0brNQQzabAqrjfBvas9pmowjo=
+    allowed-ips: ["0.0.0.0/0", "::/0"]
+    mtu: 1280
+    udp: true
+  - {name: "Snell v4", type: snell, server: 203.0.113.27, port: 44046, psk: secret, version: 4}
+  - {name: "SOCKS5", type: socks5, server: 203.0.113.28, port: 1080, username: user, password: pass, udp: true}
+  - {name: "HTTPS", type: http, server: 203.0.113.29, port: 443, username: user, password: pass, tls: true, sni: p.example.com}
+  - {name: "SSH", type: ssh, server: 203.0.113.30, port: 22, username: root, password: pass}
+  - {name: "Exit via SG", type: ss, server: 203.0.113.31, port: 8388, cipher: aes-256-gcm, password: secret, dialer-proxy: "🇸🇬 VLESS Reality"}

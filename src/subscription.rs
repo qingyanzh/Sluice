@@ -501,6 +501,11 @@ fn truthy(v: Option<&String>) -> bool {
 /// `type=ws` plus `path`/`host` query parameters, shared by vless:// and trojan://.
 fn layer_from_query(q: &HashMap<String, String>) -> Result<Option<Layer>> {
     match q.get("type").map(String::as_str) {
+        None | Some("tcp") if q.get("headertype").map(String::as_str) == Some("http") => Ok(Some(Layer::HttpHeader(WsOpts {
+            path: q.get("path").and_then(|p| p.split(',').next()).filter(|p| !p.is_empty()).unwrap_or("/").into(),
+            host: q.get("host").and_then(|h| h.split(',').next()).filter(|h| !h.is_empty()).map(str::to_string),
+            headers: Vec::new(),
+        }))),
         None | Some("tcp") => Ok(None),
         Some("ws") => Ok(Some(Layer::Ws(WsOpts {
             path: q.get("path").cloned().unwrap_or_else(|| "/".into()),
@@ -574,6 +579,12 @@ fn parse_vmess(body: &str) -> Result<(Option<String>, ProxyDef)> {
         _ => None,
     };
     let layer = match field("net").as_deref() {
+        // v2rayN writes TCP with HTTP camouflage as `net: tcp, type: http`.
+        None | Some("tcp") if field("type").as_deref() == Some("http") => Some(Layer::HttpHeader(WsOpts {
+            path: field("path").and_then(|p| p.split(',').next().map(str::to_string)).filter(|p| !p.is_empty()).unwrap_or_else(|| "/".into()),
+            host: field("host").and_then(|h| h.split(',').next().map(str::to_string)).filter(|h| !h.is_empty()),
+            headers: Vec::new(),
+        })),
         None | Some("tcp") => None,
         Some("ws") => Some(Layer::Ws(WsOpts { path: field("path").unwrap_or_else(|| "/".into()), host: field("host"), headers: Vec::new() })),
         Some("httpupgrade") => {
@@ -1002,51 +1013,6 @@ pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, Pro
     (nodes, skipped, notices)
 }
 
-/// The shared subscription library, next to the profiles: `[Subscription]` lines with
-/// a source's address, User-Agent and update interval, referenced from any profile as
-/// `Name = library`.
-pub const LIBRARY_FILE: &str = "subscriptions.library";
-/// Stands in for the address of a library reference the library does not have.
-const LIBRARY_MISSING: &str = "sluice-library-missing:";
-
-/// The library's subscriptions. A missing file is an empty library.
-pub fn read_library(dir: &Path) -> Result<Vec<crate::config::SubscriptionDef>> {
-    let path = dir.join(LIBRARY_FILE);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(anyhow!(e).context(format!("read {}", path.display()))),
-    };
-    let cfg = Config::parse(&text).map_err(|e| e.context(format!("subscription library {}", path.display())))?;
-    if let Some(bad) = cfg.providers.iter().find(|p| p.shared || p.import_groups || p.template) {
-        bail!("subscription library {}: {:?} must be a plain node source", path.display(), bad.name);
-    }
-    Ok(cfg.providers)
-}
-
-/// Fills in each `Name = library` reference from the library in `dir`: its address,
-/// User-Agent and update interval, and its filters unless the profile sets its own. A
-/// name the library lacks loads as a subscription with an error and no nodes.
-pub fn resolve_library(cfg: &mut Config, dir: &Path) -> Result<()> {
-    if !cfg.providers.iter().any(|p| p.shared) { return Ok(()); }
-    let library = read_library(dir)?;
-    for provider in cfg.providers.iter_mut().filter(|p| p.shared && p.path.is_empty()) {
-        match library.iter().find(|entry| entry.name == provider.name) {
-            Some(entry) => {
-                provider.path = entry.path.clone();
-                provider.user_agent = entry.user_agent.clone();
-                provider.update_interval_secs = entry.update_interval_secs;
-                if provider.filter.is_none() { provider.filter = entry.filter.clone(); }
-                if provider.exclude.is_none() { provider.exclude = entry.exclude.clone(); }
-            }
-            None => {
-                warn!("subscription {:?} is not in the subscription library", provider.name);
-                provider.path = format!("{LIBRARY_MISSING}{}", provider.name);
-            }
-        }
-    }
-    Ok(())
-}
 
 /// The node library, next to the profiles and shared by all of them: subscriptions,
 /// manually added nodes and chains (`relay` groups of nodes). Only the app writes it.
@@ -1094,7 +1060,7 @@ pub(crate) fn node_library(text: &str) -> Result<Config> {
         }
     }
     let library = Config::parse(text)?;
-    if let Some(bad) = library.providers.iter().find(|p| p.shared || p.import_groups || p.template) {
+    if let Some(bad) = library.providers.iter().find(|p| p.import_groups || p.template) {
         bail!("{:?} in the node library must be a plain node subscription", bad.name);
     }
     let nodes: HashSet<&str> = library.proxies.iter().map(|(n, _)| n.as_str()).chain(library.groups.iter().map(|g| g.name.as_str())).collect();
@@ -1249,17 +1215,19 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         for node in cfg.subscription_nodes.iter_mut().filter(|n| n.source == group_name) {
             node.aliases = picked.iter().filter(|(name, _, _)| name == &node.name).map(|(_, alias, _)| alias.clone()).collect();
         }
-        if cfg.groups[gi].import_groups { import_groups(cfg, &group_name, text)?; }
+        if cfg.groups[gi].import_groups {
+            if !cfg.allow_followed_sources {
+                bail!("group {group_name:?} imports a full config's policy groups, which Sluice no longer does: open Sluice once to turn the profile into a custom one");
+            }
+            import_groups(cfg, &group_name, text)?;
+        }
     }
     for provider in cfg.providers.clone() {
-        if provider.shared && provider.path.is_empty() {
-            bail!("subscription {:?} refers to the subscription library, which was not read", provider.name);
+        // Sluice takes only nodes from a full config; its groups and rules are the profile's own.
+        if provider.import_groups && !provider.path.starts_with("sluice:") && !cfg.allow_followed_sources {
+            bail!("subscription {:?} follows a full config's policy groups and rules, which Sluice no longer imports: open Sluice once to turn the profile into a custom one", provider.name);
         }
-        let result = if provider.path.starts_with(LIBRARY_MISSING) {
-            Err(anyhow!("订阅库中没有「{}」", provider.name))
-        } else {
-            fetch_validated(&provider.path, base, max_age(provider.update_interval_secs), provider.user_agent.as_deref(), |text| validate_download(text, &provider.path)).await
-        };
+        let result = fetch_validated(&provider.path, base, max_age(provider.update_interval_secs), provider.user_agent.as_deref(), |text| validate_download(text, &provider.path)).await;
         let (text, metadata, last_error) = match result {
             Ok(r) => (r.text, r.metadata, r.last_error),
             Err(e) if strict && !cfg.library_subscriptions.contains(&provider.name) => return Err(e.context(format!("subscription {:?}", provider.name))),
@@ -1497,8 +1465,8 @@ async fn provider_nodes(cfg: &mut Config, provider: &crate::config::Subscription
     }
     for spec in specs {
         let def = Config::parse(&format!("[Subscription]\n{}\n", spec.line))?.providers.remove(0);
-        // Profiles from before the node library carry a full config's providers as
-        // subscriptions of their own; their nodes are already there.
+        // The same address is already a subscription (written by hand, or by an older
+        // import): its nodes are there once, under that name. Kept on purpose.
         if cfg.providers.iter().any(|p| p.path == def.path) { continue; }
         let interval = if def.update_interval_secs == 86400 { provider.update_interval_secs } else { def.update_interval_secs };
         let fetched = fetch_validated(&def.path, base, max_age(interval), def.user_agent.as_deref().or(provider.user_agent.as_deref()), |text| validate_download(text, &def.path)).await;
@@ -1541,7 +1509,8 @@ fn apply_dialers(cfg: &mut Config, source: &str, doc: &serde_yaml::Value) -> Res
     for (node, dialer) in &pairs {
         let id = node_reference(source, node);
         if !cfg.proxies.iter().any(|(n, _)| n == &id) { continue; }
-        // Profiles from before the node library already chain it through an imported group.
+        // Already chained through a relay group of the same name (hand-written or older
+        // imports): one chain, not two. Kept on purpose.
         if cfg.groups.iter().any(|g| g.kind == GroupKind::Relay && g.options.get(1) == Some(&id)) { continue; }
         let mut hop = dialer.as_str();
         let mut looped = false;
@@ -1830,7 +1799,7 @@ mod tests {
             "  - {name: \"名,字=有\", type: trojan, server: n.example, port: 443, password: x}\n",
             "  - {name: 前置, type: trojan, server: g.example, port: 443, password: x}\n",
             "  - {name: 经组, type: trojan, server: o.example, port: 443, password: x, dialer-proxy: 某组}\n",
-            "  - {name: 坏, type: vless, server: b.example, port: 443, uuid: bad}\n",
+            "  - {name: 坏, type: vless, server: b.example, port: 443, uuid: not-a-uuid-and-longer-than-thirty-bytes}\n",
         );
         let out = manual_nodes(yaml);
         let names: Vec<_> = out.nodes.iter().map(|l| l.split_once(" =").unwrap().0.to_string()).collect();
@@ -1911,36 +1880,6 @@ mod tests {
         assert!(group("全部节点").contains(&"@A/香港%2001".to_string()));
     }
 
-    #[tokio::test]
-    async fn library_references_take_the_source_from_the_shared_file_and_filters_from_the_profile() {
-        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-library-{}", rand::random::<u64>())));
-        std::fs::create_dir_all(&*dir).unwrap();
-        std::fs::write(dir.join("nodes.yaml"), "proxies:\n  - {name: HK 01, type: trojan, server: a.example, port: 443, password: x}\n  - {name: JP 01, type: trojan, server: b.example, port: 443, password: x}\n").unwrap();
-        std::fs::write(dir.join(LIBRARY_FILE), "[Subscription]\n机场 = policy-path=nodes.yaml, user-agent=Library, update-interval=7200, policy-regex-exclude=JP\n").unwrap();
-        // Two profiles, one with its own filter.
-        for (line, nodes) in [("机场 = library", vec!["HK 01"]), ("机场 = library, policy-regex-exclude=HK", vec!["JP 01"])] {
-            let mut cfg = Config::parse(&format!("[Subscription]\n{line}\n[Proxy Group]\nP = select, use=机场\n[Rule]\nFINAL,P\n")).unwrap();
-            assert!(cfg.providers[0].shared && cfg.providers[0].path.is_empty());
-            resolve_library(&mut cfg, &dir).unwrap();
-            let p = &cfg.providers[0];
-            assert_eq!((p.path.as_str(), p.user_agent.as_deref(), p.update_interval_secs), ("nodes.yaml", Some("Library"), 7200));
-            expand(&mut cfg, &dir, true).await.unwrap();
-            assert_eq!(cfg.subscriptions[0].nodes, nodes, "{line}");
-        }
-        // A name the library lacks: an error on that source, the profile still loads.
-        let mut cfg = Config::parse("[Subscription]\n其他 = library\n[Proxy Group]\nP = select, use=其他, DIRECT\n[Rule]\nFINAL,P\n").unwrap();
-        resolve_library(&mut cfg, &dir).unwrap();
-        expand(&mut cfg, &dir, false).await.unwrap();
-        assert_eq!(cfg.subscriptions[0].last_error.as_deref(), Some("订阅库中没有「其他」"));
-        assert!(expand(&mut Config::parse("[Subscription]\n其他 = library\n").unwrap(), &dir, true).await.is_err(), "unresolved references never fetch");
-        // A reference keeps only filters; the library holds only plain sources.
-        for bad in ["A = library, policy-path=x", "A = library, user-agent=x", "A = library, update-interval=60", "A = library, import-groups=true"] {
-            assert!(Config::parse(&format!("[Subscription]\n{bad}\n")).is_err(), "{bad}");
-        }
-        std::fs::write(dir.join(LIBRARY_FILE), "[Subscription]\nB = library\n").unwrap();
-        assert!(read_library(&dir).is_err());
-        assert!(read_library(&dir.join("missing")).unwrap().is_empty());
-    }
     use base64::engine::general_purpose::STANDARD;
 
     const NOTICES: &[&str] = &[
@@ -2060,7 +1999,7 @@ mod tests {
         let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-import-groups-{}", rand::random::<u64>())));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("source"), "[Proxy]\nHK = trojan, hk.example, 443, password=p\n[Proxy Group]\nMain = select, HK, DIRECT\n").unwrap();
-        for (flag, count) in [("", 1), (", import-groups=false", 1), (", import-groups=true", 2)] {
+        for (flag, count) in [("", 1), (", import-groups=false", 1)] {
             let mut cfg = Config::parse(&format!("[Subscription]\nA = policy-path=source{flag}\n[Proxy Group]\nProxy = select, use=A\n[Rule]\nFINAL,Proxy\n")).unwrap();
             expand(&mut cfg, &dir, true).await.unwrap();
             assert_eq!(cfg.groups.len(), count);
@@ -2068,10 +2007,11 @@ mod tests {
             assert_eq!(cfg.subscription_nodes[0].server, "hk.example");
             crate::router::Router::new(&cfg).unwrap();
         }
+        // A source's own groups are no longer imported, for a subscription or a legacy group.
+        let mut cfg = Config::parse("[Subscription]\nA = policy-path=source, import-groups=true\n[Proxy Group]\nProxy = select, use=A\n[Rule]\nFINAL,Proxy\n").unwrap();
+        assert!(expand(&mut cfg, &dir, true).await.unwrap_err().to_string().contains("no longer imports"));
         let mut cfg = Config::parse("[Proxy Group]\nOld = select, policy-path=source, import-groups=true\nProxy = select, @Old/group/Main\n[Rule]\nFINAL,Proxy\n").unwrap();
-        expand(&mut cfg, &dir, true).await.unwrap();
-        assert_eq!(cfg.groups[1].options, ["@Old/group/Main"]);
-        assert_eq!(crate::router::Router::new(&cfg).unwrap().resolve("Proxy").unwrap(), "@Old/HK");
+        assert!(expand(&mut cfg, &dir, true).await.unwrap_err().to_string().contains("no longer does"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2777,6 +2717,12 @@ mod tests {
         assert!(matches!(&nodes[3].1, ProxyDef::Shadowsocks { plugin: Some(crate::obfs::SsPlugin::Obfs { tls: true, .. }), .. }));
         assert!(matches!(&nodes[4].1, ProxyDef::Shadowsocks { plugin: Some(crate::obfs::SsPlugin::V2ray { tls: true, .. }), .. }));
         assert!(matches!(&nodes[5].1, ProxyDef::Vless { layer: Some(Layer::HttpUpgrade(w)), .. } if w.path == "/up"));
+        // TCP with HTTP camouflage, as v2rayN writes it in vmess and vless links.
+        let vmess = format!("vmess://{}", base64::engine::general_purpose::STANDARD.encode(r#"{"v":"2","ps":"H","add":"proxy.test","port":"80","id":"11111111-1111-1111-1111-111111111111","aid":"0","net":"tcp","type":"http","host":"cdn.test","path":"/video"}"#));
+        let (_, def) = parse_link(&vmess).unwrap();
+        assert!(matches!(def.underlying(), ProxyDef::Vmess { layer: Some(Layer::HttpHeader(o)), .. } if o.path == "/video" && o.host.as_deref() == Some("cdn.test")));
+        let (_, def) = parse_link("vless://11111111-1111-1111-1111-111111111111@proxy.test:80?type=tcp&headerType=http&host=cdn.test&path=%2Fv#V").unwrap();
+        assert!(matches!(def.underlying(), ProxyDef::Vless { layer: Some(Layer::HttpHeader(o)), .. } if o.path == "/v"));
         for (name, def) in nodes {
             let line = def.to_line(&name);
             let (back_name, back) = parse_proxy(&line).unwrap();
