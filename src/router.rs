@@ -265,6 +265,11 @@ pub struct Decision {
 /// The outbound for one proxy definition. Fails when its settings cannot be used
 /// (a malformed UUID or key, an unknown cipher, ...).
 pub(crate) fn build_outbound(name: &str, def: &ProxyDef) -> Result<Outbound> {
+    if let Host::Domain(host) = def.endpoint().host {
+        if host.is_empty() || host.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, ',' | '"' | '=' | '[' | ']')) {
+            bail!("invalid proxy server address");
+        }
+    }
     let outbound = build_base(name, def)?;
     let Some(mux) = def.mux_options() else { return Ok(outbound) };
     let base = match outbound {

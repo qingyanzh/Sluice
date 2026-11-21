@@ -42,6 +42,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 - Closing a Shadowsocks stream cancels its encryption/decryption workers and releases even a silent peer socket (AEAD, 2022 and legacy ciphers).
 - Hysteria v1/v2 reject bandwidth settings that overflow their bytes-per-second representation.
 - Module argument decoding tolerates malformed percent escapes beside Unicode text without panicking.
+- Imported proxy server names containing whitespace or configuration separators are rejected before node-library export.
 - A full script store still permits replacement and deletion; removing missing keys does not allocate empty scopes.
 - `GET /v1/connections` lists recent routing decisions (with `process` when a PROCESS-NAME rule looked it up); `/v1/route` accepts `process=`, `src=` and `proto=`
 - `GET /v1/connections/active` lists live TCP connections and routed UDP/QUIC flows, including per-flow bytes and rates; closing a flow through the API ends it.
