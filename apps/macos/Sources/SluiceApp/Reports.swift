@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Combine
 import Foundation
 
@@ -62,7 +63,9 @@ final class ReportCenter: ObservableObject {
             return
         }
         defaults.set(now, forKey: Self.lastScanKey)
-        let found = Array(Self.crashFiles(in: directories, since: last).lazy.compactMap { Self.crashReport($0) }.prefix(5))
+        let found = await Task.detached(priority: .utility) {
+            Array(Self.crashFiles(in: directories, since: last).lazy.compactMap { Self.crashReport($0) }.prefix(5))
+        }.value
         guard !found.isEmpty else { return }
         if !autoSendCrashes {
             pendingCrashes = Array((found + pendingCrashes).prefix(5))
@@ -110,8 +113,17 @@ final class ReportCenter: ObservableObject {
 
     /// The report for one crash file: its kind, a one-line summary and the redacted bytes.
     nonisolated static func crashReport(_ file: URL) -> (Report, Data)? {
-        guard var data = try? Data(contentsOf: file) else { return nil }
-        if data.count > maxCrashBytes { data = data.prefix(maxCrashBytes) }
+        // Bound the read itself; truncating Data after loading the whole file was unbounded.
+        let descriptor = file.isFileURL ? open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) : -1
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        var data = Data()
+        do {
+            while data.count < maxCrashBytes, let chunk = try handle.read(upToCount: min(64 * 1024, maxCrashBytes - data.count)), !chunk.isEmpty { data.append(chunk) }
+        } catch { return nil }
         let text = redact(String(decoding: data, as: UTF8.self))
         let isCore = file.lastPathComponent.hasPrefix("crash-") || file.lastPathComponent.hasPrefix("sluice")
         let isPanicReport = file.lastPathComponent.hasPrefix("crash-") && text.hasPrefix("Sluice crash report\n")
@@ -224,14 +236,12 @@ final class ReportCenter: ObservableObject {
     // MARK: core failures
 
     /// The core exited abnormally. Sent only when the user chose automatic crash reports.
-    /// `recentLog` is the end of the session's log, attached so the report says what led up to it.
-    func coreExited(status: Int32?, reason: String?, recentLog: [String] = []) {
+    func coreExited(status: Int32?, reason: String?) {
         guard autoSendCrashes, !Self.isEnvironmentProblem(reason) else { return }
-        var report = Report(kind: "core", summary: (status.map { "core exited with status \($0)" } ?? "core process ended; exit status unavailable") + (reason.map { ": \(Self.redact($0).prefix(120))" } ?? ""))
-        let log = Self.redact(recentLog.suffix(200).joined(separator: "\n"))
-        // This session's own core, so its version is the app's.
-        if !log.isEmpty { report.fileName = "core-log.txt"; report.coreVersion = LicenseManager.appVersion }
-        Task { _ = try? await uploader(report, Data(log.utf8)) }
+        let report = Report(kind: "core", summary: (status.map { "core exited with status \($0)" } ?? "core process ended; exit status unavailable") + (reason.map { ": \(Self.redact($0).prefix(120))" } ?? ""))
+        // Automatic crash consent does not include routing history. Logs are only shared
+        // through an explicit diagnostics export, whose description asks for inspection.
+        Task { _ = try? await uploader(report, Data()) }
     }
 
     /// A start that failed because of this Mac's network or another app, not because of Sluice:
@@ -470,7 +480,7 @@ enum MachO {
             var out = Set<String>()
             for index in 0..<count {
                 let entry = 8 + index * (wide ? 32 : 20)
-                let offset = wide ? Int(be64(entry + 8)) : Int(be32(entry + 8))
+                guard let offset = wide ? Int(exactly: be64(entry + 8)) : Int(exactly: be32(entry + 8)) else { continue }
                 if let uuid = thinUUID(data, at: offset) { out.insert(uuid) }
             }
             return out
@@ -480,17 +490,20 @@ enum MachO {
     }
 
     private static func thinUUID(_ data: Data, at base: Int) -> String? {
+        guard base >= 0, data.count >= 28, base <= data.count - 28 else { return nil }
         func le32(_ at: Int) -> UInt32 {
-            guard at >= 0, at + 4 <= data.count else { return 0 }
+            guard at >= 0, at <= data.count - 4 else { return 0 }
             return data[at..<at + 4].reversed().reduce(0) { $0 << 8 | UInt32($1) }
         }
         let magic = le32(base)
         guard magic == 0xfeedfacf || magic == 0xfeedface else { return nil }
         var cursor = base + (magic == 0xfeedfacf ? 32 : 28)
         for _ in 0..<min(Int(le32(base + 16)), 512) {
+            guard cursor <= data.count - 8 else { return nil }
             let command = le32(cursor), size = Int(le32(cursor + 4))
-            guard size >= 8 else { return nil }
-            if command == 0x1b, cursor + 24 <= data.count {
+            guard size >= 8, size <= data.count - cursor else { return nil }
+            if command == 0x1b {
+                guard size >= 24 else { return nil }
                 let bytes = Array(data[(cursor + 8)..<(cursor + 24)])
                 let hex = bytes.map { String(format: "%02x", $0) }.joined()
                 let parts = [hex.prefix(8), hex.dropFirst(8).prefix(4), hex.dropFirst(12).prefix(4), hex.dropFirst(16).prefix(4), hex.dropFirst(20)]
