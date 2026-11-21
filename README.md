@@ -40,7 +40,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 - Logical rule nesting is limited to 64 levels. Reloads compare policies and matching flags too, so a routing change rechecks guarded connections.
 - Egress guard discards in-flight probe results after network changes. It inspects TLS hellos buffered with HTTP CONNECT. Failed gateway setup restores forwarding settings; all kernel entry points validate the fake-IP range before starting the tunnel.
 - Closing a Shadowsocks, ShadowsocksR or VMess stream cancels its encryption/decryption workers and releases even a silent peer socket (AEAD, 2022 and legacy ciphers).
-- Hysteria v1/v2 reject bandwidth settings that overflow their bytes-per-second representation.
+- Hysteria v1/v2 reject bandwidth settings that overflow their bytes-per-second representation. Hysteria2 consumes complete TCP response messages while keeping bounded error previews, rejects truncated padding, and closes UDP associations when their connection or receiver closes.
 - Module argument decoding tolerates malformed percent escapes beside Unicode text without panicking.
 - Imported proxy server names containing whitespace or configuration separators are rejected before node-library export.
 - A full script store still permits replacement and deletion; removing missing keys does not allocate empty scopes.
