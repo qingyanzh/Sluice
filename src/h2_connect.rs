@@ -37,7 +37,8 @@ pub async fn tunnel(
 
 pub async fn request_tunnel(wire: BoxStream, request: http::Request<()>) -> Result<BoxStream> {
     let (client, connection) = h2::client::handshake(wire).await?;
-    let driver = tokio::spawn(async move {
+    let mut tasks = tokio::task::JoinSet::new();
+    let driver = tasks.spawn(async move {
         let _ = connection.await;
     });
     let result = async {
@@ -58,7 +59,7 @@ pub async fn request_tunnel(wire: BoxStream, request: http::Request<()>) -> Resu
     };
     let (app, bridge) = tokio::io::duplex(64 * 1024);
     let (mut input, mut output) = tokio::io::split(bridge);
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let upload = async {
             let mut buf = [0u8; 16384];
             loop {
@@ -94,12 +95,42 @@ pub async fn request_tunnel(wire: BoxStream, request: http::Request<()>) -> Resu
         let _ = tokio::try_join!(upload, download);
         driver.abort();
     });
-    Ok(Box::new(app))
+    Ok(crate::util::keep_stream(Box::new(app), tasks))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn canceled_handshakes_and_dropped_tunnels_release_silent_peers() {
+        for answer in [false, true] {
+            let (wire, peer) = tokio::io::duplex(8192);
+            let (closed, released) = tokio::sync::oneshot::channel::<()>();
+            let wire = crate::util::keep_stream(Box::new(wire), closed);
+            let (ready, waiting) = tokio::sync::oneshot::channel();
+            let server = tokio::spawn(async move {
+                let mut connection = h2::server::handshake(peer).await.unwrap();
+                let (request, mut response) = connection.accept().await.unwrap().unwrap();
+                let _send = answer.then(|| response.send_response(http::Response::new(()), false).unwrap());
+                ready.send(()).unwrap();
+                let _request = request;
+                let _response = response;
+                while connection.accept().await.is_some() {}
+            });
+            let connection = tokio::spawn(async move { connect(wire, &Target::new("example.test", 443), None).await });
+            waiting.await.unwrap();
+            if answer {
+                drop(connection.await.unwrap().unwrap());
+            } else {
+                connection.abort();
+                let _ = connection.await;
+            }
+            tokio::time::timeout(std::time::Duration::from_secs(1), released).await
+                .expect("the HTTP/2 driver must not outlive its caller or tunnel").unwrap_err();
+            server.abort();
+        }
+    }
+
     #[tokio::test]
     async fn authority_authentication_flow_control_and_half_close() {
         let (wire, server) = tokio::io::duplex(8192);
