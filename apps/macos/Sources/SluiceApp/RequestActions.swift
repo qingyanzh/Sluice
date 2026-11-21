@@ -97,8 +97,8 @@ enum RequestRules {
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
         // Only AND carries commas, inside its parentheses.
         let commasAllowed = type == "AND" && value.hasPrefix("((") && value.hasSuffix("))")
-        guard requestTypes.contains(type), !value.isEmpty, !value.contains(where: { "\r\n".contains($0) }),
-              commasAllowed || !value.contains(","), !policy.isEmpty, !policy.contains(where: { ",\r\n".contains($0) }) else {
+        guard requestTypes.contains(type), !value.isEmpty, !value.contains(where: { $0.isNewline || "\r\n".contains($0) }),
+              commasAllowed || !value.contains(","), !policy.isEmpty, !policy.contains(where: { $0.isNewline || ",\r\n".contains($0) }) else {
             throw APIError(message: "无法用这个请求生成规则")
         }
         var document = StructuredConfig(text)

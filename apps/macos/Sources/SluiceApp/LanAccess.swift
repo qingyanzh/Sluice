@@ -35,7 +35,8 @@ struct LanSettings: Equatable {
     /// Problems that the core would refuse, in the words the sheet shows.
     var problem: String? {
         if user.isEmpty != password.isEmpty { return L("用户名和密码要一起填写，或都留空") }
-        if user.contains(where: { ":\r\n".contains($0) }) || password.contains(where: { "\r\n".contains($0) }) { return L("用户名不能包含冒号或换行，密码不能包含换行") }
+        if user.contains(where: { $0.isNewline || ":\r\n".contains($0) }) || password.contains(where: { $0.isNewline || "\r\n".contains($0) }) { return L("用户名不能包含冒号或换行，密码不能包含换行") }
+        if allowedIPs.contains(where: \.isNewline) { return L("允许的地址不能包含换行") }
         return nil
     }
 

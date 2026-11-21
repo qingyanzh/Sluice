@@ -139,8 +139,8 @@ struct StructuredConfig {
                 guard members.isEmpty, sources.isEmpty, parameter("policy-path") == nil else { return "网络环境策略请使用条件出口，不支持普通成员或订阅来源" }
                 for mapping in networkMappings {
                     guard !mapping.pattern.isEmpty, !mapping.policy.isEmpty,
-                          !mapping.pattern.contains(where: { ",=\r\n\"".contains($0) }),
-                          !mapping.policy.contains(where: { ",=\r\n\"".contains($0) }) else { return "请填写有效的网络条件和出口" }
+                          !mapping.pattern.contains(where: { $0.isNewline || ",=\r\n\"".contains($0) }),
+                          !mapping.policy.contains(where: { $0.isNewline || ",=\r\n\"".contains($0) }) else { return "请填写有效的网络条件和出口" }
                     if mapping.kind == "TYPE", !["WIFI", "WIRED", "CELLULAR"].contains(mapping.pattern.uppercased()) { return "网络类型只能是 WIFI、WIRED 或 CELLULAR" }
                 }
                 if referencedPolicies.contains(name) { return "网络环境策略不能引用自身" }
