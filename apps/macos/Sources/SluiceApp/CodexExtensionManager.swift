@@ -692,13 +692,31 @@ private final class CodexDownloadPolicy: NSObject, URLSessionTaskDelegate {
 }
 
 /// Blocking pipe reads stay off the main actor. Credentials never enter this protocol.
-private final class CodexWorkerSession: @unchecked Sendable {
+final class CodexWorkerSession: @unchecked Sendable {
     private let lock = NSLock()
     private var process: Process?
     private var cancelled = false
     func cancel() {
         lock.lock(); cancelled = true; let process = process; lock.unlock()
-        if let process, process.isRunning { process.terminate() }
+        if let process { Self.stop(process) }
+    }
+    private static func stop(_ process: Process) {
+        guard process.isRunning else { return }
+        process.terminate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(250)) {
+            if process.isRunning { _ = Darwin.kill(process.processIdentifier, SIGKILL) }
+        }
+    }
+    private func checkCancellation() throws {
+        try Task.checkCancellation()
+        lock.lock(); let stopped = cancelled; lock.unlock()
+        if stopped { throw CodexFailure("已取消") }
+    }
+    private static func nonblocking(_ file: FileHandle) throws {
+        let flags = fcntl(file.fileDescriptor, F_GETFL)
+        guard flags >= 0, fcntl(file.fileDescriptor, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            throw CodexFailure("无法连接扩展，请重试")
+        }
     }
     private func launch(_ value: Process) throws {
         lock.lock(); defer { lock.unlock() }
@@ -739,35 +757,59 @@ private final class CodexWorkerSession: @unchecked Sendable {
         }
     }
 
-    private func stream<Request: Encodable, Reply: Decodable, Result>(
-        binary: URL, request: Request, timeout: Int, renewTimeoutOnProgress: Bool = false,
+    func stream<Request: Encodable, Reply: Decodable, Result>(
+        binary: URL, request: Request, timeout: TimeInterval, renewTimeoutOnProgress: Bool = false,
         handle: (Reply) async throws -> Result?) async throws -> Result {
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = binary; process.standardInput = input; process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         try launch(process)
-        let timer = DispatchSource.makeTimerSource(queue: .global())
-        timer.schedule(deadline: .now() + .seconds(timeout))
-        timer.setEventHandler { if process.isRunning { process.terminate() } }
-        timer.resume()
         defer {
-            timer.cancel(); try? input.fileHandleForWriting.close()
-            if process.isRunning { process.terminate() }
+            try? input.fileHandleForWriting.close()
             try? output.fileHandleForReading.close()
+            Self.stop(process)
+            process.waitUntilExit()
         }
-        try input.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(request))
+        try Self.nonblocking(input.fileHandleForWriting)
+        guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
+            throw CodexFailure("无法连接扩展，请重试")
+        }
+        try Self.nonblocking(output.fileHandleForReading)
+        var deadline = ContinuousClock.now + .seconds(timeout)
+        func checkDeadline() throws {
+            try checkCancellation()
+            guard ContinuousClock.now < deadline else { throw CodexFailure("扩展已退出或超时，请重试") }
+        }
+        let encoded = try JSONEncoder().encode(request)
+        guard encoded.count <= 4_194_304 else { throw CodexFailure("扩展请求超出大小限制") }
+        var sent = 0
+        while sent < encoded.count {
+            try checkDeadline()
+            let count = encoded.withUnsafeBytes { raw in
+                Darwin.write(input.fileHandleForWriting.fileDescriptor, raw.baseAddress!.advanced(by: sent), raw.count - sent)
+            }
+            if count > 0 { sent += count }
+            else if count < 0 && [EAGAIN, EWOULDBLOCK, EINTR].contains(errno) { try await Task.sleep(for: .milliseconds(10)) }
+            else { throw CodexFailure("扩展已退出或超时，请重试") }
+        }
         try input.fileHandleForWriting.close()
         var buffer = Data()
+        var chunk = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
+            try checkDeadline()
             if let end = buffer.firstIndex(of: 10) {
                 let line = buffer[..<end]; buffer.removeSubrange(...end)
                 if let result = try await handle(JSONDecoder().decode(Reply.self, from: line)) { return result }
-                if renewTimeoutOnProgress { timer.schedule(deadline: .now() + .seconds(timeout)) }
+                if renewTimeoutOnProgress { deadline = .now + .seconds(timeout) }
                 continue
             }
-            let chunk = output.fileHandleForReading.availableData
-            guard !chunk.isEmpty, buffer.count + chunk.count <= 4_194_304 else { throw CodexFailure("扩展已退出或超时，请重试") }
-            buffer.append(chunk)
+            let count = chunk.withUnsafeMutableBytes { Darwin.read(output.fileHandleForReading.fileDescriptor, $0.baseAddress!, $0.count) }
+            if count < 0 && [EAGAIN, EWOULDBLOCK, EINTR].contains(errno) {
+                try await Task.sleep(for: .milliseconds(10))
+                continue
+            }
+            guard count > 0, buffer.count + count <= 4_194_304 else { throw CodexFailure("扩展已退出或超时，请重试") }
+            buffer.append(contentsOf: chunk.prefix(count))
         }
     }
 }

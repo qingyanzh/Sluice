@@ -252,3 +252,53 @@ final class CodexExtensionTests: XCTestCase {
         try XCTUnwrap(tabBitmap.representation(using: .png, properties: [:])).write(to: directory.appendingPathComponent("provider-tabs.png"))
     }
 }
+
+/// Only shell fixtures in temporary directories; never starts account extensions or desktops.
+final class CodexWorkerPipeTests: XCTestCase {
+    private func fixture(_ body: String, run: (URL, URL) async throws -> Void) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binary = root.appendingPathComponent("worker"), pid = root.appendingPathComponent("pid")
+        let script = "#!/bin/sh\nprintf '%s' \"$$\" > '\(pid.path)'\n" + body
+        try script.write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
+        try await run(binary, pid)
+        let value = try String(contentsOf: pid, encoding: .utf8)
+        let processID = try XCTUnwrap(Int32(value))
+        XCTAssertEqual(kill(processID, 0), -1, "the fixture must be reaped before returning")
+        XCTAssertEqual(errno, ESRCH)
+    }
+    func testDeadlineKillsAndReapsAWorkerThatIgnoresTermination() async throws {
+        try await fixture("trap '' TERM\nwhile :; do :; done\n") { binary, _ in
+            let started = ContinuousClock.now
+            do {
+                let _: Int = try await CodexWorkerSession().stream(binary: binary, request: ["status": true], timeout: 1) { (_: [String: Int]) in nil }
+                XCTFail("a silent worker must time out")
+            } catch { XCTAssertLessThan(started.duration(to: .now), .seconds(4)) }
+        }
+    }
+    func testCancellationStopsAWorkerEvenAfterAProgressFrame() async throws {
+        try await fixture("trap '' TERM\nprintf '{\"value\":1}\\n'\nwhile :; do :; done\n") { binary, _ in
+            let session = CodexWorkerSession()
+            var received = false
+            do {
+                let _: Int = try await session.stream(binary: binary, request: ["status": true], timeout: 2) { (reply: [String: Int]) in
+                    XCTAssertEqual(reply["value"], 1)
+                    received = true
+                    session.cancel()
+                    return nil
+                }
+                XCTFail("cancelled worker must stop")
+            } catch { XCTAssertTrue(received) }
+        }
+    }
+    func testClosedWorkerInputReturnsAnErrorWithoutSIGPIPE() async throws {
+        try await fixture("exec 0<&-\ntrap '' TERM\nwhile :; do :; done\n") { binary, _ in
+            do {
+                let _: Int = try await CodexWorkerSession().stream(binary: binary, request: String(repeating: "x", count: 200_000), timeout: 1) { (_: [String: Int]) in nil }
+                XCTFail("closed stdin must fail")
+            } catch { }
+        }
+    }
+}
