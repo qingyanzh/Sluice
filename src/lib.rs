@@ -1,5 +1,6 @@
 pub mod singmux;
 pub mod juicity;
+pub mod brutal;
 pub mod anytls;
 pub mod h2_connect;
 pub mod h3_tunnel;

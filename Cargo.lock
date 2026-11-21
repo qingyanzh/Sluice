@@ -2889,6 +2889,7 @@ dependencies = [
  "plist",
  "psl",
  "quinn",
+ "quinn-proto",
  "rand 0.8.8",
  "rc4",
  "rcgen",

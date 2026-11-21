@@ -84,7 +84,6 @@ fn is_degradable_option(kind: &str, key: &str, value: &Value) -> bool {
     match key {
         "tfo" | "mptcp" | "fast-open" => true,
         "ip-version" => matches!(value.as_str(), Some("ipv4-prefer" | "ipv6-prefer")),
-        "up" | "down" => kind == "hysteria2",
         "recv-window-conn" | "recv-window" | "disable_mtu_discovery" | "disable-mtu-discovery" => kind == "hysteria",
         "reduce-rtt" | "max-udp-relay-packet-size" | "max-open-streams" => kind == "tuic",
         _ => false,
@@ -106,7 +105,7 @@ fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
         "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "http-opts", "alpn", "client-fingerprint", "smux"],
         "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint", "smux"],
         "anytls" => &["password", "tls", "sni", "servername", "skip-cert-verify", "tfo", "alpn", "client-fingerprint", "padding-scheme"],
-        "hysteria2" => &["password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval"],
+        "hysteria2" => &["password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval", "up", "down"],
         "hysteria" => &["auth-str", "auth_str", "auth", "obfs", "alpn", "up", "down", "sni", "servername", "skip-cert-verify", "ports", "hop-interval"],
         "juicity" => &["uuid", "password", "sni", "servername", "skip-cert-verify", "congestion-controller", "congestion-control", "congestion_control", "pinned-certchain-sha256", "pinned_certchain_sha256"],
         "tuic" => &["uuid", "password", "sni", "servername", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control", "alpn", "disable-sni", "heartbeat-interval", "request-timeout"],
@@ -524,7 +523,8 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
                 Some(i) => Some(i.parse().map_err(|_| anyhow!("bad hop-interval {i:?}"))?),
                 None => None,
             };
-            ProxyDef::Hysteria2 { server, port, password: need(v, "password")?, sni, skip_cert_verify: skip, obfs, ports, hop_interval }
+            let rate = |key: &str| s(v, key).map(|r| crate::hysteria::parse_rate_mbps(&r)).transpose().map(|r| r.filter(|r| *r > 0));
+            ProxyDef::Hysteria2 { server, port, password: need(v, "password")?, sni, skip_cert_verify: skip, obfs, ports, hop_interval, up_mbps: rate("up")?, down_mbps: rate("down")? }
         }
         "hysteria" => {
             let auth = match (s(v, "auth-str").or_else(|| s(v, "auth_str")), s(v, "auth")) {
@@ -969,7 +969,7 @@ mod tests {
                 &format!("proxies:\n  - {{name: Test, type: hysteria2, server: h.example, port: 8443, password: secret, sni: tls.example, skip-cert-verify: true{opts}}}"),
                 ProxyDef::Hysteria2 {
                     server: "h.example".into(), port: 8443, password: "secret".into(), sni: Some("tls.example".into()),
-                    skip_cert_verify: true, obfs, ports, hop_interval,
+                    skip_cert_verify: true, obfs, ports, hop_interval, up_mbps: None, down_mbps: None,
                 },
             );
         }

@@ -22,6 +22,20 @@ use crate::util::{resolve_proxy, udp_socket_std, BoxStream, Target};
 const TCP_REQUEST: u64 = 0x401;
 const AUTH_OK: u16 = 233;
 
+/// Hysteria 2's choice after auth: Brutal at `min(up, server rx)` (or `up` when the server
+/// names no limit) if we have an upload rate and the server did not ask for `auto`.
+fn brutal_rate(up_bps: u64, server_rx: Option<&str>) -> Option<u64> {
+    if up_bps == 0 { return None; }
+    match server_rx.map(str::trim) {
+        Some("auto") => None,
+        Some(rx) => match rx.parse::<u64>() {
+            Ok(rx) if rx > 0 => Some(up_bps.min(rx)),
+            _ => Some(up_bps),
+        },
+        None => Some(up_bps),
+    }
+}
+
 pub fn put_varint(out: &mut Vec<u8>, v: u64) {
     match v {
         0..=0x3f => out.push(v as u8),
@@ -173,6 +187,8 @@ pub struct Hy2Server {
     /// Port hopping: (all server ports, hop interval); `None` uses `port` only.
     hop: Option<(Vec<u16>, Duration)>,
     client_config: quinn::ClientConfig,
+    up_bps: u64,
+    down_bps: u64,
     live: Mutex<Option<Live>>,
 }
 
@@ -202,11 +218,18 @@ impl Hy2Server {
         transport.max_idle_timeout(Some(Duration::from_secs(30).try_into()?));
         client_config.transport_config(Arc::new(transport));
         let sni = sni.unwrap_or_else(|| server.clone());
-        Ok(Hy2Server { server, port, password, sni, obfs, hop, client_config, live: Mutex::new(None) })
+        Ok(Hy2Server { server, port, password, sni, obfs, hop, client_config, up_bps: 0, down_bps: 0, live: Mutex::new(None) })
+    }
+
+    /// The node's `up` and `down` in bytes per second; 0 leaves each to the other side.
+    pub fn with_bandwidth(mut self, up_bps: u64, down_bps: u64) -> Self {
+        self.up_bps = up_bps;
+        self.down_bps = down_bps;
+        self
     }
 
     pub fn isolated(&self) -> Arc<Self> {
-        Arc::new(Self { server: self.server.clone(), port: self.port, password: self.password.clone(), sni: self.sni.clone(), obfs: self.obfs.clone(), hop: self.hop.clone(), client_config: self.client_config.clone(), live: Mutex::new(None) })
+        Arc::new(Self { server: self.server.clone(), port: self.port, password: self.password.clone(), sni: self.sni.clone(), obfs: self.obfs.clone(), hop: self.hop.clone(), client_config: self.client_config.clone(), up_bps: self.up_bps, down_bps: self.down_bps, live: Mutex::new(None) })
     }
 
     pub fn hopping(&self) -> bool { self.hop.is_some() }
@@ -245,9 +268,17 @@ impl Hy2Server {
             }
             quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, sock, Arc::new(quinn::TokioRuntime))?
         };
+        // BBR until the server answers; Brutal at the agreed rate if we have an upload rate.
+        let congestion = Arc::new(crate::brutal::SwitchConfig::new(self.up_bps));
+        let mut client_config = self.client_config.clone();
+        let mut transport = quinn::TransportConfig::default();
+        transport.keep_alive_interval(Some(Duration::from_secs(10)));
+        transport.max_idle_timeout(Some(Duration::from_secs(30).try_into()?));
+        transport.congestion_controller_factory(congestion.clone());
+        client_config.transport_config(Arc::new(transport));
         let conn = tokio::time::timeout(
             Duration::from_secs(10),
-            endpoint.connect_with(self.client_config.clone(), addr, &self.sni)?,
+            endpoint.connect_with(client_config, addr, &self.sni)?,
         )
         .await
         .map_err(|_| anyhow!("QUIC handshake with {addr} timed out"))?
@@ -258,20 +289,27 @@ impl Hy2Server {
             .method("POST")
             .uri("https://hysteria/auth")
             .header("Hysteria-Auth", &self.password)
-            .header("Hysteria-CC-RX", "0")
+            .header("Hysteria-CC-RX", self.down_bps.to_string())
             .header("Hysteria-Padding", padding_string())
             .body(())?;
         let auth = async {
             let mut stream = sender.send_request(req).await?;
             stream.finish().await?;
-            Ok::<_, anyhow::Error>(stream.recv_response().await?.status().as_u16())
+            let response = stream.recv_response().await?;
+            let rx = response.headers().get("Hysteria-CC-RX").and_then(|v| v.to_str().ok()).map(str::to_string);
+            Ok::<_, anyhow::Error>((response.status().as_u16(), rx))
         };
         let status = tokio::select! {
             r = auth => r?,
             e = driver.wait_idle() => bail!("HTTP/3 connection closed during auth: {e}"),
         };
+        let (status, server_rx) = status;
         if status != AUTH_OK {
             bail!("hysteria2 auth rejected (HTTP {status}): wrong password?");
+        }
+        if let Some(rate) = brutal_rate(self.up_bps, server_rx.as_deref()) {
+            congestion.brutal.rate.store(rate, std::sync::atomic::Ordering::Relaxed);
+            congestion.use_brutal.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         info!("hysteria2 connected to {}:{}", self.server, self.port);
         let udp = Arc::new(UdpDemux::default());
@@ -359,6 +397,17 @@ impl Hy2Server {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn uploads_use_brutal_only_with_an_up_rate_and_no_auto_from_the_server() {
+        assert_eq!(super::brutal_rate(0, Some("100")), None, "no up rate: BBR");
+        assert_eq!(super::brutal_rate(1000, Some("auto")), None, "the server asked for BBR");
+        assert_eq!(super::brutal_rate(1000, Some("400")), Some(400), "never faster than the server receives");
+        assert_eq!(super::brutal_rate(1000, Some("0")), Some(1000));
+        assert_eq!(super::brutal_rate(1000, None), Some(1000));
+        let (_, def) = crate::config::parse_proxy("H = hysteria2, h.example, 443, password=p, up=50, down=200").unwrap();
+        assert!(def.to_line("H").contains("up=50, down=200"), "{}", def.to_line("H"));
+    }
+
     use super::*;
 
     #[tokio::test]

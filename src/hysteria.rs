@@ -10,8 +10,9 @@
 //! session is a request with `udp = 1` whose stream is held open while the session
 //! lives; its packets are QUIC datagrams `udpMessage{session u32, host_len u16, host,
 //! port u16, msg_id u16, frag_id u8, frag_count u8, data_len u16, data}`. All integers
-//! are big-endian. The server paces its sending at the client's `recv_bps` (Brutal);
-//! this client sends with quinn's own congestion control.
+//! are big-endian. Both ends send with Brutal (`crate::brutal`): the server at the
+//! client's `recv_bps`, this client at `send_bps` until the server's hello names its own
+//! receive rate, then at that.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -33,7 +34,7 @@ use crate::util::{resolve_proxy, udp_socket_std, BoxStream, Host, Target};
 const PROTOCOL_VERSION: u8 = 3;
 pub const DEFAULT_ALPN: &str = "hysteria";
 /// Bytes per second in one Mbps, as Hysteria's `up_mbps` / `down_mbps` count it.
-const MBPS: u64 = 125_000;
+pub const MBPS: u64 = 125_000;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 fn put_str(out: &mut Vec<u8>, s: &[u8]) {
@@ -77,6 +78,18 @@ async fn read_message<R: AsyncRead + Unpin>(r: &mut R) -> Result<String> {
     let mut msg = vec![0u8; len];
     r.read_exact(&mut msg).await?;
     Ok(String::from_utf8_lossy(&msg).into_owned())
+}
+
+/// Upstream's transport defaults: a 20 s idle timeout with keep-alives every 8 s, receive
+/// windows sized for fast links (15 MB per connection, 6 MB per stream), and Brutal.
+fn transport(brutal: Arc<crate::brutal::BrutalConfig>) -> Result<quinn::TransportConfig> {
+    let mut transport = quinn::TransportConfig::default();
+    transport.keep_alive_interval(Some(Duration::from_secs(8)));
+    transport.max_idle_timeout(Some(Duration::from_secs(20).try_into()?));
+    transport.receive_window(quinn::VarInt::from_u32(15_728_640));
+    transport.stream_receive_window(quinn::VarInt::from_u32(6_291_456));
+    transport.congestion_controller_factory(brutal);
+    Ok(transport)
 }
 
 /// `(ok, server's receive rate, message)` of a `serverHello`.
@@ -221,15 +234,7 @@ impl HysteriaServer {
         };
         let alpn = s.alpn.unwrap_or_else(|| DEFAULT_ALPN.to_string());
         let tls = quic_tls_config(s.skip_cert_verify, alpn.as_bytes())?;
-        let mut client_config = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
-        let mut transport = quinn::TransportConfig::default();
-        // Upstream's defaults: a 20 s idle timeout with keep-alives every 8 s, and
-        // receive windows sized for fast links (15 MB per connection, 6 MB per stream).
-        transport.keep_alive_interval(Some(Duration::from_secs(8)));
-        transport.max_idle_timeout(Some(Duration::from_secs(20).try_into()?));
-        transport.receive_window(quinn::VarInt::from_u32(15_728_640));
-        transport.stream_receive_window(quinn::VarInt::from_u32(6_291_456));
-        client_config.transport_config(Arc::new(transport));
+        let client_config = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
         let sni = s.sni.unwrap_or_else(|| s.server.clone());
         Ok(HysteriaServer {
             server: s.server, port: s.port, auth: s.auth.into_bytes(), sni, obfs: s.obfs,
@@ -277,14 +282,19 @@ impl HysteriaServer {
             }
         };
         let endpoint = quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, self.wrap(socket), Arc::new(quinn::TokioRuntime))?;
-        let conn = tokio::time::timeout(TIMEOUT, endpoint.connect_with(self.client_config.clone(), addr, &self.sni)?)
+        // Uploads use Brutal at our `up` rate until the server says how fast it receives.
+        let brutal = Arc::new(crate::brutal::BrutalConfig::new(self.up_bps));
+        let mut client_config = self.client_config.clone();
+        client_config.transport_config(Arc::new(transport(brutal.clone())?));
+        let conn = tokio::time::timeout(TIMEOUT, endpoint.connect_with(client_config, addr, &self.sni)?)
             .await
             .map_err(|_| anyhow!("QUIC handshake with {addr} timed out"))?
             .context("QUIC handshake")?;
         let handshake = async {
             let (mut send, mut recv) = conn.open_bi().await?;
             send.write_all(&client_hello(self.up_bps, self.down_bps, &self.auth)).await?;
-            let (ok, _, message) = read_server_hello(&mut recv).await?;
+            let (ok, server_recv, message) = read_server_hello(&mut recv).await?;
+            if server_recv > 0 { brutal.rate.store(server_recv, std::sync::atomic::Ordering::Relaxed); }
             Ok::<_, anyhow::Error>((ok, message, send, recv))
         };
         let answered = tokio::time::timeout(TIMEOUT, handshake).await
