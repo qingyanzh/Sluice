@@ -54,6 +54,8 @@ pub enum Outbound {
     Vmess(VmessServer),
     Hysteria2(Hy2Server),
     Hysteria(HysteriaServer),
+    /// A node whose connections ride one sing-mux session.
+    Mux(Box<crate::singmux::Mux>),
     Relay,
 }
 
@@ -251,10 +253,23 @@ pub struct Decision {
 /// The outbound for one proxy definition. Fails when its settings cannot be used
 /// (a malformed UUID or key, an unknown cipher, ...).
 pub(crate) fn build_outbound(name: &str, def: &ProxyDef) -> Result<Outbound> {
+    let outbound = build_base(name, def)?;
+    let Some(mux) = def.mux_options() else { return Ok(outbound) };
+    let base = match outbound {
+        Outbound::Shadowsocks(s) => crate::singmux::Base::Shadowsocks(s),
+        Outbound::Vmess(s) => crate::singmux::Base::Vmess(s),
+        Outbound::Vless(s) => crate::singmux::Base::Vless(s),
+        Outbound::Trojan(s) => crate::singmux::Base::Trojan(s),
+        _ => bail!("{name}: smux is only supported on ss, vmess, vless and trojan nodes"),
+    };
+    Ok(Outbound::Mux(Box::new(crate::singmux::Mux::new(base, mux.clone()))))
+}
+
+fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
     let tls_options = def.tls_options();
     let configure_tls = |transport: Transport| transport.with_tls_options(&tls_options);
     Ok(match def.underlying().clone() {
-        ProxyDef::UdpDisabled(_) | ProxyDef::TlsConfigured { .. } => unreachable!(),
+        ProxyDef::UdpDisabled(_) | ProxyDef::TlsConfigured { .. } | ProxyDef::Muxed { .. } => unreachable!(),
         ProxyDef::WireGuard(config) => Outbound::WireGuard(crate::wireguard::WireGuard::new(config)),
         ProxyDef::Tuic(config) => Outbound::Tuic(config),
         ProxyDef::Masque(config) => Outbound::Masque(crate::masque::Masque::new(config)?),
@@ -502,6 +517,7 @@ impl Router {
                             Outbound::Vless(node) => node.connect(target).await,
                             Outbound::Vmess(node) => node.connect(target).await,
                             Outbound::AnyTls(node) => node.isolated().connect(target).await,
+                            Outbound::Mux(node) => node.connect_unshared(target).await,
                             _ => bail!("unsupported relay hop {last:?}"),
                         }
                     })).await
@@ -608,6 +624,10 @@ impl Router {
                 Outbound::TrustTunnel(node) if node.requires_udp() => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
                     crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
+                },
+                Outbound::Mux(node) => {
+                    let wire = self.nodes_tcp(prefix, endpoint).await?;
+                    crate::transport::through(wire, node.open_udp_unshared(first)).await
                 },
                 Outbound::Masque(_) | Outbound::TrustTunnel(_) | Outbound::Snell(_) | Outbound::Trojan(_) | Outbound::Vless(_) | Outbound::Vmess(_) | Outbound::AnyTls(_) => {
                     let wire = self.nodes_tcp(prefix, endpoint).await?;
@@ -1454,6 +1474,7 @@ impl Router {
             Outbound::Vmess(v) => v.open_udp(first),
             Outbound::Hysteria2(h) => h.open_udp().await?,
             Outbound::Hysteria(h) => h.open_udp().await?,
+            Outbound::Mux(m) => m.open_udp(first).await?,
         }) }.await;
         if self.smart_node(outbound) {
             return match result {
@@ -1603,6 +1624,7 @@ impl Router {
             Outbound::Vmess(v) => v.connect(target).await?,
             Outbound::Hysteria2(h) => h.connect(target).await?,
             Outbound::Hysteria(h) => h.connect(target).await?,
+            Outbound::Mux(m) => m.connect(target).await?,
         };
         Ok(Some(stream))
         })
