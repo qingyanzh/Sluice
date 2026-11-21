@@ -138,7 +138,8 @@
 
 **B. 节点协议**：按后台“导入兼容”里 `format:subscription` 报告的设备数排序。
 - ✅ smux（sing-mux）：`src/singmux.rs`，smux 和 h2mux 两种会话、填充、UDP 包带地址模式；yamux 和 Brutal 不做（见开发记录）。
-- juicity、mieru、Hysteria v1 的 Brutal 拥塞控制：待做。
+- ✅ juicity：`src/juicity.rs`（见开发记录）。
+- mieru、Hysteria v1 的 Brutal 拥塞控制：待做。
 
 **C. 自定义配置的专业能力**：
 1. **Module**：可复用的规则、重写、MITM、Host 片段，按配置启用（用户指南第 10 节有实现设计）。
@@ -157,6 +158,11 @@
 ## 开发记录
 
 新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
+### 2026-11-21 规划 B：juicity
+
+- **做了什么**：`src/juicity.rs`，按参考客户端（daeuniverse/outbound）实现：QUIC（TLS 1.3，ALPN `h3`，拥塞控制 bbr/cubic/new_reno），每条连接在单向流上发一次 `0x00 0x00 uuid token`（令牌是 TLS 导出值，标签是 UUID 原始字节，上下文是密码），不等回复；TCP 流以 `0x01 地址` 开头，UDP 流以 `0x03 地址` 开头，之后每个包 `地址 长度 数据`（和 sing-mux 的包格式相同，复用 `udp::Framing::SingMux`）。地址按参考客户端用 SOCKS 式类型字节（规范文档里的表与代码不一致，以代码为准）。`pinned-certchain-sha256` 用自定义证书校验比较整条链的哈希。节点行、`juicity://` 链接和 YAML `type: juicity` 都能读；mihomo 不支持 juicity，所以节点对照里没有它。
+- **验证**：`juicity::tests` 用内存 QUIC 对端检查认证令牌、证书链哈希、TCP 和 UDP（两个不同地址的包），换一张证书时连接失败；链接与节点行往返。
+- **留下的问题**：没有和真实的 juicity-server 互通。
 ### 2026-11-21 规划 B：sing-mux 多路复用
 
 - **做了什么**：`src/singmux.rs`。Shadowsocks、VMess、VLESS（无 flow）、Trojan 节点的 `smux=true`（YAML `smux: {enabled: true}`）：每个节点一条会话（`Outbound::Mux`，经节点连接 `sp.mux.sing-box.arpa:444`），连接是会话里的流，流请求为 2 字节标志加 SOCKS 式地址，响应状态在第一次读取时检查（失败时把服务端的错误文字作为读取错误）。会话协议 `smux`（xtaci/smux v1，客户端流号 3、5、7…，帧头小端）和 `h2mux`（HTTP/2 直连，每个流一个 `CONNECT localhost`，默认）；`smux-padding` 按 sing-mux 的规则给前 16 次读写各加 256–767 字节填充；UDP 用包带地址模式（`udp::Framing::SingMux`），`smux-only-tcp` 时走节点自己的 UDP。会话断开后重建；在链路里每个连接单独建会话（`connect_unshared`），否则会绕过链路。配置里是 `ProxyDef::Muxed` 包装，节点行 `smux=true, smux-protocol=…, smux-padding=true, smux-only-tcp=true`。
