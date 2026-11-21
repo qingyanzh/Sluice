@@ -128,16 +128,15 @@ struct HTTPExchange: Decodable, Equatable {
     /// The request as a cURL command. `--compressed` stands in for Accept-Encoding; a request
     /// that had a body is marked, since the body itself was not captured.
     var curlCommand: String {
-        func quote(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         var parts = ["curl"]
         let verb = method.uppercased()
-        if verb == "HEAD" { parts.append("--head") } else if verb != "GET" { parts.append("-X \(verb)") }
-        parts.append(quote(url))
-        for header in portableRequestHeaders { parts.append("-H \(quote("\(header.name): \(header.value)"))") }
+        if verb == "HEAD" { parts.append("--head") } else if verb != "GET" { parts.append("-X \(shellQuote(verb))") }
+        parts.append(shellQuote(url))
+        for header in portableRequestHeaders { parts.append("-H \(shellQuote("\(header.name): \(header.value)"))") }
         if requestHeaders.contains(where: { $0.name.lowercased() == "accept-encoding" }) { parts.append("--compressed") }
         if let body = requestBody, !body.isEmpty {
             if let data = body.wireData, let text = String(data: data, encoding: .utf8), body.text != nil {
-                parts.append("--data-raw \(quote(text))")
+                parts.append("--data-raw \(shellQuote(text))")
             } else {
                 parts.append("--data-binary @-  # 请求正文\(body.truncated ? "只记录了开头" : "不是文本")，请自行提供")
             }

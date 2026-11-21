@@ -14,11 +14,16 @@ struct TokenCounts: Equatable, Sendable {
     var cacheWrite = 0
     /// Output, reasoning and thinking included.
     var output = 0
-    var total: Int { input + cacheRead + cacheWrite + output }
+    var total: Int { [input, cacheRead, cacheWrite, output].reduce(0, Self.add) }
+
+    private static func add(_ a: Int, _ b: Int) -> Int {
+        let (value, overflow) = max(0, a).addingReportingOverflow(max(0, b))
+        return overflow ? Int.max : value
+    }
 
     static func + (a: TokenCounts, b: TokenCounts) -> TokenCounts {
-        TokenCounts(input: a.input + b.input, cacheRead: a.cacheRead + b.cacheRead,
-                    cacheWrite: a.cacheWrite + b.cacheWrite, output: a.output + b.output)
+        TokenCounts(input: add(a.input, b.input), cacheRead: add(a.cacheRead, b.cacheRead),
+                    cacheWrite: add(a.cacheWrite, b.cacheWrite), output: add(a.output, b.output))
     }
     static func += (a: inout TokenCounts, b: TokenCounts) { a = a + b }
 }
@@ -66,10 +71,10 @@ enum TokenLogParser {
                   let info = payload["info"] as? [String: Any],
                   let total = info["total_token_usage"] as? [String: Any],
                   let date = timestamp(object["timestamp"]) else { return nil }
-            let int = { (key: String) in (total[key] as? NSNumber)?.intValue ?? 0 }
+            let int = { (key: String) in max(0, (total[key] as? NSNumber)?.intValue ?? 0) }
             // OpenAI counts cached (and cache-written) input inside input_tokens.
             let cached = int("cached_input_tokens"), written = int("cache_write_input_tokens")
-            let now = TokenCounts(input: max(0, int("input_tokens") - cached - written), cacheRead: cached,
+            let now = TokenCounts(input: max(0, max(0, int("input_tokens") - cached) - written), cacheRead: cached,
                                   cacheWrite: written, output: int("output_tokens"))
             var added = now
             if let before = state.running {
@@ -98,7 +103,7 @@ enum TokenLogParser {
         let model = message["model"] as? String ?? ""
         // Messages Claude Code writes itself (errors, interruptions) cost nothing.
         guard model != "<synthetic>" else { return nil }
-        let int = { (key: String) in (usage[key] as? NSNumber)?.intValue ?? 0 }
+        let int = { (key: String) in max(0, (usage[key] as? NSNumber)?.intValue ?? 0) }
         let counts = TokenCounts(input: int("input_tokens"), cacheRead: int("cache_read_input_tokens"),
                                  cacheWrite: int("cache_creation_input_tokens"), output: int("output_tokens"))
         guard counts.total > 0 else { return nil }
@@ -179,10 +184,12 @@ struct TokenLedger: Codable, Equatable, Sendable {
                 slots[key] = Slot(t: t, source: event.source, model: event.model, account: event.account,
                                   input: 0, cacheRead: 0, cacheWrite: 0, output: 0)
             }
-            slots[key]!.input += event.counts.input
-            slots[key]!.cacheRead += event.counts.cacheRead
-            slots[key]!.cacheWrite += event.counts.cacheWrite
-            slots[key]!.output += event.counts.output
+            let slot = slots[key]!
+            let counts = TokenCounts(input: slot.input, cacheRead: slot.cacheRead, cacheWrite: slot.cacheWrite, output: slot.output) + event.counts
+            slots[key]!.input = counts.input
+            slots[key]!.cacheRead = counts.cacheRead
+            slots[key]!.cacheWrite = counts.cacheWrite
+            slots[key]!.output = counts.output
         }
         let ids = tool == .claude ? events.compactMap(\.id) : nil
         return File(tool: tool.rawValue, slots: order.compactMap { slots[$0] }, ids: ids)

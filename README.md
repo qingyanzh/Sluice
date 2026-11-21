@@ -44,6 +44,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 - Module argument decoding tolerates malformed percent escapes beside Unicode text without panicking.
 - Imported proxy server names containing whitespace or configuration separators are rejected before node-library export.
 - A full script store still permits replacement and deletion; removing missing keys does not allocate empty scopes.
+- HTTP cURL exports quote custom methods as shell arguments. Token usage ignores negative counters and saturates extreme totals instead of crashing.
 - `GET /v1/connections` lists recent routing decisions (with `process` when a PROCESS-NAME rule looked it up); `/v1/route` accepts `process=`, `src=` and `proto=`
 - `GET /v1/connections/active` lists live TCP connections and routed UDP/QUIC flows, including per-flow bytes and rates; closing a flow through the API ends it.
 - Rule sets: `RULE-SET,<url|file>,Policy` (text rule lists) and `DOMAIN-SET,<url|file>,Policy` (domain lists, `.example.com` = with subdomains; YAML `payload:` lists also accepted). Remote lists are cached in the profile owner's `~/Library/Caches/Sluice` and refreshed every `rule-set-update-interval` seconds (default 86400).
