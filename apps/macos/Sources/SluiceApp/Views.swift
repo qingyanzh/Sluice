@@ -256,7 +256,7 @@ enum Appearance: String, CaseIterable {
 }
 
 /// A sheet another pane asks the nodes pane to open.
-enum NodesIntent { case node, subscription }
+enum NodesIntent: Equatable { case node, subscription }
 
 struct MainView: View {
     @EnvironmentObject var core: Core
@@ -417,6 +417,12 @@ struct MainView: View {
             if E2ELaunch.current == nil {
                 Task { await HelperUpgrade.refreshAfterAppUpdate(); core.requestAutoStart() }
             } else { core.requestAutoStart() }
+        }
+        .onChange(of: core.requestedNodesIntent) { _, intent in
+            guard let intent else { return }
+            core.requestedNodesIntent = nil
+            nodesIntent = intent
+            pane = NodesPage.open(.nodes)
         }
         .onChange(of: core.requestedPane) { _, requested in
             if let requested {

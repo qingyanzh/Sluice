@@ -24,11 +24,11 @@ final class CommandPaletteTests: XCTestCase {
     func testProfilesCanBeCreatedAndImportedAndSubscriptionsFoundByName() {
         var state = CommandPaletteModel.Snapshot()
         XCTAssertTrue(CommandPaletteModel.commands(state).contains { $0.action == .newProfile })
-        XCTAssertTrue(CommandPaletteModel.commands(state).contains { $0.action == .importProfile })
+        XCTAssertTrue(CommandPaletteModel.commands(state).contains { $0.action == .addNodes(.subscription) })
         XCTAssertTrue(CommandPaletteModel.commands(state).contains { $0.action == .pane(.subscriptions) })
         XCTAssertEqual(CommandPaletteModel.filter(CommandPaletteModel.commands(state), query: "新建").first?.action, .newProfile)
         state.busy = true
-        XCTAssertFalse(CommandPaletteModel.commands(state).contains { $0.action == .newProfile || $0.action == .importProfile })
+        XCTAssertFalse(CommandPaletteModel.commands(state).contains { $0.action == .newProfile || $0.action == .addNodes(.node) })
     }
 
     func testRunningCoreOffersOtherModesAndOnlyUnselectedOptionsOfSelectableGroups() throws {

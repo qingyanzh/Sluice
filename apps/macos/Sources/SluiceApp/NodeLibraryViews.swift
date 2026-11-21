@@ -178,3 +178,38 @@ struct NodeScopeSheet: View {
         }
     }
 }
+
+/// "节点库" as text, for those who prefer editing it by hand; saved only when the core
+/// accepts it with the active profile.
+struct NodeLibraryTextSheet: View {
+    @EnvironmentObject var core: Core
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var original = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SheetHeader(icon: "doc.plaintext", title: "节点库",
+                        detail: L("所有配置共用：[Subscription] 订阅，[Proxy] 手动添加的节点，[Proxy Group] 只放链路（relay）。改名请用节点页，那里会同步每份配置的引用"))
+            TextEditor(text: $text)
+                .font(.system(size: 12, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                .frame(minHeight: 360)
+            SheetFooter(error: error, primary: busy ? L("检查中…") : L("保存"), enabled: !busy && text != original && core.canChangeProfile, cancel: { dismiss() }) {
+                busy = true
+                Task {
+                    error = await core.saveLibraryText(text)
+                    busy = false
+                    if error == nil { dismiss() }
+                }
+            }
+        }
+        .padding(24).resizableSheet(width: 760, minWidth: 600, minHeight: 520, idealHeight: 620)
+        .disabled(busy).interactiveDismissDisabled(busy)
+        .onAppear { original = core.nodeLibrary.read(); text = original }
+    }
+}

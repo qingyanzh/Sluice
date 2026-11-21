@@ -232,6 +232,14 @@ struct NodesView: View {
             }
             intent = nil
         }
+        .onChange(of: intent) { _, wanted in
+            switch wanted {
+            case .node: showAddNode = true
+            case .subscription: showAddSub = true
+            case nil: return
+            }
+            intent = nil
+        }
         .onChange(of: core.configPath) { refresh() }
         .onChange(of: core.summary.proxyCount) { refresh() }
         .onChange(of: core.summary.subscriptionCount) { refresh() }
