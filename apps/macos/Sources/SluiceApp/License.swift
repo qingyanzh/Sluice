@@ -59,15 +59,35 @@ final class LicenseManager: ObservableObject {
     let apiBase: URL
     let website: URL
     private let publicKey: Curve25519.Signing.PublicKey?
-    private let defaults = UserDefaults.standard
+    struct Credentials {
+        var read: () -> String?
+        var write: (String) -> Void
+        var remove: () -> Void
+    }
+    private let defaults: UserDefaults
+    private let credentials: Credentials
+    private let session: URLSession
+    private let device: String
     private var timer: Timer?
+    private var syncGeneration = UUID()
 
-    private init() {
+    private convenience init() {
         // Info.plist in release builds; the environment lets a development run use a test server.
         var info = Bundle.main.infoDictionary ?? [:]
         let env = ProcessInfo.processInfo.environment
         for (key, name) in [("SluiceAPIURL", "SLUICE_API_URL"), ("SluiceWebsiteURL", "SLUICE_WEBSITE_URL"), ("SluiceLicensePublicKey", "SLUICE_LICENSE_PUBLIC_KEY")]
         where info[key] == nil { if let v = env[name], !v.isEmpty { info[key] = v } }
+        self.init(info: info, defaults: .standard,
+                  credentials: Credentials(read: { Keychain.read(Self.tokenAccount) }, write: { Keychain.write(Self.tokenAccount, $0) }, remove: { Keychain.delete(Self.tokenAccount) }),
+                  session: .sluiceServers, device: Self.deviceID)
+    }
+
+    /// Isolated credentials, defaults and transport let regressions run without account data.
+    init(info: [String: Any], defaults: UserDefaults, credentials: Credentials, session: URLSession, device: String) {
+        self.defaults = defaults
+        self.credentials = credentials
+        self.session = session
+        self.device = device
         let base = (info["SluiceAPIURL"] as? String).flatMap(URL.init(string:)) ?? URL(string: "https://sluice.top/api")!
         apiBase = base
         website = (info["SluiceWebsiteURL"] as? String).flatMap(URL.init(string:)) ?? URL(string: "https://sluice.top")!
@@ -80,7 +100,7 @@ final class LicenseManager: ObservableObject {
     }
 
     var isChecked: Bool { publicKey != nil }
-    var isSignedIn: Bool { Keychain.read(Self.tokenAccount) != nil }
+    var isSignedIn: Bool { credentials.read() != nil }
 
     /// Whether the proxy may be turned on.
     var allowsUse: Bool {
@@ -161,35 +181,41 @@ final class LicenseManager: ObservableObject {
             "email": email.trimmingCharacters(in: .whitespacesAndNewlines),
             "key": key.trimmingCharacters(in: .whitespacesAndNewlines),
             "device": [
-                "id": Self.deviceID, "name": Self.deviceName, "model": Self.deviceModel,
+                "id": device, "name": Self.deviceName, "model": Self.deviceModel,
                 "os": "macOS " + ProcessInfo.processInfo.operatingSystemVersionString,
             ],
         ]
         let reply = try await request("POST", "/v1/auth/session", body: body, token: nil)
         guard let token = reply["token"] as? String else { throw LicenseError.message(L("服务暂时不可用，请稍后再试")) }
-        Keychain.write(Self.tokenAccount, token)
+        credentials.write(token)
         await refresh()
         if let syncError { throw LicenseError.message(syncError) }
     }
 
     /// Frees this Mac's seat and forgets the account here.
     func deactivate() async throws {
-        if let token = Keychain.read(Self.tokenAccount) {
+        if let token = credentials.read() {
             do {
                 _ = try await request("POST", "/v1/license/deactivate", body: nil, token: token)
             } catch LicenseError.unauthorized, LicenseError.disabled {
                 // Already removed elsewhere.
             }
+            // A new sign-in may have completed while the old deactivation was in flight.
+            guard credentials.read() == token else { return }
         }
         clear()
     }
 
     func refresh() async {
-        guard isChecked, let token = Keychain.read(Self.tokenAccount) else { recompute(); return }
+        guard isChecked, let token = credentials.read() else { recompute(); return }
+        let generation = UUID()
+        syncGeneration = generation
         syncing = true
-        defer { syncing = false }
+        defer { if syncGeneration == generation { syncing = false } }
+        func isCurrent() -> Bool { syncGeneration == generation && credentials.read() == token }
         do {
             let reply = try await request("GET", "/v1/license", body: nil, token: token)
+            guard isCurrent() else { return }
             guard let signed = reply["token"] as? String, verify(signed) != nil else {
                 throw LicenseError.message(L("授权信息无法验证，请稍后再试"))
             }
@@ -199,15 +225,19 @@ final class LicenseManager: ObservableObject {
             lastSync = Date()
             defaults.set(lastSync, forKey: "license.lastSync")
             syncError = nil
-        } catch LicenseError.unauthorized {
-            // The Mac was deactivated from the website, or the key changed.
-            clear()
-            syncError = L("这台 Mac 已退出登录，请重新登录")
-        } catch LicenseError.disabled(let message) {
-            clear()
-            syncError = message
         } catch {
-            syncError = (error as? LicenseError)?.text ?? L("无法连接授权服务器，将在稍后重试")
+            // Old responses (including 401/disabled) must not clear a newer account.
+            guard isCurrent() else { return }
+            switch error {
+            case LicenseError.unauthorized:
+                clear()
+                syncError = L("这台 Mac 已退出登录，请重新登录")
+            case LicenseError.disabled(let message):
+                clear()
+                syncError = message
+            default:
+                syncError = (error as? LicenseError)?.text ?? L("无法连接授权服务器，将在稍后重试")
+            }
         }
         recompute()
     }
@@ -219,7 +249,9 @@ final class LicenseManager: ObservableObject {
     }
 
     private func clear() {
-        Keychain.delete(Self.tokenAccount)
+        syncGeneration = UUID()
+        syncing = false
+        credentials.remove()
         defaults.removeObject(forKey: "license.token")
         defaults.removeObject(forKey: "license.used")
         used = nil
@@ -231,8 +263,12 @@ final class LicenseManager: ObservableObject {
     func computeStatus(now: Date) -> Status {
         guard isChecked else { return .unchecked }
         guard isSignedIn, let token = defaults.string(forKey: "license.token"), let c = verify(token) else { return .signedOut }
+        return Self.status(for: c, now: now)
+    }
+
+    nonisolated static func status(for c: Claims, now: Date) -> Status {
         let t = Int64(now.timeIntervalSince1970)
-        if c.expires < t { return .expired(c) }
+        if c.seats <= 0 || c.expires < t { return .expired(c) }
         if c.validUntil < t { return .stale(c) }
         return c.kind == "paid" ? .active(c) : .trial(c)
     }
@@ -240,7 +276,7 @@ final class LicenseManager: ObservableObject {
     /// The claims of a token signed by the license key for this Mac, or nil.
     func verify(_ token: String) -> Claims? {
         guard let publicKey else { return nil }
-        return Self.verify(token, key: publicKey, device: Self.deviceID)
+        return Self.verify(token, key: publicKey, device: device)
     }
 
     nonisolated static func verify(_ token: String, key: Curve25519.Signing.PublicKey, device: String) -> Claims? {
@@ -276,7 +312,7 @@ final class LicenseManager: ObservableObject {
     private static let tokenAccount = "device-token"
 
     /// This Mac's session token, for requests that should be linked to the account.
-    var deviceToken: String? { Keychain.read(Self.tokenAccount) }
+    var deviceToken: String? { credentials.read() }
 
     nonisolated static var appVersion: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev" }
 
@@ -290,7 +326,7 @@ final class LicenseManager: ObservableObject {
         if let body { req.httpBody = try JSONSerialization.data(withJSONObject: body) }
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await URLSession.sluiceServers.data(for: req)
+            (data, response) = try await session.data(for: req)
         } catch {
             throw LicenseError.message(L("无法连接授权服务器，请检查网络"))
         }
@@ -348,9 +384,6 @@ enum Keychain {
         cache[account] = .some(value)
         return value
     }
-
-    /// Tests: forget what was read.
-    static func resetCache() { lock.lock(); cache = [:]; lock.unlock() }
 
     private static func readFromKeychain(_ account: String) -> String? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,

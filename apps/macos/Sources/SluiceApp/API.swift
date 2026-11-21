@@ -87,7 +87,11 @@ struct SubscriptionStatus: Decodable, Identifiable, Hashable {
 
     var id: String { group }
     var skipped: [SkippedNode] { skippedEntries ?? [] }
-    var used: UInt64? { upload.map { $0 + (download ?? 0) } ?? download }
+    var used: UInt64? {
+        guard let upload else { return download }
+        let (sum, overflow) = upload.addingReportingOverflow(download ?? 0)
+        return overflow ? .max : sum
+    }
     /// 0…1 of the plan used, when the provider reports a total.
     var usedFraction: Double? {
         guard let total, total > 0, let used else { return nil }
