@@ -31,6 +31,14 @@ struct RuleView: View {
     @State private var testing = false
     @State private var editingRules = false
     @State private var skipped: [String: [String]] = [:]
+    /// The rule a request was opened at (`Core.focusedRule`), marked until another is.
+    @State private var focused: String?
+
+    /// The core writes `FINAL` and a rule's value as it parsed them; compare loosely.
+    static func same(_ reported: String, _ key: String) -> Bool {
+        let tidy = { (s: String) in s.replacingOccurrences(of: " ", with: "").uppercased() }
+        return tidy(reported) == tidy(key) || (tidy(reported).hasPrefix("FINAL") && tidy(key) == "FINAL")
+    }
 
     var body: some View {
         let rows = rules.filter {
@@ -38,6 +46,7 @@ struct RuleView: View {
                 || $0.type.localizedCaseInsensitiveContains(filter)
         }
         GeometryReader { _ in
+            ScrollViewReader { scroller in
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.gap) {
                     routeTest.entrance(0)
@@ -60,7 +69,7 @@ struct RuleView: View {
                             }
                             // Every other row a shade darker instead of lines between them.
                             ForEach(Array(rows.enumerated()), id: \.element.id) { index, rule in
-                                ruleRow(rule).background(index % 2 == 1 ? DS.zebra : .clear)
+                                ruleRow(rule).background(index % 2 == 1 ? DS.zebra : .clear).id(rule.id)
                                     .contextMenu {
                                         if let source = rule.source, let id = rule.sourceID {
                                             Button("停用这条来自「\(source)」的规则") { setSkipped(id, source: source, true) }
@@ -75,6 +84,9 @@ struct RuleView: View {
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
+            }
+            .onChange(of: core.focusedRule, initial: true) { _, rule in reveal(rule, scroller) }
+            .onChange(of: rulesLoaded) { _, _ in reveal(core.focusedRule, scroller) }
             }
         }
         .paneHeader {
@@ -102,6 +114,15 @@ struct RuleView: View {
             result = nil; error = nil
         }
         .onChange(of: target) { result = nil; error = nil; offline = false }
+    }
+
+    /// Marks `rule` and scrolls to it, clearing the search so it is in the list.
+    private func reveal(_ rule: String?, _ scroller: ScrollViewProxy) {
+        guard let rule, rulesLoaded, let row = rules.first(where: { RuleView.same(rule, $0.matchKey) }) else { return }
+        filter = ""
+        focused = rule
+        core.focusedRule = nil
+        withAnimation(DS.spring) { scroller.scrollTo(row.id, anchor: .center) }
     }
 
     private let defaultColumns: [CGFloat] = [0.06, 0.20, 0.50, 0.24]
@@ -132,7 +153,8 @@ struct RuleView: View {
     }
 
     private func ruleRow(_ rule: RuleRow) -> some View {
-        let hit = result.map { $0.rule.caseInsensitiveCompare(rule.matchKey) == .orderedSame } ?? false
+        let hit = (result.map { $0.rule.caseInsensitiveCompare(rule.matchKey) == .orderedSame } ?? false)
+            || focused.map { RuleView.same($0, rule.matchKey) } == true
         return GeometryReader { geometry in
             let width = max(0, geometry.size.width - 32 - 36)
             HStack(spacing: 12) {

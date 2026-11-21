@@ -137,6 +137,8 @@ enum RequestIntent: Equatable {
     /// Adds the host (domain) or the process's app to an egress guard.
     case guardHost(String, guard: String)
     case guardApp(String, guard: String)
+    /// Opens the rules page at the rule that decided the request.
+    case showRule(String)
 }
 
 /// An egress guard a request can be handed to.
@@ -164,6 +166,10 @@ enum RequestMenu {
             out.append(.action("只看此应用的请求", enabled: true, .filterApplication(facts.application)))
         }
         let rules = ruleEntries(for: facts, policies: policies, enabled: canEditRules)
+        if !facts.rule.isEmpty {
+            out.append(.separator)
+            out.append(.action("在规则中查看", enabled: true, .showRule(facts.rule)))
+        }
         if !rules.isEmpty {
             out.append(.separator)
             out.append(.submenu("新建规则", rules))
@@ -313,6 +319,10 @@ extension Core {
         case .filterHost, .filterApplication: filter(intent)
         case .close(let id): closeConnection(id)
         case .guardHost, .guardApp: handToGuard(intent)
+        case .showRule(let rule):
+            UserDefaults.standard.set(RulesPage.rules.rawValue, forKey: RulesPage.key)
+            focusedRule = rule
+            requestedPane = .rule
         case .decrypt(let host):
             Task {
                 if let error = await updateMitm({ $0.include(host); $0.enabled = true }) { lastActionError = L("没有加入解密列表：\(error)") }

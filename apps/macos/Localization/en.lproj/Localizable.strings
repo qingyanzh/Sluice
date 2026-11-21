@@ -2929,3 +2929,19 @@
 "设置…" = "Settings…";
 "密码" = "Password";
 "网关模式" = "Gateway Mode";
+
+/* Policy references */
+"引用关系" = "References";
+"规则把流量交给策略，策略组再交给成员；点一个名称看它的上下游" = "Rules hand traffic to policies, and groups to their members; select a name to see what leads to it and where it goes";
+"规则使用的策略" = "Policies Rules Use";
+"没有被引用的组" = "Groups Nothing Uses";
+"还有 %lld 个节点" = "%lld more nodes";
+"没有规则直接使用" = "No rule uses it directly";
+"被这些组引用" = "Used by these groups";
+"没有" = "None";
+"最终可能的出口" = "Possible exits";
+"没有节点（流量会被拒绝）" = "No nodes (traffic is refused)";
+"这个组经过成员又引用了自己" = "This group refers back to itself through its members";
+"选择左边的一个名称" = "Select a name on the left";
+"在规则中查看" = "Show in Rules";
+"规则、策略组和节点之间的引用关系" = "How rules, policy groups and nodes refer to each other";
