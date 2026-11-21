@@ -2,6 +2,10 @@
 //!
 //!   GET  /v1/subscriptions                  subscription usage, expiry, fetch status and last node change
 //!   POST /v1/subscriptions/update           download every subscription now and reload
+//!   GET  /v1/scripts                        global switch, script sources/hashes and latest execution
+//!   GET  /v1/scripts/notifications          most recent 50 buffered script notifications
+//!   POST /v1/scripts/<name>/run             run one enabled cron script
+//!   POST /v1/scripts/<name>/enabled?enabled=true|false  toggle a script for this core lifetime
 //!   GET  /v1/modules                        each `[Module]` line: title, arguments, lines added, error or why skipped
 //!   GET  /v1/rulesets                       rule sets in use: source, kind, entries, last update and error, hits, using rules
 //!   POST /v1/rulesets/update                download every remote rule set now (each keeps its copy when this fails)

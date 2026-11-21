@@ -217,6 +217,28 @@ FINAL,REJECT
 | T-77 | 增强模式下，规则把 `stun.l.google.com` 分到直连，用 Chrome 打开 WebRTC 泄漏检测页；再用腾讯会议发起通话 | 检测页只看到节点出口，请求页里 Chrome 的 UDP 19302 显示规则 `WEBRTC`、已拒绝；腾讯会议的 STUN 按原规则直连，通话正常；关闭“防 WebRTC 泄漏”后 Chrome 的 STUN 恢复直连 | 否 | `src/router.rs` · `Router::webrtc_would_leak`<br>`src/guard.rs` · `is_webrtc_discovery`、`is_browser` |  |
 | T-78 | 守护 ChatGPT（指定出口，允许的出口只有某固定节点的 IPv4，配置 `ipv6 = false`），节点服务器同时有 IPv4 和 IPv6；先选“自动”，再点卡片上的“改为仅 IPv4”；另用“检测出口 IP”检测该节点 | 自动时卡片和通知条写“节点以 IPv6 出站”、说明本机地址未泄露，请求被拦截；改为仅 IPv4 后配置写入 `exit-family=ipv4`，检测相符，ChatGPT 正常使用，test-ipv6 一类页面经该节点只看到 IPv4；检测出口 IP 显示实际出口、IPv4、IPv6 三项并标“双栈” | 否 | `src/guard.rs` · `ExitFamily`、`resolve_through`、`dual_stack`、`Guard::measure_families`<br>`src/router.rs` · `Router::open_as`、`REMOTE_V6`<br>`apps/macos/Sources/SluiceApp/EgressGuard.swift` · `DualStackExit`、`Core.forceExitFamily`、`Core.allowExit`<br>`apps/macos/Sources/SluiceApp/NodePicker.swift` · `ExitFinder` |  |
 
+### JavaScript 脚本
+
+自动测试不依赖回环套接字：`src/script/mod.rs` · `tests`、`phase_two_tests`、`boundary_tests`、`capability_limit_tests` 验证严格参数/引用、首次 `$done`、异常（含未处理 Promise）、超时和内存炸弹后恢复、Realm 隔离、存储的作用域/持久化/1 MiB 单键与 16 MiB 总上限、64 个定时器/20 个 HTTP 回调、200 并发/满队列、取消执行、cron 固定时钟及通知防递归。`tests/fixtures/scripts/` 是本仓库原创的客户端检测、嵌套回调/Promise、JSON 改写、存储、DNS 与通知样例。
+
+`src/mitm_script.rs` · `tests`、`integration_tests` 使用内存正文和 `tokio::io::duplex` 验证 URL/头/正文顺序、模拟响应、gzip、超限原样继续、二进制/多值头、非法返回不产生部分修改、内部请求跳过及 abort 关闭连接并保留记录。`src/script/http_client.rs` · `tests::script_http_client_routes_internal_callbacks_and_validates_policies_without_sockets` 验证真实 HTTP/1.1 回调、JSON POST、策略组、Cookie、原域名与 no-resolve 分流、内部标记和本地/无效策略拒绝；`cookie_tests` 验证 Cookie 的主机/路径/Secure/到期限制。只有出站流替换成内存流，没有访问本机 HTTP 服务。
+
+`src/dns.rs` · `script_tests::script_dns_addresses_cache_only_with_ttl_and_internal_queries_bypass` 验证 DNS 线包、显式 TTL 缓存、无 TTL 不缓存及引导/节点/内部排除条件；返回地址、上游与 `{}` 的类型和排他性另由 `src/script/mod.rs` · `phase_two_tests::script_dns_answers_are_exclusive_and_typed_and_cron_uses_fixed_clock` 验证。`src/api.rs` · `script_tests::script_api_lists_runs_and_disables_cron_over_a_duplex_stream` 验证列表、缓冲通知、POST 鉴权、手动执行、开关及 404/409。模块前置顺序、路径重定位与远程本地文件拒绝见 `src/module.rs` · `script_tests`；Surge 风格脚本/Host/SCRIPT 与路径、generic/webview 拒绝见 `src/profile_import.rs` · `script_tests`。
+
+应用的 `ScriptTests` 验证保留引用参数的配置编辑、状态与 HTTP 执行记录解码、旧内核兼容、通知 SSE/缓冲去重、只允许用户点击打开 Web 链接，以及命令面板的 cron 状态筛选；相关 `ModuleConfigTests`、`CommandPaletteTests`、`HTTPExchangeTests` 一起运行。不申请系统通知权限、不运行应用、不写用户 Library。
+
+复现：`cargo test --lib -- script --skip reload:: --skip api::tests::subscriptions_endpoint`（本机已知回环测试见 development）；另跑 `cargo test --lib config::tests`、`rule::tests`、`module::tests` 和 clippy。Swift：`swift build`、`swift test --filter 'ScriptTests|CommandPaletteTests|ModuleConfigTests|HTTPExchangeTests'`。NE 只编译/链接：先按 macOS 14 的 C/Rust deployment target 构建 staticlib，再用 `SLUICE_BUILD_EXTENSION=1 SLUICE_CORE_LIB_DIR=<target/release 的绝对路径> swift build --product SluiceTunnel`；外部静态库变化时须让 Tunnel 源码重新编译以触发链接。
+
+以下运行边界仍须在满足本节网络前提的真机上验证，自动测试和链接成功不代表已经执行：
+
+| 编号 | 操作 | 预期 | 需外网 | 源码 | 结果（日期） |
+| --- | --- | --- | --- | --- | --- |
+| S-01 | Helper 和 NE 后端分别启用二十个脚本，覆盖六种触发，并连续制造超时/内存超限 | 内核不崩溃，后续脚本正常；记录实际常驻内存和 NE 系统限制，无异常退出 | 是 | `src/script/mod.rs` · `ScriptHost::new`、`run` |  |
+| S-02 | 保持独立内核运行，退出应用后产生通知，再重新连接应用；断开/恢复事件流 | 最近五十条按 ID 去重补发；通知条和系统通知正常，未授权时仍在通知条可见，用户点击才打开 Web 链接 | 否 | `src/script/events.rs` · `notifications`；`apps/macos/Sources/SluiceApp/Scripts.swift` · `Core.receiveScriptNotification`、`ScriptNotificationPresenter` |  |
+| S-03 | cron 临近触发时睡眠，错过多次后唤醒；再切换配置 | 错过的触发不补跑；下一次正常运行；旧配置的 cron 不再触发，network-changed/profile-reloaded 正确 | 否 | `src/script/events.rs` · `ScriptHost::start_cron`；`src/router.rs` · `set_network_environment`；`src/reload.rs` · `Reloader::install` |  |
+| S-04 | 更新远程脚本并等更新周期；再模拟下载失败 | 成功后显示新 BLAKE3 和更新事件；下载失败使用可用缓存或只让脚本报错，不中断配置 | 是 | `src/script/mod.rs` · `load`；`src/reload.rs` · `Reloader::install` |  |
+| S-05 | 在窄窗口和中英文下切换四个规则标签、开关脚本、运行 cron、查看 HTTP 脚本详情 | 控件不拥挤，开关失败回退，按钮原位显示进度，错误/耗时/notes 可见；模块开关的运行期范围明确 | 否 | `apps/macos/Sources/SluiceApp/ScriptsView.swift` · `ScriptsView`；`HTTPExchange.swift` · `HTTPExchangeSection` |  |
+
 ## 4. 验证边界
 
 以下内容尚未验证，不能从本地测试推断：
