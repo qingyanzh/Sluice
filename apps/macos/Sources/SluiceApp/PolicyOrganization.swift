@@ -129,14 +129,22 @@ struct PolicyOrganization {
     /// Ends with "按连接分配" at a load-balance group and "循环引用" on a cycle.
     func chain(from root: String) -> [String] {
         let byName = byName
+        var remaining = 256
         func walk(_ name: String, seen: Set<String>) -> [String] {
+            guard remaining > 0 else { return [] }
+            remaining -= 1
             guard !seen.contains(name), seen.count < 16 else { return ["循环引用"] }
             guard let group = byName[name] else { return [name] }
             let visited = seen.union([name])
             if group.type == "load-balance" { return [name, "按连接分配"] }
             if group.type == "smart" { return [name, "按目标站点智能选择"] }
             if group.type == "relay" {
-                return [name] + group.options.flatMap { walk($0.name, seen: visited) }
+                var path = [name]
+                for option in group.options {
+                    guard remaining > 0 else { path.append("…"); break }
+                    path += walk(option.name, seen: visited)
+                }
+                return path
             }
             let selected = group.options.first { $0.name == group.selected } ?? group.options.first
             guard let selected else { return [name] }
@@ -293,13 +301,17 @@ enum PolicyChanges {
 
         var visiting: Set<String> = []
         var finished: Set<String> = []
-        func visit(_ name: String) throws {
-            guard let children = members[name], !finished.contains(name) else { return }
-            guard visiting.insert(name).inserted else { throw APIError(message: "策略组存在循环引用，请调整成员关系") }
-            for child in children { try visit(child) }
-            visiting.remove(name)
-            finished.insert(name)
+        var pending = [(name: root, exiting: false)]
+        while let next = pending.popLast() {
+            if next.exiting {
+                visiting.remove(next.name)
+                finished.insert(next.name)
+                continue
+            }
+            guard let children = members[next.name], !finished.contains(next.name) else { continue }
+            guard visiting.insert(next.name).inserted else { throw APIError(message: "策略组存在循环引用，请调整成员关系") }
+            pending.append((next.name, true))
+            pending.append(contentsOf: children.reversed().map { ($0, false) })
         }
-        try visit(root)
     }
 }

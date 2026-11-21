@@ -2,6 +2,18 @@ import XCTest
 @testable import SluiceApp
 
 final class PolicyGraphTests: XCTestCase {
+    func testDiamondGraphsDoNotRevisitEveryPossiblePath() {
+        var groups: [(name: String, type: String, members: [String])] = []
+        for level in 0..<28 {
+            for branch in ["A", "B"] {
+                groups.append(("\(branch)\(level)", "select", level == 27 ? ["DIRECT"] : ["A\(level + 1)", "B\(level + 1)"]))
+            }
+        }
+        let graph = PolicyGraph(groups: groups, rules: [(1, "A0", true)])
+        XCTAssertTrue(graph.cycles.isEmpty)
+        XCTAssertEqual(graph.exits(from: "A0"), ["DIRECT"])
+    }
+
     func testTheGraphFollowsRulesToGroupsToNodesAndFindsUnusedGroupsAndLoops() {
         let graph = PolicyGraph(
             groups: [("Proxy", "select", ["Auto", "HK", "DIRECT"]), ("Auto", "url-test", ["HK", "JP"]),

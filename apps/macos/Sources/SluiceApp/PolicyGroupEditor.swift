@@ -21,7 +21,9 @@ struct GroupConfigSheet: View {
 
     @State private var nodes: [SubscriptionNode] = []
     @State private var localGroups: Set<String> = []
+    @State private var catalogSources: [String] = []
     @State private var catalogChains: Set<String> = []
+    private var availableSources: [String] { Array(Set(sourceNames + catalogSources)).sorted() }
     private var chains: Set<String> { chainNames.union(catalogChains) }
     @State private var catalogLoaded = false
     @State private var loadingNodes = false
@@ -260,7 +262,7 @@ struct GroupConfigSheet: View {
                     [SheetChoice(value: Library.all, title: "全部来源", icon: "tray.full"),
                      SheetChoice(value: Library.builtIn, title: "内置", icon: "shippingbox"),
                      SheetChoice(value: Library.local, title: "本地节点与策略组", icon: "internaldrive")]
-                    + sourceNames.map { SheetChoice(value: Library.subscription($0), title: "订阅 · \($0)", icon: "link", section: "订阅") })
+                    + availableSources.map { SheetChoice(value: Library.subscription($0), title: "订阅 · \($0)", icon: "link", section: "订阅") })
                 SearchField(prompt: "搜索节点", text: $search, width: nil)
             }
             if case .subscription(let name) = source { dynamicToggle(name) }
@@ -467,6 +469,11 @@ struct GroupConfigSheet: View {
         withAnimation(DS.spring) { group.members.removeAll { $0 == id } }
     }
 
+    static func subscriptionSources(in catalog: SubscriptionCatalog) -> [String] {
+        let explicit = (catalog.subscriptions ?? []).filter { !$0.url.hasPrefix("sluice:") }.map(\.group)
+        return Array(Set(explicit + catalog.nodes.map(\.source))).sorted()
+    }
+
     private func refreshNodes() async {
         guard let loadCatalog, !loadingNodes else { return }
         loadingNodes = true
@@ -474,6 +481,7 @@ struct GroupConfigSheet: View {
         do {
             let catalog = try await loadCatalog()
             nodes = catalog.nodes
+            catalogSources = Self.subscriptionSources(in: catalog)
             localGroups = Set(catalog.groups.filter { $0.type != "relay" }.map(\.group).filter { !$0.hasPrefix("@") })
             catalogChains = Set(catalog.groups.filter { $0.type == "relay" }.map(\.group))
             catalogLoaded = true

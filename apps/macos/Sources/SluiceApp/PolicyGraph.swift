@@ -45,10 +45,12 @@ struct PolicyGraph {
     }
 
     private func reaches(_ target: String, from start: String, seen: Set<String>) -> Bool {
-        for member in nodes[start]?.members ?? [] {
+        var pending = nodes[start]?.members ?? []
+        var visited = seen
+        while let member = pending.popLast() {
             if member == target { return true }
-            if seen.contains(member) || nodes[member]?.isGroup != true { continue }
-            if reaches(target, from: member, seen: seen.union([member])) { return true }
+            guard visited.insert(member).inserted, nodes[member]?.isGroup == true else { continue }
+            pending.append(contentsOf: nodes[member]?.members ?? [])
         }
         return false
     }

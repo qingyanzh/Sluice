@@ -22,6 +22,25 @@ final class PolicyOrganizationTests: XCTestCase {
          PolicyGroup(group: "Unused", type: "select", selected: "DIRECT", options: [.init(name: "DIRECT", latencyMs: nil)])]
     }
 
+    func testPolicyEditorIncludesGlobalLibrarySourcesEvenWithNoLocalSubscriptions() throws {
+        let json = #"{"nodes":[],"groups":[],"subscriptions":[{"group":"Global","url":"https://sub.example","node_count":0},{"group":"Template","url":"sluice:template/smart-cn","node_count":0}]}"#
+        let catalog = try JSONDecoder().decode(SubscriptionCatalog.self, from: Data(json.utf8))
+        XCTAssertEqual(GroupConfigSheet.subscriptionSources(in: catalog), ["Global"])
+    }
+
+    func testRelayPathExpansionHasABoundedDisplaySize() {
+        let groups = (0..<15).map { level in
+            let next = level == 14 ? "DIRECT" : "R\(level + 1)"
+            return PolicyGroup(group: "R\(level)", type: "relay", selected: next,
+                               options: [.init(name: next, latencyMs: nil), .init(name: next, latencyMs: nil)])
+        }
+        let model = PolicyOrganization(document: StructuredConfig(""), groups: groups, nodes: [])
+        let path = model.chain(from: "R0")
+        XCTAssertEqual(path.first, "R0")
+        XCTAssertTrue(path.contains("…"))
+        XCTAssertLessThanOrEqual(path.count, 272)
+    }
+
     func testSectionsSeparateLocalGroupsFromEachSourceAndSearchDoesNotChangeOwnership() {
         let model = PolicyOrganization(document: StructuredConfig(text), groups: groups, nodes: [])
         XCTAssertEqual(model.sections().map(\.id), ["mine", "source:A", "source:Legacy"])
