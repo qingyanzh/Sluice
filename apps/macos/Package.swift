@@ -9,7 +9,8 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.6.4"),
     ],
     targets: [
-        .target(name: "SluiceMenuKit", path: "Sources/SluiceMenuKit"),
+        .target(name: "SluiceMenuIPC"),
+        .target(name: "SluiceMenuKit", dependencies: ["SluiceMenuIPC"], path: "Sources/SluiceMenuKit"),
         .target(name: "SluiceHelperShared", path: "Sources/SluiceHelperShared"),
         .target(name: "SluiceCoreHash", path: "Sources/SluiceCoreHash"),
         .target(name: "SluiceCodexShared"),

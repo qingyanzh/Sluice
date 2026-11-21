@@ -65,6 +65,8 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func receive(_ data: Data) {
         guard let message = try? JSONDecoder().decode(AppToHelper.self, from: data) else { return }
         switch message {
+        case .ping:
+            break
         case .label(let label):
             self.label = label
             drawLabel()

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SluiceMenuIPC
 
 // The status menu shown by `SluiceMenuBar.app`, a menu-bar-only helper inside Sluice.app.
 // macOS 26 keeps a status menu of an app with a Dock icon off another app's full-screen
@@ -113,6 +114,7 @@ public struct StatusLabel: Codable, Equatable, Sendable {
 
 /// App → helper.
 public enum AppToHelper: Codable, Sendable {
+    case ping
     case label(StatusLabel)
     /// The open menu's rows again, with new values.
     case update(MenuDocument)
@@ -138,58 +140,75 @@ public enum MenuBridgeNames {
     public static let messageID: Int32 = 1
 }
 
-/// A local CFMessagePort that hands every request to `handle` on the main thread and replies
-/// with what it returns.
+/// A CFMachPort in common run-loop modes, so open-menu updates keep working.
+/// Every request and reply is checked against its kernel-supplied audit token.
 public final class MenuBridgePort: @unchecked Sendable {
     public typealias Handler = (Data) -> Data?
-    private var port: CFMessagePort?
+    private var port: CFMachPort?
     private var source: CFRunLoopSource?
     private let handler: Handler
 
     public init?(name: String, handler: @escaping Handler) {
         self.handler = handler
-        var context = CFMessagePortContext(version: 0, info: nil, retain: nil, release: nil, copyDescription: nil)
+        var context = CFMachPortContext(version: 0, info: nil, retain: nil, release: nil, copyDescription: nil)
         context.info = Unmanaged.passUnretained(self).toOpaque()
         var shouldFree: DarwinBoolean = false
-        guard let port = CFMessagePortCreateLocal(nil, name as CFString, { _, _, data, info in
-            guard let info, let data else { return nil }
+        guard let port = CFMachPortCreate(nil, { _, message, size, info in
+            guard let info, let message else { return }
+            defer { sluice_menu_dispose(message) }
             let owner = Unmanaged<MenuBridgePort>.fromOpaque(info).takeUnretainedValue()
-            guard let reply = owner.handler(data as Data) else { return nil }
-            return Unmanaged.passRetained(reply as CFData)
+            guard let data = MenuBridgePort.checkedData(message, size: size) else { return }
+            let reply = owner.handler(data) ?? Data()
+            reply.withUnsafeBytes { bytes in sluice_menu_reply(message, bytes.baseAddress, bytes.count) }
         }, &context, &shouldFree) else { return nil }
+        guard sluice_menu_register(CFMachPortGetPort(port), name) else { CFMachPortInvalidate(port); return nil }
         self.port = port
-        let source = CFMessagePortCreateRunLoopSource(nil, port, 0)
+        let source = CFMachPortCreateRunLoopSource(nil, port, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         self.source = source
     }
 
+    private static func checkedData(_ message: UnsafeMutableRawPointer, size: Int) -> Data? {
+        var bytes: UnsafeRawPointer?
+        var length = 0
+        var token = audit_token_t()
+        guard sluice_menu_decode(message, size, &bytes, &length, &token), MenuPeerIdentity.accepts(token: token) else {
+            NSLog("Sluice: dropped untrusted menu Mach message")
+            return nil
+        }
+        guard let bytes else { return nil }
+        return Data(bytes: bytes, count: length)
+    }
+
     public func invalidate() {
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        if let port { CFMessagePortInvalidate(port) }
+        if let port { CFMachPortInvalidate(port) }
         port = nil; source = nil
     }
 
     deinit { invalidate() }
 
-    /// Sends `data` to the port named `name`; with `waitsForReply`, returns the reply.
     @discardableResult
     public static func send(_ data: Data, to name: String, waitsForReply: Bool = false, timeout: CFTimeInterval = 1) -> Data?? {
-        guard let remote = CFMessagePortCreateRemote(nil, name as CFString) else { return nil }
-        defer { CFMessagePortInvalidate(remote) }
-        guard waitsForReply else {
-            let status = CFMessagePortSendRequest(remote, MenuBridgeNames.messageID, data as CFData, timeout, 0, nil, nil)
-            return status == kCFMessagePortSuccess ? .some(nil) : nil
+        let remote = sluice_menu_lookup(name)
+        guard remote != MACH_PORT_NULL else { return nil }
+        defer { mach_port_deallocate(mach_task_self_, remote) }
+        let milliseconds = UInt32(max(0, min(timeout.isFinite ? timeout * 1000 : 1000, 60_000)))
+        var reply: UnsafeMutableRawPointer?
+        let sent = data.withUnsafeBytes { bytes in
+            sluice_menu_send(bytes.baseAddress, bytes.count, remote, waitsForReply, milliseconds, &reply)
         }
-        var reply: Unmanaged<CFData>?
-        let status = CFMessagePortSendRequest(remote, MenuBridgeNames.messageID, data as CFData, timeout, timeout,
-                                              CFRunLoopMode.defaultMode.rawValue, &reply)
-        guard status == kCFMessagePortSuccess else { return nil }
-        return .some(reply?.takeRetainedValue() as Data?)
+        defer { sluice_menu_free(reply) }
+        guard sent else { return nil }
+        guard waitsForReply else { return .some(nil) }
+        guard let reply, let data = checkedData(reply, size: Int(reply.load(as: mach_msg_header_t.self).msgh_size)) else { return nil }
+        return .some(data.isEmpty ? nil : data)
     }
 
     public static func exists(_ name: String) -> Bool {
-        guard let remote = CFMessagePortCreateRemote(nil, name as CFString) else { return false }
-        CFMessagePortInvalidate(remote)
+        let remote = sluice_menu_lookup(name)
+        guard remote != MACH_PORT_NULL else { return false }
+        mach_port_deallocate(mach_task_self_, remote)
         return true
     }
 }
