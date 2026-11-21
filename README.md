@@ -53,6 +53,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 - Report downloads encode untrusted filenames safely; import-compatibility totals ignore negative counters and saturate on overflow.
 - Server key hashing and verification use bounded workers and a bounded queue, retaining reservations while cancelled requests finish computing.
 - Server sign-ins reserve device seats and trial use atomically with session creation, and recheck credentials after password verification so key rotation and disable take effect.
+- Open menu updates rebuild rows when their renderer or action changes, and apply current menu widths and section titles.
 - Request detail resizing follows the pointer from the drag origin instead of repeatedly accumulating its translation; pane resizing shares the same bounded calculation.
 - Child-process logs preserve UTF-8 characters split across reads. Exit-region checks stop when the active profile or core changes, preventing stale results from updating another profile.
 - HTTP cURL exports quote custom methods as shell arguments. Token usage ignores negative counters and saturates extreme totals instead of crashing.

@@ -43,7 +43,7 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appearanceObservation = item.button?.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor in self?.drawLabel() }
         }
-        send(.hello)
+        _ = send(.hello)
         // The app is gone (quit, crashed, replaced): so is its status item.
         watchdog = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [appPID] _ in
             if kill(appPID, 0) != 0 && errno == ESRCH { exit(0) }
@@ -142,6 +142,7 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let menu = openMenu else { return }
         if let shown, document.sameShape(as: shown) {
             self.shown = document
+            menu.minimumWidth = document.minimumWidth
             for row in Self.flatten(document.rows) { update(row) }
         } else {
             build(document, in: menu)
@@ -192,7 +193,9 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func apply(_ row: MenuRowData, to item: NSMenuItem) {
+        if row.kind == .sectionHeader { item.title = row.title; return }
         guard row.kind == .item else { return }
+        if let submenu = item.submenu { submenu.minimumWidth = row.submenuMinimumWidth ?? 0 }
         item.isEnabled = row.enabled
         item.state = row.checked ? .on : .off
         if let data = row.image, let image = NSImage(data: data) {
