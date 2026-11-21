@@ -469,6 +469,8 @@ pub type ProbeFn = Arc<dyn Fn(String, String) -> std::pin::Pin<Box<dyn std::futu
 /// Runtime state of the configured guards.
 pub struct Guard {
     pub config: GuardConfig,
+    /// Serializes network invalidation with publication of asynchronous probe results.
+    network_epoch: Mutex<u64>,
     exits: Mutex<HashMap<(usize, String), Exit>>,
     locks: Mutex<HashMap<NodeKey, Arc<tokio::sync::Mutex<()>>>>,
     real: Mutex<Option<(Vec<IpAddr>, Instant)>>,
@@ -504,7 +506,7 @@ impl Guard {
     pub fn new(config: GuardConfig) -> Self {
         let blocked = config.defs.iter().map(|_| Default::default()).collect();
         let recent = Mutex::new(config_len_queues(&config));
-        Guard { config, exits: Default::default(), locks: Default::default(), real: Default::default(),
+        Guard { config, network_epoch: Default::default(), exits: Default::default(), locks: Default::default(), real: Default::default(),
                 real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), fed: Default::default(), own_view: Default::default(), monitor: Default::default(), fake_range: None, blocked, used: Default::default(),
                 recent, probe: None }
     }
@@ -946,6 +948,8 @@ impl Guard {
 
     /// Forgets every result, after a network change: exits and the real address may differ now.
     pub fn invalidate_all(&self) {
+        let mut epoch = self.network_epoch.lock().unwrap();
+        *epoch = epoch.wrapping_add(1);
         let nodes: Vec<(usize, String)> = self.exits.lock().unwrap().drain().map(|(k, _)| k).collect();
         *self.real.lock().unwrap() = None;
         for (index, node) in nodes { self.close_guarded(index, &node); }
@@ -1006,7 +1010,9 @@ impl Guard {
         self.locks.lock().unwrap().entry((index, node.to_string())).or_default().clone()
     }
 
-    fn record(&self, index: usize, node: &str, exit: Exit) {
+    fn record(&self, index: usize, node: &str, exit: Exit, epoch: u64) {
+        let current = self.network_epoch.lock().unwrap();
+        if *current != epoch { return; }
         // A check that could not measure (probe timed out, TLS reset) says nothing about the
         // exit. While the last verified result is still valid it stands: no connection is closed
         // and no request refused for a moment's packet loss; the background loop keeps checking
@@ -1067,6 +1073,7 @@ impl Guard {
         let lock = self.lock_for(index, node);
         let _held = lock.lock().await;
         if !force && self.allows(index, node) && !self.wants_refresh(index, node) { return; }
+        let epoch = *self.network_epoch.lock().unwrap();
         let def = self.config.defs[index].clone();
         // The probes (each its own connection) and the look-up of this machine's own address
         // run at once: a check takes about one probe, so a guarded request that waits for it
@@ -1077,7 +1084,7 @@ impl Guard {
         };
         let (real, samples) = tokio::join!(self.real_addresses(router), futures_util::future::join_all((0..SAMPLES).map(|_| probe())));
         let (state, ips, error) = judge(&def, &samples, &real);
-        self.record(index, node, Exit { state, ips, error, checked: Instant::now(), checked_ms: crate::live::now_ms() });
+        self.record(index, node, Exit { state, ips, error, checked: Instant::now(), checked_ms: crate::live::now_ms() }, epoch);
     }
 
     /// One node's exit as a general IP service sees it, for filling in allowed exits.
@@ -1129,6 +1136,7 @@ impl Guard {
             if at.elapsed() < Duration::from_secs(600) { return ips; }
         }
         let _held = self.real_lock.lock().await;
+        let epoch = *self.network_epoch.lock().unwrap();
         if let Some((ips, at)) = self.real.lock().unwrap().clone() {
             if at.elapsed() < Duration::from_secs(600) { return ips; }
         }
@@ -1143,7 +1151,8 @@ impl Guard {
             ips.extend([v4, v6].into_iter().filter_map(|r| r.ok().map(|(ip, _)| ip)));
         }
         // Not knowing the real address only drops the extra leak test; ranges still apply.
-        if !ips.is_empty() { *self.real.lock().unwrap() = Some((ips.clone(), Instant::now())); }
+        let current = self.network_epoch.lock().unwrap();
+        if *current == epoch && !ips.is_empty() { *self.real.lock().unwrap() = Some((ips.clone(), Instant::now())); }
         ips
     }
 
@@ -1489,6 +1498,43 @@ pub fn bundle_identifier(path: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn network_changes_discard_in_flight_exit_and_real_address_results() {
+        let mut config = GuardConfig::default();
+        config.set("network = domains=network.test, expect-ip=203.0.113.7").unwrap();
+        let mut guard = Guard::new(config);
+        let started = Arc::new(tokio::sync::Semaphore::new(0));
+        let release = Arc::new(tokio::sync::Semaphore::new(0));
+        guard.probe = Some(Arc::new({
+            let (started, release) = (started.clone(), release.clone());
+            move |node, _| {
+                let (started, release) = (started.clone(), release.clone());
+                Box::pin(async move {
+                    started.add_permits(1);
+                    release.acquire().await.unwrap().forget();
+                    Ok(if node == "DIRECT" { "192.0.2.50" } else { "203.0.113.7" }.parse().unwrap())
+                })
+            }
+        }));
+        let guard = Arc::new(guard);
+        let router = Arc::new(crate::router::Router::new(&crate::config::Config::parse("[Rule]\nFINAL,DIRECT").unwrap()).unwrap());
+        let task = tokio::spawn({
+            let (guard, router) = (guard.clone(), router.clone());
+            async move { guard.verify(&router, 0, "Node").await }
+        });
+        // Three exit samples and the first of the two DIRECT address samples are pending.
+        tokio::time::timeout(Duration::from_secs(2), started.acquire_many(4)).await.unwrap().unwrap().forget();
+        guard.invalidate_all();
+        release.add_permits(5);
+        tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap();
+        assert!(guard.exit(0, "Node").is_none());
+        assert!(guard.known_real().is_empty());
+        release.add_permits(5);
+        guard.verify(&router, 0, "Node").await;
+        assert!(guard.allows(0, "Node"), "the new network can still be verified");
+        assert_eq!(guard.known_real(), ["192.0.2.50".parse::<IpAddr>().unwrap()]);
+    }
+
     fn def() -> GuardDef {
         let mut c = GuardConfig::default();
         c.set(r#"chatgpt = apps="com.openai.chat", domains="chatgpt.com,*.openai.com", policy=IPEqual, expect-ip="203.0.113.0/28,2001:db8::/64""#).unwrap();
@@ -1505,15 +1551,15 @@ mod tests {
             outbound: "N".into(), guard: Some("chatgpt".into()), ..Default::default() });
         let failed = |state| Exit { state, ips: vec!["198.51.100.4".parse().unwrap()], error: Some("probe timed out".into()),
                                     checked: Instant::now(), checked_ms: 0 };
-        g.record(0, "N", failed(State::Failed));
+        g.record(0, "N", failed(State::Failed), 0);
         assert!(g.allows(0, "N"), "a timed-out probe does not revoke an exit verified moments ago");
         assert!(!conn.is_closed(), "and does not close its connections");
-        g.record(0, "N", failed(State::Mismatch));
+        g.record(0, "N", failed(State::Mismatch), 0);
         assert!(!g.allows(0, "N"), "a wrong exit is revoked at once");
         assert!(conn.is_closed());
         crate::live::unregister(conn.id);
         // Without a valid verified result a failure is recorded as before.
-        g.record(0, "M", failed(State::Failed));
+        g.record(0, "M", failed(State::Failed), 0);
         assert_eq!(g.exit(0, "M").map(|e| e.state), Some(State::Failed));
     }
 
@@ -1558,7 +1604,7 @@ mod tests {
         drop(held);
         for state in [State::Verified, State::Mismatch, State::Failed] {
             guard.record(0, "Node", Exit { state, ips: vec!["203.0.113.7".parse().unwrap()], error: None,
-                checked: Instant::now(), checked_ms: 123 });
+                checked: Instant::now(), checked_ms: 123 }, 0);
             let node = status();
             assert_eq!(node["state"], state.name());
             assert!(node["dual_stack"].is_boolean());
@@ -1801,7 +1847,7 @@ mod tests {
             network: "tcp", target: "api.anthropic.com:443".into(), rule: "DOMAIN-SUFFIX,anthropic.com,P".into(),
             outbound: "node-w".into(), guard: Some("claude".into()), ..Default::default()
         });
-        g.record(0, "node-w", Exit { state: State::Mismatch, ips: Vec::new(), error: None, checked: Instant::now(), checked_ms: 0 });
+        g.record(0, "node-w", Exit { state: State::Mismatch, ips: Vec::new(), error: None, checked: Instant::now(), checked_ms: 0 }, 0);
         assert!(conn.is_closed(), "a connection on a node whose exit turned wrong is closed");
         crate::live::unregister(conn.id);
     }
