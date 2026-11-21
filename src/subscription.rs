@@ -812,6 +812,22 @@ pub fn parse_link(line: &str) -> Result<(Option<String>, ProxyDef)> {
             } }
             Ok((link.name,ProxyDef::Tuic(crate::tuic::Tuic::parse(link.host,link.port,&mut params)?)))
         },
+        "juicity" => {
+            let link = split_link(body)?;
+            let mut params = std::collections::HashMap::new();
+            let (uuid, password) = link.user.as_deref().ok_or_else(|| anyhow!("juicity link requires uuid:password"))?
+                .split_once(':').ok_or_else(|| anyhow!("juicity link requires uuid:password"))?;
+            params.insert("uuid".into(), uuid.into());
+            params.insert("password".into(), password.into());
+            for (key, value) in &link.query { match key.as_str() {
+                "sni" => { params.insert("sni".into(), value.clone()); },
+                "congestion_control" | "congestion-control" | "congestion-controller" => { params.insert("congestion-controller".into(), value.clone()); },
+                "allow_insecure" | "allow-insecure" | "insecure" => { params.insert("skip-cert-verify".into(), value.clone()); },
+                "pinned_certchain_sha256" | "pinned-certchain-sha256" => { params.insert("pinned-certchain-sha256".into(), value.clone()); },
+                _ => bail!("unsupported juicity URL option {key}"),
+            } }
+            Ok((link.name, ProxyDef::Juicity(crate::juicity::Juicity::parse(link.host, link.port, &mut params)?)))
+        },
         "ss" => parse_ss(body),
         "ssr" => crate::ssr::parse_link(line).map(|(name, c)| (name, ProxyDef::Ssr(c))),
         "vmess" => parse_vmess(body),

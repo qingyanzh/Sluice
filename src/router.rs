@@ -41,6 +41,7 @@ pub enum Outbound {
     Snell(crate::snell::Snell),
     Ssh(crate::ssh::SshConfig),
     Tuic(crate::tuic::Tuic),
+    Juicity(crate::juicity::Juicity),
     WireGuard(crate::wireguard::WireGuard),
     Upstream(crate::upstream::Upstream),
     Direct,
@@ -272,6 +273,7 @@ fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
         ProxyDef::UdpDisabled(_) | ProxyDef::TlsConfigured { .. } | ProxyDef::Muxed { .. } => unreachable!(),
         ProxyDef::WireGuard(config) => Outbound::WireGuard(crate::wireguard::WireGuard::new(config)),
         ProxyDef::Tuic(config) => Outbound::Tuic(config),
+        ProxyDef::Juicity(config) => Outbound::Juicity(config),
         ProxyDef::Masque(config) => Outbound::Masque(crate::masque::Masque::new(config)?),
         ProxyDef::TrustTunnel(config) => Outbound::TrustTunnel(crate::trust_tunnel::TrustTunnel::new(config)?),
         ProxyDef::Snell(config) => Outbound::Snell(crate::snell::Snell::new(config)?),
@@ -490,6 +492,10 @@ impl Router {
                     let path = self.nodes_udp(prefix, endpoint).await?;
                     crate::quic_pipe::through_route(path, prefix, node.connect(target)).await
                 },
+                Outbound::Juicity(node) => {
+                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    crate::quic_pipe::through_route(path, prefix, node.connect(target)).await
+                },
                 Outbound::WireGuard(node) => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
                     crate::quic_pipe::through_route(path, prefix, node.connect(target)).await
@@ -600,6 +606,10 @@ impl Router {
                 Outbound::Tuic(node) => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
                     crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
+                },
+                Outbound::Juicity(node) => {
+                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    crate::quic_pipe::through_route(path, prefix, node.open_udp(first)).await
                 },
                 Outbound::WireGuard(node) => {
                     let path = self.nodes_udp(prefix, endpoint).await?;
@@ -1457,6 +1467,7 @@ impl Router {
         let result: Result<crate::udp::UdpPipe> = async { Ok(match self.outbounds.get(outbound).ok_or_else(|| anyhow!("unknown outbound {outbound:?}"))? {
             Outbound::Upstream(node) => node.open_udp(&self.proxy_targets[outbound], |_| async { Ok(crate::udp::direct_proxy()) }).await?,
             Outbound::Tuic(s) => s.open_udp().await?,
+            Outbound::Juicity(s) => s.open_udp(first).await?,
             Outbound::WireGuard(s) => s.open_udp().await?,
             Outbound::Masque(node) => node.open_udp().await?,
             Outbound::TrustTunnel(node) => node.open_udp().await?,
@@ -1615,6 +1626,7 @@ impl Router {
             Outbound::Snell(s) => s.connect(target).await?,
             Outbound::Ssh(s) => s.connect(target).await?,
             Outbound::Tuic(s) => s.connect(target).await?,
+            Outbound::Juicity(s) => s.connect(target).await?,
             Outbound::WireGuard(s) => s.connect(target).await?,
             Outbound::Shadowsocks(s) => s.connect(target).await?,
             Outbound::Ssr(s) => s.connect(target).await?,

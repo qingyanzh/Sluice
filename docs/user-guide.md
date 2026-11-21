@@ -369,7 +369,7 @@ macOS 应用通过 `127.0.0.1` 上的 API 管理内核，应保留示例中的 `
 
 打开“节点”→“添加”→“粘贴节点”，粘贴分享链接、代理定义行、Clash/mihomo YAML 或 sing-box JSON 片段（可以多条），或选“从文件导入”读取一个文件，再点击“添加”。不论来源是什么，都只取其中的节点：完整配置里的策略组、规则、DNS 等设置不会导入。添加的节点存进节点库，所有配置都能使用；重名的自动加编号；无法使用的条目列出原因后跳过。要让节点随文件或网址更新，请把它作为订阅添加（第 4 节）。命令行对应 `sluice import-nodes <文件|->`，输出要加入节点库的节点行、链路和跳过的条目（JSON），不写文件。
 
-当前可识别 `ss://`、`ssr://`、`vmess://`、`vless://`、`trojan://`、`anytls://`、`hysteria2://`（也接受 `hy2://`）、`hysteria://`（Hysteria v1）、`tuic://`、`wireguard://`（也接受 `wg://`）、`snell://`、`ssh://`，以及 `socks5://`、`socks5-tls://`、`http://`、`https://` 代理地址；订阅里的分享链接同样按这些格式解析。具体参数仍需在内核支持范围内；Shadowsocks 支持内置混淆和部分 SIP003 插件，不能保证任意插件均可用。
+当前可识别 `ss://`、`ssr://`、`vmess://`、`vless://`、`trojan://`、`anytls://`、`hysteria2://`（也接受 `hy2://`）、`hysteria://`（Hysteria v1）、`tuic://`、`juicity://`、`wireguard://`（也接受 `wg://`）、`snell://`、`ssh://`，以及 `socks5://`、`socks5-tls://`、`http://`、`https://` 代理地址；订阅里的分享链接同样按这些格式解析。具体参数仍需在内核支持范围内；Shadowsocks 支持内置混淆和部分 SIP003 插件，不能保证任意插件均可用。
 
 - `wireguard://私钥@服务器:端口?publickey=…&address=10.0.0.2/32,fd00::2/128`：v2rayN、Hiddify 等客户端的写法。地址可以不带前缀长度（按单个地址处理），`reserved` 写成 `1,2,3` 或三字节的 base64 均可，`presharedkey`、`mtu`、`keepalive` 可选；`allowedips` 只接受全隧道 `0.0.0.0/0,::/0`。
 - `ssh://用户名:密码@服务器:端口?hk=…`：`hk` 可以是 `SHA256:` 开头的主机指纹，也可以是 OpenSSH 格式的主机公钥（自动换算成指纹）。链接里不能带私钥；使用私钥登录时，在配置中写 `private-key=<文件路径>`。
@@ -472,6 +472,8 @@ VMess 的 `encrypt-method` 支持 `auto`、`aes-128-gcm`、`chacha20-poly1305`�
 建立一条出站连接（包含 TCP 连接和各协议的握手）最长等待 30 秒；`smart` 策略组的候选节点为 10 秒。节点接受了 TCP 连接却不再回应时，请求会在这个时限后失败并写入日志，而不是一直挂起。节点选择（`POST /v1/policies/<组>?select=`）不会等待正在进行的订阅下载或配置重载：选择立即生效，下载完成后换入的新路由会保留它。
 
 所有出站均在 Rust 进程内实现，不依赖外置代理内核。以下是 Sluice 的配置语法，不代表兼容其他客户端的所有同名参数。
+**Juicity**：`名称 = juicity, 服务器, 端口, uuid=…, password=…`，可选 `sni`、`skip-cert-verify=true`、`congestion-controller=bbr|cubic|new_reno`（默认 bbr）和 `pinned-certchain-sha256=<base64>`。基于 QUIC（TLS 1.3，ALPN `h3`），每条 QUIC 连接用 TLS 导出的令牌认证一次；TCP 和 UDP 各占一个流，UDP 的每个包带自己的地址。填了 `pinned-certchain-sha256` 时不再按证书颁发机构检查，而是比较服务器证书链的哈希（即 `juicity-server generate-certchain-hash` 的输出），不一致就拒绝连接。分享链接 `juicity://uuid:密码@服务器:端口?congestion_control=bbr&sni=…&allow_insecure=0&pinned_certchain_sha256=…` 和 YAML 的 `type: juicity` 都能读。
+
 **多路复用（sing-mux）**：Shadowsocks、VMess、VLESS（不带 flow）和 Trojan 节点可以加 `smux=true`，与 sing-box、mihomo 的 `smux: {enabled: true}` 相同：这个节点的所有连接共用一条到服务器的会话（经节点连接 `sp.mux.sing-box.arpa:444`），每个连接是会话里的一个流。`smux-protocol=h2mux`（默认）或 `smux`；`smux-padding=true` 在会话开头的 16 次读写里加入随机填充；`smux-only-tcp=true` 让 UDP 走节点自己的协议，否则 UDP 也在会话里传输（每个包带自己的地址）。会话断开后下一次连接重新建立。yamux 和 Brutal 拥塞控制（`brutal-opts`）不支持，这样的节点会跳过并写明原因；`max-connections`、`min-streams`、`max-streams`、`statistic` 只影响会话怎样分配，不使用。用在链路里时，每个连接经过链路单独建立会话。服务端需要开启 sing-mux（sing-box 入站的 `multiplex`，或 mihomo 监听的同名设置）。
 
 

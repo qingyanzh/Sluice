@@ -1615,14 +1615,14 @@ rule-providers:
         std::fs::write(&yaml, concat!(
             "proxies:\n",
             "  - {name: 🇭🇰 香港 01, type: trojan, server: a.example, port: 443, password: x}\n",
-            "  - {name: 🇭🇰 香港 Juicity, type: juicity, server: b.example, port: 443, uuid: secret-auth, password: x}\n",
+            "  - {name: 🇭🇰 香港 Sudoku, type: sudoku, server: b.example, port: 443, key: secret-auth}\n",
             "  - {name: 🇯🇵 日本 smux, type: ss, server: c.example, port: 443, cipher: aes-128-gcm, password: secret-pw, smux: {enabled: true, protocol: yamux}}\n",
             "  - {name: 🇺🇸 美国 mieru, type: mieru, server: d.example, port: 2999, transport: TCP, username: u, password: secret-pw}\n",
             "  - {name: 🇸🇬 新加坡 坏, type: vless, server: e.example, port: 443, uuid: not-a-uuid-and-longer-than-thirty-bytes}\n",
             "  - {name: 🇯🇵 排除, type: juicity, server: f.example, port: 443, uuid: x, password: x}\n",
         )).unwrap();
         let links = dir.join("links.txt");
-        std::fs::write(&links, "trojan://x@g.example:443#%E6%97%A5%E6%9C%AC%2002\njuicity://h.example:443?uuid=secret#%E9%A6%99%E6%B8%AF%20Ju\nss://bad#坏链接\n").unwrap();
+        std::fs::write(&links, "trojan://x@g.example:443#%E6%97%A5%E6%9C%AC%2002\nsudoku://h.example:443?key=secret#%E9%A6%99%E6%B8%AF%20Ju\nss://bad#坏链接\n").unwrap();
         let subs = vec![("机场".to_string(), url::Url::from_file_path(&yaml).unwrap().to_string()),
                         ("链接".to_string(), url::Url::from_file_path(&links).unwrap().to_string())];
         let text = smart_profile(BASE, "smart-cn", &subs).unwrap()
@@ -1633,16 +1633,16 @@ rule-providers:
         let airport = info("机场");
         assert_eq!(airport.node_count, 1);
         let entries: Vec<_> = airport.skipped.iter().map(|n| (n.name.as_str(), n.key.as_str())).collect();
-        assert_eq!(entries, [("🇭🇰 香港 Juicity", "node-type:juicity"), ("🇯🇵 日本 smux", "node:invalid"),
+        assert_eq!(entries, [("🇭🇰 香港 Sudoku", "node-type:sudoku"), ("🇯🇵 日本 smux", "node:invalid"),
                              ("🇺🇸 美国 mieru", "node-type:mieru"), ("🇸🇬 新加坡 坏", "node:invalid")],
                    "a filtered-out entry is not listed");
         let links = info("链接");
         assert_eq!(links.node_count, 1);
         let entries: Vec<_> = links.skipped.iter().map(|n| (n.name.as_str(), n.key.as_str())).collect();
-        assert_eq!(entries, [("香港 Ju", "node-type:juicity"), ("坏链接", "node:invalid")]);
+        assert_eq!(entries, [("香港 Ju", "node-type:sudoku"), ("坏链接", "node:invalid")]);
         // The API shows names and reasons locally; report keys never carry values.
         let json = serde_json::to_string(&airport).unwrap();
-        assert!(json.contains("\"skipped\":[{\"name\":\"🇭🇰 香港 Juicity\""), "{json}");
+        assert!(json.contains("\"skipped\":[{\"name\":\"🇭🇰 香港 Sudoku\""), "{json}");
         assert!(cfg.subscriptions.iter().flat_map(|s| &s.skipped).all(|n| !n.key.contains("secret") && !n.key.contains("example")));
     }
 

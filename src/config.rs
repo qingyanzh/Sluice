@@ -57,6 +57,7 @@ pub enum ProxyDef {
     Snell(crate::snell::Config),
     Ssh(crate::ssh::SshConfig),
     Tuic(crate::tuic::Tuic),
+    Juicity(crate::juicity::Juicity),
     WireGuard(crate::wireguard::Config),
     Socks5 { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
     H2Connect { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
@@ -164,6 +165,7 @@ impl ProxyDef {
             Self::Snell(config) => (&config.server, &config.port),
             Self::WireGuard(config) => (&config.server, &config.port),
             Self::Tuic(config) => (&config.server, &config.port),
+            Self::Juicity(config) => (&config.server, &config.port),
             Self::Ssh(config) => (&config.server, &config.port),
             Self::Ssr(config) => (&config.server, &config.port),
             Self::Direct(_) => return crate::util::Target::new("0.0.0.0", 0),
@@ -227,6 +229,7 @@ impl ProxyDef {
             ProxyDef::Snell(config) => parts.extend(config.parts()),
             ProxyDef::Ssh(config) => parts.extend(config.parts()),
             ProxyDef::Tuic(config) => parts.extend(config.parts()),
+            ProxyDef::Juicity(config) => parts.extend(config.parts()),
             ProxyDef::WireGuard(config) => parts.extend(config.parts()),
             ProxyDef::H2Connect { server, port, username, password, tls, sni, skip_cert_verify }
             | ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify }
@@ -682,6 +685,10 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
         "wireguard" => {
             if layer.is_some() { bail!("WireGuard uses UDP, not a TCP stream transport"); }
             ProxyDef::WireGuard(crate::wireguard::Config::parse(server, port, &mut params)?)
+        },
+        "juicity" => {
+            if layer.is_some() { bail!("juicity uses QUIC, not a TCP stream transport"); }
+            ProxyDef::Juicity(crate::juicity::Juicity::parse(server, port, &mut params)?)
         },
         "tuic" | "tuic-v5" => {
             if layer.is_some() { bail!("TUIC uses QUIC, not a TCP stream transport"); }
