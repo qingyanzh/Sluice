@@ -25,6 +25,28 @@ pub fn parse_uuid(s: &str) -> Result<[u8; 16]> {
     }
 }
 
+/// A VMess or VLESS user id: a UUID, or any other text mapped to one the way Xray and
+/// mihomo do (UUIDv5 of the text in the all-zero namespace), so `uuid: mypassword` reaches
+/// a server that was set up with the same text.
+pub fn parse_user_id(s: &str) -> Result<[u8; 16]> {
+    if let Ok(id) = parse_uuid(s) {
+        return Ok(id);
+    }
+    if s.is_empty() || s.len() > 30 {
+        bail!("bad uuid {s:?}: expected a UUID or up to 30 bytes of text");
+    }
+    use sha1::{Digest, Sha1};
+    let mut hasher = Sha1::new();
+    hasher.update([0u8; 16]);
+    hasher.update(s.as_bytes());
+    let digest = hasher.finalize();
+    let mut id = [0u8; 16];
+    id.copy_from_slice(&digest[..16]);
+    id[6] = (id[6] & 0x0f) | 0x50;
+    id[8] = (id[8] & 0x3f) | 0x80;
+    Ok(id)
+}
+
 const CMD_TCP: u8 = 1;
 
 const CMD_MUX: u8 = 3;
@@ -129,7 +151,7 @@ impl VlessServer {
             f if crate::vision::is_vision(f) => true,
             other => bail!("unsupported VLESS flow {other:?}"),
         };
-        Ok(VlessServer { uuid: parse_uuid(uuid)?, transport: Arc::new(transport), vision })
+        Ok(VlessServer { uuid: parse_user_id(uuid)?, transport: Arc::new(transport), vision })
     }
 
     pub async fn connect(&self, target: &Target) -> Result<BoxStream> {
@@ -188,6 +210,12 @@ mod tests {
         let u = parse_uuid("b831381d-6324-4d53-ad4f-8cda48b30811").unwrap();
         assert_eq!(u[0], 0xb8);
         assert!(parse_uuid("1234").is_err());
+        // Xray's mapping: `xray uuid -i example` prints this id.
+        let mapped = parse_user_id("example").unwrap();
+        assert_eq!(hex::encode(mapped), "feb54431301b52bb a6dd e1e93e81bb9e".replace(' ', ""));
+        assert_eq!(parse_user_id("b831381d-6324-4d53-ad4f-8cda48b30811").unwrap(), u);
+        assert!(parse_user_id("").is_err());
+        assert!(parse_user_id(&"x".repeat(31)).is_err());
         let h = request_header(&u, None, CMD_TCP, Some(&Target::new("a.com", 443))).unwrap();
         assert_eq!(&h[17..], &[0, 1, 1, 187, 2, 5, b'a', b'.', b'c', b'o', b'm']);
         let h = request_header(&u, Some("xtls-rprx-vision"), CMD_TCP, Some(&Target::new("a.com", 443))).unwrap();

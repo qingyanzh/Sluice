@@ -9,9 +9,13 @@ struct ConfigView: View {
     @State private var confirmRestore = false
     @State private var pendingSwitch: String?
     @State private var pendingDelete: String?
+    @State private var editingLibrary = false
     @State private var pendingDetach: String?
+    private var pendingDetachIsSmart: Bool {
+        guard let name = pendingDetach, case .smart = core.profileKinds[name] ?? .custom else { return false }
+        return true
+    }
     @State private var profileEdit: ProfileEdit?
-    @State private var importingProfile = false
     @State private var creatingProfile = false
     @State private var managingProfiles = false
 
@@ -40,10 +44,10 @@ struct ConfigView: View {
                             }
                     }
                 } trailing: {
-                    Button("导入完整配置…") { importingProfile = true }.glassButton().disabled(draft.busy)
-                        .appHelp("沿用 Clash、Surge 等配置自带的策略组和规则，创建一份新的本地配置")
+                    Button("编辑节点库…") { editingLibrary = true }.glassButton().disabled(draft.busy)
+                        .appHelp("以文本编辑所有配置共用的订阅、手动节点和链路")
                     Button("新建配置…") { creatingProfile = true }.glassButton().disabled(draft.busy)
-                        .appHelp("新建智能配置或空白的自定义配置")
+                        .appHelp("新建自定义配置，或给新手的智能配置")
                     Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }.glassButton()
                 }
                 if draft.changedOnDisk {
@@ -112,17 +116,19 @@ struct ConfigView: View {
         } message: {
             Text("复制草稿会覆盖目标配置，原配置文件保持不变")
         }
-        .confirmationDialog("「\(pendingDetach ?? "")」停止跟随\(pendingDetach.flatMap { core.profileKinds[$0] }.map { if case .smart = $0 { "模板" } else { "来源" } } ?? "来源")？", isPresented: Binding(
+        .confirmationDialog(pendingDetachIsSmart ? String(format: L("取消「%@」的托管？"), pendingDetach ?? "") : "「\(pendingDetach ?? "")」停止跟随来源？", isPresented: Binding(
             get: { pendingDetach != nil }, set: { if !$0 { pendingDetach = nil } })) {
             if let name = pendingDetach {
-                Button("停止跟随") {
+                Button(pendingDetachIsSmart ? L("取消托管") : L("停止跟随")) {
                     pendingDetach = nil
                     Task { do { try await core.detachProfile(name) } catch { core.lastActionError = error.localizedDescription } }
                 }
             }
             Button("取消", role: .cancel) { pendingDetach = nil }
         } message: {
-            Text("策略组和规则会转为本地条目，可以自由编辑，但之后不再随来源更新；节点仍随订阅更新，节点选择会保留。此操作无法撤销")
+            Text(pendingDetachIsSmart
+                 ? L("Sluice 的策略组和规则会转成这份配置自己的内容，变成自定义配置，可以自由修改，但之后不再随模板更新；节点和节点选择保持不变。此操作无法撤销")
+                 : L("策略组和规则会转为本地条目，可以自由编辑，但之后不再随来源更新；节点仍随订阅更新，节点选择会保留。此操作无法撤销"))
         }
         .confirmationDialog("删除「\(pendingDelete ?? "")」？", isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
@@ -137,8 +143,8 @@ struct ConfigView: View {
         } message: {
             Text("配置文件将从本地永久删除")
         }
-        .sheet(isPresented: $importingProfile) { IndependentProfileImportSheet() }
-        .sheet(isPresented: $creatingProfile) { NewProfileSheet(importFull: { importingProfile = true }) }
+        .sheet(isPresented: $editingLibrary) { NodeLibraryTextSheet() }
+        .sheet(isPresented: $creatingProfile) { NewProfileSheet() }
         .sheet(item: $profileEdit) { action in
             ProfileNameSheet(action: action) { name in
                 switch action {

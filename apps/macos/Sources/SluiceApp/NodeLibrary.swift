@@ -1,0 +1,592 @@
+import Foundation
+
+/// The node library: `nodes.library` next to the profiles, shared by every profile.
+/// `[Subscription]` holds subscriptions, `[Proxy]` manually added nodes, `[Proxy Group]`
+/// chains (`relay` groups whose hops are nodes). Profiles hold only settings, policy
+/// groups and rules, and refer to library items by name: `use=<subscription>`,
+/// `@<subscription>/<node>`, a node or chain name, `use=*` for every node. The core adds
+/// the library to whichever profile it loads (`subscription::merge_node_library`).
+///
+/// Everything here is pure text editing, so the rules (unique names, renames reaching
+/// every profile, what a removal breaks) are tested without the app; `Core` saves.
+struct NodeLibrary {
+    static let fileName = "nodes.library"
+    static let header = "# Sluice 节点库：所有配置共用的订阅、手动添加的节点和链路，由应用维护。\n"
+    let file: URL
+
+    init(directory: URL) { file = directory.appendingPathComponent(Self.fileName) }
+
+    func read() -> String { (try? String(contentsOf: file, encoding: .utf8)) ?? "" }
+    func write(_ text: String) throws { try text.write(to: file, atomically: true, encoding: .utf8) }
+
+    /// One thing in the library, by the name profiles use for it.
+    enum Item: Hashable {
+        case subscription(String), node(String), chain(String)
+        var name: String { switch self { case .subscription(let n), .node(let n), .chain(let n): n } }
+        var kind: String { switch self { case .subscription: L("订阅"); case .node: L("节点"); case .chain: L("链路") } }
+    }
+
+    struct Contents {
+        var subscriptions: [SubscriptionSource] = []
+        /// Manual nodes: name and the whole `[Proxy]` line.
+        var nodes: [(name: String, line: String)] = []
+        var chains: [StructuredConfig.Group] = []
+        var names: Set<String> { Set(subscriptions.map(\.name) + nodes.map(\.name) + chains.map(\.name)) }
+    }
+
+    static func contents(of text: String) -> Contents {
+        Contents(
+            subscriptions: SubscriptionSource.all(in: text, statuses: []).filter { !$0.isLegacy },
+            nodes: ConfigText.lines(of: "Proxy", in: text).compactMap { line in
+                line.split(separator: "=", maxSplits: 1).first.map { (StructuredConfig.trim(String($0)), line) }
+            },
+            chains: StructuredConfig(text).groups.map(\.value).filter(\.isRelay))
+    }
+
+    private static func base(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? header : text
+    }
+
+    // MARK: names
+
+    /// Names a library item may not take: the library's own, and every profile's policy
+    /// groups, own nodes and own subscriptions (the core refuses a profile whose names
+    /// clash with the library's).
+    static func takenNames(library: String, profiles: [(profile: String, text: String)]) -> [String: String] {
+        var taken: [String: String] = ["DIRECT": L("内置策略"), "REJECT": L("内置策略")]
+        let contents = contents(of: library)
+        for name in contents.subscriptions.map(\.name) { taken[name] = L("订阅库里的订阅") }
+        for name in contents.nodes.map(\.name) { taken[name] = L("节点库里的节点") }
+        for name in contents.chains.map(\.name) { taken[name] = L("节点库里的链路") }
+        for (profile, text) in profiles {
+            let document = StructuredConfig(text)
+            for group in document.groups.map(\.value) where !group.name.hasPrefix("@") {
+                taken[group.name] = String(format: L("配置「%@」的策略组"), profile)
+            }
+            for line in ConfigText.lines(of: "Proxy", in: text) {
+                if let name = line.split(separator: "=", maxSplits: 1).first.map({ StructuredConfig.trim(String($0)) }) {
+                    taken[name] = String(format: L("配置「%@」的节点"), profile)
+                }
+            }
+            for name in document.subscriptionNames { taken[name] = String(format: L("配置「%@」的订阅"), profile) }
+        }
+        return taken
+    }
+
+    /// Why `name` cannot be used for a library item, or nil. `except` is the item's own
+    /// current name when renaming.
+    static func nameProblem(_ name: String, library: String, profiles: [(profile: String, text: String)], except: String? = nil) -> String? {
+        do { try SubscriptionChanges.validateName(name) } catch { return L("名称不能为空，不能以 @、#、; 开头，也不能包含 |、逗号、等号、双引号或换行") }
+        guard name != except, let owner = takenNames(library: library, profiles: profiles)[name] else { return nil }
+        return String(format: L("名称「%@」已被%@使用"), name, owner)
+    }
+
+    /// `base`, or `base 2`, `base 3`… until it is free.
+    static func unique(_ base: String, taken: [String: String]) -> String {
+        var name = base
+        var n = 2
+        while taken[name] != nil { name = "\(base) \(n)"; n += 1 }
+        return name
+    }
+
+    // MARK: adding
+
+    /// Adds a subscription, or finds the one already there for this address and
+    /// User-Agent. Returns the library text and the subscription's name.
+    static func addingSubscription(name: String, url: String, filter: String = "", userAgent: String = "", intervalSeconds: Int = 86400,
+                                   to text: String, taken: [String: String]) -> (text: String, name: String, existed: Bool) {
+        if let existing = contents(of: text).subscriptions.first(where: { $0.url == url && $0.userAgent == userAgent }) {
+            return (text, existing.name, true)
+        }
+        let unique = unique(name, taken: taken)
+        var line = "\(unique) = policy-path=\"\(url)\", update-interval=\(max(3600, intervalSeconds))"
+        if !filter.isEmpty { line += ", policy-regex-exclude=\"\(filter)\"" }
+        if !userAgent.isEmpty { line += ", user-agent=\"\(userAgent)\"" }
+        return (ConfigText.insert(line, into: "Subscription", of: base(text)), unique, false)
+    }
+
+    /// Adds manual nodes and chains as `sluice import-nodes` printed them, renaming any
+    /// that would clash (chains follow their hops' new names). Returns the new names.
+    static func addingNodes(_ nodes: [String], chains: [String], to text: String, taken: [String: String]) -> (text: String, added: [String]) {
+        var taken = taken
+        var renamed: [String: String] = [:]
+        var updated = base(text)
+        var added: [String] = []
+        for line in nodes {
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            let name = StructuredConfig.trim(String(line[..<eq]))
+            let unique = unique(name, taken: taken)
+            taken[unique] = L("节点库里的节点")
+            if unique != name { renamed[name] = unique }
+            updated = ConfigText.insert("\(unique) " + line[eq...], into: "Proxy", of: updated)
+            added.append(unique)
+        }
+        for line in chains {
+            guard var chain = StructuredConfig.Group(line: line) else { continue }
+            chain.members = chain.members.map { renamed[$0] ?? $0 }
+            let unique = unique(chain.name, taken: taken)
+            taken[unique] = L("节点库里的链路")
+            chain.name = unique
+            updated = ConfigText.insert(chain.serialised, into: "Proxy Group", of: updated)
+            added.append(unique)
+        }
+        return (updated, added)
+    }
+
+    // MARK: renaming and removing
+
+    /// How references to `item` read after it is renamed to `new` (or nil when removed).
+    static func map(_ item: Item, to new: String?) -> (String) -> String? {
+        switch item {
+        case .subscription(let old):
+            let prefix = subscriptionNodeReference(source: old, name: "")
+            return { value in
+                guard value.hasPrefix(prefix) else { return value }
+                guard let new else { return nil }
+                return subscriptionNodeReference(source: new, name: "") + value.dropFirst(prefix.count)
+            }
+        case .node(let old), .chain(let old):
+            return { value in value == old ? new : value }
+        }
+    }
+
+    /// A profile with its references to `item` renamed to `new`, or removed when `new` is
+    /// nil: groups' members, sources and network policies, rules, and `[Node Scope]`.
+    static func editing(_ item: Item, to new: String?, inProfile text: String) -> String {
+        let reference = map(item, to: new)
+        var document = StructuredConfig(text)
+        for entry in document.groups {
+            var group = entry.value
+            group.members = group.members.compactMap(reference)
+            if case .subscription(let old) = item {
+                group.sources = group.sources.compactMap { $0 == old ? new : $0 }
+            }
+            if group.isSubnet {
+                if let mapped = reference(group.defaultPolicy) { group.defaultPolicy = mapped }
+                for index in group.parameters.indices {
+                    if var mapping = StructuredConfig.Group.NetworkMapping(parameter: group.parameters[index]), let mapped = reference(mapping.policy) {
+                        mapping.policy = mapped
+                        group.parameters[index] = mapping.serialised
+                    }
+                }
+            }
+            if group != entry.value { document.setGroup(group, at: entry.id) }
+        }
+        for entry in document.rules {
+            guard let mapped = reference(entry.value.policy), mapped != entry.value.policy else { continue }
+            var rule = entry.value
+            rule.policy = mapped
+            document.setRule(rule, at: entry.id)
+        }
+        return editingScope(item, to: new, in: document.serialise())
+    }
+
+    private static func editingScope(_ item: Item, to new: String?, in text: String) -> String {
+        var section = ""
+        var out: [String] = []
+        let key: String
+        switch item { case .subscription: key = "subscription"; case .node, .chain: key = "node" }
+        for line in text.components(separatedBy: "\n") {
+            let trimmed = StructuredConfig.trim(line)
+            if trimmed.hasPrefix("["), trimmed.hasSuffix("]") { section = trimmed; out.append(line); continue }
+            if section == "[Node Scope]", let eq = trimmed.firstIndex(of: "="),
+               StructuredConfig.trim(String(trimmed[..<eq])) == key,
+               StructuredConfig.trim(String(trimmed[trimmed.index(after: eq)...])).trimmingCharacters(in: CharacterSet(charactersIn: "\"")) == item.name {
+                if let new { out.append("\(key) = \(new)") }
+                continue
+            }
+            out.append(line)
+        }
+        return out.joined(separator: "\n")
+    }
+
+    /// The library with `item` renamed (definition and chain hops) or removed.
+    static func editingLibrary(_ item: Item, to new: String?, in text: String) -> String {
+        var updated = text
+        switch item {
+        case .subscription(let old):
+            if let new, let line = ConfigText.lines(of: "Subscription", in: text).first(where: { lineName($0) == old }), let eq = line.firstIndex(of: "=") {
+                updated = ConfigText.replace(old, in: "Subscription", with: new + " " + line[eq...], of: updated) ?? updated
+            } else if new == nil {
+                updated = ConfigText.remove(old, from: "Subscription", of: updated)
+            }
+        case .node(let old):
+            if let new, let line = ConfigText.lines(of: "Proxy", in: text).first(where: { lineName($0) == old }), let eq = line.firstIndex(of: "=") {
+                updated = ConfigText.replace(old, in: "Proxy", with: new + " " + line[eq...], of: updated) ?? updated
+            } else if new == nil {
+                updated = removingLine(old, in: "Proxy", of: updated)
+            }
+        case .chain(let old):
+            if new == nil { updated = removingLine(old, in: "Proxy Group", of: updated) }
+        }
+        // Chains name their hops; a renamed chain or node is renamed there too.
+        let reference = map(item, to: new)
+        var document = StructuredConfig(updated)
+        for entry in document.groups {
+            var chain = entry.value
+            if case .chain(let old) = item, chain.name == old, let new { chain.name = new }
+            chain.members = chain.members.compactMap(reference)
+            if chain != entry.value { document.setGroup(chain, at: entry.id) }
+        }
+        return document.serialise()
+    }
+
+    private static func lineName(_ line: String) -> String? {
+        line.split(separator: "=", maxSplits: 1).first.map { StructuredConfig.trim(String($0)) }
+    }
+
+    private static func removingLine(_ name: String, in section: String, of text: String) -> String {
+        var current = ""
+        return text.components(separatedBy: "\n").filter { raw in
+            let line = StructuredConfig.trim(raw)
+            if line.hasPrefix("["), line.hasSuffix("]") { current = String(line.dropFirst().dropLast()); return true }
+            return !(current == section && !line.hasPrefix("#") && lineName(line) == name)
+        }.joined(separator: "\n")
+    }
+
+    /// What removing `item` does to one profile.
+    struct Impact: Equatable {
+        var profile: String
+        /// Groups that lose members or sources.
+        var groups: [String] = []
+        /// Of those, the ones left with nothing (they reject traffic).
+        var emptied: [String] = []
+        /// Rules that use it as their policy: they must be changed first.
+        var rules: [String] = []
+        /// Network policies of `subnet` groups that send traffic to it (`group: SSID:Home`,
+        /// `group: default`): also changed first, since dropping one reroutes that network.
+        var networkPolicies: [String] = []
+        var scope = false
+        var isEmpty: Bool { groups.isEmpty && rules.isEmpty && networkPolicies.isEmpty && !scope }
+        /// Whether something must be changed by hand before the removal.
+        var blocks: Bool { !rules.isEmpty || !networkPolicies.isEmpty }
+    }
+
+    static func impact(ofRemoving item: Item, in profiles: [(profile: String, text: String)]) -> [Impact] {
+        let reference = map(item, to: nil)
+        return profiles.compactMap { profile, text in
+            var impact = Impact(profile: profile)
+            let before = StructuredConfig(text)
+            let after = StructuredConfig(editing(item, to: nil, inProfile: text))
+            for (old, new) in zip(before.groups.map(\.value), after.groups.map(\.value)) where old != new {
+                impact.groups.append(old.name)
+                if new.members.isEmpty && new.sources.isEmpty && new.parameter("policy-path") == nil { impact.emptied.append(old.name) }
+            }
+            impact.rules = before.rules.map(\.value).filter { reference($0.policy) == nil }.map(\.serialised)
+            for group in before.groups.map(\.value) where group.isSubnet {
+                if reference(group.defaultPolicy) == nil { impact.networkPolicies.append("\(group.name): default") }
+                for mapping in group.networkMappings where reference(mapping.policy) == nil {
+                    impact.networkPolicies.append("\(group.name): \(mapping.kind):\(mapping.pattern)")
+                }
+            }
+            impact.scope = editingScope(item, to: nil, in: text) != text
+            return impact.isEmpty ? nil : impact
+        }
+    }
+
+    /// Library chains that go through `item` (removing it would break them).
+    static func chains(through item: Item, in library: String) -> [String] {
+        let reference = map(item, to: nil)
+        return contents(of: library).chains.filter { chain in chain.name != item.name && chain.members.contains { reference($0) == nil } }.map(\.name)
+    }
+}
+
+/// A smart profile's `[Node Scope]`: whole subscriptions (new nodes join), single
+/// subscription nodes by server identity, manual nodes and chains by name. None means
+/// every node.
+struct NodeScope: Equatable {
+    var subscriptions: [String] = []
+    var nodes: [String] = []
+
+    static func read(_ text: String) -> NodeScope? {
+        let lines = ConfigText.lines(of: "Node Scope", in: text)
+        guard !lines.isEmpty else { return nil }
+        var scope = NodeScope()
+        for line in lines {
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            let key = StructuredConfig.trim(String(line[..<eq]))
+            let value = StructuredConfig.trim(String(line[line.index(after: eq)...])).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            if key == "subscription" { scope.subscriptions.append(value) } else if key == "node" { scope.nodes.append(value) }
+        }
+        return scope
+    }
+
+    /// `text` with this scope as its `[Node Scope]`, or without one for every node.
+    static func write(_ scope: NodeScope?, in text: String) -> String {
+        var current = ""
+        var kept: [String] = []
+        for raw in text.components(separatedBy: "\n") {
+            let line = StructuredConfig.trim(raw)
+            if line.hasPrefix("["), line.hasSuffix("]") { current = line; if current == "[Node Scope]" { continue } }
+            if current == "[Node Scope]" { continue }
+            kept.append(raw)
+        }
+        var out = kept.joined(separator: "\n")
+        guard let scope, !(scope.subscriptions.isEmpty && scope.nodes.isEmpty) else { return out }
+        let body = scope.subscriptions.map { "subscription = \($0)" } + scope.nodes.map { "node = \($0)" }
+        // Before the groups, where a reader looks for what the groups draw on.
+        let section = "[Node Scope]\n" + body.joined(separator: "\n") + "\n\n"
+        if let range = out.range(of: "[Proxy Group]") { out.insert(contentsOf: section, at: range.lowerBound) } else { out += "\n" + section }
+        return out
+    }
+
+    /// The scope for a choice made in the picker: whole subscriptions, and single nodes as
+    /// catalog ids (subscription nodes) or names (manual nodes, chains).
+    static func from(subscriptions: [String], picked: Set<String>, catalog: [SubscriptionNode]) -> NodeScope {
+        let whole = Set(subscriptions)
+        var nodes: [String] = []
+        for id in picked.sorted() {
+            if let node = catalog.first(where: { $0.id == id }) {
+                guard !whole.contains(node.source), let identity = node.identity else { continue }
+                if !nodes.contains(identity) { nodes.append(identity) }
+            } else if !nodes.contains(id) { nodes.append(id) }
+        }
+        return NodeScope(subscriptions: subscriptions, nodes: nodes)
+    }
+
+    /// What the picker shows ticked for this scope: catalog ids and names.
+    func picked(in catalog: [SubscriptionNode]) -> Set<String> {
+        var out = Set<String>()
+        for key in nodes {
+            if key.contains("|") { out.formUnion(catalog.filter { $0.identity == key.lowercased() }.map(\.id)) } else { out.insert(key) }
+        }
+        return out
+    }
+}
+
+/// Applying library edits: the library file, every profile that refers to the item, saved
+/// node choices and the running core.
+extension Core {
+    var nodeLibrary: NodeLibrary { NodeLibrary(directory: URL(fileURLWithPath: configPath).deletingLastPathComponent()) }
+
+    /// Writes the library after the core accepts it with the active profile, so a broken
+    /// library never reaches the profiles that load it. Checked in a scratch folder beside
+    /// the profiles, structurally only: the library's format, names and chain hops, with
+    /// nothing downloaded (a new subscription is checked by its preview).
+    /// `activeText`: what the active profile is about to become, when the same change
+    /// rewrites it too (it is checked as it will be, not as it is).
+    func writeLibrary(_ text: String, activeText: String? = nil) async -> String? {
+        guard let binary = coreBinary else { return L("找不到 Sluice 内核，请重新安装应用") }
+        let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent().appendingPathComponent(".sluice-library-check-\(UUID().uuidString)")
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try text.write(to: dir.appendingPathComponent(NodeLibrary.fileName), atomically: true, encoding: .utf8)
+            try (activeText ?? readConfig()).write(to: dir.appendingPathComponent("check.conf"), atomically: true, encoding: .utf8)
+        } catch { return error.localizedDescription }
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (status, out) = await runDownloadTool(binary.path, ["check", "--structure", dir.appendingPathComponent("check.conf").path], timeout: 30)
+        guard status == 0 else {
+            return L("节点库没有保存：") + out.replacingOccurrences(of: "error: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        do { try nodeLibrary.write(text) } catch { return L("节点库无法保存：") + error.localizedDescription }
+        return nil
+    }
+
+    /// The library edited as text: checked by the core, saved, and the core reloaded.
+    func saveLibraryText(_ text: String) async -> String? {
+        if let error = await writeLibrary(text) { return error }
+        libraryChanged()
+        return nil
+    }
+
+    /// Saves a chain in the library: new, or `originalName` edited (a new name reaches
+    /// every profile through `renameLibraryItem`). Every hop must be a node.
+    func saveLibraryChain(_ group: StructuredConfig.Group, originalName: String?) async -> String? {
+        do { try ProxyChainChanges.validate(group) } catch { return error.localizedDescription }
+        let text = nodeLibrary.read()
+        let contents = NodeLibrary.contents(of: text)
+        let own = originalName ?? group.name
+        let nodes = Set(contents.nodes.map(\.name) + contents.chains.map(\.name).filter { $0 != own })
+        guard group.members.allSatisfy({ $0.hasPrefix("@") || nodes.contains($0) }) else { return L("链路的每一跳都必须是节点，不能是策略组") }
+        var chain = group
+        chain.type = "relay"
+        if let originalName {
+            chain.name = originalName
+            guard let updated = ConfigText.replace(originalName, in: "Proxy Group", with: chain.serialised, of: text) else { return L("链路已被删除，请刷新后重试") }
+            if let error = await writeLibrary(updated) { return error }
+            if group.name != originalName, let error = await renameLibraryItem(.chain(originalName), to: group.name) { return error }
+        } else {
+            if let problem = NodeLibrary.nameProblem(chain.name, library: text, profiles: profileTexts()) { return problem }
+            let base = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? NodeLibrary.header : text
+            if let error = await writeLibrary(ConfigText.insert(chain.serialised, into: "Proxy Group", of: base)) { return error }
+        }
+        libraryChanged()
+        return nil
+    }
+
+    /// Edits a library subscription's source: address, global node exclusion, User-Agent
+    /// and update interval, for every profile.
+    func editLibrarySubscription(_ name: String, url: String, exclude: String, userAgent: String, intervalHours: Int) async -> String? {
+        let url = url.trimmingCharacters(in: .whitespaces)
+        let exclude = exclude.trimmingCharacters(in: .whitespaces)
+        let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
+        guard Self.isSubscriptionURL(url) else { return L("订阅地址需要以 http://、https:// 或 file:// 开头") }
+        guard ![url, exclude, userAgent].contains(where: { $0.contains(where: { "\r\n\"".contains($0) }) }) else { return L("地址、过滤规则和 User-Agent 不能包含换行或双引号") }
+        if !exclude.isEmpty, (try? NSRegularExpression(pattern: exclude)) == nil { return L("节点过滤不是有效的正则表达式") }
+        let text = nodeLibrary.read()
+        let subscriptions = NodeLibrary.contents(of: text).subscriptions
+        guard subscriptions.contains(where: { $0.name == name }) else { return String(format: L("节点库里没有「%@」"), name) }
+        if let other = subscriptions.first(where: { $0.url == url && $0.userAgent == userAgent && $0.name != name }) {
+            return String(format: L("节点库里的「%@」已经是这个地址"), other.name)
+        }
+        var line = "\(name) = policy-path=\"\(url)\", update-interval=\(max(1, intervalHours) * 3600)"
+        if !exclude.isEmpty { line += ", policy-regex-exclude=\"\(exclude)\"" }
+        if !userAgent.isEmpty { line += ", user-agent=\"\(userAgent)\"" }
+        guard let updated = ConfigText.replace(name, in: "Subscription", with: line, of: text) else { return String(format: L("节点库里没有「%@」"), name) }
+        if let error = await writeLibrary(updated) { return error }
+        libraryChanged()
+        return nil
+    }
+
+    private func libraryChanged() {
+        if state == .running { reload() }
+        Task { await loadNodeCatalog(force: true) }
+    }
+
+    /// Adds a subscription to the library (or finds it, for an address already there).
+    /// Returns the name it has there, or why it was not added.
+    func addLibrarySubscription(name: String, url: String, filter: String = "", userAgent: String = "", intervalHours: Int = 24) async -> (name: String?, error: String?) {
+        let url = url.trimmingCharacters(in: .whitespaces)
+        let filter = filter.trimmingCharacters(in: .whitespaces)
+        let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
+        guard Self.isSubscriptionURL(url) else { return (nil, L("订阅地址需要以 http://、https:// 或 file:// 开头")) }
+        guard ![url, filter, userAgent].contains(where: { $0.contains(where: { "\r\n\"".contains($0) }) }) else { return (nil, L("地址、过滤规则和 User-Agent 不能包含换行或双引号")) }
+        if !filter.isEmpty, (try? NSRegularExpression(pattern: filter)) == nil { return (nil, L("节点过滤不是有效的正则表达式")) }
+        let library = nodeLibrary
+        let text = library.read()
+        let profiles = profileTexts()
+        let base = name.trimmingCharacters(in: .whitespaces).isEmpty ? (URL(string: url)?.host ?? L("订阅")) : name.trimmingCharacters(in: .whitespaces)
+        // A taken name gets a number below; only an unusable one is refused.
+        do { try SubscriptionChanges.validateName(base) } catch { return (nil, L("名称不能为空，不能以 @、#、; 开头，也不能包含 |、逗号、等号、双引号或换行")) }
+        let added = NodeLibrary.addingSubscription(name: base, url: url, filter: filter, userAgent: userAgent, intervalSeconds: max(1, intervalHours) * 3600,
+                                                   to: text, taken: NodeLibrary.takenNames(library: text, profiles: profiles))
+        if !added.existed {
+            if let error = await writeLibrary(added.text) { return (nil, error) }
+            libraryChanged()
+        }
+        return (added.name, nil)
+    }
+
+    /// Downloads a subscription once to show what it holds before it is added: nodes,
+    /// what cannot be used, and its traffic and expiry. Nothing is saved.
+    func previewSubscription(url: String, userAgent: String) async throws -> SubscriptionStatus {
+        let url = url.trimmingCharacters(in: .whitespaces)
+        let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
+        guard Self.isSubscriptionURL(url) else { throw APIError(message: L("订阅地址需要以 http://、https:// 或 file:// 开头")) }
+        guard ![url, userAgent].contains(where: { $0.contains(where: { "\r\n\"".contains($0) }) }) else { throw APIError(message: L("地址和 User-Agent 不能包含换行或双引号")) }
+        let name = "Sluice 预览 \(UUID().uuidString.prefix(8))"
+        var line = "\(name) = policy-path=\"\(url)\""
+        if !userAgent.isEmpty { line += ", user-agent=\"\(userAgent)\"" }
+        let text = "[Subscription]\n\(line)\n[Proxy Group]\nP = select, DIRECT, use=\(name)\n[Rule]\nFINAL,P\n"
+        let catalog = try await subscriptionCatalog(in: text)
+        guard let status = catalog.subscriptions?.first(where: { $0.group == name }) else { throw APIError(message: L("订阅没有返回结果")) }
+        return status
+    }
+
+    /// Reads pasted or file text as nodes (`sluice import-nodes`) and adds them, with
+    /// their chains, to the library. Returns the names added and what was skipped.
+    func addManualNodes(from text: String) async -> (added: [String], skipped: [SkippedNode], error: String?) {
+        guard let binary = coreBinary else { return ([], [], L("找不到 Sluice 内核")) }
+        let input = FileManager.default.temporaryDirectory.appendingPathComponent("sluice-nodes-\(UUID().uuidString).txt")
+        do { try text.write(to: input, atomically: true, encoding: .utf8) } catch { return ([], [], error.localizedDescription) }
+        defer { try? FileManager.default.removeItem(at: input) }
+        let (status, output) = await runDownloadTool(binary.path, ["import-nodes", input.path])
+        struct Parsed: Decodable { let nodes: [String]; let chains: [String]; let skipped: [SkippedNode] }
+        guard status == 0, let parsed = try? JSONDecoder().decode(Parsed.self, from: Data(output.utf8)) else {
+            return ([], [], output.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        guard !parsed.nodes.isEmpty else { return ([], parsed.skipped, parsed.skipped.isEmpty ? L("没有识别出节点") : nil) }
+        let library = nodeLibrary
+        let current = library.read()
+        let added = NodeLibrary.addingNodes(parsed.nodes, chains: parsed.chains, to: current, taken: NodeLibrary.takenNames(library: current, profiles: profileTexts()))
+        if let error = await writeLibrary(added.text) { return ([], parsed.skipped, error) }
+        libraryChanged()
+        return (added.added, parsed.skipped, nil)
+    }
+
+    /// Sets a smart profile's node scope (nil: every node).
+    func setNodeScope(_ scope: NodeScope?, profile: String) async -> String? {
+        guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
+        do {
+            let text = try profiles().read(profile)
+            let updated = NodeScope.write(scope, in: text)
+            guard updated != text else { return nil }
+            if let error = await saveProfileText(profile, updated, expected: text, choices: nil) { return error }
+            Task { await loadNodeCatalog(force: true) }
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    /// What removing `item` would do: per profile, and the library chains through it.
+    func libraryImpact(ofRemoving item: NodeLibrary.Item) -> (profiles: [NodeLibrary.Impact], chains: [String]) {
+        (NodeLibrary.impact(ofRemoving: item, in: profileTexts()), NodeLibrary.chains(through: item, in: nodeLibrary.read()))
+    }
+
+    /// Renames a library item and every reference to it, in every profile, with saved
+    /// node choices following. All or nothing: a profile that cannot be saved puts every
+    /// file back as it was.
+    func renameLibraryItem(_ item: NodeLibrary.Item, to new: String) async -> String? {
+        guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
+        let new = new.trimmingCharacters(in: .whitespaces)
+        guard new != item.name else { return nil }
+        let library = nodeLibrary
+        let original = library.read()
+        let profiles = profileTexts()
+        if let problem = NodeLibrary.nameProblem(new, library: original, profiles: profiles, except: item.name) { return problem }
+        let plans = profiles.map { ($0.profile, $0.text, NodeLibrary.editing(item, to: new, inProfile: $0.text)) }.filter { $0.1 != $0.2 }
+        let reference = NodeLibrary.map(item, to: new)
+        let choices: (String) -> String = { reference($0) ?? $0 }
+        // The same item under its new name, mapped back, for undoing saved choices.
+        let renamedItem: NodeLibrary.Item
+        switch item { case .subscription: renamedItem = .subscription(new); case .node: renamedItem = .node(new); case .chain: renamedItem = .chain(new) }
+        let backReference = NodeLibrary.map(renamedItem, to: item.name)
+        let back: (String) -> String = { backReference($0) ?? $0 }
+        // The library first, unchecked: the active profile still names the old item until
+        // its own save below, which the core checks against this library.
+        do { try library.write(NodeLibrary.editingLibrary(item, to: new, in: original)) } catch { return L("节点库无法保存：") + error.localizedDescription }
+        var saved: [(String, String, String)] = []
+        for plan in plans.sorted(by: { a, _ in a.0 != activeProfileName }) {
+            if let error = await saveProfileText(plan.0, plan.2, expected: plan.1, choices: choices) {
+                // Put back what changed, the library last so no profile refers to a missing name.
+                for done in saved.reversed() { _ = await saveProfileText(done.0, done.1, expected: done.2, choices: back) }
+                try? library.write(original)
+                return String(format: L("配置「%@」没有改名，所有改动已撤回：%@"), plan.0, error)
+            }
+            saved.append(plan)
+        }
+        if case .subscription(let old) = item { renameSubscriptionTraffic(from: old, to: new) }
+        libraryChanged()
+        return nil
+    }
+
+    /// Removes a library item and every reference to it. Refused while a rule, a network
+    /// policy or a chain goes through it, since those are changed by hand.
+    func removeLibraryItem(_ item: NodeLibrary.Item) async -> String? {
+        guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
+        let (impacts, chains) = libraryImpact(ofRemoving: item)
+        if !chains.isEmpty { return String(format: L("链路「%@」经过它，请先修改这些链路"), chains.joined(separator: L("、"))) }
+        if let blocked = impacts.first(where: \.blocks) {
+            let what = (blocked.rules + blocked.networkPolicies).prefix(3).joined(separator: L("；"))
+            return String(format: L("配置「%@」的规则或网络策略直接使用它（%@），请先修改"), blocked.profile, what)
+        }
+        let library = nodeLibrary
+        let original = library.read()
+        let profiles = profileTexts()
+        var saved: [(String, String, String)] = []
+        for (profile, text) in profiles.sorted(by: { a, _ in a.profile != activeProfileName }) {
+            let updated = NodeLibrary.editing(item, to: nil, inProfile: text)
+            guard updated != text else { continue }
+            if let error = await saveProfileText(profile, updated, expected: text, choices: nil) {
+                for done in saved.reversed() { _ = await saveProfileText(done.0, done.1, expected: done.2, choices: nil) }
+                return String(format: L("配置「%@」没有改动，所有改动已撤回：%@"), profile, error)
+            }
+            saved.append((profile, text, updated))
+        }
+        if let error = await writeLibrary(NodeLibrary.editingLibrary(item, to: nil, in: original)) {
+            for done in saved.reversed() { _ = await saveProfileText(done.0, done.1, expected: done.2, choices: nil) }
+            return error
+        }
+        libraryChanged()
+        return nil
+    }
+}

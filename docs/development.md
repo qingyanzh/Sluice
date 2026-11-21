@@ -6,12 +6,78 @@
 
 ## 当前状态
 
-- 版本：`Cargo.toml` 为 1.0.10，下一次发布为 1.0.11。下面的功能都已合并到 `main`，尚未发布。
-- 配置有三种来源：智能配置（Sluice 模板）、完整导入（跟随 Clash/Surge 来源）、自定义。侧栏顶部的切换器显示当前配置和类型。
-- 导入兼容性以 mihomo 的实际行为为准，用 `scripts/ci/import_compat.py` 对照（见“验证”）。
-- **优先级（2026-11-20 定）**：先把智能配置做完整；完整导入（跟随 Clash/Surge 来源的组和规则）保留现状，缺口慢慢补。节点层面的缺口（协议、参数）两者都受影响，算在智能配置里。
+- 版本：`Cargo.toml` 为 1.0.10，下一次发布为 1.0.11。`main` 上的改动都尚未发布，所以下面的结构调整不影响已有用户。
+- **正在进行**：按“节点库与配置”（见“关键设计”第一条）改造节点和配置的结构，分支 `node-library`，按“规划 A”的步骤逐步提交，全部完成再合并回 `main`。
+  - **进度（2026-11-21）**：第 0–8 步已提交，分支已在本地合并回 `main`（未推送）：内核读节点库、导入只取节点，应用全部改用节点库，升级时自动迁移（可恢复），完整导入和订阅库第一版的代码已删除，每周对照改为逐节点和 mihomo 比较，用户指南、README、测试矩阵已按新结构改写；接下来是规划 B（节点协议）。
+- `main` 的状态：最新是 `a161c08`（订阅库第一版、Hysteria v1、无法使用的节点上报），已推送；GitHub 上的 `CI` 工作流被手动停用，这几次推送都没有跑 CI。
+- 改造前的实现（智能、完整导入、自定义三种配置，订阅写在各配置里或订阅库第一版）已经替换；“关键设计”的“现有实现”部分保留当时的说明，供对照旧代码和迁移逻辑。
+
+## 产品定位（2026-11-20 定）
+
+- Sluice 是**功能强大的专业网络代理软件**。主线是**自定义配置**：策略组、规则、DNS、MITM、重写等能力要完整、专业，按专业用户的需要来做。
+- **智能配置是给新手的兼容选项**：规则由 Sluice 托管、随模板更新，可以取消托管，取消后就是一份自定义配置。新功能先保证自定义配置完整，智能配置只要能用、不出错。
+- **导入只取节点**：不论导入什么，只得到节点；配置的分流规则都在 Sluice 里写。
+- **节点全局共享**：订阅、手动节点和链路属于整个应用，不属于某份配置；配置只决定怎么分流。
 
 ## 关键设计（改动前先看）
+
+### 节点库与配置（改造目标）
+
+**存储**
+- **节点库** `nodes.library`：在配置目录里，所有配置共用，只由应用写入；内核（普通进程、Helper 的 root 进程、系统扩展）只读。三段：
+  - `[Subscription]`：订阅（地址、名称、User-Agent、更新间隔、全局节点过滤）。一条订阅由地址加 User-Agent 识别。
+  - `[Proxy]`：手动添加的节点。
+  - `[Proxy Group]`：只允许 `relay`（链路），每一跳都是节点（订阅节点、手动节点或另一条链路）。
+- **配置文件**：只有本机设置（监听、DNS、增强模式等仍每份配置各一套）、策略组、规则，以及 DNS、MITM、重写等配置级功能。
+  - 智能配置另有模板来源行（`template=true`，即“托管”标志）和可选的 `[Node Scope]`：`subscription = <订阅>`（整条，新节点自动加入）、`node = <协议>|<地址>|<端口>`（单个订阅节点，按服务器身份）、`node = <名称>`（手动节点或链路）。没有 `[Node Scope]` 就是全部节点。
+  - 前置节点由策略组来选的链路，写成自定义配置里的 `relay` 策略组，只属于这份配置。
+- **名称**：订阅、手动节点、链路的名称全局唯一，并且不能和任何配置里的策略组重名。应用在添加和改名时检查全部配置；内核载入时遇到冲突就报错并写明是哪两个名字，不做取舍。模板组带 `@Sluice 模板/group/` 前缀，不参与冲突。
+- 这几天写在 `main` 上、没有发布过的 `subscriptions.library`，迁移时并入 `nodes.library` 后删除。
+
+**内核**
+- 载入顺序：读配置 → 合并节点库（并检查名称）→ 展开订阅 → 智能配置展开模板（模板里的“全部”指节点范围内的节点）→ 建路由。三个进程入口和 `catalog`、`nodes`、`route` 等命令都走 `reload::build_inner` 这一条路。
+- 引用：`@订阅/节点`、`use=订阅`、手动节点和链路直接写名称；`use=*` 是全局全部节点（订阅节点、手动节点、链路）。
+- 实现：`subscription::merge_node_library`（`reload::build_inner`、`catalog`、`nodes` 三处调用）、`node_library`（只许三段、只许 relay、链路每跳都是节点）、`AllNodes`（按订阅、手动节点、链路的顺序列出范围内的全部节点，链路按最后一跳描述，用来过滤和归地区）、`Config::node_scope` / `library_chains` / `node_scope_missing`。模板的 `include-all-providers` 和 `use=*` 都展开成 `ALL_NODES`。导入时为 `dialer-proxy` 生成的链路才会顶替对应节点出现在组里（链路名就是节点名），节点库的链路和配置里自己写的 `relay` 组不会。
+- 模板组的 `include-all-providers` 扩展为节点范围内的全部节点，手动节点和链路也算；地区先看已确认的出口，没有再按名称；链路按最后一跳。勾选过、但已从订阅里消失的节点忽略，数量报给应用用来提示。
+- 运行中的内核载入全部订阅，每条按自己的间隔后台更新；`/v1/subscriptions` 返回全部订阅。下载缓存按地址和 User-Agent 共用（已是这样）。
+- **导入只取节点**：节点列表、分享链接、Clash 或 mihomo YAML、Surge、sing-box 都只解析节点。完整配置取 `proxies` 和 `proxy-providers` 的节点，provider 的节点算在这条订阅名下（内部引用 `@订阅/provider名/节点`，界面显示原名），载入时下载，不变成单独的订阅。`dialer-proxy` 指向同来源的节点时生成链路节点，指向来源里的策略组时跳过并写明原因。参数分级规则不变。CLI：`sluice import-nodes <来源>` 取代 `import-profile`；`detach-profile` 只用于智能配置取消托管；`smart-profile` 不再需要订阅参数。
+- 实现（第 2 步）：订阅载入时，完整配置的 provider 由 `provider_nodes` 下载并注册为 `@订阅/<provider>%2F<节点>`（`SubscriptionNode.name` 仍是原名），不跟随 provider 自己的 provider；`apply_dialers` 把 `dialer-proxy` 变成订阅内的链路：`@订阅/节点` 成为 `relay`（前置在先），节点本身改名为 `@订阅/节点#direct`，前置不是本来源的节点（是来源的策略组）或成环时跳过并写明原因。以前普通订阅里的 `dialer-proxy` 会被忽略、节点直连，这是一个已修的正确性问题。粘贴的节点由 `subscription::manual_nodes`（CLI `import-nodes <文件|->`，输出 JSON）转成节点库的 `[Proxy]` 行和链路，节点本身保留为“名称 直连”，名称去掉 `=`、`,` 并去重，重名时链路的前置指第一个。
+- **兼容**：手写配置里仍有 `[Subscription]`、`[Proxy]` 的照样接受，和节点库合并；应用不再往配置里写这些。用 `import-groups=true` 引用非 Sluice 模板来源的配置载入时报错，提示在应用里完成迁移。Clash 策略组和规则的转换代码保留（内置模板是 Clash YAML），规则引擎支持的规则类型全部保留。
+
+**应用**
+- **“节点”页**（全局，和当前配置无关）：页头有搜索、测速、“添加”（订阅地址 / 粘贴节点 / 从文件导入 / 新建链路）和“全部更新”。按订阅分组，加“手动添加”“链路”两组；订阅组的标题卡片有流量、到期、更新、无法使用的节点，以及编辑、改名、更新、删除。延迟全局一份。改名同步所有配置的策略组、规则、节点范围和已选节点；删除前列出受影响的“配置 → 策略组”，会变空的组单独标出。
+- **添加**：订阅地址先下载预览（节点数、跳过原因、流量）再保存；粘贴的链接、节点行、YAML 或 JSON 片段存为手动节点，重名自动加编号；文件内容同粘贴，要随外部更新就用 `file://` 订阅。没有“导入完整配置”窗口。
+- **新建配置**：
+  - **自定义配置**（默认）：起点可选“空白”（`默认出口 = select, use=*` 加 `FINAL,默认出口`），或者“以 Sluice 规则为起点”（复制一份内置模板的组和规则，不托管，之后自由修改）。
+  - **智能配置**（标注“新手”）：选分流方式，节点默认全部；节点库为空时同一窗口里填一个订阅地址。
+- **智能配置**：策略页配置菜单里的“节点范围”按订阅分组，可整组或单个节点勾选，能搜索、按地区筛选、整组全选或全不选（复用 `NodeChecklist`）；有不在范围里的新节点或勾选的节点消失时，节点页提示。“取消托管”沿用停止跟随模板，转成自定义配置。“在本机修改此组”保留，仍算托管。
+- **首页**：订阅流量卡片显示全部订阅，过期、将用完、快到期的排前面，四条以后收起。
+- **其他**：策略页成员选择器按订阅分组显示全局节点；出口守护的自定义节点组仍是配置里的策略组；命令面板去掉“导入完整配置”，加“添加订阅”“添加节点”；“配置文件”页列表里有“节点库”，可以编辑文本，保存前经内核校验。侧栏切换器显示“自定义”或“智能配置 · 托管”。
+
+- 实现（第 3 步）：`NodeLibrary.swift`。纯函数部分：`contents`、`takenNames` / `nameProblem`（名称对节点库和所有配置的策略组、配置自带的节点和订阅都唯一）、`addingSubscription`（地址加 User-Agent 相同就用已有的）、`addingNodes`（重名加编号，链路跟着改跳）、`editing`（配置里的组成员、`use=`、subnet 的网络策略、规则、`[Node Scope]`）、`editingLibrary`（定义和链路的跳）、`impact`（受影响的组、会变空的组，以及挡住删除的规则和网络策略）、`chains(through:)`。`Core` 扩展：`addLibrarySubscription`、`addManualNodes`（经 `sluice import-nodes`）、`renameLibraryItem`（全部配置一起改，任何一份保存失败就全部撤回）、`removeLibraryItem`（规则、网络策略或链路还在用时拒绝，请用户先改）、`libraryImpact`；`Core.saveProfileText(_:_:expected:choices:)` 保存一份配置并按映射迁移已选节点（当前配置经内核校验并重载，其他直接写文件）。
+- 删除时，规则、subnet 组的网络策略直接用到它就拒绝，不会替用户删规则或改路由；组里的成员和 `use=` 会被去掉，变空的组在确认时单独列出。
+
+**升级迁移**（一次性，升级后首次启动时自动进行）
+
+- 实现（第 5 步）：`NodeLibraryMigration.swift`。纯函数 `NodeLibraryMigration.migrate(profiles:library:legacyLibrary:reserved:)` 算出新节点库、每份配置的新文本、改名映射（迁移已选节点用）、给用户的说明和要内核解析的范围请求；`Core.migrateToNodeLibraryIfNeeded`（`MainView` 启动时、自动启动之前调用，E2E 不跑）做备份、对跟随型完整导入跑 `detach-profile`、调用纯函数、用 `sluice check --structure` 检查每份配置（含没迁移的那些，不通过的也不迁移并重新计算）、用 `sluice nodes` 把智能配置的过滤结果钉进节点范围、写文件、迁移选择、删除旧的 `subscriptions.library`，结果存为 `NodeLibraryMigrationReport`（偏好设置 `nodeLibrary.migration.v1`）。`restoreNodeLibraryBackup` 30 天内从备份恢复；`convertKeepingLocalRules` 把“需要处理”的配置去掉来源的组和规则后迁移。
+- 名称规则补充：迁移时没动的配置，它自己的订阅、节点和组的名字都保留（`ownNames` 进 `reserved`），节点库不占用，否则它会因为重名载不进来。
+- 内核补充（第 5 步）：节点库里的订阅下载失败，只记为这条订阅的错误（`last_error`），即使是严格检查也不让配置载入失败（`Config::library_subscriptions`）；配置自己写的订阅仍然严格。否则一个坏订阅会让所有配置都保存不了。
+
+1. 触发：任何配置里还有订阅、手动节点、链路、旧式 `policy-path` 组或跟随型完整导入，或存在 `subscriptions.library`。
+2. 备份：全部配置、选择文件、出口地区文件、旧订阅库复制到 `<配置目录>/.backup-<时间>/`。
+3. 跟随型完整导入：用缓存里最后一次下载的来源停止跟随，转成自定义配置，来源留作订阅。转不了的（没下载过、sing-box、解析失败）文件不动，标“需要处理”并写明原因，可选“只保留本地组和规则转为自定义”或删除。
+4. 订阅进节点库，地址加 User-Agent 相同的合并；名称取第一次出现的，冲突加编号，各配置的引用、节点范围和选择跟着改。同一地址在不同配置的过滤不同时，节点库不放过滤，自定义配置里 `use=` 它的组加等价 `node-filter`，智能配置把过滤结果写成单节点范围。
+5. 手动节点进节点库，定义相同的合并，同名不同定义的改为“名称（配置名）”。每跳都是节点的链路进节点库，含策略组的留在原配置作策略组。
+6. 旧式 `组 = select, policy-path=…` 拆成一条订阅（“组名 订阅”，冲突加编号）和 `use=` 它的组，组名和参数不变。
+7. 智能配置：节点库全部内容正好是它原来用的，设为全部节点；否则把原来用的整条订阅写进节点范围。
+8. 校验：每份迁移后的配置经内核检查，并对一组目标域名比较迁移前后的路由判断；不一致或检查失败的，那份从备份恢复并标“需要处理”。
+9. 完成后发一条通知，列出合并、改名和需要处理的配置；节点页菜单 30 天内可“恢复到升级前”。
+
+**删除**：导入完整配置窗口、跟随来源与“完整导入”类型；订阅库第一版的引用写法、存入开关、移入、合并、撤销和窗口；外部来源的托管展开（`import-groups`、`SUBSCRIPTION-RULES` 只留给 Sluice 模板）；完整导入时转换 Surge、sing-box 的组、规则、DNS、重写、MITM 的代码（`singbox_profile.rs` 和 `profile_import.rs` 的对应部分）；`= library` 引用；只比较组和规则的 `import_compat.py`、基线和每周工作流（改为节点级对照）。
+
+**会被用户察觉的行为变化**：完整导入不再跟随来源更新组和规则；所有订阅都在后台更新。写进迁移通知和发布说明。
+
+### 现有实现（改造前，改代码时对照）
 
 - **托管配置**：`[Subscription]` 的 `import-groups=true, import-rules=true`，`[Rule]` 里的 `SUBSCRIPTION-RULES,<名称>[,skip=<id>|<id>]` 标出上游规则位置。每次载入时在 `subscription::expand` 里展开；上游 FINAL 取代本地最后一条 FINAL。
   - 本地覆盖：本地写同名组 `@来源/group/X` 即覆盖上游组（`import_group_defs` 跳过上游的）。规则用稳定 ID 停用（`profile_import::rule_id`，按规则原文计算）。
@@ -23,7 +89,7 @@
   - 地区组带 `sluice-region`：已确认出口的节点按 `<配置>.conf.node-regions.json` 归类（`Config::node_regions`），否则按名称。
 - **兼容策略**：节点和组的参数分四级。展示类忽略；可翻译的转换；只影响性能的降级（记 `*-degraded`）；改变协议或安全语义的跳过该项。见 `yaml_nodes::is_degradable_option`、`subscription::GROUP_COSMETIC/GROUP_DEGRADABLE`。
 - **兼容上报**：`# sluice-import-issues:` 的键由 `subscription::issue_key` 生成，只含族名和字段名。应用上报为 `import-compat`，后台在“报告 → 导入兼容”按键汇总（`/v1/admin/import-compat`）。
-- **订阅库**：`subscriptions.library`（`subscription::LIBRARY_FILE`）在配置目录里，和配置放在一起，系统扩展和 Helper 的内核按配置路径就能读到。配置里 `名称 = library[, 过滤]` 解析成 `SubscriptionDef { shared: true, path: "" }`，载入时 `subscription::resolve_library` 补全地址、User-Agent、更新间隔（`reload::build_inner`、`catalog`、`nodes` 三个入口）；没补全的引用在 `expand` 里直接报错，不会去下载。库里缺少的名称用 `sluice-library-missing:` 占位，只让这条订阅报“订阅库中没有「X」”。应用改库之后对当前配置 `reload()`；其他配置切换过去时重新读取。库订阅改名先在库里加新名称的副本，再逐份改配置（当前配置经内核校验并重载，其他直接写文件，节点选择文件跟着改），全部成功才删旧名称，所以任何时候都没有配置指向库里没有的名称。条目按地址加 User-Agent 识别。下载缓存本来就按地址和 User-Agent 放在用户缓存目录里，各配置共用。
+- **订阅库第一版**：已删除（第 6 步）。只留 `SubscriptionLibrary.swift` 里读旧文件的 `entries(in:)`、`isReference`，给升级迁移用；内核遇到 `名称 = library` 直接报错，提示打开 Sluice 迁移。
 - **模板组的说明**：`GroupDef::note`（只在载入时设置，不解析）。`prune_empty_template_groups` 发现一个原本按地区组选择的模板组（如 AI）的地区组全被去掉时，标记 `regions-unavailable`；经 `/v1/policies` 和 `sluice catalog` 的 `note` 字段到应用，`PolicyGroup.noteText` 在策略页组卡片上显示。
 - **Hysteria v1**：`src/hysteria.rs`，协议版本 3，按上游 v1.3.5 `core/cs` 实现；控制流在连接存续期间保持打开，每个 UDP 会话占一条保持打开的流。xplus 混淆与 Hysteria2 的 Salamander 共用 `salamander::Salamander`（`Scheme::XPlus`）。速率在配置里以 Mbps 保存（`hysteria::parse_rate_mbps` 读 `50`、`100 Mbps`、`1 Gbps` 等）。
 - **订阅里跳过的节点**：解析失败或无法构建的条目记为 `subscription::SkippedNode`（名称、原因、上报键），经 `SubscriptionInfo.skipped` 出现在 `/v1/subscriptions` 和 `sluice catalog`，按订阅过滤后再列出。上报键由 `yaml_nodes::issue_key` 或 `subscription::key_from_error`（文本行、分享链接、sing-box）生成，只含协议名或参数名。应用 `SkippedNodesRow` 显示，`ReportCenter.submitSubscriptionIssues` 自动上报键的计数（`format:subscription`），后台在“导入兼容”里与导入问题一起汇总。
@@ -31,31 +97,134 @@
 
 ## 验证
 
-- 内核：`cargo test --lib -- profile_import singbox subscription:: yaml_nodes rule:: config:: dns::tests mrs:: geosite ruleset::tests::templates reload::tests::a_renamed`，再加 `cargo clippy --all-targets -- -D warnings`。
-- mihomo 对照：`brew install mihomo`，`python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/import-compat-corpus.json <模板目录>`，然后 `python3 -I scripts/ci/import_compat.py <模板目录> <工作目录> --baseline scripts/ci/import-compat-baseline.json`（退出码 1 表示有新差异）。CI 每周一跑一次（`import-compat.yml`）。上次结果：mihomo 能载入的 12 份里 11 份完全一致，proxychain 有 2 处已知差异（已记入基线）。
+- 内核：`cargo test --lib -- profile_import singbox subscription:: yaml_nodes rule:: config:: dns::tests mrs:: geosite ruleset::tests::templ reload::tests::a_renamed hysteria salamander tuic`（目前 207 个），再加 `cargo clippy --all-targets -- -D warnings`。
+- 应用：`swift build`；节点库相关 `swift test --filter 'NodeLibrary|NodeScope|SubscriptionSkipped|PolicyGroupNote|RegionRecheck'`。
+- mihomo 节点对照：`brew install mihomo`，`python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/node-compat-corpus.json <目录>`，然后 `python3 -I scripts/ci/node_compat.py <目录> <工作目录> --baseline scripts/ci/node-compat-baseline.json`（退出码 1 表示有新差异，整批约 3 秒）。除了清单里的文件，总会加上 `scripts/ci/node-compat-fixture.yaml`（各协议和传输的典型写法）。CI 每周一跑一次（`node-compat.yml`）。2026-11-21 结果：自备样本 24 个条目和 mihomo 完全一致；mihomo 官方示例 55 个条目里 mihomo 接受 47 个，Sluice 取 21 个，其余 26 个是不支持的协议或已过时的选项（记入基线）。
 - 真实 GeoSite 路由抽查：`sluice smart-profile` 生成配置后用 `sluice route <配置> <主机>`。
 - **本机环境的坑**：
   - 这台机器可能有其他开着 TUN 的代理，DNS 会返回 198.18.x.x，127.0.0.1 的连接会超时。需要回环的测试（ruleset/reload 下载、api、process、server 的 gateway 测试）在改动前就失败，不代表回退。
-  - Swift 稳定失败的 5 个测试：`GlobalNodeTestTests`、`GroupTestHTTPStreamTests`、`GuardFlowFeedTests`、`SubscriptionRenameTests.testStoppedRename…`、`E2ELaunchTests.testControlPort…`。
+  - Swift 稳定失败的测试（都要连 127.0.0.1）：`GlobalNodeTestTests`、`GroupTestHTTPStreamTests`、`GuardFlowFeedTests`、`E2ELaunchTests.testControlPort…`；不设 `SLUICE_CORE` 时还有 `SubscriptionRenameTests.testStoppedRename…`，设了之后它通过，但 `TakeoverLifecycleTests.testSystemProxyAction…` 会启动真实内核并因控制接口超时失败。
+  - 用真实内核的应用测试（`NodeLibraryCoreTests`、`SubscriptionLibraryCoreTests`）找 `SLUICE_CORE` 或 `target/release/sluice`，都没有时跳过：`SLUICE_CORE=$PWD/target/debug/sluice swift test --filter NodeLibrary`（在 `apps/macos` 里运行，内核先 `cargo build`）。
+  - 测试和 `swift build` 共用 `target` 目录时，不要在另一个 worktree 里用同一个 `CARGO_TARGET_DIR` 编译：会让当前目录的测试二进制变成旧代码编出来的，需要 `touch src/lib.rs` 再编。
   - 截不到开发版窗口：终端没有屏幕录制权限，开发版是未打包的可执行文件，桌面控制只认已安装的 Sluice。要截图，需要给终端开屏幕录制权限，或在用户要求时打包。
   - E2E 启动用 `GITHUB_ACTIONS=true SLUICE_E2E=1 SluiceApp -SluiceE2EAPI … -SluiceE2EConfig … -SluiceE2EPane …`，偏好设置和配置目录都是独立的。
   - zsh 里不要用 `path` 作变量名，它会覆盖 PATH。
+  - 系统自带的 Python 3.9 读不了含很长中文行的脚本源码（报 `Non-UTF-8 code`），改文档时把中文正文放在单独的数据文件里读入，或用 `python3 -X utf8` 跑只含短行的脚本。
 
 ## 规划（按优先级）
 
-先做完智能配置，完整导入慢慢来。
+**A. 节点库与配置改造**（分支 `node-library`，每步一次提交，全部完成再合并）
 
-1. **智能配置：在真实环境验证**：用真实订阅创建智能配置，确认分组、规则和“确认出口地区”；看订阅卡片上被跳过的节点。给终端开屏幕录制权限后截图确认侧栏切换器、规则页、节点页“订阅”视图（含新的“无法使用的节点”一行）和新建配置窗口。
-2. **智能配置：补节点协议**：按后台“导入兼容”里 `format:subscription` 报告中设备最多的 `node-type:*` / `node-option:*` 依次支持。Hysteria v1 已支持（待 CI interop 与官方服务端跑一次确认）；还会被跳过的：smux（sing-mux，挂在 ss/vmess/trojan 等上的多路复用）、mieru、juicity。Hysteria v1 的 Brutal 拥塞控制（本机发送）也没做，目前用 quinn 默认算法。
-3. **手动跑一次 CI 的 interop**：确认新加的 `Hysteria1`、`Hy1-Obfs` 与官方 v1.3.5 服务端互通（本机不允许运行下载的服务端二进制）。
-4. **发布 1.0.11**：按 `release.md` 第 0 节执行，`site-release.sh` 会一并发布签名模板。发布后用“全部更新”确认网站上的签名模板能下载并被采用。
-5. **完整导入（慢慢来）**：按上报补组和规则层面的缺口（带 `override` 的 provider、sniffer `override-destination`、Stash 扩展、第三方 `smart` 组）；`include-all` 中配置内节点的顺序与 mihomo 不同。每周的 `import-compat` 任务报出的新差异也在这里处理，可以往 `import-compat-corpus.json` 加更多热门模板（加完重写基线）。
-6. **其他格式只导入节点**：Quantumult X、Loon、Xray JSON、SIP008 等，按需求逐个做语法前端，转成 Clash 结构后复用现有管线。
-7. 尚未定的问题：服务器下发的模板是否需要灰度；“确认出口地区”是否要提供定期自动复查（默认关闭）。
+| 步骤 | 内容 | 完成标准 |
+| --- | --- | --- |
+| 0 ✅ | 收拾工作区：提交模板灰度和出口地区每周复查；丢掉“全部合并”的撤销和写了一半的 `* = library` | 工作区干净 |
+| 1 ✅ | 内核：节点库载入、名称检查、`use=*`、链路、`[Node Scope]`、模板把手动节点和链路也算进去 | 单元测试覆盖各种组合 |
+| 2 ✅ | 内核：导入只取节点、provider 归到订阅名下、`dialer-proxy`、`import-nodes` | 各格式解析测试通过 |
+| 3 ✅ | 应用数据层：节点库读写、增删改及影响分析、全局状态 | 单元测试 |
+| 4 ✅ | 应用界面（分项见表下） | 编译通过，逐页检查 |
+| 5 ✅ | 迁移：备份、各类配置转换、校验、恢复 | 各种形态的样本配置迁移前后路由一致 |
+| 6 ✅ | 删除过时代码、测试和工作流；外部托管配置载入时报错；两处判断（`provider_nodes` 跳过已经是订阅的 provider、`apply_dialers` 跳过已有同名链路的节点）改为长期保留的兼容规则，手写配置也会遇到；节点级 mihomo 对照 | 全部测试通过 |
+| 7 ✅ | 文档：用户指南第 2、3、4、8 节，README，test-matrix，AGENTS | 文档与行为一致 |
+| 8 ✅ | 验证：完整测试、真实配置迁移；截图因正在运行的正式版无法在本机做（见开发记录） | 写进开发记录 |
+
+第 4 步分项（按顺序做，每项完成可单独提交）：
+- 4.1、4.2 的实现：节点页从节点库读手动节点和链路（`NodeRecord.inLibrary` / `libraryItem`），配置自带的另成“仅这份配置”一组；订阅页列节点库的订阅（`SubscriptionSource.inLibrary`），配置自带的标“仅这份配置”，模板不列出。共用表单在 `NodeLibraryViews.swift`：`LibraryRemovalSheet`（逐份配置列出受影响的组、会变空的组、挡住删除的规则和网络策略、经过它的链路，有挡住的就不能删）、`LibraryRenameItemSheet`。添加节点走 `Core.addManualNodes`，可读文件，显示添加和跳过的条目；添加订阅先 `Core.previewSubscription`（临时配置跑 `catalog`，看节点数、跳过原因、流量和到期）再 `addLibrarySubscription`；库订阅的编辑走 `editLibrarySubscription`（地址、排除节点、User-Agent、更新间隔）。链路编辑器有节点库模式（`ChainEditorRequest.library`），候选是节点库的节点和链路加订阅节点，保存走 `saveLibraryChain`，可删除。所有节点库写入经 `Core.writeLibrary`：先在配置目录旁的临时文件夹里用 `sluice check --structure`（新增，只检查节点库格式、名称和链路，不下载）和当前配置一起检查，通过才写入。订阅库第一版的入口（“订阅库”按钮、“移到订阅库”）已从界面去掉，代码在第 6 步删。
+1. ✅ **节点页改为全局**：`Subscriptions.swift` / `NodeBrowser.swift` 从 `NodeLibrary.contents` 和内核的 `/v1/subscriptions` 取数据，按订阅分组，加“手动添加”“链路”两组；编辑、改名、删除走 `Core.renameLibraryItem` / `removeLibraryItem`，删除确认框显示 `libraryImpact`（受影响的组、会变空的组、挡住删除的规则和网络策略、经过它的链路）。延迟按节点全局显示。
+2. ✅ **添加流程**：页头“添加”菜单（订阅地址 / 粘贴节点 / 从文件导入 / 新建链路）。订阅地址先预览再保存（用临时配置跑 `sluice catalog` 得到节点数、跳过原因、流量），保存走 `addLibrarySubscription`；粘贴和文件走 `addManualNodes`，显示添加了哪些、跳过了哪些。链路编辑器改为写节点库。
+3. ✅ **新建配置窗口**：自定义（默认）可选“空白”（`默认出口 = select, use=*` 加 `FINAL,默认出口`）或“以 Sluice 规则为起点”（模板的组和规则复制成本地内容，不托管）；智能配置标“新手”，节点库为空时同一窗口填订阅地址。配置里不再写订阅。去掉“导入完整配置”入口（`IndependentProfileImportSheet` 在第 6 步删除）。
+4. ✅ **智能配置的节点范围**：策略页配置菜单“节点范围…”，用 `NodeChecklist` 按订阅分组勾选，整组或单个节点，写 `[Node Scope]`（整组写 `subscription =`，单个订阅节点写服务器身份，手动节点和链路写名称）；内核报的 `node_scope_missing` 经 `catalog` 的输出传到应用（`Core.scopeMissing`），节点页提示并可直接调整。“取消托管”沿用停止跟随模板，确认框写明不再随模板更新。
+5. ✅ **首页、命令面板、配置文件页**：首页订阅卡片显示全部订阅，过期、将用完、快到期的排前，四条以后收起；命令面板去掉“导入完整配置”，加“添加订阅”“添加节点”；“配置文件”页列表加“节点库”，编辑文本前后经内核校验。侧栏切换器显示“自定义”或“智能配置 · 托管”。
+6. ✅ **英文文案**：新增文案同步写入 `Localization/en.lproj/Localizable.strings`。
+
+**B. 节点协议**：按后台“导入兼容”里 `format:subscription` 报告的设备数排序。已知：smux（sing-mux）、juicity、mieru、Hysteria v1 的 Brutal 拥塞控制。
+
+**C. 自定义配置的专业能力**：
+1. **Module**：可复用的规则、重写、MITM、Host 片段，按配置启用（用户指南第 10 节有实现设计）。
+2. **脚本**：同上。
+3. **局域网网关**（`allow-lan` 与网关模式）。
+4. **规则集管理**：在一个地方查看各配置用到的远程规则集、更新状态和命中情况。
+5. **策略编辑器**：组和规则的批量编辑、拖动排序、引用关系图、按请求反查规则。
+
+**D. 真实环境与发布**：重新启用 GitHub 上的 `CI` 工作流（目前被手动停用），跑完整测试和 interop（含 Hysteria v1 与官方服务端）；真实订阅验证与截图；按 `release.md` 发布 1.0.11（打包需用户明确要求）。
+
+**E. 已知的小问题**（不阻塞，排在相关步骤里顺手做）：
+- provider 无法使用时，跳过清单里只有原因键，没有 provider 名称（`subscription::provider_nodes`）。
+- Hysteria v1 只和按上游源码写的内存服务端测过，和官方 v1.3.5 服务端的互通要等 `CI` 工作流重新启用后跑 interop。
+- 模板灰度（`# sluice-template-rollout:`）和出口地区每周复查（默认关闭）已经实现，还没在真实环境里用过。
 
 ## 开发记录
 
 新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
+### 2026-11-21 节点库改造第 8 步：验证
+
+- **真实配置迁移**：新增只在设置 `SLUICE_MIGRATION_SAMPLE=<profiles 目录>` 时运行的 `NodeLibraryMigrationCoreTests.testARealProfilesFolderMovesWithTheSameRouting`：把目录复制到临时位置（原目录不写），迁移前后对每份配置的 9 个常见目标跑 `sluice route` 比较。用本机 3 份真实配置运行：移入 2 个订阅，没有需要处理的配置，27 个路由判断全部一致（含经真实订阅节点的出口）。
+- **测试**：应用相关 43 个测试通过；内核按模块跑 profile_import、yaml_nodes、config、singbox、subscription、transport、vless、vmess、hysteria、tuic，只有已知的回环测试失败（本机 127.0.0.1 不通，和改动前相同）；clippy 通过；节点对照无新差异。
+- **没做到的**：界面截图。本机正在运行正式版 Sluice（经 Helper 的增强模式），开发版没有单独的数据目录，启动它会对正式版正在用的配置做迁移，所以没有启动；需要在没有其他 Sluice 运行的机器上，或给应用加数据目录参数后再做。GitHub `CI` 仍被停用，interop 没跑。
+### 2026-11-21 节点库改造第 6 步：删除过时代码、节点级对照
+
+- **做了什么**：内核删除订阅库第一版（`resolve_library`、`LIBRARY_FILE`）和 `import-profile` 命令；外部来源的 `import-groups` 在载入时报错，提示打开 Sluice 转换（`Config::allow_followed_sources` 只给迁移用的 `detach-profile` 和测试打开）；完整导入的转换代码改为只在测试里编译，留作对照。应用删除导入完整配置窗口、订阅库第一版的界面和函数、导入上报，`SubscriptionLibrary.swift` 只剩迁移用的读取。两处判断留作长期兼容规则。
+- **节点对照**：`scripts/ci/node_compat.py` 取代 `import_compat.py`：同一文件交给 `sluice import-nodes` 和 mihomo（每个条目单独 `mihomo -t`，再整体载入读 `/proxies`），逐节点比较取舍、协议和 `dialer-proxy` 链路。基线 `node-compat-baseline.json`，每周工作流 `node-compat.yml`。
+- **对照发现并修好的**：VMess/VLESS 的 `uuid` 写成普通文字时按 Xray/mihomo 的规则映射成 UUID（`vless::parse_user_id`，最长 30 字节）；VMess `network: http`（TCP 上的 HTTP 头伪装）新增为传输层 `Layer::HttpHeader`，YAML `http-opts`、vmess 链接 `type: http`、vless/trojan 链接 `headerType=http` 都能读，节点行写作 `http-header=true, ws-path=…, ws-headers=…`；之前 vmess 链接里的 `type: http` 被静默忽略，现在按伪装处理。`subscription_live.py` 改用订阅配置。
+- **验证**：`vless::tests`（Xray 文档里 `example` 的映射值）、`transport::tests::http_header_camouflage_sends_one_request_head_and_drops_one_response_head`、`yaml_nodes::tests::vmess_http_camouflage_keeps_its_path_host_and_headers_through_the_node_line`、`subscription::tests::to_line_roundtrips`（链接）；clippy 通过；节点对照无新差异。应用 `swift build` 通过。
+- **留下的问题**：HTTP 头伪装没有和真实 Xray 服务端互通；mihomo 示例里还跳过的有 SSR `auth_sha1_v4`、snell 和 ss 配 shadow-tls 时的指纹、VMess `h2-opts`/`mkcp`、mieru（规划 B）以及 Sluice 不做的协议（tailscale、openvpn 等）。
+### 2026-11-21 节点库改造第 5 步：升级迁移
+
+- **做了什么**：升级后首次启动时，把每份配置自己的订阅、手动节点、只由节点组成的链路、旧式 `policy-path` 组和订阅库第一版的引用移进节点库；跟随型完整导入从最后一次下载停止跟随，转不了的不动并标“需要处理”（可“只保留本地组和规则”）；每份配置迁移后都经内核检查，不通过的保持原样；全部文件先备份，节点页 30 天内可恢复；完成后发一条通知，配置列表标出需要处理和需要检查的配置。
+- **修的问题**：迁移时没动的配置会因为和节点库重名而载不进来（现在保留它们的名字）；节点库里一个下载不了的订阅会让所有配置的严格检查失败（现在只算这条订阅的错误）。
+- **验证**：`NodeLibraryMigrationTests`（6 个纯函数测试：同地址合并、重名、过滤、智能配置范围、旧式组、订阅库第一版引用、过滤混用的提示）；`NodeLibraryMigrationCoreTests`（2 个，用真实内核：迁移前后 `sluice route` 结果一致、已选节点跟着改名、只迁移一次、恢复后文件和选择回到原样；完整导入一份转成自定义、来源读不到的一份原样保留并标出，之后可手动转换）；内核新增 `a_broken_library_subscription_is_its_own_error_not_every_profiles`；相关内核测试 209 个和 clippy 通过。
+- **留下的问题**：启动时的检查只做结构检查（不下载），迁移前后的路由对照只在测试里做；界面没有截图确认。
+### 2026-11-21 节点库改造第 4 步（4.6）：英文文案
+
+- 第 4 步新增的界面文案补了 90 条英文（`Localization/en.lproj/Localizable.strings`，`plutil -lint` 通过）。查找方法：`git diff main...HEAD -- apps/macos/Sources` 里新增行的中文字面量，去掉已有的键；编译器的 `-emit-localized-strings` 对这些写法抽不出键，不能依赖。
+- 第 4 步完成。
+### 2026-11-21 节点库改造第 4 步（4.5）：首页、命令面板、入口
+
+- **做了什么**：首页订阅流量卡片按紧急程度排序（过期或用完 → 一周内到期或用了九成 → 其余按今日流量），不列模板（`SubscriptionStatus.urgency`、`SubscriptionTrafficLedger.sources(for:)`），全部订阅本来就由内核载入。命令面板去掉“导入完整配置”和“订阅库”，加“添加订阅”“添加节点”（`PaletteCommand.Action.addNodes`，经 `Core.requestedNodesIntent` 打开节点页的表单，页面已打开时也生效）。侧栏切换器和“配置文件”页去掉“导入完整配置…”，智能配置显示“智能配置 · 托管”。“配置文件”页加“编辑节点库…”（`NodeLibraryTextSheet`，保存经 `Core.saveLibraryText` → 内核结构检查）。
+- **验证**：相关 Swift 测试 51 个通过（含新的 `SubscriptionTrafficOrderTests`）。界面没有截图确认。
+### 2026-11-21 节点库改造第 4 步（4.4）：智能配置的节点范围
+
+- **做了什么**：配置列表里智能配置的菜单多了“节点范围…”（`NodeScopeSheet`）：默认“使用全部节点”，关掉后用 `NodeChecklist` 按订阅分组勾选，整组勾选写 `subscription =`，单个订阅节点写服务器身份，手动节点和链路写名称（`NodeScope.from` / `picked` / `read` / `write`，`Core.setNodeScope`）。`sluice catalog` 输出 `node_scope_missing`，节点页在范围里有节点消失时提示。“停止跟随模板…”改名“取消托管…”，确认框说明会变成自定义配置。
+- **验证**：`NodeScopeTests`（2 个）通过；`swift build` 通过。界面没有截图确认。
+- **留下的问题**：只勾了部分节点的订阅出现新节点时，暂时没有单独提示（分不清是新节点还是刻意没勾的）。
+### 2026-11-21 节点库改造第 4 步（4.3）：新建配置
+
+- **做了什么**：新建配置窗口改为“自定义配置”（默认）和“智能配置（新手）”。自定义可选起点：空白（`默认出口 = select, use=*` 加 `FINAL,默认出口`），或复制 Sluice 规则（中国大陆 / 其他地区，生成智能配置后立刻取消托管，组和规则变成本地内容）。智能配置不再往配置里写订阅：窗口里填的地址先存进节点库，节点库为空时必须填。`sluice smart-profile` 不再需要订阅参数，默认出口用 `use=*`。窗口里去掉了“使用其他配置中的订阅”和“导入完整配置”链接。
+- **修了一个已有问题**：智能配置“取消托管”（停止跟随模板）以前会留下 `template=true` 而去掉 `import-groups`，生成的配置载入失败；而且复制出来的组只按配置自己的订阅取节点。现在模板那一行整行去掉，组按全部节点（`use=*`）取，和载入时一致（`profile_import::detach`、`detach_text` 的 `template` 参数）。
+- **验证**：新增内核测试 `cancelling_management_of_a_smart_profile_leaves_its_rules_on_every_node`、应用测试 `testNewProfilesTakeNodesFromTheLibraryAndNeverHoldSubscriptions`（三种新建方式，用真实内核）。
+
+### 2026-11-21 节点库改造第 4 步（4.1、4.2）：节点页和添加流程
+
+- **做了什么**：节点页和订阅页改用节点库；删除和改名用共用表单（逐份配置列影响）；添加节点支持多条和文件，显示跳过原因；添加订阅先预览再保存；链路改存节点库；节点库写入前用新增的 `sluice check --structure` 检查。
+- **验证**：`swift build` 通过；`NodeLibraryCoreTests` 新增 `testChainsAreNodesOnlyAndABrokenLibraryNeverReachesTheFile`（链路只能由节点组成，坏的节点库写不进去）；相关 Swift 测试 39 个通过；clippy 通过。界面没有截图确认。
+- **留下的问题**：新文案的英文在 4.6 一起补。
+
+### 2026-11-20 节点库改造第 3 步：应用数据层
+
+- **做了什么**：`NodeLibrary.swift` 的纯函数（名称、添加、改名、删除及影响分析）和 `Core` 上的操作（添加订阅、添加粘贴的节点、跨配置改名和删除、影响分析）；`saveProfileText` 增加按任意映射迁移已选节点的版本，`profiles()`、`runDownloadTool` 改为内部可见。
+- **验证**：`NodeLibraryTests`（4 个）和用真实内核跑的 `NodeLibraryCoreTests`（3 个：改名同步两份配置和已选节点、规则挡住删除、粘贴节点重名加编号）通过；需要 `SLUICE_CORE` 或 `target/release/sluice`，没有时跳过。
+- **下一步**：第 4 步，界面。
+
+### 2026-11-20 节点库改造第 2 步：导入只取节点
+
+- **做了什么**：完整配置订阅的 `proxy-providers` 节点算在这一条订阅名下（不再拆成多条订阅），provider 用不了时记进跳过清单；普通订阅里的 `dialer-proxy` 变成订阅内的链路，前置是来源里的策略组或成环时跳过并说明；新增 `sluice import-nodes`，把粘贴内容转成节点库的节点行和链路。
+- **修了一个正确性问题**：以前普通订阅（智能配置用的就是它）里带 `dialer-proxy` 的节点，前置代理被悄悄丢掉，节点直连。
+- **顺序调整**：“外部托管配置载入报错”挪到第 6 步。
+- **验证**：新增 `a_subscription_keeps_its_dialer_chains_and_never_drops_one_silently`、`a_full_configs_providers_are_nodes_of_that_one_subscription`、`pasted_nodes_become_library_lines_with_their_chains`；相关内核测试 207 个和 clippy 通过。
+- **留下的问题**：两处过渡判断（见规划 A 第 6 步）要在删掉复制型完整导入后去掉；provider 无法使用时跳过清单里只有原因键，没有 provider 名称。
+
+### 2026-11-20 节点库改造第 1 步：内核节点库
+
+- **做了什么**：内核读 `nodes.library`（订阅、手动节点、链路），合并进每份配置并检查和配置里的名称冲突；`use=*` 和模板的“全部”统一成范围内的全部节点（订阅节点、手动节点、节点库链路）；`[Node Scope]` 按整条订阅、服务器身份、名称收窄；链路按最后一跳归地区和过滤；节点范围里消失的节点计入 `node_scope_missing`。
+- **顺带修正**：两跳、最后一跳是订阅节点的手写 `relay` 组以前会被当成 `dialer-proxy` 链路，顶替那个订阅节点出现在 `use=` 它的组里；现在只有链路名等于节点名（导入生成的）才会这样。
+- **验证**：新增 `the_node_library_is_every_profiles_nodes_and_all_nodes_means_all_of_them`、`library_names_never_shadow_a_profiles_own`、`a_node_scope_narrows_all_nodes_by_subscription_server_and_name`、`smart_templates_take_manual_nodes_and_chains_into_their_region_groups`；相关内核测试 204 个和 clippy 通过。
+- **下一步**：第 2 步，导入只取节点。
+
+### 2026-11-20 产品定位与节点库设计
+
+- **定位**：专业网络代理软件，自定义配置是主线，智能配置是新手兼容选项。
+- **需求**：导入只取节点；只有智能配置（托管、可取消托管）和自定义配置；节点（订阅、手动节点、链路）全局共享，按订阅展示；首页显示全部订阅；已有完整导入配置转成自定义配置，转不了的提示。
+- **设计**：写在“关键设计 → 节点库与配置”，实施步骤在“规划 A”。这一版取代了订阅库第一版（`= library` 引用、存入、合并等），那些代码在改造中删除。
+- **同时完成但未提交的**：模板灰度（`ruleset::rollout_admits`，签名模板里的 `# sluice-template-rollout: <百分比>`，按安装 ID 和模板内容稳定分桶，没轮到的继续用已有模板；`publish-templates.sh` 的 `TEMPLATE_ROLLOUT`）；出口地区每周复查（`Core.autoRecheckRegions`，默认关闭，节点页“确认出口地区”菜单里开关，`Core.regionRecheckDue` 有单元测试）。这两项在第 0 步提交。
 
 ### 2026-11-20 订阅库补全
 

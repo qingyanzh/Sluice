@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum ProfileSheetRequest { case create, importFull }
+enum ProfileSheetRequest { case create }
 
 /// The top of the sidebar: which profile every page shows, where its groups and rules
 /// come from, and the ways to switch, create and import profiles.
@@ -9,7 +9,6 @@ struct ProfileSwitcher: View {
     @ObservedObject var draft: ConfigDraft
     @Binding var pane: Pane?
     @State private var creating = false
-    @State private var importing = false
     @State private var pendingSwitch: String?
 
     private var active: String { core.activeProfileName ?? core.profileNames.first ?? "" }
@@ -27,7 +26,6 @@ struct ProfileSwitcher: View {
             }
             Divider()
             Button("新建配置…") { creating = true }
-            Button("导入完整配置…") { importing = true }
             Button("管理配置…") { withAnimation(DS.spring) { pane = .profile } }
         } label: {
             HStack(spacing: 10) {
@@ -45,14 +43,13 @@ struct ProfileSwitcher: View {
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .accessibilityLabel("当前配置：\(active)，\(subtitle)")
-        .appHelp("当前配置决定各页面显示的订阅、策略组和规则，点击切换、新建或导入配置")
+        .appHelp("当前配置决定策略组和规则，节点所有配置共用；点击切换、新建或管理配置")
         .onChange(of: core.requestedProfileSheet) { _, request in
             guard let request else { return }
             core.requestedProfileSheet = nil
-            if request == .create { creating = true } else { importing = true }
+            if request == .create { creating = true }
         }
-        .sheet(isPresented: $creating) { NewProfileSheet(importFull: { importing = true }) }
-        .sheet(isPresented: $importing) { IndependentProfileImportSheet() }
+        .sheet(isPresented: $creating) { NewProfileSheet() }
         .confirmationDialog("切换配置会放弃「配置文件」中未保存的修改", isPresented: Binding(
             get: { pendingSwitch != nil }, set: { if !$0 { pendingSwitch = nil } })) {
             if let name = pendingSwitch {
@@ -66,7 +63,7 @@ struct ProfileSwitcher: View {
     private var subtitle: String {
         switch kind {
         case .custom: L("自定义配置")
-        case .smart: L("智能配置 · 跟随模板")
+        case .smart: L("智能配置 · 托管")
         case .managed: L("完整导入 · 跟随来源")
         }
     }

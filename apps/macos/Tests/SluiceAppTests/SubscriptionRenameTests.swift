@@ -49,13 +49,6 @@ final class SubscriptionRenameTests: XCTestCase {
         XCTAssertEqual(SubscriptionNotice(source: "Air", change: plain).summary, "移除 1 个节点")
     }
 
-    func testImportIssuesSeparateLostItemsFromUnusedOptions() {
-        let issues = ImportIssues(profile: "# sluice-import-issues: {\"count:rules\":5,\"format:clash\":1,\"group-option:use\":1,\"group:missing-member\":2,\"node-degraded:tfo\":3,\"node-type:mieru\":1,\"rule-type:SUB-RULE\":2}\n")
-        XCTAssertEqual(issues.lost, "节点 1、组成员 2、策略组 1、规则 2")
-        XCTAssertEqual(issues.degraded, 3)
-        XCTAssertEqual(issues.rules, 5)
-    }
-
     func testLegacySourceRenamingIncludesTheGroupIdentity() throws {
         let text = "[Proxy Group]\nOld = select, policy-path=nodes.txt, future=yes\nMain = select, Old, @Old/HK, use=Old\n[Rule]\nFINAL,Old\n"
         let changed = try SubscriptionChanges.rename("Old", to: "New", in: text)
