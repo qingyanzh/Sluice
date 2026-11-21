@@ -605,24 +605,40 @@ impl Store {
         )? == 1)
     }
 
-    /// Records the license a paid order replaced.
-    pub fn set_order_previous(&self, id: &str, previous: &License) -> Result<()> {
-        self.db().execute("UPDATE orders SET prev_kind = ?2, prev_seats = ?3, prev_expires = ?4, prev_lifetime = ?5 WHERE id = ?1",
-            params![id, previous.kind, previous.seats, previous.expires, previous.lifetime_seats])?;
-        Ok(())
+    /// Commit the status, replaced-license snapshot and entitlement together.
+    /// `payment = None` refunds a paid order; otherwise it confirms a pending one.
+    pub fn settle_order(&self, id: &str, payment: Option<&str>, note: &str, now: i64, trial_seconds: i64) -> Result<Option<License>> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let order = tx.query_row("SELECT account_id, plan, mode, seats, status FROM orders WHERE id = ?1", [id], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?))
+        }).optional()?;
+        let Some((account_id, plan, mode, seats, status)) = order else { return Ok(None) };
+        if status != if payment.is_some() { "pending" } else { "paid" } { return Ok(None); }
+        let current = tx.query_row("SELECT kind, seats, expires, lifetime_seats FROM licenses WHERE account_id = ?1", [account_id], |r| {
+            Ok(License { kind: r.get(0)?, seats: r.get(1)?, expires: r.get(2)?, lifetime_seats: r.get(3)? })
+        }).optional()?.unwrap_or_else(|| License::term("trial", 1, now.saturating_add(trial_seconds)));
+        let mut license = current.clone();
+        if let Some(method) = payment {
+            crate::billing::apply_to(&mut license, &plan, &mode, seats, now);
+            tx.execute("UPDATE orders SET status = 'paid', paid_at = ?2, method = ?3, note = ?4,
+                prev_kind = ?5, prev_seats = ?6, prev_expires = ?7, prev_lifetime = ?8 WHERE id = ?1",
+                params![id, now, method, note, current.kind, current.seats, current.expires, current.lifetime_seats])?;
+        } else {
+            license = tx.query_row("SELECT prev_kind, prev_seats, prev_expires, prev_lifetime FROM orders WHERE id = ?1", [id], row_previous_license)?
+                .unwrap_or_else(|| License { expires: current.expires.saturating_sub(crate::billing::YEAR), ..current });
+            tx.execute("UPDATE orders SET status = 'refunded', note = ?2 WHERE id = ?1", params![id, note])?;
+        }
+        tx.execute("INSERT INTO licenses (account_id, kind, seats, expires, updated, lifetime_seats) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT(account_id) DO UPDATE SET kind = excluded.kind, seats = excluded.seats, expires = excluded.expires, updated = excluded.updated, lifetime_seats = excluded.lifetime_seats",
+            params![account_id, license.kind, license.seats, license.expires, now, license.lifetime_seats])?;
+        tx.commit()?;
+        Ok(Some(license))
     }
 
     /// The license a paid order replaced, when it was recorded.
     pub fn order_previous(&self, id: &str) -> Result<Option<License>> {
-        Ok(self.db().query_row("SELECT prev_kind, prev_seats, prev_expires, prev_lifetime FROM orders WHERE id = ?1", [id], |r| {
-            Ok(match (r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<i64>>(2)?) {
-                // Orders paid before lifetime seats existed recorded a whole-license snapshot.
-                (Some(kind), Some(seats), Some(expires)) if expires >= crate::billing::LIFETIME_EXPIRES && r.get::<_, Option<i64>>(3)?.is_none() =>
-                    Some(License { kind, seats: 0, expires: 0, lifetime_seats: seats }),
-                (Some(kind), Some(seats), Some(expires)) => Some(License { kind, seats, expires, lifetime_seats: r.get::<_, Option<i64>>(3)?.unwrap_or(0) }),
-                _ => None,
-            })
-        })?)
+        Ok(self.db().query_row("SELECT prev_kind, prev_seats, prev_expires, prev_lifetime FROM orders WHERE id = ?1", [id], row_previous_license)?)
     }
 
     /// Orders matching `query` (order number or part of the email), newest first.
@@ -760,10 +776,67 @@ impl Store {
     }
 }
 
+
+fn row_previous_license(r: &rusqlite::Row<'_>) -> rusqlite::Result<Option<License>> {
+    Ok(match (r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<i64>>(2)?) {
+        // Older lifetime orders recorded the whole license before separate seats existed.
+        (Some(kind), Some(seats), Some(expires)) if expires >= crate::billing::LIFETIME_EXPIRES && r.get::<_, Option<i64>>(3)?.is_none() =>
+            Some(License { kind, seats: 0, expires: 0, lifetime_seats: seats }),
+        (Some(kind), Some(seats), Some(expires)) => Some(License { kind, seats, expires, lifetime_seats: r.get::<_, Option<i64>>(3)?.unwrap_or(0) }),
+        _ => None,
+    })
+}
+
 fn row_order(r: &rusqlite::Row<'_>) -> rusqlite::Result<Order> {
     Ok(Order { id: r.get(0)?, email: r.get(1)?, seats: r.get(2)?, amount: r.get(3)?, currency: r.get(4)?, status: r.get(5)?, created: r.get(6)?, paid_at: r.get(7)?, method: r.get(8)?, note: r.get(9)?, plan: r.get(11)?, mode: r.get(12)? })
 }
 
 fn row_account(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
     Ok(Account { id: r.get(0)?, email: r.get(1)?, created: r.get(2)?, plan: r.get(3)?, key_hash: r.get(4)?, key_tail: r.get(5)?, key_issued: r.get(6)?, disabled: r.get::<_, i64>(7)? != 0 })
+}
+
+#[cfg(test)]
+mod settlement_tests {
+    use super::*;
+
+    #[test]
+    fn payment_and_refund_failures_roll_back_status_snapshot_and_license() {
+        let store = Store::open(":memory:").unwrap();
+        let account = store.create_account("settle@example.com", "hash", "tail", 100).unwrap();
+        let trial = store.ensure_license(account.id, 100, 3600).unwrap();
+        store.create_order("order", account.id, "year", "add", 2, 6000, "CNY", 100).unwrap();
+        let fail = || store.db().execute_batch("CREATE TRIGGER reject_license BEFORE UPDATE ON licenses BEGIN SELECT RAISE(ABORT, 'injected failure'); END;").unwrap();
+        let allow = || store.db().execute_batch("DROP TRIGGER reject_license;").unwrap();
+        fail();
+        assert!(store.settle_order("order", Some("bank"), "paid", 200, 3600).is_err());
+        assert_eq!(store.order("order").unwrap().unwrap().0.status, "pending");
+        assert!(store.order_previous("order").unwrap().is_none());
+        assert_eq!(store.license(account.id).unwrap().unwrap().expires, trial.expires);
+        allow();
+        let paid = store.settle_order("order", Some("bank"), "paid", 200, 3600).unwrap().unwrap();
+        assert_eq!(paid.seats, 2);
+        assert!(store.settle_order("order", Some("bank"), "again", 201, 3600).unwrap().is_none());
+        fail();
+        assert!(store.settle_order("order", None, "refund", 300, 3600).is_err());
+        assert_eq!(store.order("order").unwrap().unwrap().0.status, "paid");
+        assert_eq!(store.license(account.id).unwrap().unwrap().expires, paid.expires);
+        allow();
+        let restored = store.settle_order("order", None, "refund", 300, 3600).unwrap().unwrap();
+        assert_eq!((restored.kind, restored.seats, restored.expires), (trial.kind, trial.seats, trial.expires));
+        assert_eq!(store.order("order").unwrap().unwrap().0.status, "refunded");
+    }
+
+    #[test]
+    fn concurrent_payments_stack_without_lost_updates() {
+        let store = Store::open(":memory:").unwrap();
+        let account = store.create_account("parallel@example.com", "hash", "tail", 100).unwrap();
+        for id in ["first", "second"] { store.create_order(id, account.id, "lifetime", "add", 1, 10800, "CNY", 100).unwrap(); }
+        std::thread::scope(|scope| {
+            for id in ["first", "second"] {
+                let store = &store;
+                scope.spawn(move || assert!(store.settle_order(id, Some("bank"), "", 200, 3600).unwrap().is_some()));
+            }
+        });
+        assert_eq!(store.license(account.id).unwrap().unwrap().lifetime_seats, 2);
+    }
 }

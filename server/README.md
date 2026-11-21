@@ -62,7 +62,11 @@ account service's log. The website notices the gateway and stops using demo mode
 - Run both as services (systemd or launchd) with restart on failure; keep the database on
   a backed-up volume.
 - Rate limits live in memory, so run one account service instance. Several instances need
-  a shared limiter and a shared database.
+  a shared limiter and a shared database. Identity buckets are bounded; when full, new
+  identities are rejected until old buckets expire without resetting existing daily quotas.
+- Payment and refund status, the previous-license snapshot and license changes commit in
+  one SQLite transaction; a storage failure rolls all of them back. Admin date filters
+  accept real calendar dates in years 1–9999.
 
 ## Tests
 

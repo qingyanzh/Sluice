@@ -207,8 +207,8 @@ async fn record_payment(State(s): State<AppState>, headers: HeaderMap, Path(emai
     let method: String = req.method.chars().take(40).collect();
     let note: String = req.note.chars().take(200).collect();
     s.store.create_order(&id, a.id, &req.plan, &req.mode, req.seats, amount, billing::CURRENCY, now).map_err(|e| ApiError::internal(lang, e))?;
-    s.store.update_order(&id, "pending", "paid", Some(now), &method, &note).map_err(|e| ApiError::internal(lang, e))?;
-    let license = billing::apply_payment(&s, &id, a.id, &req.plan, &req.mode, req.seats, now).map_err(|e| ApiError::internal(lang, e))?;
+    let license = s.store.settle_order(&id, Some(&method), &note, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?
+        .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "order_state", lang))?;
     log(&s, &me, "order.record", &a.email, &format!("{id} {amount} {method}"), lang)?;
     if let Err(e) = s.mailer.send(&a.email, billing::paid_notice(&license), lang).await {
         tracing::warn!("license notice failed: {e:#}");
@@ -274,10 +274,8 @@ async fn mark_paid(State(s): State<AppState>, headers: HeaderMap, Path(id): Path
     let now = crate::now();
     let method: String = req.method.chars().take(40).collect();
     let note: String = req.note.chars().take(200).collect();
-    if !s.store.update_order(&id, "pending", "paid", Some(now), &method, &note).map_err(|e| ApiError::internal(lang, e))? {
-        return Err(ApiError::new(StatusCode::CONFLICT, "order_state", lang));
-    }
-    let license = billing::apply_payment(&s, &id, account_id, &order.plan, &order.mode, order.seats, now).map_err(|e| ApiError::internal(lang, e))?;
+    let license = s.store.settle_order(&id, Some(&method), &note, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?
+        .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "order_state", lang))?;
     log(&s, &me, "order.paid", &order.email, &format!("{id} {} {}", order.amount, method), lang)?;
     if let Err(e) = s.mailer.send(&order.email, billing::paid_notice(&license), lang).await {
         tracing::warn!("license notice failed: {e:#}");
@@ -296,10 +294,9 @@ async fn refund(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<St
     }
     let now = crate::now();
     let note: String = req.note.chars().take(200).collect();
-    if !s.store.update_order(&id, "paid", "refunded", None, &order.method, &note).map_err(|e| ApiError::internal(lang, e))? {
+    if s.store.settle_order(&id, None, &note, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?.is_none() {
         return Err(ApiError::new(StatusCode::CONFLICT, "order_state", lang));
     }
-    billing::revert_payment(&s, &id, account_id, now).map_err(|e| ApiError::internal(lang, e))?;
     log(&s, &me, "order.refund", &order.email, &id, lang)?;
     Ok(Json(billing::license_json(&s, account_id, lang)?).into_response())
 }
