@@ -396,9 +396,9 @@ impl std::fmt::Display for Server {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Server::Udp(a) => write!(f, "{a}"),
-            Server::Https { host, port, path } => write!(f, "https://{host}:{port}{path}"),
-            Server::Tls { host, port } => write!(f, "tls://{host}:{port}"),
-            Server::Quic { host, port } => write!(f, "quic://{host}:{port}"),
+            Server::Https { host, port, path } => write!(f, "https://{}{path}", Target::new(host, *port)),
+            Server::Tls { host, port } => write!(f, "tls://{}", Target::new(host, *port)),
+            Server::Quic { host, port } => write!(f, "quic://{}", Target::new(host, *port)),
             Server::System => write!(f, "system"),
         }
     }
@@ -606,7 +606,7 @@ async fn doh_exchange(up: &Upstream, host: &str, port: u16, path: &str, msg: &[u
     };
     *slot = Some(send.clone());
     drop(slot);
-    let authority = if port == 443 { host.to_string() } else { format!("{host}:{port}") };
+    let authority = Target::new(host, port).to_string();
     let req = http::Request::builder()
         .method("POST")
         .uri(format!("https://{authority}{path}"))
@@ -1644,6 +1644,10 @@ mod tests {
 
     #[test]
     fn servers() {
+        for text in ["https://[2001:db8::1]:8443/dns-query", "tls://[2001:db8::1]:853", "quic://[2001:db8::1]:784"] {
+            let server = Server::parse(text).unwrap();
+            assert_eq!(Server::parse(&server.to_string()).unwrap(), server);
+        }
         assert_eq!(Server::parse("8.8.8.8").unwrap(), Server::Udp("8.8.8.8:53".parse().unwrap()));
         assert_eq!(Server::parse("1.1.1.1:5353").unwrap(), Server::Udp("1.1.1.1:5353".parse().unwrap()));
         assert_eq!(Server::parse("[2001:db8::1]").unwrap(), Server::Udp("[2001:db8::1]:53".parse().unwrap()));
