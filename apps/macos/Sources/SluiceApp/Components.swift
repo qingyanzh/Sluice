@@ -5,13 +5,15 @@ import ServiceManagement
 import SwiftUI
 
 struct StatusDot: View {
+    @Environment(\.pageActive) private var pageActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let state: Core.State
     var color: Color { state.tone }
     var body: some View {
         Circle().fill(color).frame(width: 8, height: 8)
             .background {
                 // A soft halo breathes while the core is running.
-                if state == .running {
+                if state == .running && pageActive && !reduceMotion {
                     Circle().fill(color.opacity(0.35)).frame(width: 8, height: 8)
                         .phaseAnimator([1.0, 2.2]) { v, scale in v.scaleEffect(scale).opacity(2.4 - scale) }
                             animation: { _ in .easeInOut(duration: 1.4) }
@@ -52,6 +54,7 @@ struct StatusOrb: View {
 /// The tier-1 state mark of a page's hero card (activity, egress guard): a symbol on a wash
 /// of the state colour, pulsing gently while the thing it stands for is working.
 struct StateOrb: View {
+    @Environment(\.pageActive) private var pageActive
     let symbol: String
     let tone: Color
     var pulsing = false
@@ -60,7 +63,7 @@ struct StateOrb: View {
     var body: some View {
         ZStack {
             Circle().fill(tone.opacity(0.12))
-            if pulsing && !reduceMotion {
+            if pulsing && pageActive && !reduceMotion {
                 Circle().strokeBorder(tone.opacity(0.35), lineWidth: 1.5)
                     .phaseAnimator([1.0, 1.35]) { v, k in v.scaleEffect(k).opacity(1.6 - k) } animation: { _ in .easeInOut(duration: 1.6) }
             }
@@ -513,11 +516,7 @@ extension View {
     /// Glass push button; `prominent` tints it with the accent colour.
     @ViewBuilder
     func glassButton(prominent: Bool = false) -> some View {
-        if #available(macOS 26, *) {
-            if prominent { buttonStyle(PrimaryCapsuleStyle()) } else { buttonStyle(SecondaryCapsuleStyle()) }
-        } else {
-            if prominent { buttonStyle(PrimaryCapsuleStyle()) } else { buttonStyle(SecondaryCapsuleStyle()) }
-        }
+        if prominent { buttonStyle(PrimaryCapsuleStyle()) } else { buttonStyle(SecondaryCapsuleStyle()) }
     }
 
     /// A pull-down menu drawn as the same glass push button as its neighbours, so a menu and a
@@ -669,15 +668,7 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
     }
 
 
-    private var heading: some View {
-        VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(DS.title).tracking(-0.3)
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle).font(DS.small).monospacedDigit().foregroundStyle(DS.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-        }
-    }
+
 }
 
 extension PaneHeader where Leading == EmptyView {
@@ -836,7 +827,8 @@ struct PaneResize {
     var isDragging: Bool { origin != nil }
 
     mutating func update(current: Double, translation: Double, range: ClosedRange<Double>) -> Double {
-        let start = origin ?? current
+        let start = origin ?? min(max(current.isFinite ? current : range.lowerBound, range.lowerBound), range.upperBound)
+        guard translation.isFinite else { return start }
         origin = start
         return min(max(start + translation, range.lowerBound), range.upperBound)
     }
@@ -864,7 +856,7 @@ struct ResizablePane<Content: View>: View {
     }
 
     var body: some View {
-        let width = min(max(CGFloat(stored), range.lowerBound), range.upperBound)
+        let width = min(max(stored.isFinite ? CGFloat(stored) : defaultWidth, range.lowerBound), range.upperBound)
         content
             .frame(width: width)
             .overlay(alignment: edge == .leading ? .leading : .trailing) {
@@ -877,6 +869,7 @@ struct ResizablePane<Content: View>: View {
                     // Centred in the gap between this pane and its neighbour.
                     .offset(x: edge == .leading ? -DS.gap / 2 - 5 : DS.gap / 2 + 5)
                     .onHover { inside in
+                        guard hovering != inside else { return }
                         hovering = inside
                         if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
                     }
@@ -887,7 +880,10 @@ struct ResizablePane<Content: View>: View {
                                                    range: Double(range.lowerBound)...Double(range.upperBound))
                         }
                         .onEnded { _ in resize.end() })
-                    .onDisappear { resize.end() }
+                    .onDisappear {
+                        resize.end()
+                        if hovering { NSCursor.pop(); hovering = false }
+                    }
                     .onTapGesture(count: 2) { withAnimation(DS.spring) { stored = Double(defaultWidth) } }
                     .appHelp(L("拖动调整宽度，双击恢复默认"))
             }

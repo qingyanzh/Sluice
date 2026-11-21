@@ -357,8 +357,10 @@ struct AddSubscriptionSheet: View {
                     if !checked {
                         error = nil
                         do {
-                            let status = try await core.previewSubscription(url: url, userAgent: userAgent)
-                            preview = (url.trimmingCharacters(in: .whitespaces), userAgent.trimmingCharacters(in: .whitespaces), status)
+                            let submittedURL = url.trimmingCharacters(in: .whitespaces)
+                            let submittedAgent = userAgent.trimmingCharacters(in: .whitespaces)
+                            let status = try await core.previewSubscription(url: submittedURL, userAgent: submittedAgent)
+                            preview = (submittedURL, submittedAgent, status)
                             if let failure = status.lastError { error = failure; preview = nil }
                             else if status.nodeCount == 0 { error = L("这个订阅里没有可用的节点") }
                         } catch { self.error = error.localizedDescription }

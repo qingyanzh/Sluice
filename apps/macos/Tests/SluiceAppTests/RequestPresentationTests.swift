@@ -4,6 +4,15 @@ import XCTest
 @testable import SluiceApp
 
 final class RequestPresentationTests: XCTestCase {
+    func testNonFinitePaneSizesAndTranslationsStayWithinBounds() {
+        var drag = PaneResize()
+        XCTAssertEqual(drag.update(current: .nan, translation: 0, range: 100...500), 100)
+        XCTAssertEqual(drag.update(current: 100, translation: .infinity, range: 100...500), 100)
+        XCTAssertEqual(drag.update(current: 100, translation: .nan, range: 100...500), 100)
+        drag.end()
+        XCTAssertEqual(drag.update(current: .infinity, translation: 20, range: 100...500), 120)
+    }
+
     func testRepeatedResizeUpdatesFollowPointerDistanceAndResetForTheNextDrag() {
         var resize = PaneResize()
         var height = 300.0

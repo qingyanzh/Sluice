@@ -194,7 +194,6 @@ private struct GlobalOutboundOption: View {
 }
 
 struct PolicyView: View {
-    @Environment(\.pageWidth) private var pageWidth
     @EnvironmentObject var core: Core
     @ObservedObject var draft: ConfigDraft
     @State private var filter = ""
@@ -202,8 +201,6 @@ struct PolicyView: View {
     @State private var text = ""
     @State private var document = StructuredConfig("")
     @State private var showUnused = false
-    @AppStorage("policy.collapsedGroups.v1") private var collapsedGroups = Data()
-    @State private var searchCollapsed: Set<String> = []
     @State private var editing: PolicyEditRequest?
     @State private var reference: PolicyReferenceRequest?
 
@@ -262,7 +259,6 @@ struct PolicyView: View {
                     .glassButton(prominent: true).adaptiveAction("新建策略组", help: "创建策略组并选择节点与出站方式").disabled(!core.canChangeProfile)
             }
         }
-        .onChange(of: filter) { searchCollapsed = [] }
         .sheet(isPresented: $showingGraph) { PolicyGraphSheet() }
         .onPageVisibility { if $0 { refreshText() } }
         .task(id: "\(core.configPath)|\(core.state == .running)") {
@@ -301,21 +297,6 @@ struct PolicyView: View {
                                 onRule: { references(group, link: true) }, onReferences: { references(group, link: false) })
             }
         }
-    }
-
-    private func expansion(for name: String, state: PolicyGroupCollapseState) -> Binding<Bool> {
-        Binding(get: {
-            if !filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return !searchCollapsed.contains(name) }
-            return !state.isCollapsed(name, profile: core.configPath)
-        }, set: { expanded in
-            if !filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                if expanded { searchCollapsed.remove(name) } else { searchCollapsed.insert(name) }
-            } else {
-                var state = PolicyGroupCollapseState(data: collapsedGroups)
-                state.setCollapsed(!expanded, group: name, profile: core.configPath)
-                collapsedGroups = state.data
-            }
-        })
     }
 
     private var modeControls: some View {
