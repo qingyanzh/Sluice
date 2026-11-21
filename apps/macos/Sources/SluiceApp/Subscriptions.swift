@@ -36,6 +36,10 @@ struct SubscriptionSource: Identifiable {
     var id: String { name }
     var host: String { URL(string: url)?.host ?? "本地文件" }
 
+    static func intervalSeconds(hours: Int) -> Int {
+        min(max(1, hours), Int.max / 3600) * 3600
+    }
+
     /// Every source in the config, in file order.
     static func all(in text: String, statuses: [SubscriptionStatus]) -> [SubscriptionSource] {
         let independent = ConfigText.lines(of: "Subscription", in: text).compactMap { line -> SubscriptionSource? in
@@ -512,7 +516,7 @@ extension Core {
             if url != source.url { definition.setParameter("policy-path", to: "\"\(url)\"") }
             if filter != source.filter { definition.setParameter("policy-regex-filter", to: filter.isEmpty ? "" : "\"\(filter)\"") }
             if userAgent != source.userAgent { definition.setParameter("user-agent", to: userAgent.isEmpty ? "" : "\"\(userAgent)\"") }
-            if intervalHours != max(1, source.intervalSeconds / 3600) { definition.setParameter("update-interval", to: String(max(1, intervalHours) * 3600)) }
+            if intervalHours != max(1, source.intervalSeconds / 3600) { definition.setParameter("update-interval", to: String(SubscriptionSource.intervalSeconds(hours: intervalHours))) }
             let replacement = source.isLegacy ? definition.serialised : "\(source.name) = " + definition.parameters.joined(separator: ", ")
             let settings = ConfigText.replace(source.name, in: section, with: replacement, of: text)!
             let updated = try SubscriptionChanges.rename(source.name, to: name, in: settings)

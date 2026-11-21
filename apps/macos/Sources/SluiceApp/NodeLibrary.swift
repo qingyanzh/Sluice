@@ -19,6 +19,16 @@ struct NodeLibrary {
     func read() -> String { (try? String(contentsOf: file, encoding: .utf8)) ?? "" }
     func write(_ text: String) throws { try text.write(to: file, atomically: true, encoding: .utf8) }
 
+    /// Validation may suspend. Keep the destination and compare the original again before
+    /// publishing, so another edit cannot be silently replaced by an older operation.
+    @MainActor func writeValidated(_ text: String, expected: String, validate: () async throws -> Void) async throws {
+        guard read() == expected else { throw APIError(message: L("节点库已被其他操作修改，请刷新后重试")) }
+        try await validate()
+        try Task.checkCancellation()
+        guard read() == expected else { throw APIError(message: L("节点库已被其他操作修改，请刷新后重试")) }
+        try write(text)
+    }
+
     /// One thing in the library, by the name profiles use for it.
     enum Item: Hashable {
         case subscription(String), node(String), chain(String)
@@ -365,26 +375,34 @@ extension Core {
     /// nothing downloaded (a new subscription is checked by its preview).
     /// `activeText`: what the active profile is about to become, when the same change
     /// rewrites it too (it is checked as it will be, not as it is).
-    func writeLibrary(_ text: String, activeText: String? = nil) async -> String? {
+    func writeLibrary(_ text: String, activeText: String? = nil, expected: String? = nil) async -> String? {
         guard let binary = coreBinary else { return L("找不到 Sluice 内核，请重新安装应用") }
-        let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent().appendingPathComponent(".sluice-library-check-\(UUID().uuidString)")
-        do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try text.write(to: dir.appendingPathComponent(NodeLibrary.fileName), atomically: true, encoding: .utf8)
-            try (activeText ?? readConfig()).write(to: dir.appendingPathComponent("check.conf"), atomically: true, encoding: .utf8)
-        } catch { return error.localizedDescription }
+        let path = configPath
+        let library = nodeLibrary
+        let original = expected ?? library.read()
+        let profileText = readConfig()
+        let dir = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent(".sluice-library-check-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let (status, out) = await runDownloadTool(binary.path, ["check", "--structure", dir.appendingPathComponent("check.conf").path], timeout: 30)
-        guard status == 0 else {
-            return L("节点库没有保存：") + out.replacingOccurrences(of: "error: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        do { try nodeLibrary.write(text) } catch { return L("节点库无法保存：") + error.localizedDescription }
+        do {
+            try await library.writeValidated(text, expected: original) {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try text.write(to: dir.appendingPathComponent(NodeLibrary.fileName), atomically: true, encoding: .utf8)
+                try (activeText ?? profileText).write(to: dir.appendingPathComponent("check.conf"), atomically: true, encoding: .utf8)
+                let (status, out) = await runDownloadTool(binary.path, ["check", "--structure", dir.appendingPathComponent("check.conf").path], timeout: 30)
+                guard status == 0 else {
+                    throw APIError(message: L("节点库没有保存：") + out.replacingOccurrences(of: "error: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+                guard configPath == path, readConfig() == profileText else {
+                    throw APIError(message: L("当前配置已切换或修改，请刷新后重试"))
+                }
+            }
+        } catch { return error.localizedDescription }
         return nil
     }
 
     /// The library edited as text: checked by the core, saved, and the core reloaded.
-    func saveLibraryText(_ text: String) async -> String? {
-        if let error = await writeLibrary(text) { return error }
+    func saveLibraryText(_ text: String, expected: String) async -> String? {
+        if let error = await writeLibrary(text, expected: expected) { return error }
         libraryChanged()
         return nil
     }
@@ -403,12 +421,12 @@ extension Core {
         if let originalName {
             chain.name = originalName
             guard let updated = ConfigText.replace(originalName, in: "Proxy Group", with: chain.serialised, of: text) else { return L("链路已被删除，请刷新后重试") }
-            if let error = await writeLibrary(updated) { return error }
+            if let error = await writeLibrary(updated, expected: text) { return error }
             if group.name != originalName, let error = await renameLibraryItem(.chain(originalName), to: group.name) { return error }
         } else {
             if let problem = NodeLibrary.nameProblem(chain.name, library: text, profiles: profileTexts()) { return problem }
             let base = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? NodeLibrary.header : text
-            if let error = await writeLibrary(ConfigText.insert(chain.serialised, into: "Proxy Group", of: base)) { return error }
+            if let error = await writeLibrary(ConfigText.insert(chain.serialised, into: "Proxy Group", of: base), expected: text) { return error }
         }
         libraryChanged()
         return nil
@@ -429,11 +447,11 @@ extension Core {
         if let other = subscriptions.first(where: { $0.url == url && $0.userAgent == userAgent && $0.name != name }) {
             return String(format: L("节点库里的「%@」已经是这个地址"), other.name)
         }
-        var line = "\(name) = policy-path=\"\(url)\", update-interval=\(max(1, intervalHours) * 3600)"
+        var line = "\(name) = policy-path=\"\(url)\", update-interval=\(SubscriptionSource.intervalSeconds(hours: intervalHours))"
         if !exclude.isEmpty { line += ", policy-regex-exclude=\"\(exclude)\"" }
         if !userAgent.isEmpty { line += ", user-agent=\"\(userAgent)\"" }
         guard let updated = ConfigText.replace(name, in: "Subscription", with: line, of: text) else { return String(format: L("节点库里没有「%@」"), name) }
-        if let error = await writeLibrary(updated) { return error }
+        if let error = await writeLibrary(updated, expected: text) { return error }
         libraryChanged()
         return nil
     }
@@ -458,10 +476,10 @@ extension Core {
         let base = name.trimmingCharacters(in: .whitespaces).isEmpty ? (URL(string: url)?.host ?? L("订阅")) : name.trimmingCharacters(in: .whitespaces)
         // A taken name gets a number below; only an unusable one is refused.
         do { try SubscriptionChanges.validateName(base) } catch { return (nil, L("名称不能为空，不能以 @、#、; 开头，也不能包含 |、逗号、等号、双引号或换行")) }
-        let added = NodeLibrary.addingSubscription(name: base, url: url, filter: filter, userAgent: userAgent, intervalSeconds: max(1, intervalHours) * 3600,
+        let added = NodeLibrary.addingSubscription(name: base, url: url, filter: filter, userAgent: userAgent, intervalSeconds: SubscriptionSource.intervalSeconds(hours: intervalHours),
                                                    to: text, taken: NodeLibrary.takenNames(library: text, profiles: profiles))
         if !added.existed {
-            if let error = await writeLibrary(added.text) { return (nil, error) }
+            if let error = await writeLibrary(added.text, expected: text) { return (nil, error) }
             libraryChanged()
         }
         return (added.name, nil)
@@ -499,7 +517,7 @@ extension Core {
         let library = nodeLibrary
         let current = library.read()
         let added = NodeLibrary.addingNodes(parsed.nodes, chains: parsed.chains, to: current, taken: NodeLibrary.takenNames(library: current, profiles: profileTexts()))
-        if let error = await writeLibrary(added.text) { return ([], parsed.skipped, error) }
+        if let error = await writeLibrary(added.text, expected: current) { return ([], parsed.skipped, error) }
         libraryChanged()
         return (added.added, parsed.skipped, nil)
     }
@@ -545,7 +563,7 @@ extension Core {
         // its own save below, which the core checks against this library.
         do { try library.write(NodeLibrary.editingLibrary(item, to: new, in: original)) } catch { return L("节点库无法保存：") + error.localizedDescription }
         var saved: [(String, String, String)] = []
-        for plan in plans.sorted(by: { a, _ in a.0 != activeProfileName }) {
+        for plan in plans.sorted(by: { a, b in a.0 != activeProfileName && b.0 == activeProfileName }) {
             if let error = await saveProfileText(plan.0, plan.2, expected: plan.1, choices: choices) {
                 // Put back what changed, the library last so no profile refers to a missing name.
                 for done in saved.reversed() { _ = await saveProfileText(done.0, done.1, expected: done.2, choices: back) }
@@ -573,7 +591,7 @@ extension Core {
         let original = library.read()
         let profiles = profileTexts()
         var saved: [(String, String, String)] = []
-        for (profile, text) in profiles.sorted(by: { a, _ in a.profile != activeProfileName }) {
+        for (profile, text) in profiles.sorted(by: { a, b in a.profile != activeProfileName && b.profile == activeProfileName }) {
             let updated = NodeLibrary.editing(item, to: nil, inProfile: text)
             guard updated != text else { continue }
             if let error = await saveProfileText(profile, updated, expected: text, choices: nil) {
@@ -582,7 +600,7 @@ extension Core {
             }
             saved.append((profile, text, updated))
         }
-        if let error = await writeLibrary(NodeLibrary.editingLibrary(item, to: nil, in: original)) {
+        if let error = await writeLibrary(NodeLibrary.editingLibrary(item, to: nil, in: original), expected: original) {
             for done in saved.reversed() { _ = await saveProfileText(done.0, done.1, expected: done.2, choices: nil) }
             return error
         }

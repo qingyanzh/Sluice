@@ -25,6 +25,37 @@ final class NodeLibraryTests: XCTestCase {
     FINAL,出口
     """
 
+    @MainActor func testValidatedWriteCannotOverwriteAConcurrentEditOrPublishAfterCancellation() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = NodeLibrary(directory: root)
+        try library.write("original")
+        do {
+            try await library.writeValidated("stale", expected: "original") { try library.write("newer") }
+            XCTFail("a change made during validation must survive")
+        } catch { XCTAssertEqual(library.read(), "newer") }
+        var validated = false
+        do {
+            try await library.writeValidated("stale editor", expected: "original") { validated = true }
+            XCTFail("stale editor must be rejected before validation")
+        } catch { XCTAssertFalse(validated); XCTAssertEqual(library.read(), "newer") }
+        let cancelled = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await library.writeValidated("cancelled", expected: "newer") {}
+        }
+        do { try await cancelled.value; XCTFail("cancelled writes must not publish") }
+        catch { XCTAssertEqual(library.read(), "newer") }
+        try await library.writeValidated("accepted", expected: "newer") {}
+        XCTAssertEqual(library.read(), "accepted")
+    }
+
+    func testSubscriptionIntervalsCannotOverflow() {
+        XCTAssertEqual(SubscriptionSource.intervalSeconds(hours: .max), Int.max / 3600 * 3600)
+        XCTAssertEqual(SubscriptionSource.intervalSeconds(hours: .min), 3600)
+        XCTAssertEqual(SubscriptionSource.intervalSeconds(hours: 24), 86400)
+    }
+
     func testContentsAndNamesAcrossTheLibraryAndEveryProfile() {
         let contents = NodeLibrary.contents(of: library)
         XCTAssertEqual(contents.subscriptions.map(\.name), ["机场"])

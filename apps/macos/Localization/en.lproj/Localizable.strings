@@ -2989,3 +2989,6 @@
 "执行出错" = "Execution failed";
 
 "代理或配置已改变，请重新确认出口地区" = "The proxy or profile changed. Confirm exit regions again.";
+
+"节点库已被其他操作修改，请刷新后重试" = "The node library changed. Refresh and try again.";
+"当前配置已切换或修改，请刷新后重试" = "The current profile changed. Refresh and try again.";
