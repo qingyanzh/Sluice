@@ -668,7 +668,7 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
         let (k, v) = split_kv(p)?;
         params.insert(k.to_ascii_lowercase(), value(v)?);
     }
-    for key in ["tls", "skip-cert-verify", "tfo", "udp", "ws", "grpc", "http-upgrade", "xhttp"] {
+    for key in ["tls", "skip-cert-verify", "tfo", "udp", "ws", "grpc", "http-header", "http-upgrade", "xhttp"] {
         if params.get(key).is_some_and(|value| !matches!(value.as_str(), "true" | "false" | "1" | "0")) { bail!("{key} must be true or false"); }
     }
     if matches!(parts[0].to_ascii_lowercase().as_str(), "http" | "https" | "http2" | "ssh") && params.get("udp").is_some_and(|value| matches!(value.as_str(), "true" | "1")) { bail!("this proxy type does not support UDP"); }
@@ -1492,6 +1492,7 @@ mod tests {
 
     #[test]
     fn stream_flags_defaults_and_disabled_transports() {
+        assert!(parse_proxy("Test = vmess, h, 443, username=u, http-header=invalid").is_err());
         for (value, enabled) in [("true", true), ("1", true), ("false", false), ("0", false)] {
             for (kind, credentials) in [("vmess", "username=u"), ("vless", "uuid=u")] {
                 let line = format!("Test = {kind}, h, 443, {credentials}, tls={value}, skip-cert-verify={value}");

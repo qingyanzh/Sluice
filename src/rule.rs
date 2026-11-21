@@ -311,6 +311,11 @@ impl Matcher {
     /// Parses `TYPE`, `VALUE` and trailing options such as `no-resolve`. `nested` is set for
     /// sub-rules of AND/OR/NOT and lines of a RULE-SET, where RULE-SET/DOMAIN-SET cannot appear.
     pub fn parse(kind: &str, value: &str, opts: &[&str], nested: bool) -> Result<Self> {
+        Self::parse_at_depth(kind, value, opts, nested, 0)
+    }
+
+    fn parse_at_depth(kind: &str, value: &str, opts: &[&str], nested: bool, depth: usize) -> Result<Self> {
+        if depth >= 64 { bail!("logical rule nesting exceeds 64 levels"); }
         let kind = kind.to_ascii_uppercase();
         if value.is_empty() {
             bail!("{kind} needs a value");
@@ -371,7 +376,7 @@ impl Matcher {
                         let body = unwrap_parens(sub).ok_or_else(|| anyhow!("sub-rule {sub:?} must be in parentheses"))?;
                         let p = split_top(body);
                         // Sets may appear inside a profile's logical rule, not inside a set's own lines.
-                        Matcher::parse(p[0], p.get(1).copied().unwrap_or(""), p.get(2..).unwrap_or(&[]), nested)
+                        Matcher::parse_at_depth(p[0], p.get(1).copied().unwrap_or(""), p.get(2..).unwrap_or(&[]), nested, depth + 1)
                     })
                     .collect::<Result<Vec<_>>>()?;
                 match kind.as_str() {
@@ -431,6 +436,22 @@ impl Matcher {
         }
     }
 
+    /// Display omits matching flags; reload comparisons must include them, even
+    /// inside logical rules, without comparing mutable rule-set counters/data.
+    fn same_definition(&self, other: &Self) -> bool {
+        if self.to_string() != other.to_string() { return false; }
+        match (self, other) {
+            (Self::Script { requires_resolve: a, .. }, Self::Script { requires_resolve: b, .. }) => a == b,
+            (Self::IpCidr { no_resolve: a, .. }, Self::IpCidr { no_resolve: b, .. })
+            | (Self::GeoIp { no_resolve: a, .. }, Self::GeoIp { no_resolve: b, .. })
+            | (Self::IpAsn { no_resolve: a, .. }, Self::IpAsn { no_resolve: b, .. })
+            | (Self::RuleSet { no_resolve: a, .. }, Self::RuleSet { no_resolve: b, .. }) => a == b,
+            (Self::And(a), Self::And(b)) | (Self::Or(a), Self::Or(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.same_definition(b)),
+            (Self::Not(a), Self::Not(b)) => a.same_definition(b),
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
+        }
+    }
+
 }
 
 #[derive(Debug, Clone)]
@@ -440,6 +461,9 @@ pub struct Rule {
 }
 
 impl Rule {
+    pub(crate) fn same_definition(&self, other: &Self) -> bool {
+        self.policy == other.policy && self.matcher.same_definition(&other.matcher)
+    }
     /// Parses a INI-style rule line, e.g. `DOMAIN-SUFFIX,google.com,Proxy` or
     /// `AND,((DOMAIN,a.com),(DST-PORT,443)),Proxy`.
     pub fn parse(line: &str) -> Result<Self> {
@@ -515,6 +539,31 @@ impl fmt::Display for Rule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deeply_nested_rules_are_rejected_without_exhausting_the_stack() {
+        let mut body = "DOMAIN,a.test".to_string();
+        for _ in 0..63 { body = format!("NOT,(({body}))"); }
+        assert!(Rule::parse(&format!("{body},DIRECT")).is_ok());
+        for _ in 0..1000 { body = format!("NOT,(({body}))"); }
+        let error = Rule::parse(&format!("{body},DIRECT")).unwrap_err();
+        assert!(error.to_string().contains("nesting exceeds"));
+    }
+
+    #[test]
+    fn reload_identity_includes_policies_and_nested_matching_flags() {
+        for (before, after) in [
+            ("DOMAIN,a.test,DIRECT", "DOMAIN,a.test,REJECT"),
+            ("IP-CIDR,10.0.0.0/8,DIRECT", "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve"),
+            ("AND,((GEOIP,CN)),DIRECT", "AND,((GEOIP,CN,no-resolve)),DIRECT"),
+            ("NOT,((SCRIPT,test)),DIRECT", "NOT,((SCRIPT,test,requires-resolve)),DIRECT"),
+        ] {
+            let before = Rule::parse(before).unwrap();
+            let after = Rule::parse(after).unwrap();
+            assert!(before.same_definition(&before));
+            assert!(!before.same_definition(&after));
+        }
+    }
 
     #[test]
     fn cidr() {
