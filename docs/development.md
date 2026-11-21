@@ -8,10 +8,9 @@
 
 - 版本：`Cargo.toml` 为 1.0.10，下一次发布为 1.0.11。`main` 上的改动都尚未发布，所以下面的结构调整不影响已有用户。
 - **正在进行**：按“节点库与配置”（见“关键设计”第一条）改造节点和配置的结构，分支 `node-library`，按“规划 A”的步骤逐步提交，全部完成再合并回 `main`。
-  - **进度（2026-11-21）**：第 0–5 步已提交：内核读节点库、导入只取节点，应用全部改用节点库，升级时自动把各配置的节点移进节点库（可恢复）；**下一步是第 6 步（删除过时代码、外部托管报错、节点级对照）**。分支还没有推送。
-  - 过渡期：界面仍是旧的（订阅在各配置里、订阅库第一版、完整导入窗口），第 4、5 步换掉之前，应用和内核两套写法同时存在。
+  - **进度（2026-11-21）**：第 0–7 步已提交：内核读节点库、导入只取节点，应用全部改用节点库，升级时自动迁移（可恢复），完整导入和订阅库第一版的代码已删除，每周对照改为逐节点和 mihomo 比较，用户指南、README、测试矩阵已按新结构改写；**下一步是第 8 步（验证）**。分支还没有推送。
 - `main` 的状态：最新是 `a161c08`（订阅库第一版、Hysteria v1、无法使用的节点上报），已推送；GitHub 上的 `CI` 工作流被手动停用，这几次推送都没有跑 CI。
-- 现有实现（改造前）：配置有智能配置、完整导入（跟随 Clash/Surge 来源）、自定义三种；订阅写在各配置里，或写在 `subscriptions.library` 里用 `名称 = library` 引用。这些在改造中被替换，替换前的说明保留在“关键设计”的“现有实现”部分，供改代码时对照。
+- 改造前的实现（智能、完整导入、自定义三种配置，订阅写在各配置里或订阅库第一版）已经替换；“关键设计”的“现有实现”部分保留当时的说明，供对照旧代码和迁移逻辑。
 
 ## 产品定位（2026-11-20 定）
 
@@ -58,7 +57,9 @@
 - 实现（第 3 步）：`NodeLibrary.swift`。纯函数部分：`contents`、`takenNames` / `nameProblem`（名称对节点库和所有配置的策略组、配置自带的节点和订阅都唯一）、`addingSubscription`（地址加 User-Agent 相同就用已有的）、`addingNodes`（重名加编号，链路跟着改跳）、`editing`（配置里的组成员、`use=`、subnet 的网络策略、规则、`[Node Scope]`）、`editingLibrary`（定义和链路的跳）、`impact`（受影响的组、会变空的组，以及挡住删除的规则和网络策略）、`chains(through:)`。`Core` 扩展：`addLibrarySubscription`、`addManualNodes`（经 `sluice import-nodes`）、`renameLibraryItem`（全部配置一起改，任何一份保存失败就全部撤回）、`removeLibraryItem`（规则、网络策略或链路还在用时拒绝，请用户先改）、`libraryImpact`；`Core.saveProfileText(_:_:expected:choices:)` 保存一份配置并按映射迁移已选节点（当前配置经内核校验并重载，其他直接写文件）。
 - 删除时，规则、subnet 组的网络策略直接用到它就拒绝，不会替用户删规则或改路由；组里的成员和 `use=` 会被去掉，变空的组在确认时单独列出。
 
-**升级迁移**（一次性，升级后首次启动时自动进行）- 实现（第 5 步）：`NodeLibraryMigration.swift`。纯函数 `NodeLibraryMigration.migrate(profiles:library:legacyLibrary:reserved:)` 算出新节点库、每份配置的新文本、改名映射（迁移已选节点用）、给用户的说明和要内核解析的范围请求；`Core.migrateToNodeLibraryIfNeeded`（`MainView` 启动时、自动启动之前调用，E2E 不跑）做备份、对跟随型完整导入跑 `detach-profile`、调用纯函数、用 `sluice check --structure` 检查每份配置（含没迁移的那些，不通过的也不迁移并重新计算）、用 `sluice nodes` 把智能配置的过滤结果钉进节点范围、写文件、迁移选择、删除旧的 `subscriptions.library`，结果存为 `NodeLibraryMigrationReport`（偏好设置 `nodeLibrary.migration.v1`）。`restoreNodeLibraryBackup` 30 天内从备份恢复；`convertKeepingLocalRules` 把“需要处理”的配置去掉来源的组和规则后迁移。
+**升级迁移**（一次性，升级后首次启动时自动进行）
+
+- 实现（第 5 步）：`NodeLibraryMigration.swift`。纯函数 `NodeLibraryMigration.migrate(profiles:library:legacyLibrary:reserved:)` 算出新节点库、每份配置的新文本、改名映射（迁移已选节点用）、给用户的说明和要内核解析的范围请求；`Core.migrateToNodeLibraryIfNeeded`（`MainView` 启动时、自动启动之前调用，E2E 不跑）做备份、对跟随型完整导入跑 `detach-profile`、调用纯函数、用 `sluice check --structure` 检查每份配置（含没迁移的那些，不通过的也不迁移并重新计算）、用 `sluice nodes` 把智能配置的过滤结果钉进节点范围、写文件、迁移选择、删除旧的 `subscriptions.library`，结果存为 `NodeLibraryMigrationReport`（偏好设置 `nodeLibrary.migration.v1`）。`restoreNodeLibraryBackup` 30 天内从备份恢复；`convertKeepingLocalRules` 把“需要处理”的配置去掉来源的组和规则后迁移。
 - 名称规则补充：迁移时没动的配置，它自己的订阅、节点和组的名字都保留（`ownNames` 进 `reserved`），节点库不占用，否则它会因为重名载不进来。
 - 内核补充（第 5 步）：节点库里的订阅下载失败，只记为这条订阅的错误（`last_error`），即使是严格检查也不让配置载入失败（`Config::library_subscriptions`）；配置自己写的订阅仍然严格。否则一个坏订阅会让所有配置都保存不了。
 
@@ -88,7 +89,7 @@
   - 地区组带 `sluice-region`：已确认出口的节点按 `<配置>.conf.node-regions.json` 归类（`Config::node_regions`），否则按名称。
 - **兼容策略**：节点和组的参数分四级。展示类忽略；可翻译的转换；只影响性能的降级（记 `*-degraded`）；改变协议或安全语义的跳过该项。见 `yaml_nodes::is_degradable_option`、`subscription::GROUP_COSMETIC/GROUP_DEGRADABLE`。
 - **兼容上报**：`# sluice-import-issues:` 的键由 `subscription::issue_key` 生成，只含族名和字段名。应用上报为 `import-compat`，后台在“报告 → 导入兼容”按键汇总（`/v1/admin/import-compat`）。
-- **订阅库**：`subscriptions.library`（`subscription::LIBRARY_FILE`）在配置目录里，和配置放在一起，系统扩展和 Helper 的内核按配置路径就能读到。配置里 `名称 = library[, 过滤]` 解析成 `SubscriptionDef { shared: true, path: "" }`，载入时 `subscription::resolve_library` 补全地址、User-Agent、更新间隔（`reload::build_inner`、`catalog`、`nodes` 三个入口）；没补全的引用在 `expand` 里直接报错，不会去下载。库里缺少的名称用 `sluice-library-missing:` 占位，只让这条订阅报“订阅库中没有「X」”。应用改库之后对当前配置 `reload()`；其他配置切换过去时重新读取。库订阅改名先在库里加新名称的副本，再逐份改配置（当前配置经内核校验并重载，其他直接写文件，节点选择文件跟着改），全部成功才删旧名称，所以任何时候都没有配置指向库里没有的名称。条目按地址加 User-Agent 识别。下载缓存本来就按地址和 User-Agent 放在用户缓存目录里，各配置共用。
+- **订阅库第一版**：已删除（第 6 步）。只留 `SubscriptionLibrary.swift` 里读旧文件的 `entries(in:)`、`isReference`，给升级迁移用；内核遇到 `名称 = library` 直接报错，提示打开 Sluice 迁移。
 - **模板组的说明**：`GroupDef::note`（只在载入时设置，不解析）。`prune_empty_template_groups` 发现一个原本按地区组选择的模板组（如 AI）的地区组全被去掉时，标记 `regions-unavailable`；经 `/v1/policies` 和 `sluice catalog` 的 `note` 字段到应用，`PolicyGroup.noteText` 在策略页组卡片上显示。
 - **Hysteria v1**：`src/hysteria.rs`，协议版本 3，按上游 v1.3.5 `core/cs` 实现；控制流在连接存续期间保持打开，每个 UDP 会话占一条保持打开的流。xplus 混淆与 Hysteria2 的 Salamander 共用 `salamander::Salamander`（`Scheme::XPlus`）。速率在配置里以 Mbps 保存（`hysteria::parse_rate_mbps` 读 `50`、`100 Mbps`、`1 Gbps` 等）。
 - **订阅里跳过的节点**：解析失败或无法构建的条目记为 `subscription::SkippedNode`（名称、原因、上报键），经 `SubscriptionInfo.skipped` 出现在 `/v1/subscriptions` 和 `sluice catalog`，按订阅过滤后再列出。上报键由 `yaml_nodes::issue_key` 或 `subscription::key_from_error`（文本行、分享链接、sing-box）生成，只含协议名或参数名。应用 `SkippedNodesRow` 显示，`ReportCenter.submitSubscriptionIssues` 自动上报键的计数（`format:subscription`），后台在“导入兼容”里与导入问题一起汇总。
@@ -97,8 +98,8 @@
 ## 验证
 
 - 内核：`cargo test --lib -- profile_import singbox subscription:: yaml_nodes rule:: config:: dns::tests mrs:: geosite ruleset::tests::templ reload::tests::a_renamed hysteria salamander tuic`（目前 207 个），再加 `cargo clippy --all-targets -- -D warnings`。
-- 应用：`swift build`；节点库相关 `swift test --filter 'NodeLibrary|SubscriptionLibrary|SubscriptionSkipped|PolicyGroupNote|RegionRecheck'`。
-- mihomo 对照：`brew install mihomo`，`python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/import-compat-corpus.json <模板目录>`，然后 `python3 -I scripts/ci/import_compat.py <模板目录> <工作目录> --baseline scripts/ci/import-compat-baseline.json`（退出码 1 表示有新差异）。CI 每周一跑一次（`import-compat.yml`）。上次结果：mihomo 能载入的 12 份里 11 份完全一致，proxychain 有 2 处已知差异（已记入基线）。
+- 应用：`swift build`；节点库相关 `swift test --filter 'NodeLibrary|NodeScope|SubscriptionSkipped|PolicyGroupNote|RegionRecheck'`。
+- mihomo 节点对照：`brew install mihomo`，`python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/node-compat-corpus.json <目录>`，然后 `python3 -I scripts/ci/node_compat.py <目录> <工作目录> --baseline scripts/ci/node-compat-baseline.json`（退出码 1 表示有新差异，整批约 3 秒）。除了清单里的文件，总会加上 `scripts/ci/node-compat-fixture.yaml`（各协议和传输的典型写法）。CI 每周一跑一次（`node-compat.yml`）。2026-11-21 结果：自备样本 24 个条目和 mihomo 完全一致；mihomo 官方示例 55 个条目里 mihomo 接受 47 个，Sluice 取 21 个，其余 26 个是不支持的协议或已过时的选项（记入基线）。
 - 真实 GeoSite 路由抽查：`sluice smart-profile` 生成配置后用 `sluice route <配置> <主机>`。
 - **本机环境的坑**：
   - 这台机器可能有其他开着 TUN 的代理，DNS 会返回 198.18.x.x，127.0.0.1 的连接会超时。需要回环的测试（ruleset/reload 下载、api、process、server 的 gateway 测试）在改动前就失败，不代表回退。
@@ -122,8 +123,8 @@
 | 3 ✅ | 应用数据层：节点库读写、增删改及影响分析、全局状态 | 单元测试 |
 | 4 ✅ | 应用界面（分项见表下） | 编译通过，逐页检查 |
 | 5 ✅ | 迁移：备份、各类配置转换、校验、恢复 | 各种形态的样本配置迁移前后路由一致 |
-| 6 | 删除过时代码、测试和工作流；外部托管配置载入时报错（从第 2 步挪来：第 4、5 步前应用还会生成托管配置，迁移也要用停止跟随）；删除第 2 步加的两处过渡判断（`provider_nodes` 跳过配置里已有的 provider 订阅、`apply_dialers` 跳过已有导入链路的节点）；节点级 mihomo 对照（同一批订阅形态交给 Sluice 和 mihomo 的解析代码，逐节点比较参数） | 全部测试通过 |
-| 7 | 文档：用户指南第 2、3、4、8 节，README，test-matrix，AGENTS | 文档与行为一致 |
+| 6 ✅ | 删除过时代码、测试和工作流；外部托管配置载入时报错；两处判断（`provider_nodes` 跳过已经是订阅的 provider、`apply_dialers` 跳过已有同名链路的节点）改为长期保留的兼容规则，手写配置也会遇到；节点级 mihomo 对照 | 全部测试通过 |
+| 7 ✅ | 文档：用户指南第 2、3、4、8 节，README，test-matrix，AGENTS | 文档与行为一致 |
 | 8 | 验证：完整测试、截图（要屏幕录制权限）、真实订阅 | 写进开发记录 |
 
 第 4 步分项（按顺序做，每项完成可单独提交）：
@@ -154,6 +155,13 @@
 ## 开发记录
 
 新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
+### 2026-11-21 节点库改造第 6 步：删除过时代码、节点级对照
+
+- **做了什么**：内核删除订阅库第一版（`resolve_library`、`LIBRARY_FILE`）和 `import-profile` 命令；外部来源的 `import-groups` 在载入时报错，提示打开 Sluice 转换（`Config::allow_followed_sources` 只给迁移用的 `detach-profile` 和测试打开）；完整导入的转换代码改为只在测试里编译，留作对照。应用删除导入完整配置窗口、订阅库第一版的界面和函数、导入上报，`SubscriptionLibrary.swift` 只剩迁移用的读取。两处判断留作长期兼容规则。
+- **节点对照**：`scripts/ci/node_compat.py` 取代 `import_compat.py`：同一文件交给 `sluice import-nodes` 和 mihomo（每个条目单独 `mihomo -t`，再整体载入读 `/proxies`），逐节点比较取舍、协议和 `dialer-proxy` 链路。基线 `node-compat-baseline.json`，每周工作流 `node-compat.yml`。
+- **对照发现并修好的**：VMess/VLESS 的 `uuid` 写成普通文字时按 Xray/mihomo 的规则映射成 UUID（`vless::parse_user_id`，最长 30 字节）；VMess `network: http`（TCP 上的 HTTP 头伪装）新增为传输层 `Layer::HttpHeader`，YAML `http-opts`、vmess 链接 `type: http`、vless/trojan 链接 `headerType=http` 都能读，节点行写作 `http-header=true, ws-path=…, ws-headers=…`；之前 vmess 链接里的 `type: http` 被静默忽略，现在按伪装处理。`subscription_live.py` 改用订阅配置。
+- **验证**：`vless::tests`（Xray 文档里 `example` 的映射值）、`transport::tests::http_header_camouflage_sends_one_request_head_and_drops_one_response_head`、`yaml_nodes::tests::vmess_http_camouflage_keeps_its_path_host_and_headers_through_the_node_line`、`subscription::tests::to_line_roundtrips`（链接）；clippy 通过；节点对照无新差异。应用 `swift build` 通过。
+- **留下的问题**：HTTP 头伪装没有和真实 Xray 服务端互通；mihomo 示例里还跳过的有 SSR `auth_sha1_v4`、snell 和 ss 配 shadow-tls 时的指纹、VMess `h2-opts`/`mkcp`、mieru（规划 B）以及 Sluice 不做的协议（tailscale、openvpn 等）。
 ### 2026-11-21 节点库改造第 5 步：升级迁移
 
 - **做了什么**：升级后首次启动时，把每份配置自己的订阅、手动节点、只由节点组成的链路、旧式 `policy-path` 组和订阅库第一版的引用移进节点库；跟随型完整导入从最后一次下载停止跟随，转不了的不动并标“需要处理”（可“只保留本地组和规则”）；每份配置迁移后都经内核检查，不通过的保持原样；全部文件先备份，节点页 30 天内可恢复；完成后发一条通知，配置列表标出需要处理和需要检查的配置。
