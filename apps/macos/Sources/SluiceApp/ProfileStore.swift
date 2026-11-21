@@ -180,16 +180,20 @@ struct SelectionFiles {
 
     /// Renames groups and options in both files, as when a subscription or a managed
     /// profile's groups get new names. Missing files are left alone.
-    func rename(_ map: (String) -> String) throws {
-        if let data = try? Data(contentsOf: selections), let saved = try? JSONDecoder().decode([String: String].self, from: data) {
-            let renamed = Dictionary(saved.map { (map($0.key), map($0.value)) }, uniquingKeysWith: { _, last in last })
-            try JSONEncoder().encode(renamed).write(to: selections, options: .atomic)
-        }
-        if let data = try? Data(contentsOf: nodes), let saved = try? JSONDecoder().decode([String: String].self, from: data) {
-            let renamed = Dictionary(saved.map { (map($0.key), $0.value) }, uniquingKeysWith: { _, last in last })
-            try JSONEncoder().encode(renamed).write(to: nodes, options: .atomic)
+    func changes(_ map: (String) -> String) throws -> [ProfileFileEdits.Change] {
+        try [selections, nodes].compactMap { url in
+            let original = try ProfileFileEdits.read(url)
+            guard let original else { return nil }
+            let saved = try JSONDecoder().decode([String: String].self, from: original)
+            let renamed = Dictionary(saved.map { (map($0.key), url == selections ? map($0.value) : $0.value) }, uniquingKeysWith: { _, last in last })
+            return ProfileFileEdits.Change(url: url, original: original, updated: try JSONEncoder().encode(renamed))
         }
     }
+
+    func rename(_ map: (String) -> String) throws {
+        try ProfileFileEdits.apply(changes(map))
+    }
+
 }
 
 /// Where a profile's groups and rules come from.
@@ -228,6 +232,56 @@ enum ProfileKind: Equatable {
         case .custom: "自定义"
         case .smart: "智能配置"
         case .managed: "跟随来源"
+        }
+    }
+}
+
+/// Prepare every byte before publishing a group of profile/library/state file changes.
+/// Synchronous on the caller's actor: no suspended app operation can interleave writes.
+/// This rolls back write errors; it does not promise crash-atomic multi-file storage.
+enum ProfileFileEdits {
+    struct Change {
+        let url: URL
+        let original: Data?
+        let updated: Data?
+    }
+    static func read(_ url: URL) throws -> Data? {
+        do {
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true else {
+                throw APIError(message: L("配置或状态文件不是普通文件：") + url.lastPathComponent)
+            }
+            return try Data(contentsOf: url)
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+            return nil
+        }
+    }
+    static func write(_ data: Data?, to url: URL) throws {
+        if let data { try data.write(to: url, options: .atomic) }
+        else if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    }
+    static func apply(_ changes: [Change], publish: (Data?, URL) throws -> Void = { try write($0, to: $1) }) throws {
+        for change in changes {
+            guard try read(change.url) == change.original else {
+                throw APIError(message: L("配置或状态文件已被其他操作修改：") + change.url.lastPathComponent)
+            }
+        }
+        var attempted: [Change] = []
+        do {
+            for change in changes {
+                attempted.append(change)
+                try publish(change.updated, change.url)
+            }
+        } catch {
+            var failures: [String] = []
+            for change in attempted.reversed() {
+                do { try write(change.original, to: change.url) }
+                catch { failures.append(change.url.lastPathComponent + ": " + error.localizedDescription) }
+            }
+            if !failures.isEmpty {
+                throw APIError(message: error.localizedDescription + "\n" + L("部分文件无法恢复，请从迁移备份恢复：") + failures.joined(separator: "；"))
+            }
+            throw error
         }
     }
 }

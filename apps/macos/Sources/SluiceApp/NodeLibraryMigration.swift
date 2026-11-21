@@ -356,7 +356,17 @@ extension Core {
         let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent()
         let legacyFile = dir.appendingPathComponent(SubscriptionLibrary.fileName)
         let legacy = (try? String(contentsOf: legacyFile, encoding: .utf8)) ?? ""
-        var texts = profileTexts()
+        let originalPath = configPath
+        let originalLibrary = nodeLibrary.read()
+        let originals = profileTexts()
+        var texts = originals
+        var detachedRenames: [String: [String: String]] = [:]
+        var originalStates: [URL: Data?] = [:]
+        do {
+            for (name, _) in originals {
+                for file in store.stateURLs(for: name) { originalStates[file] = .some(try ProfileFileEdits.read(file)) }
+            }
+        } catch { appendLog(level: "ERROR", message: "节点库迁移没有进行：\(error.localizedDescription)"); return }
         let managed = texts.filter { if case .managed = ProfileKind.of($0.text) { return true }; return false }.map(\.profile)
         guard texts.contains(where: { NodeLibraryMigration.needsMigration($0.text) }) || !managed.isEmpty || !legacy.isEmpty else {
             saveMigrationReport(NodeLibraryMigrationReport(at: Date(), backup: "", moved: [0, 0, 0], restored: true))
@@ -389,38 +399,52 @@ extension Core {
                 texts.removeAll { $0.profile == name }
                 continue
             }
-            try? SelectionFiles(config: store.url(for: name)).rename { detached.renames[$0] ?? $0 }
+            detachedRenames[name] = detached.renames
             if let index = texts.firstIndex(where: { $0.profile == name }) { texts[index].text = detached.text }
         }
         // 3. The move itself; names of the profiles left alone stay theirs.
-        let originals = profileTexts()
         func reserved() -> Set<String> {
             originals.filter { report.needsAttention[$0.profile] != nil }.reduce(into: Set<String>()) { $0.formUnion(NodeLibraryMigration.ownNames($1.text)) }
         }
-        var result = NodeLibraryMigration.migrate(profiles: texts.map { ($0.profile, $0.text) }, library: nodeLibrary.read(), legacyLibrary: legacy, reserved: reserved())
+        var result = NodeLibraryMigration.migrate(profiles: texts.map { ($0.profile, $0.text) }, library: originalLibrary, legacyLibrary: legacy, reserved: reserved())
         var updated = result.profiles
         // 5. Every profile must load with the new library, the ones left alone included. One
         // that does not is left alone too, and the move is worked out again without it.
         let check = dir.appendingPathComponent(".sluice-migration-check-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: check, withIntermediateDirectories: true)
+        do { try FileManager.default.createDirectory(at: check, withIntermediateDirectories: true) }
+        catch { appendLog(level: "ERROR", message: "节点库迁移没有进行：\(error.localizedDescription)"); return }
         defer { try? FileManager.default.removeItem(at: check) }
-        for _ in 0..<4 {
-            try? result.library.write(to: check.appendingPathComponent(NodeLibrary.fileName), atomically: true, encoding: .utf8)
+        while true {
+            do { try result.library.write(to: check.appendingPathComponent(NodeLibrary.fileName), atomically: true, encoding: .utf8) }
+            catch { appendLog(level: "ERROR", message: "节点库迁移没有进行：\(error.localizedDescription)"); return }
             var failed = false
             let candidates = updated.map { ($0.key, $0.value.text) } + originals.filter { report.needsAttention[$0.profile] != nil }.map { ($0.profile, $0.text) }
             for (name, text) in candidates {
                 let file = check.appendingPathComponent("check.conf")
-                try? text.write(to: file, atomically: true, encoding: .utf8)
+                do { try text.write(to: file, atomically: true, encoding: .utf8) }
+                catch { appendLog(level: "ERROR", message: "节点库迁移没有进行：\(error.localizedDescription)"); return }
                 let (status, output) = await runDownloadTool(binary.path, ["check", "--structure", file.path])
                 guard status != 0 else { continue }
                 if updated[name] != nil {
                     report.needsAttention[name] = L("迁移后这份配置无法载入（") + output.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200) + L("），没有改动")
                     texts.removeAll { $0.profile == name }
                     failed = true
+                } else {
+                    // A managed import may already be unreadable before the move. Only a
+                    // newly introduced failure prevents otherwise independent migrations.
+                    do { try originalLibrary.write(to: check.appendingPathComponent(NodeLibrary.fileName), atomically: true, encoding: .utf8) }
+                    catch { appendLog(level: "ERROR", message: "节点库迁移没有进行：\(error.localizedDescription)"); return }
+                    let (before, _) = await runDownloadTool(binary.path, ["check", "--structure", file.path])
+                    do { try result.library.write(to: check.appendingPathComponent(NodeLibrary.fileName), atomically: true, encoding: .utf8) }
+                    catch { appendLog(level: "ERROR", message: "节点库迁移没有进行：\(error.localizedDescription)"); return }
+                    if before == 0 {
+                        appendLog(level: "ERROR", message: "节点库迁移没有进行：保留的配置「\(name)」无法与新节点库一起载入")
+                        return
+                    }
                 }
             }
             guard failed else { break }
-            result = NodeLibraryMigration.migrate(profiles: texts.map { ($0.profile, $0.text) }, library: nodeLibrary.read(), legacyLibrary: legacy, reserved: reserved())
+            result = NodeLibraryMigration.migrate(profiles: texts.map { ($0.profile, $0.text) }, library: originalLibrary, legacyLibrary: legacy, reserved: reserved())
             updated = result.profiles.filter { report.needsAttention[$0.key] == nil }
         }
         // 4. A smart profile's own filter on a subscription: pin the nodes it kept.
@@ -437,35 +461,51 @@ extension Core {
             let (status, output) = await runDownloadTool(binary.path, ["nodes", draft.appendingPathComponent("probe.conf").path])
             let nodes = status == 0 ? ((try? JSONDecoder().decode([SubscriptionNode].self, from: Data(output.utf8))) ?? []) : []
             var scope = NodeScope.read(profile.text) ?? NodeScope()
-            if nodes.isEmpty { scope.subscriptions.append(request.subscription); profile.notes.append(String(format: L("订阅「%@」在这份配置里原来有节点过滤，迁移时没能列出它保留的节点，现在使用整个订阅，请在节点范围里调整"), request.subscription)) }
+            guard !nodes.isEmpty else {
+                appendLog(level: "ERROR", message: "节点库迁移没有进行：无法列出「\(request.profile)」过滤后保留的节点，原配置保持不变")
+                return
+            }
             for identity in nodes.compactMap(\.identity) where !scope.nodes.contains(identity) { scope.nodes.append(identity) }
             profile.text = NodeScope.write(scope, in: profile.text)
             updated[request.profile] = profile
         }
-        // 6. Write: the library first, then every profile and its saved choices.
-        do { try nodeLibrary.write(result.library) } catch {
-            appendLog(level: "ERROR", message: "节点库迁移没有进行：无法写入节点库（\(error.localizedDescription)）")
-            return
-        }
-        for (name, profile) in updated {
-            guard let original = texts.first(where: { $0.profile == name })?.text else { continue }
-            let current = (try? store.read(name)) ?? original
-            do {
-                try store.replace(name, contents: profile.text, expected: current)
+        // 6. Prepare all files and saved choices, then publish with rollback on errors.
+        guard configPath == originalPath, nodeLibrary.read() == originalLibrary, !Task.isCancelled else { return }
+        do {
+            for (name, text) in originals {
+                guard try store.read(name) == text else { throw APIError(message: L("配置或状态文件已被其他操作修改：") + name) }
+            }
+            for (file, data) in originalStates {
+                guard try ProfileFileEdits.read(file) == data else { throw APIError(message: L("配置或状态文件已被其他操作修改：") + file.lastPathComponent) }
+            }
+            var changes: [ProfileFileEdits.Change] = [
+                .init(url: nodeLibrary.file, original: try ProfileFileEdits.read(nodeLibrary.file), updated: Data(result.library.utf8))
+            ]
+            for (name, profile) in updated {
+                guard let original = originals.first(where: { $0.profile == name })?.text else { continue }
+                changes.append(.init(url: store.url(for: name), original: Data(original.utf8), updated: Data(profile.text.utf8)))
+                let detached = detachedRenames[name] ?? [:]
                 let renames = profile.renames
-                if !renames.isEmpty {
-                    try SelectionFiles(config: store.url(for: name)).rename { value in
-                        renames.reduce(value) { result, pair in
-                            pair.key.hasPrefix("@") ? (result.hasPrefix(pair.key) ? pair.value + result.dropFirst(pair.key.count) : result) : (result == pair.key ? pair.value : result)
-                        }
+                let states = try SelectionFiles(config: store.url(for: name)).changes { value in
+                    let value = detached[value] ?? value
+                    return renames.reduce(value) { result, pair in
+                        pair.key.hasPrefix("@") ? (result.hasPrefix(pair.key) ? pair.value + result.dropFirst(pair.key.count) : result) : (result == pair.key ? pair.value : result)
                     }
                 }
-            } catch {
-                report.needsAttention[name] = L("这份配置没有写入：") + error.localizedDescription
+                for state in states {
+                    guard originalStates[state.url] == .some(state.original) else {
+                        throw APIError(message: L("配置或状态文件已被其他操作修改：") + state.url.lastPathComponent)
+                    }
+                }
+                changes += states
+                if !profile.notes.isEmpty { report.notes[name] = profile.notes }
             }
-            if !profile.notes.isEmpty { report.notes[name] = profile.notes }
+            if !legacy.isEmpty { changes.append(.init(url: legacyFile, original: Data(legacy.utf8), updated: nil)) }
+            try ProfileFileEdits.apply(changes)
+        } catch {
+            appendLog(level: "ERROR", message: "节点库迁移没有进行：\(error.localizedDescription)")
+            return
         }
-        if !legacy.isEmpty { try? FileManager.default.removeItem(at: legacyFile) }
         report.moved = [result.moved.subscriptions, result.moved.nodes, result.moved.chains]
         saveMigrationReport(report)
         refreshProfiles()
@@ -479,17 +519,21 @@ extension Core {
     /// Puts every file back from the backup the move made, and removes the node library
     /// when there was none before. Profiles keep working with their own nodes again.
     func restoreNodeLibraryBackup() async -> String? {
+        guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
         guard var report = migrationReport, report.canRestore else { return L("没有可以恢复的备份") }
         let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent()
         let backup = URL(fileURLWithPath: report.backup)
         do {
             let files = try FileManager.default.contentsOfDirectory(at: backup, includingPropertiesForKeys: nil)
-            if !files.contains(where: { $0.lastPathComponent == NodeLibrary.fileName }) { try? FileManager.default.removeItem(at: nodeLibrary.file) }
+            var changes: [ProfileFileEdits.Change] = []
+            if !files.contains(where: { $0.lastPathComponent == NodeLibrary.fileName }) {
+                changes.append(.init(url: nodeLibrary.file, original: try ProfileFileEdits.read(nodeLibrary.file), updated: nil))
+            }
             for file in files {
                 let target = dir.appendingPathComponent(file.lastPathComponent)
-                if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
-                try FileManager.default.copyItem(at: file, to: target)
+                changes.append(.init(url: target, original: try ProfileFileEdits.read(target), updated: try ProfileFileEdits.read(file)))
             }
+            try ProfileFileEdits.apply(changes)
         } catch { return L("没有完全恢复：") + error.localizedDescription }
         report.restored = true
         saveMigrationReport(report)
