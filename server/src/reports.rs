@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 
 use crate::account::{iso, lang, parse, ApiError, ApiResult, AppState};
 use crate::store::Store;
+use crate::admin::admin;
 
 /// Largest upload the account service accepts (the gateway allows the same for this path).
 pub const MAX_REPORT: usize = 8 * 1024 * 1024;
@@ -225,7 +226,7 @@ impl Store {
 
     /// Licence mix: live trials, yearly, lifetime, lapsed trials, lapsed paid; and seats of
     /// live paid licences.
-    pub fn license_breakdown(&self, now: i64, lifetime: i64) -> anyhow::Result<(Vec<Bucket>, Vec<Bucket>)> {
+    pub fn license_breakdown(&self, now: i64) -> anyhow::Result<(Vec<Bucket>, Vec<Bucket>)> {
         let mix = self.buckets(
             "SELECT CASE WHEN lifetime_seats > 0 AND kind = 'paid' AND expires >= ?1 THEN 'lifetime_year'
                          WHEN lifetime_seats > 0 THEN 'lifetime'
@@ -234,7 +235,6 @@ impl Store {
                          WHEN expires >= ?1 THEN 'year'
                          ELSE 'paid_expired' END AS k, COUNT(*) FROM licenses GROUP BY k ORDER BY 2 DESC",
             &[&now])?;
-        let _ = lifetime;
         let seats = self.buckets(
             "SELECT (lifetime_seats + CASE WHEN kind = 'paid' AND expires >= ?1 THEN seats ELSE 0 END) || '' AS n, COUNT(*) FROM licenses
              WHERE lifetime_seats > 0 OR (kind = 'paid' AND expires >= ?1) GROUP BY n ORDER BY CAST(n AS INTEGER)", &[&now])?;
@@ -276,8 +276,9 @@ impl Store {
             let (device, data) = row?;
             let Ok(counts) = serde_json::from_slice::<std::collections::BTreeMap<String, i64>>(&data) else { continue };
             for (key, count) in counts {
+                if count <= 0 { continue; }
                 let entry = keys.entry(key).or_default();
-                entry.0 += count;
+                entry.0 = entry.0.saturating_add(count);
                 entry.1 += 1;
                 entry.2.insert(device.clone());
             }
@@ -384,10 +385,6 @@ async fn upload(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<U
 
 // ---------------------------------------------------------------- admin
 
-fn admin(s: &crate::account::Service, headers: &HeaderMap, lang: crate::mail::Lang) -> Result<String, ApiError> {
-    let (_, account) = s.signed_in(headers, lang)?;
-    if s.config.admin_emails.contains(&account.email) { Ok(account.email) } else { Err(ApiError::new(StatusCode::FORBIDDEN, "forbidden", lang)) }
-}
 
 pub fn report_json(r: &Report) -> Value {
     json!({
@@ -436,16 +433,24 @@ async fn admin_detail(State(s): State<AppState>, headers: HeaderMap, Path(id): P
     Ok(Json(body).into_response())
 }
 
+/// An ASCII fallback plus RFC 5987 UTF-8 name. User text never enters header syntax.
+fn attachment_name(name: &str) -> axum::http::HeaderValue {
+    let safe = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
+    let fallback: String = name.bytes().map(|b| if safe(b) { b as char } else { '_' }).collect();
+    let encoded: String = name.bytes().map(|b| if safe(b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    axum::http::HeaderValue::from_str(&format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")).expect("ASCII attachment header")
+}
+
 async fn admin_file(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Result<Response, ApiError> {
     let lang = lang(&headers);
     admin(&s, &headers, lang)?;
     let r = s.store.report(&id).map_err(|e| ApiError::internal(lang, e))?.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", lang))?;
     let data = s.store.report_file(&id).map_err(|e| ApiError::internal(lang, e))?.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", lang))?;
-    let name = if r.file_name.is_empty() { format!("{}.txt", r.id) } else { r.file_name.replace(['"', '\\', '/'], "_") };
+    let name = if r.file_name.is_empty() { format!("{}.txt", r.id) } else { r.file_name.clone() };
     let kind = if data.starts_with(b"PK\x03\x04") { "application/zip" } else { "application/octet-stream" };
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, kind)
-        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}-{name}\"", r.id))
+        .header(header::CONTENT_DISPOSITION, attachment_name(&format!("{}-{name}", r.id)))
         .body(Body::from(data))
         .unwrap())
 }
@@ -500,7 +505,7 @@ async fn overview(State(s): State<AppState>, headers: HeaderMap, Query(q): Query
     let (wau_a, wau_d) = s.store.active(7, now).map_err(e)?;
     let (mau_a, mau_d) = s.store.active(30, now).map_err(e)?;
     let (versions, os, models) = s.store.device_breakdown(now).map_err(e)?;
-    let (licenses, seats) = s.store.license_breakdown(now, crate::billing::LIFETIME_EXPIRES).map_err(e)?;
+    let (licenses, seats) = s.store.license_breakdown(now).map_err(e)?;
     let (accounts, paying, orders) = s.store.funnel().map_err(e)?;
     let (open_reports, crashes_7d, crashes_by_version) = s.store.report_breakdown(now).map_err(e)?;
     let totals = |f: fn(&DayPoint) -> i64| series.iter().map(f).sum::<i64>();
@@ -547,4 +552,31 @@ async fn devices(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<
     let rows = s.store.list_devices(q.q.trim(), &q.version, 51, q.offset.max(0)).map_err(|e| ApiError::internal(lang, e))?;
     let more = rows.len() > 50;
     Ok(Json(json!({ "devices": rows.into_iter().take(50).collect::<Vec<_>>(), "more": more })).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_counters_ignore_negative_values_and_saturate_totals() {
+        let store = Store::open(":memory:").unwrap();
+        for (id, data) in [("one", r#"{"option":9223372036854775807,"negative":-1,"zero":0}"#),
+                           ("two", r#"{"option":2}"#)] {
+            store.insert_report(&Report { id: id.into(), kind: "import-compat".into(), created: 100, ..Default::default() }, data.as_bytes()).unwrap();
+        }
+        let keys = store.import_compat_summary(1, "", 100).unwrap();
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0]["count"], i64::MAX);
+        assert_eq!(keys[0]["reports"], 2);
+    }
+
+    #[test]
+    fn attachment_names_encode_controls_quotes_and_unicode() {
+        let header = attachment_name("R1-诊断\n\r\t\0\"/\\;.zip");
+        let text = header.to_str().unwrap();
+        assert!(text.starts_with("attachment; filename=\"R1-"));
+        assert!(text.contains("filename*=UTF-8''R1-%E8%AF%8A%E6%96%AD%0A%0D%09%00%22%2F%5C%3B.zip"));
+        assert!(!text.contains(['\r', '\n', '\t', '\0']));
+    }
 }

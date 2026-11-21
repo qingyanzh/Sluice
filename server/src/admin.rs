@@ -34,7 +34,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 /// The admin's address, or 403 for everyone else.
-fn admin(s: &Service, headers: &HeaderMap, lang: Lang) -> Result<String, ApiError> {
+pub(crate) fn admin(s: &Service, headers: &HeaderMap, lang: Lang) -> Result<String, ApiError> {
     let (_, account) = s.signed_in(headers, lang)?;
     if s.config.admin_emails.contains(&account.email) { Ok(account.email) } else { Err(ApiError::new(StatusCode::FORBIDDEN, "forbidden", lang)) }
 }

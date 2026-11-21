@@ -44,6 +44,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 - Module argument decoding tolerates malformed percent escapes beside Unicode text without panicking.
 - Imported proxy server names containing whitespace or configuration separators are rejected before node-library export.
 - A full script store still permits replacement and deletion; removing missing keys does not allocate empty scopes.
+- Report downloads encode untrusted filenames safely; import-compatibility totals ignore negative counters and saturate on overflow.
 - Server sign-ins reserve device seats and trial use atomically with session creation, and recheck credentials after password verification so key rotation and disable take effect.
 - Child-process logs preserve UTF-8 characters split across reads. Exit-region checks stop when the active profile or core changes, preventing stale results from updating another profile.
 - HTTP cURL exports quote custom methods as shell arguments. Token usage ignores negative counters and saturates extreme totals instead of crashing.

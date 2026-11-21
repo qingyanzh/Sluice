@@ -1132,3 +1132,17 @@ async fn import_compatibility_counters_are_summed_per_key_across_devices() {
     assert_eq!(find("rule-type:SUB-RULE")["count"], 1);
     assert!(get(&s, "/v1/admin/import-compat?version=0.9", &admin).await.json["keys"].as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn report_download_encodes_untrusted_filenames_instead_of_panicking() {
+    let s = service();
+    let key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    let (status, bytes, _) = call_raw(&s, "POST", "/v1/reports?kind=diagnostics&file_name=%E8%AF%8A%E6%96%AD%0A%22%2F.zip", b"log".to_vec(), None, &[]).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = serde_json::from_slice::<Value>(&bytes).unwrap()["id"].as_str().unwrap().to_string();
+    let (status, bytes, disposition) = call_raw(&s, "GET", &format!("/v1/admin/reports/{id}/file"), vec![], Some(&admin), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, b"log");
+    assert!(disposition.unwrap().contains("%E8%AF%8A%E6%96%AD%0A%22%2F.zip"));
+}
