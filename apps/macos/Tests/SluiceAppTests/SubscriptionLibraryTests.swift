@@ -143,3 +143,19 @@ final class SubscriptionLibraryCoreTests: XCTestCase {
         XCTAssertEqual(core.deleteLibrarySubscription("没有"), "订阅库中没有「没有」")
     }
 }
+
+final class RegionRecheckTests: XCTestCase {
+    func testWeeklyRecheckRunsOnlyWhenOnRunningSmartIdleAndAWeekOld() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let due = { (enabled: Bool, running: Bool, smart: Bool, busy: Bool, last: Date?) in
+            Core.regionRecheckDue(enabled: enabled, running: running, smart: smart, busy: busy, lastCheck: last, now: now)
+        }
+        XCTAssertTrue(due(true, true, true, false, nil), "never checked")
+        XCTAssertTrue(due(true, true, true, false, now.addingTimeInterval(-7 * 86400)))
+        XCTAssertFalse(due(true, true, true, false, now.addingTimeInterval(-6 * 86400)))
+        XCTAssertFalse(due(false, true, true, false, nil), "off by default")
+        XCTAssertFalse(due(true, false, true, false, nil))
+        XCTAssertFalse(due(true, true, false, false, nil), "custom profiles have no region groups")
+        XCTAssertFalse(due(true, true, true, true, nil), "one check at a time")
+    }
+}

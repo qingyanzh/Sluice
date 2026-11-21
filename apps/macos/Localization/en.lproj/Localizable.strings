@@ -2739,3 +2739,7 @@
 "修改对所有使用它的配置生效" = "Changes apply to every profile that uses it";
 "查看多份配置共用的订阅，改名、编辑或合并" = "See subscriptions shared by several profiles; rename, edit or merge them";
 "多份配置共用的订阅，改名、编辑或合并" = "Subscriptions shared by profiles: rename, edit or merge";
+"立即确认…" = "Confirm Now…";
+"每周自动复查" = "Recheck Weekly";
+"已自动复查出口地区" = "Exit regions rechecked";
+"经每个节点查询它的出口地址，按实际地区放进智能配置的地区组。打开“每周自动复查”后，代理运行时每 7 天自动再查一次，不再询问" = "Looks up each node's exit address through it and places it in the smart profile's region group by its actual region. With “Recheck Weekly” on, this runs again every 7 days while the proxy runs, without asking";

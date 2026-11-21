@@ -106,11 +106,16 @@ struct NodesView: View {
             .adaptiveAction(core.testingNodes.isEmpty ? "测速" : "测速中…", help: "测试全部节点的延迟，无需启动代理")
             .disabled(!core.canTestNodes || all.isEmpty || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
             if case .smart = core.profileKinds[core.activeProfileName ?? ""] ?? .custom {
-                Button { confirmingRegions = true } label: {
+                Menu {
+                    Button("立即确认…") { confirmingRegions = true }
+                        .disabled(core.state != .running || core.confirmingRegions != nil || all.isEmpty)
+                    Toggle("每周自动复查", isOn: Binding(get: { core.autoRecheckRegions }, set: { core.autoRecheckRegions = $0 }))
+                } label: {
                     Label(core.confirmingRegions.map { "确认中 \($0.done)/\($0.total)" } ?? "确认出口地区", systemImage: "mappin.and.ellipse")
-                }
-                .adaptiveAction(core.confirmingRegions == nil ? "确认出口地区" : "确认中…", help: "经每个节点查询它的出口地址，按实际地区放进智能配置的地区组")
-                .disabled(core.state != .running || core.confirmingRegions != nil || all.isEmpty)
+                } primaryAction: { confirmingRegions = true }
+                .glassMenu()
+                .appHelp("经每个节点查询它的出口地址，按实际地区放进智能配置的地区组。打开“每周自动复查”后，代理运行时每 7 天自动再查一次，不再询问")
+                .disabled(core.confirmingRegions != nil)
             }
             Button { chainEdit = .make(core: core) } label: { Label("新建链路", systemImage: "link.badge.plus") }
                 .adaptiveAction("新建链路", help: "新建链路：把多个节点按顺序串联成一个节点")
