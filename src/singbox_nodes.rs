@@ -190,7 +190,7 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
             "obfs_param",
         ],
         "socks" | "http" => &["username", "password", "version"],
-        "hysteria2" => &["password", "obfs", "server_ports", "hop_interval"],
+        "hysteria2" => &["password", "obfs", "server_ports", "hop_interval", "up_mbps", "down_mbps"],
         "hysteria" => &["auth", "auth_str", "obfs", "up", "up_mbps", "down", "down_mbps", "recv_window_conn", "recv_window", "disable_mtu_discovery", "server_ports", "hop_interval"],
         "tuic" => &["uuid", "password", "congestion_control", "udp_relay_mode"],
         "ssh" => &["user", "password", "private_key_path", "host_key"],

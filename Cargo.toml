@@ -41,6 +41,8 @@ blake3 = "1"
 sha3 = "0.10"
 crc32fast = "1"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls", "ring", "log"] }
+# Names `RttEstimator` for the Brutal congestion controller; the same crate quinn uses.
+quinn-proto = { version = "0.11", default-features = false }
 h3 = "0.0.8"
 h3-quinn = "0.0.10"
 http = "1"

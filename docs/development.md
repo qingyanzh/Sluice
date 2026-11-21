@@ -139,7 +139,8 @@
 **B. 节点协议**：按后台“导入兼容”里 `format:subscription` 报告的设备数排序。
 - ✅ smux（sing-mux）：`src/singmux.rs`，smux 和 h2mux 两种会话、填充、UDP 包带地址模式；yamux 和 Brutal 不做（见开发记录）。
 - ✅ juicity：`src/juicity.rs`（见开发记录）。
-- mieru、Hysteria v1 的 Brutal 拥塞控制：待做。
+- ✅ Hysteria 的 Brutal 拥塞控制：`src/brutal.rs`，v1 和 v2 都用上（见开发记录）。
+- mieru：待做。
 
 **C. 自定义配置的专业能力**：
 1. **Module**：可复用的规则、重写、MITM、Host 片段，按配置启用（用户指南第 10 节有实现设计）。
@@ -158,6 +159,11 @@
 ## 开发记录
 
 新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
+### 2026-11-21 规划 B：Hysteria 的 Brutal 拥塞控制
+
+- **做了什么**：`src/brutal.rs` 是 quinn 的拥塞控制器，按 Hysteria 的算法：窗口 = 速率 × 平滑 RTT × 2 ÷ 确认率，确认率取最近 5 个一秒槽里确认与丢失的包数，样本不足 50 时为 1，最低 0.8。速率共享（`BrutalConfig.rate`），握手后可以调整。Hysteria v1 每次建连都用 Brutal，先按 `up`，服务器的 hello 给出接收速率后改用它（以前上传用 quinn 默认的 Cubic）。Hysteria 2 新增节点参数 `up`、`down`（节点行、YAML、sing-box 的 `up_mbps`/`down_mbps`；以前这两个参数被当作性能参数丢掉）：认证时把 `down` 填进 `Hysteria-CC-RX`，有 `up` 且服务器没回 `auto` 时上传改用 Brutal，速率取 `up` 和服务器接收速率的较小值，否则用 BBR。quinn 的连接不能中途换控制器，所以 Hysteria 2 用 `SwitchConfig`：两个控制器同时接收事件，由认证结果决定用哪个的窗口。新增依赖 `quinn-proto`（quinn 本身就用这个 crate，只为写出 `RttEstimator` 类型）。
+- **验证**：`brutal::tests`（窗口随速率、RTT、确认率变化，丢包到下限为止，旧槽 5 秒后作废，共享速率可调；切换器先用 BBR 后用 Brutal）；`hysteria2::tests::uploads_use_brutal_only_with_an_up_rate_and_no_auto_from_the_server`；Hysteria v1 的内存服务端测试在 Brutal 下照常通过。
+- **留下的问题**：quinn 的发送节奏按窗口和 RTT 计算，没有 Hysteria 自带的按速率发送的节拍器，突发会比官方客户端大一些；没有和官方服务端实测吞吐。
 ### 2026-11-21 规划 B：juicity
 
 - **做了什么**：`src/juicity.rs`，按参考客户端（daeuniverse/outbound）实现：QUIC（TLS 1.3，ALPN `h3`，拥塞控制 bbr/cubic/new_reno），每条连接在单向流上发一次 `0x00 0x00 uuid token`（令牌是 TLS 导出值，标签是 UUID 原始字节，上下文是密码），不等回复；TCP 流以 `0x01 地址` 开头，UDP 流以 `0x03 地址` 开头，之后每个包 `地址 长度 数据`（和 sing-mux 的包格式相同，复用 `udp::Framing::SingMux`）。地址按参考客户端用 SOCKS 式类型字节（规范文档里的表与代码不一致，以代码为准）。`pinned-certchain-sha256` 用自定义证书校验比较整条链的哈希。节点行、`juicity://` 链接和 YAML `type: juicity` 都能读；mihomo 不支持 juicity，所以节点对照里没有它。

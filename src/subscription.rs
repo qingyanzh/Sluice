@@ -754,6 +754,8 @@ fn parse_hy2(body: &str) -> Result<(Option<String>, ProxyDef)> {
         obfs,
         ports,
         hop_interval: None,
+        up_mbps: None,
+        down_mbps: None,
         server: l.host,
         port: l.port,
     };
@@ -2485,7 +2487,7 @@ mod tests {
                     &format!("{scheme}://p%40ss@[::1]:8443/?sni=tls.example&insecure=true{query}#Test%20node"),
                     ProxyDef::Hysteria2 {
                         server: "::1".into(), port: 8443, password: "p@ss".into(), sni: Some("tls.example".into()),
-                        skip_cert_verify: true, obfs, ports, hop_interval: None,
+                        skip_cert_verify: true, obfs, ports, hop_interval: None, up_mbps: None, down_mbps: None,
                     },
                 );
             }

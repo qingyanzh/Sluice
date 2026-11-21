@@ -97,6 +97,10 @@ pub enum ProxyDef {
         obfs: Option<String>,
         ports: Option<String>,
         hop_interval: Option<u64>,
+        /// Upload and download bandwidth in Mbps: with `up`, uploads use Brutal at the
+        /// rate the server accepts; `down` tells the server how fast to send.
+        up_mbps: Option<u64>,
+        down_mbps: Option<u64>,
     },
     /// Hysteria v1. `auth`: the auth bytes as text; `obfs`: xplus password; `alpn`:
     /// `hysteria` when unset; rates in Mbps (the server paces its sending at `down`).
@@ -301,9 +305,11 @@ impl ProxyDef {
                     }
                 }
             }
-            ProxyDef::Hysteria2 { server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval } => {
+            ProxyDef::Hysteria2 { server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval, up_mbps, down_mbps } => {
                 parts.extend(["hysteria2".into(), server.clone(), port.to_string(), format!("password={password}")]);
                 tls_bits(&mut parts, sni, *skip_cert_verify);
+                if let Some(up) = up_mbps { parts.push(format!("up={up}")); }
+                if let Some(down) = down_mbps { parts.push(format!("down={down}")); }
                 if let Some(o) = obfs {
                     parts.push("obfs=salamander".into());
                     parts.push(format!("obfs-password={o}"));
@@ -795,6 +801,8 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
             let preferred_interval = take("port-hopping-interval");
             let alias_interval = take("hop-interval");
             ProxyDef::Hysteria2 {
+            up_mbps: take("up").map(|v| crate::hysteria::parse_rate_mbps(&v)).transpose()?.filter(|v| *v > 0),
+            down_mbps: take("down").map(|v| crate::hysteria::parse_rate_mbps(&v)).transpose()?.filter(|v| *v > 0),
             server,
             port,
             password: take("password").ok_or_else(|| anyhow!("hysteria2 needs password"))?,
@@ -1276,14 +1284,14 @@ mod tests {
                 ProxyDef::Hysteria2 {
                     server: "::1".into(), port: 8443, password: "secret".into(),
                     sni: Some("tls.example".into()), skip_cert_verify: true, obfs: Some("mask".into()),
-                    ports: Some("443,5000-5002".into()), hop_interval: Some(15),
+                    ports: Some("443,5000-5002".into()), hop_interval: Some(15), up_mbps: None, down_mbps: None,
                 },
             ),
             (
                 "hysteria2, h.example, 443, password=secret, obfs=none".to_string(),
                 ProxyDef::Hysteria2 {
                     server: "h.example".into(), port: 443, password: "secret".into(),
-                    sni: None, skip_cert_verify: false, obfs: None, ports: None, hop_interval: None,
+                    sni: None, skip_cert_verify: false, obfs: None, ports: None, hop_interval: None, up_mbps: None, down_mbps: None,
                 },
             ),
         ];
