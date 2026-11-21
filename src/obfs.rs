@@ -217,8 +217,9 @@ pub fn simple_obfs(stream: BoxStream, tls: bool, host: &str, uri: &str, port: u1
     let (mut rd, mut wr) = tokio::io::split(stream);
     let (app, inner) = tokio::io::duplex(64 * 1024);
     let (mut ird, mut iwr) = tokio::io::split(inner);
+    let mut tasks = tokio::task::JoinSet::new();
     let (host, uri) = (host.to_string(), uri.to_string());
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut buf = vec![0u8; MAX_RECORD];
         let mut first = true;
         loop {
@@ -240,14 +241,14 @@ pub fn simple_obfs(stream: BoxStream, tls: bool, host: &str, uri: &str, port: u1
         }
         let _ = wr.shutdown().await;
     });
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let r = if tls { read_tls(&mut rd, &mut iwr).await } else { read_http(&mut rd, &mut iwr).await };
         if let Err(e) = r {
             debug!("simple-obfs: {e:#}");
         }
         let _ = iwr.shutdown().await;
     });
-    Box::new(app)
+    crate::util::keep_stream(Box::new(app), tasks)
 }
 
 fn mux_frame(meta: &[u8], data: Option<&[u8]>) -> Vec<u8> {
@@ -266,7 +267,8 @@ pub fn mux_cool(stream: BoxStream, port: u16) -> BoxStream {
     let (mut rd, mut wr) = tokio::io::split(stream);
     let (app, inner) = tokio::io::duplex(64 * 1024);
     let (mut ird, mut iwr) = tokio::io::split(inner);
-    tokio::spawn(async move {
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn(async move {
         let mut buf = vec![0u8; MAX_RECORD];
         let mut first = true;
         loop {
@@ -290,7 +292,7 @@ pub fn mux_cool(stream: BoxStream, port: u16) -> BoxStream {
         }
         let _ = wr.shutdown().await;
     });
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let r: Result<()> = async {
             loop {
                 let mut l = [0u8; 2];
@@ -321,12 +323,28 @@ pub fn mux_cool(stream: BoxStream, port: u16) -> BoxStream {
         }
         let _ = iwr.shutdown().await;
     });
-    Box::new(app)
+    crate::util::keep_stream(Box::new(app), tasks)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn dropping_obfuscation_and_mux_streams_releases_silent_peers() {
+        for mode in 0..3 {
+            for write in [false, true] {
+                let (raw, _peer) = tokio::io::duplex(1);
+                let (owner, released) = tokio::sync::oneshot::channel::<()>();
+                let raw = crate::util::keep_stream(Box::new(raw), owner);
+                let mut app = if mode == 2 { mux_cool(raw, 443) } else { simple_obfs(raw, mode == 1, "host.example", "/", 443) };
+                if write { app.write_all(b"request").await.unwrap(); }
+                tokio::task::yield_now().await;
+                drop(app);
+                tokio::time::timeout(std::time::Duration::from_secs(1), released).await.unwrap().unwrap_err();
+            }
+        }
+    }
 
     #[test]
     fn plugin_opts() {

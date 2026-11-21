@@ -844,15 +844,16 @@ async fn http_upgrade(mut stream: BoxStream, o: &WsOpts, host: &str) -> Result<B
     let (rd, mut wr) = tokio::io::split(stream);
     let (app, inner) = tokio::io::duplex(64 * 1024);
     let (mut ird, mut iwr) = tokio::io::split(inner);
-    tokio::spawn(async move {
+    let mut tasks = StreamTasks::default();
+    tasks.spawn(async move {
         let _ = tokio::io::copy(&mut ird, &mut wr).await;
         let _ = wr.shutdown().await;
     });
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let _ = tokio::io::copy(&mut std::io::Cursor::new(leftover).chain(rd), &mut iwr).await;
         let _ = iwr.shutdown().await;
     });
-    Ok(Box::new(app))
+    Ok(crate::util::keep_stream(Box::new(app), tasks))
 }
 
 /// The request head V2Ray's `http` header sends (its defaults for anything not set).
@@ -1305,6 +1306,26 @@ mod tests {
         assert!(grpc(local, "gun", "bad host", false).await.is_err());
         tokio::time::timeout(std::time::Duration::from_secs(1), drop_seen).await.unwrap().unwrap_err();
         drop(remote);
+    }
+
+    #[tokio::test]
+    async fn dropping_upgrade_with_buffered_bytes_releases_the_transport() {
+        let (raw, mut peer) = tokio::io::duplex(4096);
+        let (owner, released) = tokio::sync::oneshot::channel::<()>();
+        let raw = crate::util::keep_stream(Box::new(raw), owner);
+        let server = tokio::spawn(async move {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") { head.push(peer.read_u8().await.unwrap()); }
+            peer.write_all(b"HTTP/1.1 101 Switching Protocols\r\n\r\nleftover").await.unwrap();
+            peer
+        });
+        let mut app = http_upgrade(raw, &WsOpts::default(), "host.example").await.unwrap();
+        let _silent_peer = server.await.unwrap();
+        let mut bytes = [0; 8];
+        app.read_exact(&mut bytes).await.unwrap();
+        assert_eq!(&bytes, b"leftover");
+        drop(app);
+        tokio::time::timeout(std::time::Duration::from_secs(1), released).await.unwrap().unwrap_err();
     }
 
     #[tokio::test]
