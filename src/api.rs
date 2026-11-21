@@ -3,6 +3,8 @@
 //!   GET  /v1/subscriptions                  subscription usage, expiry, fetch status and last node change
 //!   POST /v1/subscriptions/update           download every subscription now and reload
 //!   GET  /v1/modules                        each `[Module]` line: title, arguments, lines added, error or why skipped
+//!   GET  /v1/rulesets                       rule sets in use: source, kind, entries, last update and error, hits, using rules
+//!   POST /v1/rulesets/update                download every remote rule set now (each keeps its copy when this fails)
 //!   GET  /v1/policies                       groups, current selection and options
 //!   POST /v1/policies/<group>?select=<opt>  switch a select group
 //!   POST /v1/policies/<group>/test          run an automatic group's health check now
@@ -495,6 +497,26 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
             Ok(summary) => ("200 OK", serde_json::json!({ "ok": true, "summary": summary }).to_string()),
             Err(e) => ("400 Bad Request", serde_json::json!({ "error": format!("{e:#}") }).to_string()),
         },
+        ("GET", "/v1/rulesets") => {
+            let items: Vec<serde_json::Value> = router.rule_set_usage().into_iter().map(|(sets, rules)| {
+                let set = &sets[0];
+                // Every copy loads the same source; the latest result speaks for all.
+                let status = sets.iter().map(|s| s.status.lock().unwrap().clone()).max_by_key(|s| s.updated_at).unwrap_or_default();
+                let hits: u64 = sets.iter().map(|s| s.hits.load(std::sync::atomic::Ordering::Relaxed)).sum();
+                serde_json::json!({
+                    "source": set.source, "kind": set.kind.name(), "geosite": set.geosite_tag,
+                    "remote": set.is_remote(), "entries": status.entries, "updated_at": status.updated_at,
+                    "from": status.from, "error": status.error.map(|e| crate::diag::redact(&e)),
+                    "hits": hits,
+                    "rules": rules.into_iter().map(|(index, rule, policy)| serde_json::json!({"index": index, "rule": rule, "policy": policy})).collect::<Vec<_>>(),
+                })
+            }).collect();
+            ("200 OK", serde_json::to_string(&items)?)
+        }
+        ("POST", "/v1/rulesets/update") => {
+            let (updated, failed) = reloader.update_rule_sets().await;
+            ("200 OK", serde_json::json!({ "updated": updated, "failed": failed.iter().map(|e| crate::diag::redact(e)).collect::<Vec<_>>() }).to_string())
+        }
         ("GET", "/v1/modules") => {
             ("200 OK", serde_json::to_string(&*reloader.modules.read().unwrap())?)
         }

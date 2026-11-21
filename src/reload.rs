@@ -402,6 +402,23 @@ impl Reloader {
         subscription::with_refresh(true, self.reload_from(&path, "subscription update requested")).await
     }
 
+    /// Downloads every remote rule set of the running profile now; each keeps what it had
+    /// when its download fails. Returns how many were refreshed and the failures.
+    pub async fn update_rule_sets(&self) -> (usize, Vec<String>) {
+        let path = self.path();
+        let router = self.handle.current();
+        let mut updated = 0;
+        let mut failed = Vec::new();
+        for set in router.rule_sets().into_iter().filter(|s| s.is_remote()) {
+            let max_age = if set.geosite_tag.is_some() { Duration::from_secs(60) } else { Duration::ZERO };
+            match crate::resource_cache::with_profile(&path, crate::resource_cache::transaction(ruleset::load_on(&set, config_dir(&path), max_age, Some(&router)))).await {
+                Ok(_) => updated += 1,
+                Err(e) => failed.push(format!("{e:#}")),
+            }
+        }
+        (updated, failed)
+    }
+
     pub fn mark_ready(&self) { self.ready.store(true, std::sync::atomic::Ordering::Release); }
 
     /// The CLI and Packet Tunnel call this after listeners/TUN are ready, so

@@ -566,6 +566,15 @@ struct APIClient {
         _ = try await request("POST", "/v1/reload", timeout: 120)
     }
 
+    func ruleSets() async throws -> [RuleSetStatus] {
+        try JSONDecoder().decode([RuleSetStatus].self, from: await request("GET", "/v1/rulesets"))
+    }
+
+    struct RuleSetUpdate: Decodable { let updated: Int; let failed: [String] }
+    func updateRuleSets() async throws -> RuleSetUpdate {
+        try JSONDecoder().decode(RuleSetUpdate.self, from: await request("POST", "/v1/rulesets/update", timeout: 180))
+    }
+
     func modules() async throws -> [ModuleStatus] {
         try JSONDecoder().decode([ModuleStatus].self, from: await request("GET", "/v1/modules"))
     }
