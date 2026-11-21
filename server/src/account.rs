@@ -496,46 +496,40 @@ async fn sign_in(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> 
     let now = crate::now();
     let token = crypto::new_token();
     let mac = s.token_mac(&token);
-    match req.device {
-        Some(device) => {
-            let id: String = device.id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect();
-            let name: String = device.name.chars().filter(|c| !c.is_control()).take(80).collect();
-            if id.is_empty() || name.is_empty() {
-                return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", lang));
+    let device = req.device.map(|device| DeviceInfo {
+        id: device.id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect(),
+        name: device.name.chars().filter(|c| !c.is_control()).take(80).collect(),
+        model: device.model.chars().take(80).collect(),
+        os: device.os.chars().take(80).collect(),
+    });
+    if device.as_ref().is_some_and(|d| d.id.is_empty() || d.name.is_empty()) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", lang));
+    }
+    let ttl = if device.is_some() { 10 * 365 * 86400 } else { s.config.web_session_ttl };
+    use crate::store::{LoginDevice, LoginOutcome, LoginRequest};
+    let outcome = s.store.login(LoginRequest {
+        account: &account, token_mac: &mac,
+        device: device.as_ref().map(|d| LoginDevice { id: &d.id, name: &d.name, model: &d.model, os: &d.os }),
+        now, expires: now.saturating_add(ttl), trial_seconds: s.config.trial_seconds,
+    }).map_err(|e| ApiError::internal(lang, e))?;
+    let new_device = match outcome {
+        LoginOutcome::SignedIn { new_device } => new_device,
+        LoginOutcome::InvalidCredentials => return Err(ApiError::new(StatusCode::UNAUTHORIZED, "credentials_invalid", lang)),
+        LoginOutcome::Disabled => return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled", lang)),
+        LoginOutcome::SeatsFull => return Err(ApiError::new(StatusCode::FORBIDDEN, "seats_full", lang)),
+        LoginOutcome::TrialUsed => return Err(ApiError::new(StatusCode::FORBIDDEN, "trial_used", lang)),
+    };
+    if let Some(device) = device {
+        if new_device {
+            if let Err(e) = s.mailer.send(&email, Notice::NewDevice { name: device.name }, lang).await {
+                tracing::warn!("device notice failed: {e:#}");
             }
-            let model: String = device.model.chars().take(80).collect();
-            let os: String = device.os.chars().take(80).collect();
-            // A Mac new to the account takes a seat of its license.
-            if !s.store.has_device(account.id, &id).map_err(|e| ApiError::internal(lang, e))? {
-                let license = s.store.ensure_license(account.id, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
-                if s.store.device_count(account.id).map_err(|e| ApiError::internal(lang, e))? >= license.seats_now(now) {
-                    return Err(ApiError::new(StatusCode::FORBIDDEN, "seats_full", lang));
-                }
-                // One free trial per Mac: a fresh account can't restart it on the same machine.
-                if license.kind_now() == "trial" {
-                    if s.store.trial_used_elsewhere(&id, account.id).map_err(|e| ApiError::internal(lang, e))? {
-                        return Err(ApiError::new(StatusCode::FORBIDDEN, "trial_used", lang));
-                    }
-                    s.store.note_trial_device(&id, account.id, now).map_err(|e| ApiError::internal(lang, e))?;
-                }
-            }
-            let new = s.store.upsert_device(account.id, &id, &name, &model, &os, now).map_err(|e| ApiError::internal(lang, e))?;
-            // Device tokens last until revoked or the key changes.
-            s.store.create_session(&mac, account.id, Some(&id), now, now + 10 * 365 * 86400).map_err(|e| ApiError::internal(lang, e))?;
-            if new {
-                if let Err(e) = s.mailer.send(&email, Notice::NewDevice { name }, lang).await {
-                    tracing::warn!("device notice failed: {e:#}");
-                }
-            }
-            Ok(Json(json!({ "token": token, "device_id": id })).into_response())
         }
-        None => {
-            let ttl = s.config.web_session_ttl;
-            s.store.create_session(&mac, account.id, None, now, now + ttl).map_err(|e| ApiError::internal(lang, e))?;
-            let mut response = Json(json!({ "token": token, "expires_in": ttl })).into_response();
-            response.headers_mut().insert(header::SET_COOKIE, s.session_cookie(&token, ttl));
-            Ok(response)
-        }
+        Ok(Json(json!({ "token": token, "device_id": device.id })).into_response())
+    } else {
+        let mut response = Json(json!({ "token": token, "expires_in": ttl })).into_response();
+        response.headers_mut().insert(header::SET_COOKIE, s.session_cookie(&token, ttl));
+        Ok(response)
     }
 }
 

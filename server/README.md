@@ -53,6 +53,8 @@ account service's log. The website notices the gateway and stops using demo mode
 | `TRUST_FORWARDED` | `0` | `1` only behind a proxy you control: rate limits then use `X-Forwarded-For`. |
 | `AUTH_PER_MINUTE` / `API_PER_MINUTE` | `20` / `120` | Per client IP. |
 
+Verified sign-ins commit the current key check, device seat, trial-use marker and session together. A concurrent key rotation or disable prevents the old verification from creating a session, and parallel device logins cannot overbook seats. Trial creation never overwrites an existing license.
+
 ## Production checklist
 
 - Set `SERVER_SECRET` from a secret store, and `SMTP_URL` / `MAIL_FROM` for a domain with
