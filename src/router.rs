@@ -61,6 +61,10 @@ pub enum Outbound {
     Relay,
 }
 
+/// The copies of one rule set (one per rule) and the rules using it: number in matching
+/// order, rule text, policy.
+pub type RuleSetUse = (Vec<Arc<crate::ruleset::RuleSet>>, Vec<(usize, String, String)>);
+
 pub struct Router {
     maintenance: Arc<Maintenance>,
     rules: Vec<Rule>,
@@ -726,8 +730,12 @@ impl Router {
                     None => false,
                 },
                 Matcher::GeoSite { tag, set } => {
-                    let data = set.data.read().unwrap();
-                    data.geosite_loaded && domain.is_some_and(|name| data.match_domain(name) != tag.starts_with('!'))
+                    let hit = {
+                        let data = set.data.read().unwrap();
+                        data.geosite_loaded && domain.is_some_and(|name| data.match_domain(name) != tag.starts_with('!'))
+                    };
+                    if hit { set.hit(); }
+                    hit
                 }
                 Matcher::IpAsn { asn, no_resolve } => match Self::ip_of(target, *no_resolve, resolved).await {
                     Some(ip) => self.asn_of(ip) == Some(*asn),
@@ -782,10 +790,12 @@ impl Router {
                                 .await
                                 .is_some_and(|ip| set.data.read().unwrap().match_ip(ip)))
                     {
+                        set.hit();
                         return true;
                     }
                     for sub in others.iter() {
                         if self.eval(sub, target, ctx, &mut *resolved).await {
+                            set.hit();
                             return true;
                         }
                     }
@@ -1653,6 +1663,30 @@ impl Router {
     }
 
     pub(crate) fn dns(&self) -> Arc<crate::dns::Resolver> { self.dns.clone() }
+
+    /// Rule sets grouped by what they read (each rule has its own copy of a set), with the
+    /// rules that use them (number in matching order, rule, policy); sets only DNS rules
+    /// use have no rules here.
+    pub fn rule_set_usage(&self) -> Vec<RuleSetUse> {
+        let key = |s: &crate::ruleset::RuleSet| (s.source.clone(), s.kind.name(), s.geosite_tag.clone(), s.geoip_tag.clone());
+        let mut out: Vec<RuleSetUse> = Vec::new();
+        for set in self.rule_sets() {
+            match out.iter_mut().find(|(sets, _)| key(&sets[0]) == key(&set)) {
+                Some((sets, _)) => sets.push(set),
+                None => out.push((vec![set], Vec::new())),
+            }
+        }
+        for (index, rule) in self.rules.iter().enumerate() {
+            let mut sets = Vec::new();
+            rule.matcher.collect_rule_sets(&mut sets);
+            for set in sets {
+                if let Some((_, uses)) = out.iter_mut().find(|(group, _)| group.iter().any(|s| Arc::ptr_eq(s, &set))) {
+                    if uses.last().map(|(i, _, _)| *i) != Some(index + 1) { uses.push((index + 1, rule.matcher.to_string(), rule.policy.clone())); }
+                }
+            }
+        }
+        out
+    }
 
     pub fn rule_sets(&self) -> Vec<Arc<crate::ruleset::RuleSet>> {
         let mut sets = self.dns.rule_sets();

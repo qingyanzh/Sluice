@@ -146,7 +146,7 @@
 1. ✅ **Module**：`src/module.rs` 和应用的“规则 → 模块”页（见开发记录）。
 2. **脚本**：同上。
 3. **局域网网关**（`allow-lan` 与网关模式）。
-4. **规则集管理**：在一个地方查看各配置用到的远程规则集、更新状态和命中情况。
+4. ✅ **规则集管理**：“规则 → 规则集”页（见开发记录）。
 5. **策略编辑器**：组和规则的批量编辑、拖动排序、引用关系图、按请求反查规则。
 
 **D. 真实环境与发布**：重新启用 GitHub 上的 `CI` 工作流（目前被手动停用），跑完整测试和 interop（含 Hysteria v1 与官方服务端）；真实订阅验证与截图；按 `release.md` 发布 1.0.11（打包需用户明确要求）。
@@ -159,6 +159,11 @@
 ## 开发记录
 
 新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
+### 2026-11-21 规划 C：规则集管理
+
+- **做了什么**：内核的 `RuleSet` 记下每次载入的结果（`SetStatus`：更新时间、条目数、来自文件/网络/缓存、失败原因）和命中次数（`Router::eval` 里规则集或 GEOSITE 命中时加一）。同一来源在每条规则里各有一份，`Router::rule_set_usage` 按来源归并，并列出用到它的规则（序号、规则、策略）。新端点 `GET /v1/rulesets`、`POST /v1/rulesets/update`（`Reloader::update_rule_sets`，逐个强制下载，失败的保留原内容）。应用 `RuleSetsView.swift` 是“规则”页的第三个标签：运行时显示上面这些，停止时从配置文本读出规则集（`RuleSetSources`，含嵌套在逻辑规则里的），另列其他配置用到的规则集。
+- **验证**：`ruleset::tests::sets_record_their_last_load_hits_and_the_rules_that_use_them`（两条规则用同一文件归为一组、载入状态、文件不存在时记下原因、只有作出决定的规则计入命中）；应用 `RuleSetSourcesTests`；clippy、`swift build` 通过。
+- **留下的问题**：命中次数在每次重载后从零开始；路由测试（`/v1/route`）也会计入命中；界面没有截图确认。
 ### 2026-11-21 规划 C：模块（Module）
 
 - **做了什么**：内核 `src/module.rs`：配置的 `[Module]` 行（`名称 = 路径或地址, enabled, argument, update-interval`）解析进 `Config::modules`；`module::apply` 在 `reload::build_inner` 和 `catalog` 最开始，把启用的模块按设计文档的规则合并进配置原文（`Config::source`）再解析：可前置的各节插到最前（列在前面的模块优先，模块的 `FINAL` 不要），`[General]` 只许可移植的键、`[MITM]` 只许 `hostname`，支持 `%APPEND%`/`%INSERT%`、`{{{参数}}}`、`#!system`、`#!requirement`；规则引用的策略必须是配置或节点库已有的。载入时不合规或读不到的模块只跳过它自己，结果在 `Config::module_status`（`GET /v1/modules`、`catalog` 的 `modules`）；严格检查拒绝内容不合规和本地文件不存在，远程下载失败不拒绝。`sluice module-preview` 给应用的添加表单用。设计文档的待定问题按建议定：模块存在配置里、运行时只跳过出错的模块、列在前面的优先。应用：`ModuleList.swift`（`ModuleEntry` 读写 `[Module]` 行、`ModuleConfig.setting` 整节改写并保留注释、`ModulesView` 卡片列表、`AddModuleSheet` 先读取后添加、`ModuleArgumentsSheet`），“规则”页加“规则 / 模块”切换（`RulesPageSwitch`）。

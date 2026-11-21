@@ -94,6 +94,20 @@ pub enum SetKind {
     GeoIpDat,
 }
 
+impl SetKind {
+    /// The rule keyword that reads this kind of set.
+    pub fn name(self) -> &'static str {
+        match self {
+            SetKind::Rules => "RULE-SET",
+            SetKind::Domains => "DOMAIN-SET",
+            SetKind::IpCidrs => "CIDR-SET",
+            SetKind::SingBoxBinary => "SRS-SET",
+            SetKind::MihomoBinary => "MRS-SET",
+            SetKind::GeoIpDat => "GEOIP-DAT",
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct SetData {
     pub(crate) loaded: bool,
@@ -214,6 +228,21 @@ pub struct RuleSet {
     pub download_via: Option<String>,
     pub geoip_tag: Option<String>,
     pub data: RwLock<SetData>,
+    /// Times a rule matched through this set since it was loaded.
+    pub hits: std::sync::atomic::AtomicU64,
+    pub status: std::sync::Mutex<SetStatus>,
+}
+
+/// The last load of a rule set, for `GET /v1/rulesets`.
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct SetStatus {
+    /// Unix seconds of the last successful load.
+    pub updated_at: Option<u64>,
+    pub entries: usize,
+    /// `file`, `network`, `cache`…: where the last good copy came from.
+    pub from: Option<String>,
+    /// Why the last attempt failed; the set keeps what it had.
+    pub error: Option<String>,
 }
 
 impl RuleSet {
@@ -222,14 +251,29 @@ impl RuleSet {
             source.rsplit_once('|').map_or((source, None), |(source, option)| (source, Some(option.to_owned())))
         } else { (source, None) };
         let (download_via, geoip_tag) = if kind == SetKind::GeoIpDat { (None, option) } else { (option, None) };
-        Arc::new(RuleSet { source: source.to_string(), kind, geosite_tag: None, download_via, geoip_tag, data: RwLock::new(SetData::default()) })
+        Arc::new(RuleSet { source: source.to_string(), kind, geosite_tag: None, download_via, geoip_tag, data: RwLock::new(SetData::default()), hits: Default::default(), status: Default::default() })
     }
 
     pub fn geosite(tag: &str, source: &str) -> Arc<Self> {
-        Arc::new(RuleSet { source: source.into(), kind: SetKind::Domains, geosite_tag: Some(tag.into()), download_via: None, geoip_tag: None, data: RwLock::new(SetData::default()) })
+        Arc::new(RuleSet { source: source.into(), kind: SetKind::Domains, geosite_tag: Some(tag.into()), download_via: None, geoip_tag: None, data: RwLock::new(SetData::default()), hits: Default::default(), status: Default::default() })
     }
 
-    fn is_remote(&self) -> bool {
+    pub fn hit(&self) { self.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+
+    fn record(&self, outcome: &Result<(usize, String)>) {
+        let mut status = self.status.lock().unwrap();
+        match outcome {
+            Ok((entries, from)) => {
+                *status = SetStatus {
+                    updated_at: Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()),
+                    entries: *entries, from: Some(from.clone()), error: None,
+                };
+            }
+            Err(e) => status.error = Some(format!("{e:#}")),
+        }
+    }
+
+    pub(crate) fn is_remote(&self) -> bool {
         self.source.starts_with("http://") || self.source.starts_with("https://")
     }
 
@@ -549,13 +593,19 @@ pub async fn load(set: &RuleSet, base: &Path, max_age: Duration) -> Result<usize
 }
 
 pub(crate) async fn load_on(set: &RuleSet, base: &Path, max_age: Duration, router: Option<&crate::router::Router>) -> Result<usize> {
+    let outcome = load_inner(set, base, max_age, router).await;
+    set.record(&outcome);
+    outcome.map(|(n, _)| n)
+}
+
+async fn load_inner(set: &RuleSet, base: &Path, max_age: Duration, router: Option<&crate::router::Router>) -> Result<(usize, String)> {
     if let Some(tag) = &set.geosite_tag {
         let data = fetch_binary(&set.source, base, max_age, None, |bytes| crate::geosite::parse(bytes, tag)).await
             .with_context(|| format!("GEOSITE {tag}: database {}", set.source))?;
         let n = data.len();
         *set.data.write().unwrap() = SetData { loaded: true, ..data };
         info!("GEOSITE {tag}: {n} entries from {}", set.source);
-        return Ok(n);
+        return Ok((n, "database".into()));
     }
     if matches!(set.kind, SetKind::SingBoxBinary | SetKind::MihomoBinary | SetKind::GeoIpDat) {
         let via = set.download_via.as_deref().map(|policy| Ok::<_, anyhow::Error>(
@@ -568,7 +618,7 @@ pub(crate) async fn load_on(set: &RuleSet, base: &Path, max_age: Duration, route
         }).await.with_context(|| format!("binary rule set {}", set.source))?;
         let n = data.len();
         *set.data.write().unwrap() = SetData { loaded: true, ..data };
-        return Ok(n);
+        return Ok((n, if set.is_remote() { "network or cache" } else { "file" }.into()));
     }
     let result = fetch_validated(&set.source, base, max_age, None, |text| {
         let (data, skipped) = SetData::parse(text, set.kind);
@@ -577,7 +627,8 @@ pub(crate) async fn load_on(set: &RuleSet, base: &Path, max_age: Duration, route
         }
         Ok(())
     }).await.with_context(|| format!("rule set {}", set.source))?;
-    Ok(set.install(&result.text, result.from))
+    let from = match &result.last_error { Some(e) => format!("{} (download failed: {e})", result.from), None => result.from.to_string() };
+    Ok((set.install(&result.text, result.from), from))
 }
 
 /// Re-downloads remote sets every `interval`.
@@ -786,6 +837,30 @@ async fn http_get_bytes(source: &str, user_agent: Option<&str>, via: DownloadVia
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn sets_record_their_last_load_hits_and_the_rules_that_use_them() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-set-status-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        std::fs::write(dir.join("ads.list"), "DOMAIN-SUFFIX,ads.example\nDOMAIN,track.example\n").unwrap();
+        let text = format!("[Rule]\nRULE-SET,{0},REJECT\nOR,((RULE-SET,{0}),(DOMAIN,x.example)),DIRECT\nRULE-SET,{1},DIRECT\nFINAL,DIRECT\n",
+            dir.join("ads.list").display(), dir.join("missing.list").display());
+        let cfg = crate::config::Config::parse(&text).unwrap();
+        let router = crate::router::Router::new(&cfg).unwrap();
+        for set in router.rule_sets() { let _ = load_on(&set, &dir, Duration::ZERO, None).await; }
+        let usage = router.rule_set_usage();
+        let ads = usage.iter().find(|(s, _)| s[0].source.ends_with("ads.list")).unwrap();
+        assert_eq!(ads.1.iter().map(|(i, _, p)| (*i, p.as_str())).collect::<Vec<_>>(), [(1, "REJECT"), (2, "DIRECT")], "the same file is one set used by two rules");
+        assert_eq!(ads.0.len(), 2, "each rule keeps its own copy");
+        let status = ads.0[0].status.lock().unwrap().clone();
+        assert_eq!((status.entries, status.from.as_deref(), status.error.as_ref()), (2, Some("file"), None));
+        assert!(status.updated_at.is_some());
+        let missing = usage.iter().find(|(s, _)| s[0].source.ends_with("missing.list")).unwrap();
+        assert!(missing.0[0].status.lock().unwrap().error.as_deref().unwrap().contains("missing.list"));
+        let decision = router.decide(&crate::util::Target::new("cdn.ads.example", 443)).await.unwrap();
+        assert_eq!(decision.policy, "REJECT");
+        assert_eq!(ads.0.iter().map(|s| s.hits.load(std::sync::atomic::Ordering::Relaxed)).sum::<u64>(), 1, "only the rule that decided counts");
+    }
+
     use super::*;
 
     #[test]

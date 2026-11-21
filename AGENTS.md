@@ -33,6 +33,7 @@ Sluice 是功能强大的专业网络代理软件。主线是自定义配置，�
 - `CommandPalette.swift`：命令面板（⌘K）。`CommandPaletteModel` 是纯逻辑（按当前状态列出命令、按关键词过滤），有单元测试；新增全局操作时在这里加一条命令。
 - `../SluiceMenuKit/`：共用菜单绘制（`MenuColumnView`、`MenuLatencyTestView`、`MenuBarLabel`、`MenuPalette`）与 Mach 端口协议 `MenuBridgeProtocol.swift`；`../SluiceMenuBar/` 和 `MenuBarBridge.swift` 让菜单能在其他应用全屏时显示，避开 macOS 26 对有 Dock 图标应用的限制。主应用的 `MenuBarStatusItem` 构建菜单，`MenuSerializer` 转成行数据发送给辅助程序，辅助程序绘制并回传选中行；辅助程序缺失（如 `swift run`）或退出时回退到主应用自己的状态栏图标。
 - `SubscriptionLibrary.swift`：订阅库第一版只剩迁移用的读取（`entries(in:)`、`isReference`）。节点库在 `NodeLibrary.swift`（数据与写入）、`NodeLibraryViews.swift`（表单）、`NodeLibraryMigration.swift`（升级迁移），设计见 `docs/development.md`“关键设计 → 节点库与配置”。
+- `RuleSetsView.swift`：“规则”页的“规则集”标签，数据来自内核 `GET /v1/rulesets`（`Router::rule_set_usage`、`RuleSet::status`/`hits`）。
 - `ModuleList.swift`：模块（`[Module]`）。`ModuleEntry`/`ModuleConfig` 读写 `[Module]` 行，`ModulesView` 是“规则”页的“模块”标签（`RulesPageSwitch` 切换），添加前经 `sluice module-preview` 读取；合并规则在内核 `src/module.rs`。
 - `RequestActions.swift`：请求的共用部分。`RequestFacts` 统一最近请求、活动连接和面板行的数据；`RequestMenu` 把菜单生成为数据（`RequestMenuEntry`），右键菜单和详情栏 `RequestInspector` 都从它渲染；`RequestRules` 负责“从请求新建规则”的文本改动。三处请求列表新增操作时只改这里。
 - `DashboardRequests.swift`：请求行（`DashboardRequest`）、表格单元格和底部详情面板 `DashboardDetailPanel`。主窗口“请求”页（`RequestsView`）和面板窗口共用 `DashboardView.swift` 的 `DashboardRequestsView`（主窗口传入 `mode` 切换最近/活动），改请求界面只改这一处。不在应用包里的程序图标由 `AppNames.standInIcon` 选代表应用（`serviceIcons`）。进程图标和名称由 `AppNames` 按内核上报的可执行文件路径解析，`AppNames.client` 在解码连接时登记路径；Sluice 自己的请求用 `AppNames.internalClient` 表示。

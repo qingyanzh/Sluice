@@ -2888,3 +2888,23 @@
 "这份配置里已经有同名的模块" = "This profile already has a module with that name";
 "参数替换模块里的 {{{名称}}}；留空使用模块写的默认值" = "Arguments replace {{{name}}} in the module; leave one empty to use the module's default";
 "这个模块没有声明参数" = "This module declares no arguments";
+
+/* Rule sets */
+"规则集" = "Rule Sets";
+"规则集在代理运行时更新" = "Rule sets update while the proxy is running";
+"当前配置（%@）" = "Current Profile (%@)";
+"没有规则集" = "No Rule Sets";
+"没有匹配的规则集" = "No Matching Rule Sets";
+"规则里的 RULE-SET、DOMAIN-SET、GEOSITE 等会列在这里" = "RULE-SET, DOMAIN-SET, GEOSITE and other sets in the rules appear here";
+"试试其他关键词" = "Try other keywords";
+"代理运行时显示每个规则集的条目数、更新时间和命中次数" = "While the proxy runs, each rule set shows its entries, last update and hits";
+"其他配置用到的规则集" = "Rule Sets in Other Profiles";
+"规则用到的规则集：更新状态和命中次数" = "The rule sets your rules use: update status and hits";
+"搜索规则集" = "Search Rule Sets";
+"立即下载当前配置的所有远程规则集；下载失败时保留原来的内容" = "Download every remote rule set of this profile now; a set keeps its contents when its download fails";
+"复制规则集地址" = "Copy the rule set's address";
+"条目" = "Entries";
+"更新" = "Updated";
+"未载入" = "Not Loaded";
+"第 %lld 条" = "Rule %lld";
+"只用于 DNS 规则" = "Used only by DNS rules";
