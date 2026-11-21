@@ -113,6 +113,10 @@ final class RequestActionsTests: XCTestCase {
 }
 
 final class HTTPExchangeTests: XCTestCase {
+    func testCurlQuotesCustomMethodsAsOneShellArgument() {
+        let request = HTTPExchange(method: "CUSTOM|echo'$(id)`id`", url: "https://example.test/", requestHeaders: [])
+        XCTAssertTrue(request.curlCommand.contains("-X " + shellQuote(request.method.uppercased())))
+    }
     func testDecodesHeaderPairsInOrderAndOptionalResponse() throws {
         let json = #"{"method":"GET","url":"https://api.example.com/v1?x=1","request_headers":[["accept","*/*"],["cookie","a=b"]],"status":null,"response_headers":[],"duration_ms":null,"error":"TLS failed"}"#
         let exchange = try JSONDecoder().decode(HTTPExchange.self, from: Data(json.utf8))
@@ -137,7 +141,7 @@ final class HTTPExchangeTests: XCTestCase {
         let post = HTTPExchange(method: "post", url: "https://example.com/", requestHeaders: [("content-length", "12"), ("content-type", "application/json")])
         XCTAssertFalse(post.canReplay, "a core that kept no body cannot send a POST again faithfully")
         XCTAssertNotNil(post.replayObstacle)
-        XCTAssertTrue(post.curlCommand.hasPrefix("curl \\\n  -X POST \\\n  'https://example.com/' \\\n  -H 'content-type: application/json'"))
+        XCTAssertTrue(post.curlCommand.hasPrefix("curl \\\n  -X 'POST' \\\n  'https://example.com/' \\\n  -H 'content-type: application/json'"))
         XCTAssertTrue(post.curlCommand.contains("--data-binary @-"))
         XCTAssertEqual(HTTPExchange(method: "HEAD", url: "http://e.test/", requestHeaders: []).curlCommand, "curl \\\n  --head \\\n  'http://e.test/'")
         XCTAssertEqual(post.statusText, "等待响应")

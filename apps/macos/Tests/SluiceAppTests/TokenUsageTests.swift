@@ -2,6 +2,19 @@ import XCTest
 @testable import SluiceApp
 
 final class TokenUsageTests: XCTestCase {
+    func testExtremeUsageCountersCannotOverflowParsingLedgerOrReports() {
+        let event = TokenLogParser.claudeLine(line(claudeMessage("large", at: "2026-11-15T10:00:00Z", input: Int.max, read: Int.max, write: -1, output: 1)))!
+        XCTAssertEqual(event.counts.total, Int.max)
+        XCTAssertEqual(event.counts.cacheWrite, 0)
+        let ledger = TokenLedger.file([event, event], tool: .claude)
+        XCTAssertEqual(ledger.slots.first?.input, Int.max)
+        XCTAssertEqual(TokenLedger.events(ledger).first?.counts.total, Int.max)
+        let report = TokenReport.make([event, event], tool: .claude, now: event.date) { _ in nil }
+        XCTAssertEqual(report.buckets(.day).last?.breakdown.total.total, Int.max)
+        var state = TokenLogParser.CodexState()
+        let data = line(["timestamp": "2026-11-15T10:00:00Z", "type": "event_msg", "payload": ["type": "token_count", "info": ["total_token_usage": ["input_tokens": 0, "cached_input_tokens": Int.max, "cache_write_input_tokens": Int.max]]]])
+        XCTAssertEqual(TokenLogParser.codexLine(data, state: &state)?.counts.total, Int.max)
+    }
     private func line(_ object: [String: Any]) -> Data {
         try! JSONSerialization.data(withJSONObject: object)
     }
