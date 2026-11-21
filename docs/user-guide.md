@@ -138,8 +138,6 @@ curl --proxy socks5h://127.0.0.1:6253 https://example.com/
 - **新建规则**：右键菜单和详情里的“新建规则”列出这个请求能匹配的每种条件，每种条件再选策略组、直接连接或拒绝：主域名及子域名（`DOMAIN-SUFFIX`）、仅此主机（`DOMAIN`）、包含关键词（`DOMAIN-KEYWORD`，取主域名的名字部分）；目标是 IP 时为此 IP（`IP-CIDR`/`IP-CIDR6`，带 `no-resolve`）和它所在的 /24 网段；不是 80、443 时为端口（`DEST-PORT`）；应用（能找到应用包时用 `PROCESS-BUNDLE`，连同它的辅助进程一起匹配；否则用 `PROCESS-NAME`）；以及“仅此应用访问此目标”（`AND`，应用与主机或 IP 同时满足）。新规则放在 `[Rule]` 最前面，因此对之后的连接立即生效；如果已有条件相同的规则，只改它的策略而不重复添加。内核正在启动或应用配置时这些项不可用。
 - **断开连接**：仅活动连接可用。
 
-SSR、VMess 和 mieru 连接关闭时会取消两端加解密任务，并释放未回包的服务端连接。Hysteria2 的 TCP 握手完整读取服务端消息，只保留开头 4 KiB 用于错误提示；缺少消息或填充字节时拒绝握手，UDP 会话随 QUIC 连接或应用接收端关闭而清理。
-
 #### HTTP 详情、cURL 与重放
 
 内核能读到请求内容时（明文 HTTP，或 `[MITM]` 的 `hostname` 命中后解密的 HTTPS），最近请求的详情栏会多出一组“HTTP”：
@@ -469,6 +467,8 @@ macOS 从系统主网络服务读取当前网络；主服务是 VPN 或其他代
 语法参考 [Surge Smart Group](https://manual.nssurge.com/policy-groups/smart.html) 与 [Subnet Group](https://manual.nssurge.com/policy-groups/subnet.html)，实际支持范围与差异以上述说明为准。
 
 ### 协议与链式能力
+
+SSR、VMess 和 mieru 连接关闭时会取消两端加解密任务，并释放未回包的服务端连接。Hysteria2 的 TCP 握手完整读取服务端消息，只保留开头 4 KiB 用于错误提示；缺少消息或填充字节时拒绝握手，UDP 会话随 QUIC 连接或应用接收端关闭而清理。 sing-mux 流关闭时清理后台转发与会话登记；远端错误消息最多接受 4 KiB，超长消息立即报错。
 
 VMess 的 `encrypt-method` 支持 `auto`、`aes-128-gcm`、`chacha20-poly1305`、`none` 和 `zero`；`none` 保留分块框架，`zero` 使用原始正文流，两者均保留 VMess 请求/响应头验证。VLESS 与 VMess 的 UDP 使用 XUDP，数据报可以跨流式分块。所有原生和 YAML 节点均保留显式 `udp=false`，并在 UDP 链路中执行；该开关不影响 TCP。WireGuard/MASQUE 支持 IPv4 分片；IPv6 UDP 在 IP 栈外完成源分片及有界重组，保留数据报边界。重组最多同时保留 32 个数据报，30 秒失效，丢弃重叠分片。WireGuard 与 MASQUE 的链式会话仅按内核已解析的相同前缀复用，不能复用其他出口的连接。切换 WireGuard 前缀时停止旧隧道，避免同一密钥的两条会话反复改变服务端端点。
 

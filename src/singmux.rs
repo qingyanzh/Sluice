@@ -172,7 +172,7 @@ impl Mux {
         let session = Arc::new(Session::start(wire, &self.options).await?);
         let mut stream = session.open().await?;
         stream.write_all(&stream_request(0, target)?).await?;
-        Ok(Box::new(Holding { inner: Box::new(StatusChecked::new(stream)), _session: session }))
+        Ok(crate::util::keep_stream(Box::new(StatusChecked::new(stream)), session))
     }
 
     pub async fn open_udp_unshared(&self, first: &Target) -> Result<UdpPipe> {
@@ -280,7 +280,8 @@ impl Drop for Session {
 fn h2_bridge(mut send: h2::SendStream<Bytes>, response: h2::client::ResponseFuture) -> BoxStream {
     let (app, bridge) = tokio::io::duplex(64 * 1024);
     let (mut input, mut output) = tokio::io::split(bridge);
-    tokio::spawn(async move {
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn(async move {
         let upload = async {
             let mut buf = vec![0u8; 16384];
             loop {
@@ -318,7 +319,7 @@ fn h2_bridge(mut send: h2::SendStream<Bytes>, response: h2::client::ResponseFutu
         };
         if let Err(e) = tokio::try_join!(upload, download) { debug!("sing-mux h2mux stream: {e:#}"); }
     });
-    Box::new(app)
+    crate::util::keep_stream(Box::new(app), tasks)
 }
 
 // smux version 1: `ver(1) cmd(1) length(u16 LE) sid(u32 LE)` then `length` bytes.
@@ -339,6 +340,24 @@ fn smux_frame(cmd: u8, sid: u32, payload: &[u8]) -> Vec<u8> {
 }
 
 type StreamTable = Arc<StdMutex<HashMap<u32, mpsc::Sender<Vec<u8>>>>>;
+
+struct SmuxStreamOwner {
+    tasks: tokio::task::JoinSet<()>,
+    frames: mpsc::Sender<Vec<u8>>,
+    streams: StreamTable,
+    sid: u32,
+    finished: Arc<AtomicBool>,
+}
+
+impl Drop for SmuxStreamOwner {
+    fn drop(&mut self) {
+        self.tasks.abort_all();
+        self.streams.lock().unwrap().remove(&self.sid);
+        if !self.finished.swap(true, Ordering::Relaxed) {
+            let _ = self.frames.try_send(smux_frame(CMD_FIN, self.sid, &[]));
+        }
+    }
+}
 
 struct SmuxSession {
     frames: mpsc::Sender<Vec<u8>>,
@@ -407,13 +426,17 @@ impl SmuxSession {
         // The client's first stream is 3, then 5, 7… (xtaci/smux).
         let sid = self.next.fetch_add(2, Ordering::Relaxed) + 2;
         let (incoming, mut received) = mpsc::channel::<Vec<u8>>(128);
+        let permit = self.frames.reserve().await.map_err(|_| anyhow!("smux session closed"))?;
         self.streams.lock().unwrap().insert(sid, incoming);
-        self.frames.send(smux_frame(CMD_SYN, sid, &[])).await.map_err(|_| anyhow!("smux session closed"))?;
+        permit.send(smux_frame(CMD_SYN, sid, &[]));
         let (app, bridge) = tokio::io::duplex(64 * 1024);
         let (mut input, mut output) = tokio::io::split(bridge);
         let frames = self.frames.clone();
         let streams = self.streams.clone();
-        tokio::spawn(async move {
+        let finished = Arc::new(AtomicBool::new(false));
+        let closing = finished.clone();
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(async move {
             let upload = async {
                 let mut buf = vec![0u8; SMUX_MAX_FRAME];
                 loop {
@@ -422,7 +445,9 @@ impl SmuxSession {
                         Ok(n) => if frames.send(smux_frame(CMD_PSH, sid, &buf[..n])).await.is_err() { return },
                     }
                 }
-                let _ = frames.send(smux_frame(CMD_FIN, sid, &[])).await;
+                if let Ok(permit) = frames.reserve().await {
+                    if !closing.swap(true, Ordering::Relaxed) { permit.send(smux_frame(CMD_FIN, sid, &[])); }
+                }
             };
             let download = async {
                 while let Some(data) = received.recv().await {
@@ -433,7 +458,9 @@ impl SmuxSession {
             tokio::join!(upload, download);
             streams.lock().unwrap().remove(&sid);
         });
-        Ok(Box::new(app))
+        Ok(crate::util::keep_stream(Box::new(app), SmuxStreamOwner {
+            tasks, frames: self.frames.clone(), streams: self.streams.clone(), sid, finished,
+        }))
     }
 }
 
@@ -464,6 +491,7 @@ fn error_message(buf: &[u8]) -> Option<String> {
         shift += 7;
         if shift > 28 { return Some("malformed error".into()); }
     }
+    if len > 4096 { return Some("error message exceeds 4096 bytes".into()); }
     buf.get(at..at + len).map(|m| String::from_utf8_lossy(m).into_owned())
 }
 
@@ -521,30 +549,6 @@ impl AsyncRead for StatusChecked {
 }
 
 impl AsyncWrite for StatusChecked {
-    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, data: &[u8]) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.inner).poll_write(cx, data)
-    }
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.inner).poll_flush(cx)
-    }
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.inner).poll_shutdown(cx)
-    }
-}
-
-/// A stream that keeps its own session alive.
-struct Holding {
-    inner: BoxStream,
-    _session: Arc<Session>,
-}
-
-impl AsyncRead for Holding {
-    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, out: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.inner).poll_read(cx, out)
-    }
-}
-
-impl AsyncWrite for Holding {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, data: &[u8]) -> Poll<std::io::Result<usize>> {
         Pin::new(&mut self.inner).poll_write(cx, data)
     }
@@ -709,6 +713,28 @@ impl AsyncRead for Padded {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn dropping_a_smux_stream_removes_it_without_waiting_for_a_peer_fin() {
+        let (wire, mut peer) = tokio::io::duplex(4096);
+        let session = SmuxSession::start(Box::new(wire));
+        let stream = session.open().await.unwrap();
+        let mut frame = [0u8; 8];
+        peer.read_exact(&mut frame).await.unwrap();
+        assert_eq!(frame, smux_frame(CMD_SYN, 3, &[]).as_slice());
+        assert_eq!(session.streams.lock().unwrap().len(), 1);
+        drop(stream);
+        assert!(session.streams.lock().unwrap().is_empty());
+        tokio::time::timeout(std::time::Duration::from_secs(1), peer.read_exact(&mut frame)).await.unwrap().unwrap();
+        assert_eq!(frame, smux_frame(CMD_FIN, 3, &[]).as_slice());
+        session.close();
+    }
+
+    #[tokio::test]
+    async fn oversized_remote_errors_are_rejected_before_the_body_arrives() {
+        let mut stream = StatusChecked::new(Box::new(std::io::Cursor::new(vec![1, 0xff, 0xff, 0xff, 0xff, 0x7f])));
+        assert!(stream.read_u8().await.unwrap_err().to_string().contains("exceeds 4096"));
+    }
 
     /// A sing-mux server for tests: reads the session header, serves smux or h2mux
     /// streams, answers each stream request with success and echoes TCP data, or echoes
