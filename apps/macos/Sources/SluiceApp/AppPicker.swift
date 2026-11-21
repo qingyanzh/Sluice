@@ -8,9 +8,7 @@ extension GuardableApp {
     /// Apps in the usual application folders (and one folder deep, for suites), by name.
     /// Read once per launch, off the main thread.
     static func installed() async -> [GuardableApp] {
-        installedLock.lock()
-        if let cached = installedCache { installedLock.unlock(); return cached }
-        installedLock.unlock()
+        if let cached = installedLock.withLock({ installedCache }) { return cached }
         let found = await Task.detached(priority: .userInitiated) { () -> [GuardableApp] in
             let fm = FileManager.default
             let home = fm.homeDirectoryForCurrentUser.path
@@ -38,7 +36,7 @@ extension GuardableApp {
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         }.value
-        installedLock.lock(); installedCache = found; installedLock.unlock()
+        installedLock.withLock { installedCache = found }
         return found
     }
 

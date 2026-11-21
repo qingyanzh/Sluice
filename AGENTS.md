@@ -28,7 +28,7 @@ Sluice 是功能强大的专业网络代理软件。主线是自定义配置，�
 
 ## macOS 应用代码分布（`apps/macos/Sources/SluiceApp/`）
 
-- `Core.swift`：应用状态核心（`Core` 类），负责内核进程、Helper、系统代理与增强模式接管、配置切换。接管流程的状态机在 `TakeoverTransition.swift`。网络变化时 `networkEnvironmentChanged` 先问内核 `POST /v1/network/refresh`（`sysnet::refresh_pinned`）：同一网卡只改路由不重启，换了网卡才重启增强模式。最近请求由 `Core.mergedConnections` 与内核快照合并（应用保留 2000 条，跨内核重启不清空）。 日志、连接和流量等高频数据放在 `Core.live`（`LiveFeed`）；页面读取这些数据时，要把 `body` 包在 `LiveScope(core.live) { … }` 里，否则不会随数据刷新。
+- `Core.swift`：应用状态核心（`Core` 类），负责内核进程、Helper、系统代理与增强模式接管、配置切换。接管流程的状态机在 `TakeoverTransition.swift`。网络变化时 `networkEnvironmentChanged` 先问内核 `POST /v1/network/refresh`（`sysnet::refresh_pinned`）：同一网卡只改路由不重启，换了网卡才重启增强模式。最近请求由 `Core.mergedConnections` 与内核快照合并（应用保留 2000 条，跨内核重启不清空）。 子进程 stdout 按原始字节交给 `CoreLogLines`，完整行才解码 UTF-8；出口地区批量检查绑定配置路径与监控代次，过期结果不写回。日志、连接和流量等高频数据放在 `Core.live`（`LiveFeed`）；页面读取这些数据时，要把 `body` 包在 `LiveScope(core.live) { … }` 里，否则不会随数据刷新。
 - `Views.swift`：`Pane` 侧栏枚举、`Sidebar`、`MainView`。`MainView.keptAlive`（活动、请求）打开后常驻、切换时只显示或隐藏，其余页面每次重建；隐藏的页面 `pageActive` 为假，`LiveScope` 暂停实时刷新，需要随页面显隐开关的工作用 `onPageVisibility`，不要用 `onAppear`/`onDisappear`。各页面分在 `ActivityView`、`RequestsView`、`PolicyBrowserView`、`Subscriptions`、`NodeBrowser`、`RuleView`、`LogsView`、`DNSView`、`ConfigView`、`SettingsViews` 等文件。
 - `CommandPalette.swift`：命令面板（⌘K）。`CommandPaletteModel` 是纯逻辑（按当前状态列出命令、按关键词过滤），有单元测试；新增全局操作时在这里加一条命令。
 - `../SluiceMenuKit/`：共用菜单绘制（`MenuColumnView`、`MenuLatencyTestView`、`MenuBarLabel`、`MenuPalette`）与 Mach 端口协议 `MenuBridgeProtocol.swift`；`../SluiceMenuBar/` 和 `MenuBarBridge.swift` 让菜单能在其他应用全屏时显示，避开 macOS 26 对有 Dock 图标应用的限制。主应用的 `MenuBarStatusItem` 构建菜单，`MenuSerializer` 转成行数据发送给辅助程序，辅助程序绘制并回传选中行；辅助程序缺失（如 `swift run`）或退出时回退到主应用自己的状态栏图标。
