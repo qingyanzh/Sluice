@@ -269,24 +269,6 @@ pub fn new_order_id(now: i64) -> String {
     format!("SL{}{:08X}", iso(now)[..10].replace('-', ""), rand::random::<u32>())
 }
 
-/// Applies a paid order on top of what the account has:
-/// - lifetime: its seats add to the lifetime seats (a trial ends);
-/// - year: a live yearly license with the same seats gets another year from its end;
-///   otherwise the yearly seats become the order's for a year from the later of now and
-///   the current yearly end. With lifetime seats, yearly seats come in addition.
-///
-/// The license it replaced is kept on the order so a refund can put it back.
-/// An upgrade sets the lifetime seats to the order's total and ends the yearly seats it
-/// absorbed.
-pub fn apply_payment(s: &Service, order_id: &str, account_id: i64, plan: &str, mode: &str, seats: i64, now: i64) -> anyhow::Result<License> {
-    let current = s.store.ensure_license(account_id, now, s.config.trial_seconds)?;
-    s.store.set_order_previous(order_id, &current)?;
-    let mut license = current;
-    apply_to(&mut license, plan, mode, seats, now);
-    s.store.set_license(account_id, &license, now)?;
-    Ok(license)
-}
-
 /// The license after an order of `plan` × `seats` applied as `mode`.
 pub fn apply_to(license: &mut License, plan: &str, mode: &str, seats: i64, now: i64) {
     if plan == "lifetime" {
@@ -302,20 +284,8 @@ pub fn apply_to(license: &mut License, plan: &str, mode: &str, seats: i64, now: 
         let base = if live_year { license.expires } else { now };
         license.kind = "paid".into();
         license.seats = seats;
-        license.expires = (base + YEAR).min(LIFETIME_EXPIRES - 1);
+        license.expires = base.saturating_add(YEAR).min(LIFETIME_EXPIRES - 1);
     }
-}
-
-/// Takes back a refunded order: restores the license it replaced, or for orders paid before
-/// that was recorded, removes the year it added.
-pub fn revert_payment(s: &Service, order_id: &str, account_id: i64, now: i64) -> anyhow::Result<License> {
-    let current = s.store.ensure_license(account_id, now, s.config.trial_seconds)?;
-    let license = match s.store.order_previous(order_id)? {
-        Some(previous) => previous,
-        None => License { expires: current.expires - YEAR, ..current.clone() },
-    };
-    s.store.set_license(account_id, &license, now)?;
-    Ok(license)
 }
 
 pub fn paid_notice(license: &License) -> Notice {

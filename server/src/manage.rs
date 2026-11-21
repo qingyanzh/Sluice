@@ -43,7 +43,10 @@ fn admin(s: &Service, headers: &HeaderMap, lang: Lang) -> Result<String, ApiErro
 pub fn day_start(date: &str) -> Option<i64> {
     let mut parts = date.trim().splitn(3, '-').map(|p| p.parse::<i64>().ok());
     let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) { return None; }
+    if !(1..=9999).contains(&y) || !(1..=12).contains(&m) { return None; }
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days = match m { 2 => if leap { 29 } else { 28 }, 4 | 6 | 9 | 11 => 30, _ => 31 };
+    if !(1..=days).contains(&d) { return None; }
     // Days from 1970-01-01 (Howard Hinnant's days_from_civil).
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -283,6 +286,11 @@ mod tests {
 
     #[test]
     fn days_and_periods_are_beijing_time() {
+        for invalid in ["2026-02-29", "2026-02-31", "1900-02-29", "2026-04-31", "9223372036854775807-01-01", "0000-01-01"] {
+            assert!(day_start(invalid).is_none(), "{invalid}");
+        }
+        assert!(day_start("2000-02-29").is_some());
+        assert!(day_start("2024-02-29").is_some());
         // 2026-11-07 00:00 Beijing = 2026-11-06 16:00 UTC.
         assert_eq!(iso(day_start("2026-11-07").unwrap() + TZ), "2026-11-07T00:00:00Z");
         assert!(day_start("2026-13-01").is_none() && day_start("nope").is_none());
