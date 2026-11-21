@@ -1178,7 +1178,7 @@ impl Router {
         if self.scripts.enabled != old.scripts.enabled || serde_json::to_value(&self.scripts.scripts).ok() != serde_json::to_value(&old.scripts.scripts).ok() { return false; }
         let identity = |r: &Router| r.proxy_defs.iter().map(|(n, d)| format!("{n}={}", d.to_line("identity"))).collect::<Vec<_>>();
         format!("{:?}", self.guard.config.defs) == format!("{:?}", old.guard.config.defs)
-            && self.rules.iter().map(ToString::to_string).eq(old.rules.iter().map(ToString::to_string))
+            && self.same_rules(old)
             && format!("{:?}", self.groups) == format!("{:?}", old.groups)
             && identity(self) == identity(old)
             && self.selected.read().unwrap().clone() == old.selected.read().unwrap().clone()
@@ -1204,7 +1204,7 @@ impl Router {
     /// than it needs now, and cutting it would drop the conversation the user is in.
     pub fn reroute_after_reload(&self, old: &Router) {
         if self.guard.is_empty() { return; }
-        let others_same = self.rules.iter().map(ToString::to_string).eq(old.rules.iter().map(ToString::to_string))
+        let others_same = self.same_rules(old)
             && format!("{:?}", self.groups) == format!("{:?}", old.groups)
             && self.proxy_defs.iter().map(|(n, d)| format!("{n}={}", d.to_line("identity"))).eq(old.proxy_defs.iter().map(|(n, d)| format!("{n}={}", d.to_line("identity"))))
             && self.selected.read().unwrap().clone() == old.selected.read().unwrap().clone();
@@ -1223,6 +1223,10 @@ impl Router {
     }
 
     pub fn ipv6_enabled(&self) -> bool { self.ipv6 }
+
+    fn same_rules(&self, old: &Router) -> bool {
+        self.rules.len() == old.rules.len() && self.rules.iter().zip(&old.rules).all(|(a, b)| a.same_definition(b))
+    }
 
     /// The `[Egress Guard]` switches, with or without any guard defined.
     pub fn guard_config(&self) -> &crate::guard::GuardConfig { &self.guard.config }
@@ -1683,7 +1687,7 @@ impl Router {
                 anyhow::ensure!(expected==outbound,"unexpected test outbound {outbound}");return Ok(Some(stream));
             }
         }
-        let stream: BoxStream = match &self.outbounds[outbound] {
+        let stream: BoxStream = match self.outbounds.get(outbound).ok_or_else(|| anyhow!("unknown outbound {outbound:?}"))? {
             Outbound::Reject => return Ok(None),
             Outbound::Relay => self.open_relay(outbound, target).await?,
             Outbound::Direct => Box::new(connect_tcp(&target.host_str(), target.port).await?),
@@ -2002,7 +2006,7 @@ impl Router {
                 let best = g.options.iter().zip(&results).filter_map(|(o, r)| r.latency_ms.map(|ms| (o, ms))).min_by_key(|(_, ms)| *ms);
                 let cur_ms = g.options.iter().position(|o| *o == current).and_then(|i| results[i].latency_ms);
                 match (best, cur_ms) {
-                    (Some((o, ms)), Some(cur)) if ms + tolerance_ms < cur => Some(o.clone()),
+                    (Some((o, ms)), Some(cur)) if ms.saturating_add(tolerance_ms) < cur => Some(o.clone()),
                     (Some((o, _)), None) => Some(o.clone()),
                     _ => None,
                 }
@@ -2620,6 +2624,22 @@ mod guard_tests {
     }
 
     #[test]
+    fn changing_only_a_rule_policy_reroutes_guarded_connections() {
+        let before = Router::new(&Config::parse(CONFIG).unwrap()).unwrap();
+        let after = Router::new(&Config::parse(&CONFIG.replace("FINAL,DIRECT", "FINAL,AI")).unwrap()).unwrap();
+        assert!(!after.routes_like(&before));
+        let connection = crate::live::register(crate::live::ConnMeta {
+            network: "TCP", target: "policy-reload.chatgpt.com:443".into(), src: None,
+            rule: "FINAL".into(), policy: "AI".into(), chain: vec![], outbound: "Good".into(),
+            process: None, client: Default::default(), traffic: Default::default(),
+            guard: Some("chatgpt".into()), name: None, lookup: None,
+        });
+        after.reroute_after_reload(&before);
+        assert!(connection.is_closed());
+        crate::live::unregister(connection.id);
+    }
+
+    #[test]
     fn switches_parse_and_watch_mode_needs_no_policy() {
         let text = WATCH.replace("[Egress Guard]\n", "[Egress Guard]\nlocal-dns = false\nblock-encrypted-dns = false\nkill-switch = false\n");
         let cfg = Config::parse(&text).unwrap();
@@ -3034,6 +3054,13 @@ mod tests {
     async fn ipv6_disabled_rejects_literal_targets() {
         let r = router("[General]\nipv6=false\n[Rule]\nFINAL,DIRECT");
         assert!(r.connect("DIRECT", &Target::new("::1", 80)).await.err().unwrap().to_string().contains("IPv6"));
+    }
+
+    #[tokio::test]
+    async fn unknown_outbound_returns_an_error_without_panicking() {
+        let r = router("[Rule]\nFINAL,DIRECT");
+        let error = r.connect("missing", &Target::new("example.test", 443)).await.err().unwrap();
+        assert!(error.to_string().contains("unknown outbound"));
     }
 
     #[test]
