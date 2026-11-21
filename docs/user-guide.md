@@ -756,6 +756,22 @@ FINAL,Proxy
 AND,((DOMAIN,a.com),(DST-PORT,443)),Proxy
 ```
 
+### 模块
+
+模块是一份可以复用的配置片段：规则、URL/Header/Body 重写、Map Local、Host，以及 HTTPS 解密的主机名和少数通用设置，写法与 Surge 的 `.sgmodule` 相同。模块按配置启用，写在配置的 `[Module]` 一节：
+
+```ini
+[Module]
+广告过滤 = https://example.com/ads.sgmodule, argument="policy=REJECT"
+公司内网 = company.sgmodule, enabled=false
+```
+
+- **在应用里**：“规则”页右上角切换到“模块”，点“添加模块”填写地址或选择文件，先读取模块看它的名称、说明和参数，再添加。每个模块可以单独开关、调整参数和更新间隔、上下移动或移除。卡片显示已应用的行数；没有应用时写明原因。
+- **叠加方式**：载入配置时，启用的模块的 `[Rule]`、`[URL Rewrite]`、`[Header Rewrite]`、`[Body Rewrite]`、`[Map Local]`、`[Host]` 排在配置自己的这些行前面，所以模块的规则先匹配；多个模块之间，列在前面的优先。模块里的 `FINAL` 不使用，兜底仍是配置自己的。`[MITM]` 只能写 `hostname`，`[General]` 只能写可移植的键（GeoIP/GeoSite/ASN 数据库、日志级别、IPv6、DNS 服务器、`always-real-ip`、`skip-proxy`、嗅探端口等），值可以用 `%APPEND%` 追加或 `%INSERT%` 插到最前。配置文件本身不改。
+- **限制**：模块不能加节点、策略组、订阅、监听端口、增强模式或 CA；规则只能引用这份配置已有的策略组、节点（含节点库里的）和 `DIRECT`、`REJECT`。含 `[Script]` 的模块在脚本实现之前不会应用。
+- **头部和参数**：支持 `#!name`、`#!desc`、`#!system`（不含 `mac` 时不应用）、`#!requirement`（按 `SYSTEM`、`LANGUAGE` 判断）和 `#!arguments=名称:默认值,…`。模块里的 `{{{名称}}}` 换成配置里给的值，没有给就用默认值。`argument` 的写法是 URL 编码的 `键=值&键=值`。
+- **出错时**：载入配置时，读不到或内容不合规的模块只跳过它自己，配置照常使用，原因显示在模块卡片上；保存配置时的检查更严格：内容不合规或本地文件不存在会拒绝保存，远程模块暂时下载不了不影响保存。远程模块按 `update-interval`（默认 86400 秒）更新，和订阅共用下载缓存。命令行 `sluice module-preview <地址或文件> <配置目录>` 输出模块的名称、参数和各节；`GET /v1/modules` 和 `sluice catalog` 的 `modules` 列出每个模块的状态。
+
 ### 在应用里添加和编辑规则
 
 在“规则”页点“编辑规则”，在弹出的窗口里添加、修改、排序本机规则，点“保存”后一起写入；其中点“添加”或双击一条规则，打开规则窗口。跟随模板或来源的配置，规则页按载入顺序列出全部规则，来自模板或来源的规则可在右键菜单中“停用”，页首“恢复已停用的规则”重新启用；编辑窗口里只编辑本机规则，写在来源规则之前的优先匹配，之后的在来源规则都没命中时匹配。规则窗口：
@@ -1171,7 +1187,7 @@ Sluice 使用 Surge 风格的配置语法，功能范围以本指南和当前实
 | --- | --- |
 | 配置导入 | 其他客户端的配置和订阅只取节点（第 3、4 节），策略组、规则、DNS、MITM 和重写不导入；跟随外部完整配置更新组和规则的“托管配置”不再支持，只有 Sluice 内置模板可以托管。 |
 | 自动策略 | 支持 `select`、`url-test`、`fallback`、`load-balance`、`relay`、`smart` 和 `subnet`。智能评分采用本地首响应/失败历史模型，不采集系统重传比例；网络环境读取当前以 macOS 为准，不支持运营商条件。 |
-| HTTP 自动化 | 支持 MITM、静态重写和 Map Local；未实现 `[Script]` 的 JavaScript 请求、响应、规则、DNS、事件及定时钩子，也没有 Module 配置叠加机制。实现方案见[脚本与 Module 的实现设计](#脚本与-module-的实现设计尚未实现)。 |
+| HTTP 自动化 | 支持 MITM、静态重写、Map Local 和模块（`[Module]`，见第 5 节“模块”）；未实现 `[Script]` 的 JavaScript 请求、响应、规则、DNS、事件及定时钩子，含 `[Script]` 的模块不会应用。实现方案见[脚本与 Module 的实现设计](#脚本与-module-的实现设计尚未实现)。 |
 | DNS 环境切换 | 支持加密 DNS、`[Host]`、`always-real-ip` 和按网络切换上游的 `[Network DNS]`；不支持按网络切换其他 `[General]` 设置。 |
 | 局域网设备 | 没有三层网关模式、DHCP 服务、按设备名/MAC 分流及相应设备视图。其他设备使用 HTTP/SOCKS5 监听口不等于三层网关。 |
 | 平台与远程管理 | 当前提供 macOS 应用和命令行内核；没有 iOS/tvOS 客户端、Ponte 或远程设备管理产品。 |

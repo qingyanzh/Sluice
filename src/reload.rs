@@ -121,7 +121,8 @@ async fn build_with_dns(cfg: Config, path: &str, strict: bool, install_dns: bool
     crate::resource_cache::with_profile(path, crate::resource_cache::transaction(Box::pin(build_inner(cfg, path, strict, install_dns)))).await
 }
 
-async fn build_inner(mut cfg: Config, path: &str, strict: bool, install_dns: bool) -> Result<(Config, Router)> {
+async fn build_inner(cfg: Config, path: &str, strict: bool, install_dns: bool) -> Result<(Config, Router)> {
+    let mut cfg = crate::module::apply(cfg, config_dir(path), strict).await?;
     for map in &mut cfg.rewrites.local { map.load(config_dir(path)).await?; }
     load_node_regions(&mut cfg, path);
     subscription::merge_node_library(&mut cfg, config_dir(path))?;
@@ -280,6 +281,8 @@ pub fn sibling_profiles(path: &str) -> Vec<String> {
 pub struct Reloader {
     pub handle: Arc<RouterHandle>,
     pub subscriptions: RwLock<Vec<subscription::SubscriptionInfo>>,
+    /// What loading each `[Module]` line did.
+    pub modules: RwLock<Vec<crate::module::ModuleStatus>>,
     /// The active config file; `switch_profile` changes it.
     path: Mutex<String>,
     fixed: Fixed,
@@ -359,6 +362,7 @@ impl Reloader {
         Arc::new(Reloader {
             handle,
             subscriptions: RwLock::new(cfg.subscriptions.clone()),
+            modules: RwLock::new(cfg.module_status.clone()),
             path: Mutex::new(path.to_string()),
             fixed: Fixed::of(&cfg.general),
             ready: std::sync::atomic::AtomicBool::new(false),
@@ -548,6 +552,7 @@ impl Reloader {
         let mut subscriptions = cfg.subscriptions.clone();
         subscription::mark_changes(&self.subscriptions.read().unwrap(), &mut subscriptions);
         *self.subscriptions.write().unwrap() = subscriptions;
+        *self.modules.write().unwrap() = cfg.module_status.clone();
         *self.last.lock().unwrap() = Instant::now();
         *self.subscription_every.lock().unwrap() = subscription_interval(&cfg);
         let summary = format!("{} proxies, {} groups, {} rules", cfg.proxies.len(), cfg.groups.len(), cfg.rules.len());

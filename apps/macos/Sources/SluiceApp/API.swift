@@ -20,6 +20,8 @@ struct SubscriptionCatalog: Decodable {
     var rules: [CatalogRule]? = nil
     /// Single nodes in the profile's `[Node Scope]` no source has any more.
     var node_scope_missing: Int? = nil
+    /// What loading each `[Module]` line did.
+    var modules: [ModuleStatus]? = nil
 }
 
 extension SubscriptionNode {
@@ -562,6 +564,10 @@ struct APIClient {
 
     func reload() async throws {
         _ = try await request("POST", "/v1/reload", timeout: 120)
+    }
+
+    func modules() async throws -> [ModuleStatus] {
+        try JSONDecoder().decode([ModuleStatus].self, from: await request("GET", "/v1/modules"))
     }
 
     func subscriptions() async throws -> [SubscriptionStatus] {

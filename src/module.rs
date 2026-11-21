@@ -1,0 +1,521 @@
+//! Modules: reusable pieces of a profile (rules, rewrites, Map Local, hosts, MITM host
+//! names and a few general settings) kept in their own file or at a URL and switched on
+//! per profile in `[Module]`:
+//!
+//! ```ini
+//! [Module]
+//! 广告过滤 = https://example.com/ads.sgmodule, argument="policy=REJECT"
+//! 公司 = company.sgmodule, enabled=false
+//! ```
+//!
+//! A module is written like a Surge module: `#!name=`, `#!desc=`, `#!system=mac`,
+//! `#!arguments=name:default,…` and `#!requirement=` headers, `{{{name}}}` placeholders,
+//! then sections. Its `[Rule]`, `[URL Rewrite]`, `[Header Rewrite]`, `[Body Rewrite]`,
+//! `[Map Local]` and `[Host]` lines go in front of the profile's own, so a module comes
+//! first; between modules the one listed first comes first. `[General]` may set only
+//! portable keys and `[MITM]` only `hostname`, each optionally with `%APPEND%` or
+//! `%INSERT%`. Anything else (nodes, groups, subscriptions, listeners, the CA) is refused.
+//! Rules may name only policies the profile already has.
+//!
+//! The profile file itself never changes: `apply` builds the effective text before the
+//! profile is loaded. When loading, a module that cannot be read or does not fit is
+//! skipped on its own and reported in `Config::module_status`; a strict check refuses a
+//! module whose content is wrong or whose local file is missing (a remote module that cannot
+//! be downloaded is still only that module's error).
+use std::collections::HashSet;
+use std::path::Path;
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Result};
+use serde::Serialize;
+
+use crate::config::Config;
+
+/// `[General]` keys a module may set: what a profile can share without touching the
+/// device's listeners, enhanced mode or control API.
+pub const PORTABLE_GENERAL: &[&str] = &[
+    "geoip-db", "geosite-db", "asn-db", "loglevel", "ipv6", "rule-set-update-interval",
+    "dns-server", "dns-bootstrap-server", "dns-bootstrap-system-fallback", "dns-ipv6", "encrypted-dns-server",
+    "encrypted-dns-follow-outbound-mode", "always-real-ip", "skip-proxy", "sniff-tls", "sniff-http", "sniff-quic",
+];
+/// Sections whose lines a module puts in front of the profile's.
+const PREPENDED: &[&str] = &["Rule", "URL Rewrite", "Header Rewrite", "Body Rewrite", "Map Local", "Host"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleDef {
+    pub name: String,
+    pub location: String,
+    pub enabled: bool,
+    pub arguments: Vec<(String, String)>,
+    pub update_interval: u64,
+}
+
+impl ModuleDef {
+    /// `name = location[, enabled=false][, argument="k=v&k=v"][, update-interval=86400]`.
+    pub fn parse(line: &str) -> Result<Self> {
+        let (name, rest) = line.split_once('=').ok_or_else(|| anyhow!("expected name = path or URL"))?;
+        let name = name.trim().to_string();
+        if name.is_empty() { bail!("module needs a name"); }
+        let parts = split_params(rest);
+        let mut parts = parts.into_iter();
+        let location = unquote(&parts.next().unwrap_or_default());
+        if location.is_empty() { bail!("module {name:?} needs a path or URL"); }
+        let mut def = ModuleDef { name, location, enabled: true, arguments: Vec::new(), update_interval: 86400 };
+        for part in parts {
+            let (key, value) = part.split_once('=').ok_or_else(|| anyhow!("bad module option {part:?}"))?;
+            let value = unquote(value.trim());
+            match key.trim() {
+                "enabled" => def.enabled = match value.as_str() { "true" | "1" => true, "false" | "0" => false, _ => bail!("module enabled must be true or false") },
+                "argument" => def.arguments = parse_arguments(&value),
+                "update-interval" => def.update_interval = value.parse::<u64>().map_err(|_| anyhow!("bad module update-interval"))?.max(60),
+                other => bail!("unknown module option {other:?}"),
+            }
+        }
+        Ok(def)
+    }
+
+    pub fn to_line(&self) -> String {
+        let mut line = format!("{} = {}", self.name, quote_if_needed(&self.location));
+        if !self.enabled { line.push_str(", enabled=false"); }
+        if !self.arguments.is_empty() {
+            let args: Vec<String> = self.arguments.iter().map(|(k, v)| format!("{}={}", encode(k), encode(v))).collect();
+            line.push_str(&format!(", argument=\"{}\"", args.join("&")));
+        }
+        if self.update_interval != 86400 { line.push_str(&format!(", update-interval={}", self.update_interval)); }
+        line
+    }
+}
+
+/// What the app shows for each `[Module]` line.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct ModuleStatus {
+    pub name: String,
+    pub location: String,
+    pub enabled: bool,
+    /// `#!name` / `#!desc` of the module, when it was read.
+    pub title: Option<String>,
+    pub description: Option<String>,
+    /// `(name, default, value)` of each declared argument.
+    pub arguments: Vec<(String, String, String)>,
+    /// Lines the module added.
+    pub lines: usize,
+    /// Why it was not applied (`None` when it was, or is switched off).
+    pub error: Option<String>,
+    /// The module does not apply here (`#!system`, `#!requirement`).
+    pub skipped: Option<String>,
+}
+
+fn split_params(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    for c in text.chars() {
+        match c {
+            '"' => { quoted = !quoted; current.push(c); }
+            ',' if !quoted => { out.push(current.trim().to_string()); current.clear(); }
+            _ => current.push(c),
+        }
+    }
+    if !current.trim().is_empty() { out.push(current.trim().to_string()); }
+    out
+}
+
+fn unquote(s: &str) -> String {
+    let s = s.trim();
+    s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(s).to_string()
+}
+
+fn quote_if_needed(s: &str) -> String {
+    if s.contains([',', ' ', '"']) { format!("\"{}\"", s.replace('"', "%22")) } else { s.to_string() }
+}
+
+fn encode(s: &str) -> String {
+    s.bytes().map(|b| match b {
+        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'|' => (b as char).to_string(),
+        _ => format!("%{b:02X}"),
+    }).collect()
+}
+
+fn decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16) { out.push(b); i += 3; continue; }
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `k=v&k=v`, URL-encoded.
+pub fn parse_arguments(text: &str) -> Vec<(String, String)> {
+    text.split('&').filter(|p| !p.is_empty()).map(|pair| match pair.split_once('=') {
+        Some((k, v)) => (decode(k), decode(v)),
+        None => (decode(pair), String::new()),
+    }).collect()
+}
+
+/// A module's text, split up.
+#[derive(Debug, Default)]
+struct Parsed {
+    title: Option<String>,
+    description: Option<String>,
+    system: Option<String>,
+    requirement: Option<String>,
+    declared: Vec<(String, String)>,
+    sections: Vec<(String, Vec<String>)>,
+}
+
+fn parse_module(text: &str) -> Parsed {
+    let mut parsed = Parsed::default();
+    let mut section: Option<usize> = None;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if let Some(header) = line.strip_prefix("#!") {
+            let (key, value) = header.split_once('=').unwrap_or((header, ""));
+            let value = value.trim().to_string();
+            match key.trim() {
+                "name" => parsed.title = Some(value),
+                "desc" => parsed.description = Some(value),
+                "system" => parsed.system = Some(value),
+                "requirement" => parsed.requirement = Some(value),
+                "arguments" => parsed.declared = value.split(',').filter(|a| !a.trim().is_empty()).map(|a| {
+                    let (name, default) = a.split_once(':').unwrap_or((a, ""));
+                    (name.trim().to_string(), unquote(default))
+                }).collect(),
+                _ => {}
+            }
+            continue;
+        }
+        if line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") { continue; }
+        if line.starts_with('[') && line.ends_with(']') {
+            parsed.sections.push((line[1..line.len() - 1].trim().to_string(), Vec::new()));
+            section = Some(parsed.sections.len() - 1);
+            continue;
+        }
+        if let Some(i) = section { parsed.sections[i].1.push(line.to_string()); }
+    }
+    parsed
+}
+
+/// `#!system` names the platforms a module is for (`mac`, `ios`, `tvos`); Sluice is `mac`.
+fn system_applies(system: &str) -> bool {
+    system.split(',').any(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "mac" | "macos" | "osx"))
+}
+
+/// A small evaluator for `#!requirement`: comparisons of `SYSTEM`, `LANGUAGE` and
+/// `CORE_VERSION` joined by `&&` / `||`. `CORE_VERSION` is another client's build number
+/// and has no meaning here, so comparisons with it are taken as met.
+fn requirement_met(expr: &str) -> bool {
+    expr.split("||").any(|any| any.split("&&").all(|cond| {
+        let cond = cond.trim().trim_matches(|c| c == '(' || c == ')').trim();
+        for op in ["!=", ">=", "<=", "==", "=", ">", "<"] {
+            if let Some((var, value)) = cond.split_once(op) {
+                let var = var.trim();
+                let value = value.trim().trim_matches(|c| c == '\'' || c == '"').to_ascii_lowercase();
+                let actual = match var {
+                    "SYSTEM" => "macos".to_string(),
+                    "LANGUAGE" => std::env::var("LANG").unwrap_or_default().to_ascii_lowercase(),
+                    _ => return true,
+                };
+                return match op {
+                    "!=" => actual != value,
+                    "==" | "=" => actual == value || (var == "LANGUAGE" && actual.starts_with(&value)),
+                    _ => true,
+                };
+            }
+        }
+        true
+    }))
+}
+
+/// Replaces `{{{name}}}` with the profile's value, or the declared default.
+fn substitute(text: &str, declared: &[(String, String)], given: &[(String, String)]) -> String {
+    let mut out = text.to_string();
+    for (name, default) in declared {
+        let value = given.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str()).unwrap_or(default);
+        out = out.replace(&format!("{{{{{{{name}}}}}}}"), value);
+    }
+    out
+}
+
+/// The profile's text with one module's lines merged in; also the number of lines added.
+fn merge(profile: &str, module: &Parsed) -> Result<(String, usize)> {
+    let mut sections = split_sections(profile);
+    let mut added = 0;
+    for (name, lines) in &module.sections {
+        match name.as_str() {
+            n if PREPENDED.contains(&n) => {
+                let target = section_mut(&mut sections, n);
+                // Rules go before the profile's; `FINAL` stays the profile's.
+                let lines: Vec<String> = lines.iter().filter(|l| !(n == "Rule" && l.to_ascii_uppercase().starts_with("FINAL"))).cloned().collect();
+                added += lines.len();
+                target.splice(0..0, lines);
+            }
+            "General" => for line in lines {
+                let (key, value) = line.split_once('=').ok_or_else(|| anyhow!("bad [General] line in module"))?;
+                let key = key.trim();
+                if !PORTABLE_GENERAL.contains(&key) { bail!("a module may not set [General] {key}"); }
+                set_value(section_mut(&mut sections, "General"), key, value.trim());
+                added += 1;
+            },
+            "MITM" => for line in lines {
+                let (key, value) = line.split_once('=').ok_or_else(|| anyhow!("bad [MITM] line in module"))?;
+                let key = key.trim();
+                if key != "hostname" { bail!("a module may set only [MITM] hostname, not {key}"); }
+                set_value(section_mut(&mut sections, "MITM"), key, value.trim());
+                added += 1;
+            },
+            "Script" => bail!("modules with [Script] need scripting, which this version does not run"),
+            other => bail!("a module may not contain [{other}]"),
+        }
+    }
+    Ok((join_sections(&sections), added))
+}
+
+/// `key = value` in a section, honouring `%APPEND%` and `%INSERT%` for list values.
+fn set_value(lines: &mut Vec<String>, key: &str, value: &str) {
+    let existing = lines.iter().position(|l| l.split_once('=').is_some_and(|(k, _)| k.trim() == key));
+    let old = existing.map(|i| lines[i].split_once('=').unwrap().1.trim().to_string());
+    let join = |a: &str, b: &str| match (a.is_empty(), b.is_empty()) { (true, _) => b.to_string(), (_, true) => a.to_string(), _ => format!("{a}, {b}") };
+    let new = if let Some(rest) = value.strip_prefix("%APPEND%") {
+        join(old.as_deref().unwrap_or(""), rest.trim())
+    } else if let Some(rest) = value.strip_prefix("%INSERT%") {
+        join(rest.trim(), old.as_deref().unwrap_or(""))
+    } else {
+        value.to_string()
+    };
+    let line = format!("{key} = {new}");
+    match existing { Some(i) => lines[i] = line, None => lines.insert(0, line) }
+}
+
+type Sections = Vec<(Option<String>, Vec<String>)>;
+
+fn split_sections(text: &str) -> Sections {
+    let mut out: Sections = vec![(None, Vec::new())];
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            out.push((Some(line[1..line.len() - 1].trim().to_string()), Vec::new()));
+        } else {
+            out.last_mut().unwrap().1.push(raw.to_string());
+        }
+    }
+    out
+}
+
+fn section_mut<'a>(sections: &'a mut Sections, name: &str) -> &'a mut Vec<String> {
+    let index = match sections.iter().position(|(n, _)| n.as_deref() == Some(name)) {
+        Some(i) => i,
+        None => { sections.push((Some(name.to_string()), Vec::new())); sections.len() - 1 }
+    };
+    &mut sections[index].1
+}
+
+fn join_sections(sections: &Sections) -> String {
+    let mut out = String::new();
+    for (name, lines) in sections {
+        if let Some(name) = name { out.push_str(&format!("[{name}]\n")); }
+        for line in lines { out.push_str(line); out.push('\n'); }
+    }
+    out
+}
+
+/// Policy names rules may use: the profile's groups and nodes, the node library's and the
+/// built-ins. Source-scoped references (`@subscription/node`) are checked when the
+/// profile loads.
+fn known_policies(cfg: &Config, base: &Path) -> HashSet<String> {
+    let mut known: HashSet<String> = ["DIRECT", "REJECT", "REJECT-DROP", "REJECT-TINYGIF"].iter().map(|s| s.to_string()).collect();
+    known.extend(cfg.groups.iter().map(|g| g.name.clone()));
+    known.extend(cfg.proxies.iter().map(|(n, _)| n.clone()));
+    known.extend(cfg.providers.iter().map(|p| p.name.clone()));
+    if let Ok(text) = std::fs::read_to_string(base.join(crate::subscription::NODE_LIBRARY_FILE)) {
+        if let Ok(library) = Config::parse(&text) {
+            known.extend(library.groups.iter().map(|g| g.name.clone()));
+            known.extend(library.proxies.iter().map(|(n, _)| n.clone()));
+            known.extend(library.providers.iter().map(|p| p.name.clone()));
+        }
+    }
+    known
+}
+
+fn check_policies(merged: &Config, before: usize, known: &HashSet<String>) -> Result<()> {
+    // The module's rules are the first ones, in front of the `before` rules already there.
+    let count = merged.rules.len().saturating_sub(before);
+    for rule in merged.rules.iter().take(count) {
+        if !rule.policy.starts_with('@') && !known.contains(&rule.policy) {
+            bail!("rule uses {:?}, which this profile does not have", rule.policy);
+        }
+    }
+    Ok(())
+}
+
+/// The effective profile: `cfg` (parsed from its own text) with its enabled modules.
+pub async fn apply(cfg: Config, base: &Path, strict: bool) -> Result<Config> {
+    if cfg.modules.is_empty() { return Ok(cfg); }
+    let known = known_policies(&cfg, base);
+    let modules = cfg.modules.clone();
+    let mut statuses: Vec<ModuleStatus> = modules.iter().map(|m| ModuleStatus { name: m.name.clone(), location: m.location.clone(), enabled: m.enabled, ..Default::default() }).collect();
+    let mut text = cfg.source.clone();
+    let mut rules = cfg.rules.len();
+    // Last first, so the module listed first ends up in front.
+    for (index, module) in modules.iter().enumerate().rev() {
+        let status = &mut statuses[index];
+        if !module.enabled { continue; }
+        let body = match crate::ruleset::fetch_validated(&module.location, base, Duration::from_secs(module.update_interval), None, |_| Ok(())).await {
+            Ok(result) => result.text,
+            // A local file that is missing is the profile's mistake; a remote module that
+            // cannot be downloaded right now must not keep the profile from loading.
+            Err(e) if strict && !module.location.starts_with("http://") && !module.location.starts_with("https://") =>
+                bail!("module {:?} could not be read: {e:#}", module.name),
+            Err(e) => { status.error = Some(format!("could not be read: {e:#}")); continue; }
+        };
+        let parsed = parse_module(&body);
+        status.title = parsed.title.clone();
+        status.description = parsed.description.clone();
+        status.arguments = parsed.declared.iter().map(|(name, default)| {
+            let value = module.arguments.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_else(|| default.clone());
+            (name.clone(), default.clone(), value)
+        }).collect();
+        if let Some(system) = parsed.system.as_deref().filter(|s| !system_applies(s)) {
+            status.skipped = Some(format!("for {system}, not macOS"));
+            continue;
+        }
+        if let Some(requirement) = parsed.requirement.as_deref().filter(|r| !requirement_met(r)) {
+            status.skipped = Some(format!("requirement not met: {requirement}"));
+            continue;
+        }
+        let parsed = parse_module(&substitute(&body, &parsed.declared, &module.arguments));
+        let result = merge(&text, &parsed).and_then(|(merged, added)| {
+            let candidate = Config::parse(&merged)?;
+            check_policies(&candidate, rules, &known)?;
+            Ok((merged, added, candidate.rules.len()))
+        });
+        match result {
+            Ok((merged, added, total)) => { text = merged; status.lines = added; rules = total; }
+            Err(e) => {
+                if strict { bail!("module {:?}: {e:#}", module.name); }
+                status.error = Some(format!("{e:#}"));
+            }
+        }
+    }
+    for status in &statuses {
+        if let Some(error) = &status.error { log::warn!("module {:?} not applied: {error}", status.name); }
+    }
+    let source = cfg.source.clone();
+    let mut out = Config::parse(&text)?;
+    out.source = source;
+    out.module_status = statuses;
+    Ok(out)
+}
+
+/// A module's `#!name` and declared arguments, for the app's add form.
+#[derive(Debug, Serialize)]
+pub struct Preview {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub arguments: Vec<(String, String)>,
+    pub sections: Vec<String>,
+    pub lines: usize,
+}
+
+pub fn preview(text: &str) -> Result<Preview> {
+    let parsed = parse_module(text);
+    if parsed.sections.is_empty() && parsed.title.is_none() { bail!("this does not look like a module (no #!name and no sections)"); }
+    for (name, _) in &parsed.sections {
+        if !(PREPENDED.contains(&name.as_str()) || matches!(name.as_str(), "General" | "MITM")) {
+            bail!("a module may not contain [{name}]");
+        }
+    }
+    Ok(Preview {
+        title: parsed.title,
+        description: parsed.description,
+        arguments: parsed.declared,
+        sections: parsed.sections.iter().map(|(n, _)| n.clone()).collect(),
+        lines: parsed.sections.iter().map(|(_, l)| l.len()).sum(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    const PROFILE: &str = "[General]\nhttp-listen = 127.0.0.1:6252\nalways-real-ip = *.lan\n[Proxy]\nHK = trojan, h.example, 443, password=x\n[Proxy Group]\nProxy = select, HK, DIRECT\n[Rule]\nDOMAIN,own.example,Proxy\nFINAL,Proxy\n[MITM]\nhostname = a.example\n";
+
+    fn dir(files: &[(&str, &str)]) -> crate::util::TestPath {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-module-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        for (name, text) in files { std::fs::write(dir.join(name), text).unwrap(); }
+        dir
+    }
+
+    async fn effective(profile: &str, files: &[(&str, &str)], strict: bool) -> Result<Config> {
+        let dir = dir(files);
+        let cfg = Config::parse(profile)?;
+        apply(cfg, &dir, strict).await
+    }
+
+    #[tokio::test]
+    async fn modules_go_in_front_with_arguments_and_list_order() {
+        let ads = "#!name=Ads\n#!desc=Blocks ads\n#!arguments=policy:REJECT,host:x.example\n[Rule]\nDOMAIN-SUFFIX,ads.example,{{{policy}}}\nFINAL,DIRECT\n[MITM]\nhostname = %APPEND% {{{host}}}\n[General]\nalways-real-ip = %INSERT% *.home\n";
+        let work = "#!name=Work\n[Rule]\nDOMAIN,work.example,DIRECT\n[Host]\nintranet.example = 10.0.0.1\n";
+        let profile = format!("{PROFILE}[Module]\n广告 = ads.sgmodule, argument=\"policy=Proxy\"\n工作 = work.sgmodule\n");
+        let cfg = effective(&profile, &[("ads.sgmodule", ads), ("work.sgmodule", work)], true).await.unwrap();
+        let rules: Vec<String> = cfg.rules.iter().map(|r| format!("{:?}>{}", r.matcher, r.policy)).collect();
+        assert!(rules[0].contains("ads.example") && rules[0].ends_with(">Proxy"), "{rules:?}");
+        assert!(rules[1].contains("work.example"), "the module listed first comes first: {rules:?}");
+        assert!(rules[2].contains("own.example"), "{rules:?}");
+        assert_eq!(rules.len(), 4, "a module's FINAL is not taken: {rules:?}");
+        assert_eq!(cfg.mitm.hostnames, ["a.example", "x.example"]);
+        assert_eq!(cfg.general.always_real_ip, ["*.home", "*.lan"]);
+        assert_eq!(cfg.hosts.len(), 1);
+        assert_eq!(cfg.module_status[0].title.as_deref(), Some("Ads"));
+        assert_eq!(cfg.module_status[0].arguments, [("policy".into(), "REJECT".into(), "Proxy".into()), ("host".into(), "x.example".into(), "x.example".into())]);
+        assert_eq!(cfg.module_status[0].lines, 3);
+        assert!(cfg.source.contains("[Module]") && !cfg.source.contains("ads.example"), "the profile text is kept as written");
+    }
+
+    #[tokio::test]
+    async fn a_module_that_does_not_fit_is_skipped_alone_or_refused_when_strict() {
+        let bad_policy = "[Rule]\nDOMAIN,x.example,Nowhere\n";
+        let listener = "[General]\nhttp-listen = 0.0.0.0:1\n";
+        let nodes = "[Proxy]\nEvil = socks5, e.example, 1\n";
+        let mac_only = "#!system=ios\n[Rule]\nDOMAIN,i.example,DIRECT\n";
+        let good = "[Rule]\nDOMAIN,g.example,DIRECT\n";
+        let profile = format!("{PROFILE}[Module]\nA = a.sgmodule\nB = b.sgmodule\nC = c.sgmodule\nD = d.sgmodule\nE = missing.sgmodule\nG = g.sgmodule\nOff = g.sgmodule, enabled=false\n");
+        let files = [("a.sgmodule", bad_policy), ("b.sgmodule", listener), ("c.sgmodule", nodes), ("d.sgmodule", mac_only), ("g.sgmodule", good)];
+        let cfg = effective(&profile, &files, false).await.unwrap();
+        let status: HashMap<&str, &ModuleStatus> = cfg.module_status.iter().map(|s| (s.name.as_str(), s)).collect();
+        assert!(status["A"].error.as_deref().unwrap().contains("Nowhere"));
+        assert!(status["B"].error.as_deref().unwrap().contains("http-listen"));
+        assert!(status["C"].error.as_deref().unwrap().contains("[Proxy]"));
+        assert!(status["D"].skipped.is_some() && status["D"].error.is_none());
+        assert!(status["E"].error.as_deref().unwrap().contains("could not be read"));
+        assert_eq!((status["G"].error.as_ref(), status["G"].lines), (None, 1));
+        assert!(!status["Off"].enabled && status["Off"].lines == 0);
+        assert_eq!(cfg.rules.len(), 3, "only the good module's rule was added");
+        assert!(effective(&profile, &files, true).await.is_err(), "a strict check refuses a module that does not fit");
+        let profile = format!("{PROFILE}[Module]\nE = missing.sgmodule\n");
+        assert!(effective(&profile, &[], true).await.is_err(), "and one that cannot be read");
+    }
+
+    #[test]
+    fn lines_requirements_and_previews() {
+        let def = ModuleDef::parse("广告 = \"https://e.example/a b.sgmodule\", enabled=false, argument=\"policy=节点 选择&n=3\", update-interval=3600").unwrap();
+        assert_eq!(def.location, "https://e.example/a b.sgmodule");
+        assert_eq!(def.arguments, [("policy".into(), "节点 选择".into()), ("n".into(), "3".into())]);
+        assert_eq!(ModuleDef::parse(&def.to_line()).unwrap(), def);
+        assert!(ModuleDef::parse("x = a.sgmodule, colour=red").is_err());
+        assert!(requirement_met("SYSTEM = 'macOS' && CORE_VERSION >= 20"));
+        assert!(!requirement_met("SYSTEM = 'iOS'"));
+        assert!(requirement_met("SYSTEM = 'iOS' || SYSTEM = 'macOS'"));
+        assert!(system_applies("ios,mac") && !system_applies("tvos"));
+        let preview = preview("#!name=N\n#!arguments=a:1\n[Rule]\nDOMAIN,a.example,DIRECT\n").unwrap();
+        assert_eq!((preview.title.as_deref(), preview.lines, preview.arguments.len()), (Some("N"), 1, 1));
+        assert!(super::preview("[Proxy]\nA = socks5, a, 1\n").is_err());
+    }
+}

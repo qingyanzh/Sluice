@@ -24,6 +24,7 @@ usage:
   sluice detach-profile <config.conf>        print a managed profile as local groups and rules (JSON)
   sluice smart-profile <base.conf> <smart-cn|smart-global> [name=address]...  print a smart profile (nodes from the node library)
   sluice import-nodes <file|->              read pasted nodes as node library lines and chains (JSON)
+  sluice module-preview <path|url> <dir>    a module's name, arguments and sections (JSON)
   sluice probe <config.conf> <node> [url]     test one outbound without starting the proxy
   sluice ip-info --direct                       show public IP and location without starting proxy
   sluice probe-group <config.conf> <group> [--stream] test members without starting the proxy
@@ -205,6 +206,10 @@ async fn run() -> Result<()> {
             let d = if context.is_empty() { router.decide(&t).await? } else { router.decide_with(&t, &ctx).await? };
             outln!("{t}\n  rule:     {}\n  policy:   {}\n  outbound: {}", d.rule, d.policy, d.outbound);
         }
+        ["module-preview", source, base] => {
+            let text = sluice::ruleset::fetch_validated(source, std::path::Path::new(base), std::time::Duration::ZERO, None, |_| Ok(())).await?.text;
+            outln!("{}", serde_json::to_string(&sluice::module::preview(&text)?)?);
+        }
         ["import-nodes", source] => {
             let text = if *source == "-" { std::io::read_to_string(std::io::stdin())? } else { std::fs::read_to_string(source)? };
             outln!("{}", serde_json::to_string(&subscription::manual_nodes(&text))?);
@@ -244,8 +249,9 @@ async fn run() -> Result<()> {
         }
         ["catalog", path, rest @ ..] if rest.is_empty() || rest == ["--refresh"] => {
             let (cfg, router) = sluice::resource_cache::with_profile(path, sluice::resource_cache::transaction(async {
-                let mut cfg = config::Config::parse(&std::fs::read_to_string(path)?)?;
+                let cfg = config::Config::parse(&std::fs::read_to_string(path)?)?;
                 let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
+                let mut cfg = sluice::module::apply(cfg, base, false).await?;
                 reload::load_node_regions(&mut cfg, path);
                 subscription::merge_node_library(&mut cfg, base)?;
                 subscription::with_refresh(rest == ["--refresh"], subscription::expand(&mut cfg, base, false)).await?;
@@ -264,7 +270,7 @@ async fn run() -> Result<()> {
                 let origin = cfg.rule_origins.get(i).cloned().flatten().map(|(source, id)| serde_json::json!({"source": source, "id": id}));
                 serde_json::json!({"rule": r.matcher.to_string(), "policy": r.policy, "origin": origin})
             }).collect();
-            outln!("{}", serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"rules":rules,"warnings":warnings,"subscriptions":cfg.subscriptions,"node_scope_missing":cfg.node_scope_missing}));
+            outln!("{}", serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"rules":rules,"warnings":warnings,"subscriptions":cfg.subscriptions,"node_scope_missing":cfg.node_scope_missing,"modules":cfg.module_status}));
         }
         ["ip-info", "--direct"] => {
             ip_info::prepare_direct_lookup();
