@@ -50,8 +50,8 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
     func install() { reply(.install) }
     func later() { reply(.dismiss); close() }
     func skip() { reply(.skip); Updater.shared.availableVersion = nil; close() }
-    func cancelDownload() { cancel?(); cancel = nil; close() }
-    func done() { acknowledge?(); acknowledge = nil; close() }
+    func cancelDownload() { let callback = cancel; cancel = nil; close(); callback?() }
+    func done() { let callback = acknowledge; acknowledge = nil; close(); callback?() }
 
     private func reply(_ value: SPUUserUpdateChoice) {
         let reply = choice
@@ -78,7 +78,7 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
         let downloaded = state.stage == .downloaded || state.stage == .installing
         MainActor.assumeIsolated {
             choice = reply
-            let found = Phase.found(version: version, notes: notes, size: length > 0 ? ByteCountFormatter.string(fromByteCount: Int64(length), countStyle: .file) : nil)
+            let found = Phase.found(version: version, notes: notes, size: length > 0 ? ByteCountFormatter.string(fromByteCount: Int64(clamping: length), countStyle: .file) : nil)
             Updater.shared.availableVersion = version
             Updater.shared.availableReady = downloaded
             if background && window == nil {
@@ -131,7 +131,7 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
 
     nonisolated func showDownloadDidReceiveData(ofLength length: UInt64) {
         MainActor.assumeIsolated {
-            received += length
+            received = ByteCount.adding(received, length)
             if expected > 0 { phase = .downloading(min(1, Double(received) / Double(expected))) }
         }
     }
@@ -141,7 +141,7 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
     }
 
     nonisolated func showExtractionReceivedProgress(_ progress: Double) {
-        MainActor.assumeIsolated { phase = .extracting(progress) }
+        MainActor.assumeIsolated { phase = .extracting(Self.progress(progress)) }
     }
 
     nonisolated func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
@@ -209,6 +209,10 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
         window?.delegate = nil
         window?.close()
         window = nil
+    }
+
+    nonisolated static func progress(_ value: Double) -> Double {
+        value.isFinite ? min(1, max(0, value)) : 0
     }
 
     /// Release notes are HTML in the appcast; show them as plain paragraphs.
@@ -394,6 +398,7 @@ struct UpdateView: View {
     private func progressBar(_ value: Double?) -> some View {
         VStack(spacing: 8) {
             if let value {
+                let value = SluiceUpdateDriver.progress(value)
                 ProgressView(value: value).tint(DS.accent)
                 Text("\(Int(value * 100))%").font(DS.caption).foregroundStyle(DS.ink3).monospacedDigit()
             } else {

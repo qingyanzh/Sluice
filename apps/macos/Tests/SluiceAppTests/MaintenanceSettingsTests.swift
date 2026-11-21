@@ -4,6 +4,32 @@ import SwiftUI
 @testable import SluiceApp
 
 final class MaintenanceSettingsTests: XCTestCase {
+    @MainActor func testUpdateProgressSaturatesAndRejectsNonFiniteFractions() {
+        let driver = SluiceUpdateDriver(events: AppEvents())
+        driver.showDownloadInitiated(cancellation: {})
+        driver.showDownloadDidReceiveExpectedContentLength(.max)
+        driver.showDownloadDidReceiveData(ofLength: .max)
+        driver.showDownloadDidReceiveData(ofLength: 1)
+        XCTAssertEqual(driver.phase, .downloading(1))
+        for value in [Double.nan, .infinity, -.infinity, -1] {
+            driver.showExtractionReceivedProgress(value)
+            XCTAssertEqual(driver.phase, .extracting(0))
+        }
+        driver.showExtractionReceivedProgress(2)
+        XCTAssertEqual(driver.phase, .extracting(1))
+    }
+    @MainActor func testUpdateCancellationCanSynchronouslyInstallTheNextCallback() {
+        let driver = SluiceUpdateDriver(events: AppEvents())
+        var calls = 0
+        driver.showDownloadInitiated {
+            calls += 1
+            driver.showDownloadInitiated { calls += 1 }
+        }
+        driver.cancelDownload()
+        driver.cancelDownload()
+        XCTAssertEqual(calls, 2)
+    }
+
     func testHelperMapsRegistrationAndApprovalToActionableStates() {
         let unregistered = HelperStatus.resolve(bundled: true, status: .notRegistered)
         XCTAssertEqual(unregistered, .notInstalled)
