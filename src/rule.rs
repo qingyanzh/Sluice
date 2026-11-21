@@ -146,6 +146,7 @@ pub struct ConnInfo {
     pub app_remote_port: u16,
     /// A request decrypted by MITM (its `url` is the full https URL).
     pub mitm: bool,
+    pub internal: bool,
     process: tokio::sync::OnceCell<Option<crate::process::Owner>>,
 }
 
@@ -169,6 +170,7 @@ impl ConnInfo {
             sniffed_domain: self.sniffed_domain.clone(),
             app_remote_port: self.app_remote_port,
             mitm: false,
+            internal: self.internal,
             process: self.process.clone(),
         }
     }

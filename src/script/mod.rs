@@ -1,0 +1,261 @@
+//! Bounded, isolated QuickJS workers shared by HTTP, routing, DNS and scheduled hooks.
+mod config;
+mod store;
+mod http_client;
+pub(crate) mod http;
+pub use config::ScriptConfig;
+use std::{collections::HashMap, sync::{Arc, Mutex, RwLock, Weak, mpsc}, time::{Duration, Instant}};
+use anyhow::{anyhow, Result};
+use rquickjs::{Context, Function, Module, Runtime};
+use serde::Serialize;
+use serde_json::{json, Value};
+use crate::router::Router;
+tokio::task_local! { pub(crate) static INTERNAL: (); }
+pub(crate) fn internal() -> bool { INTERNAL.try_with(|_| ()).is_ok() }
+
+pub fn parse_cron(expression: &str) -> Result<croner::Cron> {
+    Ok(croner::parser::CronParser::builder().seconds(croner::parser::Seconds::Optional).build().parse(expression)?)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ScriptRun {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub time_ms: u64,
+    pub ms: u64,
+    pub outcome: String,
+    pub error: Option<String>,
+    pub notes: Vec<String>,
+}
+#[derive(Default)]
+pub struct Output { pub value: Value, pub run: ScriptRun }
+struct Job { script: ScriptConfig, globals: Value, handle: tokio::runtime::Handle, router: Weak<Router>, store: Arc<store::Store>, reply: tokio::sync::oneshot::Sender<Output> }
+
+/// Keep execution behind this interface so a pipe-backed unprivileged host can replace it.
+pub trait ScriptExecutor: Send + Sync {
+    fn execute(&self, script: &ScriptConfig, globals: Value) -> impl std::future::Future<Output = Output> + Send;
+}
+pub struct ScriptHost {
+    pub enabled: bool,
+    pub scripts: Vec<ScriptConfig>,
+    queue: mpsc::SyncSender<Job>,
+    router: RwLock<Weak<Router>>,
+    store: Arc<store::Store>,
+    last: Mutex<HashMap<String, ScriptRun>>,
+}
+impl ScriptHost {
+    pub fn new(cfg: &crate::config::Config) -> Arc<Self> {
+        let (queue, receiver) = mpsc::sync_channel::<Job>(256);
+        let receiver = Arc::new(Mutex::new(receiver));
+        for index in 0..2 {
+            let receiver = receiver.clone();
+            let ne = cfg.general.enhanced_backend.as_deref() == Some("network-extension");
+            std::thread::Builder::new().name(format!("sluice-script-{index}")).spawn(move || {
+                let mut rt = None;
+                let mut cache = HashMap::new();
+                loop {
+                    let Ok(job) = receiver.lock().unwrap().recv() else { break };
+                    if job.reply.is_closed() { continue; }
+                    let runtime = rt.get_or_insert_with(|| {
+                        let runtime = Runtime::new().expect("QuickJS runtime");
+                        runtime.set_memory_limit(if ne {16} else {32} * 1024*1024);
+                        runtime.set_max_stack_size(512*1024);
+                        runtime
+                    });
+                    let output = run(runtime, &mut cache, &job);
+                    let failed = output.run.error.is_some();
+                    let _ = job.reply.send(output);
+                    if failed { rt = None; }
+                }
+            }).expect("script worker thread");
+        }
+        Arc::new(Self { enabled: cfg.general.scripting.unwrap_or(true), scripts: cfg.scripts.clone(), queue,
+            router: RwLock::new(Weak::new()), store: store::Store::open(cfg.script_store.clone(), cfg.script_store_uid), last: Mutex::new(HashMap::new()) })
+    }
+    pub fn bind(&self, router: &Arc<Router>) { *self.router.write().unwrap() = Arc::downgrade(router); }
+    pub fn first_http(&self, kind: &str, url: &str) -> Option<&ScriptConfig> { self.scripts.iter().find(|s| self.enabled && s.enabled && s.kind == kind && s.regex.as_ref().is_some_and(|r| r.is_match(url))) }
+    pub fn has_http(&self) -> bool { self.enabled && self.scripts.iter().any(|s| s.enabled && s.kind.starts_with("http-")) }
+    pub fn status(&self) -> Value {
+        let last = self.last.lock().unwrap();
+        json!({"enabled": self.enabled, "scripts": self.scripts.iter().map(|s| { let mut v = serde_json::to_value(s).unwrap(); v["last"] = serde_json::to_value(last.get(&s.name)).unwrap(); v }).collect::<Vec<_>>()})
+    }
+    pub async fn run_named(&self, name: &str, kind: &str, globals: Value) -> Output {
+        match self.scripts.iter().find(|s| s.name == name && s.kind == kind) {
+            Some(s) => self.execute(s, globals).await,
+            None => Output::default(),
+        }
+    }
+}
+impl ScriptExecutor for ScriptHost {
+    async fn execute(&self, script: &ScriptConfig, globals: Value) -> Output {
+        let failure = |error: &str| Output { value: json!({}), run: ScriptRun {name: script.name.clone(), kind: script.kind.clone(), time_ms: crate::live::now_ms(), outcome: "skipped".into(), error: Some(error.into()), ..Default::default()} };
+        if !self.enabled || !script.enabled { return failure("scripting disabled"); }
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        let job = Job {script: script.clone(), globals, handle: tokio::runtime::Handle::current(), router: self.router.read().unwrap().clone(), store: self.store.clone(), reply};
+        let output = match self.queue.try_send(job) {
+            Ok(()) => rx.await.unwrap_or_else(|_| failure("script worker stopped")),
+            Err(_) => failure("script queue full"),
+        };
+        if let Some(error) = &output.run.error { log::warn!("script {}: {error}", script.name); }
+        self.last.lock().unwrap().insert(script.name.clone(), output.run.clone());
+        output
+    }
+}
+
+pub async fn load(cfg: &mut crate::config::Config, base: &std::path::Path, strict: bool) -> Result<()> {
+    cfg.script_store = Some(crate::resource_cache::directory().join("script-store.json"));
+    cfg.script_store_uid = crate::resource_cache::owner_uid();
+    for script in &mut cfg.scripts {
+        if !script.enabled || cfg.general.scripting == Some(false) { continue; }
+        match crate::ruleset::fetch(&script.path, base, Duration::from_secs(script.update_interval), None).await {
+            Ok(result) => {
+                anyhow::ensure!(result.text.len() <= 16*1024*1024, "script source exceeds 16 MB");
+                script.hash = Some(blake3::hash(result.text.as_bytes()).to_hex().to_string());
+                script.source = Some(result.text);
+                if !script.path.starts_with("http://") && !script.path.starts_with("https://") {
+                    script.path = base.join(&script.path).to_string_lossy().into_owned();
+                }
+            }
+            Err(e) if strict => return Err(e),
+            Err(e) => script.error = Some(format!("{e:#}")),
+        }
+    }
+    Ok(())
+}
+
+fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &Job) -> Output {
+    let started = Instant::now();
+    let deadline = started + job.script.limit();
+    rt.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+    let done = Arc::new(Mutex::new(None::<Value>));
+    let notes = Arc::new(Mutex::new(Vec::new()));
+    let (tx, rx) = mpsc::channel::<(u32, Value)>();
+    let tasks = Arc::new(Mutex::new(Vec::new()));
+    let result: Result<()> = (|| {
+        let context = Context::full(rt)?;
+        context.with(|ctx| -> Result<()> {
+            let d = done.clone();
+            ctx.globals().set("__done", Function::new(ctx.clone(), move |v: String| { let mut d = d.lock().unwrap(); if d.is_none() { *d = serde_json::from_str(&v).ok(); } })?)?;
+            let n = notes.clone(); let name = job.script.name.clone(); let debug = job.script.debug;
+            ctx.globals().set("__log", Function::new(ctx.clone(), move |level: String, message: String| {
+                log::log!(target: &format!("script:{name}"), match level.as_str() {"warn" => log::Level::Warn, "error" => log::Level::Error, _ => log::Level::Info}, "{message}");
+                let mut notes = n.lock().unwrap(); if debug && notes.len() < 100 { notes.push(message.chars().take(2048).collect()); }
+            })?)?;
+            let store = job.store.clone(); let scope = job.script.path.clone();
+            ctx.globals().set("__store", Function::new(ctx.clone(), move |op: String, key: String, value: String| -> String {
+                if op == "read" { json!(store.read(&scope, &key)).to_string() }
+                else { let value = serde_json::from_str::<Value>(&value).ok(); match value { Some(Value::String(v)) => json!(store.write(&scope, &key, Some(v)).is_ok()).to_string(), Some(Value::Null) => json!(store.write(&scope, &key, None).is_ok()).to_string(), _ => "false".into() } }
+            })?)?;
+            let router = job.router.clone(); let handle = job.handle.clone();
+            let task_list = tasks.clone();
+            ctx.globals().set("__http", Function::new(ctx.clone(), move |id: u32, method: String, options: String| {
+                let tx = tx.clone(); let router = router.clone();
+                let task = handle.spawn(async move { let result = http_client::request(router, &method, &options).await; let _ = tx.send((id, result)); });
+                task_list.lock().unwrap().push(task);
+            })?)?;
+            let mut globals = job.globals.clone();
+            globals["$argument"] = json!(job.script.argument);
+            globals["$script"] = json!({"name":job.script.name,"type":job.script.kind,"startTime":crate::live::now_ms(),"sessionID":format!("{:016x}",rand::random::<u64>())});
+            globals["$environment"] = json!({"system": if cfg!(target_os="macos") {"macOS"} else {"Linux"}, "sluice-version":env!("CARGO_PKG_VERSION"), "language":"zh-Hans"});
+            ctx.eval::<(), _>(format!("Object.assign(globalThis, {});", globals))?;
+            ctx.eval::<(), _>(include_str!("bootstrap.js"))?;
+            let source = job.script.source.as_deref().ok_or_else(|| anyhow!("{}", job.script.error.as_deref().unwrap_or("script source not loaded")))?;
+            let key = format!("{}:{}", job.script.path, blake3::hash(source.as_bytes()));
+            let module = if let Some(bytes) = cache.get(&key) {
+                // Only bytecode compiled by this worker is loaded; never accept external bytecode.
+                unsafe { Module::load(ctx.clone(), bytes) }?
+            } else {
+                let module = Module::declare(ctx.clone(), job.script.path.clone(), source)?;
+                if cache.len() >= 64 { cache.clear(); }
+                cache.insert(key, module.write(Default::default())?);
+                module
+            };
+            let (_, promise) = module.eval()?;
+            let outcome = (|| -> Result<()> {
+                loop {
+                    if Instant::now() >= deadline { return Err(anyhow!("script timed out")); }
+                    if promise.state() == rquickjs::promise::PromiseState::Rejected { promise.result::<()>().unwrap()?; }
+                    if done.lock().unwrap().is_some() { break; }
+                    if let Some((id, result)) = rx.try_iter().next() { ctx.eval::<(), _>(format!("__reply({id},{result});"))?; }
+                    ctx.eval::<(), _>("__tick();")?;
+                    while ctx.execute_pending_job() { if Instant::now() >= deadline { return Err(anyhow!("script timed out")); } }
+                    if done.lock().unwrap().is_some() { break; }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Ok(())
+            })();
+            outcome.map_err(|e| if e.to_string().contains("Exception") { anyhow!("{:?}", ctx.catch()) } else { e })
+        })
+    })();
+    for task in tasks.lock().unwrap().drain(..) { task.abort(); }
+    if let Err(e) = job.store.flush() { log::warn!("script store: {e:#}"); }
+    let error = result.err().map(|e| if Instant::now() >= deadline { "script timed out".into() } else { format!("{e:#}") });
+    let value = if error.is_none() { done.lock().unwrap().take().unwrap_or(json!({})) } else { json!({}) };
+    let notes = notes.lock().unwrap().clone();
+    Output {value, run: ScriptRun {name: job.script.name.clone(), kind: job.script.kind.clone(), time_ms: crate::live::now_ms(), ms: started.elapsed().as_millis() as u64, outcome: if error.is_some() {"error"} else {"done"}.into(), error, notes} }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn config(source: &str) -> (crate::config::Config, ScriptConfig) {
+        let mut script=ScriptConfig::parse("test = type=http-request, script-path=test.js, pattern=^https://, timeout=0.15, debug=true").unwrap();
+        script.source=Some(source.into());
+        let cfg=crate::config::Config {scripts:vec![script.clone()],..Default::default()};
+        (cfg,script)
+    }
+    #[tokio::test]
+    async fn script_done_values_first_call_and_failures() {
+        for (source,expected,error) in [
+            ("$done();",json!({}),false), ("$done({});",json!({}),false),
+            ("$done({url:'https://example.org',headers:{X:'a'},body:'b'});",json!({"url":"https://example.org","headers":{"X":"a"},"body":"b"}),false),
+            ("$done({response:{status:201,body:'yes'}});",json!({"response":{"status":201,"body":"yes"}}),false),
+            ("$done({abort:true});",json!({"abort":true}),false),
+            ("$done({matched:true});$done({matched:false});",json!({"matched":true}),false),
+            ("throw Error('no');",json!({}),true), ("$done({body:'changed'}); throw Error('no');",json!({}),true),
+            ("while(true) {}",json!({}),true), ("let x=1;",json!({}),true),
+        ] {
+            let (cfg,s)=config(source); let host=ScriptHost::new(&cfg);
+            let out=host.execute(&s,json!({})).await;
+            assert_eq!(out.value,expected,"{source}: {:?}",out.run.error); assert_eq!(out.run.error.is_some(),error,"{source}");
+        }
+    }
+    #[tokio::test]
+    async fn script_realms_timers_binary_helpers_and_storage_are_isolated() {
+        let (cfg,mut s)=config("globalThis.count=(globalThis.count||0)+1; $persistentStore.write('yes','key'); setTimeout(()=>Promise.resolve().then(()=>$done({count,stored:$persistentStore.read('key'),body:new TextEncoder().encode('中文'),base:atob(btoa('hello'))})),2);");
+        let host=ScriptHost::new(&cfg);
+        for _ in 0..3 { let out=host.execute(&s,json!({})).await; assert!(out.run.error.is_none(),"{:?}",out.run); assert_eq!(out.value,json!({"count":1,"stored":"yes","body":[228,184,173,230,150,135],"base":"hello"})); }
+        s.path="other.js".into(); s.source=Some("$done({stored:$persistentStore.read('key')});".into());
+        assert_eq!(host.execute(&s,json!({})).await.value,json!({"stored":null}));
+    }
+    #[tokio::test]
+    async fn script_memory_bomb_and_timeout_do_not_poison_worker() {
+        let (cfg,mut s)=config("const a=[]; while(true) a.push(new Array(100000).fill('x'));"); let host=ScriptHost::new(&cfg);
+        for _ in 0..4 { assert!(host.execute(&s,json!({})).await.run.error.is_some()); }
+        s.source=Some("$done({ok:true});".into());
+        for _ in 0..4 { assert_eq!(host.execute(&s,json!({})).await.value,json!({"ok":true})); }
+    }
+    #[test]
+    fn script_config_defaults_and_strict_errors() {
+        let s=ScriptConfig::parse("a = type=http-response, script-path=a.js, pattern=^https://, argument=\"a=b,c=d\"").unwrap();
+        assert!(s.enabled); assert_eq!(s.max_size,1024*1024); assert_eq!(s.timeout,5.0); assert_eq!(s.argument,"a=b,c=d");
+        for options in ["type=generic,script-path=a.js", "type=dns,script-path=a.js,unknown=true", "type=dns,script-path=a.js,engine=webview", "type=dns,script-path=a.js,max-size=16777217", "type=dns,script-path=a.js,timeout=NaN", "type=http-request,script-path=a.js", "type=dns,script-path=a.js,enabled=yes", "type=dns,script-path=a.js,timeout=1,timeout=2"] {assert!(ScriptConfig::parse(&format!("a={options}")).is_err(),"{options}");}
+    }
+    #[test]
+    fn script_store_persists_scopes_deletes_and_limits() {
+        let path=crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-script-store-{}",rand::random::<u64>())));
+        std::fs::create_dir_all(&path).unwrap(); let file=path.join("store.json");
+        let uid=unsafe{libc::geteuid()};
+        let store=store::Store::open(Some(file.clone()),uid);
+        store.write("a","key",Some("value".into())).unwrap(); store.flush().unwrap(); drop(store);
+        let store=store::Store::open(Some(file),uid); assert_eq!(store.read("a","key").as_deref(),Some("value")); assert_eq!(store.read("b","key"),None);
+        assert!(store.write("a","large",Some("x".repeat(1024*1024+1))).is_err());
+        store.write("a","key",None).unwrap(); assert_eq!(store.read("a","key"),None);
+    }
+    #[test]
+    fn script_http_refuses_local_targets_including_mapped_addresses() {
+        for ip in ["127.0.0.1","169.254.1.1","::1","fe80::1","::ffff:127.0.0.1","0.0.0.0"] {assert!(!http_client::allowed_ip(ip.parse().unwrap()),"{ip}");}
+        for ip in ["192.168.1.2","1.1.1.1","2606:4700:4700::1111"] {assert!(http_client::allowed_ip(ip.parse().unwrap()));}
+    }
+}

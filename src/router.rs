@@ -66,6 +66,8 @@ pub enum Outbound {
 pub type RuleSetUse = (Vec<Arc<crate::ruleset::RuleSet>>, Vec<(usize, String, String)>);
 
 pub struct Router {
+    pub scripts: Arc<crate::script::ScriptHost>,
+    pub(crate) script_ports: Vec<u16>,
     maintenance: Arc<Maintenance>,
     rules: Vec<Rule>,
     sniff_tls: Vec<crate::rule::PortRange>,
@@ -409,6 +411,8 @@ impl Router {
             outbounds.insert(group.name.clone(), Outbound::Relay);
         }
         let router = Router {
+            scripts: crate::script::ScriptHost::new(cfg),
+            script_ports: [&cfg.general.http_listen, &cfg.general.socks5_listen, &cfg.general.api_listen].into_iter().flatten().filter_map(|a| a.rsplit_once(':').and_then(|(_,p)| p.parse().ok())).collect(),
             maintenance: Arc::new(Maintenance::default()),
             dns: Arc::new(crate::dns::Resolver::new(cfg)?),
             lan: crate::inbound::LanPolicy::new(&cfg.general)?,
@@ -2008,6 +2012,7 @@ impl Router {
     /// Only reachable automatic groups probe in the background. A newly selected
     /// group is checked on the next tick instead of waiting a full probe interval.
     pub fn spawn_health_checks(self: &Arc<Self>) {
+        self.scripts.bind(self);
         if !self.guard.is_empty() {
             // Keeps each guard's selected node checked, and refreshes verified nodes before
             // they expire, so guarded requests rarely wait for a check.

@@ -49,6 +49,8 @@ type Body = BoxBody<Bytes, hyper::Error>;
 
 #[path = "mitm_h3.rs"]
 mod http3;
+#[path = "mitm_script.rs"]
+mod scripts;
 pub use http3::serve as serve_quic;
 #[path = "quic_sni.rs"]
 pub mod quic_sni;
@@ -419,10 +421,11 @@ pub enum Intercept {
 }
 
 pub fn intercept_for(router: &Router, target: &Target) -> Option<Intercept> {
+    if crate::script::internal() { return None; }
     if router.mitm().is_some_and(|m| m.matches(&target.host_str(), target.port)) {
         return Some(Intercept::Tls);
     }
-    (target.port == 80 && (!router.rewrites().is_empty() || router.http_capture())).then_some(Intercept::PlainHttp)
+    (target.port == 80 && (!router.rewrites().is_empty() || router.scripts.has_http() || router.http_capture())).then_some(Intercept::PlainHttp)
 }
 
 /// Decrypts a client's TLS to `target` and serves its HTTP requests.
@@ -573,6 +576,7 @@ async fn collect(body: Body) -> Result<Vec<u8>> {
 
 impl Session {
     fn new(router: Arc<Router>, base: ConnInfo, scheme: &'static str, default: Target) -> Self {
+        router.scripts.bind(&router);
         Session { router, base, scheme, default, pool: Mutex::new(HashMap::new()) }
     }
 
@@ -625,6 +629,8 @@ impl Session {
             if !empty { response.headers_mut().insert(header::CONTENT_LENGTH, map.body.len().into()); }
             return Ok(response);
         }
+        let (script_req, mock_response, script_runs) = scripts::request(&self.router, req, &mut url, self.base.internal || crate::script::internal()).await?;
+        req = script_req;
         let uri: Uri = url.parse().with_context(|| format!("bad URL {url:?}"))?;
         let https = uri.scheme_str() == Some("https");
         let host = uri.host().ok_or_else(|| anyhow!("no host in {url}"))?.trim_start_matches('[').trim_end_matches(']').to_string();
@@ -636,7 +642,7 @@ impl Session {
         let (mut parts, body) = req.into_parts();
         rw.rewrite_headers(false, &url, &mut parts.headers);
         strip_hop(&mut parts.headers, upgrade);
-        if rw.has_body(true, &url) {
+        if rw.has_body(true, &url) || scripts::needs_response_body(&self.router, &url) {
             // So the response arrives uncompressed and can be rewritten.
             parts.headers.remove(header::ACCEPT_ENCODING);
         }
@@ -652,9 +658,20 @@ impl Session {
         let d = self.router.decide_logged(&target, &ctx).await?;
         // What was asked, kept for the request inspector; the response is added below.
         let mut exchange = crate::conns::HttpExchange {
+            scripts: script_runs,
             method: parts.method.as_str().to_string(), url: url.clone(),
             request_headers: crate::conns::header_pairs(&parts.headers), ..Default::default()
         };
+        let script_request = serde_json::json!({"url":url,"method":parts.method.as_str(),"headers":crate::script::http::headers_value(&parts.headers,false)});
+        if let Some(mut response) = mock_response {
+            rw.rewrite_headers(true, &url, response.headers_mut());
+            exchange.status = Some(response.status().as_u16());
+            exchange.response_headers = crate::conns::header_pairs(response.headers());
+            let capture = exchange.response_body.clone();
+            crate::conns::attach_http(d.record, exchange);
+            let (parts, body) = response.into_parts();
+            return Ok(Response::from_parts(parts, observed(body, capture)));
+        }
         crate::conns::attach_http(d.record, exchange.clone());
         // As sent upstream (after any body rewrite) and as delivered to the client.
         let body = observed(body, exchange.request_body.clone());
@@ -712,7 +729,7 @@ impl Session {
         exchange.response_headers = crate::conns::header_pairs(resp.headers());
         exchange.duration_ms = Some(started.elapsed().as_millis() as u64);
         let response_body = exchange.response_body.clone();
-        crate::conns::attach_http(d.record, exchange);
+        crate::conns::attach_http(d.record, exchange.clone());
         if !upgrade {
             self.pool.lock().unwrap().entry(key).or_default().push(sender);
         }
@@ -730,8 +747,14 @@ impl Session {
             return Ok(Response::from_parts(parts, Empty::new().map_err(|n| match n {}).boxed()));
         }
 
+        let (resp_parts, resp_body) = resp.into_parts();
+        let (resp, script_run) = scripts::response(&self.router, Response::from_parts(resp_parts, resp_body.boxed()), &url, script_request, self.base.internal || crate::script::internal()).await?;
+        if let Some(run) = script_run { exchange.scripts.push(run); }
         let (mut parts, body) = resp.into_parts();
         rw.rewrite_headers(true, &url, &mut parts.headers);
+        exchange.status = Some(parts.status.as_u16());
+        exchange.response_headers = crate::conns::header_pairs(&parts.headers);
+        crate::conns::attach_http(d.record, exchange);
         strip_hop(&mut parts.headers, false);
         parts.version = Version::HTTP_11;
         let encoded = parts.headers.get(header::CONTENT_ENCODING).is_some_and(|e| e != "identity");
