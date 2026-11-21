@@ -136,26 +136,10 @@ fn encode(s: &str) -> String {
     }).collect()
 }
 
-fn decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16) { out.push(b); i += 3; continue; }
-        }
-        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// `k=v&k=v`, URL-encoded.
+/// `k=v&k=v`, URL-encoded. Decode bytes before interpreting UTF-8 so malformed
+/// percent escapes next to a multibyte character cannot split a Rust string.
 pub fn parse_arguments(text: &str) -> Vec<(String, String)> {
-    text.split('&').filter(|p| !p.is_empty()).map(|pair| match pair.split_once('=') {
-        Some((k, v)) => (decode(k), decode(v)),
-        None => (decode(pair), String::new()),
-    }).collect()
+    url::form_urlencoded::parse(text.as_bytes()).into_owned().collect()
 }
 
 /// A module's text, split up.
@@ -444,6 +428,13 @@ pub fn preview(text: &str) -> Result<Preview> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn malformed_percent_escapes_next_to_unicode_never_panic() {
+        assert_eq!(parse_arguments("policy=%中&name=你好+世界&ok=%E4%B8%AD&bad=%FF&bare"), vec![
+            ("policy".into(), "%中".into()), ("name".into(), "你好 世界".into()),
+            ("ok".into(), "中".into()), ("bad".into(), "�".into()), ("bare".into(), "".into()),
+        ]);
+    }
     use super::*;
     use std::collections::HashMap;
 
