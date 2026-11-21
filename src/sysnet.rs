@@ -126,7 +126,7 @@ pub fn system_dns(exclude: impl Fn(IpAddr) -> bool) -> Vec<SocketAddr> {
         if !line.starts_with("nameserver[") {
             continue;
         }
-        if let Some(ip) = line.split(':').nth(1).and_then(|s| s.trim().parse::<IpAddr>().ok()) {
+        if let Some(ip) = nameserver_address(line) {
             let addr = SocketAddr::new(ip, 53);
             if !exclude(ip) && !ip.is_loopback() && !servers.contains(&addr) {
                 servers.push(addr);
@@ -134,6 +134,12 @@ pub fn system_dns(exclude: impl Fn(IpAddr) -> bool) -> Vec<SocketAddr> {
         }
     }
     servers
+}
+
+fn nameserver_address(line: &str) -> Option<IpAddr> {
+    let (key, value) = line.trim().split_once(':')?;
+    key.starts_with("nameserver[").then_some(())?;
+    value.trim().parse().ok()
 }
 
 fn network_services() -> Result<Vec<String>> {
@@ -269,6 +275,7 @@ impl RoutePlan {
     pub fn new(fake_cidr: &str, included: &[String], excluded: &[String]) -> Result<Self> {
         let fake: IpNet = fake_cidr.parse().context("invalid fake-ip-range")?;
         if !fake.addr().is_ipv4() { bail!("fake-ip-range must be IPv4"); }
+        if !(8..=24).contains(&fake.prefix_len()) { bail!("fake-ip-range prefix must be between /8 and /24"); }
         let mut plan = Self::default();
         let mut seen = std::collections::HashMap::new();
         for (kind, routes) in [("tun-included-routes", included), ("tun-excluded-routes", excluded)] {
@@ -452,14 +459,10 @@ pub struct ForwardingGuard {
 
 impl ForwardingGuard {
     pub fn enable() -> Result<Self> {
-        let mut previous = Vec::new();
-        for key in ["net.inet.ip.forwarding", "net.inet6.ip6.forwarding"] {
-            let old = sh("/usr/sbin/sysctl", &["-n", key])?.trim().to_string();
-            if old != "1" {
-                sh("/usr/sbin/sysctl", &["-w", &format!("{key}=1")]).with_context(|| format!("turn on {key}"))?;
-            }
-            previous.push((key, old));
-        }
+        let previous = enable_forwarding(
+            |key| Ok(sh("/usr/sbin/sysctl", &["-n", key])?.trim().to_string()),
+            &set_forwarding,
+        )?;
         log::info!("gateway mode: IP forwarding on");
         Ok(ForwardingGuard { previous })
     }
@@ -467,12 +470,37 @@ impl ForwardingGuard {
 
 impl Drop for ForwardingGuard {
     fn drop(&mut self) {
-        for (key, old) in &self.previous {
-            if old != "1" {
-                if let Err(e) = sh("/usr/sbin/sysctl", &["-w", &format!("{key}={old}")]) { log::warn!("gateway mode: could not restore {key}: {e:#}"); }
-            }
+        restore_forwarding(&self.previous, &set_forwarding);
+    }
+}
+
+fn set_forwarding(key: &str, value: &str) -> Result<()> {
+    sh("/usr/sbin/sysctl", &["-w", &format!("{key}={value}")]).map(|_| ())
+}
+
+fn restore_forwarding(previous: &[(&str, String)], set: &impl Fn(&str, &str) -> Result<()>) {
+    for (key, old) in previous.iter().rev() {
+        if old != "1" {
+            if let Err(e) = set(key, old) { log::warn!("gateway mode: could not restore {key}: {e:#}"); }
         }
     }
+}
+
+fn enable_forwarding(mut read: impl FnMut(&str) -> Result<String>, set: &impl Fn(&str, &str) -> Result<()>) -> Result<Vec<(&'static str, String)>> {
+    let mut previous = Vec::new();
+    for key in ["net.inet.ip.forwarding", "net.inet6.ip6.forwarding"] {
+        let result = (|| {
+            let old = read(key)?;
+            previous.push((key, old.clone()));
+            if old != "1" { set(key, "1").with_context(|| format!("turn on {key}"))?; }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            restore_forwarding(&previous, set);
+            return Err(error);
+        }
+    }
+    Ok(previous)
 }
 
 impl SystemGuard {
@@ -611,6 +639,36 @@ impl Drop for SystemGuard {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_partial_gateway_setup_restores_forwarding_without_touching_the_system() {
+        for fail_read in [true, false] {
+            let state = std::cell::RefCell::new(std::collections::HashMap::from([
+                ("net.inet.ip.forwarding".to_string(), "0".to_string()),
+                ("net.inet6.ip6.forwarding".to_string(), "0".to_string()),
+            ]));
+            let result = super::enable_forwarding(|key| {
+                if fail_read && key.contains("inet6") { anyhow::bail!("read failed"); }
+                Ok(state.borrow()[key].clone())
+            }, &|key, value| {
+                if !fail_read && key.contains("inet6") && value == "1" { anyhow::bail!("write failed"); }
+                state.borrow_mut().insert(key.to_string(), value.to_string());
+                Ok(())
+            });
+            assert!(result.is_err());
+            assert!(state.borrow().values().all(|value| value == "0"));
+        }
+    }
+
+    #[test]
+    fn system_dns_output_preserves_ipv6_and_fake_ranges_are_safe_for_every_entry_point() {
+        assert_eq!(super::nameserver_address("  nameserver[0] : 2001:4860:4860::8888"), Some("2001:4860:4860::8888".parse().unwrap()));
+        assert_eq!(super::nameserver_address("nameserver[1] : 1.1.1.1"), Some("1.1.1.1".parse().unwrap()));
+        for range in ["0.0.0.0/0", "198.18.0.0/31", "198.18.0.1/32"] {
+            assert!(super::RoutePlan::new(range, &[], &[]).is_err());
+        }
+        assert!(super::RoutePlan::new("198.18.0.0/15", &[], &[]).is_ok());
+    }
 
     #[test]
     fn dns_journal_lock_excludes_live_owner_and_checks_generation() {

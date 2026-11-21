@@ -130,7 +130,7 @@ pub async fn serve(name: &'static str, addr: String, handle: Arc<RouterHandle>, 
     }
 }
 
-async fn relay(mut client: TcpStream, mut upstream: BoxStream) {
+async fn relay(mut client: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin, mut upstream: BoxStream) {
     if let Err(e) = tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
         debug!("relay ended: {e}");
     }
@@ -151,15 +151,15 @@ fn names_first(router: &Router, target: &Target) -> bool {
 
 /// Tells the client it may go on (`accepted`), reads the name it then sends, and only then
 /// connects, so the guard judges the connection by that name. A refusal closes the socket.
-async fn open_after_name(mut sock: TcpStream, router: &Router, target: &Target, mut ctx: ConnInfo, accepted: &[u8], early: Vec<u8>) -> Result<()> {
+async fn open_after_name(mut sock: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin, router: &Router, target: &Target, mut ctx: ConnInfo, accepted: &[u8], early: Vec<u8>) -> Result<()> {
     // Who it is, before telling it to go on: a client that only checks it can connect (WPS's
     // pings) closes the moment it hears back, and its socket goes with it.
     ctx.process().await;
     sock.write_all(accepted).await?;
+    let mut sock = Prefixed::new(early, sock);
     let (read, name) = crate::mitm::sniff_tcp_name(&mut sock, target.port == 443, target.port == 80).await;
     ctx.sniffed_domain = name;
     if let Ok(Some(mut up)) = open(router, target, &ctx).await {
-        if !early.is_empty() { up.write_all(&early).await?; }
         if !read.is_empty() { up.write_all(&read).await?; }
         relay(sock, up).await;
     }
@@ -475,6 +475,7 @@ async fn socks5_request<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
 
     let mut req = [0u8; 4];
     sock.read_exact(&mut req).await?;
+    if req[0] != 5 || req[2] != 0 { bail!("bad SOCKS5 request version or reserved byte"); }
     let host = match req[3] {
         1 => {
             let mut a = [0u8; 4];
@@ -541,6 +542,30 @@ async fn socks5_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshak
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn socks5_rejects_invalid_request_version_and_reserved_byte() {
+        for (version, reserved) in [(4, 0), (5, 1)] {
+            let (mut client, mut server) = tokio::io::duplex(128);
+            client.write_all(&[5, 1, 0, version, 1, reserved, 1, 127, 0, 0, 1, 0, 80]).await.unwrap();
+            assert!(socks5_request(&mut server, None).await.unwrap_err().to_string().contains("request version"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pipelined_connect_hello_is_inspected_before_opening_any_outbound() {
+        let cfg = crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n[Egress Guard]\nchatgpt = domains=chatgpt.com, expect-ip=203.0.113.0/28\n").unwrap();
+        let router = Router::new(&cfg).unwrap();
+        router.set_network_environment(Default::default());
+        let (_peer, outbound) = tokio::io::duplex(1024);
+        *router.test_streams.lock().unwrap() = Some([(String::from("DIRECT"), Box::new(outbound) as BoxStream)].into());
+        let (_client, server) = tokio::io::duplex(65536);
+        tokio::time::timeout(Duration::from_secs(1), open_after_name(
+            server, &router, &Target::new("192.0.2.1", 443), ConnInfo::default(),
+            b"HTTP/1.1 200 Connection Established\r\n\r\n", tls_hello("chatgpt.com"),
+        )).await.unwrap().unwrap();
+        let status = router.guard().status_json(&|_| Vec::new());
+        assert!(status.contains("sends it directly"), "the pipelined name must be guarded: {status}");
+    }
     #[tokio::test]
     async fn lan_clients_are_limited_to_private_addresses_and_may_have_to_authenticate() {
         let cfg = crate::config::Config::parse("[General]\nallow-lan = true\nhttp-listen = 127.0.0.1:6252\nsocks5-listen = 6253\nlan-auth = me:secret\n[Rule]\nFINAL,DIRECT\n").unwrap();
