@@ -75,6 +75,22 @@ extension StructuredConfig {
 
     /// Move selected blocks one row while retaining their relative order and the
     /// comments/newlines at each physical slot. Return the selection's new IDs.
+    /// Moves `selected` (keeping their order) in front of `target`, or to the end when
+    /// `target` is nil; returns where they are now. Dragging rows uses this.
+    mutating func moveBatch(_ selected: Set<Int>, before target: Int?, in section: String) -> Set<Int> {
+        let ids = section == "Rule" ? rules.map(\.id) : strategyGroups.map(\.id)
+        guard ["Rule", "Proxy Group"].contains(section), !selected.isEmpty, selected.isSubset(of: Set(ids)) else { return selected }
+        if let target, selected.contains(target) { return selected }
+        let moving = ids.filter { selected.contains($0) }
+        var origins = ids.filter { !selected.contains($0) }
+        let index = target.flatMap { origins.firstIndex(of: $0) } ?? origins.count
+        origins.insert(contentsOf: moving, at: index)
+        guard origins != ids else { return selected }
+        let previous = self
+        for (slot, origin) in zip(ids, origins) { copyEntry(from: previous, at: origin, to: slot) }
+        return Set(zip(ids, origins).compactMap { selected.contains($0.1) ? $0.0 : nil })
+    }
+
     mutating func moveBatch(_ selected: Set<Int>, by offset: Int, in section: String) -> Set<Int> {
         let ids = section == "Rule" ? rules.map(\.id) : strategyGroups.map(\.id)
         guard ["Rule", "Proxy Group"].contains(section), (offset == -1 || offset == 1),

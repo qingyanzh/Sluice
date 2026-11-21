@@ -147,7 +147,7 @@
 2. **脚本**：同上。
 3. ✅ **局域网网关**：`allow-lan`、`lan-auth`、`lan-allowed-ips`、`gateway-mode`（见开发记录）；真实网络上的网关模式还没验证。
 4. ✅ **规则集管理**：“规则 → 规则集”页（见开发记录）。
-5. **策略编辑器**：组和规则的批量编辑、拖动排序、引用关系图、按请求反查规则。
+5. ✅ **策略编辑器**：批量编辑原来就有；新增拖动排序、引用关系图、从请求打开规则（见开发记录）。
 
 **D. 真实环境与发布**：重新启用 GitHub 上的 `CI` 工作流（目前被手动停用），跑完整测试和 interop（含 Hysteria v1 与官方服务端）；真实订阅验证与截图；按 `release.md` 发布 1.0.11（打包需用户明确要求）。
 
@@ -159,6 +159,11 @@
 ## 开发记录
 
 新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
+### 2026-11-21 规划 C：策略编辑器
+
+- **做了什么**：批量编辑（多选、批量改、删、上下移）在 `StructuredConfigEditors` 里已经有。新增：拖动排序（`StructuredConfig.moveBatch(_:before:in:)`，拖一行或它所在的选中行放到目标行前面，规则和策略组都可以）；引用关系图（`PolicyGraph.swift`：纯模型 `PolicyGraph` 从已载入的组和规则算出入口、上下游、没被引用的组、循环引用和最终出口，`PolicyGraphSheet` 在“策略”页右上角打开，左边是可展开的树，右边是选中项的上下游）；从请求打开规则（`RequestIntent.showRule`，菜单项“在规则中查看”，`Core.focusedRule` 让“规则”页清除搜索、滚到那条并标出）。
+- **验证**：`ConfigBatchEditingTests.testDraggingRowsPutsThemInFrontOfTheDropTargetInTheirOrder`；`PolicyGraphTests`（入口顺序、默认出口、上游、没被引用的组、循环、出口不因循环卡住；请求菜单有“在规则中查看”，规则名的宽松比较）；`swift build` 通过。
+- **留下的问题**：界面没有截图确认；拖动只在配置的结构化编辑器里，“规则”页的只读列表不能拖。
 ### 2026-11-21 规划 C：局域网连接与网关模式
 
 - **做了什么**：`[General]` 新键 `allow-lan`（解析时把 HTTP、SOCKS5 监听的主机改成 0.0.0.0）、`lan-auth = user:password`、`lan-allowed-ips`、`gateway-mode`。`inbound::LanPolicy`（在 `Router` 里，随重载更新）：非本机来源只接受允许的地址（默认私有地址）；设了认证时，HTTP 要 `Proxy-Authorization: Basic`（否则 407），SOCKS5 要 RFC 1929 用户名密码。系统扩展的监听经 `http_conn`/`socks5_conn` 走同样的检查。网关模式在 `start_tun`（Helper 后端）里：`sysnet::ForwardingGuard` 打开 IPv4/IPv6 转发并在退出时恢复，`tun::serve_lan_dns` 在 0.0.0.0:53 用假 IP DNS 回答允许的设备；系统扩展后端只记一条警告。没开增强模式时网关模式不生效也不报错（应用关闭增强模式时会写 `enhanced-mode = false`）。应用：`LanAccess.swift`（`LanSettings` 读写这几个键，“设置 › 代理服务”里的“局域网连接”卡片和设置表单），`ConfigSummary` 把 `allow-lan`、`gateway-mode` 算进需要重启的变化。

@@ -71,4 +71,16 @@ final class ConfigBatchEditingTests: XCTestCase {
         XCTAssertEqual(restored, [ids[1], ids[2], ids[4]])
         XCTAssertEqual(document.serialise(), text)
     }
+
+    func testDraggingRowsPutsThemInFrontOfTheDropTargetInTheirOrder() {
+        let text = "[Rule]\nDOMAIN,a.test,DIRECT\nDOMAIN,b.test,DIRECT\nDOMAIN,c.test,DIRECT\nDOMAIN,d.test,DIRECT\nFINAL,DIRECT\n"
+        var document = StructuredConfig(text)
+        let ids = document.rules.map(\.id)
+        let moved = document.moveBatch([ids[3], ids[1]], before: ids[0], in: "Rule")
+        XCTAssertEqual(document.rules.map { $0.value.value }, ["b.test", "d.test", "a.test", "c.test", ""])
+        XCTAssertEqual(moved, [ids[0], ids[1]], "the moved rows stay selected where they landed")
+        XCTAssertEqual(document.moveBatch([ids[0]], before: ids[0], in: "Rule"), [ids[0]], "dropping a row on itself changes nothing")
+        _ = document.moveBatch([ids[0]], before: nil, in: "Rule")
+        XCTAssertEqual(document.rules.map { $0.value.value }, ["d.test", "a.test", "c.test", "", "b.test"], "no target means the end")
+    }
 }

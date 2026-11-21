@@ -202,6 +202,11 @@ struct StructuredConfigEditors: View {
                             .onTapGesture { selectRow(row.id) }
                             .contextMenu { Button("编辑") { edit(row.id) } }
                             .accessibilityAddTraits(selection.contains(row.id) ? [.isSelected] : [])
+                            // Drag a row (or the selection it belongs to) onto another to put it in front.
+                            .draggable(String(row.id))
+                            .dropDestination(for: String.self) { items, _ in
+                                drop(items, before: row.id)
+                            }
                         }
                     }
                 }.scrollBarRoom()
@@ -250,6 +255,20 @@ struct StructuredConfigEditors: View {
             selection = []; anchor = nil; batchError = nil
         } catch { batchError = error.localizedDescription }
     }
+    /// Rows dropped on `target`: the selection when the dragged row is in it, else that row.
+    private func drop(_ items: [String], before target: Int) -> Bool {
+        guard ["Rule", "Proxy Group"].contains(section), let dragged = items.first.flatMap(Int.init) else { return false }
+        let moving = selection.contains(dragged) ? selection : [dragged]
+        var updated = document
+        let moved = updated.moveBatch(moving, before: target, in: section)
+        guard moved != moving || updated.serialise() != text else { return false }
+        text = updated.serialise()
+        selection = moved
+        anchor = moved.sorted().first
+        batchError = nil
+        return true
+    }
+
     private func move(_ offset: Int) {
         var updated = document
         let moved = updated.moveBatch(selection, by: offset, in: section)

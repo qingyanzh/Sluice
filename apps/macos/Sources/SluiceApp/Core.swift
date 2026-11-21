@@ -696,6 +696,8 @@ final class Core: ObservableObject {
     @Published private(set) var profileKinds: [String: ProfileKind] = [:]
     /// A menu bar shortcut to a pane, consumed when the main window appears.
     @Published var requestedPane: Pane?
+    /// A rule (`TYPE,value` as the core reports it) the rules page should show and mark.
+    @Published var focusedRule: String?
     /// A profile sheet another part of the app asks the sidebar's profile switcher to open.
     @Published var requestedProfileSheet: ProfileSheetRequest?
     /// Set by the command palette: the nodes page opens its add-subscription or add-node sheet.
