@@ -2996,3 +2996,6 @@
 "配置或状态文件不是普通文件：" = "The profile or state path is not a regular file: ";
 "配置或状态文件已被其他操作修改：" = "The profile or state file changed: ";
 "部分文件无法恢复，请从迁移备份恢复：" = "Some files could not be restored. Use the migration backup: ";
+
+"无法连接扩展，请重试" = "Could not connect to the extension. Try again.";
+"扩展请求超出大小限制" = "The extension request exceeds the size limit.";
