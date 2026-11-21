@@ -1078,6 +1078,7 @@ pub fn merge_node_library(cfg: &mut Config, dir: &Path) -> Result<()> {
         }
     }
     cfg.library_chains.extend(library.groups.iter().map(|g| g.name.clone()));
+    cfg.library_subscriptions.extend(library.providers.iter().map(|p| p.name.clone()));
     cfg.providers.extend(library.providers);
     cfg.proxies.extend(library.proxies);
     cfg.groups.extend(library.groups);
@@ -1261,7 +1262,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         };
         let (text, metadata, last_error) = match result {
             Ok(r) => (r.text, r.metadata, r.last_error),
-            Err(e) if strict => return Err(e.context(format!("subscription {:?}", provider.name))),
+            Err(e) if strict && !cfg.library_subscriptions.contains(&provider.name) => return Err(e.context(format!("subscription {:?}", provider.name))),
             Err(e) => {
                 let error = format!("{e:#}");
                 warn!("{}", subscription_failure(&provider.name, &error));
@@ -1858,6 +1859,17 @@ mod tests {
         // Filters and protocol exclusions apply to manual nodes and chains too.
         let cfg = load(&dir, "[Proxy Group]\n美国 = select, use=*, node-filter=\"美国\"\n[Rule]\nFINAL,美国\n").await.unwrap();
         assert_eq!(options(&cfg, "美国"), ["@B/美国%2001", "经新加坡到美国"], "a chain is placed by its last hop, its name aside");
+    }
+
+    #[tokio::test]
+    async fn a_broken_library_subscription_is_its_own_error_not_every_profiles() {
+        let dir = library_dir("[Subscription]\nA = policy-path=a.yaml\n坏的 = policy-path=missing.yaml\n");
+        let cfg = load(&dir, "[Proxy Group]\n默认出口 = select, use=*\n[Rule]\nFINAL,默认出口\n").await.expect("a strict load still succeeds");
+        let broken = cfg.subscriptions.iter().find(|s| s.group == "坏的").unwrap();
+        assert!(broken.last_error.is_some());
+        assert_eq!(options(&cfg, "默认出口"), ["@A/香港%2001", "@A/日本%2001"]);
+        // A profile's own subscription stays strict.
+        assert!(load(&dir, "[Subscription]\n自己的 = policy-path=missing.yaml\n[Proxy Group]\nP = select, use=自己的, DIRECT\n[Rule]\nFINAL,P\n").await.is_err());
     }
 
     #[tokio::test]

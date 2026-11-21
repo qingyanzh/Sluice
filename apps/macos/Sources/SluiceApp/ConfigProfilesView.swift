@@ -33,6 +33,7 @@ struct ConfigProfileList: View {
     let delete: (String) -> Void
     var detach: (String) -> Void = { _ in }
     @State private var scoping: String?
+    @State private var converting: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -67,6 +68,11 @@ struct ConfigProfileList: View {
                                             Text([active ? "当前使用" : nil, kind != .custom ? kind.label : nil].compactMap { $0 }.joined(separator: " · "))
                                                 .font(DS.caption).foregroundStyle(active ? DS.accent : DS.ink2)
                                         }
+                                        if let reason = core.migrationReport?.needsAttention[name] {
+                                            Text("需要处理").font(DS.caption).foregroundStyle(DS.warn).appHelp(reason)
+                                        } else if let notes = core.migrationReport?.notes[name], !notes.isEmpty {
+                                            Text("迁移后请检查").font(DS.caption).foregroundStyle(DS.warn).appHelp(notes.joined(separator: "\n"))
+                                        }
                                     }
                                     Spacer(minLength: 0)
                                 }
@@ -82,6 +88,8 @@ struct ConfigProfileList: View {
                                     .disabled(active && !core.canChangeProfile)
                                 switch core.profileKinds[name] ?? .custom {
                                 case .custom: EmptyView()
+                                case .smart where core.migrationReport?.needsAttention[name] != nil, .managed where core.migrationReport?.needsAttention[name] != nil:
+                                    Button("只保留本地组和规则…") { converting = name }.disabled(active && !core.canChangeProfile)
                                 case .smart:
                                     Button("节点范围…") { scoping = name }.disabled(active && !core.canChangeProfile)
                                     Button("取消托管…") { detach(name) }.disabled(active && !core.canChangeProfile)
@@ -113,6 +121,17 @@ struct ConfigProfileList: View {
         .frame(maxWidth: .infinity)
         .sheet(isPresented: Binding(get: { scoping != nil }, set: { if !$0 { scoping = nil } })) {
             if let scoping { NodeScopeSheet(profile: scoping) }
+        }
+        .confirmationDialog(String(format: L("把「%@」转为自定义配置？"), converting ?? ""), isPresented: Binding(get: { converting != nil }, set: { if !$0 { converting = nil } }), titleVisibility: .visible) {
+            if let name = converting {
+                Button("只保留本地组和规则") {
+                    converting = nil
+                    Task { if let error = await core.convertKeepingLocalRules(name) { core.lastActionError = error } }
+                }
+            }
+            Button("取消", role: .cancel) { converting = nil }
+        } message: {
+            Text("来源里的策略组和规则不再使用，只保留这份配置里已经写好的组和规则；节点移进节点库。可以改用智能配置，或在策略页补齐规则")
         }
     }
 }

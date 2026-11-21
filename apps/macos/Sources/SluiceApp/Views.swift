@@ -415,7 +415,8 @@ struct MainView: View {
             core.enableAutomaticLatencyTesting()
             // A new Sluice build refreshes its helper first, so the takeover below finds it ready.
             if E2ELaunch.current == nil {
-                Task { await HelperUpgrade.refreshAfterAppUpdate(); core.requestAutoStart() }
+                // Nodes kept in each profile move to the shared node library once, before the core starts.
+                Task { await core.migrateToNodeLibraryIfNeeded(); await HelperUpgrade.refreshAfterAppUpdate(); core.requestAutoStart() }
             } else { core.requestAutoStart() }
         }
         .onChange(of: core.requestedNodesIntent) { _, intent in
