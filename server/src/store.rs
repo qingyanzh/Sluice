@@ -322,6 +322,32 @@ pub struct Session {
     pub device_id: Option<String>,
 }
 
+/// Everything needed to commit a verified login without a key/seat race.
+pub(crate) struct LoginRequest<'a> {
+    pub account: &'a Account,
+    pub token_mac: &'a str,
+    pub device: Option<LoginDevice<'a>>,
+    pub now: i64,
+    pub expires: i64,
+    pub trial_seconds: i64,
+}
+
+pub(crate) struct LoginDevice<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub model: &'a str,
+    pub os: &'a str,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LoginOutcome {
+    SignedIn { new_device: bool },
+    InvalidCredentials,
+    Disabled,
+    SeatsFull,
+    TrialUsed,
+}
+
 pub struct Store {
     db: Mutex<Connection>,
 }
@@ -432,12 +458,40 @@ impl Store {
 
     // ----- sessions and devices -----
 
-    pub fn create_session(&self, token_mac: &str, account_id: i64, device_id: Option<&str>, now: i64, expires: i64) -> Result<()> {
-        self.db().execute(
-            "INSERT INTO sessions (token_mac, account_id, device_id, created, last_seen, expires) VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
-            params![token_mac, account_id, device_id, now, expires],
-        )?;
-        Ok(())
+    /// Recheck the verified key and reserve a device seat in the session transaction.
+    /// A rotation/disable that completed during Argon2 verification must win.
+    pub(crate) fn login(&self, request: LoginRequest<'_>) -> Result<LoginOutcome> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let account_id = request.account.id;
+        let current = tx.query_row("SELECT key_hash, disabled FROM accounts WHERE id = ?1", [account_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))
+        }).optional()?;
+        let Some((hash, disabled)) = current else { return Ok(LoginOutcome::InvalidCredentials) };
+        if hash != request.account.key_hash { return Ok(LoginOutcome::InvalidCredentials); }
+        if disabled { return Ok(LoginOutcome::Disabled); }
+        let mut new_device = false;
+        if let Some(device) = &request.device {
+            let known = tx.query_row("SELECT 1 FROM devices WHERE account_id = ?1 AND id = ?2", params![account_id, device.id], |_| Ok(())).optional()?.is_some();
+            if !known {
+                let license = ensure_license(&tx, account_id, request.now, request.trial_seconds)?;
+                let count: i64 = tx.query_row("SELECT COUNT(*) FROM devices WHERE account_id = ?1", [account_id], |r| r.get(0))?;
+                if count >= license.seats_now(request.now) { return Ok(LoginOutcome::SeatsFull); }
+                if license.kind_now() == "trial" {
+                    let used = tx.query_row("SELECT 1 FROM trial_devices WHERE device_id = ?1 AND account_id != ?2", params![device.id, account_id], |_| Ok(())).optional()?.is_some();
+                    if used { return Ok(LoginOutcome::TrialUsed); }
+                    tx.execute("INSERT OR IGNORE INTO trial_devices (device_id, account_id, at) VALUES (?1, ?2, ?3)", params![device.id, account_id, request.now])?;
+                }
+            }
+            tx.execute("INSERT INTO devices (id, account_id, name, model, os, created, last_seen) VALUES (?2, ?1, ?3, ?4, ?5, ?6, ?6)
+                ON CONFLICT(account_id, id) DO UPDATE SET name = excluded.name, model = excluded.model, os = excluded.os, last_seen = excluded.last_seen",
+                params![account_id, device.id, device.name, device.model, device.os, request.now])?;
+            new_device = !known;
+        }
+        tx.execute("INSERT INTO sessions (token_mac, account_id, device_id, created, last_seen, expires) VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
+            params![request.token_mac, account_id, request.device.as_ref().map(|d| d.id), request.now, request.expires])?;
+        tx.commit()?;
+        Ok(LoginOutcome::SignedIn { new_device })
     }
 
     /// The live session for a token, extending a web session's expiry (sliding window).
@@ -464,18 +518,6 @@ impl Store {
     pub fn delete_session(&self, token_mac: &str) -> Result<()> {
         self.db().execute("DELETE FROM sessions WHERE token_mac = ?1", [token_mac])?;
         Ok(())
-    }
-
-    /// Records a device and reports whether it is new to the account.
-    pub fn upsert_device(&self, account_id: i64, id: &str, name: &str, model: &str, os: &str, now: i64) -> Result<bool> {
-        let db = self.db();
-        let known: bool = db.query_row("SELECT 1 FROM devices WHERE account_id = ?1 AND id = ?2", params![account_id, id], |_| Ok(true)).optional()?.unwrap_or(false);
-        db.execute(
-            "INSERT INTO devices (id, account_id, name, model, os, created, last_seen) VALUES (?2, ?1, ?3, ?4, ?5, ?6, ?6)
-             ON CONFLICT(account_id, id) DO UPDATE SET name = excluded.name, model = excluded.model, os = excluded.os, last_seen = excluded.last_seen",
-            params![account_id, id, name, model, os, now],
-        )?;
-        Ok(!known)
     }
 
     /// Devices (Macs) and, when any web session is live, one "Web" entry.
@@ -531,9 +573,7 @@ impl Store {
 
     /// The account's license, starting a trial the first time one is asked for.
     pub fn ensure_license(&self, account_id: i64, now: i64, trial_seconds: i64) -> Result<License> {
-        if let Some(license) = self.license(account_id)? { return Ok(license); }
-        self.set_license(account_id, &License::term("trial", 1, now + trial_seconds), now)?;
-        Ok(self.license(account_id)?.expect("inserted license"))
+        ensure_license(&self.db(), account_id, now, trial_seconds)
     }
 
     pub fn set_license(&self, account_id: i64, license: &License, now: i64) -> Result<()> {
@@ -547,10 +587,6 @@ impl Store {
 
     pub fn device_count(&self, account_id: i64) -> Result<i64> {
         Ok(self.db().query_row("SELECT COUNT(*) FROM devices WHERE account_id = ?1", [account_id], |r| r.get(0))?)
-    }
-
-    pub fn has_device(&self, account_id: i64, id: &str) -> Result<bool> {
-        Ok(self.db().query_row("SELECT 1 FROM devices WHERE account_id = ?1 AND id = ?2", params![account_id, id], |_| Ok(true)).optional()?.unwrap_or(false))
     }
 
     pub fn note(&self, account_id: i64) -> Result<String> {
@@ -572,7 +608,6 @@ impl Store {
 
     // ----- orders -----
 
-    #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
     pub fn create_order(&self, id: &str, account_id: i64, plan: &str, mode: &str, seats: i64, amount: i64, currency: &str, now: i64) -> Result<()> {
         self.db().execute(
@@ -676,17 +711,6 @@ impl Store {
         Ok(self.db().execute("UPDATE orders SET method = ?2, note = ?3 WHERE id = ?1", params![id, method, note])? == 1)
     }
 
-    /// Whether `device` already ran a trial under another account.
-    pub fn trial_used_elsewhere(&self, device: &str, account_id: i64) -> Result<bool> {
-        Ok(self.db().query_row("SELECT 1 FROM trial_devices WHERE device_id = ?1 AND account_id != ?2", params![device, account_id], |_| Ok(true)).optional()?.unwrap_or(false))
-    }
-
-    /// Remembers that `device` used a trial, keeping the first account.
-    pub fn note_trial_device(&self, device: &str, account_id: i64, now: i64) -> Result<()> {
-        self.db().execute("INSERT OR IGNORE INTO trial_devices (device_id, account_id, at) VALUES (?1, ?2, ?3)", params![device, account_id, now])?;
-        Ok(())
-    }
-
     /// Ends every session of the account (web and Macs); devices stay registered.
     pub fn end_sessions(&self, account_id: i64) -> Result<usize> {
         Ok(self.db().execute("DELETE FROM sessions WHERE account_id = ?1", [account_id])?)
@@ -777,6 +801,15 @@ impl Store {
 }
 
 
+/// Called while the caller holds the database lock (or a transaction).
+fn ensure_license(db: &Connection, account_id: i64, now: i64, trial_seconds: i64) -> Result<License> {
+    db.execute("INSERT OR IGNORE INTO licenses (account_id, kind, seats, expires, updated, lifetime_seats) VALUES (?1, 'trial', 1, ?2, ?3, 0)",
+        params![account_id, now.saturating_add(trial_seconds), now])?;
+    Ok(db.query_row("SELECT kind, seats, expires, lifetime_seats FROM licenses WHERE account_id = ?1", [account_id], |r| {
+        Ok(License { kind: r.get(0)?, seats: r.get(1)?, expires: r.get(2)?, lifetime_seats: r.get(3)? })
+    })?)
+}
+
 fn row_previous_license(r: &rusqlite::Row<'_>) -> rusqlite::Result<Option<License>> {
     Ok(match (r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<i64>>(2)?) {
         // Older lifetime orders recorded the whole license before separate seats existed.
@@ -838,5 +871,76 @@ mod settlement_tests {
             }
         });
         assert_eq!(store.license(account.id).unwrap().unwrap().lifetime_seats, 2);
+    }
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::*;
+
+    fn login(store: &Store, account: &Account, token: &str, device: Option<&str>) -> Result<LoginOutcome> {
+        store.login(LoginRequest {
+            account, token_mac: token, device: device.map(|id| LoginDevice { id, name: "Mac", model: "", os: "" }),
+            now: 100, expires: 200, trial_seconds: 3600,
+        })
+    }
+
+    #[test]
+    fn key_rotation_disable_and_deletion_win_over_an_inflight_verification() {
+        let store = Store::open(":memory:").unwrap();
+        let account = store.create_account("key@example.com", "old hash", "tail", 10).unwrap();
+        store.replace_key(account.id, "new hash", "tail", 20, None).unwrap();
+        assert_eq!(login(&store, &account, "stale", Some("Mac")).unwrap(), LoginOutcome::InvalidCredentials);
+        let account = store.account_by_id(account.id).unwrap().unwrap();
+        store.set_disabled(account.id, true).unwrap();
+        assert_eq!(login(&store, &account, "disabled", None).unwrap(), LoginOutcome::Disabled);
+        store.delete_account(account.id, &account.email).unwrap();
+        assert_eq!(login(&store, &account, "deleted", None).unwrap(), LoginOutcome::InvalidCredentials);
+    }
+
+    #[test]
+    fn simultaneous_device_logins_cannot_exceed_seats_or_reuse_a_trial() {
+        let store = Store::open(":memory:").unwrap();
+        let account = store.create_account("seat@example.com", "hash", "tail", 10).unwrap();
+        let results = std::thread::scope(|scope| {
+            let a = scope.spawn(|| login(&store, &account, "token1", Some("Mac1")).unwrap());
+            let b = scope.spawn(|| login(&store, &account, "token2", Some("Mac2")).unwrap());
+            [a.join().unwrap(), b.join().unwrap()]
+        });
+        assert_eq!(results.iter().filter(|r| matches!(r, LoginOutcome::SignedIn { .. })).count(), 1);
+        assert!(results.contains(&LoginOutcome::SeatsFull));
+        assert_eq!(store.device_count(account.id).unwrap(), 1);
+        let a = store.create_account("trial1@example.com", "hash", "tail", 10).unwrap();
+        let b = store.create_account("trial2@example.com", "hash", "tail", 10).unwrap();
+        let results = std::thread::scope(|scope| {
+            let a = scope.spawn(|| login(&store, &a, "trial1", Some("same Mac")).unwrap());
+            let b = scope.spawn(|| login(&store, &b, "trial2", Some("same Mac")).unwrap());
+            [a.join().unwrap(), b.join().unwrap()]
+        });
+        assert_eq!(results.iter().filter(|r| matches!(r, LoginOutcome::SignedIn { .. })).count(), 1);
+        assert!(results.contains(&LoginOutcome::TrialUsed));
+    }
+
+    #[test]
+    fn failed_session_insert_rolls_back_the_device_trial_marker_and_license() {
+        let store = Store::open(":memory:").unwrap();
+        let account = store.create_account("rollback@example.com", "hash", "tail", 10).unwrap();
+        store.db().execute_batch("CREATE TRIGGER reject_session BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'injected failure'); END;").unwrap();
+        assert!(login(&store, &account, "token", Some("Mac")).is_err());
+        assert_eq!(store.device_count(account.id).unwrap(), 0);
+        assert!(store.license(account.id).unwrap().is_none());
+        assert_eq!(store.db().query_row("SELECT COUNT(*) FROM trial_devices", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        store.db().execute_batch("DROP TRIGGER reject_session").unwrap();
+        assert_eq!(login(&store, &account, "token", Some("Mac")).unwrap(), LoginOutcome::SignedIn { new_device: true });
+        assert_eq!(login(&store, &account, "again", Some("Mac")).unwrap(), LoginOutcome::SignedIn { new_device: false });
+    }
+
+    #[test]
+    fn ensuring_a_trial_never_replaces_an_existing_paid_license() {
+        let store = Store::open(":memory:").unwrap();
+        let account = store.create_account("paid@example.com", "hash", "tail", 10).unwrap();
+        let paid = License { kind: "paid".into(), seats: 2, expires: 1000, lifetime_seats: 3 };
+        store.set_license(account.id, &paid, 10).unwrap();
+        assert_eq!(store.ensure_license(account.id, 100, 3600).unwrap(), paid);
     }
 }

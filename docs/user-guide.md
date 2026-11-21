@@ -466,6 +466,8 @@ macOS 从系统主网络服务读取当前网络；主服务是 VPN 或其他代
 
 语法参考 [Surge Smart Group](https://manual.nssurge.com/policy-groups/smart.html) 与 [Subnet Group](https://manual.nssurge.com/policy-groups/subnet.html)，实际支持范围与差异以上述说明为准。
 
+账户登录在同一事务内复核当前密钥、设备名额和试用记录，再创建会话；同时登录不会占用超过授权数量的设备名额，密钥轮换或停用后的旧验证不能再创建会话。
+
 ### 协议与链式能力
 
 确认出口地区期间切换配置、停止或重启内核，会取消本轮结果，避免把旧结果写入或标记到另一份配置；需要时可重新确认。
