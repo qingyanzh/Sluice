@@ -470,6 +470,8 @@ macOS 从系统主网络服务读取当前网络；主服务是 VPN 或其他代
 
 语法参考 [Surge Smart Group](https://manual.nssurge.com/policy-groups/smart.html) 与 [Subnet Group](https://manual.nssurge.com/policy-groups/subnet.html)，实际支持范围与差异以上述说明为准。
 
+控制 API 中缺少脚本名称或 HTTP 连接编号的路径会返回 404，不会触发内核 panic；接口字段和事件流共用 JSON 字符串转义。
+
 ### 协议与链式能力
 
 Hysteria v1/v2 的 UDP 重组最多保留 128 个未完成报文，每个报文负载最多 65,535 字节，10 秒后丢弃；只接收已打开会话的分片，不混合地址或分片总数不同的报文。无法在 255 个分片内完整发送的报文整体丢弃，不会发送截短的内容。
