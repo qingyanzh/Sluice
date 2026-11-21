@@ -645,10 +645,10 @@ impl Store {
     pub fn settle_order(&self, id: &str, payment: Option<&str>, note: &str, now: i64, trial_seconds: i64) -> Result<Option<License>> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        let order = tx.query_row("SELECT account_id, plan, mode, seats, status FROM orders WHERE id = ?1", [id], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?))
+        let order = tx.query_row("SELECT account_id, plan, mode, seats, status, paid_at FROM orders WHERE id = ?1", [id], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?, r.get::<_, Option<i64>>(5)?))
         }).optional()?;
-        let Some((account_id, plan, mode, seats, status)) = order else { return Ok(None) };
+        let Some((account_id, plan, mode, seats, status, paid_at)) = order else { return Ok(None) };
         if status != if payment.is_some() { "pending" } else { "paid" } { return Ok(None); }
         let current = tx.query_row("SELECT kind, seats, expires, lifetime_seats FROM licenses WHERE account_id = ?1", [account_id], |r| {
             Ok(License { kind: r.get(0)?, seats: r.get(1)?, expires: r.get(2)?, lifetime_seats: r.get(3)? })
@@ -660,8 +660,13 @@ impl Store {
                 prev_kind = ?5, prev_seats = ?6, prev_expires = ?7, prev_lifetime = ?8 WHERE id = ?1",
                 params![id, now, method, note, current.kind, current.seats, current.expires, current.lifetime_seats])?;
         } else {
-            license = tx.query_row("SELECT prev_kind, prev_seats, prev_expires, prev_lifetime FROM orders WHERE id = ?1", [id], row_previous_license)?
-                .unwrap_or_else(|| License { expires: current.expires.saturating_sub(crate::billing::YEAR), ..current });
+            let previous = tx.query_row("SELECT prev_kind, prev_seats, prev_expires, prev_lifetime FROM orders WHERE id = ?1", [id], row_previous_license)?;
+            let (Some(previous), Some(paid_at)) = (previous, paid_at) else { return Ok(None) };
+            let mut expected = previous.clone();
+            crate::billing::apply_to(&mut expected, &plan, &mode, seats, paid_at);
+            // An older snapshot must never erase later purchases or manual edits.
+            if expected != current { return Ok(None); }
+            license = previous;
             tx.execute("UPDATE orders SET status = 'refunded', note = ?2 WHERE id = ?1", params![id, note])?;
         }
         tx.execute("INSERT INTO licenses (account_id, kind, seats, expires, updated, lifetime_seats) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -857,6 +862,30 @@ mod settlement_tests {
         let restored = store.settle_order("order", None, "refund", 300, 3600).unwrap().unwrap();
         assert_eq!((restored.kind, restored.seats, restored.expires), (trial.kind, trial.seats, trial.expires));
         assert_eq!(store.order("order").unwrap().unwrap().0.status, "refunded");
+    }
+
+    #[test]
+    fn refunds_never_overwrite_later_payments_manual_edits_or_missing_history() {
+        let store = Store::open(":memory:").unwrap();
+        let account = store.create_account("refund@example.com", "hash", "tail", 100).unwrap();
+        let trial = store.ensure_license(account.id, 100, 3600).unwrap();
+        for id in ["first", "second", "legacy"] { store.create_order(id, account.id, "lifetime", "add", 1, 10800, "CNY", 100).unwrap(); }
+        let first = store.settle_order("first", Some("bank"), "", 200, 3600).unwrap().unwrap();
+        let second = store.settle_order("second", Some("bank"), "", 201, 3600).unwrap().unwrap();
+        assert!(store.settle_order("first", None, "", 300, 3600).unwrap().is_none());
+        assert_eq!(store.license(account.id).unwrap(), Some(second.clone()));
+        assert_eq!(store.order("first").unwrap().unwrap().0.status, "paid");
+        let edited = License { lifetime_seats: 5, ..second.clone() };
+        store.set_license(account.id, &edited, 250).unwrap();
+        assert!(store.settle_order("second", None, "", 300, 3600).unwrap().is_none());
+        assert_eq!(store.license(account.id).unwrap(), Some(edited));
+        store.set_license(account.id, &second, 251).unwrap();
+        assert_eq!(store.settle_order("second", None, "", 300, 3600).unwrap(), Some(first));
+        assert_eq!(store.settle_order("first", None, "", 301, 3600).unwrap(), Some(trial.clone()));
+        store.update_order("legacy", "pending", "paid", Some(200), "bank", "").unwrap();
+        assert!(store.settle_order("legacy", None, "", 302, 3600).unwrap().is_none());
+        assert_eq!(store.license(account.id).unwrap(), Some(trial));
+        assert_eq!(store.order("legacy").unwrap().unwrap().0.status, "paid");
     }
 
     #[test]

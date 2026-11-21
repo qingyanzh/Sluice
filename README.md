@@ -51,6 +51,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 - Guard preset updates also reconcile team-only guards and report retired Team IDs; installed-app matching uses complete vendor bundle components.
 - Confirming a guard preset in the admin console protects the decision from future seed updates. Auto-published apps must belong to a complete vendor bundle prefix.
 - Report downloads encode untrusted filenames safely; import-compatibility totals ignore negative counters and saturate on overflow.
+- Server refunds cannot restore stale snapshots over newer purchases or manual license edits; unsafe or snapshotless refunds return a conflict.
 - Server key hashing and verification use bounded workers and a bounded queue, retaining reservations while cancelled requests finish computing.
 - Server sign-ins reserve device seats and trial use atomically with session creation, and recheck credentials after password verification so key rotation and disable take effect.
 - Open menu updates rebuild rows when their renderer or action changes, and apply current menu widths and section titles.

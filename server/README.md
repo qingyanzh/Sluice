@@ -72,6 +72,7 @@ Verified sign-ins commit the current key check, device seat, trial-use marker an
 - Rate limits live in memory, so run one account service instance. Several instances need
   a shared limiter and a shared database. Identity buckets are bounded; when full, new
   identities are rejected until old buckets expire without resetting existing daily quotas.
+- Refunds restore a snapshot only while the current license still matches what that order granted. Later payments or manual edits return `refund_conflict` (409), as do old orders without a usable snapshot; review those manually. Multiple automatic refunds must follow reverse payment order.
 - Payment and refund status, the previous-license snapshot and license changes commit in
   one SQLite transaction; a storage failure rolls all of them back. Admin date filters
   accept real calendar dates in years 1–9999.
