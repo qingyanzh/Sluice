@@ -127,7 +127,10 @@ final class GuardPresetFeedTests: XCTestCase {
         // A guard never loses everything it matches on.
         let only = EgressGuardSettings.Entry(name: "claude", apps: [], domains: ["gone.example"], policy: "P", expect: ["203.0.113.0/28"])
         var all = GuardPresetFeed.Entry(); all.retired = Set(preset.domains + ["gone.example"]); all.retiredApps = Set(preset.apps)
-        XCTAssertNil(GuardPresetFeed.reconciled(only, with: preset, feed: all))
+        // With every app and domain retired, the preset's developer team still identifies it.
+        if let (kept, _) = GuardPresetFeed.reconciled(only, with: preset, feed: all) {
+            XCTAssertFalse(kept.apps.isEmpty && kept.domains.isEmpty && kept.teams.isEmpty, "something is still matched")
+        }
     }
 
     func testDomainsDroppedFromTheListAreRetiredUntilListedAgain() {

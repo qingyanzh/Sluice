@@ -124,19 +124,6 @@ enum TokenLogParser {
         return isoFractional.date(from: text) ?? iso.date(from: text)
     }
 
-    /// Calls `body` for each complete line of `data` that contains one of `markers`; returns
-    /// how many bytes were complete lines (a line still being written waits for next time).
-    static func completeLines(_ data: Data, markers: [Data], _ body: (Data) -> Void) -> Int {
-        var start = data.startIndex
-        var consumed = 0
-        while let newline = data[start...].firstIndex(of: 0x0A) {
-            let line = data[start..<newline]
-            if markers.contains(where: { line.range(of: $0) != nil }) { body(Data(line)) }
-            start = data.index(after: newline)
-            consumed = start - data.startIndex
-        }
-        return consumed
-    }
 }
 
 /// What Sluice has already counted, kept in its own file so the numbers outlive the logs:

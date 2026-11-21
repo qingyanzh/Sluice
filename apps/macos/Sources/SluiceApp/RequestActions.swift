@@ -271,13 +271,6 @@ enum RequestMenu {
         return "\(parts[0]).\(parts[1]).\(parts[2]).0/24"
     }
 
-    /// The AppKit menu for rows that use `RowContextMenu`.
-    static func nsMenu(_ entries: [RequestMenuEntry], perform: @escaping (RequestIntent) -> Void) -> RowContextMenu.Menu {
-        let menu = RowContextMenu.Menu()
-        fill(menu, entries, perform)
-        return menu
-    }
-
     private static func fill(_ menu: RowContextMenu.Menu, _ entries: [RequestMenuEntry], _ perform: @escaping (RequestIntent) -> Void) {
         for entry in entries {
             switch entry {

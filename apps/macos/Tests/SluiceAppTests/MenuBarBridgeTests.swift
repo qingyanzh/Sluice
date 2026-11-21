@@ -397,6 +397,13 @@ final class MenuBarBridgeTests: XCTestCase {
         let port = try XCTUnwrap(local)
         defer { port.invalidate() }
         XCTAssertTrue(MenuBridgePort.exists(name))
+        // Outside Sluice.app (tests, `swift run`) no peer can prove it is ours, so every
+        // request is refused; the app then draws its own status item.
+        guard MenuPeerIdentity.isBundled else {
+            XCTAssertNil(MenuBridgePort.send(request, to: name, waitsForReply: true, timeout: 2) ?? nil)
+            XCTAssertTrue(received.isEmpty, "an unproven sender is never handled")
+            return
+        }
         let delivery = try XCTUnwrap(MenuBridgePort.send(request, to: name, waitsForReply: true, timeout: 2))
         XCTAssertEqual(try XCTUnwrap(delivery), reply)
         XCTAssertEqual(received, [request])

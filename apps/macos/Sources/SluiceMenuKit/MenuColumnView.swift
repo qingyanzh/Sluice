@@ -68,7 +68,6 @@ public struct MenuLatencyBadge {
     public nonisolated static let policyRowHeight: CGFloat = 26
     public static let leadingInset: CGFloat = 24
     public static let columnGap: CGFloat = 24
-    public static let arrowGap: CGFloat = 9
     public private(set) weak var item: NSMenuItem?
     public private(set) var name: String
     public private(set) var detail: String?
