@@ -206,7 +206,8 @@ pub async fn open(
         let (mut send, mut receive) = stream.split();
         let (app, bridge) = tokio::io::duplex(64 * 1024);
         let (mut input, mut output) = tokio::io::split(bridge);
-        tokio::spawn(async move {
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(async move {
             let _session = session;
             let _sender = sender;
             let upload = async {
@@ -236,7 +237,7 @@ pub async fn open(
             };
             let _ = tokio::try_join!(upload, download);
         });
-        Ok((Box::new(app) as BoxStream, packets))
+        Ok((crate::util::keep_stream(Box::new(app), tasks), packets))
     })
     .await
     .context("HTTP/3 proxy handshake timed out")?
@@ -267,4 +268,40 @@ fn get_varint(input: &mut &[u8]) -> Result<u64> {
     }
     *input = &input[length..];
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn dropping_an_http3_tunnel_closes_a_peer_that_keeps_its_response_open() {
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().unwrap().with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], PrivateKeyDer::Pkcs8(cert.key_pair.serialize_der().into())).unwrap();
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+        let config = quinn::ServerConfig::with_crypto(Arc::new(quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap()));
+        let (network, endpoint) = crate::quic_pipe::test_server(config).unwrap();
+        let (ready, waiting) = tokio::sync::oneshot::channel();
+        let peer = tokio::spawn(async move {
+            let conn = endpoint.accept().await.unwrap().await.unwrap();
+            let mut http = h3::server::Connection::<_, Bytes>::new(h3_quinn::Connection::new(conn.clone())).await.unwrap();
+            let request = http.accept().await.unwrap().unwrap();
+            let (_, mut stream) = request.resolve_request().await.unwrap();
+            stream.send_response(http::Response::new(())).await.unwrap();
+            ready.send(conn.clone()).unwrap();
+            tokio::select! { _ = conn.closed() => {}, _ = http.accept() => {} }
+            drop(stream);
+        });
+        let request = http::Request::builder().method("CONNECT").uri("example.test:443").body(()).unwrap();
+        let tls = crate::trojan::quic_tls_config(true, b"h3").unwrap();
+        let (stream, packets) = tokio::time::timeout(Duration::from_secs(2), crate::quic_pipe::through(network,
+            open("127.0.0.1", 4444, Some("localhost"), tls, request, false))).await.unwrap().unwrap();
+        assert!(packets.is_none());
+        let conn = waiting.await.unwrap();
+        drop(stream);
+        tokio::time::timeout(Duration::from_secs(2), conn.closed()).await.expect("the stream owns its HTTP/3 bridge and session");
+        peer.await.unwrap();
+    }
 }
