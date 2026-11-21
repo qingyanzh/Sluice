@@ -76,6 +76,26 @@ fn tcp_request(target: &Target) -> Vec<u8> {
     req
 }
 
+async fn tcp_response<R: AsyncRead + Unpin>(recv: &mut R, target: &Target) -> Result<()> {
+    let status = recv.read_u8().await?;
+    let msg_len = read_varint(recv).await?;
+    // Keep a bounded error preview, but consume the whole message before its padding.
+    let mut msg = vec![0u8; msg_len.min(4096) as usize];
+    recv.read_exact(&mut msg).await?;
+    let remaining = msg_len - msg.len() as u64;
+    if tokio::io::copy(&mut (&mut *recv).take(remaining), &mut tokio::io::sink()).await? != remaining {
+        bail!("hysteria2: truncated response message");
+    }
+    let pad_len = read_varint(recv).await?;
+    if tokio::io::copy(&mut (&mut *recv).take(pad_len), &mut tokio::io::sink()).await? != pad_len {
+        bail!("hysteria2: truncated response padding");
+    }
+    if status != 0 {
+        bail!("hysteria2 server refused {target}: {}", String::from_utf8_lossy(&msg));
+    }
+    Ok(())
+}
+
 /// Parses a QUIC varint from the front of `b`; returns it and its length.
 fn get_varint(b: &[u8]) -> Option<(u64, usize)> {
     let first = *b.first()?;
@@ -358,6 +378,8 @@ impl Hy2Server {
             let mut packet: u16 = 0;
             loop {
                 tokio::select! {
+                    _ = conn.closed() => break,
+                    _ = side.tx.closed() => break,
                     p = side.rx.recv() => match p {
                         Some(p) => {
                             let max = conn.max_datagram_size().unwrap_or(1200);
@@ -382,21 +404,74 @@ impl Hy2Server {
     pub async fn connect(&self, target: &Target) -> Result<BoxStream> {
         let (mut send, mut recv) = self.open_bi().await?;
         send.write_all(&tcp_request(target)).await?;
-        let status = recv.read_u8().await?;
-        let msg_len = read_varint(&mut recv).await? as usize;
-        let mut msg = vec![0u8; msg_len.min(4096)];
-        recv.read_exact(&mut msg).await?;
-        let pad_len = read_varint(&mut recv).await?;
-        tokio::io::copy(&mut (&mut recv).take(pad_len), &mut tokio::io::sink()).await?;
-        if status != 0 {
-            bail!("hysteria2 server refused {target}: {}", String::from_utf8_lossy(&msg));
-        }
+        tcp_response(&mut recv, target).await?;
         Ok(Box::new(tokio::io::join(recv, send)))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn udp_sessions_close_with_the_connection_or_the_application_receiver() {
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let mut tls = rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().unwrap().with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()).into()).unwrap();
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+        let config = quinn::ServerConfig::with_crypto(std::sync::Arc::new(quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap()));
+        let (network, endpoint) = crate::quic_pipe::test_server(config).unwrap();
+        let (peer_tx, peer_rx) = tokio::sync::oneshot::channel();
+        let peer_task = tokio::spawn(async move {
+            let conn = endpoint.accept().await.unwrap().await.unwrap();
+            let mut http = h3::server::Connection::<_, bytes::Bytes>::new(h3_quinn::Connection::new(conn.clone())).await.unwrap();
+            let request = http.accept().await.unwrap().unwrap();
+            let (_, mut stream) = request.resolve_request().await.unwrap();
+            while stream.recv_data().await.unwrap().is_some() {}
+            stream.send_response(http::Response::builder().status(233).body(()).unwrap()).await.unwrap();
+            stream.finish().await.unwrap();
+            peer_tx.send(conn.clone()).unwrap();
+            tokio::select! { _ = conn.closed() => {}, _ = http.accept() => {} }
+        });
+        let server = super::Hy2Server::new("127.0.0.1".into(), 4444, "secret".into(), Some("localhost".into()), true, None, None, None).unwrap();
+        let pipe = tokio::time::timeout(std::time::Duration::from_secs(2), crate::quic_pipe::through(network, server.open_udp())).await.unwrap().unwrap();
+        let peer = peer_rx.await.unwrap();
+        let (_, demux) = server.current().await.unwrap();
+        let super::UdpPipe { tx, rx } = pipe;
+        drop(rx);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while !demux.sessions.lock().unwrap().is_empty() { tokio::task::yield_now().await; }
+        }).await.expect("closing the receiver removes its UDP session even while the sender exists");
+        drop(tx);
+        let mut pipe = server.open_udp().await.unwrap();
+        peer.close(0u32.into(), b"test complete");
+        assert!(tokio::time::timeout(std::time::Duration::from_secs(2), pipe.rx.recv()).await.unwrap().is_none());
+        assert!(demux.sessions.lock().unwrap().is_empty());
+        peer_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn large_response_messages_are_consumed_without_losing_the_payload_boundary() {
+        use tokio::io::AsyncReadExt;
+        let target = super::Target::new("example.test", 443);
+        let mut wire = vec![0];
+        super::put_varint(&mut wire, 5000);
+        wire.extend_from_slice(&vec![b'x'; 5000]);
+        super::put_varint(&mut wire, 3);
+        wire.extend_from_slice(b"padpayload");
+        let mut reader = wire.as_slice();
+        super::tcp_response(&mut reader, &target).await.unwrap();
+        let mut payload = Vec::new();
+        reader.read_to_end(&mut payload).await.unwrap();
+        assert_eq!(payload, b"payload");
+        wire[0] = 1;
+        let error = super::tcp_response(&mut wire.as_slice(), &target).await.unwrap_err().to_string();
+        assert!(error.contains("refused"));
+        assert!(error.len() < 4200, "only a bounded error preview is retained");
+        for truncated in [&wire[..100], &wire[..5004]] {
+            assert!(super::tcp_response(&mut &truncated[..], &target).await.is_err());
+        }
+    }
+
     #[test]
     fn uploads_use_brutal_only_with_an_up_rate_and_no_auto_from_the_server() {
         assert_eq!(super::brutal_rate(0, Some("100")), None, "no up rate: BBR");
