@@ -1281,6 +1281,22 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
             nodes: nodes.iter().map(|(n, _)| n.clone()).collect(),
             groups: Vec::new(), rules: None, change: None });
         register_nodes(cfg, &provider.name, &nodes)?;
+        if !provider.import_groups && !provider.template && crate::yaml_nodes::looks_like(&text) {
+            // A full config is still only nodes here: its providers' nodes count under this
+            // subscription, and `dialer-proxy` becomes a chain inside it.
+            let mut extra = provider_nodes(cfg, &provider, &text, base, &max_age).await?;
+            let doc = crate::yaml_nodes::load(&text).ok();
+            if let Some(doc) = &doc { extra.extend(apply_dialers(cfg, &provider.name, doc)?); }
+            if let Some(info) = cfg.subscriptions.last_mut() {
+                for (name, skip) in extra {
+                    match skip {
+                        Some(skip) => { info.nodes.retain(|n| n != &name); info.skipped.push(skip); }
+                        None => { info.nodes.push(name); }
+                    }
+                }
+                info.node_count = info.nodes.len();
+            }
+        }
         if provider.import_groups {
             let before = cfg.groups.len();
             import_source_groups(cfg, &provider, &text)?;
@@ -1401,6 +1417,152 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     }
     prune_empty_template_groups(cfg);
     Ok(())
+}
+
+/// Pasted or file text read as manually added nodes: `[Proxy]` lines for the node
+/// library, chains for `dialer-proxy` (the node itself kept as "<name> 直连"), and what
+/// could not be used. Names are made safe for a `[Proxy]` line and unique.
+#[derive(Debug, Default, Serialize)]
+pub struct ManualImport {
+    pub nodes: Vec<String>,
+    pub chains: Vec<String>,
+    pub skipped: Vec<SkippedNode>,
+}
+
+pub fn manual_nodes(text: &str) -> ManualImport {
+    let (nodes, mut skipped, _) = parse_with_metadata(text, "");
+    let nodes = usable_nodes("pasted", nodes, &mut skipped);
+    let mut taken = HashSet::new();
+    let mut unique = |raw: &str| {
+        let base: String = raw.chars().map(|c| if matches!(c, '=' | ',' | '\r' | '\n') { ' ' } else { c }).collect::<String>().trim().to_string();
+        let base = if base.is_empty() { "节点".to_string() } else { base };
+        let mut name = base.clone();
+        let mut n = 2;
+        while !taken.insert(name.clone()) { name = format!("{base} {n}"); n += 1; }
+        name
+    };
+    let dialers: HashMap<String, String> = crate::yaml_nodes::looks_like(text).then(|| crate::yaml_nodes::load(text).ok()).flatten()
+        .map(|doc| crate::yaml_nodes::dialer_chains(&doc).into_iter().collect()).unwrap_or_default();
+    let parsed: HashSet<&str> = nodes.iter().map(|(n, _)| n.as_str()).collect();
+    let mut names: HashMap<String, String> = HashMap::new();
+    let mut out = ManualImport::default();
+    for (name, def) in &nodes {
+        if let Some(dialer) = dialers.get(name) {
+            let mut hop = dialer.as_str();
+            let mut looped = false;
+            for _ in 0..16 { if hop == name { looped = true; break; } match dialers.get(hop) { Some(next) => hop = next, None => break } }
+            let reason = if looped { Some(format!("dialer-proxy chain of {name:?} loops back to itself")) }
+                else if !parsed.contains(dialer.as_str()) { Some(format!("dialer-proxy {dialer:?} is not one of the pasted nodes (a policy group is not imported)")) }
+                else { None };
+            if let Some(reason) = reason {
+                out.skipped.push(SkippedNode { name: name.clone(), key: "node-option:dialer-proxy".into(), reason });
+                continue;
+            }
+            let direct = unique(&format!("{name} 直连"));
+            out.nodes.push(def.to_line(&direct));
+            names.insert(format!("{name}\u{0}direct"), direct);
+            names.insert(name.clone(), unique(name));
+            continue;
+        }
+        let safe = unique(name);
+        out.nodes.push(def.to_line(&safe));
+        // A repeated name: a chain's dialer means the first one.
+        names.entry(name.clone()).or_insert(safe);
+    }
+    for (name, dialer) in &dialers {
+        let (Some(chain), Some(direct), Some(first)) = (names.get(name), names.get(&format!("{name}\u{0}direct")), names.get(dialer)) else { continue };
+        // A dialer that is itself chained goes through its own chain first.
+        out.chains.push(format!("{chain} = relay, {first}, {direct}"));
+    }
+    out.chains.sort();
+    out.skipped.extend(skipped);
+    out
+}
+
+/// The nodes of a full config's `proxy-providers`, registered under `provider`'s name
+/// as `@<subscription>/<provider>/<node>` with the node's own name for display. Returns
+/// (name, None) for each node added and (provider, Some(why)) for a provider that could
+/// not be used. A provider's own providers are not followed.
+async fn provider_nodes(cfg: &mut Config, provider: &crate::config::SubscriptionDef, text: &str, base: &Path, max_age: &impl Fn(u64) -> Duration) -> Result<Vec<(String, Option<SkippedNode>)>> {
+    let Ok(doc) = crate::yaml_nodes::load(text) else { return Ok(Vec::new()) };
+    let mut issues = Vec::new();
+    // A relative subscription path is a file next to the profile; providers resolve from it.
+    let origin = if url::Url::parse(&provider.path).is_ok() || Path::new(&provider.path).is_absolute() { provider.path.clone() }
+        else { base.join(&provider.path).to_string_lossy().into_owned() };
+    let specs = crate::profile_import::provider_subscriptions(&doc, &origin, &provider.name, &mut issues);
+    let mut out = Vec::new();
+    for issue in issues {
+        out.push((String::new(), Some(SkippedNode { name: "proxy-providers".into(), key: issue.clone(), reason: format!("provider not used: {issue}") })));
+    }
+    for spec in specs {
+        let def = Config::parse(&format!("[Subscription]\n{}\n", spec.line))?.providers.remove(0);
+        // Profiles from before the node library carry a full config's providers as
+        // subscriptions of their own; their nodes are already there.
+        if cfg.providers.iter().any(|p| p.path == def.path) { continue; }
+        let interval = if def.update_interval_secs == 86400 { provider.update_interval_secs } else { def.update_interval_secs };
+        let fetched = fetch_validated(&def.path, base, max_age(interval), def.user_agent.as_deref().or(provider.user_agent.as_deref()), |text| validate_download(text, &def.path)).await;
+        let body = match fetched {
+            Ok(result) => result.text,
+            Err(e) => {
+                warn!("{}", subscription_failure(&format!("{}/{}", provider.name, spec.clash), &format!("{e:#}")));
+                out.push((spec.clash.clone(), Some(SkippedNode { name: spec.clash.clone(), key: "provider:download".into(), reason: format!("provider {:?} could not be downloaded: {e:#}", spec.clash) })));
+                continue;
+            }
+        };
+        let (mut nodes, mut skipped, _) = parse_with_metadata(&body, &def.path);
+        resolve_source_paths(&mut nodes, &def.path, base)?;
+        let nodes = usable_nodes(&provider.name, nodes, &mut skipped);
+        let filter = def.filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
+        let exclude = def.exclude.as_deref().map(crate::util::NameFilter::new).transpose()?;
+        let mut seen = HashSet::new();
+        for (name, node) in nodes {
+            if !filter.as_ref().is_none_or(|re| re.is_match(&name)) || exclude.as_ref().is_some_and(|re| re.is_match(&name)) { continue; }
+            if !seen.insert(name.clone()) { continue; }
+            let id = node_reference(&provider.name, &format!("{}/{name}", spec.clash));
+            if cfg.proxies.iter().any(|(n, _)| n == &id) { continue; }
+            cfg.proxies.push((id.clone(), node.clone()));
+            cfg.subscription_nodes.push(describe(&id, &name, &provider.name, &node)?);
+            out.push((format!("{}/{name}", spec.clash), None));
+        }
+        out.extend(skipped.into_iter().map(|s| (String::new(), Some(s))));
+    }
+    Ok(out)
+}
+
+/// `dialer-proxy` in a subscription: the node is reached through another node of the
+/// same source, so `@source/node` becomes a chain (dialer first) and the node itself
+/// stays as a hidden hop. A dialer that is not a node of this source (a policy group of
+/// the source config, which is not imported) or a loop skips the node with the reason.
+fn apply_dialers(cfg: &mut Config, source: &str, doc: &serde_yaml::Value) -> Result<Vec<(String, Option<SkippedNode>)>> {
+    let pairs = crate::yaml_nodes::dialer_chains(doc);
+    let mut out = Vec::new();
+    let dialers: HashMap<&str, &str> = pairs.iter().map(|(n, d)| (n.as_str(), d.as_str())).collect();
+    for (node, dialer) in &pairs {
+        let id = node_reference(source, node);
+        if !cfg.proxies.iter().any(|(n, _)| n == &id) { continue; }
+        // Profiles from before the node library already chain it through an imported group.
+        if cfg.groups.iter().any(|g| g.kind == GroupKind::Relay && g.options.get(1) == Some(&id)) { continue; }
+        let mut hop = dialer.as_str();
+        let mut looped = false;
+        for _ in 0..16 {
+            if hop == node { looped = true; break; }
+            match dialers.get(hop) { Some(next) => hop = next, None => break }
+        }
+        let dialer_id = node_reference(source, dialer);
+        let reason = if looped { Some(format!("dialer-proxy chain of {node:?} loops back to itself")) }
+            else if !cfg.proxies.iter().any(|(n, _)| n == &dialer_id) { Some(format!("dialer-proxy {dialer:?} is not a node of this subscription (a policy group of the source config is not imported)")) }
+            else { None };
+        if let Some(reason) = reason {
+            cfg.proxies.retain(|(n, _)| n != &id);
+            cfg.subscription_nodes.retain(|n| n.id != id);
+            out.push((node.clone(), Some(SkippedNode { name: node.clone(), key: "node-option:dialer-proxy".into(), reason })));
+            continue;
+        }
+        let direct = format!("{id}#direct");
+        if let Some(entry) = cfg.proxies.iter_mut().find(|(n, _)| n == &id) { entry.0 = direct.clone(); }
+        cfg.groups.push(crate::config::parse_group(&format!("{id} = relay, {dialer_id}, {direct}"))?);
+    }
+    Ok(out)
 }
 
 /// Every node "all nodes" can offer in this profile, in order (subscription nodes by
@@ -1606,6 +1768,81 @@ mod tests {
 
     fn options<'a>(cfg: &'a Config, group: &str) -> Vec<&'a str> {
         cfg.groups.iter().find(|g| g.name == group).unwrap().options.iter().map(String::as_str).collect()
+    }
+
+    #[tokio::test]
+    async fn a_subscription_keeps_its_dialer_chains_and_never_drops_one_silently() {
+        let dir = library_dir("");
+        std::fs::write(dir.join("c.yaml"), concat!(
+            "proxies:\n",
+            "  - {name: 前置, type: trojan, server: f.example, port: 443, password: x}\n",
+            "  - {name: 落地, type: trojan, server: l.example, port: 443, password: x, dialer-proxy: 前置}\n",
+            "  - {name: 经组, type: trojan, server: g.example, port: 443, password: x, dialer-proxy: 自动选择}\n",
+            "  - {name: 甲, type: trojan, server: a.example, port: 443, password: x, dialer-proxy: 乙}\n",
+            "  - {name: 乙, type: trojan, server: b.example, port: 443, password: x, dialer-proxy: 甲}\n",
+            "proxy-groups:\n  - {name: 自动选择, type: url-test, proxies: [前置]}\n",
+        )).unwrap();
+        let cfg = load(&dir, "[Subscription]\nC = policy-path=c.yaml\n[Proxy Group]\nP = select, use=C\n[Rule]\nFINAL,P\n").await.unwrap();
+        assert_eq!(options(&cfg, "P"), ["@C/前置", "@C/落地"]);
+        let chain = cfg.groups.iter().find(|g| g.name == "@C/落地").expect("the node is reached through its dialer");
+        assert_eq!((chain.kind.clone(), chain.options.clone()), (GroupKind::Relay, vec!["@C/前置".to_string(), "@C/落地#direct".to_string()]));
+        let info = &cfg.subscriptions[0];
+        let skipped: Vec<_> = info.skipped.iter().map(|n| (n.name.as_str(), n.key.as_str())).collect();
+        assert_eq!(skipped, [("经组", "node-option:dialer-proxy"), ("甲", "node-option:dialer-proxy"), ("乙", "node-option:dialer-proxy")]);
+        assert!(info.skipped[0].reason.contains("policy group"));
+        assert_eq!(info.node_count, 2);
+        let router = crate::router::Router::new(&cfg).unwrap();
+        router.resolve("@C/落地").unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_full_configs_providers_are_nodes_of_that_one_subscription() {
+        let dir = library_dir("");
+        std::fs::write(dir.join("hk.yaml"), "proxies:\n  - {name: 香港 01, type: trojan, server: h1.example, port: 443, password: x}\n  - {name: 香港 高倍 x3, type: trojan, server: h2.example, port: 443, password: x}\n").unwrap();
+        std::fs::write(dir.join("jp.yaml"), "proxies:\n  - {name: 香港 01, type: trojan, server: j1.example, port: 443, password: x}\n").unwrap();
+        std::fs::write(dir.join("full.yaml"), concat!(
+            "proxies:\n  - {name: 自有, type: trojan, server: o.example, port: 443, password: x}\n",
+            "proxy-providers:\n",
+            "  香港: {type: file, path: hk.yaml, exclude-filter: 高倍}\n",
+            "  日本: {type: file, path: jp.yaml}\n",
+            "  坏的: {type: inline, payload: []}\n",
+            "proxy-groups:\n  - {name: 全部, type: select, use: [香港, 日本]}\n",
+            "rules:\n  - MATCH,全部\n",
+        )).unwrap();
+        let cfg = load(&dir, "[Subscription]\n机场 = policy-path=full.yaml\n[Proxy Group]\nP = select, use=机场\n[Rule]\nFINAL,P\n").await.unwrap();
+        assert_eq!(options(&cfg, "P"), ["@机场/自有", "@机场/香港%2F香港%2001", "@机场/日本%2F香港%2001"], "same names from two providers stay apart: {:?}", cfg.subscriptions[0].skipped);
+        assert_eq!(cfg.subscriptions.len(), 1, "providers do not become subscriptions");
+        let info = &cfg.subscriptions[0];
+        assert_eq!(info.node_count, 3);
+        assert!(info.skipped.iter().any(|n| n.key.starts_with("provider-")), "an unusable provider is reported: {:?}", info.skipped);
+        let names: Vec<_> = cfg.subscription_nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["自有", "香港 01", "香港 01"], "nodes keep their own names for display");
+        assert!(cfg.groups.iter().all(|g| !g.name.contains("全部")), "the source's groups and rules are not imported");
+    }
+
+    #[test]
+    fn pasted_nodes_become_library_lines_with_their_chains() {
+        let yaml = concat!(
+            "proxies:\n",
+            "  - {name: 前置, type: trojan, server: f.example, port: 443, password: x}\n",
+            "  - {name: 落地, type: trojan, server: l.example, port: 443, password: x, dialer-proxy: 前置}\n",
+            "  - {name: \"名,字=有\", type: trojan, server: n.example, port: 443, password: x}\n",
+            "  - {name: 前置, type: trojan, server: g.example, port: 443, password: x}\n",
+            "  - {name: 经组, type: trojan, server: o.example, port: 443, password: x, dialer-proxy: 某组}\n",
+            "  - {name: 坏, type: vless, server: b.example, port: 443, uuid: bad}\n",
+        );
+        let out = manual_nodes(yaml);
+        let names: Vec<_> = out.nodes.iter().map(|l| l.split_once(" =").unwrap().0.to_string()).collect();
+        assert_eq!(names, ["前置", "落地 直连", "名 字 有", "前置 2"]);
+        assert_eq!(out.chains, ["落地 = relay, 前置, 落地 直连"]);
+        let skipped: Vec<_> = out.skipped.iter().map(|n| (n.name.as_str(), n.key.as_str())).collect();
+        assert_eq!(skipped, [("经组", "node-option:dialer-proxy"), ("坏", "node:invalid")]);
+        // What it prints is a valid node library.
+        let library = format!("[Proxy]\n{}\n[Proxy Group]\n{}\n", out.nodes.join("\n"), out.chains.join("\n"));
+        node_library(&library).unwrap();
+        let links = manual_nodes("trojan://x@a.example:443#A\nnot a node\n");
+        assert_eq!(links.nodes.len(), 1);
+        assert_eq!(links.skipped.len(), 1);
     }
 
     #[tokio::test]
