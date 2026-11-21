@@ -92,6 +92,30 @@ final class NodeLibraryTests: XCTestCase {
     }
 }
 
+final class NodeScopeTests: XCTestCase {
+    let catalog = [SubscriptionNode(id: "@A/HK", name: "HK", source: "A", kind: "trojan", server: "HK.example", port: 443),
+                   SubscriptionNode(id: "@A/JP", name: "JP", source: "A", kind: "trojan", server: "jp.example", port: 443),
+                   SubscriptionNode(id: "@B/US", name: "US", source: "B", kind: "ss", server: "us.example", port: 8388)]
+
+    func testPickedNodesBecomeServerIdentitiesAndComeBackTicked() {
+        let scope = NodeScope.from(subscriptions: ["B"], picked: ["@A/HK", "@B/US", "我的节点"], catalog: catalog)
+        XCTAssertEqual(scope.subscriptions, ["B"])
+        XCTAssertEqual(scope.nodes, ["trojan|hk.example|443", "我的节点"], "a node of a whole subscription is not listed again")
+        XCTAssertEqual(scope.picked(in: catalog), ["@A/HK", "我的节点"])
+    }
+
+    func testTheSectionIsWrittenBeforeTheGroupsAndRemovedForEveryNode() {
+        let profile = "[General]\nloglevel = info\n[Proxy Group]\n默认出口 = select, use=*\n[Rule]\nFINAL,默认出口\n"
+        let scoped = NodeScope.write(NodeScope(subscriptions: ["A"], nodes: ["ss|us.example|8388"]), in: profile)
+        XCTAssertTrue(scoped.contains("[Node Scope]\nsubscription = A\nnode = ss|us.example|8388\n\n[Proxy Group]"), scoped)
+        XCTAssertEqual(NodeScope.read(scoped), NodeScope(subscriptions: ["A"], nodes: ["ss|us.example|8388"]))
+        let rewritten = NodeScope.write(NodeScope(subscriptions: ["B"]), in: scoped)
+        XCTAssertEqual(NodeScope.read(rewritten), NodeScope(subscriptions: ["B"]), "one section, replaced")
+        XCTAssertEqual(NodeScope.write(nil, in: scoped), profile)
+        XCTAssertNil(NodeScope.read(profile))
+    }
+}
+
 /// Library edits across real profile files, with the core stopped and its checks run.
 final class NodeLibraryCoreTests: XCTestCase {
     override func setUpWithError() throws {

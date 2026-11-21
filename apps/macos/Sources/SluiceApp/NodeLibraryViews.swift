@@ -109,3 +109,72 @@ struct LibraryRenameItemSheet: View {
         .onAppear { name = item.name }
     }
 }
+
+/// "节点范围": which nodes a smart profile's groups choose from. Every node by default
+/// (new subscriptions and nodes join on their own), or whole subscriptions (their new
+/// nodes join) and single nodes.
+struct NodeScopeSheet: View {
+    @EnvironmentObject var core: Core
+    @Environment(\.dismiss) private var dismiss
+    let profile: String
+    @State private var everything = true
+    @State private var subscriptions: [String] = []
+    @State private var picked: Set<String> = []
+    @State private var catalog = NodeCatalog()
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 14) {
+                SheetHeader(icon: "checklist", title: String(format: L("「%@」的节点范围"), profile),
+                            detail: L("智能配置的地区组、自动选择和各服务组只从这些节点里选"))
+                Toggle("使用全部节点，以后添加的订阅和节点自动加入", isOn: $everything)
+                if !everything {
+                    Text("整组勾选的订阅，以后更新出来的新节点自动加入；只勾了部分节点的订阅，新节点不会自动加入")
+                        .font(DS.small).foregroundStyle(DS.ink2)
+                }
+            }.padding(24)
+            if !everything {
+                Divider()
+                NodeChecklist(catalog: catalog, selected: $picked, wholeGroups: $subscriptions, prompt: "搜索节点或订阅")
+                    .frame(minHeight: 320)
+            }
+            Divider()
+            SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"),
+                        enabled: !busy && core.canChangeProfile && (everything || !subscriptions.isEmpty || !picked.isEmpty), cancel: { dismiss() }) {
+                busy = true
+                Task {
+                    let scope = everything ? nil : NodeScope.from(subscriptions: subscriptions, picked: picked, catalog: core.catalogNodes)
+                    error = await core.setNodeScope(scope, profile: profile)
+                    busy = false
+                    if error == nil { dismiss() }
+                }
+            }.padding(24)
+        }
+        .resizableSheet(width: 640, minWidth: 560, minHeight: everything ? 260 : 560, idealHeight: everything ? 300 : 680)
+        .disabled(busy).interactiveDismissDisabled(busy)
+        .onAppear(perform: load)
+    }
+
+    private func load() {
+        let library = NodeLibrary.contents(of: core.nodeLibrary.read())
+        var groups: [NodeCatalog.Group] = []
+        var order: [String] = []
+        var bySource: [String: [String]] = [:]
+        for node in core.catalogNodes {
+            if bySource[node.source] == nil { order.append(node.source) }
+            bySource[node.source, default: []].append(node.id)
+        }
+        groups += order.map { NodeCatalog.Group(name: $0, type: L("订阅"), nodes: bySource[$0] ?? []) }
+        if !library.nodes.isEmpty { groups.append(NodeCatalog.Group(name: L("手动添加"), type: L("节点"), nodes: library.nodes.map(\.name))) }
+        if !library.chains.isEmpty { groups.append(NodeCatalog.Group(name: L("链路"), type: L("链路"), nodes: library.chains.map(\.name))) }
+        catalog = NodeCatalog(groups: groups)
+        let text = (try? core.profiles().read(profile)) ?? ""
+        if let scope = NodeScope.read(text) {
+            everything = false
+            subscriptions = scope.subscriptions
+            picked = scope.picked(in: core.catalogNodes)
+        }
+    }
+}
