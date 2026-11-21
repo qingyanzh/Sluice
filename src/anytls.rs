@@ -38,6 +38,9 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_IDLE: usize = 4;
 const WRITE_CHUNK: usize = 16 * 1024;
+const MAX_PADDING_SCHEME: usize = u16::MAX as usize;
+const MAX_PADDING_SIZES: usize = 128;
+const MAX_PADDING_WRITE: usize = 256 * 1024;
 const DEFAULT_PADDING: &str = "stop=8\n0=30-30\n1=100-400\n2=400-500,c,500-1000,c,500-1000,c,500-1000,c,500-1000\n3=9-9,500-1000\n4=500-1000\n5=500-1000\n6=500-1000\n7=500-1000";
 
 pub(crate) fn normalize_padding_scheme(raw: &str) -> Result<String> {
@@ -80,6 +83,7 @@ struct PaddingScheme {
 
 impl PaddingScheme {
     fn parse(raw: &[u8]) -> Result<Self> {
+        if raw.len() > MAX_PADDING_SCHEME { bail!("padding scheme too large"); }
         let text = std::str::from_utf8(raw)?;
         let mut stop = None;
         let mut packets = HashMap::new();
@@ -92,7 +96,9 @@ impl PaddingScheme {
                 continue;
             }
             let mut sizes = Vec::new();
+            let mut budget = 0usize;
             for part in value.split(',') {
+                if sizes.len() >= MAX_PADDING_SIZES { bail!("too many padding sizes"); }
                 if part == "c" {
                     sizes.push(Size::Check);
                 } else {
@@ -103,6 +109,8 @@ impl PaddingScheme {
                     if a == 0 || b == 0 {
                         bail!("zero padding size");
                     }
+                    budget += usize::from(a.max(b)) + HEADER;
+                    if budget > MAX_PADDING_WRITE { bail!("padding write budget exceeded"); }
                     sizes.push(Size::Range(a.min(b), a.max(b)));
                 }
             }
@@ -827,7 +835,6 @@ mod tests {
     use super::*;
     use crate::udp::Packet;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::net::TcpListener;
 
     #[tokio::test]
     async fn frames_are_big_endian_and_survive_fragmentation() {
@@ -1022,9 +1029,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn padding_plans_cannot_amplify_one_write_without_bound() {
+        let plan = |sizes: &str| format!("stop=2\n1={sizes}");
+        assert!(PaddingScheme::parse(plan(&["65535-65535"; 5].join(",")).as_bytes()).is_err());
+        assert!(PaddingScheme::parse(plan(&vec!["c"; MAX_PADDING_SIZES + 1].join(",")).as_bytes()).is_err());
+        assert!(PaddingScheme::parse(&vec![b'x'; MAX_PADDING_SCHEME + 1]).is_err());
+        let scheme = PaddingScheme::parse(plan(&["65535-65535"; 3].join(",")).as_bytes()).unwrap();
+        assert!(scheme.apply(1, b"payload").iter().map(Vec::len).sum::<usize>() <= MAX_PADDING_WRITE);
+    }
+
     struct Peer {
         server: AnyTlsServer,
-        port: Option<u16>,
         memory_tx: mpsc::UnboundedSender<BoxStream>,
         accepted: Arc<AtomicUsize>,
         hearts: Arc<AtomicUsize>,
@@ -1044,7 +1060,7 @@ mod tests {
         }
     }
 
-    // A real loopback TLS peer validates authentication and the proxy/UoT wire formats.
+    // A TLS peer over duplex I/O validates authentication and the proxy/UoT wire formats.
     async fn peer() -> Peer {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let config = rustls::ServerConfig::builder_with_provider(Arc::new(
@@ -1061,45 +1077,24 @@ mod tests {
         let mut config = config;
         config.alpn_protocols = vec![b"anytls-test".to_vec()];
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
-        let listener = match TcpListener::bind("127.0.0.1:0").await {
-            Ok(listener) => Some(listener),
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-                eprintln!("sandbox forbids loopback bind; exercising TLS over in-memory transport");
-                None
-            }
-            Err(e) => panic!("loopback bind: {e}"),
-        };
-        let port = listener
-            .as_ref()
-            .map_or(443, |l| l.local_addr().unwrap().port());
-        let loopback_port = listener.as_ref().map(|_| port);
         let (memory_tx, mut memory_rx) = mpsc::unbounded_channel::<BoxStream>();
-        let mut transport = Transport::anytls(
+        let transport = Transport::anytls(
             "127.0.0.1".into(),
-            port,
+            443,
             Some("localhost".into()),
             true,
             &["anytls-test".into()],
             false,
             Some("chrome"),
         )
-        .unwrap();
-        if listener.is_none() {
-            transport = transport.with_test_wire(memory_tx.clone());
-        }
+        .unwrap().with_test_wire(memory_tx.clone());
         let accepted = Arc::new(AtomicUsize::new(0));
         let hearts = Arc::new(AtomicUsize::new(0));
         let tasks = Arc::new(Mutex::new(Vec::new()));
         let (a, h, t) = (accepted.clone(), hearts.clone(), tasks.clone());
         let listener = tokio::spawn(async move {
             loop {
-                let tcp: BoxStream = match &listener {
-                    Some(listener) => Box::new(listener.accept().await.unwrap().0),
-                    None => match memory_rx.recv().await {
-                        Some(wire) => wire,
-                        None => break,
-                    },
-                };
+                let Some(tcp) = memory_rx.recv().await else { break };
                 a.fetch_add(1, Ordering::SeqCst);
                 let (acceptor, hearts) = (acceptor.clone(), h.clone());
                 let task = tokio::spawn(async move {
@@ -1119,7 +1114,6 @@ mod tests {
         });
         Peer {
             server: AnyTlsServer::new(transport, "secret", true),
-            port: loopback_port,
             memory_tx,
             accepted,
             hearts,
@@ -1362,15 +1356,13 @@ mod tests {
     async fn uot_over_supplied_relay_stream_uses_existing_tls_peer() {
         tokio::time::timeout(Duration::from_secs(10), async {
             let peer = peer().await;
-            let wire: BoxStream = match peer.port {
-                Some(port) => Box::new(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap()),
-                None => {
-                    let (client, server) = tokio::io::duplex(256 * 1024);
-                    peer.memory_tx.send(Box::new(server)).unwrap();
-                    Box::new(client)
-                }
-            };
-            let mut pipe = peer.server.open_udp_over(wire).await.unwrap();
+            let (wire, remote) = tokio::io::duplex(256 * 1024);
+            peer.memory_tx.send(Box::new(remote)).unwrap();
+            let wire: BoxStream = Box::new(wire);
+            // This client must consume the supplied path, not the fixture's automatic dial hook.
+            let client = AnyTlsServer::new(Transport::anytls("127.0.0.1".into(), 443,
+                Some("localhost".into()), true, &["anytls-test".into()], false, Some("chrome")).unwrap(), "secret", true);
+            let mut pipe = client.open_udp_over(wire).await.unwrap();
             pipe.tx.send(Packet { addr: Target::new("127.0.0.1", 53), data: b"relay-uot".to_vec() }).await.unwrap();
             let reply = pipe.rx.recv().await.unwrap();
             assert_eq!(reply.addr.to_string(), "127.0.0.1:53");
@@ -1558,6 +1550,7 @@ mod tests {
             .receive(UPDATE_PADDING, 0, b"invalid".to_vec())
             .await
             .unwrap();
+        session.receive(UPDATE_PADDING, 0, format!("stop=2\n1={}", ["65535-65535"; 5].join(",")).into_bytes()).await.unwrap();
         assert_eq!(client.scheme.read().unwrap().stop, 0);
         let mut peers = Vec::new();
         for _ in 0..MAX_IDLE + 2 {

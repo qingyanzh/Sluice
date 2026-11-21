@@ -398,7 +398,7 @@ VMess、VLESS 的 `uuid` 也可以是一段不超过 30 字节的普通文字，
 
 支持 AnyTLS v2（anytls-go、sing-box、mihomo），使用 TLS、流复用与填充；空闲会话最多保留 4 个，30 秒后关闭。UDP 使用 sing-box UoT v2，每个目标地址独立建立流。
 
-Clash 的 `padding-scheme`（包含字面量 `\n` 的订阅也可识别）和 sing-box 的 `padding_scheme` 字符串列表会转为经验证的初始填充方案，随后仍接受服务端更新。原生配置可使用 `padding-scheme=base64:<UTF-8 方案的 Base64>`。`client-fingerprint=chrome` 是 rustls 的 Chrome 风格密码套件/密钥组排序，并非完整 uTLS 指纹；其他指纹不能静默替代。
+AnyTLS 填充方案最多 65,535 字节，每个包最多 128 个尺寸项，单包计划的写入上限为 256 KiB；过大的初始方案会被拒绝，过大的服务端更新会保留此前的有效方案。Clash 的 `padding-scheme`（包含字面量 `\n` 的订阅也可识别）和 sing-box 的 `padding_scheme` 字符串列表会转为经验证的初始填充方案，随后仍接受服务端更新。原生配置可使用 `padding-scheme=base64:<UTF-8 方案的 Base64>`。`client-fingerprint=chrome` 是 rustls 的 Chrome 风格密码套件/密钥组排序，并非完整 uTLS 指纹；其他指纹不能静默替代。
 
 ```ini
 [Proxy]
