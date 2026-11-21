@@ -239,6 +239,7 @@ impl ConnInfo {
 
 #[derive(Debug, Clone)]
 pub enum Matcher {
+    Script { name: String, requires_resolve: bool },
     Domain(String),
     DomainSuffix(String),
     DomainKeyword(String),
@@ -316,6 +317,10 @@ impl Matcher {
         }
         let no_resolve = opts.iter().any(|p| p.eq_ignore_ascii_case("no-resolve"));
         Ok(match kind.as_str() {
+            "SCRIPT" => {
+                if opts.iter().any(|o| *o != "requires-resolve") { bail!("SCRIPT only accepts requires-resolve"); }
+                Matcher::Script { name: value.to_string(), requires_resolve: opts.contains(&"requires-resolve") }
+            }
             "DOMAIN" => Matcher::Domain(value.to_ascii_lowercase()),
             "DOMAIN-SUFFIX" => Matcher::DomainSuffix(value.trim_start_matches('.').to_ascii_lowercase()),
             "DOMAIN-KEYWORD" => Matcher::DomainKeyword(value.to_ascii_lowercase()),
@@ -457,6 +462,7 @@ impl fmt::Display for Matcher {
             write!(f, "{kind},({})", subs.join(","))
         };
         match self {
+            Matcher::Script { name, .. } => write!(f, "SCRIPT,{name}"),
             Matcher::Domain(v) => write!(f, "DOMAIN,{v}"),
             Matcher::DomainSuffix(v) => write!(f, "DOMAIN-SUFFIX,{v}"),
             Matcher::DomainKeyword(v) => write!(f, "DOMAIN-KEYWORD,{v}"),

@@ -49,7 +49,7 @@ fn unimported_sections(text: &str) -> Vec<String> {
         }
         if line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") { continue; }
         if !matches!(section, "[General]" | "[Proxy]" | "[Proxy Group]" | "[Rule]" |
-            "[Host]" | "[Network DNS]" | "[DNS Rule]" | "[DNS Fallback]" | "[MITM]" | "[URL Rewrite]" | "[Header Rewrite]" | "[Body Rewrite]" | "[Map Local]") {
+            "[Script]" | "[Host]" | "[Network DNS]" | "[DNS Rule]" | "[DNS Fallback]" | "[MITM]" | "[URL Rewrite]" | "[Header Rewrite]" | "[Body Rewrite]" | "[Map Local]") {
             let label = if section.is_empty() { "outside-section" } else { section.trim_matches(['[', ']']) };
             skipped.push(format!("section:{label}"));
         }
@@ -851,7 +851,7 @@ pub fn convert_profile(body: &str, source: &str, local: &str, source_name: &str,
     if !hosts.is_empty() { output.push_str(&format!("\n[Host]\n{}\n", hosts.join("\n"))); }
     append_dns_rules(&mut output, &dns_rules)?;
     if let Some(fallback) = fallback { append_section(&mut output, "DNS Fallback", &[serde_json::to_string(&fallback)?]); }
-    for name in ["Host", "Network DNS", "DNS Rule", "DNS Fallback", "MITM", "URL Rewrite", "Header Rewrite", "Body Rewrite", "Map Local"] {
+    for name in ["Script", "Host", "Network DNS", "DNS Rule", "DNS Fallback", "MITM", "URL Rewrite", "Header Rewrite", "Body Rewrite", "Map Local"] {
         // HTTPS decryption from a remote source needs the user's own decision.
         if name == "MITM" && !source.starts_with("file:") && !section(&body, "[MITM]").is_empty() { issues.push("section:MITM".into()); continue; }
         let lines = section(&body, &format!("[{name}]"));
@@ -1305,11 +1305,11 @@ mod tests {
 
     #[test]
     fn imports_ini_sections_independently_and_reports_unconverted_sections() {
-        let source = "[Proxy]\nP = trojan, host, 443, password=x\n[Rule]\nFINAL,P\n[Script]\ncron = type=cron,script-path=test.js\n";
+        let source = "[Proxy]\nP = trojan, host, 443, password=x\n[Rule]\nFINAL,P\n[Script]\ncron = type=cron,script-path=test.js,cronexp=\"0 * * * *\"\n";
         let imported = convert(source, "https://example.test/profile", BASE).unwrap();
-        assert!(has_lost(&imported));
+        assert!(!has_lost(&imported));
         assert!(imported.contains("FINAL,@导入来源/P"));
-        assert!(!imported.contains("script-path"));
+        assert!(imported.contains("script-path=\"https://example.test/test.js\""));
     }
 
     #[test]

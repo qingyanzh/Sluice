@@ -108,7 +108,9 @@ fn rule_set_interval(cfg: &Config) -> Duration {
 /// Shortest `update-interval` among subscription groups, if there are any.
 fn subscription_interval(cfg: &Config) -> Option<Duration> {
     cfg.groups.iter().filter(|g| g.policy_path.is_some()).map(|g| g.update_interval_secs)
-        .chain(cfg.providers.iter().map(|p| p.update_interval_secs)).min().map(Duration::from_secs)
+        .chain(cfg.providers.iter().map(|p| p.update_interval_secs))
+        .chain(cfg.modules.iter().filter(|m| m.enabled && m.location.starts_with("http")).map(|m| m.update_interval))
+        .chain(cfg.scripts.iter().filter(|s| s.enabled && s.path.starts_with("http")).map(|s| s.update_interval.max(60))).min().map(Duration::from_secs)
 }
 
 /// Expands subscriptions, builds the router and fills rule sets. With `strict` off,
@@ -420,7 +422,9 @@ impl Reloader {
         (updated, failed)
     }
 
-    pub fn mark_ready(&self) { self.ready.store(true, std::sync::atomic::Ordering::Release); }
+    pub fn mark_ready(&self) {
+        if !self.ready.swap(true, std::sync::atomic::Ordering::AcqRel) { self.handle.current().scripts.fire_event("engine-started",serde_json::json!({})); }
+    }
 
     /// The CLI and Packet Tunnel call this after listeners/TUN are ready, so
     /// downloads use the active outbound and cannot delay initial readiness.
@@ -574,6 +578,13 @@ impl Reloader {
         *self.last.lock().unwrap() = Instant::now();
         *self.subscription_every.lock().unwrap() = subscription_interval(&cfg);
         let summary = format!("{} proxies, {} groups, {} rules", cfg.proxies.len(), cfg.groups.len(), cfg.rules.len());
+        for script in &router.scripts.scripts {
+            if old.scripts.scripts.iter().any(|s| s.name==script.name && s.path==script.path && s.hash.is_some() && script.hash.is_some() && s.hash!=script.hash) {
+                crate::live::publish("script_updated",&serde_json::json!({"name":script.name,"hash":script.hash}).to_string());
+                info!("script {} source hash changed",script.name);
+            }
+        }
+        router.scripts.fire_event("profile-reloaded",serde_json::json!({"reason":reason}));
         info!("config reloaded ({reason}): {summary}");
         Ok(summary)
     }

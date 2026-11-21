@@ -446,6 +446,8 @@ impl Router {
                 guard
             },
         };
+        crate::script::validate_references(cfg)?;
+        router.dns.set_scripts(&router.scripts);
         router.validate_guards()?;
         router.validate_subnet_paths()?;
         // Catches group cycles at load time rather than on first request.
@@ -677,16 +679,24 @@ impl Router {
         })
     }
 
-    fn country(&self, ip: IpAddr) -> Option<String> {
+    pub(crate) fn country(&self, ip: IpAddr) -> Option<String> {
         let country: maxminddb::geoip2::Country = self.geoip.as_ref()?.lookup(ip).ok()?;
         country.country?.iso_code.map(str::to_string)
     }
 
-    fn asn_of(&self, ip: IpAddr) -> Option<u32> {
+    pub(crate) fn asn_of(&self, ip: IpAddr) -> Option<u32> {
         let asn: maxminddb::geoip2::Asn = self.asn.as_ref()?.lookup(ip).ok()?;
         asn.autonomous_system_number
     }
 
+    pub(crate) fn asn_organization(&self, ip: IpAddr) -> Option<String> {
+        let asn: maxminddb::geoip2::Asn = self.asn.as_ref()?.lookup(ip).ok()?;
+        asn.autonomous_system_organization.map(String::from)
+    }
+    pub(crate) fn script_network(&self) -> serde_json::Value {
+        let n=self.network.read().unwrap();
+        serde_json::json!({"wifi":{"ssid":n.ssid,"bssid":n.bssid},"v4":{"primaryAddress":n.addresses.iter().find(|ip| ip.is_ipv4()).map(|ip| ip.to_string())},"v6":{"primaryAddress":n.addresses.iter().find(|ip| ip.is_ipv6()).map(|ip| ip.to_string())},"dns":self.dns.script_servers()})
+    }
     async fn ip_of(target: &Target, no_resolve: bool, cache: &mut Option<Option<IpAddr>>) -> Option<IpAddr> {
         match &target.host {
             Host::Ip(ip) => Some(*ip),
@@ -703,8 +713,9 @@ impl Router {
 
     async fn match_rule(&self, target: &Target, ctx: &ConnInfo) -> &Rule {
         let mut resolved = None;
+        let mut script_cache = HashMap::new();
         for rule in &self.rules {
-            if self.eval(&rule.matcher, target, ctx, &mut resolved).await {
+            if self.eval(&rule.matcher, target, ctx, &mut resolved, &mut script_cache).await {
                 return rule;
             }
         }
@@ -718,6 +729,7 @@ impl Router {
         target: &'a Target,
         ctx: &'a ConnInfo,
         resolved: &'a mut Option<Option<IpAddr>>,
+        script_cache: &'a mut HashMap<(String, bool), bool>,
     ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
         Box::pin(async move {
             let domain = ctx.sniffed_domain.as_deref().or(match &target.host {
@@ -725,6 +737,19 @@ impl Router {
                 Host::Ip(_) => None,
             });
             match m {
+                Matcher::Script { name, requires_resolve } => {
+                    if ctx.internal || crate::script::internal() { return false; }
+                    let key = (name.clone(), *requires_resolve);
+                    if let Some(value) = script_cache.get(&key) { return *value; }
+                    let ip = if *requires_resolve { Self::ip_of(target, false, resolved).await } else { resolved.flatten() };
+                    ctx.process().await;
+                    let request = serde_json::json!({"hostname":domain,"destPort":target.port,
+                        "sourceIP":ctx.src.map(|s| s.ip().to_string()),"sourcePort":ctx.src.map(|s| s.port()),
+                        "listenPort":ctx.in_port,"protocol":ctx.proto.name(),"processPath":ctx.known_owner().and_then(|o| o.path.as_deref()),
+                        "userAgent":null,"url":ctx.url,"dnsResult":ip.map(|ip| ip.to_string())});
+                    let result = self.scripts.run_named(name,"rule",serde_json::json!({"$request":request})).await.value["matched"].as_bool()==Some(true);
+                    script_cache.insert(key,result); result
+                }
                 Matcher::Final => true,
                 Matcher::Domain(_) | Matcher::DomainSuffix(_) | Matcher::DomainKeyword(_) | Matcher::DomainRegex(_) | Matcher::DomainWildcard { .. } => {
                     domain.is_some_and(|name| m.match_domain(name))
@@ -771,7 +796,7 @@ impl Router {
                 }
                 Matcher::And(v) => {
                     for sub in v {
-                        if !self.eval(sub, target, ctx, &mut *resolved).await {
+                        if !self.eval(sub, target, ctx, &mut *resolved, script_cache).await {
                             return false;
                         }
                     }
@@ -779,13 +804,13 @@ impl Router {
                 }
                 Matcher::Or(v) => {
                     for sub in v {
-                        if self.eval(sub, target, ctx, &mut *resolved).await {
+                        if self.eval(sub, target, ctx, &mut *resolved, script_cache).await {
                             return true;
                         }
                     }
                     false
                 }
-                Matcher::Not(sub) => !self.eval(sub, target, ctx, resolved).await,
+                Matcher::Not(sub) => !self.eval(sub, target, ctx, resolved, script_cache).await,
                 Matcher::RuleSet { set, no_resolve } => {
                     let (domain_hit, has_ip, others) = {
                         let data = set.data.read().unwrap();
@@ -801,7 +826,7 @@ impl Router {
                         return true;
                     }
                     for sub in others.iter() {
-                        if self.eval(sub, target, ctx, &mut *resolved).await {
+                        if self.eval(sub, target, ctx, &mut *resolved, script_cache).await {
                             set.hit();
                             return true;
                         }
@@ -1146,6 +1171,7 @@ impl Router {
     /// Whether `old` routes guarded traffic exactly as this router does: the same guards, rules,
     /// groups and nodes. Selections, the mode and the global exit are carried over on reload.
     pub fn routes_like(&self, old: &Router) -> bool {
+        if self.scripts.enabled != old.scripts.enabled || serde_json::to_value(&self.scripts.scripts).ok() != serde_json::to_value(&old.scripts.scripts).ok() { return false; }
         let identity = |r: &Router| r.proxy_defs.iter().map(|(n, d)| format!("{n}={}", d.to_line("identity"))).collect::<Vec<_>>();
         format!("{:?}", self.guard.config.defs) == format!("{:?}", old.guard.config.defs)
             && self.rules.iter().map(ToString::to_string).eq(old.rules.iter().map(ToString::to_string))
@@ -2013,6 +2039,7 @@ impl Router {
     /// group is checked on the next tick instead of waiting a full probe interval.
     pub fn spawn_health_checks(self: &Arc<Self>) {
         self.scripts.bind(self);
+        self.scripts.start_cron(&self.maintenance.stopped);
         if !self.guard.is_empty() {
             // Keeps each guard's selected node checked, and refreshes verified nodes before
             // they expire, so guarded requests rarely wait for a check.
@@ -2120,7 +2147,7 @@ impl Router {
 
     /// `subnet` groups and `[Network DNS]` both follow the outgoing network.
     fn watches_network(&self) -> bool {
-        self.groups.iter().any(|g| matches!(g.kind, GroupKind::Subnet { .. })) || crate::dns::resolver().follows_network() || !self.guard.is_empty()
+        self.scripts.scripts.iter().any(|s| s.enabled && s.kind == "event" && s.event_name.as_deref()==Some("network-changed")) || self.groups.iter().any(|g| matches!(g.kind, GroupKind::Subnet { .. })) || crate::dns::resolver().follows_network() || !self.guard.is_empty()
     }
 
     pub async fn refresh_network_environment(&self) { self.update_network_environment(true).await; }
@@ -2160,6 +2187,7 @@ impl Router {
                 if environment.moved_from(&network) { self.guard.invalidate_all(); } else { self.guard.forget_real(); }
             }
             *network = environment;
+            self.scripts.fire_event("network-changed", serde_json::json!({"interface":network.interface,"ssid":network.ssid}));
         }
         crate::dns::set_network(&network);
         self.network_initialized.store(true, std::sync::atomic::Ordering::Release);
