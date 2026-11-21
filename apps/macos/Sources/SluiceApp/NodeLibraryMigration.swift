@@ -1,0 +1,313 @@
+import Foundation
+
+/// The one-time move from nodes kept in each profile to the shared node library.
+///
+/// Pure text work: every profile's text and the old library files go in, the new node
+/// library and every profile's new text come out, with what was renamed (so saved node
+/// choices follow), notes for the user, and what the core still has to resolve (a
+/// smart profile's filtered subscription becomes single nodes in its scope). `Core`
+/// detaches managed imports before, and checks, backs up and writes after.
+///
+/// What moves: a profile's own node subscriptions (`[Subscription]` lines that are not
+/// a template or a managed source), `Name = library` references to the first library
+/// (`subscriptions.library`), its manual nodes (`[Proxy]`), its chains made only of nodes,
+/// and legacy `Group = …, policy-path=…` groups (split into a subscription and a group
+/// that uses it). A source is one library subscription per address and User-Agent; names
+/// are unique across the library and every profile's policy groups.
+enum NodeLibraryMigration {
+    struct ProfileResult: Equatable {
+        var text: String
+        /// Old reference → new reference, for saved node choices.
+        var renames: [String: String] = [:]
+        /// What the user should look at in this profile after the move.
+        var notes: [String] = []
+    }
+
+    /// A smart profile whose subscription had its own filter there: the nodes it kept
+    /// are pinned in the profile's node scope once the core lists them.
+    struct ScopeRequest: Equatable {
+        var profile: String
+        var subscription: String
+        var filter: String
+        var exclude: String
+    }
+
+    struct Result: Equatable {
+        var library: String
+        var profiles: [String: ProfileResult] = [:]
+        var scopeRequests: [ScopeRequest] = []
+        var moved = (subscriptions: 0, nodes: 0, chains: 0)
+        static func == (a: Result, b: Result) -> Bool {
+            a.library == b.library && a.profiles == b.profiles && a.scopeRequests == b.scopeRequests
+                && a.moved.subscriptions == b.moved.subscriptions && a.moved.nodes == b.moved.nodes && a.moved.chains == b.moved.chains
+        }
+    }
+
+    /// Whether `text` still holds anything the move takes.
+    static func needsMigration(_ text: String) -> Bool {
+        let subscriptions = ConfigText.lines(of: "Subscription", in: text).contains { line in
+            let lower = line.lowercased().replacingOccurrences(of: " ", with: "")
+            return !lower.contains("template=true") && !lower.contains("import-groups=true")
+        }
+        let legacy = StructuredConfig(text).groups.contains { $0.value.parameter("policy-path") != nil }
+        return subscriptions || legacy || !ConfigText.lines(of: "Proxy", in: text).isEmpty
+            || StructuredConfig(text).chainNodes.contains { chain in chain.value.members.allSatisfy { isNode($0, in: text) } }
+    }
+
+    private static func isNode(_ member: String, in text: String) -> Bool {
+        member.hasPrefix("@") || ConfigText.lines(of: "Proxy", in: text).contains { lineName($0) == member }
+    }
+
+    static func lineName(_ line: String) -> String? {
+        line.split(separator: "=", maxSplits: 1).first.map { StructuredConfig.trim(String($0)) }
+    }
+
+    private static func lineValue(_ line: String) -> String {
+        line.split(separator: "=", maxSplits: 1).dropFirst().first.map { StructuredConfig.trim(String($0)) } ?? ""
+    }
+
+    /// A `[Subscription]` line's parameters, read as a group's.
+    private static func parameters(_ name: String, _ value: String) -> StructuredConfig.Group? {
+        StructuredConfig.Group(line: "\(name) = select, \(value)")
+    }
+
+    private static func unquoted(_ value: String?) -> String {
+        (value ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+    }
+
+    /// One node source as it stands in a profile.
+    private struct Source {
+        var profile: String
+        var name: String
+        var url: String
+        var userAgent: String
+        var interval: Int
+        var filter: String
+        var exclude: String
+        var key: String { url + "\u{0}" + userAgent }
+    }
+
+    static func migrate(profiles: [(name: String, text: String)], library existing: String = "", legacyLibrary: String = "") -> Result {
+        let smartProfiles = Set(profiles.filter { ProfileKind.of($0.text) != .custom && isSmart($0.text) }.map(\.name))
+        // Names every profile's policy groups use (legacy source groups keep theirs as groups).
+        var groupNames: Set<String> = []
+        for profile in profiles {
+            for group in StructuredConfig(profile.text).groups.map(\.value) where !group.name.hasPrefix("@") { groupNames.insert(group.name) }
+        }
+        let current = NodeLibrary.contents(of: existing)
+        var taken: Set<String> = groupNames.union(current.names).union(["DIRECT", "REJECT"])
+        var library = existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? NodeLibrary.header : existing
+        var result = Result(library: library)
+        let legacyEntries = Dictionary(SubscriptionLibrary.entries(in: legacyLibrary).map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+
+        func uniqueName(_ base: String, profile: String) -> String {
+            var name = base
+            if taken.contains(name) { name = "\(base)（\(profile)）" }
+            var n = 2
+            while taken.contains(name) { name = "\(base)（\(profile)）\(n)"; n += 1 }
+            taken.insert(name)
+            return name
+        }
+
+        // 1. Every source, in profile order.
+        var sources: [Source] = []
+        for profile in profiles {
+            for line in ConfigText.lines(of: "Subscription", in: profile.text) {
+                guard let name = lineName(line), let group = parameters(name, lineValue(line)) else { continue }
+                let value = lineValue(line)
+                if value == "library" || value.hasPrefix("library,") || value.hasPrefix("library ,") {
+                    guard let entry = legacyEntries[name] else { continue }
+                    sources.append(Source(profile: profile.name, name: name, url: entry.url, userAgent: entry.userAgent, interval: entry.intervalSeconds,
+                                          filter: unquoted(group.parameter("policy-regex-filter")).isEmpty ? entry.filter : unquoted(group.parameter("policy-regex-filter")),
+                                          exclude: unquoted(group.parameter("policy-regex-exclude"))))
+                    continue
+                }
+                guard let path = group.parameter("policy-path"), group.parameter("template") != "true", group.parameter("import-groups") != "true" else { continue }
+                sources.append(Source(profile: profile.name, name: name, url: unquoted(path), userAgent: unquoted(group.parameter("user-agent")),
+                                      interval: Int(group.parameter("update-interval") ?? "") ?? 86400,
+                                      filter: unquoted(group.parameter("policy-regex-filter")), exclude: unquoted(group.parameter("policy-regex-exclude"))))
+            }
+            for group in StructuredConfig(profile.text).groups.map(\.value) {
+                guard let path = group.parameter("policy-path") else { continue }
+                sources.append(Source(profile: profile.name, name: "\u{1}legacy:" + group.name, url: unquoted(path), userAgent: unquoted(group.parameter("user-agent")),
+                                      interval: Int(group.parameter("update-interval") ?? "") ?? 86400,
+                                      filter: unquoted(group.parameter("policy-regex-filter")), exclude: unquoted(group.parameter("policy-regex-exclude"))))
+            }
+        }
+        // 2. One library subscription per address and User-Agent.
+        var entryName: [String: String] = [:]
+        for entry in current.subscriptions { entryName[entry.url + "\u{0}" + entry.userAgent] = entry.name }
+        var filters: [String: Set<String>] = [:]
+        for source in sources { filters[source.key, default: []].insert(source.filter + "\u{0}" + source.exclude) }
+        for source in sources where entryName[source.key] == nil {
+            let base = source.name.hasPrefix("\u{1}legacy:") ? String(source.name.dropFirst("\u{1}legacy:".count)) + " 订阅" : source.name
+            let name = uniqueName(base, profile: source.profile)
+            entryName[source.key] = name
+            // A filter every profile agrees on moves with the source.
+            let shared = filters[source.key]?.count == 1 ? (source.filter, source.exclude) : ("", "")
+            var line = "\(name) = policy-path=\"\(source.url)\", update-interval=\(max(3600, source.interval))"
+            if !shared.0.isEmpty { line += ", policy-regex-filter=\"\(shared.0)\"" }
+            if !shared.1.isEmpty { line += ", policy-regex-exclude=\"\(shared.1)\"" }
+            if !source.userAgent.isEmpty { line += ", user-agent=\"\(source.userAgent)\"" }
+            library = ConfigText.insert(line, into: "Subscription", of: library)
+            result.moved.subscriptions += 1
+        }
+        // 3. Manual nodes: the same definition under the same name is one node.
+        var nodeName: [String: String] = Dictionary(current.nodes.map { ($0.name + "\u{0}" + lineValue($0.line), $0.name) }, uniquingKeysWith: { first, _ in first })
+        for profile in profiles {
+            for line in ConfigText.lines(of: "Proxy", in: profile.text) {
+                guard let name = lineName(line) else { continue }
+                let key = name + "\u{0}" + lineValue(line)
+                guard nodeName[key] == nil else { continue }
+                let unique = uniqueName(name, profile: profile.name)
+                nodeName[key] = unique
+                library = ConfigText.insert("\(unique) = \(lineValue(line))", into: "Proxy", of: library)
+                result.moved.nodes += 1
+            }
+        }
+        // 4. Each profile: references renamed, moved lines gone, chains of nodes moved.
+        var chainName: [String: String] = Dictionary(current.chains.map { ($0.members.joined(separator: "\u{0}"), $0.name) }, uniquingKeysWith: { first, _ in first })
+        let allSubscriptions = Set(NodeLibrary.contents(of: library).subscriptions.map(\.name))
+        for profile in profiles {
+            var outcome = ProfileResult(text: profile.text)
+            var renames: [String: String] = [:]            // plain names (nodes, chains)
+            var sourceRenames: [String: String] = [:]      // subscription names, as @source/ prefixes
+            var used: [String] = []
+            var text = profile.text
+            for source in sources where source.profile == profile.name {
+                guard let name = entryName[source.key] else { continue }
+                used.append(name)
+                if source.name.hasPrefix("\u{1}legacy:") {
+                    let group = String(source.name.dropFirst("\u{1}legacy:".count))
+                    text = convertLegacyGroup(group, to: name, filter: source.filter, exclude: source.exclude, in: text)
+                    sourceRenames[group] = name
+                    continue
+                }
+                if source.name != name { sourceRenames[source.name] = name }
+                text = removingLine(source.name, in: "Subscription", of: text)
+                // A filter only this profile has stays with it.
+                if filters[source.key]?.count ?? 0 > 1, !(source.filter.isEmpty && source.exclude.isEmpty) {
+                    if smartProfiles.contains(profile.name) {
+                        result.scopeRequests.append(ScopeRequest(profile: profile.name, subscription: name, filter: source.filter, exclude: source.exclude))
+                    } else {
+                        let (filtered, mixed) = movingFilter(of: source.name, filter: source.filter, exclude: source.exclude, in: text)
+                        text = filtered
+                        for group in mixed {
+                            outcome.notes.append(String(format: L("策略组「%@」除了订阅「%@」还用了其他订阅，这个订阅原来的节点过滤没有搬过去，请检查"), group, name))
+                        }
+                    }
+                }
+            }
+            for line in ConfigText.lines(of: "Proxy", in: profile.text) {
+                guard let name = lineName(line), let unique = nodeName[name + "\u{0}" + lineValue(line)] else { continue }
+                if unique != name { renames[name] = unique }
+                text = removingLine(name, in: "Proxy", of: text)
+            }
+            // Renames first, so chains compare by their library members.
+            for (old, new) in sourceRenames { text = NodeLibrary.editing(.subscription(old), to: new, inProfile: text) }
+            for (old, new) in renames { text = NodeLibrary.editing(.node(old), to: new, inProfile: text) }
+            var document = StructuredConfig(text)
+            var movedChains: [String] = []
+            for entry in document.chainNodes {
+                let chain = entry.value
+                let manual = Set(NodeLibrary.contents(of: library).nodes.map(\.name))
+                // Relays made for an import's dialer-proxy carry the node's own name; they stay.
+                let dialer = chain.members.count == 2 && chain.members[1].hasPrefix("@") && chain.members[1].hasSuffix("/" + subscriptionNodeReference(source: "x", name: chain.name).dropFirst("@x/".count))
+                guard !dialer, chain.members.allSatisfy({ $0.hasPrefix("@") || manual.contains($0) || movedChains.contains($0) || chainName.values.contains($0) }) else { continue }
+                let key = chain.members.joined(separator: "\u{0}")
+                if let existing = chainName[key] {
+                    if existing != chain.name { renames[chain.name] = existing }
+                } else {
+                    let unique = groupNames.contains(chain.name) && !otherProfilesUse(chain.name, besides: profile.name, in: profiles) ? chain.name : uniqueName(chain.name, profile: profile.name)
+                    taken.insert(unique)
+                    var moved = chain
+                    moved.name = unique
+                    library = ConfigText.insert(moved.serialised, into: "Proxy Group", of: library)
+                    chainName[key] = unique
+                    if unique != chain.name { renames[chain.name] = unique }
+                    result.moved.chains += 1
+                }
+                movedChains.append(chainName[key]!)
+                document.removeEntries(at: [entry.id])
+            }
+            text = document.serialise()
+            for (old, new) in renames where !ConfigText.lines(of: "Proxy", in: profile.text).contains(where: { lineName($0) == old }) {
+                text = NodeLibrary.editing(.chain(old), to: new, inProfile: text)
+            }
+            // A smart profile that used everything keeps every node; otherwise its own.
+            if smartProfiles.contains(profile.name) {
+                let ownNodes = ConfigText.lines(of: "Proxy", in: profile.text).compactMap { line in lineName(line).flatMap { nodeName[$0 + "\u{0}" + lineValue(line)] } }
+                let everything = Set(used) == allSubscriptions && Set(ownNodes) == Set(NodeLibrary.contents(of: library).nodes.map(\.name))
+                    && movedChains.count == NodeLibrary.contents(of: library).chains.count
+                if !everything && !(used.isEmpty && ownNodes.isEmpty) {
+                    let scope = NodeScope(subscriptions: Array(Set(used)).sorted().filter { name in !result.scopeRequests.contains { $0.profile == profile.name && $0.subscription == name } },
+                                          nodes: ownNodes + movedChains)
+                    text = NodeScope.write(scope, in: text)
+                }
+                // The template's include-all now means the scope; the default exit too.
+                text = text.replacingOccurrences(of: "默认出口 = select, use=" + used.joined(separator: "|"), with: "默认出口 = select, use=*")
+            }
+            outcome.text = text
+            for (old, new) in sourceRenames {
+                outcome.renames[subscriptionNodeReference(source: old, name: "")] = subscriptionNodeReference(source: new, name: "")
+            }
+            for (old, new) in renames { outcome.renames[old] = new }
+            result.profiles[profile.name] = outcome
+        }
+        result.library = library
+        return result
+    }
+
+    private static func isSmart(_ text: String) -> Bool {
+        if case .smart = ProfileKind.of(text) { return true }
+        return false
+    }
+
+    private static func otherProfilesUse(_ name: String, besides profile: String, in profiles: [(name: String, text: String)]) -> Bool {
+        profiles.contains { $0.name != profile && StructuredConfig($0.text).groups.contains { $0.value.name == name } }
+    }
+
+    /// `Group = type, policy-path=…, …` becomes `Group = type, …, use=<subscription>`, with
+    /// its name filter as the group's node filter.
+    private static func convertLegacyGroup(_ name: String, to subscription: String, filter: String, exclude: String, in text: String) -> String {
+        var document = StructuredConfig(text)
+        guard let entry = document.groups.first(where: { $0.value.name == name }) else { return text }
+        var group = entry.value
+        for key in ["policy-path", "policy-regex-filter", "policy-regex-exclude", "update-interval", "user-agent"] { group.setParameter(key, to: "") }
+        group.sources = group.sources + [subscription]
+        if !filter.isEmpty && group.nodeFilter.isEmpty { group.setParameter("node-filter", to: "\"\(filter)\"") }
+        if !exclude.isEmpty && group.parameter("node-exclude-filter") == nil { group.setParameter("node-exclude-filter", to: "\"\(exclude)\"") }
+        document.setGroup(group, at: entry.id)
+        return document.serialise()
+    }
+
+    /// A profile's own filter on `source` moved onto the groups that draw only on it.
+    /// Returns the text and the groups that mix it with other sources (left unfiltered).
+    private static func movingFilter(of source: String, filter: String, exclude: String, in text: String) -> (String, [String]) {
+        var document = StructuredConfig(text)
+        var mixed: [String] = []
+        for entry in document.groups where entry.value.sources.contains(source) {
+            var group = entry.value
+            guard group.sources == [source] else { mixed.append(group.name); continue }
+            if !filter.isEmpty {
+                let own = unquoted(group.parameter("node-filter"))
+                group.setParameter("node-filter", to: "\"" + (own.isEmpty ? filter : "(?=.*(?:\(own)))(?=.*(?:\(filter)))") + "\"")
+            }
+            if !exclude.isEmpty {
+                let own = unquoted(group.parameter("node-exclude-filter"))
+                group.setParameter("node-exclude-filter", to: "\"" + (own.isEmpty ? exclude : "(?:\(own))|(?:\(exclude))") + "\"")
+            }
+            document.setGroup(group, at: entry.id)
+        }
+        return (document.serialise(), mixed)
+    }
+
+    private static func removingLine(_ name: String, in section: String, of text: String) -> String {
+        var current = ""
+        return text.components(separatedBy: "\n").filter { raw in
+            let line = StructuredConfig.trim(raw)
+            if line.hasPrefix("["), line.hasSuffix("]") { current = String(line.dropFirst().dropLast()); return true }
+            return !(current == section && !line.hasPrefix("#") && lineName(line) == name)
+        }.joined(separator: "\n")
+    }
+}
