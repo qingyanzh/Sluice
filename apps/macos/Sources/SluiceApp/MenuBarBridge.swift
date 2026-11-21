@@ -70,11 +70,18 @@ final class MenuBarBridge {
     /// A helper that quit or crashed: the app shows its own status item, and starts the helper
     /// again (at most three times in five minutes).
     func checkHelper() {
-        let alive = MenuBridgePort.exists(MenuBridgeNames.helper(appPID: pid))
-        // Recover even if the one-shot hello was lost, or a transient lookup
-        // failure previously enabled fallback while the helper stayed alive.
-        setConnected(alive)
-        if !alive && launches.filter({ $0.timeIntervalSinceNow > -300 }).count < 3 { launch(helper) }
+        let name = MenuBridgeNames.helper(appPID: pid)
+        guard let ping = try? JSONEncoder().encode(AppToHelper.ping) else { return }
+        // A registered name alone is not proof of identity. The reply is checked
+        // against its audit token before the app hides its fallback status item.
+        outbox.async { [weak self] in
+            let alive = MenuBridgePort.send(ping, to: name, waitsForReply: true, timeout: 0.3) != nil
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.setConnected(alive)
+                if !alive && self.launches.filter({ $0.timeIntervalSinceNow > -300 }).count < 3 { self.launch(self.helper) }
+            }
+        }
     }
 
     private func setConnected(_ now: Bool) {

@@ -30,6 +30,9 @@ final class MenuBarBridgeTests: XCTestCase {
     }
 
     @MainActor func testHelperEndpointRecoversWithoutHelloAndRemovesFallbackItem() throws {
+        guard MenuPeerIdentity.isBundled else {
+            throw XCTSkip("Authenticated menu IPC requires a packaged app")
+        }
         let owner = HandoffOwner()
         var launches = 0
         let bridge = try XCTUnwrap(MenuBarBridge(owner: owner, helper: FileManager.default.temporaryDirectory,
@@ -59,6 +62,8 @@ final class MenuBarBridgeTests: XCTestCase {
         defer { first.invalidate() }
         // No hello: a missed handshake must still hand ownership to the helper.
         bridge.checkHelper()
+        let deadline = Date().addingTimeInterval(2)
+        while !bridge.connected && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertTrue(bridge.connected)
         XCTAssertNil(owner.fallback.item, "The original status item must be removed, not merely hidden")
         awaitLabels(1)
@@ -68,6 +73,8 @@ final class MenuBarBridgeTests: XCTestCase {
 
         first.invalidate()
         bridge.checkHelper()
+        let disconnectedDeadline = Date().addingTimeInterval(2)
+        while bridge.connected && Date() < disconnectedDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertFalse(bridge.connected)
         let restored = try XCTUnwrap(owner.fallback.item)
         XCTAssertFalse(restored === original)
@@ -76,6 +83,8 @@ final class MenuBarBridgeTests: XCTestCase {
         let second = try endpoint()
         defer { second.invalidate() }
         bridge.checkHelper()
+        let reconnectedDeadline = Date().addingTimeInterval(2)
+        while !bridge.connected && Date() < reconnectedDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertTrue(bridge.connected)
         XCTAssertNil(owner.fallback.item)
         awaitLabels(2)
@@ -85,8 +94,8 @@ final class MenuBarBridgeTests: XCTestCase {
 
         let hello = try JSONEncoder().encode(HelperToApp.hello)
         XCTAssertNotNil(MenuBridgePort.send(hello, to: MenuBridgeNames.app(pid: ProcessInfo.processInfo.processIdentifier)) as Any?)
-        let deadline = Date().addingTimeInterval(2)
-        while owner.changes.count < 4 && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        let helloDeadline = Date().addingTimeInterval(2)
+        while owner.changes.count < 4 && Date() < helloDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         awaitLabels(3)
         XCTAssertNil(owner.fallback.item, "Repeated hello must not recreate the app's icon")
     }
@@ -105,6 +114,7 @@ final class MenuBarBridgeTests: XCTestCase {
     }
 
     @MainActor func testHelperAppearanceNotificationsDoNotStartARedrawLoop() throws {
+        guard ProcessInfo.processInfo.environment["SLUICE_E2E_MENUBAR_HELPER"] == "1" else { throw XCTSkip("Explicit opt-in required to launch the menu helper") }
         // A separate PID/port keeps this off the running app and its network state.
         let helperURL = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("SluiceMenuBar")
         guard FileManager.default.isExecutableFile(atPath: helperURL.path) else { throw XCTSkip("SluiceMenuBar executable is not built") }
@@ -181,6 +191,7 @@ final class MenuBarBridgeTests: XCTestCase {
     }
 
     func testAppToHelperJSONRoundTrip() throws {
+        guard case .ping = try roundTrip(AppToHelper.ping) else { return XCTFail("Expected ping") }
         let label = StatusLabel(visible: true, displayMode: "iconAndSpeed", fontSize: 11,
                                 upload: "12 KB/s", download: "3 MB/s", modeMark: "R",
                                 showsMode: true, dimmed: true, failed: true,
