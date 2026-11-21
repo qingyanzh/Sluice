@@ -373,42 +373,65 @@ impl SsServer {
         let mut header = Vec::new();
         target.write_socks_addr(&mut header)?;
 
+        let mut tasks = tokio::task::JoinSet::new();
         match &self.mode {
             Mode::Aead(method, key) => {
                 let (method, k1, k2) = (*method, key.clone(), key.clone());
-                tokio::spawn(async move {
+                tasks.spawn(async move {
                     if let Err(e) = encrypt_loop(method, &k1, header, ird, wr).await { debug!("ss upstream closed: {e:#}"); }
                 });
-                tokio::spawn(async move {
+                tasks.spawn(async move {
                     if let Err(e) = decrypt_loop(method, &k2, rd, iwr).await { debug!("ss downstream closed: {e:#}"); }
                 });
             }
             Mode::S2022(s) => {
                 let salt = s.new_salt();
                 let (up, down, request) = (s.clone(), s.clone(), salt.clone());
-                tokio::spawn(async move {
+                tasks.spawn(async move {
                     if let Err(e) = up.encrypt_loop(header, salt, ird, wr).await { debug!("ss2022 upstream closed: {e:#}"); }
                 });
-                tokio::spawn(async move {
+                tasks.spawn(async move {
                     if let Err(e) = down.decrypt_loop(&request, rd, iwr).await { debug!("ss2022 downstream closed: {e:#}"); }
                 });
             }
             Mode::Stream(name, key) => {
                 let (n1, n2, k1, k2) = (name.clone(), name.clone(), key.clone(), key.clone());
-                tokio::spawn(async move {
+                tasks.spawn(async move {
                     if let Err(e) = stream_encrypt_loop(&n1, &k1, header, ird, wr).await { debug!("ss stream upstream closed: {e:#}"); }
                 });
-                tokio::spawn(async move {
+                tasks.spawn(async move {
                     if let Err(e) = stream_decrypt_loop(&n2, &k2, rd, iwr).await { debug!("ss stream downstream closed: {e:#}"); }
                 });
             }
         }
-        Ok(Box::new(app))
+        Ok(crate::util::keep_stream(Box::new(app), tasks))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn dropping_the_app_stream_closes_a_silent_peer_in_every_cipher_mode() {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        struct Closed(Arc<AtomicBool>);
+        impl Drop for Closed { fn drop(&mut self) { self.0.store(true, Ordering::SeqCst); } }
+        for (method, password) in [
+            ("aes-128-gcm", "secret"), ("aes-128-cfb", "secret"),
+            ("2022-blake3-aes-128-gcm", "BwcHBwcHBwcHBwcHBwcHBw=="),
+        ] {
+            let node = SsServer::new("must-not-dial.invalid".into(), 443, method, password, None).unwrap();
+            let (raw, mut peer) = tokio::io::duplex(65536);
+            let closed = Arc::new(AtomicBool::new(false));
+            let raw = crate::util::keep_stream(Box::new(raw), Closed(closed.clone()));
+            let stream = crate::transport::through(raw, node.connect(&Target::new("example.test", 443))).await.unwrap();
+            let mut request = [0; 1024];
+            assert!(tokio::time::timeout(std::time::Duration::from_secs(1), peer.read(&mut request)).await.unwrap().unwrap() > 0);
+            drop(stream);
+            tokio::time::timeout(std::time::Duration::from_secs(1), async {
+                while !closed.load(Ordering::SeqCst) { tokio::task::yield_now().await; }
+            }).await.expect("silent peer socket must be released when the app stream is dropped");
+        }
+    }
     use super::*;
 
     #[tokio::test]
