@@ -265,22 +265,6 @@ final class ReportCenter: ObservableObject {
 
     func resetDiagnostics() { if diagnostics != .sending { diagnostics = .idle } }
 
-    /// Automatically sends only the importer's categorized counters, never source text.
-    func submitImportIssues(in profile: String) async {
-        let prefix = "# sluice-import-issues: "
-        guard let line = profile.split(separator: "\n").first(where: { $0.hasPrefix(prefix) }),
-              let data = String(line.dropFirst(prefix.count)).data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Int], !object.isEmpty,
-              let payload = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
-        let fingerprint = "\(LicenseManager.appVersion):\(payload.base64EncodedString())"
-        let key = "reports.sentImportIssues"
-        var sent = defaults.stringArray(forKey: key) ?? []
-        guard !sent.contains(fingerprint) else { return }
-        guard (try? await uploader(Report(kind: "import-compat", summary: "Profile import compatibility"), payload)) != nil else { return }
-        sent.append(fingerprint)
-        defaults.set(Array(sent.suffix(32)), forKey: key)
-    }
-
     /// Subscription entries Sluice could not use, counted by protocol or option name only
     /// (never names, servers or values), so the missing protocols that matter most come first.
     /// Sent once per distinct set of counts per app version.
@@ -296,17 +280,6 @@ final class ReportCenter: ObservableObject {
         guard (try? await uploader(Report(kind: "import-compat", summary: "Subscription node compatibility"), payload)) != nil else { return }
         sent.append(fingerprint)
         defaults.set(Array(sent.suffix(32)), forKey: key)
-    }
-
-    /// A conversion that produced no usable profile, counted once per app version a day.
-    func submitImportFailure() async {
-        let day = Int(Date().timeIntervalSince1970 / 86400)
-        let key = "reports.sentImportFailure"
-        let fingerprint = "\(LicenseManager.appVersion):\(day)"
-        guard defaults.string(forKey: key) != fingerprint,
-              let payload = try? JSONSerialization.data(withJSONObject: ["fatal:import": 1], options: [.sortedKeys]) else { return }
-        guard (try? await uploader(Report(kind: "import-compat", summary: "Profile import failure"), payload)) != nil else { return }
-        defaults.set(fingerprint, forKey: key)
     }
 
     // MARK: upload

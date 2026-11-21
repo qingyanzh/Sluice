@@ -30,11 +30,6 @@ struct SubscriptionSource: Identifiable {
     let intervalSeconds: Int
     /// Legacy `Group = select, policy-path=…` sources are read-only here.
     let isLegacy: Bool
-    /// `Name = library`: address, User-Agent and interval come from the subscription
-    /// library (filled in by `all(in:statuses:library:)`); `filter` is the profile's own.
-    var isShared = false
-    /// A reference whose name the library does not have.
-    var isMissingFromLibrary = false
     /// In the node library: every profile's, edited there.
     var inLibrary = false
     var status: SubscriptionStatus?
@@ -42,10 +37,10 @@ struct SubscriptionSource: Identifiable {
     var host: String { URL(string: url)?.host ?? "本地文件" }
 
     /// Every source in the config, in file order.
-    static func all(in text: String, statuses: [SubscriptionStatus], library: [SubscriptionSource] = []) -> [SubscriptionSource] {
+    static func all(in text: String, statuses: [SubscriptionStatus]) -> [SubscriptionSource] {
         let independent = ConfigText.lines(of: "Subscription", in: text).compactMap { line -> SubscriptionSource? in
-            guard SubscriptionLibrary.isReference(line) else { return parse(line, legacy: false) }
-            return shared(line, library: library)
+            // `Name = library` lines are the first subscription library's form; the upgrade moves them.
+            SubscriptionLibrary.isReference(line) ? nil : parse(line, legacy: false)
         }
         let legacy = ConfigText.lines(of: "Proxy Group", in: text).compactMap { parse($0, legacy: true) }
         return (independent + legacy).map { source in
@@ -53,21 +48,6 @@ struct SubscriptionSource: Identifiable {
             source.status = statuses.first { $0.group == source.name }
             return source
         }
-    }
-
-    private static func shared(_ line: String, library: [SubscriptionSource]) -> SubscriptionSource? {
-        guard let eq = line.firstIndex(of: "=") else { return nil }
-        let name = StructuredConfig.trim(String(line[..<eq]))
-        guard !name.isEmpty else { return nil }
-        // `Name = library, filters…` read as `Name = policy-path=library, filters…` for its filters.
-        let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-        let local = parse("\(name) = policy-path=" + value, legacy: false)
-        let entry = library.first { $0.name == name }
-        var source = SubscriptionSource(name: name, url: entry?.url ?? "", filter: local.map(\.filter).flatMap { $0.isEmpty ? nil : $0 } ?? entry?.filter ?? "",
-                                        userAgent: entry?.userAgent ?? "", intervalSeconds: entry?.intervalSeconds ?? 86400, isLegacy: false)
-        source.isShared = true
-        source.isMissingFromLibrary = entry == nil
-        return source
     }
 
     private static func parse(_ line: String, legacy: Bool) -> SubscriptionSource? {
@@ -298,7 +278,7 @@ private struct SubscriptionCard: View {
                     Text(source.host).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 12)
-                Button("编辑", action: edit).glassButton().disabled(source.isLegacy || source.isMissingFromLibrary)
+                Button("编辑", action: edit).glassButton().disabled(source.isLegacy)
                     .appHelp(source.isLegacy ? "旧式订阅请在配置文本中修改" : "修改地址、过滤条件和更新间隔")
                 menu
             }
@@ -336,8 +316,8 @@ private struct SubscriptionCard: View {
         .animation(DS.spring, value: hovering)
         .onHover { hovering = $0 }
         .contextMenu {
-            Button("修改名称…", action: rename).disabled(source.isMissingFromLibrary)
-            Button("编辑…", action: edit).disabled(source.isLegacy || source.isMissingFromLibrary)
+            Button("修改名称…", action: rename)
+            Button("编辑…", action: edit).disabled(source.isLegacy)
             Button("复制订阅地址") { copyText(source.url) }
             Button("删除订阅", role: .destructive, action: delete)
         }
@@ -345,7 +325,7 @@ private struct SubscriptionCard: View {
 
     private var menu: some View {
         Menu {
-            Button("修改名称…", action: rename).disabled(!core.canChangeProfile || source.isMissingFromLibrary)
+            Button("修改名称…", action: rename).disabled(!core.canChangeProfile)
             Button("复制订阅地址") { copyText(source.url) }
             Divider()
             Button("删除订阅", role: .destructive, action: delete)
@@ -442,20 +422,10 @@ private struct SubscriptionEditSheet: View {
     @State private var hours = 24
     @State private var error: String?
     @State private var busy = false
-    @State private var users: [String] = []
-
-    /// Who else an edit reaches.
-    private var sharedDetail: String {
-        let others = users.filter { $0 != core.activeProfileName }
-        return others.isEmpty
-            ? L("订阅库中的订阅，节点过滤只属于这份配置")
-            : String(format: L("订阅库中的订阅：地址、User-Agent 和更新间隔的修改对 %@ 也生效；节点过滤只属于这份配置"), others.joined(separator: L("、")))
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SheetHeader(icon: "link", title: source.name, detail: source.isShared ? sharedDetail : L("修改后会立即重新下载订阅"))
-            if !source.isShared { SheetField(label: "订阅名称", prompt: "例如 工作、旅行", text: $name) }
+            SheetHeader(icon: "link", title: source.name, detail: L("修改后会立即重新下载订阅"))
+            SheetField(label: "订阅名称", prompt: "例如 工作、旅行", text: $name)
             SheetField(label: "订阅地址", prompt: "https://…", text: $url)
             HStack(alignment: .top, spacing: 12) {
                 SheetField(label: "节点过滤（正则，可选）", prompt: "例如 香港|HK", text: $filter)
@@ -465,9 +435,7 @@ private struct SubscriptionEditSheet: View {
             SheetFooter(error: error, primary: busy ? "正在保存…" : "保存", enabled: !busy && !url.isEmpty, cancel: { dismiss() }) {
                 busy = true
                 Task {
-                    error = source.isShared
-                        ? await core.editLibrarySubscription(source, url: url, filter: filter, userAgent: userAgent, intervalHours: hours, expectedPath: path)
-                        : await core.editSubscription(source, url: url, filter: filter, userAgent: userAgent, intervalHours: hours, name: name, expectedPath: path)
+                    error = await core.editSubscription(source, url: url, filter: filter, userAgent: userAgent, intervalHours: hours, name: name, expectedPath: path)
                     busy = false
                     if error == nil { dismiss() }
                 }
@@ -475,7 +443,6 @@ private struct SubscriptionEditSheet: View {
         }
         .padding(28).fittedSheet(width: 600).disabled(busy).interactiveDismissDisabled(busy)
         .onAppear {
-            users = core.libraryUsers(of: source.name)
             name = source.name
             path = core.configPath
             url = source.url; filter = source.filter; userAgent = source.userAgent
@@ -495,15 +462,13 @@ private struct SubscriptionRenameSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SheetHeader(icon: "pencil", title: "修改订阅名称", detail: source.isShared ? L("订阅库中的订阅：同步更新所有使用它的配置里的引用和节点选择") : L("同步更新策略组和规则中的引用，订阅地址保持不变"))
+            SheetHeader(icon: "pencil", title: "修改订阅名称", detail: L("同步更新策略组和规则中的引用，订阅地址保持不变"))
             SheetField(label: "订阅名称", prompt: source.name, text: $name)
             SheetFooter(error: error, primary: busy ? "正在保存…" : "保存名称", enabled: !busy && !name.isEmpty && name != source.name,
                         cancel: { dismiss() }) {
                 busy = true
                 Task {
-                    error = source.isShared
-                        ? await core.renameLibrarySubscription(source.name, to: name)
-                        : await core.renameSubscription(source, to: name, expectedPath: path)
+                    error = await core.renameSubscription(source, to: name, expectedPath: path)
                     busy = false
                     if error == nil { dismiss() }
                 }
@@ -581,69 +546,6 @@ extension Core {
             if readConfig() != text { return "订阅已保存，但部分选择未能恢复\n\(error.localizedDescription)" }
             return error.localizedDescription
         }
-    }
-}
-
-extension Core {
-    /// Moves a profile's own subscription into the library and refers to it from here.
-    /// When the library already has the address under another name, the subscription is
-    /// renamed to that name first (references and saved choices follow).
-    func moveSubscriptionToLibrary(_ source: SubscriptionSource) async -> String? {
-        guard canChangeProfile else { return "内核正在应用配置，请稍后再试" }
-        guard !source.isShared, !source.isLegacy else { return "这个订阅不能移到订阅库" }
-        let library = subscriptionLibrary
-        let libraryText = library.read()
-        var entryName = source.name
-        if let existing = SubscriptionLibrary.entry(for: source.url, userAgent: source.userAgent, in: libraryText) {
-            entryName = existing.name
-        } else if SubscriptionLibrary.entries(in: libraryText).contains(where: { $0.name == source.name }) {
-            return "订阅库里已有名为「\(source.name)」的其他订阅，请先修改这个订阅的名称"
-        }
-        if entryName != source.name {
-            if let error = await renameSubscription(source, to: entryName) { return error }
-        }
-        let added = SubscriptionLibrary.adding(name: entryName, url: source.url, userAgent: source.userAgent, intervalSeconds: source.intervalSeconds, to: libraryText)
-        let text = readConfig()
-        guard let updated = SubscriptionLibrary.referencing(entryName, as: entryName, filter: source.filter, in: text) else { return "配置里找不到「\(entryName)」" }
-        if added.text != libraryText {
-            do { try library.write(added.text) } catch { return "订阅库无法保存：\(error.localizedDescription)" }
-        }
-        return Core.explain(await saveConfig(updated, expected: text), as: "订阅没有移到订阅库，配置没有改动")
-    }
-
-    /// Edits a library entry (address, User-Agent, interval; for every profile that uses it)
-    /// and this profile's own filter, then reloads.
-    func editLibrarySubscription(_ source: SubscriptionSource, url: String, filter: String, userAgent: String, intervalHours: Int, expectedPath: String? = nil) async -> String? {
-        guard canChangeProfile else { return "内核正在应用配置，请稍后再试" }
-        guard expectedPath == nil || expectedPath == configPath else { return "当前配置已切换，请关闭表单并重新打开" }
-        let url = url.trimmingCharacters(in: .whitespaces)
-        let filter = filter.trimmingCharacters(in: .whitespaces)
-        let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
-        guard Self.isSubscriptionURL(url) else { return "订阅地址需要以 http://、https:// 或 file:// 开头" }
-        guard ![url, filter, userAgent].contains(where: { $0.contains(where: { "\r\n\"".contains($0) }) }) else {
-            return "地址、过滤规则和 User-Agent 不能包含换行或双引号"
-        }
-        if !filter.isEmpty, (try? NSRegularExpression(pattern: filter)) == nil { return "节点过滤不是有效的正则表达式" }
-        let library = subscriptionLibrary
-        let libraryText = library.read()
-        guard let entry = SubscriptionLibrary.entries(in: libraryText).first(where: { $0.name == source.name }) else { return "订阅库中没有「\(source.name)」" }
-        if let other = SubscriptionLibrary.entry(for: url, userAgent: userAgent, in: libraryText), other.name != entry.name {
-            return "订阅库里的「\(other.name)」已经使用这个地址"
-        }
-        let line = SubscriptionLibrary.entryLine(name: entry.name, url: url, filter: entry.filter, userAgent: userAgent, intervalSeconds: max(1, intervalHours) * 3600)
-        let updatedLibrary = ConfigText.replace(entry.name, in: "Subscription", with: line, of: libraryText) ?? libraryText
-        let text = readConfig()
-        let localFilter = filter == entry.filter ? "" : filter
-        let updated = SubscriptionLibrary.referencing(source.name, as: source.name, filter: localFilter, in: text) ?? text
-        if updatedLibrary != libraryText {
-            do { try library.write(updatedLibrary) } catch { return "订阅库无法保存：\(error.localizedDescription)" }
-        }
-        if updated != text {
-            return Core.explain(await saveConfig(updated, expected: text), as: "订阅没有保存")
-        }
-        if state == .running { reload() }
-        Task { await loadNodeCatalog(force: true) }
-        return nil
     }
 }
 

@@ -36,7 +36,7 @@ struct NodeLibrary {
 
     static func contents(of text: String) -> Contents {
         Contents(
-            subscriptions: SubscriptionSource.all(in: text, statuses: []).filter { !$0.isLegacy && !$0.isShared },
+            subscriptions: SubscriptionSource.all(in: text, statuses: []).filter { !$0.isLegacy },
             nodes: ConfigText.lines(of: "Proxy", in: text).compactMap { line in
                 line.split(separator: "=", maxSplits: 1).first.map { (StructuredConfig.trim(String($0)), line) }
             },

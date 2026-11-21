@@ -126,18 +126,14 @@ def verify_source(core, source, index, root, rounds):
         SLUICE_LOG_DIR=str(directory / "logs"),
     )
     socks, api = port(), port()
-    base = directory / "base.conf"
-    base.write_text(
-        f"[General]\nsocks5-listen = 127.0.0.1:{socks}\napi-listen = 127.0.0.1:{api}\nenhanced-mode = false\nipv6 = false\n[Rule]\nFINAL,REJECT\n"
-    )
-    base.chmod(0o600)
-    imported = command(
-        core,
-        ["import-profile", source, str(base), "VerifiedSource", "--nodes-only"],
-        env,
-    )
+    # The subscription as a profile uses it: its nodes behind one selectable group.
+    quoted = source.replace('"', "%22")
     config = directory / "imported.conf"
-    config.write_text(imported)
+    config.write_text(
+        f"[General]\nsocks5-listen = 127.0.0.1:{socks}\napi-listen = 127.0.0.1:{api}\nenhanced-mode = false\nipv6 = false\n"
+        f'[Subscription]\nVerifiedSource = policy-path="{quoted}", update-interval=86400\n'
+        "[Proxy Group]\nDefault = select, use=VerifiedSource\n[Rule]\nFINAL,Default\n"
+    )
     config.chmod(0o600)
     command(core, ["check", str(config)], env)
     catalog = json.loads(command(core, ["catalog", str(config)], env))

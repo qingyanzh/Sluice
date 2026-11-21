@@ -23,7 +23,6 @@ usage:
   sluice catalog <config.conf>               inspect nodes and groups without listeners
   sluice detach-profile <config.conf>        print a managed profile as local groups and rules (JSON)
   sluice smart-profile <base.conf> <smart-cn|smart-global> [name=address]...  print a smart profile (nodes from the node library)
-  sluice import-profile <source> <base.conf> [name] [--nodes-only|--managed] import a profile or node subscription
   sluice import-nodes <file|->              read pasted nodes as node library lines and chains (JSON)
   sluice probe <config.conf> <node> [url]     test one outbound without starting the proxy
   sluice ip-info --direct                       show public IP and location without starting proxy
@@ -218,25 +217,9 @@ async fn run() -> Result<()> {
             let mut cfg = read_config(path)?;
             let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
             subscription::merge_node_library(&mut cfg, base)?;
-                subscription::resolve_library(&mut cfg, base)?;
             sluice::resource_cache::with_profile(path,
                 sluice::resource_cache::transaction(subscription::expand(&mut cfg, base, true))).await?;
             outln!("{}", serde_json::to_string(&cfg.subscription_nodes)?);
-        }
-        ["import-profile", source, base, options @ ..] if options.len() <= 2 => {
-            let nodes_only = options.contains(&"--nodes-only");
-            let managed = options.contains(&"--managed");
-            let names: Vec<_> = options.iter().copied().filter(|s| !s.starts_with("--")).collect();
-            if names.len() > 1 || (nodes_only && managed) || options.iter().any(|s| s.starts_with("--") && !matches!(*s, "--nodes-only" | "--managed")) {
-                bail!("usage: import-profile <source> <base.conf> [name] [--nodes-only | --managed]");
-            }
-            let base_text = std::fs::read_to_string(base)?;
-            let parent = std::path::Path::new(base).parent().unwrap_or(std::path::Path::new("."));
-            let name = names.first().copied().unwrap_or("导入来源");
-            let convert = |body: &str| if nodes_only { profile_import::convert_nodes_named(body, source, &base_text, parent, name) }
-                else { profile_import::convert_profile(body, source, &base_text, name, managed) };
-            let result = sluice::resource_cache::with_profile(base, ruleset::fetch_validated(source, parent, std::time::Duration::ZERO, None, |body| convert(body).map(|_| ()))).await?;
-            print!("{}", convert(&result.text)?);
         }
         ["smart-profile", base, variant, subscriptions @ ..] => {
             let base_text = std::fs::read_to_string(base)?;
@@ -265,7 +248,6 @@ async fn run() -> Result<()> {
                 let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
                 reload::load_node_regions(&mut cfg, path);
                 subscription::merge_node_library(&mut cfg, base)?;
-                subscription::resolve_library(&mut cfg, base)?;
                 subscription::with_refresh(rest == ["--refresh"], subscription::expand(&mut cfg, base, false)).await?;
                 let router = router::Router::new(&cfg)?;
                 Ok((cfg, router))

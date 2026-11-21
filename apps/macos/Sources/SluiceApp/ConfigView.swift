@@ -16,7 +16,6 @@ struct ConfigView: View {
         return true
     }
     @State private var profileEdit: ProfileEdit?
-    @State private var importingProfile = false
     @State private var creatingProfile = false
     @State private var managingProfiles = false
 

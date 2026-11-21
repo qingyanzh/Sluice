@@ -125,7 +125,6 @@ async fn build_inner(mut cfg: Config, path: &str, strict: bool, install_dns: boo
     for map in &mut cfg.rewrites.local { map.load(config_dir(path)).await?; }
     load_node_regions(&mut cfg, path);
     subscription::merge_node_library(&mut cfg, config_dir(path))?;
-    subscription::resolve_library(&mut cfg, config_dir(path))?;
     subscription::expand(&mut cfg, config_dir(path), strict).await?;
     for (_, proxy) in &mut cfg.proxies {
         match proxy.underlying_mut() {

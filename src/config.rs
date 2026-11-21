@@ -199,8 +199,8 @@ impl ProxyDef {
                     parts.push(format!("xhttp-padding-bytes={}-{}", x.padding.0, x.padding.1));
                 }
             }
-            if let Some(Layer::Ws(w) | Layer::HttpUpgrade(w)) = layer {
-                parts.push(if matches!(layer, Some(Layer::Ws(_))) { "ws=true" } else { "http-upgrade=true" }.into());
+            if let Some(Layer::Ws(w) | Layer::HttpUpgrade(w) | Layer::HttpHeader(w)) = layer {
+                parts.push(match layer { Some(Layer::Ws(_)) => "ws=true", Some(Layer::HttpUpgrade(_)) => "http-upgrade=true", _ => "http-header=true" }.into());
                 parts.push(format!("ws-path={}", w.path));
                 let mut headers: Vec<String> = w.host.iter().map(|h| format!("Host:{h}")).collect();
                 headers.extend(w.headers.iter().map(|(k, v)| format!("{k}:{v}")));
@@ -436,10 +436,6 @@ pub struct SubscriptionDef {
     pub import_groups: bool,
     pub import_rules: bool,
     pub template: bool,
-    /// `Name = library[, filters]`: address, User-Agent and update interval come from the
-    /// shared subscription library (`subscription::LIBRARY_FILE` next to the profile),
-    /// filled in by `subscription::resolve_library` before the profile is expanded.
-    pub shared: bool,
 }
 
 pub const DEFAULT_TEST_URL: &str = "https://www.gstatic.com/generate_204";
@@ -529,6 +525,9 @@ pub struct Config {
     /// error of that subscription, never of the profile being loaded or checked: every
     /// profile loads them all, so one broken source must not stop every profile.
     pub library_subscriptions: Vec<String>,
+    /// Loads a profile that still follows a full config's groups and rules, which is
+    /// otherwise refused. Only for checks that compare such a profile with what it becomes.
+    pub(crate) allow_followed_sources: bool,
 }
 
 /// Which nodes a profile's "all nodes" means (`[Node Scope]`): whole subscriptions,
@@ -648,6 +647,8 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
             x.padding = XhttpOpts::parse_padding(&p)?;
         }
         Some(Layer::Xhttp(x))
+    } else if matches!(take("http-header").as_deref(), Some("true" | "1")) {
+        Some(Layer::HttpHeader(WsOpts::from_params(take("ws-path"), take("ws-headers"))))
     } else if matches!(take("http-upgrade").as_deref(), Some("true" | "1")) {
         Some(Layer::HttpUpgrade(WsOpts::from_params(take("ws-path"), take("ws-headers"))))
     } else {
@@ -1045,20 +1046,8 @@ impl Config {
                     if name.is_empty() || name.contains(['|', ',', '=', '\r', '\n']) {
                         bail!("{}: invalid subscription name", ctx());
                     }
-                    let shared_params = params.strip_prefix("library").filter(|rest| rest.trim().is_empty() || rest.trim_start().starts_with(','))
-                        .map(|rest| rest.trim_start().trim_start_matches(',').trim());
-                    if let Some(rest) = shared_params {
-                        let rest_lower = rest.to_ascii_lowercase();
-                        if ["policy-path", "user-agent", "update-interval", "import-groups", "import-rules", "template"].iter().any(|k| rest_lower.contains(k)) {
-                            bail!("{}: a library subscription takes only policy-regex-filter and policy-regex-exclude here; set its address, user-agent and update-interval in the library", ctx());
-                        }
-                        let filters = if rest.is_empty() { String::new() } else { format!(", {rest}") };
-                        let group = parse_group(&format!("{name} = select, policy-path=library{filters}")).with_context(ctx)?;
-                        if !group.options.is_empty() || !group.sources.is_empty() { bail!("{}: subscription only accepts source parameters", ctx()); }
-                        cfg.providers.push(SubscriptionDef { name: name.into(), path: String::new(), user_agent: None,
-                            filter: group.policy_filter, exclude: group.policy_exclude, update_interval_secs: group.update_interval_secs,
-                            import_groups: false, import_rules: false, template: false, shared: true });
-                        continue;
+                    if params == "library" || params.starts_with("library,") || params.starts_with("library ,") {
+                        bail!("{}: `{name} = library` is the first subscription library's form; open Sluice once to move it into the node library", ctx());
                     }
                     let group = parse_group(&format!("{name} = select, {params}")).with_context(ctx)?;
                     let path = group.policy_path.ok_or_else(|| anyhow!("{}: subscription needs policy-path", ctx()))?;
@@ -1066,7 +1055,7 @@ impl Config {
                         bail!("{}: subscription only accepts source parameters", ctx());
                     }
                     cfg.providers.push(SubscriptionDef { name: name.into(), path, user_agent: group.user_agent,
-                        filter: group.policy_filter, exclude: group.policy_exclude, update_interval_secs: group.update_interval_secs, import_groups: group.import_groups, import_rules: group.import_rules, template: group.template, shared: false });
+                        filter: group.policy_filter, exclude: group.policy_exclude, update_interval_secs: group.update_interval_secs, import_groups: group.import_groups, import_rules: group.import_rules, template: group.template });
                     if group.import_rules && !group.import_groups { bail!("{}: import-rules needs import-groups=true", ctx()); }
                     if group.template && !group.import_rules { bail!("{}: template needs import-groups=true and import-rules=true", ctx()); }
                 }

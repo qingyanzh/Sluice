@@ -101,7 +101,6 @@ final class PageSnapshotTests: XCTestCase {
             ("group-new", AnyView(GroupConfigSheet(group: StructuredConfig.Group(), isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"]) { _ in nil })),
             ("batch-edit", AnyView(ConfigBatchEditSheet(section: "Rule", count: 3, policies: ["DIRECT", "Proxy"]) { _ in nil })),
             ("diagnostics", AnyView(SendDiagnosticsSheet())),
-            ("profile-import", AnyView(IndependentProfileImportSheet())),
             ("request-detail", AnyView(DashboardDetailPanel(row: DashboardRequest(sample), active: false, filter: { _ in }).frame(width: 980, height: 430))),
             ("guard-claude", AnyView(EgressGuardEditor(entry: EgressGuardPreset.builtIn.first { $0.id == "claude" }!.entry(policy: "Proxy", expect: ["203.0.113.0/28"]),
                                                        isNew: false, existing: ["claude"], guardsMail: false, save: { _, _ in }, cancel: {}))),

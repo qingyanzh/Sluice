@@ -82,6 +82,9 @@ pub enum Layer {
     Ws(WsOpts),
     /// Xray `httpupgrade`: a WebSocket-style HTTP/1.1 upgrade, then the raw stream (no framing).
     HttpUpgrade(WsOpts),
+    /// V2Ray/Xray TCP `http` header camouflage: one HTTP/1.1 request head before the
+    /// client's bytes and one response head before the server's, then the raw stream.
+    HttpHeader(WsOpts),
     /// Xray/V2Ray "gun": the stream rides one gRPC call `/<service>/Tun` over HTTP/2.
     Grpc { service: String },
     /// Xray XHTTP (SplitHTTP): the stream split over plain HTTP/2 requests.
@@ -300,6 +303,7 @@ impl Transport {
         match &self.layer {
             Some(Layer::Ws(ws)) => websocket(stream, ws, ws.host.as_deref().unwrap_or(&self.default_host)).await,
             Some(Layer::HttpUpgrade(o)) => http_upgrade(stream, o, o.host.as_deref().unwrap_or(&self.default_host)).await,
+            Some(Layer::HttpHeader(o)) => http_header(stream, o, o.host.as_deref().unwrap_or(&self.default_host)).await,
             Some(Layer::Grpc { service }) => grpc(stream, service, &self.default_host, self.tls.is_some()).await,
             Some(Layer::Xhttp(x)) => {
                 let secure = self.tls.is_some() || self.reality.is_some();
@@ -851,6 +855,90 @@ async fn http_upgrade(mut stream: BoxStream, o: &WsOpts, host: &str) -> Result<B
     Ok(Box::new(app))
 }
 
+/// The request head V2Ray's `http` header sends (its defaults for anything not set).
+fn http_header_request(o: &WsOpts, host: &str) -> String {
+    let path = if o.path.starts_with('/') { o.path.clone() } else { format!("/{}", o.path) };
+    let mut head = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n");
+    let has = |name: &str| o.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(name));
+    for (k, v) in &o.headers {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if !has("User-Agent") {
+        head.push_str("User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36\r\n");
+    }
+    for (k, v) in [("Accept-Encoding", "gzip, deflate"), ("Connection", "keep-alive"), ("Pragma", "no-cache")] {
+        if !has(k) { head.push_str(&format!("{k}: {v}\r\n")); }
+    }
+    head.push_str("\r\n");
+    head
+}
+
+/// Sends the request head now and drops the server's response head from the first bytes read.
+async fn http_header(mut stream: BoxStream, o: &WsOpts, host: &str) -> Result<BoxStream> {
+    stream.write_all(http_header_request(o, host).as_bytes()).await?;
+    Ok(Box::new(HeadStripped { inner: stream, head: Some(Vec::new()), pending: Vec::new() }))
+}
+
+/// Reads past one HTTP response head (up to `\r\n\r\n`) before passing bytes through.
+struct HeadStripped {
+    inner: BoxStream,
+    /// The head read so far; `None` once it has ended.
+    head: Option<Vec<u8>>,
+    /// Bytes that arrived after the head, not yet handed out.
+    pending: Vec<u8>,
+}
+
+impl AsyncRead for HeadStripped {
+    fn poll_read(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> std::task::Poll<std::io::Result<()>> {
+        use std::task::Poll;
+        let this = &mut *self;
+        loop {
+            if !this.pending.is_empty() {
+                let n = this.pending.len().min(buf.remaining());
+                buf.put_slice(&this.pending[..n]);
+                this.pending.drain(..n);
+                return Poll::Ready(Ok(()));
+            }
+            let Some(head) = this.head.as_mut() else {
+                return std::pin::Pin::new(&mut this.inner).poll_read(cx, buf);
+            };
+            let mut chunk = [0u8; 4096];
+            let mut read = tokio::io::ReadBuf::new(&mut chunk);
+            match std::pin::Pin::new(&mut this.inner).poll_read(cx, &mut read) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Ready(Ok(())) if read.filled().is_empty() => {
+                    return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "http header: connection closed before the response head")));
+                }
+                Poll::Ready(Ok(())) => {
+                    head.extend_from_slice(read.filled());
+                    if let Some(end) = head.windows(4).position(|w| w == b"\r\n\r\n") {
+                        if !head.starts_with(b"HTTP/1.") {
+                            return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "http header: the server did not answer with HTTP")));
+                        }
+                        this.pending = head.split_off(end + 4);
+                        this.head = None;
+                    } else if head.len() > 16 * 1024 {
+                        return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "http header: response head too long")));
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl tokio::io::AsyncWrite for HeadStripped {
+    fn poll_write(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, data: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.inner).poll_write(cx, data)
+    }
+    fn poll_flush(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
 /// Performs the HTTP upgrade on `stream` and returns a byte stream carried in binary frames.
 async fn websocket(mut stream: BoxStream, ws: &WsOpts, host: &str) -> Result<BoxStream> {
     let mut nonce = [0u8; 16];
@@ -918,6 +1006,34 @@ fn frame_stream(stream: BoxStream, leftover: Vec<u8>) -> BoxStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn http_header_camouflage_sends_one_request_head_and_drops_one_response_head() {
+        let (client, mut server) = tokio::io::duplex(64 * 1024);
+        let opts = WsOpts { path: "/video".into(), host: Some("cdn.example".into()), headers: vec![("Referer".into(), "https://cdn.example/".into())] };
+        let mut stream = http_header(Box::new(client), &opts, "cdn.example").await.unwrap();
+        stream.write_all(b"payload").await.unwrap();
+        let mut got = Vec::new();
+        while !got.ends_with(b"payload") {
+            let mut chunk = [0u8; 4096];
+            let n = server.read(&mut chunk).await.unwrap();
+            assert!(n > 0);
+            got.extend_from_slice(&chunk[..n]);
+        }
+        let text = String::from_utf8(got).unwrap();
+        assert!(text.starts_with("GET /video HTTP/1.1\r\nHost: cdn.example\r\nReferer: https://cdn.example/\r\n"), "{text}");
+        assert!(text.ends_with("\r\n\r\npayload"), "{text}");
+        // The head may arrive split; the bytes after it, and later writes, pass unchanged.
+        server.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r").await.unwrap();
+        server.write_all(b"\n\r\nhello").await.unwrap();
+        let mut answer = [0u8; 5];
+        stream.read_exact(&mut answer).await.unwrap();
+        assert_eq!(&answer, b"hello");
+        server.write_all(b"HTTP/1.1 again").await.unwrap();
+        let mut again = [0u8; 14];
+        stream.read_exact(&mut again).await.unwrap();
+        assert_eq!(&again, b"HTTP/1.1 again");
+    }
 
     #[test]
     fn anytls_client_hello_profile_sni_and_alpn() {
