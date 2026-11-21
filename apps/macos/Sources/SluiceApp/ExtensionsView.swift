@@ -20,7 +20,6 @@ enum AccountTool: Hashable {
     }
 
     @MainActor var applicationURL: URL? {
-        let workspace = NSWorkspace.shared
         return bundleIdentifiers.lazy.compactMap { AppLookup.url(for: $0) }.first
     }
 

@@ -125,7 +125,7 @@ final class ActionHelpAnchorView: NSView {
 /// never expands the control's hit target over a neighbouring action.
 @MainActor final class ActionHelpPresenter {
     static let shared = ActionHelpPresenter()
-    static let hoverDelay: Duration = .milliseconds(1500)
+    nonisolated static let hoverDelay: Duration = .milliseconds(1500)
     private let delay: Duration
     private weak var anchor: NSView?
     private var panel: NSPanel?

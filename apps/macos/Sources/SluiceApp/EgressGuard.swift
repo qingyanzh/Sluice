@@ -231,7 +231,7 @@ struct EgressGuardPreset: Identifiable, Equatable {
     /// Whether an app is the vendor's, by its bundle identifier.
     func owns(app bundleID: String) -> Bool {
         let id = bundleID.lowercased()
-        return apps.contains(id) || appPrefixes.contains { id.hasPrefix($0) }
+        return apps.contains(id) || appPrefixes.contains { id.hasPrefix($0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) + ".") }
     }
 
     static let builtIn: [EgressGuardPreset] = base.map { preset in
