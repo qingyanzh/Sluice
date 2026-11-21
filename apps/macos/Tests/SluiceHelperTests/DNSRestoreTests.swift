@@ -64,6 +64,37 @@ extension DNSRestoreTests {
         XCTAssertEqual(try String(contentsOfFile: path), "Ethernet\t203.0.113.53\n")
     }
 
+    func testUnsafeJournalsAndLockFilesNeverReachTheDNSSetter() throws {
+        let path = try backupPath()
+        let fm = FileManager.default
+        let target = path + ".target"
+        try "untouched".write(toFile: target, atomically: true, encoding: .utf8)
+        let refuse: (String, [String]) -> Bool = { _, _ in XCTFail("untrusted data reached DNS restoration"); return true }
+        try fm.removeItem(atPath: path)
+        try fm.createSymbolicLink(atPath: path, withDestinationPath: target)
+        XCTAssertFalse(restoreDNSBackup(at: path, set: refuse))
+        XCTAssertEqual(try String(contentsOfFile: target), "untouched")
+        try fm.removeItem(atPath: path)
+        try "Wi-Fi\t192.0.2.53\n".write(toFile: path, atomically: true, encoding: .utf8)
+        XCTAssertEqual(chmod(path, 0o666), 0)
+        XCTAssertFalse(restoreDNSBackup(at: path, set: refuse))
+        XCTAssertEqual(chmod(path, 0o600), 0)
+        try fm.linkItem(atPath: path, toPath: path + ".alias")
+        XCTAssertFalse(restoreDNSBackup(at: path, set: refuse))
+        try fm.removeItem(atPath: path + ".alias")
+        let file = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+        try file.truncate(atOffset: 1024 * 1024 + 1)
+        try file.close()
+        XCTAssertFalse(restoreDNSBackup(at: path, set: refuse))
+        try fm.removeItem(atPath: path)
+        XCTAssertEqual(mkfifo(path, 0o600), 0)
+        XCTAssertFalse(restoreDNSBackup(at: path, set: refuse))
+        try fm.removeItem(atPath: path)
+        try "Wi-Fi\t192.0.2.53\n".write(toFile: path, atomically: true, encoding: .utf8)
+        XCTAssertEqual(chmod(path + ".lock", 0o666), 0)
+        XCTAssertFalse(restoreDNSBackup(at: path, set: refuse))
+    }
+
     func testLaunchWaitsForInitialRecoveryAndRefusesIncompleteRecovery() {
         let entered = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0)
         let response = DispatchSemaphore(value: 0)

@@ -83,6 +83,19 @@ final class CoreValidationTests: XCTestCase {
         }
     }
 
+    func testOversizedSparseCoreIsRejectedBeforeCopyingAndLeavesNoStage() throws {
+        let source = work.appendingPathComponent("oversized")
+        XCTAssertTrue(FileManager.default.createFile(atPath: source.path, contents: nil))
+        let file = try FileHandle(forWritingTo: source)
+        try file.truncate(atOffset: 512 * 1024 * 1024 + 1)
+        try file.close()
+        let stage = work.appendingPathComponent("stage")
+        XCTAssertThrowsError(try stageCore(from: source.path, in: stage.path, teamID: nil, expectedHashes: [])) {
+            XCTAssertTrue($0.localizedDescription.contains("staging limit"))
+        }
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: stage.path).isEmpty)
+    }
+
     func testUnsafeStagingDirectoriesAreRejected() throws {
         let directory = work.appendingPathComponent("stage")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)

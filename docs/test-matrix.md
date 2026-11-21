@@ -24,6 +24,8 @@ CI（`.github/workflows/ci.yml`）每次推送运行内核测试、clippy、`scr
 
 `EntitlementBoundaryTests` 验证供应商流量计数溢出饱和及零台数授权不可用；`LicenseRefreshTests` 用纯内存凭据/偏好和 URLProtocol，覆盖新登录先完成、旧成功/401 后到，以及旧反激活不得清除新登录。它们不读取或改写账号钥匙串、Sluice 偏好或真实 HTTP。
 
+`sysnet::tests::dns_journal_rejects_links_writable_files_and_oversized_input_without_clobbering` 与 `DNSRestoreTests` 验证 DNS 备份/锁的符号链接、硬链接、权限、FIFO、大小边界和不覆盖目标；恢复失败/换代/正在运行的内核仍保留原有保护。`CoreValidationTests` 用稀疏文件验证超大内核在复制前拒绝并清空本次暂存。这些测试不调用真实 DNS setter、pfctl 或接管。
+
 `E2ELaunchTests` 用本地控制 API 验证 `ready=false` 时保持启动中，`ready=true` 后才显示运行中。`ProblemNoticeTests` 验证唤醒后延迟到达的错误保持静默，手动启动的错误仍显示。`ReportCenterTests` 覆盖诊断包与同名附件的 ZIP 内容、无附件兼容路径、超限文件及非普通文件拒绝。
 
 `HelperSystemProxyTests` 验证系统网络偏好设置锁忙时用新会话重试、达到等待上限后停止，以及权限错误立即返回。`ProxyLeaseTests` 和 `TakeoverTransitionTests` 验证未取得锁时保留现有代理租约，以及模式切换已有步骤完成时仍能恢复原模式。
