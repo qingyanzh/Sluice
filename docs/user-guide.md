@@ -475,6 +475,8 @@ VMess 的 `encrypt-method` 支持 `auto`、`aes-128-gcm`、`chacha20-poly1305`�
 
 HTTP CONNECT 后提前发来的 TLS 握手也会参与出口守护的域名判断。网关模式启动中途失败时，会恢复已经改动的 IP 转发设置；系统扩展与命令行都会在启动隧道前检查 `fake-ip-range` 的范围。IPv6 加密 DNS 地址在状态输出中保留方括号，可重新解析。
 
+关闭 Shadowsocks 连接时会同时停止加解密任务；对端一直不发送数据，也会释放套接字。AEAD、2022 和旧式流密码均按此处理。
+
 所有出站均在 Rust 进程内实现，不依赖外置代理内核。以下是 Sluice 的配置语法，不代表兼容其他客户端的所有同名参数。
 **mieru**：`名称 = mieru, 服务器, 端口, username=…, password=…`，可选 `port-range=2000-2010`（每个连接随机选一个端口）。只支持 TCP 传输：每个连接是一条新的 TCP 连接上的一个会话，密钥由用户名、密码和当前时间（2 分钟一档）派生，本机时钟和服务器相差不能超过几分钟。UDP 在会话里传输。mihomo 的 `type: mieru` 能读；`transport: UDP` 的节点跳过并写明原因，`multiplexing`、`handshake-mode`、`traffic-pattern` 只影响会话的复用和填充，不使用。
 
