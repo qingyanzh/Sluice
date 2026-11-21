@@ -138,7 +138,7 @@ struct ConfigView: View {
             Text("配置文件将从本地永久删除")
         }
         .sheet(isPresented: $importingProfile) { IndependentProfileImportSheet() }
-        .sheet(isPresented: $creatingProfile) { NewProfileSheet(importFull: { importingProfile = true }) }
+        .sheet(isPresented: $creatingProfile) { NewProfileSheet() }
         .sheet(item: $profileEdit) { action in
             ProfileNameSheet(action: action) { name in
                 switch action {

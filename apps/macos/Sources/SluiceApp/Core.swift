@@ -2617,59 +2617,57 @@ final class Core: ObservableObject {
         return (moved, problems)
     }
 
-    /// A smart profile: nodes from `addresses`, groups and rules from the Sluice template.
+    /// A smart profile (for beginners): rules managed by the Sluice template, nodes from
+    /// the node library. Addresses typed into the new-profile window are added to the
+    /// library first; with none, the library must already have nodes.
     func createSmartProfile(name: String, template: SmartTemplate, addresses: [String]) async throws {
-        guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核") }
+        guard let binary = coreBinary else { throw APIError(message: L("找不到 Sluice 内核")) }
         let store = try profiles()
         try store.validateAvailableName(name)
-        var used: Set<String> = []
-        let library = subscriptionLibrary
-        var libraryText = library.read()
-        let subscriptions = try addresses.enumerated().map { index, address -> String in
+        for address in addresses {
             let address = address.hasPrefix("/") ? URL(fileURLWithPath: address).absoluteString : address
-            guard Self.isSubscriptionURL(address), !address.contains(where: { "\"\r\n".contains($0) }) else {
-                throw APIError(message: "订阅地址需要以 http://、https:// 或 file:// 开头")
-            }
-            if let entry = SubscriptionLibrary.entry(for: address, in: libraryText), used.insert(entry.name).inserted {
-                return "\(entry.name)=\(address)"
-            }
-            // Named after the provider's host, so the nodes page reads like the provider.
-            var base = URL(string: address)?.host.map { $0.split(separator: ".").dropLast().last.map(String.init) ?? $0 } ?? "订阅"
-            if base.isEmpty || base.contains(where: { "|,=\"@#;[".contains($0) }) { base = "订阅" }
-            var label = addresses.count > 1 && base == "订阅" ? "订阅 \(index + 1)" : base
-            var n = 2
-            while !used.insert(label).inserted { label = "\(base) \(n)"; n += 1 }
-            return "\(label)=\(address)"
+            let added = await addLibrarySubscription(name: "", url: address)
+            if let error = added.error { throw APIError(message: error) }
         }
-        let (status, generated) = await runDownloadTool(binary.path, ["smart-profile", configPath, template.rawValue] + subscriptions)
-        guard status == 0 else { throw APIError(message: generated.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        // Every subscription goes to the library, so other profiles can use it too.
-        var output = generated
-        for pair in subscriptions {
-            guard let split = pair.firstIndex(of: "=") else { continue }
-            let (label, address) = (String(pair[..<split]), String(pair[pair.index(after: split)...]))
-            let added = SubscriptionLibrary.adding(name: label, url: address, to: libraryText)
-            guard added.name == label, let referenced = SubscriptionLibrary.referencing(label, as: label, filter: "", in: output) else { continue }
-            libraryText = added.text
-            output = referenced
-        }
-        if libraryText != library.read() { try library.write(libraryText) }
+        let library = NodeLibrary.contents(of: nodeLibrary.read())
+        guard !library.subscriptions.isEmpty || !library.nodes.isEmpty else { throw APIError(message: L("节点库里还没有节点，请填写一个订阅地址")) }
+        let (status, output) = await runDownloadTool(binary.path, ["smart-profile", configPath, template.rawValue])
+        guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
         if let error = await validate(output) { throw APIError(message: error) }
         try store.create(name: name, contents: output)
         refreshProfiles()
     }
 
-    /// An empty profile with this device's listeners, optionally with one subscription's nodes.
-    func createCustomProfile(name: String, address: String?) async throws {
+    /// Where a new custom profile starts.
+    enum CustomStart: Hashable {
+        /// `默认出口 = select, use=*` and `FINAL,默认出口`.
+        case blank
+        /// A copy of a Sluice template's groups and rules as the profile's own, not managed.
+        case sluiceRules(SmartTemplate)
+    }
+
+    /// A custom profile with this device's settings, from a blank start or from a copy of
+    /// Sluice's rules (a smart profile detached at once: its groups and rules become local).
+    func createCustomProfile(name: String, start: CustomStart) async throws {
         let store = try profiles()
         try store.validateAvailableName(name)
-        if let address {
-            let prepared = try await prepareProfileImport(address, name: "订阅", nodesOnly: true)
-            try await importProfile(name: name, text: prepared.text)
-            return
-        }
         let general = ConfigText.lines(of: "General", in: readConfig())
-        let text = "# Custom profile\n[General]\n" + general.joined(separator: "\n") + "\n\n[Rule]\nFINAL,DIRECT\n"
+        var text = "# Custom profile\n[General]\n" + general.joined(separator: "\n") + "\n\n[Proxy Group]\n默认出口 = select, use=*\n\n[Rule]\nFINAL,默认出口\n"
+        if case .sluiceRules(let template) = start {
+            guard let binary = coreBinary else { throw APIError(message: L("找不到 Sluice 内核")) }
+            let (status, smart) = await runDownloadTool(binary.path, ["smart-profile", configPath, template.rawValue])
+            guard status == 0 else { throw APIError(message: smart.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent()
+            let draft = dir.appendingPathComponent(".sluice-start-\(UUID().uuidString).conf")
+            try smart.write(to: draft, atomically: true, encoding: .utf8)
+            defer { try? FileManager.default.removeItem(at: draft) }
+            let (detached, json) = await runDownloadTool(binary.path, ["detach-profile", draft.path])
+            struct Detached: Decodable { let text: String }
+            guard detached == 0, let local = try? JSONDecoder().decode(Detached.self, from: Data(json.utf8)) else {
+                throw APIError(message: json.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            text = local.text.replacingOccurrences(of: "# Smart profile: groups and rules follow the Sluice template; nodes come from the node library.", with: "# Custom profile, started from Sluice's rules")
+        }
         if let error = await validate(text) { throw APIError(message: error) }
         try store.create(name: name, contents: text)
         refreshProfiles()

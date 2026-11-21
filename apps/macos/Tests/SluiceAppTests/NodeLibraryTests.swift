@@ -174,6 +174,23 @@ final class NodeLibraryCoreTests: XCTestCase {
         XCTAssertTrue(core.nodeLibrary.read().contains("自建香港链 = relay"))
     }
 
+    @MainActor func testNewProfilesTakeNodesFromTheLibraryAndNeverHoldSubscriptions() async throws {
+        let (core, dir, cleanup) = try core(["工作": "[General]\napi-listen=127.0.0.1:0\n[Rule]\nFINAL,DIRECT\n"], library: library)
+        defer { cleanup() }
+        let read = { (name: String) in try String(contentsOf: dir.appendingPathComponent("\(name).conf"), encoding: .utf8) }
+        try await core.createCustomProfile(name: "空白", start: .blank)
+        XCTAssertTrue(try read("空白").contains("默认出口 = select, use=*\n") && read("空白").contains("FINAL,默认出口"))
+        try await core.createCustomProfile(name: "起步", start: .sluiceRules(.cn))
+        let start = try read("起步")
+        XCTAssertFalse(start.contains("template=true"), "a copy of the rules, not managed")
+        XCTAssertFalse(start.contains("SUBSCRIPTION-RULES"))
+        XCTAssertTrue(start.contains("GEOSITE,cn,DIRECT") && start.contains("[Proxy Group]"), start)
+        try await core.createSmartProfile(name: "新手", template: .global, addresses: [])
+        let smart = try read("新手")
+        XCTAssertTrue(smart.contains("template=true") && smart.contains("默认出口 = select, use=*"), smart)
+        XCTAssertEqual(ConfigText.lines(of: "Subscription", in: smart).count, 1, "only the template; nodes come from the library")
+    }
+
     @MainActor func testPastedNodesJoinTheLibraryUnderFreeNames() async throws {
         let (core, _, cleanup) = try core(["工作": "[General]\napi-listen=127.0.0.1:0\n[Proxy Group]\n香港 = select, DIRECT\n[Rule]\nFINAL,香港\n"], library: library)
         defer { cleanup() }

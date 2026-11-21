@@ -22,7 +22,7 @@ usage:
   sluice nodes <config.conf>                 list subscription node references as JSON
   sluice catalog <config.conf>               inspect nodes and groups without listeners
   sluice detach-profile <config.conf>        print a managed profile as local groups and rules (JSON)
-  sluice smart-profile <base.conf> <smart-cn|smart-global> <name=address>...  print a smart profile
+  sluice smart-profile <base.conf> <smart-cn|smart-global> [name=address]...  print a smart profile (nodes from the node library)
   sluice import-profile <source> <base.conf> [name] [--nodes-only|--managed] import a profile or node subscription
   sluice import-nodes <file|->              read pasted nodes as node library lines and chains (JSON)
   sluice probe <config.conf> <node> [url]     test one outbound without starting the proxy
@@ -238,7 +238,7 @@ async fn run() -> Result<()> {
             let result = sluice::resource_cache::with_profile(base, ruleset::fetch_validated(source, parent, std::time::Duration::ZERO, None, |body| convert(body).map(|_| ()))).await?;
             print!("{}", convert(&result.text)?);
         }
-        ["smart-profile", base, variant, subscriptions @ ..] if !subscriptions.is_empty() => {
+        ["smart-profile", base, variant, subscriptions @ ..] => {
             let base_text = std::fs::read_to_string(base)?;
             let subscriptions: Vec<(String, String)> = subscriptions.iter().map(|s| s.split_once('=')
                 .map(|(n, u)| (n.trim().to_string(), u.trim().to_string())).ok_or_else(|| anyhow!("expected name=address, got {s:?}")))
