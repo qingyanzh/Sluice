@@ -33,8 +33,9 @@ Sluice 是功能强大的专业网络代理软件。主线是自定义配置，�
 - `CommandPalette.swift`：命令面板（⌘K）。`CommandPaletteModel` 是纯逻辑（按当前状态列出命令、按关键词过滤），有单元测试；新增全局操作时在这里加一条命令。
 - `../SluiceMenuKit/`：共用菜单绘制（`MenuColumnView`、`MenuLatencyTestView`、`MenuBarLabel`、`MenuPalette`）与 Mach 端口协议 `MenuBridgeProtocol.swift`；`../SluiceMenuBar/` 和 `MenuBarBridge.swift` 让菜单能在其他应用全屏时显示，避开 macOS 26 对有 Dock 图标应用的限制。主应用的 `MenuBarStatusItem` 构建菜单，`MenuSerializer` 转成行数据发送给辅助程序，辅助程序绘制并回传选中行；辅助程序缺失（如 `swift run`）或退出时回退到主应用自己的状态栏图标。
 - `SubscriptionLibrary.swift`：订阅库第一版只剩迁移用的读取（`entries(in:)`、`isReference`）。节点库在 `NodeLibrary.swift`（数据与写入）、`NodeLibraryViews.swift`（表单）、`NodeLibraryMigration.swift`（升级迁移），设计见 `docs/development.md`“关键设计 → 节点库与配置”。
+- `Scripts.swift` / `ScriptsView.swift`：“规则 → 脚本”的状态模型、配置开关、cron 运行、通知解码/去重与系统通知；内核宿主在 `src/script/`（QuickJS worker、桥接、存储、HTTP 客户端、DNS 返回、事件/cron），HTTP 钩子在 `src/mitm_script.rs`，分流在 `Router::eval`，DNS 接入在 `Resolver::query`。`ConnInfo.internal`、脚本任务标记与 DNS 引导/节点解析标记共同防止重入；修改时同步测试内存 origin 和控制 API 双工夹具。
 - `RuleSetsView.swift`：“规则”页的“规则集”标签，数据来自内核 `GET /v1/rulesets`（`Router::rule_set_usage`、`RuleSet::status`/`hits`）。
-- `ModuleList.swift`：模块（`[Module]`）。`ModuleEntry`/`ModuleConfig` 读写 `[Module]` 行，`ModulesView` 是“规则”页的“模块”标签（`RulesPageSwitch` 切换），添加前经 `sluice module-preview` 读取；合并规则在内核 `src/module.rs`。
+- `ModuleList.swift`：模块（`[Module]`）。`ModuleEntry`/`ModuleConfig` 读写 `[Module]` 行，`ModulesView` 是“规则”页的“模块”标签（`RulesPageSwitch` 切换），添加前经 `sluice module-preview` 读取；合并规则在内核 `src/module.rs`，`[Script]` 与其他前置段一起合并，相对资源按模块来源定位，远程模块不能引用本地文件。
 - `RequestActions.swift`：请求的共用部分。`RequestFacts` 统一最近请求、活动连接和面板行的数据；`RequestMenu` 把菜单生成为数据（`RequestMenuEntry`），右键菜单和详情栏 `RequestInspector` 都从它渲染；`RequestRules` 负责“从请求新建规则”的文本改动。三处请求列表新增操作时只改这里。
 - `DashboardRequests.swift`：请求行（`DashboardRequest`）、表格单元格和底部详情面板 `DashboardDetailPanel`。主窗口“请求”页（`RequestsView`）和面板窗口共用 `DashboardView.swift` 的 `DashboardRequestsView`（主窗口传入 `mode` 切换最近/活动），改请求界面只改这一处。不在应用包里的程序图标由 `AppNames.standInIcon` 选代表应用（`serviceIcons`）。进程图标和名称由 `AppNames` 按内核上报的可执行文件路径解析，`AppNames.client` 在解码连接时登记路径；Sluice 自己的请求用 `AppNames.internalClient` 表示。
 - `MitmSettings.swift`：面板里的 MITM 设置（`MitmPopover`）。`MitmSettings` 只改写 `[MITM]` 的 `hostname`、`enable`、`http-capture` 三个键，其余行原样保留；`MitmCertificate` 检查 `sluice mitm gen-ca` 生成的证书是否受信任。
@@ -75,6 +76,6 @@ scripts/local-check.sh --help         # 离线综合检查（依赖须已缓存�
 
 - 发布包目前只有 ad-hoc 签名，没有公证；配置 Developer ID 的方法见 `docs/release.md`。
 - 订单靠管理员在后台手动确认付款（`server/src/admin.rs` 的 `mark_paid`），没有接入支付回调。
-- 不支持的功能（脚本、Module、局域网网关等）列在 `docs/user-guide.md` 第 10 节。
+- 尚未支持的能力（WebView 脚本、媒体通知、iOS/Ponte 等）列在 `docs/user-guide.md` 第 10 节。
 - SSR 的 origin、auth_aes128_md5/sha1、auth_chain_a/b 与四种 obfs 的 20 个组合已通过原版独立服务端的 TCP/UDP 互通；复现入口和验证边界见 `docs/test-matrix.md` 的独立协议服务端部分。Shadowsocks 2022 多用户的 UDP 只和 Xray 验证过；shadowsocks-rust 1.25 的服务端在 UDP 上不处理多用户。
 - `docs/test-matrix.md` 的用例结果栏全部待执行。它的源码列只写“文件 · 符号”，不写行号；移动或重命名代码时同步更新对应符号。

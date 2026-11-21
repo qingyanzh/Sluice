@@ -7,9 +7,8 @@
 ## 当前状态
 
 - 版本：`Cargo.toml` 为 1.0.10，下一次发布为 1.0.11。`main` 上的改动都尚未发布，所以下面的结构调整不影响已有用户。
-- **正在进行**：按“节点库与配置”（见“关键设计”第一条）改造节点和配置的结构，分支 `node-library`，按“规划 A”的步骤逐步提交，全部完成再合并回 `main`。
-  - **进度（2026-11-21）**：第 0–8 步已提交，分支已在本地合并回 `main`（未推送）：内核读节点库、导入只取节点，应用全部改用节点库，升级时自动迁移（可恢复），完整导入和订阅库第一版的代码已删除，每周对照改为逐节点和 mihomo 比较，用户指南、README、测试矩阵已按新结构改写；接下来是规划 B（节点协议）。
-- `main` 的状态：最新是 `a161c08`（订阅库第一版、Hysteria v1、无法使用的节点上报），已推送；GitHub 上的 `CI` 工作流被手动停用，这几次推送都没有跑 CI。
+- **当前进度（2026-11-21）**：规划 A 节点库与配置、第 B 组节点协议和规划 C 的五项专业能力已在本地 `main` 完成；本次补齐了六种 JavaScript 脚本、HTTP/规则/DNS/事件/cron、模块脚本和应用“脚本”标签。下一步是规划 D 的真机验证与发布准备。
+- 本任务五个阶段均有独立本地提交，未推送；GitHub `CI` 先前被手动停用，本次没有更改工作流状态。最近已知推送点仍是此前记录的 `a161c08`，本地进度以 git log 和下方开发记录为准。
 - 改造前的实现（智能、完整导入、自定义三种配置，订阅写在各配置里或订阅库第一版）已经替换；“关键设计”的“现有实现”部分保留当时的说明，供对照旧代码和迁移逻辑。
 
 ## 产品定位（2026-11-20 定）
@@ -20,6 +19,14 @@
 - **节点全局共享**：订阅、手动节点和链路属于整个应用，不属于某份配置；配置只决定怎么分流。
 
 ## 关键设计（改动前先看）
+
+### JavaScript 脚本（已实现）
+
+- `src/script/`：两个工作线程、256 项有界等待队列；每次新 Context，异常/超时/内存/取消或残余 pending job 后重建 Runtime。普通 32 MiB、NE 16 MiB，栈 512 KiB；每 worker 最多约 4 MiB 的内存字节码缓存，按路径和 BLAKE3 键控，源码用 Arc 共用，不加载外部字节码。`ScriptExecutor` 是之后替换为进程宿主的边界，目前仍在内核进程内执行。
+- HTTP 处理在 `mitm_script.rs`：URL/Map Local → 请求脚本 → 头/正文重写 → 路由；响应脚本 → 响应头/正文重写。超限响应重接已读帧和剩余流，保留原始编码；脚本返回的非法补丁原子回退。显式 abort 用服务错误关闭 HTTP/HTTP3，并保留 `HttpExchange.scripts`。
+- `$httpClient` 先解析/校验目标与每次重定向，保留原域名参与分流，用任务内 pin 把实际连接固定到校验过的 IP；显式策略先经 `Router::resolve`。`ConnInfo.internal`、script::INTERNAL 与 DNS BOOTSTRAP/PROXY_ENDPOINT 一起阻止重入。测试出站流在 cfg(test) 下替换成 duplex，不能用于生产。
+- 持久化按脚本路径隔离，使用 profile-owner 的资源缓存写入机制；一个执行里的写入在结束时合并原子保存。通知跨 router 热重载保留最近五十条，应用连接与隐藏窗口补取共用 ID 去重；应用退出后不依赖 osascript。cron 绑定 router 的停止令牌，用本地墙钟跳过睡眠错过的触发。
+- 应用 `Scripts.swift` / `ScriptsView.swift`；配置开关写回配置，模块脚本开关只在内核运行期间继承。有限的 `$sluice`/`$surge`/`$httpAPI` 范围以用户指南第 7 节为准。
 
 ### 节点库与配置（改造目标）
 
@@ -144,12 +151,12 @@
 
 **C. 自定义配置的专业能力**：
 1. ✅ **Module**：`src/module.rs` 和应用的“规则 → 模块”页（见开发记录）。
-2. **脚本**：同上。
+2. ✅ **脚本**：`src/script/`、HTTP 钩子、SCRIPT 规则、Host DNS、事件、cron、通知与“规则 → 脚本”页；实现与验证见开发记录，真机边界在规划 D。
 3. ✅ **局域网网关**：`allow-lan`、`lan-auth`、`lan-allowed-ips`、`gateway-mode`（见开发记录）；真实网络上的网关模式还没验证。
 4. ✅ **规则集管理**：“规则 → 规则集”页（见开发记录）。
 5. ✅ **策略编辑器**：批量编辑原来就有；新增拖动排序、引用关系图、从请求打开规则（见开发记录）。
 
-**D. 真实环境与发布**：重新启用 GitHub 上的 `CI` 工作流（目前被手动停用），跑完整测试和 interop（含 Hysteria v1 与官方服务端）；真实订阅验证与截图；按 `release.md` 发布 1.0.11（打包需用户明确要求）。
+**D. 真实环境与发布**：重新启用 GitHub 上的 `CI` 工作流（目前被手动停用），跑完整测试和 interop（含 Hysteria v1 与官方服务端）；真实订阅验证与截图；按 `test-matrix.md` 的 S-01–S-05 验证 NE/Helper 常驻内存、通知、睡眠与远程更新；按 `release.md` 发布 1.0.11（打包需用户明确要求）。
 
 **E. 已知的小问题**（不阻塞，排在相关步骤里顺手做）：
 - ✅ provider 无法使用时跳过清单写 provider 名称；只调整 provider 的参数（如 `health-check`）不再算作跳过（2026-11-21）。
@@ -158,11 +165,17 @@
 
 ## 开发记录
 
+### 2026-11-21 脚本阶段 5：使用说明与规划同步
+
+- **做了什么**：第 7 节加入六种脚本的配置、输入/输出、正文处理、接口、限制和 API；第 10 节不再把 Script/Module 标为未实现，保持“导入只取节点”的产品边界。同步 README、AGENTS 代码地图和测试矩阵，移除已经过时的设计/待定问题，规划 C 第 2 项标完成。
+- **验证**：沿用阶段 4 的 93 项脚本相关内核测试、配置/规则/模块 30 项、Swift 16 项、clippy、release/staticlib 与当前库的 NE 重链接；校对文档与接口、符号、链接，`git diff --check` 通过。所有手工项目的结果栏保持空白。
+- **留下的问题**：S-01–S-05 真实验证尚未执行，未做打包/公证/发布；可选的非特权子进程、WebView/generic、Loon/QX、brotli 和媒体通知不在本次实现范围。未触碰用户 Library 数据、运行中的 Sluice 或系统网络。
+
 ### 2026-11-21 脚本阶段 4：集成、边界和构建验证
 
 - **做了什么**：补充原创兼容夹具和内存 origin/控制 API 测试。修正 abort 关闭 HTTP/HTTP3 请求并保留记录、模拟响应也走响应脚本与静态重写、显式策略组解析、域名分流与已校验 IP 固定、防止 DNS 重入、跨 HTTP 回调的 Cookie、取消任务、未处理 Promise 异常和资源上限。CLI route 绑定宿主，能调用完整的脚本桥接。
 - **验证**：`cargo test --lib -- script --skip reload:: --skip api::tests::subscriptions_endpoint` 93 项通过（含 200 并发、满队列、QuickJS 中断/内存/Realm、双工 HTTP 顺序/gzip/abort、HTTP 客户端、API 鉴权/手动运行、模块和导入）；另跑 config 23、rule 4、module 3 项通过。`cargo clippy --all-targets -- -D warnings` 通过；Swift build 与 ScriptTests/CommandPaletteTests/ModuleConfigTests/HTTPExchangeTests 共 16 项通过，英文 strings lint 通过。原始 `-- script` 会匹配 subscription，三个已知回环测试失败后中止，以上筛选避开它们。
-- **体积与内存**：ARM64 release 内核约 35.7 MiB、staticlib 88.9 MiB；已编译并链接进 SluiceTunnel（仅构建，不打包、不运行）。20 个脚本、每 worker 16 MiB 限额的独立测试进程 RSS 从 10224 到 32240 KiB；这不是实际 NE 沙盒的常驻内存或系统上限验证。C 构建用 `MACOSX_DEPLOYMENT_TARGET=14.0 CFLAGS=-mmacosx-version-min=14.0`。
+- **体积与内存**：ARM64 release 内核约 35.7 MiB、staticlib 89.1 MiB；已编译并链接进 SluiceTunnel（Debug 可执行文件约 39.5 MiB）（仅构建，不打包、不运行）。20 个脚本、每 worker 16 MiB 限额的独立测试进程 RSS 从 10224 到 29504 KiB；这不是实际 NE 沙盒的常驻内存或系统上限验证。C 构建用 `MACOSX_DEPLOYMENT_TARGET=14.0 CFLAGS=-mmacosx-version-min=14.0`。
 - **留下的问题**：依赖原有 h3 生命周期警告与 russh future-incompat 提示仍在；真实 NE/Helper、系统通知、睡眠后 cron、远程更新和界面视觉留在手工测试清单，不操作本机运行中的 Sluice 或网络。
 
 ### 2026-11-21 脚本应用页与通知
@@ -203,7 +216,7 @@
 
 - **做了什么**：内核 `src/module.rs`：配置的 `[Module]` 行（`名称 = 路径或地址, enabled, argument, update-interval`）解析进 `Config::modules`；`module::apply` 在 `reload::build_inner` 和 `catalog` 最开始，把启用的模块按设计文档的规则合并进配置原文（`Config::source`）再解析：可前置的各节插到最前（列在前面的模块优先，模块的 `FINAL` 不要），`[General]` 只许可移植的键、`[MITM]` 只许 `hostname`，支持 `%APPEND%`/`%INSERT%`、`{{{参数}}}`、`#!system`、`#!requirement`；规则引用的策略必须是配置或节点库已有的。载入时不合规或读不到的模块只跳过它自己，结果在 `Config::module_status`（`GET /v1/modules`、`catalog` 的 `modules`）；严格检查拒绝内容不合规和本地文件不存在，远程下载失败不拒绝。`sluice module-preview` 给应用的添加表单用。设计文档的待定问题按建议定：模块存在配置里、运行时只跳过出错的模块、列在前面的优先。应用：`ModuleList.swift`（`ModuleEntry` 读写 `[Module]` 行、`ModuleConfig.setting` 整节改写并保留注释、`ModulesView` 卡片列表、`AddModuleSheet` 先读取后添加、`ModuleArgumentsSheet`），“规则”页加“规则 / 模块”切换（`RulesPageSwitch`）。
 - **验证**：`module::tests`（参数、列出顺序、`FINAL` 不要、`%APPEND%`/`%INSERT%`、Host；引用不存在的策略、改监听口、带节点、`#!system=ios`、文件不存在、停用的模块各自的结果，严格检查拒绝；行的读写、`#!requirement`、预览）；应用 `ModuleConfigTests`（行的往返、整节改写保留注释和其他节、删除最后一个模块去掉整节、状态解码）；`swift build`、clippy 通过。
-- **留下的问题**：界面没有截图确认；含 `[Script]` 的模块要等脚本实现后才能应用；没有用真实的公开模块测试。
+- **留下的问题**：界面没有截图确认；含 `[Script]` 的限制已在脚本阶段解除；没有用真实的公开模块测试。
 ### 2026-11-21 规划 B：mieru
 
 - **做了什么**：`src/mieru.rs`，按 mieru 的协议文档和 `pkg/protocol` 写的 TCP 客户端：密钥 `PBKDF2-HMAC-SHA256(SHA256(密码‖0‖用户名), SHA256(按 2 分钟取整的 Unix 秒), 64 次, 32 字节)`；每个方向 XChaCha20-Poly1305，24 字节初始 nonce 明文先发，之后每次加解密前加一，客户端的初始 nonce 末 4 字节是用户提示；段是 32 字节元数据单独加密（48 字节），数据段带前后填充；TCP 上没有确认和窗口。每个连接一条新的 TCP 连接、一个会话，打开会话的段里带 `05 01 00 地址` 请求，读到 `05 00 00 地址` 回复后才把数据交给应用；UDP 用 `UDP ASSOCIATE` 后按 `00 长度 SOCKS-UDP 包 ff` 在会话里传。节点行 `mieru, 服务器, 端口, username, password, port-range`，YAML `type: mieru`（只有 `port-range` 时也行）；在链路里作为最后一跳可用。
