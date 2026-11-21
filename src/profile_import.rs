@@ -245,7 +245,10 @@ pub(crate) fn absolute_reference(source: &str, reference: &str) -> Result<String
 }
 
 fn resource_reference(source: &str, reference: &str, remote: bool) -> Result<String> {
-    if reference.starts_with("builtin:") || reference.starts_with("~/") { return Ok(reference.into()); }
+    if reference.starts_with("builtin:") { return Ok(reference.into()); }
+    let remote_source = source.starts_with("https://") || source.starts_with("http://");
+    if remote_source && (std::path::Path::new(reference).is_absolute() || reference.starts_with("~/") || reference.starts_with("file:")) { bail!("remote resource may not reference a local file"); }
+    if reference.starts_with("~/") { return Ok(reference.into()); }
     let reference = absolute_reference(source, reference)?;
     if let Ok(url) = url::Url::parse(&reference) {
         if url.scheme() == "file" { return Ok(url.to_file_path().map_err(|_| anyhow!("invalid local resource URL"))?.to_string_lossy().into_owned()); }
@@ -256,10 +259,11 @@ fn resource_reference(source: &str, reference: &str, remote: bool) -> Result<Str
 
 /// References remain relative to the source profile, rather than silently
 /// changing meaning when the app saves it into its own profiles directory.
-fn rebase_resources(body: &str, source: &str) -> Result<String> {
+pub(crate) fn rebase_resources(body: &str, source: &str) -> Result<String> {
     let options = regex::Regex::new(r#"(?P<prefix>(?:^|,)\s*(?:private-key|known-hosts|client-cert|client-key|ca-cert)\s*=\s*)(?:"(?P<quoted>[^"]*)"|(?P<plain>[^,]*))"#)?;
     let identity_options = regex::Regex::new(r#"(?P<prefix>(?:^|,)\s*(?:client-cert|client-key|ca-cert)\s*=\s*)(?:"(?P<quoted>[^"]*)"|(?P<plain>[^,]*))"#)?;
     let map_data = regex::Regex::new(r#"(?P<prefix>(?:^|,)\s*data\s*=\s*)(?:"(?P<quoted>[^"]*)"|(?P<plain>[^,]*))"#)?;
+    let script_path = regex::Regex::new(r#"(?P<prefix>\bscript-path\s*=\s*)(?:"(?P<quoted>[^"]*)"|(?P<plain>[^,]*))"#)?;
     let policy_path = regex::Regex::new(r#"(?P<prefix>\bpolicy-path\s*=\s*)(?:"(?P<quoted>[^"]*)"|(?P<plain>[^,]*))"#)?;
     let mut current = "";
     let mut output = Vec::new();
@@ -281,9 +285,10 @@ fn rebase_resources(body: &str, source: &str) -> Result<String> {
                 fields[1] = resource_reference(source, &fields[1], true)?;
                 rewritten = fields.join(",");
             }
-        } else if matches!(current, "[Proxy]" | "[Subscription]" | "[Proxy Group]") || (current == "[Map Local]" && line.replace(' ', "").contains("data-type=file")) {
+        } else if matches!(current, "[Script]" | "[Proxy]" | "[Subscription]" | "[Proxy Group]") || (current == "[Map Local]" && line.replace(' ', "").contains("data-type=file")) {
             let ssh = line.split_once('=').is_some_and(|(_, value)| value.split(',').next().is_some_and(|kind| kind.trim().eq_ignore_ascii_case("ssh")));
             let regex = match current {
+                "[Script]" => &script_path,
                 "[Proxy]" => if ssh { &options } else { &identity_options },
                 "[Subscription]" | "[Proxy Group]" => &policy_path,
                 _ => &map_data,

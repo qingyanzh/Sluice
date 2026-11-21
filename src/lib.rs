@@ -76,3 +76,5 @@ mod srs;
 #[cfg(test)]
 mod singbox_profile;
 mod mrs;
+
+pub mod script;

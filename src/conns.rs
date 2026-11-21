@@ -105,6 +105,7 @@ static RECENT: Mutex<VecDeque<ConnRecord>> = Mutex::new(VecDeque::new());
 /// for `/v1/connections/<id>/http`. Headers only: bodies are streamed and never kept.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HttpExchange {
+    pub scripts: Vec<crate::script::ScriptRun>,
     pub method: String,
     pub url: String,
     /// As sent upstream, after header rewrites, in order.

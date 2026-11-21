@@ -8,6 +8,7 @@ use crate::transport::{Layer, WsOpts, XhttpMode, XhttpOpts};
 
 #[derive(Debug, Default)]
 pub struct General {
+    pub scripting: Option<bool>,
     /// `allow-lan = true`: the HTTP and SOCKS5 listeners take connections from this
     /// network too (their host becomes 0.0.0.0), from `lan-allowed-ips` only, and with
     /// `lan-auth = user:password` only after authenticating.
@@ -519,6 +520,9 @@ impl GroupDef {
 
 #[derive(Debug, Default)]
 pub struct Config {
+    pub scripts: Vec<crate::script::ScriptConfig>,
+    pub script_store_uid: u32,
+    pub script_store: Option<std::path::PathBuf>,
     pub general: General,
     pub proxies: Vec<(String, ProxyDef)>,
     pub groups: Vec<GroupDef>,
@@ -1050,7 +1054,7 @@ impl Config {
             if line.starts_with('[') && line.ends_with(']') {
                 section = line[1..line.len() - 1].trim().to_string();
                 if !matches!(section.as_str(), "General" | "Proxy" | "Proxy Group" | "Subscription" |
-                    "Host" | "Network DNS" | "DNS Rule" | "DNS Fallback" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local" | "Egress Guard" | "Node Scope" | "Module") {
+                    "Host" | "Network DNS" | "DNS Rule" | "DNS Fallback" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local" | "Egress Guard" | "Node Scope" | "Module" | "Script") {
                     bail!("line {}: unsupported section [{}]", i + 1, section);
                 }
                 continue;
@@ -1062,6 +1066,7 @@ impl Config {
                     let (k, v) = split_kv(line).with_context(ctx)?;
                     let g = &mut cfg.general;
                     match k {
+                        "scripting" => g.scripting = Some(match v { "true" => true, "false" => false, _ => bail!("scripting must be true or false") }),
                         "http-listen" => g.http_listen = Some(listen_addr(v)),
                         "socks5-listen" => g.socks5_listen = Some(listen_addr(v)),
                         "api-listen" => g.api_listen = Some(listen_addr(v)),
@@ -1195,6 +1200,11 @@ impl Config {
                     cfg.mitm.set(k, v);
                 }
                 "Egress Guard" => cfg.guard.set(line).with_context(ctx)?,
+                "Script" => {
+                    let script = crate::script::ScriptConfig::parse(line).with_context(ctx)?;
+                    if cfg.scripts.iter().any(|s| s.name == script.name) { bail!("duplicate script name {:?}", script.name); }
+                    cfg.scripts.push(script);
+                }
                 "Module" => {
                     let module = crate::module::ModuleDef::parse(line).with_context(ctx)?;
                     if cfg.modules.iter().any(|m| m.name == module.name) { bail!("{}: module {:?} is listed twice", ctx(), module.name); }
@@ -1597,6 +1607,7 @@ example.com = 1.2.3.4, ::1
 *.lan = server:192.168.1.1
 "#).unwrap();
         let expected = General {
+            scripting: None,
             allow_lan: false, lan_allowed_ips: Vec::new(), lan_auth: None, gateway_mode: false,
             ipv6: None, dns_ipv6: None, dns_bootstrap: Vec::new(), dns_bootstrap_system_fallback: false,
             sniff_tls: Vec::new(), sniff_http: Vec::new(), sniff_quic: Vec::new(),
@@ -1637,7 +1648,6 @@ example.com = 1.2.3.4, ::1
     fn unsupported_ini_settings_are_rejected_instead_of_silently_ignored() {
         for (text, reason) in [
             ("[General]\nunknown-dns-option = *.example.com\n", "line 2: unsupported [General] option"),
-            ("[Script]\nscript = type=cron\n", "line 1: unsupported section [Script]"),
             ("[Proxy]\nP = trojan, host, 443, password=x, unsupported=secret\n", "unsupported proxy parameter(s): unsupported"),
             ("[Proxy Group]\nG = select, DIRECT, icon-url=https://example.com/icon\n", "unsupported group parameter(s): icon-url"),
             ("outside = section\n", "line 1: entry outside a section"),

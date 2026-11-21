@@ -35,11 +35,11 @@ use crate::config::Config;
 /// device's listeners, enhanced mode or control API.
 pub const PORTABLE_GENERAL: &[&str] = &[
     "geoip-db", "geosite-db", "asn-db", "loglevel", "ipv6", "rule-set-update-interval",
-    "dns-server", "dns-bootstrap-server", "dns-bootstrap-system-fallback", "dns-ipv6", "encrypted-dns-server",
+    "scripting", "dns-server", "dns-bootstrap-server", "dns-bootstrap-system-fallback", "dns-ipv6", "encrypted-dns-server",
     "encrypted-dns-follow-outbound-mode", "always-real-ip", "skip-proxy", "sniff-tls", "sniff-http", "sniff-quic",
 ];
 /// Sections whose lines a module puts in front of the profile's.
-const PREPENDED: &[&str] = &["Rule", "URL Rewrite", "Header Rewrite", "Body Rewrite", "Map Local", "Host"];
+const PREPENDED: &[&str] = &["Script", "Rule", "URL Rewrite", "Header Rewrite", "Body Rewrite", "Map Local", "Host"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleDef {
@@ -105,7 +105,7 @@ pub struct ModuleStatus {
     pub skipped: Option<String>,
 }
 
-fn split_params(text: &str) -> Vec<String> {
+pub(crate) fn split_params(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut quoted = false;
@@ -269,7 +269,6 @@ fn merge(profile: &str, module: &Parsed) -> Result<(String, usize)> {
                 set_value(section_mut(&mut sections, "MITM"), key, value.trim());
                 added += 1;
             },
-            "Script" => bail!("modules with [Script] need scripting, which this version does not run"),
             other => bail!("a module may not contain [{other}]"),
         }
     }
@@ -388,7 +387,11 @@ pub async fn apply(cfg: Config, base: &Path, strict: bool) -> Result<Config> {
             status.skipped = Some(format!("requirement not met: {requirement}"));
             continue;
         }
-        let parsed = parse_module(&substitute(&body, &parsed.declared, &module.arguments));
+        let substituted = substitute(&body, &parsed.declared, &module.arguments);
+        let source = if module.location.starts_with("http://") || module.location.starts_with("https://") { module.location.clone() } else { std::env::current_dir()?.join(base).join(&module.location).to_string_lossy().into_owned() };
+        let rebased = crate::profile_import::rebase_resources(&substituted, &source);
+        let rebased = match rebased { Ok(body) => body, Err(e) => { if strict { return Err(e); } status.error=Some(e.to_string()); continue; } };
+        let parsed = parse_module(&rebased);
         let result = merge(&text, &parsed).and_then(|(merged, added)| {
             let candidate = Config::parse(&merged)?;
             check_policies(&candidate, rules, &known)?;

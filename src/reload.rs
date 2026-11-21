@@ -134,6 +134,7 @@ async fn build_inner(cfg: Config, path: &str, strict: bool, install_dns: bool) -
             _ => {},
         }
     }
+    crate::script::load(&mut cfg, config_dir(path), strict).await?;
     let router = Router::new(&cfg)?;
     if install_dns { crate::dns::install(router.dns()); }
     for set in router.rule_sets() {

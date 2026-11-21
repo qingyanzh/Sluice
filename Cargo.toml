@@ -79,6 +79,9 @@ smoltcp = { version = "0.14", default-features = false, features = ["proto-ipv4-
 futures-util = { version = "0.3", features = ["sink"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 plist = "1.10"
+rquickjs = { version = "0.14.0", features = ["loader", "array-buffer"] }
+croner = "4.0.3"
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 
 [patch.crates-io]
 # h3 0.0.8 exposes only connect-udp/webtransport; RFC 9484 needs connect-ip.

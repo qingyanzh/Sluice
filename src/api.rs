@@ -517,6 +517,7 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
             let (updated, failed) = reloader.update_rule_sets().await;
             ("200 OK", serde_json::json!({ "updated": updated, "failed": failed.iter().map(|e| crate::diag::redact(e)).collect::<Vec<_>>() }).to_string())
         }
+        ("GET", "/v1/scripts") => ("200 OK", router.scripts.status().to_string()),
         ("GET", "/v1/modules") => {
             ("200 OK", serde_json::to_string(&*reloader.modules.read().unwrap())?)
         }
@@ -783,12 +784,13 @@ fn http_exchange_json(e: &crate::conns::HttpExchange) -> String {
     let pairs = |headers: &[(String, String)]| headers.iter()
         .map(|(name, value)| format!("[{},{}]", json_str(name), json_str(value))).collect::<Vec<_>>().join(",");
     format!(
-        "{{\"method\":{},\"url\":{},\"request_headers\":[{}],\"status\":{},\"response_headers\":[{}],\"duration_ms\":{},\"error\":{},\"request_body\":{},\"response_body\":{}}}",
+        "{{\"method\":{},\"url\":{},\"request_headers\":[{}],\"status\":{},\"response_headers\":[{}],\"duration_ms\":{},\"error\":{},\"request_body\":{},\"response_body\":{},\"scripts\":{}}}",
         json_str(&e.method), json_str(&e.url), pairs(&e.request_headers),
         e.status.map_or("null".to_string(), |s| s.to_string()), pairs(&e.response_headers),
         e.duration_ms.map_or("null".to_string(), |d| d.to_string()), json_opt(e.error.as_deref()),
         body_preview_json(&e.request_body.snapshot(), &e.request_headers),
         body_preview_json(&e.response_body.snapshot(), &e.response_headers),
+        serde_json::to_string(&e.scripts).unwrap(),
     )
 }
 

@@ -106,7 +106,7 @@ pub fn write_dated(path: &Path, bytes: &[u8], modified: Option<std::time::System
     atomic_write(path, bytes, uid, modified)
 }
 
-fn atomic_write(path: &Path, bytes: &[u8], uid: u32, modified: Option<std::time::SystemTime>) -> io::Result<()> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8], uid: u32, modified: Option<std::time::SystemTime>) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing cache directory"))?;
     let privileged = unsafe { libc::geteuid() } == 0 && uid != 0;
     // Create privileged cache directories relative to an already-open, user-owned
@@ -256,3 +256,5 @@ mod tests {
         assert!(!root.join("unsafe").exists());
     }
 }
+
+pub(crate) fn owner_uid() -> u32 { OWNER.try_with(|owner| owner.uid).unwrap_or_else(|_| unsafe { libc::geteuid() }) }
