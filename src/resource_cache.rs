@@ -25,14 +25,24 @@ fn home(uid: u32) -> io::Result<PathBuf> {
     }
 }
 
-pub async fn with_profile<T>(path: &str, future: impl std::future::Future<Output = Result<T>>) -> Result<T> {
-    let uid = std::fs::metadata(path).with_context(|| format!("read profile owner {path}"))?.uid();
+fn profile_owner(path: &Path) -> io::Result<Owner> {
+    let uid = std::fs::metadata(path)?.uid();
     let directory = if let Some(directory) = std::env::var_os("SLUICE_CACHE_DIR") {
         let directory = PathBuf::from(directory);
-        anyhow::ensure!(directory.is_absolute(), "SLUICE_CACHE_DIR must be absolute");
+        if !directory.is_absolute() { return Err(io::Error::new(io::ErrorKind::InvalidInput, "SLUICE_CACHE_DIR must be absolute")); }
         directory
     } else { home(uid)?.join("Library/Caches/Sluice") };
-    OWNER.scope(Owner { uid, directory }, future).await
+    Ok(Owner { uid, directory })
+}
+
+/// Synchronous consumers such as diagnostic export use the same profile-owner cache.
+pub(crate) fn directory_for_profile(path: &Path) -> io::Result<PathBuf> {
+    Ok(profile_owner(path)?.directory)
+}
+
+pub async fn with_profile<T>(path: &str, future: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    let owner = profile_owner(Path::new(path)).with_context(|| format!("read profile owner {path}"))?;
+    OWNER.scope(owner, future).await
 }
 
 pub fn directory() -> PathBuf {
@@ -191,6 +201,7 @@ mod tests {
         std::fs::write(&profile, "[Rule]\nFINAL,DIRECT\n").unwrap();
         let uid = std::fs::metadata(&profile).unwrap().uid();
         let expected = std::env::var_os("SLUICE_CACHE_DIR").map(PathBuf::from).unwrap_or_else(|| home(uid).unwrap().join("Library/Caches/Sluice"));
+        assert_eq!(directory_for_profile(&profile).unwrap(), expected);
         with_profile(profile.to_str().unwrap(), async {
             assert_eq!(directory(), expected);
             assert_eq!(OWNER.with(|owner| owner.uid), uid);

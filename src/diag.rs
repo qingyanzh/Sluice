@@ -57,7 +57,7 @@ pub struct RotatingLog {
 impl RotatingLog {
     pub fn open(dir: &Path, max_bytes: u64, keep: usize) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
-        let mut log = RotatingLog { dir: dir.to_path_buf(), max_bytes, keep, file: None, size: 0, checked: std::time::Instant::now() };
+        let mut log = RotatingLog { dir: dir.to_path_buf(), max_bytes: max_bytes.max(1), keep, file: None, size: 0, checked: std::time::Instant::now() };
         log.reopen()?;
         Ok(log)
     }
@@ -105,12 +105,15 @@ impl RotatingLog {
 
     fn write_file(&mut self, buf: &[u8]) -> io::Result<()> {
         self.reopen_if_deleted()?;
-        if self.size > 0 && self.size + buf.len() as u64 > self.max_bytes {
-            self.rotate()?;
-        }
-        if let Some(f) = self.file.as_mut() {
-            f.write_all(buf)?;
-            self.size += buf.len() as u64;
+        let mut offset = 0;
+        while offset < buf.len() {
+            if self.size >= self.max_bytes { self.rotate()?; }
+            let count = (buf.len() - offset).min((self.max_bytes - self.size).min(usize::MAX as u64) as usize);
+            if let Some(f) = self.file.as_mut() {
+                f.write_all(&buf[offset..offset + count])?;
+                self.size += count as u64;
+            }
+            offset += count;
         }
         Ok(())
     }
@@ -275,7 +278,7 @@ fn kv_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)([A-Za-z0-9_-]*(?:pass|secret|token|uuid|key|psk|auth|user|p12|sign|cookie|credential|short-?id|\bsid\b|pbk)[A-Za-z0-9_-]*)(["']?[ \t]*[:=][ \t]*)("[^"\n]*"|'[^'\n]*'|(?:Bearer |Basic )?[^\s,"'&}\]\[|;]+)"#,
+            r#"(?i)([A-Za-z0-9_-]*(?:pass|secret|token|uuid|key|psk|auth|user|p12|sign|cookie|credential|short-?id|\bsid\b|pbk)[A-Za-z0-9_-]*)(["']?[ \t]*[:=][ \t]*)("(?:\\[^\n]|[^"\\\n])*"|'(?:''|\\[^\n]|[^'\\\n])*'|(?:Bearer |Basic )?[^\s,"'&}\]\[|;]+)"#,
         )
         .unwrap()
     })
@@ -343,7 +346,7 @@ fn proxy_servers(text: &str) -> Vec<String> {
     static RE: OnceLock<Regex> = OnceLock::new();
     // INI lines and YAML/JSON server fields, even in incomplete configs.
     let re = RE.get_or_init(|| Regex::new(
-        r#"(?im)^\s*[^\n=]+?=\s*(?:ss|trojan|vmess|vless|hysteria2|hy2|anytls)\s*,\s*([^,\s]+)|["']?\bserver["']?\s*:\s*["']?([^\s,"'}]+)"#
+        r#"(?im)^\s*[^\n=]+?=\s*(?:ss|ssr|shadowsocksr|trojan|vmess|vless|hysteria|hysteria2|hy2|anytls|tuic|tuic-v5|juicity|mieru|wireguard|snell|ssh|masque|trust-tunnel|trusttunnel|socks5|socks5-tls|http|https|http2)\s*,\s*([^,\s]+)|["']?\bserver["']?\s*:\s*["']?([^\s,"'}]+)"#
     ).unwrap());
     re.captures_iter(text).filter_map(|c| c.get(1).or_else(|| c.get(2))).map(|m| m.as_str().to_string()).collect()
 }
@@ -377,17 +380,26 @@ fn redact_servers(text: &str, servers: &[String]) -> String {
 fn bundle_servers(config: Option<&str>) -> Vec<String> {
     let Some(path) = config else { return Vec::new() };
     let Ok(bytes) = read_nofollow(Path::new(path)) else { return Vec::new() };
-    let text = String::from_utf8_lossy(&bytes);
-    let mut servers = proxy_servers(&text);
-    if let Ok(cfg) = crate::config::Config::parse(&text) {
-        let base = Path::new(path).parent().unwrap_or(Path::new("."));
-        for group in &cfg.groups {
-            let Some(source) = &group.policy_path else { continue };
+    let base = Path::new(path).parent().unwrap_or(Path::new("."));
+    let cache = crate::resource_cache::directory_for_profile(Path::new(path)).ok();
+    let mut servers = Vec::new();
+    let mut sources = vec![bytes];
+    if let Ok(library) = read_nofollow(&base.join(crate::subscription::NODE_LIBRARY_FILE)) { sources.push(library); }
+    for bytes in sources {
+        let text = String::from_utf8_lossy(&bytes);
+        servers.extend(proxy_servers(&text));
+        let Ok(cfg) = crate::config::Config::parse(&text) else { continue };
+        let locations = cfg.groups.iter().filter_map(|g| g.policy_path.as_deref().map(|s| (s, g.user_agent.as_deref())))
+            .chain(cfg.providers.iter().map(|p| (p.path.as_str(), p.user_agent.as_deref())));
+        for (source, user_agent) in locations {
             let source_path = if source.starts_with("https://") || source.starts_with("http://") {
                 if let Ok(url) = url::Url::parse(source) {
                     if let Some(host) = url.host_str() { servers.push(host.to_string()); }
                 }
-                crate::ruleset::cache_path(source, group.user_agent.as_deref())
+                let Some(cache) = &cache else { continue };
+                let name = crate::ruleset::cache_path(source, user_agent);
+                let Some(name) = name.file_name() else { continue };
+                cache.join(name)
             } else if source.starts_with("file://") {
                 let Some(path) = url::Url::parse(source).ok().and_then(|u| u.to_file_path().ok()) else { continue };
                 path
@@ -396,7 +408,9 @@ fn bundle_servers(config: Option<&str>) -> Vec<String> {
             };
             if let Ok(bytes) = read_nofollow(&source_path) {
                 for (_, def) in crate::subscription::parse(&String::from_utf8_lossy(&bytes)).0 {
-                    servers.extend(proxy_servers(&def.to_line("node")));
+                    if matches!(def.underlying(), crate::config::ProxyDef::Direct(_)) { continue; }
+                    let target = def.endpoint();
+                    servers.push(match target.host { crate::util::Host::Domain(d) => d, crate::util::Host::Ip(ip) => ip.to_string() });
                 }
             }
         }
@@ -640,6 +654,31 @@ mod tests {
     }
 
     #[test]
+    fn all_proxy_protocol_hosts_and_escaped_secrets_are_redacted() {
+        for kind in ["ssr", "shadowsocksr", "hysteria", "tuic", "tuic-v5", "juicity", "mieru", "wireguard", "snell", "ssh", "masque", "trust-tunnel", "trusttunnel", "socks5", "socks5-tls", "http", "https", "http2"] {
+            let out = redact(&format!("A = {kind}, edge.private.example, 443, password=secret"));
+            assert_clean(&out, &["edge.private.example", "secret"]);
+        }
+        for value in [r#"password="first\"escaped-last""#, r#"{"password":"first\\middle\"escaped-last"}"#, "password: 'first''escaped-last'"] {
+            assert_clean(&redact(value), &["first", "middle", "escaped-last"]);
+        }
+    }
+
+    #[test]
+    fn global_node_library_and_independent_subscriptions_contribute_private_hosts() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-diag-library-{}", rand::random::<u64>())));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("profile.conf");
+        fs::write(&path, "[Subscription]\nProfile = policy-path=profile-nodes.txt\n[Rule]\nFINAL,DIRECT\n").unwrap();
+        fs::write(dir.join(crate::subscription::NODE_LIBRARY_FILE), "[Subscription]\nLibrary = policy-path=library-nodes.txt\n[Proxy]\nManual = snell, manual.private.example, 443, psk=secret, version=4\n").unwrap();
+        fs::write(dir.join("profile-nodes.txt"), "trojan://secret@profile.private.example:443#Node").unwrap();
+        fs::write(dir.join("library-nodes.txt"), "trojan://secret@library.private.example:443#Node").unwrap();
+        let servers = bundle_servers(path.to_str());
+        let text = redact_servers("manual.private.example profile.private.example library.private.example", &servers);
+        assert_clean(&text, &["manual.private.example", "profile.private.example", "library.private.example"]);
+    }
+
+    #[test]
     fn subscription_node_hosts_are_removed_from_config_and_bundle_logs() {
         let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-diag-servers-{}", std::process::id())));
         fs::create_dir_all(dir.join("bundle/logs")).unwrap();
@@ -826,6 +865,16 @@ mod tests {
         }
         assert!(fs::read_to_string(dir.join("sluice.log")).unwrap().contains("line 049"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn one_oversized_log_write_still_respects_every_file_limit() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-large-log-{}", rand::random::<u64>())));
+        let mut log = RotatingLog::open(&dir, 100, 2).unwrap();
+        log.write_file(&vec![b'x'; 999]).unwrap();
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+        for entry in fs::read_dir(&dir).unwrap() { assert!(entry.unwrap().metadata().unwrap().len() <= 100); }
+        assert_eq!(fs::read(dir.join(LOG_NAME)).unwrap().len(), 99);
     }
 
     #[test]
