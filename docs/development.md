@@ -145,7 +145,7 @@
 **C. 自定义配置的专业能力**：
 1. ✅ **Module**：`src/module.rs` 和应用的“规则 → 模块”页（见开发记录）。
 2. **脚本**：同上。
-3. **局域网网关**（`allow-lan` 与网关模式）。
+3. ✅ **局域网网关**：`allow-lan`、`lan-auth`、`lan-allowed-ips`、`gateway-mode`（见开发记录）；真实网络上的网关模式还没验证。
 4. ✅ **规则集管理**：“规则 → 规则集”页（见开发记录）。
 5. **策略编辑器**：组和规则的批量编辑、拖动排序、引用关系图、按请求反查规则。
 
@@ -159,6 +159,11 @@
 ## 开发记录
 
 新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
+### 2026-11-21 规划 C：局域网连接与网关模式
+
+- **做了什么**：`[General]` 新键 `allow-lan`（解析时把 HTTP、SOCKS5 监听的主机改成 0.0.0.0）、`lan-auth = user:password`、`lan-allowed-ips`、`gateway-mode`。`inbound::LanPolicy`（在 `Router` 里，随重载更新）：非本机来源只接受允许的地址（默认私有地址）；设了认证时，HTTP 要 `Proxy-Authorization: Basic`（否则 407），SOCKS5 要 RFC 1929 用户名密码。系统扩展的监听经 `http_conn`/`socks5_conn` 走同样的检查。网关模式在 `start_tun`（Helper 后端）里：`sysnet::ForwardingGuard` 打开 IPv4/IPv6 转发并在退出时恢复，`tun::serve_lan_dns` 在 0.0.0.0:53 用假 IP DNS 回答允许的设备；系统扩展后端只记一条警告。没开增强模式时网关模式不生效也不报错（应用关闭增强模式时会写 `enhanced-mode = false`）。应用：`LanAccess.swift`（`LanSettings` 读写这几个键，“设置 › 代理服务”里的“局域网连接”卡片和设置表单），`ConfigSummary` 把 `allow-lan`、`gateway-mode` 算进需要重启的变化。
+- **验证**：`inbound::tests::lan_clients_are_limited_to_private_addresses_and_may_have_to_authenticate`（监听改写、默认与自定义地址范围、HTTP 认证、SOCKS5 用户名密码对错、只提供无认证的客户端被拒）；应用 `LanSettingsTests`；clippy、`swift build` 通过。
+- **留下的问题**：网关模式会改动本机网络，按约定没有在这台机器上实测（IP 转发、53 端口、其他设备的流量进入隧道都没验证）；ipstack 对非本机来源的包是否全部接受也要实测确认。
 ### 2026-11-21 规划 C：规则集管理
 
 - **做了什么**：内核的 `RuleSet` 记下每次载入的结果（`SetStatus`：更新时间、条目数、来自文件/网络/缓存、失败原因）和命中次数（`Router::eval` 里规则集或 GEOSITE 命中时加一）。同一来源在每条规则里各有一份，`Router::rule_set_usage` 按来源归并，并列出用到它的规则（序号、规则、策略）。新端点 `GET /v1/rulesets`、`POST /v1/rulesets/update`（`Reloader::update_rule_sets`，逐个强制下载，失败的保留原内容）。应用 `RuleSetsView.swift` 是“规则”页的第三个标签：运行时显示上面这些，停止时从配置文本读出规则集（`RuleSetSources`，含嵌套在逻辑规则里的），另列其他配置用到的规则集。

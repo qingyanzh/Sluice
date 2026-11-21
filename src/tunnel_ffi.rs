@@ -52,6 +52,9 @@ pub unsafe extern "C" fn sluice_tunnel_start(
                         crate::util::set_egress(crate::util::Egress { if_index: None, dns: upstream });
                         let cfg = crate::reload::read_config(&path)?;
                         let (cfg, router, refresh) = crate::reload::build_for_startup(cfg, &path).await?;
+                        if cfg.general.gateway_mode {
+                            log::warn!("gateway-mode needs the helper backend (enhanced-backend = helper); the system extension cannot turn on IP forwarding, so other devices are not served");
+                        }
                         let mtu = cfg.general.tun_mtu.unwrap_or(1500);
                         let range = cfg.general.fake_ip_range.as_deref().unwrap_or("198.18.0.0/15");
                         let (net, prefix) = range.split_once('/').context("invalid fake-ip-range")?;

@@ -274,6 +274,9 @@ struct ConfigSummary {
     var enhancedMode = false
     var networkExtension = false
     var ipv6Enabled = true
+    /// `allow-lan`: the listeners also take this network's devices (their host becomes 0.0.0.0).
+    var allowLan = false
+    var gatewayMode = false
     private var tunSettings: [String: String] = [:]
     /// Nodes in [Proxy] and subscription groups (policy-path) in [Proxy Group].
     var proxyCount = 0
@@ -305,6 +308,8 @@ struct ConfigSummary {
             case "socks5-listen": socksListen = value
             case "ipv6": ipv6Enabled = value == "true" || value == "1"
             case "enhanced-mode": enhancedMode = value == "true" || value == "1"
+            case "allow-lan": allowLan = value == "true" || value == "1"
+            case "gateway-mode": gatewayMode = value == "true" || value == "1"
             case "enhanced-backend": networkExtension = value == "network-extension"
             case "tun-mtu", "fake-ip-range", "dns-server", "tun-included-routes", "tun-excluded-routes": tunSettings[key] = value
             default: break
@@ -313,7 +318,7 @@ struct ConfigSummary {
     }
 
     func requiresRestart(comparedTo running: ConfigSummary) -> Bool {
-        apiListen != running.apiListen || httpListen != running.httpListen
+        apiListen != running.apiListen || httpListen != running.httpListen || allowLan != running.allowLan || gatewayMode != running.gatewayMode
             || socksListen != running.socksListen || enhancedMode != running.enhancedMode || networkExtension != running.networkExtension || tunSettings != running.tunSettings
     }
 }

@@ -108,6 +108,15 @@ async fn start_tun(
              (another VPN or network extension enforcing its tunnel?)"
         ),
     }
+    let mut guard = guard;
+    if g.gateway_mode {
+        // Devices that point their router and DNS at this Mac: forward their packets into the
+        // tunnel and answer their DNS with fake IPs, like this Mac's own.
+        guard.forwarding = Some(sysnet::ForwardingGuard::enable()?);
+        let socket = tokio::net::UdpSocket::bind("0.0.0.0:53").await.context("gateway mode: listen for DNS on port 53")?;
+        log::info!("gateway mode: answering DNS for this network on port 53");
+        tasks.spawn(tun::serve_lan_dns(socket, fake.clone(), handle.clone()));
+    }
     tasks.spawn(tun::serve(dev, mtu, handle, fake));
     Ok(guard)
 }

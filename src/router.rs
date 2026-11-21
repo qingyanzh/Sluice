@@ -69,6 +69,8 @@ pub struct Router {
     maintenance: Arc<Maintenance>,
     rules: Vec<Rule>,
     sniff_tls: Vec<crate::rule::PortRange>,
+    /// Who besides this Mac may use the HTTP and SOCKS5 listeners.
+    lan: crate::inbound::LanPolicy,
     sniff_http: Vec<crate::rule::PortRange>,
     sniff_quic: Vec<crate::rule::PortRange>,
     dns: Arc<crate::dns::Resolver>,
@@ -409,6 +411,7 @@ impl Router {
         let router = Router {
             maintenance: Arc::new(Maintenance::default()),
             dns: Arc::new(crate::dns::Resolver::new(cfg)?),
+            lan: crate::inbound::LanPolicy::new(&cfg.general)?,
             sniff_tls: cfg.general.sniff_tls.clone(),
             sniff_http: cfg.general.sniff_http.clone(),
             sniff_quic: cfg.general.sniff_quic.clone(),
@@ -1514,6 +1517,8 @@ impl Router {
         }
         result
     }
+
+    pub fn lan(&self) -> &crate::inbound::LanPolicy { &self.lan }
 
     pub fn mitm(&self) -> Option<&Arc<crate::mitm::Mitm>> {
         self.mitm.as_ref()

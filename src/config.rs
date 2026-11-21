@@ -8,6 +8,15 @@ use crate::transport::{Layer, WsOpts, XhttpMode, XhttpOpts};
 
 #[derive(Debug, Default)]
 pub struct General {
+    /// `allow-lan = true`: the HTTP and SOCKS5 listeners take connections from this
+    /// network too (their host becomes 0.0.0.0), from `lan-allowed-ips` only, and with
+    /// `lan-auth = user:password` only after authenticating.
+    pub allow_lan: bool,
+    pub lan_allowed_ips: Vec<String>,
+    pub lan_auth: Option<(String, String)>,
+    /// `gateway-mode = true`: while enhanced mode runs (helper backend), other devices may
+    /// use this Mac as their router and DNS server. Without enhanced mode it does nothing.
+    pub gateway_mode: bool,
     pub http_listen: Option<String>,
     pub socks5_listen: Option<String>,
     pub api_listen: Option<String>,
@@ -587,6 +596,14 @@ fn unquote(s: &str) -> &str {
 }
 
 /// Accepts `addr:port` or a bare port (bound to localhost).
+/// The same port on every interface.
+fn lan_listen(addr: &str) -> String {
+    match addr.parse::<std::net::SocketAddr>() {
+        Ok(a) => format!("0.0.0.0:{}", a.port()),
+        Err(_) => addr.rsplit_once(':').map_or_else(|| addr.to_string(), |(_, port)| format!("0.0.0.0:{port}")),
+    }
+}
+
 fn listen_addr(v: &str) -> String {
     if v.parse::<u16>().is_ok() {
         format!("127.0.0.1:{v}")
@@ -1081,6 +1098,18 @@ impl Config {
                         "encrypted-dns-follow-outbound-mode" => g.encrypted_dns_follow_outbound_mode = matches!(v, "true" | "1"),
                         "hijack-dns" => g.hijack_dns = list(v),
                         "always-real-ip" => g.always_real_ip = list(v),
+                        "allow-lan" => g.allow_lan = match v { "true" | "1" => true, "false" | "0" => false, _ => bail!("{}: allow-lan must be true or false", ctx()) },
+                        "gateway-mode" => g.gateway_mode = match v { "true" | "1" => true, "false" | "0" => false, _ => bail!("{}: gateway-mode must be true or false", ctx()) },
+                        "lan-allowed-ips" => {
+                            let ranges = list(v);
+                            for range in &ranges { crate::rule::Cidr::parse(range).with_context(|| format!("{}: lan-allowed-ips {range:?}", ctx()))?; }
+                            g.lan_allowed_ips = ranges;
+                        }
+                        "lan-auth" => {
+                            let (user, pass) = v.split_once(':').filter(|(u, p)| !u.is_empty() && !p.is_empty())
+                                .ok_or_else(|| anyhow!("{}: lan-auth must be user:password", ctx()))?;
+                            g.lan_auth = Some((user.to_string(), pass.to_string()));
+                        }
                         "tun-included-routes" => g.tun_included_routes = list(v),
                         "tun-excluded-routes" => g.tun_excluded_routes = list(v),
                         _ => bail!("line {}: unsupported [General] option {k:?}", i + 1),
@@ -1180,6 +1209,11 @@ impl Config {
         }
         crate::sysnet::RoutePlan::new(cfg.general.fake_ip_range.as_deref().unwrap_or("198.18.0.0/15"),
             &cfg.general.tun_included_routes, &cfg.general.tun_excluded_routes)?;
+        if cfg.general.allow_lan {
+            for listen in [&mut cfg.general.http_listen, &mut cfg.general.socks5_listen].into_iter().flatten() {
+                *listen = lan_listen(listen);
+            }
+        }
         cfg.source = text.to_string();
         Ok(cfg)
     }
@@ -1563,6 +1597,7 @@ example.com = 1.2.3.4, ::1
 *.lan = server:192.168.1.1
 "#).unwrap();
         let expected = General {
+            allow_lan: false, lan_allowed_ips: Vec::new(), lan_auth: None, gateway_mode: false,
             ipv6: None, dns_ipv6: None, dns_bootstrap: Vec::new(), dns_bootstrap_system_fallback: false,
             sniff_tls: Vec::new(), sniff_http: Vec::new(), sniff_quic: Vec::new(),
             http_listen: Some("127.0.0.1:8080".into()), socks5_listen: Some("[::1]:1080".into()),

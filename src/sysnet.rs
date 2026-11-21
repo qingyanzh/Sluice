@@ -248,6 +248,8 @@ pub struct SystemGuard {
     scoped_default6: Option<String>,
     excluded_routes4: Vec<String>,
     excluded_routes6: Vec<String>,
+    /// Gateway mode's IP forwarding, turned back off before routes are removed.
+    pub forwarding: Option<ForwardingGuard>,
 }
 
 /// Validate route exceptions before any route or DNS mutation. More-specific
@@ -442,6 +444,37 @@ pub fn refresh_pinned() -> Option<NetworkVerdict> {
     Some(verdict)
 }
 
+/// Gateway mode: IP forwarding on (IPv4 and IPv6) while enhanced mode runs, so devices
+/// that use this Mac as their router reach the tunnel. Dropping it puts back what was there.
+pub struct ForwardingGuard {
+    previous: Vec<(&'static str, String)>,
+}
+
+impl ForwardingGuard {
+    pub fn enable() -> Result<Self> {
+        let mut previous = Vec::new();
+        for key in ["net.inet.ip.forwarding", "net.inet6.ip6.forwarding"] {
+            let old = sh("/usr/sbin/sysctl", &["-n", key])?.trim().to_string();
+            if old != "1" {
+                sh("/usr/sbin/sysctl", &["-w", &format!("{key}=1")]).with_context(|| format!("turn on {key}"))?;
+            }
+            previous.push((key, old));
+        }
+        log::info!("gateway mode: IP forwarding on");
+        Ok(ForwardingGuard { previous })
+    }
+}
+
+impl Drop for ForwardingGuard {
+    fn drop(&mut self) {
+        for (key, old) in &self.previous {
+            if old != "1" {
+                if let Err(e) = sh("/usr/sbin/sysctl", &["-w", &format!("{key}={old}")]) { log::warn!("gateway mode: could not restore {key}: {e:#}"); }
+            }
+        }
+    }
+}
+
 impl SystemGuard {
     pub fn apply(tun: &str, fake_cidr: &str, dns_ip: &str, egress: &str, plan: &RoutePlan) -> Result<Self> {
         let mut guard = SystemGuard {
@@ -455,6 +488,7 @@ impl SystemGuard {
             scoped_default6: None,
             excluded_routes4: Vec::new(),
             excluded_routes6: Vec::new(),
+            forwarding: None,
         };
         // The startup recovery may have run before another core finished. Recheck
         // under our lifetime lock, and never overwrite a failed recovery journal.
@@ -540,6 +574,7 @@ impl SystemGuard {
 impl Drop for SystemGuard {
     fn drop(&mut self) {
         *PINNED.lock().unwrap() = None;
+        self.forwarding = None;
         // DNS must stop pointing at the fake-IP listener before route cleanup,
         // which may exhaust the shutdown deadline on slow network services.
         if let Some(generation) = &self.dns_journal { restore_dns(&self.dns_backup, generation); }

@@ -248,6 +248,22 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     result
 }
 
+/// Gateway mode's DNS for other devices: queries on UDP port 53 answered by the same
+/// fake-IP resolver the tunnel uses, so their connections come back through it.
+pub async fn serve_lan_dns(socket: tokio::net::UdpSocket, fake: Arc<FakeDns>, handle: Arc<RouterHandle>) -> Result<()> {
+    let socket = Arc::new(socket);
+    let mut buf = vec![0u8; 4096];
+    loop {
+        let (n, peer) = socket.recv_from(&mut buf).await?;
+        if !handle.current().lan().admits(peer.ip()) { continue; }
+        let query = buf[..n].to_vec();
+        let (socket, fake) = (socket.clone(), fake.clone());
+        tokio::spawn(async move {
+            if let Some(answer) = fake.handle(&query).await { let _ = socket.send_to(&answer, peer).await; }
+        });
+    }
+}
+
 pub async fn serve<D: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>(dev: D, mtu: u16, handle: Arc<RouterHandle>, fake: Arc<FakeDns>) -> Result<()> {
     let mut cfg = IpStackConfig::default();
     cfg.mtu(mtu).map_err(|e| anyhow!("ipstack mtu: {e:?}"))?;

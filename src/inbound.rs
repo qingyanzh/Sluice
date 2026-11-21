@@ -67,6 +67,36 @@ where F: FnMut() -> Fut, Fut: std::future::Future<Output = std::io::Result<T>> {
     }
 }
 
+/// Which clients other than this Mac may use the listeners: private addresses by default
+/// (`lan-allowed-ips` overrides), and with `lan-auth` only after authenticating.
+#[derive(Debug, Clone)]
+pub struct LanPolicy {
+    allowed: Vec<crate::rule::Cidr>,
+    pub auth: Option<(String, String)>,
+}
+
+const PRIVATE_RANGES: &[&str] = &["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "fc00::/7", "fe80::/10"];
+
+impl LanPolicy {
+    pub fn new(g: &crate::config::General) -> Result<Self> {
+        let ranges: Vec<&str> = if g.lan_allowed_ips.is_empty() { PRIVATE_RANGES.to_vec() } else { g.lan_allowed_ips.iter().map(String::as_str).collect() };
+        Ok(LanPolicy { allowed: ranges.into_iter().map(crate::rule::Cidr::parse).collect::<Result<_>>()?, auth: g.lan_auth.clone() })
+    }
+
+    fn local(ip: std::net::IpAddr) -> bool {
+        match ip { std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(v6.is_loopback(), |v4| v4.is_loopback()), v4 => v4.is_loopback() }
+    }
+
+    pub fn admits(&self, ip: std::net::IpAddr) -> bool {
+        Self::local(ip) || self.allowed.iter().any(|c| c.contains(ip))
+    }
+
+    /// The credentials a client at `ip` must give, if any.
+    pub fn credentials_for(&self, ip: std::net::IpAddr) -> Option<&(String, String)> {
+        if Self::local(ip) { None } else { self.auth.as_ref() }
+    }
+}
+
 pub async fn serve(name: &'static str, addr: String, handle: Arc<RouterHandle>, protocol: Protocol) -> Result<()> {
     let listener = crate::util::listen_tcp(&addr, std::time::Duration::ZERO)
         .await
@@ -83,10 +113,15 @@ pub async fn serve(name: &'static str, addr: String, handle: Arc<RouterHandle>, 
         // Who it is, while the client is surely still connected.
         if let Ok(local) = sock.local_addr() { crate::process::prefetch_owner(false, peer, local.port()); }
         let router = handle.current();
+        if !router.lan().admits(peer.ip()) {
+            debug!("{name}: refused {peer}, which is not in lan-allowed-ips");
+            continue;
+        }
+        let credentials = router.lan().credentials_for(peer.ip()).cloned();
         tokio::spawn(async move {
             let result = match protocol {
-                Protocol::Http => http_conn_admitted(sock, router, handshake).await,
-                Protocol::Socks5 => socks5_conn_admitted(sock, router, handshake).await,
+                Protocol::Http => http_conn_admitted(sock, router, handshake, credentials).await,
+                Protocol::Socks5 => socks5_conn_admitted(sock, router, handshake, credentials).await,
             };
             if let Err(e) = result {
                 debug!("{name} {peer}: {e:#}");
@@ -159,13 +194,27 @@ async fn http_head<S: tokio::io::AsyncRead + Unpin>(sock: &mut S) -> Result<Opti
     Ok(Some((buf, head_end)))
 }
 
-pub async fn http_conn(sock: TcpStream, router: Arc<Router>) -> Result<()> {
-    http_conn_admitted(sock, router, Handshake::admit(&HANDSHAKES)?).await
+/// The LAN policy for one accepted client: refused, or the credentials it must give.
+fn lan_admission(sock: &TcpStream, router: &Router) -> Result<Option<(String, String)>> {
+    let Ok(peer) = sock.peer_addr() else { return Ok(None) };
+    if !router.lan().admits(peer.ip()) { bail!("{peer} is not in lan-allowed-ips"); }
+    Ok(router.lan().credentials_for(peer.ip()).cloned())
 }
 
-async fn http_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake: Handshake) -> Result<()> {
+pub async fn http_conn(sock: TcpStream, router: Arc<Router>) -> Result<()> {
+    let credentials = lan_admission(&sock, &router)?;
+    http_conn_admitted(sock, router, Handshake::admit(&HANDSHAKES)?, credentials).await
+}
+
+async fn http_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake: Handshake, credentials: Option<(String, String)>) -> Result<()> {
     let Some((buf, head_end)) = handshake.run(http_head(&mut sock)).await? else { return Ok(()) };
     let head = std::str::from_utf8(&buf[..head_end])?.to_string();
+    if let Some((user, pass)) = &credentials {
+        if !http_authorized(&head, user, pass) {
+            sock.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"Sluice\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+            bail!("proxy authentication required");
+        }
+    }
     let body = buf[head_end..].to_vec();
     let mut lines = head.split("\r\n");
     let mut req = lines.next().unwrap_or_default().split_whitespace();
@@ -384,7 +433,17 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
     Ok(())
 }
 
-async fn socks5_request<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(sock: &mut S) -> Result<(u8, Target)> {
+/// `Proxy-Authorization: Basic …` naming `user` and `pass`.
+fn http_authorized(head: &str, user: &str, pass: &str) -> bool {
+    use base64::Engine;
+    let expected = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"));
+    head.split("\r\n").skip(1).filter_map(|l| l.split_once(':')).any(|(k, v)| {
+        k.trim().eq_ignore_ascii_case("proxy-authorization")
+            && v.trim().split_once(' ').is_some_and(|(scheme, value)| scheme.eq_ignore_ascii_case("basic") && value.trim() == expected)
+    })
+}
+
+async fn socks5_request<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(sock: &mut S, credentials: Option<&(String, String)>) -> Result<(u8, Target)> {
     let mut hdr = [0u8; 2];
     sock.read_exact(&mut hdr).await?;
     if hdr[0] != 5 {
@@ -392,11 +451,27 @@ async fn socks5_request<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
     }
     let mut methods = vec![0u8; hdr[1] as usize];
     sock.read_exact(&mut methods).await?;
-    if !methods.contains(&0) {
-        sock.write_all(&[5, 0xff]).await?;
-        bail!("client requires authentication");
+    match credentials {
+        None if methods.contains(&0) => sock.write_all(&[5, 0]).await?,
+        // RFC 1929 username/password.
+        Some((user, pass)) if methods.contains(&2) => {
+            sock.write_all(&[5, 2]).await?;
+            if sock.read_u8().await? != 1 { bail!("bad SOCKS5 authentication version"); }
+            let mut name = vec![0u8; sock.read_u8().await? as usize];
+            sock.read_exact(&mut name).await?;
+            let mut secret = vec![0u8; sock.read_u8().await? as usize];
+            sock.read_exact(&mut secret).await?;
+            if name != user.as_bytes() || secret != pass.as_bytes() {
+                sock.write_all(&[1, 1]).await?;
+                bail!("wrong SOCKS5 username or password");
+            }
+            sock.write_all(&[1, 0]).await?;
+        }
+        _ => {
+            sock.write_all(&[5, 0xff]).await?;
+            bail!(if credentials.is_some() { "client offers no username/password authentication" } else { "client requires authentication" });
+        }
     }
-    sock.write_all(&[5, 0]).await?;
 
     let mut req = [0u8; 4];
     sock.read_exact(&mut req).await?;
@@ -427,11 +502,12 @@ async fn socks5_request<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
 }
 
 pub async fn socks5_conn(sock: TcpStream, router: Arc<Router>) -> Result<()> {
-    socks5_conn_admitted(sock, router, Handshake::admit(&HANDSHAKES)?).await
+    let credentials = lan_admission(&sock, &router)?;
+    socks5_conn_admitted(sock, router, Handshake::admit(&HANDSHAKES)?, credentials).await
 }
 
-async fn socks5_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake: Handshake) -> Result<()> {
-    let (command, target) = handshake.run(socks5_request(&mut sock)).await?;
+async fn socks5_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake: Handshake, credentials: Option<(String, String)>) -> Result<()> {
+    let (command, target) = handshake.run(socks5_request(&mut sock, credentials.as_ref())).await?;
     if command == 3 {
         return socks5_udp_associate(sock, router).await;
     }
@@ -465,6 +541,65 @@ async fn socks5_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshak
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn lan_clients_are_limited_to_private_addresses_and_may_have_to_authenticate() {
+        let cfg = crate::config::Config::parse("[General]\nallow-lan = true\nhttp-listen = 127.0.0.1:6252\nsocks5-listen = 6253\nlan-auth = me:secret\n[Rule]\nFINAL,DIRECT\n").unwrap();
+        assert_eq!(cfg.general.http_listen.as_deref(), Some("0.0.0.0:6252"));
+        assert_eq!(cfg.general.socks5_listen.as_deref(), Some("0.0.0.0:6253"));
+        let lan = LanPolicy::new(&cfg.general).unwrap();
+        for (ip, admitted, auth) in [("127.0.0.1", true, false), ("::1", true, false), ("192.168.1.20", true, true), ("10.1.2.3", true, true),
+                                      ("fe80::1", true, true), ("203.0.113.9", false, true), ("8.8.8.8", false, true)] {
+            let ip: std::net::IpAddr = ip.parse().unwrap();
+            assert_eq!(lan.admits(ip), admitted, "{ip}");
+            if admitted { assert_eq!(lan.credentials_for(ip).is_some(), auth, "{ip}"); }
+        }
+        let narrow = crate::config::Config::parse("[General]\nlan-allowed-ips = 192.168.8.0/24\n[Rule]\nFINAL,DIRECT\n").unwrap();
+        let narrow = LanPolicy::new(&narrow.general).unwrap();
+        assert!(narrow.admits("192.168.8.7".parse().unwrap()) && !narrow.admits("192.168.9.7".parse().unwrap()));
+        assert!(crate::config::Config::parse("[General]\ngateway-mode = true\n[Rule]\nFINAL,DIRECT\n").unwrap().general.gateway_mode, "kept, and inactive until enhanced mode runs");
+        assert!(crate::config::Config::parse("[General]\nlan-auth = nopassword\n[Rule]\nFINAL,DIRECT\n").is_err());
+
+        let head = format!("CONNECT a.example:443 HTTP/1.1\r\nHost: a.example\r\nProxy-Authorization: Basic {}\r\n\r\n", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "me:secret"));
+        assert!(http_authorized(&head, "me", "secret"));
+        assert!(!http_authorized(&head, "me", "other"));
+        assert!(!http_authorized("CONNECT a.example:443 HTTP/1.1\r\n\r\n", "me", "secret"));
+
+        // SOCKS5 username/password (RFC 1929), right and wrong.
+        let credentials = ("me".to_string(), "secret".to_string());
+        for (password, accepted) in [("secret", true), ("wrong", false)] {
+            let (mut client, mut server) = tokio::io::duplex(1024);
+            let credentials = credentials.clone();
+            let task = tokio::spawn(async move { socks5_request(&mut server, Some(&credentials)).await });
+            client.write_all(&[5, 2, 0, 2]).await.unwrap();
+            let mut choice = [0u8; 2];
+            client.read_exact(&mut choice).await.unwrap();
+            assert_eq!(choice, [5, 2], "the server picks username/password");
+            let mut auth = vec![1, 2];
+            auth.extend_from_slice(b"me");
+            auth.push(password.len() as u8);
+            auth.extend_from_slice(password.as_bytes());
+            client.write_all(&auth).await.unwrap();
+            let mut status = [0u8; 2];
+            client.read_exact(&mut status).await.unwrap();
+            assert_eq!(status, if accepted { [1, 0] } else { [1, 1] });
+            if accepted {
+                client.write_all(&[5, 1, 0, 3, 9]).await.unwrap();
+                client.write_all(b"a.example").await.unwrap();
+                client.write_all(&443u16.to_be_bytes()).await.unwrap();
+            }
+            let result = task.await.unwrap();
+            assert_eq!(result.is_ok(), accepted);
+        }
+        // A client that offers only "no authentication" is turned away when credentials are set.
+        let (mut client, mut server) = tokio::io::duplex(1024);
+        let task = tokio::spawn(async move { socks5_request(&mut server, Some(&credentials)).await });
+        client.write_all(&[5, 1, 0]).await.unwrap();
+        let mut choice = [0u8; 2];
+        client.read_exact(&mut choice).await.unwrap();
+        assert_eq!(choice, [5, 0xff]);
+        assert!(task.await.unwrap().is_err());
+    }
+
     use super::*;
 
     fn short_handshake(slots: &Arc<Semaphore>) -> Handshake {
@@ -522,13 +657,13 @@ mod tests {
         ] {
             let (mut client, mut server) = tokio::io::duplex(1024);
             client.write_all(partial).await.unwrap();
-            let result = short_handshake(&slots).run(socks5_request(&mut server)).await;
+            let result = short_handshake(&slots).run(socks5_request(&mut server, None)).await;
             assert!(result.unwrap_err().to_string().contains("timed out"), "{partial:?}");
             assert_eq!(slots.available_permits(), 1);
         }
         let (mut client, mut server) = tokio::io::duplex(1024);
         client.write_all(b"\x05\x01\x00\x05\x01\x00\x03\x04test\x01\xbb").await.unwrap();
-        let (command, target) = short_handshake(&slots).run(socks5_request(&mut server)).await.unwrap();
+        let (command, target) = short_handshake(&slots).run(socks5_request(&mut server, None)).await.unwrap();
         assert_eq!(command, 1);
         assert_eq!(target.to_string(), "test:443");
         assert_eq!(slots.available_permits(), 1);

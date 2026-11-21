@@ -2908,3 +2908,24 @@
 "未载入" = "Not Loaded";
 "第 %lld 条" = "Rule %lld";
 "只用于 DNS 规则" = "Used only by DNS rules";
+
+/* LAN access */
+"用户名和密码要一起填写，或都留空" = "Fill in both the user name and password, or leave both empty";
+"用户名不能包含冒号或换行，密码不能包含换行" = "The user name must not contain a colon or line break, and the password must not contain a line break";
+"局域网设置没有保存，配置没有改动" = "The network access settings were not saved; the profile is unchanged";
+"局域网连接" = "Network Access";
+"其他设备可以把本机设为路由器和 DNS，或使用本机的 HTTP、SOCKS5 代理" = "Other devices can use this Mac as their router and DNS, or use its HTTP and SOCKS5 proxies";
+"同一网络的其他设备可以使用本机的 HTTP、SOCKS5 代理；只接受局域网地址" = "Devices on this network can use this Mac's HTTP and SOCKS5 proxies; only local network addresses are accepted";
+"没有局域网地址" = "No local network address";
+"只允许本机" = "This Mac only";
+"这些设置写在当前配置的 [General] 里，切换配置时一起切换" = "These settings are written to the current profile's [General] section and switch with the profile";
+"允许局域网设备连接" = "Allow devices on this network";
+"用户名（可选）" = "User Name (Optional)";
+"留空则不需要认证" = "Leave empty for no authentication";
+"填写后，局域网设备要用这组用户名和密码连接（HTTP 代理认证或 SOCKS5 用户名密码）；本机的连接不需要" = "When set, other devices must sign in with this user name and password (HTTP proxy authentication or SOCKS5 user name and password); this Mac does not";
+"允许的地址（可选）" = "Allowed Addresses (Optional)";
+"留空时接受私有地址（10/8、172.16/12、192.168/16、100.64/10 和链路本地地址），拒绝公网地址" = "Empty accepts private addresses (10/8, 172.16/12, 192.168/16, 100.64/10 and link-local) and refuses public ones";
+"在增强模式运行、并由辅助程序（Helper）接管时生效；系统扩展做不了。生效时本机转发其他设备的流量并在 53 端口回答它们的 DNS：在那台设备上把路由器和 DNS 都设为本机的局域网地址即可。关闭增强模式或退出时恢复转发设置。" = "Takes effect while enhanced mode runs through the helper; the system extension cannot do it. This Mac then forwards other devices' traffic and answers their DNS on port 53: on that device, set both the router and DNS to this Mac's local address. Forwarding is restored when enhanced mode stops or Sluice quits.";
+"设置…" = "Settings…";
+"密码" = "Password";
+"网关模式" = "Gateway Mode";
