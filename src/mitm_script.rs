@@ -16,6 +16,15 @@ async fn bounded(mut body: Body, max: usize) -> Result<(Option<Vec<u8>>, Body)> 
     }
     Ok((Some(bytes.clone()), full(bytes)))
 }
+#[derive(Debug)]
+pub(super) struct ScriptAbort {pub run: ScriptRun, pub reason: String}
+impl std::fmt::Display for ScriptAbort {fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {write!(f,"{}: {}",self.run.name,self.reason)}}
+impl std::error::Error for ScriptAbort {}
+fn abort(router: &Router, script: &ScriptConfig, reason: &str, mut run: ScriptRun) -> anyhow::Error {
+    run.name=script.name.clone();run.kind=script.kind.clone();run.time_ms=crate::live::now_ms();run.outcome="aborted".into();run.error=Some(reason.into());
+    router.scripts.record(&run);
+    anyhow!(ScriptAbort {run,reason:reason.into()})
+}
 fn failed(run: &mut ScriptRun, error: impl std::fmt::Display) { run.outcome="error".into(); run.error=Some(error.to_string()); }
 fn clean_body_headers(headers: &mut HeaderMap) { headers.remove(header::CONTENT_LENGTH); headers.remove(header::TRANSFER_ENCODING); headers.remove(header::CONTENT_ENCODING); }
 fn validate_url(value: &str) -> Result<()> {
@@ -24,6 +33,7 @@ fn validate_url(value: &str) -> Result<()> {
     Ok(())
 }
 fn response_patch(value: &Value, script: &ScriptConfig, original_status: StatusCode, original_headers: &HeaderMap) -> Result<(StatusCode, HeaderMap, Option<Vec<u8>>)> {
+    anyhow::ensure!(value.is_object(),"script response must be an object");
     let status = if let Some(status) = value.get("status") {
         let code = status.as_u64().or_else(|| status.as_str().and_then(|s| s.split_whitespace().find_map(|p| p.parse::<u64>().ok()))).ok_or_else(|| anyhow!("invalid script status"))?;
         StatusCode::from_u16(u16::try_from(code)?)?
@@ -40,13 +50,14 @@ pub(super) async fn request(router: &Arc<Router>, req: Request<Body>, url: &mut 
     let mut request = json!({"url":url,"method":parts.method.as_str(),"headers":headers_value(&parts.headers,script.full_header_mode),"id":format!("{:016x}",rand::random::<u64>())});
     if script.requires_body {
         let (bytes, restored) = bounded(body,script.max_size).await?; body=restored;
-        let bytes = bytes.ok_or_else(|| anyhow!("request exceeds script max-size"))?;
+        let bytes = bytes.ok_or_else(|| abort(router,script,"request exceeds script max-size",Default::default()))?;
         request["body"]=body_value(&bytes,script);
     }
     let mut output = router.scripts.execute(script,json!({"$request":request})).await;
     let v=&output.value;
-    if v["abort"].as_bool()==Some(true) { bail!("request aborted by script {}",script.name); }
+    if v["abort"].as_bool()==Some(true) {return Err(abort(router,script,"request aborted by script",output.run));}
     let patch = (|| -> Result<_> {
+        anyhow::ensure!(v.is_object(),"script result must be an object");
         let new_url = v.get("url").map(|v| v.as_str().ok_or_else(|| anyhow!("script URL must be text"))).transpose()?;
         if let Some(url)=new_url { validate_url(url)?; }
         let mut headers = v.get("headers").map(patched_headers).transpose()?.unwrap_or_else(|| parts.headers.clone());
@@ -65,6 +76,7 @@ pub(super) async fn request(router: &Arc<Router>, req: Request<Body>, url: &mut 
         }
         Err(e) => failed(&mut output.run,e),
     }
+    router.scripts.record(&output.run);
     Ok((Request::from_parts(parts,body),mock_response,vec![output.run]))
 }
 pub(super) fn needs_response_body(router: &Router,url: &str) -> bool { router.scripts.first_http("http-response",url).is_some_and(|s| s.requires_body) }
@@ -82,13 +94,14 @@ pub(super) async fn response(router: &Arc<Router>, resp: Response<Body>, url: &s
         }
     }
     let mut output=router.scripts.execute(script,json!({"$request":request,"$response":response})).await;
-    if output.value["abort"].as_bool()==Some(true) {bail!("response aborted by script {}",script.name);}
+    if output.value["abort"].as_bool()==Some(true) {return Err(abort(router,script,"response aborted by script",output.run));}
     let mut v=output.value.clone();
     if !script.requires_body {v.as_object_mut().map(|o| o.remove("body"));}
     match response_patch(&v,script,parts.status,&parts.headers) {
         Ok((status,headers,bytes))=> {parts.status=status; parts.headers=headers; if let Some(bytes)=bytes {body=full(bytes);}},
         Err(e)=>failed(&mut output.run,e),
     }
+    router.scripts.record(&output.run);
     Ok((Response::from_parts(parts,body),Some(output.run)))
 }
 
@@ -133,5 +146,46 @@ mod tests {
         assert!(response(&router,Response::new(full(vec![])),"https://example.com",json!({}),false).await.is_err());
         let (_,_,runs)=request(&router,Request::new(full(vec![])),&mut "https://example.com".into(),true).await.unwrap();assert!(runs.is_empty());
         assert!(response(&router,Response::new(full(vec![])),"https://example.com",json!({}),true).await.unwrap().1.is_none());
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+    #[tokio::test]
+    async fn script_http_order_reroutes_url_and_rewrites_gzip_through_a_memory_origin() {
+        let mut cfg=crate::config::Config::parse("[Script]\nreq=type=http-request,script-path=req.js,pattern=example,requires-body=true\nres=type=http-response,script-path=res.js,pattern=example,requires-body=true\n[URL Rewrite]\n^http://example\\.com/before http://example.com/rewritten header\n[Header Rewrite]\nhttp-request ^http://example\\.com/ header-add X-Order static\nhttp-response ^http://example\\.com/ header-add X-Order static\n[Body Rewrite]\nhttp-request ^http://example\\.com/ script static\nhttp-response ^http://example\\.com/ script static\n[Rule]\nFINAL,DIRECT\n").unwrap();
+        cfg.scripts[0].source=Some("if(!$request.url.endsWith('/rewritten'))throw Error('URL order');$done({url:$request.url.replace('/rewritten','/script'),headers:{'X-Order':'script'},body:'script'});".into());
+        cfg.scripts[1].source=Some("$done({headers:{'X-Order':'script'},body:$response.body.replace('before','script')});".into());
+        let router=Arc::new(Router::new(&cfg).unwrap());
+        let (client,server)=tokio::io::duplex(16384);
+        let peer=tokio::spawn(async move {
+            let service=hyper::service::service_fn(|request:Request<Incoming>|async move {
+                assert_eq!(request.uri().path(),"/script");assert_eq!(request.headers().get_all("X-Order").iter().count(),2);assert!(!request.headers().contains_key(header::ACCEPT_ENCODING));
+                assert_eq!(request.into_body().collect().await.unwrap().to_bytes(),"static");
+                use std::io::Write;let mut zip=flate2::write::GzEncoder::new(Vec::new(),flate2::Compression::default());zip.write_all(b"before").unwrap();
+                Ok::<_,std::convert::Infallible>(Response::builder().header(header::CONTENT_ENCODING,"gzip").body(full(zip.finish().unwrap())).unwrap())
+            });let _=hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(server),service).await;
+        });
+        let (sender,connection)=hyper::client::conn::http1::handshake(TokioIo::new(client)).await.unwrap();let driver=tokio::spawn(connection);
+        let session=Session::new(router,ConnInfo::new(Proto::Http,None,None,0),"http",Target::new("example.com",80));
+        session.pool.lock().unwrap().insert("DIRECT|http|example.com:80".into(),vec![Sender::H1(sender)]);
+        let req=Request::post("http://example.com/before").header(header::ACCEPT_ENCODING,"gzip").body(full(b"input".to_vec())).unwrap();
+        let response=session.forward(req).await.unwrap();assert_eq!(response.headers().get_all("X-Order").iter().count(),2);assert!(!response.headers().contains_key(header::CONTENT_ENCODING));
+        assert_eq!(response.into_body().collect().await.unwrap().to_bytes(),"static");
+        let record=crate::conns::recent().into_iter().find(|r|r.url.as_deref()==Some("http://example.com/script")).unwrap();let exchange=crate::conns::http(record.id).unwrap();assert_eq!(exchange.scripts.len(),2);assert_eq!(exchange.request_body.snapshot().bytes,b"static");assert_eq!(exchange.response_body.snapshot().bytes,b"static");
+        drop(session);driver.abort();peer.await.unwrap();
+    }
+    #[tokio::test]
+    async fn script_abort_closes_the_http_service_and_keeps_its_execution_record() {
+        let mut cfg=crate::config::Config::parse("[Script]\na=type=http-request,script-path=a.js,pattern=example\n[Rule]\nFINAL,DIRECT\n").unwrap();cfg.scripts[0].source=Some("$done({abort:true});".into());
+        let router=Arc::new(Router::new(&cfg).unwrap());
+        let session=Arc::new(Session::new(router,ConnInfo::default(),"http",Target::new("abort.example",80)));
+        let (client,server)=tokio::io::duplex(16384);
+        let service=tokio::spawn(super::super::serve_http(TokioIo::new(server),session,false));
+        let (mut sender,connection)=hyper::client::conn::http1::handshake(TokioIo::new(client)).await.unwrap();let driver=tokio::spawn(connection);
+        let req=Request::get("http://abort.example/request").body(full(vec![])).unwrap();assert!(sender.send_request(req).await.is_err());
+        assert!(service.await.unwrap().is_err());driver.abort();
+        let record=crate::conns::recent().into_iter().find(|r|r.url.as_deref()==Some("http://abort.example/request")).unwrap();let exchange=crate::conns::http(record.id).unwrap();assert_eq!(exchange.scripts[0].outcome,"aborted");
     }
 }

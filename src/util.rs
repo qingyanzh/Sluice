@@ -212,6 +212,7 @@ pub(crate) fn bind_egress(sock: SockRef<'_>, dest: &SocketAddr) -> std::io::Resu
 }
 
 pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
+    if let Some(ip)=crate::script::pinned(host,port) {return Ok(vec![SocketAddr::new(ip,port)]); }
     if let Ok(ip) = host.parse::<IpAddr>() {
         if ip.is_ipv6() && !crate::dns::resolver().ipv6_enabled() { bail!("IPv6 is disabled in the current profile"); }
         return Ok(vec![SocketAddr::new(ip, port)]);

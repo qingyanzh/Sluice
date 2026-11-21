@@ -1283,9 +1283,16 @@ impl Resolver {
                 }
             }
         }
+        if let Some(ups) = script_servers {
+            let mut wire=query.to_vec();wire[..2].copy_from_slice(&[0,0]);
+            let mut response=crate::script::INTERNAL.scope((),self.query_upstreams(&q,ups,wire.into(),None,false)).await?;
+            response[..2].copy_from_slice(&q.id.to_be_bytes());
+            with_cache(|cache|cache.put(&q.name,q.qtype,&response,Instant::now()));
+            return Ok(response);
+        }
         let selected = (!bootstrapping() && !matches!(self.hosts.lookup(&q.name), Some(HostValue::Server(_))))
             .then(|| self.rules.iter().find(|rule| domain_rule_matches(&rule.matcher, &q.name) == Some(true))).flatten();
-        let ups = script_servers.or_else(|| selected.map(|rule| rule.servers.clone())).unwrap_or_else(|| self.upstreams_for(&q.name));
+        let ups = selected.map(|rule| rule.servers.clone()).unwrap_or_else(|| self.upstreams_for(&q.name));
         let outbound = selected.and_then(|rule| rule.outbound.clone());
         let mut wire = query.to_vec();
         wire[..2].copy_from_slice(&[0, 0]);
