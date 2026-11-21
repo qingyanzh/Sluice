@@ -346,13 +346,42 @@ fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     })
 }
 
-/// Hashes off the async runtime: argon2 is deliberately slow.
-async fn hash_key(normalized: String, lang: Lang) -> Result<String, ApiError> {
-    tokio::task::spawn_blocking(move || crypto::hash_key(&normalized)).await.map_err(|e| ApiError::internal(lang, e))
+/// Bound Argon2 memory and CPU, including work whose HTTP request was cancelled.
+struct KeyWorkers {
+    slots: Arc<tokio::sync::Semaphore>,
+    workers: Arc<tokio::sync::Semaphore>,
+}
+impl KeyWorkers {
+    fn new(active: usize, queued: usize) -> Self {
+        Self { slots: Arc::new(tokio::sync::Semaphore::new(active + queued)), workers: Arc::new(tokio::sync::Semaphore::new(active)) }
+    }
+
+    async fn run<T: Send + 'static>(&self, lang: Lang, work: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiError> {
+        let slot = self.slots.clone().try_acquire_owned()
+            .map_err(|_| ApiError::rate_limited(lang, Duration::from_secs(1)))?;
+        let worker = self.workers.clone().acquire_owned().await.map_err(|e| ApiError::internal(lang, e))?;
+        tokio::task::spawn_blocking(move || {
+            // Aborting the waiter cannot release capacity while Argon2 still runs.
+            let (_slot, _worker) = (slot, worker);
+            work()
+        }).await.map_err(|e| ApiError::internal(lang, e))
+    }
 }
 
-async fn verify_key(normalized: String, hash: String, lang: Lang) -> Result<bool, ApiError> {
-    tokio::task::spawn_blocking(move || crypto::verify_key(&normalized, &hash)).await.map_err(|e| ApiError::internal(lang, e))
+fn key_workers() -> &'static KeyWorkers {
+    static WORKERS: std::sync::OnceLock<KeyWorkers> = std::sync::OnceLock::new();
+    WORKERS.get_or_init(|| KeyWorkers::new(2, 16))
+}
+
+async fn hash_key(normalized: String, lang: Lang) -> Result<String, ApiError> {
+    key_workers().run(lang, move || crypto::hash_key(&normalized)).await
+}
+
+async fn verify_key(normalized: String, hash: Option<String>, lang: Lang) -> Result<bool, ApiError> {
+    key_workers().run(lang, move || {
+        // Initializing the timing-equalization hash is also expensive: keep it off Tokio.
+        crypto::verify_key(&normalized, hash.as_deref().unwrap_or_else(|| crypto::dummy_key_hash()))
+    }).await
 }
 
 /// ISO 8601 UTC for Unix seconds.
@@ -481,8 +510,8 @@ async fn sign_in(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> 
     let normalized = crypto::normalize_key(&req.key);
     // Always run one argon2 verification, so an unknown email takes as long as a wrong key.
     let (candidate, hash) = match (&normalized, &account) {
-        (Some(k), Some(a)) => (k.clone(), a.key_hash.clone()),
-        _ => ("0000000000000001".to_string(), crypto::dummy_key_hash().to_string()),
+        (Some(k), Some(a)) => (k.clone(), Some(a.key_hash.clone())),
+        _ => ("0000000000000001".to_string(), None),
     };
     let matched = verify_key(candidate, hash, lang).await?;
     let (Some(account), true, Some(_)) = (account, matched, normalized) else {
@@ -611,6 +640,27 @@ async fn revoke_device(State(s): State<AppState>, headers: HeaderMap, Path(id): 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cancelled_key_requests_keep_capacity_until_blocking_work_finishes() {
+        let pool = Arc::new(KeyWorkers::new(1, 0));
+        let (started, running) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let worker = pool.clone();
+        let request = tokio::spawn(async move {
+            worker.run(Lang::En, move || { let _ = started.send(()); wait.recv().unwrap(); }).await
+        });
+        running.await.unwrap();
+        request.abort();
+        assert!(request.await.is_err());
+        let rejected = pool.run(Lang::En, || ()).await;
+        assert!(matches!(rejected, Err(ApiError { status: StatusCode::TOO_MANY_REQUESTS, .. })));
+        release.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while pool.slots.available_permits() == 0 { tokio::task::yield_now().await; }
+        }).await.unwrap();
+        assert!(pool.run(Lang::En, || 42).await.is_ok());
+    }
 
     #[test]
     fn iso_dates() {
