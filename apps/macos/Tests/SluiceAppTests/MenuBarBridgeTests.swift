@@ -219,13 +219,21 @@ final class MenuBarBridgeTests: XCTestCase {
         values.rows[0].enabled = true
         values.rows[0].checked = false
         values.rows[0].image = nil
-        values.rows[0].column = nil
         values.rows[0].submenuMinimumWidth = 400
         values.rows[0].submenu?[2].test = .init(testing: false, failed: true)
         XCTAssertTrue(original.sameShape(as: values))
         XCTAssertTrue(values.sameShape(as: original))
 
         var changed = original
+        changed.rows[0].column = nil
+        XCTAssertFalse(original.sameShape(as: changed), "A removed column requires rebuilding the item view")
+        changed = original
+        changed.rows[0].titleColor = nil
+        XCTAssertFalse(original.sameShape(as: changed), "Removing an attributed title requires a new renderer")
+        changed = original
+        changed.rows[0].actionable = false
+        XCTAssertFalse(original.sameShape(as: changed), "The native action is assigned when the item is built")
+        changed = original
         changed.rows.removeLast()
         XCTAssertFalse(original.sameShape(as: changed))
         changed = original

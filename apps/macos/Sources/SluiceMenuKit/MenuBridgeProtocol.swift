@@ -72,9 +72,11 @@ public struct MenuRowData: Codable, Equatable, Sendable {
         self.submenu = submenu; self.submenuMinimumWidth = submenuMinimumWidth
     }
 
-    /// Same rows in the same places: only values differ, so the open menu can be updated in place.
+    /// Same rows and renderers in the same places: only values differ, so the open menu can be updated in place.
     public func sameShape(as other: MenuRowData) -> Bool {
-        id == other.id && kind == other.kind && (submenu?.count ?? -1) == (other.submenu?.count ?? -1)
+        id == other.id && kind == other.kind && actionable == other.actionable
+            && (column != nil) == (other.column != nil) && (titleColor != nil) == (other.titleColor != nil)
+            && (submenu?.count ?? -1) == (other.submenu?.count ?? -1)
             && zip(submenu ?? [], other.submenu ?? []).allSatisfy { $0.sameShape(as: $1) }
     }
 }
