@@ -20,7 +20,7 @@ impl ScriptHost {
     pub fn fire_event(&self, name: &str, data: Value) {
         if !self.enabled {return;}
         let Some(router)=self.router.read().unwrap().upgrade() else {return;};
-        for script in self.scripts.iter().filter(|s| s.enabled && s.kind=="event" && s.event_name.as_deref()==Some(name)) {
+        for script in self.scripts.iter().filter(|s| self.is_enabled(s) && s.kind=="event" && s.event_name.as_deref()==Some(name)) {
             let script=script.clone();let router=router.clone();let data=data.clone();let name=name.to_string();
             if let Some(handle)=self.runtime.read().unwrap().clone() {handle.spawn(async move {router.scripts.execute(&script,json!({"$event":{"name":name,"data":data}})).await;});}
         }
@@ -28,7 +28,7 @@ impl ScriptHost {
     pub fn start_cron(&self, stopped: &tokio_util::sync::CancellationToken) {
         if !self.enabled || self.cron_started.swap(true,std::sync::atomic::Ordering::AcqRel) {return;}
         let weak=self.router.read().unwrap().clone();
-        for script in self.scripts.iter().filter(|s| s.enabled && s.kind=="cron") {
+        for script in self.scripts.iter().filter(|s| s.kind=="cron") {
             let Ok(cron)=parse_cron(script.cronexp.as_deref().unwrap_or("")) else {continue;};
             let stopped=stopped.clone();let weak=weak.clone();let script=script.clone();
             tokio::spawn(async move {

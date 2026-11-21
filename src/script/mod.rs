@@ -42,6 +42,7 @@ pub trait ScriptExecutor: Send + Sync {
 pub struct ScriptHost {
     pub enabled: bool,
     pub scripts: Vec<ScriptConfig>,
+    overrides: RwLock<HashMap<String,bool>>,
     queue: mpsc::SyncSender<Job>,
     router: RwLock<Weak<Router>>,
     store: Arc<store::Store>,
@@ -75,15 +76,21 @@ impl ScriptHost {
                 }
             }).expect("script worker thread");
         }
-        Arc::new(Self { enabled: cfg.general.scripting.unwrap_or(true), scripts: cfg.scripts.clone(), queue,
+        Arc::new(Self { enabled: cfg.general.scripting.unwrap_or(true), scripts: cfg.scripts.clone(), overrides: RwLock::new(HashMap::new()), queue,
             router: RwLock::new(Weak::new()), store: store::Store::open(cfg.script_store.clone(), cfg.script_store_uid), last: Mutex::new(HashMap::new()), runtime: RwLock::new(None), cron_started: false.into() })
     }
     pub fn bind(&self, router: &Arc<Router>) { *self.router.write().unwrap() = Arc::downgrade(router); *self.runtime.write().unwrap() = tokio::runtime::Handle::try_current().ok(); }
-    pub fn first_http(&self, kind: &str, url: &str) -> Option<&ScriptConfig> { self.scripts.iter().find(|s| self.enabled && s.enabled && s.kind == kind && s.regex.as_ref().is_some_and(|r| r.is_match(url))) }
-    pub fn has_http(&self) -> bool { self.enabled && self.scripts.iter().any(|s| s.enabled && s.kind.starts_with("http-")) }
+    pub fn is_enabled(&self, script: &ScriptConfig) -> bool { *self.overrides.read().unwrap().get(&script.name).unwrap_or(&script.enabled) }
+    pub fn set_enabled(&self, name: &str, enabled: bool) -> bool {
+        if !self.scripts.iter().any(|s| s.name==name) { return false; }
+        self.overrides.write().unwrap().insert(name.into(),enabled); true
+    }
+    pub fn inherit_overrides(&self, old: &Self) { *self.overrides.write().unwrap()=old.overrides.read().unwrap().clone(); }
+    pub fn first_http(&self, kind: &str, url: &str) -> Option<&ScriptConfig> { self.scripts.iter().find(|s| self.enabled && self.is_enabled(s) && s.kind == kind && s.regex.as_ref().is_some_and(|r| r.is_match(url))) }
+    pub fn has_http(&self) -> bool { self.enabled && self.scripts.iter().any(|s| self.is_enabled(s) && s.kind.starts_with("http-")) }
     pub fn status(&self) -> Value {
         let last = self.last.lock().unwrap();
-        json!({"enabled": self.enabled, "scripts": self.scripts.iter().map(|s| { let mut v = serde_json::to_value(s).unwrap(); v["last"] = serde_json::to_value(last.get(&s.name)).unwrap(); v }).collect::<Vec<_>>()})
+        json!({"enabled": self.enabled, "scripts": self.scripts.iter().map(|s| { let mut v = serde_json::to_value(s).unwrap(); v["enabled"] = json!(self.is_enabled(s)); v["last"] = serde_json::to_value(last.get(&s.name)).unwrap(); v }).collect::<Vec<_>>()})
     }
     pub async fn run_named(&self, name: &str, kind: &str, globals: Value) -> Output {
         match self.scripts.iter().find(|s| s.name == name && s.kind == kind) {
@@ -95,7 +102,7 @@ impl ScriptHost {
 impl ScriptExecutor for ScriptHost {
     async fn execute(&self, script: &ScriptConfig, globals: Value) -> Output {
         let failure = |error: &str| Output { value: json!({}), run: ScriptRun {name: script.name.clone(), kind: script.kind.clone(), time_ms: crate::live::now_ms(), outcome: "skipped".into(), error: Some(error.into()), ..Default::default()} };
-        if !self.enabled || !script.enabled { return failure("scripting disabled"); }
+        if !self.enabled || !self.is_enabled(script) { return failure("scripting disabled"); }
         let (reply, rx) = tokio::sync::oneshot::channel();
         let job = Job {script: script.clone(), globals, handle: tokio::runtime::Handle::current(), router: self.router.read().unwrap().clone(), store: self.store.clone(), reply};
         let output = match self.queue.try_send(job) {
@@ -203,6 +210,21 @@ fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &Job) -> Output 
     Output {value, run: ScriptRun {name: job.script.name.clone(), kind: job.script.kind.clone(), time_ms: crate::live::now_ms(), ms: started.elapsed().as_millis() as u64, outcome: if error.is_some() {"error"} else {"done"}.into(), error, notes} }
 }
 
+pub use events::notifications;
+pub fn validate_references(cfg: &crate::config::Config) -> Result<()> {
+    fn matcher(m: &crate::rule::Matcher, cfg: &crate::config::Config) -> Result<()> {
+        match m {
+            crate::rule::Matcher::Script {name,..} => anyhow::ensure!(cfg.scripts.iter().any(|s| s.name==*name && s.kind=="rule"),"SCRIPT references missing rule script {name:?}"),
+            crate::rule::Matcher::And(v)|crate::rule::Matcher::Or(v)=>for m in v {matcher(m,cfg)?;},
+            crate::rule::Matcher::Not(m)=>matcher(m,cfg)?, _=>{}
+        } Ok(())
+    }
+    for rule in &cfg.rules {matcher(&rule.matcher,cfg)?;}
+    for (_,value) in &cfg.hosts {if let Some(name)=value.strip_prefix("script:") {anyhow::ensure!(cfg.scripts.iter().any(|s| s.name==name && s.kind=="dns"),"Host references missing DNS script {name:?}");}}
+    Ok(())
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,19 +289,6 @@ mod tests {
     }
 }
 
-pub use events::notifications;
-pub fn validate_references(cfg: &crate::config::Config) -> Result<()> {
-    fn matcher(m: &crate::rule::Matcher, cfg: &crate::config::Config) -> Result<()> {
-        match m {
-            crate::rule::Matcher::Script {name,..} => anyhow::ensure!(cfg.scripts.iter().any(|s| s.name==*name && s.kind=="rule"),"SCRIPT references missing rule script {name:?}"),
-            crate::rule::Matcher::And(v)|crate::rule::Matcher::Or(v)=>for m in v {matcher(m,cfg)?;},
-            crate::rule::Matcher::Not(m)=>matcher(m,cfg)?, _=>{}
-        } Ok(())
-    }
-    for rule in &cfg.rules {matcher(&rule.matcher,cfg)?;}
-    for (_,value) in &cfg.hosts {if let Some(name)=value.strip_prefix("script:") {anyhow::ensure!(cfg.scripts.iter().any(|s| s.name==name && s.kind=="dns"),"Host references missing DNS script {name:?}");}}
-    Ok(())
-}
 
 #[cfg(test)]
 mod phase_two_tests {
