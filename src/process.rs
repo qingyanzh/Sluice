@@ -138,7 +138,10 @@ fn owner_of(pid: i32, snapshot: Option<&mut Snapshot>) -> Option<Owner> {
 /// Owners found the moment a connection was accepted, by the client's address: a client that
 /// sends one short request and closes (WPS's pings, a browser's spare pre-connection) is
 /// gone by the time the request is read and routed, and its socket with it.
-static EARLY: Mutex<Vec<(SocketAddr, Instant, Owner)>> = Mutex::new(Vec::new());
+type EarlyKey = (bool, SocketAddr, u16);
+static EARLY: Mutex<Vec<(EarlyKey, Instant, Option<Owner>)>> = Mutex::new(Vec::new());
+const EARLY_LIMIT: usize = 4096;
+static PREFETCH_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32);
 const EARLY_KEEP: Duration = Duration::from_secs(30);
 
 /// Looks up the owner of a just-accepted local connection now, in the background.
@@ -156,21 +159,34 @@ pub fn prefetch_tunnel_owner(udp: bool, client: SocketAddr, remote_port: u16) {
 
 fn prefetch(udp: bool, client: SocketAddr, port: u16) {
     let asked = Instant::now();
+    let key = (udp, client, port);
+    begin_prefetch(key, asked);
+    // Best effort: keep bursts out of Tokio's unbounded blocking queue.
+    let Ok(permit) = PREFETCH_SLOTS.try_acquire() else { return };
     tokio::task::spawn_blocking(move || {
-        if let Some(owner) = lookup_owner_asked(udp, client, port, asked) { remember_owner(client, owner, Instant::now()); }
+        let _permit = permit;
+        if let Some(owner) = lookup_owner_asked(udp, client, port, asked) { remember_owner(key, owner, asked); }
     });
 }
 
-fn remember_owner(client: SocketAddr, owner: Owner, now: Instant) {
+fn begin_prefetch(key: EarlyKey, asked: Instant) {
     let mut early = EARLY.lock().unwrap();
-    early.retain(|(addr, at, _)| *addr != client && now.saturating_duration_since(*at) < EARLY_KEEP);
-    early.push((client, now, owner));
+    early.retain(|(old, at, _)| *old != key && asked.saturating_duration_since(*at) < EARLY_KEEP);
+    if early.len() == EARLY_LIMIT { early.remove(0); }
+    // A new socket invalidates the old result immediately, before its lookup runs.
+    early.push((key, asked, None));
 }
 
-/// The owner found early for `client`, if any.
-pub fn early_owner(client: SocketAddr) -> Option<Owner> {
+fn remember_owner(key: EarlyKey, owner: Owner, asked: Instant) {
+    let mut early = EARLY.lock().unwrap();
+    // A slow lookup for an older socket must not replace its successor's result.
+    if let Some((_, _, entry)) = early.iter_mut().find(|(old, at, _)| *old == key && *at == asked) { *entry = Some(owner); }
+}
+
+/// The owner found early for this transport/client/peer-port tuple, if any.
+pub fn early_owner(udp: bool, client: SocketAddr, remote_port: u16) -> Option<Owner> {
     let now = Instant::now();
-    EARLY.lock().unwrap().iter().rev().find(|(addr, at, _)| *addr == client && now.saturating_duration_since(*at) < EARLY_KEEP).map(|(_, _, o)| o.clone())
+    EARLY.lock().unwrap().iter().rev().find(|(key, at, _)| *key == (udp, client, remote_port) && now.saturating_duration_since(*at) < EARLY_KEEP).and_then(|(_, _, o)| o.clone())
 }
 
 /// Whether this core can see every process's sockets. Running as a normal user (system
@@ -437,6 +453,8 @@ mod tests {
     use super::*;
     use std::net::{TcpListener, TcpStream, UdpSocket};
 
+    static EARLY_TEST: Mutex<()> = Mutex::new(());
+
     fn me() -> String {
         std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned()
     }
@@ -463,12 +481,36 @@ mod tests {
 
     #[test]
     fn an_owner_found_early_outlives_its_socket() {
+        let _test = EARLY_TEST.lock().unwrap();
         let client: SocketAddr = "127.0.0.1:61001".parse().unwrap();
         let owner = Owner { pid: 7, name: "wpscloudsvr".into(), path: Some("/Applications/wpsoffice.app/x".into()) };
-        assert!(early_owner(client).is_none());
-        remember_owner(client, owner.clone(), Instant::now());
-        assert_eq!(early_owner(client), Some(owner), "the request is routed after the client closed");
-        assert!(early_owner("127.0.0.1:61002".parse().unwrap()).is_none());
+        assert!(early_owner(false, client, 443).is_none());
+        let asked = Instant::now();
+        begin_prefetch((false, client, 443), asked);
+        remember_owner((false, client, 443), owner.clone(), asked);
+        assert_eq!(early_owner(false, client, 443), Some(owner), "the request is routed after the client closed");
+        assert!(early_owner(false, "127.0.0.1:61002".parse().unwrap(), 443).is_none());
+    }
+
+    #[test]
+    fn early_owners_are_scoped_bounded_and_old_prefetches_cannot_win() {
+        let _test = EARLY_TEST.lock().unwrap();
+        let client: SocketAddr = "127.0.0.1:61003".parse().unwrap();
+        let owner = Owner { pid: 7, name: "old".into(), path: None };
+        let key = (false, client, 443);
+        let first = Instant::now();
+        begin_prefetch(key, first);
+        remember_owner(key, owner.clone(), first);
+        assert!(early_owner(true, client, 443).is_none(), "TCP is not UDP");
+        assert!(early_owner(false, client, 80).is_none(), "different peer port");
+        let next = first + Duration::from_nanos(1);
+        begin_prefetch(key, next);
+        remember_owner(key, owner.clone(), first);
+        assert!(early_owner(false, client, 443).is_none(), "old completion cannot reappear");
+        remember_owner(key, owner.clone(), next);
+        assert_eq!(early_owner(false, client, 443), Some(owner));
+        for port in 1..=EARLY_LIMIT + 1 { begin_prefetch((true, client, port as u16), Instant::now()); }
+        assert!(EARLY.lock().unwrap().len() <= EARLY_LIMIT);
     }
 
     #[test]

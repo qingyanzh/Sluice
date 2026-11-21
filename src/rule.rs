@@ -210,11 +210,11 @@ impl ConnInfo {
                     return None;
                 }
                 let (udp, remote) = (matches!(self.proto, Proto::Udp | Proto::Quic), self.app_remote_port);
-                if let Some(owner) = crate::process::early_owner(src) { return Some(owner); }
+                if let Some(owner) = crate::process::early_owner(udp, src, remote) { return Some(owner); }
                 let asked = std::time::Instant::now();
                 let found = tokio::task::spawn_blocking(move || crate::process::lookup_owner_asked(udp, src, remote, asked)).await.ok().flatten();
                 // Gone already: the lookup started when it was accepted may have caught it.
-                found.or_else(|| crate::process::early_owner(src))
+                found.or_else(|| crate::process::early_owner(udp, src, remote))
             })
             .await
             .as_ref()
