@@ -830,6 +830,20 @@ extension String {
 
 // MARK: overview
 
+/// A drag reports cumulative translation, so every update uses the original size.
+struct PaneResize {
+    private var origin: Double?
+    var isDragging: Bool { origin != nil }
+
+    mutating func update(current: Double, translation: Double, range: ClosedRange<Double>) -> Double {
+        let start = origin ?? current
+        origin = start
+        return min(max(start + translation, range.lowerBound), range.upperBound)
+    }
+
+    mutating func end() { origin = nil }
+}
+
 /// A pane whose width the user drags from its leading or trailing edge; the width is
 /// remembered per `key`. Double-click the handle to restore the default.
 struct ResizablePane<Content: View>: View {
@@ -840,7 +854,7 @@ struct ResizablePane<Content: View>: View {
     var edge: HorizontalEdge = .leading
     @ViewBuilder var content: Content
     @AppStorage private var stored: Double
-    @State private var dragStart: CGFloat?
+    @State private var resize = PaneResize()
     @State private var hovering = false
 
     init(key: String, defaultWidth: CGFloat, range: ClosedRange<CGFloat>, edge: HorizontalEdge = .leading, @ViewBuilder content: () -> Content) {
@@ -857,7 +871,7 @@ struct ResizablePane<Content: View>: View {
                 Color.clear.frame(width: 10)
                     .contentShape(Rectangle())
                     .overlay {
-                        Capsule().fill(DS.accent.opacity(hovering || dragStart != nil ? 0.55 : 0))
+                        Capsule().fill(DS.accent.opacity(hovering || resize.isDragging ? 0.55 : 0))
                             .frame(width: 3).padding(.vertical, 24)
                     }
                     // Centred in the gap between this pane and its neighbour.
@@ -868,12 +882,12 @@ struct ResizablePane<Content: View>: View {
                     }
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                         .onChanged { value in
-                            let start = dragStart ?? width
-                            if dragStart == nil { dragStart = width }
                             let delta = edge == .leading ? -value.translation.width : value.translation.width
-                            stored = Double(min(max(start + delta, range.lowerBound), range.upperBound))
+                            stored = resize.update(current: Double(width), translation: Double(delta),
+                                                   range: Double(range.lowerBound)...Double(range.upperBound))
                         }
-                        .onEnded { _ in dragStart = nil })
+                        .onEnded { _ in resize.end() })
+                    .onDisappear { resize.end() }
                     .onTapGesture(count: 2) { withAnimation(DS.spring) { stored = Double(defaultWidth) } }
                     .appHelp(L("拖动调整宽度，双击恢复默认"))
             }

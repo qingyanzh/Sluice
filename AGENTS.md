@@ -46,7 +46,7 @@ Sluice 是功能强大的专业网络代理软件。主线是自定义配置，�
 - `DesktopCards.swift`：桌面卡片（出口守护卡片、账号卡片）。`DesktopCards` 按“设置 → 桌面卡片”里各自的开关（`desktopCard.<id>.enabled`）显示或隐藏 `DesktopCardPanel`（桌面图标之上、窗口之下的无边框面板），大小和位置按卡片分别记住；卡片里打开 Sluice 窗口经 `AppWindows`。守护状态的文字和配色来自 `EgressGuardPresentation`，与守护页共用。
 - `AppEvents.swift`：事件（`AppEvents`）与通知条 `NoticeStrip`。通知条在窗口工具栏右侧、系统代理和增强模式按钮左边，不占页面的行；每页第一行 `PageHeaderRow`（`Components.swift`，由 `PaneHeader` 的 `leading`/`trailing` 生成）左边放筛选和搜索、右边放操作按钮；通知条始终显示（无内容时写“没有新通知”），持续存在的情况和未读事件都进这里；需要用户动手才能继续的问题（如辅助程序安装、批准、更新）由 `HelperPrompt` 用对话框询问。
 - `SemanticColors.swift`：信息类别的配色（`Semantic`：出站、规则类型、协议；`LogLevel`：日志级别）和共用的 `RuleTypeTag`、路由日志解析 `RoutingLog`。日志、规则、请求和面板显示这些信息时都从这里取色，不要另写颜色。
-- `Components.swift`：通用控件（状态点、按钮样式、`PaneHeader`、卡片、数字格式化、`ResizablePane`）。`Sheets.swift` 是表单公共部件，`DesignSystem.swift` 里的 `DS` 是布局、颜色和字体令牌（规范见 `docs/design-language.md`）。新页面、表单和弹出框的按钮（`glassButton`、`glassMenu`）、图标容器（`IconTile`、`StateOrb`）、表面层级、配色和动效按该文档“Controls, colour hierarchy and motion”一节使用，不另写颜色、圆角或按钮样式。
+- `Components.swift`：通用控件（状态点、按钮样式、`PaneHeader`、卡片、数字格式化、`ResizablePane`）。`PaneResize` 共用拖动起点与边界计算，宽度面板和请求详情高度都用它，避免重复累加手势的累计位移。`Sheets.swift` 是表单公共部件，`DesignSystem.swift` 里的 `DS` 是布局、颜色和字体令牌（规范见 `docs/design-language.md`）。新页面、表单和弹出框的按钮（`glassButton`、`glassMenu`）、图标容器（`IconTile`、`StateOrb`）、表面层级、配色和动效按该文档“Controls, colour hierarchy and motion”一节使用，不另写颜色、圆角或按钮样式。
 - `API.swift` / `LiveAPI.swift`：控制 API 客户端与 SSE 事件流。`License.swift` 是许可证校验，`Updater.swift` 是 Sparkle 更新。
 
 ## 构建与测试

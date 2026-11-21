@@ -93,6 +93,7 @@ struct DashboardRequestsView: View {
     @AppStorage("dashboard.showDetails") private var showDetails = true
     @State private var mitmShown = false
     @AppStorage("dashboard.detailHeight") private var detailHeight = 300.0
+    @State private var detailResize = PaneResize()
 
     private var source: [DashboardRequest] {
         paused ? frozen : active ? core.activeConnections.map(DashboardRequest.init) : core.connections.map(DashboardRequest.init)
@@ -223,9 +224,11 @@ struct DashboardRequestsView: View {
             .overlay(Capsule().fill(DS.ink3.opacity(0.45)).frame(width: 36, height: 4))
             .frame(height: 9).contentShape(Rectangle())
             .onHover { inside in if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() } }
-            .gesture(DragGesture(minimumDistance: 1).onChanged { value in
-                detailHeight = min(max(220, detailHeight - value.translation.height), Double(max(220, available - 180)))
-            })
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { value in
+                detailHeight = detailResize.update(current: detailHeight, translation: -Double(value.translation.height),
+                                                   range: 220...Double(max(220, available - 180)))
+            }.onEnded { _ in detailResize.end() })
+            .onDisappear { detailResize.end() }
             .accessibilityLabel(L("调整详情面板高度"))
     }
 
