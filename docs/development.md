@@ -140,7 +140,7 @@
 - ✅ smux（sing-mux）：`src/singmux.rs`，smux 和 h2mux 两种会话、填充、UDP 包带地址模式；yamux 和 Brutal 不做（见开发记录）。
 - ✅ juicity：`src/juicity.rs`（见开发记录）。
 - ✅ Hysteria 的 Brutal 拥塞控制：`src/brutal.rs`，v1 和 v2 都用上（见开发记录）。
-- mieru：待做。
+- ✅ mieru（TCP 传输）：`src/mieru.rs`（见开发记录）。mieru 的 UDP 传输不做。
 
 **C. 自定义配置的专业能力**：
 1. **Module**：可复用的规则、重写、MITM、Host 片段，按配置启用（用户指南第 10 节有实现设计）。
@@ -159,6 +159,12 @@
 ## 开发记录
 
 新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
+### 2026-11-21 规划 B：mieru
+
+- **做了什么**：`src/mieru.rs`，按 mieru 的协议文档和 `pkg/protocol` 写的 TCP 客户端：密钥 `PBKDF2-HMAC-SHA256(SHA256(密码‖0‖用户名), SHA256(按 2 分钟取整的 Unix 秒), 64 次, 32 字节)`；每个方向 XChaCha20-Poly1305，24 字节初始 nonce 明文先发，之后每次加解密前加一，客户端的初始 nonce 末 4 字节是用户提示；段是 32 字节元数据单独加密（48 字节），数据段带前后填充；TCP 上没有确认和窗口。每个连接一条新的 TCP 连接、一个会话，打开会话的段里带 `05 01 00 地址` 请求，读到 `05 00 00 地址` 回复后才把数据交给应用；UDP 用 `UDP ASSOCIATE` 后按 `00 长度 SOCKS-UDP 包 ff` 在会话里传。节点行 `mieru, 服务器, 端口, username, password, port-range`，YAML `type: mieru`（只有 `port-range` 时也行）；在链路里作为最后一跳可用。
+- **不做的**：mieru 的 UDP 传输（`transport: UDP`，有确认、重传和窗口，要另写一套）、低熵模式、多个会话复用一条连接（`multiplexing`，只影响性能）。
+- **验证**：`mieru::tests` 用按文档写的测试服务端检查用户提示、请求随打开会话的段一起发出、回复分两段到达时正确去掉、30 KB 往返和关闭会话；密钥按 2 分钟一档，并和逐步写出的构造一致；nonce 按大端整数进位。节点对照里 mihomo 示例的 mieru 节点现在能导入（基线已更新）。
+- **留下的问题**：没有和真实的 mieru 服务端互通；UDP 包在会话里的格式只按文档写，没有对照代码。
 ### 2026-11-21 规划 B：Hysteria 的 Brutal 拥塞控制
 
 - **做了什么**：`src/brutal.rs` 是 quinn 的拥塞控制器，按 Hysteria 的算法：窗口 = 速率 × 平滑 RTT × 2 ÷ 确认率，确认率取最近 5 个一秒槽里确认与丢失的包数，样本不足 50 时为 1，最低 0.8。速率共享（`BrutalConfig.rate`），握手后可以调整。Hysteria v1 每次建连都用 Brutal，先按 `up`，服务器的 hello 给出接收速率后改用它（以前上传用 quinn 默认的 Cubic）。Hysteria 2 新增节点参数 `up`、`down`（节点行、YAML、sing-box 的 `up_mbps`/`down_mbps`；以前这两个参数被当作性能参数丢掉）：认证时把 `down` 填进 `Hysteria-CC-RX`，有 `up` 且服务器没回 `auto` 时上传改用 Brutal，速率取 `up` 和服务器接收速率的较小值，否则用 BBR。quinn 的连接不能中途换控制器，所以 Hysteria 2 用 `SwitchConfig`：两个控制器同时接收事件，由认证结果决定用哪个的窗口。新增依赖 `quinn-proto`（quinn 本身就用这个 crate，只为写出 `RttEstimator` 类型）。

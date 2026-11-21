@@ -58,6 +58,7 @@ pub enum ProxyDef {
     Ssh(crate::ssh::SshConfig),
     Tuic(crate::tuic::Tuic),
     Juicity(crate::juicity::Juicity),
+    Mieru(crate::mieru::Mieru),
     WireGuard(crate::wireguard::Config),
     Socks5 { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
     H2Connect { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
@@ -170,6 +171,7 @@ impl ProxyDef {
             Self::WireGuard(config) => (&config.server, &config.port),
             Self::Tuic(config) => (&config.server, &config.port),
             Self::Juicity(config) => (&config.server, &config.port),
+            Self::Mieru(config) => (&config.server, &config.port),
             Self::Ssh(config) => (&config.server, &config.port),
             Self::Ssr(config) => (&config.server, &config.port),
             Self::Direct(_) => return crate::util::Target::new("0.0.0.0", 0),
@@ -234,6 +236,7 @@ impl ProxyDef {
             ProxyDef::Ssh(config) => parts.extend(config.parts()),
             ProxyDef::Tuic(config) => parts.extend(config.parts()),
             ProxyDef::Juicity(config) => parts.extend(config.parts()),
+            ProxyDef::Mieru(config) => parts.extend(config.parts()),
             ProxyDef::WireGuard(config) => parts.extend(config.parts()),
             ProxyDef::H2Connect { server, port, username, password, tls, sni, skip_cert_verify }
             | ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify }
@@ -691,6 +694,10 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
         "wireguard" => {
             if layer.is_some() { bail!("WireGuard uses UDP, not a TCP stream transport"); }
             ProxyDef::WireGuard(crate::wireguard::Config::parse(server, port, &mut params)?)
+        },
+        "mieru" => {
+            if layer.is_some() { bail!("mieru does not take another stream transport"); }
+            ProxyDef::Mieru(crate::mieru::Mieru::parse(server, port, &mut params)?)
         },
         "juicity" => {
             if layer.is_some() { bail!("juicity uses QUIC, not a TCP stream transport"); }
