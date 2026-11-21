@@ -48,7 +48,7 @@ struct EgressGuardSettings: Equatable {
                 parts.append("nodes=\"\(nodes.joined(separator: ","))\"")
             } else if !policy.isEmpty { parts.append("policy=\(Self.quoted(policy))") }
             parts.append("expect-ip=\"\(expect.joined(separator: ","))\"")
-            if let probe, !probe.isEmpty { parts.append("probe=\(probe)") }
+            if let probe, !probe.isEmpty { parts.append("probe=\(Self.quoted(probe))") }
             if udp { parts.append("udp=allow") }
             if !ports.isEmpty, !apps.isEmpty { parts.append("ports=\"\(ports.map(String.init).joined(separator: ","))\"") }
             if !companions.isEmpty, !domains.isEmpty { parts.append("companions=\"\(companions.joined(separator: ","))\"") }
@@ -61,6 +61,17 @@ struct EgressGuardSettings: Equatable {
         }
 
         private static func quoted(_ value: String) -> String { value.contains(where: { $0 == "," || $0 == " " }) ? "\"\(value)\"" : value }
+
+        var problem: String? {
+            let values = [name, policy, probe ?? ""] + apps + domains + expect + nodes + companions + ips + teams
+            if values.contains(where: { $0.contains(where: { $0.isNewline || $0 == "\"" }) }) {
+                return L("守护字段不能包含双引号或换行")
+            }
+            if name.isEmpty || ["#", ";", "//", "["].contains(where: name.hasPrefix) || name.contains(where: { ",=".contains($0) }) {
+                return L("请填写有效的守护名称")
+            }
+            return nil
+        }
 
         var preset: EgressGuardPreset? { EgressGuardPreset.all.first { $0.id == name } }
         /// A preset's name, else the first app's own name, else the entry's name.
@@ -572,6 +583,8 @@ struct GuardStatus: Decodable, Equatable {
         }
     }
 
+    var totalBlocked: UInt64 { guards.reduce(0) { ByteCount.adding($0, $1.blocked) } }
+
     func status(of name: String) -> Guard? { guards.first { $0.name == name } }
 }
 
@@ -756,7 +769,23 @@ extension HelperClient {
     /// The kill switch stayed off because this proxy app is running.
     @Published var killSwitchConflict: String?
     /// Results already announced, so each change is reported once.
-    private var announced: [String: String] = [:]
+    private(set) var announced: [String: String] = [:]
+    private var refreshRevision = UUID()
+    private let defaults: UserDefaults
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    func refresh(fetch: () async throws -> GuardStatus, isCurrent: () -> Bool) async {
+        let revision = UUID()
+        refreshRevision = revision
+        do {
+            let fresh = try await fetch()
+            guard !Task.isCancelled, revision == refreshRevision, isCurrent() else { return }
+            receive(fresh)
+        } catch {
+            guard !Task.isCancelled, revision == refreshRevision, isCurrent() else { return }
+            statusError = error.localizedDescription
+        }
+    }
     weak var core: Core?
     /// A leak is being answered (`Core.lockDown`).
     var lockingDown = false
@@ -764,7 +793,7 @@ extension HelperClient {
 
     /// Suspects the person has not dismissed.
     var suspects: [GuardStatus.Suspect] {
-        let dismissed = Set(UserDefaults.standard.stringArray(forKey: Self.dismissedKey) ?? [])
+        let dismissed = Set(defaults.stringArray(forKey: Self.dismissedKey) ?? [])
         return (status?.suspects ?? []).filter { !dismissed.contains($0.key) }
     }
 
@@ -800,6 +829,12 @@ extension HelperClient {
 
     func receive(_ status: GuardStatus) {
         self.status = status; statusError = nil
+        let nodeKeys = Set(status.guards.flatMap { g in g.nodes.map { "\(g.name)/\($0.node)" } })
+        let currentKeys = nodeKeys.union((status.monitor?.violations ?? []).map { "audit/" + $0.id })
+            .union((status.monitor?.leaks ?? []).map { "leak/" + $0.id })
+            .union((status.suspects ?? []).map { "suspect/" + $0.key })
+        announced = announced.filter { currentKeys.contains($0.key) }
+        troubled.formIntersection(nodeKeys)
         for violation in status.monitor?.violations ?? [] {
             guard announced["audit/" + violation.id] == nil else { continue }
             announced["audit/" + violation.id] = violation.guard
@@ -820,7 +855,7 @@ extension HelperClient {
                                   action: enhanced ? nil : AppEventAction(title: "开启增强模式") { [weak self] in Task { _ = await self?.core?.setEnhancedMode(true) } },
                                   key: "guard.leak.\(name).\(leak.path ?? leak.process)")
         }
-        let dismissed = Set(UserDefaults.standard.stringArray(forKey: Self.dismissedKey) ?? [])
+        let dismissed = Set(defaults.stringArray(forKey: Self.dismissedKey) ?? [])
         for suspect in status.suspects ?? [] {
             // Dismissed before (the core forgets on reload): tell it again.
             if dismissed.contains(suspect.key) { Task { await core?.dismissSuspect(suspect, remember: false) }; continue }
@@ -973,6 +1008,7 @@ extension Core {
         let original = readConfig()
         var settings = EgressGuardSettings(original)
         change(&settings)
+        if let problem = settings.entries.compactMap(\.problem).first { return problem }
         let text = settings.applied(to: original)
         if text != original, let error = await saveConfig(text, expected: original) { return error }
         await syncKillSwitch()
@@ -1071,8 +1107,10 @@ extension Core {
     func refreshGuardStatus() async {
         EgressGuardState.shared.core = self
         guard let api, state == .running else { return }
-        do { EgressGuardState.shared.receive(try await api.guardStatus()) }
-        catch { EgressGuardState.shared.statusError = error.localizedDescription }
+        let path = configPath, generation = controlGeneration
+        await EgressGuardState.shared.refresh(fetch: { try await api.guardStatus() }, isCurrent: {
+            self.acceptsControlReply(path: path, generation: generation)
+        })
     }
 
     /// The network under this Mac changed: exits and this Mac's own address may differ now.
@@ -1122,8 +1160,10 @@ extension Core {
         guard let api, state == .running, !EgressGuardState.shared.checking else { return }
         EgressGuardState.shared.checking = true
         defer { EgressGuardState.shared.checking = false }
-        do { EgressGuardState.shared.receive(try await api.checkGuard(name: name)) }
-        catch { EgressGuardState.shared.statusError = error.localizedDescription }
+        let path = configPath, generation = controlGeneration
+        await EgressGuardState.shared.refresh(fetch: { try await api.checkGuard(name: name) }, isCurrent: {
+            self.acceptsControlReply(path: path, generation: generation)
+        })
     }
 
     /// Strict mode on the helper backend needs the pf kill switch; on the Network Extension
@@ -1310,7 +1350,7 @@ struct DashboardFocus: Equatable {
 
     static func overall(_ settings: EgressGuardSettings, core: Core, state: EgressGuardState) -> Overall {
         let guards = state.status?.guards ?? []
-        let blocked = guards.reduce(0) { $0 + $1.blocked }
+        let blocked = state.status?.totalBlocked ?? 0
         let problem = guards.contains { g in !g.nodes.contains(where: \.allowed) && g.nodes.contains { $0.isProblem || $0.state == "failed" } }
         let checking = guards.contains { $0.nodes.contains(where: \.checking) } || state.checking
         let (title, tone, icon): (String, Color, String) =
@@ -1333,13 +1373,13 @@ struct DashboardFocus: Equatable {
     /// One guard's state in two words, and its colour.
     static func badge(_ status: GuardStatus.Guard?, running: Bool, checking: Bool = false, error: String? = nil, now: Date = Date()) -> (String, Color) {
         let nodes = status?.nodes ?? []
-        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+        let nowMs = now.timeIntervalSince1970 * 1000
         let latest = status?.recent.first
         // A request refused only because the first exit check was still running (just after a
         // launch, or a new network) is not a block once the exit is verified: it is not
         // "正在拦截". The refusal stays in the recent list, where it happened.
         let waitedForCheck = latest?.waitedForCheck == true && nodes.contains(where: \.allowed)
-        let refusing: Bool = !waitedForCheck && (latest.map { nowMs - $0.timeMs < 60_000 } ?? false)
+        let refusing: Bool = !waitedForCheck && (latest.map { (0..<60_000).contains(nowMs - Double($0.timeMs)) } ?? false)
         return !running ? ("未运行", DS.ink3)
             : error != nil ? ("状态读取失败", DS.warn)
             : checking || nodes.contains(where: \.checking) ? ("正在检测", DS.ink3)
@@ -1377,7 +1417,9 @@ enum AppLookup {
         if let (time, url) = urls[bundleID], time.timeIntervalSinceNow > -60 { lock.unlock(); return url }
         lock.unlock()
         let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-        lock.lock(); urls[bundleID] = (Date(), url); lock.unlock()
+        lock.lock()
+        if urls.count >= 512 { urls.removeAll(keepingCapacity: true) }
+        urls[bundleID] = (Date(), url); lock.unlock()
         return url
     }
 

@@ -1447,6 +1447,7 @@ struct EgressGuardEditor: View {
 
     private var problem: String? {
         let r = result
+        if let problem = r.problem { return problem }
         if r.name.isEmpty || r.name.contains(where: { !($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) { return L("名称只能包含字母、数字、短横线和下划线") }
         if isNew, existing.contains(r.name) { return L("已有同名的出口守护") }
         if r.expect.isEmpty { return L("请添加至少一个允许的出口 IP") }
@@ -1489,7 +1490,7 @@ extension EgressGuardSettings {
 
     /// An IPv4 or IPv6 address, optionally with a prefix length (never /0).
     static func isAddressOrRange(_ text: String) -> Bool {
-        let parts = text.split(separator: "/", maxSplits: 1).map(String.init)
+        let parts = text.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
         guard let address = parts.first else { return false }
         var v4 = in_addr(), v6 = in6_addr()
         let isV4 = inet_pton(AF_INET, address, &v4) == 1
@@ -1502,9 +1503,13 @@ extension EgressGuardSettings {
 
     /// Whether `address` is inside `range` (an address, or address/prefix).
     static func range(_ range: String, contains address: String) -> Bool {
-        let parts = range.split(separator: "/", maxSplits: 1).map(String.init)
+        let parts = range.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
         guard let base = parts.first, let a = bytes(address), let b = bytes(base), a.count == b.count else { return false }
-        let bits = parts.count == 2 ? Int(parts[1]) ?? a.count * 8 : a.count * 8
+        let bits: Int
+        if parts.count == 2 {
+            guard let prefix = Int(parts[1]), (1...a.count * 8).contains(prefix) else { return false }
+            bits = prefix
+        } else { bits = a.count * 8 }
         for i in 0..<a.count {
             let take = min(8, max(0, bits - i * 8))
             if take == 0 { break }

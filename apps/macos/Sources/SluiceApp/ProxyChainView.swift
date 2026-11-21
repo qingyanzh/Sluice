@@ -311,7 +311,7 @@ struct ProxyChainEditor: View {
         saving = true
         Task {
             let error = inLibrary
-                ? await core.saveLibraryChain(group, originalName: originalName)
+                ? await core.saveLibraryChain(group, originalName: originalName, expected: snapshot)
                 : await core.saveProxyChain(group, originalName: originalName, path: path, expected: snapshot)
             saving = false
             if let error { self.error = error } else { dismiss() }

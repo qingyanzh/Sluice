@@ -409,9 +409,11 @@ extension Core {
 
     /// Saves a chain in the library: new, or `originalName` edited (a new name reaches
     /// every profile through `renameLibraryItem`). Every hop must be a node.
-    func saveLibraryChain(_ group: StructuredConfig.Group, originalName: String?) async -> String? {
+    func saveLibraryChain(_ group: StructuredConfig.Group, originalName: String?, expected: String? = nil) async -> String? {
         do { try ProxyChainChanges.validate(group) } catch { return error.localizedDescription }
         let text = nodeLibrary.read()
+        guard expected == nil || text == expected else { return L("节点库已被其他操作修改，请刷新后重试") }
+        if let problem = NodeLibrary.nameProblem(group.name, library: text, profiles: profileTexts(), except: originalName) { return problem }
         let contents = NodeLibrary.contents(of: text)
         let own = originalName ?? group.name
         let nodes = Set(contents.nodes.map(\.name) + contents.chains.map(\.name).filter { $0 != own })

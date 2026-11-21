@@ -130,7 +130,9 @@ enum SocketFlows {
     private func feed() async {
         guard let core, core.state == .running, !core.guardSettings.entries.isEmpty, let api = core.api,
               Self.needed(networkExtension: core.networkExtensionUsed, monitor: EgressGuardState.shared.status?.monitor) else { return }
+        let path = core.configPath, generation = core.controlGeneration
         let flows = await Task.detached(priority: .utility) { SocketFlows.collect() }.value
+        guard core.acceptsControlReply(path: path, generation: generation) else { return }
         guard let body = try? JSONEncoder().encode(["flows": flows]) else { return }
         _ = try? await api.requestData("POST", "/v1/guard/flows", body: body)
     }

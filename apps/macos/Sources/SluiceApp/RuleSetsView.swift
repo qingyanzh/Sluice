@@ -147,8 +147,16 @@ struct RuleSetsView: View {
     }
 
     private func load() async {
-        do { sets = try await core.ruleSetStatus(); if core.state == .running { error = nil } }
-        catch { self.error = error.localizedDescription }
+        let path = core.configPath, generation = core.controlGeneration
+        do {
+            let fresh = try await core.ruleSetStatus()
+            guard !Task.isCancelled, core.configPath == path, core.controlGeneration == generation else { return }
+            sets = fresh
+            if core.state == .running { error = nil }
+        } catch {
+            guard !Task.isCancelled, core.configPath == path, core.controlGeneration == generation else { return }
+            self.error = error.localizedDescription
+        }
     }
 }
 
