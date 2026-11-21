@@ -939,7 +939,6 @@ pub const SMART_TEMPLATE_NAME: &str = "Sluice 模板";
 /// until the template has loaded once, which for a built-in template is never needed.
 pub fn smart_profile(local: &str, variant: &str, subscriptions: &[(String, String)]) -> Result<String> {
     ensure!(matches!(variant, "smart-cn" | "smart-global"), "unknown smart template {variant:?}");
-    ensure!(!subscriptions.is_empty(), "a smart profile needs at least one subscription");
     let mut names = HashSet::new();
     let mut lines = Vec::new();
     for (name, source) in subscriptions {
@@ -948,9 +947,10 @@ pub fn smart_profile(local: &str, variant: &str, subscriptions: &[(String, Strin
         lines.push(format!("{name} = policy-path=\"{source}\""));
     }
     lines.push(format!("{SMART_TEMPLATE_NAME} = policy-path=\"sluice:template/{variant}\", template=true, import-groups=true, import-rules=true"));
-    let all: Vec<&str> = subscriptions.iter().map(|(name, _)| name.as_str()).collect();
-    let output = format!("# Smart profile: groups and rules follow the Sluice template; nodes come from the subscriptions.\n[General]\n{}\n\n[Subscription]\n{}\n\n[Proxy Group]\n默认出口 = select, use={}\n\n[Rule]\nSUBSCRIPTION-RULES,{SMART_TEMPLATE_NAME}\nFINAL,默认出口\n",
-        local_general(local).join("\n"), lines.join("\n"), all.join("|"));
+    // Nodes come from the node library (and any subscriptions named here, for the CLI);
+    // the default exit takes every node.
+    let output = format!("# Smart profile: groups and rules follow the Sluice template; nodes come from the node library.\n[General]\n{}\n\n[Subscription]\n{}\n\n[Proxy Group]\n默认出口 = select, use=*\n\n[Rule]\nSUBSCRIPTION-RULES,{SMART_TEMPLATE_NAME}\nFINAL,默认出口\n",
+        local_general(local).join("\n"), lines.join("\n"));
     Config::parse(&output)?;
     Ok(output)
 }
@@ -1000,8 +1000,9 @@ pub fn detach(local: &str, sources: &std::collections::HashMap<String, String>) 
         let notice_names: HashSet<&str> = notices.iter().map(String::as_str).collect();
         let group_defs = if provider.import_groups {
             // A template draws on the profile's own node subscriptions, as when it is loaded.
+            // A template's "all providers" is every node, as at load time (`use=*`).
             let subs = if provider.template {
-                config.providers.iter().filter(|p| !p.template && !p.import_groups).map(|p| (p.name.clone(), p.name.clone())).collect()
+                vec![(crate::subscription::ALL_NODES.to_string(), crate::subscription::ALL_NODES.to_string())]
             } else {
                 yaml.as_ref().map(|y| provider_subscriptions(y, &provider.path, &provider.name, &mut Vec::new())).unwrap_or_default()
                     .into_iter().filter(|p| config.providers.iter().any(|known| known.name == p.name)).map(|p| (p.clash, p.name)).collect()
@@ -1019,7 +1020,7 @@ pub fn detach(local: &str, sources: &std::collections::HashMap<String, String>) 
             let end = copied.rules.iter().position(|r| r.starts_with("FINAL,")).unwrap_or(copied.rules.len());
             (copied.rules[..end].iter().collect(), copied.rules.get(end))
         } else { (Vec::new(), None) };
-        text = detach_text(&text, &provider.name, &group_lines, &rules, final_rule)?;
+        text = detach_text(&text, &provider.name, provider.template, &group_lines, &rules, final_rule)?;
         renames.extend(copied.owned);
     }
     for (from, to) in &renames { text = replace_reference(&text, from, to); }
@@ -1028,7 +1029,9 @@ pub fn detach(local: &str, sources: &std::collections::HashMap<String, String>) 
 }
 
 /// One subscription's part of [`detach`], as a text edit that keeps the rest as written.
-fn detach_text(text: &str, name: &str, groups: &[&str], rules: &[&String], final_rule: Option<&String>) -> Result<String> {
+/// A template's line goes entirely (it only ever provided groups and rules); another
+/// source keeps its line as a plain node subscription.
+fn detach_text(text: &str, name: &str, template: bool, groups: &[&str], rules: &[&String], final_rule: Option<&String>) -> Result<String> {
     let flags = regex::Regex::new(r",\s*import-(?:groups|rules)\s*=\s*true")?;
     let mut out: Vec<String> = Vec::new();
     let mut section = String::new();
@@ -1053,7 +1056,7 @@ fn detach_text(text: &str, name: &str, groups: &[&str], rules: &[&String], final
             continue;
         }
         match section.as_str() {
-            "[Subscription]" if trimmed.split_once('=').is_some_and(|(n, _)| n.trim() == name) => out.push(flags.replace_all(line, "").into_owned()),
+            "[Subscription]" if trimmed.split_once('=').is_some_and(|(n, _)| n.trim() == name) => if !template { out.push(flags.replace_all(line, "").into_owned()) },
             "[Rule]" if trimmed.split(',').next().is_some_and(|k| k.trim().eq_ignore_ascii_case("SUBSCRIPTION-RULES"))
                 && trimmed.split(',').nth(1).is_some_and(|n| n.trim() == name) => out.extend(rules.iter().map(|r| r.to_string())),
             "[Rule]" if Some(i) == last_final && final_rule.is_some() => out.push(final_rule.expect("checked").clone()),
@@ -1457,6 +1460,25 @@ rule-providers:
     }
 
     #[tokio::test]
+    async fn cancelling_management_of_a_smart_profile_leaves_its_rules_on_every_node() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-detach-smart-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        std::fs::write(dir.join("a.yaml"), "proxies:\n  - {name: 香港 01, type: trojan, server: a.example, port: 443, password: x}\n  - {name: 美国 01, type: trojan, server: b.example, port: 443, password: x}\n").unwrap();
+        std::fs::write(dir.join(crate::subscription::NODE_LIBRARY_FILE), "[Subscription]\nA = policy-path=a.yaml\n").unwrap();
+        let smart = smart_profile(BASE, "smart-cn", &[]).unwrap();
+        let sources = [(SMART_TEMPLATE_NAME.to_string(), crate::ruleset::builtin_template("sluice:template/smart-cn").unwrap().to_string())].into_iter().collect();
+        let detached = detach(&smart, &sources).unwrap().text;
+        assert!(!detached.contains("template=true") && !detached.contains("SUBSCRIPTION-RULES"), "{detached}");
+        let mut cfg = Config::parse(&detached).unwrap();
+        crate::subscription::merge_node_library(&mut cfg, &dir).unwrap();
+        crate::subscription::expand(&mut cfg, &dir, true).await.unwrap();
+        let members = |name: &str| cfg.groups.iter().find(|g| g.name == name).map(|g| g.options.clone()).unwrap_or_default();
+        assert_eq!(members("香港"), ["@A/香港%2001"]);
+        assert_eq!(members("美国"), ["@A/美国%2001"]);
+        crate::router::Router::new(&cfg).unwrap();
+    }
+
+    #[tokio::test]
     async fn detaching_a_managed_profile_keeps_overrides_skips_and_routes() {
         let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-detach-{}", rand::random::<u64>())));
         std::fs::create_dir_all(&*dir).unwrap();
@@ -1626,7 +1648,7 @@ rule-providers:
         assert!(!cfg.rules.iter().any(|r| r.matcher.to_string() == "GEOIP,CN"), "the global template routes China like elsewhere");
         router.resolve(&group_reference(SMART_TEMPLATE_NAME, "默认出口")).unwrap();
         assert!(smart_profile(BASE, "smart-moon", &[("A".into(), "https://a.example".into())]).is_err());
-        assert!(smart_profile(BASE, "smart-cn", &[]).is_err());
+        assert!(smart_profile(BASE, "smart-cn", &[]).is_ok(), "nodes can all come from the node library");
     }
 
     #[test]
