@@ -9,7 +9,7 @@
 - 版本：`Cargo.toml` 为 1.0.10，下一次发布为 1.0.11。`main` 上的改动都尚未发布，所以下面的结构调整不影响已有用户。
 - **当前进度（2026-11-21）**：规划 A 节点库与配置、第 B 组节点协议和规划 C 的五项专业能力已在本地 `main` 完成；本次补齐了六种 JavaScript 脚本、HTTP/规则/DNS/事件/cron、模块脚本和应用“脚本”标签。下一步先补齐下面的审查范围，再开展规划 D 的真机验证与发布准备。
 - 审查前的基线于 2026-11-21 推送到 GitHub `main`；之后的审查提交仍只在本地，未推送、未打包。GitHub `CI` 工作流仍处于手动停用状态，没有更改；剩下规划 D：重新启用 CI 并跑 interop（需用户同意），真机验证（节点协议与真实服务端互通、网关模式、脚本在系统扩展和 Helper 中运行、界面截图），以及发布 1.0.11（用户明确要求打包时才做）。
-- **审查状态**：已恢复并完成 `.codex-brief/audit.md` Resume notes 的应用/服务器 stash；继续修复协议任务生命周期、UDP/填充边界、守护代次、API 路径、诊断脱敏、应用交互及服务端事务/并发问题。**全系统逐文件逐行审查尚未完成**；定向测试通过不代表所有文件已审完，剩余范围在“审查补项”和任务要求的 `.codex-brief/audit-result.md` 中列出。
+- **审查状态**：Second resume 的决定 2（授权流水、乱序退款、旧订单人工复核）和决定 3（菜单 Mach 消息 audit token/同包/团队校验）已落地；决定 1 保留 `275d6f3`。另完成二进制规则集展开、提前进程身份缓存、许可证异步代次、特权 DNS 恢复文件与暂存上限、嵌入内核停止状态和 QUIC 唤醒的修复。**全系统逐文件逐行审查仍未完成**：下述审查补项没有全部关闭，不能把新增测试通过当成全仓库审完。分区结果与未覆盖范围见 `.codex-brief/audit-result.md`。
 - 改造前的实现（智能、完整导入、自定义三种配置，订阅写在各配置里或订阅库第一版）已经替换；“关键设计”的“现有实现”部分保留当时的说明，供对照旧代码和迁移逻辑。
 
 ## 产品定位（2026-11-20 定）
@@ -20,6 +20,12 @@
 - **节点全局共享**：订阅、手动节点和链路属于整个应用，不属于某份配置；配置只决定怎么分流。
 
 ## 关键设计（改动前先看）
+
+### 授权流水与本地通信边界
+
+- `server/src/entitlement.rs`：只追加 baseline、purchase、admin、extension、refund；`licenses` 是事务内重放的投影。退款跳过相应购买，保留其余购买的原 plan/mode/付款时间；管理员绝对授权编辑在其流水位置生效，批量延长是相对操作。旧快照只有前后链与当前权益一致时才转成可退款流水；无法证明的保持当前授权并标 `manual_review`，后台隐藏自动退款操作。原有 `prev_*` 仅供历史详情，不再用于退款恢复。
+- `MenuBridgeProtocol.swift`、`MenuPeerIdentity.swift`、`SluiceMenuIPC`：请求/回复都按内核 audit trailer 取 PID，经 `proc_pidpath` 与 audit-token 绑定的 SecCode 校验同一外层 Sluice 包；带 Team ID 的构建还要求同团队且签名有效。重连需要通过校验的 ping 回复，不能仅凭端口名字隐藏回退图标。共用常用 run-loop 模式保持菜单展开时刷新；单消息最多 2 MiB，发送/回复有超时。
+- 特权 DNS journal/锁不接受链接、非当前有效用户所有、可由组/他人写入或非普通文件，备份最多 1 MiB；内核完整写入后不覆盖发布。Helper 暂存上限 512 MiB，复制过程中尺寸变化则拒绝。`tunnel_ffi` 到工作线程退出前保持 stopping，并发 stop 等待且不误停下一代。
 
 ### JavaScript 脚本（已实现）
 
@@ -157,11 +163,11 @@
 4. ✅ **规则集管理**：“规则 → 规则集”页（见开发记录）。
 5. ✅ **策略编辑器**：批量编辑原来就有；新增拖动排序、引用关系图、从请求打开规则（见开发记录）。
 
-**审查补项（先于 D）**：
-- 内核：补齐 router/reload 与全部测试的逐行闭环；SS/transport、MASQUE/Snell 的部分文件/测试；subscription/yaml_nodes/singbox_nodes/profile_import 的完整遍历；MITM/HTTP3/重写/脚本的余下路径；其余网络、进程、规则集、FFI、命令行文件。已经修过的区域也不能据此标记整个文件已逐行审完。
-- 应用：补齐 Activity、Policy、Nodes、Subscriptions、Rules/RuleSets/Modules/Scripts、Config、Settings、EgressGuard、账号扩展等页面/数据层和共用组件；HTTP/API/SSE、迁移、诊断/许可证/更新路径与完整英文键清理；补齐 MenuBarBridge/MenuSerializer 和协议行为测试。Core、Requests/Dashboard、Logs、DNS、Helper/NE/MenuKit 已看主要路径，但仍欠跨文件和真机验证。
-- 服务端：源码主要路径已读并完成下述修复；继续复核管理员改授权/批量延长与付款并发、旧报价订单确认和创建待付订单数量上限的并发语义。限流洪峰仍需真实压测；旧退款人工处理方式仍需确认边界。菜单 Mach 端口的本地身份校验属于应用专项审查。
-- 真实网络、Helper/NE、菜单辅助程序运行、官方协议服务端互通、完整应用测试（部分会写用户偏好/访问实际数据）、完整诊断导出未执行；本次不启用 CI、不运行应用或 Helper、不操作正在运行的 Sluice、不推送或打包。
+**审查补项（先于 D，仍未全部完成）**：
+- 内核：router/reload/ruleset 的逐行闭环和全部相关测试；SS/其余 transport、MASQUE/Snell 的余下文件/测试；subscription/yaml_nodes/singbox_nodes/profile_import 的完整遍历；MITM/HTTP3/重写/脚本全部余下路径、REALITY 与其他未闭环文件。此次已补读 MRS/SRS/GeoSite、process、main、tunnel_ffi、quic_pipe/quic_sni 和 ICMP；跨模块与真实网络验证仍另列。
+- 应用：Activity、Policy、Nodes、Subscriptions、Rules/RuleSets/Modules/Scripts、Config、Settings、EgressGuard、账号扩展等页面/数据层和共用组件仍欠完整逐行清单；API/SSE、License、Updater 主文件已补读并修复边界，驱动/诊断/迁移及其跨文件关系未全部闭环。MenuBridge 两端和原生封装已补齐身份校验与协议测试；英文键、资源、脚本的全量未使用项清理未完成（只删了验证无调用的 Keychain.resetCache）。
+- Helper/NE 源码已补读并修复恢复文件安全边界、复制上限及 Rust 嵌入生命周期；实际 XPC/NE、启动/停止、签名安装和网络恢复仍未运行。服务端授权流水/退款决定已完成，旧历史不能可靠推导的订单须管理员人工核对；真实并发负载、磁盘故障和部署数据库迁移尚未验证。
+- 真实网络、Helper/NE、菜单辅助程序运行、Developer ID 双向身份、官方协议服务端互通、完整应用测试（部分会写用户偏好/访问实际数据）、完整诊断导出未执行；此次不启用 CI、不运行应用或 Helper、不操作正在运行的 Sluice、不推送或打包。
 
 **D. 真实环境与发布**：重新启用 GitHub 上的 `CI` 工作流（目前被手动停用），跑完整测试和 interop（含 Hysteria v1 与官方服务端）；真实订阅验证与截图；按 `test-matrix.md` 的 S-01–S-05 验证 NE/Helper 常驻内存、通知、睡眠与远程更新；按 `release.md` 发布 1.0.11（打包需用户明确要求）。
 
@@ -171,6 +177,15 @@
 - 模板灰度（`# sluice-template-rollout:`）和出口地区每周复查（默认关闭）已经实现，还没在真实环境里用过。
 
 ## 开发记录
+
+### 2026-11-21 Second resume：授权流水、菜单身份与恢复安全（未全量完成）
+
+- **决定与提交**：按 coordinator note 跳过已完成的决定 1；`1bbcaae` 完成授权流水与迁移/乱序退款，管理员编辑和延长在写事务内重读；`3fefb0a` 完成双向 Mach audit token、同包与团队校验及认证 ping。没有恢复旧 stash 或重做前轮提交。
+- **继续修复**：`963db1d` 消除 MRS 长分支的平方级前缀拷贝，限制 MRS/SRS 域名展开并拒绝损坏/尾随数据；`cb9f5b1` 提前身份缓存按 transport/client/peer-port 分开、绑定代次、限制 4096 项和 32 个预取；`8b81d8e` 供应商计数溢出饱和、零台数不可用、旧授权成功/401/反激活不覆盖新登录，注入内存凭据/偏好/HTTP 做回归；删除经全仓引用检查无调用的 Keychain.resetCache。
+- **恢复与生命周期**：`40bda56` 校验特权 DNS 备份和锁的所有者/权限/类型/硬链接数、拒绝符号链接/FIFO/超大文件，不覆盖发布新备份；Helper 拒绝大于 512 MiB 或复制中变长/变短的内核并清理失败暂存。`b43283c` 嵌入内核清理完才准重启、并发 stop 等待且不误发宿主 SIGTERM，QUIC poller 避免关闭时丢唤醒与锁内回调。
+- **覆盖与限制**：补读 main/process/MRS/SRS/GeoSite/FFI/QUIC Initial/ICMP、API/SSE/License/Updater 主文件、MenuBridge 两端和 Helper/NE 文件；没有完成所有剩余页面、传输/导入/MITM/脚本、诊断/迁移、资源/英文键/脚本的逐行闭环，**全量审查仍未完成**，余项列在本页规划和任务报告。未声称查完全部死代码或测得应用流畅度改善。
+- **验证**：每个分区提交前 root clippy 和定向测试通过；最终合并筛选 37 项内核测试、Swift build 与 57 项菜单/授权/SSE/feed/Helper 夹具通过（37 Helper + 20 App）。另有 root config 23 项、server 27 单元 + 30 内存流程通过，server clippy 与网站 JS 语法检查通过；三个既有 gateway/Turnstile TCP 回环测试按 brief 跳过。筛选有重叠，不把各轮次数相加为唯一总数。未运行应用/Helper/NE/菜单进程、真实 TUN/代理/DNS/pf、官方互通、CI、部署、打包或推送；未读取/改写实际 Sluice/账号 Library 数据。依赖 h3 警告与 russh future-incompat 保留。
+- **测试环境**：Swift 可执行目标的 main.swift 顶层常量在 XCTest 导入时不会执行初始化；供隔离测试调用的逻辑所用常量放在函数或其他文件内，避免得到零值。DNS/许可证回归只用临时文件、模拟 setter、内存偏好/凭据与 URLProtocol；嵌入生命周期只用假线程和 Unix socketpair。
 
 ### 2026-11-21 系统审查：恢复遗留修改与稳定性修复（未全量完成）
 
