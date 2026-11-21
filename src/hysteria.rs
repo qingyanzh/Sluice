@@ -35,6 +35,10 @@ const PROTOCOL_VERSION: u8 = 3;
 pub const DEFAULT_ALPN: &str = "hysteria";
 /// Bytes per second in one Mbps, as Hysteria's `up_mbps` / `down_mbps` count it.
 pub const MBPS: u64 = 125_000;
+
+pub(crate) fn rate_bps(mbps: u64) -> Result<u64> {
+    mbps.checked_mul(MBPS).ok_or_else(|| anyhow!("hysteria bandwidth exceeds the supported range"))
+}
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 fn put_str(out: &mut Vec<u8>, s: &[u8]) {
@@ -238,7 +242,7 @@ impl HysteriaServer {
         let sni = s.sni.unwrap_or_else(|| s.server.clone());
         Ok(HysteriaServer {
             server: s.server, port: s.port, auth: s.auth.into_bytes(), sni, obfs: s.obfs,
-            up_bps: s.up_mbps * MBPS, down_bps: s.down_mbps * MBPS, hop, client_config,
+            up_bps: rate_bps(s.up_mbps)?, down_bps: rate_bps(s.down_mbps)?, hop, client_config,
             live: Mutex::new(None), msg_id: AtomicU16::new(rand::random()),
         })
     }
@@ -429,6 +433,18 @@ pub fn parse_rate_mbps(value: &str) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn excessive_bandwidth_is_rejected_in_both_protocol_versions() {
+        for kind in ["hysteria", "hysteria2"] {
+            for rates in [format!("up={},down=10", u64::MAX), format!("up=10,down={}", u64::MAX)] {
+                let auth = if kind == "hysteria" { "auth=p" } else { "password=p" };
+                let (_, definition) = crate::config::parse_proxy(&format!("HY={kind},host.example,443,{auth},{rates}")).unwrap();
+                assert!(crate::router::build_outbound("HY", &definition).err().unwrap().to_string().contains("bandwidth"));
+            }
+        }
+        assert_eq!(rate_bps(100).unwrap(), 12_500_000);
+    }
 
     #[test]
     fn hello_and_request_layouts_match_struc() {

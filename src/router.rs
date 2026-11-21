@@ -332,7 +332,7 @@ fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
         }
         ProxyDef::Hysteria2 { server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval, up_mbps, down_mbps } => {
             Outbound::Hysteria2(Hy2Server::new(server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval)?
-                .with_bandwidth(up_mbps.unwrap_or(0) * crate::hysteria::MBPS, down_mbps.unwrap_or(0) * crate::hysteria::MBPS))
+                .with_bandwidth(crate::hysteria::rate_bps(up_mbps.unwrap_or(0))?, crate::hysteria::rate_bps(down_mbps.unwrap_or(0))?))
         }
         ProxyDef::Hysteria { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval } => {
             Outbound::Hysteria(HysteriaServer::new(crate::hysteria::Settings { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval })?)

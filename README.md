@@ -40,6 +40,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 - Logical rule nesting is limited to 64 levels. Reloads compare policies and matching flags too, so a routing change rechecks guarded connections.
 - Egress guard inspects TLS hellos buffered with HTTP CONNECT. Failed gateway setup restores forwarding settings; all kernel entry points validate the fake-IP range before starting the tunnel.
 - Closing a Shadowsocks stream cancels its encryption/decryption workers and releases even a silent peer socket (AEAD, 2022 and legacy ciphers).
+- Hysteria v1/v2 reject bandwidth settings that overflow their bytes-per-second representation.
 - `GET /v1/connections` lists recent routing decisions (with `process` when a PROCESS-NAME rule looked it up); `/v1/route` accepts `process=`, `src=` and `proto=`
 - `GET /v1/connections/active` lists live TCP connections and routed UDP/QUIC flows, including per-flow bytes and rates; closing a flow through the API ends it.
 - Rule sets: `RULE-SET,<url|file>,Policy` (text rule lists) and `DOMAIN-SET,<url|file>,Policy` (domain lists, `.example.com` = with subdomains; YAML `payload:` lists also accepted). Remote lists are cached in the profile owner's `~/Library/Caches/Sluice` and refreshed every `rule-set-update-interval` seconds (default 86400).
