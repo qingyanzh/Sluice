@@ -1673,6 +1673,7 @@ final class Core: ObservableObject {
                 if windowVisible, !eventsConnected, observingActiveConnections { await refreshActiveConnections(api) }
                 if Date().timeIntervalSince(lastSubscriptionPoll) >= 60 {
                     lastSubscriptionPoll = Date()
+                    recheckRegionsIfDue()
                     if let fresh = try? await api.subscriptions() { receiveSubscriptions(fresh) }
                 }
                 // Visible: live charts. Hidden: still sample, slowly, so daily totals stay complete.
@@ -2214,6 +2215,36 @@ final class Core: ObservableObject {
         }
     }
 
+    /// "每周自动复查出口地区": off unless turned on. While a smart profile runs, its exit
+    /// regions are confirmed again once they are a week old, without asking.
+    var autoRecheckRegions: Bool {
+        get { preferences.bool(forKey: "regions.autoRecheck") }
+        set { objectWillChange.send(); preferences.set(newValue, forKey: "regions.autoRecheck") }
+    }
+    nonisolated static let regionRecheckInterval: TimeInterval = 7 * 86400
+
+    private var regionCheckKey: String { "regions.lastCheck." + configPath }
+
+    /// Whether a weekly recheck is due now, as a pure rule for tests.
+    nonisolated static func regionRecheckDue(enabled: Bool, running: Bool, smart: Bool, busy: Bool, lastCheck: Date?, now: Date = Date()) -> Bool {
+        guard enabled, running, smart, !busy else { return false }
+        guard let lastCheck else { return true }
+        return now.timeIntervalSince(lastCheck) >= regionRecheckInterval
+    }
+
+    func recheckRegionsIfDue() {
+        let smart: Bool
+        if case .smart = profileKinds[activeProfileName ?? ""] ?? .custom { smart = true } else { smart = false }
+        let last = preferences.object(forKey: regionCheckKey) as? Date
+        guard Self.regionRecheckDue(enabled: autoRecheckRegions, running: state == .running, smart: smart, busy: confirmingRegions != nil, lastCheck: last) else { return }
+        // Recorded first, so a failing recheck waits a week like a successful one.
+        preferences.set(Date(), forKey: regionCheckKey)
+        Task {
+            let summary = await confirmNodeRegions()
+            events.post(.info, title: L("已自动复查出口地区"), detail: summary)
+        }
+    }
+
     /// Asks each subscription node for its exit address (through that node, as the IP
     /// page does) and records the exit region by node identity in
     /// `<profile>.node-regions.json`, which a smart profile's region groups follow.
@@ -2246,6 +2277,7 @@ final class Core: ObservableObject {
         }
         do { try JSONEncoder().encode(regions).write(to: file, options: .atomic) }
         catch { return L("无法保存出口地区：") + error.localizedDescription }
+        preferences.set(Date(), forKey: regionCheckKey)
         if confirmed > 0 { reload() }
         return failed == 0 ? String(format: L("已确认 %lld 个节点的出口地区"), confirmed)
             : String(format: L("已确认 %lld 个节点的出口地区，%lld 个节点没有查到"), confirmed, failed)

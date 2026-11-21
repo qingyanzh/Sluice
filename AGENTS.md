@@ -8,6 +8,10 @@
 
 # 开发说明
 
+## 产品定位
+
+Sluice 是功能强大的专业网络代理软件。主线是自定义配置，策略组、规则、DNS、MITM、重写等能力按专业用户的需要做完整；智能配置是给新手的兼容选项（规则由 Sluice 托管，可取消托管）。导入只取节点，节点全局共享。详见 `docs/development.md`。
+
 ## 仓库结构
 
 | 路径 | 内容 |
@@ -28,7 +32,7 @@
 - `Views.swift`：`Pane` 侧栏枚举、`Sidebar`、`MainView`。`MainView.keptAlive`（活动、请求）打开后常驻、切换时只显示或隐藏，其余页面每次重建；隐藏的页面 `pageActive` 为假，`LiveScope` 暂停实时刷新，需要随页面显隐开关的工作用 `onPageVisibility`，不要用 `onAppear`/`onDisappear`。各页面分在 `ActivityView`、`RequestsView`、`PolicyBrowserView`、`Subscriptions`、`NodeBrowser`、`RuleView`、`LogsView`、`DNSView`、`ConfigView`、`SettingsViews` 等文件。
 - `CommandPalette.swift`：命令面板（⌘K）。`CommandPaletteModel` 是纯逻辑（按当前状态列出命令、按关键词过滤），有单元测试；新增全局操作时在这里加一条命令。
 - `../SluiceMenuKit/`：共用菜单绘制（`MenuColumnView`、`MenuLatencyTestView`、`MenuBarLabel`、`MenuPalette`）与 Mach 端口协议 `MenuBridgeProtocol.swift`；`../SluiceMenuBar/` 和 `MenuBarBridge.swift` 让菜单能在其他应用全屏时显示，避开 macOS 26 对有 Dock 图标应用的限制。主应用的 `MenuBarStatusItem` 构建菜单，`MenuSerializer` 转成行数据发送给辅助程序，辅助程序绘制并回传选中行；辅助程序缺失（如 `swift run`）或退出时回退到主应用自己的状态栏图标。
-- `SubscriptionLibrary.swift`：订阅库（配置目录里的 `subscriptions.library`）的读写和文本处理；配置里用 `名称 = library` 引用，内核在 `subscription::resolve_library` 补全地址。`SubscriptionSource.all(in:statuses:library:)` 把引用解析成订阅，`SubscriptionLibrary.migrate` 是把一份配置的订阅合并进库的纯函数；订阅库窗口 `SubscriptionLibrarySheet` 在同一文件。跨配置的改名、合并、删除在 `Core.swift`（`renameLibrarySubscription`、`migrateSubscriptionsToLibrary`、`deleteLibrarySubscription`、`editLibraryEntry`），订阅页的“移到订阅库”和库订阅的编辑在 `Subscriptions.swift`。
+- `SubscriptionLibrary.swift`：订阅库第一版（`subscriptions.library`、`名称 = library` 引用、移入与合并）。**正在按 `docs/development.md`“关键设计 → 节点库与配置”改造**：订阅、手动节点和链路改为全局的 `nodes.library`，配置不再写订阅；改这一块之前先读那一节，不要在第一版的引用写法上继续扩展。
 - `RequestActions.swift`：请求的共用部分。`RequestFacts` 统一最近请求、活动连接和面板行的数据；`RequestMenu` 把菜单生成为数据（`RequestMenuEntry`），右键菜单和详情栏 `RequestInspector` 都从它渲染；`RequestRules` 负责“从请求新建规则”的文本改动。三处请求列表新增操作时只改这里。
 - `DashboardRequests.swift`：请求行（`DashboardRequest`）、表格单元格和底部详情面板 `DashboardDetailPanel`。主窗口“请求”页（`RequestsView`）和面板窗口共用 `DashboardView.swift` 的 `DashboardRequestsView`（主窗口传入 `mode` 切换最近/活动），改请求界面只改这一处。不在应用包里的程序图标由 `AppNames.standInIcon` 选代表应用（`serviceIcons`）。进程图标和名称由 `AppNames` 按内核上报的可执行文件路径解析，`AppNames.client` 在解码连接时登记路径；Sluice 自己的请求用 `AppNames.internalClient` 表示。
 - `MitmSettings.swift`：面板里的 MITM 设置（`MitmPopover`）。`MitmSettings` 只改写 `[MITM]` 的 `hostname`、`enable`、`http-capture` 三个键，其余行原样保留；`MitmCertificate` 检查 `sluice mitm gen-ca` 生成的证书是否受信任。
@@ -56,7 +60,7 @@ scripts/local-check.sh --help         # 离线综合检查（依赖须已缓存�
 
 - 网站预览：`.claude/launch.json` 里的 `website` 配置（端口 8765，演示模式）。要看后台管理或真实 API，先启动 `account`（端口 8081，管理员是 `admin@sluice.test`，验证码写在它的日志里，数据库在 `server/target/dev-accounts.db`），再启动 `gateway`（端口 8080）。
 - `scripts/build-app.sh` 和 `scripts/build-dmg.sh` 属于打包，按上面的约定，用户要求时才运行。
-- CI（`.github/workflows/ci.yml`）每次推送都跑 `build`（内核测试、clippy、安全检查、`swift test`）和 `server`。`e2e`、`interop`、`tun`、`helper`、`rules`、`mitm`、`subscription` 只在手动触发时运行。`.github/workflows/import-compat.yml` 每周一和手动触发时拉最新 mihomo 和公开模板，与 `scripts/ci/import-compat-baseline.json` 对照（见 `docs/test-matrix.md`）。
+- CI（`.github/workflows/ci.yml`）每次推送都跑 `build`（内核测试、clippy、安全检查、`swift test`）和 `server`。`e2e`、`interop`、`tun`、`helper`、`rules`、`mitm`、`subscription` 只在手动触发时运行。`.github/workflows/import-compat.yml` 每周一和手动触发时拉最新 mihomo 和公开模板，与 `scripts/ci/import-compat-baseline.json` 对照（见 `docs/test-matrix.md`）。导入改为只取节点后，这个只比较策略组和规则的对照会换成节点级对照（见开发文档规划 A 第 6 步）。
 - 系统代理、Helper 安装和真实 TUN 接管会改动本机网络，只在没有其他代理软件的机器上测试。用例和验证边界见 `docs/test-matrix.md`。
 
 ## 版本与发布
