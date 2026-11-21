@@ -983,9 +983,10 @@ impl SsrServer {
         let (mut rd, mut wr) = tokio::io::split(tcp);
         let (app, inner) = tokio::io::duplex(64 * 1024);
         let (mut ird, mut iwr) = tokio::io::split(inner);
+        let mut tasks = tokio::task::JoinSet::new();
         {
             let (protocol, obfs) = (protocol.clone(), obfs.clone());
-            tokio::spawn(async move {
+            tasks.spawn(async move {
                 let mut buf = vec![0u8; 16 * 1024];
                 loop {
                     let n = match ird.read(&mut buf).await { Ok(0) | Err(_) => break, Ok(n) => n };
@@ -999,13 +1000,13 @@ impl SsrServer {
             });
         }
         let (method, key) = (c.method.clone(), self.key.clone());
-        tokio::spawn(async move {
+        tasks.spawn(async move {
             if let Err(e) = downstream(&mut rd, &mut iwr, &method, &key, iv_len, protocol, obfs).await {
                 debug!("SSR downstream closed: {e:#}");
             }
             let _ = iwr.shutdown().await;
         });
-        Ok(Box::new(app))
+        Ok(crate::util::keep_stream(Box::new(app), tasks))
     }
 }
 
@@ -1041,6 +1042,21 @@ async fn downstream<R: AsyncRead + Unpin, W: tokio::io::AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn dropping_the_app_stream_releases_a_silent_peer_for_every_protocol() {
+        for protocol in PROTOCOLS {
+            let config = Config::new("must-not-dial.invalid".into(), 443, "aes-128-cfb", "secret", protocol, "", "plain", "").unwrap();
+            let node = SsrServer::new(config).unwrap();
+            let (raw, _peer) = tokio::io::duplex(65536);
+            let (closed, released) = tokio::sync::oneshot::channel::<()>();
+            let raw = crate::util::keep_stream(Box::new(raw), closed);
+            let stream = crate::transport::through(raw, node.connect(&Target::new("example.test", 443))).await.unwrap();
+            drop(stream);
+            tokio::time::timeout(std::time::Duration::from_secs(1), released).await
+                .expect("dropping an SSR stream must release both halves of a silent peer").unwrap_err();
+        }
+    }
 
     #[test]
     fn names_and_links() {
@@ -1224,17 +1240,15 @@ mod tests {
         assert_eq!(tls_host("", "1.2.3.4"), "");
     }
 
-    /// End to end over a local fake server that mirrors the TLS obfs and origin protocol.
+    /// End to end over an in-memory server that mirrors the TLS obfs and origin protocol.
     #[tokio::test]
     async fn tls_obfs_handshake_against_a_mirror() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let config = Config::new("127.0.0.1".into(), port, "aes-256-cfb", "pw", "origin", "", "tls1.2_ticket_auth", "cdn.example").unwrap();
+        let (raw, mut s) = tokio::io::duplex(65536);
+        let config = Config::new("must-not-dial.invalid".into(), 443, "aes-256-cfb", "pw", "origin", "", "tls1.2_ticket_auth", "cdn.example").unwrap();
         let server = SsrServer::new(config).unwrap();
         let key = server.key.clone();
         let client_id = server.tls_client_id;
         let mirror = tokio::spawn(async move {
-            let (mut s, _) = listener.accept().await.unwrap();
             let mac_key = [key.as_slice(), &client_id].concat();
             let mac = |d: &[u8]| hmac_sha1(&mac_key, &[d])[..10].to_vec();
             let mut header = [0u8; 5];
@@ -1283,7 +1297,7 @@ mod tests {
             stream_cipher("aes-256-cfb", &key, &iv, true)(&mut reply);
             s.write_all(&obfs.encode(&[iv, reply].concat())).await.unwrap();
         });
-        let mut stream = server.connect(&Target::new("10.0.0.1", 80)).await.unwrap();
+        let mut stream = crate::transport::through(Box::new(raw), server.connect(&Target::new("10.0.0.1", 80))).await.unwrap();
         stream.write_all(b"hello").await.unwrap();
         let mut got = [0u8; 5];
         stream.read_exact(&mut got).await.unwrap();
@@ -1425,18 +1439,17 @@ mod chain_b_and_udp_tests {
         }
     }
 
-    /// End to end over a local mirror: aes-256-cfb + auth_chain_b UDP through `open_udp`.
+    /// End to end over an in-memory mirror: aes-256-cfb + auth_chain_b UDP through `open_udp`.
     #[tokio::test]
     async fn udp_round_trip_against_a_mirror() {
-        let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let port = sock.local_addr().unwrap().port();
-        let config = Config::new("127.0.0.1".into(), port, "aes-256-cfb", "pw", "auth_chain_b", "", "tls1.2_ticket_auth", "").unwrap();
+        let (network, mut sock) = crate::udp::pipe_pair();
+        let config = Config::new("must-not-dial.invalid".into(), 443, "aes-256-cfb", "pw", "auth_chain_b", "", "tls1.2_ticket_auth", "").unwrap();
         let server = SsrServer::new(config).unwrap();
         let key = server.key.clone();
         let mirror = tokio::spawn(async move {
-            let mut buf = [0u8; 2048];
-            let (n, peer) = sock.recv_from(&mut buf).await.unwrap();
-            let mut body = buf[16..n].to_vec();
+            let packet = sock.rx.recv().await.unwrap();
+            let buf = packet.data;
+            let mut body = buf[16..].to_vec();
             stream_cipher("aes-256-cfb", &key, &buf[..16], false)(&mut body);
             let len = body.len();
             let hash = hmac_md5(&key, &[&body[len - 8..len - 5]]);
@@ -1454,9 +1467,9 @@ mod chain_b_and_udp_tests {
             out.push(tag);
             let iv = random_bytes(16);
             stream_cipher("aes-256-cfb", &key, &iv, true)(&mut out);
-            sock.send_to(&[iv, out].concat(), peer).await.unwrap();
+            sock.tx.send(crate::udp::Packet { addr: packet.addr, data: [iv, out].concat() }).await.unwrap();
         });
-        let mut pipe = server.open_udp().await.unwrap();
+        let mut pipe = crate::quic_pipe::through(network, server.open_udp()).await.unwrap();
         pipe.tx.send(crate::udp::Packet { addr: Target::new("10.0.0.9", 53), data: b"query".to_vec() }).await.unwrap();
         let reply = tokio::time::timeout(std::time::Duration::from_secs(3), pipe.rx.recv()).await.unwrap().unwrap();
         assert_eq!((reply.addr.to_string(), reply.data), ("10.0.0.9:53".into(), b"answer".to_vec()));
