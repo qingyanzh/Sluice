@@ -2992,3 +2992,7 @@
 
 "节点库已被其他操作修改，请刷新后重试" = "The node library changed. Refresh and try again.";
 "当前配置已切换或修改，请刷新后重试" = "The current profile changed. Refresh and try again.";
+
+"配置或状态文件不是普通文件：" = "The profile or state path is not a regular file: ";
+"配置或状态文件已被其他操作修改：" = "The profile or state file changed: ";
+"部分文件无法恢复，请从迁移备份恢复：" = "Some files could not be restored. Use the migration backup: ";

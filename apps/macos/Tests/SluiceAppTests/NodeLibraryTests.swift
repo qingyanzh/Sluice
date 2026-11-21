@@ -257,3 +257,57 @@ final class NodeLibraryCoreTests: XCTestCase {
         XCTAssertEqual(subscription.name, "b.example")
     }
 }
+
+final class ProfileFileEditsTests: XCTestCase {
+    func testFailureRestoresProfilesLibraryAndStateAndRetainsLegacyLibrary() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let names = ["nodes.library", "a.conf", "a.conf.selections.json", "subscriptions.library", "new.conf"]
+        let urls = names.map { root.appendingPathComponent($0) }
+        for url in urls.dropLast() { try Data(url.lastPathComponent.utf8).write(to: url) }
+        let changes = try urls.enumerated().map { index, url in
+            ProfileFileEdits.Change(url: url, original: try ProfileFileEdits.read(url), updated: index == 3 ? nil : Data("new".utf8))
+        }
+        var count = 0
+        XCTAssertThrowsError(try ProfileFileEdits.apply(changes) { data, url in
+            count += 1
+            try ProfileFileEdits.write(data, to: url)
+            if count == changes.count { throw APIError(message: "injected write failure") }
+        })
+        for change in changes { XCTAssertEqual(try ProfileFileEdits.read(change.url), change.original) }
+        try ProfileFileEdits.apply(changes)
+        for change in changes { XCTAssertEqual(try ProfileFileEdits.read(change.url), change.updated) }
+    }
+    func testStaleFilesAreRejectedBeforeAnyWriteAndSymlinksAreRefused() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = root.appendingPathComponent("a.conf"), second = root.appendingPathComponent("b.conf")
+        try Data("newer".utf8).write(to: second)
+        XCTAssertThrowsError(try ProfileFileEdits.apply([
+            .init(url: first, original: nil, updated: Data("new".utf8)),
+            .init(url: second, original: Data("old".utf8), updated: nil)
+        ]))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertEqual(try Data(contentsOf: second), Data("newer".utf8))
+        try FileManager.default.createSymbolicLink(at: first, withDestinationURL: second)
+        XCTAssertThrowsError(try ProfileFileEdits.read(first))
+        XCTAssertEqual(try Data(contentsOf: second), Data("newer".utf8))
+    }
+    func testBothChoiceFilesArePreparedBeforeEitherIsRenamed() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = SelectionFiles(config: root.appendingPathComponent("a.conf"))
+        let original = Data(#"{"Main":"Old"}"#.utf8)
+        try original.write(to: files.selections)
+        try Data("malformed".utf8).write(to: files.nodes)
+        XCTAssertThrowsError(try files.rename { $0 == "Old" ? "New" : $0 })
+        XCTAssertEqual(try Data(contentsOf: files.selections), original)
+        try Data(#"{"Old":"trojan|host|443"}"#.utf8).write(to: files.nodes)
+        try files.rename { $0 == "Old" ? "New" : $0 }
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(contentsOf: files.selections)), ["Main": "New"])
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(contentsOf: files.nodes)), ["New": "trojan|host|443"])
+    }
+}
