@@ -16,7 +16,7 @@ Sluice 是功能强大的专业网络代理软件。主线是自定义配置，�
 
 | 路径 | 内容 |
 | --- | --- |
-| `src/` | Rust 内核（crate `sluice`）：入站、各出站协议、规则与路由、DNS、TUN、MITM、订阅、控制 API。`main.rs` 是命令行入口，`api.rs` 顶部注释列出全部 API 端点，`config.rs` 是配置解析的唯一依据。 |
+| `src/` | Rust 内核（crate `sluice`）：入站、各出站协议、规则与路由、DNS、TUN、MITM、订阅、控制 API。`main.rs` 是命令行入口，`api.rs` 顶部注释列出全部 API 端点，`config.rs` 是配置解析的唯一依据。`udp::DatagramFragments` 为 Hysteria v1/v2 共用的有界分片重组，限制条目、字节与存活时间，调用前先检查会话仍有效。 |
 | `apps/macos/` | SwiftUI 应用（Swift Package）。`SluiceApp` 是界面，`SluiceHelper` 是特权辅助程序（系统代理、root 内核），`SluiceTunnel` 是 Network Extension，`SluiceHelperShared` 是两者共用的 XPC 协议。 |
 | `server/` | 独立 Rust 项目：账户服务 `sluice-account` 与网关 `sluice-gateway`（许可证、订单、管理后台）。不参与内核构建。 |
 | `website/` | 官网，纯 HTML/CSS/JS，无构建步骤。API 约定见 `website/AUTH.md`。 |

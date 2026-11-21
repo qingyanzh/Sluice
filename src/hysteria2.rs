@@ -134,12 +134,13 @@ fn build_datagrams(session: u32, packet: u16, target: &str, payload: &[u8], max:
     head.extend_from_slice(&[0, 1]);
     put_varint(&mut head, target.len() as u64);
     head.extend_from_slice(target.as_bytes());
-    let room = max.saturating_sub(head.len()).max(1);
-    let chunks: Vec<&[u8]> = if payload.is_empty() { vec![payload] } else { payload.chunks(room).collect() };
-    let count = chunks.len().min(255) as u8;
+    if payload.is_empty() { return if head.len() <= max { vec![Bytes::from(head)] } else { Vec::new() }; }
+    let Some(room) = max.checked_sub(head.len()).filter(|room| *room > 0) else { return Vec::new() };
+    if payload.len() > crate::udp::MAX_PACKET || payload.len().div_ceil(room) > 255 { return Vec::new(); }
+    let chunks: Vec<&[u8]> = payload.chunks(room).collect();
+    let count = chunks.len() as u8;
     chunks
         .iter()
-        .take(255)
         .enumerate()
         .map(|(i, c)| {
             let mut d = head.clone();
@@ -159,29 +160,15 @@ struct UdpDemux {
 }
 
 async fn demux_loop(conn: quinn::Connection, demux: Arc<UdpDemux>) {
-    // Fragments waiting for the rest of their packet, keyed by (session, packet).
-    let mut partial: HashMap<(u32, u16), Vec<Option<Vec<u8>>>> = HashMap::new();
+    let mut partial = crate::udp::DatagramFragments::default();
     while let Ok(raw) = conn.read_datagram().await {
         let Some(d) = parse_datagram(&raw) else { continue };
-        let whole = if d.frag_count <= 1 {
-            d.payload.to_vec()
-        } else {
-            if partial.len() > 1024 {
-                partial.clear();
-            }
-            let slots = partial.entry((d.session, d.packet)).or_insert_with(|| vec![None; d.frag_count as usize]);
-            if let Some(slot) = slots.get_mut(d.frag_id as usize) {
-                *slot = Some(d.payload.to_vec());
-            }
-            if slots.iter().any(Option::is_none) {
-                continue;
-            }
-            partial.remove(&(d.session, d.packet)).unwrap().into_iter().flatten().flatten().collect()
-        };
-        let Some(addr) = std::str::from_utf8(d.addr).ok().and_then(|a| Target::parse_authority(a, 0).ok()) else { continue };
         let tx = demux.sessions.lock().unwrap().get(&d.session).cloned();
-        if let Some(tx) = tx {
-            let _ = tx.try_send(Packet { addr, data: whole });
+        let Some(tx) = tx.filter(|tx| !tx.is_closed()) else { continue };
+        let Some(addr) = std::str::from_utf8(d.addr).ok().and_then(|a| Target::parse_authority(a, 0).ok()) else { continue };
+        if let Some(packet) = partial.feed((d.session, d.packet), d.frag_id, d.frag_count,
+            addr, d.payload, std::time::Instant::now()) {
+            let _ = tx.try_send(packet);
         }
     }
 }
@@ -411,6 +398,15 @@ impl Hy2Server {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn outgoing_fragments_never_truncate_or_exceed_the_capacity() {
+        let header = super::build_datagrams(1, 1, "example.com:53", b"", 1200)[0].len();
+        assert_eq!(super::build_datagrams(1, 1, "example.com:53", b"", header).len(), 1);
+        assert!(super::build_datagrams(1, 1, "example.com:53", b"x", header).is_empty());
+        assert!(super::build_datagrams(1, 1, "example.com:53", &[0; 256], header + 1).is_empty());
+        assert!(super::build_datagrams(1, 1, "example.com:53", &vec![0; crate::udp::MAX_PACKET + 1], 1200).is_empty());
+    }
+
     #[tokio::test]
     async fn udp_sessions_close_with_the_connection_or_the_application_receiver() {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();

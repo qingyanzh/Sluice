@@ -153,11 +153,13 @@ fn parse_message(b: &[u8]) -> Option<UdpMessage> {
 fn build_messages(session: u32, target: &Target, payload: &[u8], max: usize, msg_id: u16) -> Vec<Bytes> {
     let host = host_text(target);
     let head = header_size(&host);
+    if payload.len() > crate::udp::MAX_PACKET || head > max { return Vec::new(); }
     if head + payload.len() <= max {
         return vec![encode_message(session, &host, target.port, 0, 0, 1, payload)];
     }
-    let room = max.saturating_sub(head).max(1);
-    let chunks: Vec<&[u8]> = payload.chunks(room).take(255).collect();
+    let Some(room) = max.checked_sub(head).filter(|room| *room > 0) else { return Vec::new() };
+    if payload.len() > crate::udp::MAX_PACKET || payload.len().div_ceil(room) > 255 { return Vec::new(); }
+    let chunks: Vec<&[u8]> = payload.chunks(room).collect();
     let count = chunks.len() as u8;
     let id = msg_id.max(1);
     chunks.iter().enumerate().map(|(i, c)| encode_message(session, &host, target.port, id, i as u8, count, c)).collect()
@@ -170,23 +172,14 @@ struct UdpDemux {
 }
 
 async fn demux_loop(conn: quinn::Connection, demux: Arc<UdpDemux>) {
-    // Fragments waiting for the rest of their packet, keyed by (session, msg_id).
-    let mut partial: HashMap<(u32, u16), Vec<Option<Vec<u8>>>> = HashMap::new();
+    let mut partial = crate::udp::DatagramFragments::default();
     while let Ok(raw) = conn.read_datagram().await {
         let Some(m) = parse_message(&raw) else { continue };
-        let whole = if m.frag_count <= 1 {
-            m.data
-        } else {
-            if partial.len() > 1024 { partial.clear(); }
-            let slots = partial.entry((m.session, m.msg_id)).or_insert_with(|| vec![None; m.frag_count as usize]);
-            if slots.len() != m.frag_count as usize { continue; }
-            if let Some(slot) = slots.get_mut(m.frag_id as usize) { *slot = Some(m.data); }
-            if slots.iter().any(Option::is_none) { continue; }
-            partial.remove(&(m.session, m.msg_id)).unwrap().into_iter().flatten().flatten().collect()
-        };
         let tx = demux.sessions.lock().unwrap().get(&m.session).cloned();
-        if let Some(tx) = tx {
-            let _ = tx.try_send(Packet { addr: Target::new(&m.host, m.port), data: whole });
+        let Some(tx) = tx.filter(|tx| !tx.is_closed()) else { continue };
+        if let Some(packet) = partial.feed((m.session, m.msg_id), m.frag_id, m.frag_count,
+            Target::new(&m.host, m.port), &m.data, std::time::Instant::now()) {
+            let _ = tx.try_send(packet);
         }
     }
 }
@@ -381,6 +374,8 @@ impl HysteriaServer {
             let mut hold = [0u8; 64];
             loop {
                 tokio::select! {
+                    _ = side.tx.closed() => break,
+                    _ = conn.closed() => break,
                     p = side.rx.recv() => match p {
                         Some(p) => {
                             let max = conn.max_datagram_size().unwrap_or(1200);
@@ -467,6 +462,16 @@ mod tests {
         assert_eq!(read_server_hello(&mut &hello[..]).await.unwrap(), (true, 2, "ok".into()));
         let response = [0u8, 0, 0, 0, 7, 0, 3, b'b', b'a', b'd'];
         assert_eq!(read_server_response(&mut &response[..]).await.unwrap(), (false, 7, "bad".into()));
+    }
+
+    #[test]
+    fn outgoing_fragments_never_truncate_or_exceed_the_capacity() {
+        let target = Target::new("example.com", 53);
+        let header = header_size("example.com");
+        assert_eq!(build_messages(1, &target, b"", header, 1).len(), 1);
+        assert!(build_messages(1, &target, b"x", header, 1).is_empty());
+        assert!(build_messages(1, &target, &[0; 256], header + 1, 1).is_empty());
+        assert!(build_messages(1, &target, &vec![0; crate::udp::MAX_PACKET + 1], 1200, 1).is_empty());
     }
 
     #[test]
@@ -703,6 +708,22 @@ mod peer_tests {
             tokio::time::timeout(Duration::from_secs(5), exchange).await.expect("exchange timed out");
             peer.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn closing_the_application_receiver_removes_its_udp_session() {
+        let (path, endpoint) = server(None);
+        let peer = tokio::spawn(serve(endpoint, "hy1-auth"));
+        let client = node("hy1-auth", None);
+        let pipe = crate::quic_pipe::through(path, client.open_udp()).await.unwrap();
+        let (_, demux) = client.current().await.unwrap();
+        let UdpPipe { tx, rx } = pipe;
+        drop(rx);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !demux.sessions.lock().unwrap().is_empty() { tokio::task::yield_now().await; }
+        }).await.unwrap();
+        drop(tx);
+        peer.abort();
     }
 
     #[tokio::test]

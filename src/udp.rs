@@ -41,6 +41,49 @@ pub fn pipe_pair() -> (UdpPipe, UdpPipe) {
     (UdpPipe { tx: a_tx, rx: a_rx }, UdpPipe { tx: b_tx, rx: b_rx })
 }
 
+/// Bounded, expiring fragment storage for protocols that repeat the address in every fragment.
+/// Only feed packets belonging to a live association.
+pub(crate) struct DatagramFragments<K> {
+    partial: HashMap<K, FragmentPacket>,
+}
+struct FragmentPacket {
+    started: std::time::Instant,
+    addr: Target,
+    slots: Vec<Option<Vec<u8>>>,
+    size: usize,
+}
+impl<K> Default for DatagramFragments<K> {
+    fn default() -> Self { Self { partial: HashMap::new() } }
+}
+impl<K: std::hash::Hash + Eq + Clone> DatagramFragments<K> {
+    pub(crate) fn feed(&mut self, key: K, index: u8, count: u8, addr: Target, data: &[u8], now: std::time::Instant) -> Option<Packet> {
+        self.partial.retain(|_, p| now.saturating_duration_since(p.started) < std::time::Duration::from_secs(10));
+        if count == 0 || index >= count || data.len() > MAX_PACKET {
+            self.partial.remove(&key);
+            return None;
+        }
+        if count == 1 {
+            self.partial.remove(&key);
+            return Some(Packet { addr, data: data.to_vec() });
+        }
+        if !self.partial.contains_key(&key) && self.partial.len() >= 128 { return None; }
+        let packet = self.partial.entry(key.clone()).or_insert_with(|| FragmentPacket {
+            started: now, addr: addr.clone(), slots: vec![None; count as usize], size: 0,
+        });
+        // Never combine fragments that disagree on count or destination.
+        if packet.slots.len() != count as usize || packet.addr.host != addr.host || packet.addr.port != addr.port { return None; }
+        let slot = &mut packet.slots[index as usize];
+        if slot.is_some() { return None; }
+        if packet.size + data.len() > MAX_PACKET { return None; }
+        packet.size += data.len();
+        *slot = Some(data.to_vec());
+        if packet.slots.iter().any(Option::is_none) { return None; }
+        let data = packet.slots.iter_mut().flat_map(|p| p.take().unwrap()).collect();
+        self.partial.remove(&key);
+        Some(Packet { addr, data })
+    }
+}
+
 impl From<SocketAddr> for Target {
     fn from(a: SocketAddr) -> Self {
         Target { host: Host::Ip(a.ip().to_canonical()), port: a.port() }
@@ -702,3 +745,41 @@ mod tests {
         let mut encoded=Vec::new(); target.write_socks_addr(&mut encoded).unwrap();
         assert_eq!(encoded, [1,127,0,0,1,1,187]);
     }
+
+#[cfg(test)]
+mod fragment_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn reordered_fragments_reject_duplicates_count_changes_and_wrong_addresses() {
+        let mut fragments = DatagramFragments::default();
+        let addr = Target::new("example.com", 53);
+        let now = Instant::now();
+        assert!(fragments.feed(1, 1, 2, addr.clone(), b"world", now).is_none());
+        assert!(fragments.feed(1, 1, 2, addr.clone(), b"duplicate", now).is_none());
+        assert!(fragments.feed(1, 0, 3, addr.clone(), b"wrong count", now).is_none());
+        assert!(fragments.feed(1, 0, 2, Target::new("other.com", 53), b"wrong address", now).is_none());
+        let packet = fragments.feed(1, 0, 2, addr, b"hello ", now).unwrap();
+        assert_eq!(packet.data, b"hello world");
+        assert!(fragments.partial.is_empty());
+    }
+
+    #[test]
+    fn invalid_indices_oversized_packets_capacity_and_expiry_are_bounded() {
+        let mut fragments = DatagramFragments::default();
+        let addr = Target::new("example.com", 53);
+        let now = Instant::now();
+        assert!(fragments.feed(1, 0, 0, addr.clone(), b"x", now).is_none());
+        assert!(fragments.feed(1, 1, 1, addr.clone(), b"x", now).is_none());
+        assert!(fragments.feed(1, 0, 1, addr.clone(), &vec![0; MAX_PACKET + 1], now).is_none());
+        assert!(fragments.partial.is_empty());
+        for id in 0..128 { assert!(fragments.feed(id, 0, 2, addr.clone(), &vec![0; 40000], now).is_none()); }
+        assert!(fragments.feed(128, 0, 2, addr.clone(), b"x", now).is_none());
+        assert_eq!(fragments.partial.len(), 128);
+        assert!(fragments.feed(0, 1, 2, addr.clone(), &vec![0; 40000], now).is_none());
+        assert_eq!(fragments.partial[&0].size, 40000);
+        assert!(fragments.feed(128, 0, 2, addr, b"x", now + Duration::from_secs(10)).is_none());
+        assert_eq!(fragments.partial.len(), 1);
+    }
+}
