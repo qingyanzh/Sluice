@@ -137,6 +137,44 @@ final class NodeLibraryMigrationCoreTests: XCTestCase {
         return out.components(separatedBy: "\n").first { $0.contains("outbound:") }?.trimmingCharacters(in: .whitespaces) ?? out
     }
 
+    /// Opt-in: migrates a copy of a real profiles folder (`SLUICE_MIGRATION_SAMPLE`) and
+    /// compares each profile's routing for common destinations before and after. The
+    /// folder itself is never written; downloads use the user's cache.
+    @MainActor func testARealProfilesFolderMovesWithTheSameRouting() async throws {
+        guard let path = ProcessInfo.processInfo.environment["SLUICE_MIGRATION_SAMPLE"] else { throw XCTSkip("set SLUICE_MIGRATION_SAMPLE") }
+        let sample = URL(fileURLWithPath: path)
+        try XCTSkipIf(core == nil, "needs a built core")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = root.appendingPathComponent("profiles")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.copyItem(at: sample, to: dir)
+        let profiles = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".conf") }.sorted()
+        let hosts = ["www.google.com", "www.baidu.com", "chatgpt.com", "claude.ai", "www.youtube.com", "www.apple.com", "github.com", "t.me", "example.com"]
+        func routes() throws -> [String: [String]] {
+            Dictionary(uniqueKeysWithValues: try profiles.map { name in (name, try hosts.map { try route(dir.appendingPathComponent(name), $0) }) })
+        }
+        let before = try routes()
+        let suite = "Migration.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(dir.appendingPathComponent(profiles[0]).path, forKey: "configPath")
+        let app = Core(defaults: defaults, profilesDirectory: dir, discoverExisting: true)
+        await app.migrateToNodeLibraryIfNeeded()
+        let report = try XCTUnwrap(app.migrationReport)
+        print("MIGRATION moved subscriptions/nodes/chains:", report.moved, "needs attention:", report.needsAttention)
+        let after = try routes()
+        var changed: [String] = []
+        for name in profiles {
+            for (index, host) in hosts.enumerated() where before[name]![index] != after[name]![index] {
+                changed.append("\(name) \(host): \(before[name]![index]) → \(after[name]![index])")
+            }
+        }
+        print("MIGRATION routing changes:\n" + (changed.isEmpty ? "none" : changed.joined(separator: "\n")))
+        print("MIGRATION library:\n" + NodeLibrary.contents(of: app.nodeLibrary.read()).subscriptions.map(\.name).joined(separator: ", "))
+        XCTAssertTrue(changed.isEmpty, changed.joined(separator: "\n"))
+    }
+
     @MainActor func testMovingKeepsRoutingAndCanBeUndone() async throws {
         try XCTSkipIf(core == nil, "needs a built core (SLUICE_CORE or target/release/sluice)")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
