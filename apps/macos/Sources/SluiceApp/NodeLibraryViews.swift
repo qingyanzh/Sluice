@@ -202,7 +202,7 @@ struct NodeLibraryTextSheet: View {
             SheetFooter(error: error, primary: busy ? L("检查中…") : L("保存"), enabled: !busy && text != original && core.canChangeProfile, cancel: { dismiss() }) {
                 busy = true
                 Task {
-                    error = await core.saveLibraryText(text)
+                    error = await core.saveLibraryText(text, expected: original)
                     busy = false
                     if error == nil { dismiss() }
                 }
