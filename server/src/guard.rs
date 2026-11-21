@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::account::{lang, ApiError, ApiResult, AppState};
 use crate::store::Store;
+use crate::admin::admin;
 
 pub const KINDS: &[&str] = &["domain", "app", "companion", "prefix", "ip", "team"];
 /// Installations that must report a host before it is published as a companion host.
@@ -112,7 +113,7 @@ pub fn set_item(db: &Connection, preset: &str, kind: &str, value: &str, status: 
         "SELECT status, source FROM guard_items WHERE preset = ?1 AND kind = ?2 AND value = ?3",
         params![preset, kind, value], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
     match &current {
-        Some((s, _)) if s == status => return Ok(false),
+        Some((s, src)) if s == status && !(source == "admin" && src != "admin") => return Ok(false),
         Some((_, src)) if src == "admin" && source != "admin" => return Ok(false),
         _ => {}
     }
@@ -209,7 +210,7 @@ pub fn record_reports(store: &Store, device: &str, items: &[ReportItem], now: i6
                 // reported such helpers from their running apps, and they must not be published.
                 if listed.iter().any(|a| app.starts_with(&format!("{a}."))) { continue; }
                 // Only the vendor's own apps, judged by its prefixes, are published unseen.
-                if active("prefix")?.iter().any(|p| app.starts_with(p.as_str())) && set_item(&tx, &item.preset, "app", &app, "active", "auto", now)? {
+                if active("prefix")?.iter().any(|p| app.starts_with(&format!("{}.", p.trim_end_matches('.')))) && set_item(&tx, &item.preset, "app", &app, "active", "auto", now)? {
                     published.push(json!({ "preset": item.preset, "kind": "app", "value": app }));
                 }
             }
@@ -307,11 +308,6 @@ async fn report(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<
     let published = record_reports(&s.store, &body.device, &body.items, crate::now()).map_err(|e| ApiError::internal(lang, e))?;
     let revision = revision(&s.store).map_err(|e| ApiError::internal(lang, e))?;
     Ok(Json(json!({ "published": published, "revision": revision })).into_response())
-}
-
-fn admin(s: &crate::account::Service, headers: &HeaderMap, lang: crate::mail::Lang) -> Result<String, ApiError> {
-    let (_, account) = s.signed_in(headers, lang)?;
-    if s.config.admin_emails.contains(&account.email) { Ok(account.email) } else { Err(ApiError::new(StatusCode::FORBIDDEN, "forbidden", lang)) }
 }
 
 async fn admin_list(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
@@ -427,6 +423,25 @@ mod tests {
         let feed = feed(&s).unwrap();
         assert_eq!(feed["presets"]["chatgpt"]["retired"], json!(["old.example"]));
         assert_eq!(feed["presets"]["chatgpt"]["retired-apps"], json!(["com.openai.bad"]));
+    }
+
+    #[test]
+    fn confirming_the_current_status_keeps_the_admins_decision() {
+        let s = store();
+        let db = s.db();
+        assert!(set_item(&db, "chatgpt", "domain", "keep.example", "active", "seed", 1).unwrap());
+        assert!(set_item(&db, "chatgpt", "domain", "keep.example", "active", "admin", 2).unwrap());
+        assert!(!set_item(&db, "chatgpt", "domain", "keep.example", "retired", "seed", 3).unwrap());
+        assert!(!set_item(&db, "chatgpt", "domain", "keep.example", "active", "admin", 4).unwrap());
+    }
+
+    #[test]
+    fn a_vendor_prefix_without_a_dot_still_ends_at_a_bundle_component() {
+        let s = store();
+        import(&s, &json!({"presets": {"chatgpt": {"app-prefixes": ["com.openai"]}}}), "seed", 1).unwrap();
+        let app = |value: &str| ReportItem { preset: "chatgpt".into(), kind: "app".into(), value: value.into() };
+        let published = record_reports(&s, "device-0001", &[app("com.openai.client"), app("com.openaifake.client")], 2).unwrap();
+        assert_eq!(published, vec![json!({"preset": "chatgpt", "kind": "app", "value": "com.openai.client"})]);
     }
 
     #[tokio::test]
