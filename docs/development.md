@@ -7,7 +7,10 @@
 ## 当前状态
 
 - 版本：`Cargo.toml` 为 1.0.10，下一次发布为 1.0.11。`main` 上的改动都尚未发布，所以下面的结构调整不影响已有用户。
-- **正在进行**：按“节点库与配置”（见“关键设计”第一条）改造节点和配置的结构，分支 `node-library`，按“规划”的步骤逐步提交，全部完成再合并回 `main`。
+- **正在进行**：按“节点库与配置”（见“关键设计”第一条）改造节点和配置的结构，分支 `node-library`，按“规划 A”的步骤逐步提交，全部完成再合并回 `main`。
+  - **进度（2026-11-20）**：第 0–3 步已提交（`6d75a4c`、`eef32db`、`4b02d76`、`3c68070`），内核已经读节点库、导入只取节点，应用有了节点库的数据层；**下一步是第 4 步（界面）**。分支还没有推送。
+  - 过渡期：界面仍是旧的（订阅在各配置里、订阅库第一版、完整导入窗口），第 4、5 步换掉之前，应用和内核两套写法同时存在。
+- `main` 的状态：最新是 `a161c08`（订阅库第一版、Hysteria v1、无法使用的节点上报），已推送；GitHub 上的 `CI` 工作流被手动停用，这几次推送都没有跑 CI。
 - 现有实现（改造前）：配置有智能配置、完整导入（跟随 Clash/Surge 来源）、自定义三种；订阅写在各配置里，或写在 `subscriptions.library` 里用 `名称 = library` 引用。这些在改造中被替换，替换前的说明保留在“关键设计”的“现有实现”部分，供改代码时对照。
 
 ## 产品定位（2026-11-20 定）
@@ -90,12 +93,15 @@
 
 ## 验证
 
-- 内核：`cargo test --lib -- profile_import singbox subscription:: yaml_nodes rule:: config:: dns::tests mrs:: geosite ruleset::tests::templates reload::tests::a_renamed`，再加 `cargo clippy --all-targets -- -D warnings`。
+- 内核：`cargo test --lib -- profile_import singbox subscription:: yaml_nodes rule:: config:: dns::tests mrs:: geosite ruleset::tests::templ reload::tests::a_renamed hysteria salamander tuic`（目前 207 个），再加 `cargo clippy --all-targets -- -D warnings`。
+- 应用：`swift build`；节点库相关 `swift test --filter 'NodeLibrary|SubscriptionLibrary|SubscriptionSkipped|PolicyGroupNote|RegionRecheck'`。
 - mihomo 对照：`brew install mihomo`，`python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/import-compat-corpus.json <模板目录>`，然后 `python3 -I scripts/ci/import_compat.py <模板目录> <工作目录> --baseline scripts/ci/import-compat-baseline.json`（退出码 1 表示有新差异）。CI 每周一跑一次（`import-compat.yml`）。上次结果：mihomo 能载入的 12 份里 11 份完全一致，proxychain 有 2 处已知差异（已记入基线）。
 - 真实 GeoSite 路由抽查：`sluice smart-profile` 生成配置后用 `sluice route <配置> <主机>`。
 - **本机环境的坑**：
   - 这台机器可能有其他开着 TUN 的代理，DNS 会返回 198.18.x.x，127.0.0.1 的连接会超时。需要回环的测试（ruleset/reload 下载、api、process、server 的 gateway 测试）在改动前就失败，不代表回退。
-  - Swift 稳定失败的 5 个测试：`GlobalNodeTestTests`、`GroupTestHTTPStreamTests`、`GuardFlowFeedTests`、`SubscriptionRenameTests.testStoppedRename…`、`E2ELaunchTests.testControlPort…`。
+  - Swift 稳定失败的测试（都要连 127.0.0.1）：`GlobalNodeTestTests`、`GroupTestHTTPStreamTests`、`GuardFlowFeedTests`、`E2ELaunchTests.testControlPort…`；不设 `SLUICE_CORE` 时还有 `SubscriptionRenameTests.testStoppedRename…`，设了之后它通过，但 `TakeoverLifecycleTests.testSystemProxyAction…` 会启动真实内核并因控制接口超时失败。
+  - 用真实内核的应用测试（`NodeLibraryCoreTests`、`SubscriptionLibraryCoreTests`）找 `SLUICE_CORE` 或 `target/release/sluice`，都没有时跳过：`SLUICE_CORE=$PWD/target/debug/sluice swift test --filter NodeLibrary`（在 `apps/macos` 里运行，内核先 `cargo build`）。
+  - 测试和 `swift build` 共用 `target` 目录时，不要在另一个 worktree 里用同一个 `CARGO_TARGET_DIR` 编译：会让当前目录的测试二进制变成旧代码编出来的，需要 `touch src/lib.rs` 再编。
   - 截不到开发版窗口：终端没有屏幕录制权限，开发版是未打包的可执行文件，桌面控制只认已安装的 Sluice。要截图，需要给终端开屏幕录制权限，或在用户要求时打包。
   - E2E 启动用 `GITHUB_ACTIONS=true SLUICE_E2E=1 SluiceApp -SluiceE2EAPI … -SluiceE2EConfig … -SluiceE2EPane …`，偏好设置和配置目录都是独立的。
   - zsh 里不要用 `path` 作变量名，它会覆盖 PATH。
@@ -106,15 +112,23 @@
 
 | 步骤 | 内容 | 完成标准 |
 | --- | --- | --- |
-| 0 | 收拾工作区：提交模板灰度和出口地区每周复查；丢掉“全部合并”的撤销和写了一半的 `* = library` | 工作区干净 |
+| 0 ✅ | 收拾工作区：提交模板灰度和出口地区每周复查；丢掉“全部合并”的撤销和写了一半的 `* = library` | 工作区干净 |
 | 1 ✅ | 内核：节点库载入、名称检查、`use=*`、链路、`[Node Scope]`、模板把手动节点和链路也算进去 | 单元测试覆盖各种组合 |
 | 2 ✅ | 内核：导入只取节点、provider 归到订阅名下、`dialer-proxy`、`import-nodes` | 各格式解析测试通过 |
 | 3 ✅ | 应用数据层：节点库读写、增删改及影响分析、全局状态 | 单元测试 |
-| 4 | 应用界面：节点页、添加流程、新建配置（自定义为默认，可从 Sluice 规则起步）、节点范围、取消托管、首页卡片、命令面板、节点库文本编辑 | 编译通过，逐页检查 |
+| 4 | 应用界面（分项见表下） | 编译通过，逐页检查 |
 | 5 | 迁移：备份、各类配置转换、校验、恢复 | 各种形态的样本配置迁移前后路由一致 |
 | 6 | 删除过时代码、测试和工作流；外部托管配置载入时报错（从第 2 步挪来：第 4、5 步前应用还会生成托管配置，迁移也要用停止跟随）；删除第 2 步加的两处过渡判断（`provider_nodes` 跳过配置里已有的 provider 订阅、`apply_dialers` 跳过已有导入链路的节点）；节点级 mihomo 对照（同一批订阅形态交给 Sluice 和 mihomo 的解析代码，逐节点比较参数） | 全部测试通过 |
 | 7 | 文档：用户指南第 2、3、4、8 节，README，test-matrix，AGENTS | 文档与行为一致 |
 | 8 | 验证：完整测试、截图（要屏幕录制权限）、真实订阅 | 写进开发记录 |
+
+第 4 步分项（按顺序做，每项完成可单独提交）：
+1. **节点页改为全局**：`Subscriptions.swift` / `NodeBrowser.swift` 从 `NodeLibrary.contents` 和内核的 `/v1/subscriptions` 取数据，按订阅分组，加“手动添加”“链路”两组；编辑、改名、删除走 `Core.renameLibraryItem` / `removeLibraryItem`，删除确认框显示 `libraryImpact`（受影响的组、会变空的组、挡住删除的规则和网络策略、经过它的链路）。延迟按节点全局显示。
+2. **添加流程**：页头“添加”菜单（订阅地址 / 粘贴节点 / 从文件导入 / 新建链路）。订阅地址先预览再保存（用临时配置跑 `sluice catalog` 得到节点数、跳过原因、流量），保存走 `addLibrarySubscription`；粘贴和文件走 `addManualNodes`，显示添加了哪些、跳过了哪些。链路编辑器改为写节点库。
+3. **新建配置窗口**：自定义（默认）可选“空白”（`默认出口 = select, use=*` 加 `FINAL,默认出口`）或“以 Sluice 规则为起点”（模板的组和规则复制成本地内容，不托管）；智能配置标“新手”，节点库为空时同一窗口填订阅地址。配置里不再写订阅。去掉“导入完整配置”入口（`IndependentProfileImportSheet` 在第 6 步删除）。
+4. **智能配置的节点范围**：策略页配置菜单“节点范围…”，用 `NodeChecklist` 按订阅分组勾选，整组或单个节点，写 `[Node Scope]`（整组写 `subscription =`，单个订阅节点写服务器身份，手动节点和链路写名称）；内核报的 `node_scope_missing` 要经 `catalog` / API 传到应用并在节点页提示（内核这一处还没接到输出里）。“取消托管”沿用停止跟随模板，确认框写明不再随模板更新。
+5. **首页、命令面板、配置文件页**：首页订阅卡片显示全部订阅，过期、将用完、快到期的排前，四条以后收起；命令面板去掉“导入完整配置”，加“添加订阅”“添加节点”；“配置文件”页列表加“节点库”，编辑文本前后经内核校验。侧栏切换器显示“自定义”或“智能配置 · 托管”。
+6. **英文文案**：新增文案同步写入 `Localization/en.lproj/Localizable.strings`。
 
 **B. 节点协议**：按后台“导入兼容”里 `format:subscription` 报告的设备数排序。已知：smux（sing-mux）、juicity、mieru、Hysteria v1 的 Brutal 拥塞控制。
 
@@ -127,7 +141,10 @@
 
 **D. 真实环境与发布**：重新启用 GitHub 上的 `CI` 工作流（目前被手动停用），跑完整测试和 interop（含 Hysteria v1 与官方服务端）；真实订阅验证与截图；按 `release.md` 发布 1.0.11（打包需用户明确要求）。
 
-**E. 待定**：模板灰度已实现（`# sluice-template-rollout:`）；出口地区每周复查已实现（默认关闭）。
+**E. 已知的小问题**（不阻塞，排在相关步骤里顺手做）：
+- provider 无法使用时，跳过清单里只有原因键，没有 provider 名称（`subscription::provider_nodes`）。
+- Hysteria v1 只和按上游源码写的内存服务端测过，和官方 v1.3.5 服务端的互通要等 `CI` 工作流重新启用后跑 interop。
+- 模板灰度（`# sluice-template-rollout:`）和出口地区每周复查（默认关闭）已经实现，还没在真实环境里用过。
 
 ## 开发记录
 
