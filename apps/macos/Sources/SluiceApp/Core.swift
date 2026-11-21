@@ -2369,7 +2369,7 @@ final class Core: ObservableObject {
         try await copyDraftAndSwitch(to: name, text: text, check: { await self.validate($0) })
     }
 
-    private func profiles() throws -> ProfileStore {
+    func profiles() throws -> ProfileStore {
         guard let profileStore else { throw APIError(message: "配置目录不可用，请检查权限后重新打开应用") }
         return profileStore
     }
@@ -2482,14 +2482,24 @@ final class Core: ObservableObject {
     /// (validated and reloaded), otherwise straight to its file. `renamed` maps old
     /// subscription names to new ones, so saved node choices follow.
     private func saveProfileText(_ name: String, _ updated: String, expected: String, renamed: [String: String]) async -> String? {
+        await saveProfileText(name, updated, expected: expected, choices: renamed.isEmpty ? nil : { value in
+            renamed.reduce(value) { SubscriptionChanges.reference($0, from: $1.key, to: $1.value) }
+        })
+    }
+
+    /// Saves `updated` as profile `name`: through the core when it is the active profile
+    /// (validated and reloaded), otherwise straight to its file. `choices` maps old
+    /// group and option names to new ones, so saved node choices follow a rename.
+    func saveProfileText(_ name: String, _ updated: String, expected: String, choices: ((String) -> String)?) async -> String? {
         guard updated != expected else { return nil }
-        let map = { (value: String) in renamed.reduce(value) { SubscriptionChanges.reference($0, from: $1.key, to: $1.value) } }
+        let renamed = choices != nil
+        let map = choices ?? { $0 }
         do {
             let store = try profiles()
             if name == activeProfileName {
                 let selected = groups.filter(\.isSelectable).map { ($0.group, $0.selected) }
                 if let error = await saveConfig(updated, expected: expected) { return error }
-                if !renamed.isEmpty {
+                if renamed {
                     if state == .running, let api {
                         for (group, option) in selected where map(group) != group || map(option) != option {
                             if groups.contains(where: { $0.group == map(group) && $0.options.contains(where: { $0.name == map(option) }) }) {
@@ -2503,7 +2513,7 @@ final class Core: ObservableObject {
                 }
             } else {
                 try store.replace(name, contents: updated, expected: expected)
-                if !renamed.isEmpty { try SelectionFiles(config: store.url(for: name)).rename(map) }
+                if renamed { try SelectionFiles(config: store.url(for: name)).rename(map) }
             }
             return nil
         } catch { return error.localizedDescription }
@@ -2670,7 +2680,7 @@ final class Core: ObservableObject {
         refreshProfiles()
     }
 
-    private func runDownloadTool(_ path: String, _ args: [String], timeout: TimeInterval? = nil) async -> (Int32, String) {
+    func runDownloadTool(_ path: String, _ args: [String], timeout: TimeInterval? = nil) async -> (Int32, String) {
         var environment: [String: String] = [:]
         if state == .running, let listener = (runningSummary ?? summary).httpListen,
            let (host, port) = SystemProxy.split(listener) {

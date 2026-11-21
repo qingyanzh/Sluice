@@ -1,0 +1,164 @@
+import XCTest
+@testable import SluiceApp
+
+final class NodeLibraryTests: XCTestCase {
+    let library = """
+    [Subscription]
+    机场 = policy-path="https://a.example/sub", update-interval=86400
+    [Proxy]
+    我的香港 = trojan, hk.example, 443, password=x
+    [Proxy Group]
+    香港转日本 = relay, 我的香港, @机场/日本%2001
+    """
+    let work = """
+    [Node Scope]
+    subscription = 机场
+    node = 我的香港
+    [Proxy Group]
+    出口 = select, 我的香港, @机场/香港%2001, 香港转日本, use=机场
+    只要香港 = select, 我的香港
+    网络 = subnet, SSID:Home=我的香港, default=@机场/香港%2001
+    全部 = select, use=*
+    [Rule]
+    DOMAIN,a.example,我的香港
+    DOMAIN,b.example,@机场/香港%2001
+    FINAL,出口
+    """
+
+    func testContentsAndNamesAcrossTheLibraryAndEveryProfile() {
+        let contents = NodeLibrary.contents(of: library)
+        XCTAssertEqual(contents.subscriptions.map(\.name), ["机场"])
+        XCTAssertEqual(contents.nodes.map(\.name), ["我的香港"])
+        XCTAssertEqual(contents.chains.map(\.name), ["香港转日本"])
+        let profiles = [("工作", work)]
+        XCTAssertNil(NodeLibrary.nameProblem("新订阅", library: library, profiles: profiles))
+        XCTAssertNotNil(NodeLibrary.nameProblem("出口", library: library, profiles: profiles), "a profile's group name is taken")
+        XCTAssertNotNil(NodeLibrary.nameProblem("我的香港", library: library, profiles: profiles))
+        XCTAssertNil(NodeLibrary.nameProblem("我的香港", library: library, profiles: profiles, except: "我的香港"), "keeping one's own name")
+        XCTAssertNotNil(NodeLibrary.nameProblem("a,b", library: library, profiles: profiles))
+        XCTAssertNotNil(NodeLibrary.nameProblem("DIRECT", library: library, profiles: profiles))
+    }
+
+    func testAddingFindsTheSameSourceAndRenamesClashes() {
+        let taken = NodeLibrary.takenNames(library: library, profiles: [("工作", work)])
+        let same = NodeLibrary.addingSubscription(name: "别名", url: "https://a.example/sub", to: library, taken: taken)
+        XCTAssertEqual(same.name, "机场")
+        XCTAssertTrue(same.existed)
+        XCTAssertEqual(same.text, library)
+        let other = NodeLibrary.addingSubscription(name: "出口", url: "https://b.example/sub", userAgent: "clash", intervalSeconds: 7200, to: library, taken: taken)
+        XCTAssertEqual(other.name, "出口 2", "a profile's group already has the name")
+        XCTAssertTrue(other.text.contains("出口 2 = policy-path=\"https://b.example/sub\", update-interval=7200, user-agent=\"clash\""), other.text)
+        let empty = NodeLibrary.addingSubscription(name: "A", url: "https://c.example", to: "", taken: [:])
+        XCTAssertTrue(empty.text.hasPrefix(NodeLibrary.header) && empty.text.contains("[Subscription]\nA = "))
+        let nodes = NodeLibrary.addingNodes(["我的香港 = trojan, h2.example, 443, password=y", "落地 直连 = trojan, l.example, 443, password=z"],
+                                            chains: ["落地 = relay, 我的香港, 落地 直连"], to: library, taken: taken)
+        XCTAssertEqual(nodes.added, ["我的香港 2", "落地 直连", "落地"])
+        XCTAssertTrue(nodes.text.contains("落地 = relay, 我的香港 2, 落地 直连"), "a chain follows its renamed hop: \(nodes.text)")
+    }
+
+    func testRenamingReachesGroupsRulesNetworkPoliciesScopesAndChains() {
+        let renamed = NodeLibrary.editing(.node("我的香港"), to: "自建香港", inProfile: work)
+        XCTAssertTrue(renamed.contains("出口 = select, 自建香港, @机场/香港%2001, 香港转日本, use=机场"), renamed)
+        XCTAssertTrue(renamed.contains("网络 = subnet, SSID:Home=自建香港"), renamed)
+        XCTAssertTrue(renamed.contains("DOMAIN,a.example,自建香港"))
+        XCTAssertTrue(renamed.contains("node = 自建香港"))
+        let subscription = NodeLibrary.editing(.subscription("机场"), to: "主力", inProfile: work)
+        XCTAssertTrue(subscription.contains("@主力/香港%2001") && subscription.contains("use=主力") && subscription.contains("subscription = 主力")
+                      && subscription.contains("default=@主力/香港%2001") && !subscription.contains("机场"), subscription)
+        let libraryRenamed = NodeLibrary.editingLibrary(.node("我的香港"), to: "自建香港", in: library)
+        XCTAssertTrue(libraryRenamed.contains("自建香港 = trojan, hk.example") && libraryRenamed.contains("香港转日本 = relay, 自建香港, @机场/日本%2001"), libraryRenamed)
+        let chainRenamed = NodeLibrary.editingLibrary(.chain("香港转日本"), to: "经香港", in: library)
+        XCTAssertTrue(chainRenamed.contains("经香港 = relay, 我的香港"), chainRenamed)
+        XCTAssertTrue(NodeLibrary.editingLibrary(.subscription("机场"), to: "主力", in: library).contains("主力 = policy-path=\"https://a.example/sub\""))
+    }
+
+    func testRemovalNamesEveryGroupItEmptiesAndTheRulesAndChainsInTheWay() {
+        let impact = NodeLibrary.impact(ofRemoving: .node("我的香港"), in: [("工作", work), ("空", "[Rule]\nFINAL,DIRECT\n")])
+        XCTAssertEqual(impact.count, 1, "a profile that never used it is not listed")
+        XCTAssertEqual(impact[0].groups, ["出口", "只要香港"])
+        XCTAssertEqual(impact[0].networkPolicies, ["网络: SSID:Home"], "a network's policy is changed by hand, never dropped")
+        XCTAssertTrue(impact[0].blocks)
+        XCTAssertEqual(impact[0].emptied, ["只要香港"])
+        XCTAssertEqual(impact[0].rules, ["DOMAIN,a.example,我的香港"])
+        XCTAssertTrue(impact[0].scope)
+        XCTAssertEqual(NodeLibrary.chains(through: .node("我的香港"), in: library), ["香港转日本"])
+        XCTAssertEqual(NodeLibrary.chains(through: .subscription("机场"), in: library), ["香港转日本"])
+        let removed = NodeLibrary.editing(.subscription("机场"), to: nil, inProfile: work)
+        XCTAssertTrue(removed.contains("出口 = select, 我的香港, 香港转日本\n"), removed)
+        XCTAssertTrue(removed.contains("全部 = select, use=*"), "every node stays every node")
+        XCTAssertFalse(removed.contains("subscription = 机场"))
+        let library = NodeLibrary.editingLibrary(.chain("香港转日本"), to: nil, in: self.library)
+        XCTAssertFalse(library.contains("香港转日本"))
+    }
+}
+
+/// Library edits across real profile files, with the core stopped and its checks run.
+final class NodeLibraryCoreTests: XCTestCase {
+    override func setUpWithError() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["SLUICE_CORE"] == nil
+            && !FileManager.default.isExecutableFile(atPath: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("target/release/sluice").path),
+            "needs a built core (SLUICE_CORE or target/release/sluice)")
+    }
+
+    @MainActor private func core(_ profiles: [String: String], library: String) throws -> (Core, URL, () -> Void) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = root.appendingPathComponent("profiles")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let nodes = root.appendingPathComponent("nodes.txt")
+        try "HK = trojan, hk.example, 443, password=fixture\nJP = trojan, jp.example, 443, password=fixture\n".write(to: nodes, atomically: true, encoding: .utf8)
+        for (name, text) in profiles { try text.write(to: dir.appendingPathComponent("\(name).conf"), atomically: true, encoding: .utf8) }
+        try library.replacingOccurrences(of: "NODES", with: nodes.absoluteString).write(to: dir.appendingPathComponent(NodeLibrary.fileName), atomically: true, encoding: .utf8)
+        let suite = "NodeLibrary.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(dir.appendingPathComponent("工作.conf").path, forKey: "configPath")
+        let core = Core(defaults: defaults, profilesDirectory: dir, discoverExisting: true)
+        return (core, dir, { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) })
+    }
+
+    let library = "[Subscription]\n机场 = policy-path=\"NODES\"\n[Proxy]\n自建 = trojan, own.example, 443, password=x\n"
+
+    @MainActor func testRenamingReachesEveryProfileAndItsSavedChoices() async throws {
+        let profile = "[General]\napi-listen=127.0.0.1:0\n[Proxy Group]\nMain = select, 自建, @机场/HK, use=机场\n[Rule]\nFINAL,Main\n"
+        let (core, dir, cleanup) = try core(["工作": profile, "旅行": profile], library: library)
+        defer { cleanup() }
+        let travelChoices = dir.appendingPathComponent("旅行.conf").appendingPathExtension("selections.json")
+        try JSONEncoder().encode(["Main": "自建"]).write(to: travelChoices)
+        let read = { (name: String) in try String(contentsOf: dir.appendingPathComponent("\(name).conf"), encoding: .utf8) }
+        let nodeError = await core.renameLibraryItem(.node("自建"), to: "自建香港")
+        XCTAssertNil(nodeError)
+        XCTAssertTrue(try read("工作").contains("Main = select, 自建香港, @机场/HK, use=机场"))
+        XCTAssertTrue(try read("旅行").contains("自建香港"))
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(contentsOf: travelChoices)), ["Main": "自建香港"])
+        let subscriptionError = await core.renameLibraryItem(.subscription("机场"), to: "主力")
+        XCTAssertNil(subscriptionError)
+        XCTAssertTrue(try read("旅行").contains("@主力/HK, use=主力"))
+        XCTAssertTrue(core.nodeLibrary.read().contains("主力 = policy-path="))
+        let clash = await core.renameLibraryItem(.subscription("主力"), to: "Main")
+        XCTAssertNotNil(clash, "a profile's group already has the name")
+    }
+
+    @MainActor func testRemovalIsRefusedWhileARuleUsesItAndOtherwiseReachesEveryProfile() async throws {
+        let profile = "[General]\napi-listen=127.0.0.1:0\n[Proxy Group]\nMain = select, DIRECT, 自建, use=机场\n[Rule]\nDOMAIN,a.example,自建\nFINAL,Main\n"
+        let (core, dir, cleanup) = try core(["工作": profile], library: library)
+        defer { cleanup() }
+        let refused = await core.removeLibraryItem(.node("自建"))
+        XCTAssertNotNil(refused)
+        XCTAssertTrue(core.nodeLibrary.read().contains("自建 = trojan"), "nothing changed")
+        let removed = await core.removeLibraryItem(.subscription("机场"))
+        XCTAssertNil(removed)
+        let text = try String(contentsOf: dir.appendingPathComponent("工作.conf"), encoding: .utf8)
+        XCTAssertTrue(text.contains("Main = select, DIRECT, 自建\n"), text)
+        XCTAssertFalse(core.nodeLibrary.read().contains("机场"))
+    }
+
+    @MainActor func testPastedNodesJoinTheLibraryUnderFreeNames() async throws {
+        let (core, _, cleanup) = try core(["工作": "[General]\napi-listen=127.0.0.1:0\n[Proxy Group]\n香港 = select, DIRECT\n[Rule]\nFINAL,香港\n"], library: library)
+        defer { cleanup() }
+        let result = await core.addManualNodes(from: "trojan://pw@a.example:443#香港\ntrojan://pw@b.example:443#自建\nnot a node\n")
+        XCTAssertNil(result.error)
+        XCTAssertEqual(result.added, ["香港 2", "自建 2"], "names already taken get a number")
+        XCTAssertEqual(result.skipped.count, 1)
+        let subscription = await core.addLibrarySubscription(name: "", url: "https://b.example/sub")
+        XCTAssertEqual(subscription.name, "b.example")
+    }
+}
