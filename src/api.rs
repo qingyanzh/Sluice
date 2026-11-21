@@ -113,19 +113,7 @@ use crate::reload::Reloader;
 use crate::rule::{ConnInfo, Proto};
 use crate::util::Target;
 
-fn json_str(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
+use crate::live::json_str;
 
 pub fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
@@ -523,7 +511,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             let (updated, failed) = reloader.update_rule_sets().await;
             ("200 OK", serde_json::json!({ "updated": updated, "failed": failed.iter().map(|e| crate::diag::redact(e)).collect::<Vec<_>>() }).to_string())
         }
-        ("POST", path) if path.starts_with("/v1/scripts/") && path.ends_with("/enabled") => {
+        ("POST", path) if path.starts_with("/v1/scripts/") && path.ends_with("/enabled") && path.len() > "/v1/scripts//enabled".len() => {
             let encoded=&path["/v1/scripts/".len()..path.len()-"/enabled".len()];
             let name=query_param(&format!("name={encoded}"),"name").unwrap_or_default();
             match query_param(query,"enabled").as_deref() {
@@ -533,7 +521,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             }
         }
         ("GET", "/v1/scripts/notifications") => ("200 OK", crate::script::notifications().to_string()),
-        ("POST", path) if path.starts_with("/v1/scripts/") && path.ends_with("/run") => {
+        ("POST", path) if path.starts_with("/v1/scripts/") && path.ends_with("/run") && path.len() > "/v1/scripts//run".len() => {
             let encoded=&path["/v1/scripts/".len()..path.len()-"/run".len()];
             let name=query_param(&format!("name={encoded}"),"name").unwrap_or_default();
             match router.scripts.scripts.iter().find(|s| s.name==name && s.kind=="cron") {
@@ -695,7 +683,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             let items: Vec<String> = crate::live::active().iter().map(|c| crate::live::conn_json(c)).collect();
             ("200 OK", format!("[{}]", items.join(",")))
         }
-        ("GET", p) if p.starts_with("/v1/connections/") && p.ends_with("/http") => {
+        ("GET", p) if p.starts_with("/v1/connections/") && p.ends_with("/http") && p.len() > "/v1/connections//http".len() => {
             match p["/v1/connections/".len()..p.len() - "/http".len()].parse::<u64>().ok().and_then(crate::conns::http) {
                 Some(exchange) => ("200 OK", http_exchange_json(&exchange)),
                 None => ("404 Not Found", "{\"error\":\"no HTTP details for this connection\"}".to_string()),
@@ -899,6 +887,30 @@ mod tests {
     use tokio::net::TcpListener;
 
     #[tokio::test]
+    async fn missing_endpoint_identifiers_return_not_found_without_panicking() {
+        let cfg = crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
+        let core = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "/tmp/sluice-api-missing-id.conf");
+        for (method, path) in [("POST", "/v1/scripts/enabled?enabled=true"), ("POST", "/v1/scripts/run"),
+                               ("POST", "/v1/scripts//enabled?enabled=true"), ("POST", "/v1/scripts//run"),
+                               ("GET", "/v1/connections/http"), ("GET", "/v1/connections//http")] {
+            let (mut client, server) = tokio::io::duplex(4096);
+            let serving = tokio::spawn(handle_stream(server, core.clone(), Arc::new("token".into()), 6170));
+            client.write_all(format!("{method} {path} HTTP/1.1\r\nHost: localhost:6170\r\nAuthorization: Bearer token\r\n\r\n").as_bytes()).await.unwrap();
+            let mut response = String::new();
+            client.read_to_string(&mut response).await.unwrap();
+            serving.await.unwrap().unwrap();
+            assert!(response.starts_with("HTTP/1.1 404"), "{path}: {response}");
+        }
+    }
+
+    #[test]
+    fn shared_json_quoting_roundtrips_all_controls_and_unicode() {
+        let value: String = (0..32).map(char::from).chain("\"\\雪🦀".chars()).collect();
+        let decoded: String = serde_json::from_str(&json_str(&value)).unwrap();
+        assert_eq!(decoded, value);
+    }
+
+    #[tokio::test]
     async fn recent_and_active_connections_share_byte_counts() {
         let cfg = crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
         let router = crate::router::Router::new(&cfg).unwrap();
@@ -995,14 +1007,11 @@ mod tests {
         };
         let reloader = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "unused.conf");
         for path in ["/v1/subscriptions", "/v1/policies"] {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = listener.local_addr().unwrap();
+            let (mut client, socket) = tokio::io::duplex(64 * 1024);
             let reloader = reloader.clone();
             let server = tokio::spawn(async move {
-                let (socket, _) = listener.accept().await.unwrap();
-                handle(socket, reloader, Arc::new("test-token".into())).await.unwrap();
+                handle_stream(socket, reloader, Arc::new("test-token".into()), 6170).await.unwrap();
             });
-            let mut client = TcpStream::connect(addr).await.unwrap();
             client.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes()).await.unwrap();
             let mut raw = String::new();
             client.read_to_string(&mut raw).await.unwrap();
@@ -1037,14 +1046,11 @@ mod tests {
             ("POST", "/v1/global", "400 Bad Request", None),
             ("GET", "/v1/global", "200 OK", Some("DIRECT")),
         ] {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = listener.local_addr().unwrap();
+            let (mut client, socket) = tokio::io::duplex(64 * 1024);
             let owner = reloader.clone();
             let server = tokio::spawn(async move {
-                let (socket, _) = listener.accept().await.unwrap();
-                handle(socket, owner, Arc::new("test-token".into())).await.unwrap();
+                handle_stream(socket, owner, Arc::new("test-token".into()), 6170).await.unwrap();
             });
-            let mut client = TcpStream::connect(addr).await.unwrap();
             client.write_all(format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-token\r\n\r\n").as_bytes()).await.unwrap();
             let mut raw = String::new();
             client.read_to_string(&mut raw).await.unwrap();
@@ -1112,14 +1118,11 @@ mod tests {
             ("/v1/connections/1/http".to_string(), Some("test-token"), "404 Not Found"),
             ("/v1/connections/abc/http".to_string(), Some("test-token"), "404 Not Found"),
         ] {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = listener.local_addr().unwrap();
+            let (mut client, socket) = tokio::io::duplex(64 * 1024);
             let owner = reloader.clone();
             let server = tokio::spawn(async move {
-                let (socket, _) = listener.accept().await.unwrap();
-                handle(socket, owner, Arc::new("test-token".into())).await.unwrap();
+                handle_stream(socket, owner, Arc::new("test-token".into()), 6170).await.unwrap();
             });
-            let mut client = TcpStream::connect(addr).await.unwrap();
             let auth = token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
             client.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n{auth}\r\n").as_bytes()).await.unwrap();
             let mut raw = String::new();
