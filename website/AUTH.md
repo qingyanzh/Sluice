@@ -135,6 +135,7 @@ where allowed, `upgrade {amount, seats_after}`, so the account page can offer th
 | `GET /v1/license/public-key` | anyone | base64 Ed25519 key the app embeds |
 | `POST /v1/license/deactivate` | device | frees this Mac's seat and ends its token |
 | `GET/POST /v1/orders`, `POST /v1/orders/{id}/cancel` | signed in | `{seats, plan, mode}` → pending order |
+| (orders) | — | a pending order's price holds for 24 hours, after which it becomes `expired` and cannot be confirmed; an account has at most 3 pending orders, and creating another cancels the oldest |
 | `DELETE /v1/orders/{id}` | signed in | removes the order from the user's own list; an unpaid one is canceled first, paid and refunded ones stay on record for the admin |
 | `GET /v1/orders/options` | signed in | prices for stacking and upgrading, and the license |
 | `POST /v1/reports?kind=crash\|core\|diagnostics&…` | anyone (a device token links it) | the file as a raw body (≤ 8 MB); metadata in the query: `app_version`, `core_version`, `os`, `model`, `summary`, `description`, `file_name`, `contact` (an email to reply to; defaults to the account's); 20 per IP an hour, 60 per account a day → `{id}` |

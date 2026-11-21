@@ -213,6 +213,12 @@
 - **下一步**：规则、DNS、事件、cron 与通知，再接应用页；未启动应用或操作本机网络。
 
 新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
+### 2026-11-21 服务端订单：报价时效与待付上限（审查遗留决定 1）
+
+- **决定**：待付订单的报价 24 小时内有效，过期后状态改为 `expired`，不能再确认付款；每个账户最多 3 笔待付订单，第 4 笔不再报错，而是取消最早的一笔。管理员改授权与付款结算各自在一个事务里、在事务内重新读取当前授权（`settle_order` 已是这样）。
+- **做了什么**：`server/src/store.rs` 新增 `ORDER_TTL`、`MAX_PENDING`、`make_room_for_order`，`settle_order` 确认付款前检查报价时效；`billing::create_order` 改用 `make_room_for_order`。网站加了 `order.expired` 文案，`website/AUTH.md` 写明规则。
+- **验证**：`store::tests::stale_quotes_expire_and_new_orders_make_room`；`tests/flows.rs` 的第 4 笔订单改为取消最早一笔；服务端 26 单元 + 30 流程测试和 clippy 通过（3 个回环测试跳过）。
+- **留下的问题**：退款改成授权流水、菜单栏通信身份校验和剩余的逐行审查交给 Codex（`.codex-brief/audit.md` 的 “Second resume”）。
 ### 2026-11-21 规划 C：策略编辑器
 
 - **做了什么**：批量编辑（多选、批量改、删、上下移）在 `StructuredConfigEditors` 里已经有。新增：拖动排序（`StructuredConfig.moveBatch(_:before:in:)`，拖一行或它所在的选中行放到目标行前面，规则和策略组都可以）；引用关系图（`PolicyGraph.swift`：纯模型 `PolicyGraph` 从已载入的组和规则算出入口、上下游、没被引用的组、循环引用和最终出口，`PolicyGraphSheet` 在“策略”页右上角打开，左边是可展开的树，右边是选中项的上下游）；从请求打开规则（`RequestIntent.showRule`，菜单项“在规则中查看”，`Core.focusedRule` 让“规则”页清除搜索、滚到那条并标出）。
