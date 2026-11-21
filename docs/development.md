@@ -152,7 +152,7 @@
 **D. 真实环境与发布**：重新启用 GitHub 上的 `CI` 工作流（目前被手动停用），跑完整测试和 interop（含 Hysteria v1 与官方服务端）；真实订阅验证与截图；按 `release.md` 发布 1.0.11（打包需用户明确要求）。
 
 **E. 已知的小问题**（不阻塞，排在相关步骤里顺手做）：
-- provider 无法使用时，跳过清单里只有原因键，没有 provider 名称（`subscription::provider_nodes`）。
+- ✅ provider 无法使用时跳过清单写 provider 名称；只调整 provider 的参数（如 `health-check`）不再算作跳过（2026-11-21）。
 - Hysteria v1 只和按上游源码写的内存服务端测过，和官方 v1.3.5 服务端的互通要等 `CI` 工作流重新启用后跑 interop。
 - 模板灰度（`# sluice-template-rollout:`）和出口地区每周复查（默认关闭）已经实现，还没在真实环境里用过。
 

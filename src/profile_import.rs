@@ -414,12 +414,17 @@ fn subscription_name(raw: &str, taken: &mut HashSet<String>) -> String {
 
 /// `proxy-providers` of a Clash profile as subscriptions named after them.
 /// Providers that would change their nodes in ways Sluice cannot repeat are left out.
-pub(crate) fn provider_subscriptions(yaml: &serde_yaml::Value, source: &str, source_name: &str, issues: &mut Vec<String>) -> Vec<ProviderSubscription> {
+/// `skipped` gets `(provider name, issue key)` for each provider that cannot be used.
+pub(crate) fn provider_subscriptions(yaml: &serde_yaml::Value, source: &str, source_name: &str, issues: &mut Vec<String>, skipped: &mut Vec<(String, String)>) -> Vec<ProviderSubscription> {
     let Some(map) = yaml.get("proxy-providers").and_then(serde_yaml::Value::as_mapping) else { return Vec::new() };
     let mut taken: HashSet<String> = [source_name.to_string(), "默认出口".into()].into_iter().collect();
     let mut out = Vec::new();
     for (clash, provider) in map {
-        let Some(clash) = clash.as_str() else { issues.push("provider:invalid".into()); continue };
+        let Some(clash) = clash.as_str() else {
+            issues.push("provider:invalid".into());
+            skipped.push(("proxy-providers".into(), "provider:invalid".into()));
+            continue
+        };
         let text = |key: &str| provider.get(key).and_then(serde_yaml::Value::as_str);
         let mut skip = None;
         let mut user_agent = None;
@@ -454,7 +459,11 @@ pub(crate) fn provider_subscriptions(yaml: &serde_yaml::Value, source: &str, sou
         let filter = patterns("filter");
         let exclude = patterns("exclude-filter");
         let location = location.filter(|l| !l.contains(['"', '\r', '\n']));
-        if let Some(key) = skip.or_else(|| location.is_none().then(|| "provider:invalid".to_string())) { issues.push(key); continue; }
+        if let Some(key) = skip.or_else(|| location.is_none().then(|| "provider:invalid".to_string())) {
+            skipped.push((clash.to_string(), key.clone()));
+            issues.push(key);
+            continue;
+        }
         let name = subscription_name(clash, &mut taken);
         let mut line = format!("{name} = policy-path=\"{}\"", location.unwrap_or_default());
         if let Some(interval) = provider.get("interval").and_then(serde_yaml::Value::as_u64) { line.push_str(&format!(", update-interval={}", interval.max(60))); }
@@ -725,7 +734,7 @@ pub fn convert_profile(body: &str, source: &str, local: &str, source_name: &str,
     let mut issues = Vec::new();
     if format == "surge" { issues.extend(unimported_sections(&body)); }
     let yaml = if format == "clash" { Some(crate::yaml_nodes::load(&body)?) } else { None };
-    let providers = yaml.as_ref().map(|yaml| provider_subscriptions(yaml, source, source_name, &mut issues)).unwrap_or_default();
+    let providers = yaml.as_ref().map(|yaml| provider_subscriptions(yaml, source, source_name, &mut issues, &mut Vec::new())).unwrap_or_default();
 
     let (parsed_nodes, skipped, notices) = crate::subscription::parse_with_metadata(&body, source);
     let notice_names: HashSet<_> = notices.iter().map(String::as_str).collect();
@@ -1024,7 +1033,7 @@ pub fn detach(local: &str, sources: &std::collections::HashMap<String, String>) 
             let subs = if provider.template {
                 vec![(crate::subscription::ALL_NODES.to_string(), crate::subscription::ALL_NODES.to_string())]
             } else {
-                yaml.as_ref().map(|y| provider_subscriptions(y, &provider.path, &provider.name, &mut Vec::new())).unwrap_or_default()
+                yaml.as_ref().map(|y| provider_subscriptions(y, &provider.path, &provider.name, &mut Vec::new(), &mut Vec::new())).unwrap_or_default()
                     .into_iter().filter(|p| config.providers.iter().any(|known| known.name == p.name)).map(|p| (p.clash, p.name)).collect()
             };
             let sources = crate::subscription::GroupSources { inline: Some(provider.name.clone()), providers: subs };
