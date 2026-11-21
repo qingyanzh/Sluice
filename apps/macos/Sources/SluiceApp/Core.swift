@@ -1061,10 +1061,9 @@ final class Core: ObservableObject {
             while true {
                 let data = pipe.fileHandleForReading.availableData
                 if data.isEmpty { break }
-                let text = String(decoding: data, as: UTF8.self)
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.process === p else { return }
-                    self.ingest(text)
+                    self.ingest(data)
                 }
             }
             p.waitUntilExit()
@@ -2073,12 +2072,6 @@ final class Core: ObservableObject {
         }
     }
 
-    nonisolated static func probeGroup(binary: URL, config: String, group: String) async throws -> GroupTestResult {
-        let (status, output) = await runTool(binary.path, ["probe-group", config, group])
-        guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        return try JSONDecoder().decode(GroupTestResult.self, from: Data(output.utf8))
-    }
-
     nonisolated static func probe(binary: URL, config: String, node: String, url: String? = nil) async throws -> NodeTestResult {
         let args = ["probe", config, node] + (url.map { [$0] } ?? [])
         let (status, output) = await runTool(binary.path, args)
@@ -2281,7 +2274,10 @@ final class Core: ObservableObject {
             return (node.id, "\(kind.lowercased())|\(server.lowercased())|\(port)")
         }
         guard !nodes.isEmpty else { return L("没有可确认的订阅节点") }
-        let file = URL(fileURLWithPath: configPath).appendingPathExtension("node-regions.json")
+        let path = configPath
+        let generation = monitoringID
+        let checkKey = regionCheckKey
+        let file = URL(fileURLWithPath: path).appendingPathExtension("node-regions.json")
         var regions = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: file))) ?? [:]
         confirmingRegions = (0, nodes.count)
         defer { confirmingRegions = nil }
@@ -2294,6 +2290,9 @@ final class Core: ObservableObject {
                 }
                 return await group.reduce(into: [(String, String?)]()) { $0.append($1) }
             }
+            guard !Task.isCancelled, state == .running, configPath == path, monitoringID == generation else {
+                return L("代理或配置已改变，请重新确认出口地区")
+            }
             for (identity, code) in results {
                 if let code, code.count == 2 { regions[identity] = code.uppercased(); confirmed += 1 } else { failed += 1 }
             }
@@ -2301,7 +2300,7 @@ final class Core: ObservableObject {
         }
         do { try JSONEncoder().encode(regions).write(to: file, options: .atomic) }
         catch { return L("无法保存出口地区：") + error.localizedDescription }
-        preferences.set(Date(), forKey: regionCheckKey)
+        preferences.set(Date(), forKey: checkKey)
         if confirmed > 0 { reload() }
         return failed == 0 ? String(format: L("已确认 %lld 个节点的出口地区"), confirmed)
             : String(format: L("已确认 %lld 个节点的出口地区，%lld 个节点没有查到"), confirmed, failed)
@@ -3142,37 +3141,6 @@ final class Core: ObservableObject {
         guard state == .running else { throw APIError(message: lastActionError ?? "内核未能启动：\(state.label)") }
     }
 
-    private func uniqueName(_ base: String, in text: String) -> String {
-        let taken = ConfigText.names(in: text)
-        var name = base.isEmpty ? "Node" : base
-        var i = 2
-        while taken.contains(name) { name = "\(base) \(i)"; i += 1 }
-        return name
-    }
-
-    /// Adds a node from a share link or a INI `[Proxy]` line; returns an error or nil.
-    func addNode(_ input: String) async -> String? {
-        var line = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !line.isEmpty else { return "请先粘贴分享链接或代理行" }
-        if line.contains("://") {
-            guard let binary = coreBinary else { return "找不到 Sluice 内核，请重新安装应用" }
-            let (status, out) = await runTool(binary.path, ["convert", line])
-            guard status == 0 else {
-                return "无法识别这个分享链接\n" + out.replacingOccurrences(of: "error: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            line = out.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        guard let eq = line.firstIndex(of: "=") else {
-            return "格式不正确：代理行需要写成「名称 = 类型, 服务器, 端口, 参数…」，缺少「名称 =」"
-        }
-        var text = readConfig()
-        let name = uniqueName(line[..<eq].trimmingCharacters(in: .whitespaces), in: text)
-        line = "\(name) =\(line[line.index(after: eq)...])"
-        text = ConfigText.insert(line, into: "Proxy", of: text)
-        text = ConfigText.addToFinalGroup(name, in: text)
-        return Core.explain(await saveConfig(text), as: "这个节点无法加入配置，配置没有改动，请检查代理类型和参数是否正确")
-    }
-
     /// Removes a node (`[Proxy]`) or a subscription group (`[Proxy Group]`) and every
     /// reference to it in other groups. Rules that still use it make the check fail,
     /// and then nothing is changed.
@@ -3185,11 +3153,6 @@ final class Core: ObservableObject {
         guard updated != text else { return "配置里找不到「\(name)」" }
         return Core.explain(await saveConfig(updated, expected: text),
                             as: "「\(name)」没有删除，配置没有改动，如果有规则直接使用它，请先在配置中修改这些规则")
-    }
-
-    /// Resolve the draft's sources without starting a proxy or exposing credentials.
-    func subscriptionNodes(in text: String) async throws -> [SubscriptionNode] {
-        try await subscriptionCatalog(in: text).nodes
     }
 
     /// The rules of the profile at `path` as the core loads them, managed sources included.
@@ -3704,8 +3667,8 @@ final class Core: ObservableObject {
 
     private var startupError: String?
 
-    private func ingest(_ text: String) {
-        for line in outputLines.append(Data(text.utf8)) { parse(line) }
+    private func ingest(_ data: Data) {
+        for line in outputLines.append(data) { parse(line) }
     }
 
     private static let logPattern = #/^\[(\S+)\s+(\w+)\s*\]\s(.*)$/#

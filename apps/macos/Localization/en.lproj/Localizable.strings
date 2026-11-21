@@ -2987,3 +2987,5 @@
 "已跳过" = "Skipped";
 
 "执行出错" = "Execution failed";
+
+"代理或配置已改变，请重新确认出口地区" = "The proxy or profile changed. Confirm exit regions again.";

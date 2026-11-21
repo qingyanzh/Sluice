@@ -318,21 +318,6 @@ enum ConfigText {
         return lines.joined(separator: "\n")
     }
 
-    /// Adds `option` to the `select` group the FINAL rule points at, so new nodes show up
-    /// where traffic goes by default. Returns the text unchanged if there's no such group.
-    static func addToFinalGroup(_ option: String, in text: String) -> String {
-        guard let final = lines(of: "Rule", in: text).last(where: { $0.uppercased().hasPrefix("FINAL") }),
-              let policy = final.split(separator: ",").dropFirst().first?.trimmingCharacters(in: .whitespaces)
-        else { return text }
-        var lines = text.components(separatedBy: "\n")
-        guard let i = lines.firstIndex(where: {
-            let l = $0.trimmingCharacters(in: .whitespaces)
-            return l.hasPrefix("\(policy) ") || l.hasPrefix("\(policy)=")
-        }), lines[i].contains("select") else { return text }
-        lines[i] += ", \(option)"
-        return lines.joined(separator: "\n")
-    }
-
     static func addSourceToFinalGroup(_ source: String, in text: String) -> String {
         var document = StructuredConfig(text)
         guard let final = document.rules.last(where: { $0.value.isFinal }),
