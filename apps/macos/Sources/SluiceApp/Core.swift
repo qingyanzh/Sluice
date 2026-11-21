@@ -463,6 +463,8 @@ final class Core: ObservableObject {
     @Published private(set) var catalogNodes: [SubscriptionNode] = []
     /// Nodes a smart profile's scope names that its sources no longer have.
     @Published private(set) var scopeMissing = 0
+    /// What loading each `[Module]` line did, from the running core or the catalog.
+    @Published var moduleStatus: [ModuleStatus] = []
     @Published private(set) var catalogGroups: [PolicyGroup] = []
     @Published private(set) var catalogError: String?
     @Published private(set) var loadingCatalog = false
@@ -3212,6 +3214,7 @@ final class Core: ObservableObject {
             guard configPath == path, catalogRevision == revision else { return }
             catalogNodes = catalog.nodes; catalogGroups = catalog.groups
             scopeMissing = catalog.node_scope_missing ?? 0
+            if state != .running || moduleStatus.isEmpty { moduleStatus = catalog.modules ?? [] }
             catalogLoadedAt = Date()
             if let fresh = catalog.subscriptions, state != .running { receiveSubscriptions(fresh) }
             for (reference, result) in Array(nodeTests) { recordMeasurement(result, for: reference, at: automaticMeasuredAt[reference] ?? .distantPast) }

@@ -2,6 +2,7 @@
 //!
 //!   GET  /v1/subscriptions                  subscription usage, expiry, fetch status and last node change
 //!   POST /v1/subscriptions/update           download every subscription now and reload
+//!   GET  /v1/modules                        each `[Module]` line: title, arguments, lines added, error or why skipped
 //!   GET  /v1/policies                       groups, current selection and options
 //!   POST /v1/policies/<group>?select=<opt>  switch a select group
 //!   POST /v1/policies/<group>/test          run an automatic group's health check now
@@ -494,6 +495,9 @@ async fn handle(mut sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>
             Ok(summary) => ("200 OK", serde_json::json!({ "ok": true, "summary": summary }).to_string()),
             Err(e) => ("400 Bad Request", serde_json::json!({ "error": format!("{e:#}") }).to_string()),
         },
+        ("GET", "/v1/modules") => {
+            ("200 OK", serde_json::to_string(&*reloader.modules.read().unwrap())?)
+        }
         ("GET", "/v1/subscriptions") => {
             ("200 OK", serde_json::to_string(&*reloader.subscriptions.read().unwrap())?)
         }

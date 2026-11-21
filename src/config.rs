@@ -544,6 +544,11 @@ pub struct Config {
     pub library_chains: Vec<String>,
     /// Single nodes named in `[Node Scope]` that no source has any more (set on load).
     pub node_scope_missing: usize,
+    /// `[Module]` lines, and what loading them did (`crate::module::apply`).
+    pub modules: Vec<crate::module::ModuleDef>,
+    pub module_status: Vec<crate::module::ModuleStatus>,
+    /// The text this was parsed from, so modules can be merged into it.
+    pub source: String,
     /// Subscriptions that came from the node library. One that cannot be downloaded is an
     /// error of that subscription, never of the profile being loaded or checked: every
     /// profile loads them all, so one broken source must not stop every profile.
@@ -1028,7 +1033,7 @@ impl Config {
             if line.starts_with('[') && line.ends_with(']') {
                 section = line[1..line.len() - 1].trim().to_string();
                 if !matches!(section.as_str(), "General" | "Proxy" | "Proxy Group" | "Subscription" |
-                    "Host" | "Network DNS" | "DNS Rule" | "DNS Fallback" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local" | "Egress Guard" | "Node Scope") {
+                    "Host" | "Network DNS" | "DNS Rule" | "DNS Fallback" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local" | "Egress Guard" | "Node Scope" | "Module") {
                     bail!("line {}: unsupported section [{}]", i + 1, section);
                 }
                 continue;
@@ -1161,6 +1166,11 @@ impl Config {
                     cfg.mitm.set(k, v);
                 }
                 "Egress Guard" => cfg.guard.set(line).with_context(ctx)?,
+                "Module" => {
+                    let module = crate::module::ModuleDef::parse(line).with_context(ctx)?;
+                    if cfg.modules.iter().any(|m| m.name == module.name) { bail!("{}: module {:?} is listed twice", ctx(), module.name); }
+                    cfg.modules.push(module);
+                }
                 "Map Local" => cfg.rewrites.local.push(crate::map_local::MapLocal::parse(line).with_context(ctx)?),
                 "URL Rewrite" => cfg.rewrites.url.push(crate::rewrite::UrlRewrite::parse(line).with_context(ctx)?),
                 "Header Rewrite" => cfg.rewrites.header.push(crate::rewrite::HeaderRewrite::parse(line).with_context(ctx)?),
@@ -1170,6 +1180,7 @@ impl Config {
         }
         crate::sysnet::RoutePlan::new(cfg.general.fake_ip_range.as_deref().unwrap_or("198.18.0.0/15"),
             &cfg.general.tun_included_routes, &cfg.general.tun_excluded_routes)?;
+        cfg.source = text.to_string();
         Ok(cfg)
     }
 }
@@ -1592,7 +1603,6 @@ example.com = 1.2.3.4, ::1
         for (text, reason) in [
             ("[General]\nunknown-dns-option = *.example.com\n", "line 2: unsupported [General] option"),
             ("[Script]\nscript = type=cron\n", "line 1: unsupported section [Script]"),
-            ("[Module]\nmodule = path\n", "line 1: unsupported section [Module]"),
             ("[Proxy]\nP = trojan, host, 443, password=x, unsupported=secret\n", "unsupported proxy parameter(s): unsupported"),
             ("[Proxy Group]\nG = select, DIRECT, icon-url=https://example.com/icon\n", "unsupported group parameter(s): icon-url"),
             ("outside = section\n", "line 1: entry outside a section"),

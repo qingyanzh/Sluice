@@ -1,0 +1,473 @@
+import AppKit
+import Foundation
+import SwiftUI
+
+/// One `[Module]` line: `名称 = 路径或地址[, enabled=false][, argument="k=v&k=v"][, update-interval=秒]`.
+/// The core merges each enabled module's rules, rewrites, hosts and MITM host names in
+/// front of the profile's own when it loads (`src/module.rs`); the file is not changed.
+struct ModuleEntry: Identifiable, Equatable {
+    var name: String
+    var location: String
+    var enabled = true
+    var arguments: [(String, String)] = []
+    var updateInterval = 86400
+    var id: String { name }
+
+    static func == (a: ModuleEntry, b: ModuleEntry) -> Bool {
+        a.name == b.name && a.location == b.location && a.enabled == b.enabled && a.updateInterval == b.updateInterval
+            && a.arguments.map { "\($0.0)=\($0.1)" } == b.arguments.map { "\($0.0)=\($0.1)" }
+    }
+
+    var isRemote: Bool { location.hasPrefix("http://") || location.hasPrefix("https://") }
+
+    static func parse(_ line: String) -> ModuleEntry? {
+        guard let eq = line.firstIndex(of: "=") else { return nil }
+        let name = line[..<eq].trimmingCharacters(in: .whitespaces)
+        var parts = split(String(line[line.index(after: eq)...]))
+        guard !name.isEmpty, !parts.isEmpty else { return nil }
+        var entry = ModuleEntry(name: name, location: unquote(parts.removeFirst()))
+        for part in parts {
+            guard let eq = part.firstIndex(of: "=") else { continue }
+            let key = part[..<eq].trimmingCharacters(in: .whitespaces)
+            let value = unquote(String(part[part.index(after: eq)...]))
+            switch key {
+            case "enabled": entry.enabled = !["false", "0"].contains(value)
+            case "argument": entry.arguments = parseArguments(value)
+            case "update-interval": entry.updateInterval = Int(value) ?? 86400
+            default: break
+            }
+        }
+        return entry
+    }
+
+    var line: String {
+        var line = "\(name) = \(location.contains(where: { ", \"".contains($0) }) ? "\"\(location)\"" : location)"
+        if !enabled { line += ", enabled=false" }
+        let given = arguments.filter { !$0.0.isEmpty }
+        if !given.isEmpty {
+            line += ", argument=\"" + given.map { "\(Self.encode($0.0))=\(Self.encode($0.1))" }.joined(separator: "&") + "\""
+        }
+        if updateInterval != 86400 { line += ", update-interval=\(updateInterval)" }
+        return line
+    }
+
+    static func parseArguments(_ text: String) -> [(String, String)] {
+        text.split(separator: "&").map { pair in
+            let parts = pair.split(separator: "=", maxSplits: 1).map { String($0).removingPercentEncoding ?? String($0) }
+            return (parts.first ?? "", parts.count > 1 ? parts[1] : "")
+        }
+    }
+
+    static func encode(_ s: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-_.~|")
+        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
+    }
+
+    private static func split(_ text: String) -> [String] {
+        var out: [String] = []
+        var current = ""
+        var quoted = false
+        for c in text {
+            if c == "\"" { quoted.toggle(); current.append(c); continue }
+            if c == ",", !quoted { out.append(current.trimmingCharacters(in: .whitespaces)); current = ""; continue }
+            current.append(c)
+        }
+        if !current.trimmingCharacters(in: .whitespaces).isEmpty { out.append(current.trimmingCharacters(in: .whitespaces)) }
+        return out
+    }
+
+    private static func unquote(_ s: String) -> String {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        return t.hasPrefix("\"") && t.hasSuffix("\"") && t.count >= 2 ? String(t.dropFirst().dropLast()) : t
+    }
+}
+
+enum ModuleConfig {
+    static func entries(in text: String) -> [ModuleEntry] {
+        ConfigText.lines(of: "Module", in: text).compactMap(ModuleEntry.parse)
+    }
+
+    /// `text` with its `[Module]` section holding exactly `entries`, in order; comments and
+    /// every other section stay as they are. No entries removes the section.
+    static func setting(_ entries: [ModuleEntry], in text: String) -> String {
+        var lines = text.components(separatedBy: "\n")
+        if let header = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "[Module]" }) {
+            var end = lines[(header + 1)...].firstIndex { $0.trimmingCharacters(in: .whitespaces).hasPrefix("[") } ?? lines.count
+            while end > header + 1 && lines[end - 1].trimmingCharacters(in: .whitespaces).isEmpty { end -= 1 }
+            let kept = lines[(header + 1)..<end].filter { let t = $0.trimmingCharacters(in: .whitespaces); return t.hasPrefix("#") || t.hasPrefix(";") }
+            if entries.isEmpty && kept.isEmpty {
+                lines.removeSubrange(header..<end)
+            } else {
+                lines.replaceSubrange((header + 1)..<end, with: kept + entries.map(\.line))
+            }
+            return lines.joined(separator: "\n")
+        }
+        guard !entries.isEmpty else { return text }
+        return text.trimmingCharacters(in: .newlines) + "\n\n[Module]\n" + entries.map(\.line).joined(separator: "\n") + "\n"
+    }
+
+    /// A name for a new module that no other `[Module]` line uses.
+    static func uniqueName(_ base: String, in entries: [ModuleEntry]) -> String {
+        let base = base.trimmingCharacters(in: .whitespaces).isEmpty ? "模块" : base.replacingOccurrences(of: "=", with: " ").replacingOccurrences(of: ",", with: " ")
+        var name = base
+        var n = 2
+        while entries.contains(where: { $0.name == name }) { name = "\(base) \(n)"; n += 1 }
+        return name
+    }
+}
+
+/// What the core reports for one `[Module]` line (`GET /v1/modules`, `sluice catalog`).
+struct ModuleStatus: Decodable, Equatable {
+    let name: String
+    let location: String
+    let enabled: Bool
+    var title: String?
+    var description: String?
+    var arguments: [[String]] = []
+    var lines: Int = 0
+    var error: String?
+    var skipped: String?
+
+    enum CodingKeys: String, CodingKey { case name, location, enabled, title, description, arguments, lines, error, skipped }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        location = try c.decode(String.self, forKey: .location)
+        enabled = try c.decode(Bool.self, forKey: .enabled)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        description = try c.decodeIfPresent(String.self, forKey: .description)
+        arguments = try c.decodeIfPresent([[String]].self, forKey: .arguments) ?? []
+        lines = try c.decodeIfPresent(Int.self, forKey: .lines) ?? 0
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        skipped = try c.decodeIfPresent(String.self, forKey: .skipped)
+    }
+}
+
+/// `sluice module-preview`: a module's name, description, declared arguments and sections.
+struct ModulePreview: Decodable {
+    var title: String?
+    var description: String?
+    var arguments: [[String]]
+    var sections: [String]
+    var lines: Int
+}
+
+extension Core {
+    /// Saves the profile with `entries` as its `[Module]` section, checked by the core.
+    func saveModules(_ entries: [ModuleEntry]) async -> String? {
+        guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
+        let text = readConfig()
+        let updated = ModuleConfig.setting(entries, in: text)
+        guard updated != text else { return nil }
+        let error = Core.explain(await saveConfig(updated, expected: text), as: "模块没有保存，配置没有改动")
+        if error == nil { await refreshModules() }
+        return error
+    }
+
+    func refreshModules() async {
+        if state == .running, let api, let modules = try? await api.modules() {
+            moduleStatus = modules
+        } else {
+            await loadNodeCatalog(force: true)
+        }
+    }
+
+    func previewModule(_ location: String) async throws -> ModulePreview {
+        guard let binary = coreBinary else { throw APIError(message: L("找不到 Sluice 内核")) }
+        let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent().path
+        let (status, output) = await runDownloadTool(binary.path, ["module-preview", location, dir])
+        guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return try JSONDecoder().decode(ModulePreview.self, from: Data(output.utf8))
+    }
+}
+
+/// The rules page's tabs: the profile's rules, and the modules that add to them.
+enum RulesPage: String {
+    case rules, modules
+    static let key = "rules.page"
+}
+
+struct RulesPageSwitch: View {
+    @AppStorage(RulesPage.key) private var page = RulesPage.rules.rawValue
+    var body: some View {
+        GlassSegmented(options: [(RulesPage.rules.rawValue, L("规则"), "line.3.horizontal.decrease.circle"), (RulesPage.modules.rawValue, L("模块"), "puzzlepiece.extension")],
+                       selection: $page).frame(width: 170)
+    }
+}
+
+struct RulesPageView: View {
+    @AppStorage(RulesPage.key) private var page = RulesPage.rules.rawValue
+    var body: some View {
+        if page == RulesPage.modules.rawValue { ModulesView() } else { RuleView() }
+    }
+}
+
+struct ModulesView: View {
+    @EnvironmentObject var core: Core
+    @State private var entries: [ModuleEntry] = []
+    @State private var adding = false
+    @State private var editing: ModuleEntry?
+    @State private var error: String?
+    @State private var busy = false
+
+    private func status(_ entry: ModuleEntry) -> ModuleStatus? { core.moduleStatus.first { $0.name == entry.name } }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: DS.gap) {
+                GuideStrip(icon: "puzzlepiece.extension", text: L("模块是可以复用的规则、重写、Map Local、Host 和 HTTPS 解密主机名，按配置启用；启用后排在这份配置自己的规则前面，配置文件本身不改。列在前面的模块优先。"))
+                if let error { ErrorText(raw: error) }
+                if entries.isEmpty {
+                    EmptyState(icon: "puzzlepiece.extension", title: L("没有模块"), detail: L("添加一个 .sgmodule 文件或地址，把它的规则和重写叠加到这份配置上"),
+                               action: (L("添加模块"), { adding = true }))
+                        .frame(height: 220).glass()
+                }
+                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                    ModuleCard(entry: entry, status: status(entry), first: index == 0, last: index == entries.count - 1,
+                               toggle: { set(index) { $0.enabled.toggle() } },
+                               edit: { editing = entry },
+                               move: { offset in move(index, by: offset) },
+                               remove: { save(entries.enumerated().filter { $0.offset != index }.map(\.element)) })
+                }
+            }
+            .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
+            .pageScrollContent()
+        }
+        .disabled(busy)
+        .paneHeader {
+            PaneHeader(title: L("规则"), subtitle: L("模块按配置启用，叠加在配置自己的规则前面")) {
+                RulesPageSwitch()
+            } trailing: {
+                Button { Task { await core.refreshModules() } } label: { Label(L("刷新"), systemImage: "arrow.clockwise") }
+                    .glassButton().adaptiveAction(L("刷新"), help: L("重新读取模块，远程模块按更新间隔下载"))
+                Button { adding = true } label: { Label(L("添加模块"), systemImage: "plus") }
+                    .glassButton().adaptiveAction(L("添加模块"), help: L("从文件或地址添加 .sgmodule 模块")).disabled(!core.canChangeProfile)
+            }
+        }
+        .sheet(isPresented: $adding) { AddModuleSheet(existing: entries) { entry in save(entries + [entry]) } }
+        .sheet(item: $editing) { entry in
+            ModuleArgumentsSheet(entry: entry, status: status(entry)) { updated in
+                guard let index = entries.firstIndex(where: { $0.name == entry.name }) else { return }
+                set(index) { $0 = updated }
+            }
+        }
+        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") {
+            guard !core.reloading else { return }
+            entries = ModuleConfig.entries(in: core.readConfig())
+            await core.refreshModules()
+        }
+    }
+
+    private func set(_ index: Int, _ change: (inout ModuleEntry) -> Void) {
+        var updated = entries
+        change(&updated[index])
+        save(updated)
+    }
+
+    private func move(_ index: Int, by offset: Int) {
+        let target = index + offset
+        guard entries.indices.contains(target) else { return }
+        var updated = entries
+        updated.swapAt(index, target)
+        save(updated)
+    }
+
+    private func save(_ updated: [ModuleEntry]) {
+        busy = true
+        Task {
+            error = await core.saveModules(updated)
+            entries = ModuleConfig.entries(in: core.readConfig())
+            busy = false
+        }
+    }
+}
+
+private struct ModuleCard: View {
+    let entry: ModuleEntry
+    let status: ModuleStatus?
+    let first: Bool
+    let last: Bool
+    let toggle: () -> Void
+    let edit: () -> Void
+    let move: (Int) -> Void
+    let remove: () -> Void
+    @State private var hovering = false
+    @State private var confirmingRemoval = false
+
+    private var state: (String, Color) {
+        if !entry.enabled { return (L("已停用"), DS.ink2) }
+        if let error = status?.error, !error.isEmpty { return (L("未应用"), DS.fail) }
+        if status?.skipped != nil { return (L("不适用于本机"), DS.warn) }
+        if let status { return (String(format: L("已应用 %lld 行"), status.lines), DS.ok) }
+        return (L("已启用"), DS.accent)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                IconTile(symbol: "puzzlepiece.extension", on: entry.enabled, size: 32, tone: state.1 == DS.ok ? DS.accent : state.1)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(entry.name).font(DS.heading).lineLimit(1)
+                        if let title = status?.title, title != entry.name { Text(title).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1) }
+                        StatusBadge(text: state.0, tone: state.1)
+                    }
+                    Text(entry.isRemote ? (URL(string: entry.location)?.host ?? entry.location) : entry.location)
+                        .font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: 12)
+                Toggle("", isOn: Binding(get: { entry.enabled }, set: { _ in toggle() })).toggleStyle(.switch).labelsHidden()
+                    .appHelp(entry.enabled ? "停用这个模块" : "启用这个模块")
+                Menu {
+                    Button("参数和更新间隔…", action: edit)
+                    Button("上移", action: { move(-1) }).disabled(first)
+                    Button("下移", action: { move(1) }).disabled(last)
+                    Button("复制地址") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(entry.location, forType: .string) }
+                    Divider()
+                    Button("移除模块", role: .destructive) { confirmingRemoval = true }
+                } label: { Image(systemName: "ellipsis") }
+                    .roundMenu()
+                    .actionHelp("更多操作", detail: "调整参数、顺序，或移除模块")
+            }
+            if let description = status?.description, !description.isEmpty {
+                Text(description).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+            }
+            let arguments = status?.arguments ?? []
+            if !arguments.isEmpty {
+                Text(arguments.compactMap { $0.count == 3 ? "\($0[0]) = \($0[2])" : nil }.joined(separator: L("，")))
+                    .font(DS.codeSmall).foregroundStyle(DS.ink2).lineLimit(2)
+            }
+            if entry.enabled, let message = status?.error ?? status?.skipped, !message.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: status?.error != nil ? "exclamationmark.triangle.fill" : "info.circle").foregroundStyle(status?.error != nil ? DS.fail : DS.ink3)
+                    Text(message).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(DS.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .glass(highlighted: hovering)
+        .animation(DS.spring, value: hovering)
+        .onHover { hovering = $0 }
+        .confirmationDialog(String(format: L("移除模块「%@」？"), entry.name), isPresented: $confirmingRemoval) {
+            Button("移除", role: .destructive, action: remove)
+        } message: { Text("模块加入的规则和重写会从这份配置里去掉；模块文件本身不会删除") }
+    }
+}
+
+struct AddModuleSheet: View {
+    @EnvironmentObject var core: Core
+    @Environment(\.dismiss) private var dismiss
+    let existing: [ModuleEntry]
+    let add: (ModuleEntry) -> Void
+    @State private var location = ""
+    @State private var name = ""
+    @State private var preview: ModulePreview?
+    @State private var values: [String: String] = [:]
+    @State private var error: String?
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            SheetHeader(icon: "puzzlepiece.extension", title: L("添加模块"), detail: L("模块的规则和重写排在配置自己的规则前面；只能引用这份配置已有的策略组和节点"))
+            HStack(alignment: .bottom, spacing: 10) {
+                SheetField(label: "模块地址或文件", prompt: "https://…/example.sgmodule", text: $location)
+                Button("选择文件…", action: chooseFile).glassButton()
+            }
+            if let preview {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(preview.title ?? L("未命名模块")).font(DS.smallStrong)
+                    if let description = preview.description { Text(description).font(DS.small).foregroundStyle(DS.ink2) }
+                    Text(String(format: L("%lld 行：%@"), preview.lines, preview.sections.joined(separator: L("、")))).font(DS.small).foregroundStyle(DS.ink3)
+                }
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                SheetField(label: "名称", prompt: preview.title ?? L("模块"), text: $name)
+                ForEach(preview.arguments.filter { !$0.isEmpty }, id: \.self) { argument in
+                    SheetField(label: argument[0], prompt: argument.count > 1 && !argument[1].isEmpty ? argument[1] : L("留空使用默认值"),
+                               text: Binding(get: { values[argument[0]] ?? "" }, set: { values[argument[0]] = $0 }))
+                }
+            }
+            SheetFooter(error: error, primary: busy ? L("正在读取…") : (preview == nil ? L("读取模块") : L("添加")), enabled: !busy && !location.trimmingCharacters(in: .whitespaces).isEmpty, cancel: { dismiss() }) {
+                if preview == nil { read() } else { finish() }
+            }
+        }
+        .padding(28).fittedSheet(width: 600).disabled(busy)
+        .onChange(of: location) { preview = nil; error = nil }
+    }
+
+    private func chooseFile() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url { location = url.path }
+    }
+
+    private func read() {
+        busy = true
+        Task {
+            do {
+                let found = try await core.previewModule(location.trimmingCharacters(in: .whitespaces))
+                preview = found
+                if name.isEmpty { name = ModuleConfig.uniqueName(found.title ?? URL(fileURLWithPath: location).deletingPathExtension().lastPathComponent, in: existing) }
+                error = nil
+            } catch { self.error = error.localizedDescription }
+            busy = false
+        }
+    }
+
+    private func finish() {
+        let finalName = name.trimmingCharacters(in: .whitespaces)
+        guard !finalName.isEmpty, !finalName.contains(where: { "=,\"\r\n".contains($0) }) else { error = L("名称不能为空，也不能包含等号、逗号、双引号或换行"); return }
+        guard !existing.contains(where: { $0.name == finalName }) else { error = L("这份配置里已经有同名的模块"); return }
+        let arguments = (preview?.arguments ?? []).compactMap { argument -> (String, String)? in
+            guard let key = argument.first, let value = values[key]?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
+            return (key, value)
+        }
+        add(ModuleEntry(name: finalName, location: location.trimmingCharacters(in: .whitespaces), arguments: arguments))
+        dismiss()
+    }
+}
+
+struct ModuleArgumentsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let entry: ModuleEntry
+    let status: ModuleStatus?
+    let save: (ModuleEntry) -> Void
+    @State private var values: [String: String] = [:]
+    @State private var hours = 24
+
+    private var declared: [[String]] { status?.arguments.filter { !$0.isEmpty } ?? [] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            SheetHeader(icon: "slider.horizontal.3", title: entry.name, detail: L("参数替换模块里的 {{{名称}}}；留空使用模块写的默认值"))
+            if declared.isEmpty {
+                Text("这个模块没有声明参数").font(DS.small).foregroundStyle(DS.ink2)
+            }
+            ForEach(declared, id: \.self) { argument in
+                SheetField(label: argument[0], prompt: argument.count > 1 && !argument[1].isEmpty ? argument[1] : L("留空使用默认值"),
+                           text: Binding(get: { values[argument[0]] ?? "" }, set: { values[argument[0]] = $0 }))
+            }
+            if entry.isRemote { SubscriptionIntervalPicker(hours: $hours) }
+            SheetFooter(error: nil, primary: L("保存"), enabled: true, cancel: { dismiss() }) {
+                var updated = entry
+                let known = Set(declared.compactMap(\.first))
+                let kept = entry.arguments.filter { !known.contains($0.0) }
+                updated.arguments = kept + declared.compactMap { argument in
+                    guard let key = argument.first, let value = values[key]?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
+                    return (key, value)
+                }
+                updated.updateInterval = max(1, hours) * 3600
+                save(updated)
+                dismiss()
+            }
+        }
+        .padding(28).fittedSheet(width: 540)
+        .onAppear {
+            values = Dictionary(entry.arguments, uniquingKeysWith: { first, _ in first })
+            hours = max(1, entry.updateInterval / 3600)
+        }
+    }
+}

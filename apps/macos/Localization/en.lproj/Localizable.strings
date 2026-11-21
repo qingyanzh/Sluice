@@ -2855,3 +2855,36 @@
 "订阅 %lld 个、节点 %lld 个、链路 %lld 条，现在所有配置共用；需要处理的配置 %lld 份。30 天内可以在节点页恢复到升级前" = "%1$lld subscriptions, %2$lld nodes and %3$lld chains are now shared by every profile; %4$lld profiles need attention. You can restore to before the upgrade from the Nodes page within 30 days";
 "没有可以恢复的备份" = "There is no backup to restore";
 "没有完全恢复：" = "Not everything was restored: ";
+
+/* Modules */
+"模块" = "Modules";
+"模块没有保存，配置没有改动" = "The modules were not saved; the profile is unchanged";
+"模块是可以复用的规则、重写、Map Local、Host 和 HTTPS 解密主机名，按配置启用；启用后排在这份配置自己的规则前面，配置文件本身不改。列在前面的模块优先。" = "Modules are reusable rules, rewrites, Map Local entries, hosts and HTTPS decryption host names, turned on per profile. They come before the profile's own rules and leave the profile file unchanged. Modules listed first take precedence.";
+"没有模块" = "No Modules";
+"添加一个 .sgmodule 文件或地址，把它的规则和重写叠加到这份配置上" = "Add a .sgmodule file or address to layer its rules and rewrites on this profile";
+"添加模块" = "Add Module";
+"模块按配置启用，叠加在配置自己的规则前面" = "Modules are turned on per profile and come before its own rules";
+"重新读取模块，远程模块按更新间隔下载" = "Read the modules again; remote modules download at their update interval";
+"从文件或地址添加 .sgmodule 模块" = "Add a .sgmodule module from a file or address";
+"已停用" = "Off";
+"未应用" = "Not Applied";
+"不适用于本机" = "Not for This Mac";
+"已应用 %lld 行" = "%lld lines applied";
+"停用这个模块" = "Turn this module off";
+"启用这个模块" = "Turn this module on";
+"参数和更新间隔…" = "Arguments and Update Interval…";
+"复制地址" = "Copy Address";
+"移除模块" = "Remove Module";
+"调整参数、顺序，或移除模块" = "Change arguments or order, or remove the module";
+"移除模块「%@」？" = "Remove module “%@”?";
+"模块加入的规则和重写会从这份配置里去掉；模块文件本身不会删除" = "The rules and rewrites the module added leave this profile; the module file itself is not deleted";
+"模块的规则和重写排在配置自己的规则前面；只能引用这份配置已有的策略组和节点" = "A module's rules and rewrites come before the profile's own; they may use only policy groups and nodes this profile has";
+"模块地址或文件" = "Module Address or File";
+"未命名模块" = "Untitled Module";
+"%lld 行：%@" = "%1$lld lines: %2$@";
+"正在读取…" = "Reading…";
+"读取模块" = "Read Module";
+"名称不能为空，也不能包含等号、逗号、双引号或换行" = "The name must not be empty or contain an equals sign, comma, double quote or line break";
+"这份配置里已经有同名的模块" = "This profile already has a module with that name";
+"参数替换模块里的 {{{名称}}}；留空使用模块写的默认值" = "Arguments replace {{{name}}} in the module; leave one empty to use the module's default";
+"这个模块没有声明参数" = "This module declares no arguments";

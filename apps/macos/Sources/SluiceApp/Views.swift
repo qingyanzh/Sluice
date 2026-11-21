@@ -306,7 +306,7 @@ struct MainView: View {
                 case .requests: RequestsView()
                 case .policy: PolicyView(draft: configDraft)
                 case .subscriptions, .nodes: NodesPage(intent: $nodesIntent)
-                case .rule: RuleView()
+                case .rule: RulesPageView()
                 case .logs: LogsView()
                 case .dns: DNSView()
                 case .profile: ConfigView(draft: configDraft)

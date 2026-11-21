@@ -143,7 +143,7 @@
 - ✅ mieru（TCP 传输）：`src/mieru.rs`（见开发记录）。mieru 的 UDP 传输不做。
 
 **C. 自定义配置的专业能力**：
-1. **Module**：可复用的规则、重写、MITM、Host 片段，按配置启用（用户指南第 10 节有实现设计）。
+1. ✅ **Module**：`src/module.rs` 和应用的“规则 → 模块”页（见开发记录）。
 2. **脚本**：同上。
 3. **局域网网关**（`allow-lan` 与网关模式）。
 4. **规则集管理**：在一个地方查看各配置用到的远程规则集、更新状态和命中情况。
@@ -159,6 +159,11 @@
 ## 开发记录
 
 新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
+### 2026-11-21 规划 C：模块（Module）
+
+- **做了什么**：内核 `src/module.rs`：配置的 `[Module]` 行（`名称 = 路径或地址, enabled, argument, update-interval`）解析进 `Config::modules`；`module::apply` 在 `reload::build_inner` 和 `catalog` 最开始，把启用的模块按设计文档的规则合并进配置原文（`Config::source`）再解析：可前置的各节插到最前（列在前面的模块优先，模块的 `FINAL` 不要），`[General]` 只许可移植的键、`[MITM]` 只许 `hostname`，支持 `%APPEND%`/`%INSERT%`、`{{{参数}}}`、`#!system`、`#!requirement`；规则引用的策略必须是配置或节点库已有的。载入时不合规或读不到的模块只跳过它自己，结果在 `Config::module_status`（`GET /v1/modules`、`catalog` 的 `modules`）；严格检查拒绝内容不合规和本地文件不存在，远程下载失败不拒绝。`sluice module-preview` 给应用的添加表单用。设计文档的待定问题按建议定：模块存在配置里、运行时只跳过出错的模块、列在前面的优先。应用：`ModuleList.swift`（`ModuleEntry` 读写 `[Module]` 行、`ModuleConfig.setting` 整节改写并保留注释、`ModulesView` 卡片列表、`AddModuleSheet` 先读取后添加、`ModuleArgumentsSheet`），“规则”页加“规则 / 模块”切换（`RulesPageSwitch`）。
+- **验证**：`module::tests`（参数、列出顺序、`FINAL` 不要、`%APPEND%`/`%INSERT%`、Host；引用不存在的策略、改监听口、带节点、`#!system=ios`、文件不存在、停用的模块各自的结果，严格检查拒绝；行的读写、`#!requirement`、预览）；应用 `ModuleConfigTests`（行的往返、整节改写保留注释和其他节、删除最后一个模块去掉整节、状态解码）；`swift build`、clippy 通过。
+- **留下的问题**：界面没有截图确认；含 `[Script]` 的模块要等脚本实现后才能应用；没有用真实的公开模块测试。
 ### 2026-11-21 规划 B：mieru
 
 - **做了什么**：`src/mieru.rs`，按 mieru 的协议文档和 `pkg/protocol` 写的 TCP 客户端：密钥 `PBKDF2-HMAC-SHA256(SHA256(密码‖0‖用户名), SHA256(按 2 分钟取整的 Unix 秒), 64 次, 32 字节)`；每个方向 XChaCha20-Poly1305，24 字节初始 nonce 明文先发，之后每次加解密前加一，客户端的初始 nonce 末 4 字节是用户提示；段是 32 字节元数据单独加密（48 字节），数据段带前后填充；TCP 上没有确认和窗口。每个连接一条新的 TCP 连接、一个会话，打开会话的段里带 `05 01 00 地址` 请求，读到 `05 00 00 地址` 回复后才把数据交给应用；UDP 用 `UDP ASSOCIATE` 后按 `00 长度 SOCKS-UDP 包 ff` 在会话里传。节点行 `mieru, 服务器, 端口, username, password, port-range`，YAML `type: mieru`（只有 `port-range` 时也行）；在链路里作为最后一跳可用。
