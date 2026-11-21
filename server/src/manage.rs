@@ -15,9 +15,9 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::account::{iso, lang, parse, ApiError, ApiResult, AppState, Service};
-use crate::mail::Lang;
+use crate::account::{iso, lang, parse, ApiError, ApiResult, AppState};
 use crate::store::OrderFilter;
+use crate::admin::admin;
 
 /// Beijing time, in seconds east of UTC.
 pub const TZ: i64 = 8 * 3600;
@@ -32,11 +32,6 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/admin/reports/{id}/reply", post(reply))
         .route("/v1/admin/batch", post(batch))
         .route("/v1/admin/system", get(system))
-}
-
-fn admin(s: &Service, headers: &HeaderMap, lang: Lang) -> Result<String, ApiError> {
-    let (_, account) = s.signed_in(headers, lang)?;
-    if s.config.admin_emails.contains(&account.email) { Ok(account.email) } else { Err(ApiError::new(StatusCode::FORBIDDEN, "forbidden", lang)) }
 }
 
 /// `YYYY-MM-DD` (Beijing) to the Unix second the day starts.

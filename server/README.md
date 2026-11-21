@@ -53,6 +53,8 @@ account service's log. The website notices the gateway and stops using demo mode
 | `TRUST_FORWARDED` | `0` | `1` only behind a proxy you control: rate limits then use `X-Forwarded-For`. |
 | `AUTH_PER_MINUTE` / `API_PER_MINUTE` | `20` / `120` | Per client IP. |
 
+Report downloads use an ASCII fallback plus an encoded UTF-8 filename, including for names containing controls. Import-compatibility summaries ignore nonpositive counters and saturate totals. Admin endpoints share one authorization check.
+
 Verified sign-ins commit the current key check, device seat, trial-use marker and session together. A concurrent key rotation or disable prevents the old verification from creating a session, and parallel device logins cannot overbook seats. Trial creation never overwrites an existing license.
 
 ## Production checklist
