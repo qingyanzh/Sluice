@@ -269,3 +269,27 @@ final class GuardPresetFeedTests: XCTestCase {
         XCTAssertFalse(events.items.contains { $0.key == "guard.suspect.\(suspect.key)" }, "the warning leaves the notice strip")
     }
 }
+
+// Pure reconciliation tests: no preferences, feed cache or installed-app scan.
+final class GuardReconciliationTests: XCTestCase {
+    func testTeamOnlyGuardAcceptsNewTeamsAndReportsRetirements() throws {
+        let preset = EgressGuardPreset(id: "custom", title: "Custom", apps: [], domains: [], probe: nil, teams: ["NEWTEAM123"])
+        let entry = EgressGuardSettings.Entry(name: "custom", teams: ["OLDTEAM123"])
+        var feed = GuardPresetFeed.Entry()
+        feed.retiredTeams = ["OLDTEAM123"]
+        let update = try XCTUnwrap(GuardPresetFeed.reconciled(entry, with: preset, feed: feed))
+        XCTAssertEqual(update.entry.teams, ["NEWTEAM123"])
+        XCTAssertTrue(update.summary.contains(L("移除 \(1) 个已废弃项")))
+        XCTAssertNil(GuardPresetFeed.reconciled(update.entry, with: preset, feed: feed))
+    }
+
+    func testVendorPrefixRequiresACompleteBundleComponent() {
+        for prefix in ["com.openai", "com.openai."] {
+            let preset = EgressGuardPreset(id: "custom", title: "Custom", apps: ["explicit.app"], domains: [], probe: nil, appPrefixes: [prefix])
+            XCTAssertTrue(preset.owns(app: "com.openai.client"))
+            XCTAssertTrue(preset.owns(app: "COM.OPENAI.Client"))
+            XCTAssertTrue(preset.owns(app: "explicit.app"))
+            XCTAssertFalse(preset.owns(app: "com.openaifake.client"))
+        }
+    }
+}

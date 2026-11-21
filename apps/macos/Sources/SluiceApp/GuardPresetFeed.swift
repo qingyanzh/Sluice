@@ -62,7 +62,7 @@ import Foundation
     }
 
     nonisolated(unsafe) private static var current: [String: Entry] = [:]
-    private static let lock = NSLock()
+    nonisolated private static let lock = NSLock()
     private var task: Task<Void, Never>?
     private weak var core: Core?
 
@@ -79,7 +79,7 @@ import Foundation
     }
     private static let fetchedKey = "guard.presetFeed.fetchedAt"
     /// What earlier lists retired and guards have yet to drop, per preset, kept across launches.
-    static let pendingKey = "guard.presetFeed.pendingRetired"
+    nonisolated static let pendingKey = "guard.presetFeed.pendingRetired"
 
     func start(core: Core) {
         self.core = core
@@ -254,6 +254,7 @@ import Foundation
         let companions = preset.missingCompanions(in: entry), ips = preset.missingIPs(in: entry)
         let teams = preset.missingTeams(in: entry)
         next.teams += teams
+        let retiredTeams = next.teams.filter { feed.retiredTeams.contains($0) }.count
         next.teams.removeAll { feed.retiredTeams.contains($0) }
         next.apps += apps
         next.domains += domains
@@ -266,9 +267,9 @@ import Foundation
         next.domains.removeAll { feed.retired.contains($0.lowercased()) }
         next.companions.removeAll { feed.retired.contains($0.lowercased()) }
         if next.domains.isEmpty { next.companions = [] }
-        if next.apps.isEmpty && next.domains.isEmpty && next.ips.isEmpty { return nil }
+        if next.apps.isEmpty && next.domains.isEmpty && next.ips.isEmpty && next.teams.isEmpty { return nil }
         guard next != entry else { return nil }
-        let removed = (counts.0 - next.apps.count) + (counts.1 - next.domains.count) + (counts.2 - next.companions.count) + retiredIPs
+        let removed = (counts.0 - next.apps.count) + (counts.1 - next.domains.count) + (counts.2 - next.companions.count) + retiredIPs + retiredTeams
         var parts: [String] = []
         if !apps.isEmpty { parts.append(L("新增 \(apps.count) 个应用")) }
         if !domains.isEmpty || !companions.isEmpty { parts.append(L("新增 \(domains.count + companions.count) 个域名")) }
