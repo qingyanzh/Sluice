@@ -12,7 +12,9 @@ struct Running {
     stop: Option<oneshot::Sender<()>>,
     worker: std::thread::JoinHandle<()>,
 }
-static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
+enum TunnelState { Stopped, Running(Running), Stopping }
+static RUNNING: Mutex<TunnelState> = Mutex::new(TunnelState::Stopped);
+static STOPPED: std::sync::Condvar = std::sync::Condvar::new();
 static ERROR: Mutex<String> = Mutex::new(String::new());
 
 /// Takes ownership of fd even on failure. Only one embedded runtime may run at a time.
@@ -27,7 +29,7 @@ pub unsafe extern "C" fn sluice_tunnel_start(
     let wire = std::os::unix::net::UnixStream::from_raw_fd(fd);
     let result = (|| -> Result<()> {
         let mut running = RUNNING.lock().unwrap();
-        if running.is_some() {
+        if !matches!(*running, TunnelState::Stopped) {
             bail!("packet tunnel is already running");
         }
         if path.is_null() || dns.is_null() {
@@ -110,7 +112,7 @@ pub unsafe extern "C" fn sluice_tunnel_start(
         });
         match ready_rx.recv_timeout(Duration::from_secs(45)) {
             Ok(Ok(())) => {
-                *running = Some(Running {
+                *running = TunnelState::Running(Running {
                     stop: Some(stop_tx),
                     worker,
                 });
@@ -134,25 +136,37 @@ pub unsafe extern "C" fn sluice_tunnel_start(
 
 pub fn request_stop() -> bool {
     let mut running = RUNNING.lock().unwrap();
-    if let Some(running) = running.as_mut() {
-        if let Some(stop) = running.stop.take() {
-            let _ = stop.send(());
+    match &mut *running {
+        TunnelState::Running(running) => {
+            if let Some(stop) = running.stop.take() { let _ = stop.send(()); }
+            true
         }
-        true
-    } else {
-        false
+        // A shutdown request in a stopping NE must not fall back to SIGTERM.
+        TunnelState::Stopping => true,
+        TunnelState::Stopped => false,
     }
 }
 
 #[no_mangle]
 pub extern "C" fn sluice_tunnel_stop() {
-    let running = RUNNING.lock().unwrap().take();
-    if let Some(mut running) = running {
-        if let Some(stop) = running.stop.take() {
-            let _ = stop.send(());
+    let mut running = {
+        let mut state = RUNNING.lock().unwrap();
+        if matches!(*state, TunnelState::Stopping) {
+            while matches!(*state, TunnelState::Stopping) { state = STOPPED.wait(state).unwrap(); }
+            // This caller joined the existing stop; it must not stop a replacement
+            // that acquired the lock before this waiter resumed.
+            return;
         }
-        let _ = running.worker.join();
-    }
+        match std::mem::replace(&mut *state, TunnelState::Stopping) {
+            TunnelState::Running(running) => running,
+            TunnelState::Stopped => { *state = TunnelState::Stopped; return; }
+            TunnelState::Stopping => unreachable!(),
+        }
+    };
+    if let Some(stop) = running.stop.take() { let _ = stop.send(()); }
+    let _ = running.worker.join();
+    *RUNNING.lock().unwrap() = TunnelState::Stopped;
+    STOPPED.notify_all();
 }
 
 /// # Safety
@@ -168,4 +182,37 @@ pub unsafe extern "C" fn sluice_tunnel_error(buffer: *mut c_char, capacity: usiz
     std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.cast(), count);
     *buffer.add(count) = 0;
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::fd::IntoRawFd;
+
+    #[test]
+    fn stopping_blocks_restart_until_the_worker_has_finished_without_running_a_tunnel() {
+        let (stop_tx, stop_rx) = oneshot::channel();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let _ = stop_rx.blocking_recv();
+            entered_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        });
+        *RUNNING.lock().unwrap() = TunnelState::Running(Running { stop: Some(stop_tx), worker });
+        let first = std::thread::spawn(|| sluice_tunnel_stop());
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(request_stop(), "an embedded shutdown during stop must not signal the host process");
+        let (wire, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        assert_eq!(unsafe { sluice_tunnel_start(wire.into_raw_fd(), std::ptr::null(), std::ptr::null()) }, -1);
+        assert!(ERROR.lock().unwrap().contains("already running"), "restart is refused before configuration/runtime setup");
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let second = std::thread::spawn(move || { sluice_tunnel_stop(); done_tx.send(()).unwrap(); });
+        assert!(done_rx.recv_timeout(Duration::from_millis(20)).is_err(), "a concurrent stop also waits for cleanup");
+        release_tx.send(()).unwrap();
+        first.join().unwrap();
+        second.join().unwrap();
+        assert!(!request_stop());
+        assert!(matches!(*RUNNING.lock().unwrap(), TunnelState::Stopped));
+    }
 }

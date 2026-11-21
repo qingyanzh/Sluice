@@ -51,6 +51,12 @@ pub(crate) fn test_server(config: quinn::ServerConfig) -> Result<(UdpPipe, quinn
     Ok((client, endpoint))
 }
 
+fn wake_writers(writers: &Mutex<Vec<Waker>>) {
+    let pending = std::mem::take(&mut *writers.lock().unwrap());
+    // Wakers may immediately re-enter a poller; never call them under its lock.
+    for waker in pending { waker.wake(); }
+}
+
 pub struct DatagramSocket {
     tx: tokio::sync::mpsc::Sender<Packet>,
     rx: Mutex<tokio::sync::mpsc::Receiver<Packet>>,
@@ -84,9 +90,7 @@ impl DatagramSocket {
         tokio::spawn(async move {
             let upload = async {
                 while let Some(mut packet) = rx.recv().await {
-                    for waker in wake.lock().unwrap().drain(..) {
-                        waker.wake();
-                    }
+                    wake_writers(&wake);
                     let port = packet.addr.port;
                     packet.addr = target.clone();
                     if preserve_port { packet.addr.port = port; }
@@ -104,9 +108,7 @@ impl DatagramSocket {
             };
             tokio::select! { _ = incoming.closed() => {}, _ = upload => {}, _ = download => {} }
             drop(rx);
-            for waker in wake.lock().unwrap().drain(..) {
-                waker.wake();
-            }
+            wake_writers(&wake);
         });
         Arc::new(Self {
             tx,
@@ -121,13 +123,15 @@ impl DatagramSocket {
 struct Poller(Arc<DatagramSocket>);
 impl quinn::UdpPoller for Poller {
     fn poll_writable(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        // Serialize state checks with the worker's final wake-up. Otherwise it
+        // can close and drain before we register a waker on a full queue.
+        let mut writers = self.0.writers.lock().unwrap();
         if self.0.tx.is_closed() {
             return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
         }
         if self.0.tx.capacity() > 0 {
             return Poll::Ready(Ok(()));
         }
-        let mut writers = self.0.writers.lock().unwrap();
         if !writers.iter().any(|w| w.will_wake(cx.waker())) {
             writers.push(cx.waker().clone());
         }
@@ -191,6 +195,24 @@ impl quinn::AsyncUdpSocket for DatagramSocket {
 mod tests {
     use super::*;
     use quinn::AsyncUdpSocket;
+
+    #[test]
+    fn waking_queue_waiters_allows_immediate_poller_reentry() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Reentrant { writers: Arc<Mutex<Vec<Waker>>>, calls: AtomicUsize }
+        impl std::task::Wake for Reentrant {
+            fn wake(self: Arc<Self>) {
+                assert!(self.writers.try_lock().is_ok(), "wake must not retain the poller's lock");
+                self.calls.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let writers = Arc::new(Mutex::new(Vec::new()));
+        let waiter = Arc::new(Reentrant { writers: writers.clone(), calls: AtomicUsize::new(0) });
+        writers.lock().unwrap().push(Waker::from(waiter.clone()));
+        wake_writers(&writers);
+        assert_eq!(waiter.calls.load(Ordering::SeqCst), 1);
+        assert!(writers.lock().unwrap().is_empty());
+    }
 
     #[tokio::test]
     async fn hopping_a_relay_changes_addressed_destination_and_normalizes_replies() {
