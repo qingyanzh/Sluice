@@ -295,7 +295,7 @@ async fn refund(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<St
     let now = crate::now();
     let note: String = req.note.chars().take(200).collect();
     if s.store.settle_order(&id, None, &note, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?.is_none() {
-        return Err(ApiError::new(StatusCode::CONFLICT, "order_state", lang));
+        return Err(ApiError::new(StatusCode::CONFLICT, "refund_conflict", lang));
     }
     log(&s, &me, "order.refund", &order.email, &id, lang)?;
     Ok(Json(billing::license_json(&s, account_id, lang)?).into_response())
