@@ -45,6 +45,7 @@ struct OverviewView: View {
                                     status: core.summary.httpListen == nil && core.summary.socksListen == nil ? "已禁用" : "",
                                     statusOn: core.state == .running && (core.summary.httpListen != nil || core.summary.socksListen != nil),
                                     accessory: AnyView(copyAddressButtons))
+                        LanAccessCard()
                         FeatureCard(icon: "terminal", title: "控制 API",
                                     detail: "用于切换策略、读取流量和测试规则",
                                     status: core.summary.apiPort.map { "127.0.0.1:\($0)" } ?? "未配置（应用需要它）",

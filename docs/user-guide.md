@@ -828,6 +828,22 @@ DOMAIN-SET,https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/gf
 
 命令会加载文件并显示规则、策略、最终出站，不会实际访问该目标；它新建路由器，不反映正在运行的内核中的手动选择或探测状态。要判断当前行为，以运行中的应用测试和“请求”为准。路由测试通过也不保证节点能连通。
 
+### 局域网连接与网关模式
+
+“设置 › 代理服务 › 局域网连接”打开后，同一网络的其他设备可以把代理设为本机的局域网地址和 HTTP/SOCKS5 端口（卡片上显示，例如 `192.168.1.5:6252`）。写进当前配置的 `[General]`：
+
+```ini
+[General]
+allow-lan = true
+lan-auth = user:password          # 可选：其他设备必须认证（HTTP 代理认证，或 SOCKS5 用户名密码）
+lan-allowed-ips = 192.168.1.0/24  # 可选：只接受这些地址
+gateway-mode = true               # 可选：见下文
+```
+
+- `allow-lan` 让 HTTP 和 SOCKS5 监听在所有网卡上（端口不变）；控制 API 仍只在本机。监听口改变，内核会重启。
+- 不论是否开启，来自本机以外的连接只接受 `lan-allowed-ips` 里的地址，默认是私有地址（10/8、172.16/12、192.168/16、100.64/10 和链路本地），公网地址一律拒绝。本机的连接不需要认证。
+- **网关模式**：在增强模式运行、由辅助程序（Helper）接管时生效。本机打开 IP 转发，并在 53 端口用增强模式的同一个 DNS 回答其他设备。把那台设备的路由器（网关）和 DNS 都设为本机的局域网地址，它的全部流量就经过 Sluice 的规则；可以用 `SRC-IP` 规则按设备分流。关闭增强模式或退出时恢复原来的转发设置。系统扩展（Network Extension）后端不能打开转发，此时网关模式不生效，日志里会写明。
+
 ## 6. 增强模式（TUN）
 
 增强模式适合接管不遵循系统代理设置的应用或 UDP 流量。默认 helper 后端直接创建 `utun` 并调整路由和 DNS，需要 root；可选 `enhanced-backend=network-extension` 使用应用内的 Rust Packet Tunnel，构建与签名要求见[发布流程](release.md#network-extension-构建与签名)。应用通过 [特权辅助程序](helper.md)启动和停止 root 内核；首次安装或批准后，日常切换复用辅助程序，不会每次弹出管理员密码框。命令行独立运行增强模式仍需 `sudo`。
@@ -1191,7 +1207,7 @@ Sluice 使用 Surge 风格的配置语法，功能范围以本指南和当前实
 | 自动策略 | 支持 `select`、`url-test`、`fallback`、`load-balance`、`relay`、`smart` 和 `subnet`。智能评分采用本地首响应/失败历史模型，不采集系统重传比例；网络环境读取当前以 macOS 为准，不支持运营商条件。 |
 | HTTP 自动化 | 支持 MITM、静态重写、Map Local 和模块（`[Module]`，见第 5 节“模块”）；未实现 `[Script]` 的 JavaScript 请求、响应、规则、DNS、事件及定时钩子，含 `[Script]` 的模块不会应用。实现方案见[脚本与 Module 的实现设计](#脚本与-module-的实现设计尚未实现)。 |
 | DNS 环境切换 | 支持加密 DNS、`[Host]`、`always-real-ip` 和按网络切换上游的 `[Network DNS]`；不支持按网络切换其他 `[General]` 设置。 |
-| 局域网设备 | 没有三层网关模式、DHCP 服务、按设备名/MAC 分流及相应设备视图。其他设备使用 HTTP/SOCKS5 监听口不等于三层网关。 |
+| 局域网设备 | 支持“局域网连接”（`allow-lan`，可加用户名密码和地址范围）和网关模式（`gateway-mode`，增强模式加 Helper 时转发其他设备的流量并回答它们的 DNS）。没有 DHCP 服务、按设备名或 MAC 分流和设备视图；可以用 `SRC-IP` 规则按设备地址分流。 |
 | 平台与远程管理 | 当前提供 macOS 应用和命令行内核；没有 iOS/tvOS 客户端、Ponte 或远程设备管理产品。 |
 
 协议参数和传输限制见[协议与链式能力](#协议与链式能力)，系统扩展的验证边界见 [Network Extension 与 ICMP](#network-extension-与-icmp)。未进行两款产品的同机速度、稳定性或功耗对比测试。
