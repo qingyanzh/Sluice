@@ -39,6 +39,7 @@
 - 模板组的 `include-all-providers` 扩展为节点范围内的全部节点，手动节点和链路也算；地区先看已确认的出口，没有再按名称；链路按最后一跳。勾选过、但已从订阅里消失的节点忽略，数量报给应用用来提示。
 - 运行中的内核载入全部订阅，每条按自己的间隔后台更新；`/v1/subscriptions` 返回全部订阅。下载缓存按地址和 User-Agent 共用（已是这样）。
 - **导入只取节点**：节点列表、分享链接、Clash 或 mihomo YAML、Surge、sing-box 都只解析节点。完整配置取 `proxies` 和 `proxy-providers` 的节点，provider 的节点算在这条订阅名下（内部引用 `@订阅/provider名/节点`，界面显示原名），载入时下载，不变成单独的订阅。`dialer-proxy` 指向同来源的节点时生成链路节点，指向来源里的策略组时跳过并写明原因。参数分级规则不变。CLI：`sluice import-nodes <来源>` 取代 `import-profile`；`detach-profile` 只用于智能配置取消托管；`smart-profile` 不再需要订阅参数。
+- 实现（第 2 步）：订阅载入时，完整配置的 provider 由 `provider_nodes` 下载并注册为 `@订阅/<provider>%2F<节点>`（`SubscriptionNode.name` 仍是原名），不跟随 provider 自己的 provider；`apply_dialers` 把 `dialer-proxy` 变成订阅内的链路：`@订阅/节点` 成为 `relay`（前置在先），节点本身改名为 `@订阅/节点#direct`，前置不是本来源的节点（是来源的策略组）或成环时跳过并写明原因。以前普通订阅里的 `dialer-proxy` 会被忽略、节点直连，这是一个已修的正确性问题。粘贴的节点由 `subscription::manual_nodes`（CLI `import-nodes <文件|->`，输出 JSON）转成节点库的 `[Proxy]` 行和链路，节点本身保留为“名称 直连”，名称去掉 `=`、`,` 并去重，重名时链路的前置指第一个。
 - **兼容**：手写配置里仍有 `[Subscription]`、`[Proxy]` 的照样接受，和节点库合并；应用不再往配置里写这些。用 `import-groups=true` 引用非 Sluice 模板来源的配置载入时报错，提示在应用里完成迁移。Clash 策略组和规则的转换代码保留（内置模板是 Clash YAML），规则引擎支持的规则类型全部保留。
 
 **应用**
@@ -104,11 +105,11 @@
 | --- | --- | --- |
 | 0 | 收拾工作区：提交模板灰度和出口地区每周复查；丢掉“全部合并”的撤销和写了一半的 `* = library` | 工作区干净 |
 | 1 ✅ | 内核：节点库载入、名称检查、`use=*`、链路、`[Node Scope]`、模板把手动节点和链路也算进去 | 单元测试覆盖各种组合 |
-| 2 | 内核：导入只取节点、provider 归到订阅名下、`dialer-proxy`、`import-nodes`；外部托管载入报错 | 各格式解析测试通过，报错信息清楚 |
+| 2 ✅ | 内核：导入只取节点、provider 归到订阅名下、`dialer-proxy`、`import-nodes` | 各格式解析测试通过 |
 | 3 | 应用数据层：节点库读写、增删改及影响分析、全局状态 | 单元测试 |
 | 4 | 应用界面：节点页、添加流程、新建配置（自定义为默认，可从 Sluice 规则起步）、节点范围、取消托管、首页卡片、命令面板、节点库文本编辑 | 编译通过，逐页检查 |
 | 5 | 迁移：备份、各类配置转换、校验、恢复 | 各种形态的样本配置迁移前后路由一致 |
-| 6 | 删除过时代码、测试和工作流；节点级 mihomo 对照（同一批订阅形态交给 Sluice 和 mihomo 的解析代码，逐节点比较参数） | 全部测试通过 |
+| 6 | 删除过时代码、测试和工作流；外部托管配置载入时报错（从第 2 步挪来：第 4、5 步前应用还会生成托管配置，迁移也要用停止跟随）；删除第 2 步加的两处过渡判断（`provider_nodes` 跳过配置里已有的 provider 订阅、`apply_dialers` 跳过已有导入链路的节点）；节点级 mihomo 对照（同一批订阅形态交给 Sluice 和 mihomo 的解析代码，逐节点比较参数） | 全部测试通过 |
 | 7 | 文档：用户指南第 2、3、4、8 节，README，test-matrix，AGENTS | 文档与行为一致 |
 | 8 | 验证：完整测试、截图（要屏幕录制权限）、真实订阅 | 写进开发记录 |
 
@@ -128,6 +129,14 @@
 ## 开发记录
 
 新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
+
+### 2026-11-20 节点库改造第 2 步：导入只取节点
+
+- **做了什么**：完整配置订阅的 `proxy-providers` 节点算在这一条订阅名下（不再拆成多条订阅），provider 用不了时记进跳过清单；普通订阅里的 `dialer-proxy` 变成订阅内的链路，前置是来源里的策略组或成环时跳过并说明；新增 `sluice import-nodes`，把粘贴内容转成节点库的节点行和链路。
+- **修了一个正确性问题**：以前普通订阅（智能配置用的就是它）里带 `dialer-proxy` 的节点，前置代理被悄悄丢掉，节点直连。
+- **顺序调整**：“外部托管配置载入报错”挪到第 6 步。
+- **验证**：新增 `a_subscription_keeps_its_dialer_chains_and_never_drops_one_silently`、`a_full_configs_providers_are_nodes_of_that_one_subscription`、`pasted_nodes_become_library_lines_with_their_chains`；相关内核测试 207 个和 clippy 通过。
+- **留下的问题**：两处过渡判断（见规划 A 第 6 步）要在删掉复制型完整导入后去掉；provider 无法使用时跳过清单里只有原因键，没有 provider 名称。
 
 ### 2026-11-20 节点库改造第 1 步：内核节点库
 

@@ -24,6 +24,7 @@ usage:
   sluice detach-profile <config.conf>        print a managed profile as local groups and rules (JSON)
   sluice smart-profile <base.conf> <smart-cn|smart-global> <name=address>...  print a smart profile
   sluice import-profile <source> <base.conf> [name] [--nodes-only|--managed] import a profile or node subscription
+  sluice import-nodes <file|->              read pasted nodes as node library lines and chains (JSON)
   sluice probe <config.conf> <node> [url]     test one outbound without starting the proxy
   sluice ip-info --direct                       show public IP and location without starting proxy
   sluice probe-group <config.conf> <group> [--stream] test members without starting the proxy
@@ -196,6 +197,10 @@ async fn run() -> Result<()> {
             let t = Target::parse_authority(target, 443)?;
             let d = if context.is_empty() { router.decide(&t).await? } else { router.decide_with(&t, &ctx).await? };
             outln!("{t}\n  rule:     {}\n  policy:   {}\n  outbound: {}", d.rule, d.policy, d.outbound);
+        }
+        ["import-nodes", source] => {
+            let text = if *source == "-" { std::io::read_to_string(std::io::stdin())? } else { std::fs::read_to_string(source)? };
+            outln!("{}", serde_json::to_string(&subscription::manual_nodes(&text))?);
         }
         ["convert", link] => {
             let (name, def) = subscription::parse_link(link)?;
