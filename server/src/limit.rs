@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub struct Limiter {
     hits: Mutex<HashMap<String, Bucket>>,
+    last_prune: Mutex<Option<Instant>>,
 }
 
 struct Bucket { hits: VecDeque<Instant>, retention: Duration }
@@ -24,7 +25,12 @@ impl Limiter {
         if max == 0 { return Err(window); }
         let mut hits = self.hits.lock().unwrap_or_else(|e| e.into_inner());
         if !hits.contains_key(key) && hits.len() >= MAX_KEYS {
-            hits.retain(|_, bucket| bucket.hits.back().is_some_and(|t| now.saturating_duration_since(*t) < bucket.retention));
+            // A flood against a full table must not rescan every identity on every request.
+            let mut last = self.last_prune.lock().unwrap_or_else(|e| e.into_inner());
+            if last.is_none_or(|previous| now.saturating_duration_since(previous) >= Duration::from_secs(1)) {
+                hits.retain(|_, bucket| bucket.hits.back().is_some_and(|t| now.saturating_duration_since(*t) < bucket.retention));
+                *last = Some(now);
+            }
             // Preserve existing limits: evicting live buckets would let a flood
             // of new identities reset another account's daily quota.
             if hits.len() >= MAX_KEYS { return Err(window); }
@@ -70,6 +76,10 @@ mod tests {
         for index in 1..MAX_KEYS { limit.check_at(&index.to_string(), 1, hour, now).unwrap(); }
         assert_eq!(limit.check_at("extra", 1, hour, now), Err(hour));
         assert_eq!(limit.hits.lock().unwrap().len(), MAX_KEYS);
+        for millis in 1..100 {
+            assert_eq!(limit.check_at("extra", 1, hour, now + Duration::from_millis(millis)), Err(hour));
+        }
+        assert_eq!(*limit.last_prune.lock().unwrap(), Some(now), "a full-table flood gets one scan per second, not one per rejected request");
         limit.check_at("extra", 1, hour, now + hour * 2).unwrap();
         assert_eq!(limit.check_at("daily", 1, day, now + hour * 2), Err(hour * 22));
         assert_eq!(limit.hits.lock().unwrap().len(), 2);
