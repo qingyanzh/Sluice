@@ -143,4 +143,16 @@ final class SubscriptionTrafficOrderTests: XCTestCase {
         XCTAssertEqual(ledger.today("C"), 50)
         XCTAssertEqual(ledger.recent("D", count: 2), [99, 0])
     }
+
+    func testTheHomeCardListsEverySubscriptionUrgentOnesFirst() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let decode = { (json: String) in try JSONDecoder().decode(SubscriptionStatus.self, from: Data(json.utf8)) }
+        let busy = try decode(#"{"group":"Busy","url":"https://a","node_count":1,"notices":[],"change":null}"#)
+        let expired = try decode(#"{"group":"Expired","url":"https://b","node_count":1,"notices":[],"change":null,"expire":1700000000}"#)
+        let soon = try decode(#"{"group":"Soon","url":"https://c","node_count":1,"notices":[],"change":null,"expire":1800100000}"#)
+        let template = try decode(#"{"group":"Sluice 模板","url":"sluice:template/smart-cn","node_count":0,"notices":[],"change":null}"#)
+        var ledger = SubscriptionTrafficLedger()
+        ledger.days[SubscriptionTrafficLedger.day(now)] = ["Busy": 500, "Soon": 1]
+        XCTAssertEqual(ledger.sources(for: [busy, soon, template, expired], now: now), ["Expired", "Soon", "Busy"])
+    }
 }

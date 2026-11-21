@@ -691,8 +691,8 @@ final class Core: ObservableObject {
     @Published var requestedPane: Pane?
     /// A profile sheet another part of the app asks the sidebar's profile switcher to open.
     @Published var requestedProfileSheet: ProfileSheetRequest?
-    /// Set by the command palette: the subscriptions page opens the library window.
-    @Published var requestedSubscriptionLibrary = false
+    /// Set by the command palette: the nodes page opens its add-subscription or add-node sheet.
+    @Published var requestedNodesIntent: NodesIntent?
     /// A request to select in the dashboard's recent requests, consumed when the dashboard shows it.
     @Published var dashboardFocus: DashboardFocus?
     @Published var autoStart: Bool {

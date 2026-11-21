@@ -88,10 +88,19 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
 
     /// Only the active profile's subscriptions belong on the card. Keep other
     /// sources' history in the ledger so switching back can show it again.
+    /// Every subscription (templates are rules, not subscriptions): the ones that need
+    /// attention first (expired or used up, then expiring within a week or 90% used),
+    /// then by today's traffic.
     func sources(for subscriptions: [SubscriptionStatus], now: Date = Date()) -> [String] {
-        let names = Set(subscriptions.map(\.group))
         let todays = days[Self.day(now)] ?? [:]
-        return names.sorted { (todays[$0] ?? 0, $1) > (todays[$1] ?? 0, $0) }
+        let real = subscriptions.filter { !$0.url.hasPrefix("sluice:") }
+        let urgency = Dictionary(real.map { ($0.group, $0.urgency(now: now)) }, uniquingKeysWith: min)
+        return Set(real.map(\.group)).sorted { a, b in
+            let (ua, ub) = (urgency[a] ?? 2, urgency[b] ?? 2)
+            if ua != ub { return ua < ub }
+            let (ta, tb) = (todays[a] ?? 0, todays[b] ?? 0)
+            return ta != tb ? ta > tb : a < b
+        }
     }
 }
 

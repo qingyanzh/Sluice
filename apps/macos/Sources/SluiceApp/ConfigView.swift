@@ -9,6 +9,7 @@ struct ConfigView: View {
     @State private var confirmRestore = false
     @State private var pendingSwitch: String?
     @State private var pendingDelete: String?
+    @State private var editingLibrary = false
     @State private var pendingDetach: String?
     private var pendingDetachIsSmart: Bool {
         guard let name = pendingDetach, case .smart = core.profileKinds[name] ?? .custom else { return false }
@@ -44,10 +45,10 @@ struct ConfigView: View {
                             }
                     }
                 } trailing: {
-                    Button("导入完整配置…") { importingProfile = true }.glassButton().disabled(draft.busy)
-                        .appHelp("沿用 Clash、Surge 等配置自带的策略组和规则，创建一份新的本地配置")
+                    Button("编辑节点库…") { editingLibrary = true }.glassButton().disabled(draft.busy)
+                        .appHelp("以文本编辑所有配置共用的订阅、手动节点和链路")
                     Button("新建配置…") { creatingProfile = true }.glassButton().disabled(draft.busy)
-                        .appHelp("新建智能配置或空白的自定义配置")
+                        .appHelp("新建自定义配置，或给新手的智能配置")
                     Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }.glassButton()
                 }
                 if draft.changedOnDisk {
@@ -143,7 +144,7 @@ struct ConfigView: View {
         } message: {
             Text("配置文件将从本地永久删除")
         }
-        .sheet(isPresented: $importingProfile) { IndependentProfileImportSheet() }
+        .sheet(isPresented: $editingLibrary) { NodeLibraryTextSheet() }
         .sheet(isPresented: $creatingProfile) { NewProfileSheet() }
         .sheet(item: $profileEdit) { action in
             ProfileNameSheet(action: action) { name in

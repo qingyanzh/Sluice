@@ -90,6 +90,14 @@ struct SubscriptionStatus: Decodable, Identifiable, Hashable {
         return min(1, Double(used) / Double(total))
     }
     var expiryDate: Date? { expire.flatMap { $0 > 0 ? Date(timeIntervalSince1970: TimeInterval($0)) : nil } }
+    /// 0: expired or used up; 1: expiring within a week or over 90% used; 2: fine.
+    func urgency(now: Date = Date()) -> Int {
+        if let date = expiryDate, date < now { return 0 }
+        if let fraction = usedFraction, fraction >= 1 { return 0 }
+        if let date = expiryDate, date.timeIntervalSince(now) < 7 * 86400 { return 1 }
+        if let fraction = usedFraction, fraction > 0.9 { return 1 }
+        return 2
+    }
     var lastFetchDate: Date? { lastFetch.map { Date(timeIntervalSince1970: TimeInterval($0)) } }
     var host: String { URL(string: url)?.host ?? "本地文件" }
 
