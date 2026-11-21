@@ -273,6 +273,7 @@ private struct IPAddressTile: View {
 }
 
 struct IPInfoCard: View {
+    @Environment(\.pageActive) private var pageActive
     @EnvironmentObject var core: Core
     @State private var local: [LocalIPAddress] = []
     var body: some View {
@@ -292,11 +293,17 @@ struct IPInfoCard: View {
             IPInfoContent(addresses: core.publicIPAddresses, errors: core.ipInfoErrors, loading: core.loadingIPFamilies, ipv6Enabled: core.summary.ipv6Enabled, local: local,
                           direct: core.state != .running || core.currentPolicyReference == "DIRECT")
         }.card()
-        .task(id: core.ipInfoRouteKey) { local = LocalIPAddress.current(); await core.refreshIPInfo() }
+        .task(id: "\(pageActive)|\(core.ipInfoRouteKey)") {
+            guard pageActive else { return }
+            local = LocalIPAddress.current()
+            await core.refreshIPInfo()
+        }
         .onChange(of: core.summary.ipv6Enabled) { _, _ in
+            guard pageActive else { return }
             Task { await core.refreshIPInfo() }
         }
-        .task {
+        .task(id: pageActive) {
+            guard pageActive else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
                 let next = LocalIPAddress.current()
@@ -306,6 +313,7 @@ struct IPInfoCard: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard pageActive else { return }
             let next = LocalIPAddress.current(), changed = next != local
             local = next
             Task { await core.refreshIPInfo(force: changed) }

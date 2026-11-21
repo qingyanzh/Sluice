@@ -205,12 +205,12 @@ struct TrafficStatsView: View {
                     .foregroundStyle(DS.ink)
             }.width(min: 76, ideal: 100)
             TableColumn("合计") { row in
-                Text(formatBytes(Double(row.up + row.down))).font(DS.label.monospacedDigit())
+                Text(formatBytes((Double(row.up) + Double(row.down)))).font(DS.label.monospacedDigit())
             }.width(min: 76, ideal: 100)
             TableColumn("占比") { row in
                 // Each policy's share of everything since the core started.
-                let all = max(Double((totals.first?.up ?? 0) + (totals.first?.down ?? 0)), 1)
-                let share = Double(row.up + row.down) / all
+                let all = max((Double(totals.first?.up ?? 0) + Double(totals.first?.down ?? 0)), 1)
+                let share = (Double(row.up) + Double(row.down)) / all
                 if row.name != nil { HStack(spacing: 8) {
                     GeometryReader { proxy in
                         Capsule().fill(DS.quotaTrack)

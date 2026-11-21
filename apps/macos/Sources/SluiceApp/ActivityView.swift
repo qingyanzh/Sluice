@@ -4,7 +4,6 @@ import SwiftUI
 
 /// The dashboard uses one column grid and one card shell for all four metrics.
 struct ActivityView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var core: Core
     @Binding var pane: Pane?
     @Binding var nodesIntent: NodesIntent?
@@ -66,14 +65,14 @@ struct ActivityView: View {
 
     private var trafficCard: some View {
         // Who is moving data right now, and how much of it goes through the proxy.
-        var byApp: [String: UInt64] = [:]
-        var proxied: UInt64 = 0, direct: UInt64 = 0
-        for connection in core.activeConnections where connection.rateDown + connection.rateUp > 0 {
+        var byApp: [String: Double] = [:]
+        var proxied: Double = 0, direct: Double = 0
+        for connection in core.activeConnections where connection.rateDown > 0 || connection.rateUp > 0 {
             let app = AppNames.client(name: connection.process, path: connection.processPath, ownRequest: false, pid: connection.pid)
                 ?? connection.process ?? L("未知")
-            byApp[app, default: 0] += connection.rateDown
-            if connection.outbound.uppercased() == "DIRECT" { direct += connection.rateDown + connection.rateUp }
-            else if !connection.outbound.uppercased().hasPrefix("REJECT") { proxied += connection.rateDown + connection.rateUp }
+            byApp[app, default: 0] += Double(connection.rateDown)
+            if connection.outbound.uppercased() == "DIRECT" { direct += Double(connection.rateDown) + Double(connection.rateUp) }
+            else if !connection.outbound.uppercased().hasPrefix("REJECT") { proxied += Double(connection.rateDown) + Double(connection.rateUp) }
         }
         let top = byApp.max { $0.value < $1.value }.flatMap { $0.value > 0 ? $0 : nil }
         return TrafficCard(up: core.displayedRates.up, down: core.displayedRates.down, history: core.rateHistory, running: core.state == .running,
@@ -197,7 +196,7 @@ struct ActivityView: View {
     /// Who is online right now and how it leaves: the total, one bar split into proxy, direct and
     /// reject, then the apps holding the most connections with their live download speed.
     private var connectionsCard: some View {
-        struct App { var count = 0; var down: UInt64 = 0 }
+        struct App { var count = 0; var down: Double = 0 }
         var byApp: [String: App] = [:]
         var proxied = 0, direct = 0, rejected = 0
         for connection in core.activeConnections {
@@ -206,7 +205,7 @@ struct ActivityView: View {
             let app = AppNames.client(name: connection.process, path: connection.processPath, ownRequest: false, pid: connection.pid)
                 ?? connection.process ?? L("未知")
             byApp[app, default: App()].count += 1
-            byApp[app, default: App()].down += connection.rateDown
+            byApp[app, default: App()].down += Double(connection.rateDown)
         }
         let apps = byApp.sorted { $0.value.count == $1.value.count ? $0.key < $1.key : $0.value.count > $1.value.count }.prefix(3)
         let total = max(core.traffic?.active ?? 0, core.activeConnections.count)
@@ -260,22 +259,6 @@ struct ActivityView: View {
                 }
             }
         }
-    }
-
-    private func inlineStat(_ value: String, label: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Text(value).font(DS.labelStrong.monospacedDigit())
-            Text(label).font(DS.caption).foregroundStyle(DS.ink3)
-        }
-    }
-
-    private func statistic(_ value: String, label: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            AnimatedMetricNumber(value: Double(value) ?? 0).font(DS.figureSmall)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.5), value: value)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text(label).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var topCard: some View {
@@ -420,7 +403,7 @@ struct TrafficCard: View {
     var totalUp: UInt64?
     var totalDown: UInt64?
     /// The app downloading fastest now, and the share of current traffic through the proxy.
-    var topApp: (name: String, rate: UInt64)?
+    var topApp: (name: String, rate: Double)?
     var proxyShare: Double?
     @State private var calmRates = DashboardRateSampler()
     @State private var peakFormatter = RateUnitFormatter()
