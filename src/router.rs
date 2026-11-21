@@ -42,6 +42,7 @@ pub enum Outbound {
     Ssh(crate::ssh::SshConfig),
     Tuic(crate::tuic::Tuic),
     Juicity(crate::juicity::Juicity),
+    Mieru(crate::mieru::Mieru),
     WireGuard(crate::wireguard::WireGuard),
     Upstream(crate::upstream::Upstream),
     Direct,
@@ -274,6 +275,7 @@ fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
         ProxyDef::WireGuard(config) => Outbound::WireGuard(crate::wireguard::WireGuard::new(config)),
         ProxyDef::Tuic(config) => Outbound::Tuic(config),
         ProxyDef::Juicity(config) => Outbound::Juicity(config),
+        ProxyDef::Mieru(config) => Outbound::Mieru(config),
         ProxyDef::Masque(config) => Outbound::Masque(crate::masque::Masque::new(config)?),
         ProxyDef::TrustTunnel(config) => Outbound::TrustTunnel(crate::trust_tunnel::TrustTunnel::new(config)?),
         ProxyDef::Snell(config) => Outbound::Snell(crate::snell::Snell::new(config)?),
@@ -525,6 +527,7 @@ impl Router {
                             Outbound::Vmess(node) => node.connect(target).await,
                             Outbound::AnyTls(node) => node.isolated().connect(target).await,
                             Outbound::Mux(node) => node.connect_unshared(target).await,
+                            Outbound::Mieru(node) => node.connect(target).await,
                             _ => bail!("unsupported relay hop {last:?}"),
                         }
                     })).await
@@ -639,6 +642,10 @@ impl Router {
                 Outbound::Mux(node) => {
                     let wire = self.nodes_tcp(prefix, endpoint).await?;
                     crate::transport::through(wire, node.open_udp_unshared(first)).await
+                },
+                Outbound::Mieru(node) => {
+                    let wire = self.nodes_tcp(prefix, endpoint).await?;
+                    crate::transport::through(wire, node.open_udp()).await
                 },
                 Outbound::Masque(_) | Outbound::TrustTunnel(_) | Outbound::Snell(_) | Outbound::Trojan(_) | Outbound::Vless(_) | Outbound::Vmess(_) | Outbound::AnyTls(_) => {
                     let wire = self.nodes_tcp(prefix, endpoint).await?;
@@ -1469,6 +1476,7 @@ impl Router {
             Outbound::Upstream(node) => node.open_udp(&self.proxy_targets[outbound], |_| async { Ok(crate::udp::direct_proxy()) }).await?,
             Outbound::Tuic(s) => s.open_udp().await?,
             Outbound::Juicity(s) => s.open_udp(first).await?,
+            Outbound::Mieru(s) => s.open_udp().await?,
             Outbound::WireGuard(s) => s.open_udp().await?,
             Outbound::Masque(node) => node.open_udp().await?,
             Outbound::TrustTunnel(node) => node.open_udp().await?,
@@ -1628,6 +1636,7 @@ impl Router {
             Outbound::Ssh(s) => s.connect(target).await?,
             Outbound::Tuic(s) => s.connect(target).await?,
             Outbound::Juicity(s) => s.connect(target).await?,
+            Outbound::Mieru(s) => s.connect(target).await?,
             Outbound::WireGuard(s) => s.connect(target).await?,
             Outbound::Shadowsocks(s) => s.connect(target).await?,
             Outbound::Ssr(s) => s.connect(target).await?,

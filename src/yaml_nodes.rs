@@ -107,6 +107,9 @@ fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
         "anytls" => &["password", "tls", "sni", "servername", "skip-cert-verify", "tfo", "alpn", "client-fingerprint", "padding-scheme"],
         "hysteria2" => &["password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval", "up", "down"],
         "hysteria" => &["auth-str", "auth_str", "auth", "obfs", "alpn", "up", "down", "sni", "servername", "skip-cert-verify", "ports", "hop-interval"],
+        // `multiplexing`, `handshake-mode` and `traffic-pattern` only shape how sessions are
+        // shared and padded; the server accepts this client without them.
+        "mieru" => &["username", "password", "transport", "port-range", "multiplexing", "handshake-mode", "traffic-pattern"],
         "juicity" => &["uuid", "password", "sni", "servername", "skip-cert-verify", "congestion-controller", "congestion-control", "congestion_control", "pinned-certchain-sha256", "pinned_certchain_sha256"],
         "tuic" => &["uuid", "password", "sni", "servername", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control", "alpn", "disable-sni", "heartbeat-interval", "request-timeout"],
         "wireguard" => &["private-key", "public-key", "pre-shared-key", "mtu", "keepalive", "persistent-keepalive", "ip", "ipv6", "reserved", "allowed-ips", "local-address"],
@@ -365,16 +368,21 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
         return Ok((name, if v.get("udp").is_some_and(explicitly_disabled) { ProxyDef::UdpDisabled(Box::new(def)) } else { def }));
     }
     let server = need(v, "server")?;
-    let port: u16 = need(v, "port")?.parse().map_err(|_| anyhow!("bad port"))?;
+    // mieru may name only a `port-range`.
+    let port: u16 = match s(v, "port") {
+        None if s(v, "type").as_deref() == Some("mieru") && s(v, "port-range").is_some() => 0,
+        _ => need(v, "port")?.parse().map_err(|_| anyhow!("bad port"))?,
+    };
     validate_options(v)?;
     let sni = s(v, "servername").or_else(|| s(v, "sni"));
     let skip = flag(v, "skip-cert-verify");
     let def = match need(v, "type")?.as_str() {
-        kind @ ("tuic" | "juicity" | "wireguard" | "snell" | "ssh" | "trusttunnel" | "trust-tunnel" | "masque") => {
+        kind @ ("tuic" | "juicity" | "mieru" | "wireguard" | "snell" | "ssh" | "trusttunnel" | "trust-tunnel" | "masque") => {
             let mut params = std::collections::HashMap::new();
             let keys: &[&str] = match kind {
                 "tuic" => &["uuid", "password", "sni", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control", "disable-sni", "heartbeat-interval", "request-timeout"],
                 "juicity" => &["uuid", "password", "skip-cert-verify", "congestion-controller", "pinned-certchain-sha256"],
+                "mieru" => &["username", "password", "transport", "port-range"],
                 "wireguard" => &["private-key", "public-key", "pre-shared-key", "mtu", "keepalive", "local-address"],
                 "snell" => &["psk", "version", "reuse", "udp-port"],
                 "ssh" => &["username", "password", "private-key", "host-key", "known-hosts"],
@@ -415,6 +423,7 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
             }
             match kind {
                 "tuic" => ProxyDef::Tuic(crate::tuic::Tuic::parse(server,port,&mut params)?),
+                "mieru" => ProxyDef::Mieru(crate::mieru::Mieru::parse(server,port,&mut params)?),
                 "juicity" => {
                     for alias in ["congestion-control", "congestion_control"] {
                         if let Some(value) = s(v, alias) { params.insert("congestion-controller".into(), value); }
@@ -895,8 +904,8 @@ mod tests {
         }
         let item = &load("proxies: [{name: T, type: vless, server: h, port: 443, uuid: u, multiplex: true}]").unwrap()["proxies"][0];
         assert_eq!(issue_key(item), ("node-option", "multiplex".to_string()));
-        let item = &load("proxies: [{name: T, type: mieru, server: h, port: 443}]").unwrap()["proxies"][0];
-        assert_eq!(issue_key(item), ("node-type", "mieru".to_string()));
+        let item = &load("proxies: [{name: T, type: shadowquic, server: h, port: 443}]").unwrap()["proxies"][0];
+        assert_eq!(issue_key(item), ("node-type", "shadowquic".to_string()));
         let (nodes, skipped) = parse("proxies:\n- {name: Test, type: vmess, server: h, port: 443, uuid: u, alterId: invalid}").unwrap();
         assert!(nodes.is_empty()); assert!(skipped[0].contains("alterId"));
     }

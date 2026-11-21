@@ -28,7 +28,6 @@
     "skipped:masque-h2:node-option:network",
     "skipped:masque-h3-l4proxy:node-option:network",
     "skipped:masque:node-option:private-key",
-    "skipped:mieru:node-type:mieru",
     "skipped:rematch:node-type:rematch",
     "skipped:shadowquic:node-type:shadowquic",
     "skipped:snell-jls:node:invalid",

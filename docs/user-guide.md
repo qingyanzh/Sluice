@@ -472,6 +472,8 @@ VMess 的 `encrypt-method` 支持 `auto`、`aes-128-gcm`、`chacha20-poly1305`�
 建立一条出站连接（包含 TCP 连接和各协议的握手）最长等待 30 秒；`smart` 策略组的候选节点为 10 秒。节点接受了 TCP 连接却不再回应时，请求会在这个时限后失败并写入日志，而不是一直挂起。节点选择（`POST /v1/policies/<组>?select=`）不会等待正在进行的订阅下载或配置重载：选择立即生效，下载完成后换入的新路由会保留它。
 
 所有出站均在 Rust 进程内实现，不依赖外置代理内核。以下是 Sluice 的配置语法，不代表兼容其他客户端的所有同名参数。
+**mieru**：`名称 = mieru, 服务器, 端口, username=…, password=…`，可选 `port-range=2000-2010`（每个连接随机选一个端口）。只支持 TCP 传输：每个连接是一条新的 TCP 连接上的一个会话，密钥由用户名、密码和当前时间（2 分钟一档）派生，本机时钟和服务器相差不能超过几分钟。UDP 在会话里传输。mihomo 的 `type: mieru` 能读；`transport: UDP` 的节点跳过并写明原因，`multiplexing`、`handshake-mode`、`traffic-pattern` 只影响会话的复用和填充，不使用。
+
 **Hysteria 的带宽（Brutal）**：Hysteria v1 的 `up`、`down`（Mbps）和 Hysteria 2 的可选 `up=`、`down=` 与官方客户端的含义相同。`down` 告诉服务器按多快的速度发给你；`up` 让本机的上传使用 Brutal 拥塞控制，按固定速率发送、不因丢包降速（丢包时加大窗口以保持速率），速率取 `up` 和服务器能接收的速率中较小的一个。Hysteria 2 没有填 `up`，或服务器要求 `auto` 时，上传使用 BBR。`up` 填得比实际带宽大会造成严重丢包，请按实测上行带宽填写。
 
 **Juicity**：`名称 = juicity, 服务器, 端口, uuid=…, password=…`，可选 `sni`、`skip-cert-verify=true`、`congestion-controller=bbr|cubic|new_reno`（默认 bbr）和 `pinned-certchain-sha256=<base64>`。基于 QUIC（TLS 1.3，ALPN `h3`），每条 QUIC 连接用 TLS 导出的令牌认证一次；TCP 和 UDP 各占一个流，UDP 的每个包带自己的地址。填了 `pinned-certchain-sha256` 时不再按证书颁发机构检查，而是比较服务器证书链的哈希（即 `juicity-server generate-certchain-hash` 的输出），不一致就拒绝连接。分享链接 `juicity://uuid:密码@服务器:端口?congestion_control=bbr&sni=…&allow_insecure=0&pinned_certchain_sha256=…` 和 YAML 的 `type: juicity` 都能读。
@@ -664,7 +666,7 @@ FINAL,Proxy
 
 ### 订阅与策略组
 
-订阅只提供节点和流量、到期信息，不导入订阅自带的策略组和规则；策略组在「策略」页自行编写，成员可以来自不同订阅。订阅按 `update-interval` 自动更新；节点有增减时，节点页的订阅卡片会显示变动，并发送系统通知。Sluice 不支持的节点（例如 mieru 协议，或使用 yamux 多路复用的节点）和参数无效的节点会被跳过，不出现在任何策略组里；订阅卡片会列出“N 个节点无法使用，已跳过”和原因，可展开查看节点名称或复制详情。Sluice 只上报这些节点的协议名或参数名及数量（不含节点名称、地址或任何参数值），用来决定先支持哪些协议。
+订阅只提供节点和流量、到期信息，不导入订阅自带的策略组和规则；策略组在「策略」页自行编写，成员可以来自不同订阅。订阅按 `update-interval` 自动更新；节点有增减时，节点页的订阅卡片会显示变动，并发送系统通知。Sluice 不支持的节点（例如 sudoku、shadowquic 协议，或使用 yamux 多路复用的节点）和参数无效的节点会被跳过，不出现在任何策略组里；订阅卡片会列出“N 个节点无法使用，已跳过”和原因，可展开查看节点名称或复制详情。Sluice 只上报这些节点的协议名或参数名及数量（不含节点名称、地址或任何参数值），用来决定先支持哪些协议。
 
 订阅内容是完整的 Clash/mihomo 配置时，同样只取节点：`proxies` 里的节点，以及 `proxy-providers` 里各 provider 的节点（载入时一起下载，算在这条订阅名下，界面显示原名）。带 `dialer-proxy` 的节点变成先经过前置节点的链路；前置是来源里的策略组时，这个节点跳过并写明原因。来源里的策略组和规则不使用。
 

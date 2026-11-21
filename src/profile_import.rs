@@ -1617,7 +1617,7 @@ rule-providers:
             "  - {name: 🇭🇰 香港 01, type: trojan, server: a.example, port: 443, password: x}\n",
             "  - {name: 🇭🇰 香港 Sudoku, type: sudoku, server: b.example, port: 443, key: secret-auth}\n",
             "  - {name: 🇯🇵 日本 smux, type: ss, server: c.example, port: 443, cipher: aes-128-gcm, password: secret-pw, smux: {enabled: true, protocol: yamux}}\n",
-            "  - {name: 🇺🇸 美国 mieru, type: mieru, server: d.example, port: 2999, transport: TCP, username: u, password: secret-pw}\n",
+            "  - {name: 🇺🇸 美国 mieru, type: mieru, server: d.example, port: 2999, transport: UDP, username: u, password: secret-pw}\n",
             "  - {name: 🇸🇬 新加坡 坏, type: vless, server: e.example, port: 443, uuid: not-a-uuid-and-longer-than-thirty-bytes}\n",
             "  - {name: 🇯🇵 排除, type: juicity, server: f.example, port: 443, uuid: x, password: x}\n",
         )).unwrap();
@@ -1634,7 +1634,7 @@ rule-providers:
         assert_eq!(airport.node_count, 1);
         let entries: Vec<_> = airport.skipped.iter().map(|n| (n.name.as_str(), n.key.as_str())).collect();
         assert_eq!(entries, [("🇭🇰 香港 Sudoku", "node-type:sudoku"), ("🇯🇵 日本 smux", "node:invalid"),
-                             ("🇺🇸 美国 mieru", "node-type:mieru"), ("🇸🇬 新加坡 坏", "node:invalid")],
+                             ("🇺🇸 美国 mieru", "node:invalid"), ("🇸🇬 新加坡 坏", "node:invalid")],
                    "a filtered-out entry is not listed");
         let links = info("链接");
         assert_eq!(links.node_count, 1);
