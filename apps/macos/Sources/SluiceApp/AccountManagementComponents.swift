@@ -31,6 +31,8 @@ struct SavedAccountsHeader: View {
     let add: () -> Void
     let refresh: () async throws -> AccountRefreshResult
     let open: () -> Void
+    /// A control placed before the buttons (the Claude quota alert line).
+    var extra: AnyView? = nil
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -48,6 +50,7 @@ struct SavedAccountsHeader: View {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
+            if let extra { extra }
             Button("保存当前账户", action: capture).glassButton()
             Button("添加账号…", action: add).glassButton(prominent: true).appHelp(addHelp)
             AccountRefreshButton(title: "刷新状态", idleHelp: refreshHelp, refresh: refresh)

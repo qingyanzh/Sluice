@@ -1,0 +1,89 @@
+import XCTest
+import SluiceClaudeShared
+@testable import SluiceApp
+
+final class ClaudeQuotaAdvisorTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func entry(session: Double?, week: Double?, sessionReset: TimeInterval = 3600,
+                       checked: TimeInterval = 0, authentication: String? = nil) -> ClaudeAccountUsageEntry {
+        let snapshot = ClaudeUsage.Snapshot(
+            session: session.map { .init(remaining: $0, reset: now.addingTimeInterval(sessionReset)) },
+            week: week.map { .init(remaining: $0, reset: now.addingTimeInterval(86_400)) },
+            checkedAt: now.addingTimeInterval(checked))
+        return .init(snapshot: snapshot, email: nil, plan: nil, authentication: authentication)
+    }
+
+    func testUnderTheLineGivesNoAdvice() {
+        let usage = ["default": entry(session: 50, week: 80)]
+        XCTAssertNil(ClaudeQuotaAdvisor.advice(active: "default", keys: ["default"], usage: usage, threshold: 90, now: now))
+    }
+
+    func testTheMostUsedWindowDecidesAndTheBestAccountIsSuggested() throws {
+        let usage = ["default": entry(session: 30, week: 8),
+                     "a": entry(session: 60, week: 90),
+                     "b": entry(session: 95, week: 70),
+                     "c": entry(session: 5, week: 99)]
+        let advice = try XCTUnwrap(ClaudeQuotaAdvisor.advice(active: "default", keys: ["default", "a", "b", "c"],
+                                                             usage: usage, threshold: 90, now: now))
+        XCTAssertEqual(advice.window, .week)
+        XCTAssertEqual(advice.used, 92)
+        XCTAssertFalse(advice.exhausted)
+        // a's tighter window has 60 left, b's 70; c is itself past the line.
+        XCTAssertEqual(advice.target, "b")
+        XCTAssertEqual(advice.targetRemaining, 70)
+    }
+
+    func testAPassedResetCountsAsFull() {
+        let usage = ["default": entry(session: 0, week: 50, sessionReset: -60),
+                     "a": entry(session: 0, week: 80, sessionReset: -60)]
+        // The account in use reset already: nothing to warn about.
+        XCTAssertNil(ClaudeQuotaAdvisor.advice(active: "default", keys: ["default", "a"], usage: usage, threshold: 90, now: now))
+        let best = ClaudeQuotaAdvisor.best(excluding: "default", keys: ["default", "a"], usage: usage, threshold: 90, now: now)
+        XCTAssertEqual(best?.key, "a")
+        XCTAssertEqual(best?.remaining, 80)
+    }
+
+    func testUsedUpWithoutAnyTarget() throws {
+        let usage = ["default": entry(session: 0, week: 40),
+                     "a": entry(session: 5, week: 40),
+                     "api": entry(session: nil, week: nil, authentication: "apiKey")]
+        let advice = try XCTUnwrap(ClaudeQuotaAdvisor.advice(active: "default", keys: ["default", "a", "api"],
+                                                             usage: usage, threshold: 90, now: now))
+        XCTAssertTrue(advice.exhausted)
+        XCTAssertNil(advice.target)
+        XCTAssertNotEqual(advice.identity, ClaudeQuotaAdvice(account: "default", window: .session, used: 92,
+                                                              resetsAt: advice.resetsAt, target: nil, targetRemaining: nil).identity)
+    }
+
+    func testOffAndAPIBillingGiveNoAdvice() {
+        XCTAssertNil(ClaudeQuotaAdvisor.advice(active: "default", keys: ["default"],
+                                               usage: ["default": entry(session: 0, week: 0)], threshold: 0, now: now))
+        XCTAssertNil(ClaudeQuotaAdvisor.advice(active: "default", keys: ["default"],
+                                               usage: ["default": entry(session: 0, week: 0, authentication: "console")], threshold: 90, now: now))
+    }
+
+    func testThresholdDefaultsToNinety() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "ClaudeQuotaAdvisorTests"))
+        defaults.removePersistentDomain(forName: "ClaudeQuotaAdvisorTests")
+        XCTAssertEqual(ClaudeQuotaAdvisor.threshold(defaults), 90)
+        defaults.set(0, forKey: ClaudeQuotaAdvisor.thresholdKey)
+        XCTAssertEqual(ClaudeQuotaAdvisor.threshold(defaults), 0)
+    }
+
+    @MainActor func testTheWatchAlertsOncePerWindowPeriod() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "ClaudeQuotaWatchTests"))
+        defaults.removePersistentDomain(forName: "ClaudeQuotaWatchTests")
+        var delivered: [(String, String?)] = []
+        let watch = ClaudeQuotaWatch(defaults: defaults) { title, _, target in delivered.append((title, target)) }
+        let usage = ["default": entry(session: 5, week: 50), "a": entry(session: 100, week: 100)]
+        watch.evaluate(active: "default", keys: ["default", "a"], usage: usage, now: now)
+        watch.evaluate(active: "default", keys: ["default", "a"], usage: usage, now: now)
+        XCTAssertEqual(delivered.count, 1)
+        XCTAssertEqual(delivered.first?.1, "a")
+        // Used up is a second stage of the same window.
+        watch.evaluate(active: "default", keys: ["default", "a"], usage: ["default": entry(session: 0, week: 50), "a": usage["a"]!], now: now)
+        XCTAssertEqual(delivered.count, 2)
+        AppEvents.shared.remove(keysWithPrefix: "claudeQuota.")
+    }
+}

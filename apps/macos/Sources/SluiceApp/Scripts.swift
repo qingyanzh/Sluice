@@ -192,7 +192,22 @@ final class ScriptNotificationPresenter: NSObject, UNUserNotificationCenterDeleg
             if note.options?.autoDismiss == true { try? await Task.sleep(for: .seconds(5)); center.removeDeliveredNotifications(withIdentifiers: ["script.\(note.id)"]) }
         }
     }
+    /// A Claude quota alert; clicking it asks to switch to the suggested account.
+    @MainActor func deliverClaudeQuota(title: String, body: String, target: String?) {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        let center = UNUserNotificationCenter.current(); center.delegate = self
+        Task {
+            guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
+            let content = UNMutableNotificationContent(); content.title = title; content.body = body; content.sound = .default
+            if let target { content.userInfo = ["claudeSwitch": target] }
+            try? await center.add(UNNotificationRequest(identifier: "claudeQuota", content: content, trigger: nil))
+        }
+    }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let target = response.notification.request.content.userInfo["claudeSwitch"] as? String,
+           response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            Task { @MainActor in ClaudeDesktopSwitch.shared.confirmAndSwitch(to: target) }
+        }
         if let text = response.notification.request.content.userInfo["url"] as? String, let url = URL(string: text), ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil {
             Task { @MainActor in NSWorkspace.shared.open(url) }
         }

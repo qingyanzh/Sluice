@@ -348,17 +348,6 @@ private struct WindowDragArea: NSViewRepresentable {
     func updateNSView(_ view: DragView, context: Context) {}
 }
 
-/// Asks before a switch that quits and reopens the desktop app.
-@MainActor private func confirmSwitch(to label: String, message: String) -> Bool {
-    let alert = NSAlert()
-    alert.messageText = String(format: L("切换到 %@？"), label)
-    alert.informativeText = L(message)
-    alert.addButton(withTitle: L("退出并切换"))
-    alert.addButton(withTitle: L("取消"))
-    NSApp.activate(ignoringOtherApps: true)
-    return alert.runModal() == .alertFirstButtonReturn
-}
-
 /// A row that opens something: content, then a faint chevron.
 private struct OpensRow<Content: View>: View {
     let help: String
@@ -875,7 +864,7 @@ struct AccountsDesktopCard: View {
     }
 
     private func switchCodex(to account: CodexAccount) {
-        guard confirmSwitch(to: account.label, message: "请先保存工作并结束独立的 Codex CLI 任务\nSluice 会重开 ChatGPT 并保留本地对话文件") else { return }
+        guard confirmDesktopSwitch(to: account.label, message: "请先保存工作并结束独立的 Codex CLI 任务\nSluice 会重开 ChatGPT 并保留本地对话文件") else { return }
         Task { await codex.perform(CodexExtensionRequest(.activate, accountID: account.id)) }
     }
 
@@ -935,15 +924,14 @@ struct AccountsDesktopCard: View {
 
     private func switchClaude(to key: String, label: String) {
         let running = claudeCurrent != nil
-        if running { guard confirmSwitch(to: label, message: "请先保存工作，Sluice 会退出并重开 Claude") else { return } }
+        if running { guard confirmDesktopSwitch(to: label, message: "请先保存工作，Sluice 会退出并重开 Claude") else { return } }
         claudeError = nil
         claudeOpening = true
         claudeGeneration &+= 1
         Task {
             defer { claudeOpening = false }
             do {
-                try await ClaudeDesktopSession.open(profile: key == "default" ? nil : UUID(uuidString: key), replacingCurrent: running)
-                lastOpened = key
+                try await ClaudeDesktopSwitch.shared.open(key, replacingCurrent: running)
                 claudeCurrent = key
             } catch {
                 claudeError = (error as? ClaudeDesktopSession.Failure)?.message ?? "无法打开 Claude 账户目录，请检查权限"
