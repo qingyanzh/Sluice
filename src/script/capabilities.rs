@@ -25,7 +25,20 @@ pub(super) fn install(ctx: &Ctx<'_>, job: &Job) -> Result<()> {
                 "mode"=>json!(router.mode().name()),
                 "set-mode"=>if let Some(mode)=crate::router::Mode::parse(text(0)) {router.set_mode(mode);json!(true)} else {json!(false)},
                 "guard"=>serde_json::from_str(&router.guard().status_json(&|p| router.guard_policy_nodes(p)))?,
-                "retest"=>{let group=text(0).to_string();if !router.groups().iter().any(|g|g.name==group) {return Ok(json!(false));} handle.spawn(async move {router.check_group(&group).await;});json!(true)},
+                "retest"=>{
+                    let group=text(0).to_string();
+                    if !router.groups().iter().any(|g|g.name==group) {return Ok(json!(false));}
+                    // One check per group at a time, whoever asks: a script calling this in a
+                    // loop must not start a probe batch per call.
+                    static RETESTING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+                    if RETESTING.lock().unwrap().contains(&group) {return Ok(json!(true));}
+                    RETESTING.lock().unwrap().push(group.clone());
+                    handle.spawn(async move {
+                        router.check_group(&group).await;
+                        RETESTING.lock().unwrap().retain(|g| g != &group);
+                    });
+                    json!(true)
+                },
                 _=>json!(false),
             })
         })();

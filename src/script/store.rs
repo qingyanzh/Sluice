@@ -8,8 +8,17 @@ impl Store {
         static STORES: OnceLock<Mutex<BTreeMap<PathBuf, Weak<Store>>>> = OnceLock::new();
         let mut stores = STORES.get_or_init(Default::default).lock().unwrap();
         if let Some(store) = path.as_ref().and_then(|p| stores.get(p)).and_then(Weak::upgrade) { return store; }
-        let values = path.as_ref().and_then(|p| crate::resource_cache::read(p).ok()).and_then(|v| serde_json::from_slice(&v).ok()).unwrap_or_default();
-        let store = Arc::new(Self { path: path.clone(), uid, values: Mutex::new(values), dirty: false.into() });
+        // A store that exists but cannot be read is kept as it is: this run works in memory
+        // and never writes over it. Only a missing file is an empty store.
+        let (values, persist) = match path.as_ref().map(|p| crate::resource_cache::read(p)) {
+            None => (Values::default(), true),
+            Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => (Values::default(), true),
+            Some(read) => match read.ok().and_then(|v| serde_json::from_slice::<Values>(&v).ok()) {
+                Some(values) => (values, true),
+                None => { log::warn!("script store {}: unreadable; kept as is, changes this run are not saved", path.as_ref().unwrap().display()); (Values::default(), false) }
+            },
+        };
+        let store = Arc::new(Self { path: path.clone().filter(|_| persist), uid, values: Mutex::new(values), dirty: false.into() });
         if let Some(path) = path { stores.insert(path, Arc::downgrade(&store)); }
         store
     }
@@ -25,10 +34,12 @@ impl Store {
             }
             return Ok(());
         };
-        let total: usize = values.iter().map(|(s, kv)| s.len() + kv.iter().map(|(k,v)| k.len()+v.len()).sum::<usize>()).sum();
-        let old = values.get(scope).and_then(|v| v.get(key)).map_or(0, |v| key.len() + v.len());
-        let scope_size = if values.contains_key(scope) { 0 } else { scope.len() };
-        ensure!(total.saturating_sub(old) + value.len() + key.len() + scope_size <= 16*1024*1024, "store exceeds 16 MB");
+        // Sizes as saved: JSON escaping can make a value six times longer (`\u0000`), and the
+        // saved file must stay within what the cache reader accepts (32 MiB).
+        let total: usize = values.iter().map(|(s, kv)| encoded(s) + kv.iter().map(|(k,v)| encoded(k)+encoded(v)).sum::<usize>()).sum();
+        let old = values.get(scope).and_then(|v| v.get(key)).map_or(0, |v| encoded(key) + encoded(v));
+        let scope_size = if values.contains_key(scope) { 0 } else { encoded(scope) };
+        ensure!(total.saturating_sub(old) + encoded(&value) + encoded(key) + scope_size <= 16*1024*1024, "store exceeds 16 MB");
         let entries = values.entry(scope.into()).or_default();
         entries.insert(key.into(), value);
         self.dirty.store(true, std::sync::atomic::Ordering::Release);
@@ -44,9 +55,24 @@ impl Store {
     }
 }
 
+/// Bytes `text` takes inside a JSON string, as `serde_json` writes it.
+fn encoded(text: &str) -> usize {
+    text.bytes().map(|b| match b { b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2, 0..=0x1f => 6, _ => 1 }).sum()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escaped_values_count_at_their_saved_size() {
+        assert_eq!(encoded("a\u{0}\"\n"), 1 + 6 + 2 + 2);
+        let store = Store::open(None, 0);
+        // 1 MiB of NUL is 6 MiB once saved: the third such value no longer fits in 16 MB.
+        for key in ["a", "b"] { store.write("s", key, Some("\u{0}".repeat(1024 * 1024))).unwrap(); }
+        assert!(store.write("s", "c", Some("\u{0}".repeat(1024 * 1024))).is_err());
+        assert!(serde_json::to_vec(&*store.values.lock().unwrap()).unwrap().len() <= 32 << 20);
+    }
 
     #[test]
     fn a_full_store_allows_replacement_and_deletion_and_keeps_no_empty_scopes() {
