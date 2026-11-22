@@ -260,7 +260,18 @@ enum PolicyChanges {
         document.setGroup(group, at: original?.id)
         try rejectCycles(from: group.name, in: document, knownGroups: knownGroups, removed: renamed)
 
-        let saved = document.serialise()
+        var saved = document.serialise()
+        // Egress guards name their exit group too: renamed in the same save, so no
+        // intermediate profile refers to a group that is gone (the core would refuse it).
+        if let renamed {
+            var guards = EgressGuardSettings(saved)
+            let before = guards
+            for index in guards.entries.indices {
+                if guards.entries[index].policy == renamed { guards.entries[index].policy = group.name }
+                guards.entries[index].nodes = guards.entries[index].nodes.map { $0 == renamed ? group.name : $0 }
+            }
+            if guards != before { saved = guards.applied(to: saved) }
+        }
         switch usage.mode {
         case .available: return saved
         case .defaultExit: return setDefault(group.name, in: saved)

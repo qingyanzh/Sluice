@@ -123,6 +123,14 @@ struct EgressGuardView: View {
                               guardsMail: settings.entries.contains { $0.name == "mail" }) { saved, mail in
                 editing = nil
                 Task {
+                    // The editor holds the guard as it was when opened. If it changed since (the
+                    // preset feed added an app or retired a domain), saving that copy would undo
+                    // the change: ask to reopen instead.
+                    let current = EgressGuardSettings(core.readConfig()).entries.first { $0.name == entry.name }
+                    if let current, current != entry {
+                        error = L("这个守护刚被自动更新，请重新打开后再修改")
+                        return
+                    }
                     error = await core.updateGuard { s in
                         if let i = s.entries.firstIndex(where: { $0.name == entry.name }) { s.entries[i] = saved } else { s.entries.append(saved) }
                         // Mail and Safari content follows the same exits as the service it belongs to.
@@ -993,6 +1001,10 @@ struct EgressGuardEditor: View {
     private var ownGroupKey: String { "guard.ownGroup.\(entry.name)" }
     /// The guard's own group as last saved: the remembered name, else the default.
     private var savedOwnGroup: String { UserDefaults.standard.string(forKey: ownGroupKey) ?? defaultGroupName }
+    /// Whether the saved group is really this guard's: an existing guard that routes through it.
+    /// A new guard, or a name that only matches by chance, owns nothing and must not take
+    /// over (rewrite the members of) a group the user made for something else.
+    private var ownsSavedGroup: Bool { !isNew && entry.nodes == [savedOwnGroup] && configGroup(savedOwnGroup) != nil }
     /// The name the group will be saved under.
     private var ownGroupName: String {
         let name = customName.trimmingCharacters(in: .whitespaces)
@@ -1188,8 +1200,9 @@ struct EgressGuardEditor: View {
             defer { saving = false }
             // A renamed group keeps its place: rename the one saved before rather than add another.
             let previous = savedOwnGroup
-            let renaming = previous != ownGroupName && configGroup(previous) != nil
-            let existing = renaming ? configGroup(previous) : configGroup(ownGroupName)
+            let owned = ownsSavedGroup
+            let renaming = owned && previous != ownGroupName
+            let existing = renaming ? configGroup(previous) : (owned ? configGroup(ownGroupName) : nil)
             var group = existing ?? StructuredConfig.Group()
             group.name = ownGroupName
             group.type = customType
@@ -1454,7 +1467,7 @@ struct EgressGuardEditor: View {
         if r.route, r.nodes.isEmpty { return L(currentExit == .custom ? "指定出口需至少选择一个节点" : "指定出口需选择一个策略组") }
         if r.route, currentExit == .custom {
             if ownGroupName.contains(where: { ",=[]#\n".contains($0) }) { return L("组名不能包含逗号、等号、方括号或 #") }
-            if ownGroupName != savedOwnGroup, core.nodeCatalog.isGroup(ownGroupName) || configGroup(ownGroupName) != nil { return L("已有同名的策略组") }
+            if ownGroupName != savedOwnGroup || !ownsSavedGroup, core.nodeCatalog.isGroup(ownGroupName) || configGroup(ownGroupName) != nil { return L("已有同名的策略组") }
         }
         if r.apps.isEmpty && r.domains.isEmpty { return L("至少添加一个应用或域名") }
         if let probe = r.probe, !probe.hasPrefix("https://") { return L("检测地址须为 HTTPS URL") }

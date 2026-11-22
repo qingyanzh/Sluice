@@ -80,6 +80,9 @@ import Foundation
     private static let fetchedKey = "guard.presetFeed.fetchedAt"
     /// What earlier lists retired and guards have yet to drop, per preset, kept across launches.
     nonisolated static let pendingKey = "guard.presetFeed.pendingRetired"
+    /// For each preset with pending retirements, the profiles that have already applied them.
+    nonisolated static let retiredAppliedKey = "guard.presetFeed.retiredApplied"
+    private var retryScheduled = false
 
     func start(core: Core) {
         self.core = core
@@ -123,6 +126,7 @@ import Foundation
             guard let (data, response) = try? await URLSession.sluiceServers.data(for: request), let http = response as? HTTPURLResponse else { continue }
             if http.statusCode == 304 {
                 defaults.set(Date().timeIntervalSince1970, forKey: Self.fetchedKey)
+                await updateGuards()
                 return true
             }
             guard http.statusCode == 200, data.count < 512 * 1024, let changed = Self.accept(data) else { continue }
@@ -130,7 +134,10 @@ import Foundation
             try? data.write(to: Self.cacheURL, options: .atomic)
             defaults.set(conditional ? http.value(forHTTPHeaderField: "ETag") : nil, forKey: Self.etagKey)
             defaults.set(Date().timeIntervalSince1970, forKey: Self.fetchedKey)
-            if changed { await updateGuards() }
+            // Reconciled after every successful read, changed or not: a change that could not be
+            // applied earlier (the profile was busy) is applied now.
+            _ = changed
+            await updateGuards()
             return true
         }
         return false
@@ -281,7 +288,19 @@ import Foundation
 
     /// Brings guards made from a preset in line with it, and says what changed.
     func updateGuards() async {
-        guard let core, core.canChangeProfile else { return }
+        guard let core else { return }
+        // Busy (starting, reloading, switching): try again shortly rather than at the next
+        // daily check, so the guards do not miss what the list added or retired.
+        guard core.canChangeProfile else {
+            guard !retryScheduled else { return }
+            retryScheduled = true
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(60))
+                self?.retryScheduled = false
+                await self?.updateGuards()
+            }
+            return
+        }
         var changes: [String] = []
         var applied: Set<String> = []
         let error = await core.updateGuard { settings in
@@ -294,10 +313,19 @@ import Foundation
             }
         }
         guard error == nil else { return }
-        // Retirements are done once the guards have dropped them.
+        // Retirements are done once every profile's guards have dropped them: only the active
+        // profile is reconciled here, so the others take them when they become active.
+        var done = UserDefaults.standard.dictionary(forKey: Self.retiredAppliedKey) as? [String: [String]] ?? [:]
         var pending = Self.pendingRetired()
-        for id in applied { pending[id] = nil }
+        let profiles = Set(core.profileNames)
+        for id in applied where pending[id] != nil {
+            var profilesDone = Set(done[id] ?? []).intersection(profiles)
+            if let active = core.activeProfileName { profilesDone.insert(active) }
+            if profiles.isSubset(of: profilesDone) { pending[id] = nil; done[id] = nil } else { done[id] = Array(profilesDone).sorted() }
+        }
+        for id in done.keys where pending[id] == nil { done[id] = nil }
         Self.savePendingRetired(pending)
+        UserDefaults.standard.set(done, forKey: Self.retiredAppliedKey)
         guard !changes.isEmpty else { return }
         core.appendLog(level: "APP", message: "egress guard presets applied: " + changes.joined(separator: "; "))
         AppEvents.shared.post(.info, title: L("出口守护已更新"), hint: changes.joined(separator: " · "), key: "guard.presetFeed")

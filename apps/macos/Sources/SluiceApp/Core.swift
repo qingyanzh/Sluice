@@ -2689,6 +2689,9 @@ final class Core: ObservableObject {
         defer {
             reloading = false; switchingProfile = nil
             if let summary = timing.summary(slowerThan: 1.5) { appendLog(level: "APP", message: "切换配置用时 \(summary)", recordEvent: false) }
+            // The newly active profile's guards take what the preset list added or retired
+            // while another profile was active.
+            if E2ELaunch.current == nil { Task { await GuardPresetFeed.shared.updateGuards() } }
         }
         let path = store.url(for: name).path
         let snapshot = try await ProfileSnapshotLoader.shared.load(path)
