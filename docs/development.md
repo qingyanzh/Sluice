@@ -124,7 +124,7 @@
 - 真实 GeoSite 路由抽查：`sluice smart-profile` 生成配置后用 `sluice route <配置> <主机>`。
 - **本机环境的坑**：
   - 这台机器可能有其他开着 TUN 的代理，DNS 会返回 198.18.x.x，127.0.0.1 的连接会超时。需要回环的测试（ruleset/reload 下载、api、process、server 的 gateway 测试）在改动前就失败，不代表回退。
-  - Swift 稳定失败的测试（都要连 127.0.0.1）：`GlobalNodeTestTests`、`GroupTestHTTPStreamTests`、`GuardFlowFeedTests`、`E2ELaunchTests.testControlPort…`；不设 `SLUICE_CORE` 时还有 `SubscriptionRenameTests.testStoppedRename…`，设了之后它通过，但 `TakeoverLifecycleTests.testSystemProxyAction…` 会启动真实内核并因控制接口超时失败。
+  - Swift 稳定失败的测试（都要连 127.0.0.1）：`GlobalNodeTestTests`、`GroupTestHTTPStreamTests`、`GuardFlowFeedTests`、`E2ELaunchTests.testControlPort…`、`StoppedProbeTests`（有 release 内核时才运行）；`RulesLogsPageTests.testRulePageFits…` 的宽度断言（729.5 > 720）在 2026-11-22 之前就失败；不设 `SLUICE_CORE` 时还有 `SubscriptionRenameTests.testStoppedRename…`，设了之后它通过，但 `TakeoverLifecycleTests.testSystemProxyAction…` 会启动真实内核并因控制接口超时失败。
   - 用真实内核的应用测试（`NodeLibraryCoreTests`、`SubscriptionLibraryCoreTests`）找 `SLUICE_CORE` 或 `target/release/sluice`，都没有时跳过：`SLUICE_CORE=$PWD/target/debug/sluice swift test --filter NodeLibrary`（在 `apps/macos` 里运行，内核先 `cargo build`）。
   - 测试和 `swift build` 共用 `target` 目录时，不要在另一个 worktree 里用同一个 `CARGO_TARGET_DIR` 编译：会让当前目录的测试二进制变成旧代码编出来的，需要 `touch src/lib.rs` 再编。
   - 截不到开发版窗口：终端没有屏幕录制权限，开发版是未打包的可执行文件，桌面控制只认已安装的 Sluice。要截图，需要给终端开屏幕录制权限，或在用户要求时打包。
@@ -189,7 +189,8 @@
 - **内核（K01–K15）**：守护的出口地址族贯穿 MITM 和规则集下载，MITM 上游登记为活动连接；共享策略子图只展开一次，组环路按全部自动分支检查；UDP 建立有总超时。重载时读不到的规则集保留原内容，MRS `+.` 只匹配子域，规则行自带的 `no-resolve` 保留，陈旧缓存回退记为更新失败，模板与签名成对保留。模块段名规范化后再判断本地文件，模块的 DNS 设置在合并时校验，模块下载先校验格式。DNS 用随机事务 ID 并校验问题段，SERVFAIL 不打断其他服务器，DoH 有大小上限，DoQ 遵守跟随出站，缓存有代次，超过 MTU 的回复截断并支持 TCP DNS；读不到系统 DNS 时不接管。SOCKS5 UDP 做 QUIC 嗅探，守护断开后拦截回包，被拒目标会重试。导入时 dialer 链路按整张图判断，支持 provider 里的链路和 base64 订阅，URI 用户信息里的 `+` 保留；sing-box 的 SSH 主机密钥、端口跳跃和跳跃间隔正确转换。控制 API 的 token 文件按描述符设置属主，订阅地址对无 token 的请求脱敏，accept 失败会重试。诊断脱敏补漏；REALITY/DER 越界和握手总量有上限；SS2022 回包有重放窗口，SSR `table` 拒绝而不是当明文；端口列表和跳跃间隔有上限；WireGuard 拒绝非单播地址并校验 ICMP 回包来源。
 - **应用（A01–A10）**：配置与选择文件一起回滚；节点库改名同步守护，`use=*` 配置的已选节点也迁移；导入链路重名、订阅表单保留过滤参数、节点范围里“手动添加/链路”组、带过滤的智能配置迁移。守护自定义组只认自己的，组改名同步守护和 DNS 规则，编辑框打开后条目被改时提示重开，预设更新会重试且等所有配置都应用后才清除退役记录。规则“插到最前面”放在模板标记之前，“在本机修改此组”可保存，策略组候选包含节点库。重启后系统代理指向新端口，唤醒检查绑定恢复代次，轮询结果做代次检查。HTTP 重放流式计数且请求完成后才可重放；反馈脱敏补漏；`setGeneral` 写生效的那一行；定位参数的翻译能填入。Token 用量溢出与日志替换、Claude 卡片跟随后台账号；从任何地方切换配置都保留未保存的草稿。CI 脚本恢复 MITM 证书和 pf 规则。
 - **没有改的**：VMess 16 位 nonce 回绕是协议设计，改了会打断 1 GB 以上的传输。菜单行 ID 跨文档唯一的做法会破坏辅助程序按 ID 对比菜单，已撤回，以后在协议里加文档代次（A10-02）。其余见 `deferred.md`。
-- **验证**：每片修完跑了相关的内核定向测试、clippy 和 Swift 测试。剩下的失败都是本机回环环境导致的已知用例，与会话开始前的提交逐项对比过（router、reload、ruleset、guard/process/inbound、mitm）。有一处是改出来的：MITM 连接池的键加了地址族，测试仍用旧键，已在 K08 修正。会话开始前与当前版本的完整测试对比在写这条记录时仍在运行。
+- **验证**：每片修完跑了相关的内核定向测试、clippy 和 Swift 测试。剩下的失败都是本机回环环境导致的已知用例，与会话开始前的提交逐项对比过（router、reload、ruleset、guard/process/inbound、mitm）。有一处是改出来的：MITM 连接池的键加了地址族，测试仍用旧键，已在 K08 修正。会话开始前与当前版本的完整测试对比见下一条。
+- **完整对比（2026-11-22）**：在会话开始前的提交（`3ab1c6b`）和当前版本上分别跑全部内核测试（按模块分批，每批限时 240 秒）和全部 App 测试。内核：去重后基线 632 项全部在当前版本里跑到，当前版本另多 23 项新测试；只在当前版本失败的是 `ruleset::tests::rule_list`，原因是 K02-05 让带 `no-resolve` 的 CIDR 改为匹配器，测试仍断言快速列表，已改测试并加了走完整路由判断的回归测试。App：只在当前版本失败的 `StoppedProbeTests` 两项和 `TakeoverLifecycleTests.testSystemProxyAction…` 要用 release 内核，基线目录没有 release 内核所以被跳过；当前版本里它们因本机连不上 127.0.0.1 而失败，不是回归。`RulesLogsPageTests` 的布局断言在基线上就失败。
 
 ### 2026-11-21 Third resume：继续逐区审查（进行中）
 
