@@ -171,15 +171,20 @@ final class HTTPExchangeTests: XCTestCase {
         XCTAssertNil(cut.wireData)
         XCTAssertNil(HTTPExchange.Body(size: 4, data: Data([0, 1, 2, 255])).text)
 
-        var long = HTTPExchange(method: "PUT", url: "https://e.test/", requestHeaders: [])
+        var long = HTTPExchange(method: "PUT", url: "https://e.test/", requestHeaders: [], status: 200)
         long.requestBody = cut
         XCTAssertFalse(long.canReplay)
         XCTAssertEqual(long.replayObstacle, "请求正文超过 32 KB，只记录了开头，无法原样重放")
         XCTAssertTrue(long.curlCommand.contains("只记录了开头"))
-        var empty = HTTPExchange(method: "DELETE", url: "https://e.test/1", requestHeaders: [])
+        var empty = HTTPExchange(method: "DELETE", url: "https://e.test/1", requestHeaders: [], status: 204)
         empty.requestBody = HTTPExchange.Body(size: 0, data: Data())
         XCTAssertTrue(empty.canReplay, "a request the core saw to have no body can be replayed whatever its method")
         XCTAssertNil(empty.replayData)
+        // Still uploading (no response yet): what was captured so far is not the whole body.
+        var pending = HTTPExchange(method: "POST", url: "https://e.test/up", requestHeaders: [])
+        pending.requestBody = HTTPExchange.Body(size: 0, data: Data())
+        XCTAssertFalse(pending.canReplay)
+        XCTAssertEqual(pending.replayObstacle, "请求还没有完成，正文可能尚未全部上传")
     }
 
     func testRecentRequestsCarryTheirURLAndWhetherHTTPDetailsExist() throws {
