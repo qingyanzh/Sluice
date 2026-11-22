@@ -114,10 +114,15 @@ struct TrafficStatsView: View {
             .id(selectedPolicy)
     }
 
-    /// The last ten minutes in four figures: what moved and how fast it peaked. Samples are one
-    /// second apart, so their sum is the bytes moved.
+    /// The last ten minutes in four figures: what moved and how fast it peaked. Each rate counts
+    /// for the time since the sample before it (one second from the core's own sampler, longer
+    /// when an older core is polled or the window is hidden), capped so a gap is not invented.
     private func windowSummary(_ samples: [TrafficRatePoint]) -> some View {
-        let down = samples.reduce(0) { $0 + $1.down }, up = samples.reduce(0) { $0 + $1.up }
+        var down = 0.0, up = 0.0
+        for (index, sample) in samples.enumerated() {
+            let seconds = index == 0 ? 1 : min(60, max(0, sample.time.timeIntervalSince(samples[index - 1].time)))
+            down += sample.down * seconds; up += sample.up * seconds
+        }
         let peakDown = samples.map(\.down).max() ?? 0, peakUp = samples.map(\.up).max() ?? 0
         func item(_ title: String, _ value: String) -> some View {
             VStack(alignment: .leading, spacing: 3) {

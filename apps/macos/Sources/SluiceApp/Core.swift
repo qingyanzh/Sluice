@@ -3684,8 +3684,12 @@ final class Core: ObservableObject {
         if reusedID || resetIDs {
             // A new core: everything shown so far belongs to the earlier one.
             var next = (kept.map(\.id).min() ?? 0) - 1
+            // Their core is gone, so a request still open in its last snapshot ended with it:
+            // closed by the earliest start of the new run (or its own last known time).
+            let ended = fresh.map(\.startMs).filter { $0 > 0 }.min()
             for var connection in current {
                 connection.id = next; connection.hasHTTP = false
+                if connection.endMs == nil { connection.endMs = max(connection.startMs, ended ?? connection.startMs) }
                 kept.append(connection); next -= 1
             }
             byID = [:]
