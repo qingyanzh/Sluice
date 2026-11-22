@@ -116,7 +116,7 @@ final class CodexAccountServer {
                 }
                 return CodexQuota(name: (bucket["limitName"] as? String ?? name) + " · " + key,
                                   usedPercent: used, windowMinutes: minutes,
-                                  resetsAt: number(window["resetsAt"]).flatMap { $0.isFinite ? Date(timeIntervalSince1970: $0) : nil })
+                                  resetsAt: number(window["resetsAt"]).flatMap { (0...4_102_444_800).contains($0) ? Date(timeIntervalSince1970: $0) : nil })
             }
         }
     }

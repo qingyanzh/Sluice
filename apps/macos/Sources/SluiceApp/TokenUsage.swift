@@ -228,6 +228,9 @@ actor TokenLogScanner {
 
     private struct FileState {
         var offset = 0
+        /// The file read (its inode): a replacement under the same path, of any size, is
+        /// another file and is read from the start.
+        var identity: UInt64?
         var codex = TokenLogParser.CodexState()
         var events: [TokenEvent] = []
         var partial = Data()
@@ -328,9 +331,13 @@ actor TokenLogScanner {
 
     private func read(_ url: URL, tool: TokenTool, since: Date) -> [TokenEvent] {
         let path = url.path
-        let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.intValue ?? 0
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
+        let identity = (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value
         var state = files[path] ?? FileState()
-        if size < state.offset { state = FileState() }   // replaced or truncated: read it again
+        // Replaced (another inode) or truncated: read it again.
+        if size < state.offset || (state.identity != nil && identity != state.identity) { state = FileState() }
+        state.identity = identity
         state.events.removeAll { $0.date < since }
         guard size > state.offset, let handle = try? FileHandle(forReadingFrom: url) else {
             files[path] = state

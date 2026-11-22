@@ -120,7 +120,7 @@ enum ClaudeDesktopUsage {
         var seen = Set<String>()
         let cards = grants.compactMap { grant -> ClaudeResetCredits.Card? in
             guard let id = grant["id"] as? String, seen.insert(id).inserted,
-                  grant["paused"] as? Bool != true, let count = grant["resets_left"] as? Int, count > 0,
+                  grant["paused"] as? Bool != true, let count = grant["resets_left"] as? Int, (1...10_000).contains(count),
                   let expiry = date(grant["ends_at"]), expiry > now,
                   date(grant["starts_at"]).map({ $0 <= now }) ?? true else { return nil }
             let clears = Set(grant["clears"] as? [String] ?? [])

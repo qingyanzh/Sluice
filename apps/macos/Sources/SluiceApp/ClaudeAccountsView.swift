@@ -135,6 +135,12 @@ struct ClaudeAccountsView: View {
                 if entry?.usesCodeLogin == true || entry?.email == nil { try? await refreshUsage(active) }
             }
         }
+        // The background refresh may find another account open (Claude started outside Sluice):
+        // the cards follow it, not only this page's own switches.
+        .onChange(of: refresher.activeClaudeProfile) { _, key in
+            guard !opening, pendingLogin == nil else { return }
+            current = key.map { UUID(uuidString: $0).map(Destination.saved) ?? .standard }
+        }
         .onChange(of: opening) { _, value in refresher.claudeSuspended = value || pendingLogin != nil }
         .onChange(of: pendingLogin) { _, value in refresher.claudeSuspended = opening || value != nil }
         .onDisappear { refresher.claudeSuspended = false }
@@ -227,7 +233,7 @@ struct ClaudeAccountsView: View {
                                 refreshUnavailableHelp: "请打开此账号并完成登录",
                                 resetCards: entry?.resetCredits?.cards.map {
                                     .init(type: resetType($0.type), expiresAt: $0.expiresAt, count: $0.count)
-                                }, resetCardCount: entry?.resetCredits?.cards.reduce(0, { $0 + $1.count }),
+                                }, resetCardCount: entry?.resetCredits?.cards.reduce(0, { $0.addingReportingOverflow($1.count).overflow ? Int.max : $0 + $1.count }),
                                 tokenNote: claudeTokenNote(destination),
                                 refresh: { try await refreshUsage(destination) },
                                 rename: {

@@ -42,7 +42,7 @@ final class TokenUsageStore: ObservableObject {
     /// Tokens of the last 7 days (today included) that `matches` picks out.
     func weekTotal(_ tool: TokenTool, now: Date = .now, matching matches: (TokenEvent) -> Bool) -> Int {
         let since = Calendar.current.date(byAdding: .day, value: -6, to: Calendar.current.startOfDay(for: now)) ?? now
-        return (events[tool] ?? []).filter { $0.date >= since && matches($0) }.reduce(0) { $0 + $1.counts.total }
+        return (events[tool] ?? []).filter { $0.date >= since && matches($0) }.reduce(0) { $0.addingReportingOverflow($1.counts.total).overflow ? Int.max : $0 + $1.counts.total }
     }
 
     // MARK: accounts

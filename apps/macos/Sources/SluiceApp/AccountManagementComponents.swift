@@ -131,7 +131,11 @@ struct SavedAccountQuota {
             return L("重置：") + SavedAccountCard.compactDate(resetsAt)
         }
         guard resetsAt > now else { return L("等待额度重置") }
-        let minutes = Int(ceil(resetsAt.timeIntervalSince(now) / 60))
+        // A reset further away than the window itself is not a countdown worth showing (and a
+        // huge value from the service must not trap the Int conversion).
+        let seconds = resetsAt.timeIntervalSince(now)
+        guard seconds.isFinite, seconds <= Double(windowMinutes ?? 0) * 60 * 2 else { return L("重置：") + SavedAccountCard.compactDate(resetsAt) }
+        let minutes = Int(ceil(seconds / 60))
         if windowMinutes == 10_080 && minutes >= 1_440 {
             return String(format: L("%lld 天 %lld 小时 %lld 分钟后重置"),
                           minutes / 1_440, minutes % 1_440 / 60, minutes % 60)
