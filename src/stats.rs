@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -139,8 +139,12 @@ pub fn sample_json(s: &Sample) -> String {
 /// Starts the 1s sampler (once per process): fills the rate ring, updates each live
 /// connection's rate and publishes a `traffic` event.
 pub fn spawn_sampler() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
+    // One sampler per runtime: the Network Extension shuts its runtime down and starts a new
+    // one in the same process (sleep, network recovery), which ends the old sampler with it.
+    static SAMPLER: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>> = std::sync::Mutex::new(None);
+    let mut sampler = SAMPLER.lock().unwrap();
+    if sampler.as_ref().is_some_and(|task| !task.is_finished()) { return; }
+    *sampler = Some({
         tokio::spawn(async {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
             tick.tick().await;
@@ -171,7 +175,7 @@ pub fn spawn_sampler() {
                     crate::live::publish("traffic", &j);
                 }
             }
-        });
+        })
     });
 }
 

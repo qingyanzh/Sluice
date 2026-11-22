@@ -1,6 +1,6 @@
 //! Minimal control API.
 //!
-//!   GET  /v1/subscriptions                  subscription usage, expiry, fetch status and last node change
+//!   GET  /v1/subscriptions                  subscription usage, expiry, fetch status and last node change (full URLs need the token)
 //!   POST /v1/subscriptions/update           download every subscription now and reload
 //!   GET  /v1/scripts                        global switch, script sources/hashes and latest execution
 //!   GET  /v1/scripts/notifications          most recent 50 buffered script notifications
@@ -104,7 +104,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 
 use anyhow::{bail, Context, Result};
-use log::{debug, info};
+use log::{debug, info, warn};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use rand::RngCore;
@@ -290,23 +290,28 @@ fn create_token(reloader: &Reloader, port: u16) -> Result<TokenFile> {
     let dir_was_missing = !dir.exists();
     std::fs::create_dir_all(dir)?;
     if dir_was_missing && unsafe { libc::geteuid() } == 0 {
-        let cpath = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes())?;
-        if unsafe { libc::chown(cpath.as_ptr(), uid, !0) } != 0 { return Err(std::io::Error::last_os_error().into()); }
+        // Through a descriptor opened without following links: a symlink planted in place of
+        // the new directory must not hand some other directory to the user.
+        use std::os::unix::io::AsRawFd;
+        let handle = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(dir)?;
+        if unsafe { libc::fchown(handle.as_raw_fd(), uid, !0) } != 0 { return Err(std::io::Error::last_os_error().into()); }
     }
     let mut bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
     let token = hex::encode(bytes);
     let tmp = dir.join(format!(".api-token-{port}-{}", std::process::id()));
     let write = || -> Result<()> {
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        use std::os::unix::io::AsRawFd;
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&tmp)?;
         use std::io::Write;
         file.write_all(token.as_bytes())?;
         file.sync_all()?;
-        if unsafe { libc::geteuid() } == 0 {
-            let cpath = std::ffi::CString::new(tmp.as_os_str().as_encoded_bytes())?;
-            if unsafe { libc::chown(cpath.as_ptr(), uid, !0) } != 0 { return Err(std::io::Error::last_os_error().into()); }
+        // Owner and mode on the open file, not its path: the directory belongs to the user,
+        // who could swap the name for a link to another file before a path-based chown.
+        if unsafe { libc::geteuid() } == 0 && unsafe { libc::fchown(file.as_raw_fd(), uid, !0) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
         }
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         std::fs::rename(&tmp, &path)?;
         Ok(())
     };
@@ -315,6 +320,14 @@ fn create_token(reloader: &Reloader, port: u16) -> Result<TokenFile> {
     result?;
     prune_stale_tokens(dir, port);
     Ok(TokenFile { path, token })
+}
+
+/// `https://host/…` for a URL, keeping only what identifies the provider.
+fn address_only(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(parsed) if parsed.host_str().is_some() => format!("{}://{}/…", parsed.scheme(), parsed.host_str().unwrap_or_default()),
+        _ => "…".into(),
+    }
 }
 
 fn authorized(req: &str, token: &str) -> bool {
@@ -331,7 +344,6 @@ async fn handle(sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>) ->
     let port=sock.local_addr()?.port();handle_stream(sock,reloader,token,port).await
 }
 async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut sock: S, reloader: Arc<Reloader>, token: Arc<String>, port: u16) -> Result<()> {
-    let router = reloader.handle.current();
     let mut buf = vec![0u8; 8192];
     let mut n = 0;
     while n < buf.len() {
@@ -341,6 +353,9 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         if buf[..n].windows(4).any(|w| w == b"\r\n\r\n") { break; }
     }
     if !buf[..n].windows(4).any(|w| w == b"\r\n\r\n") { return Ok(()); }
+    // The router current once the request has arrived: a connection opened before a reload
+    // or profile switch must not act on the router that was replaced meanwhile.
+    let router = reloader.handle.current();
     let req = String::from_utf8_lossy(&buf[..n]);
     let mut parts = req.lines().next().unwrap_or_default().split_whitespace();
     let (method, uri) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
@@ -541,7 +556,11 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             ("200 OK", serde_json::to_string(&*reloader.modules.read().unwrap())?)
         }
         ("GET", "/v1/subscriptions") => {
-            ("200 OK", serde_json::to_string(&*reloader.subscriptions.read().unwrap())?)
+            // A subscription address usually carries the account's token: only a caller holding
+            // the API token sees it whole; any other local caller gets scheme and host.
+            let mut list = reloader.subscriptions.read().unwrap().clone();
+            if !authorized(&req, &token) { for item in &mut list { item.url = address_only(&item.url); } }
+            ("200 OK", serde_json::to_string(&list)?)
         }
         ("GET", "/v1/policies") => {
             let items: Vec<String> = router
@@ -787,17 +806,38 @@ pub async fn serve_listener(listener: tokio::net::TcpListener, reloader: Arc<Rel
     let token = Arc::new(token_file.token.clone());
     info!("control API listening on http://{addr}");
     crate::stats::spawn_sampler();
+    // A failed accept (descriptors briefly exhausted, a connection reset while queued) must
+    // not end the API task: that would stop the whole core with it. Connections are bounded,
+    // so idle event streams cannot use up every descriptor in the first place.
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_API_CONNECTIONS));
+    let mut backoff = std::time::Duration::from_millis(10);
     loop {
-        let (sock, _) = listener.accept().await?;
+        let sock = match listener.accept().await {
+            Ok((sock, _)) => { backoff = std::time::Duration::from_millis(10); sock }
+            Err(e) => {
+                warn!("control API: accept failed ({e}); retrying in {}ms", backoff.as_millis());
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(std::time::Duration::from_secs(1));
+                continue;
+            }
+        };
+        let Ok(slot) = slots.clone().try_acquire_owned() else {
+            debug!("control API: {MAX_API_CONNECTIONS} connections open; refusing another");
+            continue;
+        };
         let reloader = reloader.clone();
         let token = token.clone();
         tokio::spawn(async move {
+            let _slot = slot;
             if let Err(e) = handle(sock, reloader, token).await {
                 debug!("api: {e:#}");
             }
         });
     }
 }
+
+/// Control API connections open at once (the app keeps a few event streams and requests).
+const MAX_API_CONNECTIONS: usize = 256;
 
 fn http_exchange_json(e: &crate::conns::HttpExchange) -> String {
     let pairs = |headers: &[(String, String)]| headers.iter()
@@ -827,8 +867,9 @@ fn body_preview_json(preview: &crate::conns::BodyPreview, headers: &[(String, St
         .map(|(_, value)| value.trim().to_ascii_lowercase()).filter(|value| !value.is_empty() && value != "identity");
     let inflate = |reader: &mut dyn Read| {
         let mut out = Vec::new();
-        // A cut-off stream ends in an error; what was decoded before it is still shown.
-        let _ = reader.take(MAX_DECODED_PREVIEW as u64).read_to_end(&mut out);
+        // A cut-off stream ends in an error; what was decoded before it is still shown. One
+        // byte past the limit tells a body that decodes to more than the preview shows.
+        let _ = reader.take(MAX_DECODED_PREVIEW as u64 + 1).read_to_end(&mut out);
         out
     };
     let (bytes, decoded) = match encoding.as_deref() {
@@ -837,9 +878,11 @@ fn body_preview_json(preview: &crate::conns::BodyPreview, headers: &[(String, St
         _ => (preview.bytes.clone(), false),
     };
     // A compressed preview that yields nothing is more useful shown as it was sent.
-    let (bytes, decoded) = if decoded && bytes.is_empty() && !preview.bytes.is_empty() { (preview.bytes.clone(), false) } else { (bytes, decoded) };
+    let (mut bytes, decoded) = if decoded && bytes.is_empty() && !preview.bytes.is_empty() { (preview.bytes.clone(), false) } else { (bytes, decoded) };
+    let cut = decoded && bytes.len() > MAX_DECODED_PREVIEW;
+    if cut { bytes.truncate(MAX_DECODED_PREVIEW); }
     format!("{{\"size\":{},\"truncated\":{},\"encoding\":{},\"decoded\":{},\"base64\":\"{}\"}}",
-            preview.total, preview.truncated(), json_opt(encoding.as_deref()), decoded,
+            preview.total, preview.truncated() || cut, json_opt(encoding.as_deref()), decoded,
             base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
@@ -1018,7 +1061,7 @@ mod tests {
             let server = tokio::spawn(async move {
                 handle_stream(socket, reloader, Arc::new("test-token".into()), 6170).await.unwrap();
             });
-            client.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes()).await.unwrap();
+            client.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-token\r\n\r\n").as_bytes()).await.unwrap();
             let mut raw = String::new();
             client.read_to_string(&mut raw).await.unwrap();
             server.await.unwrap();
@@ -1028,6 +1071,14 @@ mod tests {
                 assert_eq!(body, serde_json::json!([{"group":"Airport", "url":"http://127.0.0.1/sub", "upload":10, "download":20, "total":100, "expire":1800000000, "update_interval_hours":6, "last_fetch":1700000000, "last_error":"HTTP 403: 禁止访问", "node_count":2, "notices":[], "change":null}]));
             } else { assert_eq!(body, serde_json::json!([])); }
         }
+        // Without the token the address is cut to scheme and host.
+        let (mut client, socket) = tokio::io::duplex(64 * 1024);
+        let server = tokio::spawn(async move { handle_stream(socket, reloader, Arc::new("test-token".into()), 6170).await.unwrap(); });
+        client.write_all(b"GET /v1/subscriptions HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        let mut raw = String::new();
+        client.read_to_string(&mut raw).await.unwrap();
+        server.await.unwrap();
+        assert!(raw.contains("\"url\":\"http://127.0.0.1/…\"") && !raw.contains("/sub"), "{raw}");
     }
 
     #[test]
@@ -1099,6 +1150,12 @@ mod tests {
         let (value, bytes) = text(&body_preview_json(&cut, &headers));
         assert!(!bytes.is_empty() && bytes.len() < original.len() && original.as_bytes().starts_with(&bytes));
         assert_eq!(value["truncated"].as_bool(), Some(true));
+        // Fully captured, but decoding to more than the preview limit: also partial.
+        let mut big = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        big.write_all(&vec![b'a'; 300 * 1024]).unwrap();
+        let big = big.finish().unwrap();
+        let (value, bytes) = text(&body_preview_json(&crate::conns::BodyPreview { total: big.len() as u64, bytes: big }, &headers));
+        assert_eq!((bytes.len(), value["truncated"].as_bool()), (MAX_DECODED_PREVIEW, Some(true)));
         // An encoding the core does not decode is passed through and named.
         let br = crate::conns::BodyPreview { bytes: vec![0x1b, 0x02, 0x00], total: 3 };
         let (value, bytes) = text(&body_preview_json(&br, &[("content-encoding".into(), "br".into())]));
