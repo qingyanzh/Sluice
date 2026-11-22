@@ -132,10 +132,13 @@ final class ProfileStore {
         let source = try existingURL(name)
         if name == newName { return }
         try validateAvailableName(newName)
+        // Resolved before the move: they follow the profile's actual file name (`Travel.CONF`),
+        // which cannot be found once that file has gone.
+        let fromState = stateURLs(for: name), toState = stateURLs(for: newName)
         try files.moveItem(at: source, to: url(for: newName))
         var moved: [(URL, URL)] = []
         do {
-            for (from, to) in zip(stateURLs(for: name), stateURLs(for: newName)) where files.fileExists(atPath: from.path) {
+            for (from, to) in zip(fromState, toState) where files.fileExists(atPath: from.path) {
                 try files.moveItem(at: from, to: to)
                 moved.append((from, to))
             }

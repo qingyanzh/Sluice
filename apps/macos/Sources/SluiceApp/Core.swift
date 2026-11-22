@@ -2521,7 +2521,15 @@ final class Core: ObservableObject {
                         }
                         if let fresh = try? await api.policies() { updateGroups(fresh) }
                     } else {
-                        try SelectionFiles(config: URL(fileURLWithPath: configPath)).rename(map)
+                        do { try SelectionFiles(config: URL(fileURLWithPath: configPath)).rename(map) }
+                        catch {
+                            // As for other profiles: the saved text goes back, so a withdrawn
+                            // rename leaves this profile as it was.
+                            if let restore = await saveConfig(expected, expected: updated) {
+                                throw APIError(message: "\(error.localizedDescription)\n" + L("配置未能恢复：") + restore)
+                            }
+                            throw error
+                        }
                     }
                 }
             } else {

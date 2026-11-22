@@ -131,14 +131,19 @@ struct NodeLibrary {
             updated = ConfigText.insert("\(unique) " + line[eq...], into: "Proxy", of: updated)
             added.append(unique)
         }
-        for line in chains {
-            guard var chain = StructuredConfig.Group(line: line) else { continue }
-            chain.members = chain.members.map { renamed[$0] ?? $0 }
-            let unique = unique(chain.name, taken: taken)
+        // Every imported chain is named first, so a chain through another imported one
+        // follows that one's new name rather than an existing library chain of the old name.
+        var parsed = chains.compactMap(StructuredConfig.Group.init(line:))
+        for index in parsed.indices {
+            let unique = unique(parsed[index].name, taken: taken)
             taken[unique] = L("节点库里的链路")
-            chain.name = unique
+            if unique != parsed[index].name { renamed[parsed[index].name] = unique }
+            parsed[index].name = unique
+        }
+        for var chain in parsed {
+            chain.members = chain.members.map { renamed[$0] ?? $0 }
             updated = ConfigText.insert(chain.serialised, into: "Proxy Group", of: updated)
-            added.append(unique)
+            added.append(chain.name)
         }
         return (updated, added)
     }
@@ -188,7 +193,19 @@ struct NodeLibrary {
             rule.policy = mapped
             document.setRule(rule, at: entry.id)
         }
-        return editingScope(item, to: new, in: document.serialise())
+        var text = document.serialise()
+        // Egress guards name their exit too (`policy=`, `nodes=`). A rename follows; a removal
+        // never edits a guard (it is blocked while one uses the item, see `impact`).
+        if new != nil {
+            var guards = EgressGuardSettings(text)
+            let before = guards
+            for index in guards.entries.indices {
+                if let mapped = reference(guards.entries[index].policy) { guards.entries[index].policy = mapped }
+                guards.entries[index].nodes = guards.entries[index].nodes.compactMap(reference)
+            }
+            if guards != before { text = guards.applied(to: text) }
+        }
+        return editingScope(item, to: new, in: text)
     }
 
     private static func editingScope(_ item: Item, to new: String?, in text: String) -> String {
@@ -288,6 +305,10 @@ struct NodeLibrary {
                 for mapping in group.networkMappings where reference(mapping.policy) == nil {
                     impact.networkPolicies.append("\(group.name): \(mapping.kind):\(mapping.pattern)")
                 }
+            }
+            // A guard that routes through it would be left pointing at nothing: change it first.
+            for entry in EgressGuardSettings(text).entries where reference(entry.policy) == nil || entry.nodes.contains(where: { reference($0) == nil }) {
+                impact.networkPolicies.append(L("出口守护") + " \(entry.name)")
             }
             impact.scope = editingScope(item, to: nil, in: text) != text
             return impact.isEmpty ? nil : impact
@@ -453,6 +474,16 @@ extension Core {
         var line = "\(name) = policy-path=\"\(url)\", update-interval=\(SubscriptionSource.intervalSeconds(hours: intervalHours))"
         if !exclude.isEmpty { line += ", policy-regex-exclude=\"\(exclude)\"" }
         if !userAgent.isEmpty { line += ", user-agent=\"\(userAgent)\"" }
+        // What the form does not edit stays as it was: an inclusion filter written by the
+        // upgrade (`policy-regex-filter`) and any other parameter.
+        let edited: Set<String> = ["policy-path", "update-interval", "policy-regex-exclude", "user-agent"]
+        if let current = ConfigText.lines(of: "Subscription", in: text).first(where: { StructuredConfig.trim(String($0.split(separator: "=", maxSplits: 1).first ?? "")) == name }),
+           let value = current.split(separator: "=", maxSplits: 1).dropFirst().first {
+            for part in EgressGuardSettings.split(String(value)) {
+                let key = StructuredConfig.trim(String(part.split(separator: "=", maxSplits: 1).first ?? "")).lowercased()
+                if !edited.contains(key) { line += ", " + part }
+            }
+        }
         guard let updated = ConfigText.replace(name, in: "Subscription", with: line, of: text) else { return String(format: L("节点库里没有「%@」"), name) }
         if let error = await writeLibrary(updated, expected: text) { return error }
         libraryChanged()
@@ -574,6 +605,20 @@ extension Core {
                 return String(format: L("配置「%@」没有改名，所有改动已撤回：%@"), plan.0, error)
             }
             saved.append(plan)
+        }
+        // Profiles that only reach the item through `use=*` keep their text, but their saved
+        // choices name it too: those follow the rename as well (live ones through the core).
+        let untouched = Set(profiles.map(\.profile)).subtracting(plans.map(\.0))
+        if let store = try? self.profiles() {
+            for name in untouched {
+                if name == activeProfileName, state == .running, let api {
+                    for group in groups.filter(\.isSelectable) where choices(group.selected) != group.selected {
+                        try? await api.select(group: group.group, option: choices(group.selected))
+                    }
+                } else {
+                    try? SelectionFiles(config: store.url(for: name)).rename(choices)
+                }
+            }
         }
         if case .subscription(let old) = item { renameSubscriptionTraffic(from: old, to: new) }
         libraryChanged()

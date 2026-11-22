@@ -30,3 +30,12 @@ final class RuleOrderTests: XCTestCase {
         XCTAssertThrowsError(try PolicyChanges.upsert(group, originalName: nil, usage: PolicyGroupUse(), in: saved, knownGroups: [imported]), "a second local copy is a duplicate")
     }
 }
+
+final class LibraryImportNamingTests: XCTestCase {
+    func testANestedImportedChainFollowsItsSiblingsNewName() {
+        let library = NodeLibrary.header + "[Proxy Group]\nA = relay, X, Y\n"
+        let (text, added) = NodeLibrary.addingNodes([], chains: ["A = relay, Entry, A直连", "B = relay, A, B直连"], to: library, taken: ["A": "chain", "X": "n", "Y": "n"])
+        XCTAssertEqual(added, ["A 2", "B"])
+        XCTAssertTrue(text.contains("B = relay, A 2, B直连"), text)
+    }
+}

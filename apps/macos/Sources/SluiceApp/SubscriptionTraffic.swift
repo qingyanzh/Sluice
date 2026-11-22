@@ -43,6 +43,10 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
 
     /// Adds the growth in `nodes` since the last sample. A new core run starts from zero.
     mutating func record(nodes: [TrafficTotal], run: String, now: Date = Date()) {
+        // Aliases only cover connections opened before a rename, in that core run (the stored
+        // history moved with the rename). A new run has none of those, and a later subscription
+        // that takes the old name must count as itself.
+        if lastRun != run { aliases = nil }
         var totals: [String: UInt64] = [:]
         for node in nodes {
             guard let source = PolicyOrganization.importedSource(of: node.name) else { continue }
