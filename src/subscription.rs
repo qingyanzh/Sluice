@@ -475,7 +475,7 @@ fn split_link(body: &str) -> Result<Link> {
     let (main, query_str) = body.split_once('?').unwrap_or((body, ""));
     let main = main.trim_end_matches('/');
     let (user, hostport) = match main.rsplit_once('@') {
-        Some((u, h)) => (Some(percent_decode(u)), h),
+        Some((u, h)) => (Some(crate::api::uri_decode(u)), h),
         None => (None, main),
     };
     let (host, port) = if let Some(rest) = hostport.strip_prefix('[') {
@@ -553,7 +553,7 @@ fn parse_ss(body: &str) -> Result<(Option<String>, ProxyDef)> {
     // Decode legacy credentials separately: base64 '/' and decoded passwords
     // containing '?' are data, not URI path/query delimiters.
     let (user, authority) = expanded.rsplit_once('@').ok_or_else(|| anyhow!("ss link without credentials"))?;
-    let user = if sip002 { percent_decode(user) } else { user.to_string() };
+    let user = if sip002 { crate::api::uri_decode(user) } else { user.to_string() };
     let l = split_link(authority)?;
     let creds = if user.contains(':') { user } else { b64_str(&user).ok_or_else(|| anyhow!("bad ss credentials"))? };
     let (method, password) = creds.split_once(':').ok_or_else(|| anyhow!("bad ss credentials"))?;
@@ -665,11 +665,8 @@ fn parse_trojan(body: &str) -> Result<(Option<String>, ProxyDef)> {
 }
 
 fn parse_anytls(body: &str) -> Result<(Option<String>, ProxyDef)> {
-    let mut l = split_link(body)?;
-    // URI userinfo uses percent escaping, not form encoding: a literal '+' is a password byte.
-    if let Some((user, _)) = body.split(['?', '#']).next().unwrap_or_default().rsplit_once('@') {
-        l.user = Some(percent_decode(&user.replace('+', "%2B")));
-    }
+    // `split_link` decodes userinfo as a URI component: a literal '+' stays a password byte.
+    let l = split_link(body)?;
     if l.host.is_empty() { bail!("anytls link without host"); }
     let q = &l.query;
     let def = ProxyDef::AnyTls {
@@ -773,12 +770,12 @@ fn parse_standard_proxy(scheme: &str, body: &str) -> Result<(Option<String>, Pro
     let (username, password) = match user {
         Some(value) => {
             let (user, password) = if let Some((user, password)) = value.split_once(':') {
-                (percent_decode(user), percent_decode(password))
+                (crate::api::uri_decode(user), crate::api::uri_decode(password))
             } else if scheme.starts_with("socks") {
                 let decoded = b64_str(value).ok_or_else(|| anyhow!("SOCKS5 credentials need username:password"))?;
                 let (user, password) = decoded.split_once(':').ok_or_else(|| anyhow!("SOCKS5 credentials need username:password"))?;
                 (user.to_string(), password.to_string())
-            } else { (percent_decode(value), String::new()) };
+            } else { (crate::api::uri_decode(value), String::new()) };
             (Some(user), Some(password))
         }
         None => (None, None),
@@ -980,19 +977,25 @@ pub fn parse(text: &str) -> (Vec<(String, ProxyDef)>, Vec<SkippedNode>) {
     (nodes, skipped)
 }
 
+/// A subscription body as text: without a BOM, and base64-decoded when it is not already a
+/// list, YAML, sing-box JSON or a Surge config. Node parsing, providers and `dialer-proxy`
+/// all read this same text, so an encoded full config keeps its chains and providers.
+pub(crate) fn decoded_body(text: &str) -> std::borrow::Cow<'_, str> {
+    let text = text.trim_start_matches('\u{feff}');
+    if text.contains("://") || text.contains(',') || crate::yaml_nodes::looks_like(text) || crate::singbox_nodes::looks_like(text) || text.trim_start().starts_with("#!MANAGED-CONFIG") || text.lines().any(|l| l.trim().eq_ignore_ascii_case("[Proxy]")) {
+        std::borrow::Cow::Borrowed(text)
+    } else {
+        std::borrow::Cow::Owned(b64_str(text).unwrap_or_default())
+    }
+}
+
 pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, ProxyDef)>, Vec<SkippedNode>, Vec<String>) {
     let local_source = match url::Url::parse(source) {
         Ok(url) => url.scheme() == "file" || url.host_str().is_some_and(is_loopback),
         Err(_) => !source.is_empty() && !source.contains("://"),
     };
-    let decoded;
-    let text = text.trim_start_matches('\u{feff}');
-    let text = if text.contains("://") || text.contains(',') || crate::yaml_nodes::looks_like(text) || crate::singbox_nodes::looks_like(text) || text.trim_start().starts_with("#!MANAGED-CONFIG") || text.lines().any(|l| l.trim().eq_ignore_ascii_case("[Proxy]")) {
-        text
-    } else {
-        decoded = b64_str(text).unwrap_or_default();
-        &decoded
-    };
+    let text = decoded_body(text);
+    let text = text.as_ref();
     if crate::yaml_nodes::looks_like(text) {
         return crate::yaml_nodes::parse_with_metadata(text, local_source).unwrap_or_else(|e| (Vec::new(), vec![SkippedNode::new("", "node:invalid".into(), &e)], Vec::new()));
     }
@@ -1255,6 +1258,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
                 (String::new(), Default::default(), Some(error))
             }
         };
+        let text = decoded_body(&text).into_owned();
         let (mut nodes, mut skipped, notices) = parse_with_metadata(&text, &provider.path);
         resolve_source_paths(&mut nodes, &provider.path, base)?;
         let mut nodes = usable_nodes(&provider.name, nodes, &mut skipped);
@@ -1422,6 +1426,9 @@ pub fn manual_nodes(text: &str) -> ManualImport {
     let mut taken = HashSet::new();
     let mut unique = |raw: &str| {
         let base: String = raw.chars().map(|c| if matches!(c, '=' | ',' | '\r' | '\n') { ' ' } else { c }).collect::<String>().trim().to_string();
+        // A line starting with a comment marker would be read as a comment, and a section
+        // heading as a heading: the node would vanish from the library it was added to.
+        let base = base.trim_start_matches(['#', ';', '/', '[']).trim().to_string();
         let base = if base.is_empty() { "节点".to_string() } else { base };
         let mut name = base.clone();
         let mut n = 2;
@@ -1491,7 +1498,7 @@ async fn provider_nodes(cfg: &mut Config, provider: &crate::config::Subscription
         let interval = if def.update_interval_secs == 86400 { provider.update_interval_secs } else { def.update_interval_secs };
         let fetched = fetch_validated(&def.path, base, max_age(interval), def.user_agent.as_deref().or(provider.user_agent.as_deref()), |text| validate_download(text, &def.path)).await;
         let body = match fetched {
-            Ok(result) => result.text,
+            Ok(result) => decoded_body(&result.text).into_owned(),
             Err(e) => {
                 warn!("{}", subscription_failure(&format!("{}/{}", provider.name, spec.clash), &format!("{e:#}")));
                 out.push((spec.clash.clone(), Some(SkippedNode { name: spec.clash.clone(), key: "provider:download".into(), reason: format!("provider {:?} could not be downloaded: {e:#}", spec.clash) })));
@@ -1503,9 +1510,13 @@ async fn provider_nodes(cfg: &mut Config, provider: &crate::config::Subscription
         let nodes = usable_nodes(&provider.name, nodes, &mut skipped);
         let filter = def.filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
         let exclude = def.exclude.as_deref().map(crate::util::NameFilter::new).transpose()?;
+        // The subscription's own filters cover its providers' nodes too.
+        let outer_filter = provider.filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
+        let outer_exclude = provider.exclude.as_deref().map(crate::util::NameFilter::new).transpose()?;
         let mut seen = HashSet::new();
         for (name, node) in nodes {
             if !filter.as_ref().is_none_or(|re| re.is_match(&name)) || exclude.as_ref().is_some_and(|re| re.is_match(&name)) { continue; }
+            if !outer_filter.as_ref().is_none_or(|re| re.is_match(&name)) || outer_exclude.as_ref().is_some_and(|re| re.is_match(&name)) { continue; }
             if !seen.insert(name.clone()) { continue; }
             let id = node_reference(&provider.name, &format!("{}/{name}", spec.clash));
             if cfg.proxies.iter().any(|(n, _)| n == &id) { continue; }
@@ -1514,6 +1525,16 @@ async fn provider_nodes(cfg: &mut Config, provider: &crate::config::Subscription
             out.push((format!("{}/{name}", spec.clash), None));
         }
         out.extend(skipped.into_iter().map(|s| (String::new(), Some(s))));
+        // `dialer-proxy` inside the provider: its nodes keep their chains, as the
+        // subscription's own nodes do.
+        if let Ok(provider_doc) = crate::yaml_nodes::load(&body) {
+            for (name, skip) in apply_dialers_in(cfg, &provider.name, &format!("{}/", spec.clash), &provider_doc)? {
+                if let Some(skip) = skip {
+                    out.retain(|(n, _)| n != &name);
+                    out.push((name, Some(skip)));
+                }
+            }
+        }
     }
     Ok(out)
 }
@@ -1523,34 +1544,59 @@ async fn provider_nodes(cfg: &mut Config, provider: &crate::config::Subscription
 /// stays as a hidden hop. A dialer that is not a node of this source (a policy group of
 /// the source config, which is not imported) or a loop skips the node with the reason.
 fn apply_dialers(cfg: &mut Config, source: &str, doc: &serde_yaml::Value) -> Result<Vec<(String, Option<SkippedNode>)>> {
-    let pairs = crate::yaml_nodes::dialer_chains(doc);
+    apply_dialers_in(cfg, source, "", doc)
+}
+
+/// [`apply_dialers`] for the nodes of one provider of a full config, named `<provider>/<node>`
+/// inside the subscription (`prefix` is `<provider>/`): a dialer is a node of that provider.
+fn apply_dialers_in(cfg: &mut Config, source: &str, prefix: &str, doc: &serde_yaml::Value) -> Result<Vec<(String, Option<SkippedNode>)>> {
+    let pairs: Vec<(String, String)> = crate::yaml_nodes::dialer_chains(doc).into_iter().map(|(n, d)| (format!("{prefix}{n}"), format!("{prefix}{d}"))).collect();
     let mut out = Vec::new();
+    let present = |cfg: &Config, name: &str| { let id = node_reference(source, name); cfg.proxies.iter().any(|(n, _)| n == &id) };
+    // Already chained through a relay group of the same name (hand-written or older
+    // imports): one chain, not two. Kept on purpose.
+    let chained = |cfg: &Config, name: &str| { let id = node_reference(source, name); cfg.groups.iter().any(|g| g.kind == GroupKind::Relay && g.options.get(1) == Some(&id)) };
+    let pairs: Vec<(String, String)> = pairs.into_iter().filter(|(node, _)| present(cfg, node) && !chained(cfg, node)).collect();
     let dialers: HashMap<&str, &str> = pairs.iter().map(|(n, d)| (n.as_str(), d.as_str())).collect();
+    // Judge the whole graph before changing anything, so the result does not depend on the
+    // order of the nodes: a node is skipped when its chain loops, when its dialer is not a node
+    // of this source, or when its dialer is itself skipped.
+    let mut skipped: HashMap<&str, String> = HashMap::new();
     for (node, dialer) in &pairs {
-        let id = node_reference(source, node);
-        if !cfg.proxies.iter().any(|(n, _)| n == &id) { continue; }
-        // Already chained through a relay group of the same name (hand-written or older
-        // imports): one chain, not two. Kept on purpose.
-        if cfg.groups.iter().any(|g| g.kind == GroupKind::Relay && g.options.get(1) == Some(&id)) { continue; }
         let mut hop = dialer.as_str();
-        let mut looped = false;
         for _ in 0..16 {
-            if hop == node { looped = true; break; }
+            if hop == node { skipped.insert(node, format!("dialer-proxy chain of {node:?} loops back to itself")); break; }
             match dialers.get(hop) { Some(next) => hop = next, None => break }
         }
-        let dialer_id = node_reference(source, dialer);
-        let reason = if looped { Some(format!("dialer-proxy chain of {node:?} loops back to itself")) }
-            else if !cfg.proxies.iter().any(|(n, _)| n == &dialer_id) { Some(format!("dialer-proxy {dialer:?} is not a node of this subscription (a policy group of the source config is not imported)")) }
-            else { None };
-        if let Some(reason) = reason {
+        if !skipped.contains_key(node.as_str()) && !present(cfg, dialer) {
+            skipped.insert(node, format!("dialer-proxy {dialer:?} is not a node of this subscription (a policy group of the source config is not imported)"));
+        }
+    }
+    loop {
+        let more: Vec<(&str, String)> = pairs.iter().filter(|(node, dialer)| !skipped.contains_key(node.as_str()) && skipped.contains_key(dialer.as_str()))
+            .map(|(node, dialer)| (node.as_str(), format!("dialer-proxy {dialer:?} cannot be used: {}", skipped[dialer.as_str()]))).collect();
+        if more.is_empty() { break; }
+        skipped.extend(more);
+    }
+    for (node, _) in &pairs {
+        let id = node_reference(source, node);
+        if let Some(reason) = skipped.get(node.as_str()) {
             cfg.proxies.retain(|(n, _)| n != &id);
             cfg.subscription_nodes.retain(|n| n.id != id);
-            out.push((node.clone(), Some(SkippedNode { name: node.clone(), key: "node-option:dialer-proxy".into(), reason })));
-            continue;
+            out.push((node.clone(), Some(SkippedNode { name: node.clone(), key: "node-option:dialer-proxy".into(), reason: reason.clone() })));
         }
-        let direct = format!("{id}#direct");
+    }
+    let mut taken: HashSet<String> = cfg.proxies.iter().map(|(n, _)| n.clone()).chain(cfg.groups.iter().map(|g| g.name.clone())).collect();
+    for (node, dialer) in &pairs {
+        if skipped.contains_key(node.as_str()) { continue; }
+        let id = node_reference(source, node);
+        // The hidden hop's name must not be one a node of the source already has (`A#direct`).
+        let mut direct = format!("{id}#direct");
+        let mut n = 2;
+        while taken.contains(&direct) { direct = format!("{id}#direct{n}"); n += 1; }
+        taken.insert(direct.clone());
         if let Some(entry) = cfg.proxies.iter_mut().find(|(n, _)| n == &id) { entry.0 = direct.clone(); }
-        cfg.groups.push(crate::config::parse_group(&format!("{id} = relay, {dialer_id}, {direct}"))?);
+        cfg.groups.push(crate::config::parse_group(&format!("{id} = relay, {}, {direct}", node_reference(source, dialer)))?);
     }
     Ok(out)
 }
@@ -1795,6 +1841,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn provider_nodes_and_base64_configs_keep_their_dialer_chains() {
+        use base64::Engine;
+        let dir = library_dir("");
+        std::fs::write(dir.join("p.yaml"), "proxies:\n  - {name: Entry, type: trojan, server: e.example, port: 443, password: x}\n  - {name: Exit, type: trojan, server: x.example, port: 443, password: x, dialer-proxy: Entry}\n").unwrap();
+        std::fs::write(dir.join("full.yaml"), "proxy-providers:\n  P: {type: file, path: p.yaml}\nproxy-groups:\n  - {name: G, type: select, use: [P]}\n").unwrap();
+        let cfg = load(&dir, "[Subscription]\nS = policy-path=full.yaml\n[Proxy Group]\nX = select, use=S\n[Rule]\nFINAL,X\n").await.unwrap();
+        let exit = node_reference("S", "P/Exit");
+        let chain = cfg.groups.iter().find(|g| g.name == exit).expect("the provider's Exit goes through its Entry");
+        assert_eq!(chain.options[0], node_reference("S", "P/Entry"));
+        crate::router::Router::new(&cfg).unwrap();
+        let yaml = "proxies:\n  - {name: Entry, type: trojan, server: e.example, port: 443, password: x}\n  - {name: Exit, type: trojan, server: x.example, port: 443, password: x, dialer-proxy: Entry}\n";
+        std::fs::write(dir.join("b64.txt"), base64::engine::general_purpose::STANDARD.encode(yaml)).unwrap();
+        let cfg = load(&dir, "[Subscription]\nB = policy-path=b64.txt\n[Proxy Group]\nX = select, use=B\n[Rule]\nFINAL,X\n").await.unwrap();
+        assert!(cfg.groups.iter().any(|g| g.name == "@B/Exit" && g.kind == GroupKind::Relay), "an encoded config keeps its chain");
+    }
+
+    #[tokio::test]
+    async fn dialer_chains_do_not_depend_on_node_order_and_hidden_hops_get_free_names() {
+        let dir = library_dir("");
+        std::fs::write(dir.join("c.yaml"), concat!(
+            "proxies:\n",
+            "  - {name: E, type: trojan, server: e.example, port: 443, password: x}\n",
+            "  - {name: A, type: trojan, server: a.example, port: 443, password: x, dialer-proxy: E}\n",
+            "  - {name: B, type: trojan, server: b.example, port: 443, password: x, dialer-proxy: A}\n",
+            "  - {name: A#direct, type: trojan, server: d.example, port: 443, password: x}\n",
+            "  - {name: X, type: trojan, server: x.example, port: 443, password: x, dialer-proxy: Y}\n",
+            "  - {name: Y, type: trojan, server: y.example, port: 443, password: x, dialer-proxy: Missing}\n",
+        )).unwrap();
+        let cfg = load(&dir, "[Subscription]\nC = policy-path=c.yaml\n[Proxy Group]\nP = select, use=C\n[Rule]\nFINAL,P\n").await.unwrap();
+        let chain = |name: &str| cfg.groups.iter().find(|g| g.name == name).map(|g| g.options.clone());
+        assert_eq!(chain("@C/A").unwrap()[0], "@C/E");
+        assert_eq!(chain("@C/B").unwrap()[0], "@C/A", "B goes through A's chain even though A was converted first");
+        assert_ne!(chain("@C/A").unwrap()[1], "@C/A#direct", "the hidden hop does not take a real node's name");
+        let skipped: Vec<_> = cfg.subscriptions[0].skipped.iter().map(|n| n.name.as_str()).collect();
+        assert!(skipped.contains(&"X") && skipped.contains(&"Y"), "a node whose dialer is skipped is skipped too: {skipped:?}");
+        crate::router::Router::new(&cfg).unwrap();
+    }
+
+    #[tokio::test]
     async fn a_full_configs_providers_are_nodes_of_that_one_subscription() {
         let dir = library_dir("");
         std::fs::write(dir.join("hk.yaml"), "proxies:\n  - {name: 香港 01, type: trojan, server: h1.example, port: 443, password: x}\n  - {name: 香港 高倍 x3, type: trojan, server: h2.example, port: 443, password: x}\n").unwrap();
@@ -1818,6 +1903,9 @@ mod tests {
         let names: Vec<_> = cfg.subscription_nodes.iter().map(|n| n.name.as_str()).collect();
         assert_eq!(names, ["自有", "香港 01", "香港 01"], "nodes keep their own names for display");
         assert!(cfg.groups.iter().all(|g| !g.name.contains("全部")), "the source's groups and rules are not imported");
+        let filtered = load(&dir, "[Subscription]\n机场 = policy-path=full.yaml, policy-regex-exclude=\"香港\"\n[Proxy Group]\nP = select, use=机场\n[Rule]\nFINAL,P\n").await.unwrap();
+        let names: Vec<_> = filtered.subscription_nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["自有"], "the subscription's own exclude also covers its providers' nodes");
     }
 
     #[test]
@@ -2414,6 +2502,10 @@ mod tests {
         assert!(parse_link("anytls://p@:443").is_err());
         let (_, def) = parse_link("anytls://a+b%2Bc@h:443").unwrap();
         assert!(matches!(def, ProxyDef::AnyTls { password, .. } if password == "a+b+c"));
+        let (_, def) = parse_link("trojan://a+b@proxy.example:443").unwrap();
+        assert!(matches!(def, ProxyDef::Trojan { password, .. } if password == "a+b"), "a literal + in userinfo is a password byte");
+        let out = manual_nodes("proxies:\n  - {name: '#HK', type: trojan, server: h.example, port: 443, password: x}\n");
+        assert!(out.nodes[0].starts_with("HK = "), "{:?}", out.nodes);
     }
 
     #[test]

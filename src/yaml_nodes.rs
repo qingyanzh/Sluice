@@ -196,12 +196,19 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
                 bail!("conflicting WebSocket headers in ws-opts and ws-headers");
             }
             let headers_value = modern_headers.or(legacy_headers);
-            let host = headers_value.and_then(|h| s(h, "Host").or_else(|| s(h, "host")));
+            // Host in any spelling (`HOST` too): `Host` first, then `host`, then any other
+            // spelling; empty values do not count.
+            let mut host: Option<(u8, String)> = None;
             let mut headers = Vec::new();
             if let Some(map) = headers_value {
                 for (key, value) in map.as_mapping().ok_or_else(|| anyhow!("WS headers must be a mapping"))? {
                     let key = key.as_str().ok_or_else(|| anyhow!("WS header name must be text"))?;
-                    if key.eq_ignore_ascii_case("host") { continue; }
+                    if key.eq_ignore_ascii_case("host") {
+                        let value = value.as_str().ok_or_else(|| anyhow!("WS header value must be text"))?;
+                        let rank = match key { "Host" => 0, "host" => 1, _ => 2 };
+                        if !value.is_empty() && host.as_ref().is_none_or(|(r, _)| rank < *r) { host = Some((rank, value.to_string())); }
+                        continue;
+                    }
                     let value = value.as_str().ok_or_else(|| anyhow!("WS header value must be text"))?;
                     http::header::HeaderName::from_bytes(key.as_bytes()).map_err(|_| anyhow!("invalid WS header name"))?;
                     http::header::HeaderValue::from_str(value).map_err(|_| anyhow!("invalid WS header value"))?;
@@ -209,7 +216,7 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
                     headers.push((key.into(), value.into()));
                 }
             }
-            let opts_ws = WsOpts { path, host, headers };
+            let opts_ws = WsOpts { path, host: host.map(|(_, h)| h), headers };
             // YAML profiles mark Xray's httpupgrade as a ws variant.
             if opts.is_some_and(|o| flag(o, "v2ray-http-upgrade")) {
                 return Ok(Some(Layer::HttpUpgrade(opts_ws)));
@@ -927,6 +934,10 @@ mod tests {
             (
                 "network: ws, ws-opts: {path: /socket, headers: {host: cdn.example}}".into(),
                 Some(Layer::Ws(WsOpts { path: "/socket".into(), host: Some("cdn.example".into()), headers: vec![] })),
+            ),
+            (
+                "network: ws, ws-opts: {path: /socket, headers: {HOST: cover.example}}".into(),
+                Some(Layer::Ws(WsOpts { path: "/socket".into(), host: Some("cover.example".into()), headers: vec![] })),
             ),
             ("network: grpc".into(), Some(Layer::Grpc { service: String::new() })),
             ("network: grpc, grpc-opts: {grpc-service-name: tunnel}".into(), Some(Layer::Grpc { service: "tunnel".into() })),
