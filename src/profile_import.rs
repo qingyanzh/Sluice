@@ -246,12 +246,18 @@ pub(crate) fn absolute_reference(source: &str, reference: &str) -> Result<String
 
 fn resource_reference(source: &str, reference: &str, remote: bool) -> Result<String> {
     if reference.starts_with("builtin:") { return Ok(reference.into()); }
-    let remote_source = source.starts_with("https://") || source.starts_with("http://");
-    if remote_source && (std::path::Path::new(reference).is_absolute() || reference.starts_with("~/") || reference.starts_with("file:")) { bail!("remote resource may not reference a local file"); }
-    if reference.starts_with("~/") { return Ok(reference.into()); }
+    // Judged on the parsed, normalized reference: `FILE:///x` is a file URL as much as
+    // `file:///x` is, and the source's scheme is case-insensitive too.
+    let remote_source = url::Url::parse(source).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
+    let local = || anyhow!("remote resource may not reference a local file");
+    if reference.starts_with("~/") { return if remote_source { Err(local()) } else { Ok(reference.into()) }; }
+    if remote_source && std::path::Path::new(reference).is_absolute() { return Err(local()); }
     let reference = absolute_reference(source, reference)?;
     if let Ok(url) = url::Url::parse(&reference) {
-        if url.scheme() == "file" { return Ok(url.to_file_path().map_err(|_| anyhow!("invalid local resource URL"))?.to_string_lossy().into_owned()); }
+        if url.scheme() == "file" {
+            if remote_source { return Err(local()); }
+            return Ok(url.to_file_path().map_err(|_| anyhow!("invalid local resource URL"))?.to_string_lossy().into_owned());
+        }
         if !remote { bail!("a certificate/key resource is remote; import a local profile with its referenced files, or embed the CA as ca-p12"); }
     }
     Ok(reference)
@@ -288,7 +294,9 @@ pub(crate) fn rebase_resources(body: &str, source: &str) -> Result<String> {
                 fields[1] = resource_reference(source, &fields[1], true)?;
                 rewritten = fields.join(",");
             }
-        } else if matches!(current, "[Script]" | "[Proxy]" | "[Subscription]" | "[Proxy Group]") || (current == "[Map Local]" && line.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase().contains("data-type=file")) {
+        } else if current == "[Map Local]" {
+            rewritten = rebase_map_local(line, source)?;
+        } else if matches!(current, "[Script]" | "[Proxy]" | "[Subscription]" | "[Proxy Group]") {
             let ssh = line.split_once('=').is_some_and(|(_, value)| value.split(',').next().is_some_and(|kind| kind.trim().eq_ignore_ascii_case("ssh")));
             let regex = match current {
                 "[Script]" => &script_path,
@@ -309,6 +317,32 @@ pub(crate) fn rebase_resources(body: &str, source: &str) -> Result<String> {
         output.push(rewritten);
     }
     Ok(output.join("\n"))
+}
+
+/// A `[Map Local]` line with its file `data` rebased, read with the grammar of
+/// `MapLocal::parse` (options after the first whitespace, comma separated, quotes keep commas,
+/// keys and values trimmed, quotes around values dropped), so no spelling or order of the
+/// options keeps a file reference from being checked.
+fn rebase_map_local(line: &str, source: &str) -> Result<String> {
+    let Some((pattern, rest)) = line.split_once(char::is_whitespace) else { return Ok(line.into()) };
+    let mut parts = Vec::new();
+    let (mut quoted, mut start) = (false, 0);
+    for (index, c) in rest.char_indices() {
+        if c == '"' { quoted = !quoted; }
+        if c == ',' && !quoted { parts.push(&rest[start..index]); start = index + 1; }
+    }
+    parts.push(&rest[start..]);
+    let option = |part: &str| part.trim().split_once('=').map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string()));
+    let file = parts.iter().filter_map(|p| option(p)).any(|(k, v)| k.eq_ignore_ascii_case("data-type") && v.eq_ignore_ascii_case("file"));
+    if !file { return Ok(line.into()); }
+    let mut out = Vec::new();
+    for part in parts {
+        match option(part) {
+            Some((key, value)) if key == "data" => out.push(format!("data=\"{}\"", resource_reference(source, &value, true)?)),
+            _ => out.push(part.trim().to_string()),
+        }
+    }
+    Ok(format!("{pattern} {}", out.join(",")))
 }
 
 pub(crate) fn local_general(local: &str) -> Vec<String> {
@@ -626,7 +660,8 @@ pub(crate) fn convert_rules_with_ids(body: &str, yaml: Option<&serde_yaml::Value
         let is_final = fields[0].eq_ignore_ascii_case("FINAL");
         let index = if is_final { 1 } else { 2 };
         if let Some(policy) = fields.get_mut(index) { *policy = rule_policy(policy).to_string(); }
-        let provider = (fields[0] == "RULE-SET").then(|| yaml.and_then(|v| v.get("rule-providers")).and_then(|v| v.get(&fields[1]))).flatten();
+        // A truncated `RULE-SET` (no name or no policy) is left to `Rule::parse`, which reports it.
+        let provider = (fields[0] == "RULE-SET" && fields.len() > 2).then(|| yaml.and_then(|v| v.get("rule-providers")).and_then(|v| v.get(&fields[1]))).flatten();
         // Provider names are not rule values; check the policy and options alone.
         let probe = if provider.is_some() { format!("DOMAIN,provider.invalid,{}", fields[2..].join(",")) } else { fields.join(",") };
         let parsed = match Rule::parse(&probe) {
@@ -1002,6 +1037,24 @@ pub struct Detached {
 }
 
 /// Replaces `from` with `to` where it stands as a whole policy reference.
+/// [`replace_reference`] applied only to the lines of the named sections.
+fn replace_in_sections(text: &str, sections: &[&str], from: &str, to: &str) -> String {
+    let mut current = String::new();
+    let mut out = Vec::new();
+    for line in text.split('\n') {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            current = trimmed[1..trimmed.len() - 1].trim().to_string();
+            out.push(line.to_string());
+        } else if sections.contains(&current.as_str()) {
+            out.push(replace_reference(line, from, to));
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    out.join("\n")
+}
+
 fn replace_reference(text: &str, from: &str, to: &str) -> String {
     let boundary = |c: Option<char>| c.is_none_or(|c| c.is_whitespace() || matches!(c, ',' | '=' | '"' | '|' | '(' | ')' | ':'));
     let mut out = String::with_capacity(text.len());
@@ -1022,10 +1075,20 @@ fn replace_reference(text: &str, from: &str, to: &str) -> String {
 /// and every reference moves to the local names. `sources` holds each managed
 /// subscription's text, as last downloaded.
 pub fn detach(local: &str, sources: &std::collections::HashMap<String, String>) -> Result<Detached> {
+    detach_reserving(local, sources, &HashSet::new())
+}
+
+/// [`detach`], where `reserved` are names the detached groups must not take: the shared node
+/// library's subscriptions, nodes and chains, which this profile's text does not list.
+pub fn detach_reserving(local: &str, sources: &std::collections::HashMap<String, String>, reserved: &HashSet<String>) -> Result<Detached> {
     let config = Config::parse(local)?;
     let mut text = local.to_string();
     let mut renames = std::collections::BTreeMap::new();
-    let mut taken: HashSet<String> = config.groups.iter().map(|g| g.name.clone()).filter(|n| !n.starts_with('@')).collect();
+    // A detached group takes a name no group, node or subscription has, here or in the library.
+    let mut taken: HashSet<String> = config.groups.iter().map(|g| g.name.clone()).filter(|n| !n.starts_with('@'))
+        .chain(config.proxies.iter().map(|(n, _)| n.clone()))
+        .chain(config.providers.iter().map(|p| p.name.clone()))
+        .chain(reserved.iter().cloned()).collect();
     for provider in config.providers.iter().filter(|p| p.import_groups || p.import_rules) {
         let body = decoded(sources.get(&provider.name).ok_or_else(|| anyhow!("subscription {:?} has not been downloaded yet", provider.name))?);
         ensure!(!crate::singbox_nodes::looks_like(&body), "subscription {:?} is a sing-box profile, which is not managed", provider.name);
@@ -1061,7 +1124,9 @@ pub fn detach(local: &str, sources: &std::collections::HashMap<String, String>) 
         text = detach_text(&text, &provider.name, provider.template, &group_lines, &rules, final_rule)?;
         renames.extend(copied.owned);
     }
-    for (from, to) in &renames { text = replace_reference(&text, from, to); }
+    // Only where policies are named: a password or a response body that happens to read
+    // `@S/group/Main` is data and stays as written.
+    for (from, to) in &renames { text = replace_in_sections(&text, &["Proxy Group", "Rule", "Egress Guard", "DNS Rule", "Node Scope", "General"], from, to); }
     Config::parse(&text)?;
     Ok(Detached { text, renames })
 }
@@ -1147,8 +1212,10 @@ pub(crate) fn unescape(value: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
+        // Hex digits from the bytes themselves: slicing the string could cut a character.
+        let hex = |b: u8| (b as char).to_digit(16);
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(b) = u8::from_str_radix(&value[i + 1..i + 3], 16) { out.push(b); i += 3; continue; }
+            if let (Some(high), Some(low)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) { out.push((high * 16 + low) as u8); i += 3; continue; }
         }
         out.push(bytes[i]);
         i += 1;
@@ -1235,6 +1302,16 @@ mod tests {
             assert!(!line.contains(profiles.to_str().unwrap()), "{line}");
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn malformed_rules_and_escapes_are_reported_not_panicked_on() {
+        assert_eq!(unescape("%中"), "%中");
+        assert_eq!(unescape("a%2Fb%"), "a/b%");
+        let yaml: serde_yaml::Value = serde_yaml::from_str("rule-providers: {}\nrules: [\"RULE-SET\", \"RULE-SET,x\", \"MATCH,DIRECT\"]\n").unwrap();
+        let mut issues = Vec::new();
+        let rules = convert_rules("", Some(&yaml), "https://example.org/c.yaml", &|p| Some(p.to_string()), &mut issues).unwrap();
+        assert_eq!(rules, ["FINAL,DIRECT"], "issues: {issues:?}");
     }
 
     #[test]
@@ -1552,6 +1629,21 @@ rule-providers:
             let (a, b) = (route(&before, host).await, route(&after, host).await);
             assert_eq!(a, b, "{host}");
         }
+    }
+
+    #[test]
+    fn detaching_leaves_data_alone_and_does_not_take_a_node_name() {
+        // A password that reads like a group reference, and a manual node named like a group.
+        let with_data = "[Proxy]\nG2 = trojan, n.example, 443, password=\"@Fixture/group/G1\"\n";
+        let local = convert_profile(MIHOMO, "https://example.org/config.yaml", BASE, "Fixture", true).unwrap()
+            .replacen("[Proxy Group]", &format!("{with_data}[Proxy Group]"), 1);
+        let sources = std::collections::HashMap::from([("Fixture".to_string(), MIHOMO.to_string())]);
+        let detached = detach(&local, &sources).unwrap();
+        assert!(detached.text.contains("password=\"@Fixture/group/G1\""), "credentials are not rewritten: {}", detached.text);
+        assert_ne!(detached.renames.get("@Fixture/group/G2").map(String::as_str), Some("G2"), "G2 is a node's name");
+        let reserved = HashSet::from(["G1".to_string()]);
+        let detached = detach_reserving(&local, &sources, &reserved).unwrap();
+        assert_ne!(detached.renames.get("@Fixture/group/G1").map(String::as_str), Some("G1"), "G1 is a library name");
     }
 
     async fn smart(dir: &std::path::Path, variant: &str, subscriptions: &[(&str, &[&str])]) -> (Config, crate::router::Router) {

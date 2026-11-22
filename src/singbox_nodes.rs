@@ -35,6 +35,20 @@ fn inactive_dial_option(key: &str, value: &Value) -> bool {
     }
 }
 
+/// A Go-style duration of whole seconds or more ("15s", "2m", "1h30m"), or bare seconds.
+fn duration_seconds(text: &str) -> Option<u64> {
+    let text = text.trim();
+    if let Ok(seconds) = text.parse::<u64>() { return Some(seconds); }
+    let (mut total, mut number) = (0u64, String::new());
+    for c in text.chars() {
+        if c.is_ascii_digit() { number.push(c); continue; }
+        let value: u64 = number.parse().ok()?;
+        number.clear();
+        total = total.checked_add(value.checked_mul(match c { 's' => 1, 'm' => 60, 'h' => 3600, _ => return None })?)?;
+    }
+    number.is_empty().then_some(total)
+}
+
 fn copy(from: &Map<String, Value>, to: &mut Map<String, Value>, names: &[(&str, &str)]) {
     for (source, target) in names {
         if let Some(value) = from.get(*source) {
@@ -247,13 +261,10 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
             ("protocol", "protocol"),
             ("protocol_param", "protocol-param"),
             ("obfs_param", "obfs-param"),
-            ("server_ports", "ports"),
-            ("hop_interval", "hop-interval"),
             ("congestion_control", "congestion-controller"),
             ("udp_relay_mode", "udp-relay-mode"),
             ("user", "username"),
             ("private_key_path", "private-key"),
-            ("host_key", "host-key"),
             ("auth_str", "auth-str"),
             ("auth", "auth"),
             ("up_mbps", "up"),
@@ -262,6 +273,38 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
             ("down", "down"),
         ],
     );
+    // `server_ports`: a list of ports and `start:end` ranges, as Sluice's `ports` text.
+    if let Some(ports) = map.get("server_ports") {
+        let list: Vec<&str> = match ports {
+            Value::String(text) => vec![text.as_str()],
+            Value::Array(items) => items.iter().map(|v| v.as_str().ok_or_else(|| anyhow!("server_ports entries must be text"))).collect::<Result<_>>()?,
+            _ => bail!("server_ports must be a list of ports or ranges"),
+        };
+        let spec = list.iter().map(|p| p.trim().replace(':', "-")).collect::<Vec<_>>().join(",");
+        crate::udphop::parse_ports(&spec)?;
+        out.insert("ports".into(), Value::from(spec));
+    }
+    // `hop_interval`: a duration ("15s", "1m", or seconds), as whole seconds.
+    if let Some(interval) = map.get("hop_interval") {
+        let seconds = match interval {
+            Value::Number(n) => n.as_u64().ok_or_else(|| anyhow!("bad hop_interval {n}"))?,
+            Value::String(text) => duration_seconds(text).ok_or_else(|| anyhow!("bad hop_interval {text:?}"))?,
+            _ => bail!("hop_interval must be a duration"),
+        };
+        out.insert("hop-interval".into(), Value::from(seconds));
+    }
+    // `host_key`: OpenSSH public keys; Sluice pins one, by its SHA-256 fingerprint. A list
+    // it cannot pin is refused rather than silently falling back to known_hosts.
+    if let Some(keys) = map.get("host_key") {
+        let keys: Vec<&str> = match keys {
+            Value::String(key) => vec![key.as_str()],
+            Value::Array(items) => items.iter().map(|v| v.as_str().ok_or_else(|| anyhow!("host_key entries must be text"))).collect::<Result<_>>()?,
+            _ => bail!("host_key must be a list of OpenSSH public keys"),
+        };
+        let [key] = keys.as_slice() else { bail!("only one SSH host key can be pinned (got {})", keys.len()) };
+        let key = russh::keys::ssh_key::PublicKey::from_openssh(key.trim()).map_err(|e| anyhow!("host_key is not an OpenSSH public key: {e}"))?;
+        out.insert("host-key".into(), Value::from(key.fingerprint(russh::keys::ssh_key::HashAlg::Sha256).to_string()));
+    }
     if kind == "socks" && map.get("version").is_some_and(|v| v != "5") {
         bail!("only sing-box SOCKS version 5 is supported");
     }
@@ -535,6 +578,24 @@ mod tests {
         let (name, proxy) = &nodes[0];
         let (_, roundtrip) = crate::config::parse_proxy(&proxy.to_line(name)).unwrap();
         assert_eq!(format!("{proxy:?}"), format!("{roundtrip:?}"));
+    }
+
+    #[test]
+    fn hysteria_port_hopping_and_ssh_host_keys_are_translated() {
+        use russh::keys::ssh_key::{public::{Ed25519PublicKey, KeyData}, HashAlg, PublicKey};
+        let key = PublicKey::new(KeyData::Ed25519(Ed25519PublicKey([7; 32])), "");
+        let doc = serde_json::json!({"outbounds": [
+            {"type":"hysteria2","tag":"Hop","server":"h.example","server_port":443,"password":"p",
+             "server_ports":["20000:20002","30000"],"hop_interval":"1m15s","tls":{"enabled":true}},
+            {"type":"ssh","tag":"Pinned","server":"s.example","server_port":22,"user":"u","password":"p","host_key":[key.to_openssh().unwrap()]},
+            {"type":"ssh","tag":"Two","server":"s.example","server_port":22,"user":"u","password":"p","host_key":[key.to_openssh().unwrap(), key.to_openssh().unwrap()]}
+        ]});
+        let (nodes, skipped, _) = parse_with_metadata(&doc.to_string(), false).unwrap();
+        let line = |name: &str| nodes.iter().find(|(n, _)| n == name).map(|(n, p)| p.to_line(n)).unwrap();
+        assert!(line("Hop").contains("20000-20002") && line("Hop").contains("30000"), "{}", line("Hop"));
+        assert!(matches!(&nodes.iter().find(|(n, _)| n == "Hop").unwrap().1, crate::config::ProxyDef::Hysteria2 { hop_interval: Some(75), .. }));
+        assert!(line("Pinned").contains(&key.fingerprint(HashAlg::Sha256).to_string()), "the pin survives: {}", line("Pinned"));
+        assert!(skipped.iter().any(|s| s.name == "Two"), "a key list that cannot be pinned is refused: {skipped:?}");
     }
 
     #[test]
