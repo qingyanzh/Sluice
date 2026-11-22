@@ -505,17 +505,57 @@ async fn exchange(query: &[u8], upstream: &[SocketAddr]) -> Result<Vec<u8>> {
 }
 
 async fn udp_exchange(query: &[u8], server: &SocketAddr) -> std::io::Result<Vec<u8>> {
+    // Upstream queries carry ID zero (cache keys, DoH). Over plain UDP an unpredictable ID
+    // and the question are what keep a spoofed answer from the server's address out.
+    let mut wire = query.to_vec();
+    let id: [u8; 2] = rand::random();
+    if wire.len() >= 2 { wire[..2].copy_from_slice(&id); }
     let sock = udp_socket(server)?;
-    sock.send_to(query, server).await?;
+    sock.send_to(&wire, server).await?;
     let mut buf = vec![0u8; 4096];
     loop {
         let (n, from) = sock.recv_from(&mut buf).await?;
         // Shorter than a DNS header is noise (and would compare stale buffer bytes as the ID).
-        if n >= 12 && from == *server && buf.get(..2) == query.get(..2) {
+        if n >= 12 && from == *server && buf[..2] == id && same_question(&wire, &buf[..n]) {
             buf.truncate(n);
+            buf[..2].copy_from_slice(&query[..2]);
             return Ok(buf);
         }
     }
+}
+
+/// Whether `response` answers the question of `query`: one question, the same name
+/// (ignoring ASCII case), type and class.
+fn same_question(query: &[u8], response: &[u8]) -> bool {
+    let Some(end) = question_end(query) else { return false };
+    response.len() >= end && query.get(4..6) == response.get(4..6)
+        && query[12..end].eq_ignore_ascii_case(&response[12..end])
+}
+
+/// `response` cut to its header and question with TC set (RFC 1035 4.2.1): what to send
+/// when the full answer does not fit in one UDP datagram, so the client retries over TCP.
+pub fn truncated(response: &[u8]) -> Vec<u8> {
+    let end = question_end(response).unwrap_or(response.len().min(12));
+    let mut out = response[..end].to_vec();
+    if out.len() >= 12 {
+        out[2] |= 0x02;
+        out[6..12].fill(0);
+    }
+    out
+}
+
+/// End offset of the single question that follows the header.
+fn question_end(message: &[u8]) -> Option<usize> {
+    if message.len() < 12 || message[4..6] != [0, 1] { return None; }
+    let mut at = 12;
+    loop {
+        let len = *message.get(at)? as usize;
+        if len == 0 { at += 1; break; }
+        if len & 0xc0 != 0 { return None; }
+        at += 1 + len;
+    }
+    let end = at + 4;
+    (end <= message.len()).then_some(end)
 }
 
 /// Answers an A query from the system resolver (for `system` when nothing else is known).
@@ -620,11 +660,18 @@ async fn doh_exchange(up: &Upstream, host: &str, port: u16, path: &str, msg: &[u
     if resp.status() != http::StatusCode::OK {
         bail!("DoH {host}: HTTP {}", resp.status());
     }
+    // A DNS message is at most 65535 bytes; a server streaming more is refused before it
+    // can grow this buffer (and the cache) without bound.
+    const MAX_MESSAGE: usize = 65535;
+    if resp.headers().get(http::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok()).is_some_and(|n| n > MAX_MESSAGE as u64) {
+        bail!("DoH {host}: answer larger than a DNS message");
+    }
     let mut stream = resp.into_body();
     let mut out = Vec::new();
     while let Some(chunk) = stream.data().await {
         let chunk = chunk?;
         stream.flow_control().release_capacity(chunk.len())?;
+        if out.len() + chunk.len() > MAX_MESSAGE { bail!("DoH {host}: answer larger than a DNS message"); }
         out.extend_from_slice(&chunk);
     }
     Ok(out)
@@ -670,6 +717,23 @@ async fn framed_exchange(s: &mut BoxStream, msg: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// RFC 9250: one bidirectional stream per query, length-prefixed, id 0.
+/// `encrypted-dns-follow-outbound-mode` for DoQ. Its QUIC connection is made from this Mac,
+/// so it may only go where the rules send the server DIRECT; a server the rules reject or send
+/// through a proxy is refused rather than silently reached directly.
+async fn doq_route_allows(host: &str, port: u16) -> Result<()> {
+    let Some(handle) = ROUTER.read().unwrap().as_ref().and_then(std::sync::Weak::upgrade) else { return Ok(()) };
+    let server = format!("{host}:{port}");
+    let now = std::time::Instant::now();
+    if refused_recently(&server, now) { bail!("encrypted DNS {server} is rejected by the rules"); }
+    let router = handle.current();
+    let decision = BOOTSTRAP.scope((), router.decide(&Target::new(host, port))).await?;
+    match decision.outbound.as_str() {
+        "DIRECT" => Ok(()),
+        "REJECT" => { note_refused(&server, now); bail!("encrypted DNS {server} is rejected by the rules") }
+        other => bail!("DoQ server {server} is routed to {other:?}; DoQ cannot go through a proxy, use DoH or DoT"),
+    }
+}
+
 async fn doq_exchange(host: &str, port: u16, msg: &[u8]) -> Result<Vec<u8>> {
     let addr = BOOTSTRAP
         .scope((), crate::util::resolve(host, port))
@@ -791,6 +855,10 @@ struct CacheEntry {
 #[derive(Default)]
 pub struct Cache {
     map: HashMap<(String, u16), CacheEntry>,
+    /// Advanced by every flush. A query records it before asking upstream and stores its
+    /// answer only if it is unchanged, so a request made for the previous profile or network
+    /// cannot put an old answer back after the flush.
+    generation: u64,
 }
 
 /// One cached answer, as listed by the API.
@@ -831,6 +899,7 @@ impl Cache {
     pub fn flush(&mut self) -> usize {
         let n = self.map.len();
         self.map.clear();
+        self.generation = self.generation.wrapping_add(1);
         n
     }
 
@@ -1258,6 +1327,8 @@ impl Resolver {
             return Ok(build_response(query, &q, ips, STATIC_TTL));
         }
         let proxy_endpoint = PROXY_ENDPOINT.try_with(|_| ()).is_ok();
+        let generation = with_cache(|c| c.generation);
+        let store = |response: &[u8]| with_cache(|cache| if cache.generation == generation { cache.put(&q.name, q.qtype, response, Instant::now()); });
         let cached = if proxy_endpoint {
             self.proxy_endpoint_cache.lock().unwrap().get(&q.name, q.qtype, q.id, Instant::now())
         } else if !bootstrapping() {
@@ -1275,7 +1346,7 @@ impl Resolver {
                     match crate::script::dns::answer(&output.value) {
                         Ok(crate::script::dns::Answer::Addresses(ips,ttl)) => {
                             let response = build_response(query,&q,&ips,ttl.unwrap_or(0));
-                            if ttl.is_some_and(|ttl| ttl>0) { with_cache(|cache| cache.put(&q.name,q.qtype,&response,Instant::now())); }
+                            if ttl.is_some_and(|ttl| ttl>0) { store(&response); }
                             return Ok(response);
                         }
                         Ok(crate::script::dns::Answer::Servers(servers)) => script_servers=Some(servers.into_iter().map(Upstream::new).collect()),
@@ -1289,7 +1360,7 @@ impl Resolver {
             let mut wire=query.to_vec();wire[..2].copy_from_slice(&[0,0]);
             let mut response=crate::script::INTERNAL.scope((),self.query_upstreams(&q,ups,wire.into(),None,false)).await?;
             response[..2].copy_from_slice(&q.id.to_be_bytes());
-            with_cache(|cache|cache.put(&q.name,q.qtype,&response,Instant::now()));
+            store(&response);
             return Ok(response);
         }
         let selected = (!bootstrapping() && !matches!(self.hosts.lookup(&q.name), Some(HostValue::Server(_))))
@@ -1311,7 +1382,7 @@ impl Resolver {
                 self.proxy_endpoint_cache.lock().unwrap().put(&q.name, q.qtype, &response, Instant::now());
             }
         } else if !bootstrapping() {
-            with_cache(|cache| cache.put(&q.name, q.qtype, &response, Instant::now()));
+            store(&response);
         }
         Ok(response)
     }
@@ -1342,10 +1413,18 @@ impl Resolver {
             });
         }
         let mut last = anyhow!("no DNS server configured");
+        // SERVFAIL or REFUSED from a fast server must not cancel one that is about to answer;
+        // it is returned only when no server gives a real answer.
+        let mut failure: Option<Vec<u8>> = None;
         while let Some(joined) = set.join_next().await {
             let Ok((server, took, res)) = joined else { continue };
             match res {
-                Ok(resp) if resp.len() >= 12 && resp[2] & 0x80 != 0 => {
+                Ok(resp) if resp.len() >= 12 && resp[2] & 0x80 != 0 && same_question(&wire, &resp) => {
+                    if matches!(resp[3] & 0x0f, 2 | 5) {
+                        debug!("DNS {} {} via {server}: rcode {}", q.name, type_name(q.qtype), resp[3] & 0x0f);
+                        failure.get_or_insert(resp);
+                        continue;
+                    }
                     debug!("DNS {} {} answered by {server} in {}ms", q.name, type_name(q.qtype), took.as_millis());
                     set.abort_all();
                     return Ok(resp);
@@ -1357,7 +1436,7 @@ impl Resolver {
                 }
             }
         }
-        Err(last)
+        failure.ok_or(last)
     }
 
     pub fn ipv6_enabled(&self) -> bool { self.ipv6 }
@@ -1414,7 +1493,10 @@ async fn ask(up: Arc<Upstream>, wire: Arc<[u8]>, follow: bool) -> Result<Vec<u8>
             },
             Server::Https { host, port, path } => doh_exchange(&up, host, *port, path, &wire, follow).await,
             Server::Tls { host, port } => dot_exchange(&up, host, *port, &wire, follow).await,
-            Server::Quic { host, port } => doq_exchange(host, *port, &wire).await,
+            Server::Quic { host, port } => {
+                if follow { doq_route_allows(host, *port).await?; }
+                doq_exchange(host, *port, &wire).await
+            }
         }
     };
     // Encrypted servers may need a TLS handshake (and a proxy) first: give them longer.
@@ -1691,6 +1773,16 @@ mod tests {
         assert_eq!(h.lookup("lan"), None);
         assert_eq!(h.lookup("example.org"), None);
         assert!(Hosts::parse(&[("a.com".into(), "b.com".into())]).is_err());
+        let mut big = build_response(&query("big.example", TYPE_A), &parse_question(&query("big.example", TYPE_A)).unwrap(), &["192.0.2.1".parse().unwrap()], 60);
+        big.extend(std::iter::repeat_n(0, 2000));
+        let mut cache = Cache::default();
+        let before = cache.generation;
+        cache.flush();
+        assert_ne!(cache.generation, before, "a flush starts a new generation that older queries cannot write into");
+        let cut = truncated(&big);
+        assert_eq!(cut[2] & 0x02, 0x02, "TC set");
+        assert_eq!(&cut[6..12], &[0; 6], "no records");
+        assert_eq!(question_end(&cut), Some(cut.len()), "header and question only");
         let first = Hosts::parse(&[("Dup.Example.".into(), "192.0.2.1".into()), ("dup.example".into(), "192.0.2.2".into())]).unwrap();
         assert!(matches!(first.lookup("dup.example"), Some(HostValue::Static(ips)) if ips == &["192.0.2.1".parse::<IpAddr>().unwrap()]), "the first definition wins");
     }
