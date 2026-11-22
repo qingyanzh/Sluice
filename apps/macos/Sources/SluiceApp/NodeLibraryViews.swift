@@ -145,7 +145,12 @@ struct NodeScopeSheet: View {
                         enabled: !busy && core.canChangeProfile && (everything || !subscriptions.isEmpty || !picked.isEmpty), cancel: { dismiss() }) {
                 busy = true
                 Task {
-                    let scope = everything ? nil : NodeScope.from(subscriptions: subscriptions, picked: picked, catalog: core.catalogNodes)
+                    // "手动添加" and "链路" are groupings of this list, not subscriptions: a whole one
+                    // ticked means each of its nodes, saved by name.
+                    let synthetic = Dictionary(catalog.groups.filter { $0.type != L("订阅") }.map { ($0.name, $0.nodes) }, uniquingKeysWith: { a, _ in a })
+                    let wholeSubscriptions = subscriptions.filter { synthetic[$0] == nil }
+                    let expanded = picked.union(subscriptions.flatMap { synthetic[$0] ?? [] })
+                    let scope = everything ? nil : NodeScope.from(subscriptions: wholeSubscriptions, picked: expanded, catalog: core.catalogNodes)
                     error = await core.setNodeScope(scope, profile: profile)
                     busy = false
                     if error == nil { dismiss() }

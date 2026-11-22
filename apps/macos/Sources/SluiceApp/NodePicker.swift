@@ -153,6 +153,8 @@ struct ExitFinder: View {
     /// What is being measured and what came back. A reference the measuring task writes to,
     /// so its answers land even when SwiftUI rebuilds this popover while it waits.
     @StateObject private var run = ExitMeasurement()
+    /// The running detection, cancelled when the window closes so queued nodes stop.
+    @State private var measuring: Task<Void, Never>?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -166,7 +168,7 @@ struct ExitFinder: View {
         }
         .frame(width: 520, height: run.phase == .choosing ? 580 : resultHeight)
         .background(DS.sheet).sharpScrollEdges()
-        .onDisappear { selection.cancelLookup() }
+        .onDisappear { selection.cancelLookup(); measuring?.cancel(); measuring = nil }
     }
 
     private var resultHeight: CGFloat {
@@ -223,7 +225,7 @@ struct ExitFinder: View {
                 Text(selection.selected.isEmpty ? L("未选择节点") : L("已选 \(selection.selected.count) 个节点")).font(DS.caption).foregroundStyle(DS.ink3)
                 Spacer()
                 Button("取消") { done([]) }.glassButton().keyboardShortcut(.cancelAction)
-                Button(selection.selected.isEmpty ? L("检测") : L("检测 \(selection.selected.count) 个节点")) { Task { await measure() } }
+                Button(selection.selected.isEmpty ? L("检测") : L("检测 \(selection.selected.count) 个节点")) { measuring?.cancel(); measuring = Task { await measure() } }
                     .glassButton(prominent: true).keyboardShortcut(.defaultAction)
                     .disabled(selection.selected.isEmpty || core.state != .running)
                     .appHelp(core.state == .running ? "" : L("Sluice 运行时可用"))
@@ -417,7 +419,7 @@ final class ExitMeasurement: ObservableObject {
         var queue = nodes[...]
         await withTaskGroup(of: (String, NodeExit?, String?).self) { group in
             func next() {
-                guard let node = queue.popFirst() else { return }
+                guard !Task.isCancelled, let node = queue.popFirst() else { return }
                 group.addTask { await Self.exits(of: node, api: api, guardName: guardName) }
             }
             for _ in 0..<4 { next() }

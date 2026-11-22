@@ -246,7 +246,11 @@ enum NodeLibraryMigration {
                 let ownNodes = ConfigText.lines(of: "Proxy", in: profile.text).compactMap { line in lineName(line).flatMap { nodeName[$0 + "\u{0}" + lineValue(line)] } }
                 let everything = Set(used) == allSubscriptions && Set(ownNodes) == Set(NodeLibrary.contents(of: library).nodes.map(\.name))
                     && movedChains.count == NodeLibrary.contents(of: library).chains.count
-                if !everything && !(used.isEmpty && ownNodes.isEmpty) {
+                // A filtered subscription is resolved into single nodes later (step 5), which needs
+                // an explicit scope: with one, the other subscriptions it used must be listed too,
+                // or the scope would end up holding only the filtered nodes.
+                let filtered = result.scopeRequests.contains { $0.profile == profile.name }
+                if (!everything || filtered) && !(used.isEmpty && ownNodes.isEmpty) {
                     let scope = NodeScope(subscriptions: Array(Set(used)).sorted().filter { name in !result.scopeRequests.contains { $0.profile == profile.name && $0.subscription == name } },
                                           nodes: ownNodes + movedChains)
                     text = NodeScope.write(scope, in: text)
