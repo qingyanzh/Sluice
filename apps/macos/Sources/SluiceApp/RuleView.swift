@@ -305,12 +305,17 @@ struct RuleView: View {
         }
         offline = false
         testing = true
+        // Bound to the profile and core it was asked of: an answer arriving after a switch
+        // is the old profile's routing, not this one's.
+        let path = core.configPath, generation = core.controlGeneration
         Task {
             defer { testing = false }
             do {
                 let answer = try await core.route(submitted)
+                guard core.acceptsControlReply(path: path, generation: generation) else { return }
                 if target.trimmingCharacters(in: .whitespacesAndNewlines) == submitted { result = answer; error = nil }
             } catch {
+                guard core.acceptsControlReply(path: path, generation: generation) else { return }
                 if target.trimmingCharacters(in: .whitespacesAndNewlines) == submitted { result = nil; self.error = "规则测试失败\n\(error.localizedDescription)" }
             }
         }
