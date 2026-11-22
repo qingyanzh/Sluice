@@ -21,11 +21,22 @@ def query(name, qtype, edns=False):
     return qid, q
 
 
+def recv_exact(sock, n):
+    """Reads exactly n bytes: a reply may arrive in several reads."""
+    out = b""
+    while len(out) < n:
+        chunk = sock.recv(n - len(out))
+        if not chunk:
+            raise ConnectionError(f"SOCKS server closed after {len(out)} of {n} bytes")
+        out += chunk
+    return out
+
+
 ctl = socket.create_connection(("127.0.0.1", proxy_port), timeout=5)
 ctl.sendall(b"\x05\x01\x00")
-assert ctl.recv(2) == b"\x05\x00"
+assert recv_exact(ctl, 2) == b"\x05\x00"
 ctl.sendall(b"\x05\x03\x00\x01\x00\x00\x00\x00\x00\x00")
-rep = ctl.recv(10)
+rep = recv_exact(ctl, 10)
 assert rep[1] == 0, f"associate failed: {rep!r}"
 relay = (socket.inet_ntoa(rep[4:8]), struct.unpack(">H", rep[8:10])[0])
 

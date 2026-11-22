@@ -30,6 +30,14 @@ cleanup() {
         done
         sudo pkill -KILL -x sluice 2>/dev/null || true
     fi
+    # Put back the CA this machine had before the MITM case (or remove the test's own).
+    if [ -n "${ca_backup:-}" ]; then
+        ca_home="$HOME/Library/Application Support/Sluice"
+        for f in ca.crt ca.key; do
+            if [ -f "$ca_backup/$f" ]; then cp -p "$ca_backup/$f" "$ca_home/$f"; else rm -f "$ca_home/$f"; fi
+        done
+        rm -rf "$ca_backup"
+    fi
     exec 1>&3 2>&1
     cat "$out"
     rm -rf "${work:-}" 2>/dev/null || true
@@ -146,8 +154,11 @@ ss_pid=0
 
 # HTTPS decryption on TUN flows: curl (no proxy settings) trusts only Sluice's CA.
 echo "=================== mitm"
-./target/release/sluice mitm gen-ca --force > /dev/null
 cadir="$HOME/Library/Application Support/Sluice"
+# gen-ca --force replaces the user's CA: keep a copy for cleanup to restore.
+ca_backup=$(mktemp -d)
+for f in ca.crt ca.key; do [ -f "$cadir/$f" ] && cp -p "$cadir/$f" "$ca_backup/$f"; done
+./target/release/sluice mitm gen-ca --force > /dev/null
 cat > "$work/tun-mitm.conf" <<CONF
 [General]
 loglevel = debug

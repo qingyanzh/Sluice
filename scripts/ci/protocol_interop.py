@@ -1464,7 +1464,15 @@ class Suite:
 
         thread = threading.Thread(target=echo, daemon=True)
         thread.start()
-        control, relay = socks_connect(self.socks_port, ("0.0.0.0", 0), command=3)
+        try:
+            control, relay = socks_connect(self.socks_port, ("0.0.0.0", 0), command=3)
+        except BaseException:
+            # A node that refuses UDP ASSOCIATE must not leave the echo thread and its socket
+            # running through the rest of the suite.
+            stop.set()
+            thread.join(timeout=2)
+            origin.close()
+            raise
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(5)
         destination = self.current_node.get("udp_origin") or (

@@ -178,7 +178,12 @@ def compare_file(path, work, args):
     home = folder / "home"
     home.mkdir(exist_ok=True)
     nodes, chains, skipped = sluice_nodes(args.sluice, path)
-    items = next((entries(lines) for key, lines in blocks(text) if key == "proxies"), [])
+    proxies_block = next((lines for key, lines in blocks(text) if key == "proxies"), [])
+    items = entries(proxies_block) if proxies_block else []
+    # A flow-style list (`proxies: [{...}, ...]`) is not split by `entries`: refuse it rather
+    # than compare zero entries and report no difference.
+    if not items and any("[" in line.split("#", 1)[0] for line in proxies_block[:2]):
+        raise ValueError("flow-style proxies list: the comparison reads block-style lists only")
     prefix = anchors(text)
     accepted, rejected = [], {}
 
@@ -259,6 +264,11 @@ def against(report, baseline):
             new[name] = sorted(now - was)
         if was - now:
             fixed[name] = sorted(was - now)
+    # A file the baseline knows but this run lacks (its download failed) must not drop out of
+    # the comparison unnoticed.
+    for name in known:
+        if name not in report:
+            new[name] = ["not in this run (download or read failed)"]
     return new, fixed, missing
 
 

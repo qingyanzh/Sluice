@@ -175,7 +175,7 @@ def verify_source(core, source, index, root, rounds):
                 token = (directory / "tokens" / f"api-token-{api}").read_text().strip()
                 endpoint = (
                     f"http://127.0.0.1:{api}/v1/policies/"
-                    + urllib.parse.quote("默认出口", safe="")
+                    + urllib.parse.quote("Default", safe="")  # the group the config above defines
                     + "?select="
                     + urllib.parse.quote(node["id"], safe="")
                 )
