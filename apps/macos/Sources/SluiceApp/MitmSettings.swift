@@ -30,6 +30,21 @@ struct MitmSettings: Equatable {
     /// existing `[MITM]` section; nothing else changes.
     func applied(to text: String) -> String {
         var lines = text.components(separatedBy: "\n")
+        // One line per edited key: the reader takes the last occurrence, so a later duplicate
+        // (in this or another [MITM] section) would silently override the edit. Keep the first.
+        let edited: Set<String> = ["hostname", "enable", "http-capture"]
+        // (Only the first [MITM] section is written below, so occurrences in later ones go.)
+        var seen: Set<String> = []
+        var mitmSections = 0, inMITM = false
+        lines = lines.filter { line in
+            if let section = Self.section(of: line) {
+                inMITM = section == "mitm"
+                if inMITM { mitmSections += 1 }
+                return true
+            }
+            guard inMITM, let key = Self.key(of: line), edited.contains(key) else { return true }
+            return mitmSections == 1 && seen.insert(key).inserted
+        }
         let values: [(String, String)] = [("hostname", hostnames.joined(separator: ", ")),
                                           ("enable", enabled ? "true" : "false"),
                                           ("http-capture", httpCapture ? "true" : "false")]

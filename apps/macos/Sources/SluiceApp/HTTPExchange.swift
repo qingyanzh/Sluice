@@ -103,6 +103,9 @@ struct HTTPExchange: Decodable, Equatable {
     /// The request body to send again: none for a request without one, otherwise the exact
     /// bytes when the preview holds the whole body.
     private var replayBody: Data?? {
+        // Before the response arrives the upload may still be going: what was captured so far
+        // (even nothing) is not known to be the whole body.
+        if status == nil, error == nil, !["GET", "HEAD", "OPTIONS"].contains(method.uppercased()) { return nil }
         guard let body = requestBody, !body.isEmpty else {
             // No preview at all (an older core) is only safe for methods that carry no body.
             return requestBody != nil || ["GET", "HEAD", "OPTIONS"].contains(method.uppercased()) ? .some(nil) : nil
@@ -115,6 +118,7 @@ struct HTTPExchange: Decodable, Equatable {
     /// Why it cannot, for the button's help.
     var replayObstacle: String? {
         guard !canReplay else { return nil }
+        if status == nil, error == nil { return "请求还没有完成，正文可能尚未全部上传" }
         guard let body = requestBody else { return "这个内核没有记录请求正文，只能重放 GET、HEAD、OPTIONS" }
         return body.truncated ? "请求正文超过 32 KB，只记录了开头，无法原样重放" : "请求正文经过压缩，无法原样重放"
     }
@@ -130,7 +134,9 @@ struct HTTPExchange: Decodable, Equatable {
     var curlCommand: String {
         var parts = ["curl"]
         let verb = method.uppercased()
-        if verb == "HEAD" { parts.append("--head") } else if verb != "GET" { parts.append("-X \(shellQuote(verb))") }
+        // With a body cURL would default to POST: a GET that carried one says so explicitly.
+        let hasBody = requestBody.map { !$0.isEmpty } ?? (requestBody == nil && !canReplay)
+        if verb == "HEAD" { parts.append("--head") } else if verb != "GET" || hasBody { parts.append("-X \(shellQuote(verb))") }
         parts.append(shellQuote(url))
         for header in portableRequestHeaders { parts.append("-H \(shellQuote("\(header.name): \(header.value)"))") }
         if requestHeaders.contains(where: { $0.name.lowercased() == "accept-encoding" }) { parts.append("--compressed") }
@@ -188,9 +194,18 @@ extension Core {
         for header in exchange.portableRequestHeaders { request.addValue(header.value, forHTTPHeaderField: header.name) }
         let started = Date()
         do {
-            let (data, response) = try await session.data(for: request)
+            // Counted as it streams, never kept: a replayed download or an endless stream must
+            // not fill memory. Reading stops after 64 MB or a minute; what arrived is reported.
+            let (bytes, response) = try await session.bytes(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            return "已重放：\(status) · \(Int(Date().timeIntervalSince(started) * 1000)) ms · \(formatBytes(Double(data.count)))"
+            var count = 0
+            var cut = false
+            for try await _ in bytes {
+                count += 1
+                if count >= 64 << 20 || Date().timeIntervalSince(started) > 60 { cut = true; break }
+            }
+            let size = formatBytes(Double(count)) + (cut ? "+" : "")
+            return "已重放：\(status) · \(Int(Date().timeIntervalSince(started) * 1000)) ms · \(size)"
         } catch {
             return "重放失败：\(error.localizedDescription)"
         }

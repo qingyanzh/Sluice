@@ -65,7 +65,11 @@ struct ModuleEntry: Identifiable, Equatable {
 
     static func parseArguments(_ text: String) -> [(String, String)] {
         text.split(separator: "&").map { pair in
-            let parts = pair.split(separator: "=", maxSplits: 1).map { String($0).removingPercentEncoding ?? String($0) }
+            // Form encoding, as the core reads it: `+` is a space, `%2B` a plus.
+            let parts = pair.split(separator: "=", maxSplits: 1).map { part in
+                let spaced = String(part).replacingOccurrences(of: "+", with: " ")
+                return spaced.removingPercentEncoding ?? spaced
+            }
             return (parts.first ?? "", parts.count > 1 ? parts[1] : "")
         }
     }
