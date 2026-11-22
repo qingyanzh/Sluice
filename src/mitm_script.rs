@@ -14,7 +14,9 @@ async fn bounded(mut body: Body, max: usize) -> Result<(Option<Vec<u8>>, Body)> 
             return Ok((None, http_body_util::StreamBody::new(stream).boxed()));
         }
     }
-    Ok((Some(bytes.clone()), full(bytes)))
+    // The original frames are replayed, trailers included (a gRPC response's `grpc-status`):
+    // a script that leaves the body alone must not change what the client receives.
+    Ok((Some(bytes), http_body_util::StreamBody::new(futures_util::stream::iter(frames)).boxed()))
 }
 #[derive(Debug)]
 pub(super) struct ScriptAbort {pub run: ScriptRun, pub reason: String}
@@ -169,7 +171,7 @@ mod integration_tests {
         });
         let (sender,connection)=hyper::client::conn::http1::handshake(TokioIo::new(client)).await.unwrap();let driver=tokio::spawn(connection);
         let session=Session::new(router,ConnInfo::new(Proto::Http,None,None,0),"http",Target::new("example.com",80));
-        session.pool.lock().unwrap().insert("DIRECT|http|example.com:80".into(),vec![Sender::H1(sender)]);
+        session.pool.lock().unwrap().insert("DIRECT|http|example.com:80|any".into(),vec![Sender::H1(sender)]);
         let req=Request::post("http://example.com/before").header(header::ACCEPT_ENCODING,"gzip").body(full(b"input".to_vec())).unwrap();
         let response=session.forward(req).await.unwrap();assert_eq!(response.headers().get_all("X-Order").iter().count(),2);assert!(!response.headers().contains_key(header::CONTENT_ENCODING));
         assert_eq!(response.into_body().collect().await.unwrap().to_bytes(),"static");

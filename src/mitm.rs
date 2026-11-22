@@ -680,7 +680,17 @@ impl Session {
         };
         let script_request = serde_json::json!({"url":url,"method":parts.method.as_str(),"headers":crate::script::http::headers_value(&parts.headers,false)});
         if let Some(response) = mock_response {
-            let (mut response,run)=scripts::response(&self.router,response,&url,script_request.clone(),self.base.internal || crate::script::internal()).await?;
+            // Recorded like an upstream response: a response script that aborts still leaves
+            // the request's HTTP details and its error.
+            let (mut response,run)=match scripts::response(&self.router,response,&url,script_request.clone(),self.base.internal || crate::script::internal()).await {
+                Ok(result) => result,
+                Err(error) => {
+                    if let Some(abort)=error.downcast_ref::<scripts::ScriptAbort>() {exchange.scripts.push(abort.run.clone());}
+                    exchange.error = Some(format!("{error:#}"));
+                    crate::conns::attach_http(d.record, exchange);
+                    return Err(error);
+                }
+            };
             if let Some(run)=run {exchange.scripts.push(run);}
             if rw.has_body(true,&url) {
                 let (mut parts,body)=response.into_parts();let raw=collect(body).await?;
@@ -704,7 +714,7 @@ impl Session {
         let key = format!("{}|{}|{target}|{}", d.outbound, uri.scheme_str().unwrap_or("http"), self.router.exit_family(&d).name());
         let mut sender = match (!upgrade).then(|| self.take(&key)).flatten() {
             Some(s) => s,
-            None => match self.connect(&d, &target, https, upgrade).await {
+            None => match self.connect(&d, &target, &ctx, https, upgrade).await {
                 Ok(Some(s)) => s,
                 Ok(None) => {
                     exchange.status = Some(StatusCode::FORBIDDEN.as_u16());
@@ -813,8 +823,8 @@ impl Session {
         Some(list.swap_remove(i))
     }
 
-    async fn connect(&self, d: &crate::router::Decision, target: &Target, https: bool, upgrade: bool) -> Result<Option<Sender>> {
-        self.setup_upstream(self.router.connect_decided(d, target), target, https, upgrade, crate::router::OPEN_TIMEOUT).await
+    async fn connect(&self, d: &crate::router::Decision, target: &Target, ctx: &crate::rule::ConnInfo, https: bool, upgrade: bool) -> Result<Option<Sender>> {
+        self.setup_upstream(self.router.connect_decided(d, target, ctx), target, https, upgrade, crate::router::OPEN_TIMEOUT).await
     }
 
     async fn setup_upstream(&self, opening: impl std::future::Future<Output = Result<Option<BoxStream>>>, target: &Target, https: bool, upgrade: bool, timeout: Duration) -> Result<Option<Sender>> {

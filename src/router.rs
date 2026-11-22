@@ -1485,24 +1485,29 @@ impl Router {
         self.log_decision(target, ctx, &mut d).await;
         if last_error.is_some() || stream.is_none() { d.traffic.end(); }
         if let Some(error) = last_error { return Err(error); }
+        let meta = self.live_meta(&d, target, ctx);
+        Ok(stream.map(|s| crate::stats::counted_live(s, meta)))
+    }
+
+    /// What `/v1/connections/active` and the guard's audit know about a stream opened for `d`.
+    fn live_meta(&self, d: &Decision, target: &Target, ctx: &ConnInfo) -> crate::live::ConnMeta {
         let unknown = d.process.is_none();
-        let meta = crate::live::ConnMeta {
+        crate::live::ConnMeta {
             network: ctx.proto.name(),
             target: target.to_string(),
             src: ctx.src.map(|s| s.to_string()),
-            chain: self.decision_chain(&d),
-            rule: d.rule,
-            policy: d.policy,
+            chain: self.decision_chain(d),
+            rule: d.rule.clone(),
+            policy: d.policy.clone(),
             outbound: d.outbound.clone(),
-            process: d.process,
-            client: d.client,
-            traffic: d.traffic,
+            process: d.process.clone(),
+            client: d.client.clone(),
+            traffic: d.traffic.clone(),
             guard: d.guard.map(|i| self.guard.config.defs[i].name.clone()),
             name: ctx.sniffed_domain.clone(),
             lookup: (unknown && ctx.is_local_client() && !ctx.is_internal())
                 .then_some(ctx.src).flatten().map(|src| (matches!(ctx.proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic), src, ctx.app_remote_port)),
-        };
-        Ok(stream.map(|s| crate::stats::counted_live(s, meta)))
+        }
     }
 
     /// The decision for UDP to `target`; `None` means rejected.
@@ -1642,8 +1647,11 @@ impl Router {
 
     /// [`connect`] for the outbound of `d`, keeping its guard's exit family so a dual-stack
     /// node cannot pick the other family for a guarded destination.
-    pub async fn connect_decided(&self, d: &Decision, target: &Target) -> Result<Option<BoxStream>> {
-        Ok(self.open_as(&d.outbound, target, self.exit_family(d)).await?.map(crate::stats::counted))
+    /// The stream is listed as an active connection, so the guard's audit and reroutes can
+    /// close it like any other (MITM upstreams included).
+    pub async fn connect_decided(&self, d: &Decision, target: &Target, ctx: &ConnInfo) -> Result<Option<BoxStream>> {
+        let opened = self.open_as(&d.outbound, target, self.exit_family(d)).await?;
+        Ok(opened.map(|s| crate::stats::counted_live(s, self.live_meta(d, target, ctx))))
     }
 
     fn smart_node(&self, outbound: &str) -> bool {

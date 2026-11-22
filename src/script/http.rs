@@ -12,12 +12,24 @@ pub fn headers_value(headers: &HeaderMap, full: bool) -> Value {
     Value::Object(out)
 }
 pub fn body_value(bytes: &[u8], script: &ScriptConfig) -> Value { if script.binary_body_mode {json!(bytes)} else {json!(String::from_utf8_lossy(bytes))} }
+/// Headers a script may hand back, and their total size: an invalid or oversized patch is an
+/// error (the message is left as it was), never a panic in `HeaderMap`.
+const MAX_PATCH_HEADERS: usize = 1000;
+const MAX_PATCH_BYTES: usize = 256 * 1024;
+
 pub fn patched_headers(value: &Value) -> Result<HeaderMap> {
     let mut headers = HeaderMap::new();
+    let (mut count, mut bytes) = (0usize, 0usize);
     for (name,value) in value.as_object().ok_or_else(|| anyhow::anyhow!("headers must be an object"))? {
         let name = HeaderName::from_bytes(name.as_bytes())?;
         let values = if let Some(values) = value.as_array() { values.clone() } else { vec![value.clone()] };
-        for value in values { headers.append(name.clone(), HeaderValue::from_str(value.as_str().ok_or_else(|| anyhow::anyhow!("header value must be text"))?)?); }
+        for value in values {
+            let value = HeaderValue::from_str(value.as_str().ok_or_else(|| anyhow::anyhow!("header value must be text"))?)?;
+            count += 1;
+            bytes += name.as_str().len() + value.len();
+            ensure!(count <= MAX_PATCH_HEADERS && bytes <= MAX_PATCH_BYTES, "script result has too many headers");
+            headers.try_append(name.clone(), value)?;
+        }
     }
     Ok(headers)
 }
@@ -40,4 +52,14 @@ pub fn decoded_body(bytes: &[u8], encoding: Option<&str>, max: usize) -> Result<
     };
     let mut out = Vec::new(); decoder.take(max as u64 + 1).read_to_end(&mut out)?;
     ensure!(out.len() <= max, "decoded body exceeds max-size"); Ok(out)
+}
+
+#[cfg(test)]
+mod patch_tests {
+    #[test]
+    fn a_huge_header_patch_is_an_error_not_a_panic() {
+        let many: serde_json::Map<String, serde_json::Value> = (0..33_000).map(|i| (format!("x-h{i}"), serde_json::json!("v"))).collect();
+        assert!(super::patched_headers(&serde_json::Value::Object(many)).is_err());
+        assert!(super::patched_headers(&serde_json::json!({"x-a": ["1", "2"]})).unwrap().get_all("x-a").iter().count() == 2);
+    }
 }

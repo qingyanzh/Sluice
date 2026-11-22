@@ -13,6 +13,9 @@ use rquickjs::{Context, Function, Module, Runtime};
 use serde::Serialize;
 use serde_json::{json, Value};
 use crate::router::Router;
+
+/// HTTP requests one script run may have in flight (`$httpClient`).
+const HTTP_IN_FLIGHT: usize = 20;
 tokio::task_local! { pub(crate) static INTERNAL: (); static PINNED: (String,u16,std::net::IpAddr); }
 pub(crate) async fn pin<T>(host: &str, port: u16, ip: std::net::IpAddr, work: impl std::future::Future<Output=T>) -> T {PINNED.scope((host.into(),port,ip),work).await}
 pub(crate) fn pinned(host: &str, port: u16) -> Option<std::net::IpAddr> {PINNED.try_with(|(h,p,ip)| (h.eq_ignore_ascii_case(host) && *p==port).then_some(*ip)).ok().flatten()}
@@ -159,7 +162,7 @@ fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &Job) -> Output 
     let done = Arc::new(Mutex::new(None::<Value>));
     let notes = Arc::new(Mutex::new(Vec::new()));
     let (tx, rx) = mpsc::channel::<(u32, Value)>();
-    let tasks = Arc::new(Mutex::new(Vec::new()));
+    let tasks = Arc::new(Mutex::new(Vec::<tokio::task::JoinHandle<()>>::new()));
     let result: Result<()> = (|| {
         let context = Context::full(rt)?;
         context.with(|ctx| -> Result<()> {
@@ -178,10 +181,27 @@ fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &Job) -> Output 
             let router = job.router.clone(); let handle = job.handle.clone();
             let cookies=Arc::new(Mutex::new(http_client::CookieJar::default()));
             let task_list = tasks.clone();
+            // The limit of 20 requests in flight is kept here, where the requests run: the
+            // script can drop its own callbacks (`__reply`), which must not free a slot while
+            // the request is still going. A slot is released when the request has finished.
+            let in_flight = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             ctx.globals().set("__http", Function::new(ctx.clone(), move |id: u32, method: String, options: String| {
                 let tx = tx.clone(); let router = router.clone(); let cookies=cookies.clone();
-                let task = handle.spawn(async move { let result = http_client::request(router, &method, &options, cookies).await; let _ = tx.send((id, result)); });
-                task_list.lock().unwrap().push(task);
+                use std::sync::atomic::Ordering;
+                if in_flight.fetch_add(1, Ordering::AcqRel) >= HTTP_IN_FLIGHT {
+                    in_flight.fetch_sub(1, Ordering::AcqRel);
+                    let _ = tx.send((id, json!({"error":"too many HTTP requests","response":null,"data":null})));
+                    return;
+                }
+                let in_flight = in_flight.clone();
+                let task = handle.spawn(async move {
+                    let result = http_client::request(router, &method, &options, cookies).await;
+                    in_flight.fetch_sub(1, Ordering::AcqRel);
+                    let _ = tx.send((id, result));
+                });
+                let mut tasks = task_list.lock().unwrap();
+                tasks.retain(|t| !t.is_finished());
+                tasks.push(task);
             })?)?;
             let mut globals = job.globals.clone();
             globals["$argument"] = json!(job.script.argument);
