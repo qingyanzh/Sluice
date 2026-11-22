@@ -112,6 +112,12 @@
 ## 验证
 
 - **分片审查**：`.codex-brief/review/shards.txt` 把源码分成 28 片（每片约 3–5 千行，按模块），`BRIEF.md` 是给 codex 的统一说明：只找问题、逐行读，每条发现写明文件和行、具体失败场景和修法，并附逐文件覆盖表。`run.sh <分片>` 跑一片，`resume.sh` 跑所有缺报告的片，codex 额度用完时每 20 分钟重试。每条发现都要读代码核实后再改；改完跑相关测试，并和会话开始前的提交对比失败清单（只拿 HEAD 对比不够，HEAD 已经包含前面的修改）。codex CLI 在 `~/.codex/plugins/.plugin-appserver/codex-cli/bin/codex`，不在 PATH 里。
+- **审查的额度**：第一轮全量审查每片约 15–23 万 token（每行代码约 45 token），28 片共约 500 万。省额度的做法：
+  - 以后只审改动：`.codex-brief/review/diff.sh [基准提交]` 列出基准以来改过的源文件（不含测试和生成数据），按约 4 千行分片为 `D<n>`，codex 只读改动的代码块和所在函数。基准默认取 `last-reviewed`（目前是会话开始前的 `3ab1c6b`，所以下一次会先审这轮修复本身）；一轮发现处理完后执行 `git rev-parse HEAD > .codex-brief/review/last-reviewed`。
+  - 推理强度按风险分：`efforts.txt` 给界面、展示、CI 脚本、网站、打包类分片设 `medium`，其余（内核、服务端、Helper、Tunnel、菜单 IPC）为 `high`；`run.sh <分片> [强度]` 可临时指定。`diff.sh` 自动判断：碰到上述高风险目录就用 `high`。
+  - `BRIEF.md` 不再要求每片通读 `AGENTS.md` 和文档，跨文件只读直接相关的调用方。
+  - 并发不改变总量，只决定多快撞到额度窗口：`resume.sh` 默认同时 2 片（`JOBS=6 ./resume.sh` 可调）。
+  - 这些脚本在被 `.gitignore` 忽略的 `.codex-brief/` 里，只存在于本机。
 - 内核：`cargo test --lib -- profile_import singbox subscription:: yaml_nodes rule:: config:: dns::tests mrs:: geosite ruleset::tests::templ reload::tests::a_renamed hysteria salamander tuic`（目前 207 个），再加 `cargo clippy --all-targets -- -D warnings`。
 - 应用：`swift build`；节点库相关 `swift test --filter 'NodeLibrary|NodeScope|SubscriptionSkipped|PolicyGroupNote|RegionRecheck'`。
 - mihomo 节点对照：`brew install mihomo`，`python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/node-compat-corpus.json <目录>`，然后 `python3 -I scripts/ci/node_compat.py <目录> <工作目录> --baseline scripts/ci/node-compat-baseline.json`（退出码 1 表示有新差异，整批约 3 秒）。除了清单里的文件，总会加上 `scripts/ci/node-compat-fixture.yaml`（各协议和传输的典型写法）。CI 每周一跑一次（`node-compat.yml`）。2026-11-21 结果：自备样本 24 个条目和 mihomo 完全一致；mihomo 官方示例 55 个条目里 mihomo 接受 47 个，Sluice 取 21 个，其余 26 个是不支持的协议或已过时的选项（记入基线）。
