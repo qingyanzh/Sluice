@@ -20,12 +20,17 @@ use log::{debug, warn};
 
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(30);
 const MIN_INTERVAL: Duration = Duration::from_secs(1);
+const MAX_INTERVAL: Duration = Duration::from_secs(86400);
 
 /// Parses `20000-50000`, `443,8443,20000-30000` (`;` also separates, as in common INI profiles) into a
 /// de-duplicated port list.
 pub fn parse_ports(spec: &str) -> Result<Vec<u16>> {
-    let mut ports = Vec::new();
-    for part in spec.split([',', ';']).map(str::trim).filter(|p| !p.is_empty()) {
+    // A set of at most 65,535 ports: repeating `1-65535` thousands of times in a subscription
+    // must not expand into hundreds of millions of entries before deduplication.
+    let mut seen = vec![false; 65536];
+    let parts: Vec<&str> = spec.split([',', ';']).map(str::trim).filter(|p| !p.is_empty()).collect();
+    if parts.len() > 256 { bail!("port list has more than 256 entries"); }
+    for part in parts {
         let port = |s: &str| s.trim().parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(|| anyhow!("bad port {s:?}"));
         match part.split_once('-') {
             Some((a, b)) => {
@@ -33,13 +38,12 @@ pub fn parse_ports(spec: &str) -> Result<Vec<u16>> {
                 if a > b {
                     bail!("bad port range {part:?}");
                 }
-                ports.extend(a..=b);
+                for p in a..=b { seen[usize::from(p)] = true; }
             }
-            None => ports.push(port(part)?),
+            None => seen[usize::from(port(part)?)] = true,
         }
     }
-    ports.sort_unstable();
-    ports.dedup();
+    let ports: Vec<u16> = (1..=u16::MAX).filter(|p| seen[usize::from(*p)]).collect();
     if ports.is_empty() {
         bail!("empty port list {spec:?}");
     }
@@ -77,7 +81,8 @@ impl UdpHop {
     pub fn new(make: MakeSocket, virtual_addr: SocketAddr, ports: Vec<u16>, interval: Duration) -> io::Result<Self> {
         let current = make()?;
         let segments = (current.max_transmit_segments(), current.max_receive_segments());
-        let interval = interval.max(MIN_INTERVAL);
+        // Capped at a day: a huge `hop-interval` would overflow the deadline below.
+        let interval = interval.clamp(MIN_INTERVAL, MAX_INTERVAL);
         let state = State { generation: 0, current, prev: None, port: pick(&ports, None), next_hop: Instant::now() + interval, recv_waker: None };
         Ok(UdpHop { make, virtual_addr, ports, interval, segments, state: Mutex::new(state) })
     }
@@ -207,6 +212,13 @@ impl AsyncUdpSocket for UdpHop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn huge_port_lists_and_intervals_are_bounded() {
+        assert_eq!(parse_ports("1-65535;1-65535").unwrap().len(), 65535);
+        assert!(parse_ports(&"1-65535;".repeat(10_000)).is_err());
+        assert_eq!(parse_ports("443,20000-20002,443").unwrap(), [443, 20000, 20001, 20002]);
+    }
 
     #[test]
     fn port_specs() {
