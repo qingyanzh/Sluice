@@ -208,10 +208,13 @@ final class ReportCenter: ObservableObject {
         }
         // Descriptions can be prefilled with raw download errors. A subscription
         // URL may carry credentials in its path as well as in query parameters.
-        out = out.replacingOccurrences(of: #"(?i)\b(?:https?|ss|ssr|trojan|vmess|vless|hysteria2?|hy2|tuic|anytls)://[^\s<>"']+"#,
+        // Any scheme: node share links come in many (juicity, socks5, ssh, wireguard, mieru…)
+        // and each may carry a password, so none is singled out as safe.
+        out = out.replacingOccurrences(of: #"(?i)\b[a-z][a-z0-9+.-]{1,15}://[^\s<>"']+"#,
                                        with: "[REDACTED-URL]", options: .regularExpression)
-        out = out.replacingOccurrences(of: #"(?i)\b(password|passwd|token|secret|api[-_]?key|uuid|private[-_]?key)\s*[:=]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)"#,
-                                       with: "$1=[REDACTED]", options: .regularExpression)
+        // `password=…`, `password: …` and JSON `"password":"…"` (escaped quotes included).
+        out = out.replacingOccurrences(of: #"(?i)\b(password|passwd|token|secret|api[-_]?key|uuid|private[-_]?key|psk|auth)(["']?)\s*[:=]\s*(?:"(?:\\.|[^"\\\n])*"|'[^'\n]*'|[^\s,;}]+)"#,
+                                       with: "$1$2:[REDACTED]", options: .regularExpression)
         return out
     }
 
@@ -260,9 +263,16 @@ final class ReportCenter: ObservableObject {
         guard diagnostics != .sending else { return }
         diagnostics = .sending
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("Sluice-diag-\(UUID().uuidString.prefix(8)).zip")
-        defer { try? FileManager.default.removeItem(at: output) }
+        // The running core may write the bundle somewhere else (its own logs folder) and hand
+        // that back: whatever file was produced is removed once it has been sent.
+        var produced: URL?
+        defer {
+            try? FileManager.default.removeItem(at: output)
+            if let produced, produced.standardizedFileURL != output.standardizedFileURL { try? FileManager.default.removeItem(at: produced) }
+        }
         do {
             let file = try await DiagnosticsExporter.writeBundle(api: api, binary: binary, configPath: configPath, output: output)
+            produced = file
             let data = try await FeedbackAttachments.payload(diagnostics: file, attachments: attachments)
             let summary = description.split(separator: "\n").first.map { String($0.prefix(120)) } ?? ""
             let name = attachments.isEmpty ? "Sluice-diag.zip" : "Sluice-feedback.zip"

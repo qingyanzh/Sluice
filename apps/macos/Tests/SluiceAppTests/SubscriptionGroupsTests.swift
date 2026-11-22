@@ -29,17 +29,6 @@ final class SubscriptionGroupsTests: XCTestCase {
         XCTAssertEqual(subscriptionNodeLabel("@A/group/Auto%20Test"), "A / Auto Test · 策略组")
     }
 
-    func testLegacyAndIndependentSourcesCanEnableOrDisableGroupImport() throws {
-        let updated = ConfigText.setImportGroups(true, source: "Legacy", section: "Proxy Group", in: text)
-        XCTAssertEqual(StructuredConfig(updated).groups.last?.value.importsGroups, true)
-        let off = ConfigText.setImportGroups(false, source: "A", section: "Subscription", in: updated)
-        let line = try XCTUnwrap(ConfigText.lines(of: "Subscription", in: off).first)
-        let record = NodeRecord(line: line, id: "A", section: "Subscription")
-        XCTAssertFalse(record.importsGroups)
-        XCTAssertTrue(off.contains("# keep this comment"))
-        XCTAssertEqual(StructuredConfig(off).groups.first?.value.sources, ["A", "B"])
-    }
-
     func testIndependentSourcesAreNotPoliciesAndLegacySourcesRemainAvailable() {
         let document = StructuredConfig(text)
         XCTAssertEqual(document.subscriptionNames, ["A", "B", "Legacy"])
@@ -72,15 +61,6 @@ final class SubscriptionGroupsTests: XCTestCase {
         XCTAssertEqual(document.groups.first { $0.value.name == "OnlyA" }?.value.members, ["REJECT"])
         XCTAssertTrue(saved.contains("token=private"))
         XCTAssertTrue(saved.contains("FINAL,Proxy"))
-    }
-
-    func testAddingSourceToFinalGroupDoesNotDuplicateItOrRewriteSources() {
-        let saved = ConfigText.addSourceToFinalGroup("Legacy", in: text)
-        XCTAssertEqual(StructuredConfig(saved).groups.first?.value.sources, ["A", "B", "Legacy"])
-        XCTAssertEqual(ConfigText.addSourceToFinalGroup("Legacy", in: saved), saved)
-        XCTAssertTrue(saved.contains("# keep this comment"))
-        XCTAssertEqual(ConfigText.addSourceToFinalGroup("A", in: "[Rule]\nFINAL,DIRECT\n"), "[Rule]\nFINAL,DIRECT\n")
-        XCTAssertTrue(ConfigText.names(in: text).contains("A"))
     }
 
     func testSourceMetadataDoesNotExposeURLsAndQuotedCommasArePreserved() {

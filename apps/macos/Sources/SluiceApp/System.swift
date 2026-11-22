@@ -237,18 +237,21 @@ enum ConfigText {
     }
 
     /// Sets `key = value` in [General], replacing an existing line for that key.
+    /// Sets `key` in [General]. The core uses the last occurrence of a key, so the value goes
+    /// there and earlier duplicates are removed: one line, the one that counts.
     static func setGeneral(_ key: String, _ value: String, in text: String) -> String {
         var lines = text.components(separatedBy: "\n")
         var section = ""
+        var found: [Int] = []
         for (i, raw) in lines.enumerated() {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("[") { section = line; continue }
-            if section == "[General]", let eq = line.firstIndex(of: "="), line[..<eq].trimmingCharacters(in: .whitespaces) == key {
-                lines[i] = "\(key) = \(value)"
-                return lines.joined(separator: "\n")
-            }
+            if section == "[General]", let eq = line.firstIndex(of: "="), line[..<eq].trimmingCharacters(in: .whitespaces) == key { found.append(i) }
         }
-        return insert("\(key) = \(value)", into: "General", of: text)
+        guard let last = found.last else { return insert("\(key) = \(value)", into: "General", of: text) }
+        lines[last] = "\(key) = \(value)"
+        for index in found.dropLast().reversed() { lines.remove(at: index) }
+        return lines.joined(separator: "\n")
     }
 
     /// Names already used in [Proxy] and [Proxy Group].
@@ -316,29 +319,5 @@ enum ConfigText {
         }
         lines = out
         return lines.joined(separator: "\n")
-    }
-
-    static func addSourceToFinalGroup(_ source: String, in text: String) -> String {
-        var document = StructuredConfig(text)
-        guard let final = document.rules.last(where: { $0.value.isFinal }),
-              let entry = document.groups.first(where: { $0.value.name == final.value.policy && $0.value.type.lowercased() == "select" })
-        else { return text }
-        var group = entry.value
-        if !group.sources.contains(source) { group.sources.append(source) }
-        document.setGroup(group, at: entry.id)
-        return document.serialise()
-    }
-
-    static func setImportGroups(_ on: Bool, source: String, section: String, in text: String) -> String {
-        var current = ""
-        return text.components(separatedBy: "\n").map { raw in
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("[") && line.hasSuffix("]") { current = String(line.dropFirst().dropLast()); return raw }
-            guard current == section, let equal = line.firstIndex(of: "="), line[..<equal].trimmingCharacters(in: .whitespaces) == source else { return raw }
-            let body = String(line[line.index(after: equal)...])
-            guard var group = StructuredConfig.Group(line: "\(source) = \(section == "Subscription" ? "select," : "")\(body)") else { return raw }
-            group.importsGroups = on
-            return section == "Subscription" ? "\(source) = " + group.parameters.joined(separator: ", ") : group.serialised
-        }.joined(separator: "\n")
     }
 }
