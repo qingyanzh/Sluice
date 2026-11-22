@@ -251,7 +251,11 @@ enum PolicyChanges {
         let original = originalName.flatMap { name in document.groups.first { $0.value.name == name } }
         if originalName != nil && original == nil { throw APIError(message: "原策略组已被删除，请刷新后重试") }
         let renamed = originalName.flatMap { $0 != group.name ? $0 : nil }
-        if group.name != originalName && (ConfigText.names(in: text).contains(group.name) || knownGroups.contains { $0.group == group.name }) {
+        // A local version of a source group ("在本机修改此组") takes that group's own reference
+        // on purpose: the name is "used" by the imported group, which it is meant to override.
+        let overridesImported = originalName == nil && PolicyOrganization.isGroupReference(group.name)
+            && !ConfigText.names(in: text).contains(group.name)
+        if group.name != originalName && !overridesImported && (ConfigText.names(in: text).contains(group.name) || knownGroups.contains { $0.group == group.name }) {
             throw APIError(message: "这个名称已被使用，请选择其他名称")
         }
 
@@ -271,6 +275,7 @@ enum PolicyChanges {
                 guards.entries[index].nodes = guards.entries[index].nodes.map { $0 == renamed ? group.name : $0 }
             }
             if guards != before { saved = guards.applied(to: saved) }
+            saved = renamingDNSRuleOutbound(from: renamed, to: group.name, in: saved)
         }
         switch usage.mode {
         case .available: return saved
@@ -289,6 +294,25 @@ enum PolicyChanges {
               !name.contains(where: { $0.isNewline || ",=\r\n\"".contains($0) }) else {
             throw APIError(message: "请填写有效名称，@ 前缀保留给订阅策略")
         }
+    }
+
+    /// `[DNS Rule]` lines are JSON; their `outbound` names a policy group.
+    static func renamingDNSRuleOutbound(from old: String, to new: String, in text: String) -> String {
+        var section = ""
+        var changed = false
+        let lines = text.components(separatedBy: "\n").map { line -> String in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("[") && trimmed.hasSuffix("]") { section = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces); return line }
+            guard section == "DNS Rule", trimmed.hasPrefix("{"),
+                  var object = (try? JSONSerialization.jsonObject(with: Data(trimmed.utf8))) as? [String: Any],
+                  object["outbound"] as? String == old else { return line }
+            object["outbound"] = new
+            guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]),
+                  let json = String(data: data, encoding: .utf8) else { return line }
+            changed = true
+            return json
+        }
+        return changed ? lines.joined(separator: "\n") : text
     }
 
     private static func renameReferences(from old: String, to new: String, in document: inout StructuredConfig, except skipped: Int?) {

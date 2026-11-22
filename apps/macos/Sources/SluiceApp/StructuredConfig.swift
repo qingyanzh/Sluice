@@ -250,8 +250,10 @@ struct StructuredConfig {
     }
     /// Puts `rule` first in [Rule], so it wins over every existing rule. Used for rules
     /// made from a request the user is looking at: they expect it to take effect.
+    /// Before every line that takes part in matching, including a `SUBSCRIPTION-RULES` import
+    /// marker (not a parsed rule): a rule put "first" must not land behind a template's rules.
     mutating func prependRule(_ rule: Rule) {
-        insert(rule.serialised, in: "Rule", before: rules.first?.id)
+        insert(rule.serialised, in: "Rule", before: indices(in: "Rule").first)
     }
     mutating func setGroup(_ group: Group, at id: Int? = nil) {
         if let id {
