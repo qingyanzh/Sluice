@@ -258,9 +258,24 @@ impl Tuic {
             Ok::<_, anyhow::Error>((send, recv))
         })
         .await??;
+        // The connection is this stream's own (one per request): it is closed once the stream
+        // is dropped, which also ends its heartbeat (that otherwise keeps it alive for good).
+        // A short grace lets the last data written before the drop reach the server.
+        struct CloseOnDrop(Option<(quinn::Endpoint, quinn::Connection)>);
+        impl Drop for CloseOnDrop {
+            fn drop(&mut self) {
+                let Some((endpoint, connection)) = self.0.take() else { return };
+                let close = async move {
+                    let _ = tokio::time::timeout(Duration::from_secs(5), connection.closed()).await;
+                    connection.close(0u32.into(), b"");
+                    drop(endpoint);
+                };
+                if let Ok(runtime) = tokio::runtime::Handle::try_current() { runtime.spawn(close); }
+            }
+        }
         Ok(crate::util::keep_stream(
             Box::new(tokio::io::join(recv, send)),
-            (endpoint, connection),
+            CloseOnDrop(Some((endpoint, connection))),
         ))
     }
     pub async fn open_udp(&self) -> Result<UdpPipe> {

@@ -135,9 +135,12 @@ impl Mux {
         Mux { base, options, session: tokio::sync::Mutex::new(None) }
     }
 
-    async fn session(&self, fresh: bool) -> Result<Arc<Session>> {
+    /// The shared session, opening one if there is none or it is closed. `failed` is a session
+    /// the caller found unusable: it is replaced, but a healthy one another caller already put in
+    /// its place is reused, not replaced again (which would cut that caller's new stream).
+    async fn session(&self, failed: Option<&Arc<Session>>) -> Result<Arc<Session>> {
         let mut slot = self.session.lock().await;
-        if let Some(session) = slot.as_ref().filter(|s| !fresh && !s.is_closed()) {
+        if let Some(session) = slot.as_ref().filter(|s| !s.is_closed() && !failed.is_some_and(|f| Arc::ptr_eq(f, s))) {
             return Ok(session.clone());
         }
         let wire = self.base.connect(&Target::new(DESTINATION_HOST, DESTINATION_PORT)).await?;
@@ -148,13 +151,13 @@ impl Mux {
 
     /// A raw mux stream; a session that turns out dead is replaced once.
     async fn open(&self) -> Result<BoxStream> {
-        let session = self.session(false).await?;
+        let session = self.session(None).await?;
         match session.open().await {
             Ok(stream) => Ok(stream),
             Err(e) => {
                 debug!("sing-mux: session unusable ({e:#}), opening a new one");
                 session.close();
-                self.session(true).await?.open().await
+                self.session(Some(&session)).await?.open().await
             }
         }
     }

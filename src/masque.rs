@@ -392,6 +392,9 @@ impl Masque {
     }
     pub async fn connect(&self, target: &Target) -> Result<BoxStream> {
         let live = self.current().await?;
+        // Every address the tunnel can reach is tried in turn; the last failure is reported
+        // only when none of them answers.
+        let mut last = None;
         for address in crate::util::resolve(&target.host_str(), target.port).await? {
             if let Some((net, _)) = live
                 .nets
@@ -399,12 +402,14 @@ impl Masque {
                 .zip(&live.addresses)
                 .find(|(_, local)| IpAddr::from(local.address()).is_ipv4() == address.is_ipv4())
             {
-                let wire = tokio::time::timeout(Duration::from_secs(15), net.tcp_connect(address))
-                    .await??;
-                return Ok(crate::util::keep_stream(Box::new(wire), live));
+                match tokio::time::timeout(Duration::from_secs(15), net.tcp_connect(address)).await {
+                    Ok(Ok(wire)) => return Ok(crate::util::keep_stream(Box::new(wire), live)),
+                    Ok(Err(e)) => last = Some(anyhow::Error::from(e).context(format!("connect {address}"))),
+                    Err(_) => last = Some(anyhow!("connect {address} timed out")),
+                }
             }
         }
-        bail!("MASQUE has no address for destination family")
+        Err(last.unwrap_or_else(|| anyhow!("MASQUE has no address for destination family")))
     }
     pub async fn open_udp(&self) -> Result<UdpPipe> {
         let live = self.current().await?;

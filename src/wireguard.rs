@@ -67,6 +67,16 @@ impl Config {
         if addresses.is_empty() || addresses.len() > 2 {
             bail!("WireGuard needs one address per configured IP family");
         }
+        // The interface takes a unicast address only; anything else is refused here instead
+        // of panicking the first connection that builds the interface.
+        for cidr in &addresses {
+            let ip: std::net::IpAddr = cidr.address().into();
+            let unicast = match ip {
+                std::net::IpAddr::V4(v4) => !(v4.is_multicast() || v4.is_broadcast() || v4.is_unspecified()),
+                std::net::IpAddr::V6(v6) => !(v6.is_multicast() || v6.is_unspecified()),
+            };
+            if !unicast { bail!("WireGuard local-address {ip} is not a unicast address"); }
+        }
         if addresses.len() == 2
             && addresses[0].address().version() == addresses[1].address().version()
         {
@@ -417,6 +427,17 @@ impl WireGuard {
                 let Some(reply) = bytes.get(offset..) else {
                     continue;
                 };
+                // An Echo Reply must come from the address asked; ICMP errors may come from any
+                // router on the way (and carry the original packet, which `matches_response` checks).
+                let source: Option<IpAddr> = if destination.is_ipv4() {
+                    bytes.get(12..16).and_then(|b| <[u8; 4]>::try_from(b).ok()).map(IpAddr::from)
+                } else {
+                    bytes.get(8..24).and_then(|b| <[u8; 16]>::try_from(b).ok()).map(IpAddr::from)
+                };
+                let echo_reply = matches!((destination.is_ipv4(), reply.first()), (true, Some(0)) | (false, Some(129)));
+                if echo_reply && source != Some(destination) {
+                    continue;
+                }
                 if crate::icmp::matches_response(&echo, reply, destination) {
                     return Ok::<_, anyhow::Error>(reply.to_vec());
                 }
