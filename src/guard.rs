@@ -182,8 +182,10 @@ struct Monitor {
     processes: usize,
     /// First sighting of each unaccounted socket.
     pending: HashMap<crate::process::Flow, Instant>,
-    /// Sockets already counted, so each is counted once.
-    counted: std::collections::HashSet<crate::process::Flow>,
+    /// Sockets already counted, with the guard they counted for (`None`: an unrelated
+    /// bypass), so each is counted once per classification: a socket counted as unrelated is
+    /// counted again if its program later becomes guarded or a suspect.
+    counted: HashMap<crate::process::Flow, Option<usize>>,
     /// Leaks for a guard, newest last.
     leaks: Vec<Bypass>,
     /// Other bypassing programs, by path.
@@ -485,7 +487,9 @@ pub struct Guard {
     /// Suspects the person said are not the service's.
     dismissed: Mutex<std::collections::HashSet<String>>,
     /// Programs seen reaching a guard's domains, not suspects yet: first contact, how many.
-    contacts: Mutex<HashMap<String, (Instant, u32)>>,
+    /// Contacts of a not-yet-suspect program with one guard (by guard name): repeated contact
+    /// with that service is what makes it a suspect, not one contact each with several.
+    contacts: Mutex<HashMap<(String, String), (Instant, u32)>>,
     /// When the app last sent the sockets it can see (the core cannot see them itself).
     fed: Mutex<Option<Instant>>,
     /// The core's own last look at this Mac's sockets: when, and how many programs it saw.
@@ -637,11 +641,12 @@ impl Guard {
         {
             let mut contacts = self.contacts.lock().unwrap();
             if contacts.len() > 512 { contacts.retain(|_, (first, _)| now.saturating_duration_since(*first) < SUSPECT_WATCH); }
-            let entry = contacts.entry(key.clone()).or_insert((now, 0));
+            let contact = (key.clone(), self.config.defs[index].name.clone());
+            let entry = contacts.entry(contact.clone()).or_insert((now, 0));
             if now.saturating_duration_since(entry.0) >= SUSPECT_WATCH { *entry = (now, 0); }
             entry.1 += 1;
             if entry.1 < SUSPECT_CONTACTS || now.saturating_duration_since(entry.0) < SUSPECT_SPREAD { return false; }
-            contacts.remove(&key);
+            contacts.retain(|(program, _), _| program != &key);
         }
         log::warn!("egress guard: {} ({}) reached guard {} without being one of its apps; guarding it until it is confirmed",
                    id.exe, path, self.config.defs[index].name);
@@ -736,7 +741,7 @@ impl Guard {
         monitor.processes = flows.iter().map(|f| f.pid).collect::<std::collections::HashSet<_>>().len();
         let live: std::collections::HashSet<_> = flows.iter().copied().collect();
         monitor.pending.retain(|f, _| live.contains(f));
-        monitor.counted.retain(|f| live.contains(f));
+        monitor.counted.retain(|f, _| live.contains(f));
         let now_ms = crate::live::now_ms();
         let mut found = Vec::new();
         for flow in flows {
@@ -748,13 +753,13 @@ impl Guard {
                 continue;
             }
             let first = *monitor.pending.entry(*flow).or_insert(now);
-            if now.saturating_duration_since(first) < BYPASS_GRACE || monitor.counted.contains(flow) { continue; }
-            monitor.counted.insert(*flow);
+            if now.saturating_duration_since(first) < BYPASS_GRACE { continue; }
             let path = paths(flow.pid);
             // Sluice's own app and helpers reach the internet for themselves.
             if path.as_deref().is_some_and(|p| p.contains("/Sluice.app/") || p.contains("/SluiceHelper")) { continue; }
-            let process = path.as_deref().map_or_else(|| format!("pid {}", flow.pid), |p| p.rsplit('/').next().unwrap_or(p).to_string());
             let index = self.leak_guard(flow, path.as_deref(), now);
+            if monitor.counted.insert(*flow, index) == Some(index) { continue; }
+            let process = path.as_deref().map_or_else(|| format!("pid {}", flow.pid), |p| p.rsplit('/').next().unwrap_or(p).to_string());
             let bypass = Bypass { index, process, path: path.clone(), pid: flow.pid, remote: flow.remote, udp: flow.udp, first_ms: now_ms, last_ms: now_ms, count: 1 };
             match index {
                 Some(index) => {
@@ -996,7 +1001,7 @@ impl Guard {
         monitor.audited = old_monitor.audited;
         monitor.violation_total = old_monitor.violation_total;
         monitor.sweeps = old_monitor.sweeps;
-        monitor.counted = old_monitor.counted.clone();
+        monitor.counted = old_monitor.counted.iter().map(|(flow, index)| (*flow, index.and_then(by_name))).collect();
         monitor.pending = old_monitor.pending.clone();
         monitor.others = old_monitor.others.clone();
         monitor.violations = old_monitor.violations.iter().filter_map(|v| Some(Violation { index: by_name(v.index)?, ..v.clone() })).collect();
@@ -1446,7 +1451,19 @@ fn interpreter_name(exe: &str) -> String {
 pub fn script_identity(path: &str, pid: i32) -> Option<String> {
     let exe = interpreter_name(path.rsplit('/').next()?);
     if !INTERPRETERS.contains(&exe.as_str()) { return None; }
-    script_from_arguments(&process_arguments(pid)?)
+    let mut args = process_arguments(pid)?;
+    let identity = script_from_arguments(&args)?;
+    // A launcher such as `/opt/homebrew/bin/gemini` is a symlink into the package's
+    // node_modules: follow it, so the program is its npm package and not `script:gemini`.
+    if identity.starts_with("script:") {
+        if let Some(i) = args.iter().skip(1).position(|a| !a.starts_with('-') && a.starts_with('/')).map(|i| i + 1) {
+            if let Ok(real) = std::fs::canonicalize(&args[i]) {
+                args[i] = real.to_string_lossy().into_owned();
+                if let Some(resolved) = script_from_arguments(&args).filter(|id| id.starts_with("npm:")) { return Some(resolved); }
+            }
+        }
+    }
+    Some(identity)
 }
 
 pub fn script_from_arguments(args: &[String]) -> Option<String> {

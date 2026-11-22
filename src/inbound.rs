@@ -21,6 +21,8 @@ use crate::util::{BoxStream, Target};
 
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_UDP_FLOWS: usize = 4096;
+/// How long a rejected SOCKS5 UDP destination is dropped before it is routed again.
+const REJECTED_UDP_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 const MAX_HANDSHAKES: usize = 256;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 static HANDSHAKES: std::sync::LazyLock<Arc<Semaphore>> =
@@ -261,15 +263,18 @@ async fn http_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake:
         None => (rest, "/"),
     };
     let target = Target::parse_authority(authority, 80)?;
-    if !router.rewrites().is_empty() || router.http_capture() {
+    if !router.rewrites().is_empty() || router.scripts.has_http() || router.http_capture() {
         let base = tcp_info(&sock, Proto::Http);
         return crate::mitm::serve_plain(sock, buf, router, target, base).await;
     }
     // One request per connection: a keep-alive client may switch hosts mid-connection.
-    let mut out = format!("{method} {path} {version}\r\n");
+    // The request goes where the absolute URI says, so that is also the Host sent upstream
+    // (RFC 9112 3.2.2): a different Host header would reach a virtual host that the rules
+    // and the egress guard never saw.
+    let mut out = format!("{method} {path} {version}\r\nHost: {}\r\n", authority.rsplit('@').next().unwrap_or(authority));
     for line in lines.filter(|l| !l.is_empty()) {
         let name = line.split(':').next().unwrap_or_default().trim().to_ascii_lowercase();
-        if !matches!(name.as_str(), "proxy-connection" | "proxy-authorization" | "connection" | "keep-alive") {
+        if !matches!(name.as_str(), "host" | "proxy-connection" | "proxy-authorization" | "connection" | "keep-alive") {
             out.push_str(line);
             out.push_str("\r\n");
         }
@@ -307,6 +312,15 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
         let mut assocs: HashMap<String, mpsc::Sender<Packet>> = HashMap::new();
         let mut flows: HashMap<String, crate::live::UdpLive> = HashMap::new();
         let mut last_sent: HashMap<String, tokio::time::Instant> = HashMap::new();
+        // Rejected destinations, routed again after `REJECTED_UDP_RETRY`: a guard that
+        // rejected the first packet while its exit was unverified may allow it later.
+        let mut rejected: HashMap<String, tokio::time::Instant> = HashMap::new();
+        // QUIC Initial packets held back until their ClientHello names the server (a large
+        // ClientHello spans several Initials), so rules and the egress guard see that name
+        // for a destination given only as an IP, as on the TUN.
+        let mut held: HashMap<String, (Vec<Vec<u8>>, tokio::time::Instant)> = HashMap::new();
+        let sniff_quic = |target: &Target| matches!(target.host, crate::util::Host::Ip(_))
+            && ((target.port == 443 && !router.guard().is_empty()) || router.sniff_ports(target.port).2);
         let mut udp_peer = None;
         let live_flows: Arc<Mutex<HashMap<String, Arc<crate::live::LiveConn>>>> = Arc::new(Mutex::new(HashMap::new()));
         let mut buf = vec![0u8; MAX_PACKET];
@@ -320,10 +334,21 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                     }).map(|(key, _)| key.clone()).collect();
                     for key in closed {
                         routes.remove(&key);
-                        flows.remove(&key);
                         last_sent.remove(&key);
-                        live_flows.lock().unwrap().remove(&key);
+                        // A flow the guard closed stays in `live_flows` as a closed marker, so
+                        // the association's receiver keeps dropping that destination's replies
+                        // until the client sends to it again and it is routed afresh.
+                        if flows.remove(&key).is_some_and(|flow| !flow.is_closed()) {
+                            live_flows.lock().unwrap().remove(&key);
+                        }
                     }
+                    let mut markers = live_flows.lock().unwrap();
+                    if markers.len() > 2 * MAX_UDP_FLOWS { markers.retain(|_, flow| !flow.is_closed()); }
+                    drop(markers);
+                    rejected.retain(|_, at: &mut tokio::time::Instant| at.elapsed() < REJECTED_UDP_RETRY);
+                    // A held Initial is sent with the next packet after 300 ms; one the client
+                    // never follows up is dropped here.
+                    held.retain(|_, (_, at)| at.elapsed() < std::time::Duration::from_secs(10));
                     continue;
                 }
             };
@@ -341,22 +366,36 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
             udp_peer.get_or_insert(client);
             let key = target.to_string();
             if flows.get(&key).is_some_and(|flow| flow.is_closed()) {
+                // Routed again below; its closed marker stays until a new flow replaces it.
                 flows.remove(&key);
-                live_flows.lock().unwrap().remove(&key);
                 last_sent.remove(&key);
                 routes.remove(&key);
             }
+            if rejected.get(&key).is_some_and(|at| at.elapsed() < REJECTED_UDP_RETRY) { continue; }
             if !flows.contains_key(&key) && flows.len() >= MAX_UDP_FLOWS {
                 warn!("SOCKS5 UDP association reached {MAX_UDP_FLOWS} active destinations; dropping {target}");
                 continue;
             }
             let payload = pkt[3 + off..].to_vec();
             crate::stats::add_up(payload.len());
+            let mut payloads = vec![payload];
+            let mut sniffed = None;
+            if !routes.contains_key(&key) && sniff_quic(&target) && (held.contains_key(&key) || crate::mitm::quic_sni::is_initial(&payloads[0])) {
+                if held.len() >= MAX_UDP_FLOWS { held.clear(); }
+                let entry = held.entry(key.clone()).or_insert_with(|| (Vec::new(), tokio::time::Instant::now()));
+                entry.0.append(&mut payloads);
+                let hello = crate::mitm::quic_sni::inspect(&entry.0);
+                if hello.is_none() && entry.0.len() < 8 && entry.0.iter().map(Vec::len).sum::<usize>() < 65536
+                    && entry.1.elapsed() < std::time::Duration::from_millis(300) { continue; }
+                payloads = held.remove(&key).map(|(packets, _)| packets).unwrap_or_default();
+                sniffed = hello.and_then(|hello| hello.server_name);
+            }
             let outbound = match routes.get(&key) {
                 Some(o) => o.clone(),
                 None => {
                     let proto = if target.port == 443 { Proto::Quic } else { Proto::Udp };
-                    let ctx = ConnInfo::new(proto, Some(client), in_port, bound.port());
+                    let mut ctx = ConnInfo::new(proto, Some(client), in_port, bound.port());
+                    ctx.sniffed_domain = sniffed;
                     let o = match router.route_udp_decision_with(&target, &ctx).await {
                         Ok(o) => o.map(|d| (d.outbound.clone(), router.udp_meta(&target, &ctx, &d))),
                         Err(e) => {
@@ -364,6 +403,11 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                             continue;
                         }
                     };
+                    if o.is_none() {
+                        if rejected.len() >= MAX_UDP_FLOWS { rejected.clear(); }
+                        rejected.insert(key.clone(), tokio::time::Instant::now());
+                        continue;
+                    }
                     if routes.len() > MAX_UDP_FLOWS {
                         routes.clear();
                     }
@@ -372,28 +416,23 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                 }
             };
             let Some((outbound, meta)) = outbound else { continue };
-            let packet = Packet { addr: target, data: payload };
-            let payload_len = packet.data.len();
-            if let Some(tx) = assocs.get(&outbound).filter(|tx| !tx.is_closed()) {
-                if tx.send(packet).await.is_ok() {
-                    let flow = flows.entry(key.clone()).or_insert_with(|| {
-                        let flow = crate::live::UdpLive::new(meta.clone());
-                        live_flows.lock().unwrap().insert(key.clone(), flow.0.clone());
-                        flow
-                    });
-                    flow.add(payload_len, 0);
-                    last_sent.insert(key, tokio::time::Instant::now());
-                }
-                continue;
-            }
-            let UdpPipe { tx, mut rx } = match router.open_udp(&outbound, &packet.addr).await {
-                Ok(p) => p,
-                Err(e) => {
-                    warn!("UDP {} via {outbound}: {e:#}", packet.addr);
-                    continue;
-                }
+            if payloads.is_empty() { continue; }
+            let payload_len: usize = payloads.iter().map(Vec::len).sum();
+            let (tx, receiver) = match assocs.get(&outbound).filter(|tx| !tx.is_closed()) {
+                Some(tx) => (tx.clone(), None),
+                None => match router.open_udp(&outbound, &target).await {
+                    Ok(UdpPipe { tx, rx }) => (tx, Some(rx)),
+                    Err(e) => {
+                        warn!("UDP {target} via {outbound}: {e:#}");
+                        continue;
+                    }
+                },
             };
-            if tx.send(packet).await.is_err() { continue; }
+            let mut sent = true;
+            for data in payloads {
+                if tx.send(Packet { addr: target.clone(), data }).await.is_err() { sent = false; break; }
+            }
+            if !sent { continue; }
             let flow = flows.entry(key.clone()).or_insert_with(|| {
                 let flow = crate::live::UdpLive::new(meta);
                 live_flows.lock().unwrap().insert(key.clone(), flow.0.clone());
@@ -401,6 +440,7 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
             });
             flow.add(payload_len, 0);
             last_sent.insert(key, tokio::time::Instant::now());
+            let Some(mut rx) = receiver else { continue };
             assocs.insert(outbound, tx);
             let relay = relay.clone();
             let live_flows = live_flows.clone();

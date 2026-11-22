@@ -85,8 +85,12 @@ pub fn lookup_owner_asked(udp: bool, local: SocketAddr, rport: u16, asked: Insta
     // The programs that opened such connections lately first, by their own sockets only (a
     // fraction of a millisecond): an app that keeps reconnecting is found before its
     // short-lived socket closes, without walking every process.
+    // Only an exact socket (this local address and peer port) settles it here: a wildcard
+    // UDP match is ranked against the other processes' sockets by the full scan below, where
+    // a more specific socket of another program wins.
+    let exact = canonical(local.ip());
     for pid in likely_pids() {
-        if find(&sys::scan_pid(pid), udp, local, rport).is_some() { return owner_of(pid, None); }
+        if find(&sys::scan_pid(pid), udp, local, rport).is_some_and(|s| s.local_ip == exact && s.remote_port == rport) { return owner_of(pid, None); }
     }
     let mut guard = SNAPSHOT.lock().unwrap();
     // Only a scan taken after the socket existed can tell: an older one may hold another
