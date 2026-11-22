@@ -742,7 +742,7 @@ async fn download_transport(host: &str, port: u16, attempt: usize, proxy: Option
         if let Some(handle) = handle {
             let router = handle.current();
             let decision = router.decide(&target).await?;
-            return router.connect(&decision.outbound, &target).await?.ok_or_else(|| anyhow!("download rejected by current routing policy"));
+            return router.connect_decided(&decision, &target).await?.ok_or_else(|| anyhow!("download rejected by current routing policy"));
         }
     }
     let addresses = crate::util::resolve(host, port).await.context("resolve download server")?;

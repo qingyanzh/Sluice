@@ -459,6 +459,7 @@ impl Router {
         router.dns.set_scripts(&router.scripts);
         router.validate_guards()?;
         router.validate_subnet_paths()?;
+        router.validate_group_cycles()?;
         // Catches group cycles at load time rather than on first request.
         for g in &router.groups {
             router.resolve(&g.name)?;
@@ -907,16 +908,21 @@ impl Router {
     }
 
     pub fn guard_policy_nodes(&self, policy: &str) -> Vec<String> {
-        fn walk(router: &Router, name: &str, out: &mut Vec<String>, depth: usize) {
-            if depth > 16 { return; }
-            if router.outbounds.contains_key(name) {
-                if !out.iter().any(|n| n == name) { out.push(name.to_string()); }
-            } else if let Some(group) = router.group(name) {
-                for option in &group.options { walk(router, option, out, depth + 1); }
+        // Each group is expanded once: shared subgraphs (many groups listing the same automatic
+        // groups) would otherwise be walked once per path, exponentially in the nesting depth.
+        // An explicit stack keeps deep configurations off the call stack; cycles end at `seen`.
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![policy];
+        while let Some(name) = stack.pop() {
+            if !seen.insert(name) { continue; }
+            if self.outbounds.contains_key(name) {
+                out.push(name.to_string());
+            } else if let Some(group) = self.group(name) {
+                // Reversed so the first option is visited first, as before.
+                stack.extend(group.options.iter().rev().map(String::as_str));
             }
         }
-        let mut out = Vec::new();
-        walk(self, policy, &mut out, 0);
         out
     }
 
@@ -1444,7 +1450,7 @@ impl Router {
             if candidates.is_empty() { candidates.push("REJECT".into()); }
         }
         let smart = d.path.iter().any(|name| self.group(name).is_some_and(|g| matches!(g.kind, GroupKind::Smart { .. })));
-        let family = d.guard.map_or(crate::guard::ExitFamily::Any, |i| self.guard.config.defs[i].family);
+        let family = self.exit_family(&d);
         let mut stream = None;
         let mut last_error = None;
         for (index, candidate) in candidates.into_iter().take(3).enumerate() {
@@ -1528,7 +1534,10 @@ impl Router {
     /// Opens a UDP association through `outbound`; `first` is where its first packet goes.
     pub async fn open_udp(&self, outbound: &str, first: &Target) -> Result<crate::udp::UdpPipe> {
         if self.udp_disabled.contains(outbound) { bail!("UDP disabled for outbound {outbound:?}"); }
-        let result: Result<crate::udp::UdpPipe> = async { Ok(match self.outbounds.get(outbound).ok_or_else(|| anyhow!("unknown outbound {outbound:?}"))? {
+        // One absolute deadline for the whole setup (relay hops and protocol handshakes), like
+        // opening a TCP stream: a server that accepts TCP and never answers TLS would otherwise
+        // hold the flow's task and socket forever, since idle handling starts after setup.
+        let setup = async { Ok(match self.outbounds.get(outbound).ok_or_else(|| anyhow!("unknown outbound {outbound:?}"))? {
             Outbound::Upstream(node) => node.open_udp(&self.proxy_targets[outbound], |_| async { Ok(crate::udp::direct_proxy()) }).await?,
             Outbound::Tuic(s) => s.open_udp().await?,
             Outbound::Juicity(s) => s.open_udp(first).await?,
@@ -1551,7 +1560,11 @@ impl Router {
             Outbound::Hysteria2(h) => h.open_udp().await?,
             Outbound::Hysteria(h) => h.open_udp().await?,
             Outbound::Mux(m) => m.open_udp(first).await?,
-        }) }.await;
+        }) };
+        let result: Result<crate::udp::UdpPipe> = match tokio::time::timeout(OPEN_TIMEOUT, setup).await {
+            Ok(result) => result,
+            Err(_) => Err(anyhow!("opening UDP through {outbound:?} timed out after {}s", OPEN_TIMEOUT.as_secs())),
+        };
         if self.smart_node(outbound) {
             return match result {
                 Ok(pipe) => Ok(crate::policy::observed_udp(pipe, self.quality.clone(), outbound)),
@@ -1620,6 +1633,17 @@ impl Router {
     /// Opens `target` through an outbound already decided on; `None` means rejected.
     pub async fn connect(&self, outbound: &str, target: &Target) -> Result<Option<BoxStream>> {
         Ok(self.open(outbound, target).await?.map(crate::stats::counted))
+    }
+
+    /// The exit address family a decision's guard requires (`Any` when unguarded).
+    pub(crate) fn exit_family(&self, d: &Decision) -> crate::guard::ExitFamily {
+        d.guard.map_or(crate::guard::ExitFamily::Any, |i| self.guard.config.defs[i].family)
+    }
+
+    /// [`connect`] for the outbound of `d`, keeping its guard's exit family so a dual-stack
+    /// node cannot pick the other family for a guarded destination.
+    pub async fn connect_decided(&self, d: &Decision, target: &Target) -> Result<Option<BoxStream>> {
+        Ok(self.open_as(&d.outbound, target, self.exit_family(d)).await?.map(crate::stats::counted))
     }
 
     fn smart_node(&self, outbound: &str) -> bool {
@@ -1780,18 +1804,70 @@ impl Router {
             .collect()
     }
 
+    /// Rejects a group that can reach itself through any branch it may take on its own.
+    /// Automatic groups (url-test, fallback, load-balance, smart) and subnet groups choose at
+    /// request time, so every one of their options counts; a select group follows its current
+    /// choice, which `select` checks again when it changes. Resolving one sample path (no
+    /// target) misses a cycle that only some destinations hash to.
+    fn validate_group_cycles(&self) -> Result<()> {
+        let selected = self.selected.read().unwrap();
+        let edges = |name: &str| -> Vec<&str> {
+            let Some(g) = self.group(name) else { return Vec::new() };
+            match &g.kind {
+                GroupKind::Select => selected.get(name).map(String::as_str).into_iter().collect(),
+                GroupKind::Subnet { default, entries } => std::iter::once(default.as_str()).chain(entries.iter().map(|(_, p)| p.as_str())).collect(),
+                GroupKind::Relay => Vec::new(),
+                _ => g.options.iter().map(String::as_str).collect(),
+            }
+        };
+        // 1 = on the current path, 2 = finished. Iterative, so a long chain cannot overflow.
+        let mut state: HashMap<&str, u8> = HashMap::new();
+        for root in &self.groups {
+            if state.contains_key(root.name.as_str()) { continue; }
+            let mut stack: Vec<(&str, Vec<&str>, usize)> = vec![(root.name.as_str(), edges(&root.name), 0)];
+            state.insert(root.name.as_str(), 1);
+            while let Some(top) = stack.last_mut() {
+                let name = top.0;
+                let Some(&child) = top.1.get(top.2) else {
+                    state.insert(name, 2);
+                    stack.pop();
+                    continue;
+                };
+                top.2 += 1;
+                if self.group(child).is_none() { continue; }
+                match state.get(child) {
+                    Some(1) => bail!("policy loop: group {child:?} can reach itself through {name:?}"),
+                    Some(_) => {}
+                    None => { state.insert(child, 1); stack.push((child, edges(child), 0)); }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn validate_subnet_paths(&self) -> Result<()> {
-        fn visit(router: &Router, selected: &HashMap<String, String>, name: &str, stack: &mut Vec<String>) -> Result<()> {
-            let Some(group) = router.group(name) else { return Ok(()) };
-            if stack.len() >= 16 || stack.iter().any(|entry| entry == name) { bail!("subnet policy path contains a loop or exceeds 16 groups at {name:?}"); }
-            stack.push(name.to_string());
-            if group.kind == GroupKind::Select { visit(router, selected, &selected[name], stack)?; }
-            else { for option in &group.options { visit(router, selected, option, stack)?; } }
+        // Returns how many groups the longest path from `name` passes through. Heights are
+        // memoized, so a subgraph shared by many groups is walked once instead of once per
+        // path (exponential in the nesting); a memoized group still counts towards the limit
+        // of 16 groups along the path that reaches it.
+        fn height<'a>(router: &'a Router, selected: &'a HashMap<String, String>, name: &'a str, stack: &mut Vec<&'a str>, memo: &mut HashMap<&'a str, usize>) -> Result<usize> {
+            let Some(group) = router.group(name) else { return Ok(0) };
+            let fail = || anyhow!("subnet policy path contains a loop or exceeds 16 groups at {name:?}");
+            if let Some(&h) = memo.get(name) {
+                return if stack.len() + h > 16 { Err(fail()) } else { Ok(h) };
+            }
+            if stack.len() >= 16 || stack.contains(&name) { return Err(fail()); }
+            stack.push(name);
+            let mut below = 0;
+            if group.kind == GroupKind::Select { below = height(router, selected, &selected[name], stack, memo)?; }
+            else { for option in &group.options { below = below.max(height(router, selected, option, stack, memo)?); } }
             stack.pop();
-            Ok(())
+            memo.insert(name, below + 1);
+            Ok(below + 1)
         }
         let selected = self.selected.read().unwrap();
-        for group in self.groups.iter().filter(|g| matches!(g.kind, GroupKind::Subnet { .. })) { visit(self, &selected, &group.name, &mut Vec::new())?; }
+        let mut memo = HashMap::new();
+        for group in self.groups.iter().filter(|g| matches!(g.kind, GroupKind::Subnet { .. })) { height(self, &selected, &group.name, &mut Vec::new(), &mut memo)?; }
         Ok(())
     }
 
@@ -1799,7 +1875,7 @@ impl Router {
     /// form a cycle with a default choice even when the complete saved graph is valid.
     fn selections_valid(&self) -> bool {
         self.groups.iter().all(|group| self.resolve(&group.name).is_ok()
-            && (group.kind != GroupKind::Relay || self.relay_nodes(&group.name, &mut Vec::new()).is_ok())) && self.validate_subnet_paths().is_ok()
+            && (group.kind != GroupKind::Relay || self.relay_nodes(&group.name, &mut Vec::new()).is_ok())) && self.validate_subnet_paths().is_ok() && self.validate_group_cycles().is_ok()
     }
 
     /// Which server a node is, apart from its name: protocol, host and port. Providers
@@ -1851,6 +1927,7 @@ impl Router {
         let previous = self.selected.write().unwrap().insert(group.to_string(), option.to_string());
         let validated = self.resolve(group).and_then(|_| {
             self.validate_subnet_paths()?;
+            self.validate_group_cycles()?;
             for relay in self.groups.iter().filter(|g| g.kind == GroupKind::Relay) { self.relay_nodes(&relay.name, &mut Vec::new())?; }
             Ok(())
         });
@@ -2220,7 +2297,10 @@ impl Router {
     /// replaced, wherever the same group and option still exist.
     pub fn inherit_state(&self, old: &Router) {
         self.scripts.inherit_overrides(&old.scripts);
-        self.set_mode(old.mode());
+        // Copied without `set_mode`/`select_global`: those close guarded connections when the
+        // value changes, but this router is not installed yet and starts in rule mode. Whether
+        // the reload changed routing is decided afterwards (`reroute_after_reload`).
+        *self.mode.write().unwrap() = old.mode();
         // Compare the full canonical proxy definition in memory. It includes server,
         // credentials and transport options; never log these identity strings.
         let unchanged: std::collections::HashSet<String> = self.proxy_defs.iter().filter(|(name, definition)| {
@@ -2232,7 +2312,9 @@ impl Router {
             && old.proxy_defs.iter().any(|(o, od)| o == name && od.to_line("identity") == d.to_line("identity")));
         self.guard.inherit(&old.guard, &same_node);
         if old.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.set_network_environment(old.network.read().unwrap().clone()); }
-        if let Some(global) = old.global_policy.read().unwrap().as_deref() { let _ = self.select_global(global); }
+        if let Some(global) = old.global_policy.read().unwrap().clone().filter(|g| self.global_options().contains(g)) {
+            *self.global_policy.write().unwrap() = Some(global);
+        }
         let old_selected = old.selected.read().unwrap().clone();
         let mut selected = self.selected.write().unwrap();
         for g in self.groups.iter().filter(|g| g.kind != GroupKind::LoadBalance) {
@@ -2586,6 +2668,13 @@ mod guard_tests {
         family.guard().verify(&family, 0, "Good").await;
         assert!(family.guard().allows(0, "Good"), "checked over IPv4, the way its connections go");
         assert!(family.guard().status_json(&|_| vec!["Good".into()]).contains("\"exit_family\":\"ipv4\""));
+        // HTTP/MITM and rule-set downloads open a decided outbound later; they must keep
+        // the guard's family instead of letting the node pick (`connect_decided`).
+        let d = family.decide(&Target::new("chatgpt.com", 443)).await.unwrap();
+        assert!(d.guard.is_some());
+        assert_eq!(family.exit_family(&d), crate::guard::ExitFamily::V4);
+        let plain = family.decide(&Target::new("unguarded.example", 443)).await.unwrap();
+        assert_eq!(family.exit_family(&plain), crate::guard::ExitFamily::Any);
     }
 
     #[test]
@@ -2808,6 +2897,41 @@ mod tests {
             assert_eq!(reply.data, b"quic");
         }
         peer.await.unwrap();
+    }
+
+    #[test]
+    fn a_cycle_only_some_destinations_take_is_rejected_at_load() {
+        // Without a target, consistent hashing picks DIRECT; example.com would pick G itself.
+        let hashed = Config::parse("[Proxy Group]\nG = load-balance,DIRECT,G,strategy=consistent-hashing\n[Rule]\nFINAL,G\n").unwrap();
+        assert!(Router::new(&hashed).err().unwrap().to_string().contains("policy loop"));
+        let through = Config::parse("[Proxy Group]\nA = fallback,DIRECT,B\nB = url-test,DIRECT,A\n[Rule]\nFINAL,A\n").unwrap();
+        assert!(Router::new(&through).is_err(), "a cycle through two automatic groups");
+        // A select group follows its choice: listing an option that would loop is fine until chosen.
+        let r = router("[Proxy Group]\nS = select,DIRECT,P\nP = fallback,DIRECT,S\n[Rule]\nFINAL,S\n");
+        assert!(r.select("S", "P").is_err(), "choosing P would loop through the fallback");
+        assert!(r.select("S", "DIRECT").is_ok());
+    }
+
+    #[test]
+    fn shared_automatic_groups_are_validated_and_walked_once_per_group() {
+        // 8 layers of 16 load-balance groups, each listing every group of the next layer:
+        // 16^8 paths, but only 128 groups. Walking every path would never finish.
+        let mut groups = String::new();
+        for layer in 0..8 {
+            for i in 0..16 {
+                let next = if layer == 7 { "DIRECT".to_string() } else { (0..16).map(|j| format!("L{}_{j}", layer + 1)).collect::<Vec<_>>().join(",") };
+                groups += &format!("L{layer}_{i} = load-balance,{next}\n");
+            }
+        }
+        let started = std::time::Instant::now();
+        let r = router(&format!("[Proxy Group]\nNetwork = subnet,default=L0_0,SSID:Home=DIRECT\n{groups}[Rule]\nFINAL,Network\n"));
+        assert_eq!(r.guard_policy_nodes("Network"), ["DIRECT"]);
+        assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
+        // The depth limit still counts groups along a path that reaches a memoized subgraph.
+        let mut deep = String::new();
+        for i in 0..17 { deep += &format!("D{i} = load-balance,{}\n", if i == 16 { "DIRECT".into() } else { format!("D{}", i + 1) }); }
+        let config = Config::parse(&format!("[Proxy Group]\nNetwork = subnet,default=D0,SSID:Home=D8\n{deep}[Rule]\nFINAL,Network\n")).unwrap();
+        assert!(Router::new(&config).is_err(), "a path through 17 groups exceeds the limit");
     }
 
     #[tokio::test]
@@ -3304,6 +3428,21 @@ FINAL,DIRECT
         new.inherit_state(&old);
         assert_eq!(new.global_policy(), "DIRECT");
         assert_eq!(new.global_options(), vec!["DIRECT"]);
+    }
+
+    #[test]
+    fn inheriting_global_mode_does_not_close_guarded_connections() {
+        let old = router(CONF);
+        old.set_mode(Mode::Global);
+        let conn = crate::live::register(crate::live::ConnMeta {
+            network: "TCP", target: "inherit-mode.chatgpt.com:443".into(), src: None, rule: "GUARD,chatgpt".into(), policy: "Proxy".into(),
+            chain: vec![], outbound: "A".into(), process: None, client: Default::default(), traffic: Default::default(), guard: Some("chatgpt".into()), name: None, lookup: None
+        });
+        let new = router(CONF);
+        new.inherit_state(&old);
+        assert_eq!(new.mode(), Mode::Global);
+        assert!(!conn.is_closed(), "an unchanged reload must not reroute before installation");
+        crate::live::unregister(conn.id);
     }
 
     #[test]

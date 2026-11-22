@@ -699,10 +699,12 @@ impl Session {
         // As sent upstream (after any body rewrite) and as delivered to the client.
         let body = observed(body, exchange.request_body.clone());
         let started = std::time::Instant::now();
-        let key = format!("{}|{}|{target}", d.outbound, uri.scheme_str().unwrap_or("http"));
+        // The guard's exit family is part of the key: a pooled connection opened for one
+        // family must not carry a request that the guard restricts to the other.
+        let key = format!("{}|{}|{target}|{}", d.outbound, uri.scheme_str().unwrap_or("http"), self.router.exit_family(&d).name());
         let mut sender = match (!upgrade).then(|| self.take(&key)).flatten() {
             Some(s) => s,
-            None => match self.connect(&d.outbound, &target, https, upgrade).await {
+            None => match self.connect(&d, &target, https, upgrade).await {
                 Ok(Some(s)) => s,
                 Ok(None) => {
                     exchange.status = Some(StatusCode::FORBIDDEN.as_u16());
@@ -811,8 +813,8 @@ impl Session {
         Some(list.swap_remove(i))
     }
 
-    async fn connect(&self, outbound: &str, target: &Target, https: bool, upgrade: bool) -> Result<Option<Sender>> {
-        self.setup_upstream(self.router.connect(outbound, target), target, https, upgrade, crate::router::OPEN_TIMEOUT).await
+    async fn connect(&self, d: &crate::router::Decision, target: &Target, https: bool, upgrade: bool) -> Result<Option<Sender>> {
+        self.setup_upstream(self.router.connect_decided(d, target), target, https, upgrade, crate::router::OPEN_TIMEOUT).await
     }
 
     async fn setup_upstream(&self, opening: impl std::future::Future<Output = Result<Option<BoxStream>>>, target: &Target, https: bool, upgrade: bool, timeout: Duration) -> Result<Option<Sender>> {
