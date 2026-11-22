@@ -183,6 +183,12 @@
 
 ## 开发记录
 
+### 2026-11-22 Claude 桌面账号额度提醒与一键切换
+
+- **做了什么**：参考 claude-swap 的自动切换选号规则（不移植其命令行凭据替换），给 Claude 桌面账号加额度提醒。`ClaudeQuotaAlert.swift`：`ClaudeQuotaAdvisor` 是纯逻辑（当前账号五小时/周额度过线 → 推荐两种额度都在线下、较紧额度剩余最多的账号；已过重置时间的窗口按 100% 算，API 账号不参与），`ClaudeQuotaWatch` 在 `AccountUsageRefresh.record`（当前账号的读数）和当前账号变化时判断，按“账号|窗口|重置时间|阶段”去重（`claudeQuota.alerted` 留最近 50 条），发 `AppEvents`（带“切换到 …”动作）和系统通知（`ScriptNotificationPresenter.deliverClaudeQuota`，点击后确认切换）。`ClaudeDesktopSwitch` 统一了账号页、桌面账号卡片和提醒三处的打开/切换（写 `claudeDesktop.lastOpened`），`confirmDesktopSwitch` 从 `DesktopCards` 移出共用。账号页加提醒 Notice 和“额度提醒”菜单（`claudeQuota.threshold`，0 为关闭，默认 90）。
+- **设计取舍**：桌面端切换要退出重开 Claude，所以只提醒、点了再确认，不做后台自动切换。非当前账号不后台查询，推荐依据可能是旧读数（重置时间已过的除外）。
+- **验证**：`swift test --filter 'ClaudeQuota|AccountUsageRefresh|DesktopCard|Localization|AppEvents|Script'` 通过（新增 `ClaudeQuotaAdvisorTests` 7 项）；全量 `swift test` 688 项中失败的都是已知回环用例，另 `RulesLogsPageTests`、`StoppedProbeTests` 在改动前同样失败。`SLUICE_CODEX_SNAPSHOT_DIR` 渲染的 `claude-620.png` 确认提醒条和按钮显示（样例改为未来的重置时间，`ClaudeAccountsView.previewActive` 只供渲染）。没有在真实 Claude 桌面端和真实账号上跑过提醒和切换。
+
 ### 2026-11-22 分片审查：28 片中 26 片的发现已核实并处理
 
 - **方法**：按 `.codex-brief/review/shards.txt` 分 28 片，由 codex 并行只读审查（只报问题不改代码），每片要求逐文件读完并附覆盖表。报告里的每条发现都先读代码核实，再修复、写回归测试、跑定向测试和 clippy，按片提交（`6f51f2f` 到 `68b1ea2`）。S01（服务端）和 W01（网站和打包脚本）的报告因 codex 额度未到，之后补。

@@ -72,7 +72,13 @@ struct ClaudeRefreshGate {
 /// One application-lifetime loop, so navigation and closing the main window do not stop refreshes.
 @MainActor
 final class AccountUsageRefresh: ObservableObject {
-    static let shared = AccountUsageRefresh()
+    static let shared: AccountUsageRefresh = {
+        let refresher = AccountUsageRefresh()
+        refresher.quotaWatch = .shared
+        return refresher
+    }()
+    /// Told about each reading of the account in use (quota alerts); off in tests.
+    var quotaWatch: ClaudeQuotaWatch?
     @Published private(set) var gates: [String: ClaudeRefreshGate] = [:]
     @Published private(set) var errors: [String: String] = [:]
     @Published private(set) var activeClaudeProfile: String?
@@ -199,6 +205,8 @@ final class AccountUsageRefresh: ObservableObject {
         if activeClaudeProfile != active {
             if let activeClaudeProfile { markInactive(activeClaudeProfile) }
             activeClaudeProfile = active
+            // Another account is open: judge it from its cached reading at once.
+            if active != nil { checkQuota() }
         }
         return active
     }
@@ -304,6 +312,13 @@ final class AccountUsageRefresh: ObservableObject {
                            authentication: result.authentication, resetCredits: result.resetCredits)
         if let data = try? JSONEncoder().encode(cache) { defaults.set(data, forKey: "claudeDesktop.directUsage") }
         errors.removeValue(forKey: key)
+        if key == activeClaudeProfile { checkQuota() }
+    }
+
+    /// Re-judges the quota alert from the cached readings (after a reading, a switch or a
+    /// change of the alert line).
+    func checkQuota() {
+        quotaWatch?.evaluate(active: activeClaudeProfile, keys: savedClaudeKeys, usage: usage)
     }
     func clearError(_ key: String) { errors.removeValue(forKey: key) }
 }

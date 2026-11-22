@@ -2501,3 +2501,16 @@
 
 "守护字段不能包含双引号或换行" = "Guard fields cannot contain quotes or line breaks.";
 "请填写有效的守护名称" = "Enter a valid guard name.";
+
+/* Claude quota alerts */
+"正在切换 Claude 账号" = "A Claude account switch is in progress";
+"未能切换 Claude 账号" = "Couldn't switch the Claude account";
+"Claude %@ 的%@已用完" = "Claude %@: %@ used up";
+"Claude %@ 的%@已用 %lld%%" = "Claude %@: %@ %lld%% used";
+"可切换到 %@（剩余 %lld%%）" = "Switch to %@ (%lld%% left)";
+"其他已保存账号的额度也不足" = "The other saved accounts are low on quota too";
+"额度提醒" = "Quota alert";
+"用到 %lld%% 时" = "At %lld%% used";
+"额度提醒 %lld%%" = "Quota alert %lld%%";
+"额度提醒已关闭" = "Quota alert off";
+"当前账号的五小时或周额度用到这个比例时提醒，并推荐额度最多的账号" = "Alerts when the 5-hour or weekly quota of the account in use reaches this share, and suggests the account with the most quota left";

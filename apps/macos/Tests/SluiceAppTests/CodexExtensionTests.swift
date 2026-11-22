@@ -206,20 +206,23 @@ final class CodexExtensionTests: XCTestCase {
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             defer { defaults.removePersistentDomain(forName: suite) }
             let profileID = UUID().uuidString
+            let now = Date().timeIntervalSinceReferenceDate
             defaults.set(try JSONSerialization.data(withJSONObject: [["id": profileID, "label": ""]]),
                          forKey: "claudeDesktop.profiles")
             let sample: [String: Any] = [
                 "email": "personal@example.com", "plan": "Pro",
-                "snapshot": ["checkedAt": 800_000_000,
-                             "session": ["remaining": 100, "reset": 800_010_000],
-                             "week": ["remaining": 1, "reset": 800_500_000]],
+                "snapshot": ["checkedAt": now,
+                             "session": ["remaining": 100, "reset": now + 10_000],
+                             "week": ["remaining": 1, "reset": now + 500_000]],
             ]
             var second = sample
             second["email"] = "work@example.com"
             second["plan"] = "Max 5x"
+            second["snapshot"] = ["checkedAt": now, "session": ["remaining": 80, "reset": now + 10_000],
+                                  "week": ["remaining": 64, "reset": now + 300_000]]
             defaults.set(try JSONSerialization.data(withJSONObject: ["default": sample, profileID: second]),
                          forKey: "claudeDesktop.directUsage")
-            let content = ClaudeAccountsView(extensionManager: .claudePreview())
+            let content = ClaudeAccountsView(extensionManager: .claudePreview(), previewActive: "default")
                 .defaultAppStorage(defaults)
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).padding(.top, 24)
                 .frame(width: 620).background(DS.page).foregroundStyle(DS.ink)

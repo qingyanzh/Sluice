@@ -7,6 +7,8 @@ struct ClaudeAccountsView: View {
     private typealias Profile = ClaudeAccountProfile
     private typealias UsageEntry = ClaudeAccountUsageEntry
     @ObservedObject var refresher: AccountUsageRefresh = .shared
+    /// Visual review only: the account taken as open when no Claude is running.
+    var previewActive: String? = nil
 
     private enum Destination: Equatable, Identifiable {
         case standard
@@ -25,6 +27,7 @@ struct ClaudeAccountsView: View {
     private var enabled: Bool { extensionManager.enabled }
     @AppStorage("claudeDesktop.defaultLabel") private var defaultLabel = "默认账户"
     @AppStorage("claudeDesktop.directUsage") private var storedUsage = Data()
+    @AppStorage(ClaudeQuotaAdvisor.thresholdKey) private var quotaThreshold = ClaudeQuotaAdvisor.defaultThreshold
     @State private var current: Destination?
     @State private var feedback: String?
     @State private var opening = false
@@ -73,6 +76,17 @@ struct ClaudeAccountsView: View {
                     Button("关闭") { self.launchError = nil }.glassButton()
                 }
             }
+            if enabled && extensionManager.installed, pendingLogin == nil, let advice = quotaAdvice {
+                let text = ClaudeQuotaWatch.text(advice) { displayLabel(destination(forKey: $0)) }
+                Notice(tone: advice.exhausted ? DS.fail : DS.warn, icon: "gauge.with.dots.needle.67percent",
+                       title: text.title, detail: text.hint) {
+                    if let target = advice.target {
+                        Button(String(format: L("切换到 %@"), displayLabel(destination(forKey: target)))) {
+                            switching = destination(forKey: target)
+                        }.glassButton(prominent: true)
+                    }
+                }
+            }
             if pendingLogin != nil {
                 Notice(tone: DS.info, icon: "person.crop.circle", title: L("请在 Claude 完成登录"),
                        detail: L("登录后自动读取邮箱、套餐和额度")) {
@@ -98,7 +112,8 @@ struct ClaudeAccountsView: View {
                                                     await openDesktop(lastDestination, replacingCurrent: false)
                                                 }
                                             }
-                                        })
+                                        },
+                                        extra: AnyView(quotaMenu))
                     if defaultLabel.isEmpty && profiles.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("还没有保存账号").font(DS.label)
@@ -183,6 +198,30 @@ struct ClaudeAccountsView: View {
                 if lastOpened == destination.storageKey { lastOpened = "" }
             }
         } message: { _ in Text("移除列表入口，保留登录和会话文件") }
+    }
+
+    /// The account open now is past the alert line (from the cached readings).
+    private var quotaAdvice: ClaudeQuotaAdvice? {
+        guard let active = current?.storageKey ?? previewActive else { return nil }
+        let keys = (defaultLabel.isEmpty ? [] : ["default"]) + profiles.map { $0.id.uuidString }
+        return ClaudeQuotaAdvisor.advice(active: active, keys: keys, usage: usage, threshold: quotaThreshold)
+    }
+
+    private var quotaMenu: some View {
+        Menu {
+            Picker("额度提醒", selection: Binding(get: { quotaThreshold }, set: {
+                quotaThreshold = $0
+                refresher.checkQuota()
+            })) {
+                ForEach(ClaudeQuotaAdvisor.choices, id: \.self) { Text(String(format: L("用到 %lld%% 时"), $0)).tag($0) }
+                Text("关闭").tag(0)
+            }.pickerStyle(.inline).labelsHidden()
+        } label: {
+            Text(quotaThreshold > 0 ? String(format: L("额度提醒 %lld%%"), quotaThreshold) : L("额度提醒已关闭"))
+        }
+        .glassMenu()
+        .fixedSize()
+        .appHelp("当前账号的五小时或周额度用到这个比例时提醒，并推荐额度最多的账号")
     }
 
     private func displayLabel(_ destination: Destination) -> String {
@@ -359,8 +398,7 @@ struct ClaudeAccountsView: View {
         defer { opening = false }
 
         do {
-            try await ClaudeDesktopSession.open(profile: destination.id, replacingCurrent: replacingCurrent)
-            lastOpened = destination.storageKey
+            try await ClaudeDesktopSwitch.shared.open(destination.storageKey, replacingCurrent: replacingCurrent)
             current = destination.id == nil ? await detectCurrent() : destination
         } catch {
             current = await detectCurrent()
