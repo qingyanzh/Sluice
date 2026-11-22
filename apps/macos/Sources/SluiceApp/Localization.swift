@@ -93,15 +93,17 @@ enum Localization {
     }
 
     private static func fill(_ value: String, with parts: [String]) -> String {
-        let specifier = try! NSRegularExpression(pattern: "%(?:@|lld|ld|d|u|llu|f|\\.\\d+f)")
+        // `%@`, `%lld`… in order, or positional `%2$@`, `%1$lld` (translations often reorder).
+        let specifier = try! NSRegularExpression(pattern: "%(?:(\\d+)\\$)?(?:@|lld|ld|d|u|llu|f|\\.\\d+f)")
         var result = ""
         var last = value.startIndex
         var index = 0
         for match in specifier.matches(in: value, range: NSRange(value.startIndex..., in: value)) {
             let r = Range(match.range, in: value)!
             result += value[last..<r.lowerBound]
-            result += index < parts.count ? parts[index] : ""
-            index += 1
+            var slot = index
+            if let position = Range(match.range(at: 1), in: value).flatMap({ Int(value[$0]) }) { slot = position - 1 } else { index += 1 }
+            result += parts.indices.contains(slot) ? parts[slot] : ""
             last = r.upperBound
         }
         result += value[last...]

@@ -39,3 +39,12 @@ final class LibraryImportNamingTests: XCTestCase {
         XCTAssertTrue(text.contains("B = relay, A 2, B直连"), text)
     }
 }
+
+final class FeedbackRedactionTests: XCTestCase {
+    func testShareLinksOfEverySchemeAndJSONCredentialsAreRedacted() {
+        let text = #"juicity://01010101-0101-0101-0101-010101010101:demo-secret@proxy.example:443 and {"password":"demo-secret","token":"demo-token"} and ssh://u:p@h:22"#
+        let out = ReportCenter.redact(text)
+        XCTAssertFalse(out.contains("demo-secret") || out.contains("demo-token") || out.contains("u:p@h"), out)
+        XCTAssertTrue(ReportCenter.redact("password=a b").contains("[REDACTED]"))
+    }
+}
