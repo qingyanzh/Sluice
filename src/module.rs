@@ -26,7 +26,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 
 use crate::config::Config;
@@ -348,7 +348,10 @@ pub async fn apply(cfg: Config, base: &Path, strict: bool) -> Result<Config> {
     for (index, module) in modules.iter().enumerate().rev() {
         let status = &mut statuses[index];
         if !module.enabled { continue; }
-        let body = match crate::ruleset::fetch_validated(&module.location, base, Duration::from_secs(module.update_interval), None, |_| Ok(())).await {
+        let body = match crate::ruleset::fetch_validated(&module.location, base, Duration::from_secs(module.update_interval), None,
+            // A download that is not a module (a maintenance page, an error body) must not
+            // replace the last usable copy in the cache.
+            |text| preview(text).map(|_| ())).await {
             Ok(result) => result.text,
             // A local file that is missing is the profile's mistake; a remote module that
             // cannot be downloaded right now must not keep the profile from loading.
@@ -379,6 +382,9 @@ pub async fn apply(cfg: Config, base: &Path, strict: bool) -> Result<Config> {
         let result = merge(&text, &parsed).and_then(|(merged, added)| {
             let candidate = Config::parse(&merged)?;
             check_policies(&candidate, rules, &known)?;
+            // `[Host]`, `[DNS Rule]` and the other DNS sections are only checked when the
+            // resolver is built. A bad value there must skip this module, not stop the profile.
+            crate::dns::Resolver::new(&candidate).context("DNS settings")?;
             Ok((merged, added, candidate.rules.len()))
         });
         match result {
@@ -495,6 +501,12 @@ mod tests {
         assert!(effective(&profile, &files, true).await.is_err(), "a strict check refuses a module that does not fit");
         let profile = format!("{PROFILE}[Module]\nE = missing.sgmodule\n");
         assert!(effective(&profile, &[], true).await.is_err(), "and one that cannot be read");
+        let bad_host = "[Host]\nexample.test = not an address\n";
+        let profile = format!("{PROFILE}[Module]\nH = h.sgmodule\nG = g.sgmodule\n");
+        let cfg = effective(&profile, &[("h.sgmodule", bad_host), ("g.sgmodule", good)], false).await.unwrap();
+        assert!(cfg.module_status[0].error.is_some(), "a bad [Host] value skips its module");
+        assert!(cfg.hosts.is_empty() && cfg.module_status[1].error.is_none());
+        crate::dns::Resolver::new(&cfg).unwrap();
     }
 
     #[test]
@@ -524,7 +536,9 @@ mod script_tests {
         let cfg=Config::parse("[Module]\nfirst=one.sgmodule\nsecond=two.sgmodule\n[Script]\nbase=type=dns,script-path=base.js\n[Rule]\nFINAL,DIRECT\n").unwrap();
         let cfg=apply(cfg,&dir,true).await.unwrap();assert_eq!(cfg.scripts.iter().map(|s|s.name.as_str()).collect::<Vec<_>>(),["one","two","base"]);
         assert_eq!(cfg.scripts[0].path,dir.join("one.js").to_str().unwrap());
-        for line in ["[Script]\na=type=dns,script-path=/etc/passwd\n","[Map Local]\n^https://example.com/ data-type=file,data=file:///etc/passwd\n"] {assert!(crate::profile_import::rebase_resources(line,"https://example.org/module.sgmodule").is_err());}
+        for line in ["[Script]\na=type=dns,script-path=/etc/passwd\n","[Map Local]\n^https://example.com/ data-type=file,data=file:///etc/passwd\n",
+            "[ Map Local ]\n^https://example.com/ data-type = file,data=/etc/passwd\n","[ Script ]\na=type=dns,script-path=/etc/passwd\n",
+            "[Map Local]\n^https://example.com/ data-type=FILE,data=/etc/passwd\n"] {assert!(crate::profile_import::rebase_resources(line,"https://example.org/module.sgmodule").is_err());}
         let remote=crate::profile_import::rebase_resources("[Script]\na=type=dns,script-path=./a.js\n","https://example.org/scripts/module.sgmodule").unwrap();assert!(remote.contains("https://example.org/scripts/a.js"));
     }
 }

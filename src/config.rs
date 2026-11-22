@@ -583,7 +583,12 @@ pub struct NodeScope {
 
 impl NodeScope {
     pub fn takes_subscription(&self, name: &str) -> bool { self.subscriptions.iter().any(|s| s == name) }
-    pub fn takes_node(&self, key: &str) -> bool { self.nodes.iter().any(|n| n.eq_ignore_ascii_case(key)) }
+    /// A manual node or chain, by its name: names are case-sensitive everywhere else, so
+    /// `HK` and `hk` are different nodes here too.
+    pub fn takes_node(&self, name: &str) -> bool { self.nodes.iter().any(|n| n == name) }
+    /// A subscription node, by its server identity (`kind|server|port`), whose host part
+    /// is case-insensitive.
+    pub fn takes_server(&self, identity: &str) -> bool { self.nodes.iter().any(|n| n.eq_ignore_ascii_case(identity)) }
 }
 
 fn split_kv(line: &str) -> Result<(&str, &str)> {

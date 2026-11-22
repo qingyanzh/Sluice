@@ -265,11 +265,14 @@ pub(crate) fn rebase_resources(body: &str, source: &str) -> Result<String> {
     let map_data = regex::Regex::new(r#"(?P<prefix>(?:^|,)\s*data\s*=\s*)(?:"(?P<quoted>[^"]*)"|(?P<plain>[^,]*))"#)?;
     let script_path = regex::Regex::new(r#"(?P<prefix>\bscript-path\s*=\s*)(?:"(?P<quoted>[^"]*)"|(?P<plain>[^,]*))"#)?;
     let policy_path = regex::Regex::new(r#"(?P<prefix>\bpolicy-path\s*=\s*)(?:"(?P<quoted>[^"]*)"|(?P<plain>[^,]*))"#)?;
-    let mut current = "";
+    // Headings are normalized the way `Config::parse` and the module parser read them
+    // (`[ Map Local ]` is `[Map Local]`), so no spelling of a section escapes rebasing.
+    let mut heading = String::new();
     let mut output = Vec::new();
     for raw in body.split('\n') {
         let line = raw.trim();
-        if line.starts_with('[') && line.ends_with(']') { current = line; }
+        if line.starts_with('[') && line.ends_with(']') { heading = format!("[{}]", line[1..line.len() - 1].trim()); }
+        let current = heading.as_str();
         if line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") { output.push(raw.to_string()); continue; }
         let mut rewritten = raw.to_string();
         if matches!(current, "[General]" | "[MITM]") {
@@ -285,7 +288,7 @@ pub(crate) fn rebase_resources(body: &str, source: &str) -> Result<String> {
                 fields[1] = resource_reference(source, &fields[1], true)?;
                 rewritten = fields.join(",");
             }
-        } else if matches!(current, "[Script]" | "[Proxy]" | "[Subscription]" | "[Proxy Group]") || (current == "[Map Local]" && line.replace(' ', "").contains("data-type=file")) {
+        } else if matches!(current, "[Script]" | "[Proxy]" | "[Subscription]" | "[Proxy Group]") || (current == "[Map Local]" && line.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase().contains("data-type=file")) {
             let ssh = line.split_once('=').is_some_and(|(_, value)| value.split(',').next().is_some_and(|kind| kind.trim().eq_ignore_ascii_case("ssh")));
             let regex = match current {
                 "[Script]" => &script_path,

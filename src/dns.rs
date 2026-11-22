@@ -762,7 +762,9 @@ impl Hosts {
             if name.contains(['*', '?']) {
                 hosts.patterns.push((name, v));
             } else {
-                hosts.exact.insert(name, v);
+                // The first definition wins, as for patterns: modules are put in front of the
+                // profile's own lines so that the module listed first takes precedence.
+                hosts.exact.entry(name).or_insert(v);
             }
         }
         Ok(hosts)
@@ -1689,6 +1691,8 @@ mod tests {
         assert_eq!(h.lookup("lan"), None);
         assert_eq!(h.lookup("example.org"), None);
         assert!(Hosts::parse(&[("a.com".into(), "b.com".into())]).is_err());
+        let first = Hosts::parse(&[("Dup.Example.".into(), "192.0.2.1".into()), ("dup.example".into(), "192.0.2.2".into())]).unwrap();
+        assert!(matches!(first.lookup("dup.example"), Some(HostValue::Static(ips)) if ips == &["192.0.2.1".parse::<IpAddr>().unwrap()]), "the first definition wins");
     }
 
     #[test]

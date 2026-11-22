@@ -92,7 +92,9 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
     if let Some(bytes) = WRITES.try_with(|writes| writes.borrow().iter().rev().find(|w| w.path == path).map(|w| w.bytes.clone())).ok().flatten() {
         return Ok(bytes);
     }
-    let file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
+    // Non-blocking open: a FIFO planted in the cache would otherwise block here, before
+    // the file type is checked. Reads of a regular file are unaffected by the flag.
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > 32 << 20 { return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid cache file")); }
     let mut bytes = Vec::new();
@@ -267,5 +269,18 @@ mod tests {
         std::os::unix::fs::symlink(&*root, &link).unwrap();
         assert!(write(&link.join("unsafe"), b"no").is_err());
         assert!(!root.join("unsafe").exists());
+    }
+
+    #[test]
+    fn a_fifo_in_the_cache_is_refused_without_blocking() {
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-cache-fifo-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&root).unwrap();
+        let fifo = root.join("fifo");
+        let name = CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        // No writer ever opens it: a blocking open would hang the test here.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || { let _ = tx.send(read(&fifo).is_err()); });
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(true));
     }
 }
