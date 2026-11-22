@@ -48,10 +48,11 @@ pub const OBFS: &[&str] = &["plain", "http_simple", "http_post", "tls1.2_ticket_
 impl Config {
     #[allow(clippy::too_many_arguments)] // the fields of an SSR link, in link order
     /// Checks and normalises names: lower case, `_compatible` suffixes dropped (they only
-    /// change server behaviour), `table`/`dummy` read as `none`.
+    /// change server behaviour), `dummy` read as `none`. `table` is a real (if weak) cipher,
+    /// not plaintext: it is refused, never sent as `none`.
     pub fn new(server: String, port: u16, method: &str, password: &str, protocol: &str, protocol_param: &str, obfs: &str, obfs_param: &str) -> Result<Self> {
         let norm = |s: &str| s.trim().to_ascii_lowercase().trim_end_matches("_compatible").to_string();
-        let method = match norm(method).as_str() { "dummy" | "table" | "" => "none".to_string(), m => m.to_string() };
+        let method = match norm(method).as_str() { "dummy" | "" => "none".to_string(), m => m.to_string() };
         let protocol = match norm(protocol).as_str() { "" => "origin".to_string(), p => p.to_string() };
         let obfs = match norm(obfs).as_str() { "" => "plain".to_string(), o => o.to_string() };
         if !METHODS.contains(&method.as_str()) { bail!("SSR cipher {method:?} not supported (supported: {})", METHODS.join(", ")); }
