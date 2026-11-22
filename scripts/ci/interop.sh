@@ -9,7 +9,15 @@ set -u
 cd "$(dirname "$0")/../.."
 source scripts/ci/api_auth.sh
 work=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$work"' EXIT
+pf_token=""
+# The port-hopping case loads its own pf rules: afterwards the system's rules come back and the
+# pf reference taken for the test is released (pf stays on only if something else enabled it).
+restore_pf() {
+    [ -n "$pf_token" ] || return 0
+    sudo pfctl -f /etc/pf.conf 2>/dev/null || true
+    sudo pfctl -X "$pf_token" 2>/dev/null || true
+}
+trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; restore_pf; rm -rf "$work"' EXIT
 unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY no_proxy
 
 uuid=b831381d-6324-4d53-ad4f-8cda48b30811
@@ -346,7 +354,9 @@ hysteria server -c "$work/hy-obfs.yaml" > "$work/hy-obfs.log" 2>&1 &
 hysteria1 server -c "$work/hy1.json" > "$work/hy1.log" 2>&1 &
 hysteria1 server -c "$work/hy1-obfs.json" > "$work/hy1-obfs.log" 2>&1 &
 # Port hopping, as a real server deploys it: pf redirects the whole range to one listener.
-echo "rdr pass on lo0 inet proto udp from any to 127.0.0.1 port 19450:19459 -> 127.0.0.1 port 19444" | sudo pfctl -Ef - 2>&1 | grep -v ALTQ || true
+pf_out=$(echo "rdr pass on lo0 inet proto udp from any to 127.0.0.1 port 19450:19459 -> 127.0.0.1 port 19444" | sudo pfctl -Ef - 2>&1)
+echo "$pf_out" | grep -v ALTQ || true
+pf_token=$(echo "$pf_out" | awk -F': ' '/^Token/{print $2; exit}')
 cat > "$work/xray-client.json" <<EOF
 {"log":{"loglevel":"warning"},
 "inbounds":[{"listen":"127.0.0.1","port":10808,"protocol":"socks","settings":{"udp":true}}],
@@ -378,7 +388,8 @@ fails=$control_fail
 printf '%-20s %-6s %-12s %s / %s\n' NODE HTTPS DOWNLOAD UDP CONE
 for node in DIRECT SS-AES256 SS-CHACHA VMess VLESS Trojan-TLS VMess-WS-TLS VLESS-WS VLESS-gRPC-TLS VMess-gRPC VLESS-REALITY VLESS-REALITY-Vision VLESS-TLS-Vision VLESS-XHTTP-TLS VLESS-XHTTP-StreamUp VLESS-XHTTP-REALITY Hysteria2 Hy2-Obfs Hy2-Hopping Hysteria1 Hy1-Obfs SS-Obfs-HTTP SS-Obfs-TLS SS-V2rayPlugin VMess-Legacy VLESS-HTTPUpgrade; do
     log_start=$(wc -l < "$work/sluice.log")
-    api_curl 16170 -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=$node" > /dev/null
+    # A rejected selection would leave the previous node in charge and test that one instead.
+    selected=$(api_curl 16170 -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:16170/v1/policies/P?select=$node")
     https=$(curl -s -m 15 -o /dev/null -w '%{http_code}' --socks5-hostname 127.0.0.1:16153 https://example.com/)
     size=$(curl -s -m 60 -o /dev/null -w '%{size_download}' --socks5-hostname 127.0.0.1:16153 \
         'https://speed.cloudflare.com/__down?bytes=10000000')
@@ -387,6 +398,7 @@ for node in DIRECT SS-AES256 SS-CHACHA VMess VLESS Trojan-TLS VMess-WS-TLS VLESS
     # v2fly's Mux has no XUDP, so its UDP sessions are not full-cone: nothing Sluice can fix.
     [ "$node" = VMess-Legacy ] && cone="full-cone ok (n/a: v2fly server, $cone)"
     ok=yes
+    [ "$selected" = 200 ] || { ok=no; echo "selecting $node failed (HTTP $selected)"; }
     [ "$https" = 200 ] || ok=no
     [ "$size" = 10000000 ] || ok=no
     [[ "$udp" == "replies 23/23"* ]] || ok=no

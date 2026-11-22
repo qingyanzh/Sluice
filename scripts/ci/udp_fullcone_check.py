@@ -34,11 +34,22 @@ def serve_b():
 threading.Thread(target=serve_a, daemon=True).start()
 threading.Thread(target=serve_b, daemon=True).start()
 
+def recv_exact(sock, n):
+    """Reads exactly n bytes: a reply may arrive in several reads."""
+    out = b""
+    while len(out) < n:
+        chunk = sock.recv(n - len(out))
+        if not chunk:
+            raise ConnectionError(f"SOCKS server closed after {len(out)} of {n} bytes")
+        out += chunk
+    return out
+
+
 ctl = socket.create_connection(("127.0.0.1", proxy_port), timeout=5)
 ctl.sendall(b"\x05\x01\x00")
-assert ctl.recv(2) == b"\x05\x00"
+assert recv_exact(ctl, 2) == b"\x05\x00"
 ctl.sendall(b"\x05\x03\x00\x01\x00\x00\x00\x00\x00\x00")
-rep = ctl.recv(10)
+rep = recv_exact(ctl, 10)
 assert rep[1] == 0, f"associate failed: {rep!r}"
 relay = (socket.inet_ntoa(rep[4:8]), struct.unpack(">H", rep[8:10])[0])
 u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -63,17 +74,25 @@ def collect(want):
 
 
 missing = set()
+# B's reply to a packet sent only to A is what tells full-cone apart, and it can only be tested
+# before anything is sent to B: once B has been contacted, a port-restricted relay lets B in
+# too. So it is judged on the first attempt; retries only cover the replies that may be lost.
+unsolicited_seen = False
 for attempt in range(3):
     tag = str(attempt).encode()
     send(pa, b"one" + tag)
-    want = {(pa, b"A:one" + tag), (pb, b"B-for-A:one" + tag)}
+    want = {(pa, b"A:one" + tag)} | (set() if attempt else {(pb, b"B-for-A:one" + tag)})
     got = collect(want)
+    if attempt == 0:
+        unsolicited_seen = (pb, b"B-for-A:one" + tag) in got
     send(pb, b"two" + tag)
     want2 = {(pb, b"B:two" + tag)}
     got |= collect(want2)
     missing = (want | want2) - got
     if not missing:
         break
+if not unsolicited_seen:
+    missing.add((pb, b"B-for-A:one0"))
 names = {pa: "A", pb: "B"}
 if missing:
     print("full-cone FAIL, missing " + ", ".join(f"{p.decode()} from {names.get(s, s)}" for s, p in sorted(missing)))
