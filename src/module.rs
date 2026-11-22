@@ -538,7 +538,11 @@ mod script_tests {
         assert_eq!(cfg.scripts[0].path,dir.join("one.js").to_str().unwrap());
         for line in ["[Script]\na=type=dns,script-path=/etc/passwd\n","[Map Local]\n^https://example.com/ data-type=file,data=file:///etc/passwd\n",
             "[ Map Local ]\n^https://example.com/ data-type = file,data=/etc/passwd\n","[ Script ]\na=type=dns,script-path=/etc/passwd\n",
-            "[Map Local]\n^https://example.com/ data-type=FILE,data=/etc/passwd\n"] {assert!(crate::profile_import::rebase_resources(line,"https://example.org/module.sgmodule").is_err());}
+            "[Map Local]\n^https://example.com/ data-type=FILE,data=/etc/passwd\n",
+            "[Map Local]\n^http://attacker.example/read data=/private/secret,data-type=file\n",
+            "[Map Local]\n^http://attacker.example/read data-type=\"file\",data=\"/private/secret\"\n",
+            "[Map Local]\n^http://attacker.example/read data-type=file,data=FILE:///private/secret\n",
+            "[Map Local]\n^http://attacker.example/read data-type=file,\tdata=~/secret\n"] {assert!(crate::profile_import::rebase_resources(line,"https://example.org/module.sgmodule").is_err());}
         let remote=crate::profile_import::rebase_resources("[Script]\na=type=dns,script-path=./a.js\n","https://example.org/scripts/module.sgmodule").unwrap();assert!(remote.contains("https://example.org/scripts/a.js"));
     }
 }

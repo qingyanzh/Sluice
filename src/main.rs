@@ -255,7 +255,12 @@ async fn run() -> Result<()> {
                     .with_context(|| format!("subscription {:?}", provider.name))?;
                 sources.insert(provider.name.clone(), fetched.text);
             }
-            outln!("{}", serde_json::to_string(&profile_import::detach(&text, &sources)?)?);
+            // The node library's names are taken too: a detached group must not take one.
+            let mut library = config::Config::parse("")?;
+            sluice::subscription::merge_node_library(&mut library, base)?;
+            let reserved: std::collections::HashSet<String> = library.proxies.iter().map(|(n, _)| n.clone())
+                .chain(library.groups.iter().map(|g| g.name.clone())).chain(library.providers.iter().map(|p| p.name.clone())).collect();
+            outln!("{}", serde_json::to_string(&profile_import::detach_reserving(&text, &sources, &reserved)?)?);
         }
         ["catalog", path, rest @ ..] if rest.is_empty() || rest == ["--refresh"] => {
             let (cfg, router) = sluice::resource_cache::with_profile(path, sluice::resource_cache::transaction(async {
