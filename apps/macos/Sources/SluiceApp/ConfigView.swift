@@ -109,7 +109,7 @@ struct ConfigView: View {
         .confirmationDialog("切换配置会放弃当前未保存的修改", isPresented: Binding(
             get: { pendingSwitch != nil }, set: { if !$0 { pendingSwitch = nil } })) {
             if let name = pendingSwitch {
-                Button("放弃修改并切换到「\(name)」", role: .destructive) { switchProfile(name) }
+                Button("放弃修改并切换到「\(name)」", role: .destructive) { draft.restore(draft.saved); switchProfile(name) }
                 Button("复制草稿并切换到「\(name)」") { switchProfile(name, copyingDraft: true) }
             }
             Button("取消", role: .cancel) { pendingSwitch = nil }
@@ -198,12 +198,14 @@ struct ConfigView: View {
     private func switchProfile(_ name: String, copyingDraft: Bool = false) {
         guard !draft.busy else { return }
         let submitted = draft.text
+        if copyingDraft { draft.restore(draft.saved) }
         pendingSwitch = nil
         draft.busy = true
         Task {
             defer { draft.busy = false }
             do {
-                if copyingDraft { try await core.copyDraftAndSwitch(to: name, text: submitted) }
+                // The draft goes with the copy; the profile left behind keeps its saved text.
+                if copyingDraft { try await core.copyDraftAndSwitch(to: name, text: submitted); }
                 else { try await core.switchProfile(to: name) }
                 draft.message = nil
                 load()
