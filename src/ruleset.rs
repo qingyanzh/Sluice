@@ -30,7 +30,21 @@ tokio::task_local! {
     static STARTUP_DEADLINE: tokio::time::Instant;
     // A cache fallback is a successful build, but still needs a short retry.
     static REFRESH_FAILED: std::cell::Cell<bool>;
+    // Set for a reload made because the update interval came round (not startup, not a
+    // config edit): only then may a template that was never downloaded be fetched.
+    static SCHEDULED_REFRESH: ();
+    // Why a rule set's download failed when its stale cache was used instead.
+    static STALE_ERROR: std::cell::RefCell<Option<String>>;
 }
+
+fn note_stale(error: &anyhow::Error) { let _ = STALE_ERROR.try_with(|stale| *stale.borrow_mut() = Some(format!("{error:#}"))); }
+
+/// Runs a reload as the scheduled update of remote resources.
+pub(crate) async fn as_scheduled_refresh<T>(future: impl std::future::Future<Output = T>) -> T {
+    SCHEDULED_REFRESH.scope((), future).await
+}
+
+fn scheduled_refresh() -> bool { SCHEDULED_REFRESH.try_with(|_| ()).is_ok() }
 
 pub(crate) async fn with_refresh_status<T>(future: impl std::future::Future<Output = T>) -> (T, bool) {
     REFRESH_FAILED.scope(std::cell::Cell::new(false), async {
@@ -108,12 +122,14 @@ impl SetKind {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct SetData {
     pub(crate) loaded: bool,
     pub(crate) exact: HashSet<String>,
     pub(crate) suffix: HashSet<String>,
     pub(crate) raw_suffix: Vec<String>,
+    /// Names strictly below these domains, not the domain itself (MRS `+.example.com`).
+    pub(crate) below: HashSet<String>,
     pub(crate) ip_ranges: Vec<(IpAddr, IpAddr)>,
     pub(crate) keyword: Vec<String>,
     pub(crate) regex: Vec<regex::Regex>,
@@ -170,7 +186,9 @@ impl SetData {
                 self.suffix.insert(value.trim_start_matches('.').to_string());
             }
             "DOMAIN-KEYWORD" => self.keyword.push(value),
-            "IP-CIDR" | "IP-CIDR6" => match Cidr::parse(&value) {
+            // A line's own `no-resolve` must survive: such entries are kept as matchers that never
+            // resolve a name, whatever the set's rule says. Plain entries use the fast range list.
+            "IP-CIDR" | "IP-CIDR6" if !parts[2..].iter().any(|o| o.trim().eq_ignore_ascii_case("no-resolve")) => match Cidr::parse(&value) {
                 Ok(c) => self.cidr.push(c),
                 Err(_) => return false,
             },
@@ -185,7 +203,7 @@ impl SetData {
     }
 
     pub fn len(&self) -> usize {
-        self.exact.len() + self.suffix.len() + self.keyword.len() + self.regex.len() + self.cidr.len() + self.others.len() + self.raw_suffix.len() + self.ip_ranges.len()
+        self.exact.len() + self.suffix.len() + self.below.len() + self.keyword.len() + self.regex.len() + self.cidr.len() + self.others.len() + self.raw_suffix.len() + self.ip_ranges.len()
     }
 
     pub fn is_empty(&self) -> bool { self.len() == 0 }
@@ -204,12 +222,13 @@ impl SetData {
             return true;
         }
         let mut rest = domain;
+        let mut strictly_below = false;
         loop {
-            if self.suffix.contains(rest) {
+            if self.suffix.contains(rest) || (strictly_below && self.below.contains(rest)) {
                 return true;
             }
             match rest.split_once('.') {
-                Some((_, tail)) => rest = tail,
+                Some((_, tail)) => { rest = tail; strictly_below = true; }
                 None => return false,
             }
         }
@@ -259,6 +278,25 @@ impl RuleSet {
     }
 
     pub fn hit(&self) { self.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+
+    /// Same source, type and options: the set a reload rebuilt from the same rule.
+    fn same_source(&self, other: &RuleSet) -> bool {
+        self.source == other.source && self.kind == other.kind && self.geosite_tag == other.geosite_tag
+            && self.geoip_tag == other.geoip_tag && self.download_via == other.download_via
+    }
+
+    /// After a reload, a set that failed to load keeps what the running router had for the
+    /// same source instead of matching nothing, so a briefly unreadable list or download does
+    /// not silently send its traffic to the next rule. Returns whether it took the old data.
+    pub(crate) fn keep_previous_on_failure(&self, previous: &[Arc<RuleSet>]) -> bool {
+        if self.data.read().unwrap().loaded { return false; }
+        let Some(error) = self.status.lock().unwrap().error.clone() else { return false };
+        let Some(old) = previous.iter().find(|old| old.same_source(self) && old.data.read().unwrap().loaded) else { return false };
+        *self.data.write().unwrap() = old.data.read().unwrap().clone();
+        *self.status.lock().unwrap() = SetStatus { error: Some(error), ..old.status.lock().unwrap().clone() };
+        warn!("rule set {}: keeping the previously loaded entries after a failed reload", self.source);
+        true
+    }
 
     fn record(&self, outcome: &Result<(usize, String)>) {
         let mut status = self.status.lock().unwrap();
@@ -412,14 +450,17 @@ pub(crate) fn rollout_admits(text: &str, install_id: &str) -> Result<()> {
 /// A random id for this install, kept in the cache directory; only used to place the
 /// install in a template rollout, never sent anywhere.
 fn install_id() -> String {
+    // Through the cache's own reader and writer: no symlinks or hard links are followed and a
+    // root core writes as the profile's owner, so a planted `install-id` link cannot make it
+    // overwrite another file.
     let path = cache_dir().join("install-id");
-    if let Ok(id) = std::fs::read_to_string(&path) {
+    if let Ok(bytes) = crate::resource_cache::read(&path) {
+        let id = String::from_utf8_lossy(&bytes);
         let id = id.trim();
         if id.len() >= 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) { return id.to_string(); }
     }
     let id = hex::encode(rand::random::<[u8; 16]>());
-    if let Some(dir) = path.parent() { let _ = std::fs::create_dir_all(dir); }
-    let _ = std::fs::write(&path, &id);
+    let _ = crate::resource_cache::write(&path, id.as_bytes());
     id
 }
 
@@ -433,23 +474,43 @@ async fn template(source: &str, max_age: Duration, validate: &impl Fn(&str) -> R
     let url = format!("{}/{name}.yaml", template_base().trim_end_matches('/'));
     let signature_url = format!("{url}.sig");
     let downloaded = !crate::resource_cache::candidates(&cache_path(&url, None)).iter().all(|p| crate::resource_cache::read(p).is_err());
-    if (cfg!(not(test)) || std::env::var_os("SLUICE_TEMPLATE_BASE").is_some()) && (downloaded || max_age.is_zero()) {
+    // The signature that verified the cached body. The `.sig` cache follows the website and
+    // may already hold the next version's signature (for a body that failed to download or
+    // that this installation's rollout excludes); the previous template must stay usable.
+    let accepted_path = cache_path(&format!("{url}.sig#accepted"), None);
+    let enabled = cfg!(not(test)) || std::env::var_os("SLUICE_TEMPLATE_BASE").is_some();
+    if enabled && (downloaded || max_age.is_zero() || scheduled_refresh()) {
+        let id = install_id();
+        let admits = |text: &str, signature: &str| -> Result<()> {
+            verify_template(text, signature, TEMPLATE_KEY)?;
+            rollout_admits(text, &id)?;
+            validate(text)
+        };
         let remote = async {
             let signature = fetch_cached_validated(&signature_url, max_age, None, &cache_path(&signature_url, None), |text| {
                 use base64::Engine;
                 ensure!(base64::engine::general_purpose::STANDARD.decode(text.trim()).map(|s| s.len()) == Ok(64), "invalid template signature");
                 Ok(())
             }).await?.text;
-            let id = install_id();
-            fetch_cached_validated(&url, max_age, None, &cache_path(&url, None), |text| {
-                verify_template(text, &signature, TEMPLATE_KEY)?;
-                rollout_admits(text, &id)?;
-                validate(text)
-            }).await
+            let result = fetch_cached_validated(&url, max_age, None, &cache_path(&url, None), |text| admits(text, &signature)).await?;
+            let _ = crate::resource_cache::write(&accepted_path, signature.as_bytes());
+            anyhow::Ok(result)
         };
         match remote.await {
             Ok(result) => return Ok(FetchResult { from: "signed", ..result }),
-            Err(e) => warn!("template {name}: using the built-in copy ({e:#})"),
+            Err(e) => {
+                let previous = crate::resource_cache::read(&accepted_path).ok().and_then(|sig| String::from_utf8(sig).ok()).and_then(|signature| {
+                    crate::resource_cache::candidates(&cache_path(&url, None)).iter()
+                        .filter_map(|p| crate::resource_cache::read(p).ok().and_then(|b| String::from_utf8(b).ok()))
+                        .find(|text| admits(text, &signature).is_ok())
+                });
+                if let Some(text) = previous {
+                    warn!("template {name}: keeping the previous signed copy ({e:#})");
+                    refresh_failed();
+                    return Ok(FetchResult { text, from: "signed-cache", metadata: FetchMetadata::default(), last_error: Some(format!("{e:#}")) });
+                }
+                warn!("template {name}: using the built-in copy ({e:#})");
+            }
         }
     }
     validate(builtin)?;
@@ -515,6 +576,7 @@ async fn fetch_cached_validated(source: &str, max_age: Duration, user_agent: Opt
         Err(e) => match cached {
             Some((mut result, _)) => {
                 warn!("{source}: download failed ({e:#}); using stale cache");
+                note_stale(&e);
                 result.from = "stale cache";
                 result.last_error = Some(format!("{e:#}"));
                 Ok(result)
@@ -580,6 +642,7 @@ async fn fetch_binary_cached<T>(source: &str, max_age: Duration, cache: &Path, v
         Err(e) => match cached {
             Some((data, _)) => {
                 warn!("{source}: download failed ({e:#}); using stale database cache");
+                note_stale(&e);
                 Ok(data)
             }
             None => Err(e.context(format!("download {source}"))),
@@ -593,9 +656,35 @@ pub async fn load(set: &RuleSet, base: &Path, max_age: Duration) -> Result<usize
 }
 
 pub(crate) async fn load_on(set: &RuleSet, base: &Path, max_age: Duration, router: Option<&crate::router::Router>) -> Result<usize> {
-    let outcome = load_inner(set, base, max_age, router).await;
-    set.record(&outcome);
-    outcome.map(|(n, _)| n)
+    load_reporting(set, base, max_age, router).await.0
+}
+
+/// Like [`load_on`] for an explicit update: a download that failed and fell back to the
+/// stale cache is an error here (the set keeps matching what it had), not a refresh.
+pub(crate) async fn refresh_on(set: &RuleSet, base: &Path, max_age: Duration, router: Option<&crate::router::Router>) -> Result<usize> {
+    match load_reporting(set, base, max_age, router).await {
+        (Ok(_), Some(stale)) => Err(anyhow!("rule set {}: download failed, kept the cached copy: {stale}", set.source)),
+        (outcome, _) => outcome,
+    }
+}
+
+async fn load_reporting(set: &RuleSet, base: &Path, max_age: Duration, router: Option<&crate::router::Router>) -> (Result<usize>, Option<String>) {
+    let (outcome, stale) = STALE_ERROR.scope(std::cell::RefCell::new(None), async {
+        let outcome = load_inner(set, base, max_age, router).await;
+        (outcome, STALE_ERROR.with(|stale| stale.borrow_mut().take()))
+    }).await;
+    match &stale {
+        // The data is usable, but nothing new arrived: keep the last successful update time.
+        Some(error) if outcome.is_ok() => {
+            let (entries, from) = outcome.as_ref().map(|(n, from)| (*n, from.clone())).unwrap();
+            let mut status = set.status.lock().unwrap();
+            status.entries = entries;
+            status.from = Some(from);
+            status.error = Some(error.clone());
+        }
+        _ => set.record(&outcome),
+    }
+    (outcome.map(|(n, _)| n), stale)
 }
 
 async fn load_inner(set: &RuleSet, base: &Path, max_age: Duration, router: Option<&crate::router::Router>) -> Result<(usize, String)> {
@@ -1355,6 +1444,36 @@ mod tests {
         assert!(load(&set, Path::new("/unused"), Duration::ZERO).await.unwrap() > 0);
         assert!(set.data.read().unwrap().match_domain("set.test"));
         assert!(fetch("file://remote.example/rules.list", Path::new("."), Duration::ZERO, None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_cannot_read_a_set_keeps_the_running_entries() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-keep-set-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        let file = dir.join("private.list");
+        std::fs::write(&file, "DOMAIN-SUFFIX,private.test\n").unwrap();
+        let source = url::Url::from_file_path(&file).unwrap();
+        let running = RuleSet::new(source.as_str(), SetKind::Rules);
+        load(&running, &dir, Duration::ZERO).await.unwrap();
+        std::fs::remove_file(&file).unwrap();
+        let rebuilt = RuleSet::new(source.as_str(), SetKind::Rules);
+        assert!(load(&rebuilt, &dir, Duration::ZERO).await.is_err());
+        assert!(!rebuilt.data.read().unwrap().match_domain("a.private.test"));
+        assert!(rebuilt.keep_previous_on_failure(std::slice::from_ref(&running)));
+        assert!(rebuilt.data.read().unwrap().match_domain("a.private.test"), "matches what the running set had");
+        assert!(rebuilt.status.lock().unwrap().error.is_some(), "the failure is still reported");
+        // A different source is never borrowed from.
+        let other = RuleSet::new("file:///elsewhere.list", SetKind::Rules);
+        other.record(&Err(anyhow!("missing")));
+        assert!(!other.keep_previous_on_failure(&[running]));
+    }
+
+    #[test]
+    fn a_cidr_line_keeps_its_own_no_resolve() {
+        let (d, skipped) = SetData::parse("IP-CIDR,0.0.0.0/0,no-resolve\nIP-CIDR,10.0.0.0/8\n", SetKind::Rules);
+        assert_eq!((d.len(), skipped), (2, 0));
+        assert_eq!(d.cidr.len(), 1, "the plain line stays in the fast list");
+        assert!(matches!(d.others()[0], Matcher::IpCidr { no_resolve: true, .. }));
     }
 
     #[test]

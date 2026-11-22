@@ -127,13 +127,18 @@ fn domains(r: &mut Reader, data: &mut SetData) -> Result<()> {
 }
 
 fn add(data: &mut SetData, domain: &str) -> Result<()> {
+    let pattern = |domain: &str| domain.split('.').map(|label| if label == "*" { "[^.]+".into() } else { regex::escape(label) }).collect::<Vec<String>>().join("\\.");
     if let Some(rest) = domain.strip_prefix("+.") {
         // `+.example.com` alone matches only names below it; mihomo stores the
-        // apex as its own key when the rule included it, so both forms land here.
-        data.suffix.insert(rest.to_string());
+        // apex as its own key when the rule included it, so that arrives separately.
+        if rest.split('.').any(|label| label == "*") {
+            // `+.*.example.com`: any depth of names below the single-label wildcard.
+            data.regex.push(regex::Regex::new(&format!("^.+\\.{}$", pattern(rest)))?);
+        } else {
+            data.below.insert(rest.to_string());
+        }
     } else if domain.split('.').any(|label| label == "*") {
-        let pattern: Vec<String> = domain.split('.').map(|label| if label == "*" { "[^.]+".into() } else { regex::escape(label) }).collect();
-        data.regex.push(regex::Regex::new(&format!("^{}$", pattern.join("\\.")))?);
+        data.regex.push(regex::Regex::new(&format!("^{}$", pattern(domain)))?);
     } else if !domain.is_empty() {
         data.exact.insert(domain.to_string());
     }
@@ -149,6 +154,8 @@ mod tests {
         let mut keys: Vec<Vec<u8>> = Vec::new();
         for domain in domains {
             let reversed = |s: &str| s.chars().rev().collect::<String>().into_bytes();
+            // `!+.x` is the bare `+.x` key, as mihomo writes it for a `.x` (subdomains only) rule.
+            if let Some(bare) = domain.strip_prefix('!') { keys.push(reversed(bare)); continue; }
             if let Some(rest) = domain.strip_prefix("+.") { keys.push(reversed(rest)); }
             keys.push(reversed(domain));
         }
@@ -198,10 +205,23 @@ mod tests {
     #[test]
     fn domain_sets_keep_exact_suffix_and_single_label_wildcards() {
         let data = parse(&domain_set(&["+.google.com", "exact.example", "*.one.example", "例子.测试"])).unwrap();
-        assert!(data.suffix.contains("google.com"));
+        assert!(data.below.contains("google.com"));
         assert!(data.exact.contains("exact.example") && data.exact.contains("例子.测试"));
         assert!(data.exact.contains("google.com"), "the apex mihomo stores for +. is kept");
+        assert!(data.match_domain("google.com") && data.match_domain("www.google.com"));
         assert!(data.regex[0].is_match("a.one.example") && !data.regex[0].is_match("a.b.one.example"));
+    }
+
+    #[test]
+    fn a_bare_suffix_key_matches_only_names_below_it() {
+        let data = parse(&domain_set(&["!+.example.com"])).unwrap();
+        assert!(data.match_domain("www.example.com") && data.match_domain("a.b.example.com"));
+        assert!(!data.match_domain("example.com"), "the apex is a separate key in mihomo");
+        assert!(!data.match_domain("badexample.com"));
+        let wild = parse(&domain_set(&["!+.*.example.com", "*.example.com"])).unwrap();
+        assert!(wild.match_domain("a.example.com"), "the single-label key");
+        assert!(wild.match_domain("a.b.example.com") && wild.match_domain("x.a.b.example.com"), "any depth below the wildcard");
+        assert!(!wild.match_domain("example.com") && !wild.match_domain("a.example.org"));
     }
 
     #[test]
