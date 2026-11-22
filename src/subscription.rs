@@ -1568,7 +1568,7 @@ struct AllNodes {
 impl AllNodes {
     fn new(cfg: &Config, manual: &[(String, ProxyDef)]) -> Result<Self> {
         let scope = cfg.node_scope.as_ref();
-        let in_scope_sub = |n: &SubscriptionNode| scope.is_none_or(|s| s.takes_subscription(&n.source) || s.takes_node(&node_identity(n)));
+        let in_scope_sub = |n: &SubscriptionNode| scope.is_none_or(|s| s.takes_subscription(&n.source) || s.takes_server(&node_identity(n)));
         let mut nodes: Vec<(SubscriptionNode, String)> = Vec::new();
         let plain: Vec<&str> = cfg.providers.iter().filter(|p| !p.template && !p.import_groups).map(|p| p.name.as_str()).collect();
         for source in &plain {
@@ -1896,6 +1896,9 @@ mod tests {
         assert_eq!(options(&cfg, "默认出口"), ["@A/日本%2001", "@B/美国%2001", "经新加坡到美国"], "the identity matches whatever the node is called");
         assert_eq!(cfg.node_scope_missing, 1);
         assert!(Config::parse("[Node Scope]\nsomething = A\n").is_err());
+        let scope = crate::config::NodeScope { subscriptions: vec![], nodes: vec!["HK".into(), "trojan|A2.example|443".into()] };
+        assert!(scope.takes_node("HK") && !scope.takes_node("hk"), "manual nodes and chains named apart by case stay apart");
+        assert!(scope.takes_server("trojan|a2.example|443"), "server names are case-insensitive");
     }
 
     #[tokio::test]
