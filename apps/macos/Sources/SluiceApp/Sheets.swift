@@ -298,8 +298,16 @@ struct AddNodeSheet: View {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url, let text = try? String(contentsOf: url, encoding: .utf8) else { return }
-        input = text
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        // Off the main thread and bounded: a huge file or a slow volume must not freeze the
+        // window. Node lists are small; anything over 8 MB is not one.
+        Task {
+            let text = await Task.detached { () -> String? in
+                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 8 << 20 else { return nil }
+                return try? String(contentsOf: url, encoding: .utf8)
+            }.value
+            if let text { input = text }
+        }
     }
 }
 
