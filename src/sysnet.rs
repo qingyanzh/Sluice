@@ -200,9 +200,12 @@ fn network_services() -> Result<Vec<String>> {
         .collect())
 }
 
-fn get_dns(service: &str) -> Vec<String> {
-    let out = sh("networksetup", &["-getdnsservers", service]).unwrap_or_default();
-    out.lines().filter(|l| l.parse::<IpAddr>().is_ok()).map(String::from).collect()
+/// The service's manual DNS servers; empty means automatic ("There aren't any DNS Servers
+/// set"). A failed or timed-out read is an error, never "automatic": restoring that backup
+/// would erase the user's manual servers.
+fn get_dns(service: &str) -> Result<Vec<String>> {
+    let out = sh("networksetup", &["-getdnsservers", service]).with_context(|| format!("read DNS servers of {service:?}"))?;
+    Ok(out.lines().filter(|l| l.parse::<IpAddr>().is_ok()).map(String::from).collect())
 }
 
 fn set_dns(service: &str, servers: &[String]) -> Result<()> {
@@ -634,7 +637,7 @@ impl SystemGuard {
         }
         check_startup()?;
         let services = network_services()?;
-        guard.dns_backup = services.iter().map(|s| (s.clone(), get_dns(s))).collect();
+        guard.dns_backup = services.iter().map(|s| Ok((s.clone(), get_dns(s)?))).collect::<Result<_>>()?;
         let text: String = guard.dns_backup.iter().map(|(s, d)| format!("{s}\t{}\n", d.join("\t"))).collect();
         write_dns_journal(DNS_BACKUP, &text).context("write DNS backup")?;
         guard.dns_journal = Some(text);

@@ -46,7 +46,26 @@ fn to_target(dst: SocketAddr, fake: &FakeDns) -> Option<Target> {
     }
 }
 
+/// DNS over TCP to the tunnel's own resolver address: the retry after a truncated UDP
+/// answer. Each message is length-prefixed (RFC 1035 4.2.2).
+async fn serve_tcp_dns(mut tcp: IpStackTcpStream, fake: Arc<FakeDns>) -> Result<()> {
+    loop {
+        let mut len = [0u8; 2];
+        if tcp.read_exact(&mut len).await.is_err() { return Ok(()); }
+        let mut query = vec![0u8; usize::from(u16::from_be_bytes(len))];
+        tcp.read_exact(&mut query).await?;
+        let Some(resp) = fake.handle(&query).await else { return Ok(()) };
+        let Ok(n) = u16::try_from(resp.len()) else { return Ok(()) };
+        tcp.write_all(&n.to_be_bytes()).await?;
+        tcp.write_all(&resp).await?;
+    }
+}
+
 async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<FakeDns>) {
+    if tcp.peer_addr() == SocketAddr::new(IpAddr::V4(fake.addr(2)), 53) {
+        let _ = tokio::time::timeout(Duration::from_secs(30), serve_tcp_dns(tcp, fake)).await;
+        return;
+    }
     let Some(mut target) = to_target(tcp.peer_addr(), &fake) else {
         return;
     };
@@ -98,6 +117,9 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
     }
 }
 
+/// How long a UDP flow may go without a datagram either way before it is closed.
+const UDP_IDLE: Duration = Duration::from_secs(60);
+
 /// ipstack reverses this flow's original tuple, preserving the fake destination as
 /// the reply source even when a proxy reports the server's resolved, real address.
 /// One write is one datagram; write_all would split an oversized reply into unrelated
@@ -125,7 +147,11 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
                 return Ok(());
             }
             if let Some(resp) = fake.handle(&buf[..n]).await {
-                udp.write_all(&resp).await?;
+                // One write is one datagram (see `write_reply`). An answer too large for the
+                // MTU goes back truncated with TC set; the resolver then asks over TCP.
+                let overhead = if dst.is_ipv4() { 28 } else { 48 };
+                let resp = if resp.len() > usize::from(mtu).saturating_sub(overhead) { crate::dns::truncated(&resp) } else { resp };
+                let _datagram = udp.write(&resp).await?;
             }
         }
     }
@@ -214,13 +240,20 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
             crate::stats::add_up(length);
             live.add(length, 0);
         }
+        // Our own idle deadline, moved only by datagrams: the 250 ms close check polls
+        // `udp.read` again each time, and ipstack restarts its timeout on every poll, so a
+        // flow whose app went quiet would otherwise never expire.
+        let mut last_activity = tokio::time::Instant::now();
         loop {
             if live.is_closed() { break Ok(()); }
             tokio::select! {
-                _ = tokio::time::sleep(Duration::from_millis(250)) => {},
+                _ = tokio::time::sleep(Duration::from_millis(250)) => {
+                    if last_activity.elapsed() >= UDP_IDLE { break Ok(()); }
+                },
                 r = udp.read(&mut buf) => {
                     let n = r?;
                     if n == 0 { break Ok(()); }
+                    last_activity = tokio::time::Instant::now();
                     if pipe.tx.send(Packet { addr: target.clone(), data: buf[..n].to_vec() }).await.is_err() {
                         debug!("TUN UDP {target}: outbound stopped accepting packets");
                         break Ok(());
@@ -232,6 +265,7 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
                 }
                 p = pipe.rx.recv() => match p {
                     Some(p) => {
+                        last_activity = tokio::time::Instant::now();
                         write_reply(&mut udp, &p, mtu).await?;
                         if received == 0 { debug!("TUN UDP {target}: first reply from {} written to TUN ({} bytes)", p.addr, p.data.len()); }
                         received += 1;
@@ -267,7 +301,7 @@ pub async fn serve_lan_dns(socket: tokio::net::UdpSocket, fake: Arc<FakeDns>, ha
 pub async fn serve<D: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>(dev: D, mtu: u16, handle: Arc<RouterHandle>, fake: Arc<FakeDns>) -> Result<()> {
     let mut cfg = IpStackConfig::default();
     cfg.mtu(mtu).map_err(|e| anyhow!("ipstack mtu: {e:?}"))?;
-    cfg.udp_timeout(Duration::from_secs(60));
+    cfg.udp_timeout(UDP_IDLE);
     let mut stack = IpStack::new(cfg, dev);
     loop {
         match stack.accept().await.map_err(|e| anyhow!("TUN stack: {e:?}"))? {
