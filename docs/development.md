@@ -7,9 +7,9 @@
 ## 当前状态
 
 - 版本：`Cargo.toml` 为 1.0.10，下一次发布为 1.0.11。`main` 上的改动都尚未发布，所以下面的结构调整不影响已有用户。
-- **当前进度（2026-11-21）**：规划 A 节点库与配置、第 B 组节点协议和规划 C 的五项专业能力已在本地 `main` 完成；本次补齐了六种 JavaScript 脚本、HTTP/规则/DNS/事件/cron、模块脚本和应用“脚本”标签。下一步先补齐下面的审查范围，再开展规划 D 的真机验证与发布准备。
+- **当前进度（2026-11-22）**：规划 A、B、C 已在本地 `main` 完成。全仓库按 28 个分片做了一轮逐文件审查（codex 只找问题、不改代码，见“验证 → 分片审查”），已审完的 26 片的发现都已逐条核实：能在本机修复和验证的已修复并提交；需要真机、真实服务端或改动较大的记在 `.codex-brief/review/deferred.md`。S01（服务端）和 W01（网站和打包脚本）等 codex 额度恢复后再审。之后是规划 D。
 - 审查前的基线于 2026-11-21 推送到 GitHub `main`；之后的审查提交仍只在本地，未推送、未打包。GitHub `CI` 工作流仍处于手动停用状态，没有更改；剩下规划 D：重新启用 CI 并跑 interop（需用户同意），真机验证（节点协议与真实服务端互通、网关模式、脚本在系统扩展和 Helper 中运行、界面截图），以及发布 1.0.11（用户明确要求打包时才做）。
-- **审查状态**：Second resume 的决定 2（授权流水、乱序退款、旧订单人工复核）和决定 3（菜单 Mach 消息 audit token/同包/团队校验）已落地；决定 1 保留 `275d6f3`。另完成二进制规则集展开、提前进程身份缓存、许可证异步代次、特权 DNS 恢复文件与暂存上限、嵌入内核停止状态和 QUIC 唤醒的修复。**全系统逐文件逐行审查仍未完成**：下述审查补项没有全部关闭，不能把新增测试通过当成全仓库审完。分区结果与未覆盖范围见 `.codex-brief/audit-result.md`。
+- **审查状态**：分片清单、每片报告和覆盖表在 `.codex-brief/review/`（`shards.txt`、`<分片>.files`、`<分片>.md`，覆盖表要求逐文件“read fully”）。本轮修复 24 个提交（`6f51f2f` 起，另有 1 个文档提交），未推送、未打包。留到真机或之后改动的约 40 条见 `deferred.md`，其中高危：NE 的 `includeAllNetworks` 与热切换配置（A01-01/02）、同网卡换网后的系统 DNS（K04-05）、h2/h3 隧道收尾（K14-01）、WireGuard 大 UDP 包（K15-01）、智能配置的默认出口（A04-02）、菜单桥接的文档代次（A10-02）。VMess 16 位分块 nonce 回绕是协议本身的设计，不改。
 - 改造前的实现（智能、完整导入、自定义三种配置，订阅写在各配置里或订阅库第一版）已经替换；“关键设计”的“现有实现”部分保留当时的说明，供对照旧代码和迁移逻辑。
 
 ## 产品定位（2026-11-20 定）
@@ -111,6 +111,7 @@
 
 ## 验证
 
+- **分片审查**：`.codex-brief/review/shards.txt` 把源码分成 28 片（每片约 3–5 千行，按模块），`BRIEF.md` 是给 codex 的统一说明：只找问题、逐行读，每条发现写明文件和行、具体失败场景和修法，并附逐文件覆盖表。`run.sh <分片>` 跑一片，`resume.sh` 跑所有缺报告的片，codex 额度用完时每 20 分钟重试。每条发现都要读代码核实后再改；改完跑相关测试，并和会话开始前的提交对比失败清单（只拿 HEAD 对比不够，HEAD 已经包含前面的修改）。codex CLI 在 `~/.codex/plugins/.plugin-appserver/codex-cli/bin/codex`，不在 PATH 里。
 - 内核：`cargo test --lib -- profile_import singbox subscription:: yaml_nodes rule:: config:: dns::tests mrs:: geosite ruleset::tests::templ reload::tests::a_renamed hysteria salamander tuic`（目前 207 个），再加 `cargo clippy --all-targets -- -D warnings`。
 - 应用：`swift build`；节点库相关 `swift test --filter 'NodeLibrary|NodeScope|SubscriptionSkipped|PolicyGroupNote|RegionRecheck'`。
 - mihomo 节点对照：`brew install mihomo`，`python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/node-compat-corpus.json <目录>`，然后 `python3 -I scripts/ci/node_compat.py <目录> <工作目录> --baseline scripts/ci/node-compat-baseline.json`（退出码 1 表示有新差异，整批约 3 秒）。除了清单里的文件，总会加上 `scripts/ci/node-compat-fixture.yaml`（各协议和传输的典型写法）。CI 每周一跑一次（`node-compat.yml`）。2026-11-21 结果：自备样本 24 个条目和 mihomo 完全一致；mihomo 官方示例 55 个条目里 mihomo 接受 47 个，Sluice 取 21 个，其余 26 个是不支持的协议或已过时的选项（记入基线）。
@@ -163,11 +164,9 @@
 4. ✅ **规则集管理**：“规则 → 规则集”页（见开发记录）。
 5. ✅ **策略编辑器**：批量编辑原来就有；新增拖动排序、引用关系图、从请求打开规则（见开发记录）。
 
-**审查补项（先于 D，仍未全部完成）**：
-- 内核：router/reload/ruleset 的逐行闭环和全部相关测试；SS/其余 transport、MASQUE/Snell 的余下文件/测试；subscription/yaml_nodes/singbox_nodes/profile_import 的完整遍历；MITM/HTTP3/重写/脚本全部余下路径、REALITY 与其他未闭环文件。此次已补读 MRS/SRS/GeoSite、process、main、tunnel_ffi、quic_pipe/quic_sni 和 ICMP；跨模块与真实网络验证仍另列。
-- 应用：Activity、Policy、Nodes、Subscriptions、Rules/RuleSets/Modules/Scripts、Config、Settings、EgressGuard、账号扩展等页面/数据层和共用组件仍欠完整逐行清单；API/SSE、License、Updater 主文件已补读并修复边界，驱动/诊断/迁移及其跨文件关系未全部闭环。MenuBridge 两端和原生封装已补齐身份校验与协议测试；英文键、资源、脚本的全量未使用项清理未完成（只删了验证无调用的 Keychain.resetCache）。
-- Helper/NE 源码已补读并修复恢复文件安全边界、复制上限及 Rust 嵌入生命周期；实际 XPC/NE、启动/停止、签名安装和网络恢复仍未运行。服务端授权流水/退款决定已完成，旧历史不能可靠推导的订单须管理员人工核对；真实并发负载、磁盘故障和部署数据库迁移尚未验证。
-- 真实网络、Helper/NE、菜单辅助程序运行、Developer ID 双向身份、官方协议服务端互通、完整应用测试（部分会写用户偏好/访问实际数据）、完整诊断导出未执行；此次不启用 CI、不运行应用或 Helper、不操作正在运行的 Sluice、不推送或打包。
+**审查补项（先于 D）**：
+- 2026-11-22 的分片审查覆盖了 `src/`、`apps/macos/Sources/`、`server/src`、`website/assets` 和 `scripts/` 的全部文件（共 28 片，约 10.8 万行，测试代码由各片按需读取）。还差 S01、W01 两片的报告；它们到了以后同样逐条核实。
+- 已知未修的发现以 `.codex-brief/review/deferred.md` 为准，按“需要真机/真实服务端”和“改动较大”分别处理；规划 D 的真机验证要覆盖其中 NE、Helper、DNS、隧道与协议生命周期的条目。
 
 **D. 真实环境与发布**：重新启用 GitHub 上的 `CI` 工作流（目前被手动停用），跑完整测试和 interop（含 Hysteria v1 与官方服务端）；真实订阅验证与截图；按 `test-matrix.md` 的 S-01–S-05 验证 NE/Helper 常驻内存、通知、睡眠与远程更新；按 `release.md` 发布 1.0.11（打包需用户明确要求）。
 
@@ -177,6 +176,14 @@
 - 模板灰度（`# sluice-template-rollout:`）和出口地区每周复查（默认关闭）已经实现，还没在真实环境里用过。
 
 ## 开发记录
+
+### 2026-11-22 分片审查：28 片中 26 片的发现已核实并处理
+
+- **方法**：按 `.codex-brief/review/shards.txt` 分 28 片，由 codex 并行只读审查（只报问题不改代码），每片要求逐文件读完并附覆盖表。报告里的每条发现都先读代码核实，再修复、写回归测试、跑定向测试和 clippy，按片提交（`6f51f2f` 到 `68b1ea2`）。S01（服务端）和 W01（网站和打包脚本）的报告因 codex 额度未到，之后补。
+- **内核（K01–K15）**：守护的出口地址族贯穿 MITM 和规则集下载，MITM 上游登记为活动连接；共享策略子图只展开一次，组环路按全部自动分支检查；UDP 建立有总超时。重载时读不到的规则集保留原内容，MRS `+.` 只匹配子域，规则行自带的 `no-resolve` 保留，陈旧缓存回退记为更新失败，模板与签名成对保留。模块段名规范化后再判断本地文件，模块的 DNS 设置在合并时校验，模块下载先校验格式。DNS 用随机事务 ID 并校验问题段，SERVFAIL 不打断其他服务器，DoH 有大小上限，DoQ 遵守跟随出站，缓存有代次，超过 MTU 的回复截断并支持 TCP DNS；读不到系统 DNS 时不接管。SOCKS5 UDP 做 QUIC 嗅探，守护断开后拦截回包，被拒目标会重试。导入时 dialer 链路按整张图判断，支持 provider 里的链路和 base64 订阅，URI 用户信息里的 `+` 保留；sing-box 的 SSH 主机密钥、端口跳跃和跳跃间隔正确转换。控制 API 的 token 文件按描述符设置属主，订阅地址对无 token 的请求脱敏，accept 失败会重试。诊断脱敏补漏；REALITY/DER 越界和握手总量有上限；SS2022 回包有重放窗口，SSR `table` 拒绝而不是当明文；端口列表和跳跃间隔有上限；WireGuard 拒绝非单播地址并校验 ICMP 回包来源。
+- **应用（A01–A10）**：配置与选择文件一起回滚；节点库改名同步守护，`use=*` 配置的已选节点也迁移；导入链路重名、订阅表单保留过滤参数、节点范围里“手动添加/链路”组、带过滤的智能配置迁移。守护自定义组只认自己的，组改名同步守护和 DNS 规则，编辑框打开后条目被改时提示重开，预设更新会重试且等所有配置都应用后才清除退役记录。规则“插到最前面”放在模板标记之前，“在本机修改此组”可保存，策略组候选包含节点库。重启后系统代理指向新端口，唤醒检查绑定恢复代次，轮询结果做代次检查。HTTP 重放流式计数且请求完成后才可重放；反馈脱敏补漏；`setGeneral` 写生效的那一行；定位参数的翻译能填入。Token 用量溢出与日志替换、Claude 卡片跟随后台账号；从任何地方切换配置都保留未保存的草稿。CI 脚本恢复 MITM 证书和 pf 规则。
+- **没有改的**：VMess 16 位 nonce 回绕是协议设计，改了会打断 1 GB 以上的传输。菜单行 ID 跨文档唯一的做法会破坏辅助程序按 ID 对比菜单，已撤回，以后在协议里加文档代次（A10-02）。其余见 `deferred.md`。
+- **验证**：每片修完跑了相关的内核定向测试、clippy 和 Swift 测试。剩下的失败都是本机回环环境导致的已知用例，与会话开始前的提交逐项对比过（router、reload、ruleset、guard/process/inbound、mitm）。有一处是改出来的：MITM 连接池的键加了地址族，测试仍用旧键，已在 K08 修正。会话开始前与当前版本的完整测试对比在写这条记录时仍在运行。
 
 ### 2026-11-21 Third resume：继续逐区审查（进行中）
 
