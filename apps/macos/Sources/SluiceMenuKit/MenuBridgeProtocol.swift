@@ -137,7 +137,6 @@ public enum MenuBridgeNames {
     public static let helperBundleIdentifier = "dev.sluice.Sluice.MenuBar"
     public static func app(pid: Int32) -> String { "dev.sluice.Sluice.menubar.\(pid).app" }
     public static func helper(appPID: Int32) -> String { "dev.sluice.Sluice.menubar.\(appPID).helper" }
-    public static let messageID: Int32 = 1
 }
 
 /// A CFMachPort in common run-loop modes, so open-menu updates keep working.

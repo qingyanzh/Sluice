@@ -53,7 +53,7 @@ struct ProfileSwitcher: View {
         .confirmationDialog("切换配置会放弃「配置文件」中未保存的修改", isPresented: Binding(
             get: { pendingSwitch != nil }, set: { if !$0 { pendingSwitch = nil } })) {
             if let name = pendingSwitch {
-                Button("放弃修改并切换", role: .destructive) { pendingSwitch = nil; switchTo(name) }
+                Button("放弃修改并切换", role: .destructive) { pendingSwitch = nil; draft.restore(draft.saved); switchTo(name) }
             }
             Button("取消", role: .cancel) { pendingSwitch = nil }
         }

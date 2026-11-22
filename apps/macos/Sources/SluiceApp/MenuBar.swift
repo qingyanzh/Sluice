@@ -3,10 +3,6 @@ import AppKit
 import Combine
 import SwiftUI
 
-private extension NSFont {
-    var bold: NSFont { NSFontManager.shared.convert(self, toHaveTrait: .boldFontMask) }
-}
-
 /// Only allocates the app's status item while the menu helper is unavailable.
 /// The menu itself belongs to the owner and survives every handoff.
 @MainActor
@@ -524,10 +520,12 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     /// `export https_proxy=… http_proxy=… all_proxy=…` for the configured listeners.
     private var terminalProxyCommand: String? {
         var parts: [String] = []
+        // An IPv6 listener (`[::1]:6252`) needs its brackets back inside a URL.
+        let authority = { (host: String, port: Int) in host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)" }
         if let (host, port) = SystemProxy.split(core.summary.httpListen) {
-            parts += ["https_proxy=http://\(host):\(port)", "http_proxy=http://\(host):\(port)"]
+            parts += ["https_proxy=http://\(authority(host, port))", "http_proxy=http://\(authority(host, port))"]
         }
-        if let (host, port) = SystemProxy.split(core.summary.socksListen) { parts.append("all_proxy=socks5://\(host):\(port)") }
+        if let (host, port) = SystemProxy.split(core.summary.socksListen) { parts.append("all_proxy=socks5://\(authority(host, port))") }
         return parts.isEmpty ? nil : "export " + parts.joined(separator: " ")
     }
 
@@ -552,12 +550,6 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.attributedTitle = NSAttributedString(string: title, attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: color])
         item.isEnabled = true
-        return item
-    }
-
-    private func info(attributed: NSAttributedString) -> NSMenuItem {
-        let item = info(attributed.string)
-        item.attributedTitle = attributed
         return item
     }
 
