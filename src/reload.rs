@@ -254,6 +254,8 @@ struct Fixed {
     dns: Vec<String>,
     included: Vec<String>,
     excluded: Vec<String>,
+    /// IP forwarding and the LAN DNS listener are set up only when enhanced mode starts.
+    gateway: bool,
 }
 
 impl Fixed {
@@ -263,6 +265,7 @@ impl Fixed {
             backend: g.enhanced_backend.clone(),
             enhanced: g.enhanced_mode, mtu: g.tun_mtu, fake_range: g.fake_ip_range.clone(),
             dns: g.dns_server.clone(), included: g.tun_included_routes.clone(), excluded: g.tun_excluded_routes.clone(),
+            gateway: g.gateway_mode,
         }
     }
 }
@@ -414,7 +417,7 @@ impl Reloader {
         let mut failed = Vec::new();
         for set in router.rule_sets().into_iter().filter(|s| s.is_remote()) {
             let max_age = if set.geosite_tag.is_some() { Duration::from_secs(60) } else { Duration::ZERO };
-            match crate::resource_cache::with_profile(&path, crate::resource_cache::transaction(ruleset::load_on(&set, config_dir(&path), max_age, Some(&router)))).await {
+            match crate::resource_cache::with_profile(&path, crate::resource_cache::transaction(ruleset::refresh_on(&set, config_dir(&path), max_age, Some(&router)))).await {
                 Ok(_) => updated += 1,
                 Err(e) => failed.push(format!("{e:#}")),
             }
@@ -556,6 +559,8 @@ impl Reloader {
             bail!("subscription {:?}: {}; keeping the current config", source.group,
                   crate::diag::redact(source.last_error.as_deref().unwrap_or("download failed")));
         }
+        let previous_sets = self.handle.current().rule_sets();
+        for set in router.rule_sets() { set.keep_previous_on_failure(&previous_sets); }
         let resolver = install_dns.then(|| router.dns());
         let router = Arc::new(router);
         self.carry_choices(&router, path);
@@ -696,7 +701,7 @@ impl Reloader {
                             let every = *me.subscription_every.lock().unwrap();
                             let due = every.is_some_and(|e| me.last.lock().unwrap().elapsed() >= e);
                             if due {
-                                me.try_reload("subscription update").await;
+                                crate::ruleset::as_scheduled_refresh(me.try_reload("subscription update")).await;
                             }
                         }
                     }
@@ -710,6 +715,14 @@ impl Reloader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gateway_mode_needs_a_restart_like_the_other_startup_settings() {
+        let plain = Config::parse("[General]\nallow-lan = true\n").unwrap();
+        let gateway = Config::parse("[General]\nallow-lan = true\ngateway-mode = true\n").unwrap();
+        assert!(Fixed::of(&plain.general) != Fixed::of(&gateway.general), "forwarding and the LAN DNS listener start with enhanced mode");
+        assert!(Fixed::of(&plain.general) == Fixed::of(&Config::parse("[General]\nallow-lan = true\n").unwrap().general));
+    }
 
     #[tokio::test]
     async fn reload_retires_the_old_routers_audit_without_closing_its_connections() {
