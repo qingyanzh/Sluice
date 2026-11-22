@@ -52,6 +52,14 @@ struct RequestFacts: Equatable {
         return name
     }
 
+    /// The executable a PROCESS-NAME rule matches: for a script (`node⁣script:@google/gemini-cli`)
+    /// that is the interpreter, which is all the core sees, not the script's own name.
+    var executableName: String? {
+        guard processName != nil, let process else { return nil }
+        let name = AppNames.executable(process).split(separator: "/").last.map(String.init) ?? ""
+        return name.isEmpty ? nil : name
+    }
+
     static func split(_ target: String) -> (host: String, port: String?) {
         if target.hasPrefix("["), let close = target.firstIndex(of: "]") {
             let host = String(target[target.index(after: target.startIndex)..<close])
@@ -209,7 +217,9 @@ enum RequestMenu {
         if facts.host != facts.target { out.append(.action("主机名", enabled: true, .copy(facts.host))) }
         out.append(.action("匹配的规则", enabled: true, .copy(facts.rule)))
         out.append(.action("策略链", enabled: true, .copy(facts.policyChain)))
-        if let process = facts.process { out.append(.action("进程路径", enabled: true, .copy(process))) }
+        // The executable's path as reported by the core; the client key ("Safari", or one
+        // with script metadata after an invisible separator) only when no path is known.
+        if let process = facts.process { out.append(.action("进程路径", enabled: true, .copy(AppNames.path(process) ?? AppNames.executable(process)))) }
         out.append(.separator)
         out.append(.action("全部信息", enabled: true, .copy(facts.summary)))
         return out
@@ -253,9 +263,9 @@ enum RequestMenu {
         if let path = AppNames.path(facts.process), path.contains(".app/"), let bundle = GuardableApp.bundleID(forExecutable: path) {
             app.append(.submenu("应用 \(facts.applicationName)", targets("PROCESS-BUNDLE", bundle)))
             appCondition = ("PROCESS-BUNDLE", bundle)
-        } else if let name = facts.processName {
-            app.append(.submenu("应用 \(AppNames.display(name))", targets("PROCESS-NAME", AppNames.executable(name))))
-            appCondition = ("PROCESS-NAME", AppNames.executable(name))
+        } else if let name = facts.processName, let executable = facts.executableName {
+            app.append(.submenu("应用 \(AppNames.display(name))", targets("PROCESS-NAME", executable)))
+            appCondition = ("PROCESS-NAME", executable)
         }
         if let a = appCondition, let t = targetCondition {
             let name = facts.processName.map(AppNames.display) ?? facts.applicationName
