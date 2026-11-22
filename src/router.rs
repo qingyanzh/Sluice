@@ -2907,6 +2907,18 @@ mod tests {
         peer.await.unwrap();
     }
 
+    #[tokio::test]
+    async fn a_rule_list_cidr_with_its_own_no_resolve_still_matches_addresses() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-nores-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        std::fs::write(dir.join("ten.list"), "IP-CIDR,10.0.0.0/8,no-resolve\n").unwrap();
+        let path = dir.join("ten.list");
+        let r = router(&format!("[Rule]\nRULE-SET,{},REJECT\nFINAL,DIRECT\n", path.display()));
+        for set in r.rule_sets() { crate::ruleset::load(&set, &dir, Duration::ZERO).await.unwrap(); }
+        assert_eq!(r.decide(&Target::new("10.2.3.4", 443)).await.unwrap().outbound, "REJECT");
+        assert_eq!(r.decide(&Target::new("11.0.0.1", 443)).await.unwrap().outbound, "DIRECT");
+    }
+
     #[test]
     fn a_cycle_only_some_destinations_take_is_rejected_at_load() {
         // Without a target, consistent hashing picks DIRECT; example.com would pick G itself.

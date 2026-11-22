@@ -1433,7 +1433,11 @@ mod tests {
         assert!(d.match_domain("exact.com") && !d.match_domain("a.exact.com"));
         assert!(d.match_domain("google.com") && d.match_domain("mail.google.com") && !d.match_domain("notgoogle.com"));
         assert!(d.match_domain("x.ads.net"));
-        assert!(d.match_ip("10.2.3.4".parse().unwrap()) && !d.match_ip("11.0.0.1".parse().unwrap()));
+        // A line's own no-resolve keeps it a matcher (see `a_cidr_line_keeps_its_own_no_resolve`);
+        // the router checks those next to the fast range list.
+        assert!(matches!(d.others()[0], Matcher::IpCidr { no_resolve: true, .. }));
+        let (plain, _) = SetData::parse("IP-CIDR,10.0.0.0/8\n", SetKind::Rules);
+        assert!(plain.match_ip("10.2.3.4".parse().unwrap()) && !plain.match_ip("11.0.0.1".parse().unwrap()));
     }
 
     #[tokio::test]
