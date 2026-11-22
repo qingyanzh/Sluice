@@ -178,10 +178,13 @@ impl Drop for HeldPort {
 
 pub fn held_ports() -> Vec<(bool, u16)> { HELD.lock().unwrap().clone() }
 
+/// Whether a flow's `network` (`Proto::name`: TCP, HTTP, HTTPS, UDP, QUIC) runs over UDP.
+fn is_udp(network: &str) -> bool { network.eq_ignore_ascii_case("udp") || network.eq_ignore_ascii_case("quic") }
+
 /// The local ports (TCP or UDP) of every flow Sluice carries right now.
 pub fn carried_ports() -> std::collections::HashSet<(bool, u16)> {
     active().iter()
-        .filter_map(|c| Some((c.meta.network != "tcp", c.meta.src.as_deref()?.parse::<std::net::SocketAddr>().ok()?.port())))
+        .filter_map(|c| Some((is_udp(c.meta.network), c.meta.src.as_deref()?.parse::<std::net::SocketAddr>().ok()?.port())))
         .chain(held_ports())
         .collect()
 }
@@ -341,6 +344,13 @@ mod tests {
                     return event;
                 }
             }
+        }
+    }
+
+    #[test]
+    fn carried_flows_are_told_apart_by_transport() {
+        for (network, udp) in [("TCP", false), ("HTTP", false), ("HTTPS", false), ("UDP", true), ("QUIC", true)] {
+            assert_eq!(super::is_udp(network), udp, "{network}");
         }
     }
 

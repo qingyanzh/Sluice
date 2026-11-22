@@ -273,15 +273,24 @@ fn url_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r#"\b([A-Za-z][A-Za-z0-9+.-]*)://([^\s,"'<>|\\`]*)"#).unwrap())
 }
 
-/// `key=value`, `key: value`, `"key":"value"` where the key names a secret.
+/// `key=value`, `key: value`, `"key":"value"` where the key names a secret. An unquoted
+/// value runs to the next comma or the end of the line, as in a config line: native
+/// passwords may contain `[`, `&`, `;`, `|` or spaces, and none of it may stay visible.
 fn kv_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)([A-Za-z0-9_-]*(?:pass|secret|token|uuid|key|psk|auth|user|p12|sign|cookie|credential|short-?id|\bsid\b|pbk)[A-Za-z0-9_-]*)(["']?[ \t]*[:=][ \t]*)("(?:\\[^\n]|[^"\\\n])*"|'(?:''|\\[^\n]|[^'\\\n])*'|(?:Bearer |Basic )?[^\s,"'&}\]\[|;]+)"#,
+            r#"(?i)([A-Za-z0-9_-]*(?:pass|secret|token|uuid|key|psk|auth|user|p12|sign|cookie|credential|short-?id|\bsid\b|pbk)[A-Za-z0-9_-]*)(["']?[ \t]*[:=][ \t]*)("(?:\\[^\n]|[^"\\\n])*"|'(?:''|\\[^\n]|[^'\\\n])*'|(?:Bearer |Basic )?[^,"'\n}]*[^\s,"'\n}])"#,
         )
         .unwrap()
     })
+}
+
+/// `header-add Authorization "Bearer …"` / `header-replace Cookie …` in `[Header Rewrite]`:
+/// the header name and value are separated by whitespace, not `:` or `=`.
+fn header_rewrite_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"(?i)(\bheader-(?:add|replace|replace-regex)[ \t]+(?:proxy-)?(?:authorization|cookie|set-cookie|x-api-key|[a-z0-9-]*(?:token|secret|auth|key)[a-z0-9-]*)[ \t]+)("[^"\n]*"|[^\s]+)"#).unwrap())
 }
 
 fn uuid_re() -> &'static Regex {
@@ -292,7 +301,9 @@ fn uuid_re() -> &'static Regex {
 /// URL path segments that look like words (`dns-query`, `generate_204`), not tokens.
 fn harmless_segment(s: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r"^(?:[A-Za-z._~-]{0,24}|[A-Za-z._-]{1,20}\d{1,3}|v\d)$").unwrap());
+    // Lowercase only: endpoint names are words (`dns-query`, `generate_204`), while a
+    // mixed-case run of letters is far more likely an access token (`/link/AbCdEfGh…`).
+    let re = RE.get_or_init(|| Regex::new(r"^(?:[a-z._~-]{0,24}|[a-z._-]{1,20}\d{1,3}|v\d)$").unwrap());
     re.is_match(s)
 }
 
@@ -434,6 +445,10 @@ fn redact_bundle(root: &Path, servers: &[String]) -> Result<()> {
 /// Masks secrets in config text, logs and command output.
 pub fn redact(text: &str) -> String {
     let t = url_re().replace_all(text, |c: &Captures| redact_url(&c[1], &c[2]));
+    let t = header_rewrite_re().replace_all(&t, |c: &Captures| {
+        let quoted = c[2].starts_with('"');
+        format!("{}{}", &c[1], if quoted { format!("\"{MASK}\"") } else { MASK.to_string() })
+    });
     let t = kv_re().replace_all(&t, |c: &Captures| {
         let v = &c[3];
         let quote = v.chars().next().filter(|q| *q == '"' || *q == '\'');
@@ -460,24 +475,33 @@ fn capture(program: &str, args: &[&str], timeout: Duration) -> String {
         Ok(c) => c,
         Err(e) => return format!("$ {program} {}\nfailed to run: {e}\n", args.join(" ")),
     };
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                let _ = child.kill();
-                break;
-            }
-        }
+    // Both pipes are drained while the command runs: a command that writes more than a pipe
+    // holds would otherwise block until the deadline kills it. Each keeps at most 4 MiB.
+    fn drain(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            if let Some(pipe) = pipe { let _ = std::io::Read::read_to_end(&mut std::io::Read::take(pipe, 4 << 20), &mut out); }
+            out
+        })
     }
-    match child.wait_with_output() {
-        Ok(o) => format!(
+    let (stdout, stderr) = (drain(child.stdout.take()), drain(child.stderr.take()));
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => { let _ = child.kill(); break child.wait(); }
+            Err(e) => { let _ = child.kill(); let _ = child.wait(); break Err(e); }
+        }
+    };
+    let (stdout, stderr) = (stdout.join().unwrap_or_default(), stderr.join().unwrap_or_default());
+    match status {
+        Ok(status) => format!(
             "$ {program} {}\nexit: {}\n{}{}",
             args.join(" "),
-            o.status,
-            String::from_utf8_lossy(&o.stdout),
-            String::from_utf8_lossy(&o.stderr)
+            status,
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr)
         ),
         Err(e) => format!("$ {program} {}\nfailed: {e}\n", args.join(" ")),
     }
@@ -614,6 +638,25 @@ fn zip(root: &Path, out: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_drains_output_larger_than_a_pipe() {
+        let out = capture("/bin/sh", &["-c", "head -c 200000 /dev/zero | tr '\\0' x"], Duration::from_secs(10));
+        assert!(out.contains("exit: exit status: 0"), "{}", &out[..out.len().min(200)]);
+        assert!(out.matches('x').count() >= 200_000);
+    }
+
+    #[test]
+    fn passwords_header_rewrites_and_path_tokens_are_masked() {
+        let out = redact("A = trojan, a.example, 443, password=[whole-secret], sni=x\nB = trojan, b.example, 443, password=a&exposed-secret\nC = ss, c.example, 1, password=two words\n");
+        assert!(!out.contains("whole-secret") && !out.contains("exposed-secret") && !out.contains("two words"), "{out}");
+        assert!(out.contains("sni=x"), "the next option is kept: {out}");
+        let out = redact("http-request ^https://api.example.com/ header-add Authorization \"Bearer rewrite-secret\"\nhttp-request ^https://x/ header-replace Cookie sid=abc\n");
+        assert!(!out.contains("rewrite-secret") && !out.contains("sid=abc"), "{out}");
+        let out = redact("A = policy-path=https://sub.example.com/link/AbCdEfGhIjKlMnOp\n");
+        assert!(!out.contains("AbCdEfGhIjKlMnOp"), "{out}");
+        assert!(redact("https://dns.example/dns-query").ends_with("/dns-query"));
+    }
 
     #[test]
     fn closed_output_uses_panic_payload_and_preserves_other_failures() {
