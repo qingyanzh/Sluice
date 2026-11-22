@@ -115,7 +115,13 @@ use crate::util::Target;
 
 use crate::live::json_str;
 
-pub fn percent_decode(s: &str) -> String {
+/// Form decoding (`application/x-www-form-urlencoded`): `%XX` and `+` as a space.
+pub fn percent_decode(s: &str) -> String { decode_percent(s, true) }
+
+/// URI component decoding: `%XX` only. A literal `+` in userinfo (a password) stays `+`.
+pub fn uri_decode(s: &str) -> String { decode_percent(s, false) }
+
+fn decode_percent(s: &str, plus_is_space: bool) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -127,7 +133,7 @@ pub fn percent_decode(s: &str) -> String {
                 continue;
             }
         }
-        out.push(if b[i] == b'+' { b' ' } else { b[i] });
+        out.push(if plus_is_space && b[i] == b'+' { b' ' } else { b[i] });
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
