@@ -394,10 +394,15 @@ private struct PolicyGroupSaveSheet: View {
     let request: PolicyEditRequest
     @State private var usage = PolicyGroupUse()
     var body: some View {
+        // The profile's own policies plus the shared library's manual nodes and chains: a
+        // custom profile usually has no [Proxy] of its own any more.
+        let library = NodeLibrary.contents(of: core.nodeLibrary.read())
+        let own = StructuredConfig(request.text)
+        let libraryNames = library.nodes.map(\.name) + library.chains.map(\.name)
         GroupConfigSheet(group: request.group, isNew: request.originalName == nil,
-                         policies: StructuredConfig(request.text).policies,
-                         sourceNames: StructuredConfig(request.text).subscriptionNames,
-                         chainNames: Set(StructuredConfig(request.text).chainNodes.map { $0.value.name }),
+                         policies: own.policies + libraryNames.filter { !own.policies.contains($0) },
+                         sourceNames: own.subscriptionNames,
+                         chainNames: Set(own.chainNodes.map { $0.value.name } + library.chains.map(\.name)),
                          loadCatalog: { try await core.subscriptionCatalog(in: request.text) },
                          usage: $usage, submitTitle: "保存", save: { group in
             await core.savePolicyGroup(group, originalName: request.originalName, usage: usage,
