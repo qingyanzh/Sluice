@@ -271,6 +271,7 @@ impl Ss2022 {
             let session: u64 = rand::thread_rng().gen();
             let mut packet_id: u64 = 0;
             let sender = Cipher::new(this.kind, &derive(SESSION_CONTEXT, this.user_psk(), &session.to_be_bytes(), this.kind.key_len()));
+            let mut replay = Replay::default();
             loop {
                 tokio::select! {
                     _ = side.tx.closed() => break,
@@ -285,7 +286,7 @@ impl Ss2022 {
                         None => break,
                     },
                     r = network.rx.recv() => match r {
-                        Some(packet) => match this.open_udp_reply(session, &packet.data) {
+                        Some(packet) => match this.open_udp_reply(session, &packet.data, &mut replay) {
                             Ok((addr, data)) => if side.tx.send(Packet { addr, data }).await.is_err() { break },
                             Err(e) => debug!("ss2022 UDP: {e:#}"),
                         },
@@ -329,27 +330,65 @@ impl Ss2022 {
         out
     }
 
-    /// A server reply: `(source, payload)`, after checking it answers `session`.
-    fn open_udp_reply(&self, session: u64, packet: &[u8]) -> Result<(Target, Vec<u8>)> {
-        let body = if self.kind == Kind::Chacha20 {
+    /// A server reply: `(source, payload)`, after checking it answers `session` and is not a
+    /// replay of one already delivered (per server session, as SIP022 requires).
+    fn open_udp_reply(&self, session: u64, packet: &[u8], replay: &mut Replay) -> Result<(Target, Vec<u8>)> {
+        let (header, body) = if self.kind == Kind::Chacha20 {
             if packet.len() < 24 + 16 + TAG { bail!("short packet"); }
             let c = XChaCha20Poly1305::new_from_slice(self.user_psk()).expect("key length");
             let plain = c.decrypt(GenericArray::from_slice(&packet[..24]), &packet[24..]).map_err(|_| anyhow!("decryption failed"))?;
-            plain[16..].to_vec()
+            (<[u8; 16]>::try_from(&plain[..16]).unwrap(), plain[16..].to_vec())
         } else {
             if packet.len() < 16 + TAG { bail!("short packet"); }
             let mut header: [u8; 16] = packet[..16].try_into().unwrap();
             aes_block(self.user_psk(), &mut header, false);
             let key = derive(SESSION_CONTEXT, self.user_psk(), &header[..8], self.kind.key_len());
-            Cipher::new(self.kind, &key).open(&header[4..], &packet[16..])?
+            (header, Cipher::new(self.kind, &key).open(&header[4..], &packet[16..])?)
         };
+        let server_session = u64::from_be_bytes(header[..8].try_into().unwrap());
+        let packet_id = u64::from_be_bytes(header[8..].try_into().unwrap());
         if body.len() < 1 + 8 + 8 + 2 || body[0] != 1 { bail!("not a server packet"); }
         check_time(u64::from_be_bytes(body[1..9].try_into().unwrap()))?;
         if u64::from_be_bytes(body[9..17].try_into().unwrap()) != session { bail!("reply for another session"); }
         let padding = u16::from_be_bytes([body[17], body[18]]) as usize;
         let rest = body.get(19 + padding..).ok_or_else(|| anyhow!("bad padding"))?;
         let (addr, offset) = parse_socks_addr(rest).ok_or_else(|| anyhow!("bad address"))?;
+        // Only an authentic, well-formed packet moves the window.
+        if !replay.accept(server_session, packet_id) { bail!("replayed server packet"); }
         Ok((addr, rest[offset..].to_vec()))
+    }
+}
+
+/// Sliding replay windows of server packet IDs, one per server session (a server may start a
+/// new session; a few are kept, the least recently seen dropped first).
+#[derive(Default)]
+struct Replay { sessions: Vec<(u64, u64, u128)> }
+
+impl Replay {
+    const SESSIONS: usize = 4;
+
+    fn accept(&mut self, session: u64, id: u64) -> bool {
+        let index = match self.sessions.iter().position(|(s, _, _)| *s == session) {
+            Some(i) => i,
+            None => {
+                if self.sessions.len() >= Self::SESSIONS { self.sessions.remove(0); }
+                self.sessions.push((session, id, 1));
+                return true;
+            }
+        };
+        let (_, newest, seen) = &mut self.sessions[index];
+        let accepted = if id > *newest {
+            let shift = id - *newest;
+            *seen = if shift >= 128 { 1 } else { (*seen << shift) | 1 };
+            *newest = id;
+            true
+        } else {
+            let back = *newest - id;
+            if back >= 128 || *seen & (1 << back) != 0 { false } else { *seen |= 1 << back; true }
+        };
+        let entry = self.sessions.remove(index);
+        self.sessions.push(entry);
+        accepted
     }
 }
 
@@ -359,6 +398,15 @@ mod tests {
 
     fn key(len: usize, fill: u8) -> String {
         base64::engine::general_purpose::STANDARD.encode(vec![fill; len])
+    }
+
+    #[test]
+    fn replayed_server_packets_are_refused_per_session() {
+        let mut r = Replay::default();
+        assert!(r.accept(7, 0) && r.accept(7, 2) && r.accept(7, 1), "in order or slightly out of order");
+        assert!(!r.accept(7, 2) && !r.accept(7, 0), "a copy is refused");
+        assert!(r.accept(8, 2), "another server session has its own window");
+        assert!(r.accept(7, 500) && !r.accept(7, 300), "too far behind the newest is refused");
     }
 
     #[test]

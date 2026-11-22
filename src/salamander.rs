@@ -119,9 +119,21 @@ impl AsyncUdpSocket for Salamander {
             other => return other,
         };
         for (buf, m) in bufs.iter_mut().zip(meta.iter_mut()).take(n) {
-            let len = deobfuscate_with(self.scheme, &self.password, &mut buf[..m.len]);
-            m.len = len;
-            m.stride = len;
+            // With receive offload (Linux GRO) one buffer holds several datagrams of `stride`
+            // bytes each (the last may be shorter). Each has its own salt: undo them one by one
+            // and pack the results back to back, so Quinn splits them by the new stride.
+            let stride = m.stride.max(1);
+            let (mut read, mut written, mut new_stride) = (0, 0, 0);
+            while read < m.len {
+                let segment = stride.min(m.len - read);
+                let len = deobfuscate_with(self.scheme, &self.password, &mut buf[read..read + segment]);
+                buf.copy_within(read..read + len, written);
+                if new_stride == 0 { new_stride = len; }
+                read += segment;
+                written += len;
+            }
+            m.len = written;
+            m.stride = new_stride.max(1);
         }
         Poll::Ready(Ok(n))
     }

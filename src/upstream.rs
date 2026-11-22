@@ -69,7 +69,17 @@ impl Upstream {
         let mut network = path(relay.clone()).await?;
         let (app, mut side) = crate::udp::pipe_pair();
         tokio::spawn(async move {
+            use tokio::sync::mpsc::error::TrySendError;
             let mut control_byte = [0u8; 1];
+            // Only the relay the server named may answer: a datagram from any other address
+            // claiming some remote source is not a reply. (A relay given by name is matched
+            // by port, its address being whatever that name resolved to.)
+            let from_relay = |addr: &Target| addr.port == relay.port && match (&relay.host, &addr.host) {
+                (crate::util::Host::Ip(want), crate::util::Host::Ip(got)) => crate::process::canonical(*want) == crate::process::canonical(*got),
+                _ => true,
+            };
+            // Sends never wait: with a queue full in either direction the datagram is dropped,
+            // as UDP may, so closing the association or the control connection is seen at once.
             loop { tokio::select! {
                 _ = side.tx.closed() => break,
                 _ = control.read(&mut control_byte) => break,
@@ -78,14 +88,14 @@ impl Upstream {
                         let mut data = vec![0, 0, 0];
                         if packet.addr.write_socks_addr(&mut data).is_err() { continue; }
                         data.extend_from_slice(&packet.data);
-                        if network.tx.send(crate::udp::Packet { addr: relay.clone(), data }).await.is_err() { break; }
+                        if let Err(TrySendError::Closed(_)) = network.tx.try_send(crate::udp::Packet { addr: relay.clone(), data }) { break; }
                     }, None => break,
                 },
                 packet = network.rx.recv() => match packet {
                     Some(packet) => {
-                        if !packet.data.starts_with(&[0, 0, 0]) { continue; }
+                        if !from_relay(&packet.addr) || !packet.data.starts_with(&[0, 0, 0]) { continue; }
                         let Some((addr, offset)) = crate::udp::parse_socks_addr(&packet.data[3..]) else { continue; };
-                        if side.tx.send(crate::udp::Packet { addr, data: packet.data[3 + offset..].to_vec() }).await.is_err() { break; }
+                        if let Err(TrySendError::Closed(_)) = side.tx.try_send(crate::udp::Packet { addr, data: packet.data[3 + offset..].to_vec() }) { break; }
                     }, None => break,
                 },
             } }
