@@ -989,8 +989,15 @@ final class Core: ObservableObject {
 
     func refreshSummary() {
         summary = ConfigSummary(text: (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? "")
+        let library = NodeLibrary.contents(of: nodeLibrary.read())
+        let libraryHasNodes = !library.subscriptions.isEmpty || !library.nodes.isEmpty || !library.chains.isEmpty
+        if hasNodes != (summary.hasNodes || libraryHasNodes) { hasNodes = summary.hasNodes || libraryHasNodes }
         refreshSystemProxy()
     }
+
+    /// Whether any node is available to this profile: its own (older profiles) or the shared
+    /// node library's, which is where custom profiles get theirs now.
+    @Published private(set) var hasNodes = false
 
     // MARK: lifecycle
 
@@ -1240,13 +1247,27 @@ final class Core: ObservableObject {
         guard !restarting else { return }
         guard isActive else { return start() }
         restarting = true
+        // The system proxy names the listener ports: after a restart that may have moved them,
+        // point it at the new ones, or macOS keeps sending traffic to ports nobody listens on.
+        let proxyWasOn = systemProxyOn
         stop()
         Task {
             defer { restarting = false }
             let deadline = Date().addingTimeInterval(20)
             while isActive && Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
-            if !isActive { start() }
-            else { lastActionError = "内核停止超时，未能应用新配置" }
+            guard !isActive else { lastActionError = "内核停止超时，未能应用新配置"; return }
+            start()
+            guard proxyWasOn else { return }
+            let ready = Date().addingTimeInterval(30)
+            while state == .starting && Date() < ready { try? await Task.sleep(for: .milliseconds(100)) }
+            guard state == .running, !networkExtensionActive, pendingTakeover == nil else { return }
+            do {
+                try await HelperClient.ensureReady()
+                try await writeSystemProxy(true, using: .live)
+                refreshSystemProxy()
+            } catch {
+                lastActionError = "重启后重新设置系统代理失败：\(error.localizedDescription)"
+            }
         }
     }
 
@@ -1682,7 +1703,12 @@ final class Core: ObservableObject {
             guard !Task.isCancelled else { return }
             if let api, state == .running, tick % 10 == 0 {
                 await refreshScriptNotifications(api)
-                if let catalog = try? await api.scripts() { scriptStatus = catalog.scripts; scriptingEnabled = catalog.enabled }
+                // Only for the profile and core it was asked of: a reply that arrives after a
+                // profile switch must not overwrite the new profile's scripts.
+                let path = configPath, generation = controlGeneration
+                if let catalog = try? await api.scripts(), acceptsControlReply(path: path, generation: generation) {
+                    scriptStatus = catalog.scripts; scriptingEnabled = catalog.enabled
+                }
             }
             if let api, state == .running, maintenanceDue {
                 if MonitoringPolicy.shouldFollowEvents(state: state, windowVisible: windowVisible), eventTask == nil {
@@ -1694,7 +1720,8 @@ final class Core: ObservableObject {
                 if Date().timeIntervalSince(lastSubscriptionPoll) >= 60 {
                     lastSubscriptionPoll = Date()
                     recheckRegionsIfDue()
-                    if let fresh = try? await api.subscriptions() { receiveSubscriptions(fresh) }
+                    let path = configPath, generation = controlGeneration
+                    if let fresh = try? await api.subscriptions(), acceptsControlReply(path: path, generation: generation) { receiveSubscriptions(fresh) }
                 }
                 // Visible: live charts. Hidden: still sample, slowly, so daily totals stay complete.
                 if Date().timeIntervalSince(lastStatsPoll) >= (windowVisible ? 5 : 30) {
@@ -2474,15 +2501,6 @@ final class Core: ObservableObject {
     }
 
     /// Saves `updated` as profile `name`: through the core when it is the active profile
-    /// (validated and reloaded), otherwise straight to its file. `renamed` maps old
-    /// subscription names to new ones, so saved node choices follow.
-    private func saveProfileText(_ name: String, _ updated: String, expected: String, renamed: [String: String]) async -> String? {
-        await saveProfileText(name, updated, expected: expected, choices: renamed.isEmpty ? nil : { value in
-            renamed.reduce(value) { SubscriptionChanges.reference($0, from: $1.key, to: $1.value) }
-        })
-    }
-
-    /// Saves `updated` as profile `name`: through the core when it is the active profile
     /// (validated and reloaded), otherwise straight to its file. `choices` maps old
     /// group and option names to new ones, so saved node choices follow a rename.
     func saveProfileText(_ name: String, _ updated: String, expected: String, choices: ((String) -> String)?) async -> String? {
@@ -2508,7 +2526,15 @@ final class Core: ObservableObject {
                 }
             } else {
                 try store.replace(name, contents: updated, expected: expected)
-                if renamed { try SelectionFiles(config: store.url(for: name)).rename(map) }
+                if renamed {
+                    do { try SelectionFiles(config: store.url(for: name)).rename(map) }
+                    catch {
+                        // The profile and its saved choices change together or not at all: a
+                        // caller that withdraws the rename must not find this file renamed.
+                        try? store.replace(name, contents: expected, expected: updated)
+                        throw error
+                    }
+                }
             }
             return nil
         } catch { return error.localizedDescription }
@@ -3216,9 +3242,12 @@ final class Core: ObservableObject {
         updatingSubscriptions = true
         defer { updatingSubscriptions = false }
         if state == .running, let api {
+            let path = configPath, generation = controlGeneration
             do {
                 try await api.updateSubscriptions()
-                receiveSubscriptions(try await api.subscriptions())
+                let fresh = try await api.subscriptions()
+                guard acceptsControlReply(path: path, generation: generation) else { return nil }
+                receiveSubscriptions(fresh)
                 _ = await refreshPolicies(api)
             } catch { return error.localizedDescription }
             await loadNodeCatalog(force: true)
@@ -3442,6 +3471,10 @@ final class Core: ObservableObject {
         if isActive, state == .running, pendingTakeover == nil {
             appendLog(level: "APP", message: "系统已唤醒，代理一直保持接管")
             resumeAfterWake = nil
+            // Bound to this recovery: a user action meanwhile (turning the proxy off, a mode
+            // switch) starts a new one, and this check must then change nothing.
+            let recovery = UUID()
+            networkRecoveryID = recovery
             Task { [self] in
                 let config = runningSummary ?? summary
                 let read = { await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: self.state == .running) }
@@ -3460,7 +3493,7 @@ final class Core: ObservableObject {
                     primary = false
                     var watch = WakeProxyWatch()
                     for _ in 0..<120 {
-                        guard !systemSleeping else { return }
+                        guard !systemSleeping, networkRecoveryID == recovery else { return }
                         let hasPrimary = await SystemProxy.hasPrimaryService()
                         status = await read()
                         let verdict = watch.observe(sluice: status.hasSluiceProxy, primary: hasPrimary)
@@ -3469,7 +3502,7 @@ final class Core: ObservableObject {
                         try? await Task.sleep(for: .milliseconds(250))
                     }
                 }
-                guard !systemSleeping else { return }
+                guard !systemSleeping, networkRecoveryID == recovery else { return }
                 guard proxyBeforeSleep, primary, status.isAvailable, !status.hasSluiceProxy, isActive, state == .running else {
                     wakeRecoveryPending = false
                     refreshSystemProxy()
@@ -3481,6 +3514,7 @@ final class Core: ObservableObject {
                 appendLog(level: "APP", message: "唤醒后系统代理已不是 Sluice，重新设置系统代理，内核继续运行")
                 do {
                     try await HelperClient.ensureReady()
+                    guard networkRecoveryID == recovery, !systemSleeping else { return }
                     try await writeSystemProxy(true, using: .live)
                     wakeRecoveryPending = false
                     refreshSystemProxy()
