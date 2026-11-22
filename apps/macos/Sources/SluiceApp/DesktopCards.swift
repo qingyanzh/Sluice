@@ -417,7 +417,8 @@ struct GuardDesktopCard: View {
         }
     }
 
-    private var blocked: Int { Int((state.status?.guards ?? []).reduce(UInt64(0)) { $0 + UInt64($1.blocked) }) }
+    // Saturating sum, clamped into Int: counters come from the core and must not trap here.
+    private var blocked: Int { Int(clamping: state.status?.totalBlocked ?? 0) }
 
     private func header(_ overall: EgressGuardPresentation.Overall, settings: EgressGuardSettings) -> some View {
         HStack(alignment: .center, spacing: 12) {
@@ -741,6 +742,8 @@ struct AccountsDesktopCard: View {
     /// The Claude account open now ("default" or a profile id), nil when Claude isn't running.
     @State private var claudeCurrent: String?
     @State private var claudeOpening = false
+    /// Bumped by every switch, so a detection begun before it cannot overwrite its result.
+    @State private var claudeGeneration = 0
     @State private var claudeError: String?
 
     private var showCodex: Bool { codex.installed && codex.enabled }
@@ -923,11 +926,11 @@ struct AccountsDesktopCard: View {
 
     private func detectClaude() async {
         guard !claudeOpening else { return }
-        if let active = await ClaudeDesktopSession.activeProfile(profiles.map(\.id)) {
-            claudeCurrent = active.id?.uuidString ?? "default"
-        } else {
-            claudeCurrent = nil
-        }
+        // A switch that started or finished while this looked is newer: its result stands.
+        let generation = claudeGeneration
+        let active = await ClaudeDesktopSession.activeProfile(profiles.map(\.id))
+        guard generation == claudeGeneration, !claudeOpening else { return }
+        claudeCurrent = active.map { $0.id?.uuidString ?? "default" }
     }
 
     private func switchClaude(to key: String, label: String) {
@@ -935,6 +938,7 @@ struct AccountsDesktopCard: View {
         if running { guard confirmSwitch(to: label, message: "请先保存工作，Sluice 会退出并重开 Claude") else { return } }
         claudeError = nil
         claudeOpening = true
+        claudeGeneration &+= 1
         Task {
             defer { claudeOpening = false }
             do {
