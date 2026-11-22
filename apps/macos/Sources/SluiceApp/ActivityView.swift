@@ -120,7 +120,7 @@ struct ActivityView: View {
                         .padding(.leading, 4)
                 }
             }
-            if !core.summary.hasNodes {
+            if !core.hasNodes {
                 Notice(tone: DS.info, icon: "globe.asia.australia", title: "尚未添加代理节点",
                        detail: "当前所有流量都会直连，添加订阅可以批量导入，也可以粘贴单个节点链接") {
                     Button("添加节点") { nodesIntent = .node; pane = .nodes }.glassButton()
@@ -140,7 +140,7 @@ struct ActivityView: View {
                  tone: nil, hue: .violet) { pane = .policy }
             Divider().frame(height: 32)
             fact("当前节点", currentNode, icon: "globe.asia.australia",
-                 tone: nil, hue: .teal) { pane = core.summary.hasNodes ? .policy : .nodes }
+                 tone: nil, hue: .teal) { pane = core.hasNodes ? .policy : .nodes }
             Divider().frame(height: 32)
             if proxyWithoutCore {
                 fact("系统代理", "已开启 · 内核未运行", icon: "network", tone: DS.warn) { pane = .overview }
@@ -159,7 +159,7 @@ struct ActivityView: View {
 
     private var currentNode: String {
         if core.mode == "direct" { return "直连" }
-        if !core.summary.hasNodes { return "无 · 直连" }
+        if !core.hasNodes { return "无 · 直连" }
         guard core.state == .running else { return "启动后显示" }
         let selected = core.currentOutboundReference
         return selected == "DIRECT" ? "直连" : subscriptionNodeLabel(selected)

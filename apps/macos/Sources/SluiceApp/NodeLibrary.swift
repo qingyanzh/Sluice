@@ -397,6 +397,7 @@ extension Core {
                 }
             }
         } catch { return error.localizedDescription }
+        refreshSummary()
         return nil
     }
 
