@@ -140,11 +140,17 @@ impl Default for XhttpOpts {
 
 impl XhttpOpts {
     /// Xray's `xPaddingBytes`: `"100-1000"` or a single length.
+    /// The padding goes into a request URI (or header), so it is capped at `MAX_PADDING`:
+    /// a subscription asking for gigabytes must not make every connection allocate them.
     pub fn parse_padding(s: &str) -> Result<(u32, u32)> {
+        const MAX_PADDING: u32 = 16 * 1024;
         let (a, b) = s.split_once('-').unwrap_or((s, s));
-        let range = (a.trim().parse()?, b.trim().parse()?);
+        let range: (u32, u32) = (a.trim().parse()?, b.trim().parse()?);
         if range.0 > range.1 {
             bail!("bad xhttp padding range {s:?}");
+        }
+        if range.1 > MAX_PADDING {
+            bail!("xhttp padding {s:?} exceeds {MAX_PADDING} bytes");
         }
         Ok(range)
     }
@@ -1034,6 +1040,12 @@ mod tests {
         let mut again = [0u8; 14];
         stream.read_exact(&mut again).await.unwrap();
         assert_eq!(&again, b"HTTP/1.1 again");
+    }
+
+    #[test]
+    fn xhttp_padding_is_capped() {
+        assert!(XhttpOpts::parse_padding("4294967295").is_err());
+        assert_eq!(XhttpOpts::parse_padding("100-1000").unwrap(), (100, 1000));
     }
 
     #[test]

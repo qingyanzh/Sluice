@@ -413,17 +413,18 @@ fn der(b: &[u8], at: usize) -> Result<(u8, usize, usize)> {
     let (len, start) = if first < 0x80 {
         (first, at + 2)
     } else {
+        // Long form: 1 to 4 length bytes (a certificate is far smaller), so neither the length
+        // nor the end it gives can overflow on a peer's crafted input.
         let n = first & 0x7f;
+        if !(1..=4).contains(&n) { bail!("unsupported DER length"); }
         let mut len = 0usize;
         for i in 0..n {
             len = (len << 8) | *b.get(at + 2 + i).ok_or_else(short)? as usize;
         }
         (len, at + 2 + n)
     };
-    if start + len > b.len() {
-        return Err(short());
-    }
-    Ok((tag, start, start + len))
+    let end = start.checked_add(len).filter(|end| *end <= b.len()).ok_or_else(short)?;
+    Ok((tag, start, end))
 }
 
 /// From an X.509 certificate: (ed25519 public key, signature value).
@@ -435,8 +436,8 @@ fn cert_key_and_signature(cert: &[u8]) -> Result<([u8; 32], Vec<u8>)> {
     if tag != 0x03 || sig_end <= sig_start {
         bail!("certificate has no signature");
     }
-    let signature = cert[sig_start + 1..sig_end].to_vec();
-    let tbs = &cert[tbs_start..tbs_end];
+    let signature = cert.get(sig_start + 1..sig_end).ok_or_else(short)?.to_vec();
+    let tbs = cert.get(tbs_start..tbs_end).ok_or_else(short)?;
     const ED25519_OID: [u8; 5] = [0x06, 0x03, 0x2b, 0x65, 0x70];
     let oid = tbs.windows(5).position(|w| w == ED25519_OID).ok_or_else(|| anyhow!("certificate key isn't ed25519"))?;
     let bit = tbs[oid..].windows(3).position(|w| w == [0x03, 0x21, 0x00]).ok_or_else(|| anyhow!("no ed25519 key"))?;
@@ -657,11 +658,19 @@ pub(crate) async fn tls13_handshake(stream: &mut BoxStream, server_name: &str, m
                     let b = &msg[4..];
                     let ctx = *b.first().ok_or_else(short)? as usize;
                     let p = 1 + ctx + 3;
-                    let len = u32::from_be_bytes([0, *b.get(p).ok_or_else(short)?, b[p + 1], b[p + 2]]) as usize;
-                    let cert = b.get(p + 3..p + 3 + len).ok_or_else(short)?;
+                    let l = b.get(p..p + 3).ok_or_else(short)?;
+                    let len = u32::from_be_bytes([0, l[0], l[1], l[2]]) as usize;
+                    let cert = b.get(p + 3..(p + 3).checked_add(len).ok_or_else(short)?).ok_or_else(short)?;
                     if let Auth::Reality(_) = auth { verify_reality_cert(cert, &auth_key)?; }
                     verified_cert = true;
                 }
+                // CompressedCertificate (RFC 8879), offered for a browser-like ClientHello. A
+                // REALITY server for this key sends its own, plain certificate, so a compressed
+                // one is the real site; ShadowTLS does not check the certificate itself.
+                25 => match auth {
+                    Auth::Reality(_) => bail!("server sent a compressed certificate: not a REALITY server for this key"),
+                    _ => verified_cert = true,
+                },
                 20 => {
                     let key = expand_label(hash, &s_hs, "finished", b"", hash.len());
                     let expect = hash.hmac(&key, &hash.digest(&transcript));
@@ -672,6 +681,9 @@ pub(crate) async fn tls13_handshake(stream: &mut BoxStream, server_name: &str, m
                 }
                 _ => {}
             }
+            // Every message is bounded alone; so is their sum, or a peer could grow the
+            // transcript without end by repeating messages before Finished.
+            if transcript.len() + msg.len() > MAX_HANDSHAKE { bail!("TLS handshake too large"); }
             transcript.extend_from_slice(&msg);
             if finished {
                 break;
@@ -706,30 +718,27 @@ pub(crate) async fn tls13_handshake(stream: &mut BoxStream, server_name: &str, m
 }
 
 /// Bridges the TLS application-data records to a plain byte stream.
+///
+/// The two workers own the connection, so they must not outlive the stream returned:
+/// when the reader ends (the server closed, or a bad record) the writer is stopped too; when
+/// the writer ends (the returned stream was dropped or shut for writing) the reader keeps
+/// delivering, but a server that then stays silent for `HALF_CLOSED_IDLE` no longer holds
+/// the connection open.
 fn protected_stream(stream: BoxStream, mut rx: RecordCipher, mut tx: RecordCipher) -> BoxStream {
+    const HALF_CLOSED_IDLE: std::time::Duration = std::time::Duration::from_secs(120);
     let (mut rd, mut wr) = tokio::io::split(stream);
     let (app, inner) = tokio::io::duplex(64 * 1024);
     let (mut ird, mut iwr) = tokio::io::split(inner);
-    tokio::spawn(async move {
-        let mut buf = vec![0u8; MAX_RECORD];
-        loop {
-            let n = match ird.read(&mut buf).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => n,
-            };
-            if wr.write_all(&tx.seal(0x17, &buf[..n])).await.is_err() {
-                return;
-            }
-        }
-        let _ = wr.write_all(&tx.seal(0x15, &[1, 0])).await; // close_notify
-        let _ = wr.shutdown().await;
-    });
-    tokio::spawn(async move {
+    let activity = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let (writer_tx, writer_rx) = tokio::sync::oneshot::channel::<tokio::task::AbortHandle>();
+    let seen = activity.clone();
+    let reader = tokio::spawn(async move {
         loop {
             let (header, body) = match read_record(&mut rd).await {
                 Ok(r) => r,
                 Err(_) => break,
             };
+            seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if header[0] == 0x14 {
                 continue;
             }
@@ -744,13 +753,47 @@ fn protected_stream(stream: BoxStream, mut rx: RecordCipher, mut tx: RecordCiphe
             }
         }
         let _ = iwr.shutdown().await;
+        if let Ok(writer) = { let mut writer_rx = writer_rx; writer_rx.try_recv() } { writer.abort(); }
     });
+    let reader_abort = reader.abort_handle();
+    let writer = tokio::spawn(async move {
+        let mut buf = vec![0u8; MAX_RECORD];
+        loop {
+            let n = match ird.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            if wr.write_all(&tx.seal(0x17, &buf[..n])).await.is_err() {
+                reader_abort.abort();
+                return;
+            }
+        }
+        let _ = wr.write_all(&tx.seal(0x15, &[1, 0])).await; // close_notify
+        let _ = wr.shutdown().await;
+        // Half-closed: the reader may still have a reply to deliver, but not forever.
+        loop {
+            let before = activity.load(std::sync::atomic::Ordering::Relaxed);
+            tokio::time::sleep(HALF_CLOSED_IDLE).await;
+            if reader_abort.is_finished() { return; }
+            if activity.load(std::sync::atomic::Ordering::Relaxed) == before { reader_abort.abort(); return; }
+        }
+    });
+    let _ = writer_tx.send(writer.abort_handle());
     Box::new(app)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crafted_der_lengths_are_errors_not_panics() {
+        // A long-form length of eight 0xff bytes, then one that overflows the end.
+        assert!(der(&[0x30, 0x88, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00], 0).is_err());
+        assert!(der(&[0x30, 0x84, 0xff, 0xff, 0xff, 0xff, 0x00], 0).is_err());
+        assert!(cert_key_and_signature(&[0x30, 0x0e, 0x30, 0x88, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x03, 0x01, 0x00]).is_err());
+        assert_eq!(der(&[0x04, 0x81, 0x01, 0xaa], 0).unwrap(), (0x04, 3, 4));
+    }
 
     #[test]
     fn oversized_handshake_messages_are_refused_before_buffering() {
