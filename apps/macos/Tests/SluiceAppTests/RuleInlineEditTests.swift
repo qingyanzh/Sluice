@@ -1,4 +1,6 @@
 import XCTest
+import AppKit
+import SwiftUI
 @testable import SluiceApp
 
 final class RuleInlineEditTests: XCTestCase {
@@ -40,5 +42,23 @@ final class StatusTitleTests: XCTestCase {
         XCTAssertEqual(AppEvents.statusTitle("core exited with status 9"), "代理内核意外退出")
         XCTAssertEqual(AppEvents.statusTitle("started core as root (pid 3) with /x"), "增强模式内核已启动")
         XCTAssertEqual(AppEvents.statusTitle("已新建规则：DOMAIN,a,DIRECT"), "已新建规则：DOMAIN,a,DIRECT")
+    }
+}
+
+final class WrappedLogTests: XCTestCase {
+    @MainActor func testWrappedLogsGrowLongRowsAndDoNotScrollSideways() async throws {
+        let lines = [LogLine(id: 0, time: "12:00:00", level: "INFO", message: "short"),
+                     LogLine(id: 1, time: "12:00:01", level: "INFO", message: String(repeating: "long message ", count: 60))]
+        let controller = NSHostingController(rootView: NativeLogTable(lines: lines, follow: false, wrap: true))
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 800, height: 400), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.contentView = controller.view
+        for _ in 0..<4 { controller.view.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(50)) }
+        func find(_ view: NSView) -> NSTableView? { (view as? NSTableView) ?? view.subviews.lazy.compactMap(find).first }
+        let table = try XCTUnwrap(find(controller.view))
+        XCTAssertEqual(table.rect(ofRow: 0).height, 28)
+        XCTAssertGreaterThan(table.rect(ofRow: 1).height, 40, "a long message wraps onto more lines")
+        XCTAssertLessThanOrEqual(table.frame.width, controller.view.bounds.width + 1, "wrapped logs fit the width")
     }
 }

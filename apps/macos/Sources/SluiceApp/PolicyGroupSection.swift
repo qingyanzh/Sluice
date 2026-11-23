@@ -316,6 +316,10 @@ struct PolicyGroupCard: View {
     @State private var hovering = false
 
     static let height: CGFloat = 148
+    /// Members listed on the card under the current choice; the rest open with the card.
+    static let previewCount = 3
+    static let previewRowHeight: CGFloat = 26
+    static var cardHeight: CGFloat { height + CGFloat(previewCount) * previewRowHeight + 8 }
 
     var body: some View {
         let current = group.options.first { $0.name == group.selected }
@@ -375,7 +379,8 @@ struct PolicyGroupCard: View {
             } else {
                 currentRow(current: current, testing: testing, menu: false)
             }
-            Spacer(minLength: 10)
+            memberPreview.padding(.top, 6)
+            Spacer(minLength: 8)
             HStack(spacing: 8) {
                 Text(counts(tested: tested, failed: failed)).font(DS.caption.monospacedDigit())
                     .foregroundStyle(failed == 0 ? DS.ink2 : failed == tested ? DS.fail : DS.warn)
@@ -387,7 +392,7 @@ struct PolicyGroupCard: View {
             }
         }
         .padding(14)
-        .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: Self.cardHeight, maxHeight: Self.cardHeight, alignment: .topLeading)
         .glass(highlighted: hovering)
         .contentShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
         .onHover { hovering = $0 }
@@ -404,6 +409,38 @@ struct PolicyGroupCard: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(4)
         }
+    }
+
+    /// The first members other than the current one, each with its latency; a manual group
+    /// switches by clicking one. "+N" opens every member.
+    private var memberPreview: some View {
+        let others = group.options.filter { $0.name != group.selected }
+        // With more than fit, the last line says how many more instead of one more member.
+        let shown = others.prefix(others.count > Self.previewCount ? Self.previewCount - 1 : Self.previewCount)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(shown), id: \.name) { option in
+                let row = HStack(spacing: 8) {
+                    Text(NodeNames.compact(option.name, among: group.options.map(\.name)))
+                        .font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 6)
+                    LatencyBadge(latency: option.latencyMs, testing: core.testingGroups.contains(group.group) || core.testingNodes.contains(option.name), compact: true).fixedSize()
+                }
+                .padding(.horizontal, 10).frame(height: Self.previewRowHeight)
+                .contentShape(Rectangle())
+                if canSwitch {
+                    Button { core.select(group: group.group, option: option.name) } label: { row }
+                        .buttonStyle(PressableStyle()).disabled(core.reloading || core.restarting)
+                        .appHelp(L("切换到 \(subscriptionNodeLabel(option.name))"))
+                } else { row.appHelp(subscriptionNodeLabel(option.name)) }
+            }
+            if others.count > shown.count {
+                Button(L("还有 \(others.count - shown.count) 个…")) { showingMembers = true }
+                    .inlineLink().padding(.horizontal, 10).frame(height: Self.previewRowHeight - 6)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(height: CGFloat(Self.previewCount) * Self.previewRowHeight, alignment: .top)
+        .clipped()
     }
 
     /// A manual group of a running core switches from the card itself.

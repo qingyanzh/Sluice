@@ -105,6 +105,9 @@ struct DashboardRequestsView: View {
     @State private var frozen: [DashboardRequest] = []
     @State private var sortOrder = [KeyPathComparator(\DashboardRequest.number, order: .reverse)]
     @AppStorage("dashboard.showDetails") private var showDetails = true
+    /// The app list beside the table: nil follows the width (shown from 1000 pt).
+    @State private var showApplications: Bool?
+    @State private var roomForApplications = true
     @State private var mitmShown = false
     @AppStorage("dashboard.detailHeight") private var detailHeight = 300.0
     @State private var detailResize = PaneResize()
@@ -125,7 +128,7 @@ struct DashboardRequestsView: View {
             if let mode {
                 PaneHeader(title: "请求", subtitle: subtitle) {
                     GlassSegmented(options: [(false, "最近", nil), (true, "活动", nil)], selection: mode).frame(width: 130)
-                    SearchField(prompt: "应用、目标或策略", text: $filters.query, width: 196)
+                    SearchField(prompt: "应用、目标或策略", text: $filters.query, width: 156)
                 } trailing: { actions(source: source) }
             } else {
                 PaneHeader(title: active ? "活动连接" : "最近请求", subtitle: subtitle, compact: true) {
@@ -138,9 +141,13 @@ struct DashboardRequestsView: View {
             }
             GeometryReader { geometry in
                 HStack(spacing: DS.gap) {
-                    ResizablePane(key: "dashboard.applications", defaultWidth: 200,
-                                  range: 160...max(160, min(260, geometry.size.width * 0.24)), edge: .trailing) {
-                        applicationSidebar(groups: groups, total: matching.count)
+                    // Narrow windows give the table the room; the list comes back with its button.
+                    if showApplications ?? (mode == nil || roomForApplications) {
+                        ResizablePane(key: "dashboard.applications", defaultWidth: 212,
+                                      range: 160...max(160, min(320, geometry.size.width * 0.28)), edge: .trailing) {
+                            applicationSidebar(groups: groups, total: matching.count)
+                        }
+                        .transition(.move(edge: .leading).combined(with: .opacity))
                     }
                     VStack(spacing: 0) {
                         requestsTable(rows)
@@ -155,6 +162,7 @@ struct DashboardRequestsView: View {
                     }
                     .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity).glass(radius: DS.smallRadius)
                 }
+                .onChange(of: geometry.size.width >= 1000, initial: true) { _, wide in roomForApplications = wide }
             }
             .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 12)
         }
@@ -188,6 +196,11 @@ struct DashboardRequestsView: View {
                     }
                 Button { core.reload() } label: { Label("重载配置", systemImage: "arrow.triangle.2.circlepath") }
                     .adaptiveAction("重载配置", help: "重新读取配置并应用到正在运行的内核").disabled(core.state != .running || core.reloading)
+                let listShown = showApplications ?? roomForApplications
+                if mode != nil { Button { withAnimation(DS.spring) { showApplications = !listShown } } label: {
+                    Label(listShown ? "隐藏应用列表" : "显示应用列表", systemImage: "sidebar.left")
+                }
+                .adaptiveAction(listShown ? "隐藏应用列表" : "显示应用列表", help: "按应用或主机筛选请求的列表") }
                 Button { showDetails.toggle() } label: { Label(showDetails ? "隐藏详情" : "显示详情", systemImage: "rectangle.bottomhalf.inset.filled") }
                     .adaptiveAction(showDetails ? "隐藏详情" : "显示详情", help: "显示或隐藏选中请求的详情面板")
     }
@@ -220,7 +233,8 @@ struct DashboardRequestsView: View {
                 if let process { Image(nsImage: AppNames.icon(process)).resizable().frame(width: 18, height: 18) }
                 else { Image(systemName: title == "全部请求" ? "square.stack" : filters.grouping == .host ? "globe" : "app.dashed").frame(width: 22) }
                 Text(verbatim: title == "未识别应用" || title == "全部请求" ? L(title) : title)
-                    .font((selected ? DS.labelStrong : DS.label)).lineLimit(1).truncationMode(.middle)
+                    .font((selected ? DS.labelStrong : DS.label)).lineLimit(1).truncationMode(.tail)
+                    .appHelp(title)
                 Spacer(minLength: 4)
                 Text("\(count)").font(DS.small.monospacedDigit())
             }
@@ -284,9 +298,9 @@ struct DashboardRequestsView: View {
             }.width(min: 50, ideal: 56)
             TableColumn("时间", value: \.startMs) { Text($0.time).monospacedDigit().cellForeground(DS.ink2, soft: true) }.width(min: 64, ideal: 68)
             TableColumn("客户端", value: \.application) { ClientCell(process: $0.clientIdentity) }.width(min: 92, ideal: 108)
-            TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }.width(min: 150, ideal: 180)
-            TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue).appHelp($0.rule) }.width(min: 110, ideal: 160)
-            TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }.width(min: 64, ideal: 80)
+            TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }.width(min: 150, ideal: 190)
+            TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue).appHelp($0.rule) }.width(min: 110, ideal: 140)
+            TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }.width(min: 64, ideal: 90)
             TableColumn("协议", value: \.network) { ProtocolBadge(text: $0.protocolTag) }.width(min: 48, ideal: 52)
             TableColumn("上传", value: \.up) { FigureText(text: formatBytes(Double($0.up))) }.width(min: 50, ideal: 58)
             TableColumn("下载", value: \.down) { FigureText(text: formatBytes(Double($0.down))) }.width(min: 50, ideal: 58)

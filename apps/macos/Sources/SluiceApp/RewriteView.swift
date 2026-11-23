@@ -1,0 +1,117 @@
+import AppKit
+import SwiftUI
+
+struct RewriteView: View {
+    @EnvironmentObject private var core: Core
+    @State private var text = ""
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: DS.gap) {
+                GuideStrip(icon: "lock.shield", text: L("HTTPS 重写和本地映射需要启用 MITM，将主机加入解密列表，并让客户端信任证书；明文 HTTP 不需要证书"))
+                RewriteMitmSection(text: text, reloaded: reload)
+                ForEach(RewriteEntry.Kind.allCases) { kind in
+                    ProfileConfigSection(section: kind.rawValue, title: kind.title, text: text, reloaded: reload)
+                }
+            }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).pageScrollContent()
+        }
+        .paneHeader {
+            PaneHeader(title: L("规则"), subtitle: L("当前配置的 HTTPS 解密、重写和本地响应")) { RulesPageSwitch() } trailing: { EmptyView() }
+        }
+        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { if !core.reloading { reload() } }
+    }
+    private func reload() { text = core.readConfig() }
+}
+
+private struct RewriteMitmSection: View {
+    @EnvironmentObject private var core: Core
+    let text: String
+    let reloaded: () -> Void
+    @State private var editing: ProfilePageEdit?
+    @State private var certificate = MitmCertificate.State.missing
+    @State private var busy = false
+    @State private var error: String?
+    private var settings: MitmSettings { RewriteMitmConfig.settings(in: text) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(L("HTTPS 解密（MITM）")).font(DS.heading)
+                Spacer()
+                Button(L("编辑")) { editing = .init(section: "MITM", line: nil, snapshot: text, path: core.configPath) }
+                    .glassButton().disabled(busy || !core.canChangeProfile)
+            }
+            LabeledContent(L("解密的主机"), value: settings.hostnames.isEmpty ? L("还没有主机") : settings.hostnames.joined(separator: ", "))
+            LabeledContent(L("HTTPS 解密"), value: L(settings.enabled ? "开启" : "关闭"))
+            LabeledContent(L("HTTP 抓包"), value: L(settings.httpCapture ? "开启" : "关闭"))
+            HStack(spacing: 12) {
+                Image(systemName: certificate == .trusted || settings.customCA ? "checkmark.seal" : "seal").foregroundStyle(DS.ink2)
+                Text(certificateText).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if !settings.customCA {
+                    if certificate == .missing {
+                        Button(L("生成证书")) {
+                            busy = true
+                            Task { error = await core.generateMitmCertificate(); certificate = MitmCertificate.state(); busy = false }
+                        }.glassButton().disabled(busy)
+                    } else if certificate == .untrusted {
+                        Button(L("信任证书…")) { NSWorkspace.shared.open(MitmCertificate.certificate) }.glassButton()
+                            .appHelp(L("在“钥匙串访问”中打开证书，把“信任”里的 SSL 设为“始终信任”"))
+                    }
+                    Button(L("重新检查")) { certificate = MitmCertificate.state() }.glassButton().disabled(busy)
+                }
+            }
+            if let error { ErrorText(raw: error) }
+        }.font(DS.small).foregroundStyle(DS.ink2).padding(DS.cardPadding).glass()
+        .task(id: core.configPath) { certificate = MitmCertificate.state() }
+        .sheet(item: $editing) { request in RewriteMitmSheet(request: request, reloaded: reloaded) }
+    }
+    private var certificateText: String {
+        if settings.customCA { return L("使用配置中指定的证书") }
+        switch certificate {
+        case .missing: return L("还没有证书")
+        case .untrusted: return L("证书尚未受信任，HTTPS 应用会报证书错误")
+        case .trusted: return L("证书已生成并受信任")
+        }
+    }
+}
+
+private struct RewriteMitmSheet: View {
+    @EnvironmentObject private var core: Core
+    @Environment(\.dismiss) private var dismiss
+    let request: ProfilePageEdit
+    let reloaded: () -> Void
+    @State private var settings: MitmSettings
+    @State private var hosts: String
+    @State private var busy = false
+    @State private var error: String?
+    init(request: ProfilePageEdit, reloaded: @escaping () -> Void) {
+        self.request = request; self.reloaded = reloaded
+        let settings = RewriteMitmConfig.settings(in: request.snapshot)
+        _settings = State(initialValue: settings)
+        _hosts = State(initialValue: settings.hostnames.joined(separator: ", "))
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            SheetHeader(icon: "lock.shield", title: "HTTPS 解密（MITM）", detail: "只解密列表中的主机，客户端需要信任证书")
+            Toggle(L("HTTPS 解密"), isOn: $settings.enabled).disabled(busy)
+            SheetField(label: "解密的主机", prompt: "例如 example.com, *.example.com, -skip.example.com", text: $hosts).disabled(busy)
+            Text(L("主机用逗号分隔，- 前缀排除主机，其他 TLS 端口写成 host:port；空列表不解密"))
+                .font(DS.caption).foregroundStyle(DS.ink2)
+            Toggle(L("HTTP 抓包"), isOn: $settings.httpCapture).disabled(busy)
+            Text(L("记录所有明文 HTTP 请求的头和正文，不需要证书")).font(DS.caption).foregroundStyle(DS.ink2)
+            SheetFooter(error: error, primary: busy ? L("保存中…") : L("保存"), enabled: !busy && core.canChangeProfile,
+                        cancelEnabled: !busy, cancel: { dismiss() }) {
+                guard ProfilePageConfig.singleLine(hosts) else { error = L("主机列表只能填写一行，多台主机用逗号分隔"); return }
+                guard core.configPath == request.path, core.readConfig() == request.snapshot, core.canChangeProfile else { error = L("配置已切换、更新或正在应用，请关闭后重新编辑"); return }
+                settings.hostnames = hosts.split(separator: ",").map { StructuredConfig.trim(String($0)) }.filter { !$0.isEmpty }
+                busy = true
+                Task {
+                    error = await core.saveConfig(RewriteMitmConfig.applying(settings, to: request.snapshot), expected: request.snapshot)
+                    busy = false
+                    if core.configPath == request.path { reloaded() }
+                    if error == nil { dismiss() }
+                }
+            }
+        }.padding(28).fittedSheet(width: 600).interactiveDismissDisabled(busy)
+    }
+}

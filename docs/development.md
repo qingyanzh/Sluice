@@ -10,6 +10,7 @@
 - **当前进度（2026-11-22）**：规划 A、B、C 已在本地 `main` 完成。全仓库按 28 个分片做了一轮逐文件审查（codex 只找问题、不改代码，见“验证 → 分片审查”），28 片的发现都已核实处理：S01、W01 已补审并修复；原先“改动较大”的延后条目也已由 codex 分批修复、逐条核对（见开发记录 2026-11-22 “延后发现修复”）。剩下只能在真机或真实服务端上修或验证的记在 `.codex-brief/review/deferred.md`。之后是规划 D。
 - 审查前的基线于 2026-11-21 推送到 GitHub `main`；之后的审查提交仍只在本地，未推送、未打包。GitHub `CI` 工作流仍处于手动停用状态，没有更改；剩下规划 D：重新启用 CI 并跑 interop（需用户同意），真机验证（节点协议与真实服务端互通、网关模式、脚本在系统扩展和 Helper 中运行、界面截图），以及发布 1.0.11（用户明确要求打包时才做）。
 - **审查状态**：分片清单、每片报告和覆盖表在 `.codex-brief/review/`（`shards.txt`、`<分片>.files`、`<分片>.md`，覆盖表要求逐文件“read fully”）。本轮修复 24 个提交（`6f51f2f` 起，另有 1 个文档提交），未推送、未打包。留到真机或之后改动的约 40 条见 `deferred.md`，2026-11-22 修完延后条目后还剩约 10 条，高危的是：NE 的 `includeAllNetworks` 与热切换配置（A01-01/02）、同网卡换网后的系统 DNS（K04-05）、h3 隧道收尾（K14-01 的 HTTP/3 部分）。VMess 16 位分块 nonce 回绕是协议本身的设计，不改。
+- **界面整改（2026-11-22）**：按逐页检查的问题清单改了策略、规则、请求、日志、节点、DNS、重写和配置页（见开发记录“客户端界面整改”），已在连到运行中内核的开发版上截图核对。
 - 改造前的实现（智能、完整导入、自定义三种配置，订阅写在各配置里或订阅库第一版）已经替换；“关键设计”的“现有实现”部分保留当时的说明，供对照旧代码和迁移逻辑。
 
 ## 产品定位（2026-11-20 定）
@@ -124,7 +125,7 @@
 - 真实 GeoSite 路由抽查：`sluice smart-profile` 生成配置后用 `sluice route <配置> <主机>`。
 - **本机环境的坑**：
   - 这台机器可能有其他开着 TUN 的代理，DNS 会返回 198.18.x.x，127.0.0.1 的连接会超时。需要回环的测试（ruleset/reload 下载、api、process、server 的 gateway 测试）在改动前就失败，不代表回退。
-  - Swift 稳定失败的测试（都要连 127.0.0.1）：`GlobalNodeTestTests`、`GroupTestHTTPStreamTests`、`GuardFlowFeedTests`、`E2ELaunchTests.testControlPort…`、`StoppedProbeTests`（有 release 内核时才运行）；`RulesLogsPageTests.testRulePageFits…` 的宽度断言（729.5 > 720）在 2026-11-22 之前就失败；不设 `SLUICE_CORE` 时还有 `SubscriptionRenameTests.testStoppedRename…`，设了之后它通过，但 `TakeoverLifecycleTests.testSystemProxyAction…` 会启动真实内核并因控制接口超时失败。
+  - Swift 稳定失败的测试（都要连 127.0.0.1）：`GlobalNodeTestTests`、`GroupTestHTTPStreamTests`、`GuardFlowFeedTests`、`E2ELaunchTests.testControlPort…`、`StoppedProbeTests`（有 release 内核时才运行）；不设 `SLUICE_CORE` 时还有 `SubscriptionRenameTests.testStoppedRename…`，设了之后它通过，但 `TakeoverLifecycleTests.testSystemProxyAction…` 会启动真实内核并因控制接口超时失败。
   - 用真实内核的应用测试（`NodeLibraryCoreTests`、`SubscriptionLibraryCoreTests`）找 `SLUICE_CORE` 或 `target/release/sluice`，都没有时跳过：`SLUICE_CORE=$PWD/target/debug/sluice swift test --filter NodeLibrary`（在 `apps/macos` 里运行，内核先 `cargo build`）。
   - 测试和 `swift build` 共用 `target` 目录时，不要在另一个 worktree 里用同一个 `CARGO_TARGET_DIR` 编译：会让当前目录的测试二进制变成旧代码编出来的，需要 `touch src/lib.rs` 再编。
   - 截不到开发版窗口：终端没有屏幕录制权限，开发版是未打包的可执行文件，桌面控制只认已安装的 Sluice。要截图，需要给终端开屏幕录制权限，或在用户要求时打包。
@@ -182,6 +183,22 @@
 - 模板灰度（`# sluice-template-rollout:`）和出口地区每周复查（默认关闭）已经实现，还没在真实环境里用过。
 
 ## 开发记录
+
+### 2026-11-22 客户端界面整改
+
+- **起因**：用户反馈客户端布局、显示、交互和入口有很大问题。逐页查看运行中的安装版后按四类整改：入口缺失与交互不清、显示错误、截断与密度、空白。
+- **交互与入口**：策略卡片单击打开全部成员，手动组的“当前”一行是成员菜单，卡片上列出前几个成员并可点击切换（`PolicyGroupCard`）；规则页“添加规则”、双击修改、右键插入/上移/下移/删除，直接保存（`RuleView.localLines` 按类型/值/策略的第几次出现对应配置行），原编辑窗口改为“批量编辑”图标。DNS、重写/MITM、配置类型由 codex 实现（下一节）。
+- **显示**：通知条的英文应用消息改成中文标题（`AppEvents.statusTitle`，原文留在详情）；IP 检测加 20 秒上限（`IPLookupDeadline`），超时显示原因。设置页“开关灰色但标签说已接管”是窗口在后台时系统的开关画法，不是状态错误。
+- **截断与密度**：请求页窗口窄于约 1000 pt 时自动收起应用列表（工具栏按钮可切换，独立面板不自动收起），列宽重调，应用名悬停显示全名；日志默认折行（“换行”开关恢复单行横向滚动，`NativeLogTable.wrap`）；节点页多列网格、行更矮，节点名中间截断；侧栏“设置”和“面板”合为一行，矮窗口不再遮住最后一页。
+- **截图方法**：开发版没有包标识，桌面控制和 `screencapture` 都看不到。E2E 模式（`GITHUB_ACTIONS=true SLUICE_E2E=1 SluiceApp -SluiceE2EAPI 127.0.0.1:6170 -SluiceE2EConfig <配置副本> -SluiceE2EPane policy -SluiceE2EReady <文件>`）连到运行中的内核后，发分布式通知 `dev.sluice.e2e.snapshot`（对象为页名，`页名+偏好键=值` 先切换标签，`@宽x高` 先改窗口大小）让应用把自己的窗口写成 `snap-*.png`。E2E 实例不会开关断网保护或进入严格模式锁定（截图时发现它曾尝试经 Helper 开启断网保护并失败）。
+- **验证**：全量 `swift test` 中只剩已知的回环、release 内核用例；本轮改出的四处（窄窗口宽度、面板宽度、日志横向测试、规则页宽度）已修正，`RulesLogsPageTests.testRulePageFits…` 由此转为通过。新增 `RuleInlineEditTests`、`StatusTitleTests`、`WrappedLogTests`。
+
+### 2026-11-22 DNS、重写与配置列表编辑入口（codex）
+
+- **做了什么**：`DNSView.swift` 拆出缓存标签并限制少量记录的表格高度；`DNSSettingsView.swift` 提供当前配置的七个 General DNS 键、Host 与 DNS Rule 表单。`ModuleList.swift` 的规则切换器在脚本后加“重写”，保持 280 pt 宽度并用文字标签；`RewriteView.swift` 提供 MITM 三个设置、证书状态/操作及 URL、头、正文、Map Local 编辑。`ProfilePageConfig.swift` / `ProfileConfigSection.swift` 共用无损行编辑、斑马表格和增删改表单；正文保留多对替换，Map Local 支持文本、文件/地址和 Base64。`ConfigView.swift` 在本页的配置列表中显示自定义/托管类型和单击切换提示，保留原有配置操作。README、用户指南 DNS/MITM/重写说明同步，英文文案仅在文件末尾追加。
+- **保存边界**：用 `StructuredConfig` 改指定物理行，未知行、注释、其他节和换行保持原样；只改实际变化的 General/MITM 键，去掉该键后续覆盖的重复项。MITM 复用 `MitmSettings` 和 `MitmCertificate`，本页另以无损写入保留 CRLF 与自定义 CA 键。保存走 `Core.readConfig()` / `saveConfig(_:expected:)`，绑定打开表单时的配置路径和文本快照；DNS 规则不显示 JSON，显式代理出站只允许 DoH/DoT。
+- **验证**：`cd apps/macos && swift build && swift test --filter 'DNSPageConfigTests|RewritePageConfigTests|ConfigurationPagesLocalizationTests|Localization'` 通过，16 项（新增 DNS 7、重写/MITM 7、英文文案 1，另匹配现有 Localization 用例 1）；覆盖七个 General 键、重复节/键、未知行、CRLF/混合换行、Host/脚本、DNS JSON、代理出站限制、引号/反斜杠、空替换、多对正文替换、Map Local 数据类型和自定义 CA 保留。`plutil -lint`、`git diff --check` 通过。
+- **未做**：任务禁止运行应用、访问实际用户 Library、提交和打包，因此未做窗口截图、实际证书生成/信任和 DNS/HTTPS 联网验证；配置页以外的并行改动没有处理。功能项没有跳过，不能无损表达的输入明确报错，未识别的已有行保留并提示到文本页编辑。
 
 ### 2026-11-22 延后发现修复（codex 分批）与 S01、W01 补审
 

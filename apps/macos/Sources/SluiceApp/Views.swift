@@ -17,7 +17,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .nodes: "节点"
         case .rule: "规则"
         case .logs: "日志"
-        case .dns: "DNS 缓存"
+        case .dns: "DNS"
         case .profile: "配置"
         case .extensions: "账号切换"
         case .egressGuard: "出口守护"

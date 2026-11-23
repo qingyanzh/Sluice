@@ -1021,7 +1021,8 @@ extension Core {
     /// plainly that what should have stopped it did not.
     func lockDown(after leak: GuardStatus.Monitor.Bypass) async {
         let state = EgressGuardState.shared
-        guard !state.lockingDown else { return }
+        // Strict mode belongs to the app that owns the core, not a screenshot instance.
+        guard E2ELaunch.current == nil, !state.lockingDown else { return }
         state.lockingDown = true
         defer { state.lockingDown = false }
         let who = "\(leak.displayName) → \(leak.remote)"
@@ -1206,7 +1207,8 @@ extension Core {
 
     /// Turns the kill switch on when strict mode wants it, before the core starts.
     func engageKillSwitchIfWanted() async {
-        guard killSwitchWanted else { return }
+        // A screenshot instance attached to another app's core never touches the firewall.
+        guard E2ELaunch.current == nil, killSwitchWanted else { return }
         // The kill switch refuses every user process's direct traffic. Another proxy app sends
         // its own traffic that way, so it would retry without end and can overload the network.
         if let other = await otherProxyApp() {
@@ -1237,6 +1239,7 @@ extension Core {
         disable: (String) async throws -> Void = { try await HelperClient.setKillSwitch(enabled: false, tunnelSource: $0) },
         readStatus: () async throws -> Bool = { try await HelperClient.killSwitchStatus() }
     ) async {
+        guard E2ELaunch.current == nil else { return }
         var on = EgressGuardState.shared.killSwitchOn
         if !on, HelperClient.bundled {
             do { on = try await readStatus() }
