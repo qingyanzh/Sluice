@@ -282,51 +282,69 @@ impl Tuic {
         let (endpoint, connection) = self.dial().await?;
         let (app, mut side) = pipe_pair();
         let stream_mode = self.stream_udp;
+        let request_timeout = self.request_timeout;
         tokio::spawn(async move {
+            struct Close(quinn::Connection);
+            impl Drop for Close {
+                fn drop(&mut self) { self.0.close(0u32.into(), b"association closed"); }
+            }
+            let _close = Close(connection.clone());
             let _endpoint = endpoint;
             let association = rand::random::<u16>();
             let mut packet_id = rand::random::<u16>();
             let mut partial = HashMap::<u16, Assembly>::new();
-            loop {
-                let raw = tokio::select! {
-                    _ = side.tx.closed() => break,
-                    _ = connection.closed() => break,
-                    packet = side.rx.recv() => {
-                        let Some(packet) = packet else { break };
-                        let max = if stream_mode { 65535 } else { connection.max_datagram_size().unwrap_or(1200) };
-                        let Ok(frames) = fragment(association, packet_id, &packet, max) else { continue };
-                        packet_id = packet_id.wrapping_add(1);
-                        let mut failed = false;
-                        for frame in frames {
-                            if stream_mode {
-                                match connection.open_uni().await {
-                                    Ok(mut stream) => { if stream.write_all(&frame).await.is_err() || stream.finish().is_err() { failed = true; break; } },
-                                    Err(_) => { failed = true; break; }
-                                }
-                            } else if connection.send_datagram(Bytes::from(frame)).is_err() { failed = true; break; }
+            // Enclose the whole worker: awaits inside a selected branch (stream
+            // credit, writes, incoming reads and channel backpressure) must cancel too.
+            let closed = side.tx.clone();
+            let run = async {
+                loop {
+                    let raw = tokio::select! {
+                        _ = side.tx.closed() => break,
+                        _ = connection.closed() => break,
+                        packet = side.rx.recv() => {
+                            let Some(packet) = packet else { break };
+                            let max = if stream_mode { 65535 } else { connection.max_datagram_size().unwrap_or(1200) };
+                            let Ok(frames) = fragment(association, packet_id, &packet, max) else { continue };
+                            packet_id = packet_id.wrapping_add(1);
+                            let mut failed = false;
+                            for frame in frames {
+                                if stream_mode {
+                                    let result = tokio::time::timeout(request_timeout, async {
+                                        let mut stream = connection.open_uni().await?;
+                                        stream.write_all(&frame).await?;
+                                        stream.finish()?;
+                                        Ok::<_, anyhow::Error>(())
+                                    }).await;
+                                    if !matches!(result, Ok(Ok(()))) { failed = true; break; }
+                                } else if connection.send_datagram(Bytes::from(frame)).is_err() { failed = true; break; }
+                            }
+                            if failed { break; } continue;
+                        },
+                        frame = connection.read_datagram() => match frame { Ok(frame) => frame.to_vec(), Err(_) => break },
+                        stream = connection.accept_uni() => match stream {
+                            Ok(mut stream) => match tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(65535 + 300)).await { Ok(Ok(frame)) => frame, _ => continue },
+                            Err(_) => break,
+                        },
+                    };
+                    if let Some(packet) = reassemble(&raw, association, &mut partial) {
+                        if side.tx.send(packet).await.is_err() {
+                            break;
                         }
-                        if failed { break; } continue;
-                    },
-                    frame = connection.read_datagram() => match frame { Ok(frame) => frame.to_vec(), Err(_) => break },
-                    stream = connection.accept_uni() => match stream {
-                        Ok(mut stream) => match tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(65535 + 300)).await { Ok(Ok(frame)) => frame, _ => continue },
-                        Err(_) => break,
-                    },
-                };
-                if let Some(packet) = reassemble(&raw, association, &mut partial) {
-                    if side.tx.send(packet).await.is_err() {
-                        break;
                     }
+                    partial.retain(|_, value| value.started.elapsed() < Duration::from_secs(10));
                 }
-                partial.retain(|_, value| value.started.elapsed() < Duration::from_secs(10));
-            }
-            if let Ok(mut stream) = connection.open_uni().await {
+            };
+            tokio::select! { _ = closed.closed() => {}, _ = run => {} }
+            // No stream credit may be left. Dissociation is best effort and must
+            // never prevent the connection owner from closing the association.
+            let _ = tokio::time::timeout(Duration::from_millis(250), async {
+                let mut stream = connection.open_uni().await?;
                 let mut data = vec![5, 3];
                 data.extend_from_slice(&association.to_be_bytes());
-                let _ = stream.write_all(&data).await;
-                let _ = stream.finish();
-            }
-            connection.close(0u32.into(), b"association closed");
+                stream.write_all(&data).await?;
+                stream.finish()?;
+                Ok::<_, anyhow::Error>(())
+            }).await;
         });
         Ok(app)
     }
@@ -477,6 +495,42 @@ fn reassemble(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn exhausted_uni_credit_cannot_retain_a_udp_worker() {
+        // Keep the authentication stream unread; no second stream can open.
+        for (upload, dispose) in [(false, true), (true, true), (true, false)] {
+            let mut config = server_config();
+            let mut transport = quinn::TransportConfig::default();
+            transport.max_concurrent_uni_streams(1u32.into());
+            config.transport_config(Arc::new(transport));
+            let (path, endpoint) = crate::quic_pipe::test_server(config).unwrap();
+            let (ready, waiting) = tokio::sync::oneshot::channel();
+            let peer = tokio::spawn(async move {
+                let connection = endpoint.accept().await.unwrap().await.unwrap();
+                let _auth = connection.accept_uni().await.unwrap();
+                ready.send(()).unwrap();
+                tokio::time::timeout(Duration::from_secs(2), connection.closed()).await.expect("UDP worker never closed its QUIC connection");
+            });
+            let (_, crate::config::ProxyDef::Tuic(mut node)) = crate::config::parse_proxy(
+                "T=tuic,127.0.0.1,443,uuid=01010101-0101-0101-0101-010101010101,password=secret,sni=localhost,skip-cert-verify=true,alpn=tuic-test,udp-relay-mode=quic"
+            ).unwrap() else { panic!() };
+            node.request_timeout = Duration::from_millis(50);
+            let mut pipe = crate::quic_pipe::through(path, node.open_udp()).await.unwrap();
+            waiting.await.unwrap();
+            if upload {
+                pipe.tx.send(Packet { addr: Target::new("1.1.1.1", 53), data: b"query".to_vec() }).await.unwrap();
+                tokio::task::yield_now().await;
+            }
+            if dispose {
+                drop(pipe);
+            } else {
+                // A live pipe must also stop once a send misses its deadline.
+                assert!(tokio::time::timeout(Duration::from_secs(2), pipe.rx.recv()).await.unwrap().is_none());
+            }
+            peer.await.unwrap();
+        }
+    }
+
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

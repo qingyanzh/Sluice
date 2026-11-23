@@ -1394,6 +1394,12 @@ pub async fn dial_stream(server: &str, port: u16) -> Result<BoxStream> {
     }
 }
 
+/// Consume a relay wire synchronously before spawning protocol workers.
+pub(crate) fn take_relay_stream() -> Result<BoxStream> {
+    RELAY_WIRE.try_with(|wire| wire.lock().unwrap().take())
+        .ok().flatten().ok_or_else(|| anyhow::anyhow!("relay transport has no supplied connection"))
+}
+
 pub fn supplied() -> bool { RELAY_WIRE.try_with(|_| ()).is_ok() }
 
 pub async fn through<T, F: std::future::Future<Output = Result<T>>>(wire: BoxStream, handshake: F) -> Result<T> {

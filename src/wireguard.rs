@@ -204,10 +204,10 @@ impl WireGuard {
             };
             let mut interface = iface::Config::new(HardwareAddress::Ip);
             interface.random_seed = rand::random();
-            let net = Net::new(
-                device,
-                NetConfig::new(interface, *address, vec![address.address()]),
-            );
+            let mut net_config = NetConfig::new(interface, *address, vec![address.address()]);
+            net_config.buffer_size.udp_tx_size = 65535;
+            net_config.buffer_size.udp_rx_size = 65535;
+            let net = Net::new(device, net_config);
             networks.push(net);
             receivers.push(incoming);
         }
@@ -345,16 +345,21 @@ impl WireGuard {
         let mtu = self.config.mtu;
         tokio::spawn(async move {
             let _live = live;
-            loop {
-                tokio::select! {
-                    _ = side.tx.closed() => break,
-                    _ = incoming.join_next() => break,
-                    packet = side.rx.recv() => match packet { Some(packet) => {
+            tokio::select! {
+                _ = side.tx.closed() => {},
+                _ = incoming.join_next() => {},
+                _ = async {
+                    while let Some(packet) = side.rx.recv().await {
                         if let Ok(addresses) = crate::util::resolve(&packet.addr.host_str(), packet.addr.port).await {
-                            for address in addresses { if let Some(socket) = sockets.iter().find(|socket| socket.local_addr().is_ok_and(|local| local.is_ipv4() == address.is_ipv4())) { let _ = crate::tunnel_udp::send(socket, &packet.data, address, mtu, &_live.outgoing).await; break; } }
+                            for address in addresses {
+                                if let Some(socket) = sockets.iter().find(|socket| socket.local_addr().is_ok_and(|local| local.is_ipv4() == address.is_ipv4())) {
+                                    let _ = crate::tunnel_udp::send(socket, &packet.data, address, mtu, &_live.outgoing).await;
+                                    break;
+                                }
+                            }
                         }
-                    }, None => break },
-                }
+                    }
+                } => {},
             }
         });
         Ok(app)
@@ -491,6 +496,38 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     #[tokio::test]
+    async fn dropping_udp_cancels_a_blocked_fragment_send() {
+        let config = Config {
+            server: "memory.invalid".into(), port: 1234,
+            private_key: [7; 32], public_key: [9; 32], preshared_key: None,
+            addresses: vec!["fd00::1/64".parse().unwrap()], mtu: 1280,
+            keepalive: 0, reserved: [0; 3],
+        };
+        let (outgoing, _blocked) = mpsc::channel(1);
+        outgoing.send(vec![0]).await.unwrap();
+        let (_incoming, rx) = mpsc::channel(1);
+        let mut caps = DeviceCapabilities::default();
+        caps.medium = Medium::Ip;
+        caps.max_transmission_unit = 1280;
+        let device = Device { rx, tx: PollSender::new(outgoing.clone()), caps, fragments: Default::default() };
+        let net = Net::new(device, NetConfig::new(iface::Config::new(HardwareAddress::Ip), config.addresses[0], vec![config.addresses[0].address()]));
+        let live = Arc::new(Live { route: Some(Vec::new()), networks: vec![net], outgoing,
+            task: tokio::spawn(std::future::pending()) });
+        let node = WireGuard::new(config);
+        *node.live.lock().await = Some(live.clone());
+        let owners = Arc::strong_count(&live);
+        let pipe = node.open_udp().await.unwrap();
+        pipe.tx.send(Packet { addr: Target::new("fd00::2", 53), data: vec![1; 9000] }).await.unwrap();
+        // Let the worker enter its first blocked raw-fragment send.
+        tokio::task::yield_now().await;
+        assert_eq!(live.outgoing.capacity(), 0);
+        drop(pipe);
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while Arc::strong_count(&live) != owners { tokio::task::yield_now().await; }
+        }).await.expect("a blocked UDP send retained its tunnel");
+    }
+
+    #[tokio::test]
     async fn authenticated_peers_forward_tcp_udp_and_icmp_over_supplied_paths() {
         let first = [7u8; 32];
         let second = [9u8; 32];
@@ -557,25 +594,28 @@ mod tests {
             .await
             .unwrap();
         let echo = tokio::spawn(async move {
-            let mut bytes = [0; 100];
-            let (count, source) = socket.recv_from(&mut bytes).await.unwrap();
-            socket.send_to(&bytes[..count], source).await.unwrap();
+            let mut bytes = vec![0; 65535];
+            for size in [9000, 8] {
+                let (count, source) = socket.recv_from(&mut bytes).await.unwrap();
+                assert_eq!(count, size);
+                socket.send_to(&bytes[..count], source).await.unwrap();
+            }
             tokio::time::sleep(Duration::from_millis(100)).await;
         });
+        let live = client.live.lock().await.as_ref().unwrap().clone();
+        let owners = Arc::strong_count(&live);
         let mut pipe = client.open_udp().await.unwrap();
-        pipe.tx
-            .send(Packet {
-                addr: Target::new("10.77.0.2", 5353),
-                data: b"udp-echo".to_vec(),
-            })
-            .await
-            .unwrap();
-        let reply = tokio::time::timeout(Duration::from_secs(5), pipe.rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(reply.data, b"udp-echo");
-        assert_eq!(reply.addr.to_string(), "10.77.0.2:5353");
+        for size in [9000, 8] {
+            let data: Vec<u8> = (0..size).map(|i| i as u8).collect();
+            pipe.tx.send(Packet { addr: Target::new("10.77.0.2", 5353), data: data.clone() }).await.unwrap();
+            let reply = tokio::time::timeout(Duration::from_secs(5), pipe.rx.recv()).await.unwrap().unwrap();
+            assert_eq!(reply.data, data);
+            assert_eq!(reply.addr.to_string(), "10.77.0.2:5353");
+        }
+        drop(pipe);
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while Arc::strong_count(&live) != owners { tokio::task::yield_now().await; }
+        }).await.expect("UDP worker must release its tunnel owner");
         echo.await.unwrap();
         let raw = right.networks[0]
             .raw_socket(

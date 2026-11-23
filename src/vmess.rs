@@ -691,7 +691,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn udp_over_supplied_relay_stream_preserves_xudp_reply() {
+    async fn only_tcp_mux_udp_over_supplied_relay_stream_preserves_xudp_reply() {
         let transport = Transport::new("must-not-dial.invalid".into(), 1, false, None, false, None).unwrap();
         let vmess = VmessServer::new(transport, "b831381d-6324-4d53-ad4f-8cda48b30811", "aes-128-gcm", 0).unwrap();
         let target = Target::new("stun.example", 19302);
@@ -710,7 +710,10 @@ mod tests {
             down.seal_chunk(&frame, &mut encrypted);
             wire.write_all(&encrypted).await.unwrap();
         });
-        let mut pipe = vmess.open_udp_over(Box::new(client), &target).await.unwrap();
+        let mux = crate::singmux::Mux::new(crate::singmux::Base::Vmess(vmess), crate::singmux::MuxOptions {
+            protocol: crate::singmux::Protocol::Smux, padding: false, only_tcp: true,
+        });
+        let mut pipe = crate::transport::through(Box::new(client), mux.open_udp_unshared(&target)).await.unwrap();
         pipe.tx.send(crate::udp::Packet { addr: target.clone(), data: b"probe".to_vec() }).await.unwrap();
         let reply = tokio::time::timeout(std::time::Duration::from_secs(2), pipe.rx.recv()).await.unwrap().unwrap();
         assert_eq!(reply.addr.to_string(), target.to_string());

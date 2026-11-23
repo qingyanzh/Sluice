@@ -352,6 +352,8 @@ pub fn connect(raw: BoxStream, tls: Box<dyn RecordLayer>, uuid: [u8; 16], header
     let (mut ird, mut iwr) = tokio::io::split(inner);
     let mut tasks = tokio::task::JoinSet::new();
 
+    let pending = Arc::new(tokio::sync::Notify::new());
+    let wake_writer = pending.clone();
     let (tls_up, sniff_up) = (tls.clone(), sniff.clone());
     tasks.spawn(async move {
         let mut padder = Padder { uuid: Some(uuid), padding: true, direct: false };
@@ -377,9 +379,18 @@ pub fn connect(raw: BoxStream, tls: Box<dyn RecordLayer>, uuid: [u8; 16], header
                 debug!("vision: uplink switched to direct copy");
                 direct = true;
             }
-            let n = match ird.read(&mut buf).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => n,
+            let n = tokio::select! {
+                result = ird.read(&mut buf) => match result {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                },
+                _ = pending.notified(), if !direct => {
+                    let out = tls_up.lock().unwrap().seal(&[]);
+                    let Ok(out) = out else { return };
+                    if wr.write_all(&out).await.is_err() { return; }
+                    plain = Vec::new();
+                    continue;
+                },
             };
             plain = padder.wrap(Some(&buf[..n]), &mut sniff_up.lock().unwrap());
         }
@@ -401,6 +412,7 @@ pub fn connect(raw: BoxStream, tls: Box<dyn RecordLayer>, uuid: [u8; 16], header
                 Ok(Some(p)) => p,
                 _ => break,
             };
+            wake_writer.notify_one();
             let mut data = &plain[..];
             while !head_done {
                 let need = if head.len() < 2 { 2 } else { 2 + head[1] as usize };

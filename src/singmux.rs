@@ -178,8 +178,25 @@ impl Mux {
         Ok(crate::util::keep_stream(Box::new(StatusChecked::new(stream)), session))
     }
 
+    pub(crate) fn udp_requires_datagrams(&self) -> bool {
+        self.options.only_tcp && matches!(self.base, Base::Shadowsocks(_))
+    }
+
     pub async fn open_udp_unshared(&self, first: &Target) -> Result<UdpPipe> {
-        if self.options.only_tcp { return self.base.open_udp(first).await; }
+        if self.options.only_tcp {
+            return match &self.base {
+                Base::Shadowsocks(s) => s.open_udp().await,
+                Base::Vless(s) => {
+                    let wire = crate::transport::take_relay_stream()?;
+                    Box::pin(s.open_udp_over(wire, first)).await
+                }
+                Base::Vmess(s) => {
+                    let wire = crate::transport::take_relay_stream()?;
+                    Box::pin(s.open_udp_over(wire, first)).await
+                }
+                Base::Trojan(s) => s.open_udp(first).await,
+            };
+        }
         let wire = self.base.connect(&Target::new(DESTINATION_HOST, DESTINATION_PORT)).await?;
         let session = Arc::new(Session::start(wire, &self.options).await?);
         let stream = session.open().await?;
@@ -350,14 +367,22 @@ struct SmuxStreamOwner {
     streams: StreamTable,
     sid: u32,
     finished: Arc<AtomicBool>,
+    closed: Arc<AtomicBool>,
+    session_tasks: [tokio::task::AbortHandle; 2],
 }
 
 impl Drop for SmuxStreamOwner {
     fn drop(&mut self) {
         self.tasks.abort_all();
         self.streams.lock().unwrap().remove(&self.sid);
-        if !self.finished.swap(true, Ordering::Relaxed) {
-            let _ = self.frames.try_send(smux_frame(CMD_FIN, self.sid, &[]));
+        if !self.finished.swap(true, Ordering::Relaxed)
+            && self.frames.try_send(smux_frame(CMD_FIN, self.sid, &[])).is_err()
+        {
+            // A lost FIN leaves an unreachable server stream on a live session.
+            // Bound cleanup by closing that session instead of spawning waiters.
+            self.closed.store(true, Ordering::Relaxed);
+            for task in &self.session_tasks { task.abort(); }
+            self.streams.lock().unwrap().clear();
         }
     }
 }
@@ -463,6 +488,7 @@ impl SmuxSession {
         });
         Ok(crate::util::keep_stream(Box::new(app), SmuxStreamOwner {
             tasks, frames: self.frames.clone(), streams: self.streams.clone(), sid, finished,
+            closed: self.closed.clone(), session_tasks: self.tasks.each_ref().map(|task| task.abort_handle()),
         }))
     }
 }
@@ -715,6 +741,44 @@ impl AsyncRead for Padded {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_full_fin_queue_closes_the_parent_session() {
+        let (wire, mut peer) = tokio::io::duplex(8);
+        let session = SmuxSession::start(Box::new(wire));
+        let stream = session.open().await.unwrap();
+        let mut syn = [0; 8];
+        peer.read_exact(&mut syn).await.unwrap();
+        // Stop the transport writer, then fill every remaining queue slot.
+        session.frames.send(vec![0; 32]).await.unwrap();
+        tokio::task::yield_now().await;
+        while session.frames.try_send(smux_frame(CMD_NOP, 0, &[])).is_ok() {}
+        drop(stream);
+        assert!(session.closed.load(Ordering::Relaxed));
+        assert!(session.streams.lock().unwrap().is_empty());
+        let mut bytes = Vec::new();
+        tokio::time::timeout(std::time::Duration::from_secs(1), peer.read_to_end(&mut bytes)).await.unwrap().unwrap();
+        assert!(bytes.len() <= 8, "no live session remains after a lost FIN");
+    }
+
+    #[tokio::test]
+    async fn only_tcp_shadowsocks_uses_the_supplied_udp_prefix() {
+        let node = crate::ss::SsServer::new("memory.invalid".into(), 8388, "aes-128-gcm", "secret", None).unwrap();
+        let mux = Mux::new(Base::Shadowsocks(node), MuxOptions { protocol: Protocol::Smux, padding: false, only_tcp: true });
+        assert!(mux.udp_requires_datagrams());
+        let (network, mut peer) = crate::udp::pipe_pair();
+        let mut pipe = crate::quic_pipe::through(network, mux.open_udp_unshared(&Target::new("1.1.1.1", 53))).await.unwrap();
+        let echo = tokio::spawn(async move {
+            let packet = peer.rx.recv().await.unwrap();
+            assert_eq!(packet.addr.to_string(), "memory.invalid:8388");
+            peer.tx.send(packet).await.unwrap();
+        });
+        pipe.tx.send(crate::udp::Packet { addr: Target::new("1.1.1.1", 53), data: b"query".to_vec() }).await.unwrap();
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(1), pipe.rx.recv()).await.unwrap().unwrap();
+        assert_eq!(reply.data, b"query");
+        assert_eq!(reply.addr.to_string(), "1.1.1.1:53");
+        echo.await.unwrap();
+    }
+
     use super::*;
 
     #[tokio::test]

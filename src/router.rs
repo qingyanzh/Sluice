@@ -662,6 +662,10 @@ impl Router {
                     let path = self.nodes_udp(prefix, endpoint).await?;
                     crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
                 },
+                Outbound::Mux(node) if node.udp_requires_datagrams() => {
+                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    crate::quic_pipe::through_route(path, prefix, node.open_udp_unshared(first)).await
+                },
                 Outbound::Mux(node) => {
                     let wire = self.nodes_tcp(prefix, endpoint).await?;
                     crate::transport::through(wire, node.open_udp_unshared(first)).await
@@ -1542,7 +1546,9 @@ impl Router {
         // One absolute deadline for the whole setup (relay hops and protocol handshakes), like
         // opening a TCP stream: a server that accepts TCP and never answers TLS would otherwise
         // hold the flow's task and socket forever, since idle handling starts after setup.
-        let setup = async { Ok(match self.outbounds.get(outbound).ok_or_else(|| anyhow!("unknown outbound {outbound:?}"))? {
+        // Keep the protocol union on the heap: relay setup recursively re-enters
+        // this dispatcher and must fit on an ordinary executor/test-thread stack.
+        let setup = Box::pin(async { Ok(match self.outbounds.get(outbound).ok_or_else(|| anyhow!("unknown outbound {outbound:?}"))? {
             Outbound::Upstream(node) => node.open_udp(&self.proxy_targets[outbound], |_| async { Ok(crate::udp::direct_proxy()) }).await?,
             Outbound::Tuic(s) => s.open_udp().await?,
             Outbound::Juicity(s) => s.open_udp(first).await?,
@@ -1565,7 +1571,7 @@ impl Router {
             Outbound::Hysteria2(h) => h.open_udp().await?,
             Outbound::Hysteria(h) => h.open_udp().await?,
             Outbound::Mux(m) => m.open_udp(first).await?,
-        }) };
+        }) });
         let result: Result<crate::udp::UdpPipe> = match tokio::time::timeout(OPEN_TIMEOUT, setup).await {
             Ok(result) => result,
             Err(_) => Err(anyhow!("opening UDP through {outbound:?} timed out after {}s", OPEN_TIMEOUT.as_secs())),

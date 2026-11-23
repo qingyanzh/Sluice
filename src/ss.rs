@@ -411,6 +411,35 @@ impl SsServer {
 #[cfg(test)]
 mod tests {
     #[tokio::test]
+    async fn only_tcp_mux_relay_uses_udp_for_its_shadowsocks_prefix() {
+        let config = crate::config::Config::parse("[Proxy]\nA=ss,127.0.0.1,8001,encrypt-method=aes-128-gcm,password=secret\nB=ss,127.0.0.1,8002,encrypt-method=aes-128-gcm,password=secret,smux=true,smux-only-tcp=true\n[Proxy Group]\nChain=relay,A,B\n[Rule]\nFINAL,Chain").unwrap();
+        let router = crate::router::Router::new(&config).unwrap();
+        let (network, mut peer) = pipe_pair();
+        let target = Target::new("1.1.1.1", 53);
+        let mut pipe = crate::quic_pipe::through(network, router.open_udp("Chain", &target)).await.unwrap();
+        let echo = tokio::spawn(async move {
+            let method = Method::Aes128Gcm;
+            let key = evp_bytes_to_key(b"secret", method.key_len());
+            let packet = peer.rx.recv().await.unwrap();
+            assert_eq!(packet.addr.to_string(), "127.0.0.1:8001");
+            let first = udp_open(method, &key, &packet.data).unwrap();
+            let (exit, offset) = parse_socks_addr(&first).unwrap();
+            assert_eq!(exit.to_string(), "127.0.0.1:8002");
+            let inner = udp_open(method, &key, &first[offset..]).unwrap();
+            let (destination, offset) = parse_socks_addr(&inner).unwrap();
+            assert_eq!(destination.to_string(), "1.1.1.1:53");
+            assert_eq!(&inner[offset..], b"query");
+            // An echo is a valid response at both encrypted layers.
+            peer.tx.send(packet).await.unwrap();
+        });
+        pipe.tx.send(Packet { addr: target, data: b"query".to_vec() }).await.unwrap();
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(1), pipe.rx.recv()).await.unwrap().unwrap();
+        assert_eq!(reply.addr.to_string(), "1.1.1.1:53");
+        assert_eq!(reply.data, b"query");
+        echo.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn dropping_the_app_stream_closes_a_silent_peer_in_every_cipher_mode() {
         use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
         struct Closed(Arc<AtomicBool>);
