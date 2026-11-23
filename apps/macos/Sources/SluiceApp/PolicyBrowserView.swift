@@ -450,6 +450,6 @@ private struct PolicyReferencesSheet: View {
                     if error == nil { dismiss() }
                 }
             }
-        }.padding(28).resizableSheet(width: 560, minHeight: 360, idealHeight: 480).disabled(busy).interactiveDismissDisabled(busy)
+        }.padding(DS.sheetInset).resizableSheet(width: 560, minHeight: 360, idealHeight: 480).disabled(busy).interactiveDismissDisabled(busy)
     }
 }

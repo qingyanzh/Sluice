@@ -422,7 +422,7 @@ struct AddModuleSheet: View {
                 if preview == nil { read() } else { finish() }
             }
         }
-        .padding(28).fittedSheet(width: 600).disabled(busy)
+        .padding(DS.sheetInset).fittedSheet(width: 600).disabled(busy)
         .onChange(of: location) { preview = nil; error = nil }
     }
 
@@ -493,7 +493,7 @@ struct ModuleArgumentsSheet: View {
                 dismiss()
             }
         }
-        .padding(28).fittedSheet(width: 540)
+        .padding(DS.sheetInset).fittedSheet(width: 540)
         .onAppear {
             values = Dictionary(entry.arguments, uniquingKeysWith: { first, _ in first })
             hours = max(1, entry.updateInterval / 3600)

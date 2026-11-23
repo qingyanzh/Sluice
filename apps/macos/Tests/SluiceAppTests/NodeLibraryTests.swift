@@ -175,7 +175,7 @@ final class NodeLibraryCoreTests: XCTestCase {
         let suite = "NodeLibrary.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defaults.set(dir.appendingPathComponent("工作.conf").path, forKey: "configPath")
-        let core = Core(defaults: defaults, profilesDirectory: dir, discoverExisting: true)
+        let core = Core(defaults: defaults, profilesDirectory: dir, discoverExisting: false)
         return (core, dir, { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) })
     }
 
@@ -258,6 +258,29 @@ final class NodeLibraryCoreTests: XCTestCase {
         let smart = try read("新手")
         XCTAssertTrue(smart.contains("template=true") && smart.contains("默认出口 = select, use=*"), smart)
         XCTAssertEqual(ConfigText.lines(of: "Subscription", in: smart).count, 1, "only the template; nodes come from the library")
+    }
+
+    @MainActor func testNewProfilesKeepTheChosenScopeBeforeTemplateExpansion() async throws {
+        let (core, dir, cleanup) = try core(["工作": "[General]\napi-listen=127.0.0.1:0\n[Rule]\nFINAL,DIRECT\n"], library: library)
+        defer { cleanup() }
+        let scope = NodeScope(nodes: ["自建"])
+        try await core.createCustomProfile(name: "仅选专线", start: .blank, scope: scope)
+        XCTAssertEqual(NodeScope.read(try String(contentsOf: dir.appendingPathComponent("仅选专线.conf"), encoding: .utf8)), scope)
+        try await core.createSmartProfile(name: "智能专线", template: .global, addresses: [], scope: scope)
+        XCTAssertEqual(NodeScope.read(try String(contentsOf: dir.appendingPathComponent("智能专线.conf"), encoding: .utf8)), scope)
+        try await core.createCustomProfile(name: "规则专线", start: .sluiceRules(.global), scope: scope)
+        let custom = try String(contentsOf: dir.appendingPathComponent("规则专线.conf"), encoding: .utf8)
+        XCTAssertEqual(NodeScope.read(custom), scope)
+        XCTAssertFalse(custom.contains("template=true"))
+    }
+
+    @MainActor func testCustomProfilesCanBeCreatedBeforeAddingANodeSource() async throws {
+        let (core, dir, cleanup) = try core(["工作": "[General]\napi-listen=127.0.0.1:0\n[Rule]\nFINAL,DIRECT\n"], library: "")
+        defer { cleanup() }
+        try await core.createCustomProfile(name: "先建空白", start: .blank)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("先建空白.conf").path))
+        try await core.createCustomProfile(name: "先建推荐", start: .sluiceRules(.global))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("先建推荐.conf").path))
     }
 
     @MainActor func testPastedNodesJoinTheLibraryUnderFreeNames() async throws {

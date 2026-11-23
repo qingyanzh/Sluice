@@ -136,10 +136,6 @@ struct SubscriptionsView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.gap) {
-                    if !sources.isEmpty {
-                        GuideStrip(icon: "info.circle", text: "订阅属于节点库，所有配置共用；订阅只提供节点，要决定流量使用哪些节点，请在「策略」页编写策略组",
-                                   action: ("前往策略", { core.requestedPane = .policy }))
-                    }
                     if let error { ErrorText(raw: error).transition(.opacity) }
                     ForEach(core.subscriptionNotices) { notice in
                         SubscriptionNoticeBanner(notice: notice) { withAnimation(DS.spring) { core.dismissSubscriptionNotice(notice) } }
@@ -185,7 +181,7 @@ struct SubscriptionsView: View {
         } message: {
             Text("这是这份配置自带的订阅，它的节点会从这份配置的所有策略组中移除，并立即保存配置")
         }
-        .onAppear { refresh() }
+        .onPageVisibility { if $0 { refresh() } }
         .onChange(of: core.configPath) { refresh() }
         .onChange(of: core.reloading) { _, busy in if !busy { refresh() } }
     }
@@ -445,7 +441,7 @@ private struct SubscriptionEditSheet: View {
                 }
             }
         }
-        .padding(28).fittedSheet(width: 600).disabled(busy).interactiveDismissDisabled(busy)
+        .padding(DS.sheetInset).fittedSheet(width: 600).disabled(busy).interactiveDismissDisabled(busy)
         .onAppear {
             name = source.name
             path = core.configPath
@@ -477,7 +473,7 @@ private struct SubscriptionRenameSheet: View {
                     if error == nil { dismiss() }
                 }
             }
-        }.padding(28).fittedSheet(width: 540).disabled(busy).interactiveDismissDisabled(busy)
+        }.padding(DS.sheetInset).fittedSheet(width: 540).disabled(busy).interactiveDismissDisabled(busy)
             .onAppear { name = source.name; path = core.configPath }
     }
 }
@@ -575,16 +571,29 @@ struct GuideStrip: View {
     let icon: String
     let text: String
     var action: (String, () -> Void)? = nil
+    var important = false
+    @State private var explaining = false
     var body: some View {
-        // A hint, not an alert: grey text on the faintest well, no colour and no edge.
         HStack(spacing: 10) {
-            Image(systemName: icon).foregroundStyle(DS.ink3)
-            Text(text).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+            if important {
+                Image(systemName: icon).foregroundStyle(DS.warn)
+                Text(text).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Button { explaining.toggle() } label: {
+                    Label("使用说明", systemImage: "questionmark.circle")
+                }.inlineLink(faint: true)
+                .solidPopover(isPresented: $explaining) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("使用说明", systemImage: icon).font(DS.labelStrong)
+                        Text(text).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                    }.padding(18).frame(width: 340, alignment: .leading)
+                }
+            }
             Spacer(minLength: 8)
             if let action { Button(action.0, action: action.1).inlineLink() }
         }
-        .padding(.vertical, 10).padding(.horizontal, 14)
-        .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .padding(.vertical, important ? 10 : 2).padding(.horizontal, important ? 14 : 0)
+        .background(important ? DS.warn.opacity(0.06) : Color.clear, in: RoundedRectangle(cornerRadius: DS.smallRadius))
     }
 }
 
@@ -674,7 +683,7 @@ private struct LibrarySubscriptionEditSheet: View {
                 }
             }
         }
-        .padding(28).fittedSheet(width: 600).disabled(busy).interactiveDismissDisabled(busy)
+        .padding(DS.sheetInset).fittedSheet(width: 600).disabled(busy).interactiveDismissDisabled(busy)
         .onAppear {
             url = source.url; userAgent = source.userAgent; hours = max(1, source.intervalSeconds / 3600)
             exclude = ConfigText.lines(of: "Subscription", in: core.nodeLibrary.read())

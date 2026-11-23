@@ -17,82 +17,40 @@ struct ConfigView: View {
     }
     @State private var profileEdit: ProfileEdit?
     @State private var creatingProfile = false
-    @State private var managingProfiles = false
+    @State private var showingSource = false
 
     var body: some View {
-        GeometryReader { geometry in
-            VStack(spacing: 0) {
-                let name = URL(fileURLWithPath: core.configPath).lastPathComponent
-                PaneHeader(title: "配置文件", subtitle: draft.text == draft.saved ? "\(name) · 已保存" : "\(name) · 有未保存的修改") {
-                    // Which profile, on the left, when the window is too narrow for the profile list.
-                    if geometry.size.width < 940 {
-                        // A glass menu like its neighbours, not the accent-filled system pop-up.
-                        let profileSelection = Binding(get: { core.activeProfileName ?? core.profileNames.first ?? "" }, set: requestSwitch)
-                        Menu {
-                            Picker("当前配置", selection: profileSelection) {
-                                ForEach(core.profileNames, id: \.self) { Text($0).tag($0) }
-                            }.pickerStyle(.inline).labelsHidden()
-                        } label: { Text(profileSelection.wrappedValue) }
-                        .glassMenu()
-                        .accessibilityLabel("当前配置")
-                        Button("管理配置…") { managingProfiles = true }.glassButton()
-                            .solidPopover(isPresented: $managingProfiles) {
-                                ConfigPageProfileList(busy: draft.busy, switchProfile: { managingProfiles = false; requestSwitch($0) },
-                                                  edit: { managingProfiles = false; profileEdit = $0 }, delete: { pendingDelete = $0 },
-                                                  detach: { managingProfiles = false; pendingDetach = $0 })
-                                    .frame(width: 280, height: 420).padding(12)
-                            }
-                    }
-                } trailing: {
-                    Button("编辑节点库…") { editingLibrary = true }.glassButton().disabled(draft.busy)
-                        .appHelp("以文本编辑所有配置共用的订阅、手动节点和链路")
-                    Button("新建配置…") { creatingProfile = true }.glassButton().disabled(draft.busy)
-                        .appHelp("新建自定义配置，或给新手的智能配置")
-                    Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }.glassButton()
-                }
+        VStack(spacing: 0) {
+            PaneHeader(title: "配置", subtitle: showingSource ? URL(fileURLWithPath: core.configPath).lastPathComponent : String(format: L("%lld 份本地配置"), core.profileNames.count)) {
+                GlassSegmented(options: [(false, "配置概览", "square.grid.2x2"), (true, "配置文件", "curlybraces")], selection: $showingSource).frame(width: 240)
+            } trailing: {
+                Menu {
+                    Button("编辑节点库…") { editingLibrary = true }
+                    Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
+                    Button("刷新配置列表") { core.refreshProfiles() }
+                } label: { Image(systemName: "ellipsis") }.roundMenu().accessibilityLabel("更多配置操作")
+                    .disabled(draft.busy)
+                Button { creatingProfile = true } label: { Label("新建配置", systemImage: "plus") }
+                    .glassButton(prominent: true).disabled(draft.busy || !core.canChangeProfile)
+            }
+            if showingSource {
                 if draft.changedOnDisk {
-                    Notice(tone: DS.warn, icon: "doc.badge.ellipsis", title: "磁盘上的配置已更新", detail: "当前草稿已保留，载入磁盘版本前，可以复制草稿保留修改") {
+                    Notice(tone: DS.warn, icon: "doc.badge.ellipsis", title: "磁盘上的配置已更新", detail: "草稿已保留，可以复制草稿或载入磁盘版本") {
                         Button("复制草稿") { copyText(draft.text) }.glassButton()
                         Button("载入磁盘版本") { confirmRestore = true }.glassButton(prominent: true)
                     }.padding(.horizontal, DS.gutter).padding(.bottom, 12)
                 }
-                HStack(alignment: .top, spacing: DS.gap) {
-                    if geometry.size.width >= 940 {
-                        ResizablePane(key: "config.profiles", defaultWidth: 260, range: 220...400, edge: .trailing) {
-                            ConfigPageProfileList(busy: draft.busy, switchProfile: requestSwitch,
-                                              edit: { profileEdit = $0 }, delete: { pendingDelete = $0 }, detach: { pendingDetach = $0 })
-                        }
-                    }
-                    // Subscriptions, groups and rules have their own pages; here is the file itself.
-                    ConfigEditor(text: $draft.text, errorLine: draft.message.flatMap { $0.1 ? nil : Core.errorLine(in: $0.0) })
-                        .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-                        .glass()
-                }
-                .padding(.horizontal, DS.gutter).padding(.bottom, 16)
-                HStack {
-                    if let (msg, ok) = draft.message {
-                        if ok {
-                            Label(msg, systemImage: "checkmark.circle.fill").font(DS.smallStrong).foregroundStyle(DS.ok)
-                        } else {
-                            ErrorText(raw: msg)
-                        }
-                    }
-                    if draft.message == nil && draft.text != draft.saved {
-                        Label("有未保存的修改", systemImage: "circle.fill").font(DS.smallStrong).foregroundStyle(DS.warn)
-                            .labelStyle(DotLabelStyle())
-                    }
-                    Spacer()
-                    Button("还原") { confirmRestore = true }.disabled(draft.busy || (!draft.hasChanges && !draft.changedOnDisk)).appHelp(draft.text == draft.saved ? "没有修改可还原" : "放弃修改，恢复到磁盘上的版本")
-                    Button(draft.busy ? "检查中…" : "检查") { run(save: false) }.disabled(draft.busy)
-                    Button(draft.busy ? "处理中…" : core.state == .running ? "保存并应用" : "保存") { run(save: true) }.keyboardShortcut("s").disabled(draft.busy || !core.canChangeProfile || draft.text == draft.saved || draft.changedOnDisk)
-                        .appHelp(draft.text == draft.saved ? "没有修改需要保存" : "检查通过后保存，并让运行中的内核重新加载 (⌘S)")
-                        .glassButton(prominent: true)
-                }
-                .glassButton()
-                .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .onAppear { core.refreshProfiles(); load() }
+                ConfigEditor(text: $draft.text, errorLine: draft.message.flatMap { $0.1 ? nil : Core.errorLine(in: $0.0) })
+                    .clipShape(RoundedRectangle(cornerRadius: DS.radius)).glass()
+                    .padding(.horizontal, DS.gutter).padding(.bottom, 14)
+                editorFooter
+            } else {
+                ProfileOverview(busy: draft.busy, switchProfile: requestSwitch, edit: { profileEdit = $0 },
+                                delete: { pendingDelete = $0 }, detach: { pendingDetach = $0 }, openEditor: { showingSource = true })
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onPageVisibility { if $0 { core.refreshProfiles(); load() } }
+        .onChange(of: core.configPath) { load() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             core.refreshProfiles()
             if !draft.busy { load() }
@@ -144,7 +102,7 @@ struct ConfigView: View {
             Text("配置文件将从本地永久删除")
         }
         .sheet(isPresented: $editingLibrary) { NodeLibraryTextSheet() }
-        .sheet(isPresented: $creatingProfile) { NewProfileSheet() }
+        .sheet(isPresented: $creatingProfile) { NewProfileSheet(draft: draft) }
         .sheet(item: $profileEdit) { action in
             ProfileNameSheet(action: action) { name in
                 switch action {
@@ -158,6 +116,23 @@ struct ConfigView: View {
                 }
             }
         }
+    }
+
+    private var editorFooter: some View {
+        HStack(spacing: 8) {
+            if let (message, ok) = draft.message {
+                if ok { Label(message, systemImage: "checkmark.circle.fill").font(DS.small).foregroundStyle(DS.ok) }
+                else { ErrorText(raw: message) }
+            } else if draft.hasChanges {
+                Label("有未保存的修改", systemImage: "circle.fill").font(DS.small).foregroundStyle(DS.warn).labelStyle(DotLabelStyle())
+            } else { Text("已保存").font(DS.caption).foregroundStyle(DS.ink3) }
+            Spacer(minLength: 8)
+            Button("还原") { confirmRestore = true }.glassButton().disabled(draft.busy || (!draft.hasChanges && !draft.changedOnDisk))
+            Button(draft.busy ? "检查中…" : "检查") { run(save: false) }.glassButton().disabled(draft.busy)
+            Button(draft.busy ? "处理中…" : core.state == .running ? "保存并应用" : "保存") { run(save: true) }
+                .glassButton(prominent: true).keyboardShortcut("s")
+                .disabled(draft.busy || !core.canChangeProfile || !draft.hasChanges || draft.changedOnDisk)
+        }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
     }
 
     private func load() {
@@ -392,123 +367,3 @@ struct ConfigEditor: NSViewRepresentable {
 }
 
 // This page owns its profile-row presentation; the shared list remains available to other flows.
-private struct ConfigPageProfileList: View {
-    @EnvironmentObject var core: Core
-    let busy: Bool
-    let switchProfile: (String) -> Void
-    let edit: (ProfileEdit) -> Void
-    let delete: (String) -> Void
-    var detach: (String) -> Void = { _ in }
-    @State private var scoping: String?
-    @State private var converting: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            AdaptiveToolbar {
-                Text("本地配置").font(DS.heading)
-                Spacer()
-                Button { core.refreshProfiles() } label: {
-                    Label("刷新配置列表", systemImage: "arrow.clockwise").font(DS.label)
-                }
-                .buttonStyle(.plain).foregroundStyle(DS.ink2)
-                .disabled(busy).adaptiveAction("刷新配置列表", help: "重新读取磁盘上的本地配置列表")
-            }
-            ScrollView {
-                VStack(spacing: 4) {
-                    if core.profileNames.isEmpty {
-                        Text("没有可用的本地配置，请检查配置文件夹后刷新列表")
-                            .font(DS.small).foregroundStyle(DS.ink2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    ForEach(core.profileNames, id: \.self) { name in
-                        let active = name == core.activeProfileName
-                        HStack(spacing: 6) {
-                            Button { switchProfile(name) } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: active ? "checkmark.circle.fill" : "doc.text")
-                                        .foregroundStyle(active ? DS.accent : DS.ink3)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(name).font((active ? DS.labelStrong : DS.label))
-                                            .lineLimit(2)
-                                        let kind = core.profileKinds[name] ?? .custom
-                                        Text(kind.configPageLabel)
-                                            .font(DS.caption).foregroundStyle(DS.ink2)
-                                        if active { Text(L("当前使用")).font(DS.caption).foregroundStyle(DS.accent) }
-                                        if let reason = core.migrationReport?.needsAttention[name] {
-                                            Text("需要处理").font(DS.caption).foregroundStyle(DS.warn).appHelp(reason)
-                                        } else if let notes = core.migrationReport?.notes[name], !notes.isEmpty {
-                                            Text("迁移后请检查").font(DS.caption).foregroundStyle(DS.warn).appHelp(notes.joined(separator: "\n"))
-                                        }
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(busy || !core.canChangeProfile)
-                            .accessibilityLabel("\(name)\(active ? "，当前使用" : "，切换配置")")
-                            .appHelp(L("单击配置名称即可切换"))
-                            Menu {
-                                Button("复制…") { edit(.duplicate(name)) }
-                                Button("重命名…") { edit(.rename(name)) }
-                                    .disabled(active && !core.canChangeProfile)
-                                switch core.profileKinds[name] ?? .custom {
-                                case .custom: EmptyView()
-                                case .smart where core.migrationReport?.needsAttention[name] != nil, .managed where core.migrationReport?.needsAttention[name] != nil:
-                                    Button("只保留本地组和规则…") { converting = name }.disabled(active && !core.canChangeProfile)
-                                case .smart:
-                                    Button("节点范围…") { scoping = name }.disabled(active && !core.canChangeProfile)
-                                    Button("取消托管…") { detach(name) }.disabled(active && !core.canChangeProfile)
-                                case .managed: Button("停止跟随来源…") { detach(name) }.disabled(active && !core.canChangeProfile)
-                                }
-                                Divider()
-                                Button("删除…", role: .destructive) { delete(name) }.disabled(active)
-                            } label: {
-                                Image(systemName: "ellipsis")
-                            }
-                            .roundMenu()
-                            .actionHelp("配置操作", detail: "复制、重命名或删除本地配置")
-                            .disabled(busy)
-                            .accessibilityLabel("\(name) 的操作")
-                        }
-                        .padding(.horizontal, 10).padding(.vertical, 12)
-                        .rowHighlight(selected: active, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                    }
-                }
-            }.scrollBarRoom()
-            // One short line, with the detail on hover, instead of a paragraph in a narrow column.
-            Divider().opacity(0.6)
-            Label(L("单击配置名称即可切换"), systemImage: "info.circle")
-                .font(DS.caption).foregroundStyle(DS.ink3)
-                .appHelp(L("文件夹中的 .conf 配置会自动加入列表，切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启；节点在节点库里，所有配置共用"))
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .card()
-        .frame(maxWidth: .infinity)
-        .sheet(isPresented: Binding(get: { scoping != nil }, set: { if !$0 { scoping = nil } })) {
-            if let scoping { NodeScopeSheet(profile: scoping) }
-        }
-        .confirmationDialog(String(format: L("把「%@」转为自定义配置？"), converting ?? ""), isPresented: Binding(get: { converting != nil }, set: { if !$0 { converting = nil } }), titleVisibility: .visible) {
-            if let name = converting {
-                Button("只保留本地组和规则") {
-                    converting = nil
-                    Task { if let error = await core.convertKeepingLocalRules(name) { core.lastActionError = error } }
-                }
-            }
-            Button("取消", role: .cancel) { converting = nil }
-        } message: {
-            Text("来源里的策略组和规则不再使用，只保留这份配置里已经写好的组和规则；节点移进节点库。可以改用智能配置，或在策略页补齐规则")
-        }
-    }
-}
-
-private extension ProfileKind {
-    var configPageLabel: String {
-        switch self {
-        case .custom: L("自定义")
-        case .smart: L("智能配置 · 托管")
-        case .managed: L("跟随来源 · 托管")
-        }
-    }
-}

@@ -5,11 +5,12 @@ final class KillSwitchTests: XCTestCase {
     func testRulesLetTheTunnelAndLocalNetworksThroughAndRefuseOtherUserTraffic() {
         let rules = KillSwitch.rules(tunnelSource: "198.18.0.0/15")
         let lines = rules.split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
-        XCTAssertEqual(lines.count, 4)
+        XCTAssertEqual(lines.count, 5)
         XCTAssertTrue(lines[0].hasPrefix("table <sluice_local> const {"))
-        XCTAssertEqual(lines[1], "pass out quick proto { tcp, udp } from 198.18.0.0/15 to any")
-        XCTAssertEqual(lines[2], "pass out quick proto { tcp, udp } to <sluice_local>")
-        XCTAssertEqual(lines[3], "block return out quick proto { tcp, udp } user >= 501", "only user processes; the root core and system daemons pass")
+        XCTAssertEqual(lines[1], "pass out quick on lo0 proto { tcp, udp } all flags any no state", "local listeners must also send SYN-ACK and established traffic without depending on pf's loopback state lookup")
+        XCTAssertEqual(lines[2], "pass out quick proto { tcp, udp } from 198.18.0.0/15 to any")
+        XCTAssertEqual(lines[3], "pass out quick proto { tcp, udp } to <sluice_local>")
+        XCTAssertEqual(lines[4], "block return out quick proto { tcp, udp } user >= 501", "only user processes; the root core and system daemons pass")
         for net in ["127.0.0.0/8", "192.168.0.0/16", "fe80::/10"] { XCTAssertTrue(lines[0].contains(net), net) }
     }
 

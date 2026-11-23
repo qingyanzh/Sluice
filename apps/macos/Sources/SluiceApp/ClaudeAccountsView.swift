@@ -175,7 +175,7 @@ struct ClaudeAccountsView: View {
                 SheetFooter(error: nil, primary: "保存", enabled: true, cancel: { renamingDefault = false }) {
                     defaultLabel = name.isEmpty ? "默认账户" : name; renamingDefault = false
                 }
-            }.padding(28).fittedSheet(width: 440)
+            }.padding(DS.sheetInset).fittedSheet(width: 440)
         }
         .alert(String(format: L("切换到 %@？"), switching.map(displayLabel) ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
             Button("取消", role: .cancel) { switching = nil }
@@ -378,7 +378,7 @@ struct ClaudeAccountsView: View {
                 save(updated)
                 editing = nil
             }
-        }.padding(28).fittedSheet(width: 440)
+        }.padding(DS.sheetInset).fittedSheet(width: 440)
     }
 
     private func save(_ profiles: [Profile]) {

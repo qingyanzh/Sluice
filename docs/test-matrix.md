@@ -18,6 +18,14 @@ CI（`.github/workflows/ci.yml`）每次推送运行内核测试、clippy、`scr
 
 自动化测试中的系统网络写入由测试边界替代，不等于管理员安装、真实 TUN 接管或生产代理服务器验证；这些见第 3 节。
 
+`KillSwitchTests` 验证断网保护规则先在回环接口以任意 TCP 标志、无状态方式放行 TCP/UDP，再检查隧道、本地网络与用户进程的外网拦截；本机监听器的 SYN-ACK 不能依赖 pf 的回环状态匹配。修改该规则时，真机上还需核对 IPv4/IPv6 TCP 双向通信与 UDP 回包、桌面登录回调、本机后台启动，以及绑定物理网卡的用户进程外网连接仍被拒绝。
+
+`NetworkHealthTests` 覆盖连接正常但外网不可用、连续失败阈值、多网卡汇总、认证重定向与错误页、沿用代理路由、重复提醒去重、恢复、休眠、同网卡换网的过期结果与并发检测，以及断网时保留真实出口异常和直连拒绝。`InterfaceReviewTests` 核对网络提示在 380 / 680 / 1100 pt 下的宽度，并可渲染断网提示和折叠记录。测试使用注入的探测结果，不切断本机网络。
+
+`ProfileNodeSelectionTests` 验证整条订阅跟随更新、取消某节点后转为固定选择、手动节点与链路不冒充订阅、同名分组的独立标识、节点改名和下载失败时保留服务器身份，以及空选择不能保存为全部。`NodeLibraryCoreTests · testNewProfilesKeepTheChosenScopeBeforeTemplateExpansion` 用本地订阅和真实内核核对智能、空白自定义、推荐规则副本三种配置在模板展开前保存节点范围。
+
+`InterfaceReviewTests` 用隔离配置检查 17 个主页面/二级页面的窄宽两种布局，以及 11 个主要弹窗、选择界面和侧栏。设置 `SLUICE_UI_SNAPSHOTS=<目录>` 后额外渲染这些视图的浅色与深色 PNG（共 56 张），用于目视检查；不安装应用、不启动代理或改变本机接管。示例：`cd apps/macos && SLUICE_UI_SNAPSHOTS=/tmp/sluice-ui-review swift test --filter InterfaceReviewTests`。这不替代真实订阅、真实账号状态、系统权限提示和所有弹层的交互验收。
+
 `RequestListMergeTests` 验证最近请求在部分、乱序和较旧快照中保留编号与顺序、原行更新流量和结束状态，以及内核重启复用编号时保留历史。`RulesLogsPageTests` 验证长日志生成横向滚动范围，跟随新日志时保留横向位置，同时保持选中记录、列宽和完整复制。
 
 `MenuPeerIdentityTests` 验证同包双向路径、签名团队、符号链接逃逸、实际 Mach 请求/回复的内核 audit trailer，以及未打包发送者无法执行处理器。`MenuBarBridgeTests` 的接管模拟只在打包测试宿主中运行，重连须经身份校验的 ping 回复；真正启动辅助进程的外观测试额外要求 `SLUICE_E2E_MENUBAR_HELPER=1`。本次仅执行纯模型与测试进程自己的 Mach 交换，不启动主应用或菜单辅助程序。
@@ -222,6 +230,7 @@ FINAL,REJECT
 | T-76 | 增强模式在没有 IPv6 的网络启动，再换到双栈网络（同一网卡）；开、关“阻止 IPv6 绕行”各一次 | 开启时 `netstat -rn -f inet6` 有 `::/1`、`8000::/1` 指向 utun，换网后 IPv6 网站走 Sluice（请求页可见），`[General] ipv6 = false` 时应用改用 IPv4；关闭时没有这两条路由；退出增强模式后 IPv6 路由全部删除 | 否 | `src/sysnet.rs` · `SystemGuard::apply`、`refresh_pinned`、`CAPTURES_IPV6`<br>`src/main.rs` · `start_tun` |  |
 | T-77 | 增强模式下，规则把 `stun.l.google.com` 分到直连，用 Chrome 打开 WebRTC 泄漏检测页；再用腾讯会议发起通话 | 检测页只看到节点出口，请求页里 Chrome 的 UDP 19302 显示规则 `WEBRTC`、已拒绝；腾讯会议的 STUN 按原规则直连，通话正常；关闭“防 WebRTC 泄漏”后 Chrome 的 STUN 恢复直连 | 否 | `src/router.rs` · `Router::webrtc_would_leak`<br>`src/guard.rs` · `is_webrtc_discovery`、`is_browser` |  |
 | T-78 | 守护 ChatGPT（指定出口，允许的出口只有某固定节点的 IPv4，配置 `ipv6 = false`），节点服务器同时有 IPv4 和 IPv6；先选“自动”，再点卡片上的“改为仅 IPv4”；另用“检测出口 IP”检测该节点 | 自动时卡片和通知条写“节点以 IPv6 出站”、说明本机地址未泄露，请求被拦截；改为仅 IPv4 后配置写入 `exit-family=ipv4`，检测相符，ChatGPT 正常使用，test-ipv6 一类页面经该节点只看到 IPv4；检测出口 IP 显示实际出口、IPv4、IPv6 三项并标“双栈” | 否 | `src/guard.rs` · `ExitFamily`、`resolve_through`、`dual_stack`、`Guard::measure_families`<br>`src/router.rs` · `Router::open_as`、`REMOTE_V6`<br>`apps/macos/Sources/SluiceApp/EgressGuard.swift` · `DualStackExit`、`Core.forceExitFamily`、`Core.allowExit`<br>`apps/macos/Sources/SluiceApp/NodePicker.swift` · `ExitFinder` |  |
+| T-79 | 保持 Wi-Fi 连接，让上游网络不可用或失去认证；反复访问守护服务，再恢复网络；另制造一个不符合允许范围的出口 | 连续两轮失败后显示联网不可用，重复检测不重复提醒；守护页和卡片等待联网，检测失败记录折叠且可查看；真实出口异常仍显示。恢复后重新检测出口，未验证前不放行，pf / 隧道保护不中断 | 是 | `apps/macos/Sources/SluiceApp/NetworkHealth.swift` · `Core.checkNetworkHealth`、`NetworkHealthProbe.check`<br>`apps/macos/Sources/SluiceApp/EgressGuard.swift` · `EgressGuardPresentation.badge`、`Core.networkChangedForGuard`<br>`apps/macos/Sources/SluiceApp/EgressGuardView.swift` · `BlockFeed` |  |
 
 ### JavaScript 脚本
 

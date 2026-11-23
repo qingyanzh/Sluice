@@ -90,6 +90,7 @@ struct NodesView: View {
     @EnvironmentObject var core: Core
     @Binding var intent: NodesIntent?
     @State private var showAddNode = false
+    @State private var readFileOnOpen = false
     @State private var showAddSub = false
     @State private var confirmingRegions = false
     @State private var regionResult: String?
@@ -103,48 +104,44 @@ struct NodesView: View {
     @State private var scopeProfile: String?
     @State private var confirmRestore = false
 
-    /// Titles collapse together only when the complete filter/action row needs room.
     private func actions(_ all: [NodeRecord]) -> some View {
         HStack(spacing: 8) {
-        HStack(spacing: 6) {
-            Button { refresh() } label: { Label("刷新列表", systemImage: "arrow.clockwise") }
-                .adaptiveAction("刷新列表", help: "重新读取节点和订阅")
             Button { core.testNodes(all.map(\.reference)) } label: {
                 Label(core.testingNodes.isEmpty ? "测速" : "测速中…", systemImage: core.testingNodes.isEmpty ? "speedometer" : "hourglass")
-            }
-            .adaptiveAction(core.testingNodes.isEmpty ? "测速" : "测速中…", help: "测试全部节点的延迟，无需启动代理")
-            .disabled(!core.canTestNodes || all.isEmpty || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
-            if case .smart = core.profileKinds[core.activeProfileName ?? ""] ?? .custom {
-                Menu {
-                    Button("立即确认…") { confirmingRegions = true }
+            }.glassButton().adaptiveAction("测速", help: "测试当前列表节点的延迟")
+                .disabled(!core.canTestNodes || all.isEmpty || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
+            Menu {
+                Button("刷新列表", systemImage: "arrow.clockwise", action: refresh)
+                if case .smart = core.profileKinds[core.activeProfileName ?? ""] ?? .custom {
+                    Button("使用节点…", systemImage: "checklist") { scopeProfile = core.activeProfileName }
+                    Divider()
+                    Button("确认出口地区…") { confirmingRegions = true }
                         .disabled(core.state != .running || core.confirmingRegions != nil || all.isEmpty)
-                    Toggle("每周自动复查", isOn: Binding(get: { core.autoRecheckRegions }, set: { core.autoRecheckRegions = $0 }))
-                } label: {
-                    Label(core.confirmingRegions.map { "确认中 \($0.done)/\($0.total)" } ?? "确认出口地区", systemImage: "mappin.and.ellipse")
-                } primaryAction: { confirmingRegions = true }
-                .glassMenu()
-                .appHelp("经每个节点查询它的出口地址，按实际地区放进智能配置的地区组。打开“每周自动复查”后，代理运行时每 7 天自动再查一次，不再询问")
-                .disabled(core.confirmingRegions != nil)
-            }
-            Button { chainEdit = .library(core: core) } label: { Label("新建链路", systemImage: "link.badge.plus") }
-                .adaptiveAction("新建链路", help: "新建链路：把多个节点按顺序串联成一个节点")
+                    Toggle("每周自动复查出口地区", isOn: Binding(get: { core.autoRecheckRegions }, set: { core.autoRecheckRegions = $0 }))
+                }
+                if core.migrationReport?.canRestore == true {
+                    Divider()
+                    Button("恢复升级前的节点与配置…") { confirmRestore = true }
+                }
+            } label: { Image(systemName: "ellipsis") }.roundMenu().accessibilityLabel("更多节点操作")
+            Menu {
+                Button("添加订阅…", systemImage: "link.badge.plus") { showAddSub = true }
+                Button("粘贴节点…", systemImage: "doc.on.clipboard") { readFileOnOpen = false; showAddNode = true }
+                Button("从文件导入…", systemImage: "doc.badge.arrow.up") { readFileOnOpen = true; showAddNode = true }
+                Divider()
+                Button("新建链路…", systemImage: "link") { chainEdit = .library(core: core) }
+            } label: { Label("添加", systemImage: "plus") }.glassMenu(prominent: true)
                 .disabled(!core.canChangeProfile || core.updatingProxyChain)
         }
-        .glassButton()
         .confirmationDialog("确认出口地区？", isPresented: $confirmingRegions) {
             Button("经每个节点查询") { Task { regionResult = await core.confirmNodeRegions() } }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("Sluice 会经每个订阅节点访问 ipify.org 和 ipwho.is 查询出口地址，每个节点产生少量流量。结果按服务器只保存在本机，智能配置的地区组按它归类，名称和实际地区不同的节点会放到实际地区。")
+            Text("经每个订阅节点查询实际出口地区，会产生少量流量；结果只保存在本机，用于智能配置的地区分组")
         }
         .alert(regionResult ?? "", isPresented: Binding(get: { regionResult != nil }, set: { if !$0 { regionResult = nil } })) {
             Button("好") { regionResult = nil }
         }
-        .fixedSize()
-        Button { showAddNode = true } label: { Label("添加节点", systemImage: "plus") }
-            .glassButton(prominent: true).adaptiveAction("添加节点", help: "粘贴分享链接或一行代理定义")
-        }
-        .fixedSize()
     }
 
     var body: some View {
@@ -152,7 +149,7 @@ struct NodesView: View {
         let allRecords = records.filter { !$0.isSubscription } + core.catalogNodes.map(NodeRecord.init(subscription:))
         let visible = allRecords.filter { $0.matches(query) && (category == 0 || (category == 3 ? $0.isChain : category == 1 ? $0.canDelete && !$0.isChain : !$0.canDelete)) }
         VStack(spacing: 0) {
-            PaneHeader(title: "节点", subtitle: "\(allRecords.count) 个节点") { NodesPageSwitch() } trailing: { EmptyView() }
+            PaneHeader(title: "节点", subtitle: String(format: L("%lld 个节点 · 所有配置共用"), allRecords.count)) { NodesPageSwitch() } trailing: { actions(allRecords) }
             // One toolbar row: what to show on the left, what to do on the right.
             AdaptiveToolbar(spacing: 10) {
                 GlassSegmented(options: [(0, "全部", nil), (1, "手动", nil), (2, "订阅", nil), (3, "链路", nil)], selection: $category)
@@ -161,21 +158,16 @@ struct NodesView: View {
                     .frame(minWidth: 90, idealWidth: 200, maxWidth: 240)
                 Text("\(visible.count) 项").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1).fixedSize()
                 Spacer(minLength: 8)
-                actions(allRecords)
             }
             .padding(.horizontal, DS.gutter).padding(.top, 4).padding(.bottom, 12).alignedWithPageScroll()
-            GuideStrip(icon: "info.circle", text: "节点来自订阅或手动添加，加入策略组后才会承载流量，无需启动代理也能测速",
-                       action: ("编写策略组", { core.requestedPane = .policy }))
-                .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
-            if let report = core.migrationReport, report.canRestore {
-                GuideStrip(icon: "shippingbox", text: String(format: L("升级时节点已移入节点库：订阅 %lld 个、节点 %lld 个、链路 %lld 条，所有配置共用"), report.moved[0], report.moved[1], report.moved[2])
-                           + (report.needsAttention.isEmpty ? "" : String(format: L("；%lld 份配置需要处理"), report.needsAttention.count)),
-                           action: ("恢复到升级前…", { confirmRestore = true }))
-                    .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
+            if let report = core.migrationReport, !report.needsAttention.isEmpty {
+                GuideStrip(icon: "exclamationmark.circle", text: String(format: L("%lld 份配置需要完成节点迁移"), report.needsAttention.count),
+                           action: ("管理配置", { core.requestedPane = .profile }), important: true)
+                    .padding(.horizontal, DS.gutter).padding(.bottom, 12)
             }
             if core.scopeMissing > 0, let profile = core.activeProfileName {
                 GuideStrip(icon: "exclamationmark.circle", text: String(format: L("「%@」的节点范围里有 %lld 个节点已经不在订阅里了"), profile, core.scopeMissing),
-                           action: ("调整范围", { scopeProfile = profile }))
+                           action: ("调整范围", { scopeProfile = profile }), important: true)
                     .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
             }
             if core.loadingCatalog { ProgressView("正在读取订阅节点…").font(DS.small).padding(.bottom, 8) }
@@ -194,8 +186,11 @@ struct NodesView: View {
                             }
                             .padding(.leading, 4)
                             // Columns as the width allows, so long subscriptions stay short to scroll.
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 440), spacing: 0)], spacing: 0) {
-                                ForEach(section.nodes) { node in nodeRow(node) }
+                            LazyVStack(spacing: 0) {
+                                ForEach(Array(section.nodes.enumerated()), id: \.element.id) { index, node in
+                                    if index > 0 { Divider().overlay(DS.hairline).padding(.leading, 48) }
+                                    nodeRow(node)
+                                }
                             }
                             .padding(.vertical, 4)
                             .glass()
@@ -220,7 +215,7 @@ struct NodesView: View {
             }
         }
         .alignPageScrollContent()
-        .sheet(isPresented: $showAddNode, onDismiss: refresh) { AddNodeSheet() }
+        .sheet(isPresented: $showAddNode, onDismiss: refresh) { AddNodeSheet(readFileOnOpen: readFileOnOpen) }
         .sheet(isPresented: $showAddSub, onDismiss: refresh) { AddSubscriptionSheet() }
         .sheet(item: $chainEdit, onDismiss: refresh) { request in
             ProxyChainEditor(group: request.group, path: request.path, snapshot: request.text, originalName: request.originalName, inLibrary: request.inLibrary)
@@ -237,7 +232,8 @@ struct NodesView: View {
         .sheet(isPresented: Binding(get: { scopeProfile != nil }, set: { if !$0 { scopeProfile = nil } }), onDismiss: refresh) {
             if let scopeProfile { NodeScopeSheet(profile: scopeProfile) }
         }
-        .onAppear {
+        .onPageVisibility { active in
+            guard active else { return }
             refresh()
             switch intent {
             case .node: showAddNode = true
@@ -363,7 +359,7 @@ struct NodeBrowserRow: View {
             IconTile(symbol: node.isChain || node.isSubscription ? "link" : "server.rack", size: 28)
             VStack(alignment: .leading, spacing: 3) {
                 Text(node.displayName).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
-                Text(node.canDelete ? node.endpoint : "\(node.transport) · \(node.endpoint)").font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                Text(node.endpoint).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
@@ -381,7 +377,7 @@ struct NodeBrowserRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
-        .appHelp("查看 \(node.name) 的详情")
+        .appHelp(node.name + "\n" + node.endpoint)
     }
 }
 
@@ -512,7 +508,11 @@ struct NodesPage: View {
     static let sourcesKey = "nodesPage.sources"
 
     var body: some View {
-        if sources { SubscriptionsView() } else { NodesView(intent: $intent) }
+        Group {
+            if sources { SubscriptionsView() } else { NodesView(intent: $intent) }
+        }
+        .onChange(of: intent) { _, value in if value != nil { sources = false } }
+        .onAppear { if intent != nil { sources = false } }
     }
 
     /// The sidebar page for a requested one: the subscriptions view opens on the nodes page.

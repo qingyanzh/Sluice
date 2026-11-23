@@ -279,9 +279,10 @@ struct NoticeStrip: View {
     var body: some View {
         let items = items
         // One branch for both, so opening the list (which marks events read) keeps the popover's anchor.
-        let top = Self.shown(items, turn: turn) ?? Item(id: "none", level: .status, title: L("没有新通知"))
+        let top = Self.shown(items, turn: compact ? 0 : turn) ?? Item(id: "none", level: .status, title: L("没有新通知"))
         // Which one of how many, so a turning strip says there is more to see.
-        let position = items.count > 1 ? "\(((turn % items.count) + items.count) % items.count + 1)/\(items.count)" : nil
+        let position = compact ? (items.isEmpty ? nil : "\(items.count)")
+            : items.count > 1 ? "\(((turn % items.count) + items.count) % items.count + 1)/\(items.count)" : nil
         strip(top, position: position)
         .onHover { hovering = $0 }
         .onChange(of: core.requestedEvents) { _, requested in if requested { core.requestedEvents = false; events.listShown = true } }
@@ -289,7 +290,7 @@ struct NoticeStrip: View {
         // A new newest message starts the turn again from it.
         .onChange(of: items.first?.id) { _, _ in turn = 0 }
         .task(id: items.map(\.id)) {
-            guard items.count > 1 else { return }
+            guard items.count > 1 && !compact else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.turnInterval)
                 guard !Task.isCancelled else { return }
@@ -304,9 +305,15 @@ struct NoticeStrip: View {
         // Gives way before the page's own actions: the hint goes first, then the words.
         // In the window toolbar: the words give way (truncate) before anything else; the hint
         // shows on hover and in the list.
-        return row(top, position: position, tone: tone)
-        .contentShape(Capsule())
-        .onTapGesture { events.toggleList() }
+        return Group {
+            if compact {
+                Button { events.toggleList() } label: { row(top, position: position, tone: tone) }
+                    .buttonStyle(.plain).accessibilityLabel("通知").accessibilityValue(top.title)
+            } else {
+                row(top, position: position, tone: tone).contentShape(Capsule())
+                    .onTapGesture { events.toggleList() }
+            }
+        }
         .popover(isPresented: shownBinding, arrowEdge: .bottom) {
             AppEventsView(events: events) { events.listShown = false; core.requestedPane = .logs }
                 .presentationBackground(DS.sheet).environment(\.onCard, true)
@@ -341,9 +348,11 @@ struct NoticeStrip: View {
                 Text(verbatim: position).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
                     .contentTransition(.numericText())
             }
-            Button { events.toggleList() } label: { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)) }
-                .buttonStyle(.plain).foregroundStyle(DS.ink3).appHelp(L("查看全部事件"))
-            if let id = top.eventID {
+            if !compact {
+                Button { events.toggleList() } label: { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)) }
+                    .buttonStyle(.plain).foregroundStyle(DS.ink3).appHelp(L("查看全部事件"))
+            }
+            if let id = top.eventID, !compact {
                 Button { events.markRead(id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
                     .buttonStyle(.plain).foregroundStyle(DS.ink3).appHelp(L("知道了"))
             }

@@ -6,11 +6,14 @@
 
 ## 当前状态
 
+- **联网不可用提示（2026-11-23，已打 Apple 芯片包，官网未发布）**：新增实际联网探测，识别“网卡已连接但外网或代理不可用”。网络问题只提醒一次，守护页与桌面卡片折叠检测失败的重复记录并等待联网；保留真实异常和完整历史，恢复后重新检测出口，不修改守护、路由或 pf 放行规则。安装版尚未更新，见开发记录。
+- **界面重构（2026-11-23，已打 Apple 芯片包，官网未发布）**：新建配置分“配置方式 / 使用节点”两步，共用订阅与节点选择；配置概览和文件编辑分开，侧栏切换使用常驻搜索弹层。节点页操作收进单一添加菜单，统一所有页面及弹窗的表面、控件、间距和提示层级。主要页面驻留以保留筛选和草稿，详见本日开发记录。
 - 版本：`Cargo.toml` 为 1.0.10，下一次发布为 1.0.11。`main` 上的改动都尚未发布，所以下面的结构调整不影响已有用户。
 - **当前进度（2026-11-22）**：规划 A、B、C 已在本地 `main` 完成。全仓库按 28 个分片做了一轮逐文件审查（codex 只找问题、不改代码，见“验证 → 分片审查”），28 片的发现都已核实处理：S01、W01 已补审并修复；原先“改动较大”的延后条目也已由 codex 分批修复、逐条核对（见开发记录 2026-11-22 “延后发现修复”）。剩下只能在真机或真实服务端上修或验证的记在 `.codex-brief/review/deferred.md`。之后是规划 D。
-- 截至 2026-11-23，审查修复、延后发现修复和界面整改都已推送到 GitHub `main`（`cfe863f`）。GitHub `CI` 工作流仍处于手动停用状态，没有更改；剩下规划 D：重新启用 CI 并跑 interop（需用户同意），真机验证（节点协议与真实服务端互通、网关模式、脚本在系统扩展和 Helper 中运行、界面截图），以及发布 1.0.11（用户明确要求打包时才做）。
+- 截至 2026-11-23，审查修复、延后发现修复、配置与界面重构、回环保护和联网提示均已提交推送到 GitHub `main`；本次 Apple 芯片包见最新开发记录。GitHub `CI` 工作流仍处于手动停用状态，没有更改；剩下规划 D：重新启用 CI 并跑 interop（需用户同意），真机验证（节点协议与真实服务端互通、网关模式、脚本在系统扩展和 Helper 中运行、界面截图），以及发布 1.0.11（用户明确要求打包时才做）。
 - **审查状态**：分片清单、每片报告和覆盖表在 `.codex-brief/review/`（`shards.txt`、`<分片>.files`、`<分片>.md`，覆盖表要求逐文件“read fully”）。本轮修复 24 个提交（`6f51f2f` 起，另有 1 个文档提交），已推送。留到真机或之后改动的约 40 条见 `deferred.md`，2026-11-22 修完延后条目后还剩约 10 条，高危的是：NE 的 `includeAllNetworks` 与热切换配置（A01-01/02）、同网卡换网后的系统 DNS（K04-05）、h3 隧道收尾（K14-01 的 HTTP/3 部分）。VMess 16 位分块 nonce 回绕是协议本身的设计，不改。
 - **界面整改（2026-11-22）**：按逐页检查的问题清单改了策略、规则、请求、日志、节点、DNS、重写和配置页（见开发记录“客户端界面整改”），已在连到运行中内核的开发版上截图核对。
+- **断网保护回环修复（2026-11-23）**：Helper 的 pf 规则增加 `lo0` TCP/UDP 任意标志、无状态放行，修复 Gemini 登录回调和 DeepSeek Harness 本机后台连接超时。已修源码，当前机器增加独立临时 anchor（`com.apple/249.SluiceLoopbackFix`）以免旧 Helper 刷新覆盖，两个应用恢复；修复已包含本次 Apple 芯片 DMG，但安装版 Helper 尚未替换，电脑重启或全局重载 pf 后可能复现，需安装新包后复核。
 - 改造前的实现（智能、完整导入、自定义三种配置，订阅写在各配置里或订阅库第一版）已经替换；“关键设计”的“现有实现”部分保留当时的说明，供对照旧代码和迁移逻辑。
 
 ## 产品定位（2026-11-20 定）
@@ -124,8 +127,8 @@
 - mihomo 节点对照：`brew install mihomo`，`python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/node-compat-corpus.json <目录>`，然后 `python3 -I scripts/ci/node_compat.py <目录> <工作目录> --baseline scripts/ci/node-compat-baseline.json`（退出码 1 表示有新差异，整批约 3 秒）。除了清单里的文件，总会加上 `scripts/ci/node-compat-fixture.yaml`（各协议和传输的典型写法）。CI 每周一跑一次（`node-compat.yml`）。2026-11-21 结果：自备样本 24 个条目和 mihomo 完全一致；mihomo 官方示例 55 个条目里 mihomo 接受 47 个，Sluice 取 21 个，其余 26 个是不支持的协议或已过时的选项（记入基线）。
 - 真实 GeoSite 路由抽查：`sluice smart-profile` 生成配置后用 `sluice route <配置> <主机>`。
 - **本机环境的坑**：
-  - 这台机器可能有其他开着 TUN 的代理，DNS 会返回 198.18.x.x，127.0.0.1 的连接会超时。需要回环的测试（ruleset/reload 下载、api、process、server 的 gateway 测试）在改动前就失败，不代表回退。
-  - Swift 稳定失败的测试（都要连 127.0.0.1）：`GlobalNodeTestTests`、`GroupTestHTTPStreamTests`、`GuardFlowFeedTests`、`E2ELaunchTests.testControlPort…`、`StoppedProbeTests`（有 release 内核时才运行）；不设 `SLUICE_CORE` 时还有 `SubscriptionRenameTests.testStoppedRename…`，设了之后它通过，但 `TakeoverLifecycleTests.testSystemProxyAction…` 会启动真实内核并因控制接口超时失败。
+  - 2026-11-23 已定位本机回环超时的一处根因：旧版 Helper 的 pf 断网保护用默认 SYN-only 有状态规则放行本地地址，回环监听器的 SYN-ACK 仍可能落入用户进程拒绝规则。`lo0` 增加任意标志、无状态放行后，IPv4/IPv6 TCP、UDP 和两个真实桌面应用恢复；不要再把所有回环超时都归因于其他代理。其他 TUN 仍可能影响 DNS（198.18.x.x 也可能是 Sluice 自己的 fake IP）。内核与 server 之前失败的回环测试尚未重跑。
+  - 修正运行规则后，`GlobalNodeTestTests`、`GroupTestHTTPStreamTests`、`GuardFlowFeedTests`、`E2ELaunchTests` 均通过，`StoppedProbeTests` 的三个用例中两个通过，`testGroupClickDuringNodeProbeIsQueuedAndRepeatedClicksMakeFreshRequests` 仍有请求次数/耗时断言失败。不设 `SLUICE_CORE` 时的 `SubscriptionRenameTests.testStoppedRename…` 与启动真实内核的 `TakeoverLifecycleTests.testSystemProxyAction…` 本轮未重跑。
   - 用真实内核的应用测试（`NodeLibraryCoreTests`、`SubscriptionLibraryCoreTests`）找 `SLUICE_CORE` 或 `target/release/sluice`，都没有时跳过：`SLUICE_CORE=$PWD/target/debug/sluice swift test --filter NodeLibrary`（在 `apps/macos` 里运行，内核先 `cargo build`）。
   - 测试和 `swift build` 共用 `target` 目录时，不要在另一个 worktree 里用同一个 `CARGO_TARGET_DIR` 编译：会让当前目录的测试二进制变成旧代码编出来的，需要 `touch src/lib.rs` 再编。
   - 截不到开发版窗口：终端没有屏幕录制权限，开发版是未打包的可执行文件，桌面控制只认已安装的 Sluice。要截图，需要给终端开屏幕录制权限，或在用户要求时打包。
@@ -177,12 +180,49 @@
 
 **D. 真实环境与发布**：重新启用 GitHub 上的 `CI` 工作流（目前被手动停用），跑完整测试和 interop（含 Hysteria v1 与官方服务端）；真实订阅验证与截图；按 `test-matrix.md` 的 S-01–S-05 验证 NE/Helper 常驻内存、通知、睡眠与远程更新；按 `release.md` 发布 1.0.11（打包需用户明确要求）。
 
+安装本次 Apple 芯片包并更新 Helper 后，重新开启断网保护并重启，复核回环规则、Gemini 登录和 DeepSeek Harness 启动；当前机器的规则热修复不能替代安装版更新。 界面重构已完成源码、布局和隔离截图验证；安装本次更新后，还需用真实数据检查配置创建/切换、节点与订阅、各二级页面、弹窗及浅深色、多屏显示。
+
+联网状态与守护提示已完成源码和隔离测试；下次安装更新后，在专用测试网络按 T-79 验证 Wi-Fi 保持连接但上游断开、认证失效、代理出口失效及恢复，核对实际提示和保护连续性。不要为验收切断当前工作的网络。
+
 **E. 已知的小问题**（不阻塞，排在相关步骤里顺手做）：
 - ✅ provider 无法使用时跳过清单写 provider 名称；只调整 provider 的参数（如 `health-check`）不再算作跳过（2026-11-21）。
 - Hysteria v1 只和按上游源码写的内存服务端测过，和官方 v1.3.5 服务端的互通要等 `CI` 工作流重新启用后跑 interop。
 - 模板灰度（`# sluice-template-rollout:`）和出口地区每周复查（默认关闭）已经实现，还没在真实环境里用过。
 
 ## 开发记录
+
+### 2026-11-23 提交推送与 Apple 芯片 DMG
+
+- **范围**：按用户明确要求，将回环保护修复、配置与节点选择流程、全局界面重构和联网可用性提示一起提交并推送到 `main`，仅打 Apple 芯片安装包；未提升正式版本号、创建发布 tag 或更新官网。
+- **验证**：提交前应用定向集 155 项（2 项因缺少真实迁移 / E2E 夹具跳过，无失败）；`swift test --build-system native --filter KillSwitchTests` 的 4 项通过。格式检查与英文 strings 校验通过。既有完整套件中的 `StoppedProbeTests` 次数 / 耗时断言失败记录保留，本轮未修改该逻辑。
+- **产物**：`dist/Sluice-1.0.10-apple-silicon.dmg`，版本 1.0.10，构建号 `20261123144202`，25,860,462 字节；旁有 `.dmg.sha256` 校验文件。构建使用验证过的官网授权公钥，保留 Sparkle 公钥，ad-hoc 签名。旧包保存在 `dist/archive/Sluice-1.0.10-apple-silicon-20261123115635-35f669ae49.dmg`。
+- **包核对**：`hdiutil verify` 通过；只读挂载后核对应用、Helper、内核与构建产物一致，主应用 / Helper / 内核 / 菜单栏及 Codex、Claude 扩展均为 arm64，应用深度严格签名和扩展签名验证通过。Helper 二进制含 `lo0` 无状态放行修复，授权与更新公钥符合预期。
+- **边界**：未自动安装、重启应用或改动当前网络，安装版 Helper 仍需更新后验证；没有服务器部署或官网更新源发布，也没有 Intel / 通用包。规划 D 的真机与协议验证保持待办。
+
+### 2026-11-23 联网可用性与守护重复提示
+
+- **定位**：用户明确为 Wi-Fi 仍连接但网络不能用时不断出现拦截提示。当前机器三个 HTTPS 探测已恢复、内核就绪、守护没有新增拦截，因此没有主动切断真实网络复现。原实现只观察物理路径变化，没有判断实际联网能力，守护界面把未完成或失败的出口检测持续显示成拦截。
+- **联网状态**：新增 `NetworkHealth.swift`，将物理连接与实际联网分开；汇总 Wi-Fi / 有线，避免未使用网卡断开造成误报。Google / Cloudflare 的 204 与 Apple 的成功页并发探测，每轮最长约 5 秒，拒绝重定向与错误页；正常间隔 15 秒，失败后 5 秒，连续两轮失败才报不可用。运行时绑定实际生效的 HTTP 监听器并禁用其他 PAC，停止时保留系统路由；不另建直连绕过。只在正式应用启动后台检测，隔离测试和附着模式不自动联网。
+- **提示与恢复**：主窗口持续提示网络不可用并支持重试，侧栏状态和守护卡片显示等待联网；同一故障只发一个事件，恢复后替换为一次恢复事件。检测绑定配置、控制代次、出站模式、出口与网络代次；休眠暂停、旧响应和并发重试不写回，同网卡换网也清空旧失败次数。恢复后调用现有网络恢复及守护复检，延迟复检也校验配置与控制代次。
+- **保护边界**：仅在确认联网不可用时折叠未检测、检测失败和过期造成的拦截记录，可点“查看记录”；计数和请求历史不删。出口不符、轮换、本机出口、直连和 UDP 等拒绝继续显示。未修改 Rust 守护、审计、泄漏监测或 Helper pf 规则，不解除断网保护，不添加直连回退；此前的回环修复保留。
+- **验证**：`swift build` 通过；`NetworkHealthTests`、`EgressGuardTests`、`GuardAuditTests`、`SleepWakeTests`、`NetworkRecoveryGateTests` 与 `InterfaceReviewTests` 共 48 项通过（最终功能集 47 项，界面集 1 项），新增测试覆盖多网卡、连续失败、认证页、代理路径、提示去重、恢复、休眠、并发与过期结果、真实异常仍显示。布局测试覆盖 380 / 680 / 1100 pt，并渲染浅深色断网提示，截图在 `/tmp/sluice-network-ui/`。出站模式切换和取消检测的补测也通过。英文、README、用户指南和测试矩阵同步。没有重跑本轮之前已有一个失败用例的完整应用套件，见上一条记录。
+- **边界**：没有打包、安装、提交或发布，没有改动当前网络、用户配置与防火墙。安装版仍需后续明确要求打包更新；真实失联与恢复场景留在 T-79。
+
+### 2026-11-23 配置流程与全局界面重构
+
+- **配置流程**：`NewProfileSheet` 分成“配置方式 / 使用节点”，默认自定义并复制推荐规则，也可选空白或智能托管；选择全部节点、整条订阅或部分节点，添加订阅使用独立预览表单，默认创建后立即使用，也可仅创建。有草稿时先处理，创建成功但切换失败可重试使用，不重复创建。`Core.createSmartProfile` / `createCustomProfile` 在校验和模板展开前写入节点范围。
+- **共用节点选择**：新增 `ProfileNodes.swift`（`ProfileNodeSource`、`ProfileNodeSelection`、`ProfileNodePicker`），与 `NodeScopeSheet` 共用。整条订阅随更新，部分节点固定服务器身份；节点改名、下载失败和暂时缺失时保留选择，不把空选择保存成全部。订阅名与“手动添加”“链路”显示分组使用独立标识。零节点订阅不可绕过检查直接添加。
+- **导航与管理**：侧栏按网络、监测、工作区分组，配置入口用短类型文字；`ProfileSwitcher` 改为可搜索常驻弹层，显示进度、错误和当前配置，草稿可保存后切换。`ConfigView` 分“配置概览 / 配置文件”，由 `ProfileOverview` 集中管理、切换、复制、重命名、删除、取消托管和迁移恢复；删除重复的配置侧栏。活动、请求、策略、节点和配置打开后驻留，节点和配置通过 `onPageVisibility` 刷新。
+- **全局视觉与交互**：`DS` 统一 24 pt 页边距、18 pt 卡片内边距、14 pt 卡片圆角、36 pt 侧栏行；卡片减弱大阴影，普通控件减少玻璃叠层，表单统一 `sheetInset`。页头和错误提示在窄宽下换行，出口守护编辑器改为可调整大小。节点改为来源分组对齐列表，添加订阅、粘贴、文件和链路集中在一个菜单；普通说明按需打开，迁移恢复收进更多，未完成迁移仍显式提示。工具栏只显示通知铃铛与未读数量，保留最新提示、完整事件和处理操作，错误/保护缺口仍直接显示。
+- **验证**：新增 `ProfileNodeSelectionTests`、`InterfaceReviewTests` 与真实内核的创建范围集成用例；已有布局、配置、命令面板和事件相关定向集通过。隔离配置与本地订阅渲染 17 个主/二级页面、11 个主要弹窗/选择界面/侧栏的浅深色截图，共 56 张，检查窄宽布局；截图在 `/tmp/sluice-ui-review/`。完整 `swift test` 执行 731 项（12 项跳过），只剩原已记录的 `StoppedProbeTests.testGroupClickDuringNodeProbeIsQueuedAndRepeatedClicksMakeFreshRequests` 一个用例的 4 个次数/耗时断言失败，其余通过。后续小幅通知无障碍/弹层尺寸调整及无节点时先创建自定义配置的补测共 12 项通过。英文新增文案在 `Localization/en.lproj/Localizable.strings`，README、用户指南、设计规范、测试矩阵和 AGENTS 同步。
+- **边界**：没有打包、安装、提交或发布，也没有切换真实用户配置或网络接管。截图为真实 SwiftUI 视图和隔离数据，不能替代真实订阅、账号、多屏和系统权限弹层的全量交互验收；安装版仍是原界面。现有断网保护回环修复及临时 anchor 保留，未更改本轮之前的修复。
+
+### 2026-11-23 修复断网保护误拦本机通信
+
+- **起因与定位**：Gemini 的 Google 登录成功后，`localhost` 回调超时；Harness 启动报告 `fetch failed`，底层为连接 `127.0.0.1` 超时。Gemini 确实在监听，TCP 卡在 `SYN_RCVD`；普通用户进程的本机监听/连接也能复现，系统应用防火墙关闭。Sluice 旧 pf 规则虽然允许本地地址，但默认 TCP 标志与回环状态匹配会使握手回包落入拒绝规则。
+- **修改**：`SluiceHelper/KillSwitch.swift · rules` 在隧道、本地网络和拒绝规则前增加 `pass out quick on lo0 proto { tcp, udp } all flags any no state`，同步 `KillSwitchTests`、README、用户指南和测试矩阵。最初只重载本机 `com.apple/250.SluiceGuard`，随后发现安装版旧 Helper 会重新覆盖旧规则（回环测试随之再次超时），改为在它前面的独立临时 anchor `com.apple/249.SluiceLoopbackFix` 放同一条回环放行规则。保留原隧道地址、本地地址表和外网拦截，没有关闭 pf、清空全局状态、切换出口或改写用户配置。
+- **验证**：pfctl 语法检查通过；修复前本机 TCP 超时，修复后 IPv4/IPv6 TCP 双向与 UDP 回包通过；绑定物理网卡的用户 TCP 外网连接仍立即拒绝。控制 API 显示内核就绪、增强模式和断网保护开启、零泄漏/违规。Gemini 回调页显示授权完成并进入新用户引导，用户确认 Harness 正常打开。Swift 构建通过，`KillSwitchTests` 4 项及 `E2ELaunchTests`、`GlobalNodeTestTests`、`GroupTestHTTPStreamTests`、`GuardFlowFeedTests` 共 8 项通过；额外跑的 `StoppedProbeTests` 2 项通过、1 项的请求次数/耗时断言仍失败，本轮未修改该逻辑。
+- **边界**：未打包、未替换已安装 Helper、未提交或发布。独立临时 anchor 生效后重跑上述 12 项全部通过；旧 Helper 的刷新不再覆盖它，但电脑重启或全局重载 pf 会清除它，后续明确要求打包更新时需验证持久生效。更新 Helper 并确认自身规则已含回环修复后，可用 `sudo pfctl -a com.apple/249.SluiceLoopbackFix -F rules` 撤下临时 anchor。DeepSeek 网页的 CloudFront 403 属于另一次探测，不能混作 Harness 启动故障。
 
 ### 2026-11-22 客户端界面整改
 
