@@ -20,11 +20,9 @@ CI（`.github/workflows/ci.yml`）每次推送运行内核测试、clippy、`scr
 
 `KillSwitchTests` 验证断网保护规则先在回环接口以任意 TCP 标志、无状态方式放行 TCP/UDP，再检查隧道、本地网络与用户进程的外网拦截；本机监听器的 SYN-ACK 不能依赖 pf 的回环状态匹配。修改该规则时，真机上还需核对 IPv4/IPv6 TCP 双向通信与 UDP 回包、桌面登录回调、本机后台启动，以及绑定物理网卡的用户进程外网连接仍被拒绝。
 
-`NetworkHealthTests` 覆盖连接正常但外网不可用、连续失败阈值、多网卡汇总、认证重定向与错误页、沿用代理路由、重复提醒去重、恢复、休眠、同网卡换网的过期结果与并发检测，以及断网时保留真实出口异常和直连拒绝。`InterfaceReviewTests` 核对网络提示在 380 / 680 / 1100 pt 下的宽度，并可渲染断网提示和折叠记录。测试使用注入的探测结果，不切断本机网络。
+`NetworkHealthTests` 覆盖连接正常但外网不可用、连续失败阈值、多网卡汇总、认证重定向与错误页、沿用代理路由、重复提醒去重、恢复、休眠、同网卡换网的过期结果与并发检测，以及断网时保留真实出口异常和直连拒绝。测试使用注入的探测结果，不切断本机网络。
 
-`ProfileNodeSelectionTests` 验证整条订阅跟随更新、取消某节点后转为固定选择、手动节点与链路不冒充订阅、同名分组的独立标识、节点改名和下载失败时保留服务器身份，以及空选择不能保存为全部。`NodeLibraryCoreTests · testNewProfilesKeepTheChosenScopeBeforeTemplateExpansion` 用本地订阅和真实内核核对智能、空白自定义、推荐规则副本三种配置在模板展开前保存节点范围。
-
-`InterfaceReviewTests` 用隔离配置检查 17 个主页面/二级页面的窄宽两种布局，以及 11 个主要弹窗、选择界面和侧栏。设置 `SLUICE_UI_SNAPSHOTS=<目录>` 后额外渲染这些视图的浅色与深色 PNG（共 56 张），用于目视检查；不安装应用、不启动代理或改变本机接管。示例：`cd apps/macos && SLUICE_UI_SNAPSHOTS=/tmp/sluice-ui-review swift test --filter InterfaceReviewTests`。这不替代真实订阅、真实账号状态、系统权限提示和所有弹层的交互验收。
+`NodeLibraryCoreTests · testNewProfilesKeepTheChosenScopeBeforeTemplateExpansion` 用本地订阅和真实内核核对节点范围在模板展开前保存；配置的原有界面保持不变。
 
 `RequestListMergeTests` 验证最近请求在部分、乱序和较旧快照中保留编号与顺序、原行更新流量和结束状态，以及内核重启复用编号时保留历史。`RulesLogsPageTests` 验证长日志生成横向滚动范围，跟随新日志时保留横向位置，同时保持选中记录、列宽和完整复制。
 

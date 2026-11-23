@@ -68,7 +68,7 @@ struct LibraryRemovalSheet: View {
                 }
             }
         }
-        .padding(DS.sheetInset).fittedSheet(width: 560).disabled(busy).interactiveDismissDisabled(busy)
+        .padding(28).fittedSheet(width: 560).disabled(busy).interactiveDismissDisabled(busy)
     }
 
     private func block(icon: String, tone: Color, title: String, lines: [String]) -> some View {
@@ -105,7 +105,7 @@ struct LibraryRenameItemSheet: View {
                 }
             }
         }
-        .padding(DS.sheetInset).fittedSheet(width: 520).disabled(busy).interactiveDismissDisabled(busy)
+        .padding(28).fittedSheet(width: 520).disabled(busy).interactiveDismissDisabled(busy)
         .onAppear { name = item.name }
     }
 }
@@ -114,55 +114,72 @@ struct LibraryRenameItemSheet: View {
 /// (new subscriptions and nodes join on their own), or whole subscriptions (their new
 /// nodes join) and single nodes.
 struct NodeScopeSheet: View {
-    @EnvironmentObject private var core: Core
+    @EnvironmentObject var core: Core
     @Environment(\.dismiss) private var dismiss
     let profile: String
-    @State private var selection = ProfileNodeSelection()
-    @State private var revision = 0
-    @State private var addingSubscription = false
-    @State private var loaded = false
+    @State private var everything = true
+    @State private var subscriptions: [String] = []
+    @State private var picked: Set<String> = []
+    @State private var catalog = NodeCatalog()
     @State private var busy = false
     @State private var error: String?
-    @State private var path = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SheetHeader(icon: "checklist", title: "使用节点", detail: profile)
-                .padding(DS.sheetInset)
+            VStack(alignment: .leading, spacing: 14) {
+                SheetHeader(icon: "checklist", title: String(format: L("「%@」的节点范围"), profile),
+                            detail: L("智能配置的地区组、自动选择和各服务组只从这些节点里选"))
+                Toggle("使用全部节点，以后添加的订阅和节点自动加入", isOn: $everything)
+                if !everything {
+                    Text("整组勾选的订阅，以后更新出来的新节点自动加入；只勾了部分节点的订阅，新节点不会自动加入")
+                        .font(DS.small).foregroundStyle(DS.ink2)
+                }
+            }.padding(24)
+            if !everything {
+                Divider()
+                NodeChecklist(catalog: catalog, selected: $picked, wholeGroups: $subscriptions, prompt: "搜索节点或订阅")
+                    .frame(minHeight: 320)
+            }
             Divider()
-            ScrollView {
-                ProfileNodePicker(selection: $selection, revision: revision, addSubscription: { addingSubscription = true })
-                    .padding(DS.sheetInset)
-            }.sharpScrollEdges()
-            Divider()
-            SheetFooter(error: error, primary: busy ? L("正在保存…") : L(profile == core.activeProfileName && core.state == .running ? "保存并应用" : "保存"),
-                        enabled: loaded && !busy && core.canChangeProfile && selection.isValid, cancel: { dismiss() }) {
+            SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"),
+                        enabled: !busy && core.canChangeProfile && (everything || !subscriptions.isEmpty || !picked.isEmpty), cancel: { dismiss() }) {
                 busy = true
                 Task {
-                    defer { busy = false }
-                    guard (try? core.profiles().url(for: profile).path) == path else {
-                        error = L("配置位置已变化，请关闭后重新打开"); return
-                    }
-                    error = await core.setNodeScope(selection.scope(catalog: core.catalogNodes), profile: profile)
+                    // "手动添加" and "链路" are groupings of this list, not subscriptions: a whole one
+                    // ticked means each of its nodes, saved by name.
+                    let synthetic = Dictionary(catalog.groups.filter { $0.type != L("订阅") }.map { ($0.name, $0.nodes) }, uniquingKeysWith: { a, _ in a })
+                    let wholeSubscriptions = subscriptions.filter { synthetic[$0] == nil }
+                    let expanded = picked.union(subscriptions.flatMap { synthetic[$0] ?? [] })
+                    let scope = everything ? nil : NodeScope.from(subscriptions: wholeSubscriptions, picked: expanded, catalog: core.catalogNodes)
+                    error = await core.setNodeScope(scope, profile: profile)
+                    busy = false
                     if error == nil { dismiss() }
                 }
-            }.padding(DS.sheetInset)
+            }.padding(24)
         }
-        .resizableSheet(width: 640, minWidth: 540, minHeight: 420, idealHeight: 600)
+        .resizableSheet(width: 640, minWidth: 560, minHeight: everything ? 260 : 560, idealHeight: everything ? 300 : 680)
         .disabled(busy).interactiveDismissDisabled(busy)
-        .sheet(isPresented: $addingSubscription, onDismiss: {
-            revision += 1
-            Task { await core.loadNodeCatalog(force: true) }
-        }) { AddSubscriptionSheet() }
-        .task {
-            do {
-                let store = try core.profiles()
-                path = store.url(for: profile).path
-                let scope = NodeScope.read(try store.read(profile))
-                if core.catalogNodes.isEmpty { await core.loadNodeCatalog() }
-                selection = ProfileNodeSelection(scope: scope, catalog: core.catalogNodes)
-                loaded = true
-            } catch { self.error = error.localizedDescription }
+        .onAppear(perform: load)
+    }
+
+    private func load() {
+        let library = NodeLibrary.contents(of: core.nodeLibrary.read())
+        var groups: [NodeCatalog.Group] = []
+        var order: [String] = []
+        var bySource: [String: [String]] = [:]
+        for node in core.catalogNodes {
+            if bySource[node.source] == nil { order.append(node.source) }
+            bySource[node.source, default: []].append(node.id)
+        }
+        groups += order.map { NodeCatalog.Group(name: $0, type: L("订阅"), nodes: bySource[$0] ?? []) }
+        if !library.nodes.isEmpty { groups.append(NodeCatalog.Group(name: L("手动添加"), type: L("节点"), nodes: library.nodes.map(\.name))) }
+        if !library.chains.isEmpty { groups.append(NodeCatalog.Group(name: L("链路"), type: L("链路"), nodes: library.chains.map(\.name))) }
+        catalog = NodeCatalog(groups: groups)
+        let text = (try? core.profiles().read(profile)) ?? ""
+        if let scope = NodeScope.read(text) {
+            everything = false
+            subscriptions = scope.subscriptions
+            picked = scope.picked(in: core.catalogNodes)
         }
     }
 }

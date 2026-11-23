@@ -868,7 +868,7 @@ struct EgressGuardEditor: View {
         VStack(spacing: 0) {
             header
             ScrollView {
-                VStack(alignment: .leading, spacing: DS.sectionGap) {
+                VStack(alignment: .leading, spacing: 26) {
                     exitsSection
                     if !entry.expect.isEmpty { familySection.transition(.opacity) }
                     routingSection
@@ -879,7 +879,8 @@ struct EgressGuardEditor: View {
             }
             footer
         }
-        .resizableSheet(width: 680, minWidth: 600, minHeight: 500, idealHeight: 700).sharpScrollEdges()
+        .frame(width: 620, height: 740).sharpScrollEdges()
+        .background(DS.sheet)
         .animation(DS.spring, value: entry.expect.isEmpty)
         // A new guard whose allowed exits are all of one family leaves over that family, until
         // the choice is made by hand.

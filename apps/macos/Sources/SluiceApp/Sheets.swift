@@ -20,9 +20,7 @@ struct SheetHeader: View {
             IconTile(symbol: icon, on: true, size: 36)
             VStack(alignment: .leading, spacing: 3) {
                 Text(L(title)).font(DS.sheetTitle)
-                if !detail.isEmpty {
-                    Text(L(detail)).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-                }
+                Text(L(detail)).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
             if let trailing {
                 Spacer(minLength: 12)
@@ -239,7 +237,7 @@ struct SheetFooter: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button("取消", action: cancel).keyboardShortcut(.cancelAction).disabled(!cancelEnabled).glassButton()
-                Button(primary, action: action).disabled(!enabled).glassButton(prominent: true).keyboardShortcut(.defaultAction)
+                Button(primary, action: action).disabled(!enabled).glassButton(prominent: true)
             }
         }
     }
@@ -251,7 +249,6 @@ struct SheetFooter: View {
 struct AddNodeSheet: View {
     @EnvironmentObject var core: Core
     @Environment(\.dismiss) private var dismiss
-    var readFileOnOpen = false
     @State private var input = ""
     @State private var error: String?
     @State private var busy = false
@@ -260,7 +257,7 @@ struct AddNodeSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             SheetHeader(icon: "server.rack", title: "添加节点",
-                        detail: "粘贴分享链接或从文件导入，所有配置共用")
+                        detail: "粘贴分享链接、代理行，或 Clash、sing-box 的节点片段，可以一次多条；节点存入节点库，所有配置共用")
             HStack(alignment: .bottom) {
                 SheetField(label: "节点", prompt: "例如 trojan://… 或 HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=…",
                            text: $input, multiline: true)
@@ -294,8 +291,7 @@ struct AddNodeSheet: View {
                 }
             }
         }
-        .padding(DS.sheetInset).fittedSheet(width: 600).disabled(busy)
-        .onAppear { if readFileOnOpen { chooseFile() } }
+        .padding(28).fittedSheet(width: 600).disabled(busy)
     }
 
     private func chooseFile() {
@@ -331,27 +327,20 @@ struct AddSubscriptionSheet: View {
     /// The checked subscription, for the address and User-Agent it was checked with.
     @State private var preview: (url: String, userAgent: String, status: SubscriptionStatus)?
 
-    private var checked: Bool {
-        preview?.url == url.trimmingCharacters(in: .whitespaces)
-            && preview?.userAgent == userAgent.trimmingCharacters(in: .whitespaces)
-            && (preview?.status.nodeCount ?? 0) > 0 && preview?.status.lastError == nil
-    }
+    private var checked: Bool { preview?.url == url.trimmingCharacters(in: .whitespaces) && preview?.userAgent == userAgent.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SheetHeader(icon: "link", title: "添加订阅", detail: "先检查节点与流量信息，再添加到共享节点库")
+            SheetHeader(icon: "link", title: "添加订阅", detail: "节点列表或 Clash、Surge、sing-box 的完整配置都可以，只导入节点和流量、到期信息；订阅存入节点库，所有配置共用")
             SheetField(label: "订阅地址", prompt: "https://… 或 file://…", text: $url)
-            SheetField(label: "名称", prompt: "留空使用地址的主机名", text: $name)
-            DisclosureGroup("高级选项") {
-                VStack(alignment: .leading, spacing: 14) {
-                    SheetField(label: "排除节点（正则，可选）", prompt: "例如 到期|官网|倍率", text: $exclude)
-                    HStack(alignment: .top, spacing: 12) {
-                        SheetField(label: "User-Agent（可选）", prompt: "留空使用默认值", text: $userAgent)
-                        SubscriptionIntervalPicker(hours: $intervalHours)
-                    }
-                }.padding(.top, 10)
+            HStack(alignment: .top, spacing: 12) {
+                SheetField(label: "名称", prompt: "留空使用地址的主机名", text: $name)
+                SheetField(label: "排除节点（正则，可选）", prompt: "例如 到期|官网|倍率", text: $exclude)
             }
-            .font(DS.small).foregroundStyle(DS.ink2)
+            HStack(alignment: .top, spacing: 12) {
+                SheetField(label: "User-Agent（可选）", prompt: "留空使用默认值", text: $userAgent)
+                SubscriptionIntervalPicker(hours: $intervalHours)
+            }
             if let preview, checked {
                 let status = preview.status
                 VStack(alignment: .leading, spacing: 6) {
@@ -391,10 +380,7 @@ struct AddSubscriptionSheet: View {
                 }
             }
         }
-        .padding(DS.sheetInset).fittedSheet(width: 600)
-        .disabled(busy).interactiveDismissDisabled(busy)
-        .onChange(of: url) { error = nil }
-        .onChange(of: userAgent) { error = nil }
+        .padding(28).fittedSheet(width: 600)
     }
 }
 

@@ -2568,8 +2568,8 @@ final class Core: ObservableObject {
     }
 
     /// A smart profile (for beginners): rules managed by the Sluice template, nodes from
-    /// the node library. Callers can supply addresses to add first; the UI uses the
-    /// subscription preview form instead. Apply the chosen scope before validation.
+    /// the node library. Addresses are added to the library first. Apply an
+    /// explicit node scope before validation and template expansion.
     func createSmartProfile(name: String, template: SmartTemplate, addresses: [String], scope: NodeScope? = nil) async throws {
         guard let binary = coreBinary else { throw APIError(message: L("找不到 Sluice 内核")) }
         let store = try profiles()
@@ -2580,7 +2580,7 @@ final class Core: ObservableObject {
             if let error = added.error { throw APIError(message: error) }
         }
         let library = NodeLibrary.contents(of: nodeLibrary.read())
-        guard !library.subscriptions.isEmpty || !library.nodes.isEmpty || !library.chains.isEmpty else { throw APIError(message: L("节点库里还没有节点，请先添加订阅或节点")) }
+        guard !library.subscriptions.isEmpty || !library.nodes.isEmpty || !library.chains.isEmpty else { throw APIError(message: L("节点库里还没有节点，请填写一个订阅地址")) }
         let (status, output) = await runDownloadTool(binary.path, ["smart-profile", configPath, template.rawValue])
         guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
         let text = NodeScope.write(scope, in: output)

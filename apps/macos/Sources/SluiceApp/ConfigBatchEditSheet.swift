@@ -60,7 +60,7 @@ struct ConfigBatchEditSheet: View {
                 if let failure = apply(patch) { error = failure } else { dismiss() }
             }
         }
-        .padding(DS.sheetInset).fittedSheet(width: 560)
+        .padding(28).fittedSheet(width: 560)
     }
 
     /// One field to change: a switch says whether to change it, the control below what to.
