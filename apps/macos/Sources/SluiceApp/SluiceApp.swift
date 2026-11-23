@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private var displayObservers: [NSObjectProtocol] = []
     private var pathMonitors: [NWPathMonitor] = []
     private var physicalPaths: [String: String] = [:]
+    private var physicalAvailability = PhysicalNetworkAvailability()
     /// The physical paths before the last sleep: Wi-Fi drops during sleep and comes back,
     /// which is not an upstream change when it returns to the same network.
     private var pathsBeforeSleep: [String: String]?
@@ -44,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         applyVisibility(preferences: core.preferences)
         observeNetworkChanges()
+        if E2ELaunch.current == nil { core.startNetworkHealthMonitoring() }
         SingleInstance.onShowRequest { [weak self] in self?.openMainWindow?() }
         AppWindows.showDashboard = { openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true) }
         AppWindows.showPane = { pane in
@@ -113,6 +115,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
                     guard let self else { return }
                     let previous = self.physicalPaths[name]
                     self.physicalPaths[name] = signature
+                    if let connected = self.physicalAvailability.update(name, connected: satisfied) {
+                        self.core?.physicalNetworkAvailabilityChanged(connected)
+                    }
                     if let before = self.pathsBeforeSleep {
                         guard SleepPaths.isNewNetwork(signature, satisfied: satisfied, beforeSleep: before[name]) else { return }
                         self.pathsBeforeSleep?[name] = signature

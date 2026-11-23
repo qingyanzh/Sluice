@@ -159,13 +159,18 @@ struct StatusFooter: View {
                     }
                 }
                 HStack(spacing: 4) {
-                    StatusDot(state: core.displayedCoreState)
-                    Text(core.displayedCoreState.label).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
+                    if core.networkHealth.needsAttention {
+                        Circle().fill(DS.warn).frame(width: 6, height: 6)
+                        Text(core.networkHealth.phase == .disconnected ? "网络已断开" : "等待联网").font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
+                    } else {
+                        StatusDot(state: core.displayedCoreState)
+                        Text(core.displayedCoreState.label).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
+                    }
                 }.fixedSize(horizontal: true, vertical: false)
+                    .appHelp(L(core.networkHealth.title) + " · " + core.displayedCoreState.label)
             }.frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
         }
-        .padding(.horizontal, 12).padding(.vertical, 12)
-        .wellSurface(DS.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+        .padding(.horizontal, 10).padding(.vertical, 8)
     }
 }
 
@@ -451,7 +456,6 @@ struct GlassSegmented<T: Hashable>: View {
                 // The selection lifts out of the track: white with a soft shadow.
                 Color.clear.wellSurface(DS.selectionFill(onCard: onCard), in: thumbShape)
                     .shadow(color: .black.opacity(0.10), radius: 2, y: 0.5)
-                    .glassSurface(thumbShape, clear: true)
                     .frame(width: width, height: geo.size.height)
                     .offset(x: CGFloat(index) * (width + 2))
                     .animation(DS.slide, value: index)
@@ -600,15 +604,21 @@ struct PageHeaderRow<Leading: View, Actions: View>: View {
     var body: some View {
         // Notices live in the window toolbar (`NoticeStrip`), never in this row.
         if hasLeading || hasActions {
-            HStack(spacing: 12) {
-                if hasLeading { HStack(spacing: 10) { leading }.glassButton() }
-                Spacer(minLength: 0)
-                if hasActions {
-                    AdaptiveToolbar { HStack(spacing: 8) { actions }.glassButton().fixedSize() }.layoutPriority(1)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    if hasLeading { HStack(spacing: 10) { leading }.glassButton() }
+                    Spacer(minLength: 8)
+                    if hasActions { AdaptiveToolbar { HStack(spacing: 8) { actions }.glassButton().fixedSize() } }
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    if hasLeading { HStack(spacing: 10) { leading }.glassButton() }
+                    if hasActions {
+                        HStack { Spacer(minLength: 0); AdaptiveToolbar { HStack(spacing: 8) { actions }.glassButton().fixedSize() } }
+                    }
                 }
             }
             .frame(minHeight: 30)
-            .padding(.horizontal, DS.gutter).padding(.top, 12).padding(.bottom, 12)
+            .padding(.horizontal, DS.gutter).padding(.top, 14).padding(.bottom, 14)
             .alignedWithPageScroll()
         } else {
             Color.clear.frame(height: 12)
@@ -647,7 +657,7 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
     /// Width left for the subtitle beside the title, the notice and the mode buttons.
     private var subtitleRoom: CGFloat {
         guard pageWidth.isFinite else { return 420 }
-        let notice: CGFloat = pageWidth < 1000 ? 60 : 300
+        let notice: CGFloat = 60
         return min(420, pageWidth - notice - 300 - CGFloat(title.count) * 18 - 70)
     }
 

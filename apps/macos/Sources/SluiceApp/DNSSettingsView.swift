@@ -97,7 +97,7 @@ private struct DNSGeneralSheet: View {
                     if error == nil { dismiss() }
                 }
             }
-        }.padding(28).resizableSheet(width: 620, minWidth: 480, minHeight: 430, idealHeight: 680).interactiveDismissDisabled(busy)
+        }.padding(DS.sheetInset).resizableSheet(width: 620, minWidth: 480, minHeight: 430, idealHeight: 680).interactiveDismissDisabled(busy)
     }
     private func binding(_ key: String) -> Binding<String> { Binding(get: { settings[key] }, set: { settings[key] = $0 }) }
     private func flag(_ key: String) -> Binding<Bool> { Binding(get: { ["true", "1"].contains(settings[key]) }, set: { settings[key] = $0 ? "true" : "false" }) }

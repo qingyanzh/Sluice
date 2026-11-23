@@ -37,6 +37,9 @@ enum KillSwitch {
         # Sluice egress guard kill switch: user processes send TCP and UDP only through
         # Sluice's tunnel (source \(source)) or to local networks.
         table <sluice_local> const { \(localNetworks.joined(separator: ", ")) }
+        # Loopback traverses pf in both directions. Stateful SYN-only passes can
+        # miss the listener's SYN-ACK and let the user rule below block it.
+        pass out quick on lo0 proto { tcp, udp } all flags any no state
         pass out quick proto { tcp, udp } from \(source) to any
         pass out quick proto { tcp, udp } to <sluice_local>
         block return out quick proto { tcp, udp } user >= 501

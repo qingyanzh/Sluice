@@ -35,7 +35,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .rule: "line.3.horizontal.decrease.circle"
         case .logs: "doc.text"
         case .dns: "network"
-        case .profile: "curlybraces.square"
+        case .profile: "square.stack.3d.up"
         case .extensions: "person.2.circle"
         case .egressGuard: "lock.shield"
         }
@@ -63,10 +63,10 @@ enum Pane: String, CaseIterable, Identifiable {
     static let sections: [(String?, [Pane])] = [
         (nil, [.activity]),
         // Subscriptions are a view of the nodes page (`.subscriptions` still opens it there).
-        ("代理", [.requests, .policy, .nodes, .rule, .egressGuard]),
-        ("工具", [.logs, .dns, .profile]),
+        ("网络", [.policy, .nodes, .rule, .egressGuard]),
+        ("监测", [.requests, .logs, .dns]),
         // Extensions, by kind: account switching is the first; later ones join this group.
-        ("扩展", [.extensions]),
+        ("工作区", [.profile, .extensions]),
     ]
     /// 设置 sits apart at the bottom of the sidebar, above the status footer.
     static let pinned: Pane = .overview
@@ -134,11 +134,11 @@ struct Sidebar: View {
                         }
                     }
                     .foregroundStyle(DS.ink3).padding(.horizontal, 10).frame(height: 32)
-                    .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+                    .background(DS.well.opacity(0.65), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(PressableStyle())
-                .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 4)
+                .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 8)
                 .accessibilityLabel("搜索与命令").accessibilityHint("打开命令面板，快捷键 Command K")
             }
             // The system sidebar list (native glass sidebar, collapsing, resizing), with Sluice's
@@ -216,9 +216,8 @@ struct Sidebar: View {
                         .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.rimTop, lineWidth: 0.5))
                         // The current page carries a short accent marker on its leading edge.
                         .overlay(alignment: .leading) {
-                            Capsule().fill(DS.accentGradient).frame(width: 3, height: 18).padding(.leading, 3)
+                            Capsule().fill(DS.accent).frame(width: 3, height: 14).padding(.leading, 3)
                         }
-                        .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
                         .matchedGeometryEffect(id: "selection", in: ns)
                 } else if hovered == p {
                     Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
@@ -279,8 +278,7 @@ struct MainView: View {
         HStack(spacing: 10) {
             // Notices sit beside the modes, off the pages, so every page keeps one control row.
             // Below this width the words would push the modes into the overflow menu.
-            NoticeStrip(events: core.events, compact: pageWidth < 1000)
-                .frame(maxWidth: pageWidth < 1000 ? nil : 280, alignment: .trailing)
+            NoticeStrip(events: core.events, compact: true)
             modePills
         }
         // Ends where the page content ends (the gutter), as the title starts where it starts.
@@ -301,7 +299,7 @@ struct MainView: View {
     /// Measured on a release build: opening activity took about 230 ms and requests 215 ms each
     /// time (built from scratch); kept alive, switching back to them takes about 100 ms. Other
     /// pages rebuild in 50–110 ms and are not worth the memory.
-    static let keptAlive: Set<Pane> = [.activity, .requests]
+    static let keptAlive: Set<Pane> = [.activity, .requests, .policy, .nodes, .profile]
 
     @ViewBuilder private func page(_ shown: Pane) -> some View {
                 switch shown {
@@ -339,12 +337,8 @@ struct MainView: View {
                 }
         } detail: {
             VStack(spacing: 0) {
-                if let progress = core.switchingProfile.map({ "正在切换到「\($0)」…" }) {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text(progress).font(DS.small).foregroundStyle(DS.ink2)
-                        Spacer()
-                    }.padding(.horizontal, DS.gutter).padding(.top, 8)
+                if core.networkHealth.needsAttention {
+                    NetworkHealthNotice().padding(.horizontal, DS.gutter).padding(.top, 10)
                 }
                 if core.systemProxyOn && !core.takeoverBusy && core.state != .running && core.state != .starting {
                     // Inconsistent and harmful: the system sends traffic to a port nobody listens on.

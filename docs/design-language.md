@@ -15,14 +15,16 @@ periods using the actual service window, such as “五小时额度” and “�
 
 ## Layout
 
-- The sidebar opens 212 pt wide and can be dragged between 176 pt (`DS.sidebarMinWidth`)
-  and 252 pt; at the narrow end labels stay on one line and the search field drops its
-  ⌘K hint. Navigation rows are 44 pt tall, with 4 pt between rows. A group's title sits
-  on top of its first row, `DS.sidebarGroupGap` (6 pt) below the previous group, instead of
+- The sidebar opens 220 pt wide and can be dragged between 190 pt (`DS.sidebarMinWidth`)
+  and 260 pt; at the narrow end labels stay on one line and the search field drops its
+  ⌘K hint. Navigation rows are 36 pt tall, with 4 pt between rows. A group's title sits
+  on top of its first row, `DS.sidebarGroupGap` (10 pt) below the previous group, instead of
   in a system section header, whose larger gap cannot be narrowed. Use a plain 17 pt symbol
   and a 14 pt label; the selected row gets a subtle surface, not an icon tile.
-- Page gutters are 28 pt. Cards use 20 pt padding, an 18 pt corner radius,
-  and 16 pt between peers. Sections use 24 pt of separation.
+- Page gutters are 24 pt. Cards use 18 pt padding, a 14 pt corner radius,
+  and 14 pt between peers. Sections use 20 pt of separation. Controls use an 8 pt radius.
+  Prefer a subtle contact shadow and a hairline; ordinary buttons, fields and segmented
+  tracks use solid surfaces, without another glass layer. Primary actions keep the sapphire accent.
 - The activity page has a state card, a three-part route card, and four equal
   224 pt cards in a two-column grid. At narrow widths the four cards stack.
   Rankings show three items so they stay within the shared card height.
@@ -471,7 +473,8 @@ white outline. Scroll bars are overlay bars app-wide (`AppleShowScrollBars = Whe
 in the app's own defaults), thin and shown only while scrolling, so no view hides them on its
 own. A page's first row (`PageHeaderRow`, from `PaneHeader`'s `leading` and `trailing`) puts
 what the page shows (segmented filters, search) on the left and what it does (buttons) on the
-right; notices never take a page row, they sit in the window toolbar beside the modes. Sheets
+right; routine notifications sit in a compact toolbar bell beside the modes, while errors
+and protection gaps remain visible on the page. Sheets
 and popovers sit on `DS.sheet` (white in light mode, one small step under the card colour in
 dark mode), with
 `DS.sheetInset` margins for header, content and footer alike. A layer floating over the page itself (the command palette) uses `DS.floating` over a light dim (white in light mode, a step brighter than a card in dark mode); its subtitles use `ink2`, not `ink3`, so small text keeps its contrast on scaled external displays. The fixed header and footer
@@ -486,6 +489,23 @@ Copy is short and plain: a label or a phrase, no full stops; separate clauses wi
 " · ", and say one thing per line.
 
 ## Browsing and editing
+
+- The sidebar groups pages into Network, Monitor and Workspace. The profile control opens
+  a searchable popover showing type, current selection and switch progress. Offer Save and
+  switch, Discard and switch, and Cancel for unsaved drafts; commit the active mark only
+  after Core finishes the switch. Keep failures visible in the popover.
+- Creation uses two stable steps with fixed header/footer: profile behavior, then nodes.
+  Custom defaults to copied recommended rules, with blank available; smart follows template
+  updates. Both explicitly select all nodes (including future sources), whole subscriptions
+  (including future members), or individual nodes. Adding a subscription opens its own
+  preview form and returns to the selection. Preserve choices across renames and failed
+  refreshes. Retry a failed switch after creation without creating a duplicate.
+- Profiles open on an overview; text editing has its own tab. Nodes use aligned source-grouped
+  rows and one Add menu for subscriptions, pasted nodes, files and chains. Migration recovery
+  lives in More; unresolved migration and unavailable selections remain visible.
+- Routine help opens on demand through “使用说明”. The toolbar bell shows the newest event
+  on hover and an unread count, without rotating long messages. Errors and protection gaps
+  stay visible; notices wrap their actions below the message in narrow spaces.
 
 - Search fields use ⌘F to focus and Esc to clear. Empty filtered lists offer
   a clear action. Request updates can be paused without pausing traffic.

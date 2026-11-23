@@ -460,7 +460,7 @@ struct SendDiagnosticsSheet: View {
                 }
             }
         }
-        .padding(28).fittedSheet(width: 520)
+        .padding(DS.sheetInset).fittedSheet(width: 520)
         .interactiveDismissDisabled(sending)
         .fileImporter(isPresented: $choosingAttachments, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             do {

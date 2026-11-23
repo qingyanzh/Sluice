@@ -434,6 +434,12 @@ struct GuardStatus: Decodable, Equatable {
         var network: String? = nil
         /// Refused only because the node's exit had not been checked yet (`Router::guard_reason`).
         var waitedForCheck: Bool { reason.hasSuffix("is not checked yet") }
+        /// Connectivity failures can be folded while offline; IP/policy refusals
+        /// must stay visible even during an outage. This never changes enforcement.
+        var heldForConnectivity: Bool {
+            waitedForCheck || reason.hasPrefix("could not check the exit of ")
+                || (reason.hasPrefix("the check of ") && reason.hasSuffix(" expired"))
+        }
         /// The refused request's id in the recent requests, once the core logged it.
         var requestID: Int? = nil
         var id: String { "\(timeMs)|\(target)|\(node ?? "")|\(process ?? "")" }
@@ -1119,12 +1125,16 @@ extension Core {
     /// card stop showing results from the old network.
     func networkChangedForGuard() {
         let state = EgressGuardState.shared
+        let path = configPath, generation = controlGeneration
         state.networkRecheck?.cancel()
         state.networkRecheck = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
+            guard let self, !Task.isCancelled,
+                  self.acceptsControlReply(path: path, generation: generation),
+                  !self.networkHealthSleeping, !self.networkHealth.needsAttention,
+                  self.state == .running, !self.guardSettings.entries.isEmpty else { return }
             // A new network may be the first chance to read the shared list in a while.
             GuardPresetFeed.shared.refreshNow()
-            guard let self, !Task.isCancelled, self.state == .running, !self.guardSettings.entries.isEmpty else { return }
             self.appendLog(level: "APP", message: "network changed; checking egress guard exits again")
             await self.checkGuardNow()
         }
@@ -1354,13 +1364,14 @@ struct DashboardFocus: Equatable {
     static func overall(_ settings: EgressGuardSettings, core: Core, state: EgressGuardState) -> Overall {
         let guards = state.status?.guards ?? []
         let blocked = state.status?.totalBlocked ?? 0
-        let problem = guards.contains { g in !g.nodes.contains(where: \.allowed) && g.nodes.contains { $0.isProblem || $0.state == "failed" } }
+        let problem = guards.contains { g in !g.nodes.contains(where: \.allowed) && g.nodes.contains { $0.isProblem || ($0.state == "failed" && !core.networkHealth.needsAttention) } }
         let checking = guards.contains { $0.nodes.contains(where: \.checking) } || state.checking
         let (title, tone, icon): (String, Color, String) =
             settings.entries.isEmpty ? ("未设置守护", DS.ink3, "lock.shield")
             : core.state != .running ? ("未运行", DS.ink3, "lock.shield")
             : state.statusError != nil ? ("状态读取失败", DS.warn, "exclamationmark.shield")
             : problem ? ("出口异常", DS.fail, "exclamationmark.shield.fill")
+            : core.networkHealth.needsAttention ? ("等待联网", DS.warn, "wifi.exclamationmark")
             : checking && !guards.contains(where: { $0.nodes.contains(where: \.allowed) }) ? ("正在检测出口", DS.ink3, "arrow.clockwise")
             : core.strictModeGap != nil ? ("部分生效", DS.warn, "lock.shield")
             : ("守护中", DS.ok, "lock.shield.fill")
@@ -1369,15 +1380,16 @@ struct DashboardFocus: Equatable {
             : core.summary.networkExtension && core.summary.enhancedMode ? "断网保护由系统隧道提供"
             : "断网保护未开启"
         let subline = settings.entries.isEmpty ? L("选择服务并指定允许的出口 IP")
+            : core.networkHealth.needsAttention ? [L("未验证的连接继续暂停"), L(killSwitch)].joined(separator: " · ")
             : [L("\(settings.entries.count) 个服务"), L("已拦截 \(blocked) 次"), L(killSwitch)].joined(separator: " · ")
         return Overall(title: title, tone: tone, icon: icon, subline: subline)
     }
 
     /// One guard's state in two words, and its colour.
-    static func badge(_ status: GuardStatus.Guard?, running: Bool, checking: Bool = false, error: String? = nil, now: Date = Date()) -> (String, Color) {
+    static func badge(_ status: GuardStatus.Guard?, running: Bool, checking: Bool = false, error: String? = nil, now: Date = Date(), networkUnavailable: Bool = false) -> (String, Color) {
         let nodes = status?.nodes ?? []
         let nowMs = now.timeIntervalSince1970 * 1000
-        let latest = status?.recent.first
+        let latest = status?.recent.first(where: { !networkUnavailable || !$0.heldForConnectivity })
         // A request refused only because the first exit check was still running (just after a
         // launch, or a new network) is not a block once the exit is verified: it is not
         // "正在拦截". The refusal stays in the recent list, where it happened.
@@ -1385,6 +1397,8 @@ struct DashboardFocus: Equatable {
         let refusing: Bool = !waitedForCheck && (latest.map { (0..<60_000).contains(nowMs - Double($0.timeMs)) } ?? false)
         return !running ? ("未运行", DS.ink3)
             : error != nil ? ("状态读取失败", DS.warn)
+            : networkUnavailable && !nodes.contains(where: \.isProblem)
+                && !refusing ? ("等待联网", DS.warn)
             : checking || nodes.contains(where: \.checking) ? ("正在检测", DS.ink3)
             : refusing ? ("正在拦截", DS.warn)
             : nodes.contains(where: \.allowed) ? ("出口已验证", DS.ok)

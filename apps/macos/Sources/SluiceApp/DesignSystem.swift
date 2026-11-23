@@ -7,29 +7,29 @@ import SwiftUI
 /// Shared layout, colour, type and motion tokens for the macOS interface.
 /// See docs/design-language.md for the rules that use them.
 enum DS {
-    static let gutter: CGFloat = 28
-    static let gap: CGFloat = 16
-    static let cardPadding: CGFloat = 20
-    static let sectionGap: CGFloat = 24
-    static let sidebarWidth: CGFloat = 212
+    static let gutter: CGFloat = 24
+    static let gap: CGFloat = 14
+    static let cardPadding: CGFloat = 18
+    static let sectionGap: CGFloat = 20
+    static let sidebarWidth: CGFloat = 220
     /// The narrowest the sidebar can be dragged: labels, counts and the status footer still fit.
-    static let sidebarMinWidth: CGFloat = 176
+    static let sidebarMinWidth: CGFloat = 190
     /// Space above each sidebar group's title, between the last row of one group and the next.
-    static let sidebarGroupGap: CGFloat = 6
-    static let navigationRowHeight: CGFloat = 44
+    static let sidebarGroupGap: CGFloat = 10
+    static let navigationRowHeight: CGFloat = 36
     static let dashboardCardHeight: CGFloat = 224
-    static let radius: CGFloat = 18
-    static let smallRadius: CGFloat = 12
+    static let radius: CGFloat = 14
+    static let smallRadius: CGFloat = 10
     /// Buttons, fields and segmented controls: macOS-style rounded rectangles.
-    static let controlRadius: CGFloat = 10
+    static let controlRadius: CGFloat = 8
     /// Control heights: fields, segmented tabs and buttons share one height per size,
     /// so controls standing in a row line up and none reads as squashed.
     static let controlHeight: CGFloat = 34
     static let compactControlHeight: CGFloat = 28
     static let largeControlHeight: CGFloat = 36
-    static let spring = Animation.spring(response: 0.32, dampingFraction: 0.82)
+    static let spring = Animation.spring(response: 0.24, dampingFraction: 0.9)
     /// A segmented control's thumb sliding to the picked segment: slower than `spring`, so the move is seen.
-    static let slide = Animation.spring(response: 0.5, dampingFraction: 0.86)
+    static let slide = Animation.spring(response: 0.25, dampingFraction: 0.92)
     /// Entrance: cards rise into place one after another.
     static let entrance = Animation.spring(response: 0.5, dampingFraction: 0.86)
 
@@ -212,7 +212,7 @@ enum DS {
     /// Colour levels. In light mode the window is a faint warm white and cards, sheets and
     /// popovers a softened white just above it: a small step, so they separate without a grey
     /// and without glare, close to the sidebar's tone. Dark mode keeps a darker window under lighter cards.
-    static let page = dynamic(light: hex(0xF5F5F3), dark: hex(0x0E1114))
+    static let page = dynamic(light: hex(0xF4F5F7), dark: hex(0x101216))
     static let pageDeep = page
     /// Over the sidebar's glass: the page tone, translucent, so the sidebar and the page sit
     /// close together while the glass still shows.
@@ -220,7 +220,7 @@ enum DS {
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0x0E / 255, green: 0x11 / 255, blue: 0x14 / 255, alpha: 0.35)
             : NSColor(srgbRed: 0xF5 / 255, green: 0xF5 / 255, blue: 0xF3 / 255, alpha: 0.6)
     })
-    static let surface = dynamic(light: hex(0xFAFAF9), dark: hex(0x171A1E))
+    static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x1A1D22))
     /// A layer floating over the page (the command palette): one step brighter than a card,
     /// so it separates by tone, not by blur, and small text keeps its contrast on scaled displays.
     static let floating = dynamic(light: hex(0xFAFAF9), dark: hex(0x1D2126))
@@ -230,7 +230,7 @@ enum DS {
     })
     /// Sheets and popovers: white like the cards in light mode (fields and cards inside stand
     /// out by their outline); one small step under the card colour in dark mode.
-    static let sheet = dynamic(light: hex(0xFAFAF9), dark: hex(0x131519))
+    static let sheet = dynamic(light: hex(0xF8F9FB), dark: hex(0x15181D))
     /// Margin of sheet content, header and footer alike.
     static let sheetInset: CGFloat = 24
     /// The card edge: a hairline, darker on light, lighter on dark.
@@ -343,11 +343,7 @@ struct CardSurface: ViewModifier {
             // give every letter a faint offset copy and make text look soft.
             .background {
                 shape.fill(DS.surface)
-                    .shadow(color: .black.opacity(dark ? 0.40 : 0.06), radius: 0.6, y: 0.5)
-                    .shadow(color: Color(red: 0x1D / 255, green: 0x23 / 255, blue: 0x2C / 255).opacity(dark ? 0.26 : 0.055),
-                            radius: 5, y: 2)
-                    .shadow(color: Color(red: 0x1D / 255, green: 0x23 / 255, blue: 0x2C / 255).opacity(dark ? 0.30 : 0.06),
-                            radius: dark ? 22 : 20, y: dark ? 10 : 9)
+                    .shadow(color: .black.opacity(dark ? 0.18 : 0.025), radius: 3, y: 1)
             }
     }
 }
@@ -413,18 +409,30 @@ struct Notice<Actions: View>: View {
     let detail: String
     @ViewBuilder var actions: Actions
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            AlertBadge(tone: tone, icon: icon.replacingOccurrences(of: ".triangle.fill", with: "").replacingOccurrences(of: ".fill", with: ""))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(DS.heading).foregroundStyle(DS.ink)
-                Text(detail).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 12) {
+                message.frame(minWidth: 240)
+                Spacer(minLength: 8)
+                HStack(spacing: 8) { actions }.fixedSize()
             }
-            Spacer(minLength: 12)
-            HStack(spacing: 8) { actions }
+            VStack(alignment: .leading, spacing: 12) {
+                message
+                HStack { Spacer(minLength: 0); HStack(spacing: 8) { actions } }
+            }
         }
         .padding(.vertical, 12).padding(.leading, 18).padding(.trailing, 14)
         .modifier(AlertSurface(tone: tone))
-        .transition(.opacity.combined(with: .move(edge: .top)))
+        .transition(.opacity)
+    }
+
+    private var message: some View {
+        HStack(alignment: .top, spacing: 12) {
+            AlertBadge(tone: tone, icon: icon.replacingOccurrences(of: ".triangle.fill", with: "").replacingOccurrences(of: ".fill", with: ""))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(DS.labelStrong).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
+                if !detail.isEmpty { Text(detail).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true) }
+            }
+        }
     }
 }
 
@@ -784,7 +792,6 @@ private struct ControlSurface<S: InsettableShape>: ViewModifier {
         content
             .solidSurface(shape, tint: lifted ? DS.controlRaised(onCard: onCard) : DS.controlFill(onCard: onCard), interactive: interactive)
             .overlay(shape.strokeBorder(lifted ? Color.primary.opacity(0.2) : DS.stroke, lineWidth: 1))
-            .glassSurface(shape, interactive: interactive, clear: true)
     }
 }
 

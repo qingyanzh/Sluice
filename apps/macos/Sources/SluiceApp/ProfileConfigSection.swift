@@ -132,7 +132,7 @@ struct ProfileConfigEntrySheet: View {
             }
             SheetFooter(error: error, primary: busy ? L("保存中…") : L("保存"), enabled: !busy && core.canChangeProfile,
                         cancelEnabled: !busy, cancel: { dismiss() }, action: submit)
-        }.padding(28).resizableSheet(width: 620, minWidth: 480, minHeight: 430, idealHeight: 640).interactiveDismissDisabled(busy)
+        }.padding(DS.sheetInset).resizableSheet(width: 620, minWidth: 480, minHeight: 430, idealHeight: 640).interactiveDismissDisabled(busy)
     }
     private var hostFields: some View {
         VStack(alignment: .leading, spacing: 14) {

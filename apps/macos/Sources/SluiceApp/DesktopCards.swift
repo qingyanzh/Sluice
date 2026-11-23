@@ -448,7 +448,7 @@ struct GuardDesktopCard: View {
         let shown = Array(entries.prefix(extra > 0 ? 3 : 4))
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], alignment: .leading, spacing: 6) {
             ForEach(shown) { entry in
-                let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError)
+                let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError, networkUnavailable: core.networkHealth.needsAttention)
                 chip {
                     GuardIcon(entry: entry, size: 14)
                     Text(verbatim: L(entry.title)).font(DS.small).foregroundStyle(DS.ink).lineLimit(1)
@@ -470,13 +470,15 @@ struct GuardDesktopCard: View {
     }
 
     @ViewBuilder private var latestLine: some View {
-        if let block = EgressGuardPresentation.latestBlock(state.status) {
+        if let block = visibleBlocks.first {
             OpensRow(help: "在面板中显示", action: { open(block) }) {
                 Text("最近拦截").font(DS.caption).foregroundStyle(DS.ink3)
                 Text(verbatim: block.host).font(DS.caption).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
                 Text(block.time).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
             }
+        } else if core.networkHealth.needsAttention {
+            Text("等待联网，未验证的连接继续暂停").font(DS.caption).foregroundStyle(DS.ink3)
         } else {
             Text("最近没有拦截").font(DS.caption).foregroundStyle(DS.ink3)
         }
@@ -486,7 +488,7 @@ struct GuardDesktopCard: View {
         let shown = Array(entries.prefix(entries.count > 5 ? 4 : 5))
         return VStack(spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, entry in
-                let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError)
+                let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError, networkUnavailable: core.networkHealth.needsAttention)
                 HStack(spacing: 8) {
                     GuardIcon(entry: entry, size: 16)
                     Text(verbatim: L(entry.title)).font(DS.small).lineLimit(1)
@@ -506,12 +508,18 @@ struct GuardDesktopCard: View {
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
     }
 
+    private var visibleBlocks: [GuardStatus.Block] {
+        (state.status?.guards ?? []).flatMap(\.recent)
+            .filter { !core.networkHealth.needsAttention || !$0.heldForConnectivity }
+            .sorted { $0.timeMs > $1.timeMs }
+    }
+
     private var refusals: some View {
-        let blocks = Array((state.status?.guards ?? []).flatMap(\.recent).sorted { $0.timeMs > $1.timeMs }.prefix(3))
+        let blocks = Array(visibleBlocks.prefix(3))
         return VStack(alignment: .leading, spacing: 6) {
             Text("最近拦截").font(DS.smallStrong).foregroundStyle(DS.ink3)
             if blocks.isEmpty {
-                Text("最近没有拦截").font(DS.caption).foregroundStyle(DS.ink3)
+                Text(core.networkHealth.needsAttention ? "等待联网，未验证的连接继续暂停" : "最近没有拦截").font(DS.caption).foregroundStyle(DS.ink3)
             }
             ForEach(blocks) { block in
                 OpensRow(help: "在面板中显示", action: { open(block) }) {

@@ -470,7 +470,7 @@ struct LocalRulesSheet: View {
             StructuredConfigEditors(text: $text, section: "Rule").frame(minHeight: 420)
             SheetFooter(error: error, primary: saving ? "保存中…" : "保存", enabled: !saving && text != original, cancel: { dismiss() }, action: save)
         }
-        .padding(28).fittedSheet(width: 900).interactiveDismissDisabled(saving)
+        .padding(DS.sheetInset).fittedSheet(width: 900).interactiveDismissDisabled(saving)
         .onAppear { original = core.readConfig(); text = original }
     }
 

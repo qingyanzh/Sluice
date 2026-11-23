@@ -112,6 +112,6 @@ private struct RewriteMitmSheet: View {
                     if error == nil { dismiss() }
                 }
             }
-        }.padding(28).fittedSheet(width: 600).interactiveDismissDisabled(busy)
+        }.padding(DS.sheetInset).fittedSheet(width: 600).interactiveDismissDisabled(busy)
     }
 }

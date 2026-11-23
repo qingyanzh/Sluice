@@ -23,80 +23,193 @@ enum SmartTemplate: String, CaseIterable, Hashable {
 /// or a smart profile for beginners. Nodes are never part of a profile: they come from
 /// the node library, which every profile shares.
 struct NewProfileSheet: View {
-    @EnvironmentObject var core: Core
+    @EnvironmentObject private var core: Core
     @Environment(\.dismiss) private var dismiss
+    var draft: ConfigDraft? = nil
     @State private var mode = NewProfileMode.custom
     @State private var name = ""
-    @State private var subscriptions = ""
     @State private var template = SmartTemplate.suggested
-    /// For a custom profile: nil is blank, otherwise the template whose rules it copies.
-    @State private var startFrom: SmartTemplate?
+    @State private var startFromRules = true
+    @State private var selection = ProfileNodeSelection()
+    @State private var step = 0
     @State private var busy = false
     @State private var error: String?
-    @State private var libraryNodes = 0
+    @State private var addingSubscription = false
+    @State private var libraryRevision = 0
+    @State private var useAfterCreating = true
+    @State private var confirmDiscard = false
+    @State private var createdName: String?
 
-    private var addresses: [String] {
-        subscriptions.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    init(draft: ConfigDraft? = nil, mode: NewProfileMode = .custom) {
+        self.draft = draft
+        _mode = State(initialValue: mode)
+    }
+
+    private var hasSources: Bool {
+        let library = NodeLibrary.contents(of: core.nodeLibrary.read())
+        return !library.subscriptions.isEmpty || !library.nodes.isEmpty || !library.chains.isEmpty || !core.catalogNodes.isEmpty
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            SheetHeader(icon: "doc.badge.plus", title: "新建配置",
-                        detail: mode == .custom ? L("策略组、规则、DNS 等自己编写；节点来自节点库，所有配置共用") : L("给新手：分流规则由 Sluice 托管并随模板更新，可以随时取消托管自行修改"))
-            GlassSegmented(options: [(NewProfileMode.custom, "自定义配置", "square.and.pencil"), (.smart, "智能配置（新手）", "sparkles")], selection: $mode)
-            SheetField(label: "配置名称", prompt: "例如 工作、旅行", text: $name)
-            if mode == .custom {
-                VStack(alignment: .leading, spacing: 8) {
-                    SheetLabel("起点")
-                    GlassSegmented(options: [(SmartTemplate?.none, "空白", nil), (.some(.cn), "Sluice 规则 · 中国大陆", nil), (.some(.global), "Sluice 规则 · 其他地区", nil)], selection: $startFrom)
-                    Text(startFrom == nil
-                         ? L("只有一个使用全部节点的“默认出口”组和 FINAL 规则，其余自己编写")
-                         : L("复制一份 Sluice 的策略组和规则作为这份配置自己的内容，不随模板更新，之后可以自由修改"))
-                        .font(DS.small).foregroundStyle(DS.ink2)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 18) {
+                SheetHeader(icon: "doc.badge.plus", title: "新建配置", detail: "选择分流方式与使用的节点")
+                HStack(spacing: 12) {
+                    stepLabel(0, title: "配置方式")
+                    Rectangle().fill(DS.hairline).frame(height: 1)
+                    stepLabel(1, title: "使用节点")
                 }
-            } else {
-                SheetField(label: libraryNodes > 0 ? "再添加订阅（可选）" : "订阅地址",
-                           prompt: libraryNodes > 0 ? String(format: L("节点库已有 %lld 个订阅或节点，可以留空"), libraryNodes) : L("https://…，可填写多个，每行一个"),
-                           text: $subscriptions, multiline: true)
-                VStack(alignment: .leading, spacing: 8) {
-                    SheetLabel("分流方式")
-                    GlassSegmented(options: SmartTemplate.allCases.map { ($0, $0.title, nil) }, selection: $template)
-                    Text(L(template.detail)).font(DS.small).foregroundStyle(DS.ink2)
+            }.padding(DS.sheetInset)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    if step == 0 { setup } else { nodes }
+                }.padding(DS.sheetInset).frame(maxWidth: .infinity, alignment: .leading)
+            }.sharpScrollEdges()
+            Divider()
+            VStack(alignment: .leading, spacing: 12) {
+                if let error { ErrorText(raw: error) }
+                HStack(spacing: 8) {
+                    if step > 0 {
+                        Button("上一步") { step = 0; error = nil }.glassButton().disabled(busy || createdName != nil)
+                    }
+                    Spacer()
+                    Button("取消") { dismiss() }.glassButton().keyboardShortcut(.cancelAction).disabled(busy)
+                    Button(primaryTitle, action: advance).glassButton(prominent: true).keyboardShortcut(.defaultAction)
+                        .disabled(busy || !core.canChangeProfile || (step == 0 ? name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : !selection.isValid || (mode == .smart && !hasSources)))
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    point("square.stack.3d.up", "按地区生成策略组，只显示有节点的地区；高倍率节点不参与自动选择")
-                    point("sparkles", "AI、Telegram、流媒体、Google 等服务各有一组，AI 默认不经香港")
-                    point("arrow.triangle.2.circlepath", "规则随模板更新；可以在策略页调整使用哪些节点，或取消托管自行修改")
+            }.padding(DS.sheetInset)
+        }
+        .resizableSheet(width: 660, minWidth: 560, minHeight: 520, idealHeight: 660)
+        .interactiveDismissDisabled(busy)
+        .sheet(isPresented: $addingSubscription, onDismiss: {
+            libraryRevision += 1
+            Task { await core.loadNodeCatalog() }
+        }) { AddSubscriptionSheet() }
+        .confirmationDialog("当前配置有未保存的修改", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("仅创建，保留当前修改") { useAfterCreating = false; submit() }
+            Button("放弃修改并创建使用", role: .destructive) { submit() }
+            Button("取消", role: .cancel) {}
+        } message: { Text("创建后切换配置会放弃当前编辑器中的草稿") }
+        .task { if core.catalogNodes.isEmpty { await core.loadNodeCatalog() } }
+    }
+
+    private var primaryTitle: String {
+        if busy { return L(createdName == nil ? "创建中…" : "切换中…") }
+        if step == 0 { return L("下一步：选择节点") }
+        if createdName != nil { return L("使用此配置") }
+        return L(useAfterCreating ? "创建并使用" : "创建配置")
+    }
+
+    private func stepLabel(_ number: Int, title: String) -> some View {
+        HStack(spacing: 7) {
+            Text("\(number + 1)").font(DS.captionStrong).frame(width: 22, height: 22)
+                .foregroundStyle(step >= number ? DS.accent : DS.ink3)
+                .background(step >= number ? DS.accentWash : DS.well, in: Circle())
+            Text(L(title)).font(DS.smallStrong).foregroundStyle(step == number ? DS.ink : DS.ink3)
+        }.fixedSize()
+    }
+
+    private var setup: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            SheetField(label: "配置名称", prompt: "例如 日常、工作、旅行", text: $name)
+            VStack(alignment: .leading, spacing: 8) {
+                SheetLabel("配置方式")
+                HStack(alignment: .top, spacing: 10) {
+                    modeChoice(.custom, title: "自定义配置", detail: "自己管理策略、规则与 DNS", icon: "slider.horizontal.3")
+                    modeChoice(.smart, title: "智能配置", detail: "Sluice 自动维护分流规则", icon: "sparkles")
                 }
             }
-            SheetFooter(error: error, primary: busy ? "创建中…" : "创建配置",
-                        enabled: !busy && !name.trimmingCharacters(in: .whitespaces).isEmpty && (mode == .custom || libraryNodes > 0 || !addresses.isEmpty),
-                        cancel: { dismiss() }, action: submit)
-        }
-        .padding(28).fittedSheet(width: 640).disabled(busy).interactiveDismissDisabled(busy)
-        .onChange(of: mode) { error = nil }
-        .onAppear {
-            let library = NodeLibrary.contents(of: core.nodeLibrary.read())
-            libraryNodes = library.subscriptions.count + library.nodes.count
+            if mode == .custom {
+                VStack(alignment: .leading, spacing: 10) {
+                    SheetLabel("初始规则")
+                    GlassSegmented(options: [(true, "从推荐规则开始", nil), (false, "空白配置", nil)], selection: $startFromRules)
+                    Text(startFromRules ? L("复制推荐的策略组和规则，创建后可自由编辑") : L("从一个默认出口开始，之后自行添加策略组和规则"))
+                        .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if mode == .smart || startFromRules {
+                VStack(alignment: .leading, spacing: 10) {
+                    SheetLabel("使用地区")
+                    GlassSegmented(options: SmartTemplate.allCases.map { ($0, $0.title, nil) }, selection: $template)
+                    Text(L(template.detail)).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if mode == .smart {
+                Label("规则自动更新，节点由你选择；随时可转为自定义配置", systemImage: "arrow.triangle.2.circlepath")
+                    .font(DS.caption).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
-    private func point(_ icon: String, _ text: String) -> some View {
-        Label { Text(L(text)).font(DS.small).foregroundStyle(DS.ink2) } icon: {
-            Image(systemName: icon).foregroundStyle(DS.accent).frame(width: 16)
+    private func modeChoice(_ value: NewProfileMode, title: String, detail: String, icon: String) -> some View {
+        Button { withAnimation(DS.spring) { mode = value; error = nil } } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Image(systemName: icon).foregroundStyle(mode == value ? DS.accent : DS.ink2)
+                    Spacer()
+                    Image(systemName: mode == value ? "checkmark.circle.fill" : "circle").foregroundStyle(mode == value ? DS.accent : DS.ink3)
+                }
+                Text(L(title)).font(DS.labelStrong).foregroundStyle(DS.ink)
+                Text(L(detail)).font(DS.caption).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+            }.padding(16).frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+                .rowHighlight(selected: mode == value, in: RoundedRectangle(cornerRadius: DS.smallRadius))
+                .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.smallRadius))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(mode == value ? .isSelected : [])
+    }
+
+    private var nodes: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 8) {
+                Text(name).font(DS.heading).lineLimit(1).truncationMode(.middle)
+                StatusBadge(text: L(mode == .smart ? "智能配置" : "自定义配置"), tone: DS.accent)
+                Spacer(minLength: 0)
+            }
+            ProfileNodePicker(selection: $selection, revision: libraryRevision, addSubscription: { addingSubscription = true })
+                .disabled(createdName != nil || busy)
+            if createdName != nil {
+                Text("配置已创建，可重试切换或关闭此窗口").font(DS.small).foregroundStyle(DS.ink2)
+            }
+            if mode == .custom && !hasSources {
+                Text("也可以先创建配置，稍后在“节点”页添加订阅或节点").font(DS.caption).foregroundStyle(DS.ink3)
+            }
+            Toggle("创建后立即使用", isOn: $useAfterCreating).toggleStyle(.switch).controlSize(.small)
+                .disabled(busy || createdName != nil)
+            Text(mode == .smart ? L("之后可在配置菜单的“使用节点”中调整") : L("所选节点供此配置的策略组使用，可在“策略”页继续调整"))
+                .font(DS.caption).foregroundStyle(DS.ink3)
         }
+    }
+
+    private func advance() {
+        error = nil
+        if step == 0 {
+            do {
+                try ProfileStore.validateName(name.trimmingCharacters(in: .whitespacesAndNewlines))
+                try core.profiles().validateAvailableName(name.trimmingCharacters(in: .whitespacesAndNewlines))
+                step = 1
+            } catch { self.error = error.localizedDescription }
+        } else if useAfterCreating && draft?.hasChanges == true { confirmDiscard = true }
+        else { submit() }
     }
 
     private func submit() {
+        guard !busy else { return }
         busy = true; error = nil
-        let name = name.trimmingCharacters(in: .whitespaces)
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scope = selection.scope(catalog: core.catalogNodes)
         Task {
             defer { busy = false }
             do {
-                try ProfileStore.validateName(name)
-                switch mode {
-                case .smart: try await core.createSmartProfile(name: name, template: template, addresses: addresses)
-                case .custom: try await core.createCustomProfile(name: name, start: startFrom.map(Core.CustomStart.sluiceRules) ?? .blank)
+                if createdName == nil {
+                    if mode == .smart { try await core.createSmartProfile(name: name, template: template, addresses: [], scope: scope) }
+                    else { try await core.createCustomProfile(name: name, start: startFromRules ? .sluiceRules(template) : .blank, scope: scope) }
+                    createdName = name
+                }
+                if useAfterCreating {
+                    try await core.switchProfile(to: name)
+                    draft?.restore(core.readConfig())
+                    draft?.path = core.configPath
                 }
                 dismiss()
             } catch { self.error = error.localizedDescription }

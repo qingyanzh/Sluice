@@ -485,7 +485,7 @@ struct EgressGuardView: View {
                 }
             }
             section("最近拦截", trailing: status.map { L("共 \($0.blocked) 次") }) {
-                BlockFeed(blocks: status?.recent ?? [], running: core.state == .running)
+                BlockFeed(blocks: status?.recent ?? [], running: core.state == .running, networkUnavailable: core.networkHealth.needsAttention)
             }
             HStack(spacing: 8) {
                 let apps = GuardApps(entry.apps)
@@ -546,7 +546,7 @@ struct EgressGuardView: View {
     }
 
     private func summaryBadge(_ status: GuardStatus.Guard?) -> some View {
-        let (text, tone) = EgressGuardPresentation.badge(status, running: core.state == .running, checking: state.checking, error: state.statusError)
+        let (text, tone) = EgressGuardPresentation.badge(status, running: core.state == .running, checking: state.checking, error: state.statusError, networkUnavailable: core.networkHealth.needsAttention)
         return StatusBadge(text: L(text), tone: tone)
             .appHelp(status?.nodes.compactMap { node in node.error.map { "\(subscriptionShortLabel(node.node)) · \($0)" } }.joined(separator: "\n") ?? "")
     }
@@ -657,12 +657,17 @@ struct GuardIcon: View {
 struct BlockFeed: View {
     let blocks: [GuardStatus.Block]
     let running: Bool
+    var networkUnavailable = false
+    @State private var showConnectivityHistory = false
     @State private var open: String?
+    private var shownBlocks: [GuardStatus.Block] {
+        blocks.filter { !networkUnavailable || showConnectivityHistory || !$0.heldForConnectivity }
+    }
 
     /// Repeats folded into one row with a count; newest first.
     private var rows: [(block: GuardStatus.Block, count: Int)] {
         var order: [String] = [], groups: [String: (GuardStatus.Block, Int)] = [:]
-        for block in blocks {
+        for block in shownBlocks {
             if let g = groups[block.groupKey] { groups[block.groupKey] = (g.0, g.1 + 1) }
             else { groups[block.groupKey] = (block, 1); order.append(block.groupKey) }
         }
@@ -670,13 +675,23 @@ struct BlockFeed: View {
     }
 
     var body: some View {
-        if blocks.isEmpty {
+        if networkUnavailable {
+            HStack(spacing: 8) {
+                Text("等待联网，未验证的连接继续暂停").font(DS.caption).foregroundStyle(DS.ink3)
+                Spacer(minLength: 4)
+                if blocks.contains(where: \.heldForConnectivity) {
+                    Button(showConnectivityHistory ? "收起记录" : "查看记录") { showConnectivityHistory.toggle() }
+                        .buttonStyle(.plain).font(DS.caption).foregroundStyle(DS.accent)
+                }
+            }.padding(.vertical, 6)
+        }
+        if shownBlocks.isEmpty && !networkUnavailable {
             HStack(spacing: 8) {
                 Image(systemName: running ? "checkmark.shield" : "pause.circle").foregroundStyle(DS.ink3)
                 Text(L(running ? "没有被拦截的请求" : "Sluice 运行时显示")).font(DS.small).foregroundStyle(DS.ink3)
             }
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .center)
-        } else {
+        } else if !shownBlocks.isEmpty {
             let rows = rows
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -853,7 +868,7 @@ struct EgressGuardEditor: View {
         VStack(spacing: 0) {
             header
             ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: DS.sectionGap) {
                     exitsSection
                     if !entry.expect.isEmpty { familySection.transition(.opacity) }
                     routingSection
@@ -864,8 +879,7 @@ struct EgressGuardEditor: View {
             }
             footer
         }
-        .frame(width: 620, height: 740).sharpScrollEdges()
-        .background(DS.sheet)
+        .resizableSheet(width: 680, minWidth: 600, minHeight: 500, idealHeight: 700).sharpScrollEdges()
         .animation(DS.spring, value: entry.expect.isEmpty)
         // A new guard whose allowed exits are all of one family leaves over that family, until
         // the choice is made by hand.

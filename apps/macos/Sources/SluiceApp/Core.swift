@@ -433,6 +433,13 @@ final class Core: ObservableObject {
         }
     }
     @Published private(set) var groups: [PolicyGroup] = []
+    @Published var networkHealth = NetworkHealth()
+    @Published var networkHealthChecking = false
+    var networkHealthTask: Task<Void, Never>?
+    var networkHealthRevision = UUID()
+    var networkHealthSleeping = false
+    var networkHealthEligible: Bool { attachment == nil }
+    var networkHealthProxy: String? { state == .running ? (runningSummary ?? summary).httpListen : nil }
     /// Logs, connections and traffic samples. Kept apart from `Core`'s own
     /// publisher so pages that do not show them are not redrawn on every sample.
     let live = LiveFeed()
@@ -1276,6 +1283,7 @@ final class Core: ObservableObject {
 
     /// Synchronous stop used when the app quits, so the child never outlives it.
     func stopForQuit() {
+        stopNetworkHealthMonitoring()
         if let attachment {
             defaults.removePersistentDomain(forName: attachment.preferenceDomain)
             pollTask?.cancel()
@@ -2560,9 +2568,9 @@ final class Core: ObservableObject {
     }
 
     /// A smart profile (for beginners): rules managed by the Sluice template, nodes from
-    /// the node library. Addresses typed into the new-profile window are added to the
-    /// library first; with none, the library must already have nodes.
-    func createSmartProfile(name: String, template: SmartTemplate, addresses: [String]) async throws {
+    /// the node library. Callers can supply addresses to add first; the UI uses the
+    /// subscription preview form instead. Apply the chosen scope before validation.
+    func createSmartProfile(name: String, template: SmartTemplate, addresses: [String], scope: NodeScope? = nil) async throws {
         guard let binary = coreBinary else { throw APIError(message: L("找不到 Sluice 内核")) }
         let store = try profiles()
         try store.validateAvailableName(name)
@@ -2572,11 +2580,12 @@ final class Core: ObservableObject {
             if let error = added.error { throw APIError(message: error) }
         }
         let library = NodeLibrary.contents(of: nodeLibrary.read())
-        guard !library.subscriptions.isEmpty || !library.nodes.isEmpty else { throw APIError(message: L("节点库里还没有节点，请填写一个订阅地址")) }
+        guard !library.subscriptions.isEmpty || !library.nodes.isEmpty || !library.chains.isEmpty else { throw APIError(message: L("节点库里还没有节点，请先添加订阅或节点")) }
         let (status, output) = await runDownloadTool(binary.path, ["smart-profile", configPath, template.rawValue])
         guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        if let error = await validate(output) { throw APIError(message: error) }
-        try store.create(name: name, contents: output)
+        let text = NodeScope.write(scope, in: output)
+        if let error = await validate(text) { throw APIError(message: error) }
+        try store.create(name: name, contents: text)
         refreshProfiles()
     }
 
@@ -2590,7 +2599,7 @@ final class Core: ObservableObject {
 
     /// A custom profile with this device's settings, from a blank start or from a copy of
     /// Sluice's rules (a smart profile detached at once: its groups and rules become local).
-    func createCustomProfile(name: String, start: CustomStart) async throws {
+    func createCustomProfile(name: String, start: CustomStart, scope: NodeScope? = nil) async throws {
         let store = try profiles()
         try store.validateAvailableName(name)
         let general = ConfigText.lines(of: "General", in: readConfig())
@@ -2601,7 +2610,7 @@ final class Core: ObservableObject {
             guard status == 0 else { throw APIError(message: smart.trimmingCharacters(in: .whitespacesAndNewlines)) }
             let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent()
             let draft = dir.appendingPathComponent(".sluice-start-\(UUID().uuidString).conf")
-            try smart.write(to: draft, atomically: true, encoding: .utf8)
+            try NodeScope.write(scope, in: smart).write(to: draft, atomically: true, encoding: .utf8)
             defer { try? FileManager.default.removeItem(at: draft) }
             let (detached, json) = await runDownloadTool(binary.path, ["detach-profile", draft.path])
             struct Detached: Decodable { let text: String }
@@ -2610,6 +2619,7 @@ final class Core: ObservableObject {
             }
             text = local.text.replacingOccurrences(of: "# Smart profile: groups and rules follow the Sluice template; nodes come from the node library.", with: "# Custom profile, started from Sluice's rules")
         }
+        text = NodeScope.write(scope, in: text)
         if let error = await validate(text) { throw APIError(message: error) }
         try store.create(name: name, contents: text)
         refreshProfiles()
@@ -3398,6 +3408,7 @@ final class Core: ObservableObject {
     /// flapping path neither restarts the core nor reopens the error popup in a loop.
     /// A network loss caused by system sleep is not an error: wake resumes silently.
     func networkEnvironmentChanged() {
+        invalidateNetworkHealth()
         guard attachment == nil, !networkExtensionActive else { return }
         guard !systemSleeping else { return }   // wake drives the resume instead
         lastNetworkChangeAt = Date()
@@ -3470,6 +3481,8 @@ final class Core: ObservableObject {
     /// it nor pop up an error. `systemDidWake` checks it is still in charge.
     func systemWillSleep() {
         guard !systemSleeping else { return }
+        networkHealthSleeping = true
+        invalidateNetworkHealth()
         systemSleeping = true
         proxyBeforeSleep = systemProxyOn
         wakeRecoveryPending = true
@@ -3491,6 +3504,8 @@ final class Core: ObservableObject {
     /// silently, retrying with backoff until the physical path is usable again. A changed
     /// network restarts enhanced mode through the path monitors, as at any other time.
     func systemDidWake() {
+        networkHealthSleeping = false
+        invalidateNetworkHealth()
         systemSleeping = false
         wakeRecoveryPending = true
         lastNetworkChangeAt = Date()
