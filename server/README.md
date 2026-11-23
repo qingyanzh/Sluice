@@ -63,6 +63,14 @@ Key hashing and verification run in a shared pool of two blocking workers with a
 
 Verified sign-ins commit the current key check, device seat, trial-use marker and session together. A concurrent key rotation or disable prevents the old verification from creating a session, and parallel device logins cannot overbook seats. Trial creation never overwrites an existing license.
 
+Upgrade orders retain the entitlement ledger revision used to quote their price. If that revision changes before payment, settlement returns 409 and leaves the order unpaid; create a new order. Pending upgrades from older schemas also need a new quote. Additive orders continue to stack.
+
+Key replacement rechecks the authenticated key snapshot, enabled account and (for rotation) live caller in its transaction. Recovery or revocation during hashing prevents the old session from replacing the key. A device rotating its key keeps its registered seat; other sessions and devices are removed.
+
+Account IDs come from a transactional, persistent high-water mark. Migration seeds it from accounts and historical trial-device markers, so deleting and recreating even the last account cannot restart a Mac’s trial.
+
+Reported guard hosts remain pending for admin approval regardless of device count. The console’s “守护主机审核” page approves or rejects them through the existing guard admin API; three installation IDs are only a review signal. Previously published hosts are preserved.
+
 ## Production checklist
 
 - Set `SERVER_SECRET` from a secret store, and `SMTP_URL` / `MAIL_FROM` for a domain with

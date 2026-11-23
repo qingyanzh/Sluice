@@ -1,6 +1,16 @@
 /* Website strings. Chinese page text lives in the HTML; SLUICE_ZH holds only the strings
    the script builds at runtime. SLUICE_EN translates both. Keys match data-i18n attributes. */
 window.SLUICE_ZH = {
+  "admin.guard": "守护主机审核",
+  "admin.sub.guard": "审核尚未发布的主机上报",
+  "admin.guardHint": "主机上报须经管理员批准才会发布。设备数只供审核参考，不能证明来源可信；已发布的主机继续保留。",
+  "admin.guardPreset": "服务",
+  "admin.guardHost": "主机",
+  "admin.guardDevices": "上报设备数",
+  "admin.guardSignal": "建议复核",
+  "admin.guardApprove": "批准发布",
+  "admin.guardReject": "拒绝",
+
   "nav.account": "我的账户", "account.signout": "退出登录",
   "admin.sideLoading": "正在读取服务状态…", "admin.sideStatus": "服务 {v}", "admin.keys": "键盘快捷键", "admin.role": "管理员",
   "admin.k.search": "全局搜索", "admin.k.refresh": "刷新当前页面", "admin.k.side": "收起或展开侧栏", "admin.k.close": "关闭详情或弹窗",
@@ -114,6 +124,16 @@ window.SLUICE_ZH = {
 };
 
 window.SLUICE_EN = {
+  "admin.guard": "Guard host review",
+  "admin.sub.guard": "Review host reports awaiting publication",
+  "admin.guardHint": "Reported hosts require admin approval before publication. Device counts are review signals, not proof of trust. Previously published hosts remain.",
+  "admin.guardPreset": "Service",
+  "admin.guardHost": "Host",
+  "admin.guardDevices": "Reported devices",
+  "admin.guardSignal": "Review signal",
+  "admin.guardApprove": "Approve",
+  "admin.guardReject": "Reject",
+
   "admin.sideLoading": "Reading service status…", "admin.sideStatus": "Service {v}", "admin.keys": "Keyboard shortcuts", "admin.role": "Administrator",
   "admin.k.search": "Search everything", "admin.k.refresh": "Refresh this page", "admin.k.side": "Fold or unfold the sidebar", "admin.k.close": "Close details or dialogs",
   "admin.done": "Done", "admin.ov.audit": "Recent actions", "admin.ov.sys": "Service status", "admin.ov.noAudit": "No admin actions yet", "admin.ov.sysAll": "System details",

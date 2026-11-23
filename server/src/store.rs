@@ -213,6 +213,20 @@ const MIGRATIONS: &[&str] = &[
     CREATE UNIQUE INDEX entitlements_order ON entitlements(order_id, kind) WHERE order_id IS NOT NULL;
     ALTER TABLE orders ADD COLUMN manual_review INTEGER NOT NULL DEFAULT 0;
     "#,
+    // 12: upgrade quotes belong to one immutable entitlement revision. Existing pending
+    // upgrades have no provable quote revision and must be quoted again.
+    r#"
+    ALTER TABLE orders ADD COLUMN quoted_revision INTEGER;
+    "#,
+    // 13: account identities outlive deleted accounts, including historical trial users.
+    // Keep an allocator rather than rebuilding the parent table and its foreign keys.
+    r#"
+    CREATE TABLE account_identity (id INTEGER PRIMARY KEY CHECK (id = 1), last_id INTEGER NOT NULL);
+    INSERT INTO account_identity SELECT 1, MAX(value) FROM (
+        SELECT COALESCE(MAX(id), 0) AS value FROM accounts
+        UNION ALL SELECT COALESCE(MAX(account_id), 0) FROM trial_devices
+    );
+    "#,
 ];
 
 #[derive(Debug, Clone)]
@@ -417,25 +431,39 @@ impl Store {
     }
 
     pub fn create_account(&self, email: &str, key_hash: &str, key_tail: &str, now: i64) -> Result<Account> {
-        let db = self.db();
-        db.execute(
-            "INSERT INTO accounts (email, created, key_hash, key_tail, key_issued) VALUES (?1, ?2, ?3, ?4, ?2)",
-            params![email, now, key_hash, key_tail],
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let id: i64 = tx.query_row("UPDATE account_identity SET last_id = last_id + 1 WHERE id = 1 AND last_id < 9223372036854775807 RETURNING last_id", [], |r| r.get(0))?;
+        tx.execute(
+            "INSERT INTO accounts (id, email, created, key_hash, key_tail, key_issued) VALUES (?5, ?1, ?2, ?3, ?4, ?2)",
+            params![email, now, key_hash, key_tail, id],
         )?;
-        let id = db.last_insert_rowid();
+        tx.commit()?;
         drop(db);
         Ok(self.account_by_id(id)?.expect("inserted account"))
     }
 
-    /// Replaces the key and ends every session except `keep`.
-    pub fn replace_key(&self, account_id: i64, key_hash: &str, key_tail: &str, now: i64, keep: Option<&str>) -> Result<()> {
+    /// Revalidate the key snapshot and (for rotation) the live caller before replacement.
+    /// The retained device session keeps its registration and occupied seat.
+    pub fn replace_key(&self, account: &Account, key_hash: &str, key_tail: &str, now: i64, keep: Option<&str>) -> Result<bool> {
         let mut db = self.db();
         let tx = db.transaction()?;
+        let account_id = account.id;
+        let current = tx.query_row("SELECT key_hash, disabled FROM accounts WHERE id = ?1", [account_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))).optional()?;
+        if current != Some((account.key_hash.clone(), false)) { return Ok(false); }
+        let device: Option<String> = if let Some(mac) = keep {
+            let session = tx.query_row("SELECT device_id FROM sessions WHERE token_mac = ?1 AND account_id = ?2 AND expires >= ?3", params![mac, account_id, now], |r| r.get::<_, Option<String>>(0)).optional()?;
+            let Some(device) = session else { return Ok(false) };
+            if let Some(id) = &device {
+                if !tx.query_row("SELECT EXISTS(SELECT 1 FROM devices WHERE account_id = ?1 AND id = ?2)", params![account_id, id], |r| r.get::<_, bool>(0))? { return Ok(false); }
+            }
+            device
+        } else { None };
         tx.execute("UPDATE accounts SET key_hash = ?2, key_tail = ?3, key_issued = ?4 WHERE id = ?1", params![account_id, key_hash, key_tail, now])?;
         tx.execute("DELETE FROM sessions WHERE account_id = ?1 AND token_mac IS NOT ?2", params![account_id, keep])?;
-        tx.execute("DELETE FROM devices WHERE account_id = ?1", [account_id])?;
+        tx.execute("DELETE FROM devices WHERE account_id = ?1 AND id IS NOT ?2", params![account_id, device])?;
         tx.commit()?;
-        Ok(())
+        Ok(true)
     }
 
     // ----- codes -----
@@ -604,6 +632,16 @@ impl Store {
         Ok(license)
     }
 
+    /// The license and ledger revision from the same snapshot used to calculate a quote.
+    pub fn license_quote(&self, account_id: i64, now: i64, trial_seconds: i64) -> Result<(License, i64)> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let license = ensure_license(&tx, account_id, now, trial_seconds)?;
+        let revision = entitlement_revision(&tx, account_id)?;
+        tx.commit()?;
+        Ok((license, revision))
+    }
+
     pub fn set_license(&self, account_id: i64, license: &License, now: i64) -> Result<()> {
         self.edit_license(account_id, now, |value| *value = license.clone()).map(|_| ())
     }
@@ -669,10 +707,10 @@ impl Store {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn create_order(&self, id: &str, account_id: i64, plan: &str, mode: &str, seats: i64, amount: i64, currency: &str, now: i64) -> Result<()> {
+    pub fn create_order(&self, id: &str, account_id: i64, plan: &str, mode: &str, seats: i64, amount: i64, currency: &str, now: i64, quoted_revision: Option<i64>) -> Result<()> {
         self.db().execute(
-            "INSERT INTO orders (id, account_id, seats, amount, currency, status, created, plan, mode) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7, ?8)",
-            params![id, account_id, seats, amount, currency, now, plan, mode],
+            "INSERT INTO orders (id, account_id, seats, amount, currency, status, created, plan, mode, quoted_revision) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7, ?8, ?9)",
+            params![id, account_id, seats, amount, currency, now, plan, mode, quoted_revision],
         )?;
         Ok(())
     }
@@ -721,6 +759,10 @@ impl Store {
         if status != if payment.is_some() { "pending" } else { "paid" } { return Ok(None); }
         let current = ensure_license(&tx, account_id, now, trial_seconds)?;
         if let Some(method) = payment {
+            if mode == "upgrade" {
+                let quoted: Option<i64> = tx.query_row("SELECT quoted_revision FROM orders WHERE id = ?1", [id], |r| r.get(0))?;
+                if quoted != Some(entitlement_revision(&tx, account_id)?) { return Ok(None); }
+            }
             crate::entitlement::append(&tx, account_id, now, Some(id), &crate::entitlement::Entry::Purchase { plan, mode, seats })?;
             tx.execute("UPDATE orders SET status = 'paid', paid_at = ?2, method = ?3, note = ?4,
                 prev_kind = ?5, prev_seats = ?6, prev_expires = ?7, prev_lifetime = ?8 WHERE id = ?1",
@@ -867,6 +909,10 @@ impl Store {
 
 
 /// Called while the caller holds the database lock (or a transaction).
+fn entitlement_revision(db: &Connection, account_id: i64) -> Result<i64> {
+    Ok(db.query_row("SELECT COALESCE(MAX(id), 0) FROM entitlements WHERE account_id = ?1", [account_id], |r| r.get(0))?)
+}
+
 fn ensure_license(db: &Connection, account_id: i64, now: i64, trial_seconds: i64) -> Result<License> {
     if let Some(license) = crate::entitlement::current(db, account_id)? { return Ok(license); }
     let trial = License::term("trial", 1, now.saturating_add(trial_seconds));
@@ -905,13 +951,13 @@ mod settlement_tests {
         let store = Store::open(":memory:").unwrap();
         let account = store.create_account("ttl@example.com", "hash", "tail", 100).unwrap();
         store.ensure_license(account.id, 100, 3600).unwrap();
-        store.create_order("old", account.id, "year", "add", 1, 3000, "CNY", 100).unwrap();
+        store.create_order("old", account.id, "year", "add", 1, 3000, "CNY", 100, None).unwrap();
         assert!(store.settle_order("old", Some("bank"), "", 100 + ORDER_TTL + 1, 3600).unwrap().is_none(), "an expired quote is not confirmed");
         assert_eq!(store.order("old").unwrap().unwrap().0.status, "expired");
         let now = 100 + 2 * ORDER_TTL;
         for (i, id) in ["a", "b", "c"].iter().enumerate() {
             store.make_room_for_order(account.id, now + i as i64).unwrap();
-            store.create_order(id, account.id, "year", "add", 1, 3000, "CNY", now + i as i64).unwrap();
+            store.create_order(id, account.id, "year", "add", 1, 3000, "CNY", now + i as i64, None).unwrap();
         }
         store.make_room_for_order(account.id, now + 10).unwrap();
         assert_eq!(store.order("a").unwrap().unwrap().0.status, "canceled", "the oldest gives way");
@@ -924,7 +970,7 @@ mod settlement_tests {
         let store = Store::open(":memory:").unwrap();
         let account = store.create_account("settle@example.com", "hash", "tail", 100).unwrap();
         let trial = store.ensure_license(account.id, 100, 3600).unwrap();
-        store.create_order("order", account.id, "year", "add", 2, 6000, "CNY", 100).unwrap();
+        store.create_order("order", account.id, "year", "add", 2, 6000, "CNY", 100, None).unwrap();
         let fail = || store.db().execute_batch("CREATE TRIGGER reject_license BEFORE UPDATE ON licenses BEGIN SELECT RAISE(ABORT, 'injected failure'); END;").unwrap();
         let allow = || store.db().execute_batch("DROP TRIGGER reject_license;").unwrap();
         fail();
@@ -951,7 +997,7 @@ mod settlement_tests {
         let store = Store::open(":memory:").unwrap();
         let account = store.create_account("refund@example.com", "hash", "tail", 100).unwrap();
         let trial = store.ensure_license(account.id, 100, 3600).unwrap();
-        for id in ["first", "second", "legacy"] { store.create_order(id, account.id, "lifetime", "add", 1, 10800, "CNY", 100).unwrap(); }
+        for id in ["first", "second", "legacy"] { store.create_order(id, account.id, "lifetime", "add", 1, 10800, "CNY", 100, None).unwrap(); }
         store.settle_order("first", Some("bank"), "", 200, 3600).unwrap().unwrap();
         store.settle_order("second", Some("bank"), "", 201, 3600).unwrap().unwrap();
         let remaining = store.settle_order("first", None, "", 300, 3600).unwrap().unwrap();
@@ -961,7 +1007,7 @@ mod settlement_tests {
         assert_eq!(store.settle_order("second", None, "", 302, 3600).unwrap(), Some(edited));
         assert!(store.settle_order("first", None, "", 303, 3600).unwrap().is_none());
         store.set_license(account.id, &trial, 304).unwrap();
-        store.create_order("year", account.id, "year", "add", 1, 3600, "CNY", 305).unwrap();
+        store.create_order("year", account.id, "year", "add", 1, 3600, "CNY", 305, None).unwrap();
         store.settle_order("year", Some("bank"), "", 306, 3600).unwrap();
         assert!(store.extend_license(account.id, 7, 307).unwrap());
         let restored = store.settle_order("year", None, "", 308, 3600).unwrap().unwrap();
@@ -998,7 +1044,7 @@ mod settlement_tests {
     fn concurrent_payments_stack_without_lost_updates() {
         let store = Store::open(":memory:").unwrap();
         let account = store.create_account("parallel@example.com", "hash", "tail", 100).unwrap();
-        for id in ["first", "second"] { store.create_order(id, account.id, "lifetime", "add", 1, 10800, "CNY", 100).unwrap(); }
+        for id in ["first", "second"] { store.create_order(id, account.id, "lifetime", "add", 1, 10800, "CNY", 100, None).unwrap(); }
         std::thread::scope(|scope| {
             for id in ["first", "second"] {
                 let store = &store;
@@ -1024,7 +1070,7 @@ mod login_tests {
     fn key_rotation_disable_and_deletion_win_over_an_inflight_verification() {
         let store = Store::open(":memory:").unwrap();
         let account = store.create_account("key@example.com", "old hash", "tail", 10).unwrap();
-        store.replace_key(account.id, "new hash", "tail", 20, None).unwrap();
+        assert!(store.replace_key(&account, "new hash", "tail", 20, None).unwrap());
         assert_eq!(login(&store, &account, "stale", Some("Mac")).unwrap(), LoginOutcome::InvalidCredentials);
         let account = store.account_by_id(account.id).unwrap().unwrap();
         store.set_disabled(account.id, true).unwrap();
@@ -1077,5 +1123,95 @@ mod login_tests {
         let paid = License { kind: "paid".into(), seats: 2, expires: 1000, lifetime_seats: 3 };
         store.set_license(account.id, &paid, 10).unwrap();
         assert_eq!(store.ensure_license(account.id, 100, 3600).unwrap(), paid);
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    #[test]
+    fn recovery_revocation_expiry_and_disable_win_over_inflight_key_rotation() {
+        for action in ["recovery", "revoke", "expire", "disable", "key-change"] {
+            let store = Store::open(":memory:").unwrap();
+            let account = store.create_account("race@example.com", "old", "tail", 10).unwrap();
+            assert!(matches!(store.login(LoginRequest { account: &account, token_mac: "caller", device: None, now: 10, expires: 30, trial_seconds: 3600 }).unwrap(), LoginOutcome::SignedIn { .. }));
+            // Capture the authenticated account before hashing, then let the owner's action
+            // complete at precisely the boundary before the replacement transaction.
+            match action {
+                "recovery" => { assert!(store.replace_key(&account, "recovered", "tail", 20, None).unwrap()); }
+                "revoke" => { store.delete_session("caller").unwrap(); }
+                "expire" => {}
+                "disable" => { store.set_disabled(account.id, true).unwrap(); }
+                "key-change" => { store.db().execute("UPDATE accounts SET key_hash = 'changed' WHERE id = ?1", [account.id]).unwrap(); }
+                _ => unreachable!(),
+            }
+            assert!(!store.replace_key(&account, "attacker", "tail", if action == "expire" { 31 } else { 20 }, Some("caller")).unwrap(), "{action}");
+            assert_ne!(store.account_by_id(account.id).unwrap().unwrap().key_hash, "attacker");
+        }
+    }
+
+    #[test]
+    fn trial_identity_survives_deletion_even_when_all_accounts_are_gone() {
+        let store = Store::open(":memory:").unwrap();
+        for i in 0..3 {
+            let account = store.create_account("again@example.com", "hash", "tail", 10).unwrap();
+            assert_eq!(account.id, i + 1);
+            let outcome = store.login(LoginRequest { account: &account, token_mac: "token", device: Some(LoginDevice { id: "same-Mac", name: "Mac", model: "", os: "" }), now: 10, expires: 100, trial_seconds: 3600 }).unwrap();
+            assert_eq!(outcome, if i == 0 { LoginOutcome::SignedIn { new_device: true } } else { LoginOutcome::TrialUsed });
+            store.delete_account(account.id, &account.email).unwrap();
+        }
+    }
+
+    #[test]
+    fn old_database_copy_migrates_identity_past_deleted_trial_accounts() {
+        let path = std::env::temp_dir().join(format!("sluice-identity-{}.db", rand::random::<u64>()));
+        let copy = path.with_extension("copy.db");
+        {
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(SCHEMA).unwrap();
+            for migration in &MIGRATIONS[..11] { db.execute_batch(migration).unwrap(); }
+            db.pragma_update(None, "user_version", 11).unwrap();
+            db.execute_batch("INSERT INTO accounts (id, email, created, key_hash, key_tail, key_issued) VALUES (1, 'surviving@example.com', 10, 'hash', 'tail', 10);
+                INSERT INTO trial_devices VALUES ('historic-Mac', 50, 10);").unwrap();
+            db.execute("VACUUM INTO ?1", [copy.to_str().unwrap()]).unwrap();
+        }
+        let store = Store::open(copy.to_str().unwrap()).unwrap();
+        assert_eq!(store.account("surviving@example.com").unwrap().unwrap().id, 1);
+        let account = store.create_account("new@example.com", "hash", "tail", 10).unwrap();
+        assert_eq!(account.id, 51);
+        assert_eq!(store.login(LoginRequest { account: &account, token_mac: "token", device: Some(LoginDevice { id: "historic-Mac", name: "Mac", model: "", os: "" }), now: 10, expires: 100, trial_seconds: 3600 }).unwrap(), LoginOutcome::TrialUsed);
+        store.delete_account(account.id, &account.email).unwrap();
+        drop(store);
+        let store = Store::open(copy.to_str().unwrap()).unwrap();
+        assert_eq!(store.create_account("later@example.com", "hash", "tail", 10).unwrap().id, 52);
+        drop(store);
+        for file in [path, copy] { std::fs::remove_file(file).unwrap(); }
+    }
+
+    #[test]
+    fn upgrade_quotes_reject_every_ledger_change_and_unbound_legacy_orders() {
+        for change in ["admin", "refund", "extension", "legacy", "none"] {
+            let store = Store::open(":memory:").unwrap();
+            let account = store.create_account("quote@example.com", "hash", "tail", 100).unwrap();
+            store.create_order("purchase", account.id, "year", "add", 1, 3600, "CNY", 100, None).unwrap();
+            store.settle_order("purchase", Some("bank"), "", 100, 3600).unwrap().unwrap();
+            let (_, revision) = store.license_quote(account.id, 100, 3600).unwrap();
+            store.create_order("upgrade", account.id, "lifetime", "upgrade", 2, 18000, "CNY", 100, if change == "legacy" { None } else { Some(revision) }).unwrap();
+            match change {
+                "admin" => { let license = store.license(account.id).unwrap().unwrap(); store.set_license(account.id, &license, 100).unwrap(); }
+                "refund" => { store.settle_order("purchase", None, "", 100, 3600).unwrap().unwrap(); }
+                "extension" => { assert!(store.extend_license(account.id, 1, 100).unwrap()); }
+                _ => {}
+            }
+            let before = store.license(account.id).unwrap().unwrap();
+            let settled = store.settle_order("upgrade", Some("bank"), "", 101, 3600).unwrap();
+            if change == "none" { assert_eq!(settled.unwrap().lifetime_seats, 2); }
+            else {
+                assert!(settled.is_none(), "{change}");
+                assert_eq!(store.order("upgrade").unwrap().unwrap().0.status, "pending");
+                assert_eq!(store.license(account.id).unwrap().unwrap(), before);
+            }
+        }
     }
 }

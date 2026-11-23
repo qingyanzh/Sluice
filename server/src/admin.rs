@@ -204,12 +204,12 @@ async fn record_payment(State(s): State<AppState>, headers: HeaderMap, Path(emai
     let req: RecordBody = parse(&body, lang)?;
     let a = target(&s, &email, lang)?;
     let now = crate::now();
-    let current = s.store.ensure_license(a.id, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
+    let (current, revision) = s.store.license_quote(a.id, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
     let amount = billing::quote(&current, &req.plan, req.seats, &req.mode, now).map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code, lang))?;
     let id = billing::new_order_id(now);
     let method: String = req.method.chars().take(40).collect();
     let note: String = req.note.chars().take(200).collect();
-    s.store.create_order(&id, a.id, &req.plan, &req.mode, req.seats, amount, billing::CURRENCY, now).map_err(|e| ApiError::internal(lang, e))?;
+    s.store.create_order(&id, a.id, &req.plan, &req.mode, req.seats, amount, billing::CURRENCY, now, Some(revision)).map_err(|e| ApiError::internal(lang, e))?;
     let license = s.store.settle_order(&id, Some(&method), &note, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?
         .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "order_state", lang))?;
     log(&s, &me, "order.record", &a.email, &format!("{id} {amount} {method}"), lang)?;

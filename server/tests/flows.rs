@@ -1163,3 +1163,71 @@ async fn report_download_encodes_untrusted_filenames_instead_of_panicking() {
     assert_eq!(bytes, b"log");
     assert!(disposition.unwrap().contains("%E8%AF%8A%E6%96%AD%0A%22%2F.zip"));
 }
+
+#[tokio::test]
+async fn forged_installations_cannot_publish_hosts_without_admin_review() {
+    let s = service();
+    sluice_server::guard::import(&s.store, &json!({"presets": {"chatgpt": {"domains": ["chatgpt.com"], "companions": ["already.example"]}}}), "auto", 1).unwrap();
+    let revision = sluice_server::guard::revision(&s.store).unwrap();
+    for device in ["forged-0001", "forged-0002", "forged-0003"] {
+        let r = post(&s, "/v1/guard/reports", json!({"device": device, "items": [
+            {"preset": "chatgpt", "kind": "host", "value": "new.example"},
+            {"preset": "chatgpt", "kind": "host", "value": "reject.example"}
+        ]})).await;
+        assert_eq!(r.status, StatusCode::OK);
+        assert_eq!(r.json["published"], json!([]));
+    }
+    assert_eq!(sluice_server::guard::revision(&s.store).unwrap(), revision);
+    assert_eq!(sluice_server::guard::feed(&s.store).unwrap()["presets"]["chatgpt"]["companions"], json!(["already.example"]));
+    assert_eq!(post(&s, "/v1/admin/guard", json!({"preset":"chatgpt", "kind":"companion", "value":"new.example", "status":"active"})).await.status, StatusCode::UNAUTHORIZED);
+    let key = sign_up(&s, "admin@example.com").await;
+    let token = sign_in(&s, "admin@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    let pending = get(&s, "/v1/admin/guard", &token).await.json;
+    assert_eq!(pending["reported_hosts"].as_array().unwrap().len(), 2);
+    assert_eq!(pending["reported_hosts"][0]["devices"], 3);
+    assert_eq!(pending["quorum"], 3);
+    for (host, status) in [("new.example", "active"), ("reject.example", "retired")] {
+        let r = call(&s, "POST", "/v1/admin/guard", Some(json!({"preset":"chatgpt", "kind":"companion", "value":host, "status":status})), Some(&token), "en").await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    }
+    assert_eq!(get(&s, "/v1/admin/guard", &token).await.json["reported_hosts"], json!([]));
+    post(&s, "/v1/guard/reports", json!({"device":"forged-0004", "items":[{"preset":"chatgpt", "kind":"host", "value":"reject.example"}]})).await;
+    let feed = sluice_server::guard::feed(&s.store).unwrap();
+    assert_eq!(feed["presets"]["chatgpt"]["companions"], json!(["already.example", "new.example"]));
+    assert_eq!(feed["presets"]["chatgpt"]["retired"], json!(["reject.example"]));
+    assert_eq!(get(&s, "/v1/admin/audit", &token).await.json["entries"][0]["action"], "guard");
+}
+
+#[tokio::test]
+async fn device_key_rotation_keeps_its_registered_seat() {
+    let s = service();
+    let key = sign_up(&s, "rotate-device@example.com").await;
+    let token = device_sign_in(&s, "rotate-device@example.com", &key, "Mac-A").await.json["token"].as_str().unwrap().to_string();
+    let rotation = call(&s, "POST", "/v1/account/key/rotate", None, Some(&token), "en").await;
+    assert_eq!(rotation.status, StatusCode::OK, "{}", rotation.json);
+    assert_eq!(get(&s, "/v1/license", &token).await.status, StatusCode::OK);
+    let id = s.store.account("rotate-device@example.com").unwrap().unwrap().id;
+    assert_eq!(s.store.device_count(id).unwrap(), 1);
+    let other = device_sign_in(&s, "rotate-device@example.com", rotation.json["key"].as_str().unwrap(), "Mac-B").await;
+    assert_eq!(other.status, StatusCode::FORBIDDEN);
+    assert_eq!(other.json["error"], "seats_full");
+}
+
+#[tokio::test]
+async fn stale_upgrade_settlement_is_a_conflict_and_preserves_purchased_seats() {
+    let s = service();
+    let key = sign_up(&s, "admin@example.com").await;
+    let token = sign_in(&s, "admin@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    let account = s.store.account("admin@example.com").unwrap().unwrap();
+    s.store.set_license(account.id, &sluice_server::store::License { kind: "paid".into(), seats: 0, expires: 0, lifetime_seats: 1 }, sluice_server::now()).unwrap();
+    let upgrade = call(&s, "POST", "/v1/orders", Some(json!({"plan":"lifetime", "mode":"upgrade", "seats":2})), Some(&token), "en").await;
+    assert_eq!(upgrade.status, StatusCode::CREATED);
+    let id = upgrade.json["order"]["id"].as_str().unwrap();
+    let purchase = call(&s, "POST", "/v1/orders", Some(json!({"plan":"lifetime", "mode":"add", "seats":3})), Some(&token), "en").await;
+    let purchase_id = purchase.json["order"]["id"].as_str().unwrap();
+    assert_eq!(call(&s, "POST", &format!("/v1/admin/orders/{purchase_id}/paid"), Some(json!({"method":"bank"})), Some(&token), "en").await.status, StatusCode::OK);
+    let r = call(&s, "POST", &format!("/v1/admin/orders/{id}/paid"), Some(json!({"method":"bank"})), Some(&token), "en").await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.json);
+    assert_eq!(s.store.license(account.id).unwrap().unwrap().lifetime_seats, 4);
+    assert_eq!(s.store.order(id).unwrap().unwrap().0.status, "pending");
+}

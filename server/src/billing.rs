@@ -221,12 +221,12 @@ async fn create_order(State(s): State<AppState>, headers: HeaderMap, body: Bytes
     let (_, account) = s.signed_in(&headers, lang)?;
     let req: OrderBody = parse(&body, lang)?;
     let now = crate::now();
-    let license = s.store.ensure_license(account.id, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
+    let (license, revision) = s.store.license_quote(account.id, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
     let amount = quote(&license, &req.plan, req.seats, &req.mode, now).map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code, lang))?;
     // Stale quotes expire and the oldest pending orders give way, so a new order always fits.
     s.store.make_room_for_order(account.id, now).map_err(|e| ApiError::internal(lang, e))?;
     let id = new_order_id(now);
-    s.store.create_order(&id, account.id, &req.plan, &req.mode, req.seats, amount, CURRENCY, now).map_err(|e| ApiError::internal(lang, e))?;
+    s.store.create_order(&id, account.id, &req.plan, &req.mode, req.seats, amount, CURRENCY, now, Some(revision)).map_err(|e| ApiError::internal(lang, e))?;
     let (order, _) = s.store.order(&id).map_err(|e| ApiError::internal(lang, e))?.expect("created order");
     Ok((StatusCode::CREATED, Json(json!({ "order": order_json(&order), "payment_note": s.config.payment_note }))).into_response())
 }
