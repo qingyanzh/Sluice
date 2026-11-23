@@ -235,7 +235,8 @@ struct RuleKind: Identifiable, Equatable {
         let id = UUID()
         var type = "DOMAIN-SUFFIX"
         var value = ""
-        static func == (a: Condition, b: Condition) -> Bool { a.type == b.type && a.value == b.value }
+        var options: [String] = []
+        static func == (a: Condition, b: Condition) -> Bool { a.type == b.type && a.value == b.value && a.options == b.options }
     }
 
     /// `((DOMAIN,a.com),(DST-PORT,443))` -> conditions; nil when it is not in that shape.
@@ -248,13 +249,13 @@ struct RuleKind: Identifiable, Equatable {
             guard part.hasPrefix("("), part.hasSuffix(")") else { return nil }
             let fields = splitTop(String(part.dropFirst().dropLast()))
             guard let type = fields.first, !type.isEmpty else { return nil }
-            out.append(Condition(type: type.uppercased(), value: fields.dropFirst().joined(separator: ",")))
+            out.append(Condition(type: type.uppercased(), value: fields.count > 1 ? fields[1] : "", options: Array(fields.dropFirst(2))))
         }
         return out
     }
 
     static func serialise(_ conditions: [Condition]) -> String {
-        "(" + conditions.map { "(\($0.type),\($0.value.trimmingCharacters(in: .whitespaces)))" }.joined(separator: ",") + ")"
+        "(" + conditions.map { "(" + ([$0.type, $0.value.trimmingCharacters(in: .whitespaces)] + $0.options).joined(separator: ",") + ")" }.joined(separator: ",") + ")"
     }
 
     private static func logicalProblem(_ kind: String, _ value: String) -> String? {
@@ -263,6 +264,7 @@ struct RuleKind: Identifiable, Equatable {
         if kind == "NOT" && parts.count != 1 { return "“不满足”只能有一个条件" }
         for (index, part) in parts.enumerated() {
             guard let sub = RuleKind.kind(part.type), sub.nestable else { return "第 \(index + 1) 个条件的类型不能用在组合条件里" }
+            if !part.options.allSatisfy({ $0.lowercased() == "no-resolve" && sub.resolves }) { return "第 \(index + 1) 个条件的选项无法识别" }
             if let problem = sub.problem(with: part.value) { return "第 \(index + 1) 个条件：\(problem)" }
         }
         return nil

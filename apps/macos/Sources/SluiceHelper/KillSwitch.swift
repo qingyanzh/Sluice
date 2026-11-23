@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// The egress guard's kill switch: a pf anchor under `com.apple/`, which the stock
 /// `/etc/pf.conf` evaluates. While it is on, TCP and UDP of user processes (uid >= 501) may
@@ -46,27 +47,37 @@ enum KillSwitch {
     static var engaged: Bool { FileManager.default.fileExists(atPath: stateFile) }
 
     static func engage(tunnelSource source: String) throws {
+        try engage(tunnelSource: source, directory: directory, boot: bootIdentifier, run: pfctl)
+    }
+
+    static func engage(tunnelSource source: String, directory: String, boot: String,
+                       run: ([String], String?) -> (Int32, String)) throws {
+        let stateFile = directory + "/kill-switch", tokenFile = directory + "/kill-switch.token"
+        try discardStaleToken(tokenFile, boot: boot)
         guard valid(source) else { throw Failure(message: "invalid tunnel source \(source)") }
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
-        let (loaded, loadOutput) = pfctl(["-a", anchor, "-f", "-"], input: rules(tunnelSource: source))
+        let (loaded, loadOutput) = run(["-a", anchor, "-f", "-"],  rules(tunnelSource: source))
         guard loaded == 0 else { throw Failure(message: "pfctl refused the kill switch rules: \(loadOutput)") }
         // `-E` counts a reference so other pf users keep pf enabled when we release ours.
         if (try? String(contentsOfFile: tokenFile, encoding: .utf8)) == nil {
-            let (enabled, output) = pfctl(["-E"])
+            let (enabled, output) = run(["-E"], nil)
             guard enabled == 0 else {
-                _ = pfctl(["-a", anchor, "-F", "rules"])
+                _ = run(["-a", anchor, "-F", "rules"], nil)
                 throw Failure(message: "pfctl could not enable pf: \(output)")
             }
             if let token = output.components(separatedBy: .newlines).first(where: { $0.contains("Token") })?
                 .split(separator: ":").last?.trimmingCharacters(in: .whitespaces) {
-                try? token.write(toFile: tokenFile, atomically: true, encoding: .utf8)
-            }
+                let reference = Reference(boot: boot, token: token)
+                do { try JSONEncoder().encode(reference).write(to: URL(fileURLWithPath: tokenFile), options: .atomic) }
+                catch { _ = run(["-X", token], nil); throw error }
+            } else { throw Failure(message: "pfctl did not return a reference token") }
         }
         try source.write(toFile: stateFile, atomically: true, encoding: .utf8)
         log("kill switch on (tunnel \(source))")
     }
 
     static func release() throws {
+        try discardStaleToken(tokenFile, boot: bootIdentifier)
         try release(stateFile: stateFile, tokenFile: tokenFile, run: { pfctl($0) })
         log("kill switch off")
     }
@@ -81,7 +92,9 @@ enum KillSwitch {
         let fm = FileManager.default
         if fm.fileExists(atPath: stateFile) { try fm.removeItem(atPath: stateFile) }
         if fm.fileExists(atPath: tokenFile) {
-            let token = try String(contentsOfFile: tokenFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            let raw = try Data(contentsOf: URL(fileURLWithPath: tokenFile))
+            let token = (try? JSONDecoder().decode(Reference.self, from: raw))?.token
+                ?? String(decoding: raw, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             if !token.isEmpty {
                 let (released, output) = run(["-X", token])
                 guard released == 0 else { throw Failure(message: "pfctl could not release its reference: \(output)") }
@@ -93,9 +106,22 @@ enum KillSwitch {
     /// pf forgets anchors at reboot; the helper starts at boot and loads it again.
     static func restoreAtLaunch() {
         guard let source = try? String(contentsOfFile: stateFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-        // A token from before the reboot is meaningless now.
-        try? FileManager.default.removeItem(atPath: tokenFile)
         do { try engage(tunnelSource: source) } catch { log("kill switch restore failed: \(error.localizedDescription)") }
+    }
+
+    struct Reference: Codable { let boot: String; let token: String }
+
+    static var bootIdentifier: String {
+        var value = timeval(), size = MemoryLayout<timeval>.size
+        guard sysctlbyname("kern.boottime", &value, &size, nil, 0) == 0 else { return "unknown" }
+        return "\(value.tv_sec):\(value.tv_usec)"
+    }
+
+    static func discardStaleToken(_ file: String, boot: String) throws {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: file)),
+              let reference = try? JSONDecoder().decode(Reference.self, from: data),
+              reference.boot != boot, reference.boot != "unknown", boot != "unknown" else { return }
+        try FileManager.default.removeItem(atPath: file)
     }
 
     private static func pfctl(_ arguments: [String], input: String? = nil) -> (Int32, String) {

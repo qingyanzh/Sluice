@@ -1,29 +1,6 @@
 import AppKit
 import SwiftUI
 
-struct ActiveConnectionMenu: View {
-    let connection: ActiveConnection
-    let core: Core
-
-    var body: some View {
-        RowContextMenu { [connection, core] in
-            Self.menu(connection: connection,
-                      canClose: core.state == .running && core.activeConnections.contains { $0.id == connection.id },
-                      close: { core.closeConnection($0) })
-        }
-    }
-
-    static func menu(connection: ActiveConnection, canClose: Bool, copy: @escaping (String) -> Void = copyText,
-                     close: @escaping (UInt64) -> Void) -> NSMenu {
-        let menu = RowContextMenu.Menu()
-        menu.addAction("复制目标") { copy(connection.target) }
-        menu.addAction("复制策略链") { copy(connection.policyChain) }
-        menu.addItem(.separator())
-        menu.addAction("断开连接", isEnabled: canClose) { close(connection.id) }
-        return menu
-    }
-}
-
 /// Snapshot actions when tracking begins, independently of SwiftUI row updates.
 struct RowContextMenu: NSViewRepresentable {
     var makeMenu: () -> NSMenu

@@ -33,14 +33,20 @@ private struct FittedSheet<Content: View>: View {
     let width: CGFloat
     @ViewBuilder let content: Content
     @State private var height: CGFloat = 0
+    @State private var maximumHeight = max(1, (NSScreen.main?.visibleFrame.height ?? 900) - 40)
 
     var body: some View {
-        let sized = content
-            .frame(minWidth: min(width, 480), idealWidth: width, maxWidth: .infinity, alignment: .topLeading)
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        let sized = ScrollView(.vertical) {
+            content.frame(minWidth: min(width, 480), idealWidth: width, maxWidth: .infinity, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+            .frame(minWidth: min(width, 480), idealWidth: width, maxWidth: .infinity)
+            .frame(height: height > 0 ? min(height, maximumHeight) : nil)
             .background(DS.sheet).environment(\.onCard, true)
-            .background(SheetHeightFollower(height: height))
+            .background(SheetHeightFollower(height: height) { limit in
+                if abs(maximumHeight - limit) > 0.5 { maximumHeight = limit }
+            })
         if #available(macOS 15.0, *) { sized.presentationSizing(.fitted) } else { sized }
     }
 }
@@ -48,10 +54,13 @@ private struct FittedSheet<Content: View>: View {
 /// Keeps a sheet window as tall as its content (`FittedSheet`), up to the screen's height.
 private struct SheetHeightFollower: NSViewRepresentable {
     let height: CGFloat
+    let limitChanged: (CGFloat) -> Void
     func makeNSView(context: Context) -> FollowerView { FollowerView() }
-    func updateNSView(_ view: FollowerView, context: Context) { view.follow(height) }
+    func updateNSView(_ view: FollowerView, context: Context) { view.limitChanged = limitChanged; view.follow(height) }
 
     final class FollowerView: NSView {
+        var limitChanged: ((CGFloat) -> Void)?
+        private var screenObserver: NSObjectProtocol?
         private var wanted: CGFloat = 0
         func follow(_ height: CGFloat) {
             guard height > 0, abs(height - wanted) > 0.5 else { return }
@@ -59,11 +68,19 @@ private struct SheetHeightFollower: NSViewRepresentable {
             // After this layout pass: resizing a window from inside its own update loops.
             DispatchQueue.main.async { [weak self] in self?.apply() }
         }
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); DispatchQueue.main.async { [weak self] in self?.apply() } }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+            screenObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeScreenNotification, object: window, queue: .main) { [weak self] _ in self?.apply() }
+            DispatchQueue.main.async { [weak self] in self?.apply() }
+        }
+        deinit { if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) } }
         private func apply() {
             guard let window, wanted > 0 else { return }
             let limit = (window.screen ?? NSScreen.main)?.visibleFrame.height ?? wanted
-            let target = min(wanted, limit - 40)
+            let available = max(1, limit - 40)
+            limitChanged?(available)
+            let target = min(wanted, available)
             let current = window.contentLayoutRect.height
             guard abs(current - target) > 0.5 else { return }
             window.setContentSize(NSSize(width: window.contentLayoutRect.width, height: target))

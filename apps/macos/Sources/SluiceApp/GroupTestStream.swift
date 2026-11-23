@@ -35,25 +35,71 @@ struct GroupTestStreamParser {
 
 /// The stopped-core path builds the router once, then reads flushed result lines
 /// from one short-lived probe process. No proxy listener or helper is started.
+private final class GroupProbeProcess: @unchecked Sendable {
+    private let lock = NSLock()
+    private let process = Process()
+    private var cancelled = false
+
+    func launch(binary: URL, arguments: [String], output: Pipe, errors: Pipe) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard !cancelled else { throw CancellationError() }
+        process.executableURL = binary; process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = output; process.standardError = errors
+        try process.run()
+    }
+    func check() throws {
+        lock.lock(); defer { lock.unlock() }
+        if cancelled { throw CancellationError() }
+    }
+    func cancel() {
+        lock.lock(); cancelled = true
+        if process.isRunning { process.terminate() }
+        lock.unlock()
+    }
+    func reap() {
+        guard process.processIdentifier > 0 else { return }
+        cancel()
+        let deadline = ContinuousClock.now + .milliseconds(250)
+        while process.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        let killDeadline = ContinuousClock.now + .seconds(2)
+        while process.isRunning && ContinuousClock.now < killDeadline { usleep(10_000) }
+    }
+}
+
 enum GroupProbeStream {
-    nonisolated static func run(binary: URL, config: String, group: String,
+    nonisolated static func run(binary: URL, config: String, group: String, timeout: TimeInterval = 300,
                                 receive: @escaping @Sendable (GroupTestEvent) async throws -> Void) async throws -> GroupTestResult {
-        try await Task.detached(priority: .userInitiated) {
-            let process = Process()
-            process.executableURL = binary
-            process.arguments = ["probe-group", config, group, "--stream"]
+        let child = GroupProbeProcess()
+        return try await withTaskCancellationHandler {
             let output = Pipe(), errors = Pipe()
-            process.standardOutput = output; process.standardError = errors
-            try process.run()
-            defer { if process.isRunning { process.terminate() } }
-            let stderr = Task.detached { errors.fileHandleForReading.readDataToEndOfFile() }
-            var parser = GroupTestStreamParser()
+            defer {
+                child.reap()
+                try? output.fileHandleForReading.close(); try? output.fileHandleForWriting.close()
+                try? errors.fileHandleForReading.close(); try? errors.fileHandleForWriting.close()
+            }
+            try child.launch(binary: binary, arguments: ["probe-group", config, group, "--stream"], output: output, errors: errors)
+            try output.fileHandleForWriting.close(); try errors.fileHandleForWriting.close()
+            for file in [output.fileHandleForReading, errors.fileHandleForReading] {
+                let flags = fcntl(file.fileDescriptor, F_GETFL)
+                guard flags >= 0, fcntl(file.fileDescriptor, F_SETFL, flags | O_NONBLOCK) == 0 else { throw APIError(message: "无法读取测速结果") }
+            }
+            let deadline = ContinuousClock.now + .seconds(timeout)
+            var parser = GroupTestStreamParser(), stderr = Data()
+            var bytes = [UInt8](repeating: 0, count: 64 * 1024)
             while true {
-                // read(upToCount:) can wait to fill its buffer on a pipe. Read
-                // available bytes so a short progress line is delivered at once.
-                let chunk = output.fileHandleForReading.availableData
-                if chunk.isEmpty { break }
-                for byte in chunk {
+                try child.check(); try Task.checkCancellation()
+                guard ContinuousClock.now < deadline else { throw APIError(message: "测速超时，请重试") }
+                let errorCount = read(errors.fileHandleForReading.fileDescriptor, &bytes, bytes.count)
+                if errorCount > 0 { stderr.append(contentsOf: bytes.prefix(min(errorCount, max(0, 64 * 1024 - stderr.count)))) }
+                let count = read(output.fileHandleForReading.fileDescriptor, &bytes, bytes.count)
+                if count < 0 && [EAGAIN, EWOULDBLOCK, EINTR].contains(errno) {
+                    try await Task.sleep(for: .milliseconds(10)); continue
+                }
+                if count == 0 { break }
+                guard count > 0 else { throw APIError(message: "无法读取测速结果") }
+                for byte in bytes.prefix(count) {
                     if let event = try parser.append(byte) {
                         try await receive(event)
                         if case .complete(let result) = event { return result }
@@ -64,10 +110,8 @@ enum GroupProbeStream {
                 try await receive(event)
                 if case .complete(let result) = event { return result }
             }
-            let errorText = String(decoding: await stderr.value, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            // The explicit complete frame is the operation's end marker. Waiting
-            // for Process termination notifications can stall inside menu tracking.
-            throw APIError(message: errorText.isEmpty ? "测速未完整结束，请重试" : errorText)
-        }.value
+            let message = String(decoding: stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw APIError(message: message.isEmpty ? "测速未完整结束，请重试" : message)
+        } onCancel: { child.cancel() }
     }
 }

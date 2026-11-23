@@ -5,7 +5,7 @@ import SluiceMenuKit
 protocol MenuBarBridgeOwner: AnyObject {
     func helperConnectionChanged()
     func helperMenuWillOpen() -> MenuDocument?
-    func helperPerform(_ id: Int)
+    func helperPerform(_ id: Int, generation: UUID)
     func helperMenuDidClose()
     func prefetchSoon()
 }
@@ -105,9 +105,9 @@ final class MenuBarBridge {
         case .menuWillOpen:
             guard let document = owner?.helperMenuWillOpen() else { return nil }
             return try? JSONEncoder().encode(document)
-        case .perform(let id):
+        case .perform(let id, let generation):
             // After the reply: an action may show a sheet or quit the app.
-            DispatchQueue.main.async { [weak self] in self?.owner?.helperPerform(id) }
+            DispatchQueue.main.async { [weak self] in self?.owner?.helperPerform(id, generation: generation) }
             return nil
         case .menuDidClose:
             owner?.helperMenuDidClose()
@@ -148,10 +148,23 @@ final class MenuBarBridge {
 struct MenuSerializer {
     private(set) var actions: [Int: () -> Void] = [:]
     private var next = 0
+    private(set) var generation = UUID()
+    private var documentItems: [NSMenuItem] = []
 
     mutating func document(_ menu: NSMenu) -> MenuDocument {
+        func identity(_ menu: NSMenu) -> [NSMenuItem] {
+            menu.items.flatMap { [$0] + ($0.submenu.map(identity) ?? []) }
+        }
+        let current = identity(menu)
+        if current.count != documentItems.count || !zip(current, documentItems).allSatisfy({ $0 === $1 }) { generation = UUID(); documentItems = current }
         actions = [:]; next = 0
-        return MenuDocument(rows: rows(menu), minimumWidth: menu.minimumWidth)
+        return MenuDocument(rows: rows(menu), minimumWidth: menu.minimumWidth, generation: generation,
+                            translations: Dictionary(uniqueKeysWithValues: MenuKitText.controlKeys.map { ($0, L($0)) }))
+    }
+
+    func perform(_ id: Int, generation: UUID) {
+        guard generation == self.generation else { return }
+        actions[id]?()
     }
 
     private mutating func rows(_ menu: NSMenu) -> [MenuRowData] {

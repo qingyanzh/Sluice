@@ -288,6 +288,8 @@ final class ReportCenter: ObservableObject {
     /// Subscription entries Sluice could not use, counted by protocol or option name only
     /// (never names, servers or values), so the missing protocols that matter most come first.
     /// Sent once per distinct set of counts per app version.
+    private var subscriptionIssuesInFlight = Set<String>()
+
     func submitSubscriptionIssues(_ counts: [String: Int]) async {
         guard !counts.isEmpty else { return }
         var object = counts
@@ -295,9 +297,11 @@ final class ReportCenter: ObservableObject {
         guard let payload = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
         let fingerprint = "\(LicenseManager.appVersion):\(payload.base64EncodedString())"
         let key = "reports.sentSubscriptionIssues"
-        var sent = defaults.stringArray(forKey: key) ?? []
-        guard !sent.contains(fingerprint) else { return }
+        guard !(defaults.stringArray(forKey: key) ?? []).contains(fingerprint),
+              subscriptionIssuesInFlight.insert(fingerprint).inserted else { return }
+        defer { subscriptionIssuesInFlight.remove(fingerprint) }
         guard (try? await uploader(Report(kind: "import-compat", summary: "Subscription node compatibility"), payload)) != nil else { return }
+        var sent = defaults.stringArray(forKey: key) ?? []
         sent.append(fingerprint)
         defaults.set(Array(sent.suffix(32)), forKey: key)
     }

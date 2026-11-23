@@ -83,12 +83,16 @@ public struct MenuRowData: Codable, Equatable, Sendable {
 }
 
 public struct MenuDocument: Codable, Equatable, Sendable {
+    public var generation: UUID
+    public var translations: [String: String]
     public var rows: [MenuRowData]
     public var minimumWidth: Double
-    public init(rows: [MenuRowData], minimumWidth: Double) { self.rows = rows; self.minimumWidth = minimumWidth }
+    public init(rows: [MenuRowData], minimumWidth: Double, generation: UUID = UUID(), translations: [String: String] = [:]) {
+        self.rows = rows; self.minimumWidth = minimumWidth; self.generation = generation; self.translations = translations
+    }
 
     public func sameShape(as other: MenuDocument) -> Bool {
-        rows.count == other.rows.count && zip(rows, other.rows).allSatisfy { $0.sameShape(as: $1) }
+        generation == other.generation && rows.count == other.rows.count && zip(rows, other.rows).allSatisfy { $0.sameShape(as: $1) }
     }
 }
 
@@ -127,7 +131,7 @@ public enum AppToHelper: Codable, Sendable {
 public enum HelperToApp: Codable, Sendable {
     case hello
     case menuWillOpen
-    case perform(Int)
+    case perform(Int, generation: UUID)
     case menuDidClose
 }
 

@@ -212,128 +212,38 @@ extension Core {
     }
 }
 
-/// The HTTP section of the request inspector: method, URL, status and timing, the two
-/// header lists, and what can be done with the request.
-struct HTTPExchangeSection: View {
-    @EnvironmentObject private var core: Core
-    let connectionID: Int
-    /// The URL the connection list already knows, shown while the details load.
-    let url: String?
-    @State private var exchange: HTTPExchange?
-    @State private var failure: String?
-    @State private var showRequest = true
-    @State private var showResponse = false
-    @State private var showRequestBody = false
-    @State private var showResponseBody = true
-    @State private var replayResult: String?
-    @State private var replaying = false
-
+/// The production detail panel's script results, also usable by previews.
+struct ScriptExecutionDetails: View {
+    let runs: [ScriptRunStatus]
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            CardTitle(text: "HTTP", icon: "chevron.left.forwardslash.chevron.right", tint: DS.Hue.magenta.color)
-            VStack(alignment: .leading, spacing: 10) {
-                if let exchange {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(exchange.method.uppercased()).font(DS.codeStrong).foregroundStyle(DS.Hue.magenta.color)
-                            .padding(.horizontal, 6).frame(height: 20)
-                            .background(DS.Hue.magenta.color.opacity(0.13), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        StatusBadge(text: exchange.statusText, tone: tone(exchange))
-                        if let ms = exchange.durationMs { Text("\(ms) ms").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3) }
-                        Spacer(minLength: 0)
-                    }
-                    Text(exchange.url).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let error = exchange.error { Text(error).font(DS.caption).foregroundStyle(DS.fail).textSelection(.enabled) }
-                    HStack(spacing: 8) {
-                        Button { copyText(exchange.curlCommand) } label: { Label("复制为 cURL", systemImage: "terminal") }
-                        Button { copyText(exchange.url) } label: { Label("复制 URL", systemImage: "link") }
-                        Button {
-                            replaying = true
-                            Task { replayResult = await core.replay(exchange); replaying = false }
-                        } label: { Label(replaying ? "重放中…" : "重放", systemImage: "arrow.clockwise") }
-                            .disabled(replaying || !exchange.canReplay || core.state != .running)
-                            .appHelp(exchange.replayObstacle ?? "通过 Sluice 再发送一次这个请求，结果会出现在请求列表里")
-                    }
-                    .glassButton()
-                    if let replayResult { Text(replayResult).font(DS.caption).foregroundStyle(DS.ink2).textSelection(.enabled) }
-                    ForEach(Array(exchange.scripts.enumerated()), id: \.offset) { _, run in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("\(run.name) · \(run.type) · \(run.ms) ms · \(run.outcomeLabel)").font(DS.codeSmall).foregroundStyle(DS.ink2)
-                            if let error = run.error { Text(error).font(DS.small).foregroundStyle(DS.fail) }
-                            ForEach(Array(run.notes.enumerated()), id: \.offset) { _, note in Text(note).font(DS.codeSmall).foregroundStyle(DS.ink3) }
-                        }.textSelection(.enabled)
-                    }
-                    headers("请求头", exchange.requestHeaders, open: $showRequest)
-                    headers("响应头", exchange.responseHeaders, open: $showResponse)
-                    if let body = exchange.requestBody, !body.isEmpty { bodyView("请求正文", body, open: $showRequestBody) }
-                    if let body = exchange.responseBody, !body.isEmpty { bodyView("响应正文", body, open: $showResponseBody) }
-                } else if let failure {
-                    if let url { Text(url).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled) }
-                    Text(failure).font(DS.caption).foregroundStyle(DS.ink3)
-                } else {
-                    if let url { Text(url).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled) }
-                    ProgressView().controlSize(.small)
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-        }
-        .task(id: connectionID) {
-            exchange = nil; failure = nil; replayResult = nil
-            do { exchange = try await core.httpExchange(connection: connectionID) }
-            catch { failure = (error as? APIError)?.status == 404 ? "内核已不再保留这个请求的 HTTP 详情（只保留最近 300 个）" : "无法读取 HTTP 详情：\(error.localizedDescription)" }
+        ForEach(Array(runs.enumerated()), id: \.offset) { _, run in
+            VStack(alignment: .leading, spacing: 4) {
+                Text(run.detailTitle).font(DS.codeSmall).foregroundStyle(DS.ink2)
+                if let error = run.error { Text(error).font(DS.small).foregroundStyle(DS.fail) }
+                ForEach(Array(run.notes.enumerated()), id: \.offset) { _, note in Text(note).font(DS.codeSmall).foregroundStyle(DS.ink3) }
+            }.textSelection(.enabled)
+                .accessibilityElement(children: .ignore).accessibilityLabel(run.accessibilityDetails)
         }
     }
+}
 
-    private func tone(_ exchange: HTTPExchange) -> Color {
-        guard let status = exchange.status else { return exchange.error == nil ? .secondary : DS.fail }
-        return status >= 500 ? DS.fail : status >= 400 ? DS.warn : DS.ok
-    }
-
-    private func bodyView(_ title: String, _ body: HTTPExchange.Body, open: Binding<Bool>) -> some View {
-        DisclosureGroup(isExpanded: open) {
-            VStack(alignment: .leading, spacing: 6) {
-                if let text = body.displayText {
-                    ScrollView([.vertical, .horizontal]) {
-                        Text(text).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                    }.scrollBarRoom()
-                    .frame(maxHeight: 240)
-                    .background(DS.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.5))
-                    Button("复制正文") { copyText(text) }.inlineLink()
-                } else {
-                    Text(body.isOpaque ? "以 \(body.encoding ?? "") 压缩，内核不解码这种格式" : "不是文本内容，无法显示")
-                        .font(DS.caption).foregroundStyle(DS.ink3)
-                }
-                if body.truncated { Text("正文共 \(formatBytes(Double(body.size)))，只记录了开头 32 KB").font(DS.caption).foregroundStyle(DS.ink3) }
+/// Poll until the selected connection closes. The view's task identity also includes
+/// completion and visibility, so closing triggers one last fetch and hiding cancels it.
+@MainActor enum HTTPExchangeRefresh {
+    static func run(fetch: () async throws -> HTTPExchange, keepRefreshing: () -> Bool,
+                    receive: (HTTPExchange) -> Void, failed: (Error) -> Void,
+                    pause: () async throws -> Void = { try await Task.sleep(for: .milliseconds(500)) }) async {
+        while !Task.isCancelled {
+            do {
+                let value = try await fetch()
+                try Task.checkCancellation()
+                receive(value)
+            } catch {
+                if !Task.isCancelled { failed(error) }
+                return
             }
-            .padding(.top, 6).frame(maxWidth: .infinity, alignment: .leading)
-        } label: {
-            Text("\(title) · \(formatBytes(Double(body.size)))").font(DS.smallStrong).foregroundStyle(DS.ink2)
-        }
-    }
-
-    private func headers(_ title: String, _ list: [HTTPExchange.Header], open: Binding<Bool>) -> some View {
-        DisclosureGroup(isExpanded: open) {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(list) { header in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(header.name).font(DS.caption).foregroundStyle(DS.ink3)
-                        Text(header.value).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                if list.isEmpty { Text("无").font(DS.caption).foregroundStyle(DS.ink3) }
-                else {
-                    Button("复制全部") { copyText(list.map { "\($0.name): \($0.value)" }.joined(separator: "\n")) }
-                        .inlineLink()
-                }
-            }
-            .padding(.top, 6).frame(maxWidth: .infinity, alignment: .leading)
-        } label: {
-            Text("\(title) · \(list.count)").font(DS.smallStrong).foregroundStyle(DS.ink2)
+            guard keepRefreshing() else { return }
+            do { try await pause() } catch { return }
         }
     }
 }

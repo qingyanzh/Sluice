@@ -61,7 +61,7 @@ final class LicenseManager: ObservableObject {
     private let publicKey: Curve25519.Signing.PublicKey?
     struct Credentials {
         var read: () -> String?
-        var write: (String) -> Void
+        var write: (String) throws -> Void
         var remove: () -> Void
     }
     private let defaults: UserDefaults
@@ -70,6 +70,9 @@ final class LicenseManager: ObservableObject {
     private let device: String
     private var timer: Timer?
     private var syncGeneration = UUID()
+    private var authenticationGeneration = UUID()
+
+    func abandonSignIn() { authenticationGeneration = UUID() }
 
     private convenience init() {
         // Info.plist in release builds; the environment lets a development run use a test server.
@@ -78,7 +81,7 @@ final class LicenseManager: ObservableObject {
         for (key, name) in [("SluiceAPIURL", "SLUICE_API_URL"), ("SluiceWebsiteURL", "SLUICE_WEBSITE_URL"), ("SluiceLicensePublicKey", "SLUICE_LICENSE_PUBLIC_KEY")]
         where info[key] == nil { if let v = env[name], !v.isEmpty { info[key] = v } }
         self.init(info: info, defaults: .standard,
-                  credentials: Credentials(read: { Keychain.read(Self.tokenAccount) }, write: { Keychain.write(Self.tokenAccount, $0) }, remove: { Keychain.delete(Self.tokenAccount) }),
+                  credentials: Credentials(read: { Keychain.read(Self.tokenAccount) }, write: { try Keychain.write(Self.tokenAccount, $0) }, remove: { Keychain.delete(Self.tokenAccount) }),
                   session: .sluiceServers, device: Self.deviceID)
     }
 
@@ -177,6 +180,8 @@ final class LicenseManager: ObservableObject {
     // MARK: actions
 
     func signIn(email: String, key: String) async throws {
+        let generation = UUID()
+        authenticationGeneration = generation
         let body: [String: Any] = [
             "email": email.trimmingCharacters(in: .whitespacesAndNewlines),
             "key": key.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -186,14 +191,19 @@ final class LicenseManager: ObservableObject {
             ],
         ]
         let reply = try await request("POST", "/v1/auth/session", body: body, token: nil)
+        try Task.checkCancellation()
+        guard authenticationGeneration == generation else { throw CancellationError() }
         guard let token = reply["token"] as? String else { throw LicenseError.message(L("服务暂时不可用，请稍后再试")) }
-        credentials.write(token)
+        try credentials.write(token)
         await refresh()
+        try Task.checkCancellation()
+        guard authenticationGeneration == generation else { throw CancellationError() }
         if let syncError { throw LicenseError.message(syncError) }
     }
 
     /// Frees this Mac's seat and forgets the account here.
     func deactivate() async throws {
+        abandonSignIn()
         if let token = credentials.read() {
             do {
                 _ = try await request("POST", "/v1/license/deactivate", body: nil, token: token)
@@ -393,13 +403,25 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
-    static func write(_ account: String, _ value: String) {
-        delete(account)
-        lock.lock(); cache[account] = .some(value); lock.unlock()
+    static func write(_ account: String, _ value: String) throws {
+        lock.lock(); defer { lock.unlock() }
+        try persist(account, value, update: { SecItemUpdate($0, $1) }, add: { SecItemAdd($0, nil) })
+        cache[account] = .some(value)
+    }
+
+    /// The update/add boundary can fail without publishing or deleting credentials.
+    static func persist(_ account: String, _ value: String,
+                        update: (CFDictionary, CFDictionary) -> OSStatus,
+                        add: (CFDictionary) -> OSStatus) throws {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                    kSecAttrAccount as String: account, kSecValueData as String: Data(value.utf8),
-                                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        SecItemAdd(query as CFDictionary, nil)
+                                  kSecAttrAccount as String: account]
+        let attributes: [String: Any] = [kSecValueData as String: Data(value.utf8),
+                                       kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        var status = update(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound { status = add(query.merging(attributes) { _, new in new } as CFDictionary) }
+        guard status == errSecSuccess else {
+            throw LicenseManager.LicenseError.message(L("无法保存登录凭据：\(status)"))
+        }
     }
 
     static func delete(_ account: String) {
@@ -587,7 +609,7 @@ struct AccountSignInView: View {
                     Text("·").foregroundStyle(DS.ink3)
                     Button("找回密钥") { NSWorkspace.shared.open(website.appendingPathComponent("recover.html")) }
                     Text("·").foregroundStyle(DS.ink3)
-                    Button("稍后") { done() }.keyboardShortcut(.cancelAction)
+                    Button("稍后") { LicenseManager.shared.abandonSignIn(); done() }.keyboardShortcut(.cancelAction)
                 }
                 .inlineLink()
             }
@@ -598,6 +620,7 @@ struct AccountSignInView: View {
         .background(DS.page)
         .animation(DS.spring, value: error)
         .onAppear { focus = .email }
+        .onDisappear { LicenseManager.shared.abandonSignIn() }
     }
 
     private func field<F: View>(_ title: String, icon: String, focused: Field, @ViewBuilder _ content: () -> F) -> some View {
@@ -641,12 +664,22 @@ struct AccountSignInView: View {
 @MainActor
 enum AccountWindow {
     private static var window: NSWindow?
+    private static let delegate = CloseDelegate()
+    private final class CloseDelegate: NSObject, NSWindowDelegate {
+        nonisolated func windowWillClose(_ notification: Notification) {
+            MainActor.assumeIsolated {
+                LicenseManager.shared.abandonSignIn()
+                AccountWindow.window = nil
+            }
+        }
+    }
 
     static func show() {
         if let window { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
         let host = NSHostingController(rootView: AccountSignInView { AccountWindow.close() }.foregroundStyle(DS.ink))
         let w = NSWindow(contentViewController: host)
         w.title = L("登录 Sluice 账户")
+        w.delegate = delegate
         w.styleMask = [.titled, .closable, .fullSizeContentView]
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden

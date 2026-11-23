@@ -54,3 +54,29 @@ extension KillSwitchTests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: token))
     }
 }
+
+extension KillSwitchTests {
+    func testSameBootRestartPreservesThePfReferenceAndRebootDiscardsIt() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var references = Set<String>(), next = 0
+        let runner: ([String], String?) -> (Int32, String) = { args, _ in
+            if args == ["-E"] { next += 1; references.insert("\(next)"); return (0, "Token : \(next)") }
+            if args.first == "-X" { XCTAssertNotNil(references.remove(args[1])) }
+            return (0, "")
+        }
+        try KillSwitch.engage(tunnelSource: "198.18.0.0/15", directory: root.path, boot: "boot-A", run: runner)
+        try KillSwitch.engage(tunnelSource: "198.18.0.0/15", directory: root.path, boot: "boot-A", run: runner)
+        XCTAssertEqual(next, 1, "a daemon restart must not acquire another pf reference")
+        let state = root.appendingPathComponent("kill-switch").path, token = state + ".token"
+        try KillSwitch.release(stateFile: state, tokenFile: token) { runner($0, nil) }
+        XCTAssertTrue(references.isEmpty)
+        try KillSwitch.engage(tunnelSource: "198.18.0.0/15", directory: root.path, boot: "boot-A", run: runner)
+        references.removeAll() // reboot resets pf
+        try KillSwitch.engage(tunnelSource: "198.18.0.0/15", directory: root.path, boot: "boot-B", run: runner)
+        XCTAssertEqual(references, ["3"])
+        try KillSwitch.release(stateFile: state, tokenFile: token) { runner($0, nil) }
+        XCTAssertTrue(references.isEmpty)
+    }
+}

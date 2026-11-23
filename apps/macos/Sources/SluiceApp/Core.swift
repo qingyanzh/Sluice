@@ -490,6 +490,7 @@ final class Core: ObservableObject {
     private var lastSubscriptionPoll = Date.distantPast
     private var catalogRevision = UUID()
     private var nodeTestTokens: [String: UUID] = [:]
+    private var groupTestTasks: [String: Task<Void, Never>] = [:]
     private var groupTestTokens: [String: UUID] = [:]
     @Published private(set) var groupPendingOptions: [String: Set<String>] = [:]
     private var batchNodeTest: Task<Void, Never>?
@@ -762,7 +763,7 @@ final class Core: ObservableObject {
     private var clearedConnectionIDs: Set<Connection.ID> = []
     private var rateSource = LiveRateSource()
     private var trafficPollTask: Task<Traffic, Error>?
-    private var pollBaseline: (traffic: Traffic, time: Date)?
+    private var pollHistory = TrafficHistory()
     private var lastEventTimeMs: UInt64?
     private var policyRateHistory: [TrafficStatsSample] = []
     private var connectionRatesSampleAt: Date?
@@ -1367,7 +1368,7 @@ final class Core: ObservableObject {
         statsError = nil
         trafficPollTask?.cancel()
         trafficPollTask = nil
-        pollBaseline = nil
+        pollHistory = TrafficHistory()
         lastEventTimeMs = nil
         policyRateHistory = []
         displayedRates = DisplayedRates()
@@ -1383,7 +1384,7 @@ final class Core: ObservableObject {
         rateSource.setConnected(connected)
         eventsConnected = connected
         // Never derive a rate across a source handoff or a core counter reset.
-        pollBaseline = nil
+        pollHistory = TrafficHistory()
         if connected {
             trafficPollTask?.cancel()
             trafficPollTask = nil
@@ -1399,21 +1400,17 @@ final class Core: ObservableObject {
         guard let now = try? await task.value, !Task.isCancelled,
               monitoringID == generation, rateSource.accepts(lease) else { return }
         let time = Date()
-        if let previous = pollBaseline {
-            let elapsed = time.timeIntervalSince(previous.time)
-            if elapsed > 0, now.up >= previous.traffic.up, now.down >= previous.traffic.down {
-                recordRates(up: Double(now.up - previous.traffic.up) / elapsed,
-                            down: Double(now.down - previous.traffic.down) / elapsed,
-                            traffic: now, at: time)
-            } else if now.up < previous.traffic.up || now.down < previous.traffic.down {
-                rateHistory = []
-                statsHistory = []
-                policyRateHistory = []
-                displayedRates = DisplayedRates()
-            }
+        let reset = traffic.map { now.up < $0.up || now.down < $0.down } ?? false
+        pollHistory.record(now, at: time)
+        if reset {
+            rateHistory = []; statsHistory = []; policyRateHistory = []
+            displayedRates = DisplayedRates()
+        }
+        if let sample = pollHistory.samples.last, sample.time == time {
+            recordRates(up: sample.up, down: sample.down, traffic: now, at: time)
+            statsHistory = pollHistory.samples
         }
         traffic = now
-        pollBaseline = (now, time)
     }
 
     /// All live rates, counts and histories pass through the selected source.
@@ -1840,7 +1837,7 @@ final class Core: ObservableObject {
         testingGroups.insert(group)
         testingTotal += 1
         let binary = coreBinary
-        Task.detached(priority: .userInitiated) { [self] in
+        groupTestTasks[group] = Task.detached(priority: .userInitiated) { [self] in
             do {
                 while true {
                     let readiness = await InteractiveMainActor.run {
@@ -1904,6 +1901,7 @@ final class Core: ObservableObject {
 
     private func finishGroupTest(_ group: String, token: UUID) {
         guard groupTestTokens[group] == token else { return }
+        groupTestTasks.removeValue(forKey: group)
         testingGroups.remove(group); groupTestTokens.removeValue(forKey: group)
         groupPendingOptions.removeValue(forKey: group)
         if testingGroups.isEmpty { testingTotal = 0 }
@@ -2449,7 +2447,11 @@ final class Core: ObservableObject {
         guard canChangeProfile, configPath == path else { return "当前配置已切换或正在应用修改，请重新打开编辑器" }
         guard StructuredConfig.Group.strategyTypes.contains(group.type.lowercased()) else { return "链路节点请在首页或节点页管理" }
         do {
-            let text = try PolicyChanges.upsert(group, originalName: originalName, usage: usage, in: expected, knownGroups: knownGroups)
+            var text = try PolicyChanges.upsert(group, originalName: originalName, usage: usage, in: expected, knownGroups: knownGroups)
+            if usage.mode == .defaultExit, !ProfileKind.of(expected).followed.isEmpty {
+                text = try PolicyChanges.overridingManagedFinal(in: text, rules: await loadedRules(path: path))
+            }
+            guard configPath == path else { return "当前配置已切换，请刷新后重试" }
             if let error = await saveConfig(text, expected: expected) { return error }
             await loadNodeCatalog(force: true)
             return nil
@@ -2460,7 +2462,14 @@ final class Core: ObservableObject {
         guard canChangeProfile, configPath == path, policyGroups.contains(where: { $0.group == name }) else {
             return "当前配置或策略组已变化，请刷新后重试"
         }
-        if let error = await saveConfig(PolicyChanges.setDefault(name, in: expected), expected: expected) { return error }
+        do {
+            var text = PolicyChanges.setDefault(name, in: expected)
+            if !ProfileKind.of(expected).followed.isEmpty {
+                text = try PolicyChanges.overridingManagedFinal(in: text, rules: await loadedRules(path: path))
+            }
+            guard configPath == path else { return "当前配置已切换，请刷新后重试" }
+            if let error = await saveConfig(text, expected: expected) { return error }
+        } catch { return error.localizedDescription }
         await loadNodeCatalog()
         return nil
     }
@@ -2690,6 +2699,7 @@ final class Core: ObservableObject {
         guard try store.names().contains(name) else { throw ProfileStore.StoreError.missingProfile }
         cancelAutomaticLatencyTests()
         cancelBatchNodeTest()
+        for task in groupTestTasks.values { task.cancel() }; groupTestTasks = [:]
         groupTestTokens = [:]; groupPendingOptions = [:]; testingGroups = []; testingTotal = 0
         reloading = true; switchingProfile = name
         appendLog(level: "APP", message: "切换配置：\(store.activeName) → \(name)")
@@ -2781,6 +2791,7 @@ final class Core: ObservableObject {
         catalogRevision = UUID(); catalogError = nil; loadingCatalog = false; catalogLoadedAt = nil
         cancelBatchNodeTest()
         nodeTestTokens = [:]; testingNodes = []
+        for task in groupTestTasks.values { task.cancel() }; groupTestTasks = [:]
         groupTestTokens = [:]; groupPendingOptions = [:]; testingGroups = []; testingTotal = 0
         let cached = presentations[path]
         groups = cached?.groups ?? []; catalogGroups = cached?.catalogGroups ?? []; catalogNodes = cached?.nodes ?? []
@@ -3187,6 +3198,13 @@ final class Core: ObservableObject {
         guard updated != text else { return "配置里找不到「\(name)」" }
         return Core.explain(await saveConfig(updated, expected: text),
                             as: "「\(name)」没有删除，配置没有改动，如果有规则直接使用它，请先在配置中修改这些规则")
+    }
+
+    func browserRules(path: String, text: String) async throws -> [RuleRow] {
+        if !ProfileKind.of(text).followed.isEmpty || !ConfigText.lines(of: "Module", in: text).isEmpty {
+            return try await loadedRules(path: path)
+        }
+        return try await RulePageLoader.shared.load(path: path)
     }
 
     /// The rules of the profile at `path` as the core loads them, managed sources included.

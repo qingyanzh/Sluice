@@ -1,4 +1,5 @@
 import CryptoKit
+import Security
 import Foundation
 import XCTest
 @testable import SluiceApp
@@ -99,4 +100,62 @@ final class LicenseRefreshTests: XCTestCase {
         XCTAssertTrue(manager.allowsUse)
     }
 
+}
+
+extension LicenseRefreshTests {
+    func testOlderAndAbandonedSignInsCannotReplaceTheNewAccount() async throws {
+        for abandon in [false, true] {
+            let key = Curve25519.Signing.PrivateKey()
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [LicenseResponseStub.self]
+            let session = URLSession(configuration: config)
+            defer { session.invalidateAndCancel(); LicenseResponseStub.started = nil }
+            let tokens = Tokens()
+            let manager = LicenseManager(info: ["SluiceLicensePublicKey": key.publicKey.rawRepresentation.base64EncodedString()], defaults: LicenseMemoryDefaults(),
+                                         credentials: .init(read: { tokens.token }, write: { tokens.token = $0 }, remove: { tokens.token = nil }), session: session, device: "test-mac")
+            let firstStarted = expectation(description: "first sign-in"), secondStarted = expectation(description: "second sign-in")
+            var pending: [LicenseResponseStub] = []
+            let signedNew = try signed(key, email: "new@example.test")
+            LicenseResponseStub.started = { stub in
+                if stub.request.url!.path.hasSuffix("/auth/session") {
+                    pending.append(stub)
+                    (pending.count == 1 ? firstStarted : secondStarted).fulfill()
+                } else { try! stub.respond(200, body: ["token": signedNew, "used": 1]) }
+            }
+            let first = Task { try await manager.signIn(email: "old@example.test", key: "old") }
+            await fulfillment(of: [firstStarted], timeout: 2)
+            if abandon { manager.abandonSignIn(); secondStarted.fulfill(); await fulfillment(of: [secondStarted], timeout: 2) }
+            else {
+                let second = Task { try await manager.signIn(email: "new@example.test", key: "new") }
+                await fulfillment(of: [secondStarted], timeout: 2)
+                try pending[1].respond(200, body: ["token": "new"])
+                try await second.value
+            }
+            try pending[0].respond(200, body: ["token": "obsolete"])
+            do { try await first.value; XCTFail("superseded authentication must be discarded") }
+            catch { XCTAssertTrue(error is CancellationError) }
+            XCTAssertEqual(tokens.token, abandon ? "old" : "new")
+            if !abandon { XCTAssertEqual(manager.claims?.email, "new@example.test") }
+        }
+    }
+
+    func testCredentialPersistenceFailureDoesNotPublishOrRefreshTheReplacement() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LicenseResponseStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); LicenseResponseStub.started = nil }
+        let tokens = Tokens()
+        let manager = LicenseManager(info: [:], defaults: LicenseMemoryDefaults(), credentials: .init(read: { tokens.token }, write: { _ in throw APIError(message: "persistence denied") }, remove: { tokens.token = nil }), session: session, device: "test-mac")
+        LicenseResponseStub.started = { stub in
+            XCTAssertTrue(stub.request.url!.path.hasSuffix("/auth/session"))
+            try! stub.respond(200, body: ["token": "replacement"])
+        }
+        do { try await manager.signIn(email: "new@example.test", key: "new"); XCTFail() }
+        catch { XCTAssertEqual(error.localizedDescription, "persistence denied") }
+        XCTAssertEqual(tokens.token, "old")
+        var added = false
+        XCTAssertThrowsError(try Keychain.persist("fixture", "new", update: { _, _ in errSecAuthFailed }, add: { _ in added = true; return errSecSuccess }))
+        XCTAssertFalse(added, "a denied update must preserve the existing item")
+        XCTAssertThrowsError(try Keychain.persist("fixture", "new", update: { _, _ in errSecItemNotFound }, add: { _ in errSecAuthFailed }))
+    }
 }

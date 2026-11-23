@@ -33,9 +33,10 @@ struct DashboardRequest: Identifiable, Equatable {
     var notes: [ConnectionNote] = []
     var open = false
 
-    var application: String { ApplicationRequestFilter.key(process) }
+    var application: String { ApplicationRequestFilter.key(clientIdentity) }
     var host: String { URLComponents(string: "tcp://" + target)?.host ?? target }
-    var processPath: String? { AppNames.path(process) }
+    var processPath: String?
+    var clientIdentity: String? { AppNames.identity(process, path: processPath) }
     static func clientAddress(_ source: String?) -> String {
         guard let source, !source.isEmpty else { return "—" }
         return URLComponents(string: "tcp://" + source)?.host ?? source
@@ -43,7 +44,7 @@ struct DashboardRequest: Identifiable, Equatable {
 
     init(_ request: Connection) {
         id = "recent:\(request.id)"; number = UInt64(max(0, request.id)); time = request.time
-        process = request.process; target = request.target; source = request.src ?? "—"
+        process = request.process; processPath = request.processPath; target = request.target; source = request.src ?? "—"
         network = request.proto; rule = request.rule; policy = request.policyChain; outbound = request.outbound
         up = request.up ?? 0; down = request.down ?? 0
         startMs = request.startMs; endMs = request.endMs; pid = request.pid; url = request.url
@@ -54,7 +55,7 @@ struct DashboardRequest: Identifiable, Equatable {
     init(_ request: ActiveConnection) {
         id = "active:\(request.id)"; number = request.id
         time = Date(timeIntervalSince1970: Double(request.startMs) / 1000).formatted(date: .omitted, time: .standard)
-        process = request.process; target = request.target; source = request.src ?? "—"
+        process = request.process; processPath = request.processPath; target = request.target; source = request.src ?? "—"
         network = request.network; rule = request.rule; policy = request.policyChain; outbound = request.outbound
         up = request.up; down = request.down
         startMs = Int64(request.startMs); pid = request.pid; rateUp = request.rateUp; rateDown = request.rateDown; open = true
@@ -185,6 +186,7 @@ struct ClientCell: View {
 /// The dashboard's detail panel under the request table: a header with the request's
 /// actions, then General, the HTTP headers and the HTTP bodies in tabs.
 struct DashboardDetailPanel: View {
+    @Environment(\.pageActive) private var pageActive
     enum Tab: String, CaseIterable, Identifiable {
         case general, timing, requestHeaders, responseHeaders, requestBody, responseBody
         var id: Self { self }
@@ -207,9 +209,10 @@ struct DashboardDetailPanel: View {
     var filter: ((RequestIntent) -> Void)?
     @State private var tab: Tab
 
-    init(row: DashboardRequest, active: Bool, filter: ((RequestIntent) -> Void)? = nil, initialTab: Tab = .general) {
+    init(row: DashboardRequest, active: Bool, filter: ((RequestIntent) -> Void)? = nil, initialTab: Tab = .general, initialExchange: HTTPExchange? = nil) {
         self.row = row; self.active = active; self.filter = filter
         _tab = State(initialValue: initialTab)
+        _exchange = State(initialValue: initialExchange)
     }
     @State private var exchange: HTTPExchange?
     @State private var exchangeError: String?
@@ -260,12 +263,14 @@ struct DashboardDetailPanel: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .task(id: row.httpID) {
+        .task(id: "\(row.id)|\(row.httpID ?? -1)|\(row.open)|\(pageActive)|\(core.controlGeneration)") {
+            guard pageActive else { return }
             exchange = nil; exchangeError = nil
             if row.httpID == nil, tab.needsHTTP { tab = .general }
             guard let id = row.httpID else { return }
-            do { exchange = try await core.httpExchange(connection: id) }
-            catch { exchangeError = (error as? APIError)?.status == 404 ? L("内核已不再保留这个请求的 HTTP 详情") : error.localizedDescription }
+            await HTTPExchangeRefresh.run(fetch: { try await core.httpExchange(connection: id) },
+                                          keepRefreshing: { row.open }, receive: { exchange = $0; exchangeError = nil },
+                                          failed: { exchangeError = ($0 as? APIError)?.status == 404 ? L("内核已不再保留这个请求的 HTTP 详情") : $0.localizedDescription })
         }
     }
 
@@ -525,6 +530,7 @@ struct DashboardDetailPanel: View {
                         Text(note.text).font(DS.small).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                if let exchange { ScriptExecutionDetails(runs: exchange.scripts) }
                 if let error = exchange?.error {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Circle().fill(DS.fail).frame(width: 7, height: 7)

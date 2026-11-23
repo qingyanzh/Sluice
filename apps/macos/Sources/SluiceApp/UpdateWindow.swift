@@ -29,6 +29,7 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
     }
     private var choice: ((SPUUserUpdateChoice) -> Void)?
     private var cancel: (() -> Void)?
+    @Published private(set) var retryTermination: (() -> Void)?
     private var acknowledge: (() -> Void)?
     private var expected: UInt64 = 0
     private var received: UInt64 = 0
@@ -39,15 +40,17 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
     /// Shows an update found in the background; false when none is waiting.
     @discardableResult
     func presentPending() -> Bool {
-        guard choice != nil else { return false }
-        switch phase { case .found, .ready: break; default: return false }
+        guard choice != nil || retryTermination != nil else { return false }
+        switch phase { case .found, .ready, .installing: break; default: return false }
         present(phase)
         return true
     }
 
     // MARK: actions from the window
 
-    func install() { reply(.install) }
+    func install() {
+        if let retryTermination { retryTermination() } else { reply(.install) }
+    }
     func later() { reply(.dismiss); close() }
     func skip() { reply(.skip); Updater.shared.availableVersion = nil; close() }
     func cancelDownload() { let callback = cancel; cancel = nil; close(); callback?() }
@@ -157,7 +160,10 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
     }
 
     nonisolated func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {
-        MainActor.assumeIsolated { phase = .installing }
+        MainActor.assumeIsolated {
+            retryTermination = applicationTerminated ? nil : retryTerminatingApplication
+            phase = .installing
+        }
     }
 
     nonisolated func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
@@ -172,14 +178,14 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
     }
 
     nonisolated func showUpdateInFocus() {
-        MainActor.assumeIsolated { window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+        MainActor.assumeIsolated { _ = presentPending(); window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
     }
 
     nonisolated func dismissUpdateInstallation() {
         MainActor.assumeIsolated {
             // Keep the in-app notice only while a choice is still pending.
             if choice == nil, window != nil { Updater.shared.availableVersion = nil }
-            choice = nil; cancel = nil; close()
+            choice = nil; cancel = nil; retryTermination = nil; close()
         }
     }
 
@@ -438,7 +444,11 @@ struct UpdateView: View {
                         driver.done()
                     }.buttonStyle(primary).keyboardShortcut(.defaultAction)
                 }
-            case .extracting, .installing:
+            case .installing:
+                if driver.retryTermination != nil {
+                    Button("安装并重新打开") { driver.install() }.buttonStyle(primary).keyboardShortcut(.defaultAction)
+                }
+            case .extracting:
                 EmptyView()
             }
         }

@@ -305,3 +305,43 @@ final class CodexWorkerPipeTests: XCTestCase {
         }
     }
 }
+
+extension CodexWorkerPipeTests {
+    func testCancellingAndTimingOutAWorkerKillsItsTermIgnoringDescendant() async throws {
+        for cancel in [false, true] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let binary = root.appendingPathComponent("worker"), childFile = root.appendingPathComponent("child")
+            let script = """
+            #!/usr/bin/python3
+            import os, signal, time
+            if os.getpgrp() != os.getpid(): os.setpgid(0, 0)
+            ready_read, ready_write = os.pipe()
+            child = os.fork()
+            if child == 0:
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                os.write(ready_write, b'1')
+                while True: time.sleep(0.01)
+            os.read(ready_read, 1)
+            with open('\(childFile.path)', 'w') as f: f.write(str(child))
+            print('{"value":1}', flush=True)
+            while True: time.sleep(0.01)
+            """
+            try script.write(to: binary, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
+            let session = CodexWorkerSession(), start = ContinuousClock.now
+            do {
+                let _: Int = try await session.stream(binary: binary, request: ["test": true], timeout: 2) { (_: [String: Int]) in
+                    if cancel { session.cancel() }
+                    return nil
+                }
+                XCTFail("the worker must stop")
+            } catch { if !FileManager.default.fileExists(atPath: childFile.path) { XCTFail("worker did not initialize: \(error)") } }
+            XCTAssertLessThan(start.duration(to: .now), .seconds(5))
+            let pid = try XCTUnwrap(Int32(String(contentsOf: childFile)))
+            XCTAssertEqual(kill(pid, 0), -1, "the account-server descendant must be reaped before returning")
+            XCTAssertEqual(errno, ESRCH)
+        }
+    }
+}

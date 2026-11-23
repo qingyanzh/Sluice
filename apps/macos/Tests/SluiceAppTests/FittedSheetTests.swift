@@ -35,3 +35,24 @@ final class FittedSheetTests: XCTestCase {
         window.contentView = nil
     }
 }
+
+extension FittedSheetTests {
+    func testScreenCappedFormCanScrollToItsFinalControl() throws {
+        let model = Model(); model.lines = 100
+        let host = NSHostingView(rootView: Form(model: model))
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 420, height: 100), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        for _ in 0..<12 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
+        func scrolls(_ view: NSView) -> [NSScrollView] {
+            (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrolls)
+        }
+        let scroll = try XCTUnwrap(scrolls(host).first)
+        let document = try XCTUnwrap(scroll.documentView)
+        XCTAssertGreaterThan(document.bounds.height, scroll.contentView.bounds.height)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: document.bounds.maxY - scroll.contentView.bounds.height))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        XCTAssertEqual(scroll.contentView.bounds.maxY, document.bounds.maxY, accuracy: 2)
+        XCTAssertLessThanOrEqual(window.contentLayoutRect.height, (NSScreen.main?.visibleFrame.height ?? 900) - 40 + 2)
+    }
+}

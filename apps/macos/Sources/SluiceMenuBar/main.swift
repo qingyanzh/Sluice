@@ -132,6 +132,7 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func build(_ document: MenuDocument, in menu: NSMenu) {
+        MenuKitText.configure(translations: document.translations)
         shown = document
         items = [:]; tests = [:]
         menu.removeAllItems()
@@ -143,6 +144,7 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func show(_ document: MenuDocument) {
         guard let menu = openMenu else { return }
         if let shown, document.sameShape(as: shown) {
+            MenuKitText.configure(translations: document.translations)
             self.shown = document
             menu.minimumWidth = document.minimumWidth
             for row in Self.flatten(document.rows) { update(row) }
@@ -163,6 +165,7 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let item = NSMenuItem(title: row.title, action: row.actionable ? #selector(choose(_:)) : nil, keyEquivalent: "")
             item.target = self
             item.tag = row.id
+            item.representedObject = shown?.generation
             items[row.id] = item
             if let submenu = row.submenu {
                 let menu = NSMenu(title: row.title)
@@ -174,10 +177,11 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if row.kind == .latencyTest, let test = row.test {
                 tests[row.id] = test
                 let id = row.id
+                let generation = shown!.generation
                 let view = MenuLatencyTestView(
                     isTesting: { [weak self] in self?.tests[id]?.testing ?? false },
                     failure: { [weak self] in self?.tests[id]?.failed ?? false },
-                    action: { [weak self] in self?.perform(id) })
+                    action: { [weak self] in self?.perform(id, generation: generation) })
                 item.view = view
             }
             apply(row, to: item)
@@ -225,12 +229,12 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let label = row.accessibilityLabel { item.setAccessibilityLabel(label) }
     }
 
-    @objc private func choose(_ sender: NSMenuItem) { perform(sender.tag) }
+    @objc private func choose(_ sender: NSMenuItem) { if let generation = sender.representedObject as? UUID { perform(sender.tag, generation: generation) } }
 
-    private func perform(_ id: Int) {
+    private func perform(_ id: Int, generation: UUID) {
         // The app may open a window: let it come forward.
         if #available(macOS 14, *) { NSApp.yieldActivation(toApplicationWithBundleIdentifier: "dev.sluice.Sluice") }
-        _ = send(.perform(id))
+        _ = send(.perform(id, generation: generation))
     }
 
     static func flatten(_ rows: [MenuRowData]) -> [MenuRowData] {

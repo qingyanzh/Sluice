@@ -9,6 +9,8 @@ enum CodexExtensionMain {
     }
 
     static func main() {
+        // Descendants inherit this group; the host owns cancellation of all of them.
+        guard getpgrp() == getpid() || setpgid(0, 0) == 0 else { return }
         do {
             let input = FileHandle.standardInput.readDataToEndOfFile()
             guard input.count <= 65_536 else { throw CodexFailure("扩展请求过大。") }

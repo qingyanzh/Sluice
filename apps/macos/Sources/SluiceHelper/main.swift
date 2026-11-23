@@ -238,6 +238,26 @@ final class CoreRunner: NSObject {
     private var process: Process?
     private var outputDrain: DispatchGroup?
     private let recoverDNS: () -> Bool
+    private var dnsRetry: DispatchWorkItem?
+    private var dnsRecoveryPending = false
+    private var dnsRetryDelay: TimeInterval = 1
+
+    /// Recovery survives clearing process ownership and retries independently,
+    /// backing off from 1 s to 60 s while it keeps failing.
+    @discardableResult private func attemptDNSRecovery(retrying: Bool = false) -> Bool {
+        dnsRetry?.cancel(); dnsRetry = nil
+        if !retrying { dnsRetryDelay = 1 }
+        dnsRecoveryPending = !recoverDNS()
+        if !dnsRecoveryPending { dnsRetryDelay = 1; return true }
+        let retry = DispatchWorkItem { [weak self] in
+            guard let self, self.process?.isRunning != true else { return }
+            self.attemptDNSRecovery(retrying: true)
+        }
+        dnsRetry = retry
+        queue.asyncAfter(deadline: .now() + dnsRetryDelay, execute: retry)
+        dnsRetryDelay = min(dnsRetryDelay * 2, 60)
+        return false
+    }
     private var appWatch: ProcessWatch?
     private var owner: UUID?
     private var stopReplies: [(String?) -> Void] = []
@@ -249,7 +269,7 @@ final class CoreRunner: NSObject {
         super.init()
         // A previous enhanced-mode run may have left DNS pointing at the dead
         // fake-IP resolver (core killed before restoring). Recover it up front.
-        queue.async { _ = self.recoverDNS() }
+        queue.async { _ = self.attemptDNSRecovery() }
         if recoverAuxiliaryState {
             proxyQueue.async { self.proxyLease.recoverOrphanedState() }
             // A kill switch that was on stays on after a reboot.
@@ -316,7 +336,7 @@ final class CoreRunner: NSObject {
             // Finish the old output and recovery here before launching a replacement;
             // that callback must check identity before touching the next generation.
             self.outputDrain?.wait()
-            guard self.recoverDNS() else { return reply(0, "", "DNS recovery is incomplete; retry after recovery") }
+            guard self.attemptDNSRecovery() else { return reply(0, "", "DNS recovery is incomplete; retry after recovery") }
             self.process = nil
             self.appWatch?.cancel(); self.appWatch = nil
             let stagedCore: URL
@@ -360,7 +380,7 @@ final class CoreRunner: NSObject {
                 log("core \(p.processIdentifier) exited with \(p.terminationStatus)")
                 self.queue.async {
                     guard self.process === p else { return }
-                    _ = self.recoverDNS()
+                    _ = self.attemptDNSRecovery()
                     self.process = nil; self.outputDrain = nil
                     self.appWatch?.cancel(); self.appWatch = nil
                 }
@@ -407,12 +427,12 @@ final class CoreRunner: NSObject {
         appWatch = nil
         owner = nil
         if !stopReplies.isEmpty { stopReplies.append(reply); return }
-        guard let p = process else { return reply(nil) }
+        guard let p = process else { return reply(attemptDNSRecovery() ? nil : "DNS recovery is incomplete; retry after recovery") }
         guard p.isRunning else {
             p.waitUntilExit(); outputDrain?.wait()
-            _ = recoverDNS()
+            let recovered = attemptDNSRecovery()
             process = nil; outputDrain = nil
-            return reply(nil)
+            return reply(recovered ? nil : "DNS recovery is incomplete; retry after recovery")
         }
         stopReplies.append(reply)
         p.terminate()
@@ -426,10 +446,14 @@ final class CoreRunner: NSObject {
             let error = p.isRunning ? "core \(p.processIdentifier) did not exit after SIGKILL" : nil
             if error == nil { p.waitUntilExit(); drained?.wait() }
             self.queue.async {
+                var error = error
                 if error == nil, self.process === p {
-                    _ = self.recoverDNS()
+                    if !self.attemptDNSRecovery() { error = "DNS recovery is incomplete; retry after recovery" }
                     self.process = nil; self.outputDrain = nil
                 }
+                // The exit callback may already have cleared `process` while its
+                // DNS restore failed. Explicit stop must still report that failure.
+                if error == nil, self.dnsRecoveryPending { error = "DNS recovery is incomplete; retry after recovery" }
                 let replies = self.stopReplies
                 self.stopReplies = []
                 for reply in replies { reply(error) }

@@ -241,6 +241,21 @@ enum PolicyChanges {
         return document.serialise()
     }
 
+    /// Suppress source FINAL rules before installing the local default. IDs come from
+    /// the effective catalog, never from a locally reconstructed matcher hash.
+    static func overridingManagedFinal(in text: String, rules: [RuleRow]) throws -> String {
+        let sources = Set(ProfileKind.of(text).followed)
+        var text = text
+        for rule in rules where rule.type.uppercased() == "FINAL" {
+            guard let source = rule.source, sources.contains(source) else { continue }
+            guard let id = rule.sourceID, let updated = ManagedRules.setSkipped(id, source: source, true, in: text) else {
+                throw APIError(message: "无法识别模板的默认规则，请刷新后重试")
+            }
+            text = updated
+        }
+        return text
+    }
+
     /// Creates `group`, or replaces `originalName` with it (renaming references),
     /// rejects cycles, then applies `usage`.
     static func upsert(_ group: StructuredConfig.Group, originalName: String?, usage: PolicyGroupUse,

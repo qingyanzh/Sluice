@@ -10,6 +10,8 @@ struct ScriptRunStatus: Decodable, Equatable {
     let outcome: String
     var error: String?
     var notes: [String] = []
+    var detailTitle: String { "\(name) · \(type) · \(ms) ms · \(outcomeLabel)" }
+    var accessibilityDetails: String { ([detailTitle] + [error].compactMap { $0 } + notes).joined(separator: "\n") }
     var outcomeLabel: String { switch outcome { case "done": L("已完成"); case "skipped": L("已跳过"); case "error": L("执行出错"); default: outcome } }
 }
 
