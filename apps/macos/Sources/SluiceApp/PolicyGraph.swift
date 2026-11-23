@@ -117,7 +117,7 @@ struct PolicyGraphSheet: View {
             .frame(minHeight: 440)
             HStack { Spacer(); Button(L("完成")) { dismiss() }.glassButton(prominent: true) }
         }
-        .padding(DS.sheetInset).fittedSheet(width: 820)
+        .padding(28).fittedSheet(width: 820)
         .task {
             do { rules = try await core.loadedRules(path: core.configPath) } catch { self.error = error.localizedDescription }
             loading = false

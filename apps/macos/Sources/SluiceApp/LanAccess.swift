@@ -154,7 +154,7 @@ private struct LanSettingsSheet: View {
                 }
             }
         }
-        .padding(DS.sheetInset).fittedSheet(width: 560).disabled(busy)
+        .padding(28).fittedSheet(width: 560).disabled(busy)
         .onAppear { settings = initial }
     }
 }

@@ -195,6 +195,6 @@ struct ExtensionsView: View {
                 renaming = nil
                 Task { await manager.perform(CodexExtensionRequest(.rename, accountID: account.id, label: newLabel)) }
             }
-        }.padding(DS.sheetInset).fittedSheet(width: 440)
+        }.padding(28).fittedSheet(width: 440)
     }
 }
