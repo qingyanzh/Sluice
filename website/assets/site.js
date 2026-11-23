@@ -228,7 +228,7 @@
   async function humanCheck(form) {
     let siteKey = null;
     try { if (!DEMO) siteKey = (await SluiceAPI.config()).turnstile_site_key; } catch { /* off */ }
-    if (!siteKey) return { token: () => undefined, reset() {} };
+    if (!siteKey) return { token: () => undefined, fresh: async () => undefined, reset() {} };
     const box = document.createElement("div");
     box.className = "captcha";
     form.querySelector("button[type=submit]").before(box);
@@ -238,9 +238,25 @@
       s.onload = resolve; s.onerror = resolve;
       document.head.appendChild(s);
     });
-    if (!window.turnstile) return { token: () => undefined, reset() {} };
-    const id = window.turnstile.render(box, { sitekey: siteKey, size: "flexible", language: lang === "en" ? "en" : "zh-cn" });
-    return { token: () => window.turnstile.getResponse(id) || undefined, reset: () => window.turnstile.reset(id) };
+    if (!window.turnstile) return { token: () => undefined, fresh: async () => { throw new ApiError("human_check", T("err.human")); }, reset() {} };
+    let pending = null;
+    const finish = (token) => { if (pending) { const done = pending; pending = null; done(token); } };
+    const id = window.turnstile.render(box, {
+      sitekey: siteKey, size: "flexible", language: lang === "en" ? "en" : "zh-cn",
+      callback: (token) => finish(token), "error-callback": () => finish(null), "expired-callback": () => finish(null),
+    });
+    return {
+      token: () => window.turnstile.getResponse(id) || undefined,
+      reset: () => { form.querySelector("button[type=submit]").before(box); window.turnstile.reset(id); },
+      fresh: (anchor) => new Promise((resolve, reject) => {
+        // The email step is hidden during a resend. Put any interactive challenge by
+        // the resend link, and wait for the new callback rather than reading an old token.
+        anchor.before(box);
+        const timer = setTimeout(() => finish(null), 120000);
+        pending = (token) => { clearTimeout(timer); token ? resolve(token) : reject(new ApiError("human_check", T("err.human"))); };
+        try { window.turnstile.reset(id); } catch { finish(null); }
+      }),
+    };
   }
 
   /** Prices in fen: yearly and lifetime, by number of Macs. */
@@ -258,6 +274,35 @@
   }
   const money = (fen) => "¥" + (fen / 100).toFixed(fen % 100 ? 2 : 0);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  /** A filtered list owns its rows, generation and one in-flight page. */
+  function pagedList(queryOf, fetchPage, key) {
+    let active = null;
+    return {
+      async load(append = false) {
+        const query = queryOf();
+        if (!append || !active || active.query !== query) active = { query, rows: [], loading: false, more: true };
+        const mine = active;
+        if (mine.loading || (append && !mine.more)) return null;
+        mine.loading = true;
+        try {
+          const page = await fetchPage(query, mine.rows.length);
+          if (mine !== active || queryOf() !== query) return null;
+          mine.rows = mine.rows.concat(page[key]); mine.more = page.more;
+          return { ...page, [key]: mine.rows };
+        } catch (err) {
+          if (mine === active && queryOf() === query) throw err;
+          return null;
+        } finally { mine.loading = false; }
+      },
+    };
+  }
+
+  function csvCell(value) {
+    let text = String(value ?? "");
+    if (/^[=+@-]/.test(text)) text = "'" + text;
+    return `"${text.replace(/"/g, '""')}"`;
+  }
 
   // ---------- UI helpers ----------
   const $ = (s, r = document) => r.querySelector(s);
@@ -378,13 +423,18 @@
 
   /** A resend link that counts down before it can be used again. */
   function resendTimer(button, seconds, onResend) {
-    let left = 0, timer;
+    let left = 0, timer, sending = false;
     const tick = () => {
       button.disabled = left > 0;
       button.textContent = left > 0 ? T("code.resendIn", { s: left }) : T("code.resend");
       if (left-- <= 0) clearInterval(timer);
     };
-    button.addEventListener("click", async () => { if (left > 0) return; await onResend(); start(); });
+    button.addEventListener("click", async () => {
+      if (left > 0 || sending) return;
+      sending = true; button.disabled = true;
+      try { if (await onResend()) start(); }
+      finally { sending = false; button.disabled = left > 0; }
+    });
     function start() { left = seconds; clearInterval(timer); tick(); timer = setInterval(tick, 1000); }
     return { start };
   }
@@ -411,9 +461,15 @@
     const emailField = $("[data-field=email]", root), emailInput = $("input", emailField);
     let email = "";
     const code = codeBoxes($("[data-code]", root));
-    const resend = resendTimer($("[data-resend]", root), 60, () => SluiceAPI.signupStart(email, captcha.token()).catch(() => {}));
-    let captcha = { token: () => undefined, reset() {} };
-    humanCheck($("[data-form=email]", root)).then((c) => (captcha = c));
+    const captchaReady = humanCheck($("[data-form=email]", root));
+    const resend = resendTimer($("[data-resend]", root), 60, async () => {
+      try {
+        const captcha = await captchaReady;
+        await SluiceAPI.signupStart(email, await captcha.fresh($("[data-resend]", root)));
+        showAlert(alertBox, "");
+        return true;
+      } catch (err) { showAlert(alertBox, "fail", err.message); return false; }
+    });
 
     $("[data-form=email]", root).addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -423,11 +479,11 @@
       setInvalid(emailField, null);
       await busy(e.submitter || $("button[type=submit]", e.target), async () => {
         try {
-          await SluiceAPI.signupStart(email, captcha.token());
+          await SluiceAPI.signupStart(email, (await captchaReady).token());
           showAlert(alertBox, "");
           $$("[data-email-echo]", root).forEach((el) => (el.textContent = email));
           goTo(root, "code"); resend.start();
-        } catch (err) { captcha.reset(); showAlert(alertBox, "fail", err.message, err.code === "email_taken" ? T("err.emailTakenHint") : ""); }
+        } catch (err) { (await captchaReady).reset(); showAlert(alertBox, "fail", err.message, err.code === "email_taken" ? T("err.emailTakenHint") : ""); }
       });
     });
     $("[data-code]", root).addEventListener("codechange", () => { if (code.value().length === 6) $("[data-form=code] button[type=submit]", root).click(); });
@@ -454,9 +510,15 @@
     const emailField = $("[data-field=email]", root), emailInput = $("input", emailField);
     let email = "";
     const code = codeBoxes($("[data-code]", root));
-    const resend = resendTimer($("[data-resend]", root), 60, () => SluiceAPI.recoverStart(email, captcha.token()).catch(() => {}));
-    let captcha = { token: () => undefined, reset() {} };
-    humanCheck($("[data-form=email]", root)).then((c) => (captcha = c));
+    const captchaReady = humanCheck($("[data-form=email]", root));
+    const resend = resendTimer($("[data-resend]", root), 60, async () => {
+      try {
+        const captcha = await captchaReady;
+        await SluiceAPI.recoverStart(email, await captcha.fresh($("[data-resend]", root)));
+        showAlert(alertBox, "");
+        return true;
+      } catch (err) { showAlert(alertBox, "fail", err.message); return false; }
+    });
     $("[data-form=email]", root).addEventListener("submit", async (e) => {
       e.preventDefault();
       email = emailInput.value.trim();
@@ -464,11 +526,11 @@
       setInvalid(emailField, null);
       await busy($("button[type=submit]", e.target), async () => {
         try {
-          await SluiceAPI.recoverStart(email, captcha.token());
+          await SluiceAPI.recoverStart(email, (await captchaReady).token());
           $$("[data-email-echo]", root).forEach((el) => (el.textContent = email));
           showAlert(alertBox, "info", T("recover.sentTitle"), T("recover.sentText"));
           goTo(root, "code"); resend.start();
-        } catch (err) { captcha.reset(); showAlert(alertBox, "fail", err.message); }
+        } catch (err) { (await captchaReady).reset(); showAlert(alertBox, "fail", err.message); }
       });
     });
     $("[data-code]", root).addEventListener("codechange", () => { if (code.value().length === 6) $("[data-form=code] button[type=submit]", root).click(); });
@@ -844,7 +906,7 @@
     $("[data-admin]", root).hidden = false;
 
     // ----- tabs and chips -----
-    const loaders = { overview: () => loadOverview(), system: () => loadSystem(), summary: () => loadSummary(), orders: () => loadOrders(), accounts: () => loadAccounts(), devices: () => loadDevices(), reports: () => loadReports(), audit: () => loadAudit() };
+    const loaders = { guard: () => loadGuard(), overview: () => loadOverview(), system: () => loadSystem(), summary: () => loadSummary(), orders: () => loadOrders(), accounts: () => loadAccounts(), devices: () => loadDevices(), reports: () => loadReports(), audit: () => loadAudit() };
     let currentTab = "overview";
     function go(tab, filter) {
       currentTab = tab;
@@ -1265,18 +1327,43 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     };
 
+    // ----- reported guard hosts: explicit approval, never a device-count decision -----
+    let guardGeneration = 0;
+    $("[data-refresh-guard]", root).onclick = () => loadGuard();
+    async function loadGuard() {
+      const mine = ++guardGeneration;
+      try {
+        const page = await A("GET", "/guard");
+        if (mine !== guardGeneration) return;
+        const table = $("[data-guard-hosts]", root);
+        table.innerHTML = head("admin.guardPreset", "admin.guardHost", "admin.guardDevices", "admin.lastActive", "") + (page.reported_hosts.length ? page.reported_hosts.map((h, i) =>
+          `<tr><td>${esc(h.preset)}</td><td class="mono">${esc(h.host)}</td><td>${esc(num(h.devices))}${h.devices >= page.quorum ? ` <span class="badge warn">${esc(T("admin.guardSignal"))}</span>` : ""}</td><td>${esc(ago(h.last_seen))}</td>
+          <td class="actions"><button class="btn btn-primary" data-guard-review="${i}" data-status="active">${esc(T("admin.guardApprove"))}</button><button class="btn btn-secondary" data-guard-review="${i}" data-status="retired">${esc(T("admin.guardReject"))}</button></td></tr>`).join("") : empty(5));
+        $$("[data-guard-review]", table).forEach((button) => { button.onclick = async () => {
+          const host = page.reported_hosts[Number(button.dataset.guardReview)];
+          await busy(button, async () => {
+            try {
+              await A("POST", "/guard", { preset: host.preset, kind: "companion", value: host.host, status: button.dataset.status });
+              ok(T("admin.saved")); await loadGuard();
+            } catch (err) { fail(err); }
+          });
+        }; });
+      } catch (err) { if (mine === guardGeneration) fail(err); }
+    }
+
     // ----- devices -----
     const deviceSearch = $("[data-device-search]", root), deviceVersion = $("[data-device-version]", root);
     let deviceRows = [];
     deviceSearch.oninput = debounce(() => loadDevices());
     deviceVersion.oninput = debounce(() => loadDevices());
     $("[data-more-devices]", root).onclick = () => loadDevices(true);
+    const deviceList = pagedList(() => `q=${encodeURIComponent(deviceSearch.value.trim())}&version=${encodeURIComponent(deviceVersion.value.trim())}`, (q, offset) => A("GET", `/devices?${q}&offset=${offset}`), "devices");
     async function loadDevices(append = false) {
       const table = $("[data-devices]", root);
-      if (!append) deviceRows = [];
       try {
-        const page = await A("GET", `/devices?q=${encodeURIComponent(deviceSearch.value.trim())}&version=${encodeURIComponent(deviceVersion.value.trim())}&offset=${deviceRows.length}`);
-        deviceRows = deviceRows.concat(page.devices);
+        const page = await deviceList.load(append);
+        if (!page) return;
+        deviceRows = page.devices;
         $("[data-more-devices]", root).hidden = !page.more;
         table.innerHTML = head("field.email", "admin.deviceName", "admin.model", "admin.os", "admin.appVersion", "admin.firstSeen", "admin.lastActive") + (deviceRows.length ? deviceRows.map((d) =>
           `<tr class="click" data-open="${esc(d.email)}" data-key="${esc(d.email + "|" + d.id)}"><td>${esc(d.email)}${d.disabled ? ` <span class="badge fail">${esc(T("admin.disabled"))}</span>` : ""}</td><td>${esc(d.name)}</td>
@@ -1306,13 +1393,14 @@
           `<tr><td class="mono">${esc(k.key)}</td><td>${esc(String(k.reports))}</td><td>${esc(String(k.devices))}</td><td>${esc(String(k.count))}</td></tr>`).join("") : empty(4));
       } catch (err) { fail(err); }
     }
+    const reportList = pagedList(() => `kind=${encodeURIComponent(chipValue("[data-report-kind]"))}&status=${encodeURIComponent(chipValue("[data-report-status]"))}&q=${encodeURIComponent(reportSearch.value.trim())}`, (q, offset) => A("GET", `/reports?${q}&offset=${offset}`), "reports");
     async function loadReports(append = false) {
       if (!append) loadCompat();
       const table = $("[data-reports]", root);
-      if (!append) reportRows = [];
       try {
-        const page = await A("GET", `/reports?kind=${encodeURIComponent(chipValue("[data-report-kind]"))}&status=${encodeURIComponent(chipValue("[data-report-status]"))}&q=${encodeURIComponent(reportSearch.value.trim())}&offset=${reportRows.length}`);
-        reportRows = reportRows.concat(page.reports);
+        const page = await reportList.load(append);
+        if (!page) return;
+        reportRows = page.reports;
         $("[data-more-reports]", root).hidden = !page.more;
         table.innerHTML = head("admin.time", "admin.reportKind", "admin.summary", "admin.appVersion", "admin.machine", "admin.contact", "admin.size", "order.status") + (reportRows.length ? reportRows.map((r) =>
           `<tr class="click" data-report="${esc(r.id)}"><td class="nowrap">${esc(time(r.created))}</td><td>${reportKind(r.kind)}</td>
@@ -1437,12 +1525,14 @@
     const orderQuery = () => new URLSearchParams({ status: chipValue("[data-order-chips]"), q: orderSearch.value.trim(), plan: $("[data-order-plan]", root).value,
       from: $("[data-order-from]", root).value, to: $("[data-order-to]", root).value }).toString();
     const modeBadge = (o) => o.mode === "upgrade" ? ` <span class="badge">${esc(T("admin.modeUpgrade"))}</span>` : "";
+    const orderList = pagedList(() => orderQuery(), (q, offset) => A("GET", `/orders/find?${q}&offset=${offset}`), "orders");
     async function loadOrders(append = false) {
       const table = $("[data-orders]", root);
-      if (!append) orderRows = [];
       try {
-        const { orders, more, totals } = await A("GET", `/orders/find?${orderQuery()}&offset=${orderRows.length}`);
-        orderRows = orderRows.concat(orders);
+        const page = await orderList.load(append);
+        if (!page) return;
+        const { more, totals } = page;
+        orderRows = page.orders;
         $("[data-more-orders]", root).hidden = !more;
         const t = (k, v, cls = "") => `<div class="total-item ${cls}"><small>${esc(T("admin.tot." + k))}</small><b>${esc(v)}</b></div>`;
         $("[data-order-totals]", root).innerHTML = t("count", num(totals.count)) + t("paid", `${money(totals.paid_amount)} · ${num(totals.paid)}`, "ok")
@@ -1545,9 +1635,8 @@
             all.push(...page.accounts); offset += page.accounts.length;
             if (!page.more || !page.accounts.length) break;
           }
-          const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
           const cols = ["email", "created", "kind", "seats", "lifetime_seats", "expires", "devices", "last_seen", "disabled"];
-          const csv = [cols.join(",")].concat(all.map((a) => cols.map((c) => cell(a[c])).join(","))).join("\n");
+          const csv = [cols.join(",")].concat(all.map((a) => cols.map((c) => csvCell(a[c])).join(","))).join("\n");
           const link = document.createElement("a");
           link.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv" }));
           link.download = `sluice-accounts-${new Date().toISOString().slice(0, 10)}.csv`;
@@ -1557,12 +1646,13 @@
         } catch (err) { fail(err); }
       });
     };
+    const accountList = pagedList(() => `q=${encodeURIComponent(accountSearch.value.trim())}&status=${encodeURIComponent(chipValue("[data-account-chips]"))}`, (q, offset) => A("GET", `/accounts?${q}&offset=${offset}`), "accounts");
     async function loadAccounts(append = false) {
       const table = $("[data-accounts]", root);
-      if (!append) accountRows = [];
       try {
-        const page = await A("GET", `/accounts?q=${encodeURIComponent(accountSearch.value.trim())}&status=${encodeURIComponent(chipValue("[data-account-chips]"))}&offset=${accountRows.length}`);
-        accountRows = accountRows.concat(page.accounts);
+        const page = await accountList.load(append);
+        if (!page) return;
+        accountRows = page.accounts;
         $("[data-more-accounts]", root).hidden = !page.more;
         const now = Date.now();
         table.innerHTML = head("field.email", "account.created", "admin.license", "admin.expires", "admin.devices", "admin.lastMac", "admin.lastActive") + (accountRows.length ? accountRows.map((a) => {
@@ -1741,12 +1831,13 @@
     let auditRows = [];
     auditSearch.oninput = debounce(() => loadAudit());
     $("[data-more-audit]", root).onclick = () => loadAudit(true);
+    const auditList = pagedList(() => `q=${encodeURIComponent(auditSearch.value.trim())}`, (q, offset) => A("GET", `/audit?${q}&offset=${offset}`), "entries");
     async function loadAudit(append = false) {
       const table = $("[data-audit]", root);
-      if (!append) auditRows = [];
       try {
-        const page = await A("GET", "/audit?q=" + encodeURIComponent(auditSearch.value.trim()) + "&offset=" + auditRows.length);
-        auditRows = auditRows.concat(page.entries);
+        const page = await auditList.load(append);
+        if (!page) return;
+        auditRows = page.entries;
         $("[data-more-audit]", root).hidden = !page.more;
         table.innerHTML = head("admin.time", "admin.admin", "admin.action", "admin.target", "admin.detail") + (auditRows.length ? auditRows.map((e) =>
           `<tr><td class="nowrap">${esc(time(e.at))}</td><td>${esc(e.admin)}</td><td><span class="badge">${esc(T("audit." + e.action) === "audit." + e.action ? e.action : T("audit." + e.action))}</span></td><td><button class="link-btn" data-open="${esc(e.target)}">${esc(e.target)}</button></td><td class="muted">${esc(e.detail)}</td></tr>`).join("") : empty(5));

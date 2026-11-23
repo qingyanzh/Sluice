@@ -493,7 +493,9 @@ async fn recover_verify(State(s): State<AppState>, headers: HeaderMap, body: Byt
     let key = crypto::new_key();
     let normalized = crypto::normalize_key(&key).expect("generated key is valid");
     let hash = hash_key(normalized.clone(), lang).await?;
-    s.store.replace_key(account.id, &hash, &normalized[12..], crate::now(), None).map_err(|e| ApiError::internal(lang, e))?;
+    if !s.store.replace_key(&account, &hash, &normalized[12..], crate::now(), None).map_err(|e| ApiError::internal(lang, e))? {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", lang));
+    }
     if let Err(e) = s.mailer.send(&email, Notice::KeyRecovered, lang).await {
         tracing::warn!("notice mail failed: {e:#}");
     }
@@ -599,8 +601,10 @@ async fn rotate_key(State(s): State<AppState>, headers: HeaderMap) -> ApiResult 
     let key = crypto::new_key();
     let normalized = crypto::normalize_key(&key).expect("generated key is valid");
     let hash = hash_key(normalized.clone(), lang).await?;
-    // The session asking stays signed in; every other session and device ends.
-    s.store.replace_key(account.id, &hash, &normalized[12..], crate::now(), Some(&mac)).map_err(|e| ApiError::internal(lang, e))?;
+    // Revalidate after hashing: recovery, revocation and disabling must win.
+    if !s.store.replace_key(&account, &hash, &normalized[12..], crate::now(), Some(&mac)).map_err(|e| ApiError::internal(lang, e))? {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", lang));
+    }
     if let Err(e) = s.mailer.send(&account.email, Notice::KeyRotated, lang).await {
         tracing::warn!("notice mail failed: {e:#}");
     }

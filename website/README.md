@@ -18,6 +18,11 @@ English, light and dark. Not deployed yet.
 `assets/i18n.js` the English strings. The account model and API contract are in
 [AUTH.md](AUTH.md).
 
+Account code resends refresh Turnstile before delivery and show errors without restarting the countdown. Admin lists discard obsolete filter/refresh responses and serialize pagination; account CSV exports encode formula prefixes as text. “守护主机审核” lists pending host reports with their device counts and approve/reject actions. The console requires the real service; the public account flows continue to support demo mode.
+
+Network-free website regression checks: `node --test website/tests/site.test.js`.
+The local-check helper regressions run with `python3 -m unittest discover -s scripts/local-check -p 'test_*.py'` and cover bearer authentication, private token directories and all eight generated configuration variants. Every check row overrides `SLUICE_API_TOKEN_DIR` inside its temporary directory; smoke also creates its own fresh token directory when invoked directly.
+
 ## Preview
 
 Serve the folder over HTTP; `crypto.subtle` needs `localhost` or HTTPS, not `file://`:

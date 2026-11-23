@@ -5,8 +5,8 @@
 //!   app polls it every few minutes with `If-None-Match` and gets `304` while nothing changed.
 //! - `POST /v1/guard/reports` takes what installations found: apps of a guarded vendor the
 //!   list lacks (published at once when the bundle identifier is under one of the vendor's
-//!   prefixes) and hosts a guarded app contacted outside the list (published as a companion
-//!   host once three installations reported it within 30 days). Reports carry a random
+//!   prefixes) and hosts a guarded app contacted outside the list (pending admin approval;
+//!   three installations within 30 days is a review signal only). Reports carry a random
 //!   installation id, never an account; the client address is used for rate limiting only.
 //! - Admins add or retire entries with `POST /v1/admin/guard`; a retired entry is listed as
 //!   retired so installations drop it, and reports never bring it back.
@@ -28,7 +28,7 @@ use crate::store::Store;
 use crate::admin::admin;
 
 pub const KINDS: &[&str] = &["domain", "app", "companion", "prefix", "ip", "team"];
-/// Installations that must report a host before it is published as a companion host.
+/// Reported installations that flag a host for review; not proof of independence.
 pub const HOST_QUORUM: i64 = 3;
 const REPORT_WINDOW: i64 = 30 * 86400;
 const MAX_ITEMS: usize = 50;
@@ -222,12 +222,7 @@ pub fn record_reports(store: &Store, device: &str, items: &[ReportItem], now: i6
                     "INSERT INTO guard_reports (device, preset, kind, value, first_seen, last_seen) VALUES (?1, ?2, 'host', ?3, ?4, ?4)
                      ON CONFLICT (device, preset, kind, value) DO UPDATE SET last_seen = ?4",
                     params![device, item.preset, host, now])?;
-                let devices: i64 = tx.query_row(
-                    "SELECT COUNT(DISTINCT device) FROM guard_reports WHERE preset = ?1 AND kind = 'host' AND value = ?2 AND last_seen >= ?3",
-                    params![item.preset, host, now - REPORT_WINDOW], |r| r.get(0))?;
-                if devices >= HOST_QUORUM && set_item(&tx, &item.preset, "companion", &host, "active", "auto", now)? {
-                    published.push(json!({ "preset": item.preset, "kind": "companion", "value": host }));
-                }
+                // Installation IDs are caller supplied. Only admins may publish hosts.
             }
             _ => {}
         }
@@ -321,7 +316,8 @@ async fn admin_list(State(s): State<AppState>, headers: HeaderMap) -> ApiResult 
         })))?.collect())
         .map_err(|e| ApiError::internal(lang, e))?;
     let pending: Vec<Value> = db.prepare(
-        "SELECT preset, value, COUNT(DISTINCT device), MAX(last_seen) FROM guard_reports WHERE kind = 'host' AND last_seen >= ?1
+        "SELECT preset, value, COUNT(DISTINCT device), MAX(last_seen) FROM guard_reports r WHERE kind = 'host' AND last_seen >= ?1
+         AND NOT EXISTS (SELECT 1 FROM guard_items i WHERE i.preset = r.preset AND i.value = r.value AND i.kind IN ('domain', 'companion'))
          GROUP BY preset, value ORDER BY COUNT(DISTINCT device) DESC LIMIT 200")
         .and_then(|mut stmt| stmt.query_map([crate::now() - REPORT_WINDOW], |r| Ok(json!({
             "preset": r.get::<_, String>(0)?, "host": r.get::<_, String>(1)?, "devices": r.get::<_, i64>(2)?,
@@ -388,7 +384,7 @@ mod tests {
     }
 
     #[test]
-    fn vendor_apps_publish_at_once_and_hosts_after_a_quorum() {
+    fn vendor_apps_publish_at_once_but_host_quorum_only_signals_review() {
         let s = store();
         import(&s, &json!({"version": 1, "presets": {"chatgpt": {"domains": ["chatgpt.com"], "app-prefixes": ["com.openai."]}}}), "seed", 1).unwrap();
         let app = |v: &str| ReportItem { preset: "chatgpt".into(), kind: "app".into(), value: v.into() };
@@ -403,8 +399,8 @@ mod tests {
         }
         assert!(record_reports(&s, "device-0001", &[host("events.statsigapi.net")], 30).unwrap().is_empty(), "one device counts once");
         let third = record_reports(&s, "device-0003", &[host("events.statsigapi.net")], 40).unwrap();
-        assert_eq!(third, vec![json!({"preset": "chatgpt", "kind": "companion", "value": "events.statsigapi.net"})]);
-        assert_eq!(feed(&s).unwrap()["presets"]["chatgpt"]["companions"], json!(["events.statsigapi.net"]));
+        assert!(third.is_empty());
+        assert!(feed(&s).unwrap()["presets"]["chatgpt"]["companions"].is_null());
     }
 
     #[test]

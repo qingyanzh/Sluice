@@ -147,7 +147,8 @@ for name in "${names[@]}"; do
         (
             set -e
             export CHECK_WORK="$work/$name"
-            mkdir -p "$CHECK_WORK/home" "$CHECK_WORK/tmp"
+            mkdir -p "$CHECK_WORK/home" "$CHECK_WORK/tmp" "$CHECK_WORK/api-tokens"
+            export SLUICE_API_TOKEN_DIR="$CHECK_WORK/api-tokens"
             export HOME="$CHECK_WORK/home" CFFIXED_USER_HOME="$CHECK_WORK/home" TMPDIR="$CHECK_WORK/tmp/"
             export XDG_CACHE_HOME="$HOME/.cache" CLANG_MODULE_CACHE_PATH="$HOME/clang-cache"
             "check_${name//-/_}"

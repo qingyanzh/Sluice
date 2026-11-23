@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import time
+import tempfile
 from urllib.parse import urlencode
 import zipfile
 
@@ -73,7 +74,7 @@ def examples():
 
 def generated():
     files = sorted(Path(os.environ['SLUICE_GENERATED_CONFIG_DIR']).glob('*.conf'))
-    assert {p.stem for p in files} == {'starter', 'select', 'url-test', 'fallback', 'load-balance'}, files
+    assert {p.stem for p in files} == {'starter', 'select', 'url-test', 'fallback', 'load-balance', 'smart', 'subnet', 'relay'}, files
     for source in files:
         cli('check', source)
 
@@ -204,6 +205,27 @@ def diag():
     print(f'PASS: {len(secrets)} fixture secrets absent from all unzipped diagnostics files')
 
 
+def smoke_environment():
+    # Always override an inherited directory, including when check.py runs directly.
+    environment = os.environ.copy()
+    environment['SLUICE_API_TOKEN_DIR'] = tempfile.mkdtemp(prefix='api-tokens-', dir=WORK)
+    return environment
+
+
+def api_call(port, method, path, token=None, expected=200):
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+    try:
+        headers = {'Authorization': f'Bearer {token}'} if token else {}
+        connection.request(method, path, headers=headers)
+        response = connection.getresponse()
+        data = json.loads(response.read())
+        assert response.status == expected, (method, path, response.status, data)
+        print(f'{method} {path}: {response.status} JSON', flush=True)
+        return data
+    finally:
+        connection.close()
+
+
 def smoke():
     # Validate file:// sources even when the sandbox prevents the live API check.
     file_sources = f'''LocalSubscription = select, policy-path={(FIX / 'clash.yaml').as_uri()}
@@ -240,17 +262,11 @@ P = select, DIRECT, REJECT, url=http://127.0.0.1:{api_port}/v1/mode
 ''' + file_sources)
     process = None
 
-    def call(method, path, expected=200):
-        connection = http.client.HTTPConnection('127.0.0.1', api_port, timeout=5)
-        try:
-            connection.request(method, path)
-            response = connection.getresponse()
-            data = json.loads(response.read())
-            assert response.status == expected, (method, path, response.status, data)
-            print(f'{method} {path}: {response.status} JSON', flush=True)
-            return data
-        finally:
-            connection.close()
+    token = None
+    environment = smoke_environment()
+
+    def call(method, path, expected=200, authenticated=True):
+        return api_call(api_port, method, path, token if authenticated else None, expected)
 
     def interrupted(signum, frame):
         raise SystemExit(128 + signum)
@@ -258,17 +274,20 @@ P = select, DIRECT, REJECT, url=http://127.0.0.1:{api_port}/v1/mode
     signal.signal(signal.SIGTERM, interrupted)
     try:
         with (WORK / 'core.log').open('w') as logfile:
-            process = subprocess.Popen([BIN, 'run', str(config)], stdout=logfile, stderr=subprocess.STDOUT)
+            process = subprocess.Popen([BIN, 'run', str(config)], stdout=logfile, stderr=subprocess.STDOUT, env=environment)
         deadline = time.monotonic() + 10
         while True:
             assert process.poll() is None, (WORK / 'core.log').read_text()
             try:
+                token = (Path(environment['SLUICE_API_TOKEN_DIR']) / f'api-token-{api_port}').read_text().strip()
+                assert token, 'Core wrote an empty API token'
                 call('GET', '/v1/mode')
                 break
             except (OSError, http.client.HTTPException):
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(0.1)
+        call('POST', '/v1/dns/flush', expected=401, authenticated=False)
         for path in ['subscriptions', 'policies', 'route?target=127.0.0.1:80', 'mode', 'traffic',
                      'dns', 'connections', 'connections/active', 'stats', 'profile']:
             call('GET', '/v1/' + path)
