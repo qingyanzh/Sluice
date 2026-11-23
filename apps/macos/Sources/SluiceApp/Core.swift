@@ -3775,15 +3775,7 @@ final class Core: ObservableObject {
                         title: error.headline, hint: error.hint, detail: message,
                         key: "problem." + (error.headline == "操作没有完成" ? message : error.headline))
         } else if level == "APP" || message.contains("proxy listening on") || message.contains("system routes and DNS restored") {
-            let title: String
-            if message.contains("proxy listening on") {
-                title = message.replacingOccurrences(of: "HTTP proxy listening on ", with: "HTTP 代理服务已启动，监听于 ")
-                    .replacingOccurrences(of: "SOCKS5 proxy listening on ", with: "SOCKS5 代理服务已启动，监听于 ")
-            } else if message.contains("system routes and DNS restored") { title = "系统路由和 DNS 已恢复" }
-            else if message.hasPrefix("started core as root") { title = "增强模式内核已启动" }
-            else if message.hasPrefix("started core ") { title = "代理内核已启动" }
-            else if message.hasPrefix("core exited with status 0") { title = "代理内核已停止" }
-            else { title = message }
+            let title = AppEvents.statusTitle(message)
             events.post(.status, title: title, detail: title == message ? nil : message)
         }
         nextID += 1

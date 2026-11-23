@@ -365,3 +365,36 @@ struct NoticeStrip: View {
         }
     }
 }
+
+
+extension AppEvents {
+    /// The title shown for an app status message: the app logs in English (for diagnostics);
+    /// the notice strip says it in the interface language. Unknown messages pass through.
+    nonisolated static func statusTitle(_ message: String) -> String {
+        if message.contains("proxy listening on") {
+            return message.replacingOccurrences(of: "HTTP proxy listening on ", with: L("HTTP 代理服务已启动，监听于 "))
+                .replacingOccurrences(of: "SOCKS5 proxy listening on ", with: L("SOCKS5 代理服务已启动，监听于 "))
+        }
+        let table: [(String, String)] = [
+            ("system routes and DNS restored", "系统路由和 DNS 已恢复"),
+            ("started core as root", "增强模式内核已启动"),
+            ("started core ", "代理内核已启动"),
+            ("core exited with status 0", "代理内核已停止"),
+            ("core exited with status", "代理内核意外退出"),
+            ("core process ended", "代理内核已结束"),
+            ("attached to existing core", "已连接到正在运行的内核"),
+            ("network changed on the same interface", "网络已变化，增强模式已切换到新网关"),
+            ("network changed to another interface", "网络已切换，正在重启增强模式"),
+            ("network changed; restarting stopped core", "网络已变化，正在重新启动内核"),
+            ("network changed; checking egress guard", "网络已变化，正在重新检查出口守护"),
+            ("egress guard kill switch on", "出口守护的断网保护已开启"),
+            ("egress guard kill switch off", "出口守护的断网保护已关闭"),
+            ("egress guard presets applied", "出口守护清单已更新"),
+            ("egress guard found unguarded apps", "出口守护发现并加入了新应用"),
+            ("egress guard: added ", "出口守护已加入疑似应用"),
+        ]
+        if message.hasPrefix("egress guard: "), message.contains("without being guarded") { return L("发现未守护的应用访问了守护服务，已临时守护") }
+        for (prefix, title) in table where message.hasPrefix(prefix) { return L(title) }
+        return message
+    }
+}
