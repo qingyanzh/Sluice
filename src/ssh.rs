@@ -71,6 +71,14 @@ impl SshConfig {
     pub async fn connect(&self, target: &Target) -> Result<BoxStream> {
         tokio::time::timeout(Duration::from_secs(15), async {
             let wire = transport::dial_stream(&self.server, self.port).await?;
+            // russh's Handle does not abort its driver, including blocked flushes.
+            // Keep the cancellation owner outside russh from handshake through disposal.
+            let cancelled = tokio_util::sync::CancellationToken::new();
+            let guard = cancelled.clone().drop_guard();
+            let wire = CancelledIo {
+                wire,
+                cancelled: Box::pin(cancelled.cancelled_owned()),
+            };
             let client = VerifyHost(self.clone());
             let config = Arc::new(client::Config {
                 nodelay: true,
@@ -112,7 +120,7 @@ impl SshConfig {
                 .await?;
             Ok(crate::util::keep_stream(
                 Box::new(channel.into_stream()),
-                session,
+                (session, guard),
             ))
         })
         .await
@@ -135,5 +143,96 @@ impl client::Handler for VerifyHost {
             None => keys::check_known_hosts(&config.server, config.port, key),
         };
         Ok(result.unwrap_or(false))
+    }
+}
+
+/// Wake even when russh is blocked inside transport IO, outside its message select.
+struct CancelledIo {
+    wire: BoxStream,
+    cancelled: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
+}
+impl CancelledIo {
+    fn check(&mut self, cx: &mut std::task::Context<'_>) -> std::io::Result<()> {
+        if self.cancelled.as_mut().poll(cx).is_ready() {
+            Err(std::io::ErrorKind::ConnectionAborted.into())
+        } else {
+            Ok(())
+        }
+    }
+}
+impl tokio::io::AsyncRead for CancelledIo {
+    fn poll_read(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> std::task::Poll<std::io::Result<()>> {
+        self.check(cx)?;
+        std::pin::Pin::new(&mut self.wire).poll_read(cx, buf)
+    }
+}
+impl tokio::io::AsyncWrite for CancelledIo {
+    fn poll_write(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
+        self.check(cx)?;
+        std::pin::Pin::new(&mut self.wire).poll_write(cx, buf)
+    }
+    fn poll_flush(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        self.check(cx)?;
+        std::pin::Pin::new(&mut self.wire).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        self.check(cx)?;
+        std::pin::Pin::new(&mut self.wire).poll_shutdown(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    struct BlockedPeer(tokio::sync::mpsc::Sender<()>);
+    impl russh::server::Handler for BlockedPeer {
+        type Error = russh::Error;
+        async fn auth_password(&mut self, _: &str, _: &str) -> Result<russh::server::Auth, Self::Error> {
+            Ok(russh::server::Auth::Accept)
+        }
+        async fn channel_open_direct_tcpip(&mut self, _: russh::Channel<russh::server::Msg>, _: &str, _: u32, _: &str, _: u32, _: &mut russh::server::Session) -> Result<bool, Self::Error> {
+            Ok(true)
+        }
+        async fn data(&mut self, _: russh::ChannelId, _: &[u8], _: &mut russh::server::Session) -> Result<(), Self::Error> {
+            let _ = self.0.send(()).await;
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_a_stream_cancels_a_driver_blocked_on_transport_write() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let key = ssh_key::PrivateKey::random(&mut rand::thread_rng(), ssh_key::Algorithm::Ed25519).unwrap();
+            let pin = key.public_key().fingerprint(ssh_key::HashAlg::Sha256).to_string();
+            let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
+            let (wire, peer) = tokio::io::duplex(1024);
+            let (observed, mut blocked) = tokio::sync::mpsc::channel(1);
+            let server = tokio::spawn(async move {
+                russh::server::run_stream(config, peer, BlockedPeer(observed)).await.unwrap().await
+            });
+            let (sentinel, released) = tokio::sync::oneshot::channel::<()>();
+            let wire = crate::util::keep_stream(Box::new(wire), sentinel);
+            let node = SshConfig { server: "memory.invalid".into(), port: 22, username: "user".into(), password: Some("secret".into()), private_key: None, host_key: Some(pin), known_hosts: None };
+            let mut stream = transport::through(wire, node.connect(&Target::new("example.test", 443))).await.unwrap();
+            stream.write_all(&[1; 16384]).await.unwrap();
+            blocked.recv().await.unwrap();
+            // The peer's handler is now stalled, so its transport no longer reads.
+            assert!(tokio::time::timeout(Duration::from_millis(100), stream.write_all(&vec![2; 8 * 1024 * 1024])).await.is_err());
+            drop(stream);
+            released.await.unwrap_err();
+            server.abort();
+        }).await.expect("a blocked russh driver retained its transport");
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_handshake_releases_the_transport() {
+        let (wire, _peer) = tokio::io::duplex(1024);
+        let (sentinel, released) = tokio::sync::oneshot::channel::<()>();
+        let wire = crate::util::keep_stream(Box::new(wire), sentinel);
+        let node = SshConfig { server: "memory.invalid".into(), port: 22, username: "user".into(), password: Some("secret".into()), private_key: None, host_key: Some("unused".into()), known_hosts: None };
+        assert!(tokio::time::timeout(Duration::from_millis(30), transport::through(wire, node.connect(&Target::new("example.test", 443)))).await.is_err());
+        tokio::time::timeout(Duration::from_secs(1), released).await.unwrap().unwrap_err();
     }
 }

@@ -205,6 +205,30 @@ mod tests {
     use super::*;
     use tokio::io::AsyncReadExt;
 
+    #[tokio::test]
+    async fn only_tcp_mux_udp_consumes_the_relay_and_exchanges_xudp() {
+        let transport = Transport::new("memory.invalid".into(), 1, false, None, false, None).unwrap();
+        let node = VlessServer::new(transport, "b831381d-6324-4d53-ad4f-8cda48b30811", None).unwrap();
+        let header = request_header(&node.uuid, None, CMD_MUX, None).unwrap();
+        let mux = crate::singmux::Mux::new(crate::singmux::Base::Vless(node), crate::singmux::MuxOptions {
+            protocol: crate::singmux::Protocol::Smux, padding: false, only_tcp: true,
+        });
+        let target = Target::new("1.1.1.1", 53);
+        let (wire, mut peer) = tokio::io::duplex(4096);
+        let mut pipe = crate::transport::through(Box::new(wire), mux.open_udp_unshared(&target)).await.unwrap();
+        pipe.tx.send(crate::udp::Packet { addr: target.clone(), data: b"query".to_vec() }).await.unwrap();
+        let frame = crate::udp::xudp_frame(true, &target, b"query").unwrap();
+        let mut bytes = vec![0; header.len() + frame.len()];
+        tokio::time::timeout(std::time::Duration::from_secs(1), peer.read_exact(&mut bytes)).await.unwrap().unwrap();
+        assert_eq!(&bytes[..header.len()], header);
+        assert_eq!(&bytes[header.len()..], frame);
+        peer.write_all(&[0, 0]).await.unwrap();
+        peer.write_all(&crate::udp::xudp_frame(true, &target, b"answer").unwrap()).await.unwrap();
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(1), pipe.rx.recv()).await.unwrap().unwrap();
+        assert_eq!(reply.data, b"answer");
+        assert_eq!(reply.addr.to_string(), target.to_string());
+    }
+
     #[test]
     fn uuid_and_header() {
         let u = parse_uuid("b831381d-6324-4d53-ad4f-8cda48b30811").unwrap();

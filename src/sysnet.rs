@@ -365,15 +365,30 @@ fn default_gateway6() -> Option<String> {
     out.lines().find_map(|l| l.trim().strip_prefix("gateway:").map(|s| s.trim().to_string()))
 }
 
-/// Same as `ensure_scoped_default`, for IPv6.
-fn ensure_scoped_default6(iface: &str, gw: &str) -> Result<bool> {
-    let table = sh("netstat", &["-rn", "-f", "inet6"])?;
-    if has_scoped_default(&table, iface) {
-        return Ok(false);
+#[derive(Debug, PartialEq, Eq)]
+enum ScopedRouteChange { Unchanged, Added, Repaired }
+
+/// Compare the real route table with the physical snapshot, rather than merely
+/// checking presence. Updating an existing route does not transfer its ownership.
+fn ensure_scoped_default6(iface: &str, gw: &str) -> Result<ScopedRouteChange> {
+    scoped_default6(iface, gw, sh)
+}
+
+fn scoped_default6(iface: &str, gw: &str, mut run: impl FnMut(&str, &[&str]) -> Result<String>) -> Result<ScopedRouteChange> {
+    let table = run("netstat", &["-rn", "-f", "inet6"])?;
+    let existing = table.lines().find_map(|line| {
+        let cols: Vec<_> = line.split_whitespace().collect();
+        (cols.len() >= 4 && cols[0] == "default" && cols[2].contains('I') && cols[3] == iface).then(|| cols[1])
+    });
+    // netstat may print a zone on a link-local gateway; -ifscope already names it.
+    let address = |value: &str| value.split('%').next().unwrap_or(value).parse::<std::net::Ipv6Addr>().ok();
+    if existing.is_some_and(|old| old == gw || address(old).is_some_and(|old| Some(old) == address(gw))) {
+        return Ok(ScopedRouteChange::Unchanged);
     }
-    sh("route", &["-n", "add", "-inet6", "-ifscope", iface, "-net", "default", gw])?;
-    info!("added IPv6 default route scoped to {iface}");
-    Ok(true)
+    let (verb, change) = if existing.is_some() { ("change", ScopedRouteChange::Repaired) } else { ("add", ScopedRouteChange::Added) };
+    run("route", &["-n", verb, "-inet6", "-ifscope", iface, "-net", "default", gw])?;
+    info!("updated IPv6 default route scoped to {iface} via {gw}");
+    Ok(change)
 }
 
 fn default_gateway() -> Option<String> {
@@ -480,17 +495,24 @@ pub fn refresh_pinned() -> Option<NetworkVerdict> {
     let (iface, router) = PINNED.lock().unwrap().clone()?;
     let physical = crate::policy::physical_network();
     let present = sh("netstat", &["-rn", "-f", "inet"]).map(|t| has_scoped_default(&t, &iface)).unwrap_or(true);
-    let verdict = network_verdict((&iface, router), (&physical.interface, physical.router), present);
+    let ipv4_verdict = network_verdict((&iface, router), (&physical.interface, physical.router), present);
+    let mut verdict = ipv4_verdict;
     // IPv6 was captured before this network had any: once it does, Sluice's own IPv6 (DIRECT to
     // an IPv6 address) needs the egress interface's scoped default, as at startup.
     if CAPTURES_IPV6.load(std::sync::atomic::Ordering::Acquire) && physical.interface == iface {
         if let Some(gw6) = physical.router6.as_ref() {
-            if let Ok(true) = ensure_scoped_default6(&iface, &gw6.to_string()) {
-                *LATE_SCOPED6.lock().unwrap() = Some(iface.clone());
+            match ensure_scoped_default6(&iface, gw6) {
+                Ok(ScopedRouteChange::Added) => {
+                    *LATE_SCOPED6.lock().unwrap() = Some(iface.clone());
+                    verdict = NetworkVerdict::Repaired;
+                }
+                Ok(ScopedRouteChange::Repaired) => verdict = NetworkVerdict::Repaired,
+                Ok(ScopedRouteChange::Unchanged) => {},
+                Err(error) => { warn!("could not repair the IPv6 scoped default route: {error:#}"); return Some(NetworkVerdict::Restart); }
             }
         }
     }
-    if verdict == NetworkVerdict::Repaired {
+    if ipv4_verdict == NetworkVerdict::Repaired {
         if present { let _ = sh("route", &["-n", "delete", "-ifscope", &iface, "-net", "default"]); }
         match ensure_scoped_default(&iface) {
             Ok(_) => {
@@ -601,7 +623,7 @@ impl SystemGuard {
                 sh("ifconfig", &[tun, "inet6", TUN_ADDR6, "prefixlen", "64"])?;
                 let physical = crate::policy::physical_network();
                 let egress_gw6 = if physical.interface == egress { physical.router6.unwrap_or_else(|| gw6.clone()) } else { gw6.clone() };
-                if ensure_scoped_default6(egress, &egress_gw6)? {
+                if ensure_scoped_default6(egress, &egress_gw6)? == ScopedRouteChange::Added {
                     guard.scoped_default6 = Some(egress.to_string());
                 }
                 for net in ["::/1", "8000::/1"].into_iter().chain(plan.included6.iter().map(String::as_str)) {
@@ -691,6 +713,33 @@ impl Drop for SystemGuard {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ipv6_refresh_repairs_stale_gateways_without_claiming_existing_routes() {
+        let table = "Destination Gateway Flags Netif\ndefault fe80::a%en0 UGcIg en0\ndefault fe80::b%en1 UGcIg en1\n";
+        let mut calls = Vec::new();
+        let result = scoped_default6("en0", "fe80::b%en0", |program, args| {
+            calls.push((program.to_string(), args.iter().map(|s| s.to_string()).collect::<Vec<_>>()));
+            Ok(if program == "netstat" { table.to_string() } else { String::new() })
+        }).unwrap();
+        assert_eq!(result, ScopedRouteChange::Repaired, "an existing route stays owned by its original creator");
+        assert_eq!(calls[1].0, "route");
+        assert_eq!(calls[1].1, ["-n", "change", "-inet6", "-ifscope", "en0", "-net", "default", "fe80::b%en0"]);
+        assert_eq!(scoped_default6("en0", "fe80::a", |program, _| {
+            assert_eq!(program, "netstat", "a correct gateway needs no mutation");
+            Ok(table.into())
+        }).unwrap(), ScopedRouteChange::Unchanged);
+        let mut verbs = Vec::new();
+        assert_eq!(scoped_default6("en2", "fe80::c", |program, args| {
+            if program == "route" { verbs.push(args[1].to_string()); }
+            Ok(table.into())
+        }).unwrap(), ScopedRouteChange::Added, "only newly added routes require later deletion");
+        assert_eq!(verbs, ["add"]);
+        assert!(scoped_default6("en0", "fe80::b", |program, _| {
+            if program == "route" { bail!("injected route failure"); }
+            Ok(table.into())
+        }).is_err());
+    }
+
 
     #[test]
     fn a_partial_gateway_setup_restores_forwarding_without_touching_the_system() {

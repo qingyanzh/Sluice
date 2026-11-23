@@ -92,8 +92,12 @@ pub async fn request_tunnel(wire: BoxStream, request: http::Request<()>) -> Resu
             Ok::<_, anyhow::Error>(())
         };
         // Preserve half closes, but cancel both directions on protocol/I/O failure.
-        let _ = tokio::try_join!(upload, download);
-        driver.abort();
+        if tokio::try_join!(upload, download).is_err() {
+            driver.abort();
+        }
+        // On success the last DATA/END_STREAM is only queued. Once these
+        // stream handles drop, h2 drives the remaining frames and closes itself.
+        // The returned stream still owns the driver for explicit cancellation.
     });
     Ok(crate::util::keep_stream(Box::new(app), tasks))
 }
@@ -101,6 +105,61 @@ pub async fn request_tunnel(wire: BoxStream, request: http::Request<()>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn graceful_completion_drains_queued_upload_after_response_eof() {
+        use std::{pin::Pin, sync::{Arc, atomic::{AtomicBool, Ordering}}, task::{Context, Poll}};
+        use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+        struct Gate {
+            wire: tokio::io::DuplexStream,
+            blocked: Arc<AtomicBool>,
+            wake: Arc<std::sync::Mutex<Option<std::task::Waker>>>,
+        }
+        impl AsyncRead for Gate {
+            fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+                Pin::new(&mut self.wire).poll_read(cx, buf)
+            }
+        }
+        impl AsyncWrite for Gate {
+            fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+                *self.wake.lock().unwrap() = Some(cx.waker().clone());
+                if self.blocked.load(Ordering::SeqCst) { return Poll::Pending; }
+                Pin::new(&mut self.wire).poll_write(cx, buf)
+            }
+            fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> { Pin::new(&mut self.wire).poll_flush(cx) }
+            fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> { Pin::new(&mut self.wire).poll_shutdown(cx) }
+        }
+        let blocked = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(std::sync::Mutex::new(None));
+        let (wire, peer) = tokio::io::duplex(1024);
+        let server = tokio::spawn(async move {
+            let mut connection = h2::server::handshake(peer).await.unwrap();
+            let (request, mut response) = connection.accept().await.unwrap().unwrap();
+            response.send_response(http::Response::new(()), true).unwrap();
+            let driver = tokio::spawn(async move { while connection.accept().await.is_some() {} });
+            let mut body = request.into_body();
+            let mut data = Vec::new();
+            while let Some(chunk) = body.data().await {
+                let chunk = chunk.unwrap();
+                data.extend_from_slice(&chunk);
+                body.flow_control().release_capacity(chunk.len()).unwrap();
+            }
+            assert_eq!(data, vec![42; 32000]);
+            driver.abort();
+        });
+        let gate = Gate { wire, blocked: blocked.clone(), wake: wake.clone() };
+        let mut app = connect(Box::new(gate), &Target::new("example.test", 443), None).await.unwrap();
+        // Observe the response half close before blocking all transport writes.
+        assert_eq!(app.read(&mut [0]).await.unwrap(), 0);
+        blocked.store(true, Ordering::SeqCst);
+        app.write_all(&vec![42; 32000]).await.unwrap();
+        app.shutdown().await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        assert!(!server.is_finished(), "the blocked upload has not drained yet");
+        blocked.store(false, Ordering::SeqCst);
+        if let Some(waker) = wake.lock().unwrap().take() { waker.wake(); }
+        tokio::time::timeout(std::time::Duration::from_secs(1), server).await.unwrap().unwrap();
+    }
+
     #[tokio::test]
     async fn canceled_handshakes_and_dropped_tunnels_release_silent_peers() {
         for answer in [false, true] {

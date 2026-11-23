@@ -145,7 +145,7 @@ impl Juicity {
         Ok(tls)
     }
 
-    async fn dial(&self) -> Result<(quinn::Endpoint, quinn::Connection)> {
+    async fn dial(&self) -> Result<Session> {
         let peer = crate::util::resolve_proxy(&self.server, self.port).await?
             .into_iter().next().ok_or_else(|| anyhow!("no juicity server address"))?;
         let endpoint = match crate::quic_pipe::take()? {
@@ -169,27 +169,19 @@ impl Juicity {
         let mut command = vec![0u8, 0];
         command.extend_from_slice(&self.uuid);
         command.extend_from_slice(&token);
-        // Authentication gets no answer and nothing waits for it.
-        let auth = connection.clone();
-        tokio::spawn(async move {
-            let result = async {
-                let mut stream = auth.open_uni().await?;
-                stream.write_all(&command).await?;
-                stream.finish()?;
-                Ok::<_, anyhow::Error>(())
-            }.await;
-            if let Err(e) = result { log::debug!("juicity: authentication not sent: {e:#}"); }
-        });
-        Ok((endpoint, connection))
+        Ok(Session::new(endpoint, connection, command))
     }
 
-    async fn stream(&self, network: u8, target: &Target) -> Result<(BoxStream, (quinn::Endpoint, quinn::Connection))> {
-        let (endpoint, connection) = self.dial().await?;
+    async fn stream(&self, network: u8, target: &Target) -> Result<(BoxStream, Session)> {
+        let session = self.dial().await?;
         let mut header = vec![network];
         target.write_socks_addr(&mut header)?;
-        let (mut send, recv) = tokio::time::timeout(TIMEOUT, connection.open_bi()).await??;
-        send.write_all(&header).await?;
-        Ok((Box::new(tokio::io::join(recv, send)), (endpoint, connection)))
+        let (send, recv) = tokio::time::timeout(TIMEOUT, async {
+            let (mut send, recv) = session.connection.open_bi().await?;
+            send.write_all(&header).await?;
+            Ok::<_, anyhow::Error>((send, recv))
+        }).await??;
+        Ok((Box::new(tokio::io::join(recv, send)), session))
     }
 
     pub async fn connect(&self, target: &Target) -> Result<BoxStream> {
@@ -203,6 +195,36 @@ impl Juicity {
         let UdpPipe { tx, rx } = side;
         crate::udp::over_stream(stream, crate::udp::Framing::SingMux, rx, tx, false);
         Ok(crate::udp::keep_pipe(app, owner))
+    }
+}
+
+struct Session {
+    _endpoint: quinn::Endpoint,
+    connection: quinn::Connection,
+    authentication: tokio::task::JoinHandle<()>,
+}
+impl Session {
+    fn new(endpoint: quinn::Endpoint, connection: quinn::Connection, command: Vec<u8>) -> Self {
+        let auth = connection.clone();
+        let authentication = tokio::spawn(async move {
+            let result = tokio::time::timeout(TIMEOUT, async {
+                let mut stream = auth.open_uni().await?;
+                stream.write_all(&command).await?;
+                stream.finish()?;
+                Ok::<_, anyhow::Error>(())
+            }).await;
+            if !matches!(result, Ok(Ok(()))) {
+                log::debug!("juicity: authentication failed or timed out");
+                auth.close(0u32.into(), b"authentication failed");
+            }
+        });
+        Self { _endpoint: endpoint, connection, authentication }
+    }
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.authentication.abort();
+        self.connection.close(0u32.into(), b"session closed");
     }
 }
 
@@ -241,6 +263,38 @@ impl ServerCertVerifier for PinnedChain {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn disposing_tcp_or_udp_cancels_authentication_without_uni_credit() {
+        for udp in [false, true] {
+            let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+            let mut config = server(&cert);
+            let mut transport = quinn::TransportConfig::default();
+            transport.max_concurrent_uni_streams(0u32.into());
+            config.transport_config(Arc::new(transport));
+            let (path, endpoint) = crate::quic_pipe::test_server(config).unwrap();
+            let (ready, waiting) = tokio::sync::oneshot::channel();
+            let peer = tokio::spawn(async move {
+                let connection = endpoint.accept().await.unwrap().await.unwrap();
+                let _request = connection.accept_bi().await.unwrap();
+                ready.send(()).unwrap();
+                tokio::time::timeout(Duration::from_secs(2), connection.closed()).await.expect("detached authentication retained the session");
+            });
+            let (_, crate::config::ProxyDef::Juicity(node)) = crate::config::parse_proxy(
+                "J=juicity,127.0.0.1,443,uuid=01010101-0101-0101-0101-010101010101,password=secret,sni=localhost,skip-cert-verify=true"
+            ).unwrap() else { panic!() };
+            if udp {
+                let pipe = crate::quic_pipe::through(path, node.open_udp(&Target::new("1.1.1.1", 53))).await.unwrap();
+                waiting.await.unwrap();
+                drop(pipe);
+            } else {
+                let stream = crate::quic_pipe::through(path, node.connect(&Target::new("example.com", 443))).await.unwrap();
+                waiting.await.unwrap();
+                drop(stream);
+            }
+            peer.await.unwrap();
+        }
+    }
+
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

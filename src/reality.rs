@@ -170,6 +170,8 @@ struct RecordCipher {
     aead: Aead2,
     iv: [u8; 12],
     seq: u64,
+    suite: Suite,
+    secret: Vec<u8>,
 }
 
 impl RecordCipher {
@@ -181,7 +183,12 @@ impl RecordCipher {
             Suite::Aes256Gcm => Aead2::Aes256(Aes256Gcm::new_from_slice(&key).unwrap()),
             Suite::Chacha20 => Aead2::Chacha(ChaCha20Poly1305::new_from_slice(&key).unwrap()),
         };
-        RecordCipher { aead, iv, seq: 0 }
+        RecordCipher { aead, iv, seq: 0, suite, secret: traffic_secret.to_vec() }
+    }
+
+    fn update(&mut self) {
+        let secret = expand_label(self.suite.hash(), &self.secret, "traffic upd", b"", self.suite.hash().len());
+        *self = Self::new(self.suite, &secret);
     }
 
     fn nonce(&mut self) -> [u8; 12] {
@@ -502,18 +509,51 @@ fn alert_text(body: &[u8]) -> String {
 /// Runs the REALITY handshake over `stream` and returns the protected byte stream.
 pub async fn connect(mut stream: BoxStream, opts: &RealityOpts) -> Result<BoxStream> {
     let r = handshake(&mut stream, opts).await?;
-    Ok(protected_stream(stream, r.rx, r.tx))
+    Ok(protected_stream(stream, r))
 }
 
 /// The application-data protection of an established REALITY session.
 pub struct RealityRecords {
     rx: RecordCipher,
     tx: RecordCipher,
+    handshake: Vec<u8>,
+    pending: Vec<u8>,
+}
+
+impl RealityRecords {
+    fn new(rx: RecordCipher, tx: RecordCipher) -> Self {
+        Self { rx, tx, handshake: Vec::new(), pending: Vec::new() }
+    }
+
+    fn post_handshake(&mut self, data: &[u8]) -> Result<()> {
+        if self.handshake.len() + data.len() > MAX_HANDSHAKE { bail!("TLS post-handshake message too large"); }
+        self.handshake.extend_from_slice(data);
+        while let Some(message) = take_handshake(&mut self.handshake)? {
+            match message[0] {
+                4 => {}, // NewSessionTicket: this client does not resume sessions.
+                24 => {
+                    if message.len() != 5 || message[4] > 1 || !self.handshake.is_empty() {
+                        bail!("invalid TLS KeyUpdate");
+                    }
+                    self.rx.update();
+                    if message[4] == 1 {
+                        if self.pending.len() > 64 * 1024 { bail!("too many pending TLS KeyUpdate responses"); }
+                        // The response uses the old sending key; subsequent records
+                        // use the new generation, after these queued bytes on the wire.
+                        self.pending.extend(self.tx.seal(0x16, &[24, 0, 0, 1, 0]));
+                        self.tx.update();
+                    }
+                }
+                _ => bail!("unexpected TLS post-handshake message"),
+            }
+        }
+        Ok(())
+    }
 }
 
 impl crate::vision::RecordLayer for RealityRecords {
     fn seal(&mut self, data: &[u8]) -> std::io::Result<Vec<u8>> {
-        let mut out = Vec::with_capacity(data.len() + 32);
+        let mut out = std::mem::take(&mut self.pending);
         for chunk in data.chunks(MAX_RECORD) {
             out.extend(self.tx.seal(0x17, chunk));
         }
@@ -521,20 +561,27 @@ impl crate::vision::RecordLayer for RealityRecords {
     }
 
     fn open(&mut self, record: &[u8]) -> std::io::Result<Option<Vec<u8>>> {
-        let header: [u8; 5] = record[..5].try_into().unwrap();
+        let header: [u8; 5] = record.get(..5).and_then(|h| h.try_into().ok())
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "short TLS record"))?;
         if header[0] == 0x14 {
             return Ok(Some(Vec::new()));
         }
         match self.rx.open(&header, &record[5..]) {
-            Ok((0x17, data)) => Ok(Some(data)),
-            Ok((0x16, _)) => Ok(Some(Vec::new())),
+            Ok((0x17, data)) if self.handshake.is_empty() => Ok(Some(data)),
+            Ok((0x17, _)) => Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "interleaved TLS handshake")),
+            Ok((0x16, data)) => {
+                self.post_handshake(&data).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+                Ok(Some(Vec::new()))
+            },
             Ok(_) => Ok(None),
             Err(e) => Err(std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())),
         }
     }
 
     fn close(&mut self) -> Vec<u8> {
-        self.tx.seal(0x15, &[1, 0])
+        let mut out = std::mem::take(&mut self.pending);
+        out.extend(self.tx.seal(0x15, &[1, 0]));
+        out
     }
 }
 
@@ -714,7 +761,7 @@ pub(crate) async fn tls13_handshake(stream: &mut BoxStream, server_name: &str, m
     if !hs_buf.is_empty() {
         debug!("TLS: {} stray handshake bytes after Finished", hs_buf.len());
     }
-    Ok(Established { records: RealityRecords { rx: RecordCipher::new(suite, &s_ap), tx: RecordCipher::new(suite, &c_ap) } })
+    Ok(Established { records: RealityRecords::new(RecordCipher::new(suite, &s_ap), RecordCipher::new(suite, &c_ap)) })
 }
 
 /// Bridges the TLS application-data records to a plain byte stream.
@@ -724,7 +771,12 @@ pub(crate) async fn tls13_handshake(stream: &mut BoxStream, server_name: &str, m
 /// the writer ends (the returned stream was dropped or shut for writing) the reader keeps
 /// delivering, but a server that then stays silent for `HALF_CLOSED_IDLE` no longer holds
 /// the connection open.
-fn protected_stream(stream: BoxStream, mut rx: RecordCipher, mut tx: RecordCipher) -> BoxStream {
+fn protected_stream(stream: BoxStream, records: RealityRecords) -> BoxStream {
+    use crate::vision::RecordLayer;
+    let records = std::sync::Arc::new(std::sync::Mutex::new(records));
+    let received = records.clone();
+    let pending = std::sync::Arc::new(tokio::sync::Notify::new());
+    let wake_writer = pending.clone();
     const HALF_CLOSED_IDLE: std::time::Duration = std::time::Duration::from_secs(120);
     let (mut rd, mut wr) = tokio::io::split(stream);
     let (app, inner) = tokio::io::duplex(64 * 1024);
@@ -732,7 +784,8 @@ fn protected_stream(stream: BoxStream, mut rx: RecordCipher, mut tx: RecordCiphe
     let activity = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let (writer_tx, writer_rx) = tokio::sync::oneshot::channel::<tokio::task::AbortHandle>();
     let seen = activity.clone();
-    let reader = tokio::spawn(async move {
+    let mut tasks = tokio::task::JoinSet::new();
+    let reader = tasks.spawn(async move {
         loop {
             let (header, body) = match read_record(&mut rd).await {
                 Ok(r) => r,
@@ -742,33 +795,41 @@ fn protected_stream(stream: BoxStream, mut rx: RecordCipher, mut tx: RecordCiphe
             if header[0] == 0x14 {
                 continue;
             }
-            match rx.open(&header, &body) {
-                Ok((0x17, data)) => {
+            let record = [header.as_slice(), &body].concat();
+            let result = received.lock().unwrap().open(&record);
+            wake_writer.notify_one();
+            match result {
+                Ok(Some(data)) => {
                     if iwr.write_all(&data).await.is_err() {
                         break;
                     }
                 }
-                Ok((0x16, _)) => {} // NewSessionTicket etc.
-                Ok((0x15, _)) | Ok(_) | Err(_) => break,
+                Ok(None) | Err(_) => break,
             }
         }
         let _ = iwr.shutdown().await;
         if let Ok(writer) = { let mut writer_rx = writer_rx; writer_rx.try_recv() } { writer.abort(); }
     });
-    let reader_abort = reader.abort_handle();
-    let writer = tokio::spawn(async move {
+    let reader_abort = reader;
+    let writer = tasks.spawn(async move {
         let mut buf = vec![0u8; MAX_RECORD];
         loop {
-            let n = match ird.read(&mut buf).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => n,
+            let n = tokio::select! {
+                result = ird.read(&mut buf) => match result {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                },
+                _ = pending.notified() => 0,
             };
-            if wr.write_all(&tx.seal(0x17, &buf[..n])).await.is_err() {
+            let out = records.lock().unwrap().seal(&buf[..n]);
+            let Ok(out) = out else { reader_abort.abort(); return };
+            if wr.write_all(&out).await.is_err() {
                 reader_abort.abort();
                 return;
             }
         }
-        let _ = wr.write_all(&tx.seal(0x15, &[1, 0])).await; // close_notify
+        let close = records.lock().unwrap().close();
+        let _ = wr.write_all(&close).await; // close_notify
         let _ = wr.shutdown().await;
         // Half-closed: the reader may still have a reply to deliver, but not forever.
         loop {
@@ -778,13 +839,96 @@ fn protected_stream(stream: BoxStream, mut rx: RecordCipher, mut tx: RecordCiphe
             if activity.load(std::sync::atomic::Ordering::Relaxed) == before { reader_abort.abort(); return; }
         }
     });
-    let _ = writer_tx.send(writer.abort_handle());
-    Box::new(app)
+    let _ = writer_tx.send(writer);
+    crate::util::keep_stream(Box::new(app), tasks)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_updates_install_new_secrets_and_order_reciprocal_updates() {
+        use crate::vision::RecordLayer;
+        for suite in [Suite::Aes128Gcm, Suite::Aes256Gcm, Suite::Chacha20] {
+            for requested in [0, 1] {
+                let secret = vec![7; suite.hash().len()];
+                let sending = vec![9; suite.hash().len()];
+                let mut records = RealityRecords::new(RecordCipher::new(suite, &secret), RecordCipher::new(suite, &sending));
+                let mut peer_tx = RecordCipher::new(suite, &secret);
+                let mut peer_rx = RecordCipher::new(suite, &sending);
+                // A handshake message may span record boundaries.
+                assert!(records.open(&peer_tx.seal(0x16, &[24, 0])).unwrap().unwrap().is_empty());
+                records.open(&peer_tx.seal(0x16, &[0, 1, requested])).unwrap();
+                // Independently generated HKDF-Expand-Label("traffic upd") vectors.
+                let (next_rx, next_tx) = if suite.hash().len() == 32 {
+                    ("e4e9fd5395b1b2c12d57c49ca803ccab1944c4b7404cffb80eae7a8737708e4c", "5a61c6f8d21e95851a1edbc9290a7bb1661484bc1da5c8b402e4dea90c5c845e")
+                } else {
+                    ("76eb5e0655ece81316ee028f0064bd573f0d57551094dd89316ce1d0f194da645649f31bf6f077cbf870aa584ca16022", "ef9987c7b65bea0beb3e43cdb83349ed65a8cd9b9b24ef55150aeb7aeca790742d3e100910f9b8ee618f1fe561a4f7ee")
+                };
+                peer_tx = RecordCipher::new(suite, &hex::decode(next_rx).unwrap());
+                assert_eq!(records.open(&peer_tx.seal(0x17, b"new receiving generation")).unwrap().unwrap(), b"new receiving generation");
+                let out = records.seal(b"new sending generation").unwrap();
+                let mut rest = out.as_slice();
+                if requested == 1 {
+                    let len = 5 + u16::from_be_bytes([rest[3], rest[4]]) as usize;
+                    assert_eq!(peer_rx.open(rest[..5].try_into().unwrap(), &rest[5..len]).unwrap(), (0x16, vec![24, 0, 0, 1, 0]));
+                    peer_rx = RecordCipher::new(suite, &hex::decode(next_tx).unwrap());
+                    rest = &rest[len..];
+                }
+                assert_eq!(peer_rx.open(rest[..5].try_into().unwrap(), &rest[5..]).unwrap(), (0x17, b"new sending generation".to_vec()));
+            }
+        }
+        for malformed in [&[24, 0, 0, 1, 2][..], &[24, 0, 0, 0][..], &[24, 0, 0, 2, 0, 0][..]] {
+            let mut peer = RecordCipher::new(Suite::Aes128Gcm, &[7; 32]);
+            let mut records = RealityRecords::new(RecordCipher::new(Suite::Aes128Gcm, &[7; 32]), RecordCipher::new(Suite::Aes128Gcm, &[9; 32]));
+            assert!(records.open(&peer.seal(0x16, malformed)).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn both_record_consumers_answer_key_updates_without_application_writes() {
+        for vision in [false, true] {
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                let suite = Suite::Aes128Gcm;
+                let records = RealityRecords::new(RecordCipher::new(suite, &[7; 32]), RecordCipher::new(suite, &[9; 32]));
+                let (wire, mut peer) = tokio::io::duplex(4096);
+                let mut app = if vision {
+                    crate::vision::connect(Box::new(wire), Box::new(records), [1; 16], Vec::new())
+                } else { protected_stream(Box::new(wire), records) };
+                if vision { app.write_all(b"start").await.unwrap(); }
+                let server = tokio::spawn(async move {
+                    let mut tx = RecordCipher::new(suite, &[7; 32]);
+                    let mut rx = RecordCipher::new(suite, &[9; 32]);
+                    if vision {
+                        let (head, body) = read_record(&mut peer).await.unwrap();
+                        assert_eq!(rx.open(&head, &body).unwrap().0, 0x17);
+                    }
+                    peer.write_all(&tx.seal(0x16, &[24, 0, 0, 1, 1])).await.unwrap();
+                    tx.update();
+                    // Require the response before sending any application data.
+                    let (head, body) = read_record(&mut peer).await.unwrap();
+                    assert_eq!(rx.open(&head, &body).unwrap(), (0x16, vec![24, 0, 0, 1, 0]));
+                    rx.update();
+                    let mut payload = Vec::new();
+                    if vision {
+                        payload.extend_from_slice(&[0, 0]); // VLESS response header.
+                        payload.extend_from_slice(&[1; 16]);
+                        payload.extend_from_slice(&[1, 0, 4, 0, 0]); // End, content=4, padding=0.
+                    }
+                    payload.extend_from_slice(b"pong");
+                    peer.write_all(&tx.seal(0x17, &payload)).await.unwrap();
+                    // Keep the transport alive until delivery is observed.
+                    let _ = read_record(&mut peer).await;
+                });
+                let mut data = [0; 4];
+                app.read_exact(&mut data).await.unwrap();
+                assert_eq!(&data, b"pong");
+                drop(app);
+                server.abort();
+            }).await.expect("KeyUpdate must be answered while the application is idle");
+        }
+    }
 
     #[test]
     fn crafted_der_lengths_are_errors_not_panics() {
