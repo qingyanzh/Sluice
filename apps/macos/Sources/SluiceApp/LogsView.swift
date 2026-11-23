@@ -7,6 +7,7 @@ struct LogsView: View {
     @State private var filter = ""
     @State private var follow = true
     @State private var kind = Kind.all
+    @AppStorage("logs.wrap") private var wrap = true
 
     /// Which lines to show: everything, one routing decision per connection, the core's
     /// other messages, or only warnings and errors.
@@ -34,8 +35,10 @@ struct LogsView: View {
                 GlassSegmented(options: [(Kind.all, "全部", nil), (.routing, "路由", nil), (.system, "系统", nil),
                                          (.problems, "问题", nil)], selection: $kind)
                     .frame(width: 216)
-                SearchField(prompt: "搜索日志", text: $filter, width: 220)
+                SearchField(prompt: "搜索日志", text: $filter, width: 170)
             } trailing: {
+                Toggle(isOn: $wrap) { Label("换行", systemImage: "text.word.spacing") }.toggleStyle(.button)
+                    .adaptiveAction("换行", help: wrap ? "长日志折行显示，关闭后单行显示并可横向滚动" : "长日志折行显示")
                 Toggle(isOn: $follow) { Label("跟随最新", systemImage: "arrow.down.to.line") }.toggleStyle(.button)
                     .adaptiveAction("跟随最新", help: follow ? "正在跟随最新日志" : "自动滚动到最新日志")
                 Button { exportLogs(lines) } label: { Label("导出", systemImage: "square.and.arrow.up") }
@@ -43,7 +46,7 @@ struct LogsView: View {
                 Button { core.clearLogs() } label: { Label("清除日志", systemImage: "trash") }
                     .adaptiveAction("清除日志", help: "清除当前保留的日志，不删除磁盘日志文件")
             }
-            NativeLogTable(lines: lines, follow: follow)
+            NativeLogTable(lines: lines, follow: follow, wrap: wrap)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if lines.isEmpty {

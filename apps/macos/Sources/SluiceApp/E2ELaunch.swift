@@ -113,8 +113,16 @@ struct E2ELaunch {
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("dev.sluice.e2e.snapshot"), object: nil, queue: .main) { note in
             let request = (note.object as? String) ?? ""
             MainActor.assumeIsolated {
-                let parts = request.split(separator: "@", maxSplits: 1).map(String.init)
+                // "pane+key=value": sets a page preference (a tab) first.
+                var spec = request
+                if let plus = spec.firstIndex(of: "+") {
+                    let setting = spec[spec.index(after: plus)...].split(separator: "=", maxSplits: 1).map(String.init)
+                    if setting.count == 2 { core.preferences.set(setting[1], forKey: setting[0]) }
+                    spec = String(spec[..<plus]) + (request.contains("@") ? "@" + request.split(separator: "@").last! : "")
+                }
+                let parts = spec.split(separator: "@", maxSplits: 1).map(String.init)
                 let name = parts.first ?? ""
+                let label = request.replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "=", with: "-").replacingOccurrences(of: ".", with: "-")
                 guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain && $0.level == .normal }) else { return }
                 if parts.count == 2 {
                     let size = parts[1].split(separator: "x").compactMap { Double($0) }
@@ -126,7 +134,7 @@ struct E2ELaunch {
                     guard let view = window.contentView?.superview ?? window.contentView,
                           let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
                     view.cacheDisplay(in: view.bounds, to: bitmap)
-                    let file = folder.appendingPathComponent("snap-\(name.isEmpty ? "current" : name).png")
+                    let file = folder.appendingPathComponent("snap-\(name.isEmpty ? "current" : label.split(separator: "@").first.map(String.init) ?? name).png")
                     try? bitmap.representation(using: .png, properties: [:])?.write(to: file, options: .atomic)
                 }
             }

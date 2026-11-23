@@ -193,12 +193,11 @@ struct NodesView: View {
                                 Text("\(section.nodes.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
                             }
                             .padding(.leading, 4)
-                            VStack(spacing: 0) {
-                                ForEach(section.nodes) { node in
-                                    nodeRow(node)
-                                    if node.id != section.nodes.last?.id { Divider().padding(.leading, 60) }
-                                }
+                            // Columns as the width allows, so long subscriptions stay short to scroll.
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 440), spacing: 0)], spacing: 0) {
+                                ForEach(section.nodes) { node in nodeRow(node) }
                             }
+                            .padding(.vertical, 4)
                             .glass()
                         }
                     }
@@ -363,20 +362,22 @@ struct NodeBrowserRow: View {
         HStack(spacing: 12) {
             IconTile(symbol: node.isChain || node.isSubscription ? "link" : "server.rack", size: 28)
             VStack(alignment: .leading, spacing: 3) {
-                Text(node.displayName).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1)
+                Text(node.displayName).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                 Text(node.canDelete ? node.endpoint : "\(node.transport) · \(node.endpoint)").font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
             }
+            .layoutPriority(1)
             Spacer(minLength: 8)
             // Protocol and latency sit in fixed columns so badges line up down the list.
             Text(node.kind.uppercased()).font(DS.tag).tracking(0.2)
                 .foregroundStyle(DS.ink3).lineLimit(1)
                 .padding(.horizontal, 7).frame(height: 20).tagWash(nil)
-                .frame(width: 96, alignment: .trailing)
+                .frame(minWidth: 44, alignment: .trailing).fixedSize()
             if !node.isSubscription { LatencyBadge(latency: latency, testing: testing) }
             Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3)
         }
-        .padding(.horizontal, DS.cardPadding).padding(.vertical, 14)
-        .rowHighlight(selected: false, hovering: hovering, in: Rectangle())
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .rowHighlight(selected: false, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .padding(.horizontal, 4)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)

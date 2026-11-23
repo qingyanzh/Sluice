@@ -7,6 +7,8 @@ import SwiftUI
 struct NativeLogTable: NSViewRepresentable {
     let lines: [LogLine]
     let follow: Bool
+    /// Long messages wrap onto more lines (default) instead of scrolling sideways.
+    var wrap = true
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
@@ -51,7 +53,10 @@ struct NativeLogTable: NSViewRepresentable {
         context.coordinator.scroll = scroll
         return scroll
     }
-    func updateNSView(_ scroll: NSScrollView, context: Context) { context.coordinator.update(lines: lines, follow: follow) }
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.setWrap(wrap)
+        context.coordinator.update(lines: lines, follow: follow)
+    }
 
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         weak var table: NSTableView?
@@ -59,6 +64,46 @@ struct NativeLogTable: NSViewRepresentable {
         private(set) var lines: [LogLine] = []
         private var following = false
         private var messageWidths: [Int: (line: LogLine, width: CGFloat)] = [:]
+        private(set) var wrap = false
+        /// Wrapped row heights by line id, for the message column width they were measured at.
+        private var heights: [Int: CGFloat] = [:]
+        private var measuredWidth: CGFloat = 0
+
+        func setWrap(_ value: Bool) {
+            guard value != wrap, let table, let column = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("message")) else { wrap = value; return }
+            wrap = value
+            heights = [:]
+            scroll?.hasHorizontalScroller = !value
+            if value {
+                column.minWidth = 120
+                table.sizeLastColumnToFit()
+            } else {
+                column.minWidth = max(120, (messageWidths.values.map(\.width).max() ?? 0) + LogHeaderCell.inset + 4)
+                column.width = max(column.width, column.minWidth)
+            }
+            table.tile()
+            table.reloadData()
+        }
+
+        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+            guard wrap, lines.indices.contains(row),
+                  let column = tableView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("message")) else { return 28 }
+            let width = max(40, column.width - LogHeaderCell.inset - 4)
+            if width != measuredWidth { heights = [:]; measuredWidth = width }
+            let line = lines[row]
+            if let cached = heights[line.id] { return cached }
+            let rect = messageText(line).boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude),
+                                                      options: [.usesLineFragmentOrigin, .usesFontLeading])
+            let height = max(28, ceil(rect.height) + 12)
+            heights[line.id] = height
+            return height
+        }
+
+        func tableViewColumnDidResize(_ notification: Notification) {
+            guard wrap, let table, (notification.userInfo?["NSTableColumn"] as? NSTableColumn)?.identifier.rawValue == "message" else { return }
+            heights = [:]
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<lines.count))
+        }
 
         private func messageText(_ line: LogLine) -> NSAttributedString {
             if let routing = RoutingLog(line.message) { return routing.attributed(plain: true) }
@@ -92,6 +137,10 @@ struct NativeLogTable: NSViewRepresentable {
             default:
                 cell.setText(messageText(line))
                 cell.textField?.alignment = .left
+                cell.textField?.usesSingleLineMode = !wrap
+                cell.textField?.maximumNumberOfLines = wrap ? 0 : 1
+                cell.textField?.lineBreakMode = wrap ? .byCharWrapping : .byTruncatingTail
+                cell.textField?.cell?.wraps = wrap
             }
             cell.setHelp(readableNodeReferences(in: line.message))
             return cell
@@ -143,7 +192,7 @@ struct NativeLogTable: NSViewRepresentable {
                     else { width = ceil(messageText(line).size().width) }
                     return (line.id, (line: line, width: width))
                 })
-                if let column = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("message")) {
+                if !wrap, let column = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("message")) {
                     column.minWidth = max(120, (messageWidths.values.map(\.width).max() ?? 0) + LogHeaderCell.inset + 4)
                     column.width = max(column.width, column.minWidth)
                     table.tile()

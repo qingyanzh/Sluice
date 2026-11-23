@@ -107,15 +107,15 @@ struct RuleView: View {
         .paneHeader {
             PaneHeader(title: "规则", subtitle: Pane.rule.subtitle) {
                 RulesPageSwitch()
-                SearchField(prompt: "搜索规则", text: $filter)
+                SearchField(prompt: "搜索规则", text: $filter, width: 160)
             } trailing: {
                 let disabled = skipped.values.map(\.count).reduce(0, +)
                 if disabled > 0 {
                     Button("恢复已停用的 \(disabled) 条") { restoreSkipped() }.glassButton()
                         .appHelp("重新启用所有来自来源、已在本机停用的规则")
                 }
-                Button { editingRules = true } label: { Label("批量编辑", systemImage: "square.and.pencil") }
-                    .glassButton().adaptiveAction("批量编辑", help: "在表格中多选、批量修改和排序本机规则").disabled(!core.canChangeProfile)
+                Button { editingRules = true } label: { Label("批量编辑", systemImage: "square.and.pencil").labelStyle(.iconOnly) }
+                    .glassButton().actionHelp("批量编辑", detail: "在表格中多选、批量修改和排序本机规则").disabled(!core.canChangeProfile)
                 Button { ruleEdit = newRule() } label: { Label("添加规则", systemImage: "plus") }
                     .glassButton(prominent: true).adaptiveAction("添加规则", help: "添加一条本机规则，放在最终规则之前").disabled(!core.canChangeProfile)
             }

@@ -62,7 +62,7 @@ final class RulesLogsPageTests: XCTestCase {
 
     @MainActor func testNativeLogsReuseVisibleCellsAndKeepSelectionAndCompleteCopy() async throws {
         let lines = (0..<2000).map { LogLine(id: $0, time: "12:00:00", level: "INFO", message: "Record \($0) " + String(repeating: "x", count: 200)) }
-        let controller = NSHostingController(rootView: NativeLogTable(lines: lines, follow: true))
+        let controller = NSHostingController(rootView: NativeLogTable(lines: lines, follow: true, wrap: false))
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
         panel.isReleasedWhenClosed = false
         defer { panel.close() }

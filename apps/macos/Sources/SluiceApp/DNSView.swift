@@ -1,8 +1,18 @@
 import SwiftUI
 
 struct DNSView: View {
+    var compact = false
+    @AppStorage("dns.page") private var page = "cache"
+    var body: some View {
+        if page == "settings" { DNSSettingsView(page: $page, compact: compact) }
+        else { DNSCacheView(compact: compact, page: $page) }
+    }
+}
+
+private struct DNSCacheView: View {
     @EnvironmentObject private var core: Core
     var compact = false
+    @Binding var page: String
     @State private var search = ""
     @State private var entries: [DNSCacheEntry] = []
     @State private var loaded = false
@@ -27,7 +37,10 @@ struct DNSView: View {
         }
         VStack(spacing: 0) {
             PaneHeader(title: Pane.dns.title, subtitle: Pane.dns.subtitle, compact: compact) {
-                SearchField(prompt: "域名、类型或解析结果", text: $search)
+                HStack {
+                    DNSPageSwitch(page: $page)
+                    SearchField(prompt: "域名、类型或解析结果", text: $search, width: 180)
+                }
             } trailing: {
                 Button { requestID = UUID() } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
@@ -70,6 +83,7 @@ struct DNSView: View {
                 }
                 .width(min: 85, ideal: 100)
             }
+            .frame(maxHeight: rows.isEmpty ? .infinity : CGFloat(rows.count) * 28 + 40)
             .scrollContentBackground(.hidden)
             .alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
             .opacity(rows.isEmpty ? 0 : 1)
@@ -112,6 +126,7 @@ struct DNSView: View {
             }
             .font(DS.caption).monospacedDigit().foregroundStyle(DS.ink2)
             .padding(.horizontal, DS.gutter).padding(.vertical, 12)
+            if !rows.isEmpty { Spacer(minLength: 0) }
         }
         .task(id: RefreshContext(running: core.state == .running, port: core.summary.apiPort, requestID: requestID)) {
             await poll()

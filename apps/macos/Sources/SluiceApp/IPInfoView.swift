@@ -320,3 +320,19 @@ struct IPInfoCard: View {
         }
     }
 }
+
+
+/// Runs an IP lookup with an upper bound, so a route that never answers (no IPv6 behind the
+/// node) ends as an error the card can show instead of an endless 正在检测.
+enum IPLookupDeadline {
+    struct TimedOut: LocalizedError { var errorDescription: String? { L("检测超时：当前出口可能不支持这个地址类型") } }
+    static func run<T: Sendable>(seconds: Double, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await work() }
+            group.addTask { try await Task.sleep(for: .seconds(seconds)); throw TimedOut() }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw TimedOut() }
+            return first
+        }
+    }
+}

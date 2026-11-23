@@ -203,17 +203,18 @@ extension Core {
 
 /// The rules page's tabs: the profile's rules, and the modules that add to them.
 enum RulesPage: String {
-    case rules, modules, ruleSets, scripts
+    case rules, modules, ruleSets, scripts, rewrites
     static let key = "rules.page"
 }
 
 struct RulesPageSwitch: View {
     @AppStorage(RulesPage.key) private var page = RulesPage.rules.rawValue
     var body: some View {
-        GlassSegmented(options: [(RulesPage.rules.rawValue, L("规则"), "line.3.horizontal.decrease.circle"),
-                                 (RulesPage.ruleSets.rawValue, L("规则集"), "list.bullet.rectangle"),
-                                 (RulesPage.modules.rawValue, L("模块"), "puzzlepiece.extension"),
-                                 (RulesPage.scripts.rawValue, L("脚本"), "curlybraces")],
+        GlassSegmented(options: [(RulesPage.rules.rawValue, L("规则"), nil),
+                                 (RulesPage.ruleSets.rawValue, L("规则集"), nil),
+                                 (RulesPage.modules.rawValue, L("模块"), nil),
+                                 (RulesPage.scripts.rawValue, L("脚本"), nil),
+                                 (RulesPage.rewrites.rawValue, L("重写"), nil)],
                        selection: $page).frame(width: 280)
     }
 }
@@ -222,6 +223,7 @@ struct RulesPageView: View {
     @AppStorage(RulesPage.key) private var page = RulesPage.rules.rawValue
     var body: some View {
         switch RulesPage(rawValue: page) ?? .rules {
+        case .rewrites: RewriteView()
         case .scripts: ScriptsView()
         case .modules: ModulesView()
         case .ruleSets: RuleSetsView()

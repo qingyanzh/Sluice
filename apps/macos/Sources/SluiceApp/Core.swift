@@ -547,17 +547,19 @@ final class Core: ObservableObject {
             for family in families {
                 tasks.addTask {
                     do {
-                        let info: PublicIPInfo
-                        if let lookup { info = try await lookup(family) }
+                        // A route without IPv6 can leave the lookup waiting; say so after a while.
+                        let info: PublicIPInfo = try await IPLookupDeadline.run(seconds: 20) {
+                        if let lookup { return try await lookup(family) }
                         else if let api {
-                            do { info = try await api.ipInfo(policy: policy, family: family, language: language) }
+                            do { return try await api.ipInfo(policy: policy, family: family, language: language) }
                             catch {
                                 // An older helper can still be running after an app update.
                                 // Only DIRECT may use a direct standalone fallback.
                                 guard policy == "DIRECT", allowDirectFallback else { throw error }
-                                info = try await Self.directIPInfo(binary: binary, family: family, language: language)
+                                return try await Self.directIPInfo(binary: binary, family: family, language: language)
                             }
-                        } else { info = try await Self.directIPInfo(binary: binary, family: family, language: language) }
+                        } else { return try await Self.directIPInfo(binary: binary, family: family, language: language) }
+                        }
                         guard family.matches(info.ip) else { throw APIError(message: "返回的 IP 地址类型不匹配，请重启新版代理服务后重试") }
                         return (family, info, nil)
                     } catch { return (family, nil, error.localizedDescription) }

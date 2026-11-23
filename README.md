@@ -169,7 +169,8 @@ through the loopback control API, so the config needs `api-listen`.
 - **Nodes**: the node library grouped by subscription, with manual nodes and chains; add subscriptions, pasted nodes or files; see usage and
   expiry.
 - **Rules**: the ordered rule list, top to bottom, first match wins.
-- **Logs** and **DNS Cache**: core output and cached resolutions. Long log messages scroll horizontally, retaining the horizontal position while following new lines.
+- **DNS**: Cache keeps live resolutions, search and flush, with a table that fits short results. Settings edits the active profile’s plain/encrypted/bootstrap DNS, fallback and outbound options, IPv6 answers, fake-IP range, Host entries and structured DNS rules. **Rules › Rewrites** edits MITM, URL/header/body rewrites and local mappings through forms, including multiple body replacement pairs and text/file/Base64 responses. Saves use core validation and reject stale profile snapshots; unknown lines are preserved. Profile rows show Custom or their managed kind and explain single-click switching.
+- **Logs**: core output. Long log messages scroll horizontally, retaining the horizontal position while following new lines.
 - **Profile**: edit the file. Changes are validated with `sluice check` before saving, then
   applied by hot reload.
 - **Extensions › ChatGPT Accounts**: install, disable, update or remove the separate ChatGPT desktop account extension.
