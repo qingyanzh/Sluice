@@ -47,9 +47,17 @@ enum AppNames {
         if let name, let path, !path.isEmpty {
             lock.lock()
             if paths[name] != path { paths[name] = path; cache[name] = nil; icons[name] = nil }
+            paths[path] = path
             lock.unlock()
         }
         return name
+    }
+
+    static func identity(_ process: String?, path: String?) -> String? {
+        guard let path, !path.isEmpty else { return process }
+        let key = process.flatMap { value in value.range(of: scriptSeparator).map { path + value[$0.lowerBound...] } } ?? path
+        lock.lock(); paths[key] = path; lock.unlock()
+        return key
     }
 
     static func isInternal(_ process: String?) -> Bool { process == internalClient }
@@ -177,12 +185,12 @@ enum AppNames {
         if let device = device(process) { return L("设备 \(device)") }
         if process == systemClient { return L("系统进程") }
         if let range = process.range(of: scriptSeparator) {
-            let script = String(process[range.upperBound...]), interpreter = String(process[..<range.lowerBound])
+            let script = String(process[range.upperBound...]), interpreter = String(process[..<range.lowerBound].split(separator: "/").last ?? process[..<range.lowerBound])
             return "\(knownScripts[script] ?? script)（\(interpreter)）"
         }
         lock.lock(); defer { lock.unlock() }
         if let hit = cache[process] { return hit }
-        let name = resolve(process) ?? process
+        let name = resolve(process) ?? (process.hasPrefix("/") ? URL(fileURLWithPath: process).lastPathComponent : process)
         cache[process] = name
         return name
     }
@@ -198,8 +206,9 @@ enum AppNames {
         // A known path: the bundle that contains it, running or not.
         if let path = paths[process] {
             let app = containingApplicationURL(URL(fileURLWithPath: path))
-            if app.pathExtension == "app", let bundle = Bundle(url: app) { return name(of: bundle, fallback: process) }
-            return serviceName(process, path: path)
+            let executable = process.hasPrefix("/") ? URL(fileURLWithPath: path).lastPathComponent : process
+            if app.pathExtension == "app", let bundle = Bundle(url: app) { return name(of: bundle, fallback: executable) }
+            return serviceName(executable, path: path)
         }
         if let app = application(for: process), let url = app.bundleURL, let bundle = Bundle(url: url) {
             return name(of: bundle, fallback: app.localizedName ?? process)

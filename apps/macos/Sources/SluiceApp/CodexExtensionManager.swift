@@ -701,10 +701,15 @@ final class CodexWorkerSession: @unchecked Sendable {
         if let process { Self.stop(process) }
     }
     private static func stop(_ process: Process) {
-        guard process.isRunning else { return }
-        process.terminate()
+        let pid = process.processIdentifier
+        guard pid > 0 else { return }
+        // Codex workers establish their group before reading the request. A cancelled
+        // pre-start worker has no descendants; the direct signal covers that race.
+        _ = Darwin.kill(-pid, SIGTERM)
+        if process.isRunning { process.terminate() }
         DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(250)) {
-            if process.isRunning { _ = Darwin.kill(process.processIdentifier, SIGKILL) }
+            _ = Darwin.kill(-pid, SIGKILL)
+            if process.isRunning { _ = Darwin.kill(pid, SIGKILL) }
         }
     }
     private func checkCancellation() throws {
@@ -768,7 +773,10 @@ final class CodexWorkerSession: @unchecked Sendable {
             try? input.fileHandleForWriting.close()
             try? output.fileHandleForReading.close()
             Self.stop(process)
-            process.waitUntilExit()
+            let deadline = ContinuousClock.now + .seconds(2)
+            // A worker can exit on TERM before its account server does. Wait for
+            // the owned group as well, before another worker removes its scratch files.
+            while (process.isRunning || Darwin.kill(-process.processIdentifier, 0) == 0) && ContinuousClock.now < deadline { usleep(10_000) }
         }
         try Self.nonblocking(input.fileHandleForWriting)
         guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {

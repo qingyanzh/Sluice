@@ -24,7 +24,7 @@ final class MenuBarBridgeTests: XCTestCase {
             bridge?.send(label)
         }
         func helperMenuWillOpen() -> MenuDocument? { MenuDocument(rows: [], minimumWidth: 320) }
-        func helperPerform(_ id: Int) {}
+        func helperPerform(_ id: Int, generation: UUID) {}
         func helperMenuDidClose() {}
         func prefetchSoon() { prefetches += 1 }
     }
@@ -208,12 +208,13 @@ final class MenuBarBridgeTests: XCTestCase {
     }
 
     func testHelperToAppJSONRoundTrip() throws {
-        for message in [HelperToApp.hello, .menuWillOpen, .perform(42), .menuDidClose] {
+        for message in [HelperToApp.hello, .menuWillOpen, .perform(42, generation: UUID()), .menuDidClose] {
             let decoded = try roundTrip(message)
             switch (message, decoded) {
             case (.hello, .hello), (.menuWillOpen, .menuWillOpen), (.menuDidClose, .menuDidClose):
                 break
-            case (.perform(let expected), .perform(let actual)):
+            case (.perform(let expected, let generation), .perform(let actual, let decodedGeneration)):
+                XCTAssertEqual(generation, decodedGeneration)
                 XCTAssertEqual(actual, expected)
             default:
                 XCTFail("Message case changed during JSON round trip")

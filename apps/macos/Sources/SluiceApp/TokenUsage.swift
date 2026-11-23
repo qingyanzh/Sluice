@@ -136,6 +136,8 @@ struct TokenLedger: Codable, Equatable, Sendable {
     struct Slot: Codable, Equatable, Sendable {
         /// Start of the 5-minute slot, seconds since 1970.
         var t: Int
+        /// Exact Claude event time, for account switches inside an aggregation slot.
+        var attributionTime: Double? = nil
         var source: String
         var model: String
         var account: String?
@@ -164,11 +166,13 @@ struct TokenLedger: Codable, Equatable, Sendable {
         var slots: [String: Slot] = [:]
         var order: [String] = []
         for event in events {
+            // Claude attribution follows account switches within a five-minute slot.
             let t = Int(event.date.timeIntervalSince1970) / slotLength * slotLength
-            let key = "\(t)|\(event.source)|\(event.model)|\(event.account ?? "")"
+            let attributionTime = tool == .claude ? event.date.timeIntervalSince1970 : nil
+            let key = "\(t)|\(attributionTime ?? 0)|\(event.source)|\(event.model)|\(event.account ?? "")"
             if slots[key] == nil {
                 order.append(key)
-                slots[key] = Slot(t: t, source: event.source, model: event.model, account: event.account,
+                slots[key] = Slot(t: t, attributionTime: attributionTime, source: event.source, model: event.model, account: event.account,
                                   input: 0, cacheRead: 0, cacheWrite: 0, output: 0)
             }
             let slot = slots[key]!
@@ -184,7 +188,7 @@ struct TokenLedger: Codable, Equatable, Sendable {
 
     static func events(_ file: File) -> [TokenEvent] {
         file.slots.map { slot in
-            TokenEvent(date: Date(timeIntervalSince1970: TimeInterval(slot.t)), source: slot.source, model: slot.model,
+            TokenEvent(date: Date(timeIntervalSince1970: slot.attributionTime ?? TimeInterval(slot.t)), source: slot.source, model: slot.model,
                        account: slot.account, id: nil,
                        counts: TokenCounts(input: slot.input, cacheRead: slot.cacheRead, cacheWrite: slot.cacheWrite, output: slot.output))
         }

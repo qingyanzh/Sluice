@@ -84,17 +84,18 @@ final class RequestActionsTests: XCTestCase {
     }
 
     /// SLUICE_PAGE_SNAPSHOTS also writes what the inspector looks like.
-    @MainActor func testInspectorRendersForARecentAndAnOpenRequest() throws {
+    @MainActor func testDashboardDetailPanelRendersForARecentAndAnOpenRequest() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let suite = "RequestInspector.\(UUID().uuidString)"
+        let suite = "DashboardDetailPanel.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let core = Core(defaults: defaults, profilesDirectory: root, discoverExisting: false)
         var open = try recent("api.example.com:443"); open.activeID = 9
         for (name, facts, rates) in [("recent", try recent("shop.example.co.uk:443"), nil as (String, String)?), ("open", open, ("12 KB/s", "340 KB/s"))] {
-            let view = RequestInspector(facts: facts, rates: rates.map { (up: $0.0, down: $0.1) }, filter: { _ in })
+            let connection = try JSONDecoder().decode(Connection.self, from: JSONSerialization.data(withJSONObject: ["id": 7, "time_ms": 1700000000000, "network": facts.network, "target": facts.target, "policy": facts.policyChain, "rule": facts.rule, "outbound": facts.outbound]))
+            let view = DashboardDetailPanel(row: DashboardRequest(connection), active: rates != nil, filter: { _ in })
                 .environmentObject(core).foregroundStyle(DS.ink).frame(width: 340, height: 620).background(DS.surface)
             let host = NSHostingView(rootView: view)
             host.frame = NSRect(x: 0, y: 0, width: 340, height: 620)

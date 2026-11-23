@@ -116,3 +116,21 @@ extension DNSRestoreTests {
         XCTAssertEqual(calls, 2)
     }
 }
+
+extension DNSRestoreTests {
+    func testFailedStopRecoveryRetriesAfterProcessOwnershipIsGone() {
+        let recovered = expectation(description: "independent recovery retry")
+        var calls = 0 // only touched on the runner queue
+        let runner = CoreRunner(recoverDNS: {
+            calls += 1
+            if calls == 3 { recovered.fulfill() }
+            return calls >= 3
+        }, recoverAuxiliaryState: false)
+        let stopped = expectation(description: "failed recovery is reported")
+        runner.stop { error in XCTAssertTrue(error?.contains("DNS recovery is incomplete") == true); stopped.fulfill() }
+        wait(for: [stopped, recovered], timeout: 3)
+        let retried = expectation(description: "stop retries even with no process")
+        runner.stop { error in XCTAssertNil(error); retried.fulfill() }
+        wait(for: [retried], timeout: 2)
+    }
+}

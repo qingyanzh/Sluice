@@ -123,7 +123,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                 self.prefetching = true
                 self.menuNeedsUpdate(menu)
                 self.prefetching = false
-                var serializer = MenuSerializer()
+                var serializer = self.serializer
                 let document = serializer.document(menu)
                 self.serializer = serializer
                 bridge.sendPrefetch(document)
@@ -133,8 +133,8 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
     }
 
-    func helperPerform(_ id: Int) {
-        serializer.actions[id]?()
+    func helperPerform(_ id: Int, generation: UUID) {
+        serializer.perform(id, generation: generation)
     }
 
     func helperMenuDidClose() {
@@ -146,7 +146,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     /// While the helper's menu is open, the values its rows show (latencies, tests).
     private func sendMenuUpdate() {
         guard let bridge, bridge.connected, sentDocument != nil else { return }
-        var serializer = MenuSerializer()
+        var serializer = self.serializer
         let document = serializer.document(menu)
         guard document != sentDocument else { return }
         sentDocument = document

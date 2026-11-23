@@ -296,3 +296,17 @@ final class TokenUsageTests: XCTestCase {
         XCTAssertNil(TokenUsageStore.claudeAccountKey(cli, timeline: timeline, soleAccount: "default"), "the claude command signs in by itself")
     }
 }
+
+extension TokenUsageTests {
+    @MainActor func testDeletedClaudeLogsKeepAttributionAcrossAnAccountSwitchInsideTheSlot() throws {
+        var timeline = ClaudeAccountTimeline()
+        let start = Date(timeIntervalSince1970: 43_200)
+        _ = timeline.note("A", at: start)
+        _ = timeline.note("B", at: start.addingTimeInterval(120.5))
+        let event = TokenEvent(date: start.addingTimeInterval(120.75), source: "claude-desktop", model: "m", account: nil, id: "one", counts: .init(input: 1, cacheRead: 0, cacheWrite: 0, output: 0))
+        let data = try JSONEncoder().encode(TokenLedger.file([event], tool: .claude))
+        let recovered = TokenLedger.events(try JSONDecoder().decode(TokenLedger.File.self, from: data))
+        XCTAssertEqual(recovered.first?.date, event.date)
+        XCTAssertEqual(TokenUsageStore.claudeAccountKey(try XCTUnwrap(recovered.first), timeline: timeline), "B")
+    }
+}

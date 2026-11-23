@@ -2514,3 +2514,9 @@
 "额度提醒 %lld%%" = "Quota alert %lld%%";
 "额度提醒已关闭" = "Quota alert off";
 "当前账号的五小时或周额度用到这个比例时提醒，并推荐额度最多的账号" = "Alerts when the 5-hour or weekly quota of the account in use reaches this share, and suggests the account with the most quota left";
+
+"无法识别模板的默认规则，请刷新后重试" = "Could not identify the template’s final rule. Refresh and try again.";
+"第 %lld 个条件的选项无法识别" = "Unrecognized option in condition %lld.";
+"无法保存登录凭据：%d" = "Could not save sign-in credentials: %d";
+"测速超时，请重试" = "Latency test timed out. Try again.";
+"无法读取测速结果" = "Could not read the latency test results.";

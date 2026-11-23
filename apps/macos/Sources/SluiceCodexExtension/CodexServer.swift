@@ -2,9 +2,62 @@ import AppKit
 import Foundation
 import SluiceCodexShared
 
+/// Foundation Process creates a fresh group for every child. These account servers
+/// must instead stay in the worker's owned group so host cancellation reaches them.
+final class CodexServerProcess {
+    private let lock = NSLock()
+    private(set) var processIdentifier: pid_t = 0
+    private var reaped = false
+
+    func run(binary: URL, arguments: [String], environment: [String: String], home: URL,
+             input: FileHandle, output: FileHandle) throws {
+        var actions: posix_spawn_file_actions_t?, attributes: posix_spawnattr_t?
+        guard posix_spawn_file_actions_init(&actions) == 0 else { throw CodexFailure("无法启动账号接口") }
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        guard posix_spawnattr_init(&attributes) == 0 else { throw CodexFailure("无法启动账号接口") }
+        defer { posix_spawnattr_destroy(&attributes) }
+        for (source, destination) in [(input.fileDescriptor, STDIN_FILENO), (output.fileDescriptor, STDOUT_FILENO)] {
+            guard posix_spawn_file_actions_adddup2(&actions, source, destination) == 0 else { throw CodexFailure("无法连接账号接口") }
+        }
+        guard posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0 else { throw CodexFailure("无法连接账号接口") }
+        guard posix_spawn_file_actions_addchdir_np(&actions, home.path) == 0,
+              posix_spawnattr_setpgroup(&attributes, getpgrp()) == 0,
+              posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0 else {
+            throw CodexFailure("无法启动账号接口")
+        }
+        let argv = ([binary.path] + arguments).map { strdup($0) } + [nil]
+        let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { for value in argv + envp { free(value) } }
+        let result = argv.withUnsafeBufferPointer { args in
+            envp.withUnsafeBufferPointer { env in
+                posix_spawn(&processIdentifier, binary.path, &actions, &attributes,
+                            UnsafeMutablePointer(mutating: args.baseAddress!), UnsafeMutablePointer(mutating: env.baseAddress!))
+            }
+        }
+        guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: result) ?? .EIO) }
+    }
+
+    var isRunning: Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard processIdentifier > 0, !reaped else { return false }
+        var status: Int32 = 0
+        let result = waitpid(processIdentifier, &status, WNOHANG)
+        if result == processIdentifier || (result < 0 && errno == ECHILD) { reaped = true }
+        return !reaped
+    }
+    func terminate() { if isRunning { kill(processIdentifier, SIGTERM) } }
+    func waitUntilExit() {
+        lock.lock(); defer { lock.unlock() }
+        guard processIdentifier > 0, !reaped else { return }
+        var status: Int32 = 0
+        while waitpid(processIdentifier, &status, 0) < 0 && errno == EINTR { }
+        reaped = true
+    }
+}
+
 /// Private, short-lived app-server used for auth/account RPCs. Never starts a thread or a turn.
 final class CodexAccountServer {
-    private let process = Process()
+    private let process = CodexServerProcess()
     private let input = Pipe()
     private let output = Pipe()
     private var buffer = Data()
@@ -12,29 +65,39 @@ final class CodexAccountServer {
     private var timer: DispatchSourceTimer?
 
     init(binary: URL, home: URL, timeout: TimeInterval = 45) throws {
-        process.executableURL = binary
-        process.arguments = ["app-server", "--listen", "stdio://", "-c", "cli_auth_credentials_store=\"file\""]
+        let arguments = ["app-server", "--listen", "stdio://", "-c", "cli_auth_credentials_store=\"file\""]
         var env = ProcessInfo.processInfo.environment
         for key in ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "CODEX_HOME"] { env.removeValue(forKey: key) }
         env["CODEX_HOME"] = home.path
-        process.environment = env; process.currentDirectoryURL = home
-        process.standardInput = input; process.standardOutput = output; process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { throw CodexFailure("无法启动 Codex 的账号接口，请更新 Codex 后重试。") }
+        do { try process.run(binary: binary, arguments: arguments, environment: env, home: home,
+                             input: input.fileHandleForReading, output: output.fileHandleForWriting) } catch { throw CodexFailure("无法启动 Codex 的账号接口，请更新 Codex 后重试。") }
+        try? input.fileHandleForReading.close()
+        try? output.fileHandleForWriting.close()
         let timer = DispatchSource.makeTimerSource(queue: .global())
         timer.schedule(deadline: .now() + timeout)
-        timer.setEventHandler { [weak process] in if let process, process.isRunning { process.terminate() } }
+        timer.setEventHandler { [weak process] in if let process { Self.terminateAndReap(process) } }
         timer.resume(); self.timer = timer
-        _ = try request("initialize", params: ["clientInfo": ["name": "sluice_accounts", "title": "Sluice", "version": "1"],
-                                               "capabilities": ["experimentalApi": true]])
-        try send(["method": "initialized"])
+        do {
+            _ = try request("initialize", params: ["clientInfo": ["name": "sluice_accounts", "title": "Sluice", "version": "1"],
+                                                   "capabilities": ["experimentalApi": true]])
+            try send(["method": "initialized"])
+        } catch { stop(); throw error }
     }
 
     deinit { stop() }
     func stop() {
         timer?.cancel(); timer = nil
         try? input.fileHandleForWriting.close()
-        if process.isRunning { process.terminate() }
+        Self.terminateAndReap(process)
         try? output.fileHandleForReading.close()
+    }
+
+    private static func terminateAndReap(_ process: CodexServerProcess) {
+        if process.isRunning { process.terminate() }
+        let deadline = ContinuousClock.now + .milliseconds(250)
+        while process.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        process.waitUntilExit()
     }
 
     private func send(_ value: [String: Any]) throws {

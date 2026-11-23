@@ -316,3 +316,25 @@ final class ReportCenterTests: XCTestCase {
         XCTAssertFalse(ReportCenter.isEnvironmentProblem("panic: boom"))
     }
 }
+
+extension ReportCenterTests {
+    func testConcurrentCompatibilityReportsReserveAndMergeFingerprints() async {
+        var uploads: [CheckedContinuation<String, Error>] = []
+        let center = ReportCenter(defaults: defaults) { _, _ in
+            try await withCheckedThrowingContinuation { uploads.append($0) }
+        }
+        let first = Task { await center.submitSubscriptionIssues(["a": 1]) }
+        while uploads.count < 1 { await Task.yield() }
+        let duplicate = Task { await center.submitSubscriptionIssues(["a": 1]) }
+        let second = Task { await center.submitSubscriptionIssues(["b": 2]) }
+        while uploads.count < 2 { await Task.yield() }
+        await duplicate.value
+        XCTAssertEqual(uploads.count, 2)
+        uploads[1].resume(returning: "second"); await second.value
+        uploads[0].resume(returning: "first"); await first.value
+        XCTAssertEqual(defaults.stringArray(forKey: "reports.sentSubscriptionIssues")?.count, 2)
+        await center.submitSubscriptionIssues(["a": 1])
+        await center.submitSubscriptionIssues(["b": 2])
+        XCTAssertEqual(uploads.count, 2)
+    }
+}

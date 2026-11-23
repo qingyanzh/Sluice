@@ -67,7 +67,7 @@ final class PageSnapshotTests: XCTestCase {
         let q = { (a: Double, b: Double) in [SavedAccountQuota(title: "五小时额度", remaining: a, resetsAt: reset, windowMinutes: 300),
                                            SavedAccountQuota(title: "周额度", remaining: b, resetsAt: reset, windowMinutes: 10_080)] }
         let list = AccountSummary(tool: .chatGPT, name: "ChatGPT", account: "aurora@example.com", detail: "Plus", quotas: q(93, 26),
-                                  status: nil, busy: false, switchTitle: "切换",
+                                  status: nil, busy: false,
                                   choices: [.init(id: "a", label: "aurora@example.com", enabled: false, plan: "plus", quotas: q(93, 26), current: true),
                                             .init(id: "b", label: "alex@example.com", enabled: true, plan: "plus", quotas: q(100, 85)),
                                             .init(id: "c", label: "team@example.com", enabled: true, plan: "team", quotas: [])],

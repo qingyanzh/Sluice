@@ -71,22 +71,36 @@ struct DashboardView: View {
     }
 }
 
+struct DashboardRequestFilters {
+    enum Grouping: String, CaseIterable { case application, host }
+    var kind = RequestsView.OutboundKind.all
+    var grouping = Grouping.application
+    var selectedGroup: String?
+    var query = ""
+
+    mutating func apply(_ intent: RequestIntent) {
+        switch intent {
+        case .filterHost(let host): grouping = .host; selectedGroup = host
+        case .filterApplication(let application): grouping = .application; selectedGroup = application
+        default: break
+        }
+    }
+    mutating func reveal() { kind = .all; selectedGroup = nil; query = "" }
+}
+
 /// Requests as a table with an app/host sidebar and a detail panel: the panel window's
 /// 最近请求 and 活动连接, and the main window's 请求 page (`mode` set: it then switches
 /// between recent and open requests itself, and its header is the page's).
 struct DashboardRequestsView: View {
-    enum Grouping: String, CaseIterable { case application, host }
+    typealias Grouping = DashboardRequestFilters.Grouping
     @EnvironmentObject private var core: Core
     let active: Bool
     var mode: Binding<Bool>? = nil
-    @State private var kind = RequestsView.OutboundKind.all
+    @State private var filters = DashboardRequestFilters()
     /// Each window watches open connections under its own name, so closing one keeps the other live.
     private var observer: String { mode == nil ? "dashboard" : "requests" }
-    @State private var grouping = Grouping.application
-    @State private var selectedGroup: String?
     @State private var selection: DashboardRequest.ID?
     @State private var scrollTarget: DashboardRequest.ID?
-    @State private var query = ""
     @State private var paused = false
     @State private var frozen: [DashboardRequest] = []
     @State private var sortOrder = [KeyPathComparator(\DashboardRequest.number, order: .reverse)]
@@ -98,26 +112,26 @@ struct DashboardRequestsView: View {
     private var source: [DashboardRequest] {
         paused ? frozen : active ? core.activeConnections.map(DashboardRequest.init) : core.connections.map(DashboardRequest.init)
     }
-    private func groupKey(_ row: DashboardRequest) -> String { grouping == .application ? row.application : row.host }
+    private func groupKey(_ row: DashboardRequest) -> String { filters.grouping == .application ? row.application : row.host }
 
     var body: some View { LiveScope(core.live) { liveBody } }
     @ViewBuilder private var liveBody: some View {
         let source = source
-        let matching = source.filter { kind.admits($0.outbound) && $0.matches(query.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let matching = source.filter { filters.kind.admits($0.outbound) && $0.matches(filters.query.trimmingCharacters(in: .whitespacesAndNewlines)) }
         let groups = Dictionary(grouping: matching, by: groupKey)
-        let rows = matching.filter { selectedGroup == nil || groupKey($0) == selectedGroup }.sorted(using: sortOrder)
+        let rows = matching.filter { filters.selectedGroup == nil || groupKey($0) == filters.selectedGroup }.sorted(using: sortOrder)
         VStack(spacing: 0) {
             let subtitle = rows.count == source.count ? "\(rows.count) 个\(active ? "连接" : "请求")" : "显示 \(rows.count) / \(source.count) 个"
             if let mode {
                 PaneHeader(title: "请求", subtitle: subtitle) {
                     GlassSegmented(options: [(false, "最近", nil), (true, "活动", nil)], selection: mode).frame(width: 130)
-                    SearchField(prompt: "应用、目标或策略", text: $query, width: 196)
+                    SearchField(prompt: "应用、目标或策略", text: $filters.query, width: 196)
                 } trailing: { actions(source: source) }
             } else {
                 PaneHeader(title: active ? "活动连接" : "最近请求", subtitle: subtitle, compact: true) {
                     EmptyView()
                 } trailing: {
-                    SearchField(prompt: "应用、目标或策略", text: $query, width: 210)
+                    SearchField(prompt: "应用、目标或策略", text: $filters.query, width: 210)
                     actions(source: source)
                 }
                 Divider()
@@ -147,7 +161,6 @@ struct DashboardRequestsView: View {
         .onAppear { applyFocus(core.dashboardFocus) }
         .onPageVisibility { visible in core.observeActiveConnections(visible && active, source: observer) }
         .onChange(of: core.dashboardFocus) { _, focus in applyFocus(focus) }
-        .onChange(of: grouping) { selectedGroup = nil; selection = nil }
         .onChange(of: rows.map(\.id)) {
             if let selection, !rows.contains(where: { $0.id == selection }) { self.selection = nil }
         }
@@ -155,7 +168,7 @@ struct DashboardRequestsView: View {
     /// Which outcomes to show: everything, proxied, direct or refused.
     private var kindPicker: some View {
         GlassSegmented(options: [(RequestsView.OutboundKind.all, "全部", nil), (.proxy, "代理", nil), (.direct, "直连", nil), (.reject, "拒绝", nil)],
-                       selection: $kind)
+                       selection: $filters.kind)
     }
 
     @ViewBuilder private func actions(source: [DashboardRequest]) -> some View {
@@ -181,20 +194,20 @@ struct DashboardRequestsView: View {
 
     private func applicationSidebar(groups: [String: [DashboardRequest]], total: Int) -> some View {
         VStack(spacing: 8) {
-            GlassSegmented(options: [(Grouping.application, "按应用", nil), (.host, "按主机", nil)], selection: $grouping)
+            GlassSegmented(options: [(Grouping.application, "按应用", nil), (.host, "按主机", nil)], selection: Binding(get: { filters.grouping }, set: { filters.grouping = $0; filters.selectedGroup = nil; selection = nil }))
                 .padding(.horizontal, 4).padding(.top, 8)
             // What happened to them: all, proxied, direct, refused.
             kindPicker.padding(.horizontal, 4)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    filterRow("全部请求", process: nil, count: total, selected: selectedGroup == nil) { selectedGroup = nil }
-                    Text(grouping == .application ? "本机应用与客户端" : "目标主机")
+                    filterRow("全部请求", process: nil, count: total, selected: filters.selectedGroup == nil) { filters.selectedGroup = nil }
+                    Text(filters.grouping == .application ? "本机应用与客户端" : "目标主机")
                         .font(DS.smallStrong).foregroundStyle(DS.ink2).padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 4)
                     // By the name shown, so the list reads alphabetically (not by internal keys).
-                    let name = { (key: String) in grouping == .application ? AppNames.display(groups[key]?.first?.process) : key }
+                    let name = { (key: String) in filters.grouping == .application ? AppNames.display(groups[key]?.first?.process) : key }
                     ForEach(groups.keys.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }, id: \.self) { key in
-                        filterRow(key, process: grouping == .application ? groups[key]?.first?.process : nil,
-                                  count: groups[key]?.count ?? 0, selected: selectedGroup == key) { selectedGroup = key }
+                        filterRow(key, process: filters.grouping == .application ? groups[key]?.first?.process : nil,
+                                  count: groups[key]?.count ?? 0, selected: filters.selectedGroup == key) { filters.selectedGroup = key }
                     }
                 }.padding(.horizontal, 2).padding(.bottom, 8)
             }.scrollBarRoom()
@@ -205,7 +218,7 @@ struct DashboardRequestsView: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 if let process { Image(nsImage: AppNames.icon(process)).resizable().frame(width: 18, height: 18) }
-                else { Image(systemName: title == "全部请求" ? "square.stack" : grouping == .host ? "globe" : "app.dashed").frame(width: 22) }
+                else { Image(systemName: title == "全部请求" ? "square.stack" : filters.grouping == .host ? "globe" : "app.dashed").frame(width: 22) }
                 Text(verbatim: title == "未识别应用" || title == "全部请求" ? L(title) : title)
                     .font((selected ? DS.labelStrong : DS.label)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
@@ -237,14 +250,14 @@ struct DashboardRequestsView: View {
     private func applyFocus(_ focus: DashboardFocus?) {
         guard !active, let focus else { return }
         core.dashboardFocus = nil
-        paused = false; selectedGroup = nil
+        paused = false; filters.reveal()
         if let id = focus.rowID, core.connections.contains(where: { "recent:\($0.id)" == id }) {
-            query = ""; selection = id; showDetails = true
+            filters.query = ""; selection = id; showDetails = true
             scrollTarget = id
         } else {
             // Not fetched yet, or already rolled out: narrow to the host, and select the row
             // if it arrives.
-            query = focus.host; selection = focus.rowID; showDetails = focus.rowID != nil || showDetails
+            filters.query = focus.host; selection = focus.rowID; showDetails = focus.rowID != nil || showDetails
             scrollTarget = focus.rowID
         }
     }
@@ -270,7 +283,7 @@ struct DashboardRequestsView: View {
                 }
             }.width(min: 50, ideal: 56)
             TableColumn("时间", value: \.startMs) { Text($0.time).monospacedDigit().cellForeground(DS.ink2, soft: true) }.width(min: 64, ideal: 68)
-            TableColumn("客户端", value: \.application) { ClientCell(process: $0.process) }.width(min: 92, ideal: 108)
+            TableColumn("客户端", value: \.application) { ClientCell(process: $0.clientIdentity) }.width(min: 92, ideal: 108)
             TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }.width(min: 150, ideal: 180)
             TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue).appHelp($0.rule) }.width(min: 110, ideal: 160)
             TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }.width(min: 64, ideal: 80)
@@ -294,11 +307,7 @@ struct DashboardRequestsView: View {
     }
     /// Filters asked for from a row's menu or the inspector.
     private func applyFilter(_ intent: RequestIntent) {
-        switch intent {
-        case .filterHost(let host): grouping = .host; selectedGroup = host
-        case .filterApplication(let application): grouping = .application; selectedGroup = application
-        default: break
-        }
+        filters.apply(intent)
     }
 
     private func footer(count: Int) -> some View {

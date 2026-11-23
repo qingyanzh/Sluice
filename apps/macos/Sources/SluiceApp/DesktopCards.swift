@@ -246,6 +246,19 @@ enum SystemWidgets {
         return CGPoint(x: nearest(card.minX, xs), y: nearest(card.minY, ys))
     }
 
+    nonisolated static func initialFrame(size: CGSize, occupied: [CGRect], in screen: CGRect) -> CGRect {
+        let gap = DesktopCardSize.gap
+        var frame = CGRect(x: screen.maxX - gap - size.width, y: screen.maxY - gap - size.height, width: size.width, height: size.height)
+        while let obstacle = occupied.first(where: { $0.intersects(frame) }) {
+            frame.origin.y = obstacle.minY - gap - size.height
+            if frame.minY < screen.minY + gap {
+                frame.origin.x = occupied.map(\.minX).min()! - gap - size.width
+                frame.origin.y = screen.maxY - gap - size.height
+            }
+        }
+        return frame
+    }
+
     private func savedTopLeft(_ kind: DesktopCardKind) -> NSPoint? {
         guard let text = defaults.string(forKey: kind.originKey) else { return nil }
         let parts = text.split(separator: ",").compactMap { Double($0) }
@@ -258,10 +271,10 @@ enum SystemWidgets {
     /// Top right of the main display, a gap from the edges; the account card sits under the guard card.
     private func defaultTopLeft(_ kind: DesktopCardKind) -> NSPoint {
         let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let margin = DesktopCardSize.margin, gap = DesktopCardSize.gap
+        let margin = DesktopCardSize.margin
         let size = Self.size(kind, defaults: defaults).size
-        let below = kind == .accounts && Self.isEnabled(.guardStatus, defaults: defaults) ? Self.size(.guardStatus, defaults: defaults).size.height + gap : 0
-        return NSPoint(x: visible.maxX - gap - size.width - margin, y: visible.maxY - gap - below + margin)
+        let frame = Self.initialFrame(size: size, occupied: panels.values.map(\.cardFrame), in: visible)
+        return NSPoint(x: frame.minX - margin, y: frame.maxY + margin)
     }
 }
 
@@ -542,8 +555,6 @@ struct AccountSummary {
     let quotas: [SavedAccountQuota]
     let status: (text: String, tone: Color)?
     let busy: Bool
-    /// "切换", or "打开" while the app is not running.
-    let switchTitle: String
     let choices: [Choice]
     let choose: (String) -> Void
 }
@@ -815,10 +826,6 @@ struct AccountsDesktopCard: View {
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius + 2, style: .continuous))
     }
 
-    private func subtitle(_ summary: AccountSummary) -> String {
-        [summary.name, summary.detail.map(L)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
     @ViewBuilder private func statusLine(_ summary: AccountSummary) -> some View {
         if let status = summary.status {
             HStack(spacing: 6) {
@@ -844,7 +851,6 @@ struct AccountsDesktopCard: View {
             tool: .chatGPT, name: "ChatGPT",
             account: current?.label ?? L(snapshot == nil ? "读取中…" : "当前账号未保存"),
             detail: current?.plan, quotas: current.map(codexQuotas) ?? [], status: status, busy: codex.busy,
-            switchTitle: L("切换"),
             choices: (snapshot?.accounts ?? []).map { account in
                 .init(id: account.id, label: account.label,
                       enabled: account.id != snapshot?.currentID && !codex.busy
@@ -905,7 +911,6 @@ struct AccountsDesktopCard: View {
             tool: .claude, name: "Claude",
             account: shown.map(label) ?? L(keys.isEmpty ? "还没有保存账号" : "Claude 未运行"),
             detail: shown.flatMap { usage[$0]?.plan }, quotas: shown.map(quotas) ?? [], status: status, busy: busy,
-            switchTitle: L(claudeCurrent == nil ? "打开" : "切换"),
             choices: keys.map { key in
                 .init(id: key, label: label(key), enabled: key != claudeCurrent && !busy,
                       plan: usage[key]?.plan, quotas: quotas(key), current: key == claudeCurrent)

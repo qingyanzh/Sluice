@@ -30,3 +30,30 @@ final class GroupTestStreamTests: XCTestCase {
         XCTAssertThrowsError(try invalid.finish())
     }
 }
+
+extension GroupTestStreamTests {
+    func testSilentProbeCancellationAndDeadlineKillAndReapTheChild() async throws {
+        for cancel in [false, true] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let binary = root.appendingPathComponent("probe"), pidFile = root.appendingPathComponent("pid")
+            let script = "#!/bin/sh\ntrap '' TERM\nprintf '%s' \"$$\" > '\(pidFile.path)'\nwhile :; do :; done\n"
+            try script.write(to: binary, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
+            let started = ContinuousClock.now
+            let task = Task { try await GroupProbeStream.run(binary: binary, config: "unused", group: "unused", timeout: cancel ? 10 : 2) { _ in } }
+            while !FileManager.default.fileExists(atPath: pidFile.path), started.duration(to: .now) < .seconds(2) { try await Task.sleep(for: .milliseconds(10)) }
+            if cancel { task.cancel() }
+            do { _ = try await task.value; XCTFail("silent probe must stop") }
+            catch {
+                if cancel { XCTAssertTrue(error is CancellationError) }
+                if !FileManager.default.fileExists(atPath: pidFile.path) { XCTFail("probe failed before launch: \(error)") }
+            }
+            XCTAssertLessThan(started.duration(to: .now), .seconds(5))
+            let pid = try XCTUnwrap(Int32(String(contentsOf: pidFile)))
+            XCTAssertEqual(kill(pid, 0), -1)
+            XCTAssertEqual(errno, ESRCH)
+        }
+    }
+}

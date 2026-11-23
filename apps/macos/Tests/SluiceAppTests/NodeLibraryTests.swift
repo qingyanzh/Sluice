@@ -220,7 +220,12 @@ final class NodeLibraryCoreTests: XCTestCase {
         defer { cleanup() }
         var chain = StructuredConfig.Group()
         chain.name = "经自建到香港"; chain.type = "relay"; chain.members = ["自建", "@机场/HK"]
-        let saved = await core.saveLibraryChain(chain, originalName: nil)
+        let request = ChainEditorRequest.library(core: core, group: chain)
+        XCTAssertTrue(request.inLibrary)
+        XCTAssertEqual(request.path, core.nodeLibrary.file.path)
+        let profileBefore = core.readConfig()
+        let saved = await core.saveLibraryChain(request.group, originalName: nil)
+        XCTAssertEqual(core.readConfig(), profileBefore, "Activity chains belong to the shared library")
         XCTAssertNil(saved)
         XCTAssertTrue(core.nodeLibrary.read().contains("经自建到香港 = relay, 自建, @机场/HK"))
         var throughGroup = chain

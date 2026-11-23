@@ -247,15 +247,8 @@ struct RuleView: View {
         do {
             let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
             let kind = ProfileKind.of(text)
-            // A managed profile's rules are only known once its sources are loaded.
-            let loaded: [RuleRow]
-            if !kind.followed.isEmpty {
-                loaded = try await core.loadedRules(path: path)
-                skipped = Dictionary(uniqueKeysWithValues: kind.followed.map { ($0, ManagedRules.skipped(source: $0, in: text)) }).filter { !$0.value.isEmpty }
-            } else {
-                loaded = try await RulePageLoader.shared.load(path: path)
-                skipped = [:]
-            }
+            let loaded = try await core.browserRules(path: path, text: text)
+            skipped = Dictionary(uniqueKeysWithValues: kind.followed.map { ($0, ManagedRules.skipped(source: $0, in: text)) }).filter { !$0.value.isEmpty }
             guard !Task.isCancelled, core.configPath == path else { return }
             rules = loaded
             rulesLoaded = true
