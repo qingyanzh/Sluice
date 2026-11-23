@@ -17,6 +17,7 @@ struct E2ELaunch {
         "nodes": .nodes, "rule": .rule, "rules": .rule, "dns": .dns,
         "stats": .activity, "profile": .profile, "profiles": .profile, "subscriptions": .subscriptions,
         "settings": .overview, "settings-maintenance": .overview, "logs": .logs,
+        "guard": .egressGuard, "extensions": .extensions,
     ]
     static let current = parse(arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment)
 
@@ -93,11 +94,42 @@ struct E2ELaunch {
                     ]
                     do { try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]).write(to: ready, options: .atomic) }
                     catch { fputs("E2E readiness: \(error)\n", stderr) }
+                    listenForSnapshots(core: core)
                     return
                 }
             }
             try? await Task.sleep(for: .milliseconds(250))
         }
         fputs("E2E window/data readiness timed out for \(destination)\n", stderr)
+    }
+
+    /// Screenshots for review without screen-recording permission: post the distributed
+    /// notification `dev.sluice.e2e.snapshot` with a pane name (or "" for the current page,
+    /// "pane@WIDTHxHEIGHT" to resize first); the window, toolbar included, is written next
+    /// to the readiness file as `snap-<name>.png`.
+    @MainActor
+    private func listenForSnapshots(core: Core) {
+        let folder = ready.deletingLastPathComponent()
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("dev.sluice.e2e.snapshot"), object: nil, queue: .main) { note in
+            let request = (note.object as? String) ?? ""
+            MainActor.assumeIsolated {
+                let parts = request.split(separator: "@", maxSplits: 1).map(String.init)
+                let name = parts.first ?? ""
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain && $0.level == .normal }) else { return }
+                if parts.count == 2 {
+                    let size = parts[1].split(separator: "x").compactMap { Double($0) }
+                    if size.count == 2 { window.setContentSize(NSSize(width: size[0], height: size[1])) }
+                }
+                if let pane = Self.destinations[name] { core.requestedPane = pane }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(2))
+                    guard let view = window.contentView?.superview ?? window.contentView,
+                          let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                    view.cacheDisplay(in: view.bounds, to: bitmap)
+                    let file = folder.appendingPathComponent("snap-\(name.isEmpty ? "current" : name).png")
+                    try? bitmap.representation(using: .png, properties: [:])?.write(to: file, options: .atomic)
+                }
+            }
+        }
     }
 }

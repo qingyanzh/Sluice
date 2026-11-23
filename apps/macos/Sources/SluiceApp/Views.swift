@@ -169,17 +169,21 @@ struct Sidebar: View {
             // Title rows are only as tall as their text; navigation rows set their own height.
             .environment(\.defaultMinListRowHeight, 0)
             .scrollContentBackground(.hidden)
-            .scrollIndicators(.never)
-            Button { openWindow(id: "dashboard") } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "rectangle.split.3x1").frame(width: 24)
-                    Text("面板").font(DS.navigation).lineLimit(1)
-                    Spacer(minLength: 4)
-                    Image(systemName: "arrow.up.right.square").font(DS.small)
+            // A short window scrolls the list; the indicator shows there is more below.
+            .scrollIndicators(.automatic)
+            // Settings and the panel window share one row, so the pages above keep their room.
+            HStack(spacing: 6) {
+                row(Pane.pinned)
+                Button { openWindow(id: "dashboard") } label: {
+                    Image(systemName: "rectangle.split.3x1").font(.system(size: 15, weight: .regular))
+                        .foregroundStyle(DS.ink2).frame(width: DS.navigationRowHeight, height: DS.navigationRowHeight)
+                        .contentShape(Rectangle())
                 }
-                .foregroundStyle(DS.ink2).padding(.horizontal, 12).frame(height: DS.navigationRowHeight)
-            }.buttonStyle(.plain).padding(.horizontal, 14).padding(.bottom, 4)
-            row(Pane.pinned).padding(.horizontal, 14).padding(.bottom, 6)
+                .buttonStyle(PressableStyle())
+                .actionHelp("打开面板", detail: "在单独的窗口里查看请求、流量和策略")
+                .accessibilityLabel("打开面板")
+            }
+            .padding(.horizontal, 14).padding(.bottom, 6)
             StatusFooter().padding(.horizontal, 14).padding(.bottom, 14)
         }
         .padding(.top, 4)

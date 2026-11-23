@@ -352,17 +352,29 @@ struct PolicyGroupCard: View {
                 }
             }
             Spacer(minLength: 10)
-            // What the group uses now, the figure people look for.
-            HStack(spacing: 8) {
-                Text(L("当前")).font(DS.caption).foregroundStyle(DS.ink3)
-                Text(group.selected.isEmpty ? L("未选择") : NodeNames.distinct(group.selected, among: group.options.map(\.name)))
-                    .font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
-                    .appHelp(subscriptionNodeLabel(group.selected))
-                Spacer(minLength: 6)
-                LatencyBadge(latency: current?.latencyMs, testing: testing || core.testingNodes.contains(group.selected), compact: true).fixedSize()
+            // What the group uses now, the figure people look for. A manual group switches
+            // right here: the row is a menu of its members.
+            if canSwitch {
+                Menu {
+                    ForEach(group.options, id: \.name) { option in
+                        Button {
+                            if group.selected != option.name { core.select(group: group.group, option: option.name) }
+                        } label: {
+                            let name = NodeNames.compact(option.name, among: group.options.map(\.name))
+                            let latency = option.latencyMs.map { " · " + latencyText($0) } ?? ""
+                            if option.name == group.selected { Label(name + latency, systemImage: "checkmark") }
+                            else { Text(name + latency) }
+                        }
+                    }
+                    Divider()
+                    Button(L("查看全部节点…")) { showingMembers = true }
+                } label: { currentRow(current: current, testing: testing, menu: true) }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                .disabled(core.reloading || core.restarting)
+                .appHelp(L("切换这个策略组使用的节点"))
+            } else {
+                currentRow(current: current, testing: testing, menu: false)
             }
-            .padding(.horizontal, 10).frame(height: 32)
-            .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             Spacer(minLength: 10)
             HStack(spacing: 8) {
                 Text(counts(tested: tested, failed: failed)).font(DS.caption.monospacedDigit())
@@ -379,8 +391,8 @@ struct PolicyGroupCard: View {
         .glass(highlighted: hovering)
         .contentShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
         .onHover { hovering = $0 }
-        .onTapGesture(count: 2) { showingMembers = true }
-        .appHelp(L("双击查看节点并切换"))
+        .onTapGesture { showingMembers = true }
+        .appHelp(L("点击查看全部节点"))
         .accessibilityAction(named: L("查看节点")) { showingMembers = true }
         .solidPopover(isPresented: $showingMembers, arrowEdge: .trailing) {
             ScrollView {
@@ -392,6 +404,26 @@ struct PolicyGroupCard: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(4)
         }
+    }
+
+    /// A manual group of a running core switches from the card itself.
+    private var canSwitch: Bool { group.isSelectable && core.state == .running && !group.options.isEmpty }
+
+    private func currentRow(current: GroupOption?, testing: Bool, menu: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text(L("当前")).font(DS.caption).foregroundStyle(DS.ink3)
+            Text(group.selected.isEmpty ? L("未选择") : NodeNames.distinct(group.selected, among: group.options.map(\.name)))
+                .font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                .appHelp(subscriptionNodeLabel(group.selected))
+            Spacer(minLength: 6)
+            LatencyBadge(latency: current?.latencyMs, testing: testing || core.testingNodes.contains(group.selected), compact: true).fixedSize()
+            if menu {
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.ink3)
+            }
+        }
+        .padding(.horizontal, 10).frame(height: 32)
+        .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .contentShape(Rectangle())
     }
 
     /// How it chooses and where it is used.

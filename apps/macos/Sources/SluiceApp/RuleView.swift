@@ -30,6 +30,10 @@ struct RuleView: View {
     @State private var error: String?
     @State private var testing = false
     @State private var editingRules = false
+    @State private var ruleEdit: InlineRuleEdit?
+    @State private var deleting: InlineRuleEdit?
+    /// Local rules of the list (by row id) with the profile line each was read from.
+    @State private var localLines: [Int: InlineRuleEdit] = [:]
     @State private var skipped: [String: [String]] = [:]
     /// The rule a request was opened at (`Core.focusedRule`), marked until another is.
     @State private var focused: String?
@@ -54,7 +58,7 @@ struct RuleView: View {
                     HStack(alignment: .lastTextBaseline) {
                         SectionTitle(text: filter.isEmpty ? "规则 (\(rules.count))" : "规则 (\(rows.count) / \(rules.count))")
                         Spacer()
-                        Text(skipped.isEmpty ? "本机规则可在「编辑规则」中添加、修改和排序" : "来自来源的规则可在右键菜单中停用").font(DS.small).foregroundStyle(DS.ink3)
+                        Text(skipped.isEmpty ? "双击本机规则修改，右键可插入、移动或删除" : "双击本机规则修改；来自来源的规则可在右键菜单中停用").font(DS.small).foregroundStyle(DS.ink3)
                     }
                     // The list is only as tall as its rules: a short list stays short.
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -69,10 +73,21 @@ struct RuleView: View {
                             }
                             // Every other row a shade darker instead of lines between them.
                             ForEach(Array(rows.enumerated()), id: \.element.id) { index, rule in
+                                let local = localLines[rule.id]
                                 ruleRow(rule).background(index % 2 == 1 ? DS.zebra : .clear).id(rule.id)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture(count: 2) { if let local, core.canChangeProfile { ruleEdit = local } }
                                     .contextMenu {
                                         if let source = rule.source, let id = rule.sourceID {
                                             Button("停用这条来自「\(source)」的规则") { setSkipped(id, source: source, true) }
+                                        } else if let local {
+                                            Button("修改…") { ruleEdit = local }
+                                            Button("在上方插入规则…") { ruleEdit = local.inserting() }
+                                            Divider()
+                                            Button("上移") { moveLocal(local, by: -1) }.disabled(local.isFinal)
+                                            Button("下移") { moveLocal(local, by: 1) }.disabled(local.isFinal)
+                                            Divider()
+                                            Button("删除…", role: .destructive) { deleting = local }.disabled(local.isFinal)
                                         } else {
                                             Button("编辑规则…") { editingRules = true }
                                         }
@@ -99,11 +114,34 @@ struct RuleView: View {
                     Button("恢复已停用的 \(disabled) 条") { restoreSkipped() }.glassButton()
                         .appHelp("重新启用所有来自来源、已在本机停用的规则")
                 }
-                Button { editingRules = true } label: { Label("编辑规则", systemImage: "square.and.pencil") }
-                    .glassButton().adaptiveAction("编辑规则", help: "添加、修改和排序本机规则").disabled(!core.canChangeProfile)
+                Button { editingRules = true } label: { Label("批量编辑", systemImage: "square.and.pencil") }
+                    .glassButton().adaptiveAction("批量编辑", help: "在表格中多选、批量修改和排序本机规则").disabled(!core.canChangeProfile)
+                Button { ruleEdit = newRule() } label: { Label("添加规则", systemImage: "plus") }
+                    .glassButton(prominent: true).adaptiveAction("添加规则", help: "添加一条本机规则，放在最终规则之前").disabled(!core.canChangeProfile)
             }
         }
         .sheet(isPresented: $editingRules, onDismiss: { Task { await load() } }) { LocalRulesSheet() }
+        .sheet(item: $ruleEdit) { edit in
+            let document = StructuredConfig(edit.snapshot)
+            RuleConfigSheet(rule: edit.rule, isNew: edit.line == nil, policies: document.policies,
+                            groups: document.groups.map(\.value.name)) { rule, atTop in
+                guard core.readConfig() == edit.snapshot else { return L("配置已被修改，请关闭后重新打开") }
+                var updated = document
+                if atTop { updated.prependRule(rule) }
+                else if let before = edit.before { updated.insertRule(rule, before: before) }
+                else { updated.setRule(rule, at: edit.line) }
+                saveRules(updated.serialise(), expected: edit.snapshot)
+                return nil
+            }
+        }
+        .alert(L("删除这条规则？"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { edit in
+            Button(L("删除"), role: .destructive) {
+                var updated = StructuredConfig(edit.snapshot)
+                if let line = edit.line { updated.delete(line, in: "Rule") }
+                saveRules(updated.serialise(), expected: edit.snapshot)
+            }
+            Button(L("取消"), role: .cancel) {}
+        } message: { edit in Text(verbatim: edit.rule.serialised) }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") {
             guard !core.reloading else { return }
             if loadedPath != core.configPath {
@@ -251,6 +289,7 @@ struct RuleView: View {
             skipped = Dictionary(uniqueKeysWithValues: kind.followed.map { ($0, ManagedRules.skipped(source: $0, in: text)) }).filter { !$0.value.isEmpty }
             guard !Task.isCancelled, core.configPath == path else { return }
             rules = loaded
+            localLines = Self.localLines(rows: loaded, text: text)
             rulesLoaded = true
             rulesLoadError = nil
         } catch {
@@ -264,6 +303,45 @@ struct RuleView: View {
         guard let updated = ManagedRules.setSkipped(id, source: source, skip, in: text) else { return }
         Task {
             if let error = await core.saveConfig(updated, expected: text) { rulesLoadError = error } else { await load() }
+        }
+    }
+
+    /// The line in the profile that a local rule of the list was read from: the first rule of
+    /// the same type, value and policy (the core reports rules in file order).
+    static func localLines(rows: [RuleRow], text: String) -> [Int: InlineRuleEdit] {
+        let key = { (type: String, value: String, policy: String) in "\(type.uppercased())|\(value.replacingOccurrences(of: " ", with: ""))|\(policy)" }
+        var entries: [String: [StructuredConfig.Entry<StructuredConfig.Rule>]] = [:]
+        for entry in StructuredConfig(text).rules { entries[key(entry.value.type, entry.value.value, entry.value.policy), default: []].append(entry) }
+        var used: [String: Int] = [:]
+        var out: [Int: InlineRuleEdit] = [:]
+        for row in rows where row.source == nil {
+            let k = key(row.type, row.value, row.policy)
+            let n = used[k, default: 0]; used[k] = n + 1
+            guard let list = entries[k], list.indices.contains(n) else { continue }
+            out[row.id] = InlineRuleEdit(line: list[n].id, rule: list[n].value, snapshot: text)
+        }
+        return out
+    }
+
+    private func newRule() -> InlineRuleEdit {
+        var rule = StructuredConfig.Rule()
+        rule.policy = StructuredConfig(core.readConfig()).groups.first?.value.name ?? "DIRECT"
+        return InlineRuleEdit(line: nil, rule: rule, snapshot: core.readConfig())
+    }
+
+    private func moveLocal(_ edit: InlineRuleEdit, by offset: Int) {
+        guard let line = edit.line else { return }
+        var updated = StructuredConfig(edit.snapshot)
+        // FINAL stays last.
+        let ids = updated.rules.filter { !$0.value.isFinal }.map(\.id)
+        guard let index = ids.firstIndex(of: line), ids.indices.contains(index + offset) else { return }
+        updated.move(line, by: offset, in: "Rule")
+        saveRules(updated.serialise(), expected: edit.snapshot)
+    }
+
+    private func saveRules(_ text: String, expected: String) {
+        Task {
+            if let error = await core.saveConfig(text, expected: expected) { rulesLoadError = error } else { rulesLoadError = nil; await load() }
         }
     }
 
@@ -361,6 +439,21 @@ enum RuleMatcher {
 // MARK: logs
 
 /// The local rules of the current profile, edited as a whole and saved together.
+/// A local rule opened from the rules list: the profile text it was read from and its line,
+/// or a new rule (no line), optionally inserted before another line.
+struct InlineRuleEdit: Identifiable {
+    let id = UUID()
+    let line: Int?
+    let rule: StructuredConfig.Rule
+    let snapshot: String
+    var before: Int? = nil
+    var isFinal: Bool { rule.isFinal }
+    func inserting() -> InlineRuleEdit {
+        var rule = StructuredConfig.Rule(); rule.policy = self.rule.policy
+        return InlineRuleEdit(line: nil, rule: rule, snapshot: snapshot, before: line)
+    }
+}
+
 struct LocalRulesSheet: View {
     @EnvironmentObject var core: Core
     @Environment(\.dismiss) private var dismiss

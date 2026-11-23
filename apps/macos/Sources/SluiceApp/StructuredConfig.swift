@@ -255,6 +255,10 @@ struct StructuredConfig {
     mutating func prependRule(_ rule: Rule) {
         insert(rule.serialised, in: "Rule", before: indices(in: "Rule").first)
     }
+    /// Inserts `rule` right before the rule at line `before`.
+    mutating func insertRule(_ rule: Rule, before: Int) {
+        insert(rule.serialised, in: "Rule", before: indices(in: "Rule").contains(before) ? before : nil)
+    }
     mutating func setGroup(_ group: Group, at id: Int? = nil) {
         if let id {
             guard let entry = groups.first(where: { $0.id == id }), entry.value != group else { return }
