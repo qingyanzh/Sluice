@@ -45,3 +45,16 @@ final class AppNamesServiceTests: XCTestCase {
         XCTAssertNil(AppNames.vendorApplication(for: "/Users/x/Library/Application Support/Sluice/Extensions/a/SluiceClaudeExtension"))
     }
 }
+
+final class NodeRegionTests: XCTestCase {
+    func testNamesPointToTheirRegion() {
+        XCTAssertEqual(NodeRegion.code(for: "美国 Verizon 63.67 · 主线 AnyTLS"), "US")
+        XCTAssertEqual(NodeRegion.code(for: "TW-Balancer-01"), "TW")
+        XCTAssertEqual(NodeRegion.code(for: "🇯🇵 Tokyo 01"), "JP")
+        XCTAssertEqual(NodeRegion.code(for: "UK 02"), "GB")
+        XCTAssertEqual(NodeRegion.code(for: "香港 IPLC 03"), "HK")
+        XCTAssertNil(NodeRegion.code(for: "Fast-B2-1"))
+        XCTAssertNil(NodeRegion.code(for: "Balancer-B1-3"))
+        XCTAssertEqual(NodeRegion.flag(for: "SG 01"), "🇸🇬"); XCTAssertNil(NodeRegion.flag(for: "TW 01"))
+    }
+}
