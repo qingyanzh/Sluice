@@ -193,6 +193,8 @@ struct Sidebar: View {
 
     @State private var hovered: Pane?
 
+    private var aurora: Bool { InterfaceTheme.current == .vivid }
+
     private func row(_ p: Pane) -> some View {
         let on = pane == p
         return Button {
@@ -201,15 +203,23 @@ struct Sidebar: View {
             HStack(spacing: 10) {
                 Image(systemName: p.icon)
                     .font(.system(size: 17, weight: .regular))
-                    .foregroundStyle(on ? DS.accent : DS.ink.opacity(0.78))
+                    .foregroundStyle(on ? (aurora ? Color.white : DS.accent) : DS.ink.opacity(0.78))
                     .frame(width: 24, height: 24)
                 Text(p.title).font((on ? DS.navigationSelected : DS.navigation)).lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(DS.ink)
+            .foregroundStyle(on && aurora ? Color.white : DS.ink)
             .padding(.leading, 12).padding(.trailing, 8).frame(height: DS.navigationRowHeight)
             .background {
-                if on {
+                if on && aurora {
+                    // Aurora: the current page is a lit gradient pill, as a selected tab on iOS.
+                    RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
+                        .fill(LinearGradient(colors: [Color(red: 0.43, green: 0.36, blue: 1), Color(red: 0.36, green: 0.27, blue: 0.92)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
+                        .shadow(color: Color(red: 0.36, green: 0.27, blue: 0.92).opacity(0.35), radius: 8, y: 3)
+                        .matchedGeometryEffect(id: "selection", in: ns)
+                } else if on {
                     Color.clear
                         // A translucent neutral lift on the sidebar glass: no tint of its own.
                         .wellSurface(DS.selectionOnPage, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
@@ -408,7 +418,7 @@ struct MainView: View {
         .sharpScrollEdges()
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
         .hidingSystemToolbarTitle()
-        .preferredColorScheme(appearance.scheme)
+        .themeRoot()
         .tint(DS.accent)
         .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
         .frame(minWidth: 900, minHeight: 640)

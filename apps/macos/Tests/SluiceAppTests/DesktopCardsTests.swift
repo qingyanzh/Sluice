@@ -100,8 +100,8 @@ import XCTest
                                status: ("Claude 未运行，显示上次打开的账号", DS.ink3), busy: false,
                                choices: [.init(id: "default", label: "默认账户", enabled: true)], choose: { _ in }),
             ]
-            for (name, card) in [("guard", AnyView(GuardDesktopCard(size: size))), ("accounts", AnyView(AccountsDesktopCard(size: size))),
-                                 ("accounts-filled", AnyView(AccountsDesktopCard(size: size, preview: accounts)))] {
+            for (name, kind, card) in [("guard", DesktopCardKind.guardStatus, AnyView(GuardDesktopCard(size: size))), ("accounts", .accounts, AnyView(AccountsDesktopCard(size: size))),
+                                 ("accounts-filled", .accounts, AnyView(AccountsDesktopCard(size: size, preview: accounts)))] {
                 let inner = size.content
                 let view = card.environmentObject(core)
                     .frame(width: inner.width, alignment: .topLeading).fixedSize(horizontal: false, vertical: true)
@@ -109,7 +109,7 @@ import XCTest
                 XCTAssertLessThanOrEqual(measure.fittingSize.height, inner.height + 0.5, "\(name) fits a \(size.rawValue) card")
                 guard let folder else { continue }
                 let framed = card.environmentObject(core).frame(width: inner.width, height: inner.height, alignment: .topLeading)
-                    .padding(16).glass().padding(18).background(Backdrop())
+                    .modifier(DesktopCardSurface(kind: kind)).environmentObject(core).padding(18).background(Backdrop())
                 let hosting = NSHostingView(rootView: framed)
                 let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: size.size.width + 36, height: size.size.height + 36),
                                       styleMask: [.borderless], backing: .buffered, defer: false)

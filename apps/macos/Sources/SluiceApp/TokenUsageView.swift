@@ -106,8 +106,8 @@ struct TokenUsageSection: View {
                                selection: Binding(get: { scale }, set: { scale = $0; chosen = nil }))
                     .frame(width: 186)
             }
+            summary(current).heroCard(.violet)
             VStack(alignment: .leading, spacing: 18) {
-                summary(current)
                 chart(buckets, current: current, colours: colours)
                 if let breakdown = current?.breakdown, loaded, breakdown.total.total > 0 {
                     Divider().opacity(0.5)
@@ -135,7 +135,7 @@ struct TokenUsageSection: View {
         return HStack(alignment: .bottom, spacing: 28) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(bucket.map { TokenReport.title($0.start, scale: scale) } ?? " ")
-                    .font(DS.small).foregroundStyle(DS.ink2).monospacedDigit()
+                    .font(DS.small).heroSecondary().monospacedDigit()
                 if loaded, bucket != nil {
                     let amount = TokenReport.amount(counts.total)
                     BigNumber(value: amount.value, unit: amount.unit, width: 170, size: 34)
@@ -157,7 +157,7 @@ struct TokenUsageSection: View {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(verbatim: String(format: "%.0f%%", Double(counts.cacheRead) / Double(prompt) * 100))
                         .font(DS.figureSmall).foregroundStyle(DS.ink)
-                    Text("缓存命中").font(DS.caption).foregroundStyle(DS.ink3)
+                    Text("缓存命中").font(DS.caption).heroSecondary(DS.ink3)
                 }
                 .appHelp(L("读缓存占全部输入的比例，越高越省"))
             }
@@ -166,7 +166,7 @@ struct TokenUsageSection: View {
 
     private func stat(_ title: String, _ tokens: Int) -> some View {
         HStack(spacing: 8) {
-            Text(title).font(DS.caption).foregroundStyle(DS.ink3).frame(width: 40, alignment: .leading)
+            Text(title).font(DS.caption).heroSecondary(DS.ink3).frame(width: 40, alignment: .leading)
             TokenAmount(text: TokenReport.tokens(tokens))
         }
     }

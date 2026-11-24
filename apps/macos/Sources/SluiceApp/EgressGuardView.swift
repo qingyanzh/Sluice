@@ -167,17 +167,17 @@ struct EgressGuardView: View {
             StateOrb(symbol: icon, tone: tone, pulsing: tone == DS.ok)
             VStack(alignment: .leading, spacing: 5) {
                 Text(L(title)).font(DS.display).tracking(-0.2).contentTransition(.opacity).animation(DS.spring, value: title)
-                Text(subline).font(DS.small).foregroundStyle(DS.ink2).lineLimit(2)
+                Text(subline).font(DS.small).heroSecondary().lineLimit(2)
             }
         }
         let controls = HStack(spacing: 12) {
             HStack(spacing: 6) {
-                Text("本机 IP").font(DS.caption).foregroundStyle(DS.ink3)
+                Text("本机 IP").font(DS.caption).heroSecondary(DS.ink3)
                 let real = state.status?.real ?? []
                 Text(revealReal ? (real.isEmpty ? L("未检测") : real.joined(separator: "  ")) : "••••••••")
-                    .font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2).textSelection(.enabled)
+                    .font(DS.small.monospacedDigit()).heroSecondary().textSelection(.enabled)
                 Button { revealReal.toggle() } label: { Image(systemName: revealReal ? "eye.slash" : "eye") }
-                    .buttonStyle(.plain).foregroundStyle(DS.ink3).appHelp(L(revealReal ? "隐藏" : "本机公网 IP，出口与之相同即为泄漏"))
+                    .buttonStyle(.plain).heroSecondary(DS.ink3).appHelp(L(revealReal ? "隐藏" : "本机公网 IP，出口与之相同即为泄漏"))
             }
             .padding(.horizontal, 10).frame(height: 28).quietPanel(in: Capsule())
             // The state and the one action that refreshes it, side by side (as on the activity page).
@@ -206,7 +206,7 @@ struct EgressGuardView: View {
                 controls.frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
-        .card()
+        .heroCard(tone == DS.ok ? .green : tone == DS.fail ? .red : tone == DS.warn ? .orange : .graphite)
     }
 
     /// Protection rows adapt to the available width.

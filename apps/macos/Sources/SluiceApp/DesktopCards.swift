@@ -300,13 +300,7 @@ private struct DesktopCardRoot: View {
             }
         }
         .frame(width: size.content.width, height: size.content.height, alignment: .topLeading)
-        .padding(DesktopCardSize.padding)
-        .background(WindowDragArea())
-        // Washes inside the card reach its edges and stop there.
-        .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-        // A solid card, like the cards in the window: frosted glass over a busy wallpaper reads
-        // poorly. No tinted wash: the state lives in its badge.
-        .glass()
+        .modifier(DesktopCardSurface(kind: kind))
         // The pin: shown under the pointer, or always while the card floats above windows.
         .overlay(alignment: .topTrailing) {
             if hovering || floating {
@@ -342,8 +336,31 @@ private struct DesktopCardRoot: View {
             Button(kind == .guardStatus ? "打开出口守护" : "打开账号管理") { AppWindows.showPane?(kind == .guardStatus ? .egressGuard : .extensions) }
             Button("隐藏此卡片") { DesktopCards.setEnabled(kind, false) }
         }
-        .preferredColorScheme(appearance.scheme)
+        .themeRoot()
         .tint(DS.accent)
+    }
+}
+
+/// The card's own surface. Clear: a solid card like those in the window (frosted glass over a busy
+/// wallpaper reads poorly; the state lives in its badge). Aurora: the guard card is a gradient in
+/// the colour of its state, like a widget; the account card stays a card holding coloured tiles.
+struct DesktopCardSurface: ViewModifier {
+    let kind: DesktopCardKind
+    @EnvironmentObject private var core: Core
+    @ObservedObject private var state = EgressGuardState.shared
+    func body(content: Content) -> some View {
+        if InterfaceTheme.current == .vivid && kind == .guardStatus {
+            let tone = EgressGuardPresentation.overall(core.guardSettings, core: core, state: state).tone
+            content
+                .heroCard(tone == DS.ok ? .green : tone == DS.fail ? .red : tone == DS.warn ? .orange : .violet, padding: DesktopCardSize.padding)
+                .background(WindowDragArea())
+        } else {
+            content
+                .padding(DesktopCardSize.padding)
+                .background(WindowDragArea())
+                .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+                .glass()
+        }
     }
 }
 
@@ -426,7 +443,7 @@ struct GuardDesktopCard: View {
         HStack(alignment: .center, spacing: 12) {
             StateOrb(symbol: overall.icon, tone: overall.tone, pulsing: overall.protecting, size: size == .medium ? 32 : 42)
             VStack(alignment: .leading, spacing: 0) {
-                Text("出口守护").font(DS.caption).foregroundStyle(DS.ink3)
+                Text("出口守护").font(DS.caption).heroSecondary(DS.ink3)
                 Text(L(overall.title)).font(DS.heading).lineLimit(1)
                     .contentTransition(.opacity).animation(DS.spring, value: overall.title)
             }
@@ -434,9 +451,9 @@ struct GuardDesktopCard: View {
             if !settings.entries.isEmpty {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("\(blocked)").font(size == .medium ? DS.figureSmall : DS.figureMedium)
-                        .foregroundStyle(blocked > 0 ? DS.ink : DS.ink3)
+                        .heroSecondary(blocked > 0 ? DS.ink : DS.ink3)
                         .contentTransition(.numericText()).animation(DS.spring, value: blocked)
-                    Text("次拦截").font(DS.caption).foregroundStyle(DS.ink3)
+                    Text("次拦截").font(DS.caption).heroSecondary(DS.ink3)
                 }
             }
         }
@@ -548,15 +565,17 @@ struct GuardDesktopCard: View {
 struct QuotaRing: View {
     let quota: SavedAccountQuota
     var diameter: CGFloat = 50
+    @Environment(\.onHero) private var onHero
 
     var body: some View {
         let left = quota.remaining.map { min(100, max(0, $0)) }
+        let tint = onHero ? Color.white : quota.tint
         VStack(spacing: 5) {
             ZStack {
-                Circle().stroke(DS.quotaTrack, lineWidth: 5)
+                Circle().stroke(onHero ? Color.white.opacity(0.22) : DS.quotaTrack, lineWidth: 5)
                 if let left {
                     Circle().trim(from: 0, to: left / 100)
-                        .stroke(quota.tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .animation(DS.spring, value: left)
                 }
@@ -564,10 +583,10 @@ struct QuotaRing: View {
                     Text(left.map { String(format: "%.0f", $0) } ?? "—").font(DS.figure(15)).contentTransition(.numericText())
                     if left != nil { Text(verbatim: "%").font(DS.figureUnit(9)) }
                 }
-                .foregroundStyle(left == nil ? DS.ink3 : DS.ink)
+                .foregroundStyle(onHero ? Color.white : (left == nil ? DS.ink3 : DS.ink))
             }
             .frame(width: diameter, height: diameter)
-            Text(verbatim: QuotaLine.shortTitle(quota)).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+            Text(verbatim: QuotaLine.shortTitle(quota)).font(DS.caption).heroSecondary(DS.ink3).lineLimit(1)
         }
         .frame(maxWidth: .infinity)
         .appHelp(quota.resetText(at: Date()) ?? quota.title)
@@ -580,6 +599,7 @@ struct QuotaRing: View {
 /// A quota as one line: a dot in its colour, its name, a thin bar, what is left and when it resets.
 struct QuotaLine: View {
     let quota: SavedAccountQuota
+    @Environment(\.onHero) private var onHero
 
     static func shortTitle(_ quota: SavedAccountQuota) -> String {
         switch quota.windowMinutes {
@@ -591,19 +611,20 @@ struct QuotaLine: View {
 
     var body: some View {
         let left = quota.remaining.map { min(100, max(0, $0)) }
+        let tint = onHero ? Color.white : quota.tint
         HStack(spacing: 8) {
-            Circle().fill(left == nil ? DS.ink3 : quota.tint).frame(width: 7, height: 7)
+            Circle().fill(left == nil ? DS.ink3 : tint).frame(width: 7, height: 7)
             Text(verbatim: Self.shortTitle(quota)).font(DS.smallStrong).foregroundStyle(DS.ink).frame(width: 52, alignment: .leading)
             GeometryReader { proxy in
-                Capsule().fill(DS.quotaTrack).overlay(alignment: .leading) {
-                    if let left { Capsule().fill(quota.tint).frame(width: max(3, proxy.size.width * left / 100)) }
+                Capsule().fill(onHero ? Color.white.opacity(0.22) : DS.quotaTrack).overlay(alignment: .leading) {
+                    if let left { Capsule().fill(tint).frame(width: max(3, proxy.size.width * left / 100)) }
                 }
             }
             .frame(height: 4)
             Text(left.map { String(format: "%.0f%%", $0) } ?? "—").font(DS.smallStrong.monospacedDigit())
-                .foregroundStyle(left == nil ? DS.ink3 : quota.tint).frame(width: 40, alignment: .trailing)
+                .foregroundStyle(left == nil ? DS.ink3 : tint).frame(width: 40, alignment: .trailing)
             TimelineView(.everyMinute) { context in
-                Text(verbatim: QuotaLine.reset(quota, now: context.date)).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                Text(verbatim: QuotaLine.reset(quota, now: context.date)).font(DS.caption.monospacedDigit()).heroSecondary(DS.ink3)
                     .frame(width: 64, alignment: .trailing).lineLimit(1)
             }
         }
@@ -868,6 +889,9 @@ struct AccountsDesktopCard: View {
     @State private var claudeError: String?
 
     private var showCodex: Bool { codex.installed && codex.enabled }
+    private var aurora: Bool { InterfaceTheme.current == .vivid }
+    /// Aurora gives each service its own colour, as wallet cards do.
+    private func tone(_ summary: AccountSummary) -> HeroTone { summary.tool == .chatGPT ? .green : .orange }
     private var showClaude: Bool { claude.installed && claude.enabled }
 
     var body: some View {
@@ -875,18 +899,18 @@ struct AccountsDesktopCard: View {
         Group {
             if summaries.isEmpty { empty }
             else if size == .medium {
-                HStack(alignment: .top, spacing: 16) {
+                HStack(alignment: .top, spacing: aurora ? 10 : 16) {
                     ForEach(Array(summaries.enumerated()), id: \.offset) { index, summary in
-                        if index > 0 { Divider().opacity(0.4) }
-                        column(summary)
+                        if index > 0 && !aurora { Divider().opacity(0.4) }
+                        if aurora { column(summary).heroCard(tone(summary), padding: 10) } else { column(summary) }
                     }
                 }
             } else {
                 // Each service in its own half, a hairline between them.
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: aurora ? 10 : 12) {
                     ForEach(Array(summaries.enumerated()), id: \.offset) { index, summary in
-                        if index > 0 { Divider().opacity(0.5) }
-                        section(summary)
+                        if index > 0 && !aurora { Divider().opacity(0.5) }
+                        if aurora { section(summary).heroCard(tone(summary), padding: 10) } else { section(summary) }
                     }
                 }
             }
@@ -939,7 +963,7 @@ struct AccountsDesktopCard: View {
     /// Large: the account on top, each quota as a line with its bar and reset, then the
     /// service's tokens over the last two weeks.
     private func section(_ summary: AccountSummary) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: aurora ? 6 : 10) {
             AccountRowButton(summary: summary, compact: false)
             if let status = summary.status, summary.quotas.isEmpty || status.tone == DS.fail {
                 statusLine(summary)

@@ -60,9 +60,12 @@ struct StateOrb: View {
     var pulsing = false
     var size: CGFloat = 44
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.onHero) private var onHero
     var body: some View {
+        // On an Aurora hero card the orb is white glass, so it reads on any gradient.
+        let tone = onHero ? Color.white : self.tone
         ZStack {
-            Circle().fill(tone.opacity(0.12))
+            Circle().fill(tone.opacity(onHero ? 0.2 : 0.12))
             if pulsing && pageActive && !reduceMotion {
                 Circle().strokeBorder(tone.opacity(0.35), lineWidth: 1.5)
                     .phaseAnimator([1.0, 1.35]) { v, k in v.scaleEffect(k).opacity(1.6 - k) } animation: { _ in .easeInOut(duration: 1.6) }
@@ -88,6 +91,14 @@ struct IconTile: View {
     /// A category hue for the resting tile: a light wash behind a symbol in that hue.
     var tint: Color?
     var body: some View {
+        if InterfaceTheme.current == .vivid {
+            ThemedGlyph(symbol: symbol, tint: on ? tone : tint, size: size).accessibilityHidden(true)
+        } else {
+            clear
+        }
+    }
+
+    private var clear: some View {
         Color.clear
             // A bare symbol, no tile: its tone when on, its category hue or the calm slate blue
             // (`DS.iconRest`) at rest. Same weight as the IP card's globe.
@@ -744,8 +755,7 @@ struct CardTitle: View {
             Text(text).font(DS.heading).foregroundStyle(DS.ink2)
         } icon: {
             if let tint {
-                Image(systemName: icon).font(DS.iconGlyph).foregroundStyle(tint)
-                    .frame(width: 22, height: 22)
+                ThemedGlyph(symbol: icon, tint: tint, size: 22)
             } else {
                 Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
             }

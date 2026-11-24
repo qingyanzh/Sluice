@@ -2732,3 +2732,11 @@
 "近 14 天每天的 Token 用量，统计本机会话记录" = "Tokens per day over the last 14 days, from this Mac's session logs";
 "这份配置的策略组、地区组和自动选择只从这些节点里选；节点本身在节点库里，所有配置共用" = "This profile's groups, region groups and auto-selection choose only from these nodes; the nodes stay in the shared library";
 "配置决定流量怎么分流；节点在节点库里，所有配置共用" = "A profile decides how traffic is routed; nodes live in the library every profile shares";
+
+/* Interface styles (Clear and Aurora) */
+"清澈" = "Clear";
+"极光" = "Aurora";
+"界面风格" = "Style";
+"蓝白极简，安静克制" = "Minimal blue and white, calm and restrained";
+"彩色渐变卡片，层次鲜明" = "Colourful gradient cards with vivid depth";
+"窗口的浅色或深色，两种风格都适用" = "Light or dark windows, for both styles";
