@@ -396,7 +396,7 @@ struct TokenReport: Equatable, Sendable {
         case day, week, month
         var title: String { ["按日", "按周", "按月"][rawValue] }
         /// How many of the latest days, weeks or months are shown.
-        var count: Int { [7, 8, 6][rawValue] }
+        var count: Int { [30, 12, 6][rawValue] }
         var component: Calendar.Component { [.day, .weekOfYear, .month][rawValue] }
     }
 
