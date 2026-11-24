@@ -272,7 +272,7 @@ struct Backdrop: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         // Always the opaque page; nothing of the desktop shows through.
-        solid.ignoresSafeArea()
+        if InterfaceTheme.current == .vivid { AuroraBackdrop().ignoresSafeArea() } else { solid.ignoresSafeArea() }
     }
 
     private var solid: some View {
@@ -440,6 +440,7 @@ struct GlassSegmented<T: Hashable>: View {
     let options: [(T, String, String?)]
     @Binding var selection: T
     @Environment(\.onCard) private var onCard
+    @Environment(\.onHero) private var onHero
     var body: some View {
         let index = options.firstIndex { $0.0 == selection } ?? 0
         let thumbShape = RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous)
@@ -452,7 +453,8 @@ struct GlassSegmented<T: Hashable>: View {
                         Text(title)
                     }
                     .font((on ? DS.smallStrong : DS.small))
-                    .foregroundStyle(on ? DS.accent : DS.ink)
+                    // On a hero card: white words, the chosen one dark on a white thumb.
+                    .foregroundStyle(onHero ? (on ? Color(red: 0.30, green: 0.20, blue: 0.75) : Color.white) : (on ? DS.accent : DS.ink))
                     .frame(maxWidth: .infinity).frame(height: DS.controlHeight - 4)
                     .contentShape(thumbShape)
                 }
@@ -466,7 +468,7 @@ struct GlassSegmented<T: Hashable>: View {
                 let count = CGFloat(max(options.count, 1))
                 let width = (geo.size.width - 2 * (count - 1)) / count
                 // The selection lifts out of the track: white with a soft shadow.
-                Color.clear.wellSurface(DS.selectionFill(onCard: onCard), in: thumbShape)
+                Color.clear.wellSurface(onHero ? Color.white.opacity(0.95) : DS.selectionFill(onCard: onCard), in: thumbShape)
                     .shadow(color: .black.opacity(0.10), radius: 2, y: 0.5)
                     .glassSurface(thumbShape, clear: true)
                     .frame(width: width, height: geo.size.height)

@@ -165,13 +165,13 @@ enum DS {
     /// hue, so marks sit in the chart band; checked as a set for colour-blind separation.
     /// Values beside a mark stay in ink; the mark only says which series it is.
     static let series: [Color] = [
-        dynamic(light: hex(0x3664BE), dark: hex(0x5C8AE1), vivid: (hex(0x5865F2), hex(0x5E8BFF))), dynamic(light: hex(0x008F8C), dark: hex(0x008F8C), vivid: (hex(0xFF8A00), hex(0xFF9F0A))),
-        dynamic(light: hex(0x643F9F), dark: hex(0x9D7DDC), vivid: (hex(0x8E5CF7), hex(0xA78BFA))), dynamic(light: hex(0xB94F87), dark: hex(0xAF4D80), vivid: (hex(0x12B47A), hex(0x34D399))),
+        dynamic(light: hex(0x3664BE), dark: hex(0x5C8AE1), vivid: (hex(0x5865F2), hex(0x7C8CFF))), dynamic(light: hex(0x008F8C), dark: hex(0x008F8C), vivid: (hex(0x0EA5E9), hex(0x38BDF8))),
+        dynamic(light: hex(0x643F9F), dark: hex(0x9D7DDC), vivid: (hex(0xA855F7), hex(0xC084FC))), dynamic(light: hex(0xB94F87), dark: hex(0xAF4D80), vivid: (hex(0xE0569C), hex(0xF472B6))),
     ]
     /// Traffic is one thing in two directions: download in sapphire, upload in a lighter
     /// sapphire (labelled with its figure, so it may sit under 3:1).
     static let trafficDown = series[0]
-    static let trafficUp = dynamic(light: hex(0x8FA9DD), dark: hex(0x3E5F9E), vivid: (hex(0xFFA94D), hex(0xF6A54A)))
+    static let trafficUp = dynamic(light: hex(0x8FA9DD), dark: hex(0x3E5F9E), vivid: (hex(0xB4B9F8), hex(0x5258B8)))
 
     static let off = ink2
     /// L2 inset fills inside a card: one quiet well for tiles and fields, one stronger for
@@ -332,17 +332,28 @@ struct CardSurface: ViewModifier {
             // L1: a card a step lighter than the page, with a faint top-lit sheen so it reads
             // as a raised sheet rather than a flat white box.
             .background {
-                // One step above the page in the same cool-neutral grey: no white sheen.
-                shape.fill(DS.surface)
-                    .overlay(shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.035 : 0.05), .clear],
-                                                       startPoint: .top, endPoint: .bottom)))
+                if InterfaceTheme.current == .vivid {
+                    // Aurora: frosted glass over the lit page — the glows show through, softened,
+                    // and a brighter top edge catches the light, as cards on iOS.
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(DS.surface.opacity(dark ? 0.72 : 0.78))
+                        shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.06 : 0.35), .clear],
+                                                  startPoint: .top, endPoint: .center))
+                    }
+                } else {
+                    // One step above the page in the same cool-neutral grey: no white sheen.
+                    shape.fill(DS.surface)
+                        .overlay(shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.035 : 0.05), .clear],
+                                                           startPoint: .top, endPoint: .bottom)))
+                }
             }
             // Content such as table headers keeps to the card's rounded corners.
             .clipShape(shape)
             .overlay {
                 // Edge: a hairline all round, lit brighter along the top like light on a bevel.
                 shape.strokeBorder(DS.hairline, lineWidth: 0.5)
-                shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.14 : 0.35), .clear],
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? (InterfaceTheme.current == .vivid ? 0.20 : 0.14) : (InterfaceTheme.current == .vivid ? 0.9 : 0.35)), .clear],
                                                   startPoint: .top, endPoint: .center), lineWidth: 0.5)
                 if highlighted {
                     shape.strokeBorder(DS.accent.opacity(0.55), lineWidth: 1)
@@ -354,12 +365,20 @@ struct CardSurface: ViewModifier {
             // behind the card, never by the card's content: a shadow on the content would
             // give every letter a faint offset copy and make text look soft.
             .background {
+                if InterfaceTheme.current == .vivid {
+                    // Aurora casts a soft violet-tinted lift, never a grey smudge; the shape is
+                    // clear inside, so the frosted card stays see-through.
+                    shape.fill(Color.black.opacity(0.001))
+                        .shadow(color: Color(red: 0.28, green: 0.20, blue: 0.62).opacity(dark ? 0.45 : 0.10), radius: dark ? 24 : 22, y: dark ? 10 : 8)
+                        .shadow(color: .black.opacity(dark ? 0.35 : 0.04), radius: 1, y: 0.5)
+                } else {
                 shape.fill(DS.surface)
                     .shadow(color: .black.opacity(dark ? 0.40 : 0.06), radius: 0.6, y: 0.5)
                     .shadow(color: Color(red: 0x1D / 255, green: 0x23 / 255, blue: 0x2C / 255).opacity(dark ? 0.26 : 0.055),
                             radius: 5, y: 2)
                     .shadow(color: Color(red: 0x1D / 255, green: 0x23 / 255, blue: 0x2C / 255).opacity(dark ? 0.30 : 0.06),
                             radius: dark ? 22 : 20, y: dark ? 10 : 9)
+                }
             }
     }
 }

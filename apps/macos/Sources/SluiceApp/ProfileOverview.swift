@@ -53,7 +53,7 @@ struct ProfileOverviewCard: View {
                 }
             }
         }
-        .heroCard(kind == .custom ? .blue : .violet)
+        .heroCard(.violet)
     }
 
     private var headline: String {

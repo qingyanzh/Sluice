@@ -140,7 +140,7 @@ struct TokenUsageSection: View {
                     let amount = TokenReport.amount(counts.total)
                     BigNumber(value: amount.value, unit: amount.unit, width: 170, size: 34)
                 } else {
-                    Text("—").font(DS.figure(34)).foregroundStyle(DS.ink3)
+                    Text("—").font(DS.figure(34)).heroSecondary(DS.ink3)
                 }
             }
             Grid(alignment: .leading, horizontalSpacing: 26, verticalSpacing: 6) {
@@ -308,10 +308,11 @@ struct TokenUsageSection: View {
 struct TokenAmount: View {
     let text: String
     var font: Font = DS.smallStrong
+    @Environment(\.onHero) private var onHero
     var body: some View {
         if let unit = text.last, "MBT".contains(unit) {
             Text(verbatim: String(text.dropLast())).font(font).monospacedDigit()
-                + Text(verbatim: " " + String(unit)).font(DS.caption.weight(.medium)).foregroundStyle(DS.ink3)
+                + Text(verbatim: " " + String(unit)).font(DS.caption.weight(.medium)).foregroundStyle(onHero ? Color.white.opacity(0.6) : DS.ink3)
         } else {
             Text(verbatim: text).font(font).monospacedDigit()
         }
