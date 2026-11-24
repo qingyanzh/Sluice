@@ -140,17 +140,64 @@ enum AppNames {
         return NSWorkspace.shared.icon(forFile: url.path)
     }
 
+    /// Command-line products shipped as a bundle inside another app (or in Sluice's own
+    /// folder), named and drawn as the product people know rather than the app around them.
+    static let nestedProducts: [String: (name: String, owner: String)] = [
+        "com.anthropic.claude-code": ("Claude Code", "com.anthropic.claudefordesktop"),
+        "com.openai.codex.cli": ("Codex CLI", "com.openai.codex"),
+    ]
+
+    /// The innermost app bundle on a path that is one of `nestedProducts`.
+    static func nestedProduct(on path: String) -> (name: String, owner: String, bundle: URL)? {
+        var url = URL(fileURLWithPath: "/", isDirectory: true)
+        var found: (String, String, URL)?
+        for part in URL(fileURLWithPath: path).pathComponents where part != "/" {
+            url.appendPathComponent(part)
+            guard part.hasSuffix(".app"), let id = Bundle(url: url)?.bundleIdentifier?.lowercased(),
+                  let product = nestedProducts[id] else { continue }
+            found = (product.name, product.owner, url)
+        }
+        return found
+    }
+
+    /// A developer tool inside an app's `Contents/Developer` (git in Xcode) is the tool, not the app.
+    static func isDeveloperTool(_ path: String) -> Bool {
+        path.contains(".app/Contents/Developer/")
+    }
+
+    /// The app a background program outside any bundle belongs to, by the folder it lives in
+    /// (`/Library/Application Support/Lemon/LemonDaemon` → Tencent Lemon).
+    static func vendorApplication(for path: String) -> URL? {
+        let parts = path.split(separator: "/").map(String.init)
+        guard let support = parts.firstIndex(of: "Application Support"), support + 2 < parts.count else { return nil }
+        let vendor = parts[support + 1].lowercased()
+        guard vendor.count >= 3, vendor != "sluice" else { return nil }
+        let apps = (try? FileManager.default.contentsOfDirectory(atPath: "/Applications")) ?? []
+        return apps.filter { $0.hasSuffix(".app") }
+            .first { $0.lowercased().dropLast(4).split(separator: " ").contains { $0 == vendor } }
+            .map { URL(fileURLWithPath: "/Applications/" + $0) }
+    }
+
     /// Programs whose own bundle has no icon take their maker's: Claude Code (a `claude.app`
     /// with none) shows Claude's, Sluice's own extensions show Sluice's.
     private static func borrowedIcon(for path: String, app: URL) -> NSImage? {
-        if path.contains("/Application Support/Sluice/") { return NSApp.applicationIconImage }
+        if let product = nestedProduct(on: path) {
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: product.owner) {
+                return NSWorkspace.shared.icon(forFile: url.path)
+            }
+            return NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+        }
+        if app.pathExtension != "app", path.contains("/Application Support/Sluice/") { return NSApp.applicationIconImage }
+        if isDeveloperTool(path) { return standInIcon(process: URL(fileURLWithPath: path).lastPathComponent, path: path) }
+        if app.pathExtension != "app", let vendor = vendorApplication(for: path) { return NSWorkspace.shared.icon(forFile: vendor.path) }
         guard app.pathExtension == "app", let bundle = Bundle(url: app) else { return nil }
         let info = bundle.infoDictionary ?? [:]
         guard info["CFBundleIconFile"] == nil, info["CFBundleIconName"] == nil, info["CFBundleIcons"] == nil else { return nil }
-        let owners = ["com.anthropic.": "com.anthropic.claudefordesktop", "com.openai.": "com.openai.chat"]
+        let owners = ["com.anthropic.": "com.anthropic.claudefordesktop", "com.openai.": "com.openai.codex"]
         guard let id = bundle.bundleIdentifier?.lowercased(),
               let owner = owners.first(where: { id.hasPrefix($0.key) })?.value,
-              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: owner) else {
+              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: owner)
+                ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.chat") else {
             return NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
         }
         return NSWorkspace.shared.icon(forFile: url.path)
@@ -205,8 +252,13 @@ enum AppNames {
     private static func resolve(_ process: String) -> String? {
         // A known path: the bundle that contains it, running or not.
         if let path = paths[process] {
-            let app = containingApplicationURL(URL(fileURLWithPath: path))
+            if let product = nestedProduct(on: path) { return product.name }
             let executable = process.hasPrefix("/") ? URL(fileURLWithPath: path).lastPathComponent : process
+            if isDeveloperTool(path) { return systemServices[executable].map { Localization.isEnglish ? $0.1 : $0.0 } ?? executable }
+            let app = containingApplicationURL(URL(fileURLWithPath: path))
+            if app.pathExtension != "app", let vendor = vendorApplication(for: path), serviceName(executable, path: path) == nil {
+                return L("\(appName(at: vendor)) 后台服务")
+            }
             if app.pathExtension == "app", let bundle = Bundle(url: app) { return name(of: bundle, fallback: executable) }
             return serviceName(executable, path: path)
         }

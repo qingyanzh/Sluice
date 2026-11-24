@@ -20,4 +20,28 @@ final class AppNamesServiceTests: XCTestCase {
         XCTAssertEqual(AppNames.executable(key), "node", "a PROCESS-NAME rule names the executable")
         XCTAssertNotNil(AppNames.arguments(of: Int(getpid())), "this process's own arguments can be read")
     }
+
+    func testNestedProductsDeveloperToolsAndVendorDaemonsAreNamedForWhatTheyAre() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("appnames-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        func app(_ path: String, id: String, name: String) throws -> String {
+            let url = root.appendingPathComponent(path)
+            try fm.createDirectory(at: url.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+            let plist: [String: Any] = ["CFBundleIdentifier": id, "CFBundleName": name, "CFBundlePackageType": "APPL"]
+            try (plist as NSDictionary).write(to: url.appendingPathComponent("Contents/Info.plist"))
+            return url.path
+        }
+        // Claude Code installed in Sluice's own folder is Claude Code, not Sluice.
+        let claude = try app("Library/Application Support/Sluice/ClaudeDesktop/x/claude.app", id: "com.anthropic.claude-code", name: "Claude Code")
+        XCTAssertEqual(AppNames.nestedProduct(on: claude + "/Contents/MacOS/claude")?.name, "Claude Code")
+        // Codex CLI nested inside the desktop app is the CLI, not the app around it.
+        let outer = try app("Applications/ChatGPT.app", id: "com.openai.codex", name: "ChatGPT")
+        _ = try app("Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app", id: "com.openai.codex.cli", name: "ChatGPT")
+        XCTAssertEqual(AppNames.nestedProduct(on: outer + "/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")?.name, "Codex CLI")
+        XCTAssertNil(AppNames.nestedProduct(on: outer + "/Contents/MacOS/ChatGPT"))
+        XCTAssertTrue(AppNames.isDeveloperTool("/Applications/Xcode.app/Contents/Developer/usr/libexec/git-core/git-remote-http"))
+        XCTAssertFalse(AppNames.isDeveloperTool("/Applications/Xcode.app/Contents/MacOS/Xcode"))
+        XCTAssertNil(AppNames.vendorApplication(for: "/Users/x/Library/Application Support/Sluice/Extensions/a/SluiceClaudeExtension"))
+    }
 }
