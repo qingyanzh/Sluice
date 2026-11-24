@@ -67,8 +67,9 @@ enum DS {
                                 vivid: (light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat))? = nil) -> Color {
         Color(nsColor: NSColor(name: nil) { a in
             let isDark = a.bestMatch(from: [.darkAqua]) == .darkAqua
-            if let vivid, InterfaceTheme.current == .vivid {
-                let c = isDark ? vivid.dark : vivid.light
+            // Dark mode is the Dark Cards look: its own tones. Light mode is always Clear.
+            if let vivid, isDark {
+                let c = vivid.dark
                 return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
             }
             let c = isDark ? dark : light
@@ -105,8 +106,7 @@ enum DS {
     /// or reject; grey is off, unconfigured or no data.
     static let ok = dynamic(light: hex(0x1B7A4E), dark: hex(0x68C894), vivid: (hex(0x0E9E5E), hex(0x3DDC97)))
     static let warningColor = NSColor(name: nil) { appearance in
-        InterfaceTheme.current == .vivid ? (appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 1, green: 0xB0 / 255, blue: 0x3A / 255, alpha: 1) : NSColor(srgbRed: 0xB8 / 255, green: 0x5C / 255, blue: 0, alpha: 1)) :
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 1, green: 0xB0 / 255, blue: 0x3A / 255, alpha: 1) :
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(srgbRed: 0xEF / 255, green: 0xB0 / 255, blue: 0x5C / 255, alpha: 1)
             : NSColor(srgbRed: 0x9C / 255, green: 0x5E / 255, blue: 0x07 / 255, alpha: 1)
@@ -227,11 +227,10 @@ enum DS {
     /// Over the sidebar's glass: the page tone, translucent, so the sidebar and the page sit
     /// close together while the glass still shows.
     static let sidebarWash = Color(nsColor: NSColor(name: nil) { a in
-        InterfaceTheme.current == .vivid ? (a.bestMatch(from: [.darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.035, green: 0.035, blue: 0.047, alpha: 0.82) : NSColor(srgbRed: 0.95, green: 0.945, blue: 0.97, alpha: 0.7)) :
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0x0E / 255, green: 0x11 / 255, blue: 0x14 / 255, alpha: 0.35)
+        // Translucent in both looks, so the sidebar stays the system's Liquid Glass.
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0x09 / 255, green: 0x09 / 255, blue: 0x0C / 255, alpha: 0.35)
             : NSColor(srgbRed: 0xF5 / 255, green: 0xF5 / 255, blue: 0xF3 / 255, alpha: 0.6)
-    })
+})
     static let surface = dynamic(light: hex(0xFAFAF9), dark: hex(0x171A1E), vivid: (hex(0xFFFFFF), hex(0x1B1B21)))
     /// A layer floating over the page (the command palette): one step brighter than a card,
     /// so it separates by tone, not by blur, and small text keeps its contrast on scaled displays.
@@ -332,28 +331,18 @@ struct CardSurface: ViewModifier {
             // L1: a card a step lighter than the page, with a faint top-lit sheen so it reads
             // as a raised sheet rather than a flat white box.
             .background {
-                if InterfaceTheme.current == .vivid {
-                    // Aurora: frosted glass over the lit page — the glows show through, softened,
-                    // and a brighter top edge catches the light, as cards on iOS.
-                    ZStack {
-                        shape.fill(.ultraThinMaterial)
-                        shape.fill(DS.surface.opacity(dark ? 0.72 : 0.78))
-                        shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.06 : 0.35), .clear],
-                                                  startPoint: .top, endPoint: .center))
-                    }
-                } else {
-                    // One step above the page in the same cool-neutral grey: no white sheen.
-                    shape.fill(DS.surface)
-                        .overlay(shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.035 : 0.05), .clear],
-                                                           startPoint: .top, endPoint: .bottom)))
-                }
+                // One step above the page in the same neutral: solid in both looks, so content
+                // stays crisp; glass belongs to the navigation layer above it.
+                shape.fill(DS.surface)
+                    .overlay(shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.035 : 0.05), .clear],
+                                                       startPoint: .top, endPoint: .bottom)))
             }
             // Content such as table headers keeps to the card's rounded corners.
             .clipShape(shape)
             .overlay {
                 // Edge: a hairline all round, lit brighter along the top like light on a bevel.
                 shape.strokeBorder(DS.hairline, lineWidth: 0.5)
-                shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? (InterfaceTheme.current == .vivid ? 0.20 : 0.14) : (InterfaceTheme.current == .vivid ? 0.9 : 0.35)), .clear],
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.12 : 0.35), .clear],
                                                   startPoint: .top, endPoint: .center), lineWidth: 0.5)
                 if highlighted {
                     shape.strokeBorder(DS.accent.opacity(0.55), lineWidth: 1)
@@ -365,20 +354,12 @@ struct CardSurface: ViewModifier {
             // behind the card, never by the card's content: a shadow on the content would
             // give every letter a faint offset copy and make text look soft.
             .background {
-                if InterfaceTheme.current == .vivid {
-                    // Aurora casts a soft violet-tinted lift, never a grey smudge; the shape is
-                    // clear inside, so the frosted card stays see-through.
-                    shape.fill(Color.black.opacity(0.001))
-                        .shadow(color: Color(red: 0.28, green: 0.20, blue: 0.62).opacity(dark ? 0.45 : 0.10), radius: dark ? 24 : 22, y: dark ? 10 : 8)
-                        .shadow(color: .black.opacity(dark ? 0.35 : 0.04), radius: 1, y: 0.5)
-                } else {
                 shape.fill(DS.surface)
                     .shadow(color: .black.opacity(dark ? 0.40 : 0.06), radius: 0.6, y: 0.5)
                     .shadow(color: Color(red: 0x1D / 255, green: 0x23 / 255, blue: 0x2C / 255).opacity(dark ? 0.26 : 0.055),
                             radius: 5, y: 2)
                     .shadow(color: Color(red: 0x1D / 255, green: 0x23 / 255, blue: 0x2C / 255).opacity(dark ? 0.30 : 0.06),
                             radius: dark ? 22 : 20, y: dark ? 10 : 9)
-                }
             }
     }
 }

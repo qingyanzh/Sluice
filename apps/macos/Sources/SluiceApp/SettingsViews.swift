@@ -305,17 +305,9 @@ private struct DividedRows: _VariadicView_MultiViewRoot {
 
 struct AppearanceCard: View {
     @AppStorage("appearance") private var appearance = Appearance.system
-    @AppStorage(InterfaceTheme.key) private var theme = InterfaceTheme.current.rawValue
     var body: some View {
         VStack(spacing: 0) {
-            SettingsRow(icon: InterfaceTheme(rawValue: theme)?.icon ?? "paintpalette", title: "界面风格",
-                        detail: L((InterfaceTheme(rawValue: theme) ?? .minimal).detail)) {
-                GlassSegmented(options: InterfaceTheme.allCases.map { ($0.rawValue, L($0.title), $0.icon) },
-                               selection: Binding(get: { theme }, set: { value in withAnimation(DS.spring) { theme = value } }))
-                    .frame(width: 260)
-            }
-            Divider().padding(.leading, DS.cardPadding + 40).opacity(0.6)
-            SettingsRow(icon: appearance.icon, title: "外观", detail: "窗口的浅色或深色，两种风格都适用") {
+            SettingsRow(icon: appearance.icon, title: "外观", detail: "浅色为清澈的蓝白界面，深色为深色卡片界面") {
                 GlassSegmented(options: Appearance.allCases.map { ($0, $0.title, $0.icon) }, selection: $appearance)
                     .frame(width: 260)
             }

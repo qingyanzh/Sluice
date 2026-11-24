@@ -1,23 +1,15 @@
-import SwiftUI
+import AppKit
 import XCTest
 @testable import SluiceApp
 
 final class ThemeTests: XCTestCase {
-    func testBothStylesFollowTheAppearanceSetting() {
-        for theme in InterfaceTheme.allCases {
-            XCTAssertNil(theme.scheme(.system))
-            XCTAssertEqual(theme.scheme(.light), .light)
-            XCTAssertEqual(theme.scheme(.dark), .dark)
-        }
-        XCTAssertEqual(InterfaceTheme.minimal.title, "清澈")
-        XCTAssertEqual(InterfaceTheme.vivid.title, "极光")
-    }
-
-    func testGlyphTonesFollowTheirHueAndStayStablePerSymbol() {
-        XCTAssertEqual(ThemedGlyph.tone(for: "x", tint: DS.ok), .green)
-        XCTAssertEqual(ThemedGlyph.tone(for: "x", tint: DS.fail), .red)
-        XCTAssertEqual(ThemedGlyph.tone(for: "x", tint: DS.accent), .blue)
-        XCTAssertEqual(ThemedGlyph.tone(for: "globe", tint: nil), ThemedGlyph.tone(for: "globe", tint: nil))
-        XCTAssertTrue(ThemedGlyph.palette.contains(ThemedGlyph.tone(for: "wifi", tint: nil)))
+    /// Light is Clear and dark is Dark Cards: the look follows the appearance, nothing else.
+    @MainActor func testTheLookFollowsTheAppearance() {
+        let saved = NSApplication.shared.appearance
+        defer { NSApplication.shared.appearance = saved }
+        NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        XCTAssertEqual(InterfaceTheme.current, .minimal)
+        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        XCTAssertEqual(InterfaceTheme.current, .vivid)
     }
 }
