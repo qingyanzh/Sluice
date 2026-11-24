@@ -157,7 +157,7 @@ struct SubscriptionsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.gap) {
                     if !sources.isEmpty {
-                        GuideStrip(icon: "info.circle", text: "订阅属于节点库，所有配置共用；订阅只提供节点，要决定流量使用哪些节点，请在「策略」页编写策略组",
+                        GuideStrip(icon: "info.circle", text: "订阅属于节点库，由所有配置共用，只提供节点。流量使用哪些节点由“策略”页的策略组决定",
                                    action: ("前往策略", { core.requestedPane = .policy }))
                     }
                     if let error { ErrorText(raw: error).transition(.opacity) }

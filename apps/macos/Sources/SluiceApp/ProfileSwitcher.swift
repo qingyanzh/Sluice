@@ -90,7 +90,7 @@ struct ProfileSwitcher: View {
         .buttonStyle(PressableStyle())
         .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovered = inside } }
         .accessibilityLabel("当前配置：\(active)，\(kind.caption)")
-        .appHelp("当前配置决定策略组和规则，节点所有配置共用；点击切换、新建或管理配置")
+        .appHelp("当前配置决定策略组和规则，节点由所有配置共用。点按可切换、新建或管理配置")
         .popover(isPresented: $open, arrowEdge: .bottom) { list }
         .onChange(of: core.requestedProfileSheet) { _, request in
             guard let request else { return }

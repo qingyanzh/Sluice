@@ -240,7 +240,7 @@ struct PolicyGroup: Decodable, Identifiable, Hashable {
         switch note {
         case "regions-unavailable"?:
             let names = options.map { subscriptionShortLabel($0.name) }.joined(separator: L("、"))
-            return String(format: L("订阅里没有本组可选地区的节点，现在只能经 %@。AI 等服务通常不对中国大陆和香港提供服务，可能无法使用；可以添加有其他地区节点的订阅，或在“节点”页确认出口地区。"), names)
+            return String(format: L("订阅中没有本组可用地区的节点，当前只能经由 %@。AI 服务通常不向中国大陆和香港提供，可能无法使用。请添加含其他地区节点的订阅，或在“节点”页确认出口地区。"), names)
         default: return nil
         }
     }

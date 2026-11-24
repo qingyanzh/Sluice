@@ -58,7 +58,7 @@ struct RuleView: View {
                     HStack(alignment: .lastTextBaseline) {
                         SectionTitle(text: filter.isEmpty ? "规则 (\(rules.count))" : "规则 (\(rows.count) / \(rules.count))")
                         Spacer()
-                        Text(skipped.isEmpty ? "双击本机规则修改，右键可插入、移动或删除" : "双击本机规则修改；来自来源的规则可在右键菜单中停用").font(DS.small).foregroundStyle(DS.ink3)
+                        Text(skipped.isEmpty ? "双击本机规则修改，右键可插入、移动或删除" : "双击本地规则可编辑，来源规则可在右键菜单中停用").font(DS.small).foregroundStyle(DS.ink3)
                     }
                     // The list is only as tall as its rules: a short list stays short.
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {

@@ -92,7 +92,7 @@ struct PolicyGraphSheet: View {
     var body: some View {
         let graph = graph
         VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(icon: "point.3.connected.trianglepath.dotted", title: L("引用关系"), detail: L("规则把流量交给策略，策略组再交给成员；点一个名称看它的上下游"))
+            SheetHeader(icon: "point.3.connected.trianglepath.dotted", title: L("引用关系"), detail: L("规则将流量交给策略，策略组再交给成员。点按名称查看其上下游"))
             if let error { ErrorText(raw: error) }
             HStack(alignment: .top, spacing: 16) {
                 ScrollView {

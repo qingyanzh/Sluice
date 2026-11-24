@@ -220,7 +220,7 @@ struct ModulesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.gap) {
-                GuideStrip(icon: "puzzlepiece.extension", text: L("模块是可以复用的规则、重写、Map Local、Host 和 HTTPS 解密主机名，按配置启用；启用后排在这份配置自己的规则前面，配置文件本身不改。列在前面的模块优先。"))
+                GuideStrip(icon: "puzzlepiece.extension", text: L("模块是可复用的规则、重写、本地映射、Host 和 HTTPS 解密主机名，按配置启用。启用后排在本配置的规则之前，不修改配置文件。列表中靠前的模块优先。"))
                 if let error { ErrorText(raw: error) }
                 if entries.isEmpty {
                     EmptyState(icon: "puzzlepiece.extension", title: L("没有模块"), detail: L("添加一个 .sgmodule 文件或地址，把它的规则和重写叠加到这份配置上"),
@@ -356,7 +356,7 @@ private struct ModuleCard: View {
         .onHover { hovering = $0 }
         .confirmationDialog(String(format: L("移除模块「%@」？"), entry.name), isPresented: $confirmingRemoval) {
             Button("移除", role: .destructive, action: remove)
-        } message: { Text("模块加入的规则和重写会从这份配置里去掉；模块文件本身不会删除") }
+        } message: { Text("模块加入的规则和重写将从这份配置中移除，模块文件本身不会删除") }
     }
 }
 
@@ -374,7 +374,7 @@ struct AddModuleSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SheetHeader(icon: "puzzlepiece.extension", title: L("添加模块"), detail: L("模块的规则和重写排在配置自己的规则前面；只能引用这份配置已有的策略组和节点"))
+            SheetHeader(icon: "puzzlepiece.extension", title: L("添加模块"), detail: L("模块的规则和重写排在本配置的规则之前，只能引用本配置已有的策略组和节点"))
             HStack(alignment: .bottom, spacing: 10) {
                 SheetField(label: "模块地址或文件", prompt: "https://…/example.sgmodule", text: $location)
                 Button("选择文件…", action: chooseFile).glassButton()
@@ -446,7 +446,7 @@ struct ModuleArgumentsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SheetHeader(icon: "slider.horizontal.3", title: entry.name, detail: L("参数替换模块里的 {{{名称}}}；留空使用模块写的默认值"))
+            SheetHeader(icon: "slider.horizontal.3", title: entry.name, detail: L("参数替换模块中的 {{{名称}}}，留空则使用模块的默认值"))
             if declared.isEmpty {
                 Text("这个模块没有声明参数").font(DS.small).foregroundStyle(DS.ink2)
             }

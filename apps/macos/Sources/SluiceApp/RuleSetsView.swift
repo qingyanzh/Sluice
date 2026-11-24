@@ -138,7 +138,7 @@ struct RuleSetsView: View {
                         updating = false
                     }
                 } label: { Label(updating ? L("正在更新…") : L("全部更新"), systemImage: "arrow.triangle.2.circlepath") }
-                    .glassButton().adaptiveAction(L("全部更新"), help: L("立即下载当前配置的所有远程规则集；下载失败时保留原来的内容"))
+                    .glassButton().adaptiveAction(L("全部更新"), help: L("立即下载当前配置的全部远程规则集，失败时保留原有内容"))
                     .disabled(updating || core.state != .running)
             }
         }

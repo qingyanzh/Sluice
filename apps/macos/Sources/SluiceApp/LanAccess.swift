@@ -106,7 +106,7 @@ struct LanAccessCard: View {
         FeatureCard(icon: "wifi", title: L("局域网连接"),
                     detail: current.gatewayMode
                         ? L("其他设备可以把本机设为路由器和 DNS，或使用本机的 HTTP、SOCKS5 代理")
-                        : L("同一网络的其他设备可以使用本机的 HTTP、SOCKS5 代理；只接受局域网地址"),
+                        : L("同一网络的其他设备可使用本机的 HTTP 和 SOCKS5 代理，仅接受局域网地址"),
                     isOn: Binding(get: { current.allowLan }, set: { on in
                         var next = current
                         next.allowLan = on
@@ -139,12 +139,12 @@ private struct LanSettingsSheet: View {
                 SheetField(label: "用户名（可选）", prompt: L("留空则不需要认证"), text: $settings.user)
                 SheetField(label: "密码", prompt: "", text: $settings.password)
             }
-            Text("填写后，局域网设备要用这组用户名和密码连接（HTTP 代理认证或 SOCKS5 用户名密码）；本机的连接不需要").font(DS.small).foregroundStyle(DS.ink2)
+            Text("填写后，局域网设备需使用此用户名和密码连接（HTTP 代理认证或 SOCKS5 认证），本机连接无需认证").font(DS.small).foregroundStyle(DS.ink2)
             SheetField(label: "允许的地址（可选）", prompt: "192.168.1.0/24, 10.0.0.0/8", text: $settings.allowedIPs)
             Text("留空时接受私有地址（10/8、172.16/12、192.168/16、100.64/10 和链路本地地址），拒绝公网地址").font(DS.small).foregroundStyle(DS.ink2)
             Divider()
             Toggle(L("网关模式"), isOn: $settings.gatewayMode).toggleStyle(.switch).disabled(!settings.allowLan)
-            Text("在增强模式运行、并由辅助程序（Helper）接管时生效；系统扩展做不了。生效时本机转发其他设备的流量并在 53 端口回答它们的 DNS：在那台设备上把路由器和 DNS 都设为本机的局域网地址即可。关闭增强模式或退出时恢复转发设置。").font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+            Text("增强模式由辅助程序（Helper）接管时生效，系统扩展不支持。生效后本机转发其他设备的流量，并在 53 端口应答其 DNS 查询。在对方设备上将路由器和 DNS 设为本机的局域网地址即可。关闭增强模式或退出时恢复转发设置。").font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"), enabled: !busy && settings != initial, cancel: { dismiss() }) {
                 busy = true
                 Task {

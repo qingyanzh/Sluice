@@ -80,7 +80,7 @@ struct RuleKind: Identifiable, Equatable {
               placeholder: "^https?://ads\\.example\\.com/", examples: ["^http://ad\\.", "\\.(jpg|png)$"]),
         .init(id: "SCRIPT", category: .logic, title: "脚本",
               summary: "由 [Script] 里的 rule 脚本判断是否命中",
-              detail: "填 type=rule 脚本的名称。脚本收到目标域名、端口、来源和进程等信息，返回 matched 为真时命中；超时或出错算不命中，接着匹配下一条规则",
+              detail: "填写 type=rule 脚本的名称。脚本接收目标域名、端口、来源和进程等信息，返回 matched 为真即命中。超时或出错视为未命中，继续匹配下一条规则",
               placeholder: "脚本名称", examples: [], nestable: false),
         .init(id: "IP-CIDR", category: .address, title: "IPv4 网段",
               summary: "目标 IPv4 地址在这个网段内",

@@ -123,7 +123,7 @@ struct NodeScopeSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             SheetHeader(icon: "checklist", title: String(format: L("「%@」使用的节点"), profile),
-                        detail: L("这份配置的策略组、地区组和自动选择只从这些节点里选；节点本身在节点库里，所有配置共用"))
+                        detail: L("这份配置的策略组、地区组和自动选择仅从这些节点中选择"))
             ProfileNodeScopeSection(choice: $choice)
             SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"),
                         enabled: !busy && core.canChangeProfile && choice.isValid && choice != original, cancel: { dismiss() }) {

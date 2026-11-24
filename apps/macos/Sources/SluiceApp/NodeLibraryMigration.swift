@@ -514,7 +514,7 @@ extension Core {
         saveMigrationReport(report)
         refreshProfiles()
         events.post(.info, title: L("节点已移入节点库"),
-                    detail: String(format: L("订阅 %lld 个、节点 %lld 个、链路 %lld 条，现在所有配置共用；需要处理的配置 %lld 份。30 天内可以在节点页恢复到升级前"),
+                    detail: String(format: L("订阅 %lld 个、节点 %lld 个、链路 %lld 条，现由所有配置共用，需处理的配置 %lld 份。30 天内可在节点页恢复到升级前"),
                                    result.moved.subscriptions, result.moved.nodes, result.moved.chains, report.needsAttention.count))
         if state == .running { reload() }
         Task { await loadNodeCatalog(force: true) }

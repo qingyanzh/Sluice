@@ -7,7 +7,7 @@ struct RewriteView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.gap) {
-                GuideStrip(icon: "lock.shield", text: L("HTTPS 重写和本地映射需要启用 MITM，将主机加入解密列表，并让客户端信任证书；明文 HTTP 不需要证书"))
+                GuideStrip(icon: "lock.shield", text: L("HTTPS 重写和本地映射需启用 MITM、将主机加入解密列表并信任证书。明文 HTTP 无需证书"))
                 RewriteMitmSection(text: text, reloaded: reload)
                 ForEach(RewriteEntry.Kind.allCases) { kind in
                     ProfileConfigSection(section: kind.rawValue, title: kind.title, text: text, reloaded: reload)
@@ -95,7 +95,7 @@ private struct RewriteMitmSheet: View {
             SheetHeader(icon: "lock.shield", title: "HTTPS 解密（MITM）", detail: "只解密列表中的主机，客户端需要信任证书")
             Toggle(L("HTTPS 解密"), isOn: $settings.enabled).disabled(busy)
             SheetField(label: "解密的主机", prompt: "例如 example.com, *.example.com, -skip.example.com", text: $hosts).disabled(busy)
-            Text(L("主机用逗号分隔，- 前缀排除主机，其他 TLS 端口写成 host:port；空列表不解密"))
+            Text(L("主机以逗号分隔，前缀 - 表示排除，非 443 端口写作 host:port。列表为空时不解密"))
                 .font(DS.caption).foregroundStyle(DS.ink2)
             Toggle(L("HTTP 抓包"), isOn: $settings.httpCapture).disabled(busy)
             Text(L("记录所有明文 HTTP 请求的头和正文，不需要证书")).font(DS.caption).foregroundStyle(DS.ink2)

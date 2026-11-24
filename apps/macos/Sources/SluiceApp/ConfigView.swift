@@ -127,8 +127,8 @@ struct ConfigView: View {
             Button("取消", role: .cancel) { pendingDetach = nil }
         } message: {
             Text(pendingDetachIsSmart
-                 ? L("Sluice 的策略组和规则会转成这份配置自己的内容，变成自定义配置，可以自由修改，但之后不再随模板更新；节点和节点选择保持不变。此操作无法撤销")
-                 : L("策略组和规则会转为本地条目，可以自由编辑，但之后不再随来源更新；节点仍随订阅更新，节点选择会保留。此操作无法撤销"))
+                 ? L("策略组和规则将写入这份配置，转为自定义配置后可自由修改，但不再随模板更新。节点和节点选择保持不变。此操作无法撤销")
+                 : L("策略组和规则将转为本地条目，可自由编辑，但不再随来源更新。节点仍随订阅更新，节点选择保持不变。此操作无法撤销"))
         }
         .confirmationDialog("删除「\(pendingDelete ?? "")」？", isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
@@ -483,7 +483,7 @@ private struct ConfigPageProfileList: View {
             Divider().opacity(0.6)
             Label(L("单击配置名称即可切换"), systemImage: "info.circle")
                 .font(DS.caption).foregroundStyle(DS.ink3)
-                .appHelp(L("文件夹中的 .conf 配置会自动加入列表，切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启；节点在节点库里，所有配置共用"))
+                .appHelp(L("文件夹中的 .conf 配置会自动加入列表。切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启内核"))
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .card()
@@ -500,7 +500,7 @@ private struct ConfigPageProfileList: View {
             }
             Button("取消", role: .cancel) { converting = nil }
         } message: {
-            Text("来源里的策略组和规则不再使用，只保留这份配置里已经写好的组和规则；节点移进节点库。可以改用智能配置，或在策略页补齐规则")
+            Text("来源中的策略组和规则不再使用，仅保留这份配置已有的策略组和规则，节点移入节点库。可改用智能配置，或在策略页补全规则")
         }
     }
 }
