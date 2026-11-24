@@ -9,7 +9,7 @@ struct ConfigView: View {
     @State private var confirmRestore = false
     @State private var pendingSwitch: String?
     @State private var pendingDelete: String?
-    @State private var editingLibrary = false
+    @State private var scoping: String?
     @State private var pendingDetach: String?
     private var pendingDetachIsSmart: Bool {
         guard let name = pendingDetach, case .smart = core.profileKinds[name] ?? .custom else { return false }
@@ -23,19 +23,10 @@ struct ConfigView: View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 let name = URL(fileURLWithPath: core.configPath).lastPathComponent
-                PaneHeader(title: "配置文件", subtitle: draft.text == draft.saved ? "\(name) · 已保存" : "\(name) · 有未保存的修改") {
-                    // Which profile, on the left, when the window is too narrow for the profile list.
+                PaneHeader(title: "配置", subtitle: draft.text == draft.saved ? "\(name) · 已保存" : "\(name) · 有未保存的修改") {
+                    // The profile list, in a popover, when the window is too narrow for its column.
                     if geometry.size.width < 940 {
-                        // A glass menu like its neighbours, not the accent-filled system pop-up.
-                        let profileSelection = Binding(get: { core.activeProfileName ?? core.profileNames.first ?? "" }, set: requestSwitch)
-                        Menu {
-                            Picker("当前配置", selection: profileSelection) {
-                                ForEach(core.profileNames, id: \.self) { Text($0).tag($0) }
-                            }.pickerStyle(.inline).labelsHidden()
-                        } label: { Text(profileSelection.wrappedValue) }
-                        .glassMenu()
-                        .accessibilityLabel("当前配置")
-                        Button("管理配置…") { managingProfiles = true }.glassButton()
+                        Button { managingProfiles = true } label: { Label("全部配置", systemImage: "list.bullet") }.glassButton()
                             .solidPopover(isPresented: $managingProfiles) {
                                 ConfigPageProfileList(busy: draft.busy, switchProfile: { managingProfiles = false; requestSwitch($0) },
                                                   edit: { managingProfiles = false; profileEdit = $0 }, delete: { pendingDelete = $0 },
@@ -44,11 +35,12 @@ struct ConfigView: View {
                             }
                     }
                 } trailing: {
-                    Button("编辑节点库…") { editingLibrary = true }.glassButton().disabled(draft.busy)
-                        .appHelp("以文本编辑所有配置共用的订阅、手动节点和链路")
-                    Button("新建配置…") { creatingProfile = true }.glassButton().disabled(draft.busy)
-                        .appHelp("新建自定义配置，或给新手的智能配置")
-                    Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }.glassButton()
+                    Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) } label: {
+                        Label("在 Finder 中显示", systemImage: "folder")
+                    }.glassButton().adaptiveAction("在 Finder 中显示", help: "在 Finder 中显示配置文件")
+                    Button { creatingProfile = true } label: { Label("新建配置", systemImage: "plus") }
+                        .glassButton(prominent: true).disabled(draft.busy)
+                        .appHelp("新建智能配置或自定义配置")
                 }
                 if draft.changedOnDisk {
                     Notice(tone: DS.warn, icon: "doc.badge.ellipsis", title: "磁盘上的配置已更新", detail: "当前草稿已保留，载入磁盘版本前，可以复制草稿保留修改") {
@@ -63,10 +55,18 @@ struct ConfigView: View {
                                               edit: { profileEdit = $0 }, delete: { pendingDelete = $0 }, detach: { pendingDetach = $0 })
                         }
                     }
-                    // Subscriptions, groups and rules have their own pages; here is the file itself.
-                    ConfigEditor(text: $draft.text, errorLine: draft.message.flatMap { $0.1 ? nil : Core.errorLine(in: $0.0) })
-                        .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-                        .glass()
+                    VStack(alignment: .leading, spacing: DS.gap) {
+                        ProfileOverviewCard(text: draft.saved, scope: { scoping = core.activeProfileName },
+                                            detach: { pendingDetach = core.activeProfileName })
+                        // Groups, rules and DNS have their own pages; here is the file itself.
+                        HStack(spacing: 6) {
+                            Text("配置文件").font(DS.captionStrong).foregroundStyle(DS.ink2)
+                            Text("· 高级：直接编辑文本，保存前由内核检查").font(DS.caption).foregroundStyle(DS.ink3)
+                        }.padding(.leading, 4)
+                        ConfigEditor(text: $draft.text, errorLine: draft.message.flatMap { $0.1 ? nil : Core.errorLine(in: $0.0) })
+                            .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+                            .glass()
+                    }
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, 16)
                 HStack {
@@ -143,7 +143,9 @@ struct ConfigView: View {
         } message: {
             Text("配置文件将从本地永久删除")
         }
-        .sheet(isPresented: $editingLibrary) { NodeLibraryTextSheet() }
+        .sheet(isPresented: Binding(get: { scoping != nil }, set: { if !$0 { scoping = nil } })) {
+            if let scoping { NodeScopeSheet(profile: scoping) }
+        }
         .sheet(isPresented: $creatingProfile) { NewProfileSheet() }
         .sheet(item: $profileEdit) { action in
             ProfileNameSheet(action: action) { name in
@@ -405,7 +407,7 @@ private struct ConfigPageProfileList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             AdaptiveToolbar {
-                Text("本地配置").font(DS.heading)
+                Text("全部配置").font(DS.heading)
                 Spacer()
                 Button { core.refreshProfiles() } label: {
                     Label("刷新配置列表", systemImage: "arrow.clockwise").font(DS.label)
@@ -424,16 +426,16 @@ private struct ConfigPageProfileList: View {
                         let active = name == core.activeProfileName
                         HStack(spacing: 6) {
                             Button { switchProfile(name) } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: active ? "checkmark.circle.fill" : "doc.text")
-                                        .foregroundStyle(active ? DS.accent : DS.ink3)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(name).font((active ? DS.labelStrong : DS.label))
-                                            .lineLimit(2)
-                                        let kind = core.profileKinds[name] ?? .custom
-                                        Text(kind.configPageLabel)
-                                            .font(DS.caption).foregroundStyle(DS.ink2)
-                                        if active { Text(L("当前使用")).font(DS.caption).foregroundStyle(DS.accent) }
+                                HStack(spacing: 10) {
+                                    let kind = core.profileKinds[name] ?? .custom
+                                    ProfileBadge(kind: kind, size: 28)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(name).font((active ? DS.labelStrong : DS.label)).lineLimit(1)
+                                            if active { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(DS.accent) }
+                                        }
+                                        Text(kind.caption)
+                                            .font(DS.caption).foregroundStyle(DS.ink3)
                                         if let reason = core.migrationReport?.needsAttention[name] {
                                             Text("需要处理").font(DS.caption).foregroundStyle(DS.warn).appHelp(reason)
                                         } else if let notes = core.migrationReport?.notes[name], !notes.isEmpty {
@@ -453,12 +455,12 @@ private struct ConfigPageProfileList: View {
                                 Button("复制…") { edit(.duplicate(name)) }
                                 Button("重命名…") { edit(.rename(name)) }
                                     .disabled(active && !core.canChangeProfile)
+                                Button("使用的节点…") { scoping = name }.disabled(active && !core.canChangeProfile)
                                 switch core.profileKinds[name] ?? .custom {
                                 case .custom: EmptyView()
                                 case .smart where core.migrationReport?.needsAttention[name] != nil, .managed where core.migrationReport?.needsAttention[name] != nil:
                                     Button("只保留本地组和规则…") { converting = name }.disabled(active && !core.canChangeProfile)
                                 case .smart:
-                                    Button("节点范围…") { scoping = name }.disabled(active && !core.canChangeProfile)
                                     Button("取消托管…") { detach(name) }.disabled(active && !core.canChangeProfile)
                                 case .managed: Button("停止跟随来源…") { detach(name) }.disabled(active && !core.canChangeProfile)
                                 }
@@ -472,7 +474,7 @@ private struct ConfigPageProfileList: View {
                             .disabled(busy)
                             .accessibilityLabel("\(name) 的操作")
                         }
-                        .padding(.horizontal, 10).padding(.vertical, 12)
+                        .padding(.horizontal, 10).padding(.vertical, 9)
                         .rowHighlight(selected: active, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                     }
                 }
@@ -503,12 +505,3 @@ private struct ConfigPageProfileList: View {
     }
 }
 
-private extension ProfileKind {
-    var configPageLabel: String {
-        switch self {
-        case .custom: L("自定义")
-        case .smart: L("智能配置 · 托管")
-        case .managed: L("跟随来源 · 托管")
-        }
-    }
-}

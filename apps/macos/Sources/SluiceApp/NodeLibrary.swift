@@ -422,13 +422,6 @@ extension Core {
         return nil
     }
 
-    /// The library edited as text: checked by the core, saved, and the core reloaded.
-    func saveLibraryText(_ text: String, expected: String) async -> String? {
-        if let error = await writeLibrary(text, expected: expected) { return error }
-        libraryChanged()
-        return nil
-    }
-
     /// Saves a chain in the library: new, or `originalName` edited (a new name reaches
     /// every profile through `renameLibraryItem`). Every hop must be a node.
     func saveLibraryChain(_ group: StructuredConfig.Group, originalName: String?, expected: String? = nil) async -> String? {
