@@ -241,7 +241,7 @@ struct NodesView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("所有配置和节点选择恢复成升级前的样子，节点库也恢复原状；升级之后对配置和节点库做的修改会丢失")
+            Text("所有配置、节点选择和节点库将恢复到升级前的状态，升级后所做的修改会丢失")
         }
         .sheet(isPresented: Binding(get: { scopeProfile != nil }, set: { if !$0 { scopeProfile = nil } }), onDismiss: refresh) {
             if let scopeProfile { NodeScopeSheet(profile: scopeProfile) }
@@ -457,7 +457,7 @@ struct NodeDetailSheet: View {
                 }
             }
             .padding(DS.cardPadding).glass()
-            Text(node.inLibrary ? L("节点库里的节点，所有配置共用；改名和删除会同步到每份配置") : node.canDelete ? L("这份配置自带的节点，升级迁移时会移进节点库") : String(format: L("此节点由订阅「%@」管理，随订阅自动更新"), node.transport))
+            Text(node.inLibrary ? L("节点库中的节点由所有配置共用，改名和删除会同步到每份配置") : node.canDelete ? L("这份配置自带的节点，升级迁移时会移进节点库") : String(format: L("此节点由订阅「%@」管理，随订阅自动更新"), node.transport))
                 .font(DS.small).foregroundStyle(DS.ink2)
             if let error { ErrorText(raw: error) }
             HStack {

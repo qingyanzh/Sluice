@@ -38,7 +38,7 @@ final class PolicyGroupNoteTests: XCTestCase {
     func testRegionsUnavailableNoteNamesWhatIsLeftAndOlderCoresHaveNone() throws {
         let decode = { (json: String) in try JSONDecoder().decode(PolicyGroup.self, from: Data(json.utf8)) }
         let ai = try decode(#"{"group":"@Sluice%20模板/group/AI","type":"select","selected":"默认出口","note":"regions-unavailable","options":[{"name":"默认出口","latency_ms":null}]}"#)
-        XCTAssertTrue(ai.noteText?.contains("只能经 默认出口") == true, ai.noteText ?? "nil")
+        XCTAssertTrue(ai.noteText?.contains("只能经由 默认出口") == true, ai.noteText ?? "nil")
         let old = try decode(#"{"group":"AI","type":"select","selected":"美国","options":[{"name":"美国","latency_ms":null}]}"#)
         XCTAssertNil(old.noteText)
         let unknown = try decode(#"{"group":"AI","type":"select","selected":"美国","note":"something-new","options":[]}"#)

@@ -283,7 +283,7 @@ struct AddNodeSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             SheetHeader(icon: "server.rack", title: "添加节点",
-                        detail: "粘贴分享链接、代理行，或 Clash、sing-box 的节点片段，可以一次多条；节点存入节点库，所有配置共用")
+                        detail: "粘贴分享链接、代理行，或 Clash、sing-box 的节点片段，支持多条。节点存入节点库，由所有配置共用")
             HStack(alignment: .bottom) {
                 SheetField(label: "节点", prompt: "例如 trojan://… 或 HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=…",
                            text: $input, multiline: true)
@@ -357,7 +357,7 @@ struct AddSubscriptionSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SheetHeader(icon: "link", title: "添加订阅", detail: "节点列表或 Clash、Surge、sing-box 的完整配置都可以，只导入节点和流量、到期信息；订阅存入节点库，所有配置共用")
+            SheetHeader(icon: "link", title: "添加订阅", detail: "支持节点列表和 Clash、Surge、sing-box 完整配置，仅导入节点及流量和到期信息。订阅存入节点库，由所有配置共用")
             SheetField(label: "订阅地址", prompt: "https://… 或 file://…", text: $url)
             HStack(alignment: .top, spacing: 12) {
                 SheetField(label: "名称", prompt: "留空使用地址的主机名", text: $name)

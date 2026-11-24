@@ -49,7 +49,7 @@ struct NewProfileSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 20) {
                 SheetHeader(icon: "doc.badge.plus", title: "新建配置",
-                            detail: "配置决定流量怎么分流；节点在节点库里，所有配置共用")
+                            detail: "配置决定流量如何分流，节点由所有配置共用")
                 HStack(spacing: 12) {
                     ProfileKindCard(symbol: "sparkles", title: "智能配置", badge: "推荐新手",
                                     detail: "规则由 Sluice 维护并自动更新，开箱即用",
@@ -82,7 +82,7 @@ struct NewProfileSheet: View {
                     }
                 }
                 if libraryEmpty {
-                    FormSection("订阅", note: "节点库还是空的，先添加一个订阅；以后可在“节点”页添加更多") {
+                    FormSection("订阅", note: "节点库为空，请先添加一个订阅，之后可在“节点”页继续添加") {
                         TextField("", text: $subscription, prompt: Text(verbatim: "https://…").foregroundStyle(DS.ink3))
                             .textFieldStyle(.plain).font(DS.codeField)
                             .padding(.horizontal, 14).frame(height: 44)
@@ -106,7 +106,7 @@ struct NewProfileSheet: View {
     }
 
     private var rulesNote: String {
-        mode == .smart ? "AI、流媒体、Telegram 等服务各有一组；随时可在配置菜单里取消托管，转成自定义配置"
+        mode == .smart ? "AI、流媒体、Telegram 等服务各有独立的策略组。可随时在配置菜单中取消托管，转为自定义配置"
             : "空白和复制的规则都属于这份配置，在“规则”和“策略”页编辑"
     }
 
@@ -185,6 +185,8 @@ struct ProfileNodeScopeSection: View {
     @EnvironmentObject var core: Core
     @Binding var choice: ProfileNodeChoice
     @State private var picking = false
+    @State private var adding = false
+    @State private var known: Set<String> = []
 
     private var library: NodeLibrary.Contents { NodeLibrary.contents(of: core.nodeLibrary.read()) }
 
@@ -194,7 +196,7 @@ struct ProfileNodeScopeSection: View {
         let extras = choice.nodes.filter { id in !catalog.contains { $0.id == id && choice.subscriptions.contains($0.source) } }.count
         FormSection("使用节点", note: choice.everything
                     ? "以后添加的订阅和节点会自动加入"
-                    : "勾选的订阅以后更新出来的新节点会自动加入；单独挑选的节点不会") {
+                    : "所选订阅日后新增的节点会自动加入，单独挑选的节点则不会") {
             RadioRow(symbol: "square.grid.3x3", title: "全部节点",
                      detail: String(format: L("%lld 个订阅 · %lld 个节点"), sources.count, choice.count(catalog: catalog, library: library) as Int),
                      selected: choice.everything) { choice.everything = true }
@@ -214,8 +216,31 @@ struct ProfileNodeScopeSection: View {
                     if choice.subscriptions.contains(source) { choice.subscriptions.remove(source) } else { choice.subscriptions.insert(source) }
                 }
             }
+            FormDivider()
+            // A subscription added here goes to the shared node library and, when this profile
+            // uses a selection, is ticked for it.
+            Button { known = Set(sources); adding = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "plus.circle.fill").font(.system(size: 17)).foregroundStyle(DS.accent).frame(width: 26)
+                    Text("添加订阅…").font(DS.label).foregroundStyle(DS.accent)
+                    Spacer(minLength: 8)
+                    Text("节点由所有配置共用").font(DS.caption).foregroundStyle(DS.ink3)
+                }
+                .padding(.horizontal, 14).frame(height: 40)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
         .sheet(isPresented: $picking) { SingleNodePicker(choice: $choice, library: library) }
+        .sheet(isPresented: $adding, onDismiss: adopt) { AddSubscriptionSheet() }
+    }
+
+    private func adopt() {
+        Task {
+            await core.loadNodeCatalog(force: true)
+            let added = Set(ProfileNodeChoice.sources(catalog: core.catalogNodes)).subtracting(known)
+            if !choice.everything { choice.subscriptions.formUnion(added) }
+        }
     }
 }
 

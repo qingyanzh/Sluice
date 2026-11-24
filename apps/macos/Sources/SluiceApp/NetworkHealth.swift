@@ -215,7 +215,7 @@ struct NetworkHealthNotice: View {
     var body: some View {
         if core.networkHealth.needsAttention {
             Notice(tone: DS.warn, icon: "wifi.exclamationmark", title: L(core.networkHealth.title),
-                   detail: L("网络、认证或代理出口可能不可用，正在自动重试；守护不会因此放行直连")) {
+                   detail: L("网络、认证或代理出口可能不可用，正在自动重试。守护不会因此放行直连")) {
                 Button {
                     Task { await core.checkNetworkHealth() }
                 } label: {

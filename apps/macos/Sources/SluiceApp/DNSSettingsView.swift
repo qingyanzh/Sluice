@@ -23,7 +23,7 @@ struct DNSSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.gap) {
-                GuideStrip(icon: "network", text: L("DNS 设置属于当前配置，检查通过后保存并应用；缓存记录可在“缓存”标签查看"))
+                GuideStrip(icon: "network", text: L("DNS 设置属于当前配置，检查通过后保存并应用。缓存记录可在“缓存”中查看"))
                 general
                 ProfileConfigSection(section: "Host", title: L("静态域名与分域解析"), text: text, reloaded: reload)
                 ProfileConfigSection(section: "DNS Rule", title: L("DNS 规则"), text: text, reloaded: reload)
@@ -81,7 +81,7 @@ private struct DNSGeneralSheet: View {
                         let value = settings["dns-ipv6"]
                         return value == "1" ? "true" : value == "0" ? "false" : value
                     }, set: { settings["dns-ipv6"] = $0 }), choices: [.init(value: "", title: "继承 IPv6 设置"), .init(value: "true", title: "开启"), .init(value: "false", title: "关闭")])
-                    Text(L("加密 DNS 被规则拒绝时可能无法解析；DoQ 只能直连，需要代理请用 DoH 或 DoT"))
+                    Text(L("加密 DNS 被规则拒绝时可能无法解析。DoQ 仅支持直连，需经代理时请使用 DoH 或 DoT"))
                         .font(DS.caption).foregroundStyle(DS.ink2)
                 }.padding(.vertical, 2).disabled(busy)
             }
