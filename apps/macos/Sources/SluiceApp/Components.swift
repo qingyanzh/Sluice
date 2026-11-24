@@ -149,7 +149,7 @@ struct StatusFooter: View {
     @EnvironmentObject var core: Core
     var body: some View {
         HStack(spacing: 8) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 26, height: 26)
+            Image(nsImage: AppNames.sluiceIcon).resizable().frame(width: 26, height: 26)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
                     Text("Sluice").font(DS.labelStrong).lineLimit(1)

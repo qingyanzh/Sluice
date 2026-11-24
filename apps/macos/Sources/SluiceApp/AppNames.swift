@@ -178,6 +178,14 @@ enum AppNames {
             .map { URL(fileURLWithPath: "/Applications/" + $0) }
     }
 
+    /// Sluice's own icon; a development build run from the command line has none of its own,
+    /// so it borrows the installed app's.
+    static var sluiceIcon: NSImage {
+        if Bundle.main.bundleURL.pathExtension == "app" { return NSApp.applicationIconImage }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "dev.sluice.Sluice") { return NSWorkspace.shared.icon(forFile: url.path) }
+        return NSApp.applicationIconImage
+    }
+
     /// Programs whose own bundle has no icon take their maker's: Claude Code (a `claude.app`
     /// with none) shows Claude's, Sluice's own extensions show Sluice's.
     private static func borrowedIcon(for path: String, app: URL) -> NSImage? {
@@ -187,7 +195,7 @@ enum AppNames {
             }
             return NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
         }
-        if app.pathExtension != "app", path.contains("/Application Support/Sluice/") { return NSApp.applicationIconImage }
+        if app.pathExtension != "app", path.contains("/Application Support/Sluice/") { return sluiceIcon }
         if isDeveloperTool(path) { return standInIcon(process: URL(fileURLWithPath: path).lastPathComponent, path: path) }
         if app.pathExtension != "app", let vendor = vendorApplication(for: path) { return NSWorkspace.shared.icon(forFile: vendor.path) }
         guard app.pathExtension == "app", let bundle = Bundle(url: app) else { return nil }
@@ -208,7 +216,7 @@ enum AppNames {
         lock.lock(); defer { lock.unlock() }
         if let hit = icons[key] { return hit }
         let icon: NSImage
-        if key == internalClient { icon = NSApp.applicationIconImage }
+        if key == internalClient { icon = sluiceIcon }
         else if key.hasPrefix(devicePrefix) { icon = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)! }
         else if key == systemClient { icon = NSImage(systemSymbolName: "gearshape.2", accessibilityDescription: nil)! }
         else if let path = paths[key] {

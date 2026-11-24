@@ -13,93 +13,417 @@ enum SmartTemplate: String, CaseIterable, Hashable {
     case cn = "smart-cn", global = "smart-global"
     var title: String { self == .cn ? "中国大陆" : "其他地区" }
     var detail: String {
-        self == .cn ? "中国大陆的网站和地址直连，其余按服务分组走代理" : "不按中国大陆分流，按服务分组走代理"
+        self == .cn ? "国内网站和地址直连，其余按服务分组走代理" : "不区分国内外，全部按服务分组走代理"
     }
+    var symbol: String { self == .cn ? "map" : "globe.asia.australia" }
     /// Mainland China by region, otherwise elsewhere.
     static var suggested: SmartTemplate { Locale.current.region?.identifier == "CN" ? .cn : .global }
 }
 
-/// "新建配置": a custom profile (default), blank or started from a copy of Sluice's rules,
-/// or a smart profile for beginners. Nodes are never part of a profile: they come from
-/// the node library, which every profile shares.
+/// "新建配置": two kinds side by side, then the same three questions for both — a name,
+/// where the rules come from, and which nodes the profile draws on. Both kinds lay out the
+/// same rows, so switching kind changes words, never the sheet's height.
 struct NewProfileSheet: View {
     @EnvironmentObject var core: Core
     @Environment(\.dismiss) private var dismiss
-    @State private var mode = NewProfileMode.custom
+    var initialMode = NewProfileMode.smart
+    @State private var mode = NewProfileMode.smart
     @State private var name = ""
-    @State private var subscriptions = ""
     @State private var template = SmartTemplate.suggested
-    /// For a custom profile: nil is blank, otherwise the template whose rules it copies.
-    @State private var startFrom: SmartTemplate?
+    /// For a custom profile: start blank, or from a copy of Sluice's rules.
+    @State private var copyRules = true
+    @State private var scope = ProfileNodeChoice()
+    @State private var subscription = ""
     @State private var busy = false
     @State private var error: String?
-    @State private var libraryNodes = 0
 
-    private var addresses: [String] {
-        subscriptions.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    private var library: NodeLibrary.Contents { NodeLibrary.contents(of: core.nodeLibrary.read()) }
+    private var libraryEmpty: Bool { library.subscriptions.isEmpty && library.nodes.isEmpty && library.chains.isEmpty }
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
+    private var canCreate: Bool {
+        !busy && !trimmedName.isEmpty && core.canChangeProfile
+            && (libraryEmpty ? !subscription.trimmingCharacters(in: .whitespaces).isEmpty || mode == .custom : scope.isValid)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            SheetHeader(icon: "doc.badge.plus", title: "新建配置",
-                        detail: mode == .custom ? L("策略组、规则、DNS 等自己编写；节点来自节点库，所有配置共用") : L("给新手：分流规则由 Sluice 托管并随模板更新，可以随时取消托管自行修改"))
-            GlassSegmented(options: [(NewProfileMode.custom, "自定义配置", "square.and.pencil"), (.smart, "智能配置（新手）", "sparkles")], selection: $mode)
-            SheetField(label: "配置名称", prompt: "例如 工作、旅行", text: $name)
-            if mode == .custom {
-                VStack(alignment: .leading, spacing: 8) {
-                    SheetLabel("起点")
-                    GlassSegmented(options: [(SmartTemplate?.none, "空白", nil), (.some(.cn), "Sluice 规则 · 中国大陆", nil), (.some(.global), "Sluice 规则 · 其他地区", nil)], selection: $startFrom)
-                    Text(startFrom == nil
-                         ? L("只有一个使用全部节点的“默认出口”组和 FINAL 规则，其余自己编写")
-                         : L("复制一份 Sluice 的策略组和规则作为这份配置自己的内容，不随模板更新，之后可以自由修改"))
-                        .font(DS.small).foregroundStyle(DS.ink2)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 20) {
+                SheetHeader(icon: "doc.badge.plus", title: "新建配置",
+                            detail: "配置决定流量怎么分流；节点在节点库里，所有配置共用")
+                HStack(spacing: 12) {
+                    ProfileKindCard(symbol: "sparkles", title: "智能配置", badge: "推荐新手",
+                                    detail: "规则由 Sluice 维护并自动更新，开箱即用",
+                                    selected: mode == .smart) { withAnimation(DS.spring) { mode = .smart } }
+                    ProfileKindCard(symbol: "slider.horizontal.3", title: "自定义配置", badge: nil,
+                                    detail: "策略组、规则、DNS 全部自己掌控",
+                                    selected: mode == .custom) { withAnimation(DS.spring) { mode = .custom } }
                 }
-            } else {
-                SheetField(label: libraryNodes > 0 ? "再添加订阅（可选）" : "订阅地址",
-                           prompt: libraryNodes > 0 ? String(format: L("节点库已有 %lld 个订阅或节点，可以留空"), libraryNodes) : L("https://…，可填写多个，每行一个"),
-                           text: $subscriptions, multiline: true)
-                VStack(alignment: .leading, spacing: 8) {
-                    SheetLabel("分流方式")
-                    GlassSegmented(options: SmartTemplate.allCases.map { ($0, $0.title, nil) }, selection: $template)
-                    Text(L(template.detail)).font(DS.small).foregroundStyle(DS.ink2)
+                FormSection("名称") {
+                    TextField("", text: $name, prompt: Text(L("例如 工作、旅行")).foregroundStyle(DS.ink3))
+                        .textFieldStyle(.plain).font(DS.label)
+                        .padding(.horizontal, 14).frame(height: 44)
+                        .accessibilityLabel(L("配置名称"))
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    point("square.stack.3d.up", "按地区生成策略组，只显示有节点的地区；高倍率节点不参与自动选择")
-                    point("sparkles", "AI、Telegram、流媒体、Google 等服务各有一组，AI 默认不经香港")
-                    point("arrow.triangle.2.circlepath", "规则随模板更新；可以在策略页调整使用哪些节点，或取消托管自行修改")
+                FormSection(mode == .smart ? "分流方式" : "规则起点", note: rulesNote) {
+                    if mode == .smart {
+                        ForEach(SmartTemplate.allCases, id: \.self) { item in
+                            RadioRow(symbol: item.symbol, title: item.title, detail: item.detail, selected: template == item) { template = item }
+                            if item != SmartTemplate.allCases.last { FormDivider() }
+                        }
+                    } else {
+                        RadioRow(symbol: "square.dashed", title: "空白", detail: "只有一个使用全部节点的“默认出口”，规则自己写",
+                                 selected: !copyRules) { copyRules = false }
+                        FormDivider()
+                        RadioRow(symbol: "doc.on.doc", title: "复制 Sluice 规则", detail: "复制一份后归你所有，不再随模板更新",
+                                 selected: copyRules) { copyRules = true } trailing: {
+                            CompactSegmented(options: SmartTemplate.allCases.map { ($0, L($0.title)) }, selection: $template)
+                                .disabled(!copyRules).opacity(copyRules ? 1 : 0.45)
+                        }
+                    }
+                }
+                if libraryEmpty {
+                    FormSection("订阅", note: "节点库还是空的，先添加一个订阅；以后可在“节点”页添加更多") {
+                        TextField("", text: $subscription, prompt: Text(verbatim: "https://…").foregroundStyle(DS.ink3))
+                            .textFieldStyle(.plain).font(DS.codeField)
+                            .padding(.horizontal, 14).frame(height: 44)
+                            .accessibilityLabel(L("订阅地址"))
+                    }
+                } else {
+                    ProfileNodeScopeSection(choice: $scope)
                 }
             }
-            SheetFooter(error: error, primary: busy ? "创建中…" : "创建配置",
-                        enabled: !busy && !name.trimmingCharacters(in: .whitespaces).isEmpty && (mode == .custom || libraryNodes > 0 || !addresses.isEmpty),
-                        cancel: { dismiss() }, action: submit)
+            .padding(DS.sheetInset)
+            Spacer(minLength: 0)
+            SheetFooter(error: error, primary: busy ? "正在创建…" : "创建并使用", enabled: canCreate, cancel: { dismiss() }, action: submit)
+                .padding(.horizontal, DS.sheetInset).padding(.bottom, DS.sheetInset)
         }
-        .padding(28).fittedSheet(width: 640).disabled(busy).interactiveDismissDisabled(busy)
-        .onChange(of: mode) { error = nil }
-        .onAppear {
-            let library = NodeLibrary.contents(of: core.nodeLibrary.read())
-            libraryNodes = library.subscriptions.count + library.nodes.count
-        }
+        .frame(width: 620)
+        .fixedSize(horizontal: false, vertical: true)
+        .disabled(busy).interactiveDismissDisabled(busy)
+        .animation(DS.spring, value: mode)
+        .onAppear { mode = initialMode }
+        .task { if core.catalogNodes.isEmpty { await core.loadNodeCatalog() } }
     }
 
-    private func point(_ icon: String, _ text: String) -> some View {
-        Label { Text(L(text)).font(DS.small).foregroundStyle(DS.ink2) } icon: {
-            Image(systemName: icon).foregroundStyle(DS.accent).frame(width: 16)
-        }
+    private var rulesNote: String {
+        mode == .smart ? "AI、流媒体、Telegram 等服务各有一组；随时可在配置菜单里取消托管，转成自定义配置"
+            : "空白和复制的规则都属于这份配置，在“规则”和“策略”页编辑"
     }
 
     private func submit() {
         busy = true; error = nil
-        let name = name.trimmingCharacters(in: .whitespaces)
+        let name = trimmedName
+        let address = subscription.trimmingCharacters(in: .whitespaces)
         Task {
             defer { busy = false }
             do {
                 try ProfileStore.validateName(name)
+                let nodeScope = libraryEmpty ? nil : scope.scope(catalog: core.catalogNodes, library: library)
                 switch mode {
-                case .smart: try await core.createSmartProfile(name: name, template: template, addresses: addresses)
-                case .custom: try await core.createCustomProfile(name: name, start: startFrom.map(Core.CustomStart.sluiceRules) ?? .blank)
+                case .smart:
+                    try await core.createSmartProfile(name: name, template: template, addresses: address.isEmpty ? [] : [address], scope: nodeScope)
+                case .custom:
+                    if !address.isEmpty, libraryEmpty {
+                        let added = await core.addLibrarySubscription(name: "", url: address)
+                        if let failure = added.error { throw APIError(message: failure) }
+                    }
+                    try await core.createCustomProfile(name: name, start: copyRules ? .sluiceRules(template) : .blank, scope: nodeScope)
                 }
+                if core.activeProfileName != name { try await core.switchProfile(to: name) }
                 dismiss()
             } catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+// MARK: - Which nodes a profile draws on
+
+/// The nodes a profile uses: every node, or chosen subscriptions (whole, so their new nodes
+/// join) plus single nodes picked one by one.
+struct ProfileNodeChoice: Equatable {
+    var everything = true
+    var subscriptions: Set<String> = []
+    var nodes: Set<String> = []
+
+    var isValid: Bool { everything || !subscriptions.isEmpty || !nodes.isEmpty }
+
+    init() {}
+
+    init(_ scope: NodeScope?, catalog: [SubscriptionNode]) {
+        guard let scope else { return }
+        everything = false
+        subscriptions = Set(scope.subscriptions)
+        nodes = scope.picked(in: catalog)
+    }
+
+    /// The `[Node Scope]` for this choice; nil is every node.
+    func scope(catalog: [SubscriptionNode], library: NodeLibrary.Contents) -> NodeScope? {
+        guard !everything else { return nil }
+        let order = ProfileNodeChoice.sources(catalog: catalog)
+        let whole = order.filter(subscriptions.contains)
+        return NodeScope.from(subscriptions: whole, picked: nodes, catalog: catalog)
+    }
+
+    /// Subscriptions in the order the catalog lists them.
+    static func sources(catalog: [SubscriptionNode]) -> [String] {
+        var seen = Set<String>()
+        return catalog.map(\.source).filter { seen.insert($0).inserted }
+    }
+
+    /// How many nodes this choice reaches.
+    func count(catalog: [SubscriptionNode], library: NodeLibrary.Contents) -> Int {
+        if everything { return catalog.count + library.nodes.count + library.chains.count }
+        let whole = catalog.filter { subscriptions.contains($0.source) }.count
+        return whole + nodes.filter { id in !catalog.contains { $0.id == id && subscriptions.contains($0.source) } }.count
+    }
+}
+
+/// "使用节点" in a profile form: every node, or chosen subscriptions — each a row with its
+/// node count — and single nodes picked in a list. The rows are always there (dimmed while
+/// every node is used), so choosing never makes the form jump.
+struct ProfileNodeScopeSection: View {
+    @EnvironmentObject var core: Core
+    @Binding var choice: ProfileNodeChoice
+    @State private var picking = false
+
+    private var library: NodeLibrary.Contents { NodeLibrary.contents(of: core.nodeLibrary.read()) }
+
+    var body: some View {
+        let catalog = core.catalogNodes
+        let sources = ProfileNodeChoice.sources(catalog: catalog)
+        let extras = choice.nodes.filter { id in !catalog.contains { $0.id == id && choice.subscriptions.contains($0.source) } }.count
+        FormSection("使用节点", note: choice.everything
+                    ? "以后添加的订阅和节点会自动加入"
+                    : "勾选的订阅以后更新出来的新节点会自动加入；单独挑选的节点不会") {
+            RadioRow(symbol: "square.grid.3x3", title: "全部节点",
+                     detail: String(format: L("%lld 个订阅 · %lld 个节点"), sources.count, choice.count(catalog: catalog, library: library) as Int),
+                     selected: choice.everything) { choice.everything = true }
+            FormDivider()
+            RadioRow(symbol: "checklist", title: "指定订阅或节点",
+                     detail: choice.everything ? L("只让这份配置用其中一部分")
+                        : String(format: L("已选 %lld 个节点"), choice.count(catalog: catalog, library: library) as Int),
+                     selected: !choice.everything) { choice.everything = false } trailing: {
+                Button(extras > 0 ? String(format: L("单个节点（%lld）"), extras) : L("挑选单个节点…")) { choice.everything = false; picking = true }
+                    .buttonStyle(.plain).font(DS.captionStrong).foregroundStyle(DS.accent)
+            }
+            ForEach(sources, id: \.self) { source in
+                FormDivider(inset: 52)
+                let count = catalog.filter { $0.source == source }.count
+                CheckRow(title: source, detail: String(format: L("%lld 个节点"), count),
+                         checked: choice.subscriptions.contains(source), enabled: !choice.everything) {
+                    if choice.subscriptions.contains(source) { choice.subscriptions.remove(source) } else { choice.subscriptions.insert(source) }
+                }
+            }
+        }
+        .sheet(isPresented: $picking) { SingleNodePicker(choice: $choice, library: library) }
+    }
+}
+
+/// Single nodes for a profile, grouped by subscription, with manual nodes and chains.
+private struct SingleNodePicker: View {
+    @EnvironmentObject var core: Core
+    @Environment(\.dismiss) private var dismiss
+    @Binding var choice: ProfileNodeChoice
+    let library: NodeLibrary.Contents
+    @State private var picked: Set<String> = []
+    @State private var whole: [String] = []
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetHeader(icon: "checklist", title: "挑选节点", detail: "勾选的节点固定按服务器识别，节点改名后仍然有效")
+                .padding(DS.sheetInset)
+            Divider()
+            NodeChecklist(catalog: catalog, selected: $picked, prompt: "搜索节点")
+            Divider()
+            SheetFooter(error: nil, primary: "完成", enabled: true, cancel: { dismiss() }) {
+                choice.nodes = picked
+                dismiss()
+            }.padding(DS.sheetInset)
+        }
+        .resizableSheet(width: 560, minWidth: 480, minHeight: 480, idealHeight: 620)
+        .onAppear { picked = choice.nodes }
+    }
+
+    private var catalog: NodeCatalog {
+        var groups: [NodeCatalog.Group] = ProfileNodeChoice.sources(catalog: core.catalogNodes).map { source in
+            NodeCatalog.Group(name: source, type: L("订阅"), nodes: core.catalogNodes.filter { $0.source == source }.map(\.id))
+        }
+        if !library.nodes.isEmpty { groups.append(NodeCatalog.Group(name: L("手动添加"), type: L("节点"), nodes: library.nodes.map(\.name))) }
+        if !library.chains.isEmpty { groups.append(NodeCatalog.Group(name: L("链路"), type: L("链路"), nodes: library.chains.map(\.name))) }
+        return NodeCatalog(groups: groups)
+    }
+}
+
+// MARK: - Form parts (grouped, like System Settings)
+
+/// A titled group of rows on one white card, with an optional note under it.
+struct FormSection<Content: View>: View {
+    let title: String
+    var note: String?
+    @ViewBuilder var content: Content
+
+    init(_ title: String, note: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title; self.note = note; self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(L(title)).font(DS.captionStrong).foregroundStyle(DS.ink2).padding(.leading, 4)
+            VStack(spacing: 0) { content }
+                .environment(\.onCard, true)
+                .background(DS.controlOnCard, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
+            if let note {
+                Text(L(note)).font(DS.caption).foregroundStyle(DS.ink3).padding(.leading, 4)
+                    .lineLimit(1).truncationMode(.tail)
+                    .contentTransition(.opacity)
+            }
+        }
+    }
+}
+
+struct FormDivider: View {
+    var inset: CGFloat = 14
+    var body: some View { Rectangle().fill(DS.hairline).frame(height: 0.5).padding(.leading, inset) }
+}
+
+/// A choice in a form: a coloured symbol, a title and a line of detail; a check on the
+/// trailing edge when it is the one chosen.
+struct RadioRow<Trailing: View>: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    let selected: Bool
+    let action: () -> Void
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: { withAnimation(DS.spring) { action() } }) {
+                HStack(spacing: 12) {
+                    Image(systemName: symbol).font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(selected ? DS.accent : DS.ink3).frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L(title)).font(DS.labelStrong).foregroundStyle(DS.ink)
+                        Text(L(detail)).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
+                    }
+                    Spacer(minLength: 8)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            trailing
+            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 17)).foregroundStyle(selected ? DS.accent : DS.ink3.opacity(0.6))
+                .contentTransition(.symbolEffect(.replace))
+                .onTapGesture { withAnimation(DS.spring) { action() } }
+        }
+        .padding(.horizontal, 14).frame(height: 56)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+extension RadioRow where Trailing == EmptyView {
+    init(symbol: String, title: String, detail: String, selected: Bool, action: @escaping () -> Void) {
+        self.init(symbol: symbol, title: title, detail: detail, selected: selected, action: action) { EmptyView() }
+    }
+}
+
+/// A tickable row nested under a choice (a subscription in "指定订阅").
+struct CheckRow: View {
+    let title: String
+    let detail: String
+    let checked: Bool
+    let enabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 15)).foregroundStyle(checked && enabled ? DS.accent : DS.ink3)
+                Text(subscriptionNodeLabel(title)).font(DS.label).foregroundStyle(DS.ink).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(detail).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+            }
+            .padding(.leading, 52).padding(.trailing, 14).frame(height: 38)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.45)
+    }
+}
+
+/// One of the two profile kinds: symbol, name, a badge and one line on what it is for.
+struct ProfileKindCard: View {
+    let symbol: String
+    let title: String
+    let badge: String?
+    let detail: String
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: DS.smallRadius + 2, style: .continuous)
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(selected ? DS.accent : DS.ink2)
+                    Text(L(title)).font(DS.heading).foregroundStyle(DS.ink)
+                    if let badge {
+                        Text(L(badge)).font(DS.micro).foregroundStyle(DS.accent)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(DS.accent.opacity(0.10), in: Capsule())
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 16)).foregroundStyle(selected ? DS.accent : DS.ink3.opacity(0.5))
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                Text(L(detail)).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
+            }
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(DS.controlOnCard, in: shape)
+            .overlay(shape.strokeBorder(selected ? DS.accent.opacity(0.85) : (hovered ? DS.fieldHoverStroke : DS.hairline),
+                                        lineWidth: selected ? 1.5 : 0.75))
+            .shadow(color: .black.opacity(selected ? 0.06 : 0.02), radius: selected ? 6 : 2, y: selected ? 2 : 1)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovered)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// A small two-or-three way switch that sits at the end of a row.
+struct CompactSegmented<T: Hashable>: View {
+    let options: [(T, String)]
+    @Binding var selection: T
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.0) { value, title in
+                let on = value == selection
+                Button { withAnimation(DS.spring) { selection = value } } label: {
+                    Text(title).font(on ? DS.captionStrong : DS.caption)
+                        .foregroundStyle(on ? DS.ink : DS.ink2)
+                        .padding(.horizontal, 10).frame(height: 24)
+                        .background {
+                            if on {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.selectionOnCard)
+                                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.5))
+                                    .shadow(color: .black.opacity(0.10), radius: 1.5, y: 0.5)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
     }
 }

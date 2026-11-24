@@ -7,7 +7,10 @@ import SwiftUI
 /// translates strings built from a template such as "已用 %@".
 enum Localization {
     /// The language the app was launched in.
-    static let isEnglish = Bundle.main.preferredLocalizations.first?.hasPrefix("en") ?? false
+    /// An unbundled development build has no localizations and would read as English while
+    /// every string stays Chinese; only a bundle that ships English can be English.
+    static let isEnglish = Bundle.main.localizations.contains { $0.hasPrefix("en") }
+        && Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true
 
     private static let table: [String: String] = {
         guard isEnglish, let url = Bundle.main.url(forResource: "Localizable", withExtension: "strings"),
