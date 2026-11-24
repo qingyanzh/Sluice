@@ -87,10 +87,14 @@ final class ProfileStoreTests: XCTestCase {
     }
 
     func testTheSubscriptionsPageOpensOnTheNodesPage() {
+        UserDefaults.standard.set("all", forKey: "nodes.source")
         XCTAssertEqual(NodesPage.open(.subscriptions), .nodes)
-        XCTAssertTrue(UserDefaults.standard.bool(forKey: NodesPage.sourcesKey))
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "nodes.source"), "subs", "the list opens on the first subscription")
+        UserDefaults.standard.set("sub:A", forKey: "nodes.source")
+        XCTAssertEqual(NodesPage.open(.subscriptions), .nodes)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "nodes.source"), "sub:A", "a chosen subscription stays chosen")
+        XCTAssertEqual(NodeSource(key: "sub:A"), .subscription("A"))
         XCTAssertEqual(NodesPage.open(.nodes), .nodes)
-        XCTAssertFalse(UserDefaults.standard.bool(forKey: NodesPage.sourcesKey))
         XCTAssertFalse(Pane.ordered.contains(.subscriptions))
     }
 
