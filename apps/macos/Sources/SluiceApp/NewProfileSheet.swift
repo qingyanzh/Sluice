@@ -301,8 +301,12 @@ struct RadioRow<Trailing: View>: View {
         HStack(spacing: 12) {
             Button(action: { withAnimation(DS.spring) { action() } }) {
                 HStack(spacing: 12) {
-                    Image(systemName: symbol).font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(selected ? DS.accent : DS.ink3).frame(width: 24)
+                    if InterfaceTheme.current == .vivid {
+                        ThemedGlyph(symbol: symbol, size: 28)
+                    } else {
+                        Image(systemName: symbol).font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(selected ? DS.accent : DS.ink3).frame(width: 24)
+                    }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L(title)).font(DS.labelStrong).foregroundStyle(DS.ink)
                         Text(L(detail)).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
@@ -363,6 +367,8 @@ struct ProfileKindCard: View {
     let selected: Bool
     let action: () -> Void
     @State private var hovered = false
+    /// Chosen, in Aurora: drawn on its gradient.
+    private var lit: Bool { selected && InterfaceTheme.current == .vivid }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: DS.smallRadius + 2, style: .continuous)
@@ -370,22 +376,22 @@ struct ProfileKindCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(selected ? DS.accent : DS.ink2)
-                    Text(L(title)).font(DS.heading).foregroundStyle(DS.ink)
+                        .foregroundStyle(lit ? Color.white : selected ? DS.accent : DS.ink2)
+                    Text(L(title)).font(DS.heading).foregroundStyle(lit ? Color.white : DS.ink)
                     if let badge {
-                        Text(L(badge)).font(DS.micro).foregroundStyle(DS.accent)
+                        Text(L(badge)).font(DS.micro).foregroundStyle(lit ? Color.white : DS.accent)
                             .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(DS.accent.opacity(0.10), in: Capsule())
+                            .background((lit ? Color.white.opacity(0.2) : DS.accent.opacity(0.10)), in: Capsule())
                     }
                     Spacer(minLength: 0)
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 16)).foregroundStyle(selected ? DS.accent : DS.ink3.opacity(0.5))
+                        .font(.system(size: 16)).foregroundStyle(lit ? Color.white : selected ? DS.accent : DS.ink3.opacity(0.5))
                         .contentTransition(.symbolEffect(.replace))
                 }
-                Text(L(detail)).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
+                Text(L(detail)).font(DS.caption).foregroundStyle(lit ? Color.white.opacity(0.8) : DS.ink2).lineLimit(1)
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(DS.controlOnCard, in: shape)
+            .modifier(KindCardFill(selected: selected, tone: symbol == "sparkles" ? .violet : .blue, shape: shape))
             .overlay(shape.strokeBorder(selected ? DS.accent.opacity(0.85) : (hovered ? DS.fieldHoverStroke : DS.hairline),
                                         lineWidth: selected ? 1.5 : 0.75))
             .shadow(color: .black.opacity(selected ? 0.06 : 0.02), radius: selected ? 6 : 2, y: selected ? 2 : 1)
@@ -425,5 +431,24 @@ struct CompactSegmented<T: Hashable>: View {
         }
         .padding(2)
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
+    }
+}
+
+/// The kind card's fill: the control white (Clear), or, in Aurora, the kind's gradient once chosen.
+private struct KindCardFill: ViewModifier {
+    let selected: Bool
+    let tone: HeroTone
+    let shape: RoundedRectangle
+    func body(content: Content) -> some View {
+        if InterfaceTheme.current == .vivid && selected {
+            content
+                .foregroundStyle(.white)
+                .environment(\.colorScheme, .dark)
+                .environment(\.onHero, true)
+                .background(tone.gradient, in: shape)
+                .shadow(color: tone.glow.opacity(0.35), radius: 12, y: 5)
+        } else {
+            content.background(DS.controlOnCard, in: shape)
+        }
     }
 }

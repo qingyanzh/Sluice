@@ -143,6 +143,25 @@ Search and form placeholders use these inks directly. The configuration
 editor applies the same contrast to comments and line numbers. Disabled
 controls may fade, while enabled supporting text should remain legible.
 
+## Styles: Clear and Aurora
+
+Two interface styles share every layout and component (`Theme.swift`, `InterfaceTheme`, stored as
+`interfaceTheme`): **Clear** (`minimal`, 清澈) is everything this document describes below; **Aurora**
+(`vivid`, 极光) recolours the same tokens and adds three things, in light and dark alike:
+
+- **Hero cards** (`heroCard(_ tone:)`): the one figure a page leads with sits on a saturated
+  gradient (`HeroTone`: violet, blue, green, orange, red, teal, graphite) with white type and a glow
+  of its own colour. Inside, `onHero` turns controls to white glass, the primary button to solid
+  white and `StateOrb` / `ProfileBadge` to white; secondary text uses `heroSecondary()`. In Clear
+  the same call is an ordinary card. Use it once per page, for its state or total.
+- **Glyphs** (`ThemedGlyph`, also inside `IconTile`): iOS-style gradient squircles with a white
+  symbol; the hue follows the given tint, else a stable pick from the symbol name.
+- **Selection**: the current sidebar page is a gradient pill with white text.
+
+Aurora tokens are the third argument of `DS.dynamic` (`vivid: (light, dark)`); a token without one
+keeps its Clear tones. Root views apply `themeRoot()`, which keys them on the style so a change
+redraws every colour.
+
 ## Colour and surfaces
 
 - Every neutral is one family: a cool slate (OKLCH hue 258) at very low chroma, the same

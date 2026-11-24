@@ -100,7 +100,8 @@ struct ActivityView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(core.state.label).font(DS.display).tracking(-0.2)
                         .contentTransition(.opacity).animation(DS.spring, value: core.state.label)
-                    Text(subline).font(DS.small).foregroundStyle(core.state.isFailed ? DS.fail : DS.ink2)
+                    Text(subline).font(DS.small)
+                        .heroSecondary(core.state.isFailed ? DS.fail : DS.ink2)
                         .lineLimit(2).textSelection(.enabled)
                 }
                 Spacer(minLength: 12)
@@ -128,7 +129,7 @@ struct ActivityView: View {
                 }
             }
         }
-        .card()
+        .heroCard(core.state.isFailed ? .red : core.state == .running ? .violet : .graphite)
     }
 
     /// Tier 2: how traffic leaves — mode, node, system proxy. Each fact opens the pane that changes it.
@@ -172,8 +173,8 @@ struct ActivityView: View {
         let tint = tone ?? hue?.color
         return Button(action: open) {
             HStack(spacing: 12) {
-                Image(systemName: icon).font(DS.iconGlyph).foregroundStyle(tint ?? DS.iconRest)
-                    .frame(width: 24, height: 32)
+                ThemedGlyph(symbol: icon, tint: tint, size: InterfaceTheme.current == .vivid ? 30 : 24)
+                    .frame(height: 32)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 4) {
                         Text(label).font(DS.caption).foregroundStyle(DS.ink2)

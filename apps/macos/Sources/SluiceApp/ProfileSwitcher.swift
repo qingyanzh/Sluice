@@ -25,8 +25,20 @@ extension ProfileKind {
 struct ProfileBadge: View {
     let kind: ProfileKind
     var size: CGFloat = 28
+    @Environment(\.onHero) private var onHero
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+        if onHero {
+            Image(systemName: kind.symbol).font(.system(size: size * 0.46, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background(Color.white.opacity(0.2), in: shape)
+                .overlay(shape.strokeBorder(.white.opacity(0.3), lineWidth: 0.5))
+        } else {
+            badge(shape)
+        }
+    }
+
+    private func badge(_ shape: RoundedRectangle) -> some View {
         Image(systemName: kind.symbol)
             .font(.system(size: size * 0.46, weight: .semibold))
             .foregroundStyle(.white)

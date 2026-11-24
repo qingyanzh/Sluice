@@ -61,7 +61,7 @@ struct DashboardView: View {
         // main window, so the top of the window is one surface.
         .hidingSystemToolbarTitle()
         .sharpScrollEdges()
-        .preferredColorScheme(appearance.scheme)
+        .themeRoot()
         .frame(minWidth: 960, minHeight: 560)
         .background(WindowVisibilityObserver { core.setWindowVisible($0, source: "dashboard") })
         .onDisappear {

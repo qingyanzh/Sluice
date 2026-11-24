@@ -28,17 +28,17 @@ struct ProfileOverviewCard: View {
             ProfileBadge(kind: kind, size: 40)
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(DS.heading).foregroundStyle(DS.ink).lineLimit(1)
-                    Text(headline).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                    Text(name).font(DS.heading).lineLimit(1)
+                    Text(headline).font(DS.small).heroSecondary().fixedSize(horizontal: false, vertical: true)
                 }
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 8) {
                     GridRow {
-                        Text("规则").font(DS.captionStrong).foregroundStyle(DS.ink3)
-                        Text(rules).font(DS.small).foregroundStyle(DS.ink)
+                        Text("规则").font(DS.captionStrong).heroSecondary()
+                        Text(rules).font(DS.small)
                     }
                     GridRow {
-                        Text("节点").font(DS.captionStrong).foregroundStyle(DS.ink3)
-                        Text(nodes(nodeScope)).font(DS.small).foregroundStyle(DS.ink)
+                        Text("节点").font(DS.captionStrong).heroSecondary()
+                        Text(nodes(nodeScope)).font(DS.small)
                     }
                 }
             }
@@ -53,7 +53,7 @@ struct ProfileOverviewCard: View {
                 }
             }
         }
-        .card()
+        .heroCard(kind == .custom ? .blue : .violet)
     }
 
     private var headline: String {

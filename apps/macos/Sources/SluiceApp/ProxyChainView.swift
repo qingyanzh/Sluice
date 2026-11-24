@@ -75,7 +75,7 @@ struct ProxyChainCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             AdaptiveToolbar(spacing: 10) {
-                Image(systemName: "link").font(DS.heading).foregroundStyle(DS.accent)
+                ThemedGlyph(symbol: "link", tint: DS.violet, size: 28)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("链路节点").font(DS.heading)
                     Text("将多个节点串联，供策略组选择").font(DS.small).foregroundStyle(DS.ink3)

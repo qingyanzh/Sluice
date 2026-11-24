@@ -279,7 +279,7 @@ struct IPInfoCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                Image(systemName: "globe").foregroundStyle(DS.accent).font(DS.heading)
+                ThemedGlyph(symbol: "globe", tint: DS.accent, size: 28)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("IP 与归属地").font(DS.heading)
                     Text(core.state == .running && core.currentPolicyReference != "DIRECT" ? "默认代理出口" : "当前网络出口").font(DS.caption).foregroundStyle(DS.ink3)
