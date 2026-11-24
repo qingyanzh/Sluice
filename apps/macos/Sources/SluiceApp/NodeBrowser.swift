@@ -389,7 +389,7 @@ struct NodeBrowserRow: View {
             }
             .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 3) {
-                Text(node.displayName).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                Text(node.displayName).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)
                 Text(node.canDelete ? node.endpoint : "\(node.transport) · \(node.endpoint)").font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
             }
             .layoutPriority(1)

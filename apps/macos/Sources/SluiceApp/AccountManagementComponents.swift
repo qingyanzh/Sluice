@@ -182,7 +182,7 @@ struct SavedAccountCard: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(label).font(DS.labelStrong).lineLimit(1).truncationMode(.middle).appHelp(label)
+                    Text(label).font(DS.labelStrong).lineLimit(2).truncationMode(.middle).appHelp(label)
                     Spacer(minLength: 0)
                     if let plan, !plan.isEmpty {
                         Text(plan.prefix(1).uppercased() + String(plan.dropFirst()))

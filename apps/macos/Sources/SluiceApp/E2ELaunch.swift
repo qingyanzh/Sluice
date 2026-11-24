@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Foundation
 
 /// CI-only screenshot controls, including release builds produced by build-app.sh.
@@ -17,7 +18,7 @@ struct E2ELaunch {
         "nodes": .nodes, "rule": .rule, "rules": .rule, "dns": .dns,
         "stats": .activity, "profile": .profile, "profiles": .profile, "subscriptions": .subscriptions,
         "settings": .overview, "settings-maintenance": .overview, "logs": .logs,
-        "guard": .egressGuard, "extensions": .extensions, "rulesets": .ruleSets, "modules": .modules, "scripts": .scripts, "rewrite": .rewrite,
+        "guard": .egressGuard, "extensions": .extensions, "rulesets": .ruleSets, "modules": .modules, "scripts": .scripts, "rewrite": .rewrite, "service": .service,
     ]
     nonisolated(unsafe) private static var termination: DispatchSourceSignal?
 
@@ -154,11 +155,45 @@ struct E2ELaunch {
                 if name == "close", let sheet = window.attachedSheet { window.endSheet(sheet); return }
                 if name == "sheet-new-profile" { core.requestedProfileSheet = .create }
                 // "window-settings+settings.pane=network" opens the settings window on a pane.
-                if name == "window-settings" { NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) }
+                // "card-guard" / "card-accounts": the desktop card as it is drawn on the desktop,
+                // with the installed app's card and account settings read (never written back).
+                if name.hasPrefix("card-"), let kind = DesktopCardKind(rawValue: String(name.dropFirst(5))) {
+                    if let installed = UserDefaults(suiteName: "dev.sluice.Sluice")?.dictionaryRepresentation() {
+                        for (key, value) in installed where ["desktopCard.", "claudeDesktop.", "codex", "account", "appearance"].contains(where: { key.hasPrefix($0) }) {
+                            UserDefaults.standard.set(value, forKey: key)
+                        }
+                    }
+                    let host = NSHostingView(rootView: DesktopCardRoot(kind: kind).environmentObject(core))
+                    let card = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 400, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+                    card.isOpaque = false
+                    card.backgroundColor = NSColor(calibratedRed: 0.32, green: 0.45, blue: 0.62, alpha: 1)
+                    card.contentView = host
+                    card.setContentSize(host.fittingSize)
+                    card.orderFrontRegardless()
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(4))
+                        card.setContentSize(host.fittingSize)
+                        try? await Task.sleep(for: .milliseconds(500))
+                        guard let view = card.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                        view.cacheDisplay(in: view.bounds, to: bitmap)
+                        try? bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("snap-\(name).png"), options: .atomic)
+                        card.orderOut(nil)
+                    }
+                    return
+                }
+                if name == "window-flow" { NotificationCenter.default.post(name: .sluiceOpenFlow, object: nil) }
+                // "window-advanced+advanced.pane=dns" opens 高级配置 on a page.
+                if name == "window-advanced" { NotificationCenter.default.post(name: .sluiceOpenAdvanced, object: nil) }
+                if name == "window-settings" {
+                    NSApp.activate(ignoringOtherApps: true)
+                    NotificationCenter.default.post(name: .sluiceOpenSettings, object: nil)
+                }
                 if name == "sheet-new-custom" { core.requestedProfileSheet = .createCustom }
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(name.hasPrefix("window-") ? 3 : 2))
-                    let other = NSApp.windows.first { $0 !== window && $0.isVisible && $0.canBecomeKey && !$0.title.hasPrefix("Sluice") && $0.frame.width > 300 }
+                    let settings = NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.localizedCaseInsensitiveContains("settings") == true }
+                    let other = name == "window-settings" ? settings
+                        : NSApp.windows.first { $0 !== window && $0.isVisible && $0.canBecomeKey && !$0.title.hasPrefix("Sluice") && $0.frame.width > 300 }
                     let target = name.hasPrefix("sheet-") ? (window.attachedSheet ?? window) : name.hasPrefix("window-") ? (other ?? window) : window
                     guard let view = target.contentView?.superview ?? target.contentView,
                           let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
@@ -169,4 +204,13 @@ struct E2ELaunch {
             }
         }
     }
+}
+
+extension Notification.Name {
+    /// Asks the main window to open the Settings window (E2E snapshots).
+    static let sluiceOpenSettings = Notification.Name("dev.sluice.openSettings")
+    /// Asks the main window to open the reference flow window (E2E snapshots).
+    static let sluiceOpenFlow = Notification.Name("dev.sluice.openFlow")
+    /// Asks the main window to open the 高级配置 window (E2E snapshots).
+    static let sluiceOpenAdvanced = Notification.Name("dev.sluice.openAdvanced")
 }

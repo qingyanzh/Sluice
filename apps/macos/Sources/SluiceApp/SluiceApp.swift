@@ -26,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     @MainActor
     func installMenuBar(core: Core, openWindow: OpenWindowAction) {
         self.core = core
-        if E2ELaunch.current == nil { AccountUsageRefresh.shared.start(); TokenUsageStore.shared.startRecording() }
+        if E2ELaunch.current == nil { AccountUsageRefresh.shared.start(); TokenUsageStore.shared.startRecording(); ClaudeDesktopRestore.shared.start() }
         openMainWindow = { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
         if problemObserver == nil {
             problemObserver = core.$problemNotice.compactMap { $0?.id }.removeDuplicates()
@@ -299,6 +299,10 @@ struct SluiceApp: App {
                 .themeRoot()
                 .tint(DS.accent)
         }
+        Window("高级配置", id: "advanced") {
+            AdvancedConfigWindow().environmentObject(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
+        }
+        .defaultSize(width: 1180, height: 760)
         Window("引用关系", id: "policy-flow") {
             PolicyFlowWindow().environmentObject(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
         }

@@ -710,6 +710,8 @@ final class Core: ObservableObject {
     @Published var requestedNodesIntent: NodesIntent?
     /// A request to select in the dashboard's recent requests, consumed when the dashboard shows it.
     @Published var dashboardFocus: DashboardFocus?
+    /// A panel tab another window asks the panel to show (`DashboardView.Tab` raw value).
+    @Published var dashboardTab: String?
     @Published var autoStart: Bool {
         didSet { defaults.set(autoStart, forKey: "autoStart") }
     }
@@ -3220,18 +3222,22 @@ final class Core: ObservableObject {
     }
 
     /// The rules of the profile at `path` as the core loads them, managed sources included.
-    func loadedRules(path: String) async throws -> [RuleRow] {
+    func loadedRules(path: String) async throws -> [RuleRow] { try await loadedRulesAndGroups(path: path).rules }
+
+    /// The profile's rules and groups from one load, so the two always describe the same profile.
+    func loadedRulesAndGroups(path: String) async throws -> (rules: [RuleRow], groups: [PolicyGroup]) {
         guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核") }
         let (status, out) = await runDownloadTool(binary.path, ["catalog", path])
         guard status == 0 else { throw APIError(message: out.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        let rules = try JSONDecoder().decode(SubscriptionCatalog.self, from: Data(out.utf8)).rules ?? []
-        return rules.enumerated().map { index, rule in
+        let catalog = try JSONDecoder().decode(SubscriptionCatalog.self, from: Data(out.utf8))
+        let rules = catalog.rules ?? []
+        return (rules.enumerated().map { index, rule in
             let parts = StructuredConfig.splitRule(rule.rule)
             let type = parts.first ?? ""
             return RuleRow(id: index + 1, type: type, value: type.uppercased() == "FINAL" ? "" : (parts.count > 1 ? parts[1] : ""),
                            policy: rule.policy, options: parts.dropFirst(2).joined(separator: ","),
                            source: rule.origin?.source, sourceID: rule.origin?.id)
-        }
+        }, catalog.groups)
     }
 
     func subscriptionCatalog(in text: String) async throws -> SubscriptionCatalog {
@@ -3430,19 +3436,22 @@ final class Core: ObservableObject {
             }
             guard canToggleTakeover, !Task.isCancelled, recoveryGate.allowsAttempt() else { return }
             let config = isActive ? (runningSummary ?? summary) : summary
+            // Enhanced mode is asked first and on its own: it may run without the system proxy,
+            // and its route still has to follow the network (Wi-Fi back after sleep, another router).
+            let enhanced = isActive && config.enhancedMode
+            if enhanced, state == .running, let api, let verdict = await Self.networkVerdict(api), verdict != "restart" {
+                if verdict == "repaired" { appendLog(level: "APP", message: "network changed on the same interface; enhanced mode moved its route to the new gateway and keeps running") }
+                return
+            }
             let status = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: state == .running)
-            guard status.isAvailable, status.hasSluiceProxy, !Task.isCancelled else { return }
+            guard status.isAvailable, status.hasSluiceProxy || enhanced, !Task.isCancelled else { return }
             let target: TakeoverMode
             let forceRestart: Bool
             let reason: String
-            if isActive, config.enhancedMode {
+            if enhanced {
                 // The core follows DNS and egress itself; only the interface it pinned matters.
                 // Same interface (another Wi-Fi, a DHCP change, another VPN's routes): it re-points
-                // its own route and keeps running, with every connection and the request list intact.
-                if state == .running, let api, let verdict = await Self.networkVerdict(api), verdict != "restart" {
-                    if verdict == "repaired" { appendLog(level: "APP", message: "network changed on the same interface; enhanced mode moved its route to the new gateway and keeps running") }
-                    return
-                }
+                // its own route and keeps running (handled above). Here it is another interface.
                 target = .enhanced
                 forceRestart = true
                 reason = "network changed to another interface; restarting enhanced mode to refresh egress and DNS"

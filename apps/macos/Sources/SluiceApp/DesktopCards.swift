@@ -279,7 +279,7 @@ enum SystemWidgets {
 }
 
 /// One card: its content at the chosen size, on the card surface, with its own menu.
-private struct DesktopCardRoot: View {
+struct DesktopCardRoot: View {
     let kind: DesktopCardKind
     @AppStorage private var size: DesktopCardSize
     @AppStorage private var floating: Bool
@@ -353,25 +353,13 @@ struct DesktopCardSurface: ViewModifier {
     @EnvironmentObject private var core: Core
     @ObservedObject private var state = EgressGuardState.shared
     func body(content: Content) -> some View {
-        if (colorScheme == .dark) && kind == .guardStatus {
-            let tone = EgressGuardPresentation.overall(core.guardSettings, core: core, state: state).tone
-            content
-                .frame(width: size.content.width, height: size.content.height, alignment: .topLeading)
-                .heroCard(tone == DS.ok ? .green : tone == DS.fail ? .red : tone == DS.warn ? .orange : .graphite, padding: DesktopCardSize.padding)
-                .background(WindowDragArea())
-        } else if colorScheme == .dark {
-            // Dark accounts: the two service tiles are the card, like two widgets side by side.
-            content
-                .frame(width: size.size.width, height: size.size.height, alignment: .topLeading)
-                .background(WindowDragArea())
-        } else {
-            content
-                .frame(width: size.content.width, height: size.content.height, alignment: .topLeading)
-                .padding(DesktopCardSize.padding)
-                .background(WindowDragArea())
-                .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-                .glass()
-        }
+        // The same card in both looks: dark mode changes colours, not layout.
+        content
+            .frame(width: size.content.width, height: size.content.height, alignment: .topLeading)
+            .padding(DesktopCardSize.padding)
+            .background(WindowDragArea())
+            .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+            .glass()
     }
 }
 
@@ -449,6 +437,7 @@ struct GuardDesktopCard: View {
 
     // Saturating sum, clamped into Int: counters come from the core and must not trap here.
     private var blocked: Int { Int(clamping: state.status?.totalBlocked ?? 0) }
+    private var held: Int { Int(clamping: state.status?.totalHeld ?? 0) }
 
     private func header(_ overall: EgressGuardPresentation.Overall, settings: EgressGuardSettings) -> some View {
         HStack(alignment: .center, spacing: 12) {
@@ -507,6 +496,9 @@ struct GuardDesktopCard: View {
             }
         } else if core.networkHealth.needsAttention {
             Text("等待联网，未验证的连接继续暂停").font(DS.caption).heroSecondary(DS.ink3)
+        } else if held > 0 {
+            Text(String(format: L("%lld 次因无法验证出口暂停，未放行"), held)).font(DS.caption).heroSecondary(DS.ink3)
+                .appHelp("节点或网络暂时无法完成出口检测时，受守护的请求会等待而不放行；这不是出口不符的拦截")
         } else {
             Text("最近没有拦截").font(DS.caption).heroSecondary(DS.ink3)
         }
@@ -537,7 +529,8 @@ struct GuardDesktopCard: View {
 
     private var visibleBlocks: [GuardStatus.Block] {
         (state.status?.guards ?? []).flatMap(\.recent)
-            .filter { !core.networkHealth.needsAttention || !$0.heldForConnectivity }
+            // Requests that only waited for an exit check are counted on their own line, not as refusals.
+            .filter { !$0.heldForConnectivity }
             .sorted { $0.timeMs > $1.timeMs }
     }
 
@@ -710,23 +703,26 @@ struct AccountSummary {
 private struct QuotaGauge: View {
     let quota: SavedAccountQuota
     var large = false
+    @Environment(\.onHero) private var onHero
     var body: some View {
+        // On a gradient card the figure and bar are white, as the rings are: a hue on the
+        // service's own colour would clash and lose contrast.
+        let tint = onHero ? Color.white : quota.tint
         VStack(alignment: .leading, spacing: large ? 5 : 4) {
-            Text(verbatim: quota.title.replacingOccurrences(of: L("额度"), with: "", options: .caseInsensitive).trimmingCharacters(in: .whitespaces))
-                .font(DS.caption).heroSecondary(DS.ink3).lineLimit(1)
+            Text(verbatim: QuotaLine.shortTitle(quota)).font(DS.caption).heroSecondary(DS.ink3).lineLimit(1)
             HStack(alignment: .firstTextBaseline, spacing: 1) {
                 Text(quota.remaining.map { String(format: "%.0f", $0) } ?? "—")
                     .font(large ? DS.figureMedium : DS.figureSmall)
                     .contentTransition(.numericText())
                 if quota.remaining != nil { Text(verbatim: "%").font(DS.figureUnit(large ? 13 : 11)) }
             }
-            .foregroundStyle(quota.remaining == nil ? DS.ink3 : quota.tint)
+            .foregroundStyle(quota.remaining == nil ? (onHero ? Color.white.opacity(0.6) : DS.ink3) : tint)
             .animation(DS.spring, value: quota.remaining)
             GeometryReader { geometry in
-                Capsule().fill(DS.quotaTrack)
+                Capsule().fill(onHero ? Color.white.opacity(0.22) : DS.quotaTrack)
                     .overlay(alignment: .leading) {
                         if let remaining = quota.remaining {
-                            Capsule().fill(LinearGradient(colors: [quota.tint.opacity(0.75), quota.tint], startPoint: .leading, endPoint: .trailing))
+                            Capsule().fill(onHero ? AnyShapeStyle(Color.white) : AnyShapeStyle(LinearGradient(colors: [quota.tint.opacity(0.75), quota.tint], startPoint: .leading, endPoint: .trailing)))
                                 .frame(width: max(4, geometry.size.width * min(100, max(0, remaining)) / 100))
                         }
                     }
@@ -767,6 +763,12 @@ private struct CardTag: View {
 private struct AccountRowButton: View {
     let summary: AccountSummary
     let compact: Bool
+
+    /// "me@example.com" → ("me", "@example.com"); anything else is the name alone.
+    static func split(_ account: String) -> (String, String?) {
+        guard let at = account.firstIndex(of: "@"), at != account.startIndex, account.index(after: at) != account.endIndex else { return (account, nil) }
+        return (String(account[..<at]), String(account[at...]))
+    }
     @State private var open = false
     @State private var hovering = false
 
@@ -775,10 +777,14 @@ private struct AccountRowButton: View {
             HStack(spacing: compact ? 7 : 10) {
                 summary.tool.icon(size: compact ? 20 : 30)
                 VStack(alignment: .leading, spacing: compact ? 1 : 3) {
-                    Text(verbatim: summary.account).font(compact ? DS.smallStrong : DS.labelStrong).heroPrimary()
-                        .lineLimit(1).truncationMode(.middle)
+                    let name = compact ? Self.split(summary.account).0 : summary.account
+                    Text(verbatim: name).font(compact ? DS.smallStrong : DS.labelStrong).heroPrimary()
+                        .lineLimit(1).truncationMode(compact ? .tail : .middle)
                     HStack(spacing: 6) {
-                        Text(verbatim: summary.name).font(DS.caption).heroSecondary(DS.ink3).lineLimit(1)
+                        // Narrow column: the name before the @ above, the service and plan here;
+                        // the whole address is in the help text and the account list.
+                        Text(verbatim: compact ? ([summary.name] + [summary.detail.map { L($0).capitalized }].compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: " · ") : summary.name)
+                            .font(DS.caption).heroSecondary(DS.ink3).lineLimit(1).truncationMode(.tail)
                         if !compact, let plan = summary.detail, !plan.isEmpty { CardTag(text: L(plan).capitalized) }
                         // An informational note stays a quiet tag; a failure replaces the quotas.
                         if !compact, let status = summary.status, status.tone != DS.fail, !summary.quotas.isEmpty {
@@ -789,7 +795,8 @@ private struct AccountRowButton: View {
                 }
                 Spacer(minLength: 4)
                 if summary.busy { ProgressView().controlSize(.mini) }
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).heroSecondary(DS.ink3)
+                // A narrow column keeps its width for the name; the row still opens the list.
+                if !compact { Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).heroSecondary(DS.ink3) }
             }
             .padding(.horizontal, compact ? 6 : 8).padding(.vertical, 4)
             .rowHighlight(selected: false, hovering: hovering || open, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
@@ -799,7 +806,7 @@ private struct AccountRowButton: View {
         // The hover wash reaches past the row without making the card any taller.
         .padding(.horizontal, compact ? -6 : -8).padding(.vertical, -4)
         .onHover { hovering = $0 }
-        .appHelp(L("查看全部账号并切换"))
+        .appHelp(summary.account + "\n" + L("查看全部账号并切换"))
         .solidPopover(isPresented: $open, arrowEdge: .bottom) {
             AccountList(summary: summary) { open = false }
         }
@@ -847,7 +854,7 @@ struct AccountList: View {
         } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    Text(verbatim: choice.label).font(DS.smallStrong).heroPrimary().lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: choice.label).font(DS.smallStrong).heroPrimary().lineLimit(2).truncationMode(.middle)
                     if let plan = choice.plan, !plan.isEmpty { CardTag(text: L(plan).capitalized) }
                     Spacer(minLength: 6)
                     if choice.current {
@@ -897,7 +904,8 @@ struct AccountsDesktopCard: View {
     @State private var claudeError: String?
 
     private var showCodex: Bool { codex.installed && codex.enabled }
-    private var aurora: Bool { (colorScheme == .dark) }
+    /// The account card is laid out the same in both looks (no per-service gradient tiles).
+    private var aurora: Bool { false }
     /// Aurora gives each service its own colour, as wallet cards do.
     /// Each service in its own colour, as wallet cards are.
     private func tone(_ summary: AccountSummary) -> HeroTone { summary.tool == .chatGPT ? .green : .orange }
@@ -969,16 +977,17 @@ struct AccountsDesktopCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    /// Large: the account on top, each quota as a line with its bar and reset, then the
-    /// service's tokens over the last two weeks.
+    /// Large: the account on top, then each quota as a large figure with its bar and reset,
+    /// side by side; today's and this week's tokens on the last line.
     private func section(_ summary: AccountSummary) -> some View {
-        VStack(alignment: .leading, spacing: aurora ? 6 : 10) {
+        VStack(alignment: .leading, spacing: 0) {
             AccountRowButton(summary: summary, compact: false)
+            Spacer(minLength: 0)
             if let status = summary.status, summary.quotas.isEmpty || status.tone == DS.fail {
                 statusLine(summary)
             } else {
-                VStack(spacing: 7) {
-                    ForEach(Array(summary.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaLine(quota: quota) }
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(Array(summary.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaGauge(quota: quota, large: true) }
                 }
             }
             Spacer(minLength: 0)

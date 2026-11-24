@@ -1,49 +1,84 @@
 import SwiftUI
 
-/// The reference graph as a flow, left to right: rules (grouped by the policy they choose),
-/// the policies they choose, the groups those reach, and the nodes traffic finally leaves by.
-/// Every link is drawn; choosing a box keeps its whole path lit and dims the rest.
+/// The reference graph as a flow, left to right: the policies rules choose (each with how many
+/// rules choose it), the groups they reach, and the exits traffic finally leaves by. Links stay
+/// quiet until a box is hovered or chosen; then its whole path lights up and the rest fades.
 struct PolicyFlowWindow: View {
     @EnvironmentObject var core: Core
     @State private var rules: [RuleRow] = []
+    /// The profile's groups as loaded with its rules; the live list until that load finishes.
+    @State private var loadedGroups: [PolicyGroup]?
     @State private var error: String?
     @State private var focus: String?
+    @State private var query = ""
     @State private var loading = true
 
     var body: some View {
-        let layout = PolicyFlowLayout(groups: core.policyGroups.map { ($0.group, $0.type, $0.options.map(\.name)) },
+        let groups = loadedGroups ?? core.policyGroups
+        let layout = PolicyFlowLayout(groups: groups.map { ($0.group, $0.type, $0.options.map(\.name)) },
                                       rules: rules.map { ($0.id, $0.type.uppercased(), $0.policy) })
+        // The main window's frame: the title and counts in the toolbar over the page colour (no
+        // system title band), the search and legend as the page's first row.
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                legend(color: DS.violet, text: "规则")
-                legend(color: DS.accent, text: "策略组")
-                legend(color: DS.teal, text: "节点")
-                legend(color: DS.ok, text: "直连")
-                Spacer()
-                if focus != nil {
-                    Button("显示全部") { withAnimation(DS.spring) { focus = nil } }.glassButton()
+            if let error { ErrorText(raw: error).padding(.horizontal, DS.gutter).padding(.bottom, 12) }
+            if !loading && layout.columns.isEmpty {
+                EmptyState(icon: "point.3.connected.trianglepath.dotted", title: L("没有可显示的引用"),
+                           detail: L("这份配置还没有规则和策略组"), action: nil)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView([.horizontal, .vertical]) {
+                    PolicyFlowCanvas(layout: layout, focus: $focus).padding(.horizontal, DS.gutter).padding(.top, 8).padding(.bottom, 24)
                 }
-                Text("点按一个方块，只显示它的上下游").font(DS.caption).foregroundStyle(DS.ink3)
+                // Opens at the top-left corner, where the first column and its heading are.
+                .defaultScrollAnchor(.topLeading)
+                .overlay { if loading { ProgressView() } }
             }
-            .padding(.horizontal, 24).padding(.vertical, 14)
-            Divider().opacity(0.5)
-            if let error { ErrorText(raw: error).padding(24) }
-            ScrollView([.horizontal, .vertical]) {
-                PolicyFlowCanvas(layout: layout, focus: $focus).padding(32)
-            }
-            .overlay { if loading { ProgressView() } }
         }
-        .frame(minWidth: 900, minHeight: 560)
-        .background(DS.page)
+        .paneHeader {
+            PaneHeader(title: "引用关系", subtitle: String(format: L("%lld 个策略组 · %lld 条规则"), groups.count, rules.count)) {
+                SearchField(prompt: L("查找策略组或节点"), text: $query)
+                    .frame(width: 240)
+                    .onChange(of: query) { _, text in
+                        let match = layout.first(matching: text)
+                        withAnimation(DS.spring) { focus = match }
+                    }
+                HStack(spacing: 14) {
+                    legend("signpost.right", DS.accent, "策略组")
+                    legend("globe.asia.australia", DS.teal, "节点")
+                    legend("arrow.left.and.right", DS.ok, "直连")
+                    legend("nosign", DS.fail, "拒绝")
+                    HStack(spacing: 5) {
+                        Text("3").font(DS.captionStrong).foregroundStyle(DS.violet)
+                            .padding(.horizontal, 6).frame(height: 16).background(DS.violet.opacity(0.12), in: Capsule())
+                        Text("规则数").font(DS.caption).foregroundStyle(DS.ink2)
+                    }
+                }
+                .padding(.leading, 6)
+            } trailing: {
+                // How to use the graph, in the row rather than floating over it; once a path is
+                // pinned, the way back.
+                if focus != nil {
+                    Button(L("显示全部")) { withAnimation(DS.spring) { focus = nil; query = "" } }
+                        .transition(.opacity)
+                } else {
+                    Text("悬停查看一条路径，点按固定").font(DS.caption).foregroundStyle(DS.ink3)
+                }
+            }
+        }
+        .frame(minWidth: 980, minHeight: 600)
+        .background(Backdrop().ignoresSafeArea())
+        .hidingSystemToolbarTitle()
+        .sharpScrollEdges()
+        .background(WindowGlass(vivid: false))
         .task(id: core.configPath) {
-            do { rules = try await core.loadedRules(path: core.configPath) } catch { self.error = error.localizedDescription }
+            do { (rules, loadedGroups) = try await core.loadedRulesAndGroups(path: core.configPath) } catch { self.error = error.localizedDescription }
             loading = false
         }
     }
 
-    private func legend(color: Color, text: String) -> some View {
-        HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(color).frame(width: 10, height: 10)
+    private func legend(_ icon: String, _ color: Color, _ text: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
             Text(L(text)).font(DS.caption).foregroundStyle(DS.ink2)
         }
     }
@@ -51,108 +86,142 @@ struct PolicyFlowWindow: View {
 
 /// Boxes in columns and the links between them, worked out once from groups and rules.
 struct PolicyFlowLayout {
-    enum Kind { case rules, group, node, direct, reject }
+    enum Kind: Hashable { case group(String), node, nodes, direct, reject }
     struct Box: Identifiable, Hashable {
         let id: String
         let title: String
         let detail: String
         let kind: Kind
-        let column: Int
+        var column: Int
+        /// Rules that choose this box, and their types in first-use order.
+        var rules = 0
+        var ruleTypes: [String] = []
+        var final = false
+        /// Full names, for help text and search.
+        var names: [String] = []
     }
     struct Link: Hashable { let from: String; let to: String }
 
     private(set) var columns: [[Box]] = []
     private(set) var links: [Link] = []
 
-    /// More nodes than this under one group are one "+N 个节点" box.
+    /// More nodes than this under one group are one "N 个节点" box.
     static let nodeLimit = 4
 
     init(groups: [(name: String, type: String, members: [String])], rules: [(number: Int, type: String, policy: String)]) {
         let byName = Dictionary(groups.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
-        var depth: [String: Int] = [:]
+        var boxes: [String: Box] = [:]
         var order: [String] = []
-        // Rules, one box per policy they choose, in the order the rules first choose it.
-        var policies: [String] = []
-        var counts: [String: (Int, [String], Bool)] = [:]
-        for rule in rules {
-            if counts[rule.policy] == nil { policies.append(rule.policy); counts[rule.policy] = (0, [], false) }
-            counts[rule.policy]!.0 += 1
-            if rule.type == "FINAL" { counts[rule.policy]!.2 = true }
-            else if !counts[rule.policy]!.1.contains(rule.type) { counts[rule.policy]!.1.append(rule.type) }
+        func add(_ box: Box) { if boxes[box.id] == nil { boxes[box.id] = box; order.append(box.id) } }
+        func exitID(_ name: String) -> String {
+            let upper = name.uppercased()
+            return upper == "DIRECT" ? "exit:DIRECT" : upper.hasPrefix("REJECT") ? "exit:REJECT" : "node:" + name
         }
-        var boxes: [Box] = []
-        for policy in policies {
-            let (count, types, final) = counts[policy]!
-            let id = "rules:" + policy
-            let shown = types.prefix(2).joined(separator: "、") + (types.count > 2 ? L(" 等") : "")
-            let detail = final && count == 1 ? L("其余全部流量") : String(format: L("%lld 条"), count) + (shown.isEmpty ? "" : " · " + shown)
-            boxes.append(Box(id: id, title: final && count == 1 ? L("兜底规则") : L("规则"), detail: detail, kind: .rules, column: 0))
-            if byName[policy] == nil {
-                // A rule that chooses DIRECT, REJECT or a node itself: its target stands in the
-                // policy column, apart from the same target listed as a group member.
-                let upper = policy.uppercased()
-                let kind: Kind = upper == "DIRECT" ? .direct : upper.hasPrefix("REJECT") ? .reject : .node
-                boxes.append(Box(id: "policy:" + policy, title: kind == .direct ? L("直连") : kind == .reject ? L("拒绝") : subscriptionNodeLabel(policy),
-                                 detail: kind == .node ? L("节点") : upper, kind: kind, column: 1))
-                links.append(Link(from: id, to: "policy:" + policy))
-            } else {
-                links.append(Link(from: id, to: policy))
+        func addExit(_ name: String) -> String {
+            let id = exitID(name)
+            switch id {
+            case "exit:DIRECT": add(Box(id: id, title: L("直连"), detail: "DIRECT", kind: .direct, column: -1, names: ["DIRECT"]))
+            case "exit:REJECT": add(Box(id: id, title: L("拒绝"), detail: "REJECT", kind: .reject, column: -1, names: ["REJECT"]))
+            default: add(Box(id: id, title: subscriptionShortLabel(name), detail: Self.source(of: name) ?? L("节点"), kind: .node, column: -1, names: [name]))
             }
+            return id
         }
-        // Policies and everything they reach, each at the deepest column a path puts it in.
+
+        // The policies rules choose, in the order rules first choose them; each carries its rules.
+        var depth: [String: Int] = [:]
+        var chosen: [String] = []
+        var ruleCounts: [String: (Int, [String], Bool)] = [:]
+        for rule in rules {
+            let id = byName[rule.policy] != nil ? rule.policy : exitID(rule.policy)
+            if byName[rule.policy] != nil {
+                if depth[rule.policy] == nil { depth[rule.policy] = 0; chosen.append(rule.policy) }
+            } else {
+                _ = addExit(rule.policy)
+            }
+            ruleCounts[id, default: (0, [], false)].0 += 1
+            if rule.type == "FINAL" { ruleCounts[id]!.2 = true }
+            else if !ruleCounts[id]!.1.contains(rule.type) { ruleCounts[id]!.1.append(rule.type) }
+        }
+        // Every group a chosen policy reaches, at the deepest level a path puts it on.
         func visit(_ name: String, _ level: Int, _ path: Set<String>) {
             guard !path.contains(name), level < 12 else { return }
-            if depth[name] == nil { order.append(name) }
             depth[name] = max(depth[name] ?? 0, level)
             guard let group = byName[name] else { return }
             for member in group.members where byName[member] != nil { visit(member, level + 1, path.union([name])) }
         }
-        for policy in policies { visit(policy, 1, []) }
-        for name in order {
-            let level = depth[name]!
-            if let group = byName[name] {
-                let nodes = group.members.filter { byName[$0] == nil }
-                boxes.append(Box(id: name, title: name, detail: GroupSection.kindLabel(group.type) + (nodes.isEmpty ? "" : " · " + String(format: L("%lld 个节点"), nodes.count)),
-                                 kind: .group, column: level))
-                for member in group.members where byName[member] != nil { links.append(Link(from: name, to: member)) }
-                let direct = nodes.filter { ["DIRECT", "REJECT"].contains($0.uppercased()) }
-                for target in direct {
-                    links.append(Link(from: name, to: target.uppercased()))
-                    if !boxes.contains(where: { $0.id == target.uppercased() }) {
-                        boxes.append(Box(id: target.uppercased(), title: target.uppercased() == "DIRECT" ? L("直连") : L("拒绝"), detail: target.uppercased(),
-                                         kind: target.uppercased() == "DIRECT" ? .direct : .reject, column: -1))
-                    }
-                }
-                let leaves = nodes.filter { !["DIRECT", "REJECT"].contains($0.uppercased()) }
-                if leaves.count > Self.nodeLimit {
-                    let id = "nodes:" + name
-                    boxes.append(Box(id: id, title: String(format: L("%lld 个节点"), leaves.count), detail: leaves.prefix(2).map(subscriptionNodeLabel).joined(separator: "、") + L(" 等"), kind: .node, column: -1))
-                    links.append(Link(from: name, to: id))
-                } else {
-                    for leaf in leaves {
-                        links.append(Link(from: name, to: leaf))
-                        if !boxes.contains(where: { $0.id == leaf }) { boxes.append(Box(id: leaf, title: subscriptionNodeLabel(leaf), detail: L("节点"), kind: .node, column: -1)) }
-                    }
-                }
-            } else if false {
-                let upper = name.uppercased()
-                let kind: Kind = upper == "DIRECT" ? .direct : upper.hasPrefix("REJECT") ? .reject : .node
-                boxes.append(Box(id: name, title: kind == .direct ? L("直连") : kind == .reject ? L("拒绝") : subscriptionNodeLabel(name),
-                                 detail: kind == .node ? L("节点") : upper, kind: kind, column: -1))
+        for name in chosen { visit(name, 0, []) }
+        let reached = depth.keys.sorted { (depth[$0]!, chosen.firstIndex(of: $0) ?? .max, $0) < (depth[$1]!, chosen.firstIndex(of: $1) ?? .max, $1) }
+        for name in reached {
+            guard let group = byName[name] else { continue }
+            let leaves = group.members.filter { byName[$0] == nil }
+            let nodes = leaves.filter { !["DIRECT"].contains($0.uppercased()) && !$0.uppercased().hasPrefix("REJECT") }
+            var detail = GroupSection.kindLabel(group.type)
+            if !nodes.isEmpty { detail += " · " + String(format: L("%lld 个节点"), nodes.count) }
+            add(Box(id: name, title: subscriptionShortLabel(name), detail: detail, kind: .group(group.type), column: depth[name]!, names: [name]))
+            for member in group.members where byName[member] != nil { links.append(Link(from: name, to: member)) }
+            for leaf in leaves where !nodes.contains(leaf) { links.append(Link(from: name, to: addExit(leaf))) }
+            if nodes.count > Self.nodeLimit {
+                // Groups listing the same nodes share one box, so "全部节点" and "自动选择" meet there.
+                let id = "nodes:" + nodes.sorted().joined(separator: "\u{1F}")
+                let sources = Array(Set(nodes.compactMap(Self.source(of:)))).sorted()
+                add(Box(id: id, title: String(format: L("%lld 个节点"), nodes.count),
+                        detail: (sources.count == 1 ? sources[0] + " · " : "") + subscriptionShortLabel(nodes.sorted()[0]) + L(" 等"),
+                        kind: .nodes, column: -1, names: nodes))
+                links.append(Link(from: name, to: id))
+            } else {
+                for node in nodes { links.append(Link(from: name, to: addExit(node))) }
             }
         }
-        // An exit (node, direct, reject) sits one column after the deepest group that lists
-        // it, so its links stay short; one a rule chooses directly sits beside the policies.
-        let ids = Set(boxes.map(\.id))
-        links = links.map { ids.contains($0.to) ? $0 : Link(from: $0.from, to: $0.to.uppercased()) }.filter { ids.contains($0.to) }
-        let column = Dictionary(boxes.map { ($0.id, $0.column) }, uniquingKeysWith: { a, _ in a })
-        boxes = boxes.map { box in
-            guard box.column == -1 else { return box }
-            let parents = links.filter { $0.to == box.id }.compactMap { column[$0.from] }.filter { $0 >= 0 }
-            return Box(id: box.id, title: box.title, detail: box.detail, kind: box.kind, column: (parents.max() ?? 0) + 1)
+        links = Array(NSOrderedSet(array: links)) as? [Link] ?? links
+
+        // Exits all stand in the last column, so every column means one thing.
+        let exitColumn = (boxes.values.filter { $0.column >= 0 }.map(\.column).max() ?? -1) + 1
+        for id in order where boxes[id]!.column < 0 { boxes[id]!.column = exitColumn }
+        for (id, count) in ruleCounts {
+            boxes[id]?.rules = count.0
+            boxes[id]?.ruleTypes = count.1
+            boxes[id]?.final = count.2
         }
-        let last = boxes.map(\.column).max() ?? 0
-        columns = (0...last).map { column in boxes.filter { $0.column == column } }.filter { !$0.isEmpty }
+        var grid = (0...max(exitColumn, 0)).map { column in order.compactMap { boxes[$0] }.filter { $0.column == column } }
+        grid = Self.untangle(grid, links: links)
+        columns = grid.filter { !$0.isEmpty }
+    }
+
+    /// "@Airport/HK 01" → "Airport"; plain names have no source.
+    static func source(of reference: String) -> String? {
+        guard reference.hasPrefix("@"), let slash = reference.firstIndex(of: "/") else { return nil }
+        return String(reference[reference.index(after: reference.startIndex)..<slash]).removingPercentEncoding
+    }
+
+    /// Orders each column by where its neighbours sit (the barycentre method), a few sweeps each
+    /// way, so links cross less. The first column keeps rule order: it says what matches first.
+    static func untangle(_ grid: [[Box]], links: [Link]) -> [[Box]] {
+        var grid = grid
+        guard grid.count > 1 else { return grid }
+        var parents: [String: [String]] = [:], children: [String: [String]] = [:]
+        for link in links { parents[link.to, default: []].append(link.from); children[link.from, default: []].append(link.to) }
+        func positions() -> [String: Double] {
+            var out: [String: Double] = [:]
+            for column in grid { for (i, box) in column.enumerated() { out[box.id] = Double(i) / Double(max(column.count - 1, 1)) } }
+            return out
+        }
+        func sort(_ c: Int, by neighbours: [String: [String]]) {
+            let at = positions()
+            grid[c] = grid[c].enumerated().sorted { a, b in
+                func centre(_ box: Box, _ fallback: Int) -> Double {
+                    let ps = (neighbours[box.id] ?? []).compactMap { at[$0] }
+                    return ps.isEmpty ? (at[box.id] ?? Double(fallback)) : ps.reduce(0, +) / Double(ps.count)
+                }
+                let ca = centre(a.element, a.offset), cb = centre(b.element, b.offset)
+                return ca == cb ? a.offset < b.offset : ca < cb
+            }.map(\.element)
+        }
+        for _ in 0..<3 {
+            for c in 1..<grid.count { sort(c, by: parents) }
+            for c in stride(from: grid.count - 2, through: 1, by: -1) { sort(c, by: children) }
+        }
+        for c in 1..<grid.count { sort(c, by: parents) }
+        return grid
     }
 
     /// Every box on a path through `id`, upstream and downstream.
@@ -163,6 +232,17 @@ struct PolicyFlowLayout {
         while let next = up.popLast() { for link in links where link.to == next && lit.insert(link.from).inserted { up.append(link.from) } }
         return lit
     }
+
+    /// The first box whose name contains `text`, groups before exits.
+    func first(matching text: String) -> String? {
+        let words = text.trimmingCharacters(in: .whitespaces)
+        guard !words.isEmpty else { return nil }
+        return columns.joined().first { box in
+            box.title.localizedCaseInsensitiveContains(words) || box.names.contains { subscriptionShortLabel($0).localizedCaseInsensitiveContains(words) }
+        }?.id
+    }
+
+    func box(_ id: String) -> Box? { columns.joined().first { $0.id == id } }
 }
 
 private struct BoxFrames: PreferenceKey {
@@ -175,85 +255,119 @@ private struct BoxFrames: PreferenceKey {
 struct PolicyFlowCanvas: View {
     let layout: PolicyFlowLayout
     @Binding var focus: String?
+    @State private var hovered: String?
+
+    static let boxWidth: CGFloat = 216
 
     var body: some View {
-        let lit = focus.map(layout.path(through:))
-        HStack(alignment: .top, spacing: 56) {
+        let shown = focus ?? hovered
+        let lit = shown.map(layout.path(through:))
+        HStack(alignment: .top, spacing: 64) {
             ForEach(Array(layout.columns.enumerated()), id: \.offset) { index, column in
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(L(title(index, of: layout.columns.count))).font(DS.captionStrong).foregroundStyle(DS.ink3)
-                        .padding(.bottom, 2)
+                VStack(alignment: .leading, spacing: 10) {
+                    columnTitle(index, of: layout.columns.count, count: column.count)
                     ForEach(column) { box in
-                        boxView(box, dimmed: lit.map { !$0.contains(box.id) } ?? false)
+                        boxView(box, lit: lit)
                             .anchorPreference(key: BoxFrames.self, value: .bounds) { [box.id: $0] }
                     }
                 }
+                .frame(width: Self.boxWidth)
             }
         }
         .backgroundPreferenceValue(BoxFrames.self) { anchors in
             GeometryReader { proxy in
-                ForEach(layout.links, id: \.self) { link in
+                // Quiet links first, the lit path on top of them.
+                let ordered = layout.links.sorted { on($0, lit) == on($1, lit) ? false : !on($0, lit) }
+                ForEach(ordered, id: \.self) { link in
                     if let from = anchors[link.from], let to = anchors[link.to] {
                         let a = proxy[from], b = proxy[to]
-                        let on = lit.map { $0.contains(link.from) && $0.contains(link.to) } ?? true
+                        let active = lit != nil && on(link, lit)
                         Path { path in
                             let start = CGPoint(x: a.maxX, y: a.midY), end = CGPoint(x: b.minX, y: b.midY)
-                            let bend = max(28, (end.x - start.x) / 2)
+                            let bend = max(24, (end.x - start.x) * 0.5)
                             path.move(to: start)
                             path.addCurve(to: end, control1: CGPoint(x: start.x + bend, y: start.y), control2: CGPoint(x: end.x - bend, y: end.y))
                         }
-                        .stroke(on ? color(for: link) : DS.hairline, style: StrokeStyle(lineWidth: on ? 1.6 : 1, lineCap: .round))
+                        .stroke(active ? color(for: link) : lit == nil ? DS.ink.opacity(0.16) : DS.ink.opacity(0.05),
+                                style: StrokeStyle(lineWidth: active ? 1.8 : 1, lineCap: .round))
                     }
                 }
             }
         }
-        .animation(DS.spring, value: focus)
+        .animation(.easeOut(duration: 0.18), value: shown)
     }
 
-    private func title(_ index: Int, of count: Int) -> String {
-        if index == 0 { return "规则" }
-        return index == 1 ? "策略" : index == count - 1 ? "出口" : "成员"
+    private func on(_ link: PolicyFlowLayout.Link, _ lit: Set<String>?) -> Bool {
+        lit.map { $0.contains(link.from) && $0.contains(link.to) } ?? false
+    }
+
+    private func columnTitle(_ index: Int, of count: Int, count items: Int) -> some View {
+        let title = index == count - 1 ? L("出口") : index == 0 ? L("规则选中的策略组") : count > 3 ? String(format: L("第 %lld 层成员"), index) : L("成员策略组")
+        return HStack(spacing: 6) {
+            Text(title).font(DS.captionStrong).foregroundStyle(DS.ink2)
+            Text("\(items)").font(DS.caption).foregroundStyle(DS.ink3).monospacedDigit()
+        }
+        .padding(.leading, 4).padding(.bottom, 2)
     }
 
     private func color(for link: PolicyFlowLayout.Link) -> Color {
-        if link.from.hasPrefix("rules:") { return DS.violet.opacity(0.55) }
-        if link.to == "DIRECT" { return DS.ok.opacity(0.6) }
-        if link.to.hasPrefix("REJECT") { return DS.fail.opacity(0.6) }
-        return DS.accent.opacity(0.5)
+        if link.to == "exit:DIRECT" { return DS.ok.opacity(0.8) }
+        if link.to == "exit:REJECT" { return DS.fail.opacity(0.75) }
+        if link.to.hasPrefix("node") { return DS.teal.opacity(0.8) }
+        return DS.accent.opacity(0.75)
     }
 
-    private func tint(_ kind: PolicyFlowLayout.Kind) -> Color {
+    private func style(_ kind: PolicyFlowLayout.Kind) -> (String, Color) {
         switch kind {
-        case .rules: DS.violet
-        case .group: DS.accent
-        case .node: DS.teal
-        case .direct: DS.ok
-        case .reject: DS.fail
+        case .group(let type): (GroupSection.kindIcon(type), GroupSection.kindTint(type))
+        case .node: ("globe.asia.australia", DS.teal)
+        case .nodes: ("square.stack.3d.up", DS.teal)
+        case .direct: ("arrow.left.and.right", DS.ok)
+        case .reject: ("nosign", DS.fail)
         }
     }
 
-    private func boxView(_ box: PolicyFlowLayout.Box, dimmed: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    private func boxView(_ box: PolicyFlowLayout.Box, lit: Set<String>?) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         let selected = focus == box.id
+        let dimmed = lit.map { !$0.contains(box.id) } ?? false
+        let (icon, tint) = style(box.kind)
         return Button { withAnimation(DS.spring) { focus = selected ? nil : box.id } } label: {
-            HStack(spacing: 0) {
-                Rectangle().fill(tint(box.kind)).frame(width: 4)
+            HStack(spacing: 10) {
+                Image(systemName: icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(tint)
+                    .frame(width: 20)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(box.title).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                    Text(box.title).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)
                     Text(box.detail).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
                 }
-                .padding(.horizontal, 10).padding(.vertical, 8)
                 Spacer(minLength: 0)
+                if box.rules > 0 {
+                    Text(box.final && box.rules == 1 ? L("兜底") : "\(box.rules)")
+                        .font(DS.captionStrong).foregroundStyle(DS.violet).monospacedDigit()
+                        .padding(.horizontal, 7).frame(height: 18)
+                        .background(DS.violet.opacity(0.12), in: Capsule())
+                }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(width: 188, alignment: .leading)
-            .background(DS.surface, in: shape)
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(selected ? tint(box.kind) : DS.hairline, lineWidth: selected ? 1.5 : 0.75))
-            .opacity(dimmed ? 0.3 : 1)
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .frame(width: Self.boxWidth, alignment: .leading)
+            .groupedCard(radius: 12)
+            .overlay(shape.strokeBorder(selected ? tint : .clear, lineWidth: 1.5))
+            .scaleEffect(hovered == box.id && !selected ? 1.02 : 1)
+            .opacity(dimmed ? 0.32 : 1)
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .appHelp(box.title + " · " + box.detail)
+        .onHover { inside in hovered = inside ? box.id : (hovered == box.id ? nil : hovered) }
+        .appHelp(help(box))
+    }
+
+    private func help(_ box: PolicyFlowLayout.Box) -> String {
+        var lines = [box.names.count > 1 ? box.title : (box.names.first.map(subscriptionNodeLabel) ?? box.title), box.detail]
+        if box.rules > 0 {
+            let types = box.ruleTypes.prefix(4).joined(separator: L("、")) + (box.ruleTypes.count > 4 ? L(" 等") : "")
+            lines.append(String(format: L("%lld 条规则选中它"), box.rules) + (types.isEmpty ? "" : "：" + types) + (box.final ? L("，含兜底规则") : ""))
+        }
+        if box.names.count > 1 { lines.append(box.names.prefix(8).map(subscriptionShortLabel).joined(separator: L("、")) + (box.names.count > 8 ? L(" 等") : "")) }
+        return lines.joined(separator: "\n")
     }
 }

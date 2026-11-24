@@ -99,6 +99,9 @@ struct NewProfileSheet: View {
         }
         .frame(width: 620)
         .fixedSize(horizontal: false, vertical: true)
+        // The app's sheet tone, not the system's neutral sheet grey (which shows in dark mode).
+        .background(DS.sheet.ignoresSafeArea())
+        .environment(\.onCard, true)
         .disabled(busy).interactiveDismissDisabled(busy)
         .animation(DS.spring, value: mode)
         .onAppear { mode = initialMode }
@@ -395,7 +398,7 @@ struct ProfileKindCard: View {
     let action: () -> Void
     @State private var hovered = false
     /// Chosen, in Aurora: drawn on its gradient.
-    private var lit: Bool { selected && (colorScheme == .dark) }
+    private var lit: Bool { false }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: DS.smallRadius + 2, style: .continuous)
@@ -470,11 +473,8 @@ private struct KindCardFill: ViewModifier {
     func body(content: Content) -> some View {
         if (colorScheme == .dark) && selected {
             content
-                .foregroundStyle(.white)
-                .environment(\.colorScheme, .dark)
-                .environment(\.onHero, true)
-                .background(tone.gradient, in: shape)
-                .shadow(color: tone.glow.opacity(0.35), radius: 12, y: 5)
+                .background(DS.selectionOnCard, in: shape)
+                .overlay(shape.strokeBorder(DS.accent.opacity(0.6), lineWidth: 1))
         } else {
             content.background(DS.controlOnCard, in: shape)
         }

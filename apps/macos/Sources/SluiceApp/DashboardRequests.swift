@@ -284,7 +284,7 @@ struct DashboardDetailPanel: View {
                 VStack(alignment: .leading, spacing: 2) {
                     let parts = RequestFacts.split(row.target)
                     (Text(parts.host).foregroundStyle(DS.ink) + Text(parts.port.map { ":\($0)" } ?? "").foregroundStyle(DS.ink3))
-                        .font(DS.heading).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                        .font(DS.heading).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                     HStack(spacing: 6) {
                         Text(verbatim: facts.applicationName).lineLimit(1)
                         dot; Text(verbatim: exchange?.method ?? row.protocolTag)

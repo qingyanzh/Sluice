@@ -358,7 +358,7 @@ struct ReportsSettingsCard: View {
             FeatureCard(icon: "arrow.up.doc", title: "自动发送崩溃报告",
                         detail: "Sluice 或内核崩溃后，下次启动时自动把崩溃报告发给开发者，关闭时每次都会先询问，报告不含节点、密码、配置和访问记录",
                         isOn: $reports.autoSendCrashes,
-                        status: reports.autoSendCrashes ? "已开启" : "每次询问", statusOn: reports.autoSendCrashes)
+                        status: "", statusOn: reports.autoSendCrashes)
             Divider().padding(.horizontal, DS.cardPadding)
             SettingsRow(icon: "paperplane", title: "发送诊断信息给开发者",
                         detail: "遇到问题时，把已脱敏的日志和配置摘要连同你的描述一起发送，方便我们排查") {

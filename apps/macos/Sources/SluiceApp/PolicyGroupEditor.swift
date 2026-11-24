@@ -320,7 +320,7 @@ struct GroupConfigSheet: View {
                             Image(systemName: candidate.symbol).frame(width: 16).foregroundStyle(DS.ink2)
                         }
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(candidate.title).lineLimit(1).truncationMode(.middle)
+                            Text(candidate.title).lineLimit(2).truncationMode(.middle)
                             Text(candidate.detail).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
                         }
                         Spacer(minLength: 6)
@@ -436,7 +436,7 @@ struct GroupConfigSheet: View {
             Image(systemName: "line.3.horizontal").foregroundStyle(DS.ink3)
             VStack(alignment: .leading, spacing: 1) {
                 Text(node?.name ?? (member == "DIRECT" ? "直接连接" : member == "REJECT" ? "拒绝" : subscriptionNodeLabel(member)))
-                    .lineLimit(1).truncationMode(.middle)
+                    .lineLimit(2).truncationMode(.middle)
                 Text(node?.source ?? (chains.contains(member) ? "链路节点" : localGroups.contains(member) ? "策略组" : ["DIRECT", "REJECT"].contains(member) ? "内置" : "本地节点"))
                     .font(DS.caption).foregroundStyle(DS.ink3)
             }

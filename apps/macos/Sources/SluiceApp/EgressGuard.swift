@@ -477,17 +477,21 @@ struct GuardStatus: Decodable, Equatable {
         let name: String
         let policy: String
         let expect: [String]
+        /// Refusals of an exit that was checked and wrong (or a blocked protocol).
         let blocked: UInt64
+        /// Requests held back only because the exit could not be verified (`held`, newer cores).
+        var held: UInt64 = 0
         let nodes: [Node]
         var recent: [Block] = []
         /// `exit-family`: "ipv4", "ipv6" or "any".
         var exitFamily = "any"
         var id: String { name }
-        enum CodingKeys: String, CodingKey { case name, policy, expect, blocked, nodes, recent, exitFamily = "exit_family" }
+        enum CodingKeys: String, CodingKey { case name, policy, expect, blocked, held, nodes, recent, exitFamily = "exit_family" }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             name = try c.decode(String.self, forKey: .name); policy = try c.decode(String.self, forKey: .policy)
             expect = try c.decode([String].self, forKey: .expect); blocked = try c.decode(UInt64.self, forKey: .blocked)
+            held = try c.decodeIfPresent(UInt64.self, forKey: .held) ?? 0
             nodes = try c.decode([Node].self, forKey: .nodes); recent = try c.decodeIfPresent([Block].self, forKey: .recent) ?? []
             exitFamily = try c.decodeIfPresent(String.self, forKey: .exitFamily) ?? "any"
         }
@@ -590,6 +594,7 @@ struct GuardStatus: Decodable, Equatable {
     }
 
     var totalBlocked: UInt64 { guards.reduce(0) { ByteCount.adding($0, $1.blocked) } }
+    var totalHeld: UInt64 { guards.reduce(0) { ByteCount.adding($0, $1.held) } }
 
     func status(of name: String) -> Guard? { guards.first { $0.name == name } }
 }
