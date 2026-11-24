@@ -98,6 +98,8 @@ final class PageSnapshotTests: XCTestCase {
             }.padding(24).frame(width: 760, alignment: .leading))),
             ("tokens-hover-late", AnyView(TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 2).frame(width: 820).padding(20))),
             ("tokens-hover-early", AnyView(TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 26).frame(width: 820).padding(20))),
+            ("traffic-1", AnyView(Self.traffic(1))), ("traffic-2", AnyView(Self.traffic(2))), ("traffic-3", AnyView(Self.traffic(3))),
+            ("traffic-4", AnyView(Self.traffic(4))), ("traffic-6", AnyView(Self.traffic(6))),
             ("add-subscription", AnyView(AddSubscriptionSheet())),
             ("add-node", AnyView(AddNodeSheet())),
             ("group-new", AnyView(GroupConfigSheet(group: StructuredConfig.Group(), isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"]) { _ in nil })),
@@ -148,5 +150,20 @@ final class PageSnapshotTests: XCTestCase {
             }
         }
         return TokenReport.make(events, tool: .codex, now: now, calendar: .current) { _ in nil }
+    }
+
+    /// The subscription traffic card's content for `count` subscriptions, at the card's size.
+    static func traffic(_ count: Int) -> some View {
+        let names = ["RESIP", "测试", "魔戒", "工作", "备用", "家里"]
+        let items = (0..<count).map { index -> SubscriptionTrafficLayout.Item in
+            let json = #"{"group":"\#(names[index])","url":"x","download":\#(UInt64(index + 1) * 60_000_000_000),"total":200000000000,"node_count":3}"#
+            let status = try? JSONDecoder().decode(SubscriptionStatus.self, from: Data(json.utf8))
+            return .init(name: names[index], status: index == 2 ? nil : status, today: UInt64(index + 1) * 170_000_000,
+                         week: [1, 3, 2, 5, 4, 6, 7].map { UInt64($0) * 40_000_000 })
+        }
+        return DashboardCard(title: "订阅流量", icon: "chart.bar.xaxis", tint: DS.violet, note: "今日 · 1 GB") {
+            SubscriptionTrafficLayout(items: items)
+        }
+        .frame(width: 520, height: DS.dashboardCardHeight).padding(20)
     }
 }
