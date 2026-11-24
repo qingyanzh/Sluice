@@ -129,17 +129,11 @@ struct SubscriptionTrafficCard: View {
                 Text(core.state == .running ? "经过订阅节点的流量会按天统计在这里" : "启动后按天统计每个订阅的流量")
                     .font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity)
                 Spacer(minLength: 0)
-            } else if names.count == 1, let name = names.first {
-                single(name, today: todays[name] ?? 0, week: ledger.recent(name))
             } else {
-                VStack(spacing: 10) {
-                    ForEach(names.prefix(4), id: \.self) { name in
-                        row(name, today: todays[name] ?? 0, week: ledger.recent(name))
-                    }
-                }
-                if names.count > 4 {
-                    Text("另有 \(names.count - 4) 个订阅").font(DS.caption).foregroundStyle(DS.ink3)
-                }
+                SubscriptionTrafficLayout(items: names.map { name in
+                    SubscriptionTrafficLayout.Item(name: name, status: core.subscriptions.first { $0.group == name },
+                                                   today: todays[name] ?? 0, week: ledger.recent(name))
+                }) { core.requestedPane = .subscriptions }
             }
         }
         .confirmationDialog("重置订阅流量统计？", isPresented: $confirmReset, titleVisibility: .visible) {
@@ -154,12 +148,113 @@ struct SubscriptionTrafficCard: View {
         }
     }
 
+}
+
+/// Subscription traffic laid out for how many subscriptions there are, inside the card's fixed
+/// height: one gets the whole card; two sit side by side; three are compact rows; four or more
+/// are a two-by-two grid, the last cell saying how many more there are (it opens the list).
+struct SubscriptionTrafficLayout: View {
+    struct Item {
+        let name: String
+        let status: SubscriptionStatus?
+        let today: UInt64
+        let week: [UInt64]
+    }
+    let items: [Item]
+    var showAll: () -> Void = {}
+
+    var body: some View {
+        switch items.count {
+        case 0: EmptyView()
+        case 1: single(items[0])
+        case 2:
+            HStack(alignment: .center, spacing: 16) {
+                column(items[0])
+                Divider().opacity(0.5)
+                column(items[1])
+            }
+            .frame(maxHeight: .infinity)
+        case 3:
+            VStack(spacing: 8) { ForEach(items.indices, id: \.self) { row(items[$0], ring: 40) } }
+                .frame(maxHeight: .infinity)
+        default:
+            let shown = items.count > 4 ? Array(items.prefix(3)) : items
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 10) {
+                ForEach(shown.indices, id: \.self) { tile(shown[$0]) }
+                if items.count > 4 {
+                    Button(action: showAll) {
+                        HStack(spacing: 6) {
+                            Text(String(format: L("另有 %lld 个订阅"), items.count - 3)).font(DS.smallStrong)
+                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(DS.accent)
+                        .frame(maxWidth: .infinity, minHeight: 58)
+                        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    private func remaining(_ item: Item) -> Double? { item.status?.usedFraction.map { max(0, min(100, (1 - $0) * 100)) } }
+
+    private func ring(_ item: Item, size: CGFloat, line: CGFloat, font: Font) -> some View {
+        let left = remaining(item)
+        let tint = left.map { DS.quotaTint(remaining: $0) } ?? DS.ink3
+        return ZStack {
+            Circle().stroke(left == nil ? DS.hairline : DS.quotaTrack, lineWidth: line)
+            if let left {
+                Circle().trim(from: 0, to: (100 - left) / 100)
+                    .stroke(tint, style: StrokeStyle(lineWidth: line, lineCap: .round)).rotationEffect(.degrees(-90))
+            }
+            Text(left.map { "\(Int((100 - $0).rounded()))%" } ?? "—").font(font.monospacedDigit()).foregroundStyle(left == nil ? DS.ink3 : tint)
+        }
+        .frame(width: size, height: size)
+        .appHelp(left == nil ? L("服务商未提供流量信息") : L("套餐已用"))
+    }
+
+    private func plan(_ item: Item) -> String {
+        if let used = item.status?.used, let total = item.status?.total, total > 0 {
+            return "\(SubscriptionFormat.bytes(used)) / \(SubscriptionFormat.bytes(total))"
+        }
+        return L("未提供套餐用量")
+    }
+
+    /// Two subscriptions: a ring above its name, plan and today, each in its own half.
+    private func column(_ item: Item) -> some View {
+        VStack(spacing: 8) {
+            ring(item, size: 64, line: 7, font: DS.smallStrong)
+            VStack(spacing: 2) {
+                Text(item.name).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
+                Text(plan(item)).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
+                Text(L("今日 ") + formatBytes(Double(item.today))).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Four or more: a small ring, the name and the plan.
+    private func tile(_ item: Item) -> some View {
+        HStack(spacing: 10) {
+            ring(item, size: 38, line: 4, font: .system(size: 10, weight: .semibold))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).font(DS.smallStrong).lineLimit(1).truncationMode(.middle)
+                Text(plan(item)).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 58)
+    }
+
     /// The only subscription, given the whole card: a large ring of what is used (coloured by
     /// what is left), the plan in
     /// figures, and the last seven days as a small chart.
-    private func single(_ name: String, today: UInt64, week: [UInt64]) -> some View {
+    private func single(_ item: Item) -> some View {
+        let (name, today, week, status) = (item.name, item.today, item.week, item.status)
         let peak = max(week.max() ?? 0, 1)
-        let status = core.subscriptions.first { $0.group == name }
         let remaining = status?.usedFraction.map { max(0, min(100, (1 - $0) * 100)) }
         let tint = remaining.map { DS.quotaTint(remaining: $0) } ?? DS.ink3
         return HStack(alignment: .center, spacing: 20) {
@@ -214,9 +309,9 @@ struct SubscriptionTrafficCard: View {
     /// One subscription: what is used of its plan as a ring, coloured by what is left (green with
     /// plenty left, blue from half, red under a fifth), its used / total, and today's traffic
     /// beside the last seven days.
-    private func row(_ name: String, today: UInt64, week: [UInt64]) -> some View {
+    private func row(_ item: Item, ring: CGFloat = 46) -> some View {
+        let (name, today, week, status) = (item.name, item.today, item.week, item.status)
         let peak = max(week.max() ?? 0, 1)
-        let status = core.subscriptions.first { $0.group == name }
         let remaining = status?.usedFraction.map { max(0, min(100, (1 - $0) * 100)) }
         let tint = remaining.map { DS.quotaTint(remaining: $0) } ?? DS.ink3
         return HStack(spacing: 12) {
@@ -230,7 +325,7 @@ struct SubscriptionTrafficCard: View {
                 Text(remaining.map { "\(Int((100 - $0).rounded()))%" } ?? "—")
                     .font(DS.captionStrong.monospacedDigit()).foregroundStyle(remaining == nil ? DS.ink3 : tint)
             }
-            .frame(width: 46, height: 46)
+            .frame(width: ring, height: ring)
             .appHelp(remaining == nil ? L("服务商未提供流量信息") : L("套餐已用"))
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
