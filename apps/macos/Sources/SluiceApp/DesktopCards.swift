@@ -493,9 +493,10 @@ struct GuardDesktopCard: View {
                     GuardIcon(entry: entry, size: 16)
                     Text(verbatim: L(entry.title)).font(DS.small).lineLimit(1)
                     Spacer(minLength: 4)
-                    StatusBadge(text: L(text), tone: tone)
+                    Circle().fill(tone).frame(width: 6, height: 6)
+                    Text(L(text)).font(DS.caption).foregroundStyle(tone == DS.ink3 || tone == DS.ink2 ? DS.ink3 : tone).lineLimit(1)
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, 6)
                 if index < shown.count - 1 { Divider().opacity(0.4) }
             }
             if entries.count > shown.count {
@@ -504,8 +505,6 @@ struct GuardDesktopCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 2)
-        .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
     }
 
     private var visibleBlocks: [GuardStatus.Block] {
@@ -543,6 +542,120 @@ struct GuardDesktopCard: View {
 }
 
 // MARK: Accounts
+
+/// What is left of a quota as a ring: the percentage inside in the quota's colour, its short
+/// name and reset under it.
+struct QuotaRing: View {
+    let quota: SavedAccountQuota
+    var diameter: CGFloat = 50
+
+    var body: some View {
+        let left = quota.remaining.map { min(100, max(0, $0)) }
+        VStack(spacing: 5) {
+            ZStack {
+                Circle().stroke(DS.quotaTrack, lineWidth: 5)
+                if let left {
+                    Circle().trim(from: 0, to: left / 100)
+                        .stroke(quota.tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(DS.spring, value: left)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    Text(left.map { String(format: "%.0f", $0) } ?? "—").font(DS.figure(15)).contentTransition(.numericText())
+                    if left != nil { Text(verbatim: "%").font(DS.figureUnit(9)) }
+                }
+                .foregroundStyle(left == nil ? DS.ink3 : DS.ink)
+            }
+            .frame(width: diameter, height: diameter)
+            Text(verbatim: QuotaLine.shortTitle(quota)).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .appHelp(quota.resetText(at: Date()) ?? quota.title)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(quota.title)
+        .accessibilityValue(quota.remaining.map { String(format: L("剩余 %.0f%%"), $0) } ?? L("未获取"))
+    }
+}
+
+/// A quota as one line: a dot in its colour, its name, a thin bar, what is left and when it resets.
+struct QuotaLine: View {
+    let quota: SavedAccountQuota
+
+    static func shortTitle(_ quota: SavedAccountQuota) -> String {
+        switch quota.windowMinutes {
+        case 300: L("5 小时")
+        case 10_080: L("本周")
+        default: quota.title.replacingOccurrences(of: L("额度"), with: "").trimmingCharacters(in: .whitespaces)
+        }
+    }
+
+    var body: some View {
+        let left = quota.remaining.map { min(100, max(0, $0)) }
+        HStack(spacing: 8) {
+            Circle().fill(left == nil ? DS.ink3 : quota.tint).frame(width: 7, height: 7)
+            Text(verbatim: Self.shortTitle(quota)).font(DS.smallStrong).foregroundStyle(DS.ink).frame(width: 52, alignment: .leading)
+            GeometryReader { proxy in
+                Capsule().fill(DS.quotaTrack).overlay(alignment: .leading) {
+                    if let left { Capsule().fill(quota.tint).frame(width: max(3, proxy.size.width * left / 100)) }
+                }
+            }
+            .frame(height: 4)
+            Text(left.map { String(format: "%.0f%%", $0) } ?? "—").font(DS.smallStrong.monospacedDigit())
+                .foregroundStyle(left == nil ? DS.ink3 : quota.tint).frame(width: 40, alignment: .trailing)
+            TimelineView(.everyMinute) { context in
+                Text(verbatim: QuotaLine.reset(quota, now: context.date)).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                    .frame(width: 64, alignment: .trailing).lineLimit(1)
+            }
+        }
+        .appHelp(quota.resetText(at: Date()) ?? quota.title)
+    }
+
+    /// "2 小时 5 分" for the five-hour window, "周三 00:54" for the week.
+    static func reset(_ quota: SavedAccountQuota, now: Date) -> String {
+        guard let at = quota.resetsAt, at > now else { return " " }
+        let minutes = Int(min(at.timeIntervalSince(now), 1e7) / 60)
+        if minutes < 24 * 60 { return minutes >= 60 ? String(format: L("%lld 时 %lld 分"), minutes / 60, minutes % 60) : String(format: L("%lld 分钟"), minutes) }
+        let formatter = DateFormatter()
+        formatter.locale = Localization.isEnglish ? Locale(identifier: "en_US") : Locale(identifier: "zh_CN")
+        formatter.setLocalizedDateFormatFromTemplate("EEE HH:mm")
+        return formatter.string(from: at)
+    }
+}
+
+/// A service's tokens on the account card: today's total and a bar for each of the last 14 days.
+struct TokenStrip: View {
+    let tool: TokenTool
+    @ObservedObject private var store = TokenUsageStore.shared
+
+    var body: some View {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let days: [Int] = (0..<14).reversed().map { back in
+            let start = calendar.date(byAdding: .day, value: -back, to: today) ?? today
+            let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start
+            return (store.events[tool] ?? []).filter { $0.date >= start && $0.date < end }
+                .reduce(0) { let (v, o) = $0.addingReportingOverflow($1.counts.total); return o ? Int.max : v }
+        }
+        let peak = max(days.max() ?? 0, 1)
+        HStack(alignment: .bottom, spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("今日 Token").font(DS.caption).foregroundStyle(DS.ink3)
+                TokenAmount(text: TokenReport.tokens(days.last ?? 0), font: DS.figure(15))
+            }
+            .frame(width: 84, alignment: .leading)
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(Array(days.enumerated()), id: \.offset) { index, value in
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(DS.series[0].opacity(index == days.count - 1 ? 1 : 0.45))
+                        .frame(height: value > 0 ? max(2, 26 * CGFloat(value) / CGFloat(peak)) : 1.5)
+                }
+            }
+            .frame(height: 28, alignment: .bottom)
+        }
+        .appHelp(L("近 14 天每天的 Token 用量，统计本机会话记录"))
+        .task { if store.updatedAt == nil { await store.refresh() } }
+    }
+}
 
 /// One account tool as the card shows it.
 struct AccountSummary {
@@ -769,9 +882,12 @@ struct AccountsDesktopCard: View {
                     }
                 }
             } else {
-                // Each service in its own panel; the panels share the height evenly.
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(summaries.enumerated()), id: \.offset) { _, summary in section(summary) }
+                // Each service in its own half, a hairline between them.
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(summaries.enumerated()), id: \.offset) { index, summary in
+                        if index > 0 { Divider().opacity(0.5) }
+                        section(summary)
+                    }
                 }
             }
         }
@@ -802,36 +918,40 @@ struct AccountsDesktopCard: View {
         }
     }
 
+    /// Medium: the service and account, then each quota as a ring with what is left inside.
     private func column(_ summary: AccountSummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             AccountRowButton(summary: summary, compact: true)
-            Spacer(minLength: 6)
+            Spacer(minLength: 8)
             if let status = summary.status, summary.quotas.isEmpty || status.tone == DS.fail {
                 statusLine(summary)
+                Spacer(minLength: 0)
             } else {
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(Array(summary.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaGauge(quota: quota) }
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(Array(summary.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaRing(quota: quota) }
                 }
+                .frame(maxWidth: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
+    /// Large: the account on top, each quota as a line with its bar and reset, then the
+    /// service's tokens over the last two weeks.
     private func section(_ summary: AccountSummary) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 10) {
             AccountRowButton(summary: summary, compact: false)
-            Spacer(minLength: 8)
             if let status = summary.status, summary.quotas.isEmpty || status.tone == DS.fail {
                 statusLine(summary)
             } else {
-                HStack(alignment: .top, spacing: 16) {
-                    ForEach(Array(summary.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaGauge(quota: quota, large: true) }
+                VStack(spacing: 7) {
+                    ForEach(Array(summary.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaLine(quota: quota) }
                 }
             }
+            Spacer(minLength: 0)
+            TokenStrip(tool: summary.tool == .chatGPT ? .codex : .claude)
         }
-        .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius + 2, style: .continuous))
     }
 
     @ViewBuilder private func statusLine(_ summary: AccountSummary) -> some View {

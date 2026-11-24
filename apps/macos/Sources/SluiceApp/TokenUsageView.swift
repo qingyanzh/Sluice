@@ -65,8 +65,10 @@ final class TokenUsageStore: ObservableObject {
     }
 }
 
-/// "Token 用量" under a tool's saved accounts: bars for the last 7 days, 8 weeks or 6 months;
-/// the chosen bar's total, then where its tokens came from, which models and which accounts.
+/// "Token 用量" under a tool's saved accounts, in the manner of a usage HUD: the period's total
+/// beside the four kinds of tokens, a histogram stacked by model (hover a bar for its split,
+/// click it to make it the period), the models as one proportional bar with a legend, then
+/// where the tokens came from and which accounts used them.
 struct TokenUsageSection: View {
     let tool: TokenTool
     let report: TokenReport
@@ -76,43 +78,49 @@ struct TokenUsageSection: View {
     @State private var scale = TokenReport.Scale.day
     /// The chosen bar; nil is the latest (today, this week, this month).
     @State private var chosen: Date?
+    @State private var hovered: Date?
 
     private var origin: String {
         tool == .codex ? L("统计本机 Codex 会话（ChatGPT 应用与 codex 命令），不含普通对话")
                        : L("统计本机 Claude Code 会话（Claude 应用与 claude 命令），不含普通对话")
     }
 
+    /// The models that get their own colour: the largest four over the shown bars.
+    private func palette(_ buckets: [TokenReport.Bucket]) -> [String: Color] {
+        var totals: [String: Int] = [:]
+        for bucket in buckets { for line in bucket.breakdown.models { totals[line.name, default: 0] &+= line.counts.total } }
+        let top = totals.sorted { $0.value > $1.value }.prefix(DS.series.count).map(\.key)
+        return Dictionary(uniqueKeysWithValues: top.enumerated().map { ($0.element, DS.series[$0.offset]) })
+    }
+
     var body: some View {
         let buckets = report.buckets(scale)
         let current = buckets.first { $0.start == chosen } ?? buckets.last
+        let colours = palette(buckets)
         VStack(alignment: .leading, spacing: DS.gap) {
             HStack(alignment: .firstTextBaseline) {
                 SectionTitle(text: L("Token 用量"))
                 if loading { ProgressView().controlSize(.small).padding(.leading, 4) }
+                Spacer()
+                GlassSegmented(options: TokenReport.Scale.allCases.map { ($0, L($0.title), nil) },
+                               selection: Binding(get: { scale }, set: { scale = $0; chosen = nil }))
+                    .frame(width: 186)
             }
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top) {
-                    headline(current)
-                    Spacer(minLength: 12)
-                    GlassSegmented(options: TokenReport.Scale.allCases.map { ($0, $0.title, nil) },
-                                   selection: Binding(get: { scale }, set: { scale = $0; chosen = nil }))
-                        .frame(width: 180)
-                }
-                chart(buckets, current: current)
-                if let breakdown = current?.breakdown, loaded {
-                    if breakdown.total.total == 0 {
-                        Text(L("此期间无用量")).font(DS.small).foregroundStyle(DS.ink2)
-                    } else {
-                        composition(breakdown.total)
-                        Divider()
-                        HStack(alignment: .top, spacing: 24) {
-                            list(L("按来源"), breakdown.sources, of: breakdown.total.total)
-                            list(L("按模型"), breakdown.models, of: breakdown.total.total)
-                            list(L("按账号"), breakdown.accounts, of: breakdown.total.total)
-                        }
+            VStack(alignment: .leading, spacing: 18) {
+                summary(current)
+                chart(buckets, current: current, colours: colours)
+                if let breakdown = current?.breakdown, loaded, breakdown.total.total > 0 {
+                    Divider().opacity(0.5)
+                    models(breakdown, colours: colours)
+                    Divider().opacity(0.5)
+                    HStack(alignment: .top, spacing: 28) {
+                        list(L("来源"), breakdown.sources, of: breakdown.total.total)
+                        list(L("账号"), breakdown.accounts, of: breakdown.total.total)
                     }
-                } else if !loaded {
-                    Text(L("正在读取会话记录…")).font(DS.small).foregroundStyle(DS.ink2)
+                } else if loaded {
+                    Text(L("此期间无用量")).font(DS.small).foregroundStyle(DS.ink3)
+                } else {
+                    Text(L("正在读取会话记录…")).font(DS.small).foregroundStyle(DS.ink3)
                 }
             }
             .card()
@@ -120,98 +128,175 @@ struct TokenUsageSection: View {
         }
     }
 
-    /// The chosen day, week or month and its total.
-    private func headline(_ bucket: TokenReport.Bucket?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(bucket.map { TokenReport.title($0.start, scale: scale) } ?? " ")
-                .font(DS.small).foregroundStyle(DS.ink2).monospacedDigit()
-            if loaded, let bucket {
-                let amount = TokenReport.amount(bucket.breakdown.total.total)
-                BigNumber(value: amount.value, unit: amount.unit, width: 150, size: 26)
-            } else {
-                Text("—").font(DS.figureMedium).foregroundStyle(DS.ink3)
+    /// The period and its total, with input, output and the cache beside it.
+    private func summary(_ bucket: TokenReport.Bucket?) -> some View {
+        let counts = bucket?.breakdown.total ?? TokenCounts()
+        let prompt = counts.input &+ counts.cacheRead &+ counts.cacheWrite
+        return HStack(alignment: .bottom, spacing: 28) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(bucket.map { TokenReport.title($0.start, scale: scale) } ?? " ")
+                    .font(DS.small).foregroundStyle(DS.ink2).monospacedDigit()
+                if loaded, bucket != nil {
+                    let amount = TokenReport.amount(counts.total)
+                    BigNumber(value: amount.value, unit: amount.unit, width: 170, size: 34)
+                } else {
+                    Text("—").font(DS.figure(34)).foregroundStyle(DS.ink3)
+                }
+            }
+            Grid(alignment: .leading, horizontalSpacing: 26, verticalSpacing: 6) {
+                GridRow {
+                    stat(L("输入"), counts.input); stat(L("输出"), counts.output)
+                }
+                GridRow {
+                    stat(L("读缓存"), counts.cacheRead); stat(L("写缓存"), counts.cacheWrite)
+                }
+            }
+            .opacity(loaded ? 1 : 0.4)
+            Spacer(minLength: 0)
+            if loaded, prompt > 0 {
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(verbatim: String(format: "%.0f%%", Double(counts.cacheRead) / Double(prompt) * 100))
+                        .font(DS.figureSmall).foregroundStyle(DS.ink)
+                    Text("缓存命中").font(DS.caption).foregroundStyle(DS.ink3)
+                }
+                .appHelp(L("读缓存占全部输入的比例，越高越省"))
             }
         }
     }
 
-    /// One bar per day, week or month, scaled to the largest; the chosen one in full colour.
-    private func chart(_ buckets: [TokenReport.Bucket], current: TokenReport.Bucket?) -> some View {
+    private func stat(_ title: String, _ tokens: Int) -> some View {
+        HStack(spacing: 8) {
+            Text(title).font(DS.caption).foregroundStyle(DS.ink3).frame(width: 40, alignment: .leading)
+            TokenAmount(text: TokenReport.tokens(tokens))
+        }
+    }
+
+    /// One bar per day, week or month, stacked by model and scaled to the largest.
+    private func chart(_ buckets: [TokenReport.Bucket], current: TokenReport.Bucket?, colours: [String: Color]) -> some View {
         let peak = max(buckets.map(\.breakdown.total.total).max() ?? 0, 1)
-        return HStack(alignment: .bottom, spacing: 10) {
+        let showLabel = { (index: Int) in buckets.count <= 12 || index % 5 == (buckets.count - 1) % 5 }
+        return HStack(alignment: .bottom, spacing: buckets.count > 12 ? 4 : 10) {
             ForEach(Array(buckets.enumerated()), id: \.element.id) { index, bucket in
                 let total = bucket.breakdown.total.total
                 let on = bucket.start == current?.start
                 let latest = index == buckets.count - 1
-                Button { withAnimation(DS.spring) { chosen = latest ? nil : bucket.start } } label: {
-                    VStack(spacing: 6) {
-                        // The figure rides on top of its bar.
-                        VStack(spacing: 4) {
-                            Spacer(minLength: 0)
-                            Text(loaded && total > 0 ? TokenReport.tokens(total) : " ")
-                                .font(DS.caption.monospacedDigit()).foregroundStyle(on ? DS.ink : DS.ink3)
-                                .lineLimit(1).minimumScaleFactor(0.8)
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(DS.series[0].opacity(on ? 1 : 0.45))
-                                .frame(width: 30, height: loaded && total > 0 ? max(3, 92 * CGFloat(total) / CGFloat(peak)) : 2)
-                        }
-                        .frame(height: 112)
-                        Text(TokenReport.label(bucket.start, scale: scale, latest: latest))
-                            .font(on ? DS.captionStrong : DS.caption).foregroundStyle(on ? DS.accent : DS.ink2)
-                            .lineLimit(1).monospacedDigit()
+                VStack(spacing: 6) {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        stack(bucket, height: loaded && total > 0 ? max(3, 120 * CGFloat(total) / CGFloat(peak)) : 2, colours: colours)
+                            .opacity(on || hovered == bucket.start ? 1 : 0.5)
                     }
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
+                    .frame(height: 124)
+                    .overlay(alignment: .bottom) {
+                        if hovered == bucket.start, loaded, total > 0 { tooltip(bucket, colours: colours).offset(y: -132).fixedSize() }
+                    }
+                    Text(showLabel(index) ? TokenReport.label(bucket.start, scale: scale, latest: latest) : " ")
+                        .font(on ? DS.captionStrong : DS.caption).foregroundStyle(on ? DS.accent : DS.ink3)
+                        .lineLimit(1).fixedSize().monospacedDigit()
                 }
-                .buttonStyle(PressableStyle())
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { withAnimation(DS.spring) { chosen = latest ? nil : bucket.start } }
+                .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovered = inside ? bucket.start : (hovered == bucket.start ? nil : hovered) } }
+                .zIndex(hovered == bucket.start ? 1 : 0)
+                .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(TokenReport.title(bucket.start, scale: scale)) \(loaded ? TokenReport.tokens(total) : "—")")
-                .appHelp(L("查看此期间的来源、模型和账号"))
+                .accessibilityAddTraits(.isButton)
             }
         }
         // The same height before the logs are read and with no bars, so the page never jumps.
-        .frame(height: 140, alignment: .bottom)
+        .frame(height: 150, alignment: .bottom)
         .animation(DS.spring, value: scale)
     }
 
-    private func composition(_ counts: TokenCounts) -> some View {
-        HStack(spacing: 18) {
-            part(L("输入"), counts.input)
-            part(L("读缓存"), counts.cacheRead)
-            part(L("写缓存"), counts.cacheWrite)
-            part(L("输出"), counts.output)
-            Spacer(minLength: 0)
+    private func stack(_ bucket: TokenReport.Bucket, height: CGFloat, colours: [String: Color]) -> some View {
+        let total = max(bucket.breakdown.total.total, 1)
+        let lines = bucket.breakdown.models
+        let other = lines.filter { colours[$0.name] == nil }.reduce(0) { $0 &+ $1.counts.total }
+        let parts: [(Color, Int)] = lines.compactMap { line in colours[line.name].map { ($0, line.counts.total) } } + (other > 0 ? [(DS.ink3.opacity(0.45), other)] : [])
+        return VStack(spacing: 1) {
+            ForEach(Array(parts.reversed().enumerated()), id: \.offset) { _, part in
+                Rectangle().fill(part.0).frame(height: max(0, (height - CGFloat(parts.count - 1)) * CGFloat(part.1) / CGFloat(total)))
+            }
+            if parts.isEmpty { Rectangle().fill(DS.quotaTrack).frame(height: height) }
         }
-        .font(DS.small)
-        .appHelp(L("输入不含缓存，输出含推理"))
+        .frame(maxWidth: 34)
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 3, bottomLeadingRadius: 1, bottomTrailingRadius: 1, topTrailingRadius: 3, style: .continuous))
     }
 
-    private func part(_ title: String, _ tokens: Int) -> some View {
-        HStack(spacing: 5) {
-            Text(title).foregroundStyle(DS.ink2)
-            TokenAmount(text: TokenReport.tokens(tokens))
+    private func tooltip(_ bucket: TokenReport.Bucket, colours: [String: Color]) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(TokenReport.title(bucket.start, scale: scale)).font(DS.caption).foregroundStyle(DS.ink3)
+            Text(verbatim: TokenReport.tokens(bucket.breakdown.total.total) + " tokens").font(DS.labelStrong)
+            ForEach(bucket.breakdown.models.prefix(5)) { line in
+                HStack(spacing: 6) {
+                    Circle().fill(colours[line.name] ?? DS.ink3.opacity(0.45)).frame(width: 7, height: 7)
+                    Text(line.name).font(DS.caption).lineLimit(1)
+                    Spacer(minLength: 14)
+                    Text(TokenReport.tokens(line.counts.total)).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
+                }
+            }
         }
+        .padding(10).frame(minWidth: 190, alignment: .leading)
+        .background(DS.floating, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+        .allowsHitTesting(false)
+    }
+
+    /// The models as one bar in proportion, then a legend with each one's share.
+    private func models(_ breakdown: TokenReport.Breakdown, colours: [String: Color]) -> some View {
+        let total = max(breakdown.total.total, 1)
+        let shown = Array(breakdown.models.prefix(5))
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("模型").font(DS.smallStrong).foregroundStyle(DS.ink2)
+            GeometryReader { proxy in
+                HStack(spacing: 2) {
+                    ForEach(breakdown.models) { line in
+                        Rectangle().fill(colours[line.name] ?? DS.ink3.opacity(0.45))
+                            .frame(width: max(2, (proxy.size.width - CGFloat(breakdown.models.count - 1) * 2) * CGFloat(line.counts.total) / CGFloat(total)))
+                    }
+                }
+            }
+            .frame(height: 8).clipShape(Capsule())
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 28), GridItem(.flexible())], alignment: .leading, spacing: 8) {
+                ForEach(shown) { line in
+                    HStack(spacing: 8) {
+                        Circle().fill(colours[line.name] ?? DS.ink3.opacity(0.45)).frame(width: 8, height: 8)
+                        Text(line.name).font(DS.small).lineLimit(1).truncationMode(.middle).appHelp(line.name)
+                        Spacer(minLength: 6)
+                        TokenAmount(text: TokenReport.tokens(line.counts.total)).fixedSize()
+                        Text(verbatim: percent(line.counts.total, of: total)).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                            .frame(width: 38, alignment: .trailing)
+                    }
+                }
+            }
+            if breakdown.models.count > shown.count {
+                Text(L("另有 \(breakdown.models.count - shown.count) 个模型")).font(DS.caption).foregroundStyle(DS.ink3)
+            }
+        }
+    }
+
+    private func percent(_ part: Int, of total: Int) -> String {
+        let value = Double(part) / Double(max(total, 1)) * 100
+        return value < 1 ? "<1%" : String(format: "%.0f%%", value)
     }
 
     private func list(_ title: String, _ lines: [TokenReport.Line], of total: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(DS.smallStrong).foregroundStyle(DS.ink2)
-            ForEach(lines.prefix(6)) { line in
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(line.name).lineLimit(1).truncationMode(.middle).appHelp(line.name)
-                        Spacer(minLength: 6)
-                        TokenAmount(text: TokenReport.tokens(line.counts.total)).fixedSize()
-                    }.font(DS.small)
-                    GeometryReader { proxy in
-                        Capsule().fill(DS.quotaTrack)
-                            .overlay(alignment: .leading) {
-                                Capsule().fill(DS.series[0])
-                                    .frame(width: proxy.size.width * CGFloat(line.counts.total) / CGFloat(max(total, 1)))
-                            }
-                    }.frame(height: 4)
+            ForEach(lines.prefix(5)) { line in
+                HStack(spacing: 8) {
+                    Text(line.name).font(DS.small).lineLimit(1).truncationMode(.middle).appHelp(line.name)
+                    Spacer(minLength: 6)
+                    TokenAmount(text: TokenReport.tokens(line.counts.total)).fixedSize()
+                    Text(verbatim: percent(line.counts.total, of: total)).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                        .frame(width: 38, alignment: .trailing)
                 }
             }
-            if lines.count > 6 {
-                Text(L("另有 \(lines.count - 6) 项")).font(DS.caption).foregroundStyle(DS.ink3)
+            if lines.isEmpty { Text("—").font(DS.small).foregroundStyle(DS.ink3) }
+            if lines.count > 5 {
+                Text(L("另有 \(lines.count - 5) 项")).font(DS.caption).foregroundStyle(DS.ink3)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

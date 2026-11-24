@@ -239,7 +239,7 @@ final class TokenUsageTests: XCTestCase {
                       event(40, "Codex Desktop", "gpt-a", "acct-1", 9_000_000)]
         let report = TokenReport.make(events, tool: .codex, now: now, calendar: calendar) { $0.account.map { $0 == "acct-1" ? "工作" : "个人" } }
         let days = report.buckets(.day), weeks = report.buckets(.week), months = report.buckets(.month)
-        XCTAssertEqual(days.count, 7); XCTAssertEqual(weeks.count, 8); XCTAssertEqual(months.count, 6)
+        XCTAssertEqual(days.count, 30); XCTAssertEqual(weeks.count, 12); XCTAssertEqual(months.count, 6)
         XCTAssertEqual(days.map(\.breakdown.total.total), [0, 0, 0, 1_000_000, 0, 0, 2_500_000])
         XCTAssertEqual(days.last?.breakdown.accounts.map(\.name), ["工作", TokenReport.unattributed])
         // 2026-11-16 is a Monday: this week holds only today; the Friday before is last week.
