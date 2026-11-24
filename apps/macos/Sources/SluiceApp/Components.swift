@@ -274,7 +274,7 @@ struct Backdrop: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         // Always the opaque page; nothing of the desktop shows through.
-        if InterfaceTheme.current == .vivid { AuroraBackdrop().ignoresSafeArea() } else { solid.ignoresSafeArea() }
+        solid.ignoresSafeArea()
     }
 
     private var solid: some View {

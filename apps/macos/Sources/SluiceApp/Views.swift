@@ -188,9 +188,8 @@ struct Sidebar: View {
         }
         .padding(.top, 4)
         // The page's warm white washed over the sidebar glass, so the two read as one window.
-        .background {
-            if aurora { AuroraBackdrop(sidebar: true).ignoresSafeArea() } else { DS.sidebarWash.ignoresSafeArea() }
-        }
+        // The page tone washed thinly over the system's glass sidebar, so the two read as one window.
+        .background(DS.sidebarWash.ignoresSafeArea())
     }
 
     @State private var hovered: Pane?

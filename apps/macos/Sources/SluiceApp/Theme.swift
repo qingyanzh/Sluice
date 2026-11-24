@@ -1,41 +1,39 @@
 import SwiftUI
 
-/// The two looks of Sluice, each in light and dark: Clear (清澈), the calm blue-and-white of the
-/// original design, and Aurora (极光), colourful in the manner of a premium iOS app — the figures
-/// that matter on saturated gradient cards over a soft lilac (light) or near-black (dark) page.
+/// Sluice's two looks, chosen by the appearance: light is Clear (清澈), the calm blue-and-white
+/// design; dark is Dark Cards (深色卡片), in the manner of iOS Wallet — a near-black page, solid
+/// graphite cards and one saturated gradient card per page for the figure that matters. Both keep
+/// the system's Liquid Glass for the navigation layer (sidebar, toolbar, controls).
 enum InterfaceTheme: String, CaseIterable, Hashable {
     case minimal, vivid
 
-    static let key = "interfaceTheme"
-
-    var title: String { self == .minimal ? "清澈" : "极光" }
-    var detail: String { self == .minimal ? "蓝白极简，安静克制" : "彩色渐变卡片，层次鲜明" }
-    var icon: String { self == .minimal ? "drop" : "sparkles" }
-
-    /// The theme every colour resolves against. Read when a colour is drawn, so changing it
-    /// and redrawing (the root views key on the stored value) switches every surface at once.
-    nonisolated(unsafe) static var current: InterfaceTheme = initial()
-
-    private static func initial() -> InterfaceTheme {
-        if let forced = ProcessInfo.processInfo.environment["SLUICE_THEME"].flatMap(InterfaceTheme.init(rawValue:)) { return forced }
-        return UserDefaults.standard.string(forKey: key).flatMap(InterfaceTheme.init(rawValue:)) ?? .minimal
+    /// The look being drawn: dark cards whenever the app draws dark.
+    static var current: InterfaceTheme {
+        NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .vivid : .minimal
     }
-
-    /// The colour scheme a window takes: both themes follow the appearance setting.
-    func scheme(_ appearance: Appearance) -> ColorScheme? { appearance.scheme }
 }
 
-/// Root views key on the theme so every colour is drawn again when it changes.
+/// Root views follow the appearance setting (applied app-wide, so colours resolved outside SwiftUI
+/// agree) and are drawn again when it changes, so every surface switches at once.
 struct ThemeRoot: ViewModifier {
-    @AppStorage(InterfaceTheme.key) private var stored = InterfaceTheme.current.rawValue
     @AppStorage("appearance") private var appearance = Appearance.system
+    @Environment(\.colorScheme) private var scheme
+
+    private var chosen: Appearance {
+        ProcessInfo.processInfo.environment["SLUICE_APPEARANCE"].flatMap(Appearance.init(rawValue:)) ?? appearance
+    }
+
     func body(content: Content) -> some View {
-        let theme = InterfaceTheme(rawValue: stored) ?? .minimal
-        if InterfaceTheme.current != theme, ProcessInfo.processInfo.environment["SLUICE_THEME"] == nil { InterfaceTheme.current = theme }
-        return content
-            .id(InterfaceTheme.current)
-            .preferredColorScheme(InterfaceTheme.current.scheme(
-                ProcessInfo.processInfo.environment["SLUICE_APPEARANCE"].flatMap(Appearance.init(rawValue:)) ?? appearance))
+        content
+            .id(scheme)
+            .preferredColorScheme(chosen.scheme)
+            .onAppear { apply() }
+            .onChange(of: appearance) { apply() }
+    }
+
+    private func apply() {
+        let named: NSAppearance.Name? = chosen.scheme == .dark ? .darkAqua : chosen.scheme == .light ? .aqua : nil
+        NSApplication.shared.appearance = named.flatMap(NSAppearance.init(named:))
     }
 }
 
@@ -141,8 +139,6 @@ struct ThemedGlyph: View {
     var size: CGFloat = 26
     var filled = false
 
-    static let palette: [HeroTone] = [.blue, .violet, .orange, .green, .teal, .red]
-
     var body: some View {
         if InterfaceTheme.current == .vivid {
             // Aurora keeps to one hue: a soft wash of the accent (or of a state colour, when the
@@ -165,71 +161,10 @@ struct ThemedGlyph: View {
                 .frame(width: size, height: size)
         }
     }
-
-    /// The hero tone nearest a hue, or one picked steadily from the symbol's name.
-    static func tone(for symbol: String, tint: Color?) -> HeroTone {
-        if let tint {
-            if tint == DS.ok { return .green }
-            if tint == DS.fail { return .red }
-            if tint == DS.warn || tint == DS.warnFill { return .orange }
-            if tint == DS.teal { return .teal }
-            if tint == DS.violet || tint == DS.magenta { return .violet }
-            if tint == DS.accent || tint == DS.accentSolid || tint == DS.info || tint == DS.iconRest { return .blue }
-        }
-        let sum = symbol.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
-        return palette[sum % palette.count]
-    }
 }
 
 
-// MARK: Aurora surfaces
-
-/// Aurora's window: the page tone lit from the top by two wide, soft glows of the accent's own
-/// family (violet, indigo), so the frosted cards over it pick up a little light. One hue, no
-/// rainbow: the content carries the colour that means something. Static and opaque.
-struct AuroraBackdrop: View {
-    /// The sidebar takes a quieter wash of the same light.
-    var sidebar = false
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let dark = scheme == .dark
-        let strength = sidebar ? 0.7 : 1.0
-        GeometryReader { g in
-            let reach = max(g.size.width, g.size.height)
-            ZStack {
-                DS.page
-                glow(dark ? 0x6D5BFF : 0x8B7BFF, dark ? 0.30 : 0.30, at: UnitPoint(x: 0.08, y: -0.08), reach * 0.85, strength)
-                glow(dark ? 0x4F6BFF : 0x9AA8FF, dark ? 0.14 : 0.20, at: UnitPoint(x: 1.0, y: 0.0), reach * 0.7, strength)
-            }
-        }
-    }
-
-    private func glow(_ hex: UInt32, _ opacity: Double, at center: UnitPoint, _ radius: CGFloat, _ strength: Double) -> some View {
-        let color = Color(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
-        return RadialGradient(colors: [color.opacity(opacity * strength), color.opacity(0)], center: center, startRadius: 0, endRadius: radius)
-    }
-}
-
-/// Each page's own hue in Aurora: its sidebar icon, as in the iOS Settings list.
-extension Pane {
-    var tone: HeroTone {
-        switch self {
-        case .activity: .blue
-        case .requests: .teal
-        case .policy: .violet
-        case .nodes: .blue
-        case .subscriptions: .teal
-        case .rule: .orange
-        case .egressGuard: .green
-        case .logs: .graphite
-        case .dns: .teal
-        case .profile: .red
-        case .extensions: .orange
-        case .overview: .graphite
-        }
-    }
-}
+// MARK: Navigation
 
 /// A page's icon in the sidebar. Clear: the bare symbol. Aurora: a small squircle in the
 /// page's own gradient with the symbol in white.
