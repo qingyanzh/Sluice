@@ -129,9 +129,14 @@ struct E2ELaunch {
                     if size.count == 2 { window.setContentSize(NSSize(width: size[0], height: size[1])) }
                 }
                 if let pane = Self.destinations[name] { core.requestedPane = pane }
+                // "sheet-<name>" opens a dialog and captures it; "close" ends any open dialog.
+                if name == "close", let sheet = window.attachedSheet { window.endSheet(sheet); return }
+                if name == "sheet-new-profile" { core.requestedProfileSheet = .create }
+                if name == "sheet-new-custom" { core.requestedProfileSheet = .createCustom }
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(2))
-                    guard let view = window.contentView?.superview ?? window.contentView,
+                    let target = name.hasPrefix("sheet-") ? (window.attachedSheet ?? window) : window
+                    guard let view = target.contentView?.superview ?? target.contentView,
                           let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
                     view.cacheDisplay(in: view.bounds, to: bitmap)
                     let file = folder.appendingPathComponent("snap-\(name.isEmpty ? "current" : label.split(separator: "@").first.map(String.init) ?? name).png")
