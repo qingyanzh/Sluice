@@ -131,6 +131,9 @@ struct SheetChoice<Value: Hashable> {
     let title: String
     var icon: String? = nil
     var section: String? = nil
+    /// One line on what the choice does. Choices with details open a list instead of a menu,
+    /// so each option can say when to pick it.
+    var detail: String? = nil
 }
 
 /// The input surface owns disabled styling; the native plain style would dim it a second time.
@@ -147,10 +150,42 @@ struct SheetPicker<Value: Hashable>: View {
     let choices: [SheetChoice<Value>]
     var placeholder = "请选择"
 
+    @State private var listing = false
+
     var body: some View {
         let current = choices.first { $0.value == selection }
         VStack(alignment: .leading, spacing: 6) {
             if let label { SheetLabel(label) }
+            if choices.contains(where: { $0.detail != nil }) {
+                Button { listing.toggle() } label: { well(current) }
+                    .buttonStyle(SheetPickerButtonStyle())
+                    .focused($focused)
+                    .popover(isPresented: $listing, arrowEdge: .bottom) {
+                        SheetChoiceList(choices: choices, selection: selection) { selection = $0; listing = false }
+                    }
+                    .accessibilityLabel(L(label ?? placeholder))
+                    .accessibilityValue(current.map { L($0.title) } ?? "")
+            } else {
+                menu(current)
+            }
+        }
+    }
+
+    private func well(_ current: SheetChoice<Value>?) -> some View {
+        HStack(spacing: 8) {
+            if let icon = current?.icon { Image(systemName: icon).font(.system(size: 13)).foregroundStyle(DS.accent) }
+            Text(current.map { L($0.title) } ?? L(placeholder)).font(DS.label)
+                .foregroundStyle(current == nil ? DS.ink3 : DS.ink).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 6)
+            Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
+        }
+        .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: sheetControlHeight)
+        .sheetWell(focused: focused)
+        .contentShape(Rectangle())
+    }
+
+    private func menu(_ current: SheetChoice<Value>?) -> some View {
+        Group {
             Menu {
                 let sections = choices.map(\.section).reduce(into: [String?]()) { if !$0.contains($1) { $0.append($1) } }
                 ForEach(sections.indices, id: \.self) { index in
@@ -161,16 +196,7 @@ struct SheetPicker<Value: Hashable>: View {
                     }
                 }
             } label: {
-                HStack(spacing: 8) {
-                    if let icon = current?.icon { Image(systemName: icon).font(.system(size: 13)).foregroundStyle(DS.accent) }
-                    Text(current.map { L($0.title) } ?? L(placeholder)).font(DS.label)
-                        .foregroundStyle(current == nil ? DS.ink3 : DS.ink).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 6)
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
-                }
-                .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: sheetControlHeight)
-                .sheetWell(focused: focused)
-                .contentShape(Rectangle())
+                well(current)
             }
             .menuStyle(.button).buttonStyle(SheetPickerButtonStyle()).menuIndicator(.hidden)
             .focused($focused)
@@ -385,3 +411,47 @@ struct AddSubscriptionSheet: View {
 }
 
 // MARK: requests
+
+/// The choices of a `SheetPicker` whose options carry a detail: each row shows its icon, name
+/// and what it does, the current one checked.
+struct SheetChoiceList<Value: Hashable>: View {
+    let choices: [SheetChoice<Value>]
+    let selection: Value
+    let choose: (Value) -> Void
+    @State private var hovered: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(choices.indices, id: \.self) { index in
+                let choice = choices[index]
+                let on = choice.value == selection
+                Button { choose(choice.value) } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: choice.icon ?? "circle")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(on ? Color.white : DS.accent)
+                            .frame(width: 30, height: 30)
+                            .background(on ? DS.accent : DS.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(L(choice.title)).font(DS.label.weight(.semibold)).foregroundStyle(DS.ink)
+                            if let detail = choice.detail {
+                                Text(L(detail)).font(DS.caption).foregroundStyle(DS.ink2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "checkmark").font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(DS.accent).opacity(on ? 1 : 0).padding(.top, 8)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .background(hovered == index ? DS.selection : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovered = $0 ? index : (hovered == index ? nil : hovered) }
+            }
+        }
+        .padding(8)
+        .frame(width: 380)
+    }
+}
