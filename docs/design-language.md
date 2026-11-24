@@ -147,16 +147,26 @@ controls may fade, while enabled supporting text should remain legible.
 
 Two interface styles share every layout and component (`Theme.swift`, `InterfaceTheme`, stored as
 `interfaceTheme`): **Clear** (`minimal`, 清澈) is everything this document describes below; **Aurora**
-(`vivid`, 极光) recolours the same tokens and adds three things, in light and dark alike:
+(`vivid`, 极光) recolours the same tokens, in light and dark alike. Aurora is restrained: **one hue**
+(the accent's violet–indigo family) plus the state colours. Colour must say something; a second
+decorative hue makes information harder to read, so none is added.
 
-- **Hero cards** (`heroCard(_ tone:)`): the one figure a page leads with sits on a saturated
-  gradient (`HeroTone`: violet, blue, green, orange, red, teal, graphite) with white type and a glow
-  of its own colour. Inside, `onHero` turns controls to white glass, the primary button to solid
-  white and `StateOrb` / `ProfileBadge` to white; secondary text uses `heroSecondary()`. In Clear
-  the same call is an ordinary card. Use it once per page, for its state or total.
-- **Glyphs** (`ThemedGlyph`, also inside `IconTile`): iOS-style gradient squircles with a white
-  symbol; the hue follows the given tint, else a stable pick from the symbol name.
-- **Selection**: the current sidebar page is a gradient pill with white text.
+- **Window** (`AuroraBackdrop`, via `Backdrop` and the sidebar): the page tone lit from the top by
+  two wide, soft glows of the accent family. No rainbow, no glow at the bottom.
+- **Cards** (`CardSurface`): frosted — ultra-thin material under a translucent surface tint, a
+  bright top rim and a soft violet-tinted lift — so the light shows through softly.
+- **Hero cards** (`heroCard(_ tone:)`): the one figure a page leads with (activity state, policy
+  outbound path, guard state, profile overview, token total) on a gradient with white type. Violet
+  unless it reports a state (guard: green / orange / red; a failed core: red). Inside, `onHero`
+  turns controls, segmented thumbs, tags and the primary button white; text that must stay legible
+  uses `heroPrimary()` / `heroSecondary()`. In Clear the same call is an ordinary card. Once per page.
+- **Glyphs** (`ThemedGlyph`, also inside `IconTile`): the symbol in the accent on a soft accent wash.
+  Only state tints (ok, attention, failure) keep their colour; category hues fold into the accent.
+- **Sidebar**: bare symbols in both styles; the current page is a frosted white row with its symbol
+  filled in the accent. No coloured tiles, no gradient pill.
+- **Charts**: series stay in one cool family (indigo, sky, violet, rose); upload is a lighter indigo.
+- **Latency** (both styles): the dot carries the state colour; the figure stays in `ink2`, red only
+  for a failure, so a list of ordinary latencies reads calm.
 
 Aurora tokens are the third argument of `DS.dynamic` (`vivid: (light, dark)`); a token without one
 keeps its Clear tones. Root views apply `themeRoot()`, which keys them on the style so a change
