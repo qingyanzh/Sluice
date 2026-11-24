@@ -498,6 +498,10 @@ pub struct Guard {
     /// The fake-IP range: a socket to it is Sluice's by construction.
     pub fake_range: Option<ipnet::IpNet>,
     blocked: Vec<std::sync::atomic::AtomicU64>,
+    /// Requests held back only because the node's exit could not be verified (not checked yet,
+    /// the check failed, or it expired), counted apart from `blocked`: an outage or a broken
+    /// route produces thousands of these and they are not refusals of a wrong exit.
+    held: Vec<std::sync::atomic::AtomicU64>,
     /// Nodes guarded traffic went through lately, kept checked in the background.
     used: Mutex<HashMap<NodeKey, Instant>>,
     /// The latest rejected requests per guard, newest last.
@@ -506,12 +510,20 @@ pub struct Guard {
     pub(crate) probe: Option<ProbeFn>,
 }
 
+/// A refusal only because the exit could not be verified (`Router::guard_reason`), not because
+/// it was wrong: the request waits for a check that the network or the node cannot complete.
+pub fn held_for_check(reason: &str) -> bool {
+    reason.ends_with(" is not checked yet") || reason.starts_with("could not check the exit of ")
+        || (reason.starts_with("the check of ") && reason.ends_with(" expired"))
+}
+
 impl Guard {
     pub fn new(config: GuardConfig) -> Self {
         let blocked = config.defs.iter().map(|_| Default::default()).collect();
+        let held = config.defs.iter().map(|_| Default::default()).collect();
         let recent = Mutex::new(config_len_queues(&config));
         Guard { config, network_epoch: Default::default(), exits: Default::default(), locks: Default::default(), real: Default::default(),
-                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), fed: Default::default(), own_view: Default::default(), monitor: Default::default(), fake_range: None, blocked, used: Default::default(),
+                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), fed: Default::default(), own_view: Default::default(), monitor: Default::default(), fake_range: None, blocked, held, used: Default::default(),
                 recent, probe: None }
     }
 
@@ -934,7 +946,11 @@ impl Guard {
 
     /// Counts a rejection and keeps it among the latest for this guard.
     pub fn record_block(&self, index: usize, target: &Target, node: Option<&str>, reason: &str, owner: Option<&crate::process::Owner>, network: &'static str) {
-        self.count_block(index);
+        if held_for_check(reason) {
+            if let Some(c) = self.held.get(index) { c.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+        } else {
+            self.count_block(index);
+        }
         let ips = node.and_then(|n| self.exit(index, n)).map(|e| e.ips).unwrap_or_default();
         let mut recent = self.recent.lock().unwrap();
         let Some(queue) = recent.get_mut(index) else { return };
@@ -1195,7 +1211,7 @@ impl Guard {
                 b.ips.iter().map(|ip| json_str(&ip.to_string())).collect::<Vec<_>>().join(","), json_str(&b.reason),
                 b.process.as_deref().map_or("null".into(), json_str), b.process_path.as_deref().map_or("null".into(), json_str),
                 b.pid.map_or("null".into(), |p| p.to_string()), b.network, b.request.map_or("null".into(), |r| r.to_string()))).collect()).unwrap_or_default();
-            format!("{{\"name\":{},\"mode\":\"{}\",\"exit_family\":\"{}\",\"recent\":[{}],\"apps\":[{}],\"domains\":[{}],\"policy\":{},\"expect\":[{}],\"probe\":{},\"udp\":{},\"blocked\":{},\"nodes\":[{}]}}",
+            format!("{{\"name\":{},\"mode\":\"{}\",\"exit_family\":\"{}\",\"recent\":[{}],\"apps\":[{}],\"domains\":[{}],\"policy\":{},\"expect\":[{}],\"probe\":{},\"udp\":{},\"blocked\":{},\"held\":{},\"nodes\":[{}]}}",
                 json_str(&d.name), if d.route { "route" } else { "watch" }, d.family.name(), recent.join(","),
                 d.apps.iter().map(|a| json_str(a)).collect::<Vec<_>>().join(","),
                 d.domains.iter().map(|a| json_str(a)).collect::<Vec<_>>().join(","),
@@ -1203,6 +1219,7 @@ impl Guard {
                 d.expect.iter().map(|n| json_str(&n.to_string())).collect::<Vec<_>>().join(","),
                 json_str(&d.probe), d.udp,
                 self.blocked[index].load(std::sync::atomic::Ordering::Relaxed),
+                self.held[index].load(std::sync::atomic::Ordering::Relaxed),
                 node_items.join(","))
         }).collect();
         let now = Instant::now();
@@ -1514,6 +1531,18 @@ pub fn bundle_identifier(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refusals_waiting_for_an_exit_check_are_counted_apart() {
+        // The texts `Router::guard_reason` writes.
+        assert!(held_for_check("the exit of HK is not checked yet"));
+        assert!(held_for_check("could not check the exit of HK: resolve proxy endpoint: no upstream DNS server answered"));
+        assert!(held_for_check("the check of HK expired"));
+        assert!(!held_for_check("exit 1.2.3.4 of HK is outside 5.6.7.0/24"));
+        assert!(!held_for_check("HK rotates its exit (1.2.3.4, 1.2.3.5)"));
+        assert!(!held_for_check("HK exits from this machine's own address"));
+        assert!(!held_for_check("guarded UDP is not allowed"));
+    }
 
     #[tokio::test]
     async fn network_changes_discard_in_flight_exit_and_real_address_results() {

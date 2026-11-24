@@ -2220,10 +2220,18 @@ impl Router {
         if self.watches_network() {
             let weak = Arc::downgrade(self);
             self.maintenance.spawn(async move {
+                let mut rounds = 0u32;
                 loop {
                     let Some(router) = weak.upgrade() else { break; };
-                    router.refresh_network_environment().await;
+                    let changed = router.refresh_network_environment_changed().await;
                     drop(router);
+                    // Enhanced mode keeps its own connections on a default route scoped to the
+                    // physical interface. Wi-Fi going down takes that route with it, and nothing
+                    // puts it back when the network returns: every proxy connection then fails
+                    // with "Network is unreachable" until someone asks. Check it after each
+                    // change, and every 30 s in case a drop was too short to show as one.
+                    rounds = rounds.wrapping_add(1);
+                    if changed || rounds.is_multiple_of(15) { repair_pinned_route().await; }
                     tokio::time::sleep(Duration::from_secs(2)).await;
                 }
             });
@@ -2265,6 +2273,13 @@ impl Router {
     }
 
     pub async fn refresh_network_environment(&self) { self.update_network_environment(true).await; }
+
+    /// Reads the network again; true when it is not the one seen before.
+    async fn refresh_network_environment_changed(&self) -> bool {
+        let before = self.network.read().unwrap().clone();
+        self.update_network_environment(true).await;
+        *self.network.read().unwrap() != before
+    }
 
     async fn update_network_environment(&self, force: bool) {
         let _singleflight = self.network_refresh.lock().await;
@@ -3586,5 +3601,15 @@ FINAL,DIRECT
         assert!(bad("[Rule]\nDOMAIN,a.com,Missing\nFINAL,DIRECT\n"));
         assert!(bad("[Proxy Group]\nG = select, Ghost\n[Rule]\nFINAL,G\n"));
         assert!(bad("[Proxy Group]\nX = select, Y\nY = select, X\n[Rule]\nFINAL,X\n"));
+    }
+}
+
+/// Puts enhanced mode's scoped default route back when the network dropped it (see
+/// `sysnet::refresh_pinned`). Nothing outside enhanced mode. Another interface means the
+/// app must restart enhanced mode: say so on the log and the live feed.
+async fn repair_pinned_route() {
+    if let Ok(Some(crate::sysnet::NetworkVerdict::Restart)) = tokio::task::spawn_blocking(crate::sysnet::refresh_pinned).await {
+        warn!("the interface enhanced mode is pinned to is gone; enhanced mode needs a restart");
+        crate::live::publish("network", "{\"restart\":true}");
     }
 }

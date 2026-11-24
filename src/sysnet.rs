@@ -492,6 +492,10 @@ pub fn network_verdict(pinned: (&str, Option<std::net::IpAddr>), current: (&str,
 /// Checks the network enhanced mode pinned against the current one, and re-points the scoped
 /// default route at the new gateway when only the gateway moved. None outside enhanced mode.
 pub fn refresh_pinned() -> Option<NetworkVerdict> {
+    // The wake path, the app's request and the core's own network watch can all ask at once;
+    // one at a time, so a delete and an add of the same route never interleave.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (iface, router) = PINNED.lock().unwrap().clone()?;
     let physical = crate::policy::physical_network();
     let present = sh("netstat", &["-rn", "-f", "inet"]).map(|t| has_scoped_default(&t, &iface)).unwrap_or(true);
