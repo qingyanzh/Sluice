@@ -324,23 +324,26 @@ struct PolicyView: View {
                 outboundPath(path)
             }
             Text(core.state != .running ? "内核未启动，可先编辑策略组和测速" : mode == .direct ? "直接连接模式不经过策略组" : mode == .global ? "全局模式：所有流量走所选全局出口" : "未命中专用规则的流量走默认出口")
-                .font(DS.small).foregroundStyle(DS.ink2)
-        }.card()
+                .font(DS.small).heroSecondary()
+        }.heroCard(.violet)
     }
 
     private func outboundPath(_ path: [String]) -> some View {
         OutboundPathFlowLayout(spacing: 6) {
             ForEach(Array(path.enumerated()), id: \.offset) { index, step in
+                let exit = index == path.count - 1
+                let hero = InterfaceTheme.current == .vivid
                 HStack(spacing: 6) {
-                    if index > 0 { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3) }
+                    if index > 0 { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(hero ? Color.white.opacity(0.6) : DS.ink3) }
                     Text(subscriptionShortLabel(step))
-                        .font((index == path.count - 1 ? DS.labelStrong : DS.label))
-                        .foregroundStyle(index == path.count - 1 ? DS.accent : .primary)
+                        .font((exit ? DS.labelStrong : DS.label))
+                        .foregroundStyle(hero ? (exit ? Color(red: 0.30, green: 0.20, blue: 0.75) : .white) : (exit ? DS.accent : .primary))
                         .lineLimit(1).truncationMode(.middle)
                         .padding(.horizontal, 10).frame(height: 26)
-                        // Steps on the way are outlined; the exit in use carries the accent.
-                        .background(index == path.count - 1 ? DS.accent.opacity(0.10) : .clear, in: Capsule())
-                        .overlay(Capsule().strokeBorder(index == path.count - 1 ? DS.accent.opacity(0.22) : DS.hairline, lineWidth: index == path.count - 1 ? 0.5 : 0.75))
+                        // Steps on the way are outlined; the exit in use carries the accent
+                        // (on Aurora's hero card, a solid white pill).
+                        .background(hero ? (exit ? Color.white : Color.white.opacity(0.14)) : (exit ? DS.accent.opacity(0.10) : .clear), in: Capsule())
+                        .overlay(Capsule().strokeBorder(hero ? Color.white.opacity(exit ? 0 : 0.28) : (exit ? DS.accent.opacity(0.22) : DS.hairline), lineWidth: exit ? 0.5 : 0.75))
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)

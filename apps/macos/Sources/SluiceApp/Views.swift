@@ -188,12 +188,15 @@ struct Sidebar: View {
         }
         .padding(.top, 4)
         // The page's warm white washed over the sidebar glass, so the two read as one window.
-        .background(DS.sidebarWash.ignoresSafeArea())
+        .background {
+            if aurora { AuroraBackdrop(sidebar: true).ignoresSafeArea() } else { DS.sidebarWash.ignoresSafeArea() }
+        }
     }
 
     @State private var hovered: Pane?
 
     private var aurora: Bool { InterfaceTheme.current == .vivid }
+    @Environment(\.colorScheme) private var scheme
 
     private func row(_ p: Pane) -> some View {
         let on = pane == p
@@ -201,23 +204,23 @@ struct Sidebar: View {
             withAnimation(DS.spring) { pane = p }
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: p.icon)
-                    .font(.system(size: 17, weight: .regular))
-                    .foregroundStyle(on ? (aurora ? Color.white : DS.accent) : DS.ink.opacity(0.78))
-                    .frame(width: 24, height: 24)
+                SidebarGlyph(pane: p, on: on)
                 Text(p.title).font((on ? DS.navigationSelected : DS.navigation)).lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(on && aurora ? Color.white : DS.ink)
+            .foregroundStyle(DS.ink)
             .padding(.leading, 12).padding(.trailing, 8).frame(height: DS.navigationRowHeight)
             .background {
                 if on && aurora {
-                    // Aurora: the current page is a lit gradient pill, as a selected tab on iOS.
+                    // Aurora: the current page lifts as a pane of frosted white (a soft glass
+                    // pane in dark mode), as the selection in the macOS 26 sidebar; the page's
+                    // own coloured icon says which page it is.
                     RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
-                        .fill(LinearGradient(colors: [Color(red: 0.43, green: 0.36, blue: 1), Color(red: 0.36, green: 0.27, blue: 0.92)],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
-                        .shadow(color: Color(red: 0.36, green: 0.27, blue: 0.92).opacity(0.35), radius: 8, y: 3)
+                        .fill(scheme == .dark ? Color.white.opacity(0.10) : Color.white.opacity(0.82))
+                        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
+                            .strokeBorder(LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.18 : 0.9), .white.opacity(0.05)],
+                                                         startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
+                        .shadow(color: Color(red: 0.36, green: 0.27, blue: 0.92).opacity(scheme == .dark ? 0.0 : 0.10), radius: 8, y: 3)
                         .matchedGeometryEffect(id: "selection", in: ns)
                 } else if on {
                     Color.clear

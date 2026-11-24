@@ -112,6 +112,16 @@ extension View {
     func heroSecondary(_ fallback: Color = DS.ink2) -> some View { modifier(HeroSecondary(fallback: fallback)) }
 }
 
+extension View {
+    /// Primary text that must stay readable on a hero card: white there, ink elsewhere.
+    func heroPrimary() -> some View { modifier(HeroPrimary()) }
+}
+
+private struct HeroPrimary: ViewModifier {
+    @Environment(\.onHero) private var onHero
+    func body(content: Content) -> some View { content.foregroundStyle(onHero ? Color.white : DS.ink) }
+}
+
 private struct HeroSecondary: ViewModifier {
     let fallback: Color
     @Environment(\.onHero) private var onHero
@@ -135,16 +145,18 @@ struct ThemedGlyph: View {
 
     var body: some View {
         if InterfaceTheme.current == .vivid {
-            let tone = Self.tone(for: symbol, tint: tint)
+            // Aurora keeps to one hue: a soft wash of the accent (or of a state colour, when the
+            // icon stands for a state) behind the symbol in that colour. Colour says something;
+            // it is not decoration.
+            // Only a state colour (ok, attention, failure) survives; category hues fold into the accent.
+            let color = tint.flatMap { [DS.ok, DS.warn, DS.warnFill, DS.fail].contains($0) ? $0 : nil } ?? DS.accent
             let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
             Image(systemName: symbol)
-                .symbolVariant(.fill)
+                .symbolVariant(filled ? .fill : .none)
                 .font(.system(size: size * 0.5, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(color)
                 .frame(width: size, height: size)
-                .background(tone.gradient, in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.5))
-                .shadow(color: tone.glow.opacity(0.28), radius: 4, y: 2)
+                .background(color.opacity(0.13), in: shape)
         } else {
             Image(systemName: symbol)
                 .symbolVariant(filled ? .fill : .none)
@@ -166,5 +178,72 @@ struct ThemedGlyph: View {
         }
         let sum = symbol.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
         return palette[sum % palette.count]
+    }
+}
+
+
+// MARK: Aurora surfaces
+
+/// Aurora's window: the page tone lit from the top by two wide, soft glows of the accent's own
+/// family (violet, indigo), so the frosted cards over it pick up a little light. One hue, no
+/// rainbow: the content carries the colour that means something. Static and opaque.
+struct AuroraBackdrop: View {
+    /// The sidebar takes a quieter wash of the same light.
+    var sidebar = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        let strength = sidebar ? 0.7 : 1.0
+        GeometryReader { g in
+            let reach = max(g.size.width, g.size.height)
+            ZStack {
+                DS.page
+                glow(dark ? 0x6D5BFF : 0x8B7BFF, dark ? 0.30 : 0.30, at: UnitPoint(x: 0.08, y: -0.08), reach * 0.85, strength)
+                glow(dark ? 0x4F6BFF : 0x9AA8FF, dark ? 0.14 : 0.20, at: UnitPoint(x: 1.0, y: 0.0), reach * 0.7, strength)
+            }
+        }
+    }
+
+    private func glow(_ hex: UInt32, _ opacity: Double, at center: UnitPoint, _ radius: CGFloat, _ strength: Double) -> some View {
+        let color = Color(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+        return RadialGradient(colors: [color.opacity(opacity * strength), color.opacity(0)], center: center, startRadius: 0, endRadius: radius)
+    }
+}
+
+/// Each page's own hue in Aurora: its sidebar icon, as in the iOS Settings list.
+extension Pane {
+    var tone: HeroTone {
+        switch self {
+        case .activity: .blue
+        case .requests: .teal
+        case .policy: .violet
+        case .nodes: .blue
+        case .subscriptions: .teal
+        case .rule: .orange
+        case .egressGuard: .green
+        case .logs: .graphite
+        case .dns: .teal
+        case .profile: .red
+        case .extensions: .orange
+        case .overview: .graphite
+        }
+    }
+}
+
+/// A page's icon in the sidebar. Clear: the bare symbol. Aurora: a small squircle in the
+/// page's own gradient with the symbol in white.
+struct SidebarGlyph: View {
+    let pane: Pane
+    let on: Bool
+
+    var body: some View {
+        // Both styles draw bare symbols: the sidebar is for finding a page, and a column of
+        // coloured tiles would compete with the content. The current page takes the accent.
+        Image(systemName: pane.icon)
+            .symbolVariant(on && InterfaceTheme.current == .vivid ? .fill : .none)
+            .font(.system(size: 17, weight: .regular))
+            .foregroundStyle(on ? DS.accent : DS.ink.opacity(0.72))
+            .frame(width: 24, height: 24)
     }
 }

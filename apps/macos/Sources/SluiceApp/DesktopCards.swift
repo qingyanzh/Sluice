@@ -387,7 +387,7 @@ private struct OpensRow<Content: View>: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 content
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.ink3)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).heroSecondary(DS.ink3)
             }
             .contentShape(Rectangle())
         }
@@ -412,7 +412,7 @@ struct GuardDesktopCard: View {
         VStack(alignment: .leading, spacing: size == .medium ? 8 : 14) {
             header(overall, settings: settings)
             if settings.entries.isEmpty {
-                Text("选择服务并指定允许的出口 IP").font(DS.small).foregroundStyle(DS.ink2)
+                Text("选择服务并指定允许的出口 IP").font(DS.small).heroSecondary(DS.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Button("添加守护") { AppWindows.showPane?(.egressGuard) }.glassButton(prominent: true)
@@ -421,7 +421,7 @@ struct GuardDesktopCard: View {
                 Spacer(minLength: 0)
                 latestLine
             } else {
-                Text(overall.subline).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1).padding(.top, -6)
+                Text(overall.subline).font(DS.caption).heroSecondary(DS.ink2).lineLimit(1).padding(.top, -6)
                 rows(settings.entries)
                 Spacer(minLength: 0)
                 refusals
@@ -468,14 +468,14 @@ struct GuardDesktopCard: View {
                 let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError, networkUnavailable: core.networkHealth.needsAttention)
                 chip {
                     GuardIcon(entry: entry, size: 14)
-                    Text(verbatim: L(entry.title)).font(DS.small).foregroundStyle(DS.ink).lineLimit(1)
+                    Text(verbatim: L(entry.title)).font(DS.small).heroPrimary().lineLimit(1)
                     Spacer(minLength: 2)
                     Circle().fill(tone).frame(width: 6, height: 6)
                 }
                 .appHelp(L(entry.title) + " · " + L(text))
             }
             if extra > 0 {
-                chip { Text(L("另有 \(extra + 1) 个服务")).font(DS.small).foregroundStyle(DS.ink3).lineLimit(1); Spacer(minLength: 0) }
+                chip { Text(L("另有 \(extra + 1) 个服务")).font(DS.small).heroSecondary(DS.ink3).lineLimit(1); Spacer(minLength: 0) }
             }
         }
     }
@@ -489,15 +489,15 @@ struct GuardDesktopCard: View {
     @ViewBuilder private var latestLine: some View {
         if let block = visibleBlocks.first {
             OpensRow(help: "在面板中显示", action: { open(block) }) {
-                Text("最近拦截").font(DS.caption).foregroundStyle(DS.ink3)
-                Text(verbatim: block.host).font(DS.caption).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                Text("最近拦截").font(DS.caption).heroSecondary(DS.ink3)
+                Text(verbatim: block.host).font(DS.caption).heroPrimary().lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
-                Text(block.time).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                Text(block.time).font(DS.caption.monospacedDigit()).heroSecondary(DS.ink3)
             }
         } else if core.networkHealth.needsAttention {
-            Text("等待联网，未验证的连接继续暂停").font(DS.caption).foregroundStyle(DS.ink3)
+            Text("等待联网，未验证的连接继续暂停").font(DS.caption).heroSecondary(DS.ink3)
         } else {
-            Text("最近没有拦截").font(DS.caption).foregroundStyle(DS.ink3)
+            Text("最近没有拦截").font(DS.caption).heroSecondary(DS.ink3)
         }
     }
 
@@ -511,14 +511,14 @@ struct GuardDesktopCard: View {
                     Text(verbatim: L(entry.title)).font(DS.small).lineLimit(1)
                     Spacer(minLength: 4)
                     Circle().fill(tone).frame(width: 6, height: 6)
-                    Text(L(text)).font(DS.caption).foregroundStyle(tone == DS.ink3 || tone == DS.ink2 ? DS.ink3 : tone).lineLimit(1)
+                    Text(L(text)).font(DS.caption).heroSecondary(tone == DS.ink3 || tone == DS.ink2 ? DS.ink3 : tone).lineLimit(1)
                 }
                 .padding(.vertical, 6)
                 if index < shown.count - 1 { Divider().opacity(0.4) }
             }
             if entries.count > shown.count {
                 Divider().opacity(0.4)
-                Text(L("另有 \(entries.count - shown.count) 个服务")).font(DS.caption).foregroundStyle(DS.ink3)
+                Text(L("另有 \(entries.count - shown.count) 个服务")).font(DS.caption).heroSecondary(DS.ink3)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
             }
         }
@@ -533,20 +533,20 @@ struct GuardDesktopCard: View {
     private var refusals: some View {
         let blocks = Array(visibleBlocks.prefix(3))
         return VStack(alignment: .leading, spacing: 6) {
-            Text("最近拦截").font(DS.smallStrong).foregroundStyle(DS.ink3)
+            Text("最近拦截").font(DS.smallStrong).heroSecondary(DS.ink3)
             if blocks.isEmpty {
-                Text(core.networkHealth.needsAttention ? "等待联网，未验证的连接继续暂停" : "最近没有拦截").font(DS.caption).foregroundStyle(DS.ink3)
+                Text(core.networkHealth.needsAttention ? "等待联网，未验证的连接继续暂停" : "最近没有拦截").font(DS.caption).heroSecondary(DS.ink3)
             }
             ForEach(blocks) { block in
                 OpensRow(help: "在面板中显示", action: { open(block) }) {
                     Group {
                         if let url = block.appURL { Image(nsImage: AppLookup.icon(url.path)).resizable() }
-                        else { Image(systemName: "app.dashed").foregroundStyle(DS.ink3) }
+                        else { Image(systemName: "app.dashed").heroSecondary(DS.ink3) }
                     }
                     .frame(width: 16, height: 16)
-                    Text(verbatim: block.host).font(DS.small).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: block.host).font(DS.small).heroPrimary().lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
-                    Text(block.time).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                    Text(block.time).font(DS.caption.monospacedDigit()).heroSecondary(DS.ink3)
                 }
             }
         }
@@ -614,7 +614,7 @@ struct QuotaLine: View {
         let tint = onHero ? Color.white : quota.tint
         HStack(spacing: 8) {
             Circle().fill(left == nil ? DS.ink3 : tint).frame(width: 7, height: 7)
-            Text(verbatim: Self.shortTitle(quota)).font(DS.smallStrong).foregroundStyle(DS.ink).frame(width: 52, alignment: .leading)
+            Text(verbatim: Self.shortTitle(quota)).font(DS.smallStrong).heroPrimary().frame(width: 52, alignment: .leading)
             GeometryReader { proxy in
                 Capsule().fill(onHero ? Color.white.opacity(0.22) : DS.quotaTrack).overlay(alignment: .leading) {
                     if let left { Capsule().fill(tint).frame(width: max(3, proxy.size.width * left / 100)) }
@@ -660,7 +660,7 @@ struct TokenStrip: View {
         let peak = max(days.max() ?? 0, 1)
         HStack(alignment: .bottom, spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("今日 Token").font(DS.caption).foregroundStyle(DS.ink3)
+                Text("今日 Token").font(DS.caption).heroSecondary(DS.ink3)
                 TokenAmount(text: TokenReport.tokens(days.last ?? 0), font: DS.figure(15))
             }
             .frame(width: 84, alignment: .leading)
@@ -709,7 +709,7 @@ private struct QuotaGauge: View {
     var body: some View {
         VStack(alignment: .leading, spacing: large ? 5 : 4) {
             Text(verbatim: quota.title.replacingOccurrences(of: L("额度"), with: "", options: .caseInsensitive).trimmingCharacters(in: .whitespaces))
-                .font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                .font(DS.caption).heroSecondary(DS.ink3).lineLimit(1)
             HStack(alignment: .firstTextBaseline, spacing: 1) {
                 Text(quota.remaining.map { String(format: "%.0f", $0) } ?? "—")
                     .font(large ? DS.figureMedium : DS.figureSmall)
@@ -730,7 +730,7 @@ private struct QuotaGauge: View {
             .frame(height: large ? 6 : 4)
             if large {
                 TimelineView(.everyMinute) { context in
-                    Text(quota.resetText(at: context.date) ?? " ").font(DS.caption).monospacedDigit().foregroundStyle(DS.ink3).lineLimit(1)
+                    Text(quota.resetText(at: context.date) ?? " ").font(DS.caption).monospacedDigit().heroSecondary(DS.ink3).lineLimit(1)
                 }
             }
         }
@@ -746,11 +746,14 @@ private struct QuotaGauge: View {
 private struct CardTag: View {
     let text: String
     var tone: Color = DS.accent
+    @Environment(\.onHero) private var onHero
     var body: some View {
+        // On a hero card every tag is white on a white wash: a tint would vanish into the gradient.
+        let tone = onHero ? Color.white : self.tone
         Text(verbatim: text).font(DS.micro).foregroundStyle(tone)
             .padding(.horizontal, 6).frame(height: 16)
-            .background(tone.opacity(0.10), in: Capsule())
-            .overlay(Capsule().strokeBorder(tone.opacity(0.22), lineWidth: 0.5))
+            .background(tone.opacity(onHero ? 0.18 : 0.10), in: Capsule())
+            .overlay(Capsule().strokeBorder(tone.opacity(onHero ? 0.30 : 0.22), lineWidth: 0.5))
             .lineLimit(1).fixedSize()
     }
 }
@@ -768,10 +771,10 @@ private struct AccountRowButton: View {
             HStack(spacing: compact ? 7 : 10) {
                 summary.tool.icon(size: compact ? 20 : 30)
                 VStack(alignment: .leading, spacing: compact ? 1 : 3) {
-                    Text(verbatim: summary.account).font(compact ? DS.smallStrong : DS.labelStrong).foregroundStyle(DS.ink)
+                    Text(verbatim: summary.account).font(compact ? DS.smallStrong : DS.labelStrong).heroPrimary()
                         .lineLimit(1).truncationMode(.middle)
                     HStack(spacing: 6) {
-                        Text(verbatim: summary.name).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                        Text(verbatim: summary.name).font(DS.caption).heroSecondary(DS.ink3).lineLimit(1)
                         if !compact, let plan = summary.detail, !plan.isEmpty { CardTag(text: L(plan).capitalized) }
                         // An informational note stays a quiet tag; a failure replaces the quotas.
                         if !compact, let status = summary.status, status.tone != DS.fail, !summary.quotas.isEmpty {
@@ -782,7 +785,7 @@ private struct AccountRowButton: View {
                 }
                 Spacer(minLength: 4)
                 if summary.busy { ProgressView().controlSize(.mini) }
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).heroSecondary(DS.ink3)
             }
             .padding(.horizontal, compact ? 6 : 8).padding(.vertical, 4)
             .rowHighlight(selected: false, hovering: hovering || open, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
@@ -810,12 +813,12 @@ struct AccountList: View {
             HStack(spacing: 8) {
                 summary.tool.icon(size: 18)
                 Text(verbatim: summary.name).font(DS.labelStrong)
-                Text(L("\(summary.choices.count) 个账号")).font(DS.caption).foregroundStyle(DS.ink3)
+                Text(L("\(summary.choices.count) 个账号")).font(DS.caption).heroSecondary(DS.ink3)
                 Spacer()
             }
             .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
             if summary.choices.isEmpty {
-                Text("还没有保存账号").font(DS.small).foregroundStyle(DS.ink3).padding(.horizontal, 16).padding(.vertical, 12)
+                Text("还没有保存账号").font(DS.small).heroSecondary(DS.ink3).padding(.horizontal, 16).padding(.vertical, 12)
             } else {
                 ScrollView {
                     VStack(spacing: 2) { ForEach(summary.choices) { row($0) } }.padding(.horizontal, 8)
@@ -827,7 +830,7 @@ struct AccountList: View {
             Button { close(); AppWindows.showPane?(.extensions) } label: {
                 Label("管理账号…", systemImage: "gearshape").font(DS.small).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
-            }.buttonStyle(.plain).foregroundStyle(DS.ink2)
+            }.buttonStyle(.plain).heroSecondary(DS.ink2)
         }
         .frame(width: 340)
         .background(DS.sheet).sharpScrollEdges()
@@ -840,17 +843,17 @@ struct AccountList: View {
         } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    Text(verbatim: choice.label).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: choice.label).font(DS.smallStrong).heroPrimary().lineLimit(1).truncationMode(.middle)
                     if let plan = choice.plan, !plan.isEmpty { CardTag(text: L(plan).capitalized) }
                     Spacer(minLength: 6)
                     if choice.current {
                         Label("使用中", systemImage: "checkmark").font(DS.caption.weight(.medium)).foregroundStyle(DS.accent)
                     } else if choice.enabled {
-                        Text("切换").font(DS.caption.weight(.medium)).foregroundStyle(DS.ink3)
+                        Text("切换").font(DS.caption.weight(.medium)).heroSecondary(DS.ink3)
                     }
                 }
                 if choice.quotas.isEmpty {
-                    Text("没有额度信息").font(DS.caption).foregroundStyle(DS.ink3)
+                    Text("没有额度信息").font(DS.caption).heroSecondary(DS.ink3)
                 } else {
                     HStack(alignment: .top, spacing: 14) {
                         ForEach(Array(choice.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaGauge(quota: quota) }
@@ -891,7 +894,7 @@ struct AccountsDesktopCard: View {
     private var showCodex: Bool { codex.installed && codex.enabled }
     private var aurora: Bool { InterfaceTheme.current == .vivid }
     /// Aurora gives each service its own colour, as wallet cards do.
-    private func tone(_ summary: AccountSummary) -> HeroTone { summary.tool == .chatGPT ? .green : .orange }
+    private func tone(_ summary: AccountSummary) -> HeroTone { .violet }  // one hue: green and orange would read as states
     private var showClaude: Bool { claude.installed && claude.enabled }
 
     var body: some View {
@@ -931,12 +934,12 @@ struct AccountsDesktopCard: View {
             HStack(spacing: 12) {
                 IconTile(symbol: "person.crop.rectangle.stack", size: 34)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("账号").font(DS.caption).foregroundStyle(DS.ink3)
+                    Text("账号").font(DS.caption).heroSecondary(DS.ink3)
                     Text("尚未启用账号管理").font(DS.heading)
                 }
             }
             Text("在扩展中启用账号管理后显示")
-                .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                .font(DS.small).heroSecondary(DS.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button("打开账号切换") { AppWindows.showPane?(.extensions) }.glassButton()
         }
