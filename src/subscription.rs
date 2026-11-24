@@ -1319,7 +1319,11 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     }
     if let Some((name, id, rule)) = source_final {
         match cfg.rules.last_mut() {
-            Some(last) if matches!(last.matcher, crate::rule::Matcher::Final) => { *last = rule; *origins.last_mut().expect("origin per rule") = Some((name, id)); }
+            Some(last) if matches!(last.matcher, crate::rule::Matcher::Final) => {
+                let replaced = std::mem::replace(last, rule).policy;
+                *origins.last_mut().expect("origin per rule") = Some((name.clone(), id));
+                drop_shadowed_fallback(cfg, &name, &replaced);
+            }
             _ => { cfg.rules.push(rule); origins.push(Some((name, id))); }
         }
     }
@@ -1780,6 +1784,22 @@ pub(crate) fn summarize(skipped: &[SkippedNode]) -> String {
     format!(" ({} skipped: {})", skipped.len(), parts.join("; "))
 }
 
+/// A smart profile keeps a local `默认出口` for its FINAL until the template has loaded once;
+/// once the template's own FINAL has taken over, that local group would sit beside the
+/// template's group of the same name, and the policy page would list two "默认出口". It is
+/// dropped when nothing else names it (no rule, group, guard or DNS rule: its name appears in
+/// the profile text only on its own line and the FINAL line) and the source has a group of that name.
+fn drop_shadowed_fallback(cfg: &mut Config, source: &str, local: &str) {
+    if local.starts_with('@') || !cfg.groups.iter().any(|g| g.name == group_reference(source, local)) { return; }
+    if cfg.rules.iter().any(|r| r.policy == local) { return; }
+    if cfg.groups.iter().any(|g| g.options.iter().any(|o| o == local)) { return; }
+    let mentions = cfg.source.lines()
+        .filter(|line| !line.trim_start().starts_with('#') && !line.trim_start().starts_with(';'))
+        .filter(|line| line.contains(local)).count();
+    if mentions > 2 { return; }
+    cfg.groups.retain(|g| g.name != local);
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1957,6 +1977,20 @@ mod tests {
         assert_eq!(options(&cfg, "默认出口"), ["@A/香港%2001", "@A/日本%2001"]);
         // A profile's own subscription stays strict.
         assert!(load(&dir, "[Subscription]\n自己的 = policy-path=missing.yaml\n[Proxy Group]\nP = select, use=自己的, DIRECT\n[Rule]\nFINAL,P\n").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_smart_profile_lists_one_default_exit_once_its_template_loads() {
+        let dir = library_dir(LIBRARY);
+        let text = crate::profile_import::smart_profile("", "smart-cn", &[]).unwrap();
+        let cfg = load(&dir, &text).await.unwrap();
+        let named: Vec<_> = cfg.groups.iter().filter(|g| g.name == "默认出口" || g.name.ends_with("/group/默认出口")).map(|g| g.name.clone()).collect();
+        assert_eq!(named.len(), 1, "{named:?}");
+        assert!(named[0].starts_with('@'), "the template's group stays: {named:?}");
+        // A profile that routes something else through its own group keeps it.
+        let kept = text.replace("[Rule]\n", "[Rule]\nDOMAIN,example.org,默认出口\n");
+        let cfg = load(&dir, &kept).await.unwrap();
+        assert!(cfg.groups.iter().any(|g| g.name == "默认出口"));
     }
 
     #[tokio::test]
@@ -2942,3 +2976,4 @@ mod tests {
     }
 
 }
+
