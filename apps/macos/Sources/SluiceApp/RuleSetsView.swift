@@ -127,8 +127,7 @@ struct RuleSetsView: View {
             .pageScrollContent()
         }
         .paneHeader {
-            PaneHeader(title: L("规则"), subtitle: L("规则用到的规则集：更新状态和命中次数")) {
-                RulesPageSwitch()
+            PaneHeader(title: Pane.ruleSets.title, subtitle: Pane.ruleSets.subtitle) {
                 SearchField(prompt: L("搜索规则集"), text: $filter)
             } trailing: {
                 Button {

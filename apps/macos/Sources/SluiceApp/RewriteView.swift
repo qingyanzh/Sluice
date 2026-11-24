@@ -15,7 +15,7 @@ struct RewriteView: View {
             }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).pageScrollContent()
         }
         .paneHeader {
-            PaneHeader(title: L("规则"), subtitle: L("当前配置的 HTTPS 解密、重写和本地响应")) { RulesPageSwitch() } trailing: { EmptyView() }
+            PaneHeader(title: Pane.rewrite.title, subtitle: Pane.rewrite.subtitle) { EmptyView() } trailing: { EmptyView() }
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { if !core.reloading { reload() } }
     }

@@ -16,70 +16,9 @@ struct OverviewView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.sectionGap) {
-                    SettingsGroup(title: "账户与授权") {
-                        AccountSettingsCard()
-                    }.entrance(0).id(SettingsSection.account)
-                    SettingsGroup(title: "网络接管") {
-                        FeatureCard(icon: "network", title: "系统代理",
-                                    detail: "接管遵循系统代理设置的应用，适合日常使用",
-                                    isOn: Binding(get: { core.displayedSystemProxyOn }, set: { core.setSystemProxy($0) }),
-                                    status: core.pendingTakeover != nil
-                                        ? (core.displayedSystemProxyOn ? "系统代理正在接管" : "未设置为系统代理") : core.systemProxyOn
-                                        ? (core.state == .running ? "系统代理正在接管" : "已开启，内核未运行")
-                                        : (core.otherSystemProxy ?? "未设置为系统代理"),
-                                    statusOn: core.displayedSystemProxyOn && core.displayedCoreState == .running,
-                                    statusTone: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running ? DS.warn : nil)
-                            .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-                        FeatureCard(icon: "shield.lefthalf.filled", title: "增强模式",
-                                    detail: "同时接管不遵循系统代理的应用，需要管理员授权",
-                                    isOn: Binding(get: { core.displayedEnhancedModeOn }, set: { core.requestEnhancedMode($0) }),
-                                    status: core.displayedEnhancedModeOn ? "增强模式与系统代理已激活" : "未启用",
-                                    statusOn: core.displayedEnhancedModeOn)
-                            .disabled(!core.canRequestTakeover)
-                        HelperSettingsCard()
-                    }.entrance(0).id(SettingsSection.network)
-                    SettingsGroup(title: "代理服务") {
-                        FeatureCard(icon: "server.rack", title: "HTTP & SOCKS5 代理",
-                                    detail: "为其他应用提供本机 HTTP 和 SOCKS5 代理",
-                                    // The ports are on the copy buttons; the badge appears only when both are off.
-                                    status: core.summary.httpListen == nil && core.summary.socksListen == nil ? "已禁用" : "",
-                                    statusOn: core.state == .running && (core.summary.httpListen != nil || core.summary.socksListen != nil),
-                                    accessory: AnyView(copyAddressButtons))
-                        LanAccessCard()
-                        FeatureCard(icon: "terminal", title: "控制 API",
-                                    detail: "用于切换策略、读取流量和测试规则",
-                                    status: core.summary.apiPort.map { "127.0.0.1:\($0)" } ?? "未配置（应用需要它）",
-                                    statusOn: core.state == .running && core.summary.apiPort != nil)
-                        SettingsRow(icon: "doc.text", title: "当前配置", detail: core.activeProfileName ?? URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent) {
-                            Button("显示文件") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
-                                .glassButton().appHelp(core.configPath)
-                        }
-                    }.entrance(2).id(SettingsSection.service)
-                    SettingsGroup(title: "通用") {
-                        FeatureCard(icon: "power", title: "打开应用时开启代理",
-                                    detail: "自动开启上次使用的系统代理或增强模式",
-                                    isOn: $core.autoStart,
-                                    status: core.autoStart ? "已启用" : "已禁用", statusOn: core.autoStart)
-                        LoginItemCard()
-                        UpdateSettingsCard()
-                    }.entrance(2).id(SettingsSection.general)
-                    SettingsGroup(title: "外观与语言") {
-                        AppearanceCard()
-                        LanguageCard()
-                    }.entrance(3).id(SettingsSection.appearance)
-                    SettingsGroup(title: "应用入口") {
-                        ApplicationVisibilitySettingsCard()
-                    }.id(SettingsSection.entry)
-                    SettingsGroup(title: "桌面卡片") {
-                        DesktopCardsSettingsCard()
-                    }.id(SettingsSection.desktop)
-                    SettingsGroup(title: "菜单栏") {
-                        MenuBarSettingsCard()
-                    }.entrance(4).id(SettingsSection.menuBar)
-                    SettingsGroup(title: "诊断") {
-                        DiagnosticsSettingsCard()
-                        ReportsSettingsCard()
-                    }.entrance(5).id(SettingsSection.diagnostics)
+                    ForEach(SettingsSection.allCases, id: \.self) { section in
+                        SettingsSectionContent(section: section).id(section)
+                    }
                 }
                 .scrollTargetLayout()
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
@@ -110,7 +49,9 @@ struct OverviewView: View {
 
 extension OverviewView {
     /// Icon buttons that copy the proxy addresses for use in other apps.
-    @ViewBuilder var copyAddressButtons: some View {
+    struct CopyAddresses: View {
+        @EnvironmentObject var core: Core
+        var body: some View {
         HStack(spacing: 6) {
             if let listen = core.summary.httpListen, let (host, port) = SystemProxy.split(listen) {
                 Button { copyText("http://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(port)") } label: {
@@ -123,6 +64,7 @@ extension OverviewView {
                 }.glassButton().appHelp("复制 SOCKS5 代理地址")
             }
         }
+    }
     }
 }
 
@@ -435,3 +377,162 @@ struct LoginItemCard: View {
 }
 
 // MARK: policy
+
+/// One settings section's groups, shared by the settings window's panes and the settings page.
+struct SettingsSectionContent: View {
+    @EnvironmentObject var core: Core
+    let section: SettingsSection
+    var body: some View {
+        switch section {
+        case .account:
+            SettingsGroup(title: "账户与授权") {
+                        AccountSettingsCard()
+                    }
+        case .network:
+            SettingsGroup(title: "网络接管") {
+                        FeatureCard(icon: "network", title: "系统代理",
+                                    detail: "接管遵循系统代理设置的应用，适合日常使用",
+                                    isOn: Binding(get: { core.displayedSystemProxyOn }, set: { core.setSystemProxy($0) }),
+                                    status: core.pendingTakeover != nil
+                                        ? (core.displayedSystemProxyOn ? "系统代理正在接管" : "未设置为系统代理") : core.systemProxyOn
+                                        ? (core.state == .running ? "系统代理正在接管" : "已开启，内核未运行")
+                                        : (core.otherSystemProxy ?? "未设置为系统代理"),
+                                    statusOn: core.displayedSystemProxyOn && core.displayedCoreState == .running,
+                                    statusTone: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running ? DS.warn : nil)
+                            .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
+                        FeatureCard(icon: "shield.lefthalf.filled", title: "增强模式",
+                                    detail: "同时接管不遵循系统代理的应用，需要管理员授权",
+                                    isOn: Binding(get: { core.displayedEnhancedModeOn }, set: { core.requestEnhancedMode($0) }),
+                                    status: core.displayedEnhancedModeOn ? "增强模式与系统代理已激活" : "未启用",
+                                    statusOn: core.displayedEnhancedModeOn)
+                            .disabled(!core.canRequestTakeover)
+                        HelperSettingsCard()
+                    }
+        case .service:
+            SettingsGroup(title: "代理服务") {
+                        FeatureCard(icon: "server.rack", title: "HTTP & SOCKS5 代理",
+                                    detail: "为其他应用提供本机 HTTP 和 SOCKS5 代理",
+                                    // The ports are on the copy buttons; the badge appears only when both are off.
+                                    status: core.summary.httpListen == nil && core.summary.socksListen == nil ? "已禁用" : "",
+                                    statusOn: core.state == .running && (core.summary.httpListen != nil || core.summary.socksListen != nil),
+                                    accessory: AnyView(copyAddressButtons))
+                        LanAccessCard()
+                        FeatureCard(icon: "terminal", title: "控制 API",
+                                    detail: "用于切换策略、读取流量和测试规则",
+                                    status: core.summary.apiPort.map { "127.0.0.1:\($0)" } ?? "未配置（应用需要它）",
+                                    statusOn: core.state == .running && core.summary.apiPort != nil)
+                        SettingsRow(icon: "doc.text", title: "当前配置", detail: core.activeProfileName ?? URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent) {
+                            Button("显示文件") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
+                                .glassButton().appHelp(core.configPath)
+                        }
+                    }
+        case .general:
+            SettingsGroup(title: "通用") {
+                        FeatureCard(icon: "power", title: "打开应用时开启代理",
+                                    detail: "自动开启上次使用的系统代理或增强模式",
+                                    isOn: $core.autoStart,
+                                    status: core.autoStart ? "已启用" : "已禁用", statusOn: core.autoStart)
+                        LoginItemCard()
+                        UpdateSettingsCard()
+                    }
+        case .appearance:
+            SettingsGroup(title: "外观与语言") {
+                        AppearanceCard()
+                        LanguageCard()
+                    }
+        case .entry:
+            SettingsGroup(title: "应用入口") {
+                        ApplicationVisibilitySettingsCard()
+                    }
+        case .desktop:
+            SettingsGroup(title: "桌面卡片") {
+                        DesktopCardsSettingsCard()
+                    }
+        case .menuBar:
+            SettingsGroup(title: "菜单栏") {
+                        MenuBarSettingsCard()
+                    }
+        case .diagnostics:
+            SettingsGroup(title: "诊断") {
+                        DiagnosticsSettingsCard()
+                        ReportsSettingsCard()
+                    }
+        }
+    }
+}
+
+extension SettingsSectionContent {
+    /// Icon buttons that copy the proxy addresses for use in other apps.
+    @ViewBuilder var copyAddressButtons: some View { OverviewView.CopyAddresses() }
+}
+
+/// The settings window (⌘,): the macOS standard, a pane per subject chosen in the toolbar,
+/// each laid out on its own instead of one long page.
+struct SettingsWindow: View {
+    @EnvironmentObject var core: Core
+    @AppStorage("settings.pane") private var pane = SettingsWindowPane.general.rawValue
+
+    var body: some View {
+        TabView(selection: $pane) {
+            ForEach(SettingsWindowPane.allCases, id: \.rawValue) { item in
+                SettingsPaneContent(pane: item)
+                .tabItem { Label(L(item.title), systemImage: item.icon) }
+                .tag(item.rawValue)
+            }
+        }
+        .frame(width: 720, height: 620)
+        .background(DS.page)
+        .foregroundStyle(DS.ink)
+    }
+}
+
+/// The settings window's panes, each one subject: what Sluice takes over, how it starts and
+/// looks, where it shows up, the account, and help when something goes wrong.
+enum SettingsWindowPane: String, CaseIterable {
+    case general, network, appearance, places, account, diagnostics
+    var title: String {
+        switch self {
+        case .general: "通用"
+        case .network: "网络"
+        case .appearance: "外观"
+        case .places: "入口与卡片"
+        case .account: "账户"
+        case .diagnostics: "诊断"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .general: "gearshape"
+        case .network: "network"
+        case .appearance: "paintbrush"
+        case .places: "rectangle.on.rectangle"
+        case .account: "person.crop.circle"
+        case .diagnostics: "wrench.and.screwdriver"
+        }
+    }
+    var sections: [SettingsSection] {
+        switch self {
+        case .general: [.general]
+        case .network: [.network, .service]
+        case .appearance: [.appearance]
+        case .places: [.entry, .menuBar, .desktop]
+        case .account: [.account]
+        case .diagnostics: [.diagnostics]
+        }
+    }
+}
+
+/// One pane of the settings window: its sections on a scrolling page.
+struct SettingsPaneContent: View {
+    let pane: SettingsWindowPane
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: DS.sectionGap) {
+                ForEach(pane.sections, id: \.self) { SettingsSectionContent(section: $0) }
+            }
+            .padding(28)
+        }
+        .scrollIndicators(.automatic)
+        .background(DS.page)
+    }
+}
