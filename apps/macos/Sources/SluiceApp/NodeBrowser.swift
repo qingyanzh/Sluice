@@ -97,7 +97,8 @@ struct NodesView: View {
     @State private var loaded = false
     @State private var loadError: String?
     @State private var search = ""
-    @State private var category = 0
+    /// The source shown beside the list: every node, one subscription, manual nodes or chains.
+    @AppStorage("nodes.source") private var sourceKey = "all"
     @State private var selected: NodeRecord?
     @State private var chainEdit: ChainEditorRequest?
     @State private var scopeProfile: String?
@@ -126,9 +127,6 @@ struct NodesView: View {
                 .appHelp("经每个节点查询它的出口地址，按实际地区放进智能配置的地区组。打开“每周自动复查”后，代理运行时每 7 天自动再查一次，不再询问")
                 .disabled(core.confirmingRegions != nil)
             }
-            Button { chainEdit = .library(core: core) } label: { Label("新建链路", systemImage: "link.badge.plus") }
-                .adaptiveAction("新建链路", help: "新建链路：把多个节点按顺序串联成一个节点")
-                .disabled(!core.canChangeProfile || core.updatingProxyChain)
         }
         .glassButton()
         .confirmationDialog("确认出口地区？", isPresented: $confirmingRegions) {
@@ -141,8 +139,14 @@ struct NodesView: View {
             Button("好") { regionResult = nil }
         }
         .fixedSize()
-        Button { showAddNode = true } label: { Label("添加节点", systemImage: "plus") }
-            .glassButton(prominent: true).adaptiveAction("添加节点", help: "粘贴分享链接或一行代理定义")
+        Menu {
+            Button("添加订阅…", systemImage: "link.badge.plus") { showAddSub = true }
+            Button("添加节点…", systemImage: "plus.circle") { showAddNode = true }
+            Button("新建链路…", systemImage: "point.3.connected.trianglepath.dotted") { chainEdit = .library(core: core) }
+                .disabled(!core.canChangeProfile || core.updatingProxyChain)
+        } label: { Label("添加", systemImage: "plus") }
+            .glassMenu(prominent: true).fixedSize()
+            .appHelp("添加订阅、粘贴节点或新建链路")
         }
         .fixedSize()
     }
@@ -150,49 +154,53 @@ struct NodesView: View {
     var body: some View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let allRecords = records.filter { !$0.isSubscription } + core.catalogNodes.map(NodeRecord.init(subscription:))
-        let visible = allRecords.filter { $0.matches(query) && (category == 0 || (category == 3 ? $0.isChain : category == 1 ? $0.canDelete && !$0.isChain : !$0.canDelete)) }
+        let source = NodeSource(key: sourceKey)
+        let visible = allRecords.filter { $0.matches(query) && source.contains($0) }
         VStack(spacing: 0) {
-            PaneHeader(title: "节点", subtitle: "\(allRecords.count) 个节点") { NodesPageSwitch() } trailing: { EmptyView() }
+            PaneHeader(title: "节点", subtitle: "\(allRecords.count) 个节点") { EmptyView() } trailing: { EmptyView() }
             // One toolbar row: what to show on the left, what to do on the right.
             AdaptiveToolbar(spacing: 10) {
-                GlassSegmented(options: [(0, "全部", nil), (1, "手动", nil), (2, "订阅", nil), (3, "链路", nil)], selection: $category)
-                    .frame(width: 216)
                 SearchField(prompt: "名称、协议或服务器", text: $search, width: nil)
                     .frame(minWidth: 90, idealWidth: 200, maxWidth: 240)
                 Text("\(visible.count) 项").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1).fixedSize()
                 Spacer(minLength: 8)
                 actions(allRecords)
             }
-            .padding(.horizontal, DS.gutter).padding(.top, 4).padding(.bottom, 12).alignedWithPageScroll()
-            GuideStrip(icon: "info.circle", text: "节点来自订阅或手动添加，加入策略组后才会承载流量，无需启动代理也能测速",
-                       action: ("编写策略组", { core.requestedPane = .policy }))
-                .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
+            .padding(.horizontal, DS.gutter).padding(.top, 4).padding(.bottom, 12)
             if let report = core.migrationReport, report.canRestore {
                 GuideStrip(icon: "shippingbox", text: String(format: L("升级时节点已移入节点库：订阅 %lld 个、节点 %lld 个、链路 %lld 条，所有配置共用"), report.moved[0], report.moved[1], report.moved[2])
                            + (report.needsAttention.isEmpty ? "" : String(format: L("；%lld 份配置需要处理"), report.needsAttention.count)),
                            action: ("恢复到升级前…", { confirmRestore = true }))
-                    .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
+                    .padding(.horizontal, DS.gutter).padding(.bottom, 12)
             }
             if core.scopeMissing > 0, let profile = core.activeProfileName {
                 GuideStrip(icon: "exclamationmark.circle", text: String(format: L("「%@」的节点范围里有 %lld 个节点已经不在订阅里了"), profile, core.scopeMissing),
                            action: ("调整范围", { scopeProfile = profile }))
-                    .padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
+                    .padding(.horizontal, DS.gutter).padding(.bottom, 12)
             }
             if core.loadingCatalog { ProgressView("正在读取订阅节点…").font(DS.small).padding(.bottom, 8) }
             if let loadError = loadError ?? core.catalogError {
-                ErrorText(raw: loadError).alertCard(tone: DS.fail).padding(.horizontal, DS.gutter).padding(.bottom, 12).alignedWithPageScroll()
+                ErrorText(raw: loadError).alertCard(tone: DS.fail).padding(.horizontal, DS.gutter).padding(.bottom, 12)
             }
+            HStack(alignment: .top, spacing: DS.gap) {
+            NodeSourceList(selection: $sourceKey, records: allRecords)
+                .frame(width: 236)
+                .padding(.leading, DS.gutter).padding(.bottom, DS.gutter)
             ScrollView(.vertical) {
                 // One card per source: nodes added by hand first, then each subscription.
                 LazyVStack(alignment: .leading, spacing: DS.sectionGap) {
-                    ForEach(nodeSections(visible), id: \.title) { section in
+                    if case .subscription(let name) = source {
+                        SubscriptionsView(only: name)
+                    }
+                    ForEach(nodeSections(visible, grouped: source == .all), id: \.title) { section in
                         VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 8) {
-                                Image(systemName: section.local ? "server.rack" : "link").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink2)
-                                Text(section.title).font(DS.heading)
-                                Text("\(section.nodes.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                            if !section.title.isEmpty {
+                                HStack(spacing: 8) {
+                                    Text(section.title).font(DS.heading)
+                                    Text("\(section.nodes.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                                }
+                                .padding(.leading, 4)
                             }
-                            .padding(.leading, 4)
                             // Columns as the width allows, so long subscriptions stay short to scroll.
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 440), spacing: 0)], spacing: 0) {
                                 ForEach(section.nodes) { node in nodeRow(node) }
@@ -204,8 +212,8 @@ struct NodesView: View {
                 }
                 // Nodes added, removed or filtered fade in and out instead of jumping.
                 .animation(DS.spring, value: visible.count)
-                .padding(.horizontal, DS.gutter)
-                .pageScrollContent()
+                .padding(.trailing, DS.gutter).padding(.bottom, DS.gutter)
+
             }
             .overlay {
                 if !loaded && loadError == nil {
@@ -215,11 +223,12 @@ struct NodesView: View {
                                action: ("添加订阅", { showAddSub = true }), secondary: ("添加节点", { showAddNode = true }))
                 } else if visible.isEmpty && !core.loadingCatalog {
                     EmptyState(icon: "magnifyingglass", title: "没有匹配的节点", detail: "试试其他名称、协议或服务器地址",
-                               action: ("清除筛选", { search = ""; category = 0 }))
+                               action: ("清除筛选", { search = ""; sourceKey = "all" }))
                 }
             }
+            }
         }
-        .alignPageScrollContent()
+
         .sheet(isPresented: $showAddNode, onDismiss: refresh) { AddNodeSheet() }
         .sheet(isPresented: $showAddSub, onDismiss: refresh) { AddSubscriptionSheet() }
         .sheet(item: $chainEdit, onDismiss: refresh) { request in
@@ -263,7 +272,8 @@ struct NodesView: View {
 
     private struct NodeSection { let title: String; let local: Bool; let nodes: [NodeRecord] }
 
-    private func nodeSections(_ nodes: [NodeRecord]) -> [NodeSection] {
+    private func nodeSections(_ nodes: [NodeRecord], grouped: Bool) -> [NodeSection] {
+        guard grouped else { return nodes.isEmpty ? [] : [NodeSection(title: "", local: false, nodes: nodes)] }
         let local = nodes.filter { $0.canDelete && !$0.isChain && $0.inLibrary }
         let chains = nodes.filter { $0.isChain && $0.inLibrary }
         // Nodes and chains a profile still carries itself (from before the node library);
@@ -278,7 +288,7 @@ struct NodesView: View {
         return (local.isEmpty ? [] : [NodeSection(title: L("手动添加"), local: true, nodes: local)])
             + (chains.isEmpty ? [] : [NodeSection(title: L("链路"), local: true, nodes: chains)])
             + (own.isEmpty ? [] : [NodeSection(title: L("仅这份配置"), local: true, nodes: own)])
-            + order.map { NodeSection(title: L("订阅 · %@").replacingOccurrences(of: "%@", with: $0), local: false, nodes: bySource[$0] ?? []) }
+            + order.map { NodeSection(title: $0, local: false, nodes: bySource[$0] ?? []) }
     }
 
     private func nodeRow(_ node: NodeRecord) -> some View {
@@ -525,14 +535,17 @@ struct NodesPage: View {
     @AppStorage(NodesPage.sourcesKey) private var sources = false
     static let sourcesKey = "nodesPage.sources"
 
-    var body: some View {
-        if sources { SubscriptionsView() } else { NodesView(intent: $intent) }
-    }
+    var body: some View { NodesView(intent: $intent) }
 
-    /// The sidebar page for a requested one: the subscriptions view opens on the nodes page.
+    /// The sidebar page for a requested one: subscriptions are a source on the nodes page,
+    /// shown with the first subscription selected.
     static func open(_ pane: Pane) -> Pane {
-        if pane == .subscriptions { UserDefaults.standard.set(true, forKey: sourcesKey); return .nodes }
-        if pane == .nodes { UserDefaults.standard.set(false, forKey: sourcesKey) }
+        if pane == .subscriptions {
+            if !(UserDefaults.standard.string(forKey: "nodes.source") ?? "").hasPrefix("sub:") {
+                UserDefaults.standard.set("subs", forKey: "nodes.source")
+            }
+            return .nodes
+        }
         return pane
     }
 }
@@ -542,5 +555,117 @@ struct NodesPageSwitch: View {
     @AppStorage(NodesPage.sourcesKey) private var sources = false
     var body: some View {
         GlassSegmented(options: [(false, "节点", "globe.asia.australia"), (true, "订阅", "link")], selection: $sources).frame(width: 170)
+    }
+}
+
+
+/// Where the nodes on the page come from.
+enum NodeSource: Equatable {
+    case all, manual, chains, subscriptions
+    case subscription(String)
+
+    init(key: String) {
+        switch key {
+        case "manual": self = .manual
+        case "chains": self = .chains
+        case "subs": self = .subscriptions
+        default: self = key.hasPrefix("sub:") ? .subscription(String(key.dropFirst(4))) : .all
+        }
+    }
+    var key: String {
+        switch self {
+        case .all: "all"
+        case .manual: "manual"
+        case .chains: "chains"
+        case .subscriptions: "subs"
+        case .subscription(let name): "sub:" + name
+        }
+    }
+    func contains(_ node: NodeRecord) -> Bool {
+        switch self {
+        case .all: true
+        case .manual: node.canDelete && !node.isChain
+        case .chains: node.isChain
+        case .subscriptions: !node.canDelete
+        case .subscription(let name): !node.canDelete && node.transport == name
+        }
+    }
+}
+
+/// The sources beside the node list, as a sidebar inside the page: every node, each
+/// subscription with how much of its plan is used, manual nodes and chains.
+struct NodeSourceList: View {
+    @EnvironmentObject var core: Core
+    @Binding var selection: String
+    let records: [NodeRecord]
+
+    var body: some View {
+        let library = NodeLibrary.contents(of: core.nodeLibrary.read())
+        let subscriptions = library.subscriptions.map(\.name)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                row(.all, icon: "square.grid.2x2", title: L("全部节点"), count: records.count)
+                header("订阅")
+                if subscriptions.isEmpty {
+                    Text("还没有订阅").font(DS.caption).foregroundStyle(DS.ink3).padding(.horizontal, 12).padding(.vertical, 6)
+                }
+                ForEach(subscriptions, id: \.self) { name in
+                    let status = core.subscriptions.first { $0.group == name }
+                    row(.subscription(name), icon: "link", title: name, count: records.filter { !$0.canDelete && $0.transport == name }.count,
+                        detail: detail(status), alert: alert(status))
+                }
+                header("本机")
+                row(.manual, icon: "hand.point.up.left", title: L("手动添加"), count: records.filter { $0.canDelete && !$0.isChain }.count)
+                row(.chains, icon: "point.3.connected.trianglepath.dotted", title: L("链路"), count: records.filter(\.isChain).count)
+            }
+            .padding(8)
+        }
+        .scrollIndicators(.never)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .glass()
+        .onAppear { if selection == "subs" { selection = subscriptions.first.map { "sub:" + $0 } ?? "all" } }
+    }
+
+    private func header(_ text: String) -> some View {
+        Text(L(text)).font(DS.captionStrong).foregroundStyle(DS.ink3).padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 2)
+    }
+
+    /// Plan used and expiry, as short as a sidebar allows.
+    private func detail(_ status: SubscriptionStatus?) -> String? {
+        guard let status else { return nil }
+        var parts: [String] = []
+        if let fraction = status.usedFraction { parts.append(String(format: L("已用 %lld%%"), Int((fraction * 100).rounded()))) }
+        if let date = status.expiryDate { parts.append(date.formatted(.dateTime.month(.defaultDigits).day()) + L(" 到期")) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func alert(_ status: SubscriptionStatus?) -> Color? {
+        guard let status else { return nil }
+        if status.lastError != nil { return DS.fail }
+        if let date = status.expiryDate, date < Date() { return DS.fail }
+        if let fraction = status.usedFraction, fraction >= 0.9 { return DS.warn }
+        return nil
+    }
+
+    private func row(_ source: NodeSource, icon: String, title: String, count: Int, detail: String? = nil, alert: Color? = nil) -> some View {
+        let on = NodeSource(key: selection) == source
+        return Button { withAnimation(DS.spring) { selection = source.key } } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon).font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(on ? DS.accent : DS.ink2).frame(width: 18)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(subscriptionNodeLabel(title)).font(on ? DS.labelStrong : DS.label).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                    if let detail { Text(detail).font(DS.caption).foregroundStyle(alert ?? DS.ink3).lineLimit(1) }
+                }
+                Spacer(minLength: 4)
+                if let alert, detail == nil { Circle().fill(alert).frame(width: 6, height: 6) }
+                Text("\(count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+            }
+            .padding(.horizontal, 12).frame(minHeight: 36).padding(.vertical, 3)
+            .background { if on { RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).fill(DS.selectionFill(onCard: true)) } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 }
