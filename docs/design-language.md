@@ -156,22 +156,42 @@ controls, popovers. Content — cards, tables, text — is solid in both, so inf
 
 Dark Cards adds:
 
-- **Surfaces**: a near-black page (`#09090C`) under solid graphite cards (`#1B1B21`).
+- **Surfaces**: matte graphite, never black: page `#1C1C1F`, cards `#28282D`, controls `#2E2E34`.
+  No glass, rim light, sheen or glow on content (`InterfaceTheme.matte`): they read as smears on a
+  dark page. Secondary and tertiary ink are white at 72 % and 55 %, so captions stay legible on
+  graphite and on coloured cards alike.
 - **Hero cards** (`heroCard(_ tone:)`): the one figure a page leads with (activity state, policy
   outbound path, guard state, profile overview, token total) on a saturated gradient with white
   type. Violet unless it reports a state (guard: green / orange / red; a failed core: red).
   `onHero` turns controls, segmented thumbs, tags and the primary button white; legible text uses
   `heroPrimary()` / `heroSecondary()`. In light mode the same call is an ordinary Clear card.
-- **One hue**: icons (`ThemedGlyph`, inside `IconTile`) sit on a soft accent wash; only state tints
-  (ok, attention, failure) keep their colour. Chart series stay in one cool family.
-- **Sidebar**: bare symbols; the current page is a soft frosted row with its symbol filled.
+- **Colour tiles**: where a page shows a few peers, each is its own coloured card, like the tiles
+  under a wallet balance: the activity page's outbound mode (teal), current node (blue) and system
+  proxy (green when on, graphite when off) sit side by side at equal width; guard services and
+  saved accounts use their brand colour (`HeroTone.brand`, `WalletCard`). Two neighbouring cards
+  never share a hue.
+- **Icons**: outside hero cards, icons (`ThemedGlyph`, inside `IconTile`) sit on a soft accent
+  wash; only state tints (ok, attention, failure) keep their colour.
+- **Sidebar**: bare symbols; the current page is a soft row with its symbol filled.
+
+## Pages and windows
+
+One job per page or window. Distinct functions get their own sidebar page (rule sets, modules,
+scripts and rewriting each have one under “规则扩展”) or their own window (Settings as the macOS
+Settings window with toolbar panes, the panel window, the reference flow window), never tabs
+crammed into one page. Lists of like items are tables with aligned columns, not stacks of wide
+cards. Empty sections collapse to their title row with “暂无条目” rather than a tall empty card.
+
+Copy: concise and professional. Join clauses with commas or end the sentence; no chains of
+semicolons. Put a space between Latin words and Chinese (“ChatGPT 账号管理”). Counts follow the
+title without brackets (“规则 27”).
 
 Latency, in both looks: the dot carries the state colour; the figure stays in `ink2`, red only for a
 failure.
 
 Dark Cards tokens are the dark half of the third argument of `DS.dynamic` (`vivid: (light, dark)`);
-the light half is unused, and a token without one keeps its Clear tones. Root views apply `themeRoot()`, which keys them on the style so a change
-redraws every colour.
+the light half is unused, and a token without one keeps its Clear tones. Root views apply `themeRoot()`; views read `colorScheme` and follow by themselves (no `.id` rebuild,
+which pushed the sidebar under the title bar).
 
 ## Colour and surfaces
 
