@@ -229,8 +229,10 @@ struct LatencyBadge: View {
         HStack(spacing: 5) {
             if !untested { Circle().fill(color).frame(width: 5, height: 5) }
             if !(compact && untested) {
+                // The dot carries the state; the figure stays in text colour so a long list of
+                // ordinary latencies reads calm. Only a failure turns the words red.
                 Text(untested ? "—" : text).font(DS.caption.monospacedDigit())
-                    .foregroundStyle(untested ? DS.ink3.opacity(0.7) : color)
+                    .foregroundStyle(untested ? DS.ink3.opacity(0.7) : (latency ?? 0) < 0 ? DS.fail : DS.ink2)
                     .contentTransition(.numericText())
             }
         }
