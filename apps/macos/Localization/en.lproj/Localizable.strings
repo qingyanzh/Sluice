@@ -1269,7 +1269,7 @@
 "Codex 未返回有效的官方登录地址" = "Codex did not return a valid official sign-in URL.";
 "Codex 账号接口已退出或超时，请稍后重试" = "The Codex account service exited or timed out. Try again later.";
 "Codex 账号接口返回了不兼容的数据，请更新扩展" = "The Codex account service returned incompatible data. Update the extension.";
-"ChatGPT账号管理" = "ChatGPT Accounts";
+"ChatGPT 账号管理" = "ChatGPT Accounts";
 "下载扩展" = "Download Extension";
 "主要额度" = "Primary quota";
 "从文件安装…" = "Install from File…";
@@ -1280,7 +1280,7 @@
 "切换账号" = "Switch Account";
 "刷新用量" = "Refresh Usage";
 "剩余 %.0f%%" = "%.0f%% remaining";
-"卸载 ChatGPT账号管理" = "Uninstall ChatGPT Accounts";
+"卸载 ChatGPT 账号管理" = "Uninstall ChatGPT Accounts";
 "卸载…" = "Uninstall…";
 "卸载扩展" = "Uninstall Extension";
 "取消操作" = "Cancel Operation";
@@ -1414,7 +1414,7 @@
 
 /* Claude desktop accounts. */
 "账号工具" = "Account Tools";
-"Claude账号管理" = "Claude Accounts";
+"Claude 账号管理" = "Claude Accounts";
 "待获取邮箱" = "Email Pending";
 "套餐未获取" = "Plan Unavailable";
 "打开 Claude" = "Open Claude";
@@ -1458,7 +1458,7 @@
 
 /* Claude extension installation. */
 "在所选文件夹内创建 claude-desktop" = "Create claude-desktop inside the selected folder";
-"卸载 Claude账号管理" = "Uninstall Claude Accounts";
+"卸载 Claude 账号管理" = "Uninstall Claude Accounts";
 "保留 Claude 登录与对话" = "Keep Claude sign-in and conversations";
 "请先安装并启用 Claude 账号扩展" = "Install and enable the Claude account extension first";
 "扩展操作失败，请检查授权或网络后重试" = "Extension operation failed. Check access and connectivity, then retry";
@@ -2524,7 +2524,7 @@
 "查看全部节点…" = "Show All Nodes…";
 "切换这个策略组使用的节点" = "Switch the node this group uses";
 "点击查看全部节点" = "Click to see all nodes";
-"双击本机规则修改，右键可插入、移动或删除" = "Double-click a local rule to edit; right-click to insert, move or delete";
+"双击本地规则可编辑，右键可插入、移动或删除" = "Double-click a local rule to edit; right-click to insert, move or delete";
 "双击本地规则可编辑，来源规则可在右键菜单中停用" = "Double-click a local rule to edit; rules from a source can be disabled from the right-click menu";
 "修改…" = "Edit…";
 "在上方插入规则…" = "Insert Rule Above…";
@@ -2763,3 +2763,4 @@
 "使用此规则集的配置" = "Profiles that use this rule set";
 "暂无条目" = "None";
 "未添加" = "None added";
+"显示 %lld 个" = "%lld shown";

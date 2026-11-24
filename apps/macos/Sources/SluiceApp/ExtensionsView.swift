@@ -7,8 +7,8 @@ enum AccountTool: Hashable {
 
     var title: LocalizedStringKey {
         switch self {
-        case .chatGPT: "ChatGPT账号管理"
-        case .claude: "Claude账号管理"
+        case .chatGPT: "ChatGPT 账号管理"
+        case .claude: "Claude 账号管理"
         }
     }
 
