@@ -137,10 +137,8 @@ struct ActivityView: View {
     /// Dark Cards: three cards of their own, each in its colour, as the tiles under a wallet's balance.
     @ViewBuilder private var routeCard: some View {
         if colorScheme == .dark {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: DS.gap) { routeTiles }
-                VStack(spacing: DS.gap) { routeTiles }
-            }
+            // Side by side at every width the window allows; the node's name truncates first.
+            HStack(spacing: DS.gap) { routeTiles }.fixedSize(horizontal: false, vertical: true)
         } else {
             plainRouteCard
         }
@@ -149,15 +147,15 @@ struct ActivityView: View {
     @ViewBuilder private var routeTiles: some View {
         fact("出站模式", OutboundMode(rawValue: core.mode)?.title ?? core.mode, icon: OutboundMode(rawValue: core.mode)?.icon ?? "arrow.triangle.branch",
              tone: nil, hue: .violet) { pane = .policy }
-            .heroCard(.violet, padding: 4).frame(minWidth: 220)
+            .heroCard(.teal, padding: 4).frame(minWidth: 0, maxWidth: .infinity)
         fact("当前节点", currentNode, icon: "globe.asia.australia", tone: nil, hue: .teal) { pane = core.hasNodes ? .policy : .nodes }
-            .heroCard(.blue, padding: 4).frame(minWidth: 220)
+            .heroCard(.blue, padding: 4).frame(minWidth: 0, maxWidth: .infinity)
         if proxyWithoutCore {
             fact("系统代理", "已开启 · 内核未运行", icon: "network", tone: DS.warn) { pane = .overview }
-                .heroCard(.orange, padding: 4).frame(minWidth: 220)
+                .heroCard(.orange, padding: 4).frame(minWidth: 0, maxWidth: .infinity)
         } else {
             fact("系统代理", core.systemProxyOn ? "已接管" : "未接管", icon: "network", tone: nil) { pane = .overview }
-                .heroCard(core.systemProxyOn ? .green : .graphite, padding: 4).frame(minWidth: 220)
+                .heroCard(core.systemProxyOn ? .green : .graphite, padding: 4).frame(minWidth: 0, maxWidth: .infinity)
         }
     }
 
@@ -191,7 +189,9 @@ struct ActivityView: View {
         if !core.hasNodes { return "无 · 直连" }
         guard core.state == .running else { return "启动后显示" }
         let selected = core.currentOutboundReference
-        return selected == "DIRECT" ? "直连" : subscriptionNodeLabel(selected)
+        // The node's own name; its subscription is one click away and would push the name out.
+        let label = subscriptionNodeLabel(selected)
+        return selected == "DIRECT" ? "直连" : label.components(separatedBy: " / ").last ?? label
     }
 
     /// One fact: its tile is coloured by the state grammar (nil = grey, off or no data).

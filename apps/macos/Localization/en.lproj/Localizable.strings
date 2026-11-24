@@ -2751,3 +2751,15 @@
 "填写 type=rule 脚本的名称。脚本接收目标域名、端口、来源和进程等信息，返回 matched 为真即命中。超时或出错视为未命中，继续匹配下一条规则" = "The name of a type=rule script. It receives the destination host, port, source and process; returning matched as true is a hit. A timeout or error counts as a miss, and matching moves to the next rule";
 "节点由所有配置共用" = "Nodes are shared by every profile";
 "添加订阅…" = "Add Subscription…";
+"规则与策略" = "Rules and Policies";
+"仅用于 DNS 规则" = "DNS rules only";
+"另有 %lld 条规则" = "%lld more rules";
+"本地文件" = "Local file";
+"GeoSite 数据库" = "GeoSite database";
+"本地缓存" = "Cache";
+"已下载" = "Downloaded";
+"签名镜像" = "Signed mirror";
+"内置" = "Built in";
+"使用此规则集的配置" = "Profiles that use this rule set";
+"暂无条目" = "None";
+"未添加" = "None added";

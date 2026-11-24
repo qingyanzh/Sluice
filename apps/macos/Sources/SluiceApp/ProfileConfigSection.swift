@@ -36,7 +36,7 @@ struct ProfileConfigSection: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(title).font(DS.heading)
-                Text("\(rows.count)").font(DS.caption).foregroundStyle(DS.ink3)
+                Text(rows.isEmpty ? L("暂无条目") : "\(rows.count)").font(DS.caption).foregroundStyle(DS.ink3)
                 Spacer()
                 Button { editing = request(nil) } label: { Label(L("添加"), systemImage: "plus") }
                     .glassButton().disabled(!core.canChangeProfile || busy)
@@ -46,9 +46,7 @@ struct ProfileConfigSection: View {
                 Text(L("部分行无法显示为表格，已保留原文，请在配置文件中编辑"))
                     .font(DS.caption).foregroundStyle(DS.ink2)
             }
-            if rows.isEmpty {
-                Text(L("暂无条目，点击添加开始配置")).font(DS.small).foregroundStyle(DS.ink3).padding(.vertical, 16)
-            } else {
+            if !rows.isEmpty {
                 VStack(spacing: 0) {
                     HStack(spacing: 12) {
                         ForEach(headers, id: \.self) { Text($0).frame(maxWidth: .infinity, alignment: .leading) }

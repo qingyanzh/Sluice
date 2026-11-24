@@ -107,7 +107,7 @@ struct RuleSetsView: View {
                                    detail: sets.isEmpty ? L("规则里的 RULE-SET、DOMAIN-SET、GEOSITE 等会列在这里") : L("试试其他关键词"),
                                    action: nil).frame(height: 160).glass()
                     }
-                    ForEach(shown) { set in RuleSetCard(set: set) }
+                    if !shown.isEmpty { RuleSetTable(sets: shown) }
                 } else {
                     GuideStrip(icon: "info.circle", text: L("代理运行时显示每个规则集的条目数、更新时间和命中次数"))
                     let sources = stoppedSources.filter { matches($0.source) }
@@ -115,12 +115,12 @@ struct RuleSetsView: View {
                         EmptyState(icon: "list.bullet.rectangle", title: L("没有规则集"), detail: L("规则里的 RULE-SET、DOMAIN-SET、GEOSITE 等会列在这里"), action: nil)
                             .frame(height: 160).glass()
                     }
-                    ForEach(sources, id: \.source) { item in SourceRow(kind: item.kind, source: item.source, profiles: []) }
+                    if !sources.isEmpty { SourceTable(items: sources.map { ($0.kind, $0.source, []) }) }
                 }
                 let others = elsewhere.filter { matches($0.source) }
                 if !others.isEmpty {
                     SectionTitle(text: L("其他配置用到的规则集"))
-                    ForEach(others, id: \.source) { item in SourceRow(kind: item.kind, source: item.source, profiles: item.profiles) }
+                    SourceTable(items: others)
                 }
             }
             .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
@@ -159,78 +159,160 @@ struct RuleSetsView: View {
     }
 }
 
-private struct RuleSetCard: View {
+/// The columns of the rule set table, shared by its header and rows.
+private enum RuleSetColumns {
+    static let entries: CGFloat = 84
+    static let hits: CGFloat = 64
+    static let updated: CGFloat = 108
+    static let uses: CGFloat = 190
+    static let menu: CGFloat = 28
+}
+
+/// The rule sets the running profile uses, as one table: what each is, how big, how often it
+/// matched, when it was read and which rules send its matches where.
+private struct RuleSetTable: View {
+    let sets: [RuleSetStatus]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text("规则集").frame(maxWidth: .infinity, alignment: .leading)
+                Text("条目").frame(width: RuleSetColumns.entries, alignment: .trailing)
+                Text("命中").frame(width: RuleSetColumns.hits, alignment: .trailing)
+                Text("更新").frame(width: RuleSetColumns.updated, alignment: .leading).padding(.leading, 12)
+                Text("规则与策略").frame(width: RuleSetColumns.uses, alignment: .leading)
+                Color.clear.frame(width: RuleSetColumns.menu, height: 1)
+            }
+            .font(DS.captionStrong).foregroundStyle(DS.ink3)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            Divider()
+            ForEach(Array(sets.enumerated()), id: \.element.id) { index, set in
+                if index > 0 { Divider().padding(.leading, 16) }
+                RuleSetRow(set: set)
+            }
+        }
+        .glass()
+    }
+}
+
+private struct RuleSetRow: View {
     let set: RuleSetStatus
     @State private var hovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
+            HStack(spacing: 10) {
                 RuleTypeTag(type: set.label)
-                Text(RuleSetLabel.short(set.source)).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
-                    .appHelp(set.source)
-                Spacer(minLength: 12)
-                if set.error != nil { StatusBadge(text: L("更新失败"), tone: DS.fail) }
-                Menu {
-                    Button("复制地址") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(set.source, forType: .string) }
-                } label: { Image(systemName: "ellipsis") }
-                    .roundMenu().actionHelp("更多操作", detail: "复制规则集地址")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(RuleSetLabel.file(set.source)).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
+                    Text(RuleSetLabel.origin(set.source, from: set.from)).font(DS.caption).foregroundStyle(DS.ink3)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                .appHelp(set.source)
             }
-            HStack(spacing: 18) {
-                fact(L("条目"), "\(set.entries)")
-                fact(L("命中"), "\(set.hits)")
-                fact(L("更新"), set.updated_at.map { SubscriptionFormat.relative(Date(timeIntervalSince1970: TimeInterval($0))) } ?? L("未载入"))
-                if let from = set.from { fact(L("来源"), from) }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(set.entries.formatted()).font(DS.label.monospacedDigit())
+                .frame(width: RuleSetColumns.entries, alignment: .trailing)
+            Text(set.hits.formatted()).font(DS.label.monospacedDigit()).foregroundStyle(set.hits > 0 ? DS.ink : DS.ink3)
+                .frame(width: RuleSetColumns.hits, alignment: .trailing)
+            Group {
+                if set.error != nil {
+                    Label("更新失败", systemImage: "exclamationmark.triangle.fill").foregroundStyle(DS.fail)
+                        .appHelp(set.error ?? "")
+                } else {
+                    Text(set.updated_at.map { SubscriptionFormat.relative(Date(timeIntervalSince1970: TimeInterval($0))) } ?? L("未载入"))
+                        .foregroundStyle(DS.ink2)
+                }
             }
-            if !set.rules.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(set.rules, id: \.self) { use in
-                        HStack(spacing: 8) {
-                            Text(String(format: L("第 %lld 条"), use.index)).font(DS.codeSmall).foregroundStyle(DS.ink3).frame(width: 64, alignment: .leading)
-                            Image(systemName: "arrow.right").font(.system(size: 9)).foregroundStyle(DS.ink3)
-                            Text(use.policy).font(DS.small).foregroundStyle(Semantic.outbound(use.policy))
-                        }
+            .font(DS.small).lineLimit(1)
+            .frame(width: RuleSetColumns.updated, alignment: .leading).padding(.leading, 12)
+            VStack(alignment: .leading, spacing: 3) {
+                if set.rules.isEmpty {
+                    Text("仅用于 DNS 规则").font(DS.small).foregroundStyle(DS.ink3)
+                }
+                ForEach(set.rules.prefix(3), id: \.self) { use in
+                    HStack(spacing: 6) {
+                        Text(String(format: L("第 %lld 条"), use.index)).font(DS.small.monospacedDigit()).foregroundStyle(DS.ink3)
+                        Image(systemName: "arrow.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.ink3)
+                        Text(use.policy).font(DS.smallStrong).foregroundStyle(Semantic.outbound(use.policy)).lineLimit(1)
                     }
                 }
-            } else {
-                Text("只用于 DNS 规则").font(DS.small).foregroundStyle(DS.ink3)
+                if set.rules.count > 3 {
+                    Text(String(format: L("另有 %lld 条规则"), set.rules.count - 3)).font(DS.caption).foregroundStyle(DS.ink3)
+                }
             }
-            if let error = set.error {
-                Text(error).font(DS.small).foregroundStyle(DS.ink2).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-            }
+            .frame(width: RuleSetColumns.uses, alignment: .leading)
+            Menu {
+                Button("复制地址") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(set.source, forType: .string) }
+            } label: { Image(systemName: "ellipsis") }
+                .roundMenu().actionHelp("更多操作", detail: "复制规则集地址")
+                .frame(width: RuleSetColumns.menu)
+                .opacity(hovering ? 1 : 0.5)
         }
-        .padding(DS.cardPadding)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .glass(highlighted: hovering)
+        .padding(.horizontal, 16).padding(.vertical, 11)
+        .background(hovering ? DS.selection : Color.clear)
+        .contentShape(Rectangle())
         .onHover { hovering = $0 }
-    }
-
-    private func fact(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(DS.caption).foregroundStyle(DS.ink3)
-            Text(value).font(DS.smallStrong).lineLimit(1)
-        }
     }
 }
 
-private struct SourceRow: View {
-    let kind: String
-    let source: String
-    let profiles: [String]
+/// Rule sets of profiles that are not running, with the profiles that name them.
+private struct SourceTable: View {
+    let items: [(kind: String, source: String, profiles: [String])]
+
     var body: some View {
-        HStack(spacing: 12) {
-            RuleTypeTag(type: kind)
-            Text(RuleSetLabel.short(source)).font(DS.label).lineLimit(1).truncationMode(.middle).appHelp(source)
-            Spacer(minLength: 12)
-            if !profiles.isEmpty { Text(profiles.joined(separator: L("、"))).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1) }
+        VStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                if index > 0 { Divider().padding(.leading, 16) }
+                HStack(spacing: 10) {
+                    RuleTypeTag(type: item.kind)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(RuleSetLabel.file(item.source)).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
+                        Text(RuleSetLabel.origin(item.source, from: nil)).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                    }
+                    .appHelp(item.source)
+                    Spacer(minLength: 12)
+                    if !item.profiles.isEmpty {
+                        Label(item.profiles.joined(separator: L("、")), systemImage: "doc.text")
+                            .font(DS.small).foregroundStyle(DS.ink2).lineLimit(1)
+                            .appHelp(L("使用此规则集的配置"))
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 11)
+            }
         }
-        .padding(.vertical, 12).padding(.horizontal, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glass()
     }
 }
 
 enum RuleSetLabel {
+    /// The file a rule set reads: the last part of its address or path.
+    static func file(_ source: String) -> String {
+        if let url = URL(string: source), url.host != nil {
+            let file = url.lastPathComponent
+            return file.isEmpty || file == "/" ? url.host! : file
+        }
+        return URL(fileURLWithPath: source).lastPathComponent
+    }
+
+    /// Where it comes from: the host of a remote set, "本地文件" for a path, and whether the
+    /// copy in use came from the network, the cache or the GeoSite database.
+    static func origin(_ source: String, from: String?) -> String {
+        let place = URL(string: source)?.host ?? L("本地文件")
+        let read: String? = switch from {
+        case "database": L("GeoSite 数据库")
+        case "cache": L("本地缓存")
+        case "network": L("已下载")
+        case "signed": L("签名镜像")
+        case "builtin": L("内置")
+        case "file": nil
+        case let other?: other
+        case nil: nil
+        }
+        return read.map { "\(place) · \($0)" } ?? place
+    }
+
     /// `host / file` for an address, the file name for a path.
     static func short(_ source: String) -> String {
         if let url = URL(string: source), let host = url.host {

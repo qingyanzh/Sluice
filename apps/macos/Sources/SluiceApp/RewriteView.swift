@@ -40,11 +40,21 @@ private struct RewriteMitmSection: View {
                 Button(L("编辑")) { editing = .init(section: "MITM", line: nil, snapshot: text, path: core.configPath) }
                     .glassButton().disabled(busy || !core.canChangeProfile)
             }
-            LabeledContent(L("解密的主机"), value: settings.hostnames.isEmpty ? L("还没有主机") : settings.hostnames.joined(separator: ", "))
-            LabeledContent(L("HTTPS 解密"), value: L(settings.enabled ? "开启" : "关闭"))
-            LabeledContent(L("HTTP 抓包"), value: L(settings.httpCapture ? "开启" : "关闭"))
+            HStack(alignment: .top, spacing: 28) {
+                fact(L("HTTPS 解密"), on: settings.enabled)
+                fact(L("HTTP 抓包"), on: settings.httpCapture)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("解密的主机").font(DS.caption).foregroundStyle(DS.ink3)
+                    Text(settings.hostnames.isEmpty ? L("未添加") : settings.hostnames.joined(separator: ", "))
+                        .font(settings.hostnames.isEmpty ? DS.small : DS.code)
+                        .foregroundStyle(settings.hostnames.isEmpty ? DS.ink3 : DS.ink).lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Divider()
             HStack(spacing: 12) {
-                Image(systemName: certificate == .trusted || settings.customCA ? "checkmark.seal" : "seal").foregroundStyle(DS.ink2)
+                Image(systemName: certificate == .trusted || settings.customCA ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(certificate == .trusted || settings.customCA ? DS.ok : DS.warn)
                 Text(certificateText).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if !settings.customCA {
@@ -65,6 +75,13 @@ private struct RewriteMitmSection: View {
         .task(id: core.configPath) { certificate = MitmCertificate.state() }
         .sheet(item: $editing) { request in RewriteMitmSheet(request: request, reloaded: reloaded) }
     }
+    private func fact(_ title: String, on: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(DS.caption).foregroundStyle(DS.ink3)
+            StatusBadge(text: L(on ? "开启" : "关闭"), tone: on ? DS.ok : DS.ink3)
+        }
+    }
+
     private var certificateText: String {
         if settings.customCA { return L("使用配置中指定的证书") }
         switch certificate {

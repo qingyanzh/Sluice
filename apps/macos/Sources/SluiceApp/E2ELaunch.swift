@@ -17,7 +17,7 @@ struct E2ELaunch {
         "nodes": .nodes, "rule": .rule, "rules": .rule, "dns": .dns,
         "stats": .activity, "profile": .profile, "profiles": .profile, "subscriptions": .subscriptions,
         "settings": .overview, "settings-maintenance": .overview, "logs": .logs,
-        "guard": .egressGuard, "extensions": .extensions,
+        "guard": .egressGuard, "extensions": .extensions, "rulesets": .ruleSets, "modules": .modules, "scripts": .scripts, "rewrite": .rewrite,
     ]
     nonisolated(unsafe) private static var termination: DispatchSourceSignal?
 
