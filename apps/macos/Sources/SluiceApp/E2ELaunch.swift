@@ -19,6 +19,15 @@ struct E2ELaunch {
         "settings": .overview, "settings-maintenance": .overview, "logs": .logs,
         "guard": .egressGuard, "extensions": .extensions,
     ]
+    nonisolated(unsafe) private static var termination: DispatchSourceSignal?
+
+    /// Removes a run's preference domain and its file.
+    private static func forget(_ domain: String) {
+        UserDefaults(suiteName: domain)?.removePersistentDomain(forName: domain)
+        CFPreferencesAppSynchronize(domain as CFString)
+        let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/\(domain).plist")
+        try? FileManager.default.removeItem(at: file)
+    }
     static let current = parse(arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment)
 
     let host: String
@@ -59,6 +68,17 @@ struct E2ELaunch {
         defaults.set(config.deletingPathExtension().lastPathComponent, forKey: ProfileStore.activeNameKey)
         defaults.set(false, forKey: "autoStart")
         defaults.set("light", forKey: "appearance")
+        // The throwaway domain goes with the run, so screenshot launches leave no plists behind.
+        let domain = preferenceDomain
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+            Self.forget(domain)
+        }
+        // A screenshot run is usually ended with SIGTERM: quit properly so the domain goes too.
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { Self.forget(domain); exit(0) }
+        source.resume()
+        Self.termination = source
         return defaults
     }
 

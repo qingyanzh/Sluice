@@ -310,7 +310,11 @@ struct GroupConfigSheet: View {
                         } else { added ? remove(candidate.id) : add([candidate.id]) }
                     } label: {
                       HStack(spacing: 10) {
-                        Image(systemName: candidate.symbol).frame(width: 16).foregroundStyle(DS.ink2)
+                        if ["globe", "server.rack"].contains(candidate.symbol), let flag = NodeRegion.flag(for: candidate.title) {
+                            Text(flag).font(.system(size: 14)).frame(width: 16)
+                        } else {
+                            Image(systemName: candidate.symbol).frame(width: 16).foregroundStyle(DS.ink2)
+                        }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(candidate.title).lineLimit(1).truncationMode(.middle)
                             Text(candidate.detail).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
@@ -453,6 +457,7 @@ struct GroupConfigSheet: View {
             Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
             Button(saving ? "正在保存…" : submitTitle ?? "保存") { submit() }
                 .keyboardShortcut(.defaultAction).glassButton(prominent: true)
+                .disabled(saving || group.name.trimmingCharacters(in: .whitespaces).isEmpty)
         }
     }
 

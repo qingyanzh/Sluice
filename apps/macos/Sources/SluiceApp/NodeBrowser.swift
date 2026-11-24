@@ -360,7 +360,21 @@ struct NodeBrowserRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            IconTile(symbol: node.isChain || node.isSubscription ? "link" : "server.rack", size: 28)
+            // The region the name points to, as its flag; a chain shows its link, others a quiet globe.
+            Group {
+                if node.isChain || node.isSubscription {
+                    Image(systemName: "link").font(.system(size: 14, weight: .medium)).foregroundStyle(DS.accent)
+                } else if let flag = NodeRegion.flag(for: node.displayName) {
+                    Text(flag).font(.system(size: 20))
+                } else if let code = NodeRegion.code(for: node.displayName) {
+                    Text(code).font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(DS.ink2)
+                        .frame(width: 24, height: 17)
+                        .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(DS.fieldStroke, lineWidth: 0.75))
+                } else {
+                    Image(systemName: "globe").font(.system(size: 15, weight: .regular)).foregroundStyle(DS.ink3)
+                }
+            }
+            .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 3) {
                 Text(node.displayName).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                 Text(node.canDelete ? node.endpoint : "\(node.transport) · \(node.endpoint)").font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)

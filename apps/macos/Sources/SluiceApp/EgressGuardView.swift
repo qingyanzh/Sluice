@@ -14,7 +14,7 @@ struct EgressGuardPage: View {
                 .pageScrollContent()
         }
         .paneHeader {
-            PaneHeader(title: Pane.egressGuard.title, subtitle: Pane.egressGuard.subtitle) { DesktopCardToggle(kind: .guardStatus) }
+            PaneHeader(title: Pane.egressGuard.title, subtitle: Pane.egressGuard.subtitle) { EmptyView() } trailing: { EmptyView() }
         }
     }
 }
@@ -47,11 +47,11 @@ struct EgressGuardView: View {
                     Button("关闭") { self.error = nil }.glassButton()
                 }
             }
-            if let gap = core.strictModeGap {
+            // The status card below already says what is missing; a separate call-out is only
+            // worth its row when it carries the fix (turning on enhanced mode).
+            if let gap = core.strictModeGap, !core.summary.enhancedMode {
                 Notice(tone: DS.warn, icon: "exclamationmark.shield", title: L("严格模式尚未完全生效"), detail: gap) {
-                    if !core.summary.enhancedMode {
-                        Button("开启增强模式") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }.glassButton(prominent: true)
-                    }
+                    Button("开启增强模式") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }.glassButton(prominent: true)
                 }
             }
             if let leak = state.recentLeaks.first {
@@ -97,6 +97,7 @@ struct EgressGuardView: View {
                 HStack {
                     Text("受守护的服务").font(DS.heading)
                     Spacer()
+                    DesktopCardToggle(kind: .guardStatus)
                     if !settings.entries.isEmpty { addMenu(settings) }
                 }
                 if settings.entries.isEmpty { emptyCard } else {
