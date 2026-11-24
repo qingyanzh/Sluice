@@ -2740,3 +2740,11 @@
 "蓝白极简，安静克制" = "Minimal blue and white, calm and restrained";
 "彩色渐变卡片，层次鲜明" = "Colourful gradient cards with vivid depth";
 "窗口的浅色或深色，两种风格都适用" = "Light or dark windows, for both styles";
+
+/* Strategy group types */
+"在策略页手动指定使用的成员" = "Choose the member yourself on the Policies page";
+"定时测速并使用延迟最低的成员，差距在容差内时不切换" = "Tests regularly and uses the fastest member; stays put within the tolerance";
+"按顺序使用第一个可用的成员，适合主备线路" = "Uses the first member that works, in order; for primary and backup lines";
+"将连接分散到各成员，适合带宽相近的多条线路" = "Spreads connections across members; for lines of similar bandwidth";
+"综合延迟、失败记录与站点历史自动选择，可设优先级" = "Chooses by latency, failures and site history; priorities optional";
+"按当前 Wi-Fi 或网段选择策略，其他网络使用默认策略" = "Chooses a policy by the current Wi-Fi or subnet; other networks use the default";

@@ -44,14 +44,18 @@ struct GroupConfigSheet: View {
 
     static func typeExplanation(_ type: String) -> String {
         switch type {
-        case "select": "在策略页手动选择使用哪个成员，适合需要自己决定出口的场景"
-        case "url-test": "定时测速，自动使用延迟最低的成员，差距在容差内时不切换，避免频繁跳动"
-        case "fallback": "按顺序使用第一个可用的成员，前面的不可用时才顺延，适合有主备之分的节点"
-        case "load-balance": "把连接分摊到各个成员，适合多条带宽相近的线路"
-        case "smart": "根据延迟、失败记录和目标站点的历史自动选择，可用优先级偏向某些节点"
-        case "subnet": "按当前网络（Wi-Fi 名称或网段）选择策略，其余网络使用默认策略"
+        case "select": "在策略页手动指定使用的成员"
+        case "url-test": "定时测速并使用延迟最低的成员，差距在容差内时不切换"
+        case "fallback": "按顺序使用第一个可用的成员，适合主备线路"
+        case "load-balance": "将连接分散到各成员，适合带宽相近的多条线路"
+        case "smart": "综合延迟、失败记录与站点历史自动选择，可设优先级"
+        case "subnet": "按当前 Wi-Fi 或网段选择策略，其他网络使用默认策略"
         default: ""
         }
+    }
+
+    static var typeChoices: [SheetChoice<String>] {
+        kinds.map { SheetChoice(value: $0.0, title: $0.1, icon: $0.2, detail: typeExplanation($0.0)) }
     }
 
     private static let kinds: [(String, String, String)] = [
@@ -98,7 +102,7 @@ struct GroupConfigSheet: View {
             HStack(alignment: .bottom, spacing: 16) {
                 SheetField(label: "名称", prompt: "例如 Proxy", text: $group.name).frame(width: 260)
                 SheetPicker(label: "类型", selection: Binding(get: { group.isSubnet ? "subnet" : group.type.lowercased() }, set: { changeType($0) }),
-                            choices: Self.kinds.map { SheetChoice(value: $0.0, title: $0.1, icon: $0.2) })
+                            choices: Self.typeChoices)
                     .frame(width: 220)
                 Spacer(minLength: 0)
             }

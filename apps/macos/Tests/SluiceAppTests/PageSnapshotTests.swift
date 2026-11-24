@@ -104,6 +104,7 @@ final class PageSnapshotTests: XCTestCase {
             ("settings-network", AnyView(SettingsPaneContent(pane: .network).frame(width: 720, height: 620))),
             ("settings-appearance", AnyView(SettingsPaneContent(pane: .appearance).frame(width: 720, height: 620))),
             ("settings-places", AnyView(SettingsPaneContent(pane: .places).frame(width: 720, height: 620))),
+            ("group-types", AnyView(SheetChoiceList(choices: GroupConfigSheet.typeChoices, selection: "url-test") { _ in }.background(DS.sheet))),
             ("traffic-1", AnyView(Self.traffic(1))), ("traffic-2", AnyView(Self.traffic(2))), ("traffic-3", AnyView(Self.traffic(3))),
             ("traffic-4", AnyView(Self.traffic(4))), ("traffic-6", AnyView(Self.traffic(6))),
             ("add-subscription", AnyView(AddSubscriptionSheet())),
