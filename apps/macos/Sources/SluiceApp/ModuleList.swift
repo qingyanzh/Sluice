@@ -207,31 +207,6 @@ enum RulesPage: String {
     static let key = "rules.page"
 }
 
-struct RulesPageSwitch: View {
-    @AppStorage(RulesPage.key) private var page = RulesPage.rules.rawValue
-    var body: some View {
-        GlassSegmented(options: [(RulesPage.rules.rawValue, L("规则"), nil),
-                                 (RulesPage.ruleSets.rawValue, L("规则集"), nil),
-                                 (RulesPage.modules.rawValue, L("模块"), nil),
-                                 (RulesPage.scripts.rawValue, L("脚本"), nil),
-                                 (RulesPage.rewrites.rawValue, L("重写"), nil)],
-                       selection: $page).frame(width: 280)
-    }
-}
-
-struct RulesPageView: View {
-    @AppStorage(RulesPage.key) private var page = RulesPage.rules.rawValue
-    var body: some View {
-        switch RulesPage(rawValue: page) ?? .rules {
-        case .rewrites: RewriteView()
-        case .scripts: ScriptsView()
-        case .modules: ModulesView()
-        case .ruleSets: RuleSetsView()
-        case .rules: RuleView()
-        }
-    }
-}
-
 struct ModulesView: View {
     @EnvironmentObject var core: Core
     @State private var entries: [ModuleEntry] = []
@@ -265,8 +240,8 @@ struct ModulesView: View {
         }
         .disabled(busy)
         .paneHeader {
-            PaneHeader(title: L("规则"), subtitle: L("模块按配置启用，叠加在配置自己的规则前面")) {
-                RulesPageSwitch()
+            PaneHeader(title: Pane.modules.title, subtitle: Pane.modules.subtitle) {
+                EmptyView()
             } trailing: {
                 Button { Task { await core.refreshModules() } } label: { Label(L("刷新"), systemImage: "arrow.clockwise") }
                     .glassButton().adaptiveAction(L("刷新"), help: L("重新读取模块，远程模块按更新间隔下载"))

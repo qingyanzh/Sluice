@@ -153,10 +153,13 @@ struct E2ELaunch {
                 // "sheet-<name>" opens a dialog and captures it; "close" ends any open dialog.
                 if name == "close", let sheet = window.attachedSheet { window.endSheet(sheet); return }
                 if name == "sheet-new-profile" { core.requestedProfileSheet = .create }
+                // "window-settings+settings.pane=network" opens the settings window on a pane.
+                if name == "window-settings" { NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) }
                 if name == "sheet-new-custom" { core.requestedProfileSheet = .createCustom }
                 Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(2))
-                    let target = name.hasPrefix("sheet-") ? (window.attachedSheet ?? window) : window
+                    try? await Task.sleep(for: .seconds(name.hasPrefix("window-") ? 3 : 2))
+                    let other = NSApp.windows.first { $0 !== window && $0.isVisible && $0.canBecomeKey && !$0.title.hasPrefix("Sluice") && $0.frame.width > 300 }
+                    let target = name.hasPrefix("sheet-") ? (window.attachedSheet ?? window) : name.hasPrefix("window-") ? (other ?? window) : window
                     guard let view = target.contentView?.superview ?? target.contentView,
                           let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
                     view.cacheDisplay(in: view.bounds, to: bitmap)

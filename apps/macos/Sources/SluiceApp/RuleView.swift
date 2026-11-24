@@ -106,7 +106,6 @@ struct RuleView: View {
         }
         .paneHeader {
             PaneHeader(title: "规则", subtitle: Pane.rule.subtitle) {
-                RulesPageSwitch()
                 SearchField(prompt: "搜索规则", text: $filter, width: 160)
             } trailing: {
                 let disabled = skipped.values.map(\.count).reduce(0, +)

@@ -54,8 +54,8 @@ struct ScriptsView: View {
             }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).pageScrollContent()
         }
         .paneHeader {
-            PaneHeader(title: L("规则"), subtitle: L("脚本的来源、触发条件与执行结果")) {
-                HStack { RulesPageSwitch(); SearchField(prompt: L("搜索脚本"), text: $filter, width: 180) }
+            PaneHeader(title: Pane.scripts.title, subtitle: Pane.scripts.subtitle) {
+                HStack { SearchField(prompt: L("搜索脚本"), text: $filter, width: 180) }
             } trailing: {
                 Toggle("脚本", isOn: Binding(get: { enabled }, set: { on in
                     enabled = on; busy = true

@@ -292,6 +292,13 @@ struct SluiceApp: App {
                 }
             }
         }
+        Settings {
+            SettingsWindow()
+                .environmentObject(core)
+                .defaultAppStorage(core.preferences)
+                .themeRoot()
+                .tint(DS.accent)
+        }
         Window("Sluice 面板", id: "dashboard") {
             DashboardView().environmentObject(core).defaultAppStorage(core.preferences)
         }

@@ -4,7 +4,7 @@ import ServiceManagement
 import SwiftUI
 
 enum Pane: String, CaseIterable, Identifiable {
-    case activity, overview, requests, policy, subscriptions, nodes, rule, egressGuard, logs, dns, profile, extensions
+    case activity, overview, requests, policy, subscriptions, nodes, rule, ruleSets, modules, scripts, rewrite, egressGuard, logs, dns, profile, extensions
     var id: String { rawValue }
 
     var title: String {
@@ -16,6 +16,10 @@ enum Pane: String, CaseIterable, Identifiable {
         case .subscriptions: "订阅"
         case .nodes: "节点"
         case .rule: "规则"
+        case .ruleSets: "规则集"
+        case .modules: "模块"
+        case .scripts: "脚本"
+        case .rewrite: "重写与解密"
         case .logs: "日志"
         case .dns: "DNS"
         case .profile: "配置"
@@ -33,6 +37,10 @@ enum Pane: String, CaseIterable, Identifiable {
         case .subscriptions: "link"
         case .nodes: "globe.asia.australia"
         case .rule: "line.3.horizontal.decrease.circle"
+        case .ruleSets: "tray.2"
+        case .modules: "puzzlepiece.extension"
+        case .scripts: "chevron.left.forwardslash.chevron.right"
+        case .rewrite: "arrow.triangle.swap"
         case .logs: "doc.text"
         case .dns: "network"
         case .profile: "curlybraces.square"
@@ -51,6 +59,10 @@ enum Pane: String, CaseIterable, Identifiable {
         case .subscriptions: "节点来源、流量与到期（在「节点」页）"
         case .nodes: "全部可用节点与它们的订阅"
         case .rule: "自上而下匹配，命中即停止"
+        case .ruleSets: "规则引用的规则集：条目、命中与更新"
+        case .modules: "按配置启用，叠加在配置自己的规则前面"
+        case .scripts: "脚本的来源、触发条件与执行结果"
+        case .rewrite: "HTTPS 解密、请求与响应重写、本地响应"
         case .logs: "内核输出"
         case .dns: "缓存的域名解析与剩余有效期"
         case .profile: ""
@@ -64,6 +76,8 @@ enum Pane: String, CaseIterable, Identifiable {
         (nil, [.activity]),
         // Subscriptions are a view of the nodes page (`.subscriptions` still opens it there).
         ("代理", [.requests, .policy, .nodes, .rule, .egressGuard]),
+        // Everything that adds to the rules, each on a page of its own.
+        ("规则扩展", [.ruleSets, .modules, .scripts, .rewrite]),
         ("工具", [.logs, .dns, .profile]),
         // Extensions, by kind: account switching is the first; later ones join this group.
         ("扩展", [.extensions]),
@@ -197,7 +211,27 @@ struct Sidebar: View {
                 .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { panelHovered = inside } }
                 .actionHelp("打开面板", detail: "在单独的窗口里查看请求、流量和策略，关闭主窗口后仍在")
                 .accessibilityLabel("打开面板")
-                row(Pane.pinned)
+                // Settings open in their own window, as in every Mac app (⌘,).
+                SettingsLink {
+                    HStack(spacing: 10) {
+                        Image(systemName: Pane.pinned.icon).font(.system(size: 17, weight: .regular))
+                            .foregroundStyle(DS.ink.opacity(0.78)).frame(width: 24, height: 24)
+                        Text(Pane.pinned.title).font(DS.navigation).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text("⌘,").font(DS.caption).foregroundStyle(DS.ink3)
+                    }
+                    .foregroundStyle(DS.ink)
+                    .padding(.leading, 12).padding(.trailing, 10).frame(height: DS.navigationRowHeight)
+                    .background {
+                        if settingsHovered {
+                            Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableStyle())
+                .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { settingsHovered = inside } }
+                .accessibilityLabel("设置")
             }
             .padding(.horizontal, 14).padding(.bottom, 6)
             StatusFooter().padding(.horizontal, 14).padding(.bottom, 14)
@@ -210,6 +244,7 @@ struct Sidebar: View {
 
     @State private var hovered: Pane?
     @State private var panelHovered = false
+    @State private var settingsHovered = false
 
     private var aurora: Bool { (colorScheme == .dark) }
     @Environment(\.colorScheme) private var scheme
@@ -293,6 +328,7 @@ enum NodesIntent: Equatable { case node, subscription }
 
 struct MainView: View {
     @EnvironmentObject var core: Core
+    @Environment(\.openSettings) private var openSettings
     @State private var pane: Pane? = .activity
     @StateObject private var configDraft = ConfigDraft()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -339,7 +375,11 @@ struct MainView: View {
                 case .requests: RequestsView()
                 case .policy: PolicyView(draft: configDraft)
                 case .subscriptions, .nodes: NodesPage(intent: $nodesIntent)
-                case .rule: RulesPageView()
+                case .rule: RuleView()
+                case .ruleSets: RuleSetsView()
+                case .modules: ModulesView()
+                case .scripts: ScriptsView()
+                case .rewrite: RewriteView()
                 case .logs: LogsView()
                 case .dns: DNSView()
                 case .profile: ConfigView(draft: configDraft)
@@ -359,9 +399,6 @@ struct MainView: View {
                             .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
                             .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
                     }
-                    Button("") { withAnimation(DS.spring) { pane = .overview } }
-                        .keyboardShortcut(",", modifiers: .command)
-                        .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
                     Button("") { withAnimation(.easeOut(duration: 0.12)) { paletteShown.toggle() } }
                         .keyboardShortcut("k", modifiers: .command)
                         .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
@@ -441,6 +478,13 @@ struct MainView: View {
         .tint(DS.accent)
         .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
         .frame(minWidth: 900, minHeight: 640)
+        // Settings are a window of their own: asking for the settings page opens it and
+        // leaves the page shown where it was (E2E screenshots still show the page).
+        .onChange(of: pane) { old, new in
+            guard new == .overview, E2ELaunch.current == nil else { return }
+            openSettings()
+            pane = old ?? .activity
+        }
         .background(WindowGlass(vivid: false))
         .onAppear {
             if let requested = core.requestedPane {
