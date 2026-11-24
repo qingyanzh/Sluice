@@ -186,36 +186,36 @@ enum DS {
     /// hover and pressed. Solid, so they read the same on every card.
     /// On the white surfaces these are a whisper of cool tone, kept for small things only
     /// (icon tiles, chips, tracks); lists inside a card sit on the card with hairlines between rows.
-    static let well = dynamic(light: hex(0xF3F5F8), dark: hex(0x202328), vivid: (hex(0xF1EFF8), hex(0x2C2C2E)))
-    static let wellStrong = dynamic(light: hex(0xEBEEF2), dark: hex(0x282C31), vivid: (hex(0xE6E3F2), hex(0x3A3A3C)))
+    static let well = dynamic(light: hex(0xF3F5F8), dark: hex(0x202328), vivid: (hex(0xF1EFF8), hex(0x2A2A2F)))
+    static let wellStrong = dynamic(light: hex(0xEBEEF2), dark: hex(0x282C31), vivid: (hex(0xE6E3F2), hex(0x36363C)))
     /// Secondary buttons keep their own fill (the colours they had before the surfaces turned
     /// white), so a button still reads as a control on a white card.
     /// The secondary fill for buttons and selections on the page: a neutral white just above
     /// the page tone (never a cool blue-grey, which showed through the glass), and the white it
     /// lifts to under the pointer. Buttons on cards have no fill (`onCard`).
-    static let control = dynamic(light: hex(0xF5F5F3), dark: hex(0x1A1A1C), vivid: (hex(0xFFFFFF), hex(0x1C1C1E)))
-    static let controlLift = dynamic(light: hex(0xFFFFFF), dark: hex(0x222225), vivid: (hex(0xFFFFFF), hex(0x2C2C2E)))
+    static let control = dynamic(light: hex(0xF5F5F3), dark: hex(0x1A1A1C), vivid: (hex(0xFFFFFF), hex(0x222226)))
+    static let controlLift = dynamic(light: hex(0xFFFFFF), dark: hex(0x222225), vivid: (hex(0xFFFFFF), hex(0x2E2E34)))
     /// A selected segment or a hovered control on the page: a gentle step above the page tone,
     /// not a bright white.
-    static let controlRaisedOnPage = dynamic(light: hex(0xFCFCFB), dark: hex(0x222225), vivid: (hex(0xFFFFFF), hex(0x2C2C2E)))
+    static let controlRaisedOnPage = dynamic(light: hex(0xFCFCFB), dark: hex(0x222225), vivid: (hex(0xFFFFFF), hex(0x2E2E34)))
     /// The context's raised tone, for hover: white on a card, a gentle step on the page.
     static func controlRaised(onCard: Bool) -> Color { onCard ? controlLift : controlRaisedOnPage }
     /// The selected segment or row: in tune with its background but not the same. On the warm
     /// page a soft warm white a step above it; on a white card a white in the card's own family.
     /// Both lift on a faint shadow. No warm tone on a card.
-    static let selectionOnPage = dynamic(light: hex(0xFAFAF8), dark: hex(0x26272B), vivid: (hex(0xFFFFFF), hex(0x2C2C2E)))
-    static let selectionOnCard = dynamic(light: hex(0xFFFFFF), dark: hex(0x24262A), vivid: (hex(0xF3F1FC), hex(0x3A3A3C)))
+    static let selectionOnPage = dynamic(light: hex(0xFAFAF8), dark: hex(0x26272B), vivid: (hex(0xFFFFFF), hex(0x2E2E34)))
+    static let selectionOnCard = dynamic(light: hex(0xFFFFFF), dark: hex(0x24262A), vivid: (hex(0xF3F1FC), hex(0x3A3A40)))
     static func selectionFill(onCard: Bool) -> Color { onCard ? selectionOnCard : selectionOnPage }
     /// The fill for buttons and selections on a card: white, in the card's own white family
     /// (a touch brighter than the card), so a control on a card belongs to it.
-    static let controlOnCard = dynamic(light: hex(0xFFFFFF), dark: hex(0x202226), vivid: (hex(0xF7F6FC), hex(0x2C2C2E)))
+    static let controlOnCard = dynamic(light: hex(0xFFFFFF), dark: hex(0x202226), vivid: (hex(0xF7F6FC), hex(0x2E2E34)))
     /// The context's fill for a glass button or a selection.
     static func controlFill(onCard: Bool) -> Color { onCard ? controlOnCard : control }
     /// Dialog inputs: a cool, near-sheet fill in light mode, lifted gently off the dark sheet
     /// in dark mode. The quiet outline separates the field from the surrounding form.
-    static let field = dynamic(light: hex(0xFFFFFF), dark: hex(0x1B1E22), vivid: (hex(0xFFFFFF), hex(0x2C2C2E)))
-    static let fieldStroke = dynamic(light: hex(0xD3D8DE), dark: hex(0x34383E), vivid: (hex(0xD9D5E8), hex(0x3A3A3C)))
-    static let fieldHoverStroke = dynamic(light: hex(0xB8BEC7), dark: hex(0x4B5058), vivid: (hex(0xBDB7D6), hex(0x48484A)))
+    static let field = dynamic(light: hex(0xFFFFFF), dark: hex(0x1B1E22), vivid: (hex(0xFFFFFF), hex(0x2A2A2F)))
+    static let fieldStroke = dynamic(light: hex(0xD3D8DE), dark: hex(0x34383E), vivid: (hex(0xD9D5E8), hex(0x3C3C42)))
+    static let fieldHoverStroke = dynamic(light: hex(0xB8BEC7), dark: hex(0x4B5058), vivid: (hex(0xBDB7D6), hex(0x4A4A51)))
     static let fieldHighlight = Color.white.opacity(0.12)
     /// Accent backgrounds: a wash behind guidance and selection, a fill behind icons and chips.
     static let accentWash = accent.opacity(0.07)
@@ -230,7 +230,7 @@ enum DS {
     /// Colour levels. In light mode the window is a faint warm white and cards, sheets and
     /// popovers a softened white just above it: a small step, so they separate without a grey
     /// and without glare, close to the sidebar's tone. Dark mode keeps a darker window under lighter cards.
-    static let page = dynamic(light: hex(0xF5F5F3), dark: hex(0x0E1114), vivid: (hex(0xF2F1F7), hex(0x000000)))
+    static let page = dynamic(light: hex(0xF5F5F3), dark: hex(0x0E1114), vivid: (hex(0xF2F1F7), hex(0x161618)))
     static let pageDeep = page
     /// Over the sidebar's glass: the page tone, translucent, so the sidebar and the page sit
     /// close together while the glass still shows.
@@ -239,17 +239,17 @@ enum DS {
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0x09 / 255, green: 0x09 / 255, blue: 0x0C / 255, alpha: 0.35)
             : NSColor(srgbRed: 0xF5 / 255, green: 0xF5 / 255, blue: 0xF3 / 255, alpha: 0.6)
 })
-    static let surface = dynamic(light: hex(0xFAFAF9), dark: hex(0x171A1E), vivid: (hex(0xFFFFFF), hex(0x1C1C1E)))
+    static let surface = dynamic(light: hex(0xFAFAF9), dark: hex(0x171A1E), vivid: (hex(0xFFFFFF), hex(0x222226)))
     /// A layer floating over the page (the command palette): one step brighter than a card,
     /// so it separates by tone, not by blur, and small text keeps its contrast on scaled displays.
-    static let floating = dynamic(light: hex(0xFAFAF9), dark: hex(0x1D2126), vivid: (hex(0xFFFFFF), hex(0x2C2C2E)))
+    static let floating = dynamic(light: hex(0xFAFAF9), dark: hex(0x1D2126), vivid: (hex(0xFFFFFF), hex(0x2C2C31)))
     /// Every other row of a long table: a shade under the card, never a stripe of colour.
     static let zebra = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.03) : NSColor.black.withAlphaComponent(0.028)
     })
     /// Sheets and popovers: white like the cards in light mode (fields and cards inside stand
     /// out by their outline); one small step under the card colour in dark mode.
-    static let sheet = dynamic(light: hex(0xFAFAF9), dark: hex(0x131519), vivid: (hex(0xFAF9FD), hex(0x1C1C1E)))
+    static let sheet = dynamic(light: hex(0xFAFAF9), dark: hex(0x131519), vivid: (hex(0xFAF9FD), hex(0x1E1E22)))
     /// Margin of sheet content, header and footer alike.
     static let sheetInset: CGFloat = 24
     /// The card edge: a hairline, darker on light, lighter on dark.
