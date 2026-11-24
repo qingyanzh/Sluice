@@ -97,6 +97,8 @@ enum SubscriptionFormat {
 
 struct SubscriptionsView: View {
     @EnvironmentObject var core: Core
+    /// Only this subscription's card, inside the nodes page (no header or scroll of its own).
+    var only: String? = nil
     @State private var text = ""
     @State private var libraryText = ""
     @State private var adding = false
@@ -123,9 +125,27 @@ struct SubscriptionsView: View {
     }
 
     var body: some View {
+        if let only { embedded(only) } else { page }
+    }
+
+    /// One subscription's card, with its edit, rename and delete sheets.
+    private func embedded(_ name: String) -> some View {
+        VStack(alignment: .leading, spacing: DS.gap) {
+            if let error { ErrorText(raw: error).transition(.opacity) }
+            ForEach(sources.filter { $0.name == name }) { source in
+                SubscriptionCard(source: source,
+                                 edit: { if source.inLibrary { libraryEdit = source } else { editing = source } },
+                                 rename: { if source.inLibrary { libraryRename = .subscription(source.name) } else { renaming = source } },
+                                 delete: { if source.inLibrary { removal = LibraryRemoval(item: .subscription(source.name), core: core) } else { deleting = source } })
+            }
+        }
+        .withSubscriptionSheets(self)
+    }
+
+    private var page: some View {
         let sources = sources
         let nodeCount = sources.compactMap(\.status?.nodeCount).reduce(0, +)
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             PaneHeader(title: "节点", subtitle: sources.isEmpty ? "尚未添加订阅" : "\(sources.count) 个订阅 · \(nodeCount) 个节点") {
                 NodesPageSwitch()
             } trailing: {
@@ -166,6 +186,12 @@ struct SubscriptionsView: View {
             }
         }
         .alignPageScrollContent()
+        .withSubscriptionSheets(self)
+    }
+
+    /// The sheets and confirmations of the subscription cards, for the page and the embedded card.
+    fileprivate func sheets<V: View>(_ content: V) -> some View {
+        content
         .sheet(isPresented: $adding, onDismiss: refresh) { AddSubscriptionSheet() }
         .sheet(item: $editing, onDismiss: refresh) { SubscriptionEditSheet(source: $0) }
         .sheet(item: $renaming, onDismiss: refresh) { SubscriptionRenameSheet(source: $0) }
@@ -683,4 +709,9 @@ private struct LibrarySubscriptionEditSheet: View {
                 .trimmingCharacters(in: CharacterSet(charactersIn: "\"")) ?? ""
         }
     }
+}
+
+
+private extension View {
+    func withSubscriptionSheets(_ view: SubscriptionsView) -> some View { view.sheets(self) }
 }

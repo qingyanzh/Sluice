@@ -172,17 +172,32 @@ struct Sidebar: View {
             .scrollContentBackground(.hidden)
             // A short window scrolls the list; the indicator shows there is more below.
             .scrollIndicators(.automatic)
-            // Settings and the panel window share one row, so the pages above keep their room.
-            HStack(spacing: 6) {
-                row(Pane.pinned)
+            // The panel window is a labelled row like the pages above it, then settings.
+            VStack(spacing: 2) {
                 Button { openWindow(id: "dashboard") } label: {
-                    Image(systemName: "rectangle.split.3x1").font(.system(size: 15, weight: .regular))
-                        .foregroundStyle(DS.ink2).frame(width: DS.navigationRowHeight, height: DS.navigationRowHeight)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 10) {
+                        Image(systemName: "rectangle.split.3x1")
+                            .font(.system(size: 17, weight: .regular))
+                            .foregroundStyle(DS.ink.opacity(0.78))
+                            .frame(width: 24, height: 24)
+                        Text("面板").font(DS.navigation).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.forward.square").font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
+                    }
+                    .foregroundStyle(DS.ink)
+                    .padding(.leading, 12).padding(.trailing, 10).frame(height: DS.navigationRowHeight)
+                    .background {
+                        if panelHovered {
+                            Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(PressableStyle())
-                .actionHelp("打开面板", detail: "在单独的窗口里查看请求、流量和策略")
+                .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { panelHovered = inside } }
+                .actionHelp("打开面板", detail: "在单独的窗口里查看请求、流量和策略，关闭主窗口后仍在")
                 .accessibilityLabel("打开面板")
+                row(Pane.pinned)
             }
             .padding(.horizontal, 14).padding(.bottom, 6)
             StatusFooter().padding(.horizontal, 14).padding(.bottom, 14)
@@ -194,6 +209,7 @@ struct Sidebar: View {
     }
 
     @State private var hovered: Pane?
+    @State private var panelHovered = false
 
     private var aurora: Bool { (colorScheme == .dark) }
     @Environment(\.colorScheme) private var scheme

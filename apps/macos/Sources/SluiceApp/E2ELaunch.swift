@@ -136,8 +136,9 @@ struct E2ELaunch {
                 // "pane+key=value": sets a page preference (a tab) first.
                 var spec = request
                 if let plus = spec.firstIndex(of: "+") {
-                    let setting = spec[spec.index(after: plus)...].split(separator: "=", maxSplits: 1).map(String.init)
-                    if setting.count == 2 { core.preferences.set(setting[1], forKey: setting[0]) }
+                    let tail = spec[spec.index(after: plus)...].split(separator: "@", maxSplits: 1).first.map(String.init) ?? ""
+                    let setting = tail.split(separator: "=", maxSplits: 1).map(String.init)
+                    if setting.count == 2 { core.preferences.set(setting[1], forKey: setting[0]); UserDefaults.standard.set(setting[1], forKey: setting[0]) }
                     spec = String(spec[..<plus]) + (request.contains("@") ? "@" + request.split(separator: "@").last! : "")
                 }
                 let parts = spec.split(separator: "@", maxSplits: 1).map(String.init)
