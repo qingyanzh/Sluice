@@ -11,6 +11,10 @@ enum InterfaceTheme: String, CaseIterable, Hashable {
     static var current: InterfaceTheme {
         NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .vivid : .minimal
     }
+
+    /// Dark Cards is matte: solid near-black surfaces with no glass, rim light or glow, which read
+    /// as bright smears on black.
+    static func matte(_ scheme: ColorScheme) -> Bool { scheme == .dark && current == .vivid }
 }
 
 /// Root views follow the appearance setting (applied app-wide, so colours resolved outside SwiftUI
@@ -24,8 +28,9 @@ struct ThemeRoot: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        // No `.id` rebuild: recreating the window's split view on a change of appearance left
+        // the sidebar under the title bar. Views read `colorScheme`, so they follow by themselves.
         content
-            .id(scheme)
             .preferredColorScheme(chosen.scheme)
             .onAppear { apply() }
             .onChange(of: appearance) { apply() }
@@ -61,6 +66,17 @@ enum HeroTone: Hashable {
         }
     }
     var gradient: LinearGradient { LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing) }
+
+    /// A service's own colour, as its wallet card: the brand where it has one, else a steady pick.
+    static func brand(_ name: String) -> HeroTone {
+        let key = name.lowercased()
+        let known: [(String, HeroTone)] = [("chatgpt", .green), ("openai", .green), ("codex", .green), ("claude", .orange),
+                                           ("anthropic", .orange), ("gemini", .blue), ("google", .blue), ("telegram", .teal),
+                                           ("perplexity", .teal), ("mail", .blue), ("deepseek", .violet), ("grok", .graphite)]
+        if let hit = known.first(where: { key.contains($0.0) }) { return hit.1 }
+        let palette: [HeroTone] = [.violet, .blue, .teal, .green, .orange]
+        return palette[key.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF } % palette.count]
+    }
     var glow: Color { colors[1] }
 }
 
@@ -76,10 +92,11 @@ extension EnvironmentValues {
 /// The card for a page's leading figure: an ordinary card in the minimal theme, a gradient card
 /// with white type and a soft glow of its own colour in the vivid theme.
 struct HeroCard: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
     let tone: HeroTone
     var padding: CGFloat = DS.cardPadding
     func body(content: Content) -> some View {
-        if InterfaceTheme.current == .vivid {
+        if (colorScheme == .dark) {
             let shape = RoundedRectangle(cornerRadius: DS.radius + 4, style: .continuous)
             content
                 .padding(padding)
@@ -89,12 +106,8 @@ struct HeroCard: ViewModifier {
                 .environment(\.colorScheme, .dark)
                 .environment(\.onHero, true)
                 .environment(\.onCard, true)
-                .background {
-                    shape.fill(tone.gradient)
-                        .overlay(shape.fill(RadialGradient(colors: [.white.opacity(0.22), .clear], center: .topLeading, startRadius: 0, endRadius: 420)))
-                        .shadow(color: tone.glow.opacity(0.38), radius: 22, y: 10)
-                }
-                .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
+                // Matte, like a wallet card: the gradient alone, no sheen, rim light or glow.
+                .background { shape.fill(tone.gradient) }
                 .clipShape(shape)
         } else {
             content.padding(padding).frame(maxWidth: .infinity, alignment: .topLeading).glass()
@@ -134,13 +147,21 @@ private struct HeroSecondary: ViewModifier {
 /// rounded square in a gradient of that hue with the symbol in white, so every section carries
 /// a spot of colour. Without a hue, Aurora picks one from the symbol, so each icon keeps its colour.
 struct ThemedGlyph: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.onHero) private var onHero
     let symbol: String
     var tint: Color? = nil
     var size: CGFloat = 26
     var filled = false
 
     var body: some View {
-        if InterfaceTheme.current == .vivid {
+        if onHero {
+            let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+            Image(systemName: symbol).symbolVariant(.fill)
+                .font(.system(size: size * 0.5, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background(Color.white.opacity(0.2), in: shape)
+        } else if (colorScheme == .dark) {
             // Aurora keeps to one hue: a soft wash of the accent (or of a state colour, when the
             // icon stands for a state) behind the symbol in that colour. Colour says something;
             // it is not decoration.
@@ -169,6 +190,7 @@ struct ThemedGlyph: View {
 /// A page's icon in the sidebar. Clear: the bare symbol. Aurora: a small squircle in the
 /// page's own gradient with the symbol in white.
 struct SidebarGlyph: View {
+    @Environment(\.colorScheme) private var colorScheme
     let pane: Pane
     let on: Bool
 
@@ -176,7 +198,7 @@ struct SidebarGlyph: View {
         // Both styles draw bare symbols: the sidebar is for finding a page, and a column of
         // coloured tiles would compete with the content. The current page takes the accent.
         Image(systemName: pane.icon)
-            .symbolVariant(on && InterfaceTheme.current == .vivid ? .fill : .none)
+            .symbolVariant(on && (colorScheme == .dark) ? .fill : .none)
             .font(.system(size: 17, weight: .regular))
             .foregroundStyle(on ? DS.accent : DS.ink.opacity(0.72))
             .frame(width: 24, height: 24)

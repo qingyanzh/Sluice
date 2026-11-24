@@ -108,12 +108,14 @@ import XCTest
                 let measure = NSHostingView(rootView: view)
                 XCTAssertLessThanOrEqual(measure.fittingSize.height, inner.height + 0.5, "\(name) fits a \(size.rawValue) card")
                 guard let folder else { continue }
-                let framed = card.environmentObject(core).frame(width: inner.width, height: inner.height, alignment: .topLeading)
-                    .modifier(DesktopCardSurface(kind: kind)).environmentObject(core).padding(18).background(Backdrop())
-                let hosting = NSHostingView(rootView: framed)
+                let framed = card.environmentObject(core)
+                    .modifier(DesktopCardSurface(kind: kind, size: size)).environmentObject(core).padding(18).background(Backdrop())
+                let dark = ProcessInfo.processInfo.environment["SLUICE_APPEARANCE"] == "dark"
+                NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                let hosting = NSHostingView(rootView: framed.environment(\.colorScheme, dark ? .dark : .light))
                 let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: size.size.width + 36, height: size.size.height + 36),
                                       styleMask: [.borderless], backing: .buffered, defer: false)
-                window.contentView = hosting
+                window.appearance = NSApplication.shared.appearance; window.contentView = hosting
                 hosting.layoutSubtreeIfNeeded()
                 RunLoop.main.run(until: Date().addingTimeInterval(0.2))
                 let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))

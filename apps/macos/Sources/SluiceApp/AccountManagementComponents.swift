@@ -168,6 +168,10 @@ struct SavedAccountCard: View {
     var resetCardCount: Int? = nil
     /// Tokens this account used in the last 7 days (`TokenUsageStore`), as `TokenReport.tokens` writes it.
     var tokenNote: String? = nil
+    /// The service's colour: in Dark Cards the account is a wallet card in it.
+    var tone: HeroTone = .blue
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.onHero) private var onHero
     @State private var resetCardsExpanded = false
     let refresh: () async throws -> Void
     let rename: () -> Void
@@ -182,11 +186,11 @@ struct SavedAccountCard: View {
                     Spacer(minLength: 0)
                     if let plan, !plan.isEmpty {
                         Text(plan.prefix(1).uppercased() + String(plan.dropFirst()))
-                            .font(DS.smallStrong).foregroundStyle(DS.accent)
+                            .font(DS.smallStrong).foregroundStyle(onHero ? Color.white : DS.accent)
                             .lineLimit(1).layoutPriority(1)
                             .padding(.horizontal, 10).frame(height: 24)
-                            .background(DS.accent.opacity(0.10), in: Capsule())
-                            .overlay(Capsule().strokeBorder(DS.accent.opacity(0.22), lineWidth: 0.5))
+                            .background(onHero ? Color.white.opacity(0.2) : DS.accent.opacity(0.10), in: Capsule())
+                            .overlay(Capsule().strokeBorder(onHero ? Color.clear : DS.accent.opacity(0.22), lineWidth: 0.5))
                             .appHelp(plan)
                     }
                     if let currentBadge { StatusBadge(text: currentBadge, tone: DS.accent).fixedSize() }
@@ -268,9 +272,7 @@ struct SavedAccountCard: View {
                 }
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glass()
+        .modifier(WalletCard(tone: tone, dark: colorScheme == .dark, padding: 14))
     }
 
     private func quotaRow(_ quota: SavedAccountQuota) -> some View { SavedAccountQuotaRow(quota: quota) }
@@ -294,6 +296,7 @@ struct SavedResetCard {
 /// left, red below), so the same share left looks the same everywhere.
 /// A quota used up is one plain light grey bar: nothing left to show, and no alarm colour.
 struct QuotaBar: View {
+    @Environment(\.onHero) private var onHero
     /// Percent left, 0–100; nil draws the empty track (not fetched yet).
     let remaining: Double?
     var label = ""
@@ -308,9 +311,9 @@ struct QuotaBar: View {
                 .accessibilityValue(L("已用完"))
         } else if let remaining {
             GeometryReader { geometry in
-                Capsule().fill(DS.quotaTrack)
+                Capsule().fill(onHero ? Color.white.opacity(0.22) : DS.quotaTrack)
                     .overlay(alignment: .leading) {
-                        Capsule().fill(DS.quotaTint(remaining: remaining))
+                        Capsule().fill(onHero ? Color.white : DS.quotaTint(remaining: remaining))
                             .frame(width: geometry.size.width * min(100, max(0, fillsUsed ? 100 - remaining : remaining)) / 100)
                     }
             }
@@ -349,6 +352,21 @@ struct SavedAccountQuotaRow: View {
                         .accessibilityHidden(quota.resetsAt == nil)
                 }
             }
+        }
+    }
+}
+
+
+/// A card that is a wallet card in its colour in Dark Cards, and an ordinary card in Clear.
+struct WalletCard: ViewModifier {
+    let tone: HeroTone
+    let dark: Bool
+    var padding: CGFloat = DS.cardPadding
+    func body(content: Content) -> some View {
+        if dark {
+            content.heroCard(tone, padding: padding)
+        } else {
+            content.padding(padding).frame(maxWidth: .infinity, alignment: .leading).glass()
         }
     }
 }

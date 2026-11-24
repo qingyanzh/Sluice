@@ -83,6 +83,7 @@ struct StateOrb: View {
 /// continuous rounded square. At rest it is a quiet grey tile; when on, it fills with
 /// the accent and the glyph turns white and filled.
 struct IconTile: View {
+    @Environment(\.colorScheme) private var colorScheme
     let symbol: String
     var on = false
     var size: CGFloat = 30
@@ -91,7 +92,7 @@ struct IconTile: View {
     /// A category hue for the resting tile: a light wash behind a symbol in that hue.
     var tint: Color?
     var body: some View {
-        if InterfaceTheme.current == .vivid {
+        if (colorScheme == .dark) {
             ThemedGlyph(symbol: symbol, tint: on ? tone : tint, size: size).accessibilityHidden(true)
         } else {
             clear
@@ -503,6 +504,11 @@ extension View {
     /// adds the refraction, highlight and press response.
     @ViewBuilder
     func glassSurface<S: Shape>(_ shape: S, tint: Color? = nil, interactive: Bool = false, enabled: Bool = true, clear: Bool = false) -> some View {
+        modifier(GlassSurfaceModifier(shape: shape, tint: tint, interactive: interactive, enabled: enabled, clear: clear))
+    }
+
+    @ViewBuilder
+    fileprivate func rawGlass<S: Shape>(_ shape: S, tint: Color?, interactive: Bool, enabled: Bool, clear: Bool) -> some View {
         if #available(macOS 26, *), enabled {
             // `clear` is the see-through variant, for surfaces on the glass window itself.
             let kind = clear ? Glass.clear : Glass.regular
@@ -929,5 +935,19 @@ private struct WindowTitle<Item: View>: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Liquid Glass, except in Aurora dark, where surfaces are matte (glass reads as a bright
+/// smear on near-black).
+private struct GlassSurfaceModifier<S: Shape>: ViewModifier {
+    let shape: S
+    let tint: Color?
+    let interactive: Bool
+    let enabled: Bool
+    let clear: Bool
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        content.rawGlass(shape, tint: tint, interactive: interactive, enabled: enabled && !InterfaceTheme.matte(scheme), clear: clear)
     }
 }
