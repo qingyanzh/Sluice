@@ -1995,6 +1995,7 @@
 "默认拦截 UDP，应用将回退至 TCP" = "UDP is blocked by default; apps fall back to TCP";
 "共享发现" = "Share Findings";
 "%@（系统服务）" = "%@ (system service)";
+"%@ 后台服务" = "%@ background service";
 
 /* Egress guard suspects */
 "%@ 访问了 %@，已临时守护" = "%1$@ used %2$@ and is guarded for now";
