@@ -16,7 +16,7 @@ enum DS {
     static let sidebarMinWidth: CGFloat = 176
     /// Space above each sidebar group's title, between the last row of one group and the next.
     static let sidebarGroupGap: CGFloat = 6
-    static let navigationRowHeight: CGFloat = 44
+    static let navigationRowHeight: CGFloat = 36
     static let dashboardCardHeight: CGFloat = 224
     static let radius: CGFloat = 18
     static let smallRadius: CGFloat = 12
@@ -230,7 +230,7 @@ enum DS {
     /// Colour levels. In light mode the window is a faint warm white and cards, sheets and
     /// popovers a softened white just above it: a small step, so they separate without a grey
     /// and without glare, close to the sidebar's tone. Dark mode keeps a darker window under lighter cards.
-    static let page = dynamic(light: hex(0xF5F5F3), dark: hex(0x0E1114), vivid: (hex(0xF2F1F7), hex(0x161618)))
+    static let page = dynamic(light: hex(0xF5F5F3), dark: hex(0x0E1114), vivid: (hex(0xF2F1F7), hex(0x1C1C1F)))
     static let pageDeep = page
     /// Over the sidebar's glass: the page tone, translucent, so the sidebar and the page sit
     /// close together while the glass still shows.
@@ -239,7 +239,7 @@ enum DS {
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0x09 / 255, green: 0x09 / 255, blue: 0x0C / 255, alpha: 0.35)
             : NSColor(srgbRed: 0xF5 / 255, green: 0xF5 / 255, blue: 0xF3 / 255, alpha: 0.6)
 })
-    static let surface = dynamic(light: hex(0xFAFAF9), dark: hex(0x171A1E), vivid: (hex(0xFFFFFF), hex(0x222226)))
+    static let surface = dynamic(light: hex(0xFAFAF9), dark: hex(0x171A1E), vivid: (hex(0xFFFFFF), hex(0x28282D)))
     /// A layer floating over the page (the command palette): one step brighter than a card,
     /// so it separates by tone, not by blur, and small text keeps its contrast on scaled displays.
     static let floating = dynamic(light: hex(0xFAFAF9), dark: hex(0x1D2126), vivid: (hex(0xFFFFFF), hex(0x2C2C31)))

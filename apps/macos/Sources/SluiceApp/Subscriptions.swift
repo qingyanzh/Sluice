@@ -89,7 +89,11 @@ enum SubscriptionFormat {
     }
 
     static func relative(_ date: Date) -> String {
-        date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: Localization.isEnglish ? "en_US" : "zh_CN")
+        formatter.dateTimeStyle = .named
+        formatter.unitsStyle = Localization.isEnglish ? .abbreviated : .full
+        return formatter.localizedString(for: date, relativeTo: Date())
     }
 }
 
