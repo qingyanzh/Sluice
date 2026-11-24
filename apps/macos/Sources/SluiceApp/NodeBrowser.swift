@@ -162,7 +162,10 @@ struct NodesView: View {
             AdaptiveToolbar(spacing: 10) {
                 SearchField(prompt: "名称、协议或服务器", text: $search, width: nil)
                     .frame(minWidth: 90, idealWidth: 200, maxWidth: 240)
-                Text("\(visible.count) 项").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1).fixedSize()
+                if visible.count != allRecords.count {
+                    // Only while a search or a source narrows the list; the header has the total.
+                    Text(String(format: L("显示 %lld 个"), visible.count)).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1).fixedSize()
+                }
                 Spacer(minLength: 8)
                 actions(allRecords)
             }

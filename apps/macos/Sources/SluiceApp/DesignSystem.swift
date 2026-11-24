@@ -98,12 +98,12 @@ enum DS {
     static let ink = dynamic(light: hex(0x1D232C), dark: hex(0xE9EBEF), vivid: (hex(0x17151F), hex(0xFFFFFF)))
     static let ink2 = Color(nsColor: NSColor(name: nil) { a in
         // Dark Cards: translucent white, so it reads the same on black and on a coloured card.
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.64)
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.72)
             : NSColor(srgbRed: CGFloat((0x50565E >> 16) & 0xFF) / 255, green: CGFloat((0x50565E >> 8) & 0xFF) / 255, blue: CGFloat(0x50565E & 0xFF) / 255, alpha: 1)
     })
     static let ink3 = Color(nsColor: NSColor(name: nil) { a in
         // Dark Cards: translucent white, so it reads the same on black and on a coloured card.
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.44)
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.55)
             : NSColor(srgbRed: CGFloat((0x63686F >> 16) & 0xFF) / 255, green: CGFloat((0x63686F >> 8) & 0xFF) / 255, blue: CGFloat(0x63686F & 0xFF) / 255, alpha: 1)
     })
     /// Border of secondary buttons and fields: visible enough to read as clickable.
