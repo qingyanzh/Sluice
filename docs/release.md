@@ -94,9 +94,10 @@ VERSION=0.1.14 scripts/site-release.sh deploy/downloads
 **仅应用/内核变更时**（`server/`、`website/` 无代码变化），只需两步，无需重编服务或切库：
 
 ```bash
+scp dist/Sluice-0.1.14-*.dmg root@SERVER:/srv/sluice/downloads/
+rsync -az deploy/downloads/templates/ root@SERVER:/srv/sluice/downloads/templates/
 rsync -az --delete --exclude=/extensions/ website/ root@SERVER:/srv/sluice/website/
-scp dist/Sluice-0.1.14-*.dmg deploy/downloads/appcast*.xml deploy/downloads/SHA256SUMS \
-    root@SERVER:/srv/sluice/downloads/
+scp deploy/downloads/appcast*.xml deploy/downloads/SHA256SUMS root@SERVER:/srv/sluice/downloads/
 ```
 
 **当 `server/src`、`server/Cargo.toml` 变化**（账户/网关服务或数据库迁移）时，才需要按
