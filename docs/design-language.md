@@ -154,32 +154,45 @@ Both keep the system's **Liquid Glass for the navigation layer only**: the sideb
 the page tone, `DS.sidebarWash`, over the system glass), the toolbar items, buttons, segmented
 controls, popovers. Content — cards, tables, text — is solid in both, so information stays crisp.
 
-Dark Cards adds:
+Dark mode is **墨蓝石板 (ink-blue slate)**, chosen by the user from three palettes on 2026-11-24.
+Dark is not black, and dark mode changes colours, never layout: every page, card and control is
+laid out exactly as in light mode.
 
-- **Surfaces**: matte graphite, never black: page `#1C1C1F`, cards `#28282D`, controls `#2E2E34`.
-  No glass, rim light, sheen or glow on content (`InterfaceTheme.matte`): they read as smears on a
-  dark page. Secondary and tertiary ink are white at 72 % and 55 %, so captions stay legible on
-  graphite and on coloured cards alike.
-- **Hero cards** (`heroCard(_ tone:)`): the one figure a page leads with (activity state, policy
-  outbound path, guard state, profile overview, token total) on a saturated gradient with white
-  type. Violet unless it reports a state (guard: green / orange / red; a failed core: red).
-  `onHero` turns controls, segmented thumbs, tags and the primary button white; legible text uses
-  `heroPrimary()` / `heroSecondary()`. In light mode the same call is an ordinary Clear card.
-- **Colour tiles**: where a page shows a few peers, each is its own coloured card, like the tiles
-  under a wallet balance: the activity page's outbound mode (teal), current node (blue) and system
-  proxy (green when on, graphite when off) sit side by side at equal width; guard services and
-  saved accounts use their brand colour (`HeroTone.brand`, `WalletCard`). Two neighbouring cards
-  never share a hue.
-- **Icons**: outside hero cards, icons (`ThemedGlyph`, inside `IconTile`) sit on a soft accent
-  wash; only state tints (ok, attention, failure) keep their colour.
-- **Sidebar**: bare symbols; the current page is a soft row with its symbol filled.
+- **Layers by brightness, not shadow**: page `#171B24` < sidebar `#1B2029` (as a wash over the
+  system glass) < cards `#212734` < raised `#2A3142` (hover, selection, popovers, secondary
+  controls; `DS.controlRaisedOnPage`, `selectionOnPage`, `floating`); wells `#262D3B`, sheets
+  `#1D222E`. A card's edge is a faint hairline lit along the top (`CardSurface`, matte path),
+  never a shadow or a glow.
+- **Ink**: `#E8ECF4` primary, `#A6AFC0` secondary, `#7A8396` tertiary — solid slate, not
+  translucent white.
+- **Colours retuned for dark** (less saturated, a little brighter): accent `#7DA2FF`, solid
+  accent under white text `#4A72DE` (primary buttons are this one solid, no gradient), ok
+  `#5BD4A0`, attention `#F1B866`, failure `#F08080`, violet `#B3A6FF`, teal `#6CCFD6`; chart series
+  sapphire, amber, violet, green in the same softened values.
+- **No colour blocks**: `heroCard(_ tone:)` in dark is an ordinary card whose top carries a faint
+  wash of its tone (16 % fading out); colour stays on the figures and state dots inside. Wallet
+  tiles, gradient type cards and per-service gradient desktop cards are gone; `onHero` is no
+  longer set in dark.
+- **Icons**: `ThemedGlyph` keeps its soft accent wash; state tints keep their colour.
 
 ## Pages and windows
 
-One job per page or window. Distinct functions get their own sidebar page (rule sets, modules,
-scripts and rewriting each have one under “规则扩展”) or their own window (Settings as the macOS
-Settings window with toolbar panes, the panel window, the reference flow window), never tabs
-crammed into one page. Lists of like items are tables with aligned columns, not stacks of wide
+One job per page or window. Distinct functions get their own sidebar page or their own window
+(Settings as a System Settings–style window with a searchable sidebar of subjects, the panel
+window, the reference flow window), never tabs crammed into one page. Settings that belong to a
+profile (listen ports, LAN sharing, gateway mode) live on a main-window page (“代理服务”), not in
+the Settings window, which holds app-wide preferences only. Nothing in the sidebar nests or folds.
+
+The main sidebar holds only the places people go every day, in three named blocks: 概览 (活动,
+请求, 日志), 代理 (策略, 节点, 规则, 出口守护), 扩展 (账号切换); names are small and quiet. Rows are 32 pt with space
+between blocks; the settings and 高级配置 sidebars, which hold few items, use roomier 35–36 pt rows: never squeeze rows to make more pages fit; move pages out instead. What a profile
+sets up once and rarely touches (规则集, 模块, 脚本, 重写与解密, DNS, 代理服务) lives in the
+高级配置 window, built like the main window (same split view, sidebar rows, page titles, backdrop).
+The profile page is reached from the profile switcher, which shows as selected while it is open;
+the window rows (高级配置, 面板, 设置) sit below a hairline at the bottom. The settings window uses
+the main window's design language too: the same sidebar rows and selection on the system sidebar
+material, the page title at the top left with its subtitle beside it, the same cards and rows, and
+no status badge beside a switch unless it says something the switch does not. Lists of like items are tables with aligned columns, not stacks of wide
 cards. Empty sections collapse to their title row with “暂无条目” rather than a tall empty card.
 
 Copy: concise and professional. Join clauses with commas or end the sentence; no chains of
