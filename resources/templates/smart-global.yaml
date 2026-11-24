@@ -2,6 +2,11 @@
 # sluice-template-min-app: 1.0.10
 # 与 smart-cn.yaml 相同的分组，不把中国大陆的网站和地址设为直连。
 # 节点来自本配置的订阅；地区按节点名称识别，确认过出口的节点按出口地区（sluice-region）归类，没有节点的地区组不显示。
+# 分组依据：按大多数人的流量来源分组，每组只解决一个“走哪个出口”的问题——
+#   AI（不对中国大陆与香港提供服务，默认不经香港）、社交通讯（Telegram 与海外社交，常需固定地区）、
+#   流媒体（版权按地区，常需切换地区）、Google、开发者（GitHub 等，需要稳定低延迟）、
+#   游戏平台（商店与下载，按地区与速度选择）、Apple / Microsoft（多数服务国内直连更快）、广告拦截，
+#   其余海外流量走默认出口，国内流量直连。没有节点的地区组不显示。
 # 组名和规则原文是覆盖与停用的依据：改动名称或规则时，同步 smart-global.yaml 和 docs/user-guide.md。
 
 x-slow: &slow "(?i)(高倍|(?<![\\d.])(?:[2-9]|[1-9]\\d+)(?:\\.\\d+)?\\s*(?:x|×|倍)|(?:x|×)\\s*(?:[2-9]|[1-9]\\d+)(?:\\.\\d+)?(?![\\d.]))"
@@ -25,11 +30,14 @@ proxy-groups:
   - {name: 韩国, <<: *auto, sluice-region: KR, filter: *kr, exclude-filter: *slow}
   - {name: 其他地区, type: select, include-all-providers: true, sluice-region: OTHER, filter: *other}
   - {name: 全部节点, type: select, include-all-providers: true}
-  # OpenAI、Anthropic 等不对中国大陆和香港提供服务，默认不经香港。
+  # OpenAI、Anthropic、Google Gemini 等不对中国大陆和香港提供服务，默认不经香港。
   - {name: AI, type: select, proxies: [美国, 日本, 新加坡, 台湾, 韩国, 其他地区, 默认出口]}
   - {name: Telegram, type: select, proxies: [默认出口, 香港, 新加坡, 日本, 美国, 全部节点]}
+  - {name: 社交媒体, type: select, proxies: [默认出口, 香港, 台湾, 日本, 新加坡, 美国, 全部节点]}
   - {name: 流媒体, type: select, proxies: [默认出口, 香港, 台湾, 日本, 新加坡, 美国, 全部节点]}
   - {name: Google, type: select, proxies: [默认出口, 香港, 台湾, 日本, 新加坡, 美国, 全部节点]}
+  - {name: 开发者, type: select, proxies: [默认出口, 香港, 日本, 新加坡, 美国, 全部节点, DIRECT]}
+  - {name: 游戏平台, type: select, proxies: [默认出口, 香港, 日本, 美国, 全部节点]}
   - {name: 广告拦截, type: select, proxies: [REJECT, DIRECT]}
 
 rules:
@@ -39,11 +47,22 @@ rules:
   - GEOSITE,anthropic,AI
   - GEOSITE,category-ai-!cn,AI
   - GEOSITE,telegram,Telegram
+  - GEOSITE,twitter,社交媒体
+  - GEOSITE,facebook,社交媒体
+  - GEOSITE,instagram,社交媒体
+  - GEOSITE,whatsapp,社交媒体
+  - GEOSITE,discord,社交媒体
   - GEOSITE,youtube,流媒体
   - GEOSITE,netflix,流媒体
   - GEOSITE,disney,流媒体
+  - GEOSITE,hbo,流媒体
+  - GEOSITE,primevideo,流媒体
   - GEOSITE,spotify,流媒体
+  - GEOSITE,twitch,流媒体
   - GEOSITE,tiktok,流媒体
   - GEOSITE,google,Google
-  - GEOSITE,github,默认出口
+  - GEOSITE,github,开发者
+  - GEOSITE,docker,开发者
+  - GEOSITE,steam,游戏平台
+  - GEOSITE,epicgames,游戏平台
   - MATCH,默认出口
