@@ -198,7 +198,7 @@ struct PolicyView: View {
     @EnvironmentObject var core: Core
     @ObservedObject var draft: ConfigDraft
     @State private var filter = ""
-    @State private var showingGraph = false
+    @Environment(\.openWindow) private var openWindow
     @State private var text = ""
     @State private var document = StructuredConfig("")
     @State private var showUnused = false
@@ -253,14 +253,13 @@ struct PolicyView: View {
             PaneHeader(title: "策略", subtitle: "\(activeName) · \(core.strategyGroups.count) 个策略组") {
                 SearchField(prompt: "搜索策略组或节点", text: $filter, width: 240)
             } trailing: {
-                Button { showingGraph = true } label: { Label("引用关系", systemImage: "point.3.connected.trianglepath.dotted") }
+                Button { openWindow(id: "policy-flow") } label: { Label("引用关系", systemImage: "point.3.connected.trianglepath.dotted") }
                     .glassButton().adaptiveAction("引用关系", help: "规则、策略组和节点之间的引用关系")
                 TestAllLatencyButton(help: "测试当前配置的所有策略组")
                 Button { edit(nil) } label: { Label("新建策略组", systemImage: "plus") }
                     .glassButton(prominent: true).adaptiveAction("新建策略组", help: "创建策略组并选择节点与出站方式").disabled(!core.canChangeProfile)
             }
         }
-        .sheet(isPresented: $showingGraph) { PolicyGraphSheet() }
         .onPageVisibility { if $0 { refreshText() } }
         .task(id: "\(core.configPath)|\(core.state == .running)") {
             refreshText()

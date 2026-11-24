@@ -299,6 +299,10 @@ struct SluiceApp: App {
                 .themeRoot()
                 .tint(DS.accent)
         }
+        Window("引用关系", id: "policy-flow") {
+            PolicyFlowWindow().environmentObject(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
+        }
+        .defaultSize(width: 1180, height: 720)
         Window("Sluice 面板", id: "dashboard") {
             DashboardView().environmentObject(core).defaultAppStorage(core.preferences)
         }
