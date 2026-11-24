@@ -98,6 +98,8 @@ final class PageSnapshotTests: XCTestCase {
             }.padding(24).frame(width: 760, alignment: .leading))),
             ("tokens-hover-late", AnyView(TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 2).frame(width: 820).padding(20))),
             ("tokens-hover-early", AnyView(TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 26).frame(width: 820).padding(20))),
+            ("policy-flow", AnyView(PolicyFlowCanvas(layout: Self.flow(), focus: .constant(nil)).padding(32).frame(width: 1180, height: 640, alignment: .topLeading))),
+            ("policy-flow-focus", AnyView(PolicyFlowCanvas(layout: Self.flow(), focus: .constant("出口")).padding(32).frame(width: 1180, height: 640, alignment: .topLeading))),
             ("settings-general", AnyView(SettingsPaneContent(pane: .general).frame(width: 720, height: 620))),
             ("settings-network", AnyView(SettingsPaneContent(pane: .network).frame(width: 720, height: 620))),
             ("settings-appearance", AnyView(SettingsPaneContent(pane: .appearance).frame(width: 720, height: 620))),
@@ -169,5 +171,18 @@ final class PageSnapshotTests: XCTestCase {
             SubscriptionTrafficLayout(items: items)
         }
         .frame(width: 520, height: DS.dashboardCardHeight).padding(20)
+    }
+
+    static func flow() -> PolicyFlowLayout {
+        let nodes = ["美国 Verizon · 主线 AnyTLS", "美国 Verizon · 备用 AnyTLS"]
+        let groups: [(name: String, type: String, members: [String])] = [
+            ("境内", "select", ["DIRECT", "出口"]), ("境外", "select", ["出口", "DIRECT"]), ("默认", "select", ["出口", "DIRECT"]),
+            ("出口", "select", ["自动"] + nodes), ("自动", "url-test", nodes + ["HK 01", "HK 02", "JP 01", "SG 01"])]
+        var rules: [(number: Int, type: String, policy: String)] = []
+        for i in 1...4 { rules.append((i, i < 3 ? "GEOSITE" : "GEOIP", "境内")) }
+        for i in 5...23 { rules.append((i, i < 10 ? "DOMAIN-SUFFIX" : "IP-CIDR", "DIRECT")) }
+        for i in 24...26 { rules.append((i, "DOMAIN-SET", "境外")) }
+        rules.append((27, "FINAL", "默认"))
+        return PolicyFlowLayout(groups: groups, rules: rules)
     }
 }
