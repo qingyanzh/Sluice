@@ -290,6 +290,7 @@ struct FormDivider: View {
 /// A choice in a form: a coloured symbol, a title and a line of detail; a check on the
 /// trailing edge when it is the one chosen.
 struct RadioRow<Trailing: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     let symbol: String
     let title: String
     let detail: String
@@ -301,7 +302,7 @@ struct RadioRow<Trailing: View>: View {
         HStack(spacing: 12) {
             Button(action: { withAnimation(DS.spring) { action() } }) {
                 HStack(spacing: 12) {
-                    if InterfaceTheme.current == .vivid {
+                    if (colorScheme == .dark) {
                         ThemedGlyph(symbol: symbol, size: 28)
                     } else {
                         Image(systemName: symbol).font(.system(size: 15, weight: .medium))
@@ -360,6 +361,7 @@ struct CheckRow: View {
 
 /// One of the two profile kinds: symbol, name, a badge and one line on what it is for.
 struct ProfileKindCard: View {
+    @Environment(\.colorScheme) private var colorScheme
     let symbol: String
     let title: String
     let badge: String?
@@ -368,7 +370,7 @@ struct ProfileKindCard: View {
     let action: () -> Void
     @State private var hovered = false
     /// Chosen, in Aurora: drawn on its gradient.
-    private var lit: Bool { selected && InterfaceTheme.current == .vivid }
+    private var lit: Bool { selected && (colorScheme == .dark) }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: DS.smallRadius + 2, style: .continuous)
@@ -436,11 +438,12 @@ struct CompactSegmented<T: Hashable>: View {
 
 /// The kind card's fill: the control white (Clear), or, in Aurora, the kind's gradient once chosen.
 private struct KindCardFill: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
     let selected: Bool
     let tone: HeroTone
     let shape: RoundedRectangle
     func body(content: Content) -> some View {
-        if InterfaceTheme.current == .vivid && selected {
+        if (colorScheme == .dark) && selected {
             content
                 .foregroundStyle(.white)
                 .environment(\.colorScheme, .dark)

@@ -299,8 +299,10 @@ private struct DesktopCardRoot: View {
             case .accounts: AccountsDesktopCard(size: size)
             }
         }
-        .frame(width: size.content.width, height: size.content.height, alignment: .topLeading)
-        .modifier(DesktopCardSurface(kind: kind))
+        // A click anywhere that is not a control opens the page with the details.
+        .contentShape(Rectangle())
+        .onTapGesture { AppWindows.showPane?(kind == .guardStatus ? .egressGuard : .extensions) }
+        .modifier(DesktopCardSurface(kind: kind, size: size))
         // The pin: shown under the pointer, or always while the card floats above windows.
         .overlay(alignment: .topTrailing) {
             if hovering || floating {
@@ -345,17 +347,26 @@ private struct DesktopCardRoot: View {
 /// wallpaper reads poorly; the state lives in its badge). Aurora: the guard card is a gradient in
 /// the colour of its state, like a widget; the account card stays a card holding coloured tiles.
 struct DesktopCardSurface: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
     let kind: DesktopCardKind
+    let size: DesktopCardSize
     @EnvironmentObject private var core: Core
     @ObservedObject private var state = EgressGuardState.shared
     func body(content: Content) -> some View {
-        if InterfaceTheme.current == .vivid && kind == .guardStatus {
+        if (colorScheme == .dark) && kind == .guardStatus {
             let tone = EgressGuardPresentation.overall(core.guardSettings, core: core, state: state).tone
             content
-                .heroCard(tone == DS.ok ? .green : tone == DS.fail ? .red : tone == DS.warn ? .orange : .violet, padding: DesktopCardSize.padding)
+                .frame(width: size.content.width, height: size.content.height, alignment: .topLeading)
+                .heroCard(tone == DS.ok ? .green : tone == DS.fail ? .red : tone == DS.warn ? .orange : .graphite, padding: DesktopCardSize.padding)
+                .background(WindowDragArea())
+        } else if colorScheme == .dark {
+            // Dark accounts: the two service tiles are the card, like two widgets side by side.
+            content
+                .frame(width: size.size.width, height: size.size.height, alignment: .topLeading)
                 .background(WindowDragArea())
         } else {
             content
+                .frame(width: size.content.width, height: size.content.height, alignment: .topLeading)
                 .padding(DesktopCardSize.padding)
                 .background(WindowDragArea())
                 .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
@@ -643,7 +654,8 @@ struct QuotaLine: View {
     }
 }
 
-/// A service's tokens on the account card: today's total and a bar for each of the last 14 days.
+/// A service's tokens on the account card as one quiet line: today and the last 7 days. The
+/// detail (by day, model and account) is in the app, a click away.
 struct TokenStrip: View {
     let tool: TokenTool
     @ObservedObject private var store = TokenUsageStore.shared
@@ -651,29 +663,21 @@ struct TokenStrip: View {
     var body: some View {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: .now)
-        let days: [Int] = (0..<14).reversed().map { back in
-            let start = calendar.date(byAdding: .day, value: -back, to: today) ?? today
-            let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start
-            return (store.events[tool] ?? []).filter { $0.date >= start && $0.date < end }
-                .reduce(0) { let (v, o) = $0.addingReportingOverflow($1.counts.total); return o ? Int.max : v }
+        let week = calendar.date(byAdding: .day, value: -6, to: today) ?? today
+        let events = store.events[tool] ?? []
+        let sum = { (from: Date) in events.filter { $0.date >= from }.reduce(0) { let (v, o) = $0.addingReportingOverflow($1.counts.total); return o ? Int.max : v } }
+        HStack(spacing: 6) {
+            Image(systemName: "sparkle").font(.system(size: 10, weight: .semibold)).heroSecondary(DS.ink3)
+            Text("今日").heroSecondary(DS.ink3)
+            TokenAmount(text: TokenReport.tokens(sum(today)))
+            Text("·").heroSecondary(DS.ink3)
+            Text("近 7 天").heroSecondary(DS.ink3)
+            TokenAmount(text: TokenReport.tokens(sum(week)))
+            Spacer(minLength: 0)
         }
-        let peak = max(days.max() ?? 0, 1)
-        HStack(alignment: .bottom, spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("今日 Token").font(DS.caption).heroSecondary(DS.ink3)
-                TokenAmount(text: TokenReport.tokens(days.last ?? 0), font: DS.figure(15))
-            }
-            .frame(width: 84, alignment: .leading)
-            HStack(alignment: .bottom, spacing: 2) {
-                ForEach(Array(days.enumerated()), id: \.offset) { index, value in
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(DS.series[0].opacity(index == days.count - 1 ? 1 : 0.45))
-                        .frame(height: value > 0 ? max(2, 26 * CGFloat(value) / CGFloat(peak)) : 1.5)
-                }
-            }
-            .frame(height: 28, alignment: .bottom)
-        }
-        .appHelp(L("近 14 天每天的 Token 用量，统计本机会话记录"))
+        .font(DS.caption)
+        .lineLimit(1)
+        .appHelp(L("本机会话记录中的 Token 用量，点按卡片查看明细"))
         .task { if store.updatedAt == nil { await store.refresh() } }
     }
 }
@@ -874,6 +878,7 @@ struct AccountList: View {
 /// other accounts to switch to.
 /// Medium: one column each, quotas as single lines. Large: stacked, with bars and resets.
 struct AccountsDesktopCard: View {
+    @Environment(\.colorScheme) private var colorScheme
     let size: DesktopCardSize
     /// Fixed accounts in place of the extensions' (layout tests and previews).
     var preview: [AccountSummary]? = nil
@@ -892,9 +897,10 @@ struct AccountsDesktopCard: View {
     @State private var claudeError: String?
 
     private var showCodex: Bool { codex.installed && codex.enabled }
-    private var aurora: Bool { InterfaceTheme.current == .vivid }
+    private var aurora: Bool { (colorScheme == .dark) }
     /// Aurora gives each service its own colour, as wallet cards do.
-    private func tone(_ summary: AccountSummary) -> HeroTone { .violet }  // one hue: green and orange would read as states
+    /// Each service in its own colour, as wallet cards are.
+    private func tone(_ summary: AccountSummary) -> HeroTone { summary.tool == .chatGPT ? .green : .orange }
     private var showClaude: Bool { claude.installed && claude.enabled }
 
     var body: some View {

@@ -96,6 +96,8 @@ final class PageSnapshotTests: XCTestCase {
                     StatusBadge(text: "需要更新", tone: DS.warn); StatusBadge(text: "1 处泄漏", tone: DS.fail)
                 }
             }.padding(24).frame(width: 760, alignment: .leading))),
+            ("tokens-hover-late", AnyView(TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 2).frame(width: 820).padding(20))),
+            ("tokens-hover-early", AnyView(TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 26).frame(width: 820).padding(20))),
             ("add-subscription", AnyView(AddSubscriptionSheet())),
             ("add-node", AnyView(AddNodeSheet())),
             ("group-new", AnyView(GroupConfigSheet(group: StructuredConfig.Group(), isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"]) { _ in nil })),
@@ -134,5 +136,17 @@ final class PageSnapshotTests: XCTestCase {
             window.contentView = nil
         }
         }
+    }
+
+    static func tokenReport() -> TokenReport {
+        let now = Date()
+        let events = (0..<30).flatMap { day -> [TokenEvent] in
+            let date = Calendar.current.date(byAdding: .day, value: -day, to: now)!
+            return ["gpt-6.1-sol", "gpt-5.8-sol", "gpt-6-astra", "gpt-5.5"].enumerated().map { index, model in
+                TokenEvent(date: date, source: "Codex Desktop", model: model, account: nil, id: nil,
+                           counts: TokenCounts(input: 100_000 * (index + 1), cacheRead: 2_000_000 * ((day % 5) + 1), cacheWrite: 0, output: 50_000))
+            }
+        }
+        return TokenReport.make(events, tool: .codex, now: now, calendar: .current) { _ in nil }
     }
 }

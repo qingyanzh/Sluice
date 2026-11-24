@@ -79,6 +79,8 @@ struct TokenUsageSection: View {
     /// The chosen bar; nil is the latest (today, this week, this month).
     @State private var chosen: Date?
     @State private var hovered: Date?
+    /// Layout tests: the bar (counted from the latest) shown as if under the pointer.
+    var previewHover: Int? = nil
 
     private var origin: String {
         tool == .codex ? L("统计本机 Codex 会话（ChatGPT 应用与 codex 命令），不含普通对话")
@@ -125,6 +127,9 @@ struct TokenUsageSection: View {
             }
             .card()
             Text(origin).font(DS.caption).foregroundStyle(DS.ink3)
+        }
+        .onAppear {
+            if let previewHover { let all = report.buckets(scale); if all.count > previewHover { hovered = all[all.count - 1 - previewHover].start } }
         }
     }
 
@@ -187,9 +192,6 @@ struct TokenUsageSection: View {
                             .opacity(on || hovered == bucket.start ? 1 : 0.5)
                     }
                     .frame(height: 124)
-                    .overlay(alignment: .bottom) {
-                        if hovered == bucket.start, loaded, total > 0 { tooltip(bucket, colours: colours).offset(y: -132).fixedSize() }
-                    }
                     Text(showLabel(index) ? TokenReport.label(bucket.start, scale: scale, latest: latest) : " ")
                         .font(on ? DS.captionStrong : DS.caption).foregroundStyle(on ? DS.accent : DS.ink3)
                         .lineLimit(1).fixedSize().monospacedDigit()
@@ -206,6 +208,25 @@ struct TokenUsageSection: View {
         }
         // The same height before the logs are read and with no bars, so the page never jumps.
         .frame(height: 150, alignment: .bottom)
+        // The hovered bar's split, beside the bar and inside the chart, so the card never clips it:
+        // to the right of bars in the left half, to the left of the others, from the chart's top.
+        .overlay(alignment: .topLeading) {
+            GeometryReader { proxy in
+                let spacing: CGFloat = buckets.count > 12 ? 4 : 10
+                let count = CGFloat(max(buckets.count, 1))
+                let width = (proxy.size.width - spacing * (count - 1)) / count
+                if let index = buckets.firstIndex(where: { $0.start == hovered }), loaded, buckets[index].breakdown.total.total > 0 {
+                    let centre = CGFloat(index) * (width + spacing) + width / 2
+                    let tipWidth: CGFloat = 210
+                    let x = centre < proxy.size.width / 2 ? centre + width / 2 + 6 : centre - width / 2 - 6 - tipWidth
+                    tooltip(buckets[index], colours: colours)
+                        .frame(width: tipWidth, alignment: .leading)
+                        .offset(x: min(max(0, x), proxy.size.width - tipWidth), y: 0)
+                        .transition(.opacity)
+                }
+            }
+            .allowsHitTesting(false)
+        }
         .animation(DS.spring, value: scale)
     }
 
@@ -228,7 +249,7 @@ struct TokenUsageSection: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(TokenReport.title(bucket.start, scale: scale)).font(DS.caption).foregroundStyle(DS.ink3)
             Text(verbatim: TokenReport.tokens(bucket.breakdown.total.total) + " tokens").font(DS.labelStrong)
-            ForEach(bucket.breakdown.models.prefix(5)) { line in
+            ForEach(bucket.breakdown.models.prefix(4)) { line in
                 HStack(spacing: 6) {
                     Circle().fill(colours[line.name] ?? DS.ink3.opacity(0.45)).frame(width: 7, height: 7)
                     Text(line.name).font(DS.caption).lineLimit(1)
@@ -237,7 +258,7 @@ struct TokenUsageSection: View {
                 }
             }
         }
-        .padding(10).frame(minWidth: 190, alignment: .leading)
+        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
         .background(DS.floating, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
         .shadow(color: .black.opacity(0.12), radius: 10, y: 4)

@@ -194,6 +194,7 @@ private struct GlobalOutboundOption: View {
 }
 
 struct PolicyView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject var core: Core
     @ObservedObject var draft: ConfigDraft
     @State private var filter = ""
@@ -332,7 +333,7 @@ struct PolicyView: View {
         OutboundPathFlowLayout(spacing: 6) {
             ForEach(Array(path.enumerated()), id: \.offset) { index, step in
                 let exit = index == path.count - 1
-                let hero = InterfaceTheme.current == .vivid
+                let hero = (colorScheme == .dark)
                 HStack(spacing: 6) {
                     if index > 0 { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(hero ? Color.white.opacity(0.6) : DS.ink3) }
                     Text(subscriptionShortLabel(step))

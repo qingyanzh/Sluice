@@ -105,6 +105,7 @@ enum OutboundMode: String, CaseIterable, Identifiable {
 /// window rather than a separate panel. Selection is a white pill that slides.
 struct Sidebar: View {
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.colorScheme) private var colorScheme
     @Binding var pane: Pane?
     /// Opens the command palette; nil hides the search row (previews and tests).
     var openPalette: (() -> Void)?
@@ -194,7 +195,7 @@ struct Sidebar: View {
 
     @State private var hovered: Pane?
 
-    private var aurora: Bool { InterfaceTheme.current == .vivid }
+    private var aurora: Bool { (colorScheme == .dark) }
     @Environment(\.colorScheme) private var scheme
 
     private func row(_ p: Pane) -> some View {

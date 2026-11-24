@@ -179,7 +179,7 @@ struct ExtensionsView: View {
                                     .init(type: $0.type == "codexRateLimits" ? "Codex 额度重置" : "其他重置卡",
                                           expiresAt: $0.expiresAt, noExpiry: $0.noExpiry == true)
                                 }, resetCardCount: account.resetCredits?.availableCount,
-                                tokenNote: codexTokenNote(account),
+                                tokenNote: codexTokenNote(account), tone: .green,
                                 refresh: { try await manager.refreshUsage(for: account.id) },
                                 rename: { newLabel = account.label; renaming = account },
                                 remove: { removing = account },

@@ -21,6 +21,7 @@ struct EgressGuardPage: View {
 
 /// Protection switches and the guard cards.
 struct EgressGuardView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var core: Core
     @ObservedObject private var state = EgressGuardState.shared
     @State private var editing: EgressGuardSettings.Entry?
@@ -501,7 +502,7 @@ struct EgressGuardView: View {
                 Button { removing = entry } label: { Image(systemName: "trash") }.glassButton().appHelp(L("移除")).disabled(!core.canChangeProfile)
             }
         }
-        .padding(DS.cardPadding).glass()
+        .modifier(WalletCard(tone: HeroTone.brand(entry.name), dark: colorScheme == .dark))
     }
 
     /// A node whose server left over the address family not allowed: why, and the two fixes.

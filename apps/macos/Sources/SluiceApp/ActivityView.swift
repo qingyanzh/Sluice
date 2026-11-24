@@ -4,6 +4,7 @@ import SwiftUI
 
 /// The dashboard uses one column grid and one card shell for all four metrics.
 struct ActivityView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject var core: Core
     @Binding var pane: Pane?
     @Binding var nodesIntent: NodesIntent?
@@ -133,7 +134,34 @@ struct ActivityView: View {
     }
 
     /// Tier 2: how traffic leaves — mode, node, system proxy. Each fact opens the pane that changes it.
-    private var routeCard: some View {
+    /// Dark Cards: three cards of their own, each in its colour, as the tiles under a wallet's balance.
+    @ViewBuilder private var routeCard: some View {
+        if colorScheme == .dark {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DS.gap) { routeTiles }
+                VStack(spacing: DS.gap) { routeTiles }
+            }
+        } else {
+            plainRouteCard
+        }
+    }
+
+    @ViewBuilder private var routeTiles: some View {
+        fact("出站模式", OutboundMode(rawValue: core.mode)?.title ?? core.mode, icon: OutboundMode(rawValue: core.mode)?.icon ?? "arrow.triangle.branch",
+             tone: nil, hue: .violet) { pane = .policy }
+            .heroCard(.violet, padding: 4).frame(minWidth: 220)
+        fact("当前节点", currentNode, icon: "globe.asia.australia", tone: nil, hue: .teal) { pane = core.hasNodes ? .policy : .nodes }
+            .heroCard(.blue, padding: 4).frame(minWidth: 220)
+        if proxyWithoutCore {
+            fact("系统代理", "已开启 · 内核未运行", icon: "network", tone: DS.warn) { pane = .overview }
+                .heroCard(.orange, padding: 4).frame(minWidth: 220)
+        } else {
+            fact("系统代理", core.systemProxyOn ? "已接管" : "未接管", icon: "network", tone: nil) { pane = .overview }
+                .heroCard(core.systemProxyOn ? .green : .graphite, padding: 4).frame(minWidth: 220)
+        }
+    }
+
+    private var plainRouteCard: some View {
         DashboardRouteLayout {
             fact("出站模式", OutboundMode(rawValue: core.mode)?.title ?? core.mode,
                  note: nil,
@@ -173,7 +201,7 @@ struct ActivityView: View {
         let tint = tone ?? hue?.color
         return Button(action: open) {
             HStack(spacing: 12) {
-                ThemedGlyph(symbol: icon, tint: tint, size: InterfaceTheme.current == .vivid ? 30 : 24)
+                ThemedGlyph(symbol: icon, tint: tint, size: (colorScheme == .dark) ? 30 : 24)
                     .frame(height: 32)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 4) {

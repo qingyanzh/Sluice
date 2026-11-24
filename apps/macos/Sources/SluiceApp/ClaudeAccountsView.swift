@@ -273,7 +273,7 @@ struct ClaudeAccountsView: View {
                                 resetCards: entry?.resetCredits?.cards.map {
                                     .init(type: resetType($0.type), expiresAt: $0.expiresAt, count: $0.count)
                                 }, resetCardCount: entry?.resetCredits?.cards.reduce(0, { $0.addingReportingOverflow($1.count).overflow ? Int.max : $0 + $1.count }),
-                                tokenNote: claudeTokenNote(destination),
+                                tokenNote: claudeTokenNote(destination), tone: .orange,
                                 refresh: { try await refreshUsage(destination) },
                                 rename: {
                                     if let profile { edit(profile) }
