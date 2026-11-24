@@ -54,17 +54,21 @@ struct HelperSettingsCard: View {
     @StateObject private var helper = HelperSettings()
 
     var body: some View {
-        SettingsRow(icon: "lock.shield", title: "代理辅助程序", detail: "为系统代理和增强模式提供权限支持") {
-            HStack(spacing: 12) {
-                StatusBadge(text: helper.status.title, tone: tone).fixedSize()
-                Button("卸载", role: .destructive) { helper.uninstall() }
-                    .glassButton().foregroundStyle(DS.fail)
-                    .disabled(helper.busy || core.takeoverBusy || core.isActive || !helper.canUninstall)
-                    .appHelp(core.isActive ? "维护辅助程序前，请先关闭系统代理和增强模式" : "卸载辅助程序")
+        let blocked = helper.busy || core.takeoverBusy || core.isActive
+        SettingsRow(icon: "lock.shield", title: "代理辅助程序",
+                    detail: core.isActive ? "维护前请先关闭系统代理和增强模式" : "为系统代理和增强模式提供权限",
+                    status: (helper.status.title, tone == DS.off ? DS.ink3 : tone)) {
+            HStack(spacing: 8) {
+                // The one thing to do, prominent only while it is needed and possible.
                 Button(helper.busy ? "正在处理…" : helper.status.action) { helper.performAction() }
-                    .glassButton(prominent: helper.status != .ready)
-                    .disabled(helper.busy || core.takeoverBusy || core.isActive)
+                    .glassButton(prominent: helper.status != .ready && !blocked)
+                    .disabled(blocked)
                     .appHelp(core.isActive ? "维护辅助程序前，请先关闭系统代理和增强模式" : helper.status.detail)
+                Menu {
+                    Button("卸载辅助程序…", role: .destructive) { helper.uninstall() }
+                        .disabled(blocked || !helper.canUninstall)
+                } label: { Image(systemName: "ellipsis") }
+                    .roundMenu().appHelp("更多操作")
             }.fixedSize(horizontal: true, vertical: false)
         }
         .onAppear { helper.refresh() }

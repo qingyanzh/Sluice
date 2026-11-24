@@ -95,8 +95,12 @@ struct EgressGuardView: View {
                     .font(DS.small).foregroundStyle(DS.warn).fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: DS.gap) {
-                HStack {
-                    Text("受守护的服务").font(DS.heading)
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(settings.entries.isEmpty ? L("选择要守护的服务") : L("受守护的服务")).font(DS.heading)
+                    if settings.entries.isEmpty {
+                        Text("还没有守护任何服务，点按一个开始设置它允许的出口 IP").font(DS.small).foregroundStyle(DS.ink3)
+                            .lineLimit(1)
+                    }
                     Spacer()
                     DesktopCardToggle(kind: .guardStatus)
                     if !settings.entries.isEmpty { addMenu(settings) }
@@ -357,7 +361,7 @@ struct EgressGuardView: View {
     }
 
     private func presetGrid<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 10)], spacing: 10, content: content)
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 224), spacing: 10)], spacing: 10, content: content)
     }
 
     private func presetButton(_ preset: EgressGuardPreset) -> some View {
@@ -373,7 +377,7 @@ struct EgressGuardView: View {
             .buttonStyle(.plain)
             .solidPopover(isPresented: $pickingFromTile, arrowEdge: .bottom) { guardAppPicker(core.guardSettings) { pickingFromTile = false } }
             Button { startAdding(nil) } label: {
-                presetTile(icon: AnyView(symbolTile("plus")), title: L("自定义"), detail: L("自定义应用与域名"))
+                presetTile(icon: AnyView(symbolTile("square.and.pencil")), title: L("自定义"), detail: L("自定义应用与域名"))
             }.buttonStyle(.plain)
     }
 
@@ -392,12 +396,16 @@ struct EgressGuardView: View {
             icon
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(DS.label).foregroundStyle(DS.ink).lineLimit(1)
-                Text(detail).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                Text(detail).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
+            Image(systemName: "plus.circle").font(.system(size: 15, weight: .regular)).foregroundStyle(DS.accent)
+                .accessibilityHidden(true)
         }
         .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // Tiles in a row share its height, so a two-line description never leaves one taller.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .glass()
         .contentShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
     }
@@ -486,7 +494,7 @@ struct EgressGuardView: View {
                     }.buttonStyle(.plain).padding(.vertical, 5)
                 }
             }
-            section("最近拦截", trailing: status.map { L("共 \($0.blocked) 次") }) {
+            section("最近拦截", trailing: status.map { $0.held > 0 ? L("共 \($0.blocked) 次") + " · " + L("另有 \($0.held) 次等待验证出口") : L("共 \($0.blocked) 次") }) {
                 BlockFeed(blocks: status?.recent ?? [], running: core.state == .running, networkUnavailable: core.networkHealth.needsAttention)
             }
             HStack(spacing: 8) {
@@ -1152,7 +1160,7 @@ struct EgressGuardEditor: View {
                     Image(systemName: group == nil ? "circle.hexagongrid" : "square.stack.3d.up")
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink2).frame(width: 16)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(subscriptionNodeLabel(name)).font(DS.small).lineLimit(1).truncationMode(.middle)
+                        Text(subscriptionNodeLabel(name)).font(DS.small).lineLimit(2).truncationMode(.middle)
                         if let group { Text(L("策略组 · \(group.nodes.count) 个节点")).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1) }
                     }
                     Spacer()

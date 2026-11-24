@@ -4,7 +4,7 @@ import ServiceManagement
 import SwiftUI
 
 enum Pane: String, CaseIterable, Identifiable {
-    case activity, overview, requests, policy, subscriptions, nodes, rule, ruleSets, modules, scripts, rewrite, egressGuard, logs, dns, profile, extensions
+    case activity, overview, requests, policy, subscriptions, nodes, rule, ruleSets, modules, scripts, rewrite, egressGuard, service, logs, dns, profile, extensions
     var id: String { rawValue }
 
     var title: String {
@@ -25,6 +25,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .profile: "配置"
         case .extensions: "账号切换"
         case .egressGuard: "出口守护"
+        case .service: "代理服务"
         }
     }
 
@@ -46,6 +47,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .profile: "curlybraces.square"
         case .extensions: "person.2.circle"
         case .egressGuard: "lock.shield"
+        case .service: "point.3.filled.connected.trianglepath.dotted"
         }
     }
 
@@ -53,7 +55,7 @@ enum Pane: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .activity: "运行状态与实时流量"
-        case .overview: "接管方式、代理服务、启动与外观"
+        case .overview: "接管方式、启动、外观与入口"
         case .requests: ""
         case .policy: "出站模式与策略组"
         case .subscriptions: "节点来源、流量与到期（在「节点」页）"
@@ -64,28 +66,30 @@ enum Pane: String, CaseIterable, Identifiable {
         case .scripts: "脚本的来源、触发条件与执行结果"
         case .rewrite: "HTTPS 解密、请求与响应重写、本地响应"
         case .logs: "内核输出"
-        case .dns: "缓存的域名解析与剩余有效期"
+        case .dns: "DNS 服务器、静态域名与解析规则"
         case .profile: ""
         case .extensions: "ChatGPT 与 Claude 的账号、额度和 Token 用量"
         case .egressGuard: "按出口 IP 校验节点，防止真实 IP 暴露"
+        case .service: "本机与局域网设备怎样连到 Sluice"
         }
     }
 
-    /// Sidebar sections, INI-style: an untitled top group, then titled groups.
+    /// The main window's sidebar holds the places people go every day, in three named blocks:
+    /// watch what happens (概览); route it (代理); tools beside the proxy (扩展). The
+    /// profile page is entered from the profile switcher. What is set up once per profile and then
+    /// rarely touched (`advanced`) lives in its own 高级配置 window, opened from the bottom rows.
     static let sections: [(String?, [Pane])] = [
-        (nil, [.activity]),
+        ("概览", [.activity, .requests, .logs]),
         // Subscriptions are a view of the nodes page (`.subscriptions` still opens it there).
-        ("代理", [.requests, .policy, .nodes, .rule, .egressGuard]),
-        // Everything that adds to the rules, each on a page of its own.
-        ("规则扩展", [.ruleSets, .modules, .scripts, .rewrite]),
-        ("工具", [.logs, .dns, .profile]),
-        // Extensions, by kind: account switching is the first; later ones join this group.
+        ("代理", [.policy, .nodes, .rule, .egressGuard]),
         ("扩展", [.extensions]),
     ]
+    /// Pages of the 高级配置 window, in its sidebar order.
+    static let advanced: [Pane] = [.ruleSets, .modules, .scripts, .rewrite, .dns, .service]
     /// 设置 sits apart at the bottom of the sidebar, above the status footer.
     static let pinned: Pane = .overview
-    /// Sidebar order, which is also the ⌘1…⌘9 order.
-    static let ordered: [Pane] = sections.flatMap(\.1) + [pinned]
+    /// Sidebar order, which is also the ⌘1…⌘9 order; then the profile page (from the switcher).
+    static let ordered: [Pane] = sections.flatMap(\.1) + advanced + [.profile, pinned]
 }
 
 /// Outbound modes, in display order.
@@ -162,18 +166,17 @@ struct Sidebar: View {
                 ForEach(Pane.sections, id: \.1) { title, panes in
                     ForEach(panes) { p in
                         // A group's title sits on top of its first row rather than in a system
-                        // section header or a row of its own: the list keeps a minimum height
-                        // and a gap for those that is larger than the sidebar needs. This way
-                        // the space between groups is ours (`sidebarGroupGap`).
+                        // section header: the list keeps a minimum height and a gap for those
+                        // that is larger than the sidebar needs.
                         VStack(alignment: .leading, spacing: 4) {
                             if let title, p == panes.first {
-                                Text(title).font(DS.smallStrong).foregroundStyle(DS.ink3).lineLimit(1)
-                                    .padding(.leading, 4).padding(.top, DS.sidebarGroupGap)
+                                Text(L(title)).font(DS.captionStrong).foregroundStyle(DS.ink3).lineLimit(1)
+                                    .padding(.leading, 12).padding(.top, DS.sidebarGroupGap)
                                     .accessibilityAddTraits(.isHeader)
                             }
                             row(p)
                         }
-                        .listRowInsets(EdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4))
+                        .listRowInsets(EdgeInsets(top: 1, leading: 4, bottom: 1, trailing: 4))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                     }
@@ -186,8 +189,33 @@ struct Sidebar: View {
             .scrollContentBackground(.hidden)
             // A short window scrolls the list; the indicator shows there is more below.
             .scrollIndicators(.automatic)
+            // The pages scroll above; the windows below stay put, set off by a hairline.
+            Divider().opacity(0.5).padding(.horizontal, 18)
             // The panel window is a labelled row like the pages above it, then settings.
             VStack(spacing: 2) {
+                Button { openWindow(id: "advanced") } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 17, weight: .regular))
+                            .foregroundStyle(DS.ink.opacity(0.78))
+                            .frame(width: 24, height: 24)
+                        Text("高级配置").font(DS.navigation).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.forward.square").font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
+                    }
+                    .foregroundStyle(DS.ink)
+                    .padding(.leading, 12).padding(.trailing, 10).frame(height: DS.navigationRowHeight)
+                    .background {
+                        if advancedHovered {
+                            Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableStyle())
+                .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { advancedHovered = inside } }
+                .actionHelp("高级配置", detail: "规则集、模块、脚本、重写与解密、DNS 和代理服务，在单独的窗口里设置")
+                .accessibilityLabel("打开高级配置")
                 Button { openWindow(id: "dashboard") } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "rectangle.split.3x1")
@@ -233,8 +261,8 @@ struct Sidebar: View {
                 .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { settingsHovered = inside } }
                 .accessibilityLabel("设置")
             }
-            .padding(.horizontal, 14).padding(.bottom, 6)
-            StatusFooter().padding(.horizontal, 14).padding(.bottom, 14)
+            .padding(.horizontal, 14).padding(.top, 2)
+            StatusFooter().padding(.horizontal, 14).padding(.bottom, 6)
         }
         .padding(.top, 4)
         // The page's warm white washed over the sidebar glass, so the two read as one window.
@@ -244,7 +272,9 @@ struct Sidebar: View {
 
     @State private var hovered: Pane?
     @State private var panelHovered = false
+    @State private var advancedHovered = false
     @State private var settingsHovered = false
+
 
     private var aurora: Bool { (colorScheme == .dark) }
     @Environment(\.colorScheme) private var scheme
@@ -262,29 +292,8 @@ struct Sidebar: View {
             .foregroundStyle(DS.ink)
             .padding(.leading, 12).padding(.trailing, 8).frame(height: DS.navigationRowHeight)
             .background {
-                if on && aurora {
-                    // Aurora: the current page lifts as a pane of frosted white (a soft glass
-                    // pane in dark mode), as the selection in the macOS 26 sidebar; the page's
-                    // own coloured icon says which page it is.
-                    RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
-                        .fill(scheme == .dark ? Color.white.opacity(0.10) : Color.white.opacity(0.82))
-                        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
-                            .strokeBorder(LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.18 : 0.9), .white.opacity(0.05)],
-                                                         startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
-                        .shadow(color: Color(red: 0.36, green: 0.27, blue: 0.92).opacity(scheme == .dark ? 0.0 : 0.10), radius: 8, y: 3)
-                        .matchedGeometryEffect(id: "selection", in: ns)
-                } else if on {
-                    Color.clear
-                        // A translucent neutral lift on the sidebar glass: no tint of its own.
-                        .wellSurface(DS.selectionOnPage, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.rimTop, lineWidth: 0.5))
-                        // The current page carries a short accent marker on its leading edge.
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(DS.accentGradient).frame(width: 3, height: 18).padding(.leading, 3)
-                        }
-                        .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
-                        .matchedGeometryEffect(id: "selection", in: ns)
-                } else if hovered == p {
+                if on { SidebarSelection().matchedGeometryEffect(id: "selection", in: ns) }
+                else if hovered == p {
                     Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 }
             }
@@ -296,6 +305,26 @@ struct Sidebar: View {
     }
 }
 
+
+/// The selected row of a sidebar, in the main window and the settings window alike: a soft lift
+/// (frosted in dark mode) with a short accent marker on its leading edge.
+struct SidebarSelection: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
+        if scheme == .dark {
+            shape.fill(Color.white.opacity(0.10))
+                .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.18), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
+                .overlay(alignment: .leading) { Capsule().fill(DS.accentGradient).frame(width: 3, height: 16).padding(.leading, 3) }
+        } else {
+            Color.clear
+                .wellSurface(DS.selectionOnPage, in: shape)
+                .overlay(shape.strokeBorder(DS.rimTop, lineWidth: 0.5))
+                .overlay(alignment: .leading) { Capsule().fill(DS.accentGradient).frame(width: 3, height: 16).padding(.leading, 3) }
+                .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+        }
+    }
+}
 
 /// The app's own appearance setting, independent of the system's.
 enum Appearance: String, CaseIterable {
@@ -329,6 +358,7 @@ enum NodesIntent: Equatable { case node, subscription }
 struct MainView: View {
     @EnvironmentObject var core: Core
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @State private var pane: Pane? = .activity
     @StateObject private var configDraft = ConfigDraft()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -385,6 +415,7 @@ struct MainView: View {
                 case .profile: ConfigView(draft: configDraft)
                 case .extensions: ExtensionsView()
                 case .egressGuard: EgressGuardPage()
+                case .service: ProxyServicePage()
                 }
     }
 
@@ -481,11 +512,21 @@ struct MainView: View {
         // Settings are a window of their own: asking for the settings page opens it and
         // leaves the page shown where it was (E2E screenshots still show the page).
         .onChange(of: pane) { old, new in
-            guard new == .overview, E2ELaunch.current == nil else { return }
-            openSettings()
-            pane = old ?? .activity
+            guard let new, E2ELaunch.current == nil else { return }
+            if new == .overview {
+                openSettings()
+                pane = old ?? .activity
+            } else if Pane.advanced.contains(new) {
+                UserDefaults.standard.set(new.rawValue, forKey: AdvancedConfigWindow.paneKey)
+                core.preferences.set(new.rawValue, forKey: AdvancedConfigWindow.paneKey)
+                openWindow(id: "advanced")
+                pane = old.flatMap { Pane.advanced.contains($0) ? nil : $0 } ?? .activity
+            }
         }
         .background(WindowGlass(vivid: false))
+        .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenSettings)) { _ in openSettings() }
+        .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenFlow)) { _ in openWindow(id: "policy-flow") }
+        .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenAdvanced)) { _ in openWindow(id: "advanced") }
         .onAppear {
             if let requested = core.requestedPane {
                 pane = NodesPage.open(requested)

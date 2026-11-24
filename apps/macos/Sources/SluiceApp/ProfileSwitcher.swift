@@ -81,7 +81,9 @@ struct ProfileSwitcher: View {
             }
             .padding(.leading, 10).padding(.trailing, 10).frame(height: 48)
             .background {
-                if hovered || open {
+                // The switcher is also the entry to the profile page: selected while it is open.
+                if pane == .profile { SidebarSelection() }
+                else if hovered || open {
                     Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 }
             }

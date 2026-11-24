@@ -157,33 +157,26 @@ struct EnhancedModePill: View {
     }
 }
 
+/// The core's state as one quiet line under the sidebar: a dot and a word. The window's
+/// toolbar already shows the takeover; this only says whether Sluice itself is running.
 struct StatusFooter: View {
     @EnvironmentObject var core: Core
     var body: some View {
-        HStack(spacing: 8) {
-            Image(nsImage: AppNames.sluiceIcon).resizable().frame(width: 26, height: 26)
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 5) {
-                    Text("Sluice").font(DS.labelStrong).lineLimit(1)
-                    if core.displayedEnhancedModeOn {
-                        Image(systemName: "shield.lefthalf.filled").font(DS.caption).foregroundStyle(DS.accent)
-                            .appHelp("增强模式").accessibilityLabel("增强模式")
-                    }
-                }
-                HStack(spacing: 4) {
-                    if core.networkHealth.needsAttention {
-                        Circle().fill(DS.warn).frame(width: 6, height: 6)
-                        Text(core.networkHealth.phase == .disconnected ? "网络已断开" : "等待联网").font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
-                    } else {
-                        StatusDot(state: core.displayedCoreState)
-                        Text(core.displayedCoreState.label).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
-                    }
-                }.fixedSize(horizontal: true, vertical: false)
-                    .appHelp(L(core.networkHealth.title) + " · " + core.displayedCoreState.label)
-            }.frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
+        HStack(spacing: 7) {
+            if core.networkHealth.needsAttention {
+                Circle().fill(DS.warn).frame(width: 7, height: 7)
+                Text(core.networkHealth.phase == .disconnected ? "网络已断开" : "等待联网").font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
+            } else {
+                StatusDot(state: core.displayedCoreState)
+                Text("Sluice " + L(core.displayedCoreState.label)).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
+            }
+            if core.displayedEnhancedModeOn {
+                Text("· " + L("增强模式")).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+            }
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12).padding(.vertical, 12)
-        .wellSurface(DS.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+        .padding(.horizontal, 12).frame(height: 24)
+        .appHelp(L(core.networkHealth.title) + " · " + core.displayedCoreState.label)
     }
 }
 

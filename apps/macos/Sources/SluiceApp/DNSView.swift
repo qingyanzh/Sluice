@@ -1,18 +1,18 @@
 import SwiftUI
 
+/// The DNS page holds the profile's DNS settings (configuration); the resolver's cache is
+/// something to watch, so it lives in the panel window (`compact`), one job per surface.
 struct DNSView: View {
     var compact = false
-    @AppStorage("dns.page") private var page = "cache"
     var body: some View {
-        if page == "settings" { DNSSettingsView(page: $page, compact: compact) }
-        else { DNSCacheView(compact: compact, page: $page) }
+        if compact { DNSCacheView(compact: true) }
+        else { DNSSettingsView() }
     }
 }
 
 private struct DNSCacheView: View {
     @EnvironmentObject private var core: Core
     var compact = false
-    @Binding var page: String
     @State private var search = ""
     @State private var entries: [DNSCacheEntry] = []
     @State private var loaded = false
@@ -36,11 +36,8 @@ private struct DNSCacheView: View {
             ($0.name, $0.type) < ($1.name, $1.type)
         }
         VStack(spacing: 0) {
-            PaneHeader(title: Pane.dns.title, subtitle: Pane.dns.subtitle, compact: compact) {
-                HStack {
-                    DNSPageSwitch(page: $page)
-                    SearchField(prompt: "域名、类型或解析结果", text: $search, width: 180)
-                }
+            PaneHeader(title: L("DNS 缓存"), subtitle: L("缓存的域名解析与剩余有效期"), compact: compact) {
+                SearchField(prompt: "域名、类型或解析结果", text: $search, width: 220)
             } trailing: {
                 Button { requestID = UUID() } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
@@ -83,7 +80,7 @@ private struct DNSCacheView: View {
                 }
                 .width(min: 85, ideal: 100)
             }
-            .frame(maxHeight: rows.isEmpty ? .infinity : CGFloat(rows.count) * 28 + 40)
+            .frame(maxHeight: .infinity)
             .scrollContentBackground(.hidden)
             .alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
             .opacity(rows.isEmpty ? 0 : 1)
@@ -126,7 +123,6 @@ private struct DNSCacheView: View {
             }
             .font(DS.caption).monospacedDigit().foregroundStyle(DS.ink2)
             .padding(.horizontal, DS.gutter).padding(.vertical, 12)
-            if !rows.isEmpty { Spacer(minLength: 0) }
         }
         .task(id: RefreshContext(running: core.state == .running, port: core.summary.apiPort, requestID: requestID)) {
             await poll()

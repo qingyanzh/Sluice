@@ -1,16 +1,7 @@
 import SwiftUI
 
-struct DNSPageSwitch: View {
-    @Binding var page: String
-    var body: some View {
-        GlassSegmented(options: [("cache", L("缓存"), nil), ("settings", L("设置"), nil)], selection: $page).frame(width: 140)
-    }
-}
-
 struct DNSSettingsView: View {
     @EnvironmentObject private var core: Core
-    @Binding var page: String
-    let compact: Bool
     @State private var text = ""
     @State private var editing: ProfilePageEdit?
 
@@ -23,14 +14,22 @@ struct DNSSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.gap) {
-                GuideStrip(icon: "network", text: L("DNS 设置属于当前配置，检查通过后保存并应用。缓存记录可在“缓存”中查看"))
+                GuideStrip(icon: "network", text: L("DNS 设置属于当前配置，检查通过后保存并应用。解析缓存在面板的“DNS 缓存”里查看"))
                 general
                 ProfileConfigSection(section: "Host", title: L("静态域名与分域解析"), text: text, reloaded: reload)
                 ProfileConfigSection(section: "DNS Rule", title: L("DNS 规则"), text: text, reloaded: reload)
             }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).pageScrollContent()
         }
         .paneHeader {
-            PaneHeader(title: Pane.dns.title, subtitle: L("编辑当前配置的 DNS、静态域名和解析规则"), compact: compact) { DNSPageSwitch(page: $page) } trailing: { EmptyView() }
+            PaneHeader(title: Pane.dns.title, subtitle: Pane.dns.subtitle) {
+                EmptyView()
+            } trailing: {
+                Button {
+                    core.dashboardTab = "dns"
+                    AppWindows.showDashboard?()
+                } label: { Label(L("DNS 缓存"), systemImage: "rectangle.split.3x1") }
+                    .glassButton().appHelp(L("在面板中查看和清空内核的 DNS 缓存"))
+            }
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { if !core.reloading { reload() } }
         .sheet(item: $editing) { request in DNSGeneralSheet(request: request, reloaded: reload) }

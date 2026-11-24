@@ -133,31 +133,9 @@ struct ActivityView: View {
         .heroCard(core.state.isFailed ? .red : core.state == .running ? .violet : .graphite)
     }
 
-    /// Tier 2: how traffic leaves — mode, node, system proxy. Each fact opens the pane that changes it.
-    /// Dark Cards: three cards of their own, each in its colour, as the tiles under a wallet's balance.
-    @ViewBuilder private var routeCard: some View {
-        if colorScheme == .dark {
-            // Side by side at every width the window allows; the node's name truncates first.
-            HStack(spacing: DS.gap) { routeTiles }.fixedSize(horizontal: false, vertical: true)
-        } else {
-            plainRouteCard
-        }
-    }
-
-    @ViewBuilder private var routeTiles: some View {
-        fact("出站模式", OutboundMode(rawValue: core.mode)?.title ?? core.mode, icon: OutboundMode(rawValue: core.mode)?.icon ?? "arrow.triangle.branch",
-             tone: nil, hue: .violet) { pane = .policy }
-            .heroCard(.teal, padding: 4).frame(minWidth: 0, maxWidth: .infinity)
-        fact("当前节点", currentNode, icon: "globe.asia.australia", tone: nil, hue: .teal) { pane = core.hasNodes ? .policy : .nodes }
-            .heroCard(.blue, padding: 4).frame(minWidth: 0, maxWidth: .infinity)
-        if proxyWithoutCore {
-            fact("系统代理", "已开启 · 内核未运行", icon: "network", tone: DS.warn) { pane = .overview }
-                .heroCard(.orange, padding: 4).frame(minWidth: 0, maxWidth: .infinity)
-        } else {
-            fact("系统代理", core.systemProxyOn ? "已接管" : "未接管", icon: "network", tone: nil) { pane = .overview }
-                .heroCard(core.systemProxyOn ? .green : .graphite, padding: 4).frame(minWidth: 0, maxWidth: .infinity)
-        }
-    }
+    /// Tier 2: how traffic leaves — mode, node, system proxy. Each fact opens the pane that changes
+    /// it. One card in both looks: dark mode changes colours, not layout.
+    private var routeCard: some View { plainRouteCard }
 
     private var plainRouteCard: some View {
         DashboardRouteLayout {
@@ -339,7 +317,7 @@ struct ActivityView: View {
                                 Image(nsImage: AppNames.icon(apps[row.key])).resizable().frame(width: 16, height: 16)
                             }
                             if topBy == 0 {
-                                Text(subscriptionNodeLabel(row.key)).font(DS.small).lineLimit(1).truncationMode(.middle)
+                                Text(subscriptionNodeLabel(row.key)).font(DS.small).lineLimit(2).truncationMode(.middle)
                             } else {
                                 OutboundTag(name: row.key)
                             }

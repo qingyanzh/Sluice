@@ -97,18 +97,21 @@ struct HeroCard: ViewModifier {
     var padding: CGFloat = DS.cardPadding
     func body(content: Content) -> some View {
         if (colorScheme == .dark) {
-            let shape = RoundedRectangle(cornerRadius: DS.radius + 4, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: DS.radius + 2, style: .continuous)
             content
                 .padding(padding)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                .foregroundStyle(.white)
-                // Inks, icons and controls inside resolve as on a dark surface, in light mode too.
-                .environment(\.colorScheme, .dark)
-                .environment(\.onHero, true)
                 .environment(\.onCard, true)
-                // Matte, like a wallet card: the gradient alone, no sheen, rim light or glow.
-                .background { shape.fill(tone.gradient) }
+                .background {
+                    shape.fill(DS.surface)
+                    shape.fill(LinearGradient(colors: [tone.colors[0].opacity(0.16), tone.colors[0].opacity(0.0)],
+                                              startPoint: .top, endPoint: .init(x: 0.5, y: 0.7)))
+                }
                 .clipShape(shape)
+                .overlay {
+                    shape.strokeBorder(DS.hairline, lineWidth: 0.5)
+                    shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.10), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.25)), lineWidth: 0.75)
+                }
         } else {
             content.padding(padding).frame(maxWidth: .infinity, alignment: .topLeading).glass()
         }

@@ -54,7 +54,15 @@ struct DashboardView: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .onAppear { if core.dashboardFocus != nil { tab = .recent } }
+        .onAppear {
+            if core.dashboardFocus != nil { tab = .recent }
+            if let asked = core.dashboardTab.flatMap(Tab.init(rawValue:)) { tab = asked; core.dashboardTab = nil }
+        }
+        .onChange(of: core.dashboardTab) { _, asked in
+            guard let asked = asked.flatMap(Tab.init(rawValue:)) else { return }
+            tab = asked
+            core.dashboardTab = nil
+        }
         .onChange(of: core.dashboardFocus) { _, focus in if focus != nil { tab = .recent } }
         .background(Backdrop()).tint(DS.accent)
         // The title bar draws no band of its own: the page colour runs up behind it, as in the
