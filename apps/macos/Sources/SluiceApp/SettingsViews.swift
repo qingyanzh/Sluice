@@ -425,6 +425,7 @@ struct SettingsSectionContent: View {
         case .diagnostics:
             SettingsGroup(title: titled ? "诊断" : "") {
                         DiagnosticsSettingsCard()
+                        CoreCapabilitiesCard()
                         ReportsSettingsCard()
                     }
         }

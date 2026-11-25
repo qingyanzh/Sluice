@@ -505,6 +505,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             serde_json::json!({
                 "pid": std::process::id(), "enhanced_mode": reloader.enhanced_mode(), "ready": reloader.ready(),
                 "config": reloader.path(), "uid": unsafe { libc::geteuid() },
+                "capabilities": crate::capability::snapshot(),
             })
             .to_string(),
         ),

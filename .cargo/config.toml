@@ -1,0 +1,6 @@
+# Apple silicon: let RustCrypto's AES-GCM use the ARMv8 AES and PMULL instructions (detected at
+# run time). Without these, GHASH runs in software and Shadowsocks/VMess AES-GCM is about six
+# times slower (benches/perf.rs: ~195 MB/s → ~1,180 MB/s). A RUSTFLAGS environment variable
+# replaces these flags; set them there too if you use one.
+[target.aarch64-apple-darwin]
+rustflags = ["--cfg", "polyval_armv8", "--cfg", "aes_armv8"]

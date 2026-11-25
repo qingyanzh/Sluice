@@ -80,14 +80,20 @@ impl ScriptHost {
                     if let Some(exe) = worker::process_host().filter(|_| !host_failed) {
                         if process.is_none() {
                             match ProcessWorker::spawn(exe, uid, memory_mb) {
-                                Ok(worker) => process = Some(worker),
-                                Err(e) => { log::warn!("script worker unavailable, scripts run in the kernel: {e:#}"); host_failed = true; }
+                                Ok(worker) => { process = Some(worker); crate::capability::set("scripts", "sandboxed", "script worker process (dropped root, pure-computation sandbox)"); }
+                                Err(e) => {
+                                    log::warn!("script worker unavailable, scripts run in the kernel: {e:#}"); host_failed = true;
+                                    crate::capability::set("scripts", "in-process", format!("script worker unavailable: {e:#}"));
+                                }
                             }
                         }
+                    } else if worker::process_host().is_none() {
+                        crate::capability::set("scripts", "in-process", "no worker executable here (Network Extension or library)");
                     }
                     let output = match process.as_mut() {
                         Some(worker) => worker.execute(work, &bridge).unwrap_or_else(|e| {
                             process = None;
+                            log::warn!("script worker replaced: {e:#}");
                             Output { value: json!({}), run: ScriptRun { name: job.script.name.clone(), kind: job.script.kind.clone(), time_ms: crate::live::now_ms(),
                                 outcome: "error".into(), error: Some(format!("{e:#}")), ..Default::default() } }
                         }),
