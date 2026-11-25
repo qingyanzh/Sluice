@@ -128,7 +128,11 @@ impl FakeDns {
             TYPE_AAAA => Some(build_response(query, &q, &[], FAKE_TTL)),
             _ => match r.query(query).await {
                 Ok(resp) => Some(resp),
-                Err(_) => exchange(query, &self.upstream).await.ok(),
+                // The live egress servers: they follow a same-interface network change.
+                Err(_) => {
+                    let live = crate::util::egress_dns();
+                    exchange(query, if live.is_empty() { &self.upstream } else { &live }).await.ok()
+                }
             },
         }
     }

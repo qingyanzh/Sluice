@@ -9,6 +9,14 @@ final class NetworkExtensionController: NSObject, OSSystemExtensionRequestDelega
     private var manager: NETunnelProviderManager?
     private var activation: CheckedContinuation<Void, Error>?
     private var generation = UUID()
+    private var statusObserver: NSObjectProtocol?
+    /// `includeAllNetworks` the running tunnel was started with: macOS reads it only when the
+    /// tunnel connects, so a change of strict mode or the kill switch needs a restart.
+    private(set) var startedIncludeAllNetworks: Bool?
+    /// Told when the tunnel's status changes outside Sluice (System Settings, another VPN,
+    /// the extension ending). Called on the main actor.
+    var onStatusChange: ((NEVPNStatus) -> Void)?
+    var status: NEVPNStatus { manager?.connection.status ?? .invalid }
     var isConnected: Bool { manager?.connection.status == .connected || manager?.connection.status == .reasserting }
 
     func prepare() async throws {
@@ -27,7 +35,36 @@ final class NetworkExtensionController: NSObject, OSSystemExtensionRequestDelega
     func adoptConnected() async throws -> Bool {
         let managers = try await NETunnelProviderManager.loadAllFromPreferences()
         manager = managers.first { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == Self.identifier }
+        startedIncludeAllNetworks = manager?.protocolConfiguration?.includeAllNetworks
+        observe(manager)
         return isConnected
+    }
+
+    private func observe(_ manager: NETunnelProviderManager?) {
+        if let statusObserver { NotificationCenter.default.removeObserver(statusObserver) }
+        statusObserver = nil
+        guard let connection = manager?.connection else { return }
+        statusObserver = NotificationCenter.default.addObserver(forName: .NEVPNStatusDidChange, object: connection, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // Only the manager in use: a stale observer's connection is not it.
+                guard let self, let current = self.manager?.connection else { return }
+                self.onStatusChange?(current.status)
+            }
+        }
+    }
+
+    /// A hot profile switch: the running extension recovers (wake, network change) from this
+    /// path from now on. The next start writes the path into the tunnel's preferences again.
+    func updateProfilePath(_ path: String) async throws {
+        guard let manager, let session = manager.connection as? NETunnelProviderSession else { return }
+        let message = try JSONSerialization.data(withJSONObject: ["configPath": path])
+        let reply: Data? = try await withCheckedThrowingContinuation { continuation in
+            do { try session.sendProviderMessage(message) { continuation.resume(returning: $0) } }
+            catch { continuation.resume(throwing: error) }
+        }
+        guard reply.map({ String(decoding: $0, as: UTF8.self) }) == "ok" else {
+            throw APIError(message: "Network Extension 没有确认新的配置路径")
+        }
     }
 
     /// `includeAllNetworks` is macOS's own kill switch: while the tunnel is configured, no
@@ -51,6 +88,8 @@ final class NetworkExtensionController: NSObject, OSSystemExtensionRequestDelega
         try await manager.loadFromPreferences()
         guard generation == token else { throw CancellationError() }
         self.manager = manager
+        startedIncludeAllNetworks = includeAllNetworks
+        observe(manager)
         guard let session = manager.connection as? NETunnelProviderSession else { throw APIError(message: "Network Extension 会话不可用") }
         try session.startTunnel()
         let deadline = ContinuousClock.now + .seconds(50)

@@ -399,7 +399,21 @@ const TEMPLATE_KEY: &str = include_str!("../resources/sparkle-public-key.txt");
 
 /// Where signed templates are published (`<name>.yaml` and `<name>.yaml.sig`).
 fn template_base() -> String {
+    #[cfg(test)]
+    if let Ok(base) = TEST_TEMPLATES.try_with(|t| t.0.clone()) { return base; }
     std::env::var("SLUICE_TEMPLATE_BASE").unwrap_or_else(|_| "https://sluice.top/downloads/templates".into())
+}
+
+fn template_key() -> String {
+    #[cfg(test)]
+    if let Ok(key) = TEST_TEMPLATES.try_with(|t| t.1.clone()) { return key; }
+    TEMPLATE_KEY.to_string()
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    /// A local template site and the key its fixtures are signed with.
+    static TEST_TEMPLATES: (String, String);
 }
 
 fn version_parts(version: &str) -> Vec<u64> {
@@ -478,11 +492,15 @@ async fn template(source: &str, max_age: Duration, validate: &impl Fn(&str) -> R
     // may already hold the next version's signature (for a body that failed to download or
     // that this installation's rollout excludes); the previous template must stay usable.
     let accepted_path = cache_path(&format!("{url}.sig#accepted"), None);
-    let enabled = cfg!(not(test)) || std::env::var_os("SLUICE_TEMPLATE_BASE").is_some();
+    #[cfg(test)]
+    let enabled = std::env::var_os("SLUICE_TEMPLATE_BASE").is_some() || TEST_TEMPLATES.try_with(|_| ()).is_ok();
+    #[cfg(not(test))]
+    let enabled = true;
+    let key = template_key();
     if enabled && (downloaded || max_age.is_zero() || scheduled_refresh()) {
         let id = install_id();
         let admits = |text: &str, signature: &str| -> Result<()> {
-            verify_template(text, signature, TEMPLATE_KEY)?;
+            verify_template(text, signature, &key)?;
             rollout_admits(text, &id)?;
             validate(text)
         };
@@ -1068,6 +1086,83 @@ mod tests {
         let mut result = format!("HTTP/1.1 {status}\r\n{headers}Connection: close\r\n\r\n").into_bytes();
         result.extend_from_slice(body);
         result
+    }
+
+    /// A signing key for template fixtures, the template-site override and an isolated cache.
+    use ring::signature::KeyPair as _;
+    struct TemplateSite { key: String, pair: ring::signature::Ed25519KeyPair, cache: crate::util::TestPath }
+    impl TemplateSite {
+        fn new() -> Self {
+            use base64::Engine;
+            let rng = ring::rand::SystemRandom::new();
+            let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+            let pair = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+            let key = base64::engine::general_purpose::STANDARD.encode(pair.public_key().as_ref());
+            let cache = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-templates-{}", rand::random::<u64>())));
+            std::fs::create_dir_all(&cache).unwrap();
+            TemplateSite { key, pair, cache }
+        }
+        fn sign(&self, text: &str) -> Vec<u8> {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD.encode(self.pair.sign(text.as_bytes()).as_ref()).into_bytes()
+        }
+        async fn run<T>(&self, base: &str, future: impl std::future::Future<Output = T>) -> T {
+            crate::resource_cache::with_test_directory(self.cache.to_path_buf(),
+                TEST_TEMPLATES.scope((base.to_string(), self.key.clone()), future)).await
+        }
+    }
+
+    /// K02-07: the website's signature already belongs to the next template, whose body this
+    /// install cannot take (its rollout excludes it, or the download fails). The previous signed
+    /// copy stays in use, verified by the signature it was accepted with.
+    #[tokio::test]
+    async fn a_new_signature_never_invalidates_the_previous_signed_template() {
+        let site = TemplateSite::new();
+        let builtin = builtin_template("sluice:template/smart-cn").unwrap();
+        let a = format!("{builtin}\n# fixture A\n");
+        let b = format!("{builtin}\n# sluice-template-rollout: 0\n# fixture B\n");
+        let ok = |body: &[u8]| response("200 OK", &format!("Content-Length: {}\r\n", body.len()), body);
+        let (base, server) = mock_http(vec![
+            ok(&site.sign(&a)), ok(a.as_bytes()),
+            ok(&site.sign(&b)), ok(b.as_bytes()),
+            ok(&site.sign(&b)), response("500 Internal Server Error", "Content-Length: 0\r\n", b""),
+        ]).await;
+        let fetch = || template("sluice:template/smart-cn", Duration::ZERO, &|_: &str| Ok(()));
+        site.run(&base, async {
+            let first = fetch().await.unwrap();
+            assert_eq!((first.from, first.text.as_str()), ("signed", a.as_str()));
+            // B is signed and published, but this install is outside its rollout.
+            let kept = fetch().await.unwrap();
+            assert_eq!((kept.from, kept.text.as_str()), ("signed-cache", a.as_str()), "{:?}", kept.last_error);
+            // B's body cannot be downloaded.
+            let kept = fetch().await.unwrap();
+            assert_eq!((kept.from, kept.text.as_str()), ("signed-cache", a.as_str()), "{:?}", kept.last_error);
+        }).await;
+        let requests = server.await.unwrap();
+        assert_eq!(requests.iter().filter(|r| r.starts_with("GET /smart-cn.yaml.sig ")).count(), 3);
+    }
+
+    /// K02-08: a first start uses the built-in template without asking the website; the first
+    /// scheduled update downloads the signed one, with no manual update needed.
+    #[tokio::test]
+    async fn a_scheduled_refresh_makes_the_first_template_download() {
+        let site = TemplateSite::new();
+        let builtin = builtin_template("sluice:template/smart-cn").unwrap();
+        let published = format!("{builtin}\n# fixture published\n");
+        let ok = |body: &[u8]| response("200 OK", &format!("Content-Length: {}\r\n", body.len()), body);
+        let (base, server) = mock_http(vec![ok(&site.sign(&published)), ok(published.as_bytes())]).await;
+        let interval = Duration::from_secs(86400);
+        site.run(&base, async {
+            let startup = template("sluice:template/smart-cn", interval, &|_: &str| Ok(())).await.unwrap();
+            assert_eq!(startup.from, "builtin", "a first start never waits on the network");
+            let scheduled = as_scheduled_refresh(template("sluice:template/smart-cn", interval, &|_: &str| Ok(()))).await.unwrap();
+            assert_eq!((scheduled.from, scheduled.text.as_str()), ("signed", published.as_str()));
+            // From then on the downloaded copy is used, fresh within the interval.
+            let cached = template("sluice:template/smart-cn", interval, &|_: &str| Ok(())).await.unwrap();
+            assert_eq!(cached.text, published);
+        }).await;
+        let requests = server.await.unwrap();
+        assert_eq!(requests.len(), 2, "only the scheduled refresh asked the website: {requests:?}");
     }
 
     #[test]

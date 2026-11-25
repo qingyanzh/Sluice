@@ -67,7 +67,8 @@ async fn start_tun(
         .iter()
         .map(|s| s.parse::<IpAddr>().map(|ip| SocketAddr::new(ip, 53)).with_context(|| format!("bad dns-server {s:?}")))
         .collect::<Result<_>>()?;
-    if upstream.is_empty() {
+    let from_system = upstream.is_empty();
+    if from_system {
         upstream = sysnet::system_dns(|ip| matches!(ip, IpAddr::V4(v4) if probe.contains(v4)));
     }
     if upstream.is_empty() {
@@ -82,6 +83,7 @@ async fn start_tun(
     let if_index = sysnet::if_index(&iface).ok_or_else(|| anyhow!("no index for interface {iface}"))?;
     log::info!("egress via {iface}, upstream DNS {upstream:?}");
     util::set_egress(util::Egress { if_index: Some(if_index), dns: upstream.clone() });
+    if from_system { sysnet::follow_dhcp_dns(&iface, &upstream, net, prefix); }
     match egress_self_test(&upstream).await {
         Ok(()) => log::info!("egress self-test via {iface} before routes: ok"),
         Err(e) => log::warn!("egress self-test via {iface} before routes FAILED: {e:#}"),

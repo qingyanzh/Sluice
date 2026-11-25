@@ -1308,6 +1308,7 @@ extension Core {
     /// only when the user disarmed it. Armed but not running is left as it is: only an
     /// explicit stop, a successful switch to another mode or quitting lifts it.
     func syncKillSwitch() async {
+        reconfigureNetworkExtensionIfNeeded()
         await apply(KillSwitchPolicy.afterSettingsChange(armed: killSwitchArmed, wanted: killSwitchWanted, carrying: helperCoreCarries))
     }
 

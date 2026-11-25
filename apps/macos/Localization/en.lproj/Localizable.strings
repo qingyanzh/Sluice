@@ -486,6 +486,7 @@
 "格式不正确" = "Invalid format";
 "检查" = "Check";
 "检查中…" = "Checking…";
+"添加中…" = "Adding…";
 "检查更新…" = "Check for Updates…";
 "检查网络是否可用，如订阅需要代理才能访问，可先开启系统代理再更新" = "Check the network; if the subscription needs a proxy to reach, turn on the system proxy first and update again";
 "检查通过后保存，并让运行中的内核重新加载 (⌘S)" = "Check, save, and let the running core reload (⌘S)";
@@ -2365,6 +2366,7 @@
 "从文件或地址添加 .sgmodule 模块" = "Add a .sgmodule module from a file or address";
 "已停用" = "Off";
 "未应用" = "Not Applied";
+"更新失败，仍在使用上次下载的版本：" = "Update failed; still using the last downloaded version: ";
 "不适用于本机" = "Not for This Mac";
 "已应用 %lld 行" = "%lld lines applied";
 "停用这个模块" = "Turn this module off";

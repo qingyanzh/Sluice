@@ -171,6 +171,11 @@ pub fn set_egress(e: Egress) {
     *EGRESS.write().unwrap() = Some(e);
 }
 
+/// The network changed on the same interface: its DNS servers replace the old ones.
+pub fn set_egress_dns(dns: Vec<SocketAddr>) {
+    if let Some(e) = EGRESS.write().unwrap().as_mut() { e.dns = dns; }
+}
+
 /// A DIRECT policy pinned to one interface (`interface=`): sockets opened while it is in
 /// scope bind there instead of the physical egress, and with `dns-follow-interface` names
 /// resolve through that interface's own DNS servers.

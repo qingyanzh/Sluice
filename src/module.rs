@@ -103,6 +103,9 @@ pub struct ModuleStatus {
     pub error: Option<String>,
     /// The module does not apply here (`#!system`, `#!requirement`).
     pub skipped: Option<String>,
+    /// The latest download failed or was not a usable module: the last usable copy applies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale: Option<String>,
 }
 
 pub(crate) fn split_params(text: &str) -> Vec<String> {
@@ -352,7 +355,7 @@ pub async fn apply(cfg: Config, base: &Path, strict: bool) -> Result<Config> {
             // A download that is not a module (a maintenance page, an error body) must not
             // replace the last usable copy in the cache.
             |text| preview(text).map(|_| ())).await {
-            Ok(result) => result.text,
+            Ok(result) => { status.stale = result.last_error.clone(); result.text }
             // A local file that is missing is the profile's mistake; a remote module that
             // cannot be downloaded right now must not keep the profile from loading.
             Err(e) if strict && !module.location.starts_with("http://") && !module.location.starts_with("https://") =>
@@ -457,6 +460,52 @@ mod tests {
         let dir = dir(files);
         let cfg = Config::parse(profile)?;
         apply(cfg, &dir, strict).await
+    }
+
+    /// K03-03: a remote module whose server later answers with a maintenance page or with
+    /// something that is not a usable module keeps the last usable copy, cached and applied,
+    /// and the failed update is reported.
+    #[tokio::test]
+    async fn an_unusable_module_download_keeps_the_last_usable_copy() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let good = "#!name=Filter\n[Rule]\nDOMAIN,blocked.example,REJECT\n";
+        let bodies = [good, "<html><body>Down for maintenance</body></html>", "[Proxy]\nEvil = socks5, e.example, 1\n"];
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/filter.sgmodule", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for body in bodies {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+                let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                socket.write_all(reply.as_bytes()).await.unwrap();
+                socket.shutdown().await.unwrap();
+            }
+        });
+        let cache = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-module-cache-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&cache).unwrap();
+        let base = dir(&[]);
+        let profile = format!("{PROFILE}[Module]\nFilter = {url}\n");
+        crate::resource_cache::with_test_directory(cache.to_path_buf(), async {
+            let cached = crate::ruleset::cache_path(&url, None);
+            let blocked = |cfg: &Config| cfg.rules.iter().any(|r| format!("{:?}", r.matcher).contains("blocked.example") && r.policy == "REJECT");
+            let cfg = apply(Config::parse(&profile).unwrap(), &base, false).await.unwrap();
+            assert!(blocked(&cfg), "the module applies");
+            assert_eq!(cfg.module_status[0].stale, None);
+            assert_eq!(std::fs::read_to_string(&cached).unwrap(), good);
+            for attempt in 1..=2 {
+                // Past the update interval: the next load downloads again.
+                let old = std::time::SystemTime::now() - Duration::from_secs(3 * 86400);
+                std::fs::File::options().write(true).open(&cached).unwrap().set_modified(old).unwrap();
+                let cfg = apply(Config::parse(&profile).unwrap(), &base, false).await.unwrap();
+                assert!(blocked(&cfg), "attempt {attempt}: the last usable copy still applies");
+                let status = &cfg.module_status[0];
+                assert_eq!(status.error, None, "attempt {attempt}");
+                assert!(status.stale.as_deref().is_some_and(|e| !e.is_empty()), "attempt {attempt}: the failed update is reported");
+                assert_eq!(std::fs::read_to_string(&cached).unwrap(), good, "attempt {attempt}: the cache keeps the usable copy");
+            }
+        }).await;
+        server.await.unwrap();
     }
 
     #[tokio::test]
