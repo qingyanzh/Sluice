@@ -193,6 +193,15 @@
 
 ## 开发记录
 
+### 2026-11-25 Claude 从程序坞打开直接是上次的账号（交换文件夹）
+
+- **起因**：用户问关闭再打开 Claude 为什么先闪一下。原设计：程序坞启动不带参数，Claude 进原有登录所在的 `Application Support/Claude`，`ClaudeDesktopRestore` 几秒内识别后退出它，再用 `--user-data-dir` 打开上次账号。ChatGPT 不闪，是因为 Codex 的登录只是 `~/.codex/auth.json` 一个文件，换文件即可；Claude 的登录散在加密 Cookies、Local Storage、IndexedDB 里，和本地设置、Code/Cowork 会话列表绑在一起，只能整个文件夹为单位。
+- **方案演变**：先做了“默认文件夹改为指向所选账号的符号链接”（未发布）；用户指出卸载并清理 Sluice 会带走所有账号，改为交换真实文件夹，等待中的账号放到 Sluice 数据之外。
+- **做法**（`ClaudeDataLayout.swift`）：正在用的账号是 `Application Support/Claude`（和 `Claude-3p`）里的真实文件夹，其他账号在 `Application Support/Claude Accounts/`（`Default` 为原有登录，UUID 为已保存账号）。`activate(_:)`：先把旧版 `Sluice/ClaudeDesktop/` 里的账号移过来（`adoptLegacy`，在用的跳过）；检查全部移动：来源没有进程在用（`processUses` 按命令行匹配文件夹，含从里面运行的 Claude Code 和 `--user-data-dir=`，不误匹配 `Claude Accounts`、`Claude-3p`）、同一磁盘（`volumeIdentifier`，只改名不复制）、目标不存在；再移出当前账号、写 `.active`、移入目标。中途中断由下次切换接着完成；不删除、不覆盖。
+- **接入**：`ClaudeDesktopSession.open` 退出 Claude 后最多等 10 秒让其子进程退出再对调，不带参数启动并按存储锁核对；对调失败（`Failure.inUse/conflict/otherVolume`）时发警告事件、这次用 `--user-data-dir` 打开。Claude 已在运行且就是目标账号时只把它切到前台。`dataDirectory`、`activeProfile` 用 `ClaudeDataLayout.directory(_:)`（当前账号是 Claude 自己的文件夹）。`ClaudeDesktopRestore.align` 在 Sluice 启动和 Claude 退出时对调到 `claudeDesktop.lastOpened`（关闭 `restoreLast` 时换回原有登录）；旧的退出重开只在启动的实例不是目标账号时兜底。
+- **加固（用户要求确保稳定、不丢数据、不频繁移动）**：每个账号文件夹带身份标记 `.sluice-account`，`current` 先读 Claude 文件夹里的标记，再读 `.active`，记录丢失也认得出；等待中的文件夹标记与名称不符时视为冲突、不移入。是否在用另查存储锁（`lsof` 查 `Local Storage/leveldb/LOCK`、`Cookies`）。移出前、移入前各确认一次 Claude 没在运行（`claudeRunning`），途中被打开就停下，下次接着完成（“已记录但仍在等待”不再被当成已到位）。账号没变时 `activate` 直接返回、不跑任何检查；`ClaudeDesktopRestore.align` 在 Claude 退出后最多等 10 秒让子进程退出再移，移动期间暂停用量读取（`ClaudeDesktopSwitch.open` 同样暂停）。
+- **验证**：`swift build`；`ClaudeDataLayoutTests` 10 项（来回对调且按 inode 确认是改名、旧位置迁移并跳过在用的、在用或冲突时一步不动、中途中断后完成、从未打开的账号、在用判断不误匹配兄弟文件夹、记录丢失靠身份标记、途中 Claude 启动后停下并由下次完成、错放的文件夹不移入、账号不变时不移动）与 `ClaudeDesktopRestoreTests` 通过，均在临时目录；全量 `swift test` 只剩已知 `StoppedProbeTests`。**未在真实 Claude 上验证**；用户当前的 Claude 数据未改动，装上新版本后第一次切换（或 Claude 退出）时才会对调。未提交、未打包。
+
 ### 2026-11-25 不被其他程序抢占代理（夺回）、应用崩溃时代理不中断
 
 - **用户的决定**：被其他程序抢走系统代理或路由时由 Sluice 夺回，并说明是哪个程序；夺回过程中受守护的流量不能外泄。

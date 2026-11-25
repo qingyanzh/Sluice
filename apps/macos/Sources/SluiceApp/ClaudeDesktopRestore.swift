@@ -4,12 +4,14 @@ import SluiceClaudeShared
 
 /// Keeps Claude desktop on the account the user last chose in Sluice.
 ///
-/// A saved account is a separate `--user-data-dir`; Claude opened from the Dock, Spotlight or at
-/// login has no such argument and comes up on its own directory, which is the default account.
-/// So after quitting a saved account, the next ordinary launch looked like a switch back. When
-/// Claude starts on the default directory while the last choice is a saved account, this quits
-/// that fresh instance and opens the saved one instead. It only touches an instance that started
-/// moments ago (nothing unsaved in it) and never one Sluice is opening itself.
+/// Claude opened from the Dock, Spotlight or at login takes no arguments and opens its own folder
+/// `Application Support/Claude`. The last chosen account's folders are kept there
+/// (`ClaudeDataLayout`): moved in on every switch, and again whenever Claude quits and when
+/// Sluice starts, so the next ordinary launch opens the right account directly.
+///
+/// Only if the folders could not be moved (something still ran from them, or a conflict) does
+/// the old fallback run: an instance that started moments ago on another account is quit and
+/// the chosen one opened instead. It never touches an instance Sluice is opening itself.
 @MainActor
 final class ClaudeDesktopRestore {
     static let shared = ClaudeDesktopRestore()
@@ -17,18 +19,23 @@ final class ClaudeDesktopRestore {
     /// Off with `defaults write … claudeDesktop.restoreLast -bool false`.
     static let enabledKey = "claudeDesktop.restoreLast"
 
-    private var observer: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
     private var restoring = false
 
     func start() {
-        guard observer == nil else { return }
-        observer = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
-        ) { note in
+        guard observers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        observers.append(center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   app.bundleIdentifier == Self.bundleID else { return }
             MainActor.assumeIsolated { ClaudeDesktopRestore.shared.launched(app) }
-        }
+        })
+        observers.append(center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.bundleIdentifier == Self.bundleID else { return }
+            MainActor.assumeIsolated { ClaudeDesktopRestore.shared.align() }
+        })
+        align()
     }
 
     /// The saved account to reopen, or nil when the default account is the one to keep.
@@ -36,6 +43,36 @@ final class ClaudeDesktopRestore {
         guard enabled, let last = lastOpened, let id = UUID(uuidString: last), profiles.contains(id) else { return nil }
         return id
     }
+
+    private var savedProfiles: [UUID] {
+        (UserDefaults.standard.data(forKey: "claudeDesktop.profiles").flatMap {
+            try? JSONDecoder().decode([ClaudeAccountProfile].self, from: $0)
+        } ?? []).map(\.id)
+    }
+
+    private var wanted: UUID? {
+        let defaults = UserDefaults.standard
+        return Self.target(lastOpened: defaults.string(forKey: "claudeDesktop.lastOpened"), profiles: savedProfiles,
+                           enabled: defaults.object(forKey: Self.enabledKey) as? Bool ?? true)
+    }
+
+    /// With Claude closed, moves the account to open next into Claude's place.
+    /// Nothing moves when it is already in place; otherwise this waits (up to 10 s) for Claude's
+    /// helpers and Claude Code to exit, and usage reading pauses while folders move.
+    func align() {
+        let manager = CodexExtensionManager.claude
+        guard manager.installed, manager.enabled, !aligning, !ClaudeDesktopSwitch.shared.inProgress,
+              ClaudeDesktopSession.runningPID == nil else { return }
+        let id = wanted
+        aligning = true
+        let refresher = AccountUsageRefresh.shared
+        refresher.claudeSuspended = true
+        Task { @MainActor in
+            defer { refresher.claudeSuspended = false; aligning = false }
+            await ClaudeDesktopSession.makeDefault(id)
+        }
+    }
+    private var aligning = false
 
     private func launched(_ app: NSRunningApplication) {
         let defaults = UserDefaults.standard
@@ -45,22 +82,24 @@ final class ClaudeDesktopRestore {
         let manager = CodexExtensionManager.claude
         guard !restoring, !ClaudeDesktopSwitch.shared.inProgress, manager.installed, manager.enabled,
               let target = Self.target(lastOpened: defaults.string(forKey: "claudeDesktop.lastOpened"), profiles: profiles,
-                                       enabled: defaults.object(forKey: Self.enabledKey) as? Bool ?? true) else { return }
+                                       enabled: defaults.object(forKey: Self.enabledKey) as? Bool ?? true),
+              // The usual case: Claude's folder already is that account, nothing to correct.
+              !ClaudeDesktopSession.defaultOpens(target) else { return }
         restoring = true
         Task { @MainActor in
             defer { restoring = false }
             // The storage lock tells which directory the new instance opened; it appears within
             // a few seconds of launch. A saved account (opened by Sluice) needs nothing.
-            var onDefault = false
+            var elsewhere = false
             for _ in 0..<16 {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard !app.isTerminated, !ClaudeDesktopSwitch.shared.inProgress else { return }
                 if let active = await ClaudeDesktopSession.activeProfile(profiles) {
-                    onDefault = active.id == nil && active.pid == app.processIdentifier
+                    elsewhere = active.id != target && active.pid == app.processIdentifier
                     break
                 }
             }
-            guard onDefault, let launched = app.launchDate, Date.now.timeIntervalSince(launched) < 20 else { return }
+            guard elsewhere, let launched = app.launchDate, Date.now.timeIntervalSince(launched) < 20 else { return }
             let refresher = AccountUsageRefresh.shared
             refresher.claudeSuspended = true
             defer { refresher.claudeSuspended = false }

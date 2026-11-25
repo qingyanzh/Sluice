@@ -18,10 +18,9 @@ enum ClaudeDesktopSession {
 
     static func activeProfile(_ ids: [UUID]) async -> (id: UUID?, pid: pid_t)? {
         guard let app = applications.first, applications.count == 1,
-              let support = try? applicationSupport() else { return nil }
+              let layout = try? layout() else { return nil }
         let pid = app.processIdentifier
-        let candidates = ids.map { (Optional($0), managedDirectory($0, support: support)) }
-            + [(nil, support.appendingPathComponent("Claude", isDirectory: true))]
+        let candidates = ids.map { (Optional($0), layout.directory($0)) } + [(nil, layout.directory(nil))]
         let match = await Task.detached(priority: .utility) {
             let locks = candidates.map { id, directory in
                 (id, ClaudeDesktopPaths.storageDirectories(for: directory).map { storageLock($0.resolvingSymlinksInPath()) })
@@ -37,13 +36,32 @@ enum ClaudeDesktopSession {
         guard let url = AccountTool.claude.applicationURL else {
             throw Failure(message: "请先安装 Claude 桌面端")
         }
-        let profile = try id.map { try profileDirectory($0) }
         if replacingCurrent { try await quitAndWait() }
-
+        let layout = try layout()
+        if !applications.isEmpty {
+            // Already open on this account: bring it forward. Another account needs Claude closed.
+            guard layout.current == id else { throw Failure(message: "Claude 仍在运行，请退出后重试") }
+            _ = focusRunningApplication()
+            return
+        }
+        // With Claude closed, this account's folders move into Claude's own place, so Claude
+        // opened any way later (Dock, Spotlight, at login) comes up on it too.
+        var arguments: [String] = []
+        do {
+            try await activate(id, in: layout)
+        } catch let failure as ClaudeDataLayout.Failure {
+            // Nothing moved: open this once by argument instead.
+            AppEvents.shared.post(.warning, title: "Claude 账号文件夹没有切换", hint: L(Self.explain(failure)),
+                                  key: "claudeDesktop.layoutFailed")
+            let directory = layout.directory(id)
+            if directory != layout.claude {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                arguments = ["--user-data-dir=\(directory.resolvingSymlinksInPath().path)"]
+            }
+        }
         let configuration = NSWorkspace.OpenConfiguration()
-        if let profile {
-            guard applications.isEmpty else { throw Failure(message: "Claude 仍在运行，请退出后重试") }
-            configuration.arguments = ["--user-data-dir=\(profile.path)"]
+        if !arguments.isEmpty {
+            configuration.arguments = arguments
             configuration.createsNewApplicationInstance = true
             configuration.activates = false
         }
@@ -53,20 +71,29 @@ enum ClaudeDesktopSession {
         } catch {
             throw Failure(message: "启动失败，请从「应用程序」打开 Claude")
         }
-        if let profile {
-            guard try await usesProfile(app, directory: profile) else {
-                if !app.isTerminated { _ = app.terminate() }
-                throw Failure(message: "无法确认 Claude 已打开目标账户，请重试")
-            }
-            _ = app.activate()
+        // The storage lock shows which folder Claude really opened.
+        guard try await usesProfile(app, directory: layout.directory(id).resolvingSymlinksInPath()) else {
+            if !app.isTerminated { _ = app.terminate() }
+            throw Failure(message: "无法确认 Claude 已打开目标账户，请重试")
+        }
+        _ = app.activate()
+    }
+
+    /// Moves `id`'s folders into Claude's place, waiting a little for Claude's helpers and the
+    /// Claude Code it started to exit after Claude quits.
+    private static func activate(_ id: UUID?, in layout: ClaudeDataLayout) async throws {
+        for attempt in 0..<20 {
+            do { return try layout.activate(id) }
+            catch ClaudeDataLayout.Failure.inUse where attempt < 19 { try await Task.sleep(for: .milliseconds(500)) }
         }
     }
 
-    private static func profileDirectory(_ id: UUID) throws -> URL {
-        let fm = FileManager.default
-        let directory = managedDirectory(id, support: try applicationSupport())
-        try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        return directory.resolvingSymlinksInPath()
+    static func explain(_ failure: ClaudeDataLayout.Failure) -> String {
+        switch failure {
+        case .inUse: "Claude 或它启动的 Claude Code 仍在运行；这次用参数打开所选账号，从程序坞打开仍是原来的账号"
+        case .conflict: "目标位置已有同名文件夹，为免覆盖没有移动；这次用参数打开所选账号"
+        case .otherVolume: "账号文件夹不在同一个磁盘上，为免长时间复制没有移动；这次用参数打开所选账号"
+        }
     }
 
     private static func applicationSupport() throws -> URL {
@@ -74,15 +101,25 @@ enum ClaudeDesktopSession {
                                     appropriateFor: nil, create: true)
     }
 
-    private static func managedDirectory(_ id: UUID, support: URL) -> URL {
-        support.appendingPathComponent("Sluice/ClaudeDesktop", isDirectory: true)
-            .appendingPathComponent(id.uuidString, isDirectory: true)
+    private static func layout() throws -> ClaudeDataLayout { ClaudeDataLayout(support: try applicationSupport()) }
+
+    /// An account's folder as it is now (see `ClaudeDataLayout.directory`).
+    static func dataDirectory(profile id: UUID?) throws -> URL {
+        try layout().directory(id)
     }
 
-    static func dataDirectory(profile id: UUID?) throws -> URL {
-        let support = try applicationSupport()
-        return id.map { managedDirectory($0, support: support) }
-            ?? support.appendingPathComponent("Claude", isDirectory: true)
+    /// With Claude closed, moves `id`'s folders (nil: the original login) into Claude's place, so
+    /// the next ordinary launch opens it. False when Claude or its helpers are running or the
+    /// folders could not be moved (nothing moved then).
+    @discardableResult
+    static func makeDefault(_ id: UUID?) async -> Bool {
+        guard applications.isEmpty, let layout = try? layout() else { return false }
+        do { try await activate(id, in: layout); return true } catch { return false }
+    }
+
+    /// Whether an ordinary launch opens `id` (its folders are in Claude's place).
+    static func defaultOpens(_ id: UUID?) -> Bool {
+        (try? layout())?.current == id
     }
 
     private nonisolated static func storageLock(_ directory: URL) -> URL {
