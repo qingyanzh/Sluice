@@ -994,13 +994,6 @@ impl Guard {
         for (index, node) in nodes { self.close_guarded(index, &node); }
     }
 
-    /// Forgets one node's result (its connection just failed).
-    pub fn invalidate(&self, index: usize, node: &str) {
-        if self.exits.lock().unwrap().remove(&(index, node.to_string())).is_some_and(|e| e.state == State::Verified) {
-            self.close_guarded(index, node);
-        }
-    }
-
     /// Keeps results of nodes whose definition did not change across a reload.
     pub fn inherit(&self, old: &Guard, unchanged: &dyn Fn(&str) -> bool) {
         let old_exits = old.exits.lock().unwrap();

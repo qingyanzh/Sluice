@@ -31,14 +31,6 @@ enum ProxyChainChanges {
             + document.rules.filter { $0.value.policy == name }.map { $0.value.isFinal ? "FINAL" : "\($0.value.type) \($0.value.value)" }
             + (globalSelection == name ? [L("全局出口")] : [])
     }
-    static func removing(_ name: String, in text: String) throws -> String {
-        var document = StructuredConfig(text)
-        guard let entry = document.chainNodes.first(where: { $0.value.name == name }) else { throw APIError(message: "链路节点已被删除，请刷新后重试") }
-        let used = references(to: name, in: text)
-        guard used.isEmpty else { throw APIError(message: "链路节点仍被引用，请先修改引用：\(used.joined(separator: "、"))") }
-        document.removeEntries(at: [entry.id])
-        return document.serialise()
-    }
 }
 
 struct ChainEditorRequest: Identifiable {

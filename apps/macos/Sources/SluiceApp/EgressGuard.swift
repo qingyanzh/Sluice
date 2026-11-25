@@ -1472,11 +1472,6 @@ struct DashboardFocus: Equatable {
             : status != nil && nodes.isEmpty ? ("暂无可检测节点", DS.warn)
             : ("等待检测", DS.ink3)
     }
-
-    /// The newest refusal across every guard, with the guard it belongs to.
-    static func latestBlock(_ status: GuardStatus?) -> GuardStatus.Block? {
-        (status?.guards ?? []).compactMap(\.recent.first).max { $0.timeMs < $1.timeMs }
-    }
 }
 
 
