@@ -29,6 +29,19 @@ final class URLCommandTests: XCTestCase {
         }
     }
 
+    func testTurningProtectionOffAlwaysCountsAsRisky() {
+        XCTAssertTrue(URLCommand.systemProxy(false).lowersProtection(systemProxyOn: true, enhancedModeOn: false))
+        XCTAssertTrue(URLCommand.systemProxy(nil).lowersProtection(systemProxyOn: true, enhancedModeOn: false), "a toggle that turns it off")
+        XCTAssertFalse(URLCommand.systemProxy(nil).lowersProtection(systemProxyOn: false, enhancedModeOn: false), "a toggle that turns it on")
+        XCTAssertFalse(URLCommand.systemProxy(false).lowersProtection(systemProxyOn: false, enhancedModeOn: false), "already off")
+        XCTAssertTrue(URLCommand.enhancedMode(false).lowersProtection(systemProxyOn: true, enhancedModeOn: true))
+        XCTAssertFalse(URLCommand.enhancedMode(true).lowersProtection(systemProxyOn: true, enhancedModeOn: false))
+        XCTAssertTrue(URLCommand.mode(.direct).lowersProtection(systemProxyOn: true, enhancedModeOn: true))
+        for command: URLCommand in [.mode(.rule), .profile("x"), .select(group: "g", option: "o"), .reload, .testAll, .open(.policy)] {
+            XCTAssertFalse(command.lowersProtection(systemProxyOn: true, enhancedModeOn: true), "\(command)")
+        }
+    }
+
     func testOnlyShowingAPageRunsWithoutAsking() {
         XCTAssertFalse(URLCommand.open(.policy).changesSomething)
         XCTAssertFalse(URLCommand.dashboard.changesSomething)

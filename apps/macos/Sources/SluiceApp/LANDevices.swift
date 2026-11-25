@@ -125,6 +125,8 @@ struct LANDevice: Identifiable, Equatable {
 struct LANDevicesSection: View {
     @EnvironmentObject var core: Core
     @ObservedObject private var names = LANDeviceNames.shared
+    @State private var error: String?
+    @State private var busy = false
 
     var body: some View { LiveScope(core.live) { content } }
 
@@ -135,13 +137,25 @@ struct LANDevicesSection: View {
                 SettingsRow(icon: "iphone.and.arrow.forward", title: L("还没有其他设备的请求"),
                             detail: L("其他设备经本机代理或网关上网后，会按地址列在这里")) { EmptyView() }
             }
+            if let error { ErrorText(raw: error).padding(.leading, 44) }
             ForEach(devices) { device in
                 SettingsRow(icon: "desktopcomputer", title: names.names[device.address] ?? device.address, detail: detail(device)) {
                     HStack(spacing: 8) {
                         if device.open > 0 { StatusBadge(text: String(format: L("%lld 条连接"), device.open), tone: DS.ok) }
                         Text("↑\(SubscriptionFormat.bytes(device.up)) ↓\(SubscriptionFormat.bytes(device.down))").font(DS.small).monospacedDigit().foregroundStyle(DS.ink2)
-                        Button { copy(device.address) } label: { Image(systemName: "doc.on.doc") }
-                            .glassButton().appHelp(L("复制地址，可在规则里用 SRC-IP 为这台设备单独分流"))
+                        Menu {
+                            Section(L("这台设备的连接都走")) {
+                                ForEach(core.policyGroups.map(\.group), id: \.self) { group in
+                                    Button(group) { route(device.address, to: group) }
+                                }
+                                Button(L("直接连接")) { route(device.address, to: "DIRECT") }
+                                Button(L("拒绝")) { route(device.address, to: "REJECT") }
+                            }
+                            Divider()
+                            Button(L("复制地址")) { copy(device.address) }
+                        } label: { Image(systemName: "arrow.triangle.branch") }
+                            .glassMenu().disabled(busy || !core.canChangeProfile)
+                            .appHelp(L("为这台设备单独分流：在规则最前面加一条 SRC-IP 规则"))
                     }
                 }
             }
@@ -157,6 +171,16 @@ struct LANDevicesSection: View {
         parts.append(String(format: L("最近 %lld 个请求"), device.requests))
         if !device.topTargets.isEmpty { parts.append(device.topTargets.joined(separator: L("，"))) }
         return parts.joined(separator: " · ")
+    }
+
+    /// `SRC-IP,<address>,<policy>` at the top of the rules (or the policy of an existing rule
+    /// for this device changed), through the same checked save as rules made from requests.
+    private func route(_ address: String, to policy: String) {
+        busy = true
+        Task {
+            defer { busy = false }
+            error = await core.addRequestRule(type: "SRC-IP", value: address, policy: policy)
+        }
     }
 
     private func copy(_ text: String) {

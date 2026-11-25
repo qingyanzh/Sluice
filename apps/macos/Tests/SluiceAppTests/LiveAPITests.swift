@@ -144,6 +144,21 @@ final class LiveAPITests: XCTestCase {
         XCTAssertEqual(frames, [SSEFrame(event: "log", data: #"{"message":"节点"}"#)])
     }
 
+    /// The core gives the event stream only to the holder of the API token.
+    func testEventStreamSendsTheAPIToken() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("sluice-token-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try "stream-secret\n".write(to: directory.appendingPathComponent("api-token-200"), atomically: true, encoding: .utf8)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LiveAPIStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        LiveAPIStub.eventsAuthorization = nil
+        _ = try? await APIClient(port: 200, session: session, tokenDirectory: directory).events(opened: {}, receive: { _ in })
+        XCTAssertEqual(LiveAPIStub.eventsAuthorization, "Bearer stream-secret")
+    }
+
     func testLiveEndpointsAndEncodedNames() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [LiveAPIStub.self]
@@ -177,12 +192,14 @@ final class LiveAPITests: XCTestCase {
 }
 
 private final class LiveAPIStub: URLProtocol {
+    nonisolated(unsafe) static var eventsAuthorization: String?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
         guard let url = request.url else { return }
         if url.path == "/v1/events" {
+            Self.eventsAuthorization = request.value(forHTTPHeaderField: "Authorization")
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
                                            headerFields: ["Content-Type": "text/event-stream"])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

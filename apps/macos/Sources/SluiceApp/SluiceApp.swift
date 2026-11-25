@@ -63,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true)
         }
         DesktopCards.shared.install(core: core)
+        if E2ELaunch.current == nil { NodeQualityHistory.shared.start(core: core) }
         if E2ELaunch.current == nil, !pendingLinks.isEmpty {
             let links = pendingLinks
             pendingLinks = []

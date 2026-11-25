@@ -91,13 +91,13 @@ if real "$doq"; then pass "DoQ (quic://dns.adguard-dns.com) answers [Host] serve
 else echo "INFO  DoQ (optional) gave '$doq'"; fi
 txt=$(dig +short +time=8 +tries=1 example.com TXT | head -1)
 check "non-A query answered via encrypted-dns-server" "[ -n '$txt' ]"
-cache=$(curl -s -m 3 http://127.0.0.1:6170/v1/dns)
-check "API lists the cached example.net answer" "echo '$cache' | grep -q '\"name\":\"example.net\"'" "$cache"
 source "$(dirname "$0")/ci/api_auth.sh"
+cache=$(api_curl 6170 -s -m 3 http://127.0.0.1:6170/v1/dns)
+check "API lists the cached example.net answer" "echo '$cache' | grep -q '\"name\":\"example.net\"'" "$cache"
 flushed=$(api_curl 6170 -s -m 3 -X POST http://127.0.0.1:6170/v1/dns/flush)
 check "API flushes the DNS cache" "echo '$flushed' | grep -qE '\"flushed\":[1-9]'" "$flushed"
 
-route=$(curl -s -m 3 'http://127.0.0.1:6170/v1/route?target=example.org')
+route=$(api_curl 6170 -s -m 3 'http://127.0.0.1:6170/v1/route?target=example.org')
 check "API sees the REJECT rule" "echo '$route' | grep -q '\"outbound\":\"REJECT\"'" "$route"
 
 echo; [ $fails = 0 ] && echo "All TUN checks passed." || echo "$fails check(s) failed. Please send this output and Sluice's log."

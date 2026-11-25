@@ -100,7 +100,7 @@ struct RequestFacts: Equatable {
 /// Text edits behind "new rule from this request".
 enum RequestRules {
     /// The rule types a request can become; an AND joins two of them in parentheses.
-    static let requestTypes = ["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6", "DEST-PORT", "PROCESS-NAME", "PROCESS-BUNDLE", "AND"]
+    static let requestTypes = ["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6", "DEST-PORT", "PROCESS-NAME", "PROCESS-BUNDLE", "SRC-IP", "AND"]
 
     static func adding(type: String, value: String, policy: String, to text: String) throws -> String {
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -148,6 +148,8 @@ enum RequestIntent: Equatable {
     case guardApp(String, guard: String)
     /// Opens the rules page at the rule that decided the request.
     case showRule(String)
+    /// Shows everything that decides this request (`GET /v1/trace`).
+    case trace(RouteTraceQuery)
 }
 
 /// An egress guard a request can be handed to.
@@ -179,6 +181,7 @@ enum RequestMenu {
             out.append(.separator)
             out.append(.action("在规则中查看", enabled: true, .showRule(facts.rule)))
         }
+        out.append(.action("路由追踪…", enabled: canEditRules, .trace(RouteTraceQuery(facts))))
         if !rules.isEmpty {
             out.append(.separator)
             out.append(.submenu("新建规则", rules))
@@ -328,6 +331,7 @@ extension Core {
             Task {
                 if let error = await addRequestRule(type: type, value: value, policy: policy) { lastActionError = "新建规则失败：\(error)" }
             }
+        case .trace(let query): RouteTraceWindow.show(query, core: self)
         }
     }
 }

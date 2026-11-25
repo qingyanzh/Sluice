@@ -125,6 +125,7 @@ final class ProfileStore {
         guard try String(contentsOf: destination, encoding: .utf8) == expected else {
             throw APIError(message: "目标配置已被其他操作修改，没有覆盖，请刷新后重试")
         }
+        ProfileHistory.record(previous: expected, of: destination)
         try contents.write(to: destination, atomically: true, encoding: .utf8)
     }
 
