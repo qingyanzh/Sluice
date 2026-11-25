@@ -112,6 +112,11 @@ http-response ^https://example\.com/ header-del Server
 http-response ^https://example\.com/ "Example Domain" "Sluice Domain"
 ```
 
+When the app first adds a broad wildcard (`*`, `*.com`) to `hostname`, it writes
+visible exclusions for common API domains in front of it (`-*.anthropic.com`,
+`-*.openai.com`, `-github.com`, `-registry.npmjs.org`, …): CLI tools check their own root
+lists, not the keychain. They are ordinary entries you can delete; the core has no hidden list.
+
 Decryption covers the HTTP and SOCKS5 inbounds and enhanced mode. Rewrites also apply to
 plain HTTP. Each decrypted request is routed separately, so URL-REGEX rules see the full
 `https://` URL. In `/v1/connections` these requests show up with `url` and `"mitm": true`.
