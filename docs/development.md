@@ -193,6 +193,12 @@
 
 ## 开发记录
 
+### 2026-11-25 提交并打包 Claude 文件夹交换后的 Apple 芯片 DMG
+
+- **范围**：用户要求提交、推送、打包 Apple 芯片版本。提交 `3509dd6`（Claude 账号文件夹交换）推送到远端分支 `network-protection-takeover`（另一会话已在该分支提交 `6aa7e2c` 网络保护改动，本次一并推送）；未合并到 `main`，未提升版本号、未发布官网、未安装。只构建 arm64（`BUILD_ARCH=arm64 scripts/build-dmg.sh`）。
+- **产物**：`dist/Sluice-2.0.1-apple-silicon.dmg`，版本 2.0.1，构建号 `20261125075918`，26,344,807 字节，SHA-256 `13dabfcb…6cc2`（同目录 `.dmg.sha256`）。已发布的 2.0.1 Apple 芯片包先归档为 `dist/archive/Sluice-2.0.1-apple-silicon-release.dmg`（SHA-256 `8d5a5221…`），Intel 与通用包未重建。
+- **核对**：`hdiutil verify` 通过；只读挂载后应用深度严格签名通过（ad-hoc），主程序、Helper、内核均为 arm64，主程序与 `dist/Sluice.app` 一致，含 Claude 文件夹交换代码。需要安装后在真机上验证：第一次切换 Claude 账号时文件夹对调、之后从程序坞打开直接是上次的账号。
+
 ### 2026-11-25 Claude 从程序坞打开直接是上次的账号（交换文件夹）
 
 - **起因**：用户问关闭再打开 Claude 为什么先闪一下。原设计：程序坞启动不带参数，Claude 进原有登录所在的 `Application Support/Claude`，`ClaudeDesktopRestore` 几秒内识别后退出它，再用 `--user-data-dir` 打开上次账号。ChatGPT 不闪，是因为 Codex 的登录只是 `~/.codex/auth.json` 一个文件，换文件即可；Claude 的登录散在加密 Cookies、Local Storage、IndexedDB 里，和本地设置、Code/Cowork 会话列表绑在一起，只能整个文件夹为单位。
