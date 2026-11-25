@@ -78,6 +78,7 @@ struct ProxyServicePage: View {
                         }
                     }
                 }
+                if lan.allowLan { LANDevicesSection() }
                 Text(String(format: L("这些设置属于配置「%@」，切换配置时一起切换"), profileName))
                     .font(DS.small).foregroundStyle(DS.ink3).padding(.leading, 4)
             }

@@ -48,6 +48,14 @@ impl Cidr {
         let (bits, max, v6) = ip_bits(ip);
         v6 == self.v6 && bits & mask(self.prefix, max) == self.net
     }
+    /// `(network, prefix, is_v6)`, for indexing by prefix length.
+    pub(crate) fn parts(&self) -> (u128, u8, bool) { (self.net, self.prefix, self.v6) }
+
+    /// The network `ip` falls in at `prefix` bits, as [`Cidr::parts`] would name it.
+    pub(crate) fn network_of(ip: IpAddr, prefix: u8, v6: bool) -> Option<u128> {
+        let (bits, max, is_v6) = ip_bits(ip);
+        (is_v6 == v6 && prefix <= max).then(|| bits & mask(prefix, max))
+    }
 }
 
 /// A port or port range: `443`, `8000-9000`, `>1024`, `<=1023`.
@@ -470,13 +478,20 @@ impl Rule {
         let parts = split_top(line);
         if parts[0].eq_ignore_ascii_case("FINAL") {
             let policy = parts.get(1).filter(|p| !p.is_empty()).ok_or_else(|| anyhow!("FINAL needs a policy"))?;
-            return Ok(Rule { matcher: Matcher::Final, policy: policy.to_string() });
+            return Ok(Rule { matcher: Matcher::Final, policy: policy_name(policy) });
         }
         if parts.len() < 3 || parts[1].is_empty() || parts[2].is_empty() {
             bail!("rule needs TYPE,VALUE,POLICY");
         }
-        Ok(Rule { matcher: Matcher::parse(parts[0], parts[1], &parts[3..], false)?, policy: parts[2].to_string() })
+        Ok(Rule { matcher: Matcher::parse(parts[0], parts[1], &parts[3..], false)?, policy: policy_name(parts[2]) })
     }
+}
+
+/// The variants of REJECT other profiles and modules use all reject the connection: a
+/// rule cannot answer an encrypted request with an image or keep it hanging usefully.
+/// (To answer with an empty response, use a URL rewrite `reject-200|img|dict|array`.)
+fn policy_name(policy: &str) -> String {
+    if ["REJECT-DROP", "REJECT-TINYGIF", "REJECT-NO-DROP"].iter().any(|v| policy.eq_ignore_ascii_case(v)) { "REJECT".into() } else { policy.to_string() }
 }
 
 impl fmt::Display for Matcher {
@@ -584,6 +599,10 @@ mod tests {
         assert!(r.matcher.match_domain("google.com"));
         assert!(r.matcher.match_domain("www.google.com"));
         assert!(!r.matcher.match_domain("notgoogle.com"));
+        for variant in ["REJECT-TINYGIF", "REJECT-DROP", "reject-no-drop"] {
+            assert_eq!(Rule::parse(&format!("DOMAIN,ads.test,{variant}")).unwrap().policy, "REJECT");
+        }
+        assert_eq!(Rule::parse("FINAL,REJECT-DROP").unwrap().policy, "REJECT");
         let r = Rule::parse("domain-keyword,ads,REJECT").unwrap();
         assert!(r.matcher.match_domain("x.ads.example"));
         assert!(Rule::parse("DOMAIN,foo").is_err());

@@ -175,3 +175,37 @@ struct DiagnosticsSettingsCard: View {
             .glassButton()
     }
 }
+
+/// The core's own account of what it ended up doing (`capabilities` in `/v1/status`): whether
+/// scripts run sandboxed, gateway forwarding, the MITM CA, where upstream DNS comes from.
+struct CoreCapabilitiesCard: View {
+    @EnvironmentObject private var core: Core
+    @State private var capabilities: [String: CoreCapability] = [:]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRow(icon: "checklist", title: L("内核实际状态"),
+                        detail: capabilities.isEmpty ? L("内核运行时显示脚本、权限、增强模式、网关、HTTPS 解密和上游 DNS 的实际情况")
+                                                     : L("内核报告的实际情况，诊断信息里也有一份")) {
+                Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                    .glassButton().appHelp(L("刷新")).disabled(core.state != .running)
+            }
+            ForEach(capabilities.keys.sorted(), id: \.self) { name in
+                let item = capabilities[name]!
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(L(CoreCapability.title(name))).font(DS.label).frame(width: 96, alignment: .leading)
+                    StatusBadge(text: L(item.stateText), tone: item.needsAttention ? DS.warn : DS.ok)
+                    Text(item.detail ?? "").font(DS.small).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 44).padding(.vertical, 4)
+            }
+        }
+        .task(id: core.state == .running) { await refresh() }
+    }
+
+    private func refresh() async {
+        guard core.state == .running, let api = core.api, let status = try? await api.status() else { capabilities = [:]; return }
+        capabilities = status.capabilities ?? [:]
+    }
+}

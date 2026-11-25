@@ -121,6 +121,7 @@ private struct RewriteMitmSheet: View {
                 guard ProfilePageConfig.singleLine(hosts) else { error = L("主机列表只能填写一行，多台主机用逗号分隔"); return }
                 guard core.configPath == request.path, core.readConfig() == request.snapshot, core.canChangeProfile else { error = L("配置已切换、更新或正在应用，请关闭后重新编辑"); return }
                 settings.hostnames = hosts.split(separator: ",").map { StructuredConfig.trim(String($0)) }.filter { !$0.isEmpty }
+                settings.excludeCommonAPIs(ifBroadenedFrom: RewriteMitmConfig.settings(in: request.snapshot).hostnames)
                 busy = true
                 Task {
                     error = await core.saveConfig(RewriteMitmConfig.applying(settings, to: request.snapshot), expected: request.snapshot)

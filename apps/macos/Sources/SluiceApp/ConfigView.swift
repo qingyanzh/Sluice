@@ -16,6 +16,7 @@ struct ConfigView: View {
         return true
     }
     @State private var profileEdit: ProfileEdit?
+    @State private var showingHistory = false
     @State private var creatingProfile = false
     @State private var managingProfiles = false
 
@@ -38,6 +39,13 @@ struct ConfigView: View {
                     Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) } label: {
                         Label("在 Finder 中显示", systemImage: "folder")
                     }.glassButton().adaptiveAction("在 Finder 中显示", help: "在 Finder 中显示配置文件")
+                    Menu {
+                        Button("导出配置包…") { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } }
+                        Button("从配置包恢复…") { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } }
+                    } label: { Label("配置包", systemImage: "shippingbox") }
+                        .glassMenu().disabled(draft.busy).appHelp("把全部配置和节点库导出为一个文件，或从这样的文件恢复")
+                    Button { showingHistory = true } label: { Label("历史版本", systemImage: "clock.arrow.circlepath") }
+                        .glassButton().disabled(draft.busy).adaptiveAction("历史版本", help: "查看并恢复这份配置以前保存的版本")
                     Button { creatingProfile = true } label: { Label("新建配置", systemImage: "plus") }
                         .glassButton(prominent: true).disabled(draft.busy)
                         .appHelp("新建智能配置或自定义配置")
@@ -147,6 +155,7 @@ struct ConfigView: View {
             if let scoping { NodeScopeSheet(profile: scoping) }
         }
         .sheet(isPresented: $creatingProfile) { NewProfileSheet() }
+        .sheet(isPresented: $showingHistory, onDismiss: load) { ProfileHistorySheet() }
         .sheet(item: $profileEdit) { action in
             ProfileNameSheet(action: action) { name in
                 switch action {

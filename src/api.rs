@@ -15,6 +15,9 @@
 //!   GET  /v1/route?target=<host[:port]>     explain which rule and outbound a target hits
 //!   POST /v1/network/refresh                after a network change: `unchanged`, `repaired` (enhanced mode's scoped
 //!                                           route moved to the new gateway in place) or `restart` (another interface)
+//!   GET  /v1/trace?target=<host[:port]>[&url=<url>&process=<name>&src=<ip:port>&sniffed=<name>]
+//!                                           everything that decides one request: mode, rule and its place,
+//!                                           group chain, node and its server, guard, decryption, URL rewrite and scripts
 //!   GET  /v1/status                         pid, uid, actual enhanced mode and startup readiness
 //!   POST /v1/shutdown                       stop and restore system network state
 //!   POST /v1/reload                         reload the config file (and subscriptions)
@@ -322,14 +325,6 @@ fn create_token(reloader: &Reloader, port: u16) -> Result<TokenFile> {
     Ok(TokenFile { path, token })
 }
 
-/// `https://host/…` for a URL, keeping only what identifies the provider.
-fn address_only(url: &str) -> String {
-    match url::Url::parse(url) {
-        Ok(parsed) if parsed.host_str().is_some() => format!("{}://{}/…", parsed.scheme(), parsed.host_str().unwrap_or_default()),
-        _ => "…".into(),
-    }
-}
-
 fn authorized(req: &str, token: &str) -> bool {
     let expected = format!("Bearer {token}");
     req.lines().filter_map(|line| line.split_once(':')).any(|(key, value)| {
@@ -370,10 +365,13 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
         return Ok(());
     }
-    // Decrypted request and response headers carry cookies and tokens: unlike the other
-    // read-only endpoints, they are only given to a caller that holds the API token.
-    let private_read = method == "GET" && path.starts_with("/v1/connections/") && path.ends_with("/http");
-    if (private_read || matches!(method, "POST" | "PUT" | "DELETE")) && !authorized(&req, &token) {
+    // Every endpoint needs the API token (a file only the profile owner can read): recent
+    // requests, DNS answers and the event stream are a browsing history, and other processes
+    // and other users of this Mac must not read them. `GET /v1/status` stays open for
+    // readiness checks and then says only that this core is up.
+    let caller_authorized = authorized(&req, &token);
+    let public = matches!(method, "GET" | "HEAD") && path == "/v1/status";
+    if !public && !caller_authorized {
         sock.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 24\r\nConnection: close\r\n\r\n{\"error\":\"unauthorized\"}").await?;
         return Ok(());
     }
@@ -500,12 +498,19 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             };
             ("200 OK", format!("{{\"result\":\"{name}\"}}"))
         }
+        // A local latency-check target (probes send HEAD and want a 2xx).
+        ("HEAD", "/v1/status") => ("200 OK", String::new()),
         ("GET", "/v1/status") => (
             "200 OK",
-            serde_json::json!({
-                "pid": std::process::id(), "enhanced_mode": reloader.enhanced_mode(), "ready": reloader.ready(),
-                "config": reloader.path(), "uid": unsafe { libc::geteuid() },
-            })
+            if caller_authorized {
+                serde_json::json!({
+                    "pid": std::process::id(), "enhanced_mode": reloader.enhanced_mode(), "ready": reloader.ready(),
+                    "config": reloader.path(), "uid": unsafe { libc::geteuid() },
+                    "capabilities": crate::capability::snapshot(),
+                })
+            } else {
+                serde_json::json!({ "pid": std::process::id(), "ready": reloader.ready() })
+            }
             .to_string(),
         ),
         ("POST", "/v1/subscriptions/update") => match reloader.update_subscriptions().await {
@@ -556,10 +561,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             ("200 OK", serde_json::to_string(&*reloader.modules.read().unwrap())?)
         }
         ("GET", "/v1/subscriptions") => {
-            // A subscription address usually carries the account's token: only a caller holding
-            // the API token sees it whole; any other local caller gets scheme and host.
-            let mut list = reloader.subscriptions.read().unwrap().clone();
-            if !authorized(&req, &token) { for item in &mut list { item.url = address_only(&item.url); } }
+            let list = reloader.subscriptions.read().unwrap().clone();
             ("200 OK", serde_json::to_string(&list)?)
         }
         ("GET", "/v1/policies") => {
@@ -776,6 +778,17 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 ),
                 Err(e) => ("500 Internal Server Error", format!("{{\"error\":{}}}", json_str(&e.to_string()))),
             },
+            _ => ("400 Bad Request", "{\"error\":\"missing or bad ?target=\"}".to_string()),
+        },
+        ("GET", "/v1/trace") => match query_param(query, "target").map(|t| Target::parse_authority(&t, 443)) {
+            Some(Ok(t)) => {
+                let mut ctx = route_ctx(query);
+                ctx.sniffed_domain = query_param(query, "sniffed").filter(|s| !s.is_empty());
+                match router.trace(&t, &ctx, query_param(query, "url").as_deref()).await {
+                    Ok(trace) => ("200 OK", trace.to_string()),
+                    Err(e) => ("500 Internal Server Error", serde_json::json!({ "error": format!("{e:#}") }).to_string()),
+                }
+            }
             _ => ("400 Bad Request", "{\"error\":\"missing or bad ?target=\"}".to_string()),
         },
         _ => ("404 Not Found", "{\"error\":\"not found\"}".to_string()),
@@ -1071,14 +1084,14 @@ mod tests {
                 assert_eq!(body, serde_json::json!([{"group":"Airport", "url":"http://127.0.0.1/sub", "upload":10, "download":20, "total":100, "expire":1800000000, "update_interval_hours":6, "last_fetch":1700000000, "last_error":"HTTP 403: 禁止访问", "node_count":2, "notices":[], "change":null}]));
             } else { assert_eq!(body, serde_json::json!([])); }
         }
-        // Without the token the address is cut to scheme and host.
+        // Without the token nothing is read.
         let (mut client, socket) = tokio::io::duplex(64 * 1024);
         let server = tokio::spawn(async move { handle_stream(socket, reloader, Arc::new("test-token".into()), 6170).await.unwrap(); });
         client.write_all(b"GET /v1/subscriptions HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
         let mut raw = String::new();
         client.read_to_string(&mut raw).await.unwrap();
         server.await.unwrap();
-        assert!(raw.contains("\"url\":\"http://127.0.0.1/…\"") && !raw.contains("/sub"), "{raw}");
+        assert!(raw.starts_with("HTTP/1.1 401") && !raw.contains("/sub"), "{raw}");
     }
 
     #[test]
@@ -1257,12 +1270,40 @@ mod script_tests {
             client.write_all(format!("{method} {path} HTTP/1.1\r\nHost: localhost:6170\r\n{auth}\r\n").as_bytes()).await.unwrap();
             let mut response=String::new();client.read_to_string(&mut response).await.unwrap();serving.await.unwrap().unwrap();response
         }
-        assert!(call(core.clone(),"GET","/v1/scripts",false).await.contains("\"type\":\"cron\""));
+        assert!(call(core.clone(),"GET","/v1/scripts",false).await.starts_with("HTTP/1.1 401"));
+        assert!(call(core.clone(),"GET","/v1/scripts",true).await.contains("\"type\":\"cron\""));
         assert!(call(core.clone(),"POST","/v1/scripts/job/run",false).await.starts_with("HTTP/1.1 401"));
         assert!(call(core.clone(),"POST","/v1/scripts/job/run",true).await.contains("\"outcome\":\"done\""));
-        assert!(call(core.clone(),"GET","/v1/scripts/notifications",false).await.contains("api-fixture"));
+        assert!(call(core.clone(),"GET","/v1/scripts/notifications",true).await.contains("api-fixture"));
         assert!(call(core.clone(),"POST","/v1/scripts/job/enabled?enabled=false",true).await.starts_with("HTTP/1.1 200"));
         assert!(call(core.clone(),"POST","/v1/scripts/job/run",true).await.starts_with("HTTP/1.1 409"));
         assert!(call(core,"POST","/v1/scripts/missing/run",true).await.starts_with("HTTP/1.1 404"));
+    }
+
+    /// Only readiness is open: a caller without the token learns that the core is up, and
+    /// nothing of what it carried (requests, DNS answers, events, profile path, capabilities).
+    #[tokio::test]
+    async fn without_the_token_only_readiness_is_answered() {
+        let cfg=crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
+        let core=Reloader::start(crate::router::Router::new(&cfg).unwrap(),&cfg,"/tmp/sluice-api-token-unused.conf");
+        async fn get(core:Arc<Reloader>,path:&str,authorized:bool)->String {
+            let (mut client,server)=tokio::io::duplex(64*1024);
+            let serving=tokio::spawn(handle_stream(server,core,Arc::new("fixture-token".into()),6170));
+            let auth=if authorized {"Authorization: Bearer fixture-token\r\n"} else {""};
+            client.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost:6170\r\n{auth}\r\n").as_bytes()).await.unwrap();
+            let mut response=String::new();client.read_to_string(&mut response).await.unwrap();serving.await.unwrap().unwrap();response
+        }
+        let (mut client,server)=tokio::io::duplex(64*1024);
+        let serving=tokio::spawn(handle_stream(server,core.clone(),Arc::new("fixture-token".into()),6170));
+        client.write_all(b"HEAD /v1/status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").await.unwrap();
+        let mut head=String::new();client.read_to_string(&mut head).await.unwrap();serving.await.unwrap().unwrap();
+        assert!(head.starts_with("HTTP/1.1 200"),"{head}");
+        let open=get(core.clone(),"/v1/status",false).await;
+        assert!(open.starts_with("HTTP/1.1 200") && open.contains("\"ready\"") && !open.contains("config") && !open.contains("capabilities"), "{open}");
+        let full=get(core.clone(),"/v1/status",true).await;
+        assert!(full.contains("\"config\"") && full.contains("\"capabilities\""), "{full}");
+        for path in ["/v1/connections","/v1/connections/active","/v1/dns","/v1/events","/v1/stats","/v1/profile","/v1/guard","/v1/policies","/v1/route?target=example.com"] {
+            assert!(get(core.clone(),path,false).await.starts_with("HTTP/1.1 401"),"{path}");
+        }
     }
 }

@@ -65,4 +65,41 @@ final class TakeoverKeeperTests: XCTestCase {
         XCTAssertFalse(SystemProxy.parseStatus(sluice + "\nProxyAutoDiscoveryEnable : 1", http: "127.0.0.1:6252", socks: "127.0.0.1:6253").isSluice)
         XCTAssertTrue(SystemProxy.parseStatus(sluice + "\nProxyAutoConfigEnable : 0\nProxyAutoDiscoveryEnable : 0", http: "127.0.0.1:6252", socks: "127.0.0.1:6253").isSluice)
     }
+
+    /// 2026-11-25: lsof printed EasyGPT.app's easygpt-locale-helper as "easygpt-l".
+    func testAProxyListenerIsNamedByItsAppNotLsofsShortName() {
+        let owner = ListenConflict.Owner(process: "easygpt-l", pid: 93691)
+        XCTAssertEqual(ProxyIntruder.name(owner: owner, path: "/Applications/EasyGPT.app/Contents/MacOS/easygpt-locale-helper", running: []), "EasyGPT")
+        XCTAssertEqual(ProxyIntruder.name(owner: owner, path: nil, running: []), "easygpt-l", "without a path lsof's name is all there is")
+        XCTAssertNotNil(ProxyIntruder.executable(pid: getpid()))
+    }
+
+    /// EasyGPT's helper wrote one network service after another; the reclaim in the middle
+    /// failed and nothing tried again. A failure is retried, and only reported after the retry.
+    @MainActor func testAFailedReclaimIsTriedAgainAndOnlyThenReported() async {
+        var calls: [Int] = []
+        var slept: [TimeInterval] = []
+        await ProxyReclaimPacer.keepTrying(attempt: { failures in calls.append(failures); return calls.count == 3 },
+                                           changedMeanwhile: { false }, sleep: { slept.append($0) })
+        XCTAssertEqual(calls, [0, 1, 2], "the failure count says when to report: not on the first failure")
+        XCTAssertEqual(slept, [1, 2])
+
+        calls = []; slept = []
+        await ProxyReclaimPacer.keepTrying(attempt: { calls.append($0); return false }, changedMeanwhile: { false }, sleep: { slept.append($0) })
+        XCTAssertEqual(calls.count, ProxyReclaimPacer.maxFailures, "then it waits for the next change")
+        XCTAssertEqual(slept.last, 30)
+    }
+
+    @MainActor func testAChangeDuringAReclaimIsCheckedWhenItEnds() async {
+        var calls = 0
+        var pending = [true, false]   // the settings changed once while the first attempt ran
+        await ProxyReclaimPacer.keepTrying(attempt: { _ in calls += 1; return true },
+                                           changedMeanwhile: { pending.isEmpty ? false : pending.removeFirst() }, sleep: { _ in })
+        XCTAssertEqual(calls, 1, "a change before the first attempt is covered by it")
+        calls = 0
+        var flags = [false, true, false]
+        await ProxyReclaimPacer.keepTrying(attempt: { _ in calls += 1; return true },
+                                           changedMeanwhile: { flags.isEmpty ? false : flags.removeFirst() }, sleep: { _ in })
+        XCTAssertEqual(calls, 2)
+    }
 }

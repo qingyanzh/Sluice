@@ -349,6 +349,7 @@ struct AddSubscriptionSheet: View {
     @State private var userAgent = ""
     @State private var intervalHours = 24
     @State private var error: String?
+    @State private var saving = false
     @State private var busy = false
     /// The checked subscription, for the address and User-Agent it was checked with.
     @State private var preview: (url: String, userAgent: String, status: SubscriptionStatus)?
@@ -383,11 +384,15 @@ struct AddSubscriptionSheet: View {
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             }
-            SheetFooter(error: error, primary: busy ? L("检查中…") : checked ? L("添加") : L("检查订阅"),
-                        enabled: !busy && !url.trimmingCharacters(in: .whitespaces).isEmpty, cancel: { dismiss() }) {
+            // Saving writes the shared node library and cannot be called back: no cancelling
+            // (button, Esc or closing the sheet) once it started. Checking only reads.
+            SheetFooter(error: error, primary: saving ? L("添加中…") : busy ? L("检查中…") : checked ? L("添加") : L("检查订阅"),
+                        enabled: !busy && !url.trimmingCharacters(in: .whitespaces).isEmpty,
+                        cancelEnabled: !saving, cancel: { dismiss() }) {
                 busy = true
+                saving = checked
                 Task {
-                    defer { busy = false }
+                    defer { busy = false; saving = false }
                     if !checked {
                         error = nil
                         do {
@@ -407,6 +412,7 @@ struct AddSubscriptionSheet: View {
             }
         }
         .padding(28).fittedSheet(width: 600)
+        .interactiveDismissDisabled(saving)
     }
 }
 

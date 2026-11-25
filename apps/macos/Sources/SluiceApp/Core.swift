@@ -1,334 +1,17 @@
 import Combine
 import AppKit
 import Foundation
+import NetworkExtension
 import ServiceManagement
 import SwiftUI
 
-/// Byte-based incremental splitting: each incoming byte is visited once, UTF-8
-/// may straddle reads, and even output without a newline has bounded storage.
-struct CoreLogLines: Sendable {
-    static let maxLineBytes = 64 * 1024
-    private(set) var partial = Data()
-    private var discarding = false
-
-    mutating func append(_ data: Data) -> [String] {
-        var result: [String] = []
-        for byte in data {
-            if byte == 10 {
-                result.append(String(decoding: partial, as: UTF8.self) + (discarding ? " [日志行过长，已截断]" : ""))
-                partial.removeAll(keepingCapacity: true)
-                discarding = false
-            } else if partial.count < Self.maxLineBytes {
-                partial.append(byte)
-            } else { discarding = true }
-        }
-        return result
-    }
-
-    mutating func finish() -> String? {
-        guard !partial.isEmpty || discarding else { return nil }
-        let line = String(decoding: partial, as: UTF8.self) + (discarding ? " [日志行过长，已截断]" : "")
-        self = Self()
-        return line
-    }
-}
-
-/// Used only by a detached worker; the MainActor receives complete, bounded lines.
-struct CoreLogTail: Sendable {
-    static let maxReadBytes = 256 * 1024
-    var offset: UInt64 = 0
-    private var device: Int32?
-    private var inode: UInt64?
-    var splitter = CoreLogLines()
-
-    mutating func read(path: String, flush: Bool = false) -> (lines: [String], skipped: Bool) {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return ([], false) }
-        defer { try? handle.close() }
-        var st = stat()
-        guard fstat(handle.fileDescriptor, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return ([], false) }
-        let size = UInt64(max(0, st.st_size))
-        let replaced = inode != nil && (inode != UInt64(st.st_ino) || device != st.st_dev)
-        var skipped = replaced || size < offset
-        if skipped { offset = 0; splitter = CoreLogLines() }
-        device = st.st_dev; inode = UInt64(st.st_ino)
-        let budget = UInt64(Self.maxReadBytes)
-        let tailOnly = size - offset > budget
-        if tailOnly {
-            offset = size - budget
-            splitter = CoreLogLines()
-            skipped = true
-        }
-        do {
-            try handle.seek(toOffset: offset)
-            let data = try handle.read(upToCount: Self.maxReadBytes) ?? Data()
-            offset += UInt64(data.count)
-            // A tail cut may start in the middle of a line or UTF-8 scalar.
-            let complete = tailOnly ? data.firstIndex(of: 10).map { Data(data[data.index(after: $0)...]) } ?? Data() : data
-            var lines = splitter.append(complete)
-            if flush, let last = splitter.finish() { lines.append(last) }
-            if lines.count > 2000 { lines = Array(lines.suffix(2000)); skipped = true }
-            return (lines, skipped)
-        } catch { return ([], skipped) }
-    }
-}
-
-/// Governs automatic network recovery so a flapping physical path cannot restart
-/// the core or reopen the failure popup in a tight loop. A successful recovery
-/// starts a short cooldown; each consecutive failure doubles the wait up to a
-/// ceiling. `noteSuccess` is also called from any takeover that completes, so a
-/// manual toggle resets the backoff after the network has recovered.
-struct NetworkRecoveryGate {
-    private(set) var failures = 0
-    private(set) var retryAfter = Date.distantPast
-    private(set) var cooldownUntil = Date.distantPast
-
-    mutating func noteSuccess(now: Date = Date()) {
-        failures = 0
-        retryAfter = .distantPast
-        cooldownUntil = now.addingTimeInterval(Self.cooldown)
-    }
-
-    mutating func noteFailure(now: Date = Date()) -> TimeInterval {
-        failures += 1
-        let seconds = Self.backoff(afterFailures: failures)
-        retryAfter = now.addingTimeInterval(seconds)
-        return seconds
-    }
-
-    func allowsAttempt(now: Date = Date()) -> Bool {
-        now >= retryAfter && now >= cooldownUntil
-    }
-
-    /// Success cooldown: a settled path is not restarted again within this window.
-    static let cooldown: TimeInterval = 10
-
-    /// 10s, 20s, 40s, 80s, 160s, then capped at 300s.
-    static func backoff(afterFailures failures: Int) -> TimeInterval {
-        let steps = max(failures - 1, 0)
-        let capped = min(steps, 5)          // 2^0 … 2^5 = 1 … 32
-        return min(10.0 * TimeInterval(1 << capped), 300.0)
-    }
-}
-
-struct LogLine: Identifiable, Equatable {
-    let id: Int
-    let time: String
-    let level: String
-    let message: String
-}
-
-/// One step the core noted while handling a connection; `text` words it for people.
-struct ConnectionNote: Decodable, Equatable, Hashable {
-    let kind: String
-    var node: String?
-    var ms: Int?
-    var detail: String?
-
-    var text: String {
-        let node = node.map(subscriptionNodeLabel) ?? ""
-        switch kind {
-        case "rule": return L("命中规则 \(detail ?? "")，交给 \(node)")
-        case "connected": return L("经 \(node) 建立连接，用时 \(ms ?? 0) ms")
-        case "failed": return L("经 \(node) 连接失败（\(ms ?? 0) ms）：\(detail ?? "")")
-        case "timeout": return L("经 \(node) 连接超时（\(ms ?? 0) ms）")
-        case "retry": return L("改用 \(node) 重试")
-        case "rejected": return L("按策略拒绝，未建立连接")
-        case "guard": return Self.guardText(detail ?? "")
-        default: return [kind, node, detail ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-        }
-    }
-    var tone: String {
-        if kind == "guard" { return node == nil ? "fail" : "ok" }
-        return ["failed", "timeout", "rejected"].contains(kind) ? "fail" : kind == "retry" ? "warn" : "ok"
-    }
-
-    /// The egress guard's reasons (`src/router.rs`, `guard_reason` and the guard checks), worded for people.
-    static func guardText(_ detail: String) -> String {
-        func match(_ pattern: String) -> [String]? {
-            guard let regex = try? NSRegularExpression(pattern: "^" + pattern + "$"),
-                  let m = regex.firstMatch(in: detail, range: NSRange(detail.startIndex..., in: detail)) else { return nil }
-            return (1..<m.numberOfRanges).compactMap { Range(m.range(at: $0), in: detail).map { String(detail[$0]) } }
-        }
-        let node = { (name: String) in subscriptionNodeLabel(name) }
-        if let m = match("exit (.+) verified") { return L("出口守护：出口 \(m[0]) 已核实") }
-        if let m = match("(.+) leaves over both IPv4 and IPv6 \\((.+)\\); allowed: (.+)") {
-            return L("出口守护拦截：\(node(m[0])) 为双栈节点，以 \(m[1]) 出站，不在允许的出口 \(m[2]) 内")
-        }
-        if let m = match("exit (.+) of (.+) is outside (.+)") { return L("出口守护拦截：\(node(m[1])) 的出口 \(m[0]) 不在允许范围 \(m[2]) 内") }
-        if let m = match("(.+) rotates its exit \\((.+)\\)") { return L("出口守护拦截：\(node(m[0])) 的出口不固定（\(m[1])）") }
-        if let m = match("(.+) exits from this machine's own address") { return L("出口守护拦截：\(node(m[0])) 的出口为本机公网 IP") }
-        if let m = match("could not check the exit of ([^:]+): (.*)") { return L("出口守护拦截：无法检测 \(node(m[0])) 的出口：\(m[1])") }
-        if let m = match("the exit of (.+) is not checked yet") { return L("出口守护拦截：\(node(m[0])) 的出口未检测") }
-        if let m = match("the check of (.+) expired") { return L("出口守护拦截：\(node(m[0])) 的检测已过期") }
-        if detail.hasPrefix("guarded UDP is blocked") { return L("出口守护拦截了 UDP，应用会改用 TCP") }
-        if detail.hasPrefix("guarded ICMP is blocked") { return L("出口守护拦截了 ICMP") }
-        if detail.hasPrefix("guarded IPv6 is blocked") { return L("出口守护拦截了 IPv6：没有允许的 IPv6 出口") }
-        if let m = match("policy (.+) has no node") { return L("出口守护拦截：策略 \(m[0]) 没有节点") }
-        return L("出口守护：\(detail)")
-    }
-}
-
-struct Connection: Decodable, Identifiable, Equatable {
-    /// The core's id; negative for a request kept from an earlier run of the core.
-    var id: Int
-    let time: String
-    let proto: String
-    let target: String
-    let policy: String
-    let rule: String
-    let outbound: String
-    let process: String?
-    let src: String?
-    var up: UInt64? = nil
-    var down: UInt64? = nil
-    /// The request URL when the core could read it: plain HTTP, or HTTPS decrypted by MITM.
-    var url: String? = nil
-    /// Whether the core kept this request's HTTP details (method, headers, status).
-    var hasHTTP = false
-    /// Unix ms when it opened and, once it has, when it closed or failed.
-    var startMs: Int64 = 0
-    var endMs: Int64? = nil
-    var pid: Int? = nil
-    /// Full executable path of the client; the icon and app name come from it.
-    var processPath: String? = nil
-    /// Where it went: the node's server for a proxy, the target for DIRECT, with GeoIP data.
-    var remote: String? = nil
-    var country: String? = nil
-    var asn: Int? = nil
-    /// Highest one-second rates, bytes per second.
-    var peakUp: UInt64 = 0
-    var peakDown: UInt64 = 0
-    /// Rule matching (with DNS for IP rules) and opening the outbound, in milliseconds.
-    var ruleMs: Int? = nil
-    var connectMs: Int? = nil
-    var notes: [ConnectionNote] = []
-
-    enum CodingKeys: String, CodingKey {
-        case id, network, target, src, policy, rule, outbound, process, up, down, url, http, pid, remote, country, asn, notes, ownRequest = "internal", hiddenOwner = "hidden_owner"
-        case endMs = "end_ms", processPath = "process_path", peakUp = "peak_up", peakDown = "peak_down", ruleMs = "rule_ms", connectMs = "connect_ms"
-        case timeMs = "time_ms"
-    }
-
-    var policyChain: String { policy == outbound ? subscriptionNodeLabel(policy) : "\(subscriptionNodeLabel(policy)) → \(subscriptionNodeLabel(outbound))" }
-
-    var byteCounts: [(String, String)] {
-        [("↑ 上传", up), ("↓ 下载", down)].compactMap { label, bytes in
-            bytes.map { (label, formatBytes(Double($0))) }
-        }
-    }
-
-    func matches(_ query: String) -> Bool {
-        query.isEmpty || [target, policy, outbound, subscriptionNodeLabel(outbound), process ?? ""].contains { $0.localizedCaseInsensitiveContains(query) }
-    }
-}
-
-extension Connection {
-    private static let clock: DateFormatter = {
-        let clock = DateFormatter()
-        // A fixed 24-hour clock; the user's 12-hour preference would otherwise turn it into "凌晨 h:mm:ss".
-        clock.locale = Locale(identifier: "en_US_POSIX")
-        clock.dateFormat = "HH:mm:ss"
-        return clock
-    }()
-
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        id = try fields.decode(Int.self, forKey: .id)
-        let timeMs = try fields.decode(Int64.self, forKey: .timeMs)
-        startMs = timeMs
-        time = Self.clock.string(from: Date(timeIntervalSince1970: Double(timeMs) / 1000))
-        proto = try fields.decode(String.self, forKey: .network).uppercased()
-        target = try fields.decode(String.self, forKey: .target)
-        src = try fields.decodeIfPresent(String.self, forKey: .src)
-        policy = try fields.decode(String.self, forKey: .policy)
-        rule = try fields.decode(String.self, forKey: .rule)
-        outbound = try fields.decode(String.self, forKey: .outbound)
-        processPath = try fields.decodeIfPresent(String.self, forKey: .processPath)
-        let ownRequest = try fields.decodeIfPresent(Bool.self, forKey: .ownRequest) ?? false
-        pid = try fields.decodeIfPresent(Int.self, forKey: .pid)
-        process = AppNames.client(name: try fields.decodeIfPresent(String.self, forKey: .process), path: processPath, ownRequest: ownRequest, src: src,
-                                  hidden: try fields.decodeIfPresent(Bool.self, forKey: .hiddenOwner) ?? false, pid: pid)
-        endMs = try fields.decodeIfPresent(Int64.self, forKey: .endMs)
-        remote = try fields.decodeIfPresent(String.self, forKey: .remote)
-        country = try fields.decodeIfPresent(String.self, forKey: .country)
-        asn = try fields.decodeIfPresent(Int.self, forKey: .asn)
-        peakUp = try fields.decodeIfPresent(UInt64.self, forKey: .peakUp) ?? 0
-        peakDown = try fields.decodeIfPresent(UInt64.self, forKey: .peakDown) ?? 0
-        ruleMs = try fields.decodeIfPresent(Int.self, forKey: .ruleMs)
-        connectMs = try fields.decodeIfPresent(Int.self, forKey: .connectMs)
-        notes = try fields.decodeIfPresent([ConnectionNote].self, forKey: .notes) ?? []
-        up = try fields.decodeIfPresent(UInt64.self, forKey: .up)
-        down = try fields.decodeIfPresent(UInt64.self, forKey: .down)
-        url = try fields.decodeIfPresent(String.self, forKey: .url)
-        hasHTTP = try fields.decodeIfPresent(Bool.self, forKey: .http) ?? false
-    }
-}
-
-/// What the app reads from the config file itself (the core owns the rest).
-struct ConfigSummary {
-    var apiPort: Int?
-    var apiListen: String?
-    var httpListen: String?
-    var socksListen: String?
-    var finalPolicy = "DIRECT"
-    var enhancedMode = false
-    var networkExtension = false
-    var ipv6Enabled = true
-    /// `allow-lan`: the listeners also take this network's devices (their host becomes 0.0.0.0).
-    var allowLan = false
-    var gatewayMode = false
-    private var tunSettings: [String: String] = [:]
-    /// Nodes in [Proxy] and subscription groups (policy-path) in [Proxy Group].
-    var proxyCount = 0
-    var subscriptionCount = 0
-    var hasNodes: Bool { proxyCount + subscriptionCount > 0 }
-    var fakeIPRange: String? { tunSettings["fake-ip-range"] }
-
-    init(text: String) {
-        var section = ""
-        for raw in text.split(separator: "\n") {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("[") && line.hasSuffix("]") {
-                section = String(line.dropFirst().dropLast())
-                continue
-            }
-            if line.isEmpty || line.hasPrefix("#") || line.hasPrefix(";") { continue }
-            if section == "Rule", line.uppercased().hasPrefix("FINAL,") {
-                finalPolicy = StructuredConfig.splitRule(line).dropFirst().first ?? "DIRECT"
-            }
-            if section == "Proxy", line.contains("=") { proxyCount += 1; continue }
-            if section == "Subscription", line.contains("=") { subscriptionCount += 1; continue }
-            if section == "Proxy Group", StructuredConfig.Group(line: line)?.parameter("policy-path") != nil { subscriptionCount += 1; continue }
-            guard section == "General", let eq = line.firstIndex(of: "=") else { continue }
-            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
-            let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-            switch key {
-            case "api-listen": apiListen = value; apiPort = Int(value.split(separator: ":").last ?? "")
-            case "http-listen": httpListen = value
-            case "socks5-listen": socksListen = value
-            case "ipv6": ipv6Enabled = value == "true" || value == "1"
-            case "enhanced-mode": enhancedMode = value == "true" || value == "1"
-            case "allow-lan": allowLan = value == "true" || value == "1"
-            case "gateway-mode": gatewayMode = value == "true" || value == "1"
-            case "enhanced-backend": networkExtension = value == "network-extension"
-            case "tun-mtu", "fake-ip-range", "dns-server", "tun-included-routes", "tun-excluded-routes": tunSettings[key] = value
-            default: break
-            }
-        }
-    }
-
-    func requiresRestart(comparedTo running: ConfigSummary) -> Bool {
-        apiListen != running.apiListen || httpListen != running.httpListen || allowLan != running.allowLan || gatewayMode != running.gatewayMode
-            || socksListen != running.socksListen || enhancedMode != running.enhancedMode || networkExtension != running.networkExtension || tunSettings != running.tunSettings
-    }
-}
 
 /// State that changes many times a second while the core is busy. Views that show
 /// it wrap their body in `LiveScope`; everything else observes `Core` only.
 @MainActor
 final class LiveFeed: ObservableObject {
-    @Published fileprivate(set) var logs: [LogLine] = []
-    @Published fileprivate(set) var connections: [Connection] = []
+    @Published var logs: [LogLine] = []
+    @Published var connections: [Connection] = []
     @Published fileprivate(set) var activeConnections: [ActiveConnection] = []
     @Published fileprivate(set) var displayedConnectionRates: [UInt64: DisplayedRates] = [:]
     @Published fileprivate(set) var displayedRates = DisplayedRates()
@@ -411,6 +94,8 @@ extension View {
 /// Runs the Sluice core as a child process and mirrors its state for the UI.
 @MainActor
 final class Core: ObservableObject {
+    @Published var updatingProxyChain = false
+    @Published var exportingDiagnostics = false
     enum State: Equatable {
         case stopped, starting, running
         case failed(String)
@@ -432,7 +117,7 @@ final class Core: ObservableObject {
             if case .failed(let reason) = state { reportProblem(reason) }
         }
     }
-    @Published private(set) var groups: [PolicyGroup] = []
+    @Published var groups: [PolicyGroup] = []
     @Published var networkHealth = NetworkHealth()
     @Published var networkHealthChecking = false
     var networkHealthTask: Task<Void, Never>?
@@ -443,63 +128,63 @@ final class Core: ObservableObject {
     /// Logs, connections and traffic samples. Kept apart from `Core`'s own
     /// publisher so pages that do not show them are not redrawn on every sample.
     let live = LiveFeed()
-    private struct LocalProxyNames {
+    struct LocalProxyNames {
         struct Stamp: Equatable { let path: String; let modified: Date?; let size: Int64? }
         let stamp: Stamp
         let names: [String]
     }
     private var localProxyNamesCache: LocalProxyNames?
-    private struct PendingSelection { let option: String; let previous: String; let token: UUID }
+    struct PendingSelection { let option: String; let previous: String; let token: UUID }
     /// Selections shown in the interface before the core has confirmed them.
-    private var pendingSelections: [String: PendingSelection] = [:]
-    private(set) var logs: [LogLine] { get { live.logs } set { live.logs = newValue } }
-    private(set) var connections: [Connection] { get { live.connections } set { live.connections = newValue } }
+    var pendingSelections: [String: PendingSelection] = [:]
+    var logs: [LogLine] { get { live.logs } set { live.logs = newValue } }
+    var connections: [Connection] { get { live.connections } set { live.connections = newValue } }
     private(set) var activeConnections: [ActiveConnection] { get { live.activeConnections } set { live.activeConnections = newValue } }
     #if DEBUG
     #endif
     @Published private(set) var activeConnectionsError: String?
     @Published private(set) var activeConnectionsLoaded = false
-    @Published private(set) var connectionsLoaded = false
+    @Published var connectionsLoaded = false
     @Published private(set) var policiesLoaded = false
     private(set) var displayedConnectionRates: [UInt64: DisplayedRates] { get { live.displayedConnectionRates } set { live.displayedConnectionRates = newValue } }
     @Published private(set) var eventsConnected = false
-    @Published private(set) var testingNodes: Set<String> = []
+    @Published var testingNodes: Set<String> = []
     /// Progress of "确认出口地区": nodes checked and the total, while it runs.
     @Published private(set) var confirmingRegions: (done: Int, total: Int)?
-    @Published private(set) var nodeTests: [String: NodeTestResult] = [:]
-    @Published private(set) var nodeLatencies: [String: Int] = [:]
-    @Published private(set) var catalogNodes: [SubscriptionNode] = []
+    @Published var nodeTests: [String: NodeTestResult] = [:]
+    @Published var nodeLatencies: [String: Int] = [:]
+    @Published var catalogNodes: [SubscriptionNode] = []
     /// Nodes a smart profile's scope names that its sources no longer have.
-    @Published private(set) var scopeMissing = 0
+    @Published var scopeMissing = 0
     /// What loading each `[Module]` line did, from the running core or the catalog.
     @Published var scriptStatus: [ScriptStatus] = []
     @Published var scriptingEnabled = true
     @Published var moduleStatus: [ModuleStatus] = []
-    @Published private(set) var catalogGroups: [PolicyGroup] = []
-    @Published private(set) var catalogError: String?
-    @Published private(set) var loadingCatalog = false
+    @Published var catalogGroups: [PolicyGroup] = []
+    @Published var catalogError: String?
+    @Published var loadingCatalog = false
     /// Subscription usage and the latest node change, from the core or the catalog tool.
-    @Published private(set) var subscriptions: [SubscriptionStatus] = []
+    @Published var subscriptions: [SubscriptionStatus] = []
     /// Node changes not yet dismissed on the subscription page, newest first.
-    @Published private(set) var subscriptionNotices: [SubscriptionNotice] = []
-    @Published private(set) var updatingSubscriptions = false
-    private var lastSubscriptionFailureAt = Date.distantPast
-    private var lastSubscriptionFailureText: String?
+    @Published var subscriptionNotices: [SubscriptionNotice] = []
+    @Published var updatingSubscriptions = false
+    var lastSubscriptionFailureAt = Date.distantPast
+    var lastSubscriptionFailureText: String?
     /// Bytes per subscription per day, from the core's per-node totals.
-    @Published private(set) var subscriptionTraffic = SubscriptionTrafficLedger()
-    @Published private(set) var resettingSubscriptionTraffic = false
-    private var subscriptionTrafficRevision = UUID()
-    private var subscriptionTrafficRun: String {
+    @Published var subscriptionTraffic = SubscriptionTrafficLedger()
+    @Published var resettingSubscriptionTraffic = false
+    var subscriptionTrafficRevision = UUID()
+    var subscriptionTrafficRun: String {
         (process?.processIdentifier ?? rootPID).map { "pid:\($0)" } ?? "\(monitoringID)"
     }
-    private var pendingLogs: [LogLine] = []
-    private var logFlushTask: Task<Void, Never>?
+    var pendingLogs: [LogLine] = []
+    var logFlushTask: Task<Void, Never>?
     private var lastSubscriptionPoll = Date.distantPast
-    private var catalogRevision = UUID()
-    private var nodeTestTokens: [String: UUID] = [:]
-    private var groupTestTasks: [String: Task<Void, Never>] = [:]
-    private var groupTestTokens: [String: UUID] = [:]
-    @Published private(set) var groupPendingOptions: [String: Set<String>] = [:]
+    var catalogRevision = UUID()
+    var nodeTestTokens: [String: UUID] = [:]
+    var groupTestTasks: [String: Task<Void, Never>] = [:]
+    var groupTestTokens: [String: UUID] = [:]
+    @Published var groupPendingOptions: [String: Set<String>] = [:]
     private var batchNodeTest: Task<Void, Never>?
     private var batchNodeTestToken = UUID()
     @Published private(set) var batchPendingNodes: Set<String> = []
@@ -615,7 +300,7 @@ final class Core: ObservableObject {
     @Published var problemNotice: ProblemNotice?
     let events: AppEvents
     @Published var requestedEvents = false
-    private var recentProblems: [String: Date] = [:]
+    var recentProblems: [String: Date] = [:]
 
     func reportProblem(_ message: String, now: Date = Date()) {
         let error = FriendlyError.explain(message)
@@ -636,16 +321,21 @@ final class Core: ObservableObject {
         recentProblems[error.headline] = now
         problemNotice = ProblemNotice(id: problemNotice?.id ?? UUID(), error: error)
     }
-    @Published private(set) var systemProxyOn = false
-    @Published private(set) var settingSystemProxy = false
-    @Published private(set) var settingEnhancedMode = false
-    private(set) var takeoverProgress: String?
-    @Published private(set) var pendingTakeover: PendingTakeover?
-    private var takeoverWorker: Task<Void, Never>?
-    private var requestedTakeoverActions: TakeoverActions?
-    private var requestedTakeoverSystem: TakeoverSystem?
+    @Published var systemProxyOn = false
+    @Published var settingSystemProxy = false
+    @Published var settingEnhancedMode = false
+    var takeoverProgress: String?
+    @Published var pendingTakeover: PendingTakeover?
+    var takeoverWorker: Task<Void, Never>?
+    var requestedTakeoverActions: TakeoverActions?
+    var requestedTakeoverSystem: TakeoverSystem?
+    /// How this model changes the Mac's proxy settings: the Helper, or a test's stand-in. Every
+    /// path that writes the system proxy (takeover, profile switch, recovery) goes through it,
+    /// so a test that sets it cannot reach the real Helper.
+    var takeoverSystemOverride: TakeoverSystem?
+    var takeoverSystem: TakeoverSystem { takeoverSystemOverride ?? .live }
     var takeoverBusy: Bool { pendingTakeover != nil || settingSystemProxy || settingEnhancedMode }
-    private var canBeginTakeover: Bool { !discovering && !settingSystemProxy && !settingEnhancedMode && !restarting && !reloading && !validatingStart && state != .starting && !updatingProxyChain && !changingMode && !changingGlobalRoute && switchingProfile == nil }
+    var canBeginTakeover: Bool { !discovering && !settingSystemProxy && !settingEnhancedMode && !restarting && !reloading && !validatingStart && state != .starting && !updatingProxyChain && !changingMode && !changingGlobalRoute && switchingProfile == nil }
     var canToggleTakeover: Bool { canBeginTakeover && pendingTakeover == nil }
     var canRequestTakeover: Bool { attachment == nil && (takeoverWorker != nil || canToggleTakeover) }
     var enhancedModeOn: Bool { state == .running && (runningSummary ?? summary).enhancedMode && privileged && systemProxyOn }
@@ -655,8 +345,8 @@ final class Core: ObservableObject {
         guard let pendingTakeover else { return state }
         return pendingTakeover.target == .off && !pendingTakeover.keepCoreOnDisable ? .stopped : .running
     }
-    @Published private(set) var validatingStart = false
-    @Published private(set) var otherSystemProxy: String?
+    @Published var validatingStart = false
+    @Published var otherSystemProxy: String?
     @Published private(set) var privileged = false
     /// Smoothed display values. Charts below retain the accepted raw samples.
     private(set) var displayedRates: DisplayedRates { get { live.displayedRates } set { live.displayedRates = newValue } }
@@ -668,9 +358,9 @@ final class Core: ObservableObject {
     private(set) var statsHistory: [TrafficRatePoint] { get { live.statsHistory } set { live.statsHistory = newValue } }
     @Published private(set) var statsError: String?
     /// Outbound mode reported by the core: "rule", "direct" or "global".
-    @Published private(set) var mode = "rule"
-    @Published private(set) var globalRoute: GlobalRoute?
-    @Published private(set) var switchingProfile: String?
+    @Published var mode = "rule"
+    @Published var globalRoute: GlobalRoute?
+    @Published var switchingProfile: String?
     @Published private(set) var changingMode = false
     @Published private(set) var changingGlobalRoute = false
     var canChangeRouting: Bool {
@@ -680,26 +370,26 @@ final class Core: ObservableObject {
     @Published private(set) var automaticLatencyRemaining = 0
     @Published private(set) var automaticLatencyTotal = 0
     var isMeasuringLatency: Bool { automaticLatencyTotal > 0 || !testingGroups.isEmpty || !testingNodes.isEmpty }
-    private var automaticLatencyEnabled = false
+    var automaticLatencyEnabled = false
     private var automaticLatencyTask: Task<Void, Never>?
     private var automaticLatencyGeneration = UUID()
     private var automaticTestingNames: Set<String> = []
-    private var automaticMeasuredAt: [String: Date] = [:]
-    private var catalogLoadedAt: Date?
-    private var validatedConfigs: [String: Date] = [:]
-    private struct Presentation {
+    var automaticMeasuredAt: [String: Date] = [:]
+    var catalogLoadedAt: Date?
+    var validatedConfigs: [String: Date] = [:]
+    struct Presentation {
         let groups: [PolicyGroup]; let catalogGroups: [PolicyGroup]; let nodes: [SubscriptionNode]
         let latencies: [String: Int]; let tests: [String: NodeTestResult]; let measuredAt: [String: Date]
         let subscriptions: [SubscriptionStatus]; let global: GlobalRoute?; let mode: String
     }
-    private var presentations: [String: Presentation] = [:]
-    @Published private(set) var testingGroups: Set<String> = []
-    @Published private(set) var testingTotal = 0
-    @Published private(set) var reloading = false
+    var presentations: [String: Presentation] = [:]
+    @Published var testingGroups: Set<String> = []
+    @Published var testingTotal = 0
+    @Published var reloading = false
     @Published private(set) var restarting = false
-    @Published private(set) var profileNames: [String] = []
+    @Published var profileNames: [String] = []
     /// Where each profile's groups and rules come from, read with the list.
-    @Published private(set) var profileKinds: [String: ProfileKind] = [:]
+    @Published var profileKinds: [String: ProfileKind] = [:]
     /// A menu bar shortcut to a pane, consumed when the main window appears.
     @Published var requestedPane: Pane?
     /// A rule (`TYPE,value` as the core reports it) the rules page should show and mark.
@@ -715,15 +405,15 @@ final class Core: ObservableObject {
     @Published var autoStart: Bool {
         didSet { defaults.set(autoStart, forKey: "autoStart") }
     }
-    @Published private(set) var configPath: String {
+    @Published var configPath: String {
         didSet { defaults.set(configPath, forKey: "configPath") }
     }
 
     var preferences: UserDefaults { defaults }
     private let defaults: UserDefaults
-    private let attachment: E2ELaunch?
+    let attachment: E2ELaunch?
     private var process: Process?
-    private var profileStore: ProfileStore?
+    var profileStore: ProfileStore?
     private var profileDirectoryMonitor: ProfileDirectoryMonitor?
     /// Root core (enhanced mode), started by the helper or the admin prompt; followed via its log file.
     private var rootPID: Int32?
@@ -733,16 +423,16 @@ final class Core: ObservableObject {
     private var logReadID: UUID?
     private var logReadTask: Task<Void, Never>?
     private var logSessionID = UUID()
-    private var stopping = false
+    var stopping = false
     /// The core is stopped only to start again (a switch that restarts it): the kill switch
     /// stays on in between, so apps cannot open direct connections in that gap.
-    private var holdKillSwitchThroughStop = false
+    var holdKillSwitchThroughStop = false
     private var pollTask: Task<Void, Never>?
-    private var networkRecoveryTask: Task<Void, Never>?
-    private var networkRecoveryID = UUID()
-    private var lastNetworkChangeAt = Date.distantPast
-    private var recoveryGate = NetworkRecoveryGate()
-    private var systemSleeping = false
+    var networkRecoveryTask: Task<Void, Never>?
+    var networkRecoveryID = UUID()
+    var lastNetworkChangeAt = Date.distantPast
+    var recoveryGate = NetworkRecoveryGate()
+    var systemSleeping = false
     var sleepingNow: Bool { systemSleeping }
     /// Attached to another app's core (screenshot instance): never changes this Mac's network.
     var attachedToOtherCore: Bool { attachment != nil }
@@ -754,36 +444,38 @@ final class Core: ObservableObject {
     var proxyClaimed: Bool?
     var systemProxyWatch: SystemProxyWatch?
     var proxyReclaimTask: Task<Void, Never>?
+    /// The settings changed again while a reclaim ran: check once more when it ends.
+    var proxyReclaimAgain = false
     var proxyReclaimPacer = ProxyReclaimPacer()
-    private var resumeAfterWake: TakeoverMode? = nil
+    var resumeAfterWake: TakeoverMode? = nil
     /// Whether macOS pointed at Sluice when the Mac went to sleep: only then is a missing
     /// system proxy after wake something to put back.
-    private var proxyBeforeSleep = false
+    var proxyBeforeSleep = false
     /// Remains set across retry backoff until recovery succeeds or the user acts.
-    private var wakeRecoveryPending = false
+    var wakeRecoveryPending = false
     /// Automatic (silent) takeover failures must not raise the problem sheet.
-    private var suppressProblemPopup = false
+    var suppressProblemPopup = false
     private var eventTask: Task<Void, Never>?
     private var eventRefreshTask: Task<Void, Never>?
-    private var monitoringID = UUID()
+    var monitoringID = UUID()
     var controlGeneration: UUID { monitoringID }
     func acceptsControlReply(path: String, generation: UUID) -> Bool {
         !Task.isCancelled && state == .running && configPath == path && monitoringID == generation
     }
-    private var systemProxyRefreshID = UUID()
+    var systemProxyRefreshID = UUID()
     private var activeConnectionObservers: Set<String> = []
     private var observingActiveConnections: Bool { !activeConnectionObservers.isEmpty }
     private var visibleWindows: Set<String> = ["main"]
     private(set) var windowVisible = true
-    private var runningSummary: ConfigSummary?
+    var runningSummary: ConfigSummary?
     private var requestsDirty = true
     private var latencyRevision = 0
     private var outputLines = CoreLogLines()
     private var nextID = 0
     private let maxLines = 2000
     // Prefer the API until the core explicitly reports 404.
-    private var usesConnectionAPI = true
-    private var clearedConnectionIDs: Set<Connection.ID> = []
+    var usesConnectionAPI = true
+    var clearedConnectionIDs: Set<Connection.ID> = []
     private var rateSource = LiveRateSource()
     private var trafficPollTask: Task<Traffic, Error>?
     private var pollHistory = TrafficHistory()
@@ -906,6 +598,7 @@ final class Core: ObservableObject {
         }
         if (try? await NetworkExtensionController.shared.adoptConnected()) == true {
             networkExtensionActive = true; privileged = true; runningSummary = summary
+            watchNetworkExtension()
             state = .running; pollTask = Task { await self.poll() }; return
         }
         let helperPID = (try? await HelperClient.status()) ?? 0
@@ -1029,13 +722,13 @@ final class Core: ObservableObject {
 
     // MARK: lifecycle
 
-    private var autoStarted = false
+    var autoStarted = false
     @Published private(set) var discovering = true
 
     /// Auto-start uses the same complete takeover action as the two UI switches.
     func startIfAutoStart() { requestAutoStart() }
 
-    private var networkExtensionActive = false
+    var networkExtensionActive = false
     /// Chosen when quitting: leave the kill switch on, so guarded apps stay offline until Sluice runs again.
     var keepKillSwitchAfterQuit = false
     /// The Network Extension backend carries enhanced mode (it has its own kill switch).
@@ -1112,19 +805,49 @@ final class Core: ObservableObject {
         pollTask = Task { await self.poll() }
     }
 
+    /// macOS's own kill switch for the system tunnel (`includeAllNetworks`): strict mode with
+    /// the kill switch on and something to guard. Read only when the tunnel connects.
+    var networkExtensionIncludesAll: Bool {
+        let guards = guardSettings
+        return guards.strict && guards.killSwitch && !guards.entries.isEmpty
+    }
+
     private func startNetworkExtension() {
         state = .starting; stopping = false; networkExtensionActive = true; privileged = true
+        watchNetworkExtension()
         Task {
             do {
                 try await EnhancedModePreflight.check(readConfig())
-                let guards = guardSettings
-                try await NetworkExtensionController.shared.start(path: configPath, includeAllNetworks: guards.strict && guards.killSwitch && !guards.entries.isEmpty)
+                try await NetworkExtensionController.shared.start(path: configPath, includeAllNetworks: networkExtensionIncludesAll)
                 pollTask = Task { await self.poll() }
             } catch {
                 networkExtensionActive = false; privileged = false
                 state = .failed(error.localizedDescription); lastActionError = error.localizedDescription
             }
         }
+    }
+
+    /// The tunnel can end without Sluice: turned off in System Settings, replaced by another
+    /// VPN, or the extension exiting. The app must not keep showing it as running.
+    private func watchNetworkExtension() {
+        NetworkExtensionController.shared.onStatusChange = { [weak self] status in
+            guard let self else { return }
+            guard NetworkExtensionLiveness.ended(status: status, active: self.networkExtensionActive,
+                                                 stopping: self.stopping, running: self.state == .running) else { return }
+            self.startupError = L("系统隧道已在 Sluice 之外断开（可能在系统设置中被关闭，或被其他 VPN 取代）")
+            self.appendLog(level: "WARN", message: "network extension tunnel disconnected outside Sluice")
+            self.exited(code: 1)
+        }
+    }
+
+    /// Strict mode or the kill switch changed while the system tunnel runs: macOS reads
+    /// `includeAllNetworks` only when the tunnel connects, so it is restarted with the new value.
+    func reconfigureNetworkExtensionIfNeeded() {
+        guard networkExtensionActive, state == .running, !stopping, !restarting,
+              let started = NetworkExtensionController.shared.startedIncludeAllNetworks,
+              started != networkExtensionIncludesAll else { return }
+        appendLog(level: "APP", message: "restarting the system tunnel: includeAllNetworks \(started) → \(!started)")
+        restart()
     }
 
     /// Only the once-approved helper may start a privileged core. Do not silently
@@ -1310,7 +1033,7 @@ final class Core: ObservableObject {
             guard state == .running, !networkExtensionActive, pendingTakeover == nil else { return }
             do {
                 try await HelperClient.ensureReady()
-                try await writeSystemProxy(true, using: .live)
+                try await writeSystemProxy(true, using: takeoverSystem)
                 refreshSystemProxy()
             } catch {
                 lastActionError = "重启后重新设置系统代理失败：\(error.localizedDescription)"
@@ -1786,7 +1509,7 @@ final class Core: ObservableObject {
         }
     }
 
-    private func refreshPolicies(_ api: APIClient) async -> Bool {
+    func refreshPolicies(_ api: APIClient) async -> Bool {
         let revision = latencyRevision
         let generation = monitoringID
         let path = configPath
@@ -1994,8 +1717,10 @@ final class Core: ObservableObject {
         Task.detached(priority: .userInitiated) { [self] in
             do {
                 let result: NodeTestResult
-                // DIRECT goes to a site reachable without a proxy (`directProbeURL`).
-                let url = node == "DIRECT" ? MenuPolicyPresentation.directProbeURL : nil
+                // The core picks the URL (`Router::test_url`): the group's own URL, or for
+                // DIRECT under the default one a site reachable without a proxy. Forcing
+                // `directProbeURL` here would ignore a URL the user set on the group.
+                let url: String? = nil
                 if let liveAPI { result = try await liveAPI.test(node: node, url: url) }
                 else {
                     guard let binary else { throw APIError(message: "找不到 Sluice 内核") }
@@ -2058,7 +1783,7 @@ final class Core: ObservableObject {
         Task { await loadNodeCatalog(); scheduleAutomaticLatencyTests() }
     }
 
-    private func cancelAutomaticLatencyTests() {
+    func cancelAutomaticLatencyTests() {
         automaticLatencyGeneration = UUID()
         automaticLatencyTask?.cancel(); automaticLatencyTask = nil
         for name in automaticTestingNames { automaticMeasuredAt.removeValue(forKey: name) }
@@ -2142,7 +1867,7 @@ final class Core: ObservableObject {
         return GroupOption(name: option.name, latencyMs: nodeLatencies[option.name] ?? option.latencyMs, error: error)
     }
 
-    private func updateCatalogMeasurements() {
+    func updateCatalogMeasurements() {
         catalogGroups = catalogGroups.map { group in
             group.updated(options: group.options.map(measuredOption))
         }
@@ -2158,7 +1883,7 @@ final class Core: ObservableObject {
     var testingGlobalNodes: Bool { !batchPendingNodes.isEmpty }
     func isGlobalNodeTesting(_ name: String) -> Bool { batchPendingNodes.contains(name) || isTesting(node: name) }
 
-    private func cancelBatchNodeTest() {
+    func cancelBatchNodeTest() {
         batchNodeTestToken = UUID()
         batchNodeTest?.cancel(); batchNodeTest = nil
         batchPendingNodes = []
@@ -2290,7 +2015,7 @@ final class Core: ObservableObject {
         }
     }
 
-    private func restoreRoutingPreferences(_ api: APIClient) async {
+    func restoreRoutingPreferences(_ api: APIClient) async {
         let path = configPath
         if let global = try? await api.globalRoute() {
             guard configPath == path, !Task.isCancelled else { return }
@@ -2390,7 +2115,7 @@ final class Core: ObservableObject {
         }
     }
 
-    private func reloadAndWait() async throws {
+    func reloadAndWait() async throws {
         guard let api else { throw APIError(message: "未配置控制 API") }
         reloading = true
         defer { reloading = false }
@@ -2410,1407 +2135,6 @@ final class Core: ObservableObject {
     func route(_ target: String) async throws -> RouteResult {
         guard let api, state == .running else { throw APIError(message: "Sluice 未运行") }
         return try await api.route(target)
-    }
-
-    // MARK: config editing
-
-    func requestAutoStart(actions: TakeoverActions? = nil) {
-        guard !discovering, autoStart, !autoStarted, !isActive, attachment != nil || LicenseManager.shared.allowsUse else { return }
-        // A manual request already owns startup. Never schedule a competing
-        // unreserved transaction or replace the user's last click.
-        autoStarted = true
-        guard canToggleTakeover else { return }
-        let previous = preferences.string(forKey: "takeover.lastMode").flatMap(TakeoverMode.init(rawValue:))
-        let target: TakeoverMode = previous == .enhanced || (previous == nil && summary.enhancedMode) ? .enhanced : .system
-        _ = requestTakeover(target, control: target == .enhanced ? .enhancedMode : .systemProxy, actions: actions)
-    }
-
-    func startValidated(resetProblemHistory: Bool = true, check: (URL?, String) async -> String? = ConfigValidation.check) async {
-        guard !isActive, !validatingStart else { return }
-        if resetProblemHistory { resetProblemsForUserAction() }
-        lastActionError = nil
-        validatingStart = true
-        defer { validatingStart = false }
-        let path = configPath
-        let error = await check(coreBinary, path)
-        guard configPath == path, !isActive else { return }
-        if let error {
-            let message = "启动失败：\(error)"
-            lastActionError = message
-            appendLog(level: "ERROR", message: message)
-            return
-        }
-        lastActionError = nil
-        start(resetProblemHistory: false)
-    }
-
-    /// Copy the editor contents to the selected destination, never to the source.
-    /// Restore the destination if validation/hot reload fails, leaving the draft available.
-    func copyDraftAndSwitch(to name: String, text: String,
-                            check: (String) async -> String?) async throws {
-        try requireProfileChange()
-        let store = try profiles()
-        guard name != store.activeName else { return }
-        let sourcePath = configPath
-        let original = try store.read(name)
-        if let error = await check(text) { throw APIError(message: error) }
-        try requireProfileChange()
-        guard configPath == sourcePath else { throw APIError(message: "当前配置文件已切换，请重试") }
-        try store.replace(name, contents: text, expected: original)
-        do { try await switchProfile(to: name) }
-        catch {
-            try store.replace(name, contents: original, expected: text)
-            throw error
-        }
-    }
-
-    func copyDraftAndSwitch(to name: String, text: String) async throws {
-        try await copyDraftAndSwitch(to: name, text: text, check: { await self.validate($0) })
-    }
-
-    func profiles() throws -> ProfileStore {
-        guard let profileStore else { throw APIError(message: "配置目录不可用，请检查权限后重新打开应用") }
-        return profileStore
-    }
-
-    func refreshProfiles() {
-        do {
-            let store = try profiles()
-            let names = try store.names()
-            if profileNames != names { profileNames = names }
-            let kinds = Dictionary(uniqueKeysWithValues: names.map { ($0, ((try? store.read($0)).map(ProfileKind.of)) ?? .custom) })
-            if profileKinds != kinds { profileKinds = kinds }
-        }
-        catch { lastActionError = "无法刷新配置列表：\(error.localizedDescription)" }
-    }
-
-    func profilePolicySnapshot(_ name: String) async throws -> ProfilePolicySnapshot {
-        let store = try profiles()
-        let text = try store.read(name)
-        let path = store.url(for: name).path
-        guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核") }
-        let (status, output) = await runDownloadTool(binary.path, ["catalog", path])
-        guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        guard try store.read(name) == text else { throw APIError(message: "配置已更新，请重新展开后查看") }
-        return ProfilePolicySnapshot(name: name, path: path, text: text,
-                                     catalog: try JSONDecoder().decode(SubscriptionCatalog.self, from: Data(output.utf8)))
-    }
-
-    func savePolicyGroup(_ group: StructuredConfig.Group, originalName: String?, usage: PolicyGroupUse,
-                         path: String, expected: String, knownGroups: [PolicyGroup]) async -> String? {
-        guard canChangeProfile, configPath == path else { return "当前配置已切换或正在应用修改，请重新打开编辑器" }
-        guard StructuredConfig.Group.strategyTypes.contains(group.type.lowercased()) else { return "链路节点请在首页或节点页管理" }
-        do {
-            var text = try PolicyChanges.upsert(group, originalName: originalName, usage: usage, in: expected, knownGroups: knownGroups)
-            if usage.mode == .defaultExit, !ProfileKind.of(expected).followed.isEmpty {
-                text = try PolicyChanges.overridingManagedFinal(in: text, rules: await loadedRules(path: path))
-            }
-            guard configPath == path else { return "当前配置已切换，请刷新后重试" }
-            if let error = await saveConfig(text, expected: expected) { return error }
-            await loadNodeCatalog(force: true)
-            return nil
-        } catch { return error.localizedDescription }
-    }
-
-    func makeDefaultPolicy(_ name: String, path: String, expected: String) async -> String? {
-        guard canChangeProfile, configPath == path, policyGroups.contains(where: { $0.group == name }) else {
-            return "当前配置或策略组已变化，请刷新后重试"
-        }
-        do {
-            var text = PolicyChanges.setDefault(name, in: expected)
-            if !ProfileKind.of(expected).followed.isEmpty {
-                text = try PolicyChanges.overridingManagedFinal(in: text, rules: await loadedRules(path: path))
-            }
-            guard configPath == path else { return "当前配置已切换，请刷新后重试" }
-            if let error = await saveConfig(text, expected: expected) { return error }
-        } catch { return error.localizedDescription }
-        await loadNodeCatalog()
-        return nil
-    }
-
-    /// Adds a rule made from a request: `type,value,policy` at the top of [Rule], so it
-    /// applies to the next connection whatever the older rules say. `policy` is a policy
-    /// group, DIRECT or REJECT. Returns an error to show, or nil.
-    func addRequestRule(type: String, value: String, policy: String) async -> String? {
-        guard canChangeProfile else { return "内核正在启动或应用配置，请稍后再试" }
-        guard policy == "DIRECT" || policy == "REJECT" || policyGroups.contains(where: { $0.group == policy }) else {
-            return "策略「\(policy)」已不存在，请刷新后重试"
-        }
-        let original = readConfig()
-        do {
-            let text = try RequestRules.adding(type: type, value: value, policy: policy, to: original)
-            if let error = await saveConfig(text, expected: original) { return error }
-            appendLog(level: "APP", message: "已新建规则：\(type),\(value),\(policy)")
-            return nil
-        } catch { return error.localizedDescription }
-    }
-
-    func linkPolicyRule(_ name: String, usage: PolicyGroupUse, path: String, expected: String) async -> String? {
-        guard canChangeProfile, configPath == path, policyGroups.contains(where: { $0.group == name }) else {
-            return "当前配置或策略组已变化，请刷新后重试"
-        }
-        do {
-            let text = try PolicyChanges.associate(name, usage: usage, in: expected)
-            if let error = await saveConfig(text, expected: expected) { return error }
-            await loadNodeCatalog(force: true)
-            return nil
-        } catch { return error.localizedDescription }
-    }
-
-    /// Every local profile's text, by name.
-    func profileTexts() -> [(profile: String, text: String)] {
-        guard let store = try? profiles() else { return [] }
-        return profileNames.compactMap { name in (try? store.read(name)).map { (name, $0) } }
-    }
-
-    /// Saves `updated` as profile `name`: through the core when it is the active profile
-    /// (validated and reloaded), otherwise straight to its file. `choices` maps old
-    /// group and option names to new ones, so saved node choices follow a rename.
-    func saveProfileText(_ name: String, _ updated: String, expected: String, choices: ((String) -> String)?) async -> String? {
-        guard updated != expected else { return nil }
-        let renamed = choices != nil
-        let map = choices ?? { $0 }
-        do {
-            let store = try profiles()
-            if name == activeProfileName {
-                let selected = groups.filter(\.isSelectable).map { ($0.group, $0.selected) }
-                if let error = await saveConfig(updated, expected: expected) { return error }
-                if renamed {
-                    if state == .running, let api {
-                        for (group, option) in selected where map(group) != group || map(option) != option {
-                            if groups.contains(where: { $0.group == map(group) && $0.options.contains(where: { $0.name == map(option) }) }) {
-                                try? await api.select(group: map(group), option: map(option))
-                            }
-                        }
-                        if let fresh = try? await api.policies() { updateGroups(fresh) }
-                    } else {
-                        do { try SelectionFiles(config: URL(fileURLWithPath: configPath)).rename(map) }
-                        catch {
-                            // As for other profiles: the saved text goes back, so a withdrawn
-                            // rename leaves this profile as it was.
-                            if let restore = await saveConfig(expected, expected: updated) {
-                                throw APIError(message: "\(error.localizedDescription)\n" + L("配置未能恢复：") + restore)
-                            }
-                            throw error
-                        }
-                    }
-                }
-            } else {
-                try store.replace(name, contents: updated, expected: expected)
-                if renamed {
-                    do { try SelectionFiles(config: store.url(for: name)).rename(map) }
-                    catch {
-                        // The profile and its saved choices change together or not at all: a
-                        // caller that withdraws the rename must not find this file renamed.
-                        try? store.replace(name, contents: expected, expected: updated)
-                        throw error
-                    }
-                }
-            }
-            return nil
-        } catch { return error.localizedDescription }
-    }
-
-    /// A smart profile (for beginners): rules managed by the Sluice template, nodes from
-    /// the node library. Addresses are added to the library first. Apply an
-    /// explicit node scope before validation and template expansion.
-    func createSmartProfile(name: String, template: SmartTemplate, addresses: [String], scope: NodeScope? = nil) async throws {
-        guard let binary = coreBinary else { throw APIError(message: L("找不到 Sluice 内核")) }
-        let store = try profiles()
-        try store.validateAvailableName(name)
-        for address in addresses {
-            let address = address.hasPrefix("/") ? URL(fileURLWithPath: address).absoluteString : address
-            let added = await addLibrarySubscription(name: "", url: address)
-            if let error = added.error { throw APIError(message: error) }
-        }
-        let library = NodeLibrary.contents(of: nodeLibrary.read())
-        guard !library.subscriptions.isEmpty || !library.nodes.isEmpty || !library.chains.isEmpty else { throw APIError(message: L("节点库里还没有节点，请填写一个订阅地址")) }
-        let (status, output) = await runDownloadTool(binary.path, ["smart-profile", configPath, template.rawValue])
-        guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        let text = NodeScope.write(scope, in: output)
-        if let error = await validate(text) { throw APIError(message: error) }
-        try store.create(name: name, contents: text)
-        refreshProfiles()
-    }
-
-    /// Where a new custom profile starts.
-    enum CustomStart: Hashable {
-        /// `默认出口 = select, use=*` and `FINAL,默认出口`.
-        case blank
-        /// A copy of a Sluice template's groups and rules as the profile's own, not managed.
-        case sluiceRules(SmartTemplate)
-    }
-
-    /// A custom profile with this device's settings, from a blank start or from a copy of
-    /// Sluice's rules (a smart profile detached at once: its groups and rules become local).
-    func createCustomProfile(name: String, start: CustomStart, scope: NodeScope? = nil) async throws {
-        let store = try profiles()
-        try store.validateAvailableName(name)
-        let general = ConfigText.lines(of: "General", in: readConfig())
-        var text = "# Custom profile\n[General]\n" + general.joined(separator: "\n") + "\n\n[Proxy Group]\n默认出口 = select, use=*\n\n[Rule]\nFINAL,默认出口\n"
-        if case .sluiceRules(let template) = start {
-            guard let binary = coreBinary else { throw APIError(message: L("找不到 Sluice 内核")) }
-            let (status, smart) = await runDownloadTool(binary.path, ["smart-profile", configPath, template.rawValue])
-            guard status == 0 else { throw APIError(message: smart.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent()
-            let draft = dir.appendingPathComponent(".sluice-start-\(UUID().uuidString).conf")
-            try NodeScope.write(scope, in: smart).write(to: draft, atomically: true, encoding: .utf8)
-            defer { try? FileManager.default.removeItem(at: draft) }
-            let (detached, json) = await runDownloadTool(binary.path, ["detach-profile", draft.path])
-            struct Detached: Decodable { let text: String }
-            guard detached == 0, let local = try? JSONDecoder().decode(Detached.self, from: Data(json.utf8)) else {
-                throw APIError(message: json.trimmingCharacters(in: .whitespacesAndNewlines))
-            }
-            text = local.text.replacingOccurrences(of: "# Smart profile: groups and rules follow the Sluice template; nodes come from the node library.", with: "# Custom profile, started from Sluice's rules")
-        }
-        text = NodeScope.write(scope, in: text)
-        if let error = await validate(text) { throw APIError(message: error) }
-        try store.create(name: name, contents: text)
-        refreshProfiles()
-    }
-
-    func createProfile(name: String, contents: String) throws {
-        try profiles().create(name: name, contents: contents)
-        refreshProfiles()
-    }
-
-    func runDownloadTool(_ path: String, _ args: [String], timeout: TimeInterval? = nil) async -> (Int32, String) {
-        var environment: [String: String] = [:]
-        if state == .running, let listener = (runningSummary ?? summary).httpListen,
-           let (host, port) = SystemProxy.split(listener) {
-            let endpoint = host == "::" || host == "0.0.0.0" || host == "*" ? "127.0.0.1" : host
-            if endpoint == "127.0.0.1" || endpoint == "::1" || endpoint == "localhost" {
-                environment["SLUICE_DOWNLOAD_PROXY"] = endpoint == "::1" ? "[::1]:\(port)" : "127.0.0.1:\(port)"
-            }
-        }
-        return await runTool(path, args, environment: environment, timeout: timeout)
-    }
-
-    func duplicateProfile(_ name: String, as newName: String) throws {
-        try profiles().duplicate(name, as: newName)
-        refreshProfiles()
-    }
-
-    func renameProfile(_ name: String, to newName: String) async throws {
-        let store = try profiles()
-        let wasActive = store.activeName == name
-        if wasActive { try requireProfileChange() }
-        try store.rename(name, to: newName)
-        if wasActive {
-            reloading = true
-            defer { reloading = false }
-            do {
-                if state == .running, let api { try await api.switchProfile(path: store.url(for: newName).path) }
-                applyProfilePath(store)
-            } catch {
-                try? store.rename(newName, to: name)
-                refreshProfiles()
-                throw error
-            }
-        }
-        refreshProfiles()
-    }
-
-    /// Stops following a managed profile's sources: its groups and rules become local
-    /// entries (the core's `detach-profile`), and saved choices move to the new names.
-    func detachProfile(_ name: String) async throws {
-        struct Detached: Decodable { let text: String; let renames: [String: String] }
-        let store = try profiles()
-        let text = try store.read(name)
-        guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核") }
-        let (status, output) = await runDownloadTool(binary.path, ["detach-profile", store.url(for: name).path])
-        guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        let detached = try JSONDecoder().decode(Detached.self, from: Data(output.utf8))
-        guard try store.read(name) == text else { throw APIError(message: "配置已被修改，没有改动，请重试") }
-        let files = SelectionFiles(config: store.url(for: name))
-        let back = Dictionary(detached.renames.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
-        // Choices are renamed first, so the reload that follows restores them.
-        try files.rename { detached.renames[$0] ?? $0 }
-        if name == activeProfileName {
-            if let error = await saveConfig(detached.text, expected: text) {
-                try? files.rename { back[$0] ?? $0 }
-                throw APIError(message: error)
-            }
-        } else {
-            do { try store.replace(name, contents: detached.text, expected: text) }
-            catch { try? files.rename { back[$0] ?? $0 }; throw error }
-        }
-        refreshProfiles()
-    }
-
-    func deleteProfile(_ name: String) throws {
-        try profiles().delete(name)
-        refreshProfiles()
-    }
-
-    /// Makes `name` the active profile. A stopped core only changes the active file.
-    /// A running core either restarts (listen/TUN settings changed) or hot-switches
-    /// through the API; in both cases the new profile is validated first, so a bad
-    /// profile leaves the old one active.
-    func switchProfile(to name: String) async throws {
-        try requireProfileChange()
-        let store = try profiles()
-        guard name != store.activeName else { return }
-        try ProfileStore.validateName(name)
-        guard try store.names().contains(name) else { throw ProfileStore.StoreError.missingProfile }
-        cancelAutomaticLatencyTests()
-        cancelBatchNodeTest()
-        for task in groupTestTasks.values { task.cancel() }; groupTestTasks = [:]
-        groupTestTokens = [:]; groupPendingOptions = [:]; testingGroups = []; testingTotal = 0
-        reloading = true; switchingProfile = name
-        appendLog(level: "APP", message: "切换配置：\(store.activeName) → \(name)")
-        let timing = SwitchTiming(start: "读取配置")
-        defer {
-            reloading = false; switchingProfile = nil
-            if let summary = timing.summary(slowerThan: 1.5) { appendLog(level: "APP", message: "切换配置用时 \(summary)", recordEvent: false) }
-            // The newly active profile's guards take what the preset list added or retired
-            // while another profile was active.
-            if E2ELaunch.current == nil { Task { await GuardPresetFeed.shared.updateGuards() } }
-        }
-        let path = store.url(for: name).path
-        let snapshot = try await ProfileSnapshotLoader.shared.load(path)
-        let next = snapshot.summary
-        let previousName = store.activeName
-        let proxyWasOn = systemProxyOn
-        savePresentation()
-        enum Route { case stopped, restart, hotSwitch }
-        let route: Route = state != .running ? .stopped
-            : next.requiresRestart(comparedTo: runningSummary ?? summary) ? .restart : .hotSwitch
-        switch route {
-        case .restart:
-            timing.mark("检查配置")
-            if let error = await validate(snapshot.text, preferCached: true) { throw APIError(message: error) }
-            if next.enhancedMode, !(runningSummary ?? summary).enhancedMode {
-                try await EnhancedModePreflight.check(snapshot.text)
-            }
-            if next.enhancedMode, next.networkExtension { try await NetworkExtensionController.shared.prepare() }
-            else if next.enhancedMode {
-                do { try await HelperClient.ensureReady() } catch { throw HelperUnavailable.wrap(error) }
-            }
-            timing.mark("停止内核")
-            try await stopAndWait(holdingKillSwitch: true)
-            // Settled by how the switch ended: a failure never lifts the kill switch.
-            var switched = false
-            defer { Task { await self.settleKillSwitchAfterSwitch(to: next.enhancedMode ? .enhanced : .system, succeeded: switched) } }
-            do {
-                try activate(name, in: store)
-                timing.mark("启动内核")
-                try await ensureCoreRunning()
-                if proxyWasOn { try await writeSystemProxy(true, using: .live) }
-                switched = true
-            } catch {
-                let failure = error
-                try? await stopAndWait()
-                try activate(previousName, in: store)
-                try await ensureCoreRunning()
-                if proxyWasOn { try await writeSystemProxy(true, using: .live) }
-                throw failure
-            }
-        case .hotSwitch:
-            guard let api else { throw APIError(message: "未配置控制 API") }
-            timing.mark("内核载入")
-            try await api.switchProfile(path: path)
-            try activate(name, in: store)
-            runningSummary = next
-            timing.mark("刷新策略")
-            async let restore: Void = restoreRoutingPreferences(api)
-            async let policies: Bool = refreshPolicies(api)
-            _ = await (restore, policies)
-        case .stopped:
-            try activate(name, in: store)
-        }
-        if automaticLatencyEnabled { Task { await loadNodeCatalog(); scheduleAutomaticLatencyTests() } }
-    }
-
-    private func activate(_ name: String, in store: ProfileStore) throws {
-        try store.activate(name)
-        applyProfilePath(store)
-    }
-
-    private func stopAndWait(holdingKillSwitch: Bool = false) async throws {
-        holdKillSwitchThroughStop = holdingKillSwitch
-        defer { holdKillSwitchThroughStop = false }
-        stop()
-        let deadline = ContinuousClock.now + .seconds(20)
-        while isActive, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
-        guard !isActive else { throw APIError(message: "旧内核停止超时，当前配置未切换") }
-    }
-
-    private func requireProfileChange() throws {
-        guard canChangeProfile else { throw APIError(message: "内核正在启动或应用配置，请稍后再试") }
-    }
-
-    private func applyProfilePath(_ store: ProfileStore) {
-        let path = store.url(for: store.activeName).path
-        guard configPath != path else { return }
-        savePresentation(); cancelAutomaticLatencyTests()
-        pendingSelections = [:]
-        configPath = path
-        recentProblems = [:]
-        catalogRevision = UUID(); catalogError = nil; loadingCatalog = false; catalogLoadedAt = nil
-        cancelBatchNodeTest()
-        nodeTestTokens = [:]; testingNodes = []
-        for task in groupTestTasks.values { task.cancel() }; groupTestTasks = [:]
-        groupTestTokens = [:]; groupPendingOptions = [:]; testingGroups = []; testingTotal = 0
-        let cached = presentations[path]
-        groups = cached?.groups ?? []; catalogGroups = cached?.catalogGroups ?? []; catalogNodes = cached?.nodes ?? []
-        nodeTests = cached?.tests ?? [:]; nodeLatencies = cached?.latencies ?? [:]; automaticMeasuredAt = cached?.measuredAt ?? [:]
-        subscriptions = cached?.subscriptions ?? []; globalRoute = cached?.global
-        mode = cached?.mode ?? preferences.string(forKey: "routing.mode." + path) ?? "rule"
-        refreshSummary()
-    }
-
-    func readConfig() -> String {
-        (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? ""
-    }
-
-    /// Runs `sluice check` on `text` (as a sibling temp file, so relative paths still
-    /// resolve); returns the error message, or nil if the config is valid.
-    func validate(_ text: String, preferCached: Bool = false) async -> String? {
-        guard let binary = coreBinary else { return "找不到 Sluice 内核，请重新安装应用" }
-        let validationKey = (preferCached ? "cached\n" : "strict\n") + configPath + "\n" + ConfigText.setGeneral("enhanced-mode", "false", in: text)
-        if let last = validatedConfigs[validationKey], Date().timeIntervalSince(last) < 300 { return nil }
-        let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent()
-        let tmp = dir.appendingPathComponent(".sluice-check-\(UUID().uuidString).conf")
-        do { try text.write(to: tmp, atomically: true, encoding: .utf8) } catch { return error.localizedDescription }
-        defer { try? FileManager.default.removeItem(at: tmp) }
-        let (status, out) = await runDownloadTool(binary.path, preferCached ? ["check", "--cached", tmp.path] : ["check", tmp.path], timeout: 30)
-        // First line is for people; the core's own message follows as detail.
-        if status == 0 {
-            if validatedConfigs.count >= 8 { validatedConfigs.removeAll(keepingCapacity: true) }
-            validatedConfigs[validationKey] = Date()
-            return nil
-        }
-        let detail = out.replacingOccurrences(of: "error: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if let line = Self.errorLine(in: detail) { return "第 \(line) 行有错误，配置没有保存\n" + detail }
-        return "配置检查未通过，没有保存\n" + detail
-    }
-
-    /// The line a `sluice check` message points at ("line 17: …"), if any.
-    nonisolated static func errorLine(in message: String) -> Int? {
-        guard let r = message.range(of: #"line (\d+)"#, options: .regularExpression) else { return nil }
-        return Int(message[r].dropFirst(5))
-    }
-
-    /// Validates, saves and (if running) reloads. Returns an error message on failure.
-    @discardableResult
-    func saveConfig(_ text: String, expected: String? = nil) async -> String? {
-        guard !takeoverBusy else { return "正在切换代理模式，请完成后再修改配置" }
-        let destination = configPath
-        if let err = await validate(text) { return err }
-        return await persistConfig(text, destination: destination, expected: expected)
-    }
-
-    /// A namespace-only rename preserves all endpoints and rules. The structured
-    /// rewrite validates names/references locally; avoid a second network-capable
-    /// CLI build before the running core validates its transactional reload.
-    func saveSubscriptionRename(from old: String, to new: String, expected: String) async -> String? {
-        guard canChangeProfile else { return "内核正在应用配置，请稍后再试" }
-        do {
-            let text = try SubscriptionChanges.rename(old, to: new, in: expected)
-            return await persistConfig(text, destination: configPath, expected: expected, rollbackOnFailure: true)
-        } catch { return error.localizedDescription }
-    }
-
-    func resetSubscriptionTraffic() async -> String? {
-        guard !resettingSubscriptionTraffic else { return nil }
-        resettingSubscriptionTraffic = true
-        defer { resettingSubscriptionTraffic = false }
-        let generation = monitoringID
-        do {
-            var baseline: [TrafficTotal]?
-            if state == .running, let api { baseline = try await api.stats()?.nodes }
-            guard generation == monitoringID else { return "代理状态已改变，请重新重置" }
-            // Invalidate every stats request started before this reset completed.
-            subscriptionTrafficRevision = UUID()
-            subscriptionTraffic.reset(nodes: baseline, run: subscriptionTrafficRun)
-            saveSubscriptionTraffic()
-            return nil
-        } catch { return error.localizedDescription }
-    }
-
-    private func saveSubscriptionTraffic() {
-        if let data = try? JSONEncoder().encode(subscriptionTraffic) { preferences.set(data, forKey: "subscriptionTraffic.v1") }
-    }
-
-    func renameSubscriptionTraffic(from old: String, to new: String) {
-        subscriptionTraffic.rename(old, to: new)
-        subscriptions = subscriptions.map { status in
-            guard status.group == old else { return status }
-            return SubscriptionStatus(group: new, url: status.url, upload: status.upload, download: status.download,
-                                      total: status.total, expire: status.expire, lastFetch: status.lastFetch,
-                                      lastError: status.lastError, nodeCount: status.nodeCount, change: status.change)
-        }
-        saveSubscriptionTraffic()
-    }
-
-    private func persistConfig(_ text: String, destination: String, expected: String?, rollbackOnFailure: Bool = false) async -> String? {
-        guard configPath == destination else { return "当前配置文件已切换，请重新保存" }
-        if let expected, readConfig() != expected {
-            return "配置文件已被其他操作修改，没有覆盖，请先载入磁盘版本，或复制当前草稿保留修改"
-        }
-        do {
-            try text.write(toFile: configPath, atomically: true, encoding: .utf8)
-        } catch {
-            return error.localizedDescription
-        }
-        // A saved edit can change node definitions under the same names. Do not
-        // reuse the old catalog's freshness or let its in-flight load publish.
-        cancelAutomaticLatencyTests()
-        catalogRevision = UUID(); loadingCatalog = false; catalogLoadedAt = nil
-        automaticMeasuredAt = [:]
-        if state != .running { groups = []; globalRoute = nil }
-        refreshSummary()
-        if state == .running {
-            do { try await reloadAndWait() }
-            catch {
-                if rollbackOnFailure, configPath == destination, readConfig() == text, let expected {
-                    do { try expected.write(toFile: destination, atomically: true, encoding: .utf8); refreshSummary() }
-                    catch { return "恢复原配置失败\n\(error.localizedDescription)" }
-                    return "订阅没有保存\n\(error.localizedDescription)"
-                }
-                return "配置已保存，但应用失败，请重试载入配置\n\(error.localizedDescription)"
-            }
-        }
-        if automaticLatencyEnabled { Task { await loadNodeCatalog() } }
-        return nil
-    }
-
-    @Published private(set) var updatingProxyChain = false
-    func saveProxyChain(_ group: StructuredConfig.Group, originalName: String?, path: String, expected: String) async -> String? {
-        guard canChangeProfile, !takeoverBusy, !updatingProxyChain, configPath == path else { return "正在应用配置，请稍后再试" }
-        updatingProxyChain = true
-        defer { updatingProxyChain = false }
-        do {
-            try ProxyChainChanges.validate(group)
-            let localNodes = Set(ConfigText.lines(of: "Proxy", in: expected).map { NodeRecord(line: $0, id: $0).name })
-            if !Set(group.members).isSubset(of: localNodes) {
-                let catalog = try await subscriptionCatalog(in: expected)
-                guard Set(group.members).isSubset(of: localNodes.union(catalog.nodes.map(\.id))) else {
-                    return "链路中只能使用实际代理节点，不能包含策略组或其他链路"
-                }
-            }
-            let text = try PolicyChanges.upsert(group, originalName: originalName, usage: PolicyGroupUse(), in: expected, knownGroups: policyGroups)
-            if let error = await validate(text) { return error }
-            let renamed = originalName != nil && originalName != group.name
-            let renamedGlobal = renamed && menuGlobalRoute.selected == originalName
-            let selectedParents = renamed ? policyGroups.filter { $0.isSelectable && $0.selected == originalName }.map(\.group) : []
-            if let error = await persistConfig(text, destination: path, expected: expected, rollbackOnFailure: true) { return error }
-            do {
-                if state == .running, let api {
-                    for parent in selectedParents { try await api.select(group: parent, option: group.name) }
-                    if renamedGlobal { try await api.selectGlobal(group.name) }
-                    if !selectedParents.isEmpty { _ = await refreshPolicies(api) }
-                }
-                if renamedGlobal {
-                    globalRoute = GlobalRoute(selected: group.name, options: menuGlobalRoute.options.map { $0 == originalName ? group.name : $0 })
-                    preferences.set(group.name, forKey: "routing.global." + path)
-                }
-            } catch {
-                _ = await persistConfig(expected, destination: path, expected: text, rollbackOnFailure: true)
-                if state == .running, let api, let originalName {
-                    for parent in selectedParents { try? await api.select(group: parent, option: originalName) }
-                    if renamedGlobal { try? await api.selectGlobal(originalName) }
-                    _ = await refreshPolicies(api)
-                }
-                return "链路节点没有保存：\(error.localizedDescription)"
-            }
-            await loadNodeCatalog(force: true)
-            return nil
-        } catch { return error.localizedDescription }
-    }
-
-    func deleteProxyChain(_ name: String, path: String, expected: String) async -> String? {
-        guard canChangeProfile, !takeoverBusy, !updatingProxyChain, configPath == path else { return "正在应用配置，请稍后再试" }
-        updatingProxyChain = true
-        defer { updatingProxyChain = false }
-        guard menuGlobalRoute.selected != name else { return "此链路节点已被选为全局出口，请先选择其他节点" }
-        do {
-            let text = try ProxyChainChanges.removing(name, in: expected)
-            if let error = await validate(text) { return error }
-            if let error = await persistConfig(text, destination: path, expected: expected, rollbackOnFailure: true) { return error }
-            await loadNodeCatalog(force: true)
-            return nil
-        } catch { return error.localizedDescription }
-    }
-
-    func setEnhancedMode(_ on: Bool) async -> String? {
-        await changeTakeover(to: on ? .enhanced : enhancedModeReturnTarget, restoreFromEnhanced: !on)
-    }
-
-    static let enhancedModeReturnKey = "takeover.beforeEnhanced"
-    var enhancedModeReturnTarget: TakeoverMode {
-        if let saved = preferences.string(forKey: Self.enhancedModeReturnKey).flatMap(TakeoverMode.init(rawValue:)), saved != .enhanced {
-            return saved
-        }
-        // Older installations did not record the prior mode. Do not turn the
-        // system proxy on merely because an enhanced core is still alive.
-        return isActive && !(runningSummary ?? summary).enhancedMode && systemProxyOn ? .system : .off
-    }
-
-    @discardableResult
-    func requestEnhancedMode(_ on: Bool, actions: TakeoverActions? = nil,
-                             system: TakeoverSystem? = nil) -> Task<Void, Never>? {
-        let target: TakeoverMode = on ? .enhanced : enhancedModeReturnTarget
-        return requestTakeover(target, control: .enhancedMode, actions: actions, system: system)
-    }
-
-    private func requestTakeover(_ target: TakeoverMode, control: TakeoverControl, keepCoreOnDisable: Bool = false,
-                                 actions: TakeoverActions? = nil, system: TakeoverSystem? = nil) -> Task<Void, Never>? {
-        guard canRequestTakeover else { return nil }
-        if target != .off, attachment == nil, !LicenseManager.shared.allowsUse {
-            let manager = LicenseManager.shared
-            if case .stale = manager.status {
-                // A stale license only needs to sync, which the app does on its own.
-                // Refresh first; ask the user only if it still can't come back online.
-                Task { @MainActor in
-                    await manager.refresh()
-                    if manager.allowsUse {
-                        _ = self.requestTakeover(target, control: control, keepCoreOnDisable: keepCoreOnDisable, actions: actions, system: system)
-                    } else {
-                        manager.explainBlocked()
-                    }
-                }
-                return nil
-            }
-            manager.explainBlocked()
-            return nil
-        }
-        // The helper switches system proxy and enhanced mode. Ask for it up front instead of
-        // failing halfway with "proxy not switched"; the switch retries once it's ready.
-        if target != .off, attachment == nil, actions == nil, system == nil,
-           !(target == .enhanced && summary.networkExtension), HelperClient.bundled,
-           let state = HelperPrompt.blockingState() {
-            HelperPrompt.ask(state) { [weak self] in
-                _ = self?.requestTakeover(target, control: control, keepCoreOnDisable: keepCoreOnDisable)
-            }
-            return nil
-        }
-        resetProblemsForUserAction()
-        let pending = PendingTakeover(id: UUID(), control: control, target: target,
-                                      keepCoreOnDisable: keepCoreOnDisable)
-        pendingTakeover = pending
-        requestedTakeoverActions = actions
-        requestedTakeoverSystem = system
-        takeoverProgress = switch control {
-        case .enhancedMode: target == .enhanced ? "正在开启增强模式…" : "正在关闭增强模式…"
-        case .systemProxy: target == .off ? "正在关闭系统代理…" : "正在开启系统代理…"
-        }
-        lastActionError = nil
-        if let takeoverWorker { return takeoverWorker }
-        let worker = Task {
-            while let requested = pendingTakeover {
-                let actions = requestedTakeoverActions
-                let system = requestedTakeoverSystem
-                // Decide whether a normal core can stay warm when this request
-                // actually runs; the mode may have changed since the click.
-                let keepCore = requested.control == .systemProxy && requested.target == .off &&
-                    isActive && !(runningSummary ?? summary).enhancedMode
-                let error = await changeTakeover(to: requested.target, keepCoreOnDisable: keepCore,
-                                                 reservation: requested.id, restoreFromEnhanced: requested.control == .enhancedMode && requested.target != .enhanced,
-                                                 actions: actions, system: system)
-                // A preflight guard can fail before the transaction's defer runs.
-                if pendingTakeover?.id == requested.id {
-                    pendingTakeover = nil; takeoverProgress = nil
-                    if let error, lastActionError == nil { lastActionError = error }
-                }
-            }
-            requestedTakeoverActions = nil
-            requestedTakeoverSystem = nil
-            takeoverWorker = nil
-        }
-        takeoverWorker = worker
-        return worker
-    }
-
-    /// A single transaction owns configuration, process lifetime and proxy state.
-    /// Pending presentation is separate from confirmed runtime state and rolls back
-    /// when the transaction fails.
-    func changeTakeover(to target: TakeoverMode, forceRestart: Bool = false, keepCoreOnDisable: Bool = false,
-                        reservation: UUID? = nil, restoreFromEnhanced: Bool = false, actions injected: TakeoverActions? = nil,
-                        system injectedSystem: TakeoverSystem? = nil, silent: Bool = false) async -> String? {
-        guard attachment == nil else { return "界面预览模式不能修改本机代理" }
-        guard canBeginTakeover, pendingTakeover?.id == reservation else { return "正在切换代理模式，请稍后再试" }
-        cancelAutomaticLatencyTests()
-        let wasSuppressingPopups = suppressProblemPopup
-        if silent { suppressProblemPopup = true }
-        settingSystemProxy = true
-        settingEnhancedMode = target == .enhanced || (isActive && (runningSummary ?? summary).enhancedMode)
-        systemProxyRefreshID = UUID()
-        defer {
-            suppressProblemPopup = wasSuppressingPopups
-            settingSystemProxy = false; settingEnhancedMode = false; takeoverProgress = nil
-            if pendingTakeover?.id == reservation { pendingTakeover = nil }
-            refreshSystemProxy()
-            scheduleAutomaticLatencyTests()
-        }
-        let path = configPath
-        let system = injectedSystem ?? .live
-        var proxyComplete = systemProxyOn
-        if injected == nil {
-            let config = isActive ? (runningSummary ?? summary) : summary
-            let status = await system.status(config.httpListen, config.socksListen, state == .running)
-            guard status.isAvailable else { return "无法读取系统代理状态，请稍后重试" }
-            systemProxyOn = status.hasSluiceProxy
-            proxyComplete = status.isSluice
-            otherSystemProxy = status.otherProxy
-        }
-        let before = TakeoverSnapshot(config: readConfig(), running: isActive,
-                                      enhanced: isActive && (runningSummary ?? summary).enhancedMode, proxy: systemProxyOn, proxyComplete: proxyComplete)
-        // The kill switch follows how the switch ended, not the profile it rolled back to:
-        // nil when a newer request superseded this one and will settle it itself.
-        var switched: Bool?
-        defer { if let switched { Task { await self.settleKillSwitchAfterSwitch(to: target, succeeded: switched) } } }
-        if injected == nil, target == .enhanced, !before.enhanced {
-            do { try await system.checkEnhanced(before.config) }
-            catch {
-                let message = "增强模式启动失败：\(error.localizedDescription)"
-                appendLog(level: "WARN", message: message)
-                reportProblem(message)
-                switched = false
-                return message
-            }
-        }
-        if target == .enhanced, !before.enhanced, preferences.object(forKey: Self.enhancedModeReturnKey) == nil {
-            preferences.set((before.running && before.proxy ? TakeoverMode.system : .off).rawValue, forKey: Self.enhancedModeReturnKey)
-        }
-        // Each progress message starts a step; a slow switch says which step took the time.
-        let timing = SwitchTiming(start: "准备")
-        let actions = injected ?? TakeoverActions(
-            prepare: {
-                if target == .enhanced, self.summary.networkExtension { try await NetworkExtensionController.shared.prepare() }
-                else { try await system.prepare() }
-            },
-            validate: { text in
-                let config = ConfigSummary(text: text)
-                guard config.apiPort != nil else { throw APIError(message: "配置中缺少 api-listen，无法控制代理服务") }
-                guard config.httpListen != nil || config.socksListen != nil else { throw APIError(message: "配置中没有 http-listen 或 socks5-listen") }
-                // A takeover changes only enhanced-mode. Full strict checks may
-                // download subscriptions; the core itself must reach API readiness
-                // before this transaction enables the system proxy.
-            },
-            save: { text, expected in
-                guard self.configPath == path, self.readConfig() == expected else { throw APIError(message: "配置已被其他操作修改，请重试") }
-                try text.write(toFile: path, atomically: true, encoding: .utf8)
-                self.refreshSummary()
-            },
-            start: { try await self.ensureCoreRunning() },
-            // Stopping on the way to another running mode is a restart: keep the kill switch on.
-            stop: { try await self.stopAndWait(holdingKillSwitch: target != .off) },
-            proxy: { on in try await self.writeSystemProxy(on, using: system) },
-            progress: { step in
-                self.takeoverProgress = step
-                timing.mark(step)
-            })
-        defer {
-            if let summary = timing.summary(slowerThan: 1.5) {
-                appendLog(level: "APP", message: "代理模式切换用时 \(summary)", recordEvent: false)
-            }
-        }
-        do {
-            let applied = try await TakeoverTransition.run(from: before, to: target, forceRestart: forceRestart,
-                                                           keepCoreOnDisable: keepCoreOnDisable,
-                                                           clearEnhancedModeOnStop: restoreFromEnhanced,
-                                                           isCurrent: { reservation == nil || self.pendingTakeover?.id == reservation },
-                                                           using: actions)
-            lastActionError = nil
-            recoveryGate.noteSuccess()
-            switched = applied ? true : nil
-            if applied {
-                proxyClaimed = target != .off
-                if target == .off { proxyReclaimPacer = ProxyReclaimPacer() }
-                if target != .enhanced { preferences.removeObject(forKey: Self.enhancedModeReturnKey) }
-                if target != .off || restoreFromEnhanced { preferences.set(target.rawValue, forKey: "takeover.lastMode") }
-            }
-            return nil
-        } catch {
-            switched = false
-            appendLog(level: "ERROR", message: "代理模式没有切换：\(error.localizedDescription)")
-            // A helper problem gets its fix, then the same switch again, not an error banner.
-            if !silent, injected == nil, injectedSystem == nil, HelperPrompt.handle(error, retry: { [weak self] in
-                _ = self?.requestTakeover(target, control: target == .enhanced || restoreFromEnhanced ? .enhancedMode : .systemProxy)
-            }) { return nil }
-            let message = "代理模式没有切换：\(error.localizedDescription)"
-            if !silent, reservation == nil || pendingTakeover?.id == reservation { lastActionError = message }
-            return message
-        }
-    }
-
-    /// Wait for the control API, not just a spawned process. Never point macOS at
-    /// listeners whose startup or validation failed.
-    private func ensureCoreRunning() async throws {
-        let deadline = ContinuousClock.now + .seconds(30)
-        while discovering || restarting || validatingStart || (stopping && isActive) {
-            guard ContinuousClock.now < deadline else { throw APIError(message: "等待内核就绪超时") }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        if state != .running, state != .starting { await startValidated(resetProblemHistory: false, check: { _, _ in nil }) }
-        while state == .starting || restarting {
-            guard ContinuousClock.now < deadline else { throw APIError(message: "内核启动超时，系统代理未开启") }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        if case .failed(let why) = state { throw APIError(message: why) }
-        guard state == .running else { throw APIError(message: lastActionError ?? "内核未能启动：\(state.label)") }
-    }
-
-    /// Removes a node (`[Proxy]`) or a subscription group (`[Proxy Group]`) and every
-    /// reference to it in other groups. Rules that still use it make the check fail,
-    /// and then nothing is changed.
-    func removeEntry(_ name: String, isSubscription: Bool) async -> String? {
-        let text = readConfig()
-        let independent = StructuredConfig(text).subscriptionNames.contains(name) && ConfigText.lines(of: "Subscription", in: text).contains {
-            $0.split(separator: "=", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces) == name
-        }
-        let updated = ConfigText.remove(name, from: isSubscription ? (independent ? "Subscription" : "Proxy Group") : "Proxy", of: text)
-        guard updated != text else { return "配置里找不到「\(name)」" }
-        return Core.explain(await saveConfig(updated, expected: text),
-                            as: "「\(name)」没有删除，配置没有改动，如果有规则直接使用它，请先在配置中修改这些规则")
-    }
-
-    func browserRules(path: String, text: String) async throws -> [RuleRow] {
-        if !ProfileKind.of(text).followed.isEmpty || !ConfigText.lines(of: "Module", in: text).isEmpty {
-            return try await loadedRules(path: path)
-        }
-        return try await RulePageLoader.shared.load(path: path)
-    }
-
-    /// The rules of the profile at `path` as the core loads them, managed sources included.
-    func loadedRules(path: String) async throws -> [RuleRow] { try await loadedRulesAndGroups(path: path).rules }
-
-    /// The profile's rules and groups from one load, so the two always describe the same profile.
-    func loadedRulesAndGroups(path: String) async throws -> (rules: [RuleRow], groups: [PolicyGroup]) {
-        guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核") }
-        let (status, out) = await runDownloadTool(binary.path, ["catalog", path])
-        guard status == 0 else { throw APIError(message: out.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        let catalog = try JSONDecoder().decode(SubscriptionCatalog.self, from: Data(out.utf8))
-        let rules = catalog.rules ?? []
-        return (rules.enumerated().map { index, rule in
-            let parts = StructuredConfig.splitRule(rule.rule)
-            let type = parts.first ?? ""
-            return RuleRow(id: index + 1, type: type, value: type.uppercased() == "FINAL" ? "" : (parts.count > 1 ? parts[1] : ""),
-                           policy: rule.policy, options: parts.dropFirst(2).joined(separator: ","),
-                           source: rule.origin?.source, sourceID: rule.origin?.id)
-        }, catalog.groups)
-    }
-
-    func subscriptionCatalog(in text: String) async throws -> SubscriptionCatalog {
-        guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核") }
-        let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent()
-        let tmp = dir.appendingPathComponent(".sluice-nodes-\(UUID().uuidString).conf")
-        try text.write(to: tmp, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: tmp) }
-        let (status, out) = await runDownloadTool(binary.path, ["catalog", tmp.path])
-        guard status == 0 else { throw APIError(message: out.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        return try JSONDecoder().decode(SubscriptionCatalog.self, from: Data(out.utf8))
-    }
-
-    func loadNodeCatalog(force: Bool = false) async {
-        guard !loadingCatalog else { return }
-        if !force, let loaded = catalogLoadedAt, Date().timeIntervalSince(loaded) < 300 { scheduleAutomaticLatencyTests(); return }
-        guard let binary = coreBinary else { catalogError = "找不到 Sluice 内核"; return }
-        let path = configPath
-        let revision = UUID()
-        catalogRevision = revision
-        loadingCatalog = true
-        defer { if catalogRevision == revision { loadingCatalog = false } }
-        do {
-            let (status, output) = await runDownloadTool(binary.path, ["catalog", path])
-            guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            let catalog = try JSONDecoder().decode(SubscriptionCatalog.self, from: Data(output.utf8))
-            guard configPath == path, catalogRevision == revision else { return }
-            catalogNodes = catalog.nodes; catalogGroups = catalog.groups
-            scopeMissing = catalog.node_scope_missing ?? 0
-            if state != .running || moduleStatus.isEmpty { moduleStatus = catalog.modules ?? [] }
-            if state != .running { scriptStatus = catalog.scripts ?? ScriptProfile.entries(in: readConfig()); scriptingEnabled = catalog.scripting ?? ScriptProfile.enabled(in: readConfig()) }
-            catalogLoadedAt = Date()
-            if let fresh = catalog.subscriptions, state != .running { receiveSubscriptions(fresh) }
-            for (reference, result) in Array(nodeTests) { recordMeasurement(result, for: reference, at: automaticMeasuredAt[reference] ?? .distantPast) }
-            updateCatalogMeasurements()
-            savePresentation(); scheduleAutomaticLatencyTests()
-            catalogError = catalog.warnings.flatMap { $0.isEmpty ? nil : $0.joined(separator: "\n") }
-        } catch {
-            if configPath == path, catalogRevision == revision { catalogError = error.localizedDescription }
-        }
-    }
-
-    // MARK: subscriptions
-
-    /// Downloads every subscription now: through the running core, or with the
-    /// catalog tool when the core is stopped.
-    func updateSubscriptions() async -> String? {
-        guard !updatingSubscriptions else { return nil }
-        updatingSubscriptions = true
-        defer { updatingSubscriptions = false }
-        if state == .running, let api {
-            let path = configPath, generation = controlGeneration
-            do {
-                try await api.updateSubscriptions()
-                let fresh = try await api.subscriptions()
-                guard acceptsControlReply(path: path, generation: generation) else { return nil }
-                receiveSubscriptions(fresh)
-                _ = await refreshPolicies(api)
-            } catch { return error.localizedDescription }
-            await loadNodeCatalog(force: true)
-            return nil
-        }
-        guard let binary = coreBinary else { return "找不到 Sluice 内核" }
-        let (status, output) = await runDownloadTool(binary.path, ["catalog", configPath, "--refresh"])
-        guard status == 0 else { return output.trimmingCharacters(in: .whitespacesAndNewlines) }
-        await loadNodeCatalog(force: true)
-        return nil
-    }
-
-    func dismissSubscriptionNotice(_ notice: SubscriptionNotice) {
-        subscriptionNotices.removeAll { $0 == notice }
-    }
-
-    /// Takes the latest status and announces node changes not seen before.
-    /// The first sighting of a source only records its last change, so launching
-    /// the app does not replay old notices.
-    func receiveSubscriptions(_ fresh: [SubscriptionStatus]) {
-        if subscriptions != fresh { subscriptions = fresh }
-        var seen = preferences.dictionary(forKey: "subscriptions.seenChanges.v1") as? [String: UInt64] ?? [:]
-        let key = { (s: SubscriptionStatus) in "\(s.group)|\(s.url)" }
-        var announced: [SubscriptionNotice] = []
-        for status in fresh {
-            guard let change = status.change else { continue }
-            defer { seen[key(status)] = change.at }
-            guard let last = seen[key(status)], change.at > last else { continue }
-            announced.append(SubscriptionNotice(source: status.group, change: change))
-        }
-        preferences.set(seen, forKey: "subscriptions.seenChanges.v1")
-        if !announced.isEmpty {
-            subscriptionNotices = (announced + subscriptionNotices).prefix(6).map { $0 }
-            for notice in announced { events.post(.info, title: "订阅「\(notice.source)」已更新", detail: notice.summary) }
-        }
-        announceUnusableSubscriptions(fresh)
-        let counts = SkippedNode.reportCounts(fresh)
-        if !counts.isEmpty { Task { await ReportCenter.shared.submitSubscriptionIssues(counts) } }
-    }
-
-    /// A failed subscription refresh falls back to cached nodes and retries on its own, so
-    /// it posts a system notification instead of a dialog, throttled so the same failure
-    /// doesn't repeat. Only a subscription that can no longer be used opens a dialog.
-    func noteSubscriptionUpdateFailure(_ error: String) {
-        let headline = FriendlyError.explain(error).headline
-        let now = Date()
-        if headline == lastSubscriptionFailureText, now.timeIntervalSince(lastSubscriptionFailureAt) < 300 { return }
-        lastSubscriptionFailureText = headline
-        lastSubscriptionFailureAt = now
-        events.post(.warning, title: "订阅更新失败", hint: headline, detail: error)
-    }
-
-    /// Records an event when a subscription becomes unusable (expired or traffic used up),
-    /// once per source per reason so it doesn't nag on every refresh.
-    private func announceUnusableSubscriptions(_ statuses: [SubscriptionStatus]) {
-        var seen = preferences.dictionary(forKey: "subscriptions.seenUnusable.v1") as? [String: String] ?? [:]
-        var fresh: [String] = []
-        for s in statuses {
-            let key = "\(s.group)|\(s.url)"
-            let reason: String?
-            if let date = s.expiryDate, date < Date() { reason = "已过期" }
-            else if let fraction = s.usedFraction, fraction >= 1 { reason = "流量已用完" }
-            else { reason = nil }
-            guard let reason else { seen.removeValue(forKey: key); continue }
-            if seen[key] != reason { fresh.append("「\(s.group)」\(reason)") }
-            seen[key] = reason
-        }
-        preferences.set(seen, forKey: "subscriptions.seenUnusable.v1")
-        guard !fresh.isEmpty else { return }
-        reportProblem("订阅无法使用\n" + fresh.joined(separator: "\n"))
-    }
-
-    /// Replaces the generic first line of a check failure with one that fits the action,
-    /// keeping the core's message as the detail.
-    static func explain(_ error: String?, as headline: String) -> String? {
-        guard let error else { return nil }
-        if error.hasPrefix("配置已保存") { return error }
-        let detail = error.split(separator: "\n", maxSplits: 1).dropFirst().first.map(String.init) ?? error
-        return headline + "\n" + detail
-    }
-
-    static func isSubscriptionURL(_ url: String) -> Bool {
-        ["http://", "https://", "file://"].contains { url.hasPrefix($0) }
-    }
-
-    // MARK: system proxy
-
-    func refreshSystemProxy() {
-        guard attachment == nil, !settingSystemProxy else { return }
-        let config = isActive ? (runningSummary ?? summary) : summary
-        let coreRunning = state == .running
-        let refreshID = UUID()
-        systemProxyRefreshID = refreshID
-        Task {
-            let status = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: coreRunning)
-            guard status.isAvailable, systemProxyRefreshID == refreshID, !settingSystemProxy, (state == .running) == coreRunning else { return }
-            if systemProxyOn != status.hasSluiceProxy { systemProxyOn = status.hasSluiceProxy }
-            if otherSystemProxy != status.otherProxy { otherSystemProxy = status.otherProxy }
-            if proxyClaimed == nil, coreRunning, status.isSluice { proxyClaimed = true }
-        }
-    }
-
-    func setSystemProxy(_ on: Bool) {
-        _ = requestSystemProxy(on)
-    }
-
-    @discardableResult
-    func requestSystemProxy(_ on: Bool, system: TakeoverSystem? = nil) -> Task<Void, Never>? {
-        let target: TakeoverMode = on ? (displayedEnhancedModeOn ? .enhanced : .system) : .off
-        let keepCore = !on && !displayedEnhancedModeOn && isActive
-        return requestTakeover(target, control: .systemProxy, keepCoreOnDisable: keepCore, system: system)
-    }
-
-    /// A TUN core pins its physical interface and upstream DNS at startup. After
-    /// sleep or a physical path change, restart it once the network has settled.
-    /// A stale system proxy with no core is also recovered so it cannot strand the Mac.
-    /// Failures back off exponentially and successes apply a short cooldown, so a
-    /// flapping path neither restarts the core nor reopens the error popup in a loop.
-    /// A network loss caused by system sleep is not an error: wake resumes silently.
-    func networkEnvironmentChanged() {
-        invalidateNetworkHealth()
-        guard attachment == nil, !networkExtensionActive else { return }
-        guard !systemSleeping else { return }   // wake drives the resume instead
-        lastNetworkChangeAt = Date()
-        // Background recovery failures stay in the log, even after slow DHCP.
-        guard networkRecoveryTask == nil else { return }
-        runNetworkRecovery { [self] in
-            // Debounce wake and physical-path notifications to avoid starting on
-            // a half-configured Wi-Fi/DHCP state. Cap the wait so a storm of
-            // changes cannot starve the task forever.
-            var debounceWaits = 0
-            while Date().timeIntervalSince(lastNetworkChangeAt) < 3 && debounceWaits < 40 {
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                debounceWaits += 1
-            }
-            var waits = 0
-            while !canToggleTakeover && waits < 60 {
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                waits += 1
-            }
-            // Wait out the backoff or the cooldown after a successful switch rather than giving
-            // up: a core that crashes a few seconds after starting must still come back.
-            while !recoveryGate.allowsAttempt() {
-                let wait = max(recoveryGate.retryAfter, recoveryGate.cooldownUntil).timeIntervalSinceNow
-                do { try await Task.sleep(for: .seconds(min(max(wait, 0.1), 300))) } catch { return }
-            }
-            guard canToggleTakeover, !Task.isCancelled else { return }
-            let config = isActive ? (runningSummary ?? summary) : summary
-            // Enhanced mode is asked first and on its own: it may run without the system proxy,
-            // and its route still has to follow the network (Wi-Fi back after sleep, another router).
-            let enhanced = isActive && config.enhancedMode
-            if enhanced, state == .running, let api, let verdict = await Self.networkVerdict(api), verdict != "restart" {
-                if verdict == "repaired" { appendLog(level: "APP", message: "network changed on the same interface; enhanced mode moved its route to the new gateway and keeps running") }
-                return
-            }
-            let status = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: state == .running)
-            guard status.isAvailable, status.hasSluiceProxy || enhanced, !Task.isCancelled else { return }
-            let target: TakeoverMode
-            let forceRestart: Bool
-            let reason: String
-            if enhanced {
-                // The core follows DNS and egress itself; only the interface it pinned matters.
-                // Same interface (another Wi-Fi, a DHCP change, another VPN's routes): it re-points
-                // its own route and keeps running (handled above). Here it is another interface.
-                target = .enhanced
-                forceRestart = true
-                reason = "network changed to another interface; restarting enhanced mode to refresh egress and DNS"
-            } else if !isActive || state != .running {
-                forceRestart = false
-                let last = preferences.string(forKey: "takeover.lastMode").flatMap(TakeoverMode.init(rawValue:))
-                target = last == .enhanced || (last == nil && config.enhancedMode) ? .enhanced : .system
-                reason = "network changed; restarting stopped core with an active system proxy"
-            } else {
-                return
-            }
-            appendLog(level: "APP", message: reason)
-            let error = await recoverTakeover(to: target, forceRestart: forceRestart)
-            guard !Task.isCancelled, !systemSleeping else { return }
-            if let error {
-                let seconds = recoveryGate.noteFailure()
-                appendLog(level: "APP", message: "自动恢复代理失败，\(Int(seconds)) 秒后重试：\(error)")
-            } else if resumeAfterWake == nil {
-                wakeRecoveryPending = false
-            }
-        }
-    }
-
-    /// `POST /v1/network/refresh`: what the network change means for the running core
-    /// (`unchanged`, `repaired`, `restart`, or `not-enhanced`); nil when it cannot say.
-    nonisolated static func networkVerdict(_ api: APIClient) async -> String? {
-        struct Answer: Decodable { let result: String }
-        guard let data = try? await api.requestData("POST", "/v1/network/refresh", timeout: 10) else { return nil }
-        return (try? JSONDecoder().decode(Answer.self, from: data))?.result
-    }
-
-    /// The Mac is going to sleep, so the interfaces will drop. The takeover stays in place:
-    /// stopping it here would leave a window after wake (and during dark wakes) where apps
-    /// reconnect straight to the network, on the real address, before Sluice is back. The
-    /// core is suspended with everything else; a sleep-driven disconnect must neither restart
-    /// it nor pop up an error. `systemDidWake` checks it is still in charge.
-    func systemWillSleep() {
-        guard !systemSleeping else { return }
-        networkHealthSleeping = true
-        invalidateNetworkHealth()
-        systemSleeping = true
-        proxyBeforeSleep = systemProxyOn
-        wakeRecoveryPending = true
-        problemNotice = nil
-        cancelNetworkRecovery()
-        guard attachment == nil, !networkExtensionActive else { resumeAfterWake = nil; return }
-        if let requested = pendingTakeover?.target {
-            resumeAfterWake = requested == .off ? nil : requested
-        } else if resumeAfterWake == nil, isActive || state == .starting {
-            resumeAfterWake = (runningSummary ?? summary).enhancedMode ? .enhanced : .system
-        }
-        if isActive, resumeAfterWake != nil {
-            appendLog(level: "APP", message: "系统即将休眠，代理保持接管，唤醒后检查")
-        }
-    }
-
-    /// The Mac woke up. If the core came through sleep, the proxy never stopped: only check
-    /// the system proxy still points here. Otherwise restore what sleep interrupted —
-    /// silently, retrying with backoff until the physical path is usable again. A changed
-    /// network restarts enhanced mode through the path monitors, as at any other time.
-    func systemDidWake() {
-        networkHealthSleeping = false
-        invalidateNetworkHealth()
-        systemSleeping = false
-        wakeRecoveryPending = true
-        lastNetworkChangeAt = Date()
-        recoveryGate = NetworkRecoveryGate()
-        guard let target = resumeAfterWake else {
-            networkEnvironmentChanged()
-            return
-        }
-        if isActive, state == .running, pendingTakeover == nil {
-            appendLog(level: "APP", message: "系统已唤醒，代理一直保持接管")
-            resumeAfterWake = nil
-            // Bound to this recovery: a user action meanwhile (turning the proxy off, a mode
-            // switch) starts a new one, and this check must then change nothing.
-            let recovery = UUID()
-            networkRecoveryID = recovery
-            Task { [self] in
-                let config = runningSummary ?? summary
-                let read = { await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: self.state == .running) }
-                var status = await read()
-                // The global proxy settings are the primary service's, and right after wake there
-                // is none until DHCP finishes (seconds): they read empty though every service
-                // still has Sluice saved, and come back by themselves. Judge only once there is a
-                // primary service; without one in 30 s the network is down and setting the proxy
-                // again would change nothing (a later network change is handled as usual).
-                var primary = true
-                if proxyBeforeSleep, status.isAvailable, !status.hasSluiceProxy {
-                    // Every quarter second: back by itself (done), or missing for two readings in a
-                    // row with a primary service (configd publishes the proxies together with the
-                    // primary address, so half a second is enough) — then it really changed and is
-                    // set again at once, so the network is never up for long without Sluice.
-                    primary = false
-                    var watch = WakeProxyWatch()
-                    for _ in 0..<120 {
-                        guard !systemSleeping, networkRecoveryID == recovery else { return }
-                        let hasPrimary = await SystemProxy.hasPrimaryService()
-                        status = await read()
-                        let verdict = watch.observe(sluice: status.hasSluiceProxy, primary: hasPrimary)
-                        if verdict == .restored { break }
-                        if verdict == .changed { primary = true; break }
-                        try? await Task.sleep(for: .milliseconds(250))
-                    }
-                }
-                guard !systemSleeping, networkRecoveryID == recovery else { return }
-                guard proxyBeforeSleep, primary, status.isAvailable, !status.hasSluiceProxy, isActive, state == .running else {
-                    wakeRecoveryPending = false
-                    refreshSystemProxy()
-                    return
-                }
-                // Something replaced the system proxy while asleep. The core came through sleep
-                // and is fine: point macOS at it again instead of restarting it (a restart drops
-                // every connection, lifts and re-applies the kill switch and resets the guard).
-                appendLog(level: "APP", message: "唤醒后系统代理已不是 Sluice，重新设置系统代理，内核继续运行")
-                do {
-                    try await HelperClient.ensureReady()
-                    guard networkRecoveryID == recovery, !systemSleeping else { return }
-                    try await writeSystemProxy(true, using: .live)
-                    wakeRecoveryPending = false
-                    refreshSystemProxy()
-                } catch {
-                    appendLog(level: "APP", message: "重新设置系统代理失败（\(error.localizedDescription)），恢复接管")
-                    resumeAfterWake = target
-                    resumeSessionProxy(target)
-                }
-            }
-            return
-        }
-        appendLog(level: "APP", message: "系统已唤醒，恢复代理")
-        resumeSessionProxy(target)
-    }
-
-    private func resumeSessionProxy(_ target: TakeoverMode) {
-        guard attachment == nil, !networkExtensionActive, networkRecoveryTask == nil else { return }
-        runNetworkRecovery { [self] in
-            // Let the physical path and DHCP settle before starting, but cap the
-            // wait so a persistently-down network cannot starve the resume.
-            var settle = 0
-            while Date().timeIntervalSince(lastNetworkChangeAt) < 3 && settle < 40 {
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                settle += 1
-            }
-            while true {
-                while !canToggleTakeover {
-                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                }
-                guard !Task.isCancelled, !systemSleeping else { return }
-                let error = await recoverTakeover(to: target, forceRestart: target == .enhanced)
-                guard !Task.isCancelled, !systemSleeping else { return }
-                if let error {
-                    let seconds = recoveryGate.noteFailure()
-                    appendLog(level: "APP", message: "唤醒后恢复代理失败，\(Int(seconds)) 秒后重试：\(error)")
-                    do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
-                } else {
-                    resumeAfterWake = nil
-                    wakeRecoveryPending = false
-                    return
-                }
-            }
-        }
-    }
-
-    private func recoverTakeover(to target: TakeoverMode, forceRestart: Bool) async -> String? {
-        // Sleep can cancel the retry loop. A transaction already in progress must
-        // finish or roll back before the next wake attempts another switch.
-        let id = networkRecoveryID
-        let attempt = Task { () -> String? in
-            guard networkRecoveryID == id, !systemSleeping else { return nil }
-            return await changeTakeover(to: target, forceRestart: forceRestart, silent: true)
-        }
-        return await attempt.value
-    }
-
-    private func cancelNetworkRecovery() {
-        networkRecoveryID = UUID()
-        networkRecoveryTask?.cancel()
-        networkRecoveryTask = nil
-    }
-
-    private func resetProblemsForUserAction() {
-        cancelNetworkRecovery()
-        resumeAfterWake = nil
-        wakeRecoveryPending = false
-        recentProblems = [:]
-    }
-
-    private func runNetworkRecovery(_ recover: @escaping @MainActor () async -> Void) {
-        let id = UUID()
-        networkRecoveryID = id
-        networkRecoveryTask = Task {
-            defer { if networkRecoveryID == id { networkRecoveryTask = nil } }
-            await recover()
-        }
-    }
-
-    func writeSystemProxy(_ on: Bool, using system: TakeoverSystem) async throws {
-        let config = isActive ? (runningSummary ?? summary) : summary
-        let http = SystemProxy.split(config.httpListen)
-        let socks = SystemProxy.split(config.socksListen)
-        guard !on || http != nil || socks != nil else { throw APIError(message: "配置中没有 http-listen 或 socks5-listen") }
-        try await system.set(on, http, socks)
-        var confirmed = await system.status(config.httpListen, config.socksListen, state == .running)
-        let deadline = ContinuousClock.now + .seconds(2)
-        while (!confirmed.isAvailable || (on ? !confirmed.isSluice : confirmed.hasSluiceProxy)), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(100))
-            confirmed = await system.status(config.httpListen, config.socksListen, state == .running)
-        }
-        guard confirmed.isAvailable else { throw APIError(message: "无法确认系统代理状态，请检查系统网络设置") }
-        systemProxyOn = confirmed.hasSluiceProxy
-        otherSystemProxy = confirmed.otherProxy
-        guard on ? confirmed.isSluice : !confirmed.hasSluiceProxy else { throw APIError(message: "系统代理状态与请求不一致，请检查系统网络设置") }
-    }
-
-    @Published private(set) var exportingDiagnostics = false
-
-    /// Runs `sluice diag export` (logs, crash reports incl. the app's own from DiagnosticReports,
-    /// redacted config, network snapshot) and reveals the zip in Finder.
-    func exportDiagnostics() {
-        guard !exportingDiagnostics else { return }
-        guard let binary = coreBinary else {
-            lastActionError = "导出诊断信息失败：找不到 Sluice 内核"
-            return
-        }
-        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        let out = Core.logDir.appendingPathComponent("Sluice-diag-\(stamp).zip")
-        let args = ["diag", "export", out.path] + (FileManager.default.fileExists(atPath: configPath) ? [configPath] : [])
-        exportingDiagnostics = true
-        Task.detached {
-            let result = Result { () throws -> String in
-                let p = Process()
-                p.executableURL = binary
-                p.arguments = args
-                let pipe = Pipe()
-                p.standardOutput = pipe
-                p.standardError = pipe
-                try p.run()
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                p.waitUntilExit()
-                let text = String(data: data, encoding: .utf8) ?? ""
-                guard p.terminationStatus == 0 else { throw APIError(message: text.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                return text
-            }
-            await MainActor.run {
-                self.exportingDiagnostics = false
-                switch result {
-                case .success:
-                    self.lastActionError = nil
-                    NSWorkspace.shared.activateFileViewerSelecting([out])
-                case .failure(let error):
-                    self.lastActionError = "导出诊断信息失败：\(error.localizedDescription)"
-                }
-            }
-        }
-    }
-
-    /// The request list after a refresh. The core keeps only its latest few hundred, and a
-    /// restarted core starts over from nothing: what it no longer has stays here (up to
-    /// `limit`), so the list never empties itself. Requests from an earlier run of the core
-    /// get negative ids (they can no longer be asked about).
-    nonisolated static func mergedConnections(old: [Connection], fresh: [Connection], limit: Int) -> [Connection] {
-        guard !fresh.isEmpty else { return old }
-        let current = old.filter { $0.id > 0 }
-        var byID = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
-        var kept = old.filter { $0.id < 0 }
-        // A lower maximum can be a delayed/partial snapshot. Only a later request
-        // reusing an ID, or later timestamps with reset IDs, establish a new run.
-        let reusedID = fresh.contains { request in
-            guard let previous = byID[request.id], previous.startMs > 0 else { return false }
-            return request.startMs > previous.startMs
-        }
-        let resetIDs = (fresh.map(\.id).max() ?? 0) < (current.map(\.id).max() ?? 0)
-            && (fresh.map(\.startMs).min() ?? 0) > (current.map(\.startMs).max() ?? 0)
-        if reusedID || resetIDs {
-            // A new core: everything shown so far belongs to the earlier one.
-            var next = (kept.map(\.id).min() ?? 0) - 1
-            // Their core is gone, so a request still open in its last snapshot ended with it:
-            // closed by the earliest start of the new run (or its own last known time).
-            let ended = fresh.map(\.startMs).filter { $0 > 0 }.min()
-            for var connection in current {
-                connection.id = next; connection.hasHTTP = false
-                if connection.endMs == nil { connection.endMs = max(connection.startMs, ended ?? connection.startMs) }
-                kept.append(connection); next -= 1
-            }
-            byID = [:]
-        }
-        // Update in place by identity; a snapshot's omissions never delete rows.
-        for request in fresh {
-            if let previous = byID[request.id], previous.startMs > request.startMs { continue }
-            byID[request.id] = request
-        }
-        return Array((kept + byID.values.sorted { $0.id < $1.id }).suffix(limit))
-    }
-
-    func clearLogs() { logFlushTask?.cancel(); logFlushTask = nil; pendingLogs = []; logs = [] }
-    func clearConnections() {
-        if usesConnectionAPI { clearedConnectionIDs.formUnion(connections.map(\.id)) }
-        connections = []
-        connectionsLoaded = true
     }
 
     // MARK: output parsing

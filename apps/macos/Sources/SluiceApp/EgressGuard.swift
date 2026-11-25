@@ -1308,6 +1308,7 @@ extension Core {
     /// only when the user disarmed it. Armed but not running is left as it is: only an
     /// explicit stop, a successful switch to another mode or quitting lifts it.
     func syncKillSwitch() async {
+        reconfigureNetworkExtensionIfNeeded()
         await apply(KillSwitchPolicy.afterSettingsChange(armed: killSwitchArmed, wanted: killSwitchWanted, carrying: helperCoreCarries))
     }
 
@@ -1470,11 +1471,6 @@ struct DashboardFocus: Equatable {
             : nodes.contains(where: { $0.isProblem || $0.state == "failed" }) ? ("请求已拦截", DS.fail)
             : status != nil && nodes.isEmpty ? ("暂无可检测节点", DS.warn)
             : ("等待检测", DS.ink3)
-    }
-
-    /// The newest refusal across every guard, with the guard it belongs to.
-    static func latestBlock(_ status: GuardStatus?) -> GuardStatus.Block? {
-        (status?.guards ?? []).compactMap(\.recent.first).max { $0.timeMs < $1.timeMs }
     }
 }
 

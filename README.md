@@ -22,7 +22,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 ## Current features
 
 - Inbound: HTTP proxy (CONNECT and plain HTTP), SOCKS5 (CONNECT and UDP ASSOCIATE, no auth)
-- Outbound: DIRECT, REJECT, SOCKS5/SOCKS5-TLS, HTTP/HTTPS/HTTP2 CONNECT, SSH, TUIC v5, WireGuard, Snell (including v5 QUIC and reusable TCP), TrustTunnel (HTTP/2 or HTTP/3), MASQUE (HTTP/2 or HTTP/3 CONNECT-IP, dynamic addresses and mTLS), Shadowsocks, Trojan, AnyTLS, VLESS (including REALITY and Vision), VMess (AEAD and legacy, including none/zero body modes), Hysteria2 (including Salamander and port hopping through UDP-capable relay prefixes), and Hysteria v1 (protocol 3: auth, xplus obfuscation, port hopping; `protocol: udp` only). Exact parameters and supported combinations are defined in `src/config.rs`.
+- Outbound: DIRECT, REJECT, SOCKS5/SOCKS5-TLS, HTTP/HTTPS/HTTP2 CONNECT, SSH, TUIC v5, WireGuard, Snell (including v5 QUIC and reusable TCP), TrustTunnel (HTTP/2 or HTTP/3), MASQUE (HTTP/2 or HTTP/3 CONNECT-IP, dynamic addresses and mTLS), Shadowsocks, Trojan, AnyTLS, VLESS (including REALITY and Vision), VMess (AEAD and legacy, including none/zero body modes), Hysteria2 (including Salamander and port hopping through UDP-capable relay prefixes), Hysteria v1 (protocol 3: auth, xplus obfuscation, port hopping; `protocol: udp` only; both Hysteria versions support Brutal congestion control), juicity, and mieru (TCP transport). sing-mux (smux and h2mux sessions with padding) multiplexes Shadowsocks, Trojan, VLESS and VMess. Exact parameters and supported combinations are defined in `src/config.rs`.
 - Transports for VMess / VLESS / Trojan: TCP, TLS, WebSocket, HTTP Upgrade, gRPC, and XHTTP. Shadowsocks supports AEAD, Shadowsocks 2022 (including multi-user identity headers) and the legacy stream ciphers, with built-in obfuscation, selected SIP003 plugins and ShadowTLS v3. ShadowsocksR (TCP and UDP; origin, auth_aes128_md5/sha1 and auth_chain_a/b with plain, http_simple, http_post or tls1.2_ticket_auth obfs) is supported for older subscriptions.
 - UDP over supported outbounds:
   - DIRECT and SOCKS5 UDP ASSOCIATE
@@ -64,6 +64,16 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 - Subscriptions provide nodes plus usage and expiry (`subscription-userinfo`) only; every library subscription updates in the background on its own interval. Each update records added and removed nodes (`change` in `GET /v1/subscriptions`) and the entries it could not use (`skipped`: name, reason and a report key such as `node-type:sudoku`; the subscription card lists them, and only the keys and counts are uploaded); `POST /v1/subscriptions/update` downloads every source now, and the app notifies on changes. `sluice catalog <config>` inspects nodes/groups with no listeners, `sluice check --structure <config>` checks a profile with the node library without downloading, and `sluice probe <config> <node> [url]` measures one outbound without starting proxy/TUN services. Profile switches restore the target profile's own saved choices rather than carrying choices between identically named groups.
 - JavaScript scripting: `[Script]` HTTP request/response, rule (`SCRIPT,name,policy`), Host DNS (`script:name`), event and cron scripts run in two bounded QuickJS workers with fresh contexts, time and memory limits, routed `$httpClient`, scoped persistent storage and per-request execution records (`GET /v1/scripts`). `[General] scripting=false` disables execution; cron scripts can be run through `POST /v1/scripts/<name>/run`, and notifications are buffered for `/v1/events` and `/v1/scripts/notifications`. See [script usage and limits](docs/user-guide.md#javascript-脚本).
 - Modules: `[Module]` lines (`Name = path or URL, enabled=false, argument="k=v&k=v"`) layer Surge-style `.sgmodule` files on a profile when it loads: their scripts, rules, rewrites, Map Local and hosts come before the profile's own (modules listed first win), `[MITM] hostname` and portable `[General]` keys may use `%APPEND%`/`%INSERT%`, and `{{{argument}}}` placeholders, `#!system` and `#!requirement` are honoured. Modules cannot add nodes, groups, listeners or the CA, and their rules may use only the profile's policies. A module that cannot be read or does not fit is skipped on its own at load time (`GET /v1/modules`); a strict check refuses one whose content is wrong. The rules page has Modules and Scripts tabs; scripts show source hashes, triggers and execution errors, with enable switches and a cron Run action. Script notifications appear in the app event strip and system notifications. `sluice module-preview` reads one.
+- Scripts run in a `sluice script-worker` child of the CLI or helper core: it gives up root for the profile owner and enters the macOS pure-computation sandbox (no files, no network); storage, notifications, `$httpClient` and policy queries go back over its pipes. A crashed or stuck worker is replaced; the Network Extension, or a system that refuses the sandbox, runs scripts in the core as before.
+- Module lines Sluice does not read (other clients' rule, script or rewrite types), rules for policies the profile lacks and settings a module may not change are ignored one by one and listed on the module card; the rest of the module applies. `REJECT-DROP`, `REJECT-TINYGIF` and `REJECT-NO-DROP` act as `REJECT`.
+- URL rewrites can answer a rejected request with an empty response: `reject` (404), `reject-200`, `reject-img` (1×1 GIF), `reject-dict` (`{}`) and `reject-array` (`[]`).
+- Proxy nodes accept `interface=` (with `allow-other-interface`, `dns-follow-interface`) to pin their own connections to an interface, and `block-quic=true` to refuse QUIC through them so browsers fall back to TCP at once. Encrypted DNS also accepts DoH over HTTP/3 (`h3://host/path`).
+- While Sluice holds the system proxy, local and private destinations (`localhost`, `*.local`, plain host names, RFC 1918, link-local, CGNAT and IPv6 ULA/link-local) are added to the proxy exceptions after the user's own; turning the proxy off restores the list.
+- `sluice://` links (Shortcuts' Open URLs, `open`, other apps) show pages and switch the system proxy, enhanced mode, outbound mode, profile and selected node, reload, test and update subscriptions. Anything but showing a page asks first unless Settings → General allows links to control Sluice. The proxy-service page lists LAN devices seen through sharing or gateway mode, with names, MAC addresses, requests and traffic.
+- Every control API endpoint needs the per-port token (`api-token-<port>`, readable only by the profile owner) except `GET`/`HEAD /v1/status`, which then report readiness only: recent requests, DNS answers and the event stream are a browsing history. Requests with an `Origin` header or a non-local `Host` are refused.
+- `sluice mitm gen-ca` writes the CA through owner-only staging files renamed into place (a `--force` replacement never keeps an old key's looser mode, and links are replaced, not followed); a CA key readable by other users is reported in the log and the core's capability states. `sluice://` links that would lower protection (proxy or enhanced mode off, direct mode) always ask.
+- Profile history: each save keeps the replaced version under `.history/<profile>/` (50 per profile, owner-only), with a diff and a checked restore on the profile page. Profile bundles export every profile, the node library and node choices to one zip (no CA key); restoring checks every bundled profile with `sluice check --structure`, backs up the current set to `.backup-<time>`, then replaces it.
+- `GET /v1/trace` and the request menu's “路由追踪…” show what decides one request: outbound mode, the rule and its position, egress guard, the group chain, the node's server, decryption, and for a URL the rewrite, local map and scripts. Node details show 24-hour availability, with 14 days of daily availability and latency from the results the app received. A LAN device can be routed on its own with one `SRC-IP` rule from the proxy-service page.
 - The policy page folds groups by profile and subscription source, with read-only previews for inactive profiles, default egress chains and rule/group references. Create a group using multiple sources, set a default or attach a domain/process rule.
 
 - Policy groups (nestable):
@@ -111,6 +121,11 @@ http-response ^https://example\.com/ header-del Server
 [Body Rewrite]
 http-response ^https://example\.com/ "Example Domain" "Sluice Domain"
 ```
+
+When the app first adds a broad wildcard (`*`, `*.com`) to `hostname`, it writes
+visible exclusions for common API domains in front of it (`-*.anthropic.com`,
+`-*.openai.com`, `-github.com`, `-registry.npmjs.org`, …): CLI tools check their own root
+lists, not the keychain. They are ordinary entries you can delete; the core has no hidden list.
 
 Decryption covers the HTTP and SOCKS5 inbounds and enhanced mode. Rewrites also apply to
 plain HTTP. Each decrypted request is routed separately, so URL-REGEX rules see the full
@@ -160,22 +175,33 @@ Official updates select an Apple Silicon or Intel package for the Mac's hardware
 runs the core as a child process; enhanced mode uses a privileged helper. The app controls both
 through the loopback control API, so the config needs `api-listen`.
 
-- **Activity**: running state, live traffic, start/stop, and listen addresses. Subscription traffic shows every library subscription, expired or nearly used up first.
-- **Settings**: system proxy and enhanced-mode takeover, helper status, launch at login,
-  app visibility and appearance. The switches use the same installed helper and remain
-  clickable while a previous switch is completing. First helper installation or approval
-  requires a one-time macOS authorization.
-  Toolbar mode switches and desktop-card toggles share the standard secondary glass button style used by Save current account and Refresh status, without an additional shared background; their on state changes the label, icon and dot only.
-- **Requests**: recent routing decisions and live connections, with filtering. Recent requests retain stable IDs and ordering across partial or delayed refreshes; up to 2000 records remain available across core restarts.
-- **Policy**: routing mode, `select` groups, latency and health checks.
-- **Nodes**: the node library grouped by subscription, with manual nodes and chains; add subscriptions, pasted nodes or files; see usage and
-  expiry.
-- **Rules**: the ordered rule list, top to bottom, first match wins.
-- **DNS**: Cache keeps live resolutions, search and flush, with a table that fits short results. Settings edits the active profile’s plain/encrypted/bootstrap DNS, fallback and outbound options, IPv6 answers, fake-IP range, Host entries and structured DNS rules. **Rules › Rewrites** edits MITM, URL/header/body rewrites and local mappings through forms, including multiple body replacement pairs and text/file/Base64 responses. Saves use core validation and reject stale profile snapshots; unknown lines are preserved. Profile rows show Custom or their managed kind and explain single-click switching.
-- **Logs**: core output. Long log messages scroll horizontally, retaining the horizontal position while following new lines.
-- **Profile**: edit the file. Changes are validated with `sluice check` before saving, then
-  applied by hot reload.
-- **Extensions › ChatGPT Accounts**: install, disable, update or remove the separate ChatGPT desktop account extension.
+The main window's sidebar holds only the everyday pages, in three groups:
+
+- **Overview (概览)**: **Activity** (running state, live traffic, start/stop, listen addresses;
+  subscription traffic for the subscriptions the current profile's groups use, expired or nearly
+  used up first), **Requests** (recent routing decisions and live connections with filtering;
+  up to 2000 records kept across core restarts; route trace, HTTP details, new rule from a
+  request) and **Logs** (core output; long lines scroll horizontally while following new lines).
+- **Proxy (代理)**: **Policy** (routing mode, groups, latency and health checks, the reference
+  flow window), **Nodes** (the node library: subscriptions, manual nodes and chains; add
+  subscriptions, pasted nodes or files; usage and expiry), **Rules** (the ordered rule list, first
+  match wins) and **Egress Guard** (see below).
+- **Extensions (扩展)**: **Account switching** (ChatGPT and Claude accounts, token usage).
+
+The profile switcher at the top opens the **Profile** page (edit the file; changes are validated
+with `sluice check` before saving and applied by hot reload; history and bundles). The bottom rows
+open the **Advanced configuration** window (rule sets, modules, scripts, rewrites and decryption,
+DNS settings, proxy services: listen ports, LAN sharing and gateway mode), the **Panel** window
+(requests, traffic, policies, the DNS cache and MITM settings; it stays open when the main window closes) and the **Settings** window (system proxy and enhanced-mode takeover,
+helper status, launch at login, app visibility, appearance, desktop cards). The search button
+(⌘K) opens the command palette.
+
+DNS settings edit the active profile's plain/encrypted/bootstrap DNS, fallback and outbound
+options, IPv6 answers, fake-IP range, Host entries and structured DNS rules. Rewrites and
+decryption edit MITM, URL/header/body rewrites and local mappings through forms. Saves use core
+validation and reject stale profile snapshots; unknown lines are preserved.
+
+- **Account switching › ChatGPT Accounts**: install, disable, update or remove the separate ChatGPT desktop account extension.
   Adding an account saves the current login, normally quits and reopens the desktop on its official sign-in screen, then automatically captures the completed ChatGPT or API key login.
   It saves account credentials in a dedicated Keychain service, reads subscription quota windows,
   and switches the existing desktop app's file-based login. After confirmation, Sluice
@@ -200,7 +226,7 @@ through the loopback control API, so the config needs `api-listen`.
   expired authorizations require another official login. The download feed must be published
   separately; developers can install the signed extension executable from a file. See the
   [user guide](docs/user-guide.md#chatgpt账号管理) and [extension release steps](docs/release.md#codex-账号扩展的独立发布).
-- **Extensions › Claude Accounts**: download and install the separate Claude account extension, then add account cards and sign in through the existing Claude desktop app.
+- **Account switching › Claude Accounts**: download and install the separate Claude account extension, then add account cards and sign in through the existing Claude desktop app.
   Adding an account opens Claude's official sign-in without requiring a remark, then automatically reads the email, plan and quota.
   Claude API Key and Console sign-ins are detected from that desktop profile's API configuration and shown as API usage-based billing, without subscription quota tracks or a Claude Code linking step. API keys remain in Claude's storage; only non-secret metadata reaches Sluice.
   Sluice requests a normal quit and reopens Claude with the selected card's separate data folder.
@@ -212,7 +238,7 @@ through the loopback control API, so the config needs `api-listen`.
   Claude account cards show the signed-in email and official plan instead of a default-profile or organization title.
   macOS may ask for Keychain access on the first refresh. No separate Claude Code login or linking step is required.
   See the [user guide](docs/user-guide.md#claude账号管理).
-- **Extensions › Egress Guard**: name the exit IPs a service such as ChatGPT or Claude must use. By default the guard only watches: traffic keeps the path your rules and outbound mode give it, and is let through only when the chosen node's measured exit is in range (`mode=route` instead sends it through a group of your choice). Its apps and domains then only go through nodes whose measured exit is in range (checked three times through each node against the service's own edge, and never this Mac's own address); everything else is rejected, whatever the rules or outbound mode say. Strict mode (the default) adds a kill switch so guarded traffic cannot leave while Sluice is stopped or crashed: a pf anchor on the helper backend that lets user traffic out only through the utun of the core the helper launched (read from that process's own utun control socket, dropped when it exits; never by address, since other apps' tunnels share 198.18.0.0/15), `includeAllNetworks` on the Network Extension. Only the user lifts it (stopping Sluice, switching to the system proxy or off, turning strict mode or the kill switch off, quitting with release); a failed attempt to turn on enhanced mode keeps it on, or turns it on, rather than letting guarded apps out with the Mac's own address. The helper's kill switch preserves IPv4 and IPv6 loopback communication, including desktop sign-in callbacks and local app backends. Any app can be guarded in one click from the running apps; a "Mail and Safari web content" guard covers tracking pixels and links in mail (WebKit's network process, ports 80/443 only). Guarded names are answered by the fake-IP DNS for every record type and never sent upstream, apps' own DNS-over-HTTPS/TLS is refused in strict mode, and WireGuard/MASQUE nodes resolve guarded names through the node. Configured in `[Egress Guard]`; see the [user guide](docs/user-guide.md#出口守护).
+- **Egress Guard**: name the exit IPs a service such as ChatGPT or Claude must use. By default the guard only watches: traffic keeps the path your rules and outbound mode give it, and is let through only when the chosen node's measured exit is in range (`mode=route` instead sends it through a group of your choice). Its apps and domains then only go through nodes whose measured exit is in range (checked three times through each node against the service's own edge, and never this Mac's own address); everything else is rejected, whatever the rules or outbound mode say. Strict mode (the default) adds a kill switch so guarded traffic cannot leave while Sluice is stopped or crashed: a pf anchor on the helper backend that lets user traffic out only through the utun of the core the helper launched (read from that process's own utun control socket, dropped when it exits; never by address, since other apps' tunnels share 198.18.0.0/15), `includeAllNetworks` on the Network Extension. Only the user lifts it (stopping Sluice, switching to the system proxy or off, turning strict mode or the kill switch off, quitting with release); a failed attempt to turn on enhanced mode keeps it on, or turns it on, rather than letting guarded apps out with the Mac's own address. The helper's kill switch preserves IPv4 and IPv6 loopback communication, including desktop sign-in callbacks and local app backends. Any app can be guarded in one click from the running apps; a "Mail and Safari web content" guard covers tracking pixels and links in mail (WebKit's network process, ports 80/443 only). Guarded names are answered by the fake-IP DNS for every record type and never sent upstream, apps' own DNS-over-HTTPS/TLS is refused in strict mode, and WireGuard/MASQUE nodes resolve guarded names through the node. Configured in `[Egress Guard]`; see the [user guide](docs/user-guide.md#出口守护).
 - **Keeping the proxy**: while the system proxy or enhanced mode is on, Sluice takes the system proxy back the moment another program changes it (a PAC file or auto-discovery counts too), at most once a second and never after a pause, and the core points its tunnel routes back every 4 s when another VPN lays its own over them, naming the program from its utun control socket. If the app crashes or is force-quit, the helper keeps the enhanced-mode core, its routes, DNS, kill switch and system proxy running; the relaunched app adopts that core instead of restarting it. A core that exits on its own is restarted in the same mode while the system proxy still points at Sluice.
 - **Network availability**: distinguishes a disconnected link from connected Wi-Fi with unusable internet or proxy. Bounded HTTPS checks use the running Sluice HTTP listener, or retain system routing while stopped. Two failed rounds show one persistent network notice; retries stay quiet. Guard check failures fold into “Waiting for network” with inspectable history, while IP violations and direct-route refusals remain visible. Recovery rechecks guard exits without lifting the kill switch or changing routing rules.
   The guard page shows service exits before protection options. Checks expose progress and status-read failures, and manual watch-mode checks follow the current rule-selected nodes. Turning the kill switch off also removes its system rules and confirms they are gone. Exit selection counts distinct addresses when nodes share an exit, and the result popover sizes to its content. Rule-selected node notices wrap the full name and clear when the checklist changes; late lookups cannot overwrite a newer selection.
@@ -284,12 +310,14 @@ answers and local IPv6 outbound sockets; it does not change macOS network settin
 When macOS has an IPv6 default route, enhanced mode also captures direct IPv6
 connections through the TUN. Remote proxy servers may resolve domain targets themselves.
 
-Create reusable **链路节点 / chain nodes** on the homepage or Nodes page. Drag
-concrete nodes from any subscriptions into entry → intermediate → exit order.
-Saving does not change the default route or routing mode. Select the chain node
-as one member of a manual, URL-test, fallback or load-balance strategy group.
-The strategy editor has no chain type. The wire configuration uses the existing
-internal relay representation, for example:
+Create reusable **链路节点 / chain nodes** on the Nodes page (Add › New chain). Drag
+concrete nodes from any subscriptions into entry → intermediate → exit order. Chains live
+in the node library (`nodes.library`) and are shared by every profile. Saving does not
+change the default route or routing mode. Select the chain node as one member of a manual,
+URL-test, fallback or load-balance strategy group. The strategy editor has no chain type.
+A profile may also write its own `relay` group when a hop should be chosen by a group;
+that chain belongs to that profile only. The wire format is the relay representation
+(the node library's `[Proxy Group]` holds only relays); a profile-local chain looks like:
 
 ```ini
 [Proxy Group]

@@ -67,7 +67,8 @@ async fn start_tun(
         .iter()
         .map(|s| s.parse::<IpAddr>().map(|ip| SocketAddr::new(ip, 53)).with_context(|| format!("bad dns-server {s:?}")))
         .collect::<Result<_>>()?;
-    if upstream.is_empty() {
+    let from_system = upstream.is_empty();
+    if from_system {
         upstream = sysnet::system_dns(|ip| matches!(ip, IpAddr::V4(v4) if probe.contains(v4)));
     }
     if upstream.is_empty() {
@@ -82,6 +83,7 @@ async fn start_tun(
     let if_index = sysnet::if_index(&iface).ok_or_else(|| anyhow!("no index for interface {iface}"))?;
     log::info!("egress via {iface}, upstream DNS {upstream:?}");
     util::set_egress(util::Egress { if_index: Some(if_index), dns: upstream.clone() });
+    if from_system { sysnet::follow_dhcp_dns(&iface, &upstream, net, prefix); }
     match egress_self_test(&upstream).await {
         Ok(()) => log::info!("egress self-test via {iface} before routes: ok"),
         Err(e) => log::warn!("egress self-test via {iface} before routes FAILED: {e:#}"),
@@ -113,7 +115,11 @@ async fn start_tun(
         // Devices that point their router and DNS at this Mac: forward their packets into the
         // tunnel and answer their DNS with fake IPs, like this Mac's own.
         guard.forwarding = Some(sysnet::ForwardingGuard::enable()?);
-        let socket = tokio::net::UdpSocket::bind("0.0.0.0:53").await.context("gateway mode: listen for DNS on port 53")?;
+        let addr: std::net::SocketAddr = "0.0.0.0:53".parse().unwrap();
+        let socket = match privileged::bind_dns(addr).context("gateway mode: listen for DNS on port 53")? {
+            Some(socket) => { socket.set_nonblocking(true)?; tokio::net::UdpSocket::from_std(socket)? }
+            None => tokio::net::UdpSocket::bind(addr).await.context("gateway mode: listen for DNS on port 53")?,
+        };
         log::info!("gateway mode: answering DNS for this network on port 53");
         tasks.spawn(tun::serve_lan_dns(socket, fake.clone(), handle.clone()));
     }
@@ -131,6 +137,11 @@ macro_rules! outln {
 }
 
 fn main() {
+    // A script worker (`script::worker_main`) is a child of `sluice run`: no signals, logging
+    // or runtime of its own, and nothing else on its command line.
+    if std::env::args().nth(1).as_deref() == Some("script-worker") && std::env::args().len() == 2 {
+        sluice::script::worker_main();
+    }
     diag::install_panic_hook();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
     unsafe {
@@ -173,7 +184,14 @@ fn main() {
 }
 
 async fn run() -> Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // `run --privileged-fd <n> <config>`: an unprivileged core whose system changes go to the
+    // `sluice netops` on the other end of socket <n>.
+    if args.len() == 4 && args[0] == "run" && args[1] == "--privileged-fd" {
+        let fd: i32 = args[2].parse().context("--privileged-fd needs a descriptor number")?;
+        privileged::connect(fd)?;
+        args.drain(1..3);
+    }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         ["check", "--structure", path] => {
@@ -215,6 +233,13 @@ async fn run() -> Result<()> {
             let t = Target::parse_authority(target, 443)?;
             let d = if context.is_empty() { router.decide(&t).await? } else { router.decide_with(&t, &ctx).await? };
             outln!("{t}\n  rule:     {}\n  policy:   {}\n  outbound: {}", d.rule, d.policy, d.outbound);
+        }
+        // The root half of a core that runs as a user: serves privileged operations on <n>.
+        ["netops", "--fd", fd] => {
+            use std::os::fd::FromRawFd;
+            let fd: i32 = fd.parse().context("--fd needs a descriptor number")?;
+            let stream = unsafe { std::os::unix::net::UnixStream::from_raw_fd(fd) };
+            tokio::task::spawn_blocking(move || privileged::serve(stream, privileged::Host::system())).await??;
         }
         ["module-preview", source, base] => {
             let text = sluice::ruleset::fetch_validated(source, std::path::Path::new(base), std::time::Duration::ZERO, None, |_| Ok(())).await?.text;
@@ -337,10 +362,13 @@ async fn run() -> Result<()> {
             outln!("{}", path.display());
         }
         ["run", path] => {
+            // Scripts run in sandboxed `sluice script-worker` children of this process.
+            sluice::script::enable_process_host();
             let cfg = read_config(path)?;
             diag::set_crash_config(path);
             diag::init_logging(cfg.general.loglevel.as_deref().unwrap_or("info"));
             sysnet::raise_fd_limit();
+            capability::record_process();
             let (cfg, router, refresh) = reload::build_for_startup(cfg, path).await?;
             let reloader = reload::Reloader::start(router, &cfg, path);
             reloader.spawn_triggers()?;
@@ -356,6 +384,7 @@ async fn run() -> Result<()> {
             if let Some(addr) = g.api_listen.clone() {
                 tasks.spawn(api::serve(addr, reloader.clone()));
             }
+            capability::set("enhanced-mode", if g.enhanced_mode { "tun" } else { "off" }, "");
             // Held until shutdown; dropping it restores routes and DNS.
             let _system = if g.enhanced_mode {
                 Some(start_tun(&g, handle.clone(), &mut tasks).await?)

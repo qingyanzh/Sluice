@@ -171,6 +171,11 @@ pub fn set_egress(e: Egress) {
     *EGRESS.write().unwrap() = Some(e);
 }
 
+/// The network changed on the same interface: its DNS servers replace the old ones.
+pub fn set_egress_dns(dns: Vec<SocketAddr>) {
+    if let Some(e) = EGRESS.write().unwrap().as_mut() { e.dns = dns; }
+}
+
 /// A DIRECT policy pinned to one interface (`interface=`): sockets opened while it is in
 /// scope bind there instead of the physical egress, and with `dns-follow-interface` names
 /// resolve through that interface's own DNS servers.
@@ -196,6 +201,15 @@ pub async fn with_binding<F: std::future::Future>(binding: Option<Binding>, f: F
     }
 }
 
+/// Runs the synchronous `f` with `binding` in scope (sockets made later, outside the task
+/// that holds the binding, such as a port-hopping socket factory).
+pub fn in_binding<R>(binding: Option<Binding>, f: impl FnOnce() -> R) -> R {
+    match binding {
+        Some(b) => BINDING.sync_scope(b, f),
+        None => f(),
+    }
+}
+
 /// Pins a socket to the physical interface, or to the interface of the DIRECT policy in
 /// scope. Loopback is left alone: it isn't reachable through that interface, and the TUN
 /// routes never capture it anyway.
@@ -203,12 +217,77 @@ pub(crate) fn bind_egress(sock: SockRef<'_>, dest: &SocketAddr) -> std::io::Resu
     if dest.ip().is_loopback() {
         return Ok(());
     }
-    let index = binding().map(|b| b.if_index).or_else(|| EGRESS.read().unwrap().as_ref().and_then(|e| e.if_index));
+    let index = egress_for_socket();
+    if ipv6_unroutable(dest) {
+        // A router advertising a default route without a prefix leaves only a link-local
+        // address: the SYN would leave from it and never be answered, so an app (WeChat
+        // retrying its IPv6 servers) waited the full connect timeout every time.
+        return Err(std::io::Error::new(std::io::ErrorKind::NetworkUnreachable,
+            "the egress interface has no routable IPv6 address"));
+    }
     match index {
         Some(idx) if dest.is_ipv6() => sock.bind_device_by_index_v6(Some(idx)),
         Some(idx) => sock.bind_device_by_index_v4(Some(idx)),
         None => Ok(()),
     }
+}
+
+fn egress_for_socket() -> Option<NonZeroU32> {
+    binding().map(|b| b.if_index).or_else(|| EGRESS.read().unwrap().as_ref().and_then(|e| e.if_index))
+}
+
+/// An IPv6 destination the interface Sluice's sockets are pinned to cannot reach, because it
+/// has no address beyond link-local. Unpinned sockets are left to the system.
+pub(crate) fn ipv6_unroutable(dest: &SocketAddr) -> bool {
+    let SocketAddr::V6(v6) = dest else { return false };
+    needs_routable_source(v6.ip()) && egress_for_socket().is_some_and(|idx| !has_routable_ipv6(idx))
+}
+
+/// A destination only a global or unique-local source can reach (not link-local, loopback
+/// or an IPv4-mapped address, which leaves as IPv4).
+fn needs_routable_source(ip: &std::net::Ipv6Addr) -> bool {
+    !(ip.is_loopback() || ip.is_unspecified() || ip.is_unicast_link_local() || ip.is_multicast() || ip.to_ipv4_mapped().is_some())
+}
+
+/// Whether the interface holds an IPv6 address beyond link-local (global or unique-local),
+/// rechecked every two seconds so an address that arrives later is used at once.
+fn has_routable_ipv6(index: NonZeroU32) -> bool {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::time::Instant;
+    static SEEN: Mutex<Option<HashMap<u32, (Instant, bool)>>> = Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap_or_else(|p| p.into_inner());
+    let cache = seen.get_or_insert_with(HashMap::new);
+    if let Some((at, routable)) = cache.get(&index.get()) {
+        if at.elapsed() < Duration::from_secs(2) { return *routable; }
+    }
+    let routable = interface_ipv6(index).iter().any(needs_routable_source);
+    cache.insert(index.get(), (Instant::now(), routable));
+    routable
+}
+
+/// The IPv6 addresses the interface holds. When the interface can't be read the answer is
+/// "unknown", reported as a routable address so connections are tried as before.
+fn interface_ipv6(index: NonZeroU32) -> Vec<std::net::Ipv6Addr> {
+    let mut out = Vec::new();
+    let mut found = false;
+    unsafe {
+        let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut list) != 0 { return vec![std::net::Ipv6Addr::from(1u128 << 125)]; }
+        let mut cursor = list;
+        while !cursor.is_null() {
+            let entry = &*cursor;
+            cursor = entry.ifa_next;
+            if libc::if_nametoindex(entry.ifa_name) != index.get() { continue; }
+            found = true;
+            if entry.ifa_addr.is_null() || i32::from((*entry.ifa_addr).sa_family) != libc::AF_INET6 { continue; }
+            let sin6 = &*(entry.ifa_addr as *const libc::sockaddr_in6);
+            out.push(std::net::Ipv6Addr::from(sin6.sin6_addr.s6_addr));
+        }
+        libc::freeifaddrs(list);
+    }
+    if !found { out.push(std::net::Ipv6Addr::from(1u128 << 125)); }
+    out
 }
 
 pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
@@ -252,7 +331,9 @@ pub(crate) async fn connect_proxy_tcp(host: &str, port: u16) -> Result<TcpStream
     connect_tcp_addresses(host, port, addrs).await
 }
 
-async fn connect_tcp_addresses(host: &str, port: u16, addrs: Vec<SocketAddr>) -> Result<TcpStream> {
+async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>) -> Result<TcpStream> {
+    // Unreachable IPv6 would only fail; with IPv4 there too, start IPv4 without the stagger.
+    if addrs.iter().any(|a| a.is_ipv4() || !ipv6_unroutable(a)) { addrs.retain(|a| !ipv6_unroutable(a)); }
     if addrs.iter().any(SocketAddr::is_ipv4) && addrs.iter().any(SocketAddr::is_ipv6) {
         let mut attempts = tokio::task::JoinSet::new();
         for (index, address) in addrs.iter().copied().take(16).enumerate() {
@@ -391,6 +472,39 @@ mod tests {
         // The production listener retries this handoff for two seconds too.
         let rebound = listen_tcp(&addr.to_string(), Duration::from_secs(2)).await.unwrap();
         assert_eq!(rebound.local_addr().unwrap(), addr);
+    }
+
+    #[test]
+    fn only_global_and_unique_local_ipv6_need_a_routable_source() {
+        for (ip, needs) in [("2409:8c20:6ed1:121:3e::1c", true), ("fd00::1", true), ("fe80::1", false), ("::1", false),
+                            ("::ffff:1.2.3.4", false), ("ff02::1", false)] {
+            assert_eq!(needs_routable_source(&ip.parse().unwrap()), needs, "{ip}");
+        }
+    }
+
+    /// Pinned to an interface with only loopback and link-local IPv6 (lo0), a global IPv6
+    /// destination fails at once instead of after the connect timeout, and IPv4 is still tried.
+    #[tokio::test]
+    async fn ipv6_without_a_routable_source_fails_at_once() {
+        let loopback = if cfg!(target_os = "linux") { "lo" } else { "lo0" };
+        let index = crate::sysnet::if_index(loopback).unwrap();
+        assert!(!has_routable_ipv6(index));
+        let binding = Some(Binding { if_index: index, dns: None });
+        let started = std::time::Instant::now();
+        let err = with_binding(binding.clone(), connect_tcp_addresses("wechat", 443, vec!["[2409:8c20:6ed1:121:3e::1c]:443".parse().unwrap()]))
+            .await.unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+        let io = err.chain().find_map(|e| e.downcast_ref::<std::io::Error>()).unwrap();
+        assert_eq!(io.kind(), std::io::ErrorKind::NetworkUnreachable, "{err:#}");
+        assert!(!ipv6_unroutable(&"[2409:8c20:6ed1:121:3e::1c]:443".parse().unwrap()), "unpinned sockets are left to the system");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let v4 = listener.local_addr().unwrap();
+        tokio::spawn(async move { let _ = listener.accept().await; });
+        let started = std::time::Instant::now();
+        with_binding(binding, connect_tcp_addresses("dual", v4.port(), vec!["[2409:8c20:6ed1:121:3e::1c]:443".parse().unwrap(), v4]))
+            .await.unwrap();
+        assert!(started.elapsed() < Duration::from_millis(150), "IPv4 starts without waiting behind IPv6: {:?}", started.elapsed());
     }
 
     #[tokio::test]

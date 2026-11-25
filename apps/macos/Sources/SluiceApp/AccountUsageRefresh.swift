@@ -94,6 +94,8 @@ final class AccountUsageRefresh: ObservableObject {
     private let claudeRequest: (ClaudeExtensionRequest) async throws -> ClaudeExtensionReply
     private let claudeAvailable: () -> Bool
     private let activeClaudeKey: () async -> String?
+    /// Where an account's data is now (the live Claude folder for the one in use).
+    private let claudeDirectory: (UUID?) throws -> URL
     private let codex: CodexExtensionManager
     private var schedule = AccountRefreshSchedule()
     private var task: Task<Void, Never>?
@@ -103,8 +105,10 @@ final class AccountUsageRefresh: ObservableObject {
     init(defaults: UserDefaults = .standard, codex: CodexExtensionManager? = nil,
          claudeAvailable: (() -> Bool)? = nil,
          activeClaudeKey: (() async -> String?)? = nil,
-         claudeRequest: ((ClaudeExtensionRequest) async throws -> ClaudeExtensionReply)? = nil) {
+         claudeRequest: ((ClaudeExtensionRequest) async throws -> ClaudeExtensionReply)? = nil,
+         claudeDirectory: ((UUID?) throws -> URL)? = nil) {
         self.defaults = defaults; self.codex = codex ?? .shared
+        self.claudeDirectory = claudeDirectory ?? { try ClaudeDesktopSession.dataDirectory(profile: $0) }
         self.claudeAvailable = claudeAvailable ?? {
             let manager = CodexExtensionManager.claude
             return manager.installed && manager.enabled && !manager.busy
@@ -178,7 +182,7 @@ final class AccountUsageRefresh: ObservableObject {
     }
     private func directory(_ key: String) throws -> URL {
         guard key == "default" || UUID(uuidString: key) != nil else { throw ClaudeUsage.Failure.desktopLoginPending }
-        return try ClaudeDesktopSession.dataDirectory(profile: UUID(uuidString: key))
+        return try claudeDirectory(UUID(uuidString: key))
     }
 
     private func markInactive(_ key: String) {

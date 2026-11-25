@@ -65,6 +65,12 @@ pub fn profile_path(written: &str) -> io::Result<PathBuf> {
     }
 }
 
+/// Tests: run `future` with an isolated cache directory owned by this process's user.
+#[cfg(test)]
+pub(crate) async fn with_test_directory<T>(directory: PathBuf, future: impl std::future::Future<Output = T>) -> T {
+    OWNER.scope(Owner { uid: unsafe { libc::geteuid() }, directory, home: None, profile_dir: None }, future).await
+}
+
 /// Synchronous consumers such as diagnostic export use the same profile-owner cache.
 pub(crate) fn directory_for_profile(path: &Path) -> io::Result<PathBuf> {
     Ok(profile_owner(path)?.directory)

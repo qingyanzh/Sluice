@@ -1,18 +1,17 @@
 # 开发进度与规划
 
-开始新的开发前先读这份文档：它记录做完了什么、现在到哪一步、接下来做什么，以及验证方法和本机环境的坑。每次开发结束时更新它（“开发记录”加一条，“当前状态”“规划”按实际情况改），这样新会话不需要回看对话历史。
+开始新的开发前先读这份文档：它记录现在到哪一步、接下来做什么、改动前要知道的设计，以及验证方法和本机环境的坑。每次开发结束时更新它：“开发记录”最上面加一条，“当前状态”“规划”按实际情况改。这样新会话不需要回看对话历史。
 
-用户可见的行为写在 `user-guide.md` 和 `README.md`，测试用例写在 `test-matrix.md`；这里只写进度、规划和开发时需要知道的背景。
+用户可见的行为写在 `user-guide.md` 和 `README.md`，测试用例写在 `test-matrix.md`，代码分布写在 `AGENTS.md`；这里只写进度、规划和开发时需要知道的背景。
 
-## 当前状态
+## 当前状态（2026-11-25）
 
-- **2.0.1 之后未发布、未提交的网络保护改动（2026-11-25）**：root 内核按配置所属用户解析 MITM 证书等路径；断网保护只由用户操作解除、启动失败时保持开启、只放行 Helper 内核自己的 utun、其他代理软件运行时也开启；被其他程序抢走系统代理或路由时立即夺回并说明是谁；应用崩溃时 Helper 保留内核和系统代理，重新打开后接管；守护记录分开保存真实拒绝与等待验证。Helper 协议升到 7，需安装新版后在真机按 T-80、T-81、T-82 验证。邮件守护“异常/无数据”原因未确认。
-- **正式版本 2.0.1（2026-11-24 已发布）**：`Cargo.toml`、应用、内核与 Tunnel 版本一致；Apple 芯片、Intel、通用 DMG 共用构建号 `20261124155039`，官网、三个 Sparkle 更新源和两份带 Ed25519 签名的智能配置模板均已上线。运行代码发布提交 `4e38056`，基于 GitHub `27a8767`，包含此前未发布的开发成果。
-- **发布内容**：全局节点库与升级迁移、自定义配置主线、智能配置托管、脚本与模块、协议与审查修复；最新主侧栏与高级配置窗口、独立设置窗口、墨蓝石板深色外观、增强模式换网路由自愈、守护等待验证计数拆分、账号卡片和 Claude 账号恢复都已进入安装包。旧开发记录中的“未提交/未打包/未发布”描述当时状态，不再代表当前官网。
-- **网关与账户服务**：两个 Linux release 二进制已更新，数据库从 schema 10 升到 13；副本和停机前最新快照均验证原账户、授权、订单、设备、会话及试用记录逐字段保留，完整性和外键正常，授权公钥未变。服务、守护 ETag/304、权限边界和公网下载验证通过，服务日志无新增错误。部署前清理约 481 MiB 旧编译缓存；备份 `/root/sluice-upgrade-backups/release-2.0.1.0fxezcno`（含停机前快照、迁移后快照与回滚二进制）。
-- **本次验证**：内核全量 676 项通过、1 项忽略，内核与服务端 Clippy 通过；服务器 31 项单元测试和 36 项 API 流程测试通过；网站 10 项测试通过。Swift 全量仍只有已记录的 `StoppedProbeTests.testGroupClickDuringNodeProbeIsQueuedAndRepeatedClicksMakeFreshRequests` 失败，单独重跑同样失败；排除该项后主应用执行 745 项、12 项按条件跳过、0 失败。三个 DMG 的镜像、代码签名、架构、版本、授权公钥、Ed25519 更新签名与校验和均核对；模板签名与公网缓存策略通过；公网完整下载 Apple 芯片包 13.56 秒且 SHA-256 一致。
-- **仍待真实环境验收**：当前 Mac 未由本任务安装新包，Helper 回环规则、换网/唤醒、真实账号切换、脚本/协议独立服务端互通、NE 和 TUN 的真机边界仍按测试矩阵执行；不为验收切断当前工作网络。线上账号扩展下载源仍独立发布，DMG 附带本次构建的两个账号扩展。GitHub `CI` 仍为手动停用状态，本次未把本地检查当作 CI 或真机验收。
-- **审查与后续规划**：A、B、C 已实现；28 个分片的发现已核实处理，余下需要真机或真实服务端的事项见 `.codex-brief/review/deferred.md`。当前进入规划 D 的剩余验收，不另建进度报告。改造前实现与迁移背景见下方“关键设计”。
+- **已发布**：正式版 2.0.1（2026-11-24）。Apple 芯片、Intel、通用 DMG 共用构建号 `20261124155039`；官网、三个 Sparkle 更新源和两份带 Ed25519 签名的智能配置模板已上线。网关与账户服务已更新，数据库 schema 13，备份在 `/root/sluice-upgrade-backups/release-2.0.1.0fxezcno`（含停机前快照、迁移后快照与回滚二进制）。
+- **`main`（`0cf6988`，已推送，未发布）**：2.0.1 之后的网络保护（`6aa7e2c`：断网保护只由用户解除、只放行 Helper 内核自己的 utun、被抢占时夺回系统代理和路由、应用崩溃时 Helper 保留内核和系统代理，Helper 协议 7）和 Claude 账号文件夹交换（`3509dd6`）。
+- **分支 `fix/offline-review-items`（未推送、未合并）**：比 `main` 多六个提交：`97e2850` 不需真机的审查遗留项；`5cd6f66` MITM 通配写入可见的常见 API 排除项；`836fdc7` 对照 Surge 取舍后补的功能；`e4f275c` 规划 G 第 1、2 部分；`36a70ab` 规划 G 第 3、4 部分；`ff03f7e` 内核降权第 1–3 步。工作区另有未提交的改动：无可用 IPv6 时直连立即失败（`src/util.rs`）、系统代理被其他程序改走时改回失败会重试（`TakeoverKeeper.swift`）、本次的无用代码清理与文档整理。
+- **开发包**：`dist/Sluice-2.0.1-apple-silicon.dmg`，从 `ff03f7e` 打包，构建号 `20261125140346`，未发布、未安装。
+- **测试**：内核 705 项通过、1 项忽略；Swift 全量见最新开发记录；内核与服务端 Clippy 通过。GitHub `CI` 处于手动停用状态，本地检查不能代替 CI 和真机验收。
+- **需要真机确认**（本机按约定不开代理、不碰 Helper，见“验证 → 本机约束”）：Helper 协议 7 的网络保护（测试矩阵 T-80–T-82）；NE 隧道重启、配置路径同步、外部断开检测；同网卡换网 DNS 跟随；系统代理例外（需新 Helper）；脚本子进程能否进入沙盒（看“内核实际状态”里脚本是否为“沙盒子进程”）；网关模式与局域网设备；无可用 IPv6 时微信等直连不再等满 10 秒；其他程序（如 EasyGPT）逐个服务写 PAC 时 Sluice 最终改回；24–72 小时长跑。详见“规划 → D”。
 
 ## 产品定位（2026-11-20 定）
 
@@ -20,6 +19,7 @@
 - **智能配置是给新手的兼容选项**：规则由 Sluice 托管、随模板更新，可以取消托管，取消后就是一份自定义配置。新功能先保证自定义配置完整，智能配置只要能用、不出错。
 - **导入只取节点**：不论导入什么，只得到节点；配置的分流规则都在 Sluice 里写。
 - **节点全局共享**：订阅、手动节点和链路属于整个应用，不属于某份配置；配置只决定怎么分流。
+- **Surge 只作参考**（2026-11-25 定）：按对 Sluice 用户的价值决定做不做，不为兼容而做。取舍清单见“规划 → 已定不做”。
 
 ## 关键设计（改动前先看）
 
@@ -29,15 +29,33 @@
 - `MenuBridgeProtocol.swift`、`MenuPeerIdentity.swift`、`SluiceMenuIPC`：请求/回复都按内核 audit trailer 取 PID，经 `proc_pidpath` 与 audit-token 绑定的 SecCode 校验同一外层 Sluice 包；带 Team ID 的构建还要求同团队且签名有效。重连需要通过校验的 ping 回复，不能仅凭端口名字隐藏回退图标。共用常用 run-loop 模式保持菜单展开时刷新；单消息最多 2 MiB，发送/回复有超时。
 - 特权 DNS journal/锁不接受链接、非当前有效用户所有、可由组/他人写入或非普通文件，备份最多 1 MiB；内核完整写入后不覆盖发布。Helper 暂存上限 512 MiB，复制过程中尺寸变化则拒绝。`tunnel_ffi` 到工作线程退出前保持 stopping，并发 stop 等待且不误停下一代。
 
-### JavaScript 脚本（已实现）
+### 内核降权（第 1–3 步已实现，Helper 尚未使用）
 
-- `src/script/`：两个工作线程、256 项有界等待队列；每次新 Context，异常/超时/内存/取消或残余 pending job 后重建 Runtime。普通 32 MiB、NE 16 MiB，栈 512 KiB；每 worker 最多约 4 MiB 的内存字节码缓存，按路径和 BLAKE3 键控，源码用 Arc 共用，不加载外部字节码。`ScriptExecutor` 是之后替换为进程宿主的边界，目前仍在内核进程内执行。
+**现状**：Helper 以 root 运行整个 `sluice run`，协议解析、订阅与模块下载、MITM、规则全在 root 下。真正需要 root 的只有：创建 utun（`tun::create`）与 `ifconfig`；增删路由（`sysnet` 里的 `route`）；改系统 DNS（`scutil`/`networksetup` 与 DNS journal）；网关模式的 `sysctl` IP 转发和在局域网地址上监听 53 端口；看到其他用户进程的套接字（`process::sees_all_processes`，进程规则和守护的 `sweep`）。断网保护（pf）已经在 Helper 里。
+
+**目标**：把内核拆成两个进程，都由 Helper 启动。
+- `sluice netops`（root）：只含上面这些操作，经 socketpair 接收**白名单命令**并逐条校验：路由只能指向它自己建的 utun，或者是物理网卡上带 `-ifscope` 的默认路由；DNS 只能设为 fake-IP 段里的地址或恢复 journal；IP 转发只在配置开了网关模式时开；套接字清单只返回五元组和 pid/路径。它持有系统状态，内核崩溃时由它恢复路由和 DNS（比现在更稳：恢复不依赖崩溃的那个进程）。
+- `sluice run`（配置所属用户）：其余一切。utun 的文件描述符和 53 端口的监听套接字由 netops 创建后经 `SCM_RIGHTS` 传过来。
+- 复用 Rust 现有代码：`sysnet` 的命令改经一个 `Privileged` 接口调用，root 时直接执行（今天的行为），降权时发给 netops。Swift Helper 基本不变，只是启动这一对进程。
+
+**分阶段**（每步都能单独发布，行为不变的先做）：
+1. ✅ `src/privileged.rs`：`sysnet::sh` 把改动系统的命令（`privileged::is_change`：`route add|delete|change`、`ifconfig <utun> …`、`networksetup -set…`、`sysctl -w`）交给 `privileged::exec`，读取照旧在本进程（`sysnet::run_local`）。没有连接 netops 时直接执行，行为不变。
+2. ✅ `sluice netops --fd <n>`（`privileged::serve`，长度前缀 JSON）逐条按 `privileged::check` 白名单校验后执行：路由只能指向它自己建的 utun 或带 `-ifscope` 的接口，不改未限定网卡的默认路由，必须 `-n`；`ifconfig` 只能给自己的 utun 加 IPv6 地址；DNS 只能设为地址或 `Empty`；`sysctl` 只能改两个转发键。`sluice run --privileged-fd <n> <配置>` 连接后全部特权操作走 netops。用真实二进制验证过拒绝路径（`/bin/sh`、未限定默认路由被拒，非 root 建 utun 失败），未在 root 下端到端跑过。
+3. ✅ 文件描述符传递（`SCM_RIGHTS`）：`OpenUtun` 由 netops 建好并配置 utun 后把描述符交给内核（`tun::create` 用 `raw_fd`），netops 自己也保留一份；`BindUdp` 只给 53 端口（网关模式 DNS）。`process` 看其他用户进程的套接字还没走 netops：非 root 时只看得到本用户进程，守护的 `sweep` 可由应用的 `GuardFlowFeed` 补充。
+4. 未做：Helper 改为启动 netops（root）+ run（降为配置所属用户），`capability` 的 `privileges` 报 `user`；断网保护的 `TunnelOwner` 改认持有 utun 的进程（netops 创建、run 持有，两者都要认）。
+5. 未做：真机验证：增强模式、换网、休眠、网关模式、断网保护、内核崩溃恢复，按测试矩阵 S 系列。
+
+**风险**：NE 后端不受影响（扩展本来就不是 root）。断网保护的 utun 归属判断要同时改；Helper 协议号要升；旧 Helper 搭配新内核时回退为 root 运行（`capability` 报 `root`，诊断里看得到）。
+
+### JavaScript 脚本
+
+- `src/script/`：两个工作线程、256 项有界等待队列；每次新 Context，异常/超时/内存/取消或残余 pending job 后重建 Runtime。普通 32 MiB、NE 16 MiB，栈 512 KiB；每 worker 最多约 4 MiB 的内存字节码缓存，按路径和 BLAKE3 键控，源码用 Arc 共用，不加载外部字节码。`sluice run` 时脚本在 `sluice script-worker` 子进程（降权、纯计算沙盒）里执行，经 `script::worker` 的 `Bridge` 访问内核；NE 或子进程起不来时在进程内执行。
 - HTTP 处理在 `mitm_script.rs`：URL/Map Local → 请求脚本 → 头/正文重写 → 路由；响应脚本 → 响应头/正文重写。超限响应重接已读帧和剩余流，保留原始编码；脚本返回的非法补丁原子回退。显式 abort 用服务错误关闭 HTTP/HTTP3，并保留 `HttpExchange.scripts`。
 - `$httpClient` 先解析/校验目标与每次重定向，保留原域名参与分流，用任务内 pin 把实际连接固定到校验过的 IP；显式策略先经 `Router::resolve`。`ConnInfo.internal`、script::INTERNAL 与 DNS BOOTSTRAP/PROXY_ENDPOINT 一起阻止重入。测试出站流在 cfg(test) 下替换成 duplex，不能用于生产。
 - 持久化按脚本路径隔离，使用 profile-owner 的资源缓存写入机制；一个执行里的写入在结束时合并原子保存。通知跨 router 热重载保留最近五十条，应用连接与隐藏窗口补取共用 ID 去重；应用退出后不依赖 osascript。cron 绑定 router 的停止令牌，用本地墙钟跳过睡眠错过的触发。
 - 应用 `Scripts.swift` / `ScriptsView.swift`；配置开关写回配置，模块脚本开关只在内核运行期间继承。有限的 `$sluice`/`$surge`/`$httpAPI` 范围以用户指南第 7 节为准。
 
-### 节点库与配置（改造目标）
+### 节点库与配置
 
 **存储**
 - **节点库** `nodes.library`：在配置目录里，所有配置共用，只由应用写入；内核（普通进程、Helper 的 root 进程、系统扩展）只读。三段：
@@ -48,7 +66,7 @@
   - 智能配置另有模板来源行（`template=true`，即“托管”标志）和可选的 `[Node Scope]`：`subscription = <订阅>`（整条，新节点自动加入）、`node = <协议>|<地址>|<端口>`（单个订阅节点，按服务器身份）、`node = <名称>`（手动节点或链路）。没有 `[Node Scope]` 就是全部节点。
   - 前置节点由策略组来选的链路，写成自定义配置里的 `relay` 策略组，只属于这份配置。
 - **名称**：订阅、手动节点、链路的名称全局唯一，并且不能和任何配置里的策略组重名。应用在添加和改名时检查全部配置；内核载入时遇到冲突就报错并写明是哪两个名字，不做取舍。模板组带 `@Sluice 模板/group/` 前缀，不参与冲突。
-- 这几天写在 `main` 上、没有发布过的 `subscriptions.library`，迁移时并入 `nodes.library` 后删除。
+- 旧的 `subscriptions.library`（订阅库第一版，没有发布过）由升级迁移并入 `nodes.library` 后删除。
 
 **内核**
 - 载入顺序：读配置 → 合并节点库（并检查名称）→ 展开订阅 → 智能配置展开模板（模板里的“全部”指节点范围内的节点）→ 建路由。三个进程入口和 `catalog`、`nodes`、`route` 等命令都走 `reload::build_inner` 这一条路。
@@ -57,7 +75,7 @@
 - 模板组的 `include-all-providers` 扩展为节点范围内的全部节点，手动节点和链路也算；地区先看已确认的出口，没有再按名称；链路按最后一跳。勾选过、但已从订阅里消失的节点忽略，数量报给应用用来提示。
 - 运行中的内核载入全部订阅，每条按自己的间隔后台更新；`/v1/subscriptions` 返回全部订阅。下载缓存按地址和 User-Agent 共用（已是这样）。
 - **导入只取节点**：节点列表、分享链接、Clash 或 mihomo YAML、Surge、sing-box 都只解析节点。完整配置取 `proxies` 和 `proxy-providers` 的节点，provider 的节点算在这条订阅名下（内部引用 `@订阅/provider名/节点`，界面显示原名），载入时下载，不变成单独的订阅。`dialer-proxy` 指向同来源的节点时生成链路节点，指向来源里的策略组时跳过并写明原因。参数分级规则不变。CLI：`sluice import-nodes <来源>` 取代 `import-profile`；`detach-profile` 只用于智能配置取消托管；`smart-profile` 不再需要订阅参数。
-- 实现（第 2 步）：订阅载入时，完整配置的 provider 由 `provider_nodes` 下载并注册为 `@订阅/<provider>%2F<节点>`（`SubscriptionNode.name` 仍是原名），不跟随 provider 自己的 provider；`apply_dialers` 把 `dialer-proxy` 变成订阅内的链路：`@订阅/节点` 成为 `relay`（前置在先），节点本身改名为 `@订阅/节点#direct`，前置不是本来源的节点（是来源的策略组）或成环时跳过并写明原因。以前普通订阅里的 `dialer-proxy` 会被忽略、节点直连，这是一个已修的正确性问题。粘贴的节点由 `subscription::manual_nodes`（CLI `import-nodes <文件|->`，输出 JSON）转成节点库的 `[Proxy]` 行和链路，节点本身保留为“名称 直连”，名称去掉 `=`、`,` 并去重，重名时链路的前置指第一个。
+- 导入实现：订阅载入时，完整配置的 provider 由 `provider_nodes` 下载并注册为 `@订阅/<provider>%2F<节点>`（`SubscriptionNode.name` 仍是原名），不跟随 provider 自己的 provider；`apply_dialers` 把 `dialer-proxy` 变成订阅内的链路：`@订阅/节点` 成为 `relay`（前置在先），节点本身改名为 `@订阅/节点#direct`，前置不是本来源的节点（是来源的策略组）或成环时跳过并写明原因。以前普通订阅里的 `dialer-proxy` 会被忽略、节点直连，这是一个已修的正确性问题。粘贴的节点由 `subscription::manual_nodes`（CLI `import-nodes <文件|->`，输出 JSON）转成节点库的 `[Proxy]` 行和链路，节点本身保留为“名称 直连”，名称去掉 `=`、`,` 并去重，重名时链路的前置指第一个。
 - **兼容**：手写配置里仍有 `[Subscription]`、`[Proxy]` 的照样接受，和节点库合并；应用不再往配置里写这些。用 `import-groups=true` 引用非 Sluice 模板来源的配置载入时报错，提示在应用里完成迁移。Clash 策略组和规则的转换代码保留（内置模板是 Clash YAML），规则引擎支持的规则类型全部保留。
 
 **应用**
@@ -70,14 +88,14 @@
 - **首页**：订阅流量卡片显示全部订阅，过期、将用完、快到期的排前面，四条以后收起。
 - **其他**：策略页成员选择器按订阅分组显示全局节点；出口守护的自定义节点组仍是配置里的策略组；命令面板去掉“导入完整配置”，加“添加订阅”“添加节点”；“配置文件”页列表里有“节点库”，可以编辑文本，保存前经内核校验。侧栏切换器显示“自定义”或“智能配置 · 托管”。
 
-- 实现（第 3 步）：`NodeLibrary.swift`。纯函数部分：`contents`、`takenNames` / `nameProblem`（名称对节点库和所有配置的策略组、配置自带的节点和订阅都唯一）、`addingSubscription`（地址加 User-Agent 相同就用已有的）、`addingNodes`（重名加编号，链路跟着改跳）、`editing`（配置里的组成员、`use=`、subnet 的网络策略、规则、`[Node Scope]`）、`editingLibrary`（定义和链路的跳）、`impact`（受影响的组、会变空的组，以及挡住删除的规则和网络策略）、`chains(through:)`。`Core` 扩展：`addLibrarySubscription`、`addManualNodes`（经 `sluice import-nodes`）、`renameLibraryItem`（全部配置一起改，任何一份保存失败就全部撤回）、`removeLibraryItem`（规则、网络策略或链路还在用时拒绝，请用户先改）、`libraryImpact`；`Core.saveProfileText(_:_:expected:choices:)` 保存一份配置并按映射迁移已选节点（当前配置经内核校验并重载，其他直接写文件）。
+- 应用数据层：`NodeLibrary.swift`。纯函数部分：`contents`、`takenNames` / `nameProblem`（名称对节点库和所有配置的策略组、配置自带的节点和订阅都唯一）、`addingSubscription`（地址加 User-Agent 相同就用已有的）、`addingNodes`（重名加编号，链路跟着改跳）、`editing`（配置里的组成员、`use=`、subnet 的网络策略、规则、`[Node Scope]`）、`editingLibrary`（定义和链路的跳）、`impact`（受影响的组、会变空的组，以及挡住删除的规则和网络策略）、`chains(through:)`。`Core` 扩展：`addLibrarySubscription`、`addManualNodes`（经 `sluice import-nodes`）、`renameLibraryItem`（全部配置一起改，任何一份保存失败就全部撤回）、`removeLibraryItem`（规则、网络策略或链路还在用时拒绝，请用户先改）、`libraryImpact`；`Core.saveProfileText(_:_:expected:choices:)` 保存一份配置并按映射迁移已选节点（当前配置经内核校验并重载，其他直接写文件）。
 - 删除时，规则、subnet 组的网络策略直接用到它就拒绝，不会替用户删规则或改路由；组里的成员和 `use=` 会被去掉，变空的组在确认时单独列出。
 
 **升级迁移**（一次性，升级后首次启动时自动进行）
 
-- 实现（第 5 步）：`NodeLibraryMigration.swift`。纯函数 `NodeLibraryMigration.migrate(profiles:library:legacyLibrary:reserved:)` 算出新节点库、每份配置的新文本、改名映射（迁移已选节点用）、给用户的说明和要内核解析的范围请求；`Core.migrateToNodeLibraryIfNeeded`（`MainView` 启动时、自动启动之前调用，E2E 不跑）做备份、对跟随型完整导入跑 `detach-profile`、调用纯函数、用 `sluice check --structure` 检查每份配置（含没迁移的那些，不通过的也不迁移并重新计算）、用 `sluice nodes` 把智能配置的过滤结果钉进节点范围、写文件、迁移选择、删除旧的 `subscriptions.library`，结果存为 `NodeLibraryMigrationReport`（偏好设置 `nodeLibrary.migration.v1`）。`restoreNodeLibraryBackup` 30 天内从备份恢复；`convertKeepingLocalRules` 把“需要处理”的配置去掉来源的组和规则后迁移。
+- 实现：`NodeLibraryMigration.swift`。纯函数 `NodeLibraryMigration.migrate(profiles:library:legacyLibrary:reserved:)` 算出新节点库、每份配置的新文本、改名映射（迁移已选节点用）、给用户的说明和要内核解析的范围请求；`Core.migrateToNodeLibraryIfNeeded`（`MainView` 启动时、自动启动之前调用，E2E 不跑）做备份、对跟随型完整导入跑 `detach-profile`、调用纯函数、用 `sluice check --structure` 检查每份配置（含没迁移的那些，不通过的也不迁移并重新计算）、用 `sluice nodes` 把智能配置的过滤结果钉进节点范围、写文件、迁移选择、删除旧的 `subscriptions.library`，结果存为 `NodeLibraryMigrationReport`（偏好设置 `nodeLibrary.migration.v1`）。`restoreNodeLibraryBackup` 30 天内从备份恢复；`convertKeepingLocalRules` 把“需要处理”的配置去掉来源的组和规则后迁移。
 - 名称规则补充：迁移时没动的配置，它自己的订阅、节点和组的名字都保留（`ownNames` 进 `reserved`），节点库不占用，否则它会因为重名载不进来。
-- 内核补充（第 5 步）：节点库里的订阅下载失败，只记为这条订阅的错误（`last_error`），即使是严格检查也不让配置载入失败（`Config::library_subscriptions`）；配置自己写的订阅仍然严格。否则一个坏订阅会让所有配置都保存不了。
+- 内核补充：节点库里的订阅下载失败，只记为这条订阅的错误（`last_error`），即使是严格检查也不让配置载入失败（`Config::library_subscriptions`）；配置自己写的订阅仍然严格。否则一个坏订阅会让所有配置都保存不了。
 
 1. 触发：任何配置里还有订阅、手动节点、链路、旧式 `policy-path` 组或跟随型完整导入，或存在 `subscriptions.library`。
 2. 备份：全部配置、选择文件、出口地区文件、旧订阅库复制到 `<配置目录>/.backup-<时间>/`。
@@ -89,13 +107,13 @@
 8. 校验：每份迁移后的配置经内核检查，并对一组目标域名比较迁移前后的路由判断；不一致或检查失败的，那份从备份恢复并标“需要处理”。
 9. 完成后发一条通知，列出合并、改名和需要处理的配置；节点页菜单 30 天内可“恢复到升级前”。
 
-**删除**：导入完整配置窗口、跟随来源与“完整导入”类型；订阅库第一版的引用写法、存入开关、移入、合并、撤销和窗口；外部来源的托管展开（`import-groups`、`SUBSCRIPTION-RULES` 只留给 Sluice 模板）；完整导入时转换 Surge、sing-box 的组、规则、DNS、重写、MITM 的代码（`singbox_profile.rs` 和 `profile_import.rs` 的对应部分）；`= library` 引用；只比较组和规则的 `import_compat.py`、基线和每周工作流（改为节点级对照）。
+**已删除**（2026-11-21）：导入完整配置窗口、跟随来源与“完整导入”类型；订阅库第一版的引用写法、存入开关、移入、合并、撤销和窗口；外部来源的托管展开（`import-groups`、`SUBSCRIPTION-RULES` 只留给 Sluice 模板）；完整导入时转换 Surge、sing-box 的组、规则、DNS、重写、MITM 的代码（`singbox_profile.rs` 和 `profile_import.rs` 的对应部分）；`= library` 引用；只比较组和规则的 `import_compat.py`、基线和每周工作流（改为节点级对照）。
 
 **会被用户察觉的行为变化**：完整导入不再跟随来源更新组和规则；所有订阅都在后台更新。写进迁移通知和发布说明。
 
-### 现有实现（改造前，改代码时对照）
+### 导入、模板与兼容（改代码时对照）
 
-- **托管配置**：`[Subscription]` 的 `import-groups=true, import-rules=true`，`[Rule]` 里的 `SUBSCRIPTION-RULES,<名称>[,skip=<id>|<id>]` 标出上游规则位置。每次载入时在 `subscription::expand` 里展开；上游 FINAL 取代本地最后一条 FINAL。
+- **托管展开**（外部来源的托管已删除，现在只用于 Sluice 模板）：`[Subscription]` 的 `import-groups=true, import-rules=true`，`[Rule]` 里的 `SUBSCRIPTION-RULES,<名称>[,skip=<id>|<id>]` 标出上游规则位置。每次载入时在 `subscription::expand` 里展开；上游 FINAL 取代本地最后一条 FINAL。
   - 本地覆盖：本地写同名组 `@来源/group/X` 即覆盖上游组（`import_group_defs` 跳过上游的）。规则用稳定 ID 停用（`profile_import::rule_id`，按规则原文计算）。
   - 停止跟随：`profile_import::detach`（CLI `detach-profile`），应用里迁移选择记录（`SelectionFiles.rename`）。
 - **转换核心只有一份**：`profile_import::convert_rules_with_ids`、`subscription::parse_group_defs_report`，导入时和运行时都用它，保证两边结果一致。
@@ -111,87 +129,178 @@
 - **订阅里跳过的节点**：解析失败或无法构建的条目记为 `subscription::SkippedNode`（名称、原因、上报键），经 `SubscriptionInfo.skipped` 出现在 `/v1/subscriptions` 和 `sluice catalog`，按订阅过滤后再列出。上报键由 `yaml_nodes::issue_key` 或 `subscription::key_from_error`（文本行、分享链接、sing-box）生成，只含协议名或参数名。应用 `SkippedNodesRow` 显示，`ReportCenter.submitSubscriptionIssues` 自动上报键的计数（`format:subscription`），后台在“导入兼容”里与导入问题一起汇总。
 - **节点选择**：`<配置>.conf.selections.json` 按组名；`<配置>.conf.selection-nodes.json` 按服务器身份（`Router::node_identity`），节点改名后仍能选回。
 
+
 ## 验证
 
-- **分片审查**：`.codex-brief/review/shards.txt` 把源码分成 28 片（每片约 3–5 千行，按模块），`BRIEF.md` 是给 codex 的统一说明：只找问题、逐行读，每条发现写明文件和行、具体失败场景和修法，并附逐文件覆盖表。`run.sh <分片>` 跑一片，`resume.sh` 跑所有缺报告的片，codex 额度用完时每 20 分钟重试。每条发现都要读代码核实后再改；改完跑相关测试，并和会话开始前的提交对比失败清单（只拿 HEAD 对比不够，HEAD 已经包含前面的修改）。codex CLI 在 `~/.codex/plugins/.plugin-appserver/codex-cli/bin/codex`，不在 PATH 里。
-- **审查的额度**：第一轮全量审查每片约 15–23 万 token（每行代码约 45 token），28 片共约 500 万。省额度的做法：
-  - 以后只审改动：`.codex-brief/review/diff.sh [基准提交]` 列出基准以来改过的源文件（不含测试和生成数据），按约 4 千行分片为 `D<n>`，codex 只读改动的代码块和所在函数。基准默认取 `last-reviewed`（目前是会话开始前的 `3ab1c6b`，所以下一次会先审这轮修复本身）；一轮发现处理完后执行 `git rev-parse HEAD > .codex-brief/review/last-reviewed`。
-  - 推理强度按风险分：`efforts.txt` 给界面、展示、CI 脚本、网站、打包类分片设 `medium`，其余（内核、服务端、Helper、Tunnel、菜单 IPC）为 `high`；`run.sh <分片> [强度]` 可临时指定。`diff.sh` 自动判断：碰到上述高风险目录就用 `high`。
-  - `BRIEF.md` 不再要求每片通读 `AGENTS.md` 和文档，跨文件只读直接相关的调用方。
-  - 并发不改变总量，只决定多快撞到额度窗口：`resume.sh` 默认同时 2 片（`JOBS=6 ./resume.sh` 可调）。
-  - 这些脚本在被 `.gitignore` 忽略的 `.codex-brief/` 里，只存在于本机。
-- 内核：`cargo test --lib -- profile_import singbox subscription:: yaml_nodes rule:: config:: dns::tests mrs:: geosite ruleset::tests::templ reload::tests::a_renamed hysteria salamander tuic`（目前 207 个），再加 `cargo clippy --all-targets -- -D warnings`。
-- 应用：`swift build`；节点库相关 `swift test --filter 'NodeLibrary|NodeScope|SubscriptionSkipped|PolicyGroupNote|RegionRecheck'`。
-- mihomo 节点对照：`brew install mihomo`，`python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/node-compat-corpus.json <目录>`，然后 `python3 -I scripts/ci/node_compat.py <目录> <工作目录> --baseline scripts/ci/node-compat-baseline.json`（退出码 1 表示有新差异，整批约 3 秒）。除了清单里的文件，总会加上 `scripts/ci/node-compat-fixture.yaml`（各协议和传输的典型写法）。CI 每周一跑一次（`node-compat.yml`）。2026-11-21 结果：自备样本 24 个条目和 mihomo 完全一致；mihomo 官方示例 55 个条目里 mihomo 接受 47 个，Sluice 取 21 个，其余 26 个是不支持的协议或已过时的选项（记入基线）。
+### 测试命令
+
+- 提交前跑与改动相关的测试，常用命令见 `AGENTS.md`“构建与测试”。性能对比 `python3 -I scripts/perf-check.py`（基线在 `scripts/perf-baseline.json`），长时间运行 `cargo bench --bench soak -- --minutes <分钟>`（只用 127.0.0.1；跑长的时候把 `soak` 二进制复制到临时目录单独运行，避免占住 Cargo 的构建锁）。
+- 导入与节点库相关的内核测试：`cargo test --lib -- profile_import singbox subscription:: yaml_nodes rule:: config:: dns::tests mrs:: geosite ruleset::tests::templ reload::tests::a_renamed hysteria salamander tuic`；应用 `swift test --filter 'NodeLibrary|NodeScope|SubscriptionSkipped|PolicyGroupNote'`。
+- 用真实内核的应用测试（`NodeLibraryCoreTests` 等）找 `SLUICE_CORE` 或 `target/release/sluice`，都没有时跳过：在 `apps/macos` 里 `SLUICE_CORE=$PWD/../../target/debug/sluice swift test --filter NodeLibrary`（内核先 `cargo build`）。
+- mihomo 节点对照：`brew install mihomo`，`python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/node-compat-corpus.json <目录>`，再 `python3 -I scripts/ci/node_compat.py <目录> <工作目录> --baseline scripts/ci/node-compat-baseline.json`（退出码 1 表示有新差异，整批约 3 秒）。结果与基线的说明见 `docs/test-matrix.md`。
 - 真实 GeoSite 路由抽查：`sluice smart-profile` 生成配置后用 `sluice route <配置> <主机>`。
-- **本机测试不要启动代理和增强模式**（用户 2026-11-25 要求）：这台机器是用户日常使用的电脑，正在运行已安装的 Sluice（Helper 运行的内核）和其他代理软件。测试时不要在本机开启系统代理或增强模式，不要启动、停止或接管内核，不要安装或更新 Helper。
-  - 开发版（截图、测 CPU）可以启动，前提是不改动本机网络：启动前核对 `-SluiceE2EPane` 是 `E2ELaunch.destinations` 里的名称。名称不对时开发版会按普通实例启动，与已安装的应用共用 Helper，会影响用户正在用的内核（2026-11-25 用 `egressGuard` 启动后，用户的内核就不在了）。
-  - 只看性能时，也可以对用户已在运行的进程做只读采样（`sample <pid>`、`top -pid`）。
-  - 真实的系统代理、增强模式、TUN 和 Helper 测试只在没有其他代理软件的机器上做（见 `docs/test-matrix.md`）。
-- **本机环境的坑**：
-  - 2026-11-23 已定位本机回环超时的一处根因：旧版 Helper 的 pf 断网保护用默认 SYN-only 有状态规则放行本地地址，回环监听器的 SYN-ACK 仍可能落入用户进程拒绝规则。`lo0` 增加任意标志、无状态放行后，IPv4/IPv6 TCP、UDP 和两个真实桌面应用恢复；不要再把所有回环超时都归因于其他代理。其他 TUN 仍可能影响 DNS（198.18.x.x 也可能是 Sluice 自己的 fake IP）。内核与 server 之前失败的回环测试尚未重跑。
-  - 修正运行规则后，`GlobalNodeTestTests`、`GroupTestHTTPStreamTests`、`GuardFlowFeedTests`、`E2ELaunchTests` 均通过，`StoppedProbeTests` 的三个用例中两个通过，`testGroupClickDuringNodeProbeIsQueuedAndRepeatedClicksMakeFreshRequests` 仍有请求次数/耗时断言失败。不设 `SLUICE_CORE` 时的 `SubscriptionRenameTests.testStoppedRename…` 与启动真实内核的 `TakeoverLifecycleTests.testSystemProxyAction…` 本轮未重跑。
-  - 用真实内核的应用测试（`NodeLibraryCoreTests`、`SubscriptionLibraryCoreTests`）找 `SLUICE_CORE` 或 `target/release/sluice`，都没有时跳过：`SLUICE_CORE=$PWD/target/debug/sluice swift test --filter NodeLibrary`（在 `apps/macos` 里运行，内核先 `cargo build`）。
-  - 测试和 `swift build` 共用 `target` 目录时，不要在另一个 worktree 里用同一个 `CARGO_TARGET_DIR` 编译：会让当前目录的测试二进制变成旧代码编出来的，需要 `touch src/lib.rs` 再编。
-  - 截不到开发版窗口：终端没有屏幕录制权限，开发版是未打包的可执行文件，桌面控制只认已安装的 Sluice。要截图，需要给终端开屏幕录制权限，或在用户要求时打包。
-  - E2E 启动用 `GITHUB_ACTIONS=true SLUICE_E2E=1 SluiceApp -SluiceE2EAPI … -SluiceE2EConfig … -SluiceE2EPane …`，偏好设置和配置目录都是独立的。
-  - zsh 里不要用 `path` 作变量名，它会覆盖 PATH。
-  - 系统自带的 Python 3.9 读不了含很长中文行的脚本源码（报 `Non-UTF-8 code`），改文档时把中文正文放在单独的数据文件里读入，或用 `python3 -X utf8` 跑只含短行的脚本。
+- E2E 启动：`GITHUB_ACTIONS=true SLUICE_E2E=1 SluiceApp -SluiceE2EAPI … -SluiceE2EConfig … -SluiceE2EPane …`，偏好设置和配置目录都是独立的。
 
-## 规划（按优先级）
+### 本机约束（用户 2026-11-25 要求）
 
-**A. 节点库与配置改造**（分支 `node-library`，每步一次提交，全部完成再合并）
+这台机器是用户日常使用的电脑，正在运行已安装的 Sluice（Helper 运行的内核）和其他代理软件。
 
-| 步骤 | 内容 | 完成标准 |
-| --- | --- | --- |
-| 0 ✅ | 收拾工作区：提交模板灰度和出口地区每周复查；丢掉“全部合并”的撤销和写了一半的 `* = library` | 工作区干净 |
-| 1 ✅ | 内核：节点库载入、名称检查、`use=*`、链路、`[Node Scope]`、模板把手动节点和链路也算进去 | 单元测试覆盖各种组合 |
-| 2 ✅ | 内核：导入只取节点、provider 归到订阅名下、`dialer-proxy`、`import-nodes` | 各格式解析测试通过 |
-| 3 ✅ | 应用数据层：节点库读写、增删改及影响分析、全局状态 | 单元测试 |
-| 4 ✅ | 应用界面（分项见表下） | 编译通过，逐页检查 |
-| 5 ✅ | 迁移：备份、各类配置转换、校验、恢复 | 各种形态的样本配置迁移前后路由一致 |
-| 6 ✅ | 删除过时代码、测试和工作流；外部托管配置载入时报错；两处判断（`provider_nodes` 跳过已经是订阅的 provider、`apply_dialers` 跳过已有同名链路的节点）改为长期保留的兼容规则，手写配置也会遇到；节点级 mihomo 对照 | 全部测试通过 |
-| 7 ✅ | 文档：用户指南第 2、3、4、8 节，README，test-matrix，AGENTS | 文档与行为一致 |
-| 8 ✅ | 验证：完整测试、真实配置迁移；截图因正在运行的正式版无法在本机做（见开发记录） | 写进开发记录 |
+- 不要在本机开启系统代理或增强模式，不要启动、停止或接管内核，不要安装或更新 Helper。真实的系统代理、增强模式、TUN 和 Helper 测试只在没有其他代理软件的机器上做（见 `docs/test-matrix.md`）。
+- 开发版（截图、测 CPU）可以启动，前提是不改动本机网络：启动前核对 `-SluiceE2EPane` 是 `E2ELaunch.destinations` 里的名称（例如出口守护是 `guard`，不是 `egressGuard`）。名称不对时开发版按普通实例启动，与已安装的应用共用 Helper，会停掉用户正在用的内核。
+- 只看性能时，可以对用户已在运行的进程做只读采样（`sample <pid>`、`top -pid`）。
+- 不为验收切断当前工作的网络；联网状态与守护提示的验收在专用测试网络按 T-79 做。
 
-第 4 步分项（按顺序做，每项完成可单独提交）：
-- 4.1、4.2 的实现：节点页从节点库读手动节点和链路（`NodeRecord.inLibrary` / `libraryItem`），配置自带的另成“仅这份配置”一组；订阅页列节点库的订阅（`SubscriptionSource.inLibrary`），配置自带的标“仅这份配置”，模板不列出。共用表单在 `NodeLibraryViews.swift`：`LibraryRemovalSheet`（逐份配置列出受影响的组、会变空的组、挡住删除的规则和网络策略、经过它的链路，有挡住的就不能删）、`LibraryRenameItemSheet`。添加节点走 `Core.addManualNodes`，可读文件，显示添加和跳过的条目；添加订阅先 `Core.previewSubscription`（临时配置跑 `catalog`，看节点数、跳过原因、流量和到期）再 `addLibrarySubscription`；库订阅的编辑走 `editLibrarySubscription`（地址、排除节点、User-Agent、更新间隔）。链路编辑器有节点库模式（`ChainEditorRequest.library`），候选是节点库的节点和链路加订阅节点，保存走 `saveLibraryChain`，可删除。所有节点库写入经 `Core.writeLibrary`：先在配置目录旁的临时文件夹里用 `sluice check --structure`（新增，只检查节点库格式、名称和链路，不下载）和当前配置一起检查，通过才写入。订阅库第一版的入口（“订阅库”按钮、“移到订阅库”）已从界面去掉，代码在第 6 步删。
-1. ✅ **节点页改为全局**：`Subscriptions.swift` / `NodeBrowser.swift` 从 `NodeLibrary.contents` 和内核的 `/v1/subscriptions` 取数据，按订阅分组，加“手动添加”“链路”两组；编辑、改名、删除走 `Core.renameLibraryItem` / `removeLibraryItem`，删除确认框显示 `libraryImpact`（受影响的组、会变空的组、挡住删除的规则和网络策略、经过它的链路）。延迟按节点全局显示。
-2. ✅ **添加流程**：页头“添加”菜单（订阅地址 / 粘贴节点 / 从文件导入 / 新建链路）。订阅地址先预览再保存（用临时配置跑 `sluice catalog` 得到节点数、跳过原因、流量），保存走 `addLibrarySubscription`；粘贴和文件走 `addManualNodes`，显示添加了哪些、跳过了哪些。链路编辑器改为写节点库。
-3. ✅ **新建配置窗口**：自定义（默认）可选“空白”（`默认出口 = select, use=*` 加 `FINAL,默认出口`）或“以 Sluice 规则为起点”（模板的组和规则复制成本地内容，不托管）；智能配置标“新手”，节点库为空时同一窗口填订阅地址。配置里不再写订阅。去掉“导入完整配置”入口（`IndependentProfileImportSheet` 在第 6 步删除）。
-4. ✅ **智能配置的节点范围**：策略页配置菜单“节点范围…”，用 `NodeChecklist` 按订阅分组勾选，整组或单个节点，写 `[Node Scope]`（整组写 `subscription =`，单个订阅节点写服务器身份，手动节点和链路写名称）；内核报的 `node_scope_missing` 经 `catalog` 的输出传到应用（`Core.scopeMissing`），节点页提示并可直接调整。“取消托管”沿用停止跟随模板，确认框写明不再随模板更新。
-5. ✅ **首页、命令面板、配置文件页**：首页订阅卡片显示全部订阅，过期、将用完、快到期的排前，四条以后收起；命令面板去掉“导入完整配置”，加“添加订阅”“添加节点”；“配置文件”页列表加“节点库”，编辑文本前后经内核校验。侧栏切换器显示“自定义”或“智能配置 · 托管”。
-6. ✅ **英文文案**：新增文案同步写入 `Localization/en.lproj/Localizable.strings`。
+### 本机环境的坑
 
-**B. 节点协议**：按后台“导入兼容”里 `format:subscription` 报告的设备数排序。
-- ✅ smux（sing-mux）：`src/singmux.rs`，smux 和 h2mux 两种会话、填充、UDP 包带地址模式；yamux 和 Brutal 不做（见开发记录）。
-- ✅ juicity：`src/juicity.rs`（见开发记录）。
-- ✅ Hysteria 的 Brutal 拥塞控制：`src/brutal.rs`，v1 和 v2 都用上（见开发记录）。
-- ✅ mieru（TCP 传输）：`src/mieru.rs`（见开发记录）。mieru 的 UDP 传输不做。
+- 旧版 Helper 的 pf 断网保护用默认 SYN-only 有状态规则放行本地地址，回环监听器的 SYN-ACK 可能落入用户进程拒绝规则，表现为本机回环超时；`lo0` 无状态放行后恢复。不要把所有回环超时都归因于其他代理；其他 TUN 仍可能影响 DNS（198.18.x.x 也可能是 Sluice 自己的 fake IP）。
+- 测试和 `swift build` 共用 `target` 目录时，不要在另一个 worktree 里用同一个 `CARGO_TARGET_DIR` 编译：会让当前目录的测试二进制变成旧代码编出来的，需要 `touch src/lib.rs` 再编。
+- 截不到开发版窗口：终端没有屏幕录制权限，桌面控制只认已安装的 Sluice。要截图，需要给终端开屏幕录制权限，或在用户要求时打包。
+- 本机任何程序进入命名沙盒都被 SIGKILL，脚本子进程的沙盒只能在别的机器上确认。
+- zsh 里不要用 `path` 作变量名，它会覆盖 PATH。
+- 系统自带的 Python 3.9 读不了含很长中文行的脚本源码（报 `Non-UTF-8 code`）：改文档时把中文正文放在单独的数据文件里读入，或用 `python3 -X utf8` 跑只含短行的脚本。
+- `target/` 会涨得很大（debug 缓存曾到 175 GB）。清理前确认没有构建或测试在跑（包括其他会话）。
 
-**C. 自定义配置的专业能力**：
-1. ✅ **Module**：`src/module.rs` 和应用的“规则 → 模块”页（见开发记录）。
-2. ✅ **脚本**：`src/script/`、HTTP 钩子、SCRIPT 规则、Host DNS、事件、cron、通知与“规则 → 脚本”页；实现与验证见开发记录，真机边界在规划 D。
-3. ✅ **局域网网关**：`allow-lan`、`lan-auth`、`lan-allowed-ips`、`gateway-mode`（见开发记录）；真实网络上的网关模式还没验证。
-4. ✅ **规则集管理**：“规则 → 规则集”页（见开发记录）。
-5. ✅ **策略编辑器**：批量编辑原来就有；新增拖动排序、引用关系图、从请求打开规则（见开发记录）。
+### 代码审查（codex，本机脚本）
 
-**审查补项（先于 D）**：
-- 2026-11-22 的分片审查覆盖了 `src/`、`apps/macos/Sources/`、`server/src`、`website/assets` 和 `scripts/` 的全部文件（共 28 片，约 10.8 万行，测试代码由各片按需读取）。S01、W01 已于 2026-11-22 补审并修复。
-- 已知未修的发现以 `.codex-brief/review/deferred.md` 为准，按“需要真机/真实服务端”和“改动较大”分别处理；规划 D 的真机验证要覆盖其中 NE、Helper、DNS、隧道与协议生命周期的条目。
+- `.codex-brief/` 被 `.gitignore` 忽略，只存在于本机。`review/shards.txt` 把源码分成 28 片，`BRIEF.md` 是给 codex 的统一说明（只找问题，每条写明文件、行、失败场景和修法）；`run.sh <分片> [强度]` 跑一片，`resume.sh` 跑所有缺报告的片（`JOBS` 控制并发，额度用完时每 20 分钟重试）。codex CLI 在 `~/.codex/plugins/.plugin-appserver/codex-cli/bin/codex`，不在 PATH 里。
+- 以后只审改动：`review/diff.sh [基准提交]` 列出基准以来改过的源文件并按约 4 千行分片为 `D<n>`，基准默认取 `review/last-reviewed`；一轮发现处理完后 `git rev-parse HEAD > .codex-brief/review/last-reviewed`。界面、展示、CI 脚本、网站、打包类用 `medium`，内核、服务端、Helper、Tunnel、菜单 IPC 用 `high`。第一轮全量约 500 万 token。
+- 每条发现都要读代码核实后再改；改完跑相关测试，并和会话开始前的提交对比失败清单。未修的发现以 `review/deferred.md` 为准，目前只剩需要真机或真实服务端验证的条目。
 
-**D. 真实环境与发布**：2.0.1 已完成三架构打包、签名模板与更新源发布、网关/账户服务更新和公网验证。后续仍需重新启用手动停用的 `CI`，跑完整测试与 interop（含 Hysteria v1 官方服务端）、真实订阅与截图；按测试矩阵 S-01–S-05 验证 NE/Helper、通知、睡眠和远程更新，并处理已知 StoppedProbe 时序用例。真机验证与本地检查分开记录，不自动重新打包。
+## 规划
 
-2026-11-23 的界面回退及构建 `20261123145732` 是历史快照；2.0.1 已发布之后定稿的界面和保留的问题修复。安装新版 Helper 后仍需复核回环规则、Gemini 登录、DeepSeek Harness 启动和换网恢复，当前机器的规则热修复不能替代安装版验证。
+### 进行中与待做（按优先级）
 
-联网状态与守护提示已完成源码和隔离测试；下次安装更新后，在专用测试网络按 T-79 验证 Wi-Fi 保持连接但上游断开、认证失效、代理出口失效及恢复，核对实际提示和保护连续性。不要为验收切断当前工作的网络。
+**G. 工程质量**（2026-11-25 定）：1.1 能力状态、1.2 性能基线、2.2 拆分巨型文件、2.3 主流程 E2E、3 安全核实、4 专业用户功能已完成。剩下：
+1. **内核降权第 4、5 步**（设计见“关键设计 → 内核降权”）：Helper 改为启动 netops（root）+ run（降为配置所属用户），`capability` 的 `privileges` 报 `user`，断网保护的 `TunnelOwner` 同时认 netops 和 run；然后按测试矩阵 S 系列真机验证增强模式、换网、休眠、网关模式、断网保护和内核崩溃恢复。Helper 协议号要升；旧 Helper 搭配新内核时回退为 root 运行。
+2. **长时间运行**：工具已完成，只跑过 3 分钟；2026-11-25 的 4 小时长跑没有留下结论。还要跑 24–72 小时，记录内存、文件描述符和任务数。
+3. **商业闭环**（暂缓，用户 2026-11-25 决定）：支付回调，取代管理员在后台手动确认付款。
 
-**E. 已知的小问题**（不阻塞，排在相关步骤里顺手做）：
-- ✅ provider 无法使用时跳过清单写 provider 名称；只调整 provider 的参数（如 `health-check`）不再算作跳过（2026-11-21）。
-- Hysteria v1 只和按上游源码写的内存服务端测过，和官方 v1.3.5 服务端的互通要等 `CI` 工作流重新启用后跑 interop。
-- 模板灰度（`# sluice-template-rollout:`）和出口地区每周复查（默认关闭）已经实现，还没在真实环境里用过。
+**D. 真实环境与发布**（真机验收、重启 CI、签名公证由用户决定暂缓；真机验证与本地检查分开记录，不自动重新打包）：
+- 真机验收：“当前状态”里列出的各项，加上测试矩阵 S-01–S-05（NE/Helper、通知、睡眠和远程更新）。安装新版 Helper 后复核回环规则、Gemini 登录、DeepSeek Harness 启动和换网恢复；邮件守护“异常/无数据”的原因还没确认。
+- 重新启用 `CI`，跑完整测试与 interop。目前只和按文档或上游源码写的内存服务端测过、还没和真实服务端互通的有：Hysteria v1（官方 v1.3.5）与 Brutal 的实际吞吐（没有按速率发送的节拍器，突发比官方客户端大）、juicity、mieru（UDP 包在会话里的格式只按文档写）、sing-mux（sing-box、mihomo 服务端）、VMess HTTP 头伪装（Xray）。`node-compat.yml` 也还没在 GitHub 上实际跑过。
+- 网关模式：IP 转发、53 端口、其他设备的流量进入隧道，以及 ipstack 是否接受非本机来源的包。
+- 模板灰度（`# sluice-template-rollout:`）、出口地区每周复查（默认关闭）、网站模板下载和“确认出口地区”还没在真实环境用过；模块没有用真实的公开模块测试过。
+- Developer ID 签名与公证（方法见 `docs/release.md`）。
+
+**E. 已知的小问题**（不阻塞，排在相关工作里顺手做）：
+- 规则集命中次数每次重载后从零开始；路由测试（`/v1/route`）也会计入命中。
+- 只勾了部分节点的订阅出现新节点时，没有单独提示（分不清是新节点还是刻意没勾的）。
+- `include-all` 中配置内节点的顺序与 mihomo 不同。
+- 结构化编辑器以外，“规则”页的只读列表不能拖动排序。
+- 很多界面改动没有截图确认（开发记录里逐条写了），截图条件见“本机环境的坑”。
+
+### 已定不做
+
+- 对照 Surge（2026-11-25 定）：`generic` 脚本、WebView 引擎、媒体通知、Panel、`USER-AGENT`/`DEVICE-NAME` 规则、`#!include`、iCloud 同步、Ponte/远程管理、DHCP 服务、只为数量的协议变体。
+- 协议：mieru 的 UDP 传输、sing-mux 的 yamux 与 `brutal-opts`、SSR `auth_chain_c` 及更新的协议、tailscale、openvpn。
+
+### 已完成的规划
+
+- **A. 节点库与配置改造**（2026-11-20–21，8 步）：内核节点库、导入只取节点、应用数据层与界面、升级迁移、删除过时代码、节点级 mihomo 对照、文档。设计见“关键设计 → 节点库与配置”。
+- **B. 节点协议**（2026-11-21）：sing-mux、juicity、Hysteria 的 Brutal 拥塞控制、mieru（TCP）。
+- **C. 自定义配置的专业能力**（2026-11-21）：模块、脚本、局域网网关、规则集管理、策略编辑器（拖动排序、引用关系、从请求打开规则）。
+- **审查**（2026-11-21–25）：28 个分片的发现已核实处理，不需真机的遗留项已于 2026-11-25 修复。
+- **F. 对照 Surge 的取舍**（2026-11-25）：系统代理例外、拒绝空响应、节点网卡与禁用 QUIC、模块逐行忽略、链接控制、DoH3、局域网设备、脚本子进程。
+- **G. 工程质量的 1.1、1.2、2.2、2.3、3、4**（2026-11-25）：能力状态、性能基线与两处提速、拆分 router 与 Core、主流程测试、控制 API 全部要令牌与 CA 写入加固、配置历史与配置包、路由追踪、节点质量历史、局域网设备分流。
 
 ## 开发记录
+
+### 2026-11-25 设置窗口仍不能调整大小
+
+- **原因**：11-24 给 `Settings` 场景加的 `.windowResizability(.contentMinSize)` 和视图的最小/最大尺寸不起作用：SwiftUI 的 `Settings` 场景创建的窗口样式里没有 `.resizable`，窗口边缘根本拖不动。
+- **修复**：`SettingsWindow` 加上与表单共用的 `SheetResizeObserver`（最小 860×600），在窗口上补 `.resizable` 并取消最大尺寸。
+- **验证**：`swift build`；`ResizableSheetTests` 新增 `testSettingsWindowMakesItsWindowResizable`（无 `.resizable` 的窗口装入设置视图后变为可调整）通过。没有在开发版里实际拖动（E2E 启动要附着运行中的内核）。未提交、未打包。
+
+### 2026-11-25 系统代理被 EasyGPT 改走后未能改回
+
+- **现象**：通知“系统代理被 easygpt-l 改走，未能改回”（09:06:24 美东）；15 分钟后 `scutil --proxy` 仍是 Sluice 的 HTTP/SOCKS 加 EasyGPT 的 PAC（`http://127.0.0.1:25601/easygpt-locale/….pac`），读 PAC 的应用经 EasyGPT 联网。
+- **原因**：`/Applications/EasyGPT.app/Contents/MacOS/easygpt-locale-helper` 09:06:20 启动，用 `networksetup -setautoproxyurl/-setautoproxystate` 逐个网络服务写 PAC。Sluice 收到第一次变化就去改回，2 秒确认期间 EasyGPT 还在写后面的服务，确认失败；`systemProxySettingsChanged` 在改回进行中会丢掉新的变化，失败后也不重试，EasyGPT 写完后再没有变化可触发，PAC 就一直留着。名称“easygpt-l”是 `lsof` 把 COMMAND 截到 9 个字符。
+- **修复**（`TakeoverKeeper.swift`）：`ProxyReclaimPacer.keepTrying` 失败后按 1、2、4、8、15、30 秒重试，连续 8 次失败才停下等下一次变化；进行中到来的变化记在 `Core.proxyReclaimAgain`，结束后再查一次。第一次失败只写日志，重试也失败才发“未能改回”的紧急通知。监听端口的占用者经 `proc_pidpath` 按应用名称显示（`ProxyIntruder.name(owner:path:)`，显示“EasyGPT”）。
+- **验证**：`TakeoverKeeperTests` 新增 3 项（命名、失败重试与上报时机、进行中的变化），与 `TakeoverLifecycleTests` 共 12 项通过；`swift build` 通过。未在本机实际与 EasyGPT 争抢验证（按约定不改本机系统代理）。已安装的 Sluice 不含此修复；这台 Mac 上 EasyGPT 的 PAC 目前仍开着。未提交。
+
+### 2026-11-25 清理无用代码与文件，更新文档，整理开发文档
+
+- **范围**：用户要求审查整个项目文件夹、删除无用文件和代码、更新全部文档、整理开发文档。逐个检索 Swift、Rust、脚本、CI 与文档后确认无用才删；系统和 Sparkle 按名称回调的委托方法、测试用的注入点、设计规范里列出的部件不算无用。
+- **删除**：`PolicyGraph.swift` 与 `PolicyGraphTests.swift`（引用关系早已改为 `PolicyFlow` 窗口，`PolicyGraphSheet` 没有入口）；`Core.deleteProxyChain` 与 `ProxyChainChanges.removing`（链路已移入节点库，配置自带的 `relay` 组在策略组编辑器里删除）；`Guard::invalidate`、`EgressGuardPresentation.latestBlock`（没有调用）；英文文案里中文原文已不在任何源码（含内核、网站、服务端）中的 103 条，以及 `ConfigurationPagesLocalizationTests` 里对应的 5 个已不存在的界面文案。被跟踪的脚本、示例和夹具都有引用（`e2e_editor.sh`、`e2e_screens.sh` 由 `e2e.sh` 按名称调用；`tests/fixtures/scripts/` 是测试矩阵列出的样例），保留。
+- **文档**：`README.md` 的应用页面列表按现在的侧栏重写（概览、代理、扩展三组，配置页、高级配置窗口、面板、设置窗口），出口守护不再写在“扩展”下；链路改为写在节点库；补上 juicity、mieru、sing-mux 与 Brutal。`AGENTS.md` 的请求详情改为 `DashboardDetailPanel`、界面风格按外观决定（没有“极光”选项）。`docs/test-matrix.md` 修正已改名或移动的符号（`EgressGuardView.addMenu`、`EgressGuardEditor.exitsSection`、`ExitFinder`、`ScriptExecutionDetails`、`Core.changeTakeover` 在 `Core+Profiles.swift`），去掉已删除的托管配置测试。`docs/design-language.md` 的 “Styles” 标题改为 Clear and Dark。
+- **开发文档**：“当前状态”按发布、`main`、分支、开发包、测试、需真机确认重写，去掉已过时的条目；“验证”分为测试命令、本机约束、环境的坑和 codex 审查；“规划”只列待做（G 剩余、D、E），已完成的 A、B、C、F 和 G 部分各收成一行，旧记录里仍未解决的问题（协议互通、网关模式、规则集命中计数等）并入 D 和 E；“关键设计”去掉“改造目标/第 N 步”的说法，脚本一节改为子进程执行。2026-11-24 之前的开发记录收成每条一行，全文在 `git show ff03f7e:docs/development.md`。
+- **没有动的**：`dist/`（历史安装包和归档，属于发布物）、`.codex-brief/`（本机审查脚本和报告）、`target/`（175 GB 的 debug 缓存；同时有另一个会话在跑 `cargo test`，按约定不在构建运行时清理）、另一个会话未提交的 `src/util.rs` 改动。
+- **验证**：`swift build`；`swift test` 全量 784 项、12 项按条件跳过、0 失败；`cargo clippy --all-targets -- -D warnings` 通过；`cargo test --lib guard` 61 项通过；`plutil -lint` 英文文案通过。未提交。
+
+### 2026-11-25 按本机日志修复：无可用 IPv6 时直连立即失败
+
+- **日志**（`/Library/Logs/Sluice/core.log`，11:17–14:10 UTC，约 1.6 万行，1012 条 WARN）：最多的是直连 IPv6 地址超时，约 1800 次（含节流合并的 1222 次），几乎都来自微信（`2409:8c20:…`，GEOSITE cn → DIRECT），每次等满 10 秒。原因：本机 en0 只有链路本地 IPv6，但路由器通告了 IPv6 默认路由，增强模式照常接管 IPv6；内核把套接字绑在 en0 上连全局 IPv6，SYN 只能从链路本地地址发出，永远没有应答。
+- **修复**：`util::bind_egress` 对绑定到网卡的套接字，目标是全局或唯一本地 IPv6、而该网卡只有链路本地 IPv6 时立即返回 `NetworkUnreachable`（`util::ipv6_unroutable`，网卡地址经 `getifaddrs` 读取、缓存 2 秒，读不到时按可用处理）；TCP 和 UDP（含 QUIC、DNS 上游）都经这里。双栈目标先去掉不可用的 IPv6，IPv4 不再排在其后等 200 ms。测试：`util::tests::only_global_and_unique_local_ipv6_need_a_routable_source`、`ipv6_without_a_routable_source_fails_at_once`（绑 lo0）。
+- **其余日志条目判断为预期行为，未改**：`测试` 订阅里部分节点健康检查超时（节点本身）；严格守护拒绝 Surge 的 223.5.5.5:443 和 mDNSResponder 的 one.one.one.one DoH/DoT；`block-webrtc-leak` 拒绝 STUN；`dot.invalid:853` 来自本机跑的内核测试二进制；没有进程名的 `223.5.5.5:853`/`120.53.53.53:853` 是 Sluice 自己的 DoT 上游。
+- **验证**：内核全量 705 通过、1 忽略，clippy 通过。未在真机增强模式下验证（按约定不碰本机网络），需在新内核运行后看日志里微信 IPv6 是否改为立即失败、不再有 10 秒超时。未提交。
+
+### 2026-11-25 打包 Apple 芯片 DMG（`ff03f7e`）
+
+- **范围**：用户要求打包 Apple 芯片版本。基于 `main` 的 `ff03f7e`（含 MITM 可见 API 排除项、Plan G、内核降权第 1–3 步），`BUILD_ARCH=arm64 scripts/build-dmg.sh`；未提升版本号、未发布、未安装，Intel 与通用包未重建。上一个开发包（`0cf6988`，构建号 `20261125075918`）归档为 `dist/archive/Sluice-2.0.1-apple-silicon-20261125075918-0cf6988.dmg`。
+- **产物**：`dist/Sluice-2.0.1-apple-silicon.dmg`，版本 2.0.1，构建号 `20261125140346`，26,855,413 字节，SHA-256 `f78c1f08…c232e`（同目录 `.dmg.sha256`）。
+- **核对**：`hdiutil verify` 通过；只读挂载后应用深度严格签名通过（ad-hoc），主程序、Helper、内核均为 arm64，主程序与 `dist/Sluice.app` 一致，含常见 API 排除项代码；镜像内有 Sluice.app、Applications 链接和扩展文件夹。未在真机安装验证。
+
+### 2026-11-25 内核降权第 1–3 步、AccountUsageRefresh 测试隔离、4 小时长跑
+
+- **内核降权**：新增 `src/privileged.rs`，实现“关键设计 → 内核降权”的第 1–3 步：改动系统的命令经 `privileged::exec`，`sluice netops --fd <n>` 按白名单执行，`sluice run --privileged-fd <n>` 连接它；utun 和 53 端口经 `SCM_RIGHTS` 交给内核。默认（root 或未连接）行为不变。测试：分类、白名单（含 `sysnet` 实际发出的全部改动命令形状和 8 种应拒绝的形状）、经 socket pair 的完整往返（先建隧道才允许指向它的路由、一核一隧道、描述符是同一个、只给 53 端口、被拒的命令不执行）。真实二进制只验证了拒绝路径；root 下端到端和 Helper 改为启动 netops+run（第 4 步）未做。`capability` 的 `privileges` 在连接 netops 时注明。
+- **AccountUsageRefreshTests**：实现无误，测试按本机真实 `Application Support` 解析文件夹，本机当前是已保存账号在用，所以原有登录解析成 `Default`。加可注入的 `claudeDirectory`，测试用临时目录的 `ClaudeDataLayout`；9 项全过。
+- **长跑**：4 小时（`soak` 二进制复制到临时目录单独运行，避免占住 Cargo 的构建锁）进行中，结论待补。
+- **验证**：内核 703 通过、1 忽略，Clippy 通过；`AccountUsageRefreshTests` 9 项通过。未提交。
+
+### 2026-11-25 规划 G 第 3、4 部分：控制 API 全部要令牌、CA 写入加固、链接降低保护必问；配置历史、配置包、路由追踪、节点质量历史、局域网设备分流
+
+- **范围**：用户要求做规划 G 的第 3、4 部分。与做第 1、2 部分（能力上报、性能基线、拆分 `Core.swift`/`router.rs`、E2E）的会话同时在一个工作区，各自只改并提交自己的文件；本条只记第 3、4 部分。
+- **控制 API**：核实结果：写操作原本就要令牌，`Host` 只认本机、带 `Origin` 的请求一律拒绝（网页和 DNS 重绑定读不到），但最近请求、DNS 缓存、事件流等读取不要令牌，本机其他进程和其他用户能读到浏览记录。现在除 `GET`/`HEAD /v1/status` 外全部要令牌；未带令牌的 `/v1/status` 只有 `pid`、`ready`，`HEAD /v1/status` 回 200 作本机测速目标。应用的事件流此前不带令牌，已补（401 时换新令牌重试一次）。订阅地址按有无令牌截断的逻辑随之删除。同步了 `local-check/check.py`（原来用 `HEAD /v1/mode` 测速并期望 404 成功，按“只认 2xx”的规则早已不成立，改为 `/v1/status` 期望 200，并检查未带令牌读取得 401）、`tun-check.sh`、`ci/e2e.sh`、`ci/e2e_api.py`。
+- **MITM CA**：核实结果：每次安装单独生成、P-256、只能签一层、诊断包会脱敏 `ca-p12`/口令，这些没问题。加固：`mitm::write_ca` 先写 `O_CREAT|O_EXCL|O_NOFOLLOW` 的临时文件（私钥 0600）并 fsync，私钥先、证书后改名到位；`--force` 不再沿用旧私钥文件的宽松权限，两个位置上的符号链接被替换而不是写穿。`key_exposure` 在载入时发现私钥对组或他人可读就告警，并把能力状态 `mitm` 记为 `error`（不替用户改文件）。
+- **链接**：`URLCommand.lowersProtection`（关闭或切换关闭系统代理、增强模式，切到直连）即使允许链接控制也每次询问，询问框不给“始终允许”。
+- **配置历史**：`ProfileHistory.swift`，每次保存前把被替换的版本存到 `.history/<配置文件名>/`（0600，目录 0700，每份 50 个，和上一个相同不重复存）；“配置”页“历史版本”窗口显示与当前的差异（首尾相同行直接对齐，中间用 LCS，超过预算整块显示）和带检查的恢复。
+- **配置包**：`ProfileBundle.swift`，导出全部配置、节点库和节点选择为 zip（0600，不含 CA、历史、日志、账号数据）；恢复是替换整套而不是合并（名称跨配置唯一，合并另需设计），先 `sluice check --structure` 逐份检查，任何一份不通过不动；再备份当前整套到 `.backup-<时间>` 后替换，失败放回原样；只收配置、节点库、节点选择，有其他文件或符号链接就拒绝。
+- **路由追踪**：内核 `src/router/trace.rs` 的 `Router::trace` 与 `GET /v1/trace`（`preview_route` 下只读）：出站模式、规则与序号（出站模式或守护改变结果时给出规则列表本来的选择）、守护、策略链、节点服务器、是否解密，带 URL 时还有 URL 重写、本地映射和请求/响应脚本。应用请求菜单“路由追踪…”（`RouteTrace.swift`）。没有做 DNS 解析的逐步记录：追踪若真去解析会产生网络请求。
+- **节点质量历史**：`NodeQuality.swift`，监听 `Core.nodeLatencies` 的变化按小时记账（样本、失败、平均/最小/最大），14 天，`node-quality.json`；节点详情显示近 24 小时可用率，悬停看 14 天每天的可用率和平均延迟。限制：只有数值变化才算新结果（同值重复测得不计），节点按名称记，改名重新开始；内核侧的自动检测结果只在应用运行时被记录。
+- **局域网设备分流**：`RequestRules.requestTypes` 加 `SRC-IP`；设备行的“分流”菜单经 `Core.addRequestRule` 在规则最前面加 `SRC-IP,<地址>,<策略>`，同一设备再选只改策略。
+- **验证**：内核全量 700 通过、1 忽略，Clippy 通过；Swift 全量 787 项执行、12 跳过、0 项意外失败；`local-check` 的单元测试 5 项通过。**偶发失败（与本次无关，未处理）**：`api::tests::http_details_need_the_token_and_report_headers_in_order` 在全量并行时偶发失败一次（用例假设连接 id 1 没有 HTTP 记录，但最近连接日志是全局共享的），`router::tests::udp_setup_through_a_silent_tls_peer_ends_at_the_setup_deadline` 也偶发一次；单独重跑都通过。没有在真实界面点按验证，没有跑 `scripts/local-check.sh`（要启动内核进程）。未提交。
+
+### 2026-11-25 规划 G 第 1、2 部分：能力状态、性能基线与两处提速、长时间运行、拆分 router 与 Core、主流程测试、降权设计
+
+- **能力状态**：`src/capability.rs`，各模块登记实际状态（`scripts` sandboxed/in-process、`privileges` root/user、`enhanced-mode` tun/network-extension/off、`gateway`、`mitm`、`dns-upstream`），变化时写日志和日志目录的 `capabilities.json`（Helper 日志目录里的也随诊断包导出），`/v1/status` 带 `capabilities`；设置“诊断与反馈”的“内核实际状态”显示，退回或出错标黄。
+- **性能基线**：`benches/perf.rs`（`cargo bench --bench perf`，只用 127.0.0.1，不启动内核）测配置载入、规则匹配、Shadowsocks AEAD、直连转发和每条连接内存；`scripts/perf-check.py` 取三次中位数与 `scripts/perf-baseline.json`（本机 M 系列、空闲时记录）比较，超阈值退出 1。基线随机器变化，换机器先 `--save`。
+- **两处提速**（基准发现）：规则匹配原来逐条 `Box::pin` 求值，2.3 万条规则下每秒约 1,600 次；加同步快速路径（`Router::eval_plain`）后约 1.2 万次，再加 `src/rule_index.rs`（`DOMAIN`/`DOMAIN-SUFFIX` 按名称和各级父域哈希、`IP-CIDR` 按前缀长度哈希，查出最早命中，只逐条检查它前面的其他规则）后约 5 万次。首个命中规则不变，`the_rule_index_picks_the_same_rule_as_checking_in_order` 对照逐条检查。AES-GCM 在 Apple 芯片上 GHASH 走软件实现（约 195 MB/s），`.cargo/config.toml` 给 `aarch64-apple-darwin` 加 `polyval_armv8`/`aes_armv8` 后约 1,200 MB/s；用 `RUSTFLAGS` 构建时这两项会被覆盖，要一并带上。
+- **长时间运行**：`benches/soak.rs`（`cargo bench --bench soak -- --minutes N`），40 个并发持续开关 TCP（部分长连接）和 UDP、每 3 秒重建路由并清 DNS 缓存，采样内存、文件描述符、线程和任务数，后四分之一对比第二个四分之一。3 分钟 10 万条连接、0 失败，各项不增长。24–72 小时的长跑尚未做。
+- **测试修正**：`udp_setup_through_a_silent_tls_peer_ends_at_the_setup_deadline` 原用暂停时钟连接真实套接字，机器忙时会先触发 TCP 连接超时而偶发失败；改为对端收到握手后才暂停时钟。
+- **拆分**：`router.rs` 3,800 行 → 1,530 行，其余在 `src/router/`（relay、rules、guard、health、tests、guard_tests），只移动代码，私有方法改 `pub(super)`。`Core.swift` 4,000 行 → 约 2,250 行，另有 `Core+Profiles.swift`、`Core+SystemProxy.swift`、`CoreModels.swift`；移出的扩展用到的 `private` 成员改为模块内可见（约 60 个），两个 `@Published` 存储属性留在类里。
+- **主流程测试**：`MainFlowTests`（需要本地内核，`SLUICE_CORE`）开系统代理（注入的设置函数）→ 添加 `file://` 订阅 → 改规则保存 → 路由生效 → 错误修改被拒 → 运行中切换配置 → 关闭并释放端口。写这个测试时发现切换配置等四处路径写死用真实 Helper 改系统代理，测试无法替换：改为都经 `Core.takeoverSystem`（`takeoverSystemOverride`），测试设了就不会碰到本机 Helper。
+- **内核降权**：只做了设计（见“关键设计 → 内核降权”），分 5 步，未实现。
+- **验证**：内核全量 699 通过、1 忽略，Clippy 通过（含两个 bench）；Swift 全量 781 项、12 跳过，唯一失败仍是已知的 `AccountUsageRefreshTests`（Claude 文件夹命名，与本次无关）。同一工作区另有分叉会话在做规划 G 第 3、4 部分（API 令牌、配置历史等），双方分开提交、不改对方文件。
+
+### 2026-11-25 对照 Surge 取舍后补的功能：系统代理例外、拒绝空响应、节点网卡与禁用 QUIC、模块逐行忽略、链接控制、DoH3、局域网设备、脚本子进程
+
+- **范围**：用户要求对照 Surge 取其精华、不为兼容而做，CI 重启与签名公证暂缓，其余先完成。NE 三项、同网卡换网 DNS、HTTP/3 上传截断已由前一条记录修好，本条不重复。
+- **系统代理例外**：Helper `HelperSystemProxy.localExceptions`（本机、`*.local`、私有/链路本地/CGNAT、IPv6 ULA 与链路本地）在接管时追加到用户原有例外之后并设 `ExcludeSimpleHostnames`，`ExceptionsList`/`ExcludeSimpleHostnames` 作为一组纳入快照，关闭时恢复；重复接管不重复追加。需要安装新 Helper 才生效，协议号不变。
+- **拒绝空响应**：`rewrite::Rejection`，URL 重写新增 `reject-200|img|dict|array`（`reject` 仍为 404），MITM 按类型回应。规则里的 `REJECT-DROP`/`REJECT-TINYGIF`/`REJECT-NO-DROP` 在 `rule::policy_name` 归为 `REJECT`：此前模块检查放行它们但路由不认识，会让整个配置载入失败。
+- **节点网卡与禁用 QUIC**：`config::NodeEgress`（`ProxyDef::Egress` 包装）；`Router::node_binding` 在 `open_raw`/`open_udp` 外套 `util::with_binding`，端口跳跃的建套接字闭包（`util::in_binding`）和 Snell UDP 任务带上绑定；`block-quic=true` 让 UDP 443 立即失败。
+- **模块逐行忽略**：`module::sift` 对每行单独解析，不支持的行、引用不存在策略的规则、模块不允许改的设置只忽略本行，记入 `ModuleStatus.ignored`，模块卡片“已忽略 N 行”可展开；严格检查不因此拒绝。整体不合规（禁用节、跨行的 DNS 校验、远程模块引用本地文件）仍整块跳过。
+- **链接控制**：`URLCommand.swift`，`AppDelegate.application(_:open:)`，打包脚本的 Info.plist 注册 `sluice` scheme。快捷指令用“打开 URL”调用；App Intents 需要 Xcode 的元数据处理，SwiftPM 构建做不了，所以不做。除打开页面外默认逐次询问，“设置 → 通用 → 允许链接控制 Sluice”可关闭询问。
+- **DoH3**：`dns::Server::Https3`（`h3://`），每次查询一条 QUIC 连接，和 DoQ 一样只能直连；本地 HTTP/3 服务端测试覆盖。
+- **局域网设备**：`LANDevices.swift`，“代理服务”页开启局域网共享时显示，按连接来源（`AppNames.remoteDevice`）汇总最近和活动连接，后台用反向解析和 `arp`/`ndp` 查名称与 MAC。不改内核。
+- **脚本子进程**：`src/script/worker.rs`。`Bridge` 是脚本能访问内核的全部入口，`LocalBridge` 在内核里回答；`sluice run` 调 `enable_process_host` 后每个脚本线程用一个 `sluice script-worker` 子进程（`env_clear`，root 时降为配置所属用户，再 `sandbox_init("pure-computation")`），调用经长度前缀 JSON 帧往返，超过时限 2 秒未结束则结束并重建。NE、测试和子进程起不来时退回进程内执行。**本机无法验证沙盒**：在这台 macOS 27.2.1 上，从当前会话启动的任何程序（包括最简单的 C 程序和 `sandbox-exec -n pure-computation`）一进入命名沙盒就被 SIGKILL，在工具沙盒外也一样，所以真实子进程会在这里起不来并退回进程内执行。协议、取消、超时和子进程退出由管道上的进程内测试覆盖；需在用户机器上确认子进程能进入沙盒（看日志里有没有“script worker unavailable”）。
+- **验证**：内核全量 695 通过、1 忽略，Clippy 通过；`swift build` 无警告；Swift 全量 769 项、12 跳过，意外失败 2 项：本地化测试的键已同步修复；`AccountUsageRefreshTests.testRefreshSavedClaudeUsesOnlyLocalChecksUntilDesktopSignsInAndStopsWhenClosed` 期望文件夹名 `Claude`、实际是 `Default`，来自提交 `3509dd6` 的 Claude 文件夹交换，与本次无关，未处理。未在真实界面上点按验证，未安装 Helper，未提交、未打包。
+
+### 2026-11-25 MITM 通配时写入可见的常见 API 排除项；MITM 弹出框开关不再跳动
+
+- **起因**：`hostname` 通配命中 `api.anthropic.com` 时，Claude Code（Node，不读钥匙串）报 `SELF_SIGNED_CERT_IN_CHAIN`。先试过在内核加隐藏排除名单，对照 Surge（只按 `hostname` 解密、排除由用户写 `-`，无内置名单）后改为可见排除项，内核 `src/mitm.rs` 未改。
+- **改动**：`MitmSettings.commonAPIExclusions`（AI 服务、代码托管、包仓库共 26 项）；`excludeCommonAPIs(ifBroadenedFrom:)` 只在列表第一次出现宽泛通配（`isBroad`：`*`、`*.com`）时插到最前，跳过已有的项和会挡住列表点名主机的项。`include` 与“重写与解密”编辑表单保存时调用；手改配置不触发。面板把这些项合并为“已排除 N 个常见 API 域名”，可全部移除。`MitmPopover` 改为由调用方传入当前设置初始化，修复打开时开关先显示默认“开”再跳到实际状态。
+- **验证**：新增 `testABroadWildcardWritesVisibleAPIExclusionsOnce`；Swift 全量 764 项执行、12 项跳过、0 项意外失败（3 项为预期失败）。未在真实界面上点按验证。与另一会话的遗留项修复（`97e2850`）分开提交。
+
+### 2026-11-25 不需真机即可修复的遗留项：NE 三项、同网卡换网 DNS、HTTP/3 上传截断、StoppedProbe 与回归测试
+
+- **范围**：用户要求除需要真机实测或缺少客观条件的以外全部修完。`.codex-brief/review/deferred.md` 中可在本机完成的条目和已知失败用例都已处理；需要真机的验证仍按测试矩阵执行。
+- **StoppedProbe**：根因在应用，不在用例时序。`Core.test(node:)` 对 DIRECT 固定传 `directProbeURL`，忽略了策略组自己设的检测地址，与组测速（`option_probe_url`）不一致。改为不传地址，由内核 `Router::test_url` 决定；内核对不在任何组里的 DIRECT 也用 `DIRECT_PROBE_URL`。用例恢复通过。
+- **A01-01**：`NetworkExtensionController.startedIncludeAllNetworks` 记录隧道启动时的值；`Core.reconfigureNetworkExtensionIfNeeded`（`syncKillSwitch` 和热切换配置后调用）在严格模式或断网保护变化后重启系统隧道。**A01-02**：热切换后经 `updateProfilePath` 用 provider message 把新配置路径交给扩展（`PacketTunnelProvider.handleAppMessage`），之后唤醒或换网恢复都用新配置；没有确认就重启隧道。**A01-06**：监听 `NEVPNStatusDidChange`，`NetworkExtensionLiveness.ended` 判定隧道在 Sluice 之外断开时按退出处理并写明原因。
+- **K04-05**：`sysnet::follow_dhcp_dns` 在启动时比较所选上游和网卡 DHCP 租约（`ipconfig getpacket`）的 DNS，相同才跟随；`refresh_pinned` 在同一网卡换网时经 `followed_dns` 读新网络的服务器（动态存储里是自己的假 DNS 时改读 DHCP），更新 `util::set_egress_dns` 并清空缓存。`FakeDns` 的回退查询改用实时的出口 DNS。手动设置的 DNS 和 `dns-server` 不受影响。
+- **K14-01（HTTP/3 部分）**：上游 h3-quinn 在 FIN 入队后就完成 `finish`，`h3_tunnel` 两个方向结束时关闭连接，会丢掉尚未确认的上传尾部。复制为 `vendor/h3-quinn`（说明见其 `SLUICE-PATCH.md`），`poll_finish` 等待 quinn `stopped()`（对端确认全部数据或停止流）。新增用例：4 MiB 上传在对端先结束响应时完整送达；未打补丁时稳定丢失约 230 KB。
+- **回归测试**：K01-03（`tokio::test(start_paused)`，只握 TCP 不回 TLS 的 Trojan 对端在 `OPEN_TIMEOUT` 结束并关闭；新增 dev-dependency `tokio` 的 `test-util`）；K02-07/08（`TEST_TEMPLATES` 任务内覆盖模板地址和测试密钥、`resource_cache::with_test_directory` 隔离缓存：新签名不会让上一份签名模板失效，首次启动用内置模板、定时更新完成第一次下载）；K03-03（模块先正常、再返回维护页面和不合规内容时，缓存保留并仍然生效）。K03-03 同时补上报告：`ModuleStatus.stale` 记录更新失败，模块卡片提示“更新失败，仍在使用上次下载的版本”。
+- **A08-02**：添加订阅在“添加”写入节点库期间禁用取消、Esc 和关闭表单（`saving`）；检查阶段只读取，仍可取消。
+- **验证**：内核全量 688 通过、1 忽略；Clippy 无新增警告（`vendor/h3` 原有的两处除外）；`swift build` 无警告；Swift 全量 764 项执行、12 项跳过、0 项意外失败（含 StoppedProbe 和新增 `NetworkExtensionLivenessTests`）。**未在真机验证**：NE 隧道重启、provider message、外部断开检测要装上带系统扩展的构建后按 S 系列验证；同网卡换网 DNS 需在 Helper 增强模式下真实切换 Wi-Fi 验证。未提交、未打包。工作区里另一会话的 MITM 改动未混入本次改动。
 
 ### 2026-11-25 提交并打包 Claude 文件夹交换后的 Apple 芯片 DMG
 
@@ -381,354 +490,55 @@
 - **产物**：`dist/Sluice-1.0.10-apple-silicon.dmg`，版本 1.0.10，构建号 `20261124045626`，25,841,296 字节，SHA-256 `f043454f…278a`（同目录 `.dmg.sha256`）。上一版（回退界面，构建 `20261123145732`）归档为 `dist/archive/Sluice-1.0.10-apple-silicon-20261123145732-8108689.dmg`。
 - **验证**：`hdiutil verify` 通过；只读挂载后应用深度严格签名通过（ad-hoc）；主应用、Helper、内核、菜单栏均为 arm64，主程序与构建产物一致；授权公钥与官网 `/api/v1/license/public-key` 和上一版一致，Sparkle 公钥与 `resources/sparkle-public-key.txt` 一致；Helper 含 `lo0` 回环放行，主程序含新界面文案。未安装、未重启应用、未改动当前网络；Intel / 通用包仍是 11-18 的旧包。
 
-### 2026-11-23 界面与功能整改（请求图标、配置、Token、桌面卡片）
-
-- **起因**：用户列出九类问题：请求图标错误、智能配置不能选节点、新建配置窗口难看且切换跳动、侧栏配置按钮不协调、托管智能配置说不清、节点库文本编辑的用途、全量界面核查、按 Apple 最新设计、桌面卡片和 Token 展示向参考图（使用量 HUD）看齐。
-- **请求图标与名称**（`AppNames`）：装在 Sluice 目录里的 Claude Code 曾因路径含 `Sluice` 显示 Sluice 图标；`ChatGPT.app` 里的 `CodexCLI.app` 被归为外层应用。新增 `nestedProducts`（按最内层包标识符命名并借用厂商图标）、`isDeveloperTool`（`.app/Contents/Developer/` 下的工具不算外层应用）、`vendorApplication`（`Application Support/<厂商>/` 下的程序借用同名应用图标，名为“应用名 后台服务”）。开发版没有本地化和图标：`Localization.isEnglish` 只在包里有英文时成立（否则服务名在中文界面显示成英文），`AppNames.sluiceIcon` 借用已安装应用的图标。
-- **新建配置**（`NewProfileSheet.swift`）：类型用两张卡片（智能配置标“推荐新手”，默认），下面是名称、规则（智能：分流方式；自定义：空白 / 复制 Sluice 规则 + 地区）和“使用节点”（全部 / 指定订阅或节点，订阅行始终显示、未选时变淡，另可“挑选单个节点…”），两种类型都是两行规则，切换不改变窗口高度；“创建并使用”后直接切换。节点范围写入沿用 `createSmartProfile` / `createCustomProfile` 的 `scope`。`NodeScopeSheet` 改用同一组行，自定义配置也可设置。
-- **侧栏与配置页**：`ProfileSwitcher` 去掉带边框的方框，改为与导航行同样的悬停底色、类型徽标 `ProfileBadge` 和弹出列表。“配置”页标题改为“配置”，顶部 `ProfileOverviewCard` 说明规则来源（模板与地区 / 自己写的组数和规则数）、使用的节点和可做的操作；配置文件文本标为高级；窄窗口去掉与侧栏重复的配置下拉；删除 `NodeLibraryTextSheet`、`Core.saveLibraryText` 和未使用的 `ConfigProfileList`。
-- **Token 与桌面卡片**：`TokenUsageSection` 改为总量 + 输入 / 输出 / 读写缓存 + 缓存命中、按模型堆叠的柱状图（悬停显示明细）、模型比例条和图例、来源 / 账号两列；按日 30 天、按周 12 周。账号卡片中号为 `QuotaRing`，大号为 `QuotaLine`（重置时间）与 `TokenStrip`（今日 + 14 天）；守护卡片大号去掉每行的灰色标签。
-- **其他核查**：守护页在增强模式已开时不再重复显示“严格模式尚未完全生效”，“桌面卡片”开关移到“受守护的服务”标题旁；节点列表每行的服务器图标改为按名称推断的地区旗帜（`NodeRegion`，台湾用文字，避免中国区系统显示方框），策略组编辑器候选同样；策略组名称为空时不能保存。E2E 截图模式可用 `sheet-new-profile` / `sheet-new-custom` 打开并截取弹窗，退出（含 SIGTERM）时删除临时偏好域——此前每次运行都在 `~/Library/Preferences` 留下一个 `dev.sluice.e2e.*.plist`，本机已累积约 1150 个，未删除，等用户确认。
-- **验证**：`swift build`；定向 `swift test`（配置、节点库、Token、桌面卡片、AppNames、NodeRegion、本地化、页面快照等 221 项，2 项跳过）只剩已知的 `StoppedProbeTests` 次数断言；Token 测试随范围改为 30 天 / 12 周。开发版以 E2E 附着模式连运行中内核、用真实配置副本逐页截图（请求、活动、配置、新建配置两种类型、节点、策略、规则、DNS、守护、设置、账号切换），弹窗与桌面卡片经 `PageSnapshotTests` / `DesktopCardsTests` 渲染检查。没有打包、安装或改动当前网络；“指定订阅或节点”的保存、配置切换弹出列表的交互未在真实窗口里点击验证（截图模式无法点击）。
-
-### 2026-11-23 重新打包回退界面的 Apple 芯片 DMG
-
-- **范围**：按用户明确要求提交、推送和打 Apple 芯片包。代码采用已推送的回退提交 `f089c61`，原界面保留，回环保护、联网检测与守护提示修复继续保留；本轮仅新增打包记录，没有再次更改源代码或提升版本号。
-- **产物**：`dist/Sluice-1.0.10-apple-silicon.dmg`，版本 1.0.10，构建号 `20261123145732`，25,684,159 字节；SHA-256 记录在同目录 `.dmg.sha256`。此前含改版界面的包归档为 `dist/archive/Sluice-1.0.10-apple-silicon-20261123144202-56fea97fd9.dmg`。
-- **验证**：关键界面源码与改版前 `6e8ee25` 一致；沿用回退提交前已通过的应用定向集 171 项（2 项需外部夹具跳过）和 Helper 4 项测试。本次 arm64 发布构建、`hdiutil verify`、只读挂载核对、应用深度严格签名及独立扩展签名均通过；主应用、Helper、内核、菜单栏与两个扩展均为 arm64。包内应用 / Helper 与构建产物一致，Helper 含回环修复，联网不可用提示保留，授权公钥和 Sparkle 公钥核对通过。
-- **交付**：提交并推送本次记录至 `main`。未自动安装、重启应用、改动当前网络、部署服务器或发布官网更新源；只生成 Apple 芯片包，Intel / 通用包和规划 D 的真机验证仍待后续明确安排。
-
-### 2026-11-23 回退整体界面改版，保留问题修复
-
-- **范围**：按用户要求，以改版前 `6e8ee25` 为基线恢复侧栏分组、配置创建 / 切换、节点页、配置页与其他主 / 二级页面、弹窗、按钮、间距、表面和动效。23 个界面源文件与基线逐字节一致；`Components.swift`、`Views.swift`、`EgressGuardView.swift` 只保留联网状态和重复检测失败记录的功能提示，原有外观、配置切换进度与编辑器尺寸恢复。
-- **清理**：移除改版专用的 `ProfileNodes.swift`、`ProfileNodeSelectionTests`、`InterfaceReviewTests` 及其文案和说明；设计规范与代码地图恢复原有导航 / 生命周期约定。README、用户指南和测试矩阵撤下已回退的流程说明。
-- **保留**：Helper 回环规则、联网探测与去重、休眠 / 换网的过期结果隔离、联网恢复复检、守护真实异常展示及其测试保持。配置层的节点范围在模板展开前写入、链路识别和空节点自定义配置测试保留，与界面解耦；不改用户配置、路由、pf 或安装版运行状态。
-- **验证**：应用相关定向测试 171 项（2 项缺少真实迁移 / E2E 夹具跳过，无失败），包含原界面布局、配置管理、节点库、命令面板、事件、网络与守护。Helper 的 `KillSwitchTests` 4 项及最终 `swift build` 通过，格式与 strings 校验通过；既有完整套件的 `StoppedProbeTests` 次数 / 耗时断言记录保持，不扩大本轮范围。
-- **交付边界**：本轮不自动打包或安装；现有 `dist/Sluice-1.0.10-apple-silicon.dmg`（构建 `20261123144202`）仍是回退前的包，不能当作回退后的产物。通过追加提交并推送 `main` 撤回界面改版，保护相关修复继续保留。
-
-### 2026-11-23 提交推送与 Apple 芯片 DMG
-
-- **范围**：按用户明确要求，将回环保护修复、配置与节点选择流程、全局界面重构和联网可用性提示一起提交并推送到 `main`，仅打 Apple 芯片安装包；未提升正式版本号、创建发布 tag 或更新官网。
-- **验证**：提交前应用定向集 155 项（2 项因缺少真实迁移 / E2E 夹具跳过，无失败）；`swift test --build-system native --filter KillSwitchTests` 的 4 项通过。格式检查与英文 strings 校验通过。既有完整套件中的 `StoppedProbeTests` 次数 / 耗时断言失败记录保留，本轮未修改该逻辑。
-- **产物**：`dist/Sluice-1.0.10-apple-silicon.dmg`，版本 1.0.10，构建号 `20261123144202`，25,860,462 字节；旁有 `.dmg.sha256` 校验文件。构建使用验证过的官网授权公钥，保留 Sparkle 公钥，ad-hoc 签名。旧包保存在 `dist/archive/Sluice-1.0.10-apple-silicon-20261123115635-35f669ae49.dmg`。
-- **包核对**：`hdiutil verify` 通过；只读挂载后核对应用、Helper、内核与构建产物一致，主应用 / Helper / 内核 / 菜单栏及 Codex、Claude 扩展均为 arm64，应用深度严格签名和扩展签名验证通过。Helper 二进制含 `lo0` 无状态放行修复，授权与更新公钥符合预期。
-- **边界**：未自动安装、重启应用或改动当前网络，安装版 Helper 仍需更新后验证；没有服务器部署或官网更新源发布，也没有 Intel / 通用包。规划 D 的真机与协议验证保持待办。
-
-### 2026-11-23 联网可用性与守护重复提示
-
-- **定位**：用户明确为 Wi-Fi 仍连接但网络不能用时不断出现拦截提示。当前机器三个 HTTPS 探测已恢复、内核就绪、守护没有新增拦截，因此没有主动切断真实网络复现。原实现只观察物理路径变化，没有判断实际联网能力，守护界面把未完成或失败的出口检测持续显示成拦截。
-- **联网状态**：新增 `NetworkHealth.swift`，将物理连接与实际联网分开；汇总 Wi-Fi / 有线，避免未使用网卡断开造成误报。Google / Cloudflare 的 204 与 Apple 的成功页并发探测，每轮最长约 5 秒，拒绝重定向与错误页；正常间隔 15 秒，失败后 5 秒，连续两轮失败才报不可用。运行时绑定实际生效的 HTTP 监听器并禁用其他 PAC，停止时保留系统路由；不另建直连绕过。只在正式应用启动后台检测，隔离测试和附着模式不自动联网。
-- **提示与恢复**：主窗口持续提示网络不可用并支持重试，侧栏状态和守护卡片显示等待联网；同一故障只发一个事件，恢复后替换为一次恢复事件。检测绑定配置、控制代次、出站模式、出口与网络代次；休眠暂停、旧响应和并发重试不写回，同网卡换网也清空旧失败次数。恢复后调用现有网络恢复及守护复检，延迟复检也校验配置与控制代次。
-- **保护边界**：仅在确认联网不可用时折叠未检测、检测失败和过期造成的拦截记录，可点“查看记录”；计数和请求历史不删。出口不符、轮换、本机出口、直连和 UDP 等拒绝继续显示。未修改 Rust 守护、审计、泄漏监测或 Helper pf 规则，不解除断网保护，不添加直连回退；此前的回环修复保留。
-- **验证**：`swift build` 通过；`NetworkHealthTests`、`EgressGuardTests`、`GuardAuditTests`、`SleepWakeTests`、`NetworkRecoveryGateTests` 与 `InterfaceReviewTests` 共 48 项通过（最终功能集 47 项，界面集 1 项），新增测试覆盖多网卡、连续失败、认证页、代理路径、提示去重、恢复、休眠、并发与过期结果、真实异常仍显示。布局测试覆盖 380 / 680 / 1100 pt，并渲染浅深色断网提示，截图在 `/tmp/sluice-network-ui/`。出站模式切换和取消检测的补测也通过。英文、README、用户指南和测试矩阵同步。没有重跑本轮之前已有一个失败用例的完整应用套件，见上一条记录。
-- **边界**：没有打包、安装、提交或发布，没有改动当前网络、用户配置与防火墙。安装版仍需后续明确要求打包更新；真实失联与恢复场景留在 T-79。
-
-### 2026-11-23 配置流程与全局界面重构
-
-- **配置流程**：`NewProfileSheet` 分成“配置方式 / 使用节点”，默认自定义并复制推荐规则，也可选空白或智能托管；选择全部节点、整条订阅或部分节点，添加订阅使用独立预览表单，默认创建后立即使用，也可仅创建。有草稿时先处理，创建成功但切换失败可重试使用，不重复创建。`Core.createSmartProfile` / `createCustomProfile` 在校验和模板展开前写入节点范围。
-- **共用节点选择**：新增 `ProfileNodes.swift`（`ProfileNodeSource`、`ProfileNodeSelection`、`ProfileNodePicker`），与 `NodeScopeSheet` 共用。整条订阅随更新，部分节点固定服务器身份；节点改名、下载失败和暂时缺失时保留选择，不把空选择保存成全部。订阅名与“手动添加”“链路”显示分组使用独立标识。零节点订阅不可绕过检查直接添加。
-- **导航与管理**：侧栏按网络、监测、工作区分组，配置入口用短类型文字；`ProfileSwitcher` 改为可搜索常驻弹层，显示进度、错误和当前配置，草稿可保存后切换。`ConfigView` 分“配置概览 / 配置文件”，由 `ProfileOverview` 集中管理、切换、复制、重命名、删除、取消托管和迁移恢复；删除重复的配置侧栏。活动、请求、策略、节点和配置打开后驻留，节点和配置通过 `onPageVisibility` 刷新。
-- **全局视觉与交互**：`DS` 统一 24 pt 页边距、18 pt 卡片内边距、14 pt 卡片圆角、36 pt 侧栏行；卡片减弱大阴影，普通控件减少玻璃叠层，表单统一 `sheetInset`。页头和错误提示在窄宽下换行，出口守护编辑器改为可调整大小。节点改为来源分组对齐列表，添加订阅、粘贴、文件和链路集中在一个菜单；普通说明按需打开，迁移恢复收进更多，未完成迁移仍显式提示。工具栏只显示通知铃铛与未读数量，保留最新提示、完整事件和处理操作，错误/保护缺口仍直接显示。
-- **验证**：新增 `ProfileNodeSelectionTests`、`InterfaceReviewTests` 与真实内核的创建范围集成用例；已有布局、配置、命令面板和事件相关定向集通过。隔离配置与本地订阅渲染 17 个主/二级页面、11 个主要弹窗/选择界面/侧栏的浅深色截图，共 56 张，检查窄宽布局；截图在 `/tmp/sluice-ui-review/`。完整 `swift test` 执行 731 项（12 项跳过），只剩原已记录的 `StoppedProbeTests.testGroupClickDuringNodeProbeIsQueuedAndRepeatedClicksMakeFreshRequests` 一个用例的 4 个次数/耗时断言失败，其余通过。后续小幅通知无障碍/弹层尺寸调整及无节点时先创建自定义配置的补测共 12 项通过。英文新增文案在 `Localization/en.lproj/Localizable.strings`，README、用户指南、设计规范、测试矩阵和 AGENTS 同步。
-- **边界**：没有打包、安装、提交或发布，也没有切换真实用户配置或网络接管。截图为真实 SwiftUI 视图和隔离数据，不能替代真实订阅、账号、多屏和系统权限弹层的全量交互验收；安装版仍是原界面。现有断网保护回环修复及临时 anchor 保留，未更改本轮之前的修复。
-
-### 2026-11-23 修复断网保护误拦本机通信
-
-- **起因与定位**：Gemini 的 Google 登录成功后，`localhost` 回调超时；Harness 启动报告 `fetch failed`，底层为连接 `127.0.0.1` 超时。Gemini 确实在监听，TCP 卡在 `SYN_RCVD`；普通用户进程的本机监听/连接也能复现，系统应用防火墙关闭。Sluice 旧 pf 规则虽然允许本地地址，但默认 TCP 标志与回环状态匹配会使握手回包落入拒绝规则。
-- **修改**：`SluiceHelper/KillSwitch.swift · rules` 在隧道、本地网络和拒绝规则前增加 `pass out quick on lo0 proto { tcp, udp } all flags any no state`，同步 `KillSwitchTests`、README、用户指南和测试矩阵。最初只重载本机 `com.apple/250.SluiceGuard`，随后发现安装版旧 Helper 会重新覆盖旧规则（回环测试随之再次超时），改为在它前面的独立临时 anchor `com.apple/249.SluiceLoopbackFix` 放同一条回环放行规则。保留原隧道地址、本地地址表和外网拦截，没有关闭 pf、清空全局状态、切换出口或改写用户配置。
-- **验证**：pfctl 语法检查通过；修复前本机 TCP 超时，修复后 IPv4/IPv6 TCP 双向与 UDP 回包通过；绑定物理网卡的用户 TCP 外网连接仍立即拒绝。控制 API 显示内核就绪、增强模式和断网保护开启、零泄漏/违规。Gemini 回调页显示授权完成并进入新用户引导，用户确认 Harness 正常打开。Swift 构建通过，`KillSwitchTests` 4 项及 `E2ELaunchTests`、`GlobalNodeTestTests`、`GroupTestHTTPStreamTests`、`GuardFlowFeedTests` 共 8 项通过；额外跑的 `StoppedProbeTests` 2 项通过、1 项的请求次数/耗时断言仍失败，本轮未修改该逻辑。
-- **边界**：未打包、未替换已安装 Helper、未提交或发布。独立临时 anchor 生效后重跑上述 12 项全部通过；旧 Helper 的刷新不再覆盖它，但电脑重启或全局重载 pf 会清除它，后续明确要求打包更新时需验证持久生效。更新 Helper 并确认自身规则已含回环修复后，可用 `sudo pfctl -a com.apple/249.SluiceLoopbackFix -F rules` 撤下临时 anchor。DeepSeek 网页的 CloudFront 403 属于另一次探测，不能混作 Harness 启动故障。
-
-### 2026-11-22 客户端界面整改
-
-- **起因**：用户反馈客户端布局、显示、交互和入口有很大问题。逐页查看运行中的安装版后按四类整改：入口缺失与交互不清、显示错误、截断与密度、空白。
-- **交互与入口**：策略卡片单击打开全部成员，手动组的“当前”一行是成员菜单，卡片上列出前几个成员并可点击切换（`PolicyGroupCard`）；规则页“添加规则”、双击修改、右键插入/上移/下移/删除，直接保存（`RuleView.localLines` 按类型/值/策略的第几次出现对应配置行），原编辑窗口改为“批量编辑”图标。DNS、重写/MITM、配置类型由 codex 实现（下一节）。
-- **显示**：通知条的英文应用消息改成中文标题（`AppEvents.statusTitle`，原文留在详情）；IP 检测加 20 秒上限（`IPLookupDeadline`），超时显示原因。设置页“开关灰色但标签说已接管”是窗口在后台时系统的开关画法，不是状态错误。
-- **截断与密度**：请求页窗口窄于约 1000 pt 时自动收起应用列表（工具栏按钮可切换，独立面板不自动收起），列宽重调，应用名悬停显示全名；日志默认折行（“换行”开关恢复单行横向滚动，`NativeLogTable.wrap`）；节点页多列网格、行更矮，节点名中间截断；侧栏“设置”和“面板”合为一行，矮窗口不再遮住最后一页。
-- **截图方法**：开发版没有包标识，桌面控制和 `screencapture` 都看不到。E2E 模式（`GITHUB_ACTIONS=true SLUICE_E2E=1 SluiceApp -SluiceE2EAPI 127.0.0.1:6170 -SluiceE2EConfig <配置副本> -SluiceE2EPane policy -SluiceE2EReady <文件>`）连到运行中的内核后，发分布式通知 `dev.sluice.e2e.snapshot`（对象为页名，`页名+偏好键=值` 先切换标签，`@宽x高` 先改窗口大小）让应用把自己的窗口写成 `snap-*.png`。E2E 实例不会开关断网保护或进入严格模式锁定（截图时发现它曾尝试经 Helper 开启断网保护并失败）。
-- **验证**：全量 `swift test` 中只剩已知的回环、release 内核用例；本轮改出的四处（窄窗口宽度、面板宽度、日志横向测试、规则页宽度）已修正，`RulesLogsPageTests.testRulePageFits…` 由此转为通过。新增 `RuleInlineEditTests`、`StatusTitleTests`、`WrappedLogTests`。
-
-### 2026-11-22 DNS、重写与配置列表编辑入口（codex）
-
-- **做了什么**：`DNSView.swift` 拆出缓存标签并限制少量记录的表格高度；`DNSSettingsView.swift` 提供当前配置的七个 General DNS 键、Host 与 DNS Rule 表单。`ModuleList.swift` 的规则切换器在脚本后加“重写”，保持 280 pt 宽度并用文字标签；`RewriteView.swift` 提供 MITM 三个设置、证书状态/操作及 URL、头、正文、Map Local 编辑。`ProfilePageConfig.swift` / `ProfileConfigSection.swift` 共用无损行编辑、斑马表格和增删改表单；正文保留多对替换，Map Local 支持文本、文件/地址和 Base64。`ConfigView.swift` 在本页的配置列表中显示自定义/托管类型和单击切换提示，保留原有配置操作。README、用户指南 DNS/MITM/重写说明同步，英文文案仅在文件末尾追加。
-- **保存边界**：用 `StructuredConfig` 改指定物理行，未知行、注释、其他节和换行保持原样；只改实际变化的 General/MITM 键，去掉该键后续覆盖的重复项。MITM 复用 `MitmSettings` 和 `MitmCertificate`，本页另以无损写入保留 CRLF 与自定义 CA 键。保存走 `Core.readConfig()` / `saveConfig(_:expected:)`，绑定打开表单时的配置路径和文本快照；DNS 规则不显示 JSON，显式代理出站只允许 DoH/DoT。
-- **验证**：`cd apps/macos && swift build && swift test --filter 'DNSPageConfigTests|RewritePageConfigTests|ConfigurationPagesLocalizationTests|Localization'` 通过，16 项（新增 DNS 7、重写/MITM 7、英文文案 1，另匹配现有 Localization 用例 1）；覆盖七个 General 键、重复节/键、未知行、CRLF/混合换行、Host/脚本、DNS JSON、代理出站限制、引号/反斜杠、空替换、多对正文替换、Map Local 数据类型和自定义 CA 保留。`plutil -lint`、`git diff --check` 通过。
-- **未做**：任务禁止运行应用、访问实际用户 Library、提交和打包，因此未做窗口截图、实际证书生成/信任和 DNS/HTTPS 联网验证；配置页以外的并行改动没有处理。功能项没有跳过，不能无损表达的输入明确报错，未识别的已有行保留并提示到文本页编辑。
-
-### 2026-11-22 延后发现修复（codex 分批）与 S01、W01 补审
-
-- **做法**：codex 额度恢复后补跑 S01、W01 审查，然后按区域分三批交给 codex 修改（说明在 `.codex-brief/fix/`：`COMMON.md` 统一规则，`APP.md`、`KERNEL.md`、`SERVER.md` 各一批，结果在 `*.out`），三批互不碰对方的目录，可以并行。改完逐批读关键改动、自己重跑测试后提交。
-- **服务端与网站（S01、W01）**：报告的伴随地址不再凑满 3 台设备就自动发布，改为管理员在后台批准（设备数只作参考，`user-guide.md` 已同步）；升级订单绑定报价时的授权流水修订号，期间授权有变化就不能结算；轮换密钥在替换事务里重新校验会话、旧密钥和停用状态，设备发起的轮换保留自己的座位；账号 ID 改由持久分配器发放（迁移 13），删除的试用账号 ID 不会被重用。网站重发验证码取新的人机验证、显示失败；后台列表丢弃过期响应；账号 CSV 中和公式前缀。`local-check` 带上控制 API token、隔离 token 目录、校验全部 8 份生成配置。
-- **应用**：A04-02（托管配置“设为默认出口”按 catalog 的规则 ID 停用模板 FINAL）、A04-05（活动页链路卡片改用节点库）、A05-05/07/09、A06-02/03/04/06、A07 请求面板的几条、A08-04/06/07、A09-04/05、A10-02（菜单文档代次：菜单项没换就沿用，打开期间的实时更新仍原地刷新）、A10-03/04/05/07。核对时把 Helper 的 DNS 恢复重试从每秒一次改为 1 秒起翻倍、最多 60 秒。
-- **内核**：K04-10、K10-07（REALITY/Vision 处理 KeyUpdate）、K12-04、K13-04/05、K14-01 的 HTTP/2 部分（上传完成后不再立即中止，由 h2 发完剩余帧；驱动仍归隧道流所有）、K15-01（WireGuard UDP 缓冲加大、可取消）、K15-02/04。K14-01 的 HTTP/3 部分没改：`h3-quinn` 拿不到等待 ACK 所需的原始发送流。
-- **验证**：服务端 `cargo test` 除 3 个已知回环用例外通过（`turnstile_guards_code_requests_when_configured` 在基准提交上同样失败），clippy 通过；网站 `node --test website/tests/` 10 项、`local-check` Python 测试 5 项通过。内核：clippy 通过；改动涉及的模块加常用定向集 310 项通过，只剩 3 个 `process::` 回环用例；全量 `--lib` 里失败的 router、api、direct、map_local 用例在基准提交上同样失败，其余失败模块没有改动。应用：`swift build` 通过，全量 `swift test` 只有已知的 8 个用例失败（回环、release 内核、`RulesLogsPageTests` 宽度）。没有在真机上验证这轮改动，需要真机的项目列在 `deferred.md` 末尾。
-
-### 2026-11-22 Claude 桌面账号额度提醒与一键切换
-
-- **做了什么**：参考 claude-swap 的自动切换选号规则（不移植其命令行凭据替换），给 Claude 桌面账号加额度提醒。`ClaudeQuotaAlert.swift`：`ClaudeQuotaAdvisor` 是纯逻辑（当前账号五小时/周额度过线 → 推荐两种额度都在线下、较紧额度剩余最多的账号；已过重置时间的窗口按 100% 算，API 账号不参与），`ClaudeQuotaWatch` 在 `AccountUsageRefresh.record`（当前账号的读数）和当前账号变化时判断，按“账号|窗口|重置时间|阶段”去重（`claudeQuota.alerted` 留最近 50 条），发 `AppEvents`（带“切换到 …”动作）和系统通知（`ScriptNotificationPresenter.deliverClaudeQuota`，点击后确认切换）。`ClaudeDesktopSwitch` 统一了账号页、桌面账号卡片和提醒三处的打开/切换（写 `claudeDesktop.lastOpened`），`confirmDesktopSwitch` 从 `DesktopCards` 移出共用。账号页加提醒 Notice 和“额度提醒”菜单（`claudeQuota.threshold`，0 为关闭，默认 90）。
-- **设计取舍**：桌面端切换要退出重开 Claude，所以只提醒、点了再确认，不做后台自动切换。非当前账号不后台查询，推荐依据可能是旧读数（重置时间已过的除外）。
-- **验证**：`swift test --filter 'ClaudeQuota|AccountUsageRefresh|DesktopCard|Localization|AppEvents|Script'` 通过（新增 `ClaudeQuotaAdvisorTests` 7 项）；全量 `swift test` 688 项中失败的都是已知回环用例，另 `RulesLogsPageTests`、`StoppedProbeTests` 在改动前同样失败。`SLUICE_CODEX_SNAPSHOT_DIR` 渲染的 `claude-620.png` 确认提醒条和按钮显示（样例改为未来的重置时间，`ClaudeAccountsView.previewActive` 只供渲染）。没有在真实 Claude 桌面端和真实账号上跑过提醒和切换。
-
-### 2026-11-22 分片审查：28 片中 26 片的发现已核实并处理
-
-- **方法**：按 `.codex-brief/review/shards.txt` 分 28 片，由 codex 并行只读审查（只报问题不改代码），每片要求逐文件读完并附覆盖表。报告里的每条发现都先读代码核实，再修复、写回归测试、跑定向测试和 clippy，按片提交（`6f51f2f` 到 `68b1ea2`）。S01（服务端）和 W01（网站和打包脚本）的报告因 codex 额度未到，之后补。
-- **内核（K01–K15）**：守护的出口地址族贯穿 MITM 和规则集下载，MITM 上游登记为活动连接；共享策略子图只展开一次，组环路按全部自动分支检查；UDP 建立有总超时。重载时读不到的规则集保留原内容，MRS `+.` 只匹配子域，规则行自带的 `no-resolve` 保留，陈旧缓存回退记为更新失败，模板与签名成对保留。模块段名规范化后再判断本地文件，模块的 DNS 设置在合并时校验，模块下载先校验格式。DNS 用随机事务 ID 并校验问题段，SERVFAIL 不打断其他服务器，DoH 有大小上限，DoQ 遵守跟随出站，缓存有代次，超过 MTU 的回复截断并支持 TCP DNS；读不到系统 DNS 时不接管。SOCKS5 UDP 做 QUIC 嗅探，守护断开后拦截回包，被拒目标会重试。导入时 dialer 链路按整张图判断，支持 provider 里的链路和 base64 订阅，URI 用户信息里的 `+` 保留；sing-box 的 SSH 主机密钥、端口跳跃和跳跃间隔正确转换。控制 API 的 token 文件按描述符设置属主，订阅地址对无 token 的请求脱敏，accept 失败会重试。诊断脱敏补漏；REALITY/DER 越界和握手总量有上限；SS2022 回包有重放窗口，SSR `table` 拒绝而不是当明文；端口列表和跳跃间隔有上限；WireGuard 拒绝非单播地址并校验 ICMP 回包来源。
-- **应用（A01–A10）**：配置与选择文件一起回滚；节点库改名同步守护，`use=*` 配置的已选节点也迁移；导入链路重名、订阅表单保留过滤参数、节点范围里“手动添加/链路”组、带过滤的智能配置迁移。守护自定义组只认自己的，组改名同步守护和 DNS 规则，编辑框打开后条目被改时提示重开，预设更新会重试且等所有配置都应用后才清除退役记录。规则“插到最前面”放在模板标记之前，“在本机修改此组”可保存，策略组候选包含节点库。重启后系统代理指向新端口，唤醒检查绑定恢复代次，轮询结果做代次检查。HTTP 重放流式计数且请求完成后才可重放；反馈脱敏补漏；`setGeneral` 写生效的那一行；定位参数的翻译能填入。Token 用量溢出与日志替换、Claude 卡片跟随后台账号；从任何地方切换配置都保留未保存的草稿。CI 脚本恢复 MITM 证书和 pf 规则。
-- **没有改的**：VMess 16 位 nonce 回绕是协议设计，改了会打断 1 GB 以上的传输。菜单行 ID 跨文档唯一的做法会破坏辅助程序按 ID 对比菜单，已撤回，以后在协议里加文档代次（A10-02）。其余见 `deferred.md`。
-- **验证**：每片修完跑了相关的内核定向测试、clippy 和 Swift 测试。剩下的失败都是本机回环环境导致的已知用例，与会话开始前的提交逐项对比过（router、reload、ruleset、guard/process/inbound、mitm）。有一处是改出来的：MITM 连接池的键加了地址族，测试仍用旧键，已在 K08 修正。会话开始前与当前版本的完整测试对比见下一条。
-- **完整对比（2026-11-22）**：在会话开始前的提交（`3ab1c6b`）和当前版本上分别跑全部内核测试（按模块分批，每批限时 240 秒）和全部 App 测试。内核：去重后基线 632 项全部在当前版本里跑到，当前版本另多 23 项新测试；只在当前版本失败的是 `ruleset::tests::rule_list`，原因是 K02-05 让带 `no-resolve` 的 CIDR 改为匹配器，测试仍断言快速列表，已改测试并加了走完整路由判断的回归测试。App：只在当前版本失败的 `StoppedProbeTests` 两项和 `TakeoverLifecycleTests.testSystemProxyAction…` 要用 release 内核，基线目录没有 release 内核所以被跳过；当前版本里它们因本机连不上 127.0.0.1 而失败，不是回归。`RulesLogsPageTests` 的布局断言在基线上就失败。
-
-### 2026-11-21 Third resume：继续逐区审查（进行中）
-
-- **活动页分区**：完整读取 ActivityView、TrafficStats/View、SubscriptionTraffic、IPInfoView、ProxyChainView；修复活动速率与策略合计的 UInt64 溢出、订阅账本的跨节点/跨内核运行/改名累计溢出；IPInfoCard 的任务绑定 pageActive，隐藏后不再每 15 秒查询，返回恢复。全仓引用检索后删除无调用的 inlineStat/statistic 两段旧控件。
-- **节点库分区**：固定异步校验的目标路径，校验前后比对原文、取消后不发布；文本编辑器提交打开时的快照；临时检查目录在准备失败时也清理；修正改名/删除的排序比较，订阅小时转秒限制乘法范围。新增临时文件回归覆盖旧编辑器、校验期间并发修改、取消及成功发布。
-- **迁移分区**：完整读取 NodeLibraryMigration、ProfileStore、ProfileSnapshotLoader、ProfileDirectoryMonitor、ConfigDraft；移除提前改写选择文件的副作用；不再忽略暂存写入错误或四轮后未检查的结果；保留的配置不兼容时中止，过滤节点不能列出时中止。`ProfileFileEdits` 预先准备原文/新字节、检查并发修改、拒绝链接/非普通文件，在写入失败时恢复全部已尝试的文件；迁移最后才删除旧库，恢复备份及双选择文件改名共用此逻辑。未声称多文件断电原子性。
-- **策略分区**：读取 PolicyBrowserView/GroupEditor/GroupSection/Organization/Presentation/Graph/CollapseState、StructuredConfig；关系图用全局访问集合遍历菱形共享子图，避免指数级重复与递归栈；链路显示最多展开 256 次，循环校验改为显式栈。编辑器补列节点库订阅（含空订阅），SCRIPT 规则纳入改名和删除保护。
-- **账号扩展宿主分区**：读取 AccountUsageRefresh、CodexExtensionManager、CodexAccountSwitching/Login、ClaudeDesktopSession/LoginMonitor、ClaudeAccountsView、AccountExtensionKind/Card；扩展管道改为带截止时间与取消检查的非阻塞读写，关闭输入不触发 SIGPIPE，限制请求 4 MiB，退出时 TERM→KILL 并等待回收；旧 stdout 被子进程持有时也不再无限等待。账号扩展自身实现/共用协议和其余账户控件尚未逐行闭环。
-- **共用控件分区（继续）**：完整读取 Components、Sheets、DesignSystem、SemanticColors、ActionControls、ResizableColumns/Sheet、LiveRates、PageScrollAlignment、ScrollRoom、ProblemNotice、FriendlyError、InteractiveMainActor；订阅预览绑定提交时的 URL/User-Agent，隐藏状态标记停动画，面板宽度及拖动拒绝非有限值、鼠标移开/视图移除平衡 resize cursor。全仓源码/测试/脚本/CI/文档检索后删除无调用的 PaneHeader.heading、旧 PolicyView 折叠状态/方法及 PolicyGroupCollapseState.swift 和只测试它的旧测试文件，合并相同的 glassButton 系统版本分支。Swift build 和相关纯测试 24 项通过，未做 UI/性能实测；DesktopCards、结构化编辑器、账户共用控件等还没闭环。
-- **出口守护分区**：完整读取 EgressGuard/View、GuardAppScan、GuardFlowFeed、GuardPresetFeed；守护刷新绑定内核代次、配置和请求顺序（脚本/模块/规则集状态同步加代次检查），全机套接字/应用扫描在完成后复核上下文；通知去重按当前快照裁剪、应用查找缓存限制 512 项；拦截总数饱和、极端时间戳不溢出、非法 CIDR 前缀不匹配。守护字段拒绝引号/换行，检测 URL 有逗号时引用；链路编辑增加打开时的节点库快照和改名前校验。共享发现完成时合并当前发送记录，避免覆盖并发完成的记录。新守护回归 5 项和相关纯测试 24 项、root guard（筛选含 WireGuard）28 项、build/clippy 通过。自定义节点组与守护仍分两次保存，完整 UI/实际接管没测。
-- **报告/诊断分区**：完整读取 Reports、DiagnosticsExport、FeedbackAttachments；自动内核异常上报去掉路由日志，恢复文案承诺的隐私边界；崩溃扫描移到后台，先校验普通文件并限读 2 MiB，拒绝链接/FIFO；Mach-O fat 偏移用精确整数转换并校验 UUID 命令长度，避免损坏文件触发溢出或跨命令读取。报告测试改用内存偏好，新增 2 GiB 稀疏文件/链接/FIFO/恶意 Mach-O 回归，与更新/输入合并 50 项通过。诊断 CLI 的超时与完整导出仍未验证，不把主文件阅读等同运行闭环。
-- **更新驱动分区**：完整读取 Updater 和 UpdateWindow；下载累计饱和、appcast 长度转 Int64 采用 clamping，解包进度拒绝非有限值并限制 0–1；取消/完成先清空回调和关闭旧窗口，再执行回调，避免同步的新回调被清掉。更新/feed 6 项纯测试通过，没有运行 Sparkle 安装。
-- **规则/模块/配置输入分区**：完整读取 RuleView、RulePageLoader、RuleSetsView、ModuleList、Scripts/View、ConfigView/ProfilesView/NewProfileSheet、SettingsViews/MaintenanceSettingsView、LanAccess；模块新增字段校验，订阅小时转秒逻辑共用。模块回归发现 Swift 将 CRLF 当作一个 Character，原有字符集合检查漏掉单 LF/CR；修复 9 个文件的 16 处校验，另补 allowedIPs 换行检查，跨表单回归覆盖 LF/CR/CRLF/U+2028/U+2029。尚未将结构化编辑控件/RuleCatalog 等整套链路称为审完。
-- **验证**：输入/请求/规则集/脚本/策略 28 项通过；与报告/更新合并筛选 50 项通过，Swift build、root clippy 和 util 非回环 5 项通过。临时 shell 夹具覆盖忽略 TERM、进度后取消、提前关闭 stdin，连同模拟账号切换/登录等共 25 项通过；加上更新/feed 6 项，合并筛选共 31 项通过，Swift build 和 root clippy 通过。util 一项既有 TCP 回环超时，排除此项后 5 项通过。没有启动真实账号扩展或桌面端。策略/结构化配置/节点库 39 项、Swift build、root rule 定向测试与 clippy 通过。迁移/范围/文件事务 17 项、Swift build、root config 23 项与 clippy 通过；新增故障注入覆盖最后一次写入后失败、旧库删除回滚、新文件清除、过期快照与选择 JSON 损坏。节点库/范围/订阅/策略纯逻辑 20 项与 Swift build、root clippy、节点行往返通过；另 root clippy、stats 3 项；Swift build、20 项纯流量/IP/速率测试通过（包含新增大计数跨节点/重启/改名持久化回归）。没有运行应用、真实网络或访问实际账户数据。其余分区审查继续，尚未宣称全量完成。
-
-### 2026-11-21 Second resume：授权流水、菜单身份与恢复安全（未全量完成）
-
-- **决定与提交**：按 coordinator note 跳过已完成的决定 1；`1bbcaae` 完成授权流水与迁移/乱序退款，管理员编辑和延长在写事务内重读；`3fefb0a` 完成双向 Mach audit token、同包与团队校验及认证 ping。没有恢复旧 stash 或重做前轮提交。
-- **继续修复**：`963db1d` 消除 MRS 长分支的平方级前缀拷贝，限制 MRS/SRS 域名展开并拒绝损坏/尾随数据；`cb9f5b1` 提前身份缓存按 transport/client/peer-port 分开、绑定代次、限制 4096 项和 32 个预取；`8b81d8e` 供应商计数溢出饱和、零台数不可用、旧授权成功/401/反激活不覆盖新登录，注入内存凭据/偏好/HTTP 做回归；删除经全仓引用检查无调用的 Keychain.resetCache。
-- **恢复与生命周期**：`40bda56` 校验特权 DNS 备份和锁的所有者/权限/类型/硬链接数、拒绝符号链接/FIFO/超大文件，不覆盖发布新备份；Helper 拒绝大于 512 MiB 或复制中变长/变短的内核并清理失败暂存。`b43283c` 嵌入内核清理完才准重启、并发 stop 等待且不误发宿主 SIGTERM，QUIC poller 避免关闭时丢唤醒与锁内回调。
-- **覆盖与限制**：补读 main/process/MRS/SRS/GeoSite/FFI/QUIC Initial/ICMP、API/SSE/License/Updater 主文件、MenuBridge 两端和 Helper/NE 文件；没有完成所有剩余页面、传输/导入/MITM/脚本、诊断/迁移、资源/英文键/脚本的逐行闭环，**全量审查仍未完成**，余项列在本页规划和任务报告。未声称查完全部死代码或测得应用流畅度改善。
-- **验证**：每个分区提交前 root clippy 和定向测试通过；最终合并筛选 37 项内核测试、Swift build 与 57 项菜单/授权/SSE/feed/Helper 夹具通过（37 Helper + 20 App）。另有 root config 23 项、server 27 单元 + 30 内存流程通过，server clippy 与网站 JS 语法检查通过；三个既有 gateway/Turnstile TCP 回环测试按 brief 跳过。筛选有重叠，不把各轮次数相加为唯一总数。未运行应用/Helper/NE/菜单进程、真实 TUN/代理/DNS/pf、官方互通、CI、部署、打包或推送；未读取/改写实际 Sluice/账号 Library 数据。依赖 h3 警告与 russh future-incompat 保留。
-- **测试环境**：Swift 可执行目标的 main.swift 顶层常量在 XCTest 导入时不会执行初始化；供隔离测试调用的逻辑所用常量放在函数或其他文件内，避免得到零值。DNS/许可证回归只用临时文件、模拟 setter、内存偏好/凭据与 URLProtocol；嵌入生命周期只用假线程和 Unix socketpair。
-
-### 2026-11-21 系统审查：恢复遗留修改与稳定性修复（未全量完成）
-
-- **覆盖与边界**：先恢复 Resume notes 的 stash，修好服务器编译并提交 HTTP 导出/Token 计数与订单事务；保留首轮七个提交。继续检查网络与守护、各出站的关键生产路径、API/统计/缓存/诊断、Core/接管/Helper、请求/日志/DNS/菜单及服务端源码。没有完成任务要求的所有文件逐行遍历，余项见上面的“审查补项”；不能把本条当成全系统审查完成证明。任务指定的分区短报告为 `.codex-brief/audit-result.md`，不另建进度报告。
-- **修复**：规则深度/输入与重载身份、CONNECT 已缓冲握手、失败网络设置回滚；守护网络代次避免旧探测污染缓存。SS/SSR/VMess/mieru/Snell 与 Vision/ShadowTLS/obfs/mux/HTTP CONNECT/Upgrade 的流拥有后台任务，关闭/取消后释放静默对端；sing-mux 清理注册并限制错误正文。Hysteria2 响应消费保持边界，v1/v2 共用有界 UDP 重组、校验分片且不发送截短报文；AnyTLS 限制填充放大。模块 Unicode、导入地址分隔符、满额脚本存储、API 缺少名称的切片 panic、诊断转义密码与全局节点库地址脱敏及日志超大写入均已处理。
-- **应用/服务端**：保留跨读取片段的 UTF-8，地区检查绑定配置/内核代次，cURL 方法转义，Token 非负与饱和运算；团队签名预设更新、厂商前缀边界、请求详情拖动起点及菜单绘制/操作变化。订单状态/授权事务提交，退款不覆盖后续授权；登录事务复核当前密钥、名额和试用，Argon2 限并发/队列且取消后仍占用计算名额；报告文件名编码、计数溢出、管理员共享校验与守护决定归属、日期校验、限流存储上限与满表清理节流。
-- **移除/共用**：删除无调用的旧节点添加/最终组编辑/非流式测速/订阅包装函数、被登录事务替换的五个存储函数、旧请求卡片与 `RequestApplicationGroup.swift` 及旧测试夹具；引用检索覆盖源码、脚本、CI 和文档。共用流持有器、JSON 转义、UDP 分片、缓存所有者定位、管理员鉴权和 `PaneResize`；AGENTS 代码地图、README、已有用户/API 文档同步。
-- **验证**：各分区提交前 root clippy 与定向内核测试通过；网络/守护一组 59 项，SSR 14、VMess/VLESS 12、Hysteria v1/v2/分片 20、AnyTLS 13、mieru 3、sing-mux 5、Snell 5、HTTP CONNECT 4、obfs/ShadowTLS/Vision/Upgrade 15、API/统计/连接 14、诊断/缓存 20（1 个既有特权测试忽略）分别通过，筛选之间有重叠，不累加为总数。Swift build 及 HTTP/Token 16、Core/AppPicker/订阅组 15、守护 9、请求表现/速率/日志/守护 20、纯菜单协议 4 项分别通过。服务器最终 25 项单元 + 30 项内存流程通过，跳过已知 `gateway_*`/`turnstile_*` 三项 TCP 回环测试，server clippy 通过。
-- **未验证/现有失败**：本机 TCP 回环既有问题仍在，早期 router 筛选 10 个回环用例失败；旧 HTTP 详情夹具同样在 connect 超时，已改 duplex 并通过。流式策略探测、token 清理等其余回环测试未全跑。未运行完整本机诊断导出、实际系统代理/TUN/Helper/NE 或菜单辅助程序，不改用户 Sluice/账号数据；未做官方独立服务端互通、性能压测、截图、打包、部署或发布。依赖 h3 生命周期警告、russh future-incompat 和未覆盖区域的 Swift 警告仍待另行处理。
-
-### 2026-11-21 脚本阶段 5：使用说明与规划同步
-
-- **做了什么**：第 7 节加入六种脚本的配置、输入/输出、正文处理、接口、限制和 API；第 10 节不再把 Script/Module 标为未实现，保持“导入只取节点”的产品边界。同步 README、AGENTS 代码地图和测试矩阵，移除已经过时的设计/待定问题，规划 C 第 2 项标完成。
-- **验证**：沿用阶段 4 的 93 项脚本相关内核测试、配置/规则/模块 30 项、Swift 16 项、clippy、release/staticlib 与当前库的 NE 重链接；校对文档与接口、符号、链接，`git diff --check` 通过。所有手工项目的结果栏保持空白。
-- **留下的问题**：S-01–S-05 真实验证尚未执行，未做打包/公证/发布；可选的非特权子进程、WebView/generic、Loon/QX、brotli 和媒体通知不在本次实现范围。未触碰用户 Library 数据、运行中的 Sluice 或系统网络。
-
-### 2026-11-21 脚本阶段 4：集成、边界和构建验证
-
-- **做了什么**：补充原创兼容夹具和内存 origin/控制 API 测试。修正 abort 关闭 HTTP/HTTP3 请求并保留记录、模拟响应也走响应脚本与静态重写、显式策略组解析、域名分流与已校验 IP 固定、防止 DNS 重入、跨 HTTP 回调的 Cookie、取消任务、未处理 Promise 异常和资源上限。CLI route 绑定宿主，能调用完整的脚本桥接。
-- **验证**：`cargo test --lib -- script --skip reload:: --skip api::tests::subscriptions_endpoint` 93 项通过（含 200 并发、满队列、QuickJS 中断/内存/Realm、双工 HTTP 顺序/gzip/abort、HTTP 客户端、API 鉴权/手动运行、模块和导入）；另跑 config 23、rule 4、module 3 项通过。`cargo clippy --all-targets -- -D warnings` 通过；Swift build 与 ScriptTests/CommandPaletteTests/ModuleConfigTests/HTTPExchangeTests 共 16 项通过，英文 strings lint 通过。原始 `-- script` 会匹配 subscription，三个已知回环测试失败后中止，以上筛选避开它们。
-- **体积与内存**：ARM64 release 内核约 35.7 MiB、staticlib 89.1 MiB；已编译并链接进 SluiceTunnel（Debug 可执行文件约 39.5 MiB）（仅构建，不打包、不运行）。20 个脚本、每 worker 16 MiB 限额的独立测试进程 RSS 从 10224 到 29504 KiB；这不是实际 NE 沙盒的常驻内存或系统上限验证。C 构建用 `MACOSX_DEPLOYMENT_TARGET=14.0 CFLAGS=-mmacosx-version-min=14.0`。
-- **留下的问题**：依赖原有 h3 生命周期警告与 russh future-incompat 提示仍在；真实 NE/Helper、系统通知、睡眠后 cron、远程更新和界面视觉留在手工测试清单，不操作本机运行中的 Sluice 或网络。
-
-### 2026-11-21 脚本应用页与通知
-
-- **做了什么**：`Scripts.swift` / `ScriptsView.swift` 在“规则”增加“脚本”标签，显示类型、触发条件、来源/哈希、上次执行与错误，配置和全局开关写回配置，模块脚本提供本次内核的开关（热重载保留）；cron 可点“运行”或经命令面板执行。HTTP 详情显示脚本执行和 debug 输出。通知 SSE 与断线/隐藏窗口补取共用 ID 去重，进入 `AppEvents` 和 `UNUserNotificationCenter`，只在用户点击时打开 HTTP(S) 链接；新增文案补英文。
-- **验证**：`swift build` 通过，新增纯模型测试覆盖文本保存、API 解码、通知去重/安全链接、命令面板和旧内核兼容；没有运行应用或写用户数据。相关完整测试结果在最终验证记录补齐。
-- **下一步**：补内存集成、并发和边界测试，跑 clippy、Swift 测试、staticlib/NE 编译，然后整理用户文档。系统通知和页面视觉仍待手工验证。
-
-### 2026-11-21 脚本阶段 2：规则、DNS、事件和定时任务
-
-- **做了什么**：`Matcher::Script` 与每次决策缓存、`requires-resolve`，Host DNS 脚本与可选 TTL 缓存，内部/引导/节点域名解析跳过脚本；六种脚本类型、croner 五/六段表达式、睡眠期间不补跑、启动/重载/网络/通知事件。`$notification` 经 SSE 发布并保留 50 条，手动执行 cron 端点、全局 scripting 开关、网络与环境、GeoIP/ASN/ungzip 和有限的进程内策略接口；远程脚本按更新间隔重载，哈希变化发事件。
-- **验证**：执行宿主和规则/事件/cron/引用检查共 11 项精确测试，另加 DNS 真实线包缓存与导入测试；均使用内存或临时目录，完整结果在最终验证记录补齐。
-- **下一步**：macOS 的脚本标签、开关、运行与通知展示；NE/Helper 的真实运行和内存仍需发布前手工验证。
-
-### 2026-11-21 脚本阶段 0/1：执行宿主与 HTTP 钩子
-
-- **做了什么**：`src/script/` 引入 QuickJS-NG（rquickjs），两个工作线程、256 项有界队列、每次新 Context、字节码缓存、强制时限与内存/栈限制；配置严格解析，MITM 请求/响应脚本、二进制和多值头、压缩正文、存储、定时器和经 Router 的 HTTP 客户端；模块可前置脚本，相对资源按模块来源定位，远程模块禁止本地文件。请求详情和 `/v1/scripts` 返回执行状态。
-- **验证**：执行宿主 6 项测试通过（返回值、超时、内存炸弹后的恢复、隔离、存储及地址限制）；HTTP 钩子使用内存正文验证，精确测试结果在后续阶段统一补齐。`cargo test --lib -- script` 同时匹配 subscription，命中了已知回环下载失败，改用精确模块筛选。
-- **下一步**：规则、DNS、事件、cron 与通知，再接应用页；未启动应用或操作本机网络。
-
-新的放在最上面。每条写做了什么、在哪、怎么验证的，以及留下的问题。
-### 2026-11-21 无用代码与文案清理、审查遗留的测试回归
-
-- **删除**：应用里没有任何调用的 `ApplicationRequestPicker.swift`、`AppEvents.hasItems`、`splitRate`/`splitBytes`、`DS.accentFill`、`MenuColumnView.arrowGap`、`RequestMenu.nsMenu`、`ExtensionsView.accountTool`、`TokenLogScanner.completeLines`、`Core.seedRequestsForTesting`/`upRate`/`downRate`（逐个在 Swift、Rust、脚本、CI 和文档里检索确认）；英文文案里中文原文已不在任何源码中的 505 条（只含格式符、无法靠文本确认的条目保留）。设计规范里列出的 `glassTile`、`sidebarSelection`、`warnFill` 保留；系统和 Sparkle 按名称回调的委托方法不算无用。
-- **修复的回归**（审查期间引入、`swift test` 全量运行才发现）：规则编辑器缺少 `SCRIPT` 的类型说明；“规则”页第四个标签（脚本）让页头在最窄窗口下超宽，切换器从 340 缩到 280；出口守护的旧测试仍认为只剩团队标识的守护应被丢弃（团队标识守护是有意支持的，改测试）；菜单桥测试在未打包时期待请求成功，而身份校验会拒绝无法证明来源的请求（改为验证拒绝）。
-- **验证**：`swift build`、`plutil -lint`；`swift test` 全量只剩已知依赖 127.0.0.1 的套件（E2ELaunch、GlobalNodeTest、GroupTestHTTPStream、GuardFlowFeed、StoppedProbe、TakeoverLifecycle）失败，改动前同样失败。
-- **留下的问题**：全量逐行审查仍未完成（桌面卡片、结构化编辑器等界面，内核、导入、MITM、脚本的剩余文件），见 `.codex-brief/audit-result.md`。
-### 2026-11-21 服务端订单：报价时效与待付上限（审查遗留决定 1）
-
-- **决定**：待付订单的报价 24 小时内有效，过期后状态改为 `expired`，不能再确认付款；每个账户最多 3 笔待付订单，第 4 笔不再报错，而是取消最早的一笔。管理员改授权与付款结算各自在一个事务里、在事务内重新读取当前授权（`settle_order` 已是这样）。
-- **做了什么**：`server/src/store.rs` 新增 `ORDER_TTL`、`MAX_PENDING`、`make_room_for_order`，`settle_order` 确认付款前检查报价时效；`billing::create_order` 改用 `make_room_for_order`。网站加了 `order.expired` 文案，`website/AUTH.md` 写明规则。
-- **验证**：`store::tests::stale_quotes_expire_and_new_orders_make_room`；`tests/flows.rs` 的第 4 笔订单改为取消最早一笔；服务端 26 单元 + 30 流程测试和 clippy 通过（3 个回环测试跳过）。
-- **留下的问题**：退款改成授权流水、菜单栏通信身份校验和剩余的逐行审查交给 Codex（`.codex-brief/audit.md` 的 “Second resume”）。
-### 2026-11-21 规划 C：策略编辑器
-
-- **做了什么**：批量编辑（多选、批量改、删、上下移）在 `StructuredConfigEditors` 里已经有。新增：拖动排序（`StructuredConfig.moveBatch(_:before:in:)`，拖一行或它所在的选中行放到目标行前面，规则和策略组都可以）；引用关系图（`PolicyGraph.swift`：纯模型 `PolicyGraph` 从已载入的组和规则算出入口、上下游、没被引用的组、循环引用和最终出口，`PolicyGraphSheet` 在“策略”页右上角打开，左边是可展开的树，右边是选中项的上下游）；从请求打开规则（`RequestIntent.showRule`，菜单项“在规则中查看”，`Core.focusedRule` 让“规则”页清除搜索、滚到那条并标出）。
-- **验证**：`ConfigBatchEditingTests.testDraggingRowsPutsThemInFrontOfTheDropTargetInTheirOrder`；`PolicyGraphTests`（入口顺序、默认出口、上游、没被引用的组、循环、出口不因循环卡住；请求菜单有“在规则中查看”，规则名的宽松比较）；`swift build` 通过。
-- **留下的问题**：界面没有截图确认；拖动只在配置的结构化编辑器里，“规则”页的只读列表不能拖。
-### 2026-11-21 规划 C：局域网连接与网关模式
-
-- **做了什么**：`[General]` 新键 `allow-lan`（解析时把 HTTP、SOCKS5 监听的主机改成 0.0.0.0）、`lan-auth = user:password`、`lan-allowed-ips`、`gateway-mode`。`inbound::LanPolicy`（在 `Router` 里，随重载更新）：非本机来源只接受允许的地址（默认私有地址）；设了认证时，HTTP 要 `Proxy-Authorization: Basic`（否则 407），SOCKS5 要 RFC 1929 用户名密码。系统扩展的监听经 `http_conn`/`socks5_conn` 走同样的检查。网关模式在 `start_tun`（Helper 后端）里：`sysnet::ForwardingGuard` 打开 IPv4/IPv6 转发并在退出时恢复，`tun::serve_lan_dns` 在 0.0.0.0:53 用假 IP DNS 回答允许的设备；系统扩展后端只记一条警告。没开增强模式时网关模式不生效也不报错（应用关闭增强模式时会写 `enhanced-mode = false`）。应用：`LanAccess.swift`（`LanSettings` 读写这几个键，“设置 › 代理服务”里的“局域网连接”卡片和设置表单），`ConfigSummary` 把 `allow-lan`、`gateway-mode` 算进需要重启的变化。
-- **验证**：`inbound::tests::lan_clients_are_limited_to_private_addresses_and_may_have_to_authenticate`（监听改写、默认与自定义地址范围、HTTP 认证、SOCKS5 用户名密码对错、只提供无认证的客户端被拒）；应用 `LanSettingsTests`；clippy、`swift build` 通过。
-- **留下的问题**：网关模式会改动本机网络，按约定没有在这台机器上实测（IP 转发、53 端口、其他设备的流量进入隧道都没验证）；ipstack 对非本机来源的包是否全部接受也要实测确认。
-### 2026-11-21 规划 C：规则集管理
-
-- **做了什么**：内核的 `RuleSet` 记下每次载入的结果（`SetStatus`：更新时间、条目数、来自文件/网络/缓存、失败原因）和命中次数（`Router::eval` 里规则集或 GEOSITE 命中时加一）。同一来源在每条规则里各有一份，`Router::rule_set_usage` 按来源归并，并列出用到它的规则（序号、规则、策略）。新端点 `GET /v1/rulesets`、`POST /v1/rulesets/update`（`Reloader::update_rule_sets`，逐个强制下载，失败的保留原内容）。应用 `RuleSetsView.swift` 是“规则”页的第三个标签：运行时显示上面这些，停止时从配置文本读出规则集（`RuleSetSources`，含嵌套在逻辑规则里的），另列其他配置用到的规则集。
-- **验证**：`ruleset::tests::sets_record_their_last_load_hits_and_the_rules_that_use_them`（两条规则用同一文件归为一组、载入状态、文件不存在时记下原因、只有作出决定的规则计入命中）；应用 `RuleSetSourcesTests`；clippy、`swift build` 通过。
-- **留下的问题**：命中次数在每次重载后从零开始；路由测试（`/v1/route`）也会计入命中；界面没有截图确认。
-### 2026-11-21 规划 C：模块（Module）
-
-- **做了什么**：内核 `src/module.rs`：配置的 `[Module]` 行（`名称 = 路径或地址, enabled, argument, update-interval`）解析进 `Config::modules`；`module::apply` 在 `reload::build_inner` 和 `catalog` 最开始，把启用的模块按设计文档的规则合并进配置原文（`Config::source`）再解析：可前置的各节插到最前（列在前面的模块优先，模块的 `FINAL` 不要），`[General]` 只许可移植的键、`[MITM]` 只许 `hostname`，支持 `%APPEND%`/`%INSERT%`、`{{{参数}}}`、`#!system`、`#!requirement`；规则引用的策略必须是配置或节点库已有的。载入时不合规或读不到的模块只跳过它自己，结果在 `Config::module_status`（`GET /v1/modules`、`catalog` 的 `modules`）；严格检查拒绝内容不合规和本地文件不存在，远程下载失败不拒绝。`sluice module-preview` 给应用的添加表单用。设计文档的待定问题按建议定：模块存在配置里、运行时只跳过出错的模块、列在前面的优先。应用：`ModuleList.swift`（`ModuleEntry` 读写 `[Module]` 行、`ModuleConfig.setting` 整节改写并保留注释、`ModulesView` 卡片列表、`AddModuleSheet` 先读取后添加、`ModuleArgumentsSheet`），“规则”页加“规则 / 模块”切换（`RulesPageSwitch`）。
-- **验证**：`module::tests`（参数、列出顺序、`FINAL` 不要、`%APPEND%`/`%INSERT%`、Host；引用不存在的策略、改监听口、带节点、`#!system=ios`、文件不存在、停用的模块各自的结果，严格检查拒绝；行的读写、`#!requirement`、预览）；应用 `ModuleConfigTests`（行的往返、整节改写保留注释和其他节、删除最后一个模块去掉整节、状态解码）；`swift build`、clippy 通过。
-- **留下的问题**：界面没有截图确认；含 `[Script]` 的限制已在脚本阶段解除；没有用真实的公开模块测试。
-### 2026-11-21 规划 B：mieru
-
-- **做了什么**：`src/mieru.rs`，按 mieru 的协议文档和 `pkg/protocol` 写的 TCP 客户端：密钥 `PBKDF2-HMAC-SHA256(SHA256(密码‖0‖用户名), SHA256(按 2 分钟取整的 Unix 秒), 64 次, 32 字节)`；每个方向 XChaCha20-Poly1305，24 字节初始 nonce 明文先发，之后每次加解密前加一，客户端的初始 nonce 末 4 字节是用户提示；段是 32 字节元数据单独加密（48 字节），数据段带前后填充；TCP 上没有确认和窗口。每个连接一条新的 TCP 连接、一个会话，打开会话的段里带 `05 01 00 地址` 请求，读到 `05 00 00 地址` 回复后才把数据交给应用；UDP 用 `UDP ASSOCIATE` 后按 `00 长度 SOCKS-UDP 包 ff` 在会话里传。节点行 `mieru, 服务器, 端口, username, password, port-range`，YAML `type: mieru`（只有 `port-range` 时也行）；在链路里作为最后一跳可用。
-- **不做的**：mieru 的 UDP 传输（`transport: UDP`，有确认、重传和窗口，要另写一套）、低熵模式、多个会话复用一条连接（`multiplexing`，只影响性能）。
-- **验证**：`mieru::tests` 用按文档写的测试服务端检查用户提示、请求随打开会话的段一起发出、回复分两段到达时正确去掉、30 KB 往返和关闭会话；密钥按 2 分钟一档，并和逐步写出的构造一致；nonce 按大端整数进位。节点对照里 mihomo 示例的 mieru 节点现在能导入（基线已更新）。
-- **留下的问题**：没有和真实的 mieru 服务端互通；UDP 包在会话里的格式只按文档写，没有对照代码。
-### 2026-11-21 规划 B：Hysteria 的 Brutal 拥塞控制
-
-- **做了什么**：`src/brutal.rs` 是 quinn 的拥塞控制器，按 Hysteria 的算法：窗口 = 速率 × 平滑 RTT × 2 ÷ 确认率，确认率取最近 5 个一秒槽里确认与丢失的包数，样本不足 50 时为 1，最低 0.8。速率共享（`BrutalConfig.rate`），握手后可以调整。Hysteria v1 每次建连都用 Brutal，先按 `up`，服务器的 hello 给出接收速率后改用它（以前上传用 quinn 默认的 Cubic）。Hysteria 2 新增节点参数 `up`、`down`（节点行、YAML、sing-box 的 `up_mbps`/`down_mbps`；以前这两个参数被当作性能参数丢掉）：认证时把 `down` 填进 `Hysteria-CC-RX`，有 `up` 且服务器没回 `auto` 时上传改用 Brutal，速率取 `up` 和服务器接收速率的较小值，否则用 BBR。quinn 的连接不能中途换控制器，所以 Hysteria 2 用 `SwitchConfig`：两个控制器同时接收事件，由认证结果决定用哪个的窗口。新增依赖 `quinn-proto`（quinn 本身就用这个 crate，只为写出 `RttEstimator` 类型）。
-- **验证**：`brutal::tests`（窗口随速率、RTT、确认率变化，丢包到下限为止，旧槽 5 秒后作废，共享速率可调；切换器先用 BBR 后用 Brutal）；`hysteria2::tests::uploads_use_brutal_only_with_an_up_rate_and_no_auto_from_the_server`；Hysteria v1 的内存服务端测试在 Brutal 下照常通过。
-- **留下的问题**：quinn 的发送节奏按窗口和 RTT 计算，没有 Hysteria 自带的按速率发送的节拍器，突发会比官方客户端大一些；没有和官方服务端实测吞吐。
-### 2026-11-21 规划 B：juicity
-
-- **做了什么**：`src/juicity.rs`，按参考客户端（daeuniverse/outbound）实现：QUIC（TLS 1.3，ALPN `h3`，拥塞控制 bbr/cubic/new_reno），每条连接在单向流上发一次 `0x00 0x00 uuid token`（令牌是 TLS 导出值，标签是 UUID 原始字节，上下文是密码），不等回复；TCP 流以 `0x01 地址` 开头，UDP 流以 `0x03 地址` 开头，之后每个包 `地址 长度 数据`（和 sing-mux 的包格式相同，复用 `udp::Framing::SingMux`）。地址按参考客户端用 SOCKS 式类型字节（规范文档里的表与代码不一致，以代码为准）。`pinned-certchain-sha256` 用自定义证书校验比较整条链的哈希。节点行、`juicity://` 链接和 YAML `type: juicity` 都能读；mihomo 不支持 juicity，所以节点对照里没有它。
-- **验证**：`juicity::tests` 用内存 QUIC 对端检查认证令牌、证书链哈希、TCP 和 UDP（两个不同地址的包），换一张证书时连接失败；链接与节点行往返。
-- **留下的问题**：没有和真实的 juicity-server 互通。
-### 2026-11-21 规划 B：sing-mux 多路复用
-
-- **做了什么**：`src/singmux.rs`。Shadowsocks、VMess、VLESS（无 flow）、Trojan 节点的 `smux=true`（YAML `smux: {enabled: true}`）：每个节点一条会话（`Outbound::Mux`，经节点连接 `sp.mux.sing-box.arpa:444`），连接是会话里的流，流请求为 2 字节标志加 SOCKS 式地址，响应状态在第一次读取时检查（失败时把服务端的错误文字作为读取错误）。会话协议 `smux`（xtaci/smux v1，客户端流号 3、5、7…，帧头小端）和 `h2mux`（HTTP/2 直连，每个流一个 `CONNECT localhost`，默认）；`smux-padding` 按 sing-mux 的规则给前 16 次读写各加 256–767 字节填充；UDP 用包带地址模式（`udp::Framing::SingMux`），`smux-only-tcp` 时走节点自己的 UDP。会话断开后重建；在链路里每个连接单独建会话（`connect_unshared`），否则会绕过链路。配置里是 `ProxyDef::Muxed` 包装，节点行 `smux=true, smux-protocol=…, smux-padding=true, smux-only-tcp=true`。
-- **不做的**：yamux（帧格式和窗口更新要另写一套，订阅里少见）；Brutal（要两端的 Linux 内核模块，macOS 做不了）。这两种节点跳过并写明原因。`max-connections` 等只影响会话分配，不使用。
-- **验证**：`singmux::tests` 用测试服务端跑 smux 和 h2mux、有无填充，三个并发流（含 200 KB）、远端拒绝的错误文字、UDP 每个包保留自己的地址；`yaml_nodes::tests::smux_rides_on_ss_vmess_vless_and_trojan_and_survives_the_node_line`；节点对照样本加了两个 smux 节点，和 mihomo 一致。
-- **留下的问题**：没有和真实的 sing-box、mihomo 服务端互通（等 `CI` 重新启用后加进 interop）。
-### 2026-11-21 节点库改造第 8 步：验证
-
-- **真实配置迁移**：新增只在设置 `SLUICE_MIGRATION_SAMPLE=<profiles 目录>` 时运行的 `NodeLibraryMigrationCoreTests.testARealProfilesFolderMovesWithTheSameRouting`：把目录复制到临时位置（原目录不写），迁移前后对每份配置的 9 个常见目标跑 `sluice route` 比较。用本机 3 份真实配置运行：移入 2 个订阅，没有需要处理的配置，27 个路由判断全部一致（含经真实订阅节点的出口）。
-- **测试**：应用相关 43 个测试通过；内核按模块跑 profile_import、yaml_nodes、config、singbox、subscription、transport、vless、vmess、hysteria、tuic，只有已知的回环测试失败（本机 127.0.0.1 不通，和改动前相同）；clippy 通过；节点对照无新差异。
-- **没做到的**：界面截图。本机正在运行正式版 Sluice（经 Helper 的增强模式），开发版没有单独的数据目录，启动它会对正式版正在用的配置做迁移，所以没有启动；需要在没有其他 Sluice 运行的机器上，或给应用加数据目录参数后再做。GitHub `CI` 仍被停用，interop 没跑。
-### 2026-11-21 节点库改造第 6 步：删除过时代码、节点级对照
-
-- **做了什么**：内核删除订阅库第一版（`resolve_library`、`LIBRARY_FILE`）和 `import-profile` 命令；外部来源的 `import-groups` 在载入时报错，提示打开 Sluice 转换（`Config::allow_followed_sources` 只给迁移用的 `detach-profile` 和测试打开）；完整导入的转换代码改为只在测试里编译，留作对照。应用删除导入完整配置窗口、订阅库第一版的界面和函数、导入上报，`SubscriptionLibrary.swift` 只剩迁移用的读取。两处判断留作长期兼容规则。
-- **节点对照**：`scripts/ci/node_compat.py` 取代 `import_compat.py`：同一文件交给 `sluice import-nodes` 和 mihomo（每个条目单独 `mihomo -t`，再整体载入读 `/proxies`），逐节点比较取舍、协议和 `dialer-proxy` 链路。基线 `node-compat-baseline.json`，每周工作流 `node-compat.yml`。
-- **对照发现并修好的**：VMess/VLESS 的 `uuid` 写成普通文字时按 Xray/mihomo 的规则映射成 UUID（`vless::parse_user_id`，最长 30 字节）；VMess `network: http`（TCP 上的 HTTP 头伪装）新增为传输层 `Layer::HttpHeader`，YAML `http-opts`、vmess 链接 `type: http`、vless/trojan 链接 `headerType=http` 都能读，节点行写作 `http-header=true, ws-path=…, ws-headers=…`；之前 vmess 链接里的 `type: http` 被静默忽略，现在按伪装处理。`subscription_live.py` 改用订阅配置。
-- **验证**：`vless::tests`（Xray 文档里 `example` 的映射值）、`transport::tests::http_header_camouflage_sends_one_request_head_and_drops_one_response_head`、`yaml_nodes::tests::vmess_http_camouflage_keeps_its_path_host_and_headers_through_the_node_line`、`subscription::tests::to_line_roundtrips`（链接）；clippy 通过；节点对照无新差异。应用 `swift build` 通过。
-- **留下的问题**：HTTP 头伪装没有和真实 Xray 服务端互通；mihomo 示例里还跳过的有 SSR `auth_sha1_v4`、snell 和 ss 配 shadow-tls 时的指纹、VMess `h2-opts`/`mkcp`、mieru（规划 B）以及 Sluice 不做的协议（tailscale、openvpn 等）。
-### 2026-11-21 节点库改造第 5 步：升级迁移
-
-- **做了什么**：升级后首次启动时，把每份配置自己的订阅、手动节点、只由节点组成的链路、旧式 `policy-path` 组和订阅库第一版的引用移进节点库；跟随型完整导入从最后一次下载停止跟随，转不了的不动并标“需要处理”（可“只保留本地组和规则”）；每份配置迁移后都经内核检查，不通过的保持原样；全部文件先备份，节点页 30 天内可恢复；完成后发一条通知，配置列表标出需要处理和需要检查的配置。
-- **修的问题**：迁移时没动的配置会因为和节点库重名而载不进来（现在保留它们的名字）；节点库里一个下载不了的订阅会让所有配置的严格检查失败（现在只算这条订阅的错误）。
-- **验证**：`NodeLibraryMigrationTests`（6 个纯函数测试：同地址合并、重名、过滤、智能配置范围、旧式组、订阅库第一版引用、过滤混用的提示）；`NodeLibraryMigrationCoreTests`（2 个，用真实内核：迁移前后 `sluice route` 结果一致、已选节点跟着改名、只迁移一次、恢复后文件和选择回到原样；完整导入一份转成自定义、来源读不到的一份原样保留并标出，之后可手动转换）；内核新增 `a_broken_library_subscription_is_its_own_error_not_every_profiles`；相关内核测试 209 个和 clippy 通过。
-- **留下的问题**：启动时的检查只做结构检查（不下载），迁移前后的路由对照只在测试里做；界面没有截图确认。
-### 2026-11-21 节点库改造第 4 步（4.6）：英文文案
-
-- 第 4 步新增的界面文案补了 90 条英文（`Localization/en.lproj/Localizable.strings`，`plutil -lint` 通过）。查找方法：`git diff main...HEAD -- apps/macos/Sources` 里新增行的中文字面量，去掉已有的键；编译器的 `-emit-localized-strings` 对这些写法抽不出键，不能依赖。
-- 第 4 步完成。
-### 2026-11-21 节点库改造第 4 步（4.5）：首页、命令面板、入口
-
-- **做了什么**：首页订阅流量卡片按紧急程度排序（过期或用完 → 一周内到期或用了九成 → 其余按今日流量），不列模板（`SubscriptionStatus.urgency`、`SubscriptionTrafficLedger.sources(for:)`），全部订阅本来就由内核载入。命令面板去掉“导入完整配置”和“订阅库”，加“添加订阅”“添加节点”（`PaletteCommand.Action.addNodes`，经 `Core.requestedNodesIntent` 打开节点页的表单，页面已打开时也生效）。侧栏切换器和“配置文件”页去掉“导入完整配置…”，智能配置显示“智能配置 · 托管”。“配置文件”页加“编辑节点库…”（`NodeLibraryTextSheet`，保存经 `Core.saveLibraryText` → 内核结构检查）。
-- **验证**：相关 Swift 测试 51 个通过（含新的 `SubscriptionTrafficOrderTests`）。界面没有截图确认。
-### 2026-11-21 节点库改造第 4 步（4.4）：智能配置的节点范围
-
-- **做了什么**：配置列表里智能配置的菜单多了“节点范围…”（`NodeScopeSheet`）：默认“使用全部节点”，关掉后用 `NodeChecklist` 按订阅分组勾选，整组勾选写 `subscription =`，单个订阅节点写服务器身份，手动节点和链路写名称（`NodeScope.from` / `picked` / `read` / `write`，`Core.setNodeScope`）。`sluice catalog` 输出 `node_scope_missing`，节点页在范围里有节点消失时提示。“停止跟随模板…”改名“取消托管…”，确认框说明会变成自定义配置。
-- **验证**：`NodeScopeTests`（2 个）通过；`swift build` 通过。界面没有截图确认。
-- **留下的问题**：只勾了部分节点的订阅出现新节点时，暂时没有单独提示（分不清是新节点还是刻意没勾的）。
-### 2026-11-21 节点库改造第 4 步（4.3）：新建配置
-
-- **做了什么**：新建配置窗口改为“自定义配置”（默认）和“智能配置（新手）”。自定义可选起点：空白（`默认出口 = select, use=*` 加 `FINAL,默认出口`），或复制 Sluice 规则（中国大陆 / 其他地区，生成智能配置后立刻取消托管，组和规则变成本地内容）。智能配置不再往配置里写订阅：窗口里填的地址先存进节点库，节点库为空时必须填。`sluice smart-profile` 不再需要订阅参数，默认出口用 `use=*`。窗口里去掉了“使用其他配置中的订阅”和“导入完整配置”链接。
-- **修了一个已有问题**：智能配置“取消托管”（停止跟随模板）以前会留下 `template=true` 而去掉 `import-groups`，生成的配置载入失败；而且复制出来的组只按配置自己的订阅取节点。现在模板那一行整行去掉，组按全部节点（`use=*`）取，和载入时一致（`profile_import::detach`、`detach_text` 的 `template` 参数）。
-- **验证**：新增内核测试 `cancelling_management_of_a_smart_profile_leaves_its_rules_on_every_node`、应用测试 `testNewProfilesTakeNodesFromTheLibraryAndNeverHoldSubscriptions`（三种新建方式，用真实内核）。
-
-### 2026-11-21 节点库改造第 4 步（4.1、4.2）：节点页和添加流程
-
-- **做了什么**：节点页和订阅页改用节点库；删除和改名用共用表单（逐份配置列影响）；添加节点支持多条和文件，显示跳过原因；添加订阅先预览再保存；链路改存节点库；节点库写入前用新增的 `sluice check --structure` 检查。
-- **验证**：`swift build` 通过；`NodeLibraryCoreTests` 新增 `testChainsAreNodesOnlyAndABrokenLibraryNeverReachesTheFile`（链路只能由节点组成，坏的节点库写不进去）；相关 Swift 测试 39 个通过；clippy 通过。界面没有截图确认。
-- **留下的问题**：新文案的英文在 4.6 一起补。
-
-### 2026-11-20 节点库改造第 3 步：应用数据层
-
-- **做了什么**：`NodeLibrary.swift` 的纯函数（名称、添加、改名、删除及影响分析）和 `Core` 上的操作（添加订阅、添加粘贴的节点、跨配置改名和删除、影响分析）；`saveProfileText` 增加按任意映射迁移已选节点的版本，`profiles()`、`runDownloadTool` 改为内部可见。
-- **验证**：`NodeLibraryTests`（4 个）和用真实内核跑的 `NodeLibraryCoreTests`（3 个：改名同步两份配置和已选节点、规则挡住删除、粘贴节点重名加编号）通过；需要 `SLUICE_CORE` 或 `target/release/sluice`，没有时跳过。
-- **下一步**：第 4 步，界面。
-
-### 2026-11-20 节点库改造第 2 步：导入只取节点
-
-- **做了什么**：完整配置订阅的 `proxy-providers` 节点算在这一条订阅名下（不再拆成多条订阅），provider 用不了时记进跳过清单；普通订阅里的 `dialer-proxy` 变成订阅内的链路，前置是来源里的策略组或成环时跳过并说明；新增 `sluice import-nodes`，把粘贴内容转成节点库的节点行和链路。
-- **修了一个正确性问题**：以前普通订阅（智能配置用的就是它）里带 `dialer-proxy` 的节点，前置代理被悄悄丢掉，节点直连。
-- **顺序调整**：“外部托管配置载入报错”挪到第 6 步。
-- **验证**：新增 `a_subscription_keeps_its_dialer_chains_and_never_drops_one_silently`、`a_full_configs_providers_are_nodes_of_that_one_subscription`、`pasted_nodes_become_library_lines_with_their_chains`；相关内核测试 207 个和 clippy 通过。
-- **留下的问题**：两处过渡判断（见规划 A 第 6 步）要在删掉复制型完整导入后去掉；provider 无法使用时跳过清单里只有原因键，没有 provider 名称。
-
-### 2026-11-20 节点库改造第 1 步：内核节点库
-
-- **做了什么**：内核读 `nodes.library`（订阅、手动节点、链路），合并进每份配置并检查和配置里的名称冲突；`use=*` 和模板的“全部”统一成范围内的全部节点（订阅节点、手动节点、节点库链路）；`[Node Scope]` 按整条订阅、服务器身份、名称收窄；链路按最后一跳归地区和过滤；节点范围里消失的节点计入 `node_scope_missing`。
-- **顺带修正**：两跳、最后一跳是订阅节点的手写 `relay` 组以前会被当成 `dialer-proxy` 链路，顶替那个订阅节点出现在 `use=` 它的组里；现在只有链路名等于节点名（导入生成的）才会这样。
-- **验证**：新增 `the_node_library_is_every_profiles_nodes_and_all_nodes_means_all_of_them`、`library_names_never_shadow_a_profiles_own`、`a_node_scope_narrows_all_nodes_by_subscription_server_and_name`、`smart_templates_take_manual_nodes_and_chains_into_their_region_groups`；相关内核测试 204 个和 clippy 通过。
-- **下一步**：第 2 步，导入只取节点。
-
-### 2026-11-20 产品定位与节点库设计
-
-- **定位**：专业网络代理软件，自定义配置是主线，智能配置是新手兼容选项。
-- **需求**：导入只取节点；只有智能配置（托管、可取消托管）和自定义配置；节点（订阅、手动节点、链路）全局共享，按订阅展示；首页显示全部订阅；已有完整导入配置转成自定义配置，转不了的提示。
-- **设计**：写在“关键设计 → 节点库与配置”，实施步骤在“规划 A”。这一版取代了订阅库第一版（`= library` 引用、存入、合并等），那些代码在改造中删除。
-- **同时完成但未提交的**：模板灰度（`ruleset::rollout_admits`，签名模板里的 `# sluice-template-rollout: <百分比>`，按安装 ID 和模板内容稳定分桶，没轮到的继续用已有模板；`publish-templates.sh` 的 `TEMPLATE_ROLLOUT`）；出口地区每周复查（`Core.autoRecheckRegions`，默认关闭，节点页“确认出口地区”菜单里开关，`Core.regionRecheckDue` 有单元测试）。这两项在第 0 步提交。
-
-### 2026-11-20 订阅库补全
-
-- **改名**：库订阅可以改名，所有使用它的配置里的引用、策略组、规则和节点选择一起改；某份配置里名称冲突时整个改名不做；中途失败时新旧两个名称都留在库里。
-- **订阅库窗口**：订阅页右上角和命令面板的“订阅库”，列出全部条目和使用它们的配置，可以改名、编辑（对所有使用者生效）、复制地址、删除没人用的条目，以及“全部合并到订阅库”。
-- **合并与导入**：`SubscriptionLibrary.migrate` 把一份配置自己的订阅移进库（相同地址和 User-Agent 共用一条，名称不同时改名并同步引用；托管来源和模板不动）。导入配置和带订阅的自定义配置创建后自动合并。
-- **下载缓存**：核对后发现本来就按地址和 User-Agent 在用户缓存目录里共用，不需要改，只改了文档。
-- **验证**：`SubscriptionLibraryTests`（含合并）和用真实内核跑的 `SubscriptionLibraryCoreTests`（改名、冲突、删除保护、两份配置合并）通过；Swift 完整测试结果见下一行。
-- **留下的问题**：界面没截图确认；“全部合并”没有撤销，只能逐条改回。
-
-### 2026-11-20 订阅库
-
-- **数据模型**：配置目录里的 `subscriptions.library` 保存订阅来源（地址、User-Agent、更新间隔）；配置用 `名称 = library` 引用，可带本配置的过滤。内核载入时补全，库里没有的名称只让这条订阅报错。
-- **应用**：新建智能配置时订阅都存入订阅库（同一地址复用原条目）；“添加订阅”默认存入订阅库，可从库里选；订阅卡片显示“订阅库”标记，编辑会改库里的条目并列出其他在用的配置；自己的订阅可“移到订阅库…”；删除引用只影响这份配置。
-- **验证**：内核 `library_references_…` 测试和应用 `SubscriptionLibraryTests` 通过；用真实内核对同目录下三份配置（智能配置、带过滤的自定义配置、引用缺失名称）跑 `sluice catalog`，节点数和错误都符合预期；内核相关测试 199 个和 clippy 通过；`reload::tests` 里 5 个下载测试在未改动的提交上同样失败（本机回环），与本次无关。
-- **留下的问题**：库订阅暂不能改名；没有集中管理订阅库的页面；自定义配置和导入配置仍写本地订阅；没有自动迁移；界面没截图确认。
-
-### 2026-11-20 AI 组全香港时的提示、Hysteria v1
-
-- **AI 组提示**：订阅里只有香港节点时，模板的 AI 组只剩“默认出口”。内核给这种组打上 `regions-unavailable`，策略页组卡片显示一行说明（只能经哪些成员、AI 服务可能不可用、可以加其他地区的订阅或确认出口地区）。正常订阅、或有无法识别地区的节点时不显示。
-- **Hysteria v1**：新协议 `hysteria`（原生行、Clash YAML 的 `type: hysteria`、`hysteria://` 链接、sing-box `hysteria` 出站），支持 auth、xplus、端口跳跃、ALPN、链式前缀。顺带修了 sing-box 的 Hysteria2 / TUIC 节点开着 TLS 时会被多出的 `tls` 键拒绝的问题。
-- **CI**：interop 任务加 `install-hysteria1.sh`（按发布的 hashes.txt 校验）和 `Hysteria1`、`Hy1-Obfs` 两个节点。
-- **验证**：内存 QUIC 测试服务端按上游源码逐字节实现，TCP、分片 UDP、xplus、认证失败、混淆不符都通过；四种写法解析一致；内核相关测试和 clippy 通过；应用 `PolicyGroupNoteTests` 通过。本机运行官方 v1 服务端被权限拦下，真实互通要等 CI。
-- **留下的问题**：interop 未实际跑；Brutal 拥塞控制没做；策略页提示没截图确认。
-
-### 2026-11-20 订阅里无法使用的节点可见并上报
-
-- **起因**：用一份 33 条的测试订阅（含提示节点、各地区、倍率、Hysteria v1、smux、mieru）跑智能配置，分组和倍率都正确，但 3 个不支持的节点被悄悄丢掉，`warnings` 为空，界面上也看不到。
-- **内核**：新增 `subscription::SkippedNode`，YAML、sing-box、分享链接和 Surge 行的解析，以及 `usable_nodes`（无法构建的节点）都记下名称、原因和上报键；`SubscriptionInfo.skipped` 按订阅过滤后输出，为空时不出现在 JSON 里（旧应用不受影响）。
-- **应用**：`SubscriptionStatus.skipped`、订阅卡片的 `SkippedNodesRow`（数量、按原因归并、展开看节点、复制详情），`ReportCenter.submitSubscriptionIssues` 按键计数上报（每个版本、每组计数只发一次）。英文文案已补。
-- **验证**：新测试 `smart_profiles_list_the_subscription_entries_they_cannot_use` 和 `SubscriptionSkippedTests` 通过；内核相关测试除 5 个需要回环的 `api::` 测试外全部通过（这 5 个改动前同样失败）；clippy 通过；`swift build` 通过，订阅相关 Swift 测试只有已知的 `SubscriptionRenameTests.testStoppedRename…` 失败。
-- **留下的问题**：卡片没有截图确认；Hysteria v1、smux、mieru 仍不支持，只是现在看得见。
-
-### 2026-11-20 mihomo 对照接进 CI
-
-- 模板清单 `scripts/ci/import-compat-corpus.json`（上次的 16 份，取各仓库分支最新版）和下载脚本 `fetch_compat_corpus.py`。
-- `import_compat.py` 加 `--baseline` / `--write-baseline`：基线记每份模板 mihomo 能否载入、原文和两种模式能否导入、已接受的差异；只在有新情况时退出码 1，消失的差异列为已修复；工作目录多一份 `summary.md`。基线在 `scripts/ci/import-compat-baseline.json`。
-- 新 workflow `.github/workflows/import-compat.yml`：每周一 03:17 UTC 和手动触发，macOS 上编译内核、装最新 mihomo、跑对照，摘要写进任务页，产物带 `baseline-now.json` 方便更新基线。
-- **验证**：本机 mihomo 1.19.34 + 当天模板，结果与 11-19 相同，用它写了基线；用基线跑退出码 0；改动基线（删一条已知差异、加一条不存在的差异、改 mihomo 载入状态）后能分别报出新增和已修复，退出码 1。
-- **留下的问题**：workflow 还没在 GitHub 上实际跑过（需要推送后手动触发一次确认）；失败只靠任务失败通知，没有自动开 issue。
-
-### 2026-11-19 配置导入重构、智能配置与侧栏调整
-
-提交：`3bbce56`、`1de7004`、`6702963`，已合并到 `main`。
-
-- **Clash/mihomo 导入**：
-  - 支持合并键、只有 provider 的配置、`proxy-providers` 转订阅、`include-all`/`filter`/`exclude-filter`/`exclude-type`（零宽断言用 `fancy-regex`）、`empty-fallback`、`dialer-proxy` 转 relay、`type: direct`。
-  - 规则集：inline 规则集，`.mrs` 用新写的 `src/mrs.rs` 读取（`MRS-SET`）。规则：`SUB-RULE`、逻辑规则里的规则集、`DOMAIN-WILDCARD`、`SRC-PORT`、`PROCESS-PATH(-REGEX)` 等。
-  - 性能参数改为降级而不是跳过节点。默认出口落不到节点时拒绝导入。订阅里的坏节点只跳过它本身。
-  - sing-box 改为逐项跳过。
-- **托管配置**：`import-rules`、`SUBSCRIPTION-RULES`、本地覆盖、规则停用、停止跟随（`detach-profile`），以及组和规则变动的通知。
-- **智能配置**：模板订阅、两份内置模板、`sluice smart-profile`、签名模板更新（`scripts/publish-templates.sh`，由 `site-release.sh` 调用，网关对模板目录不缓存）、按出口确认地区。
-- **应用**：
-  - 侧栏配置切换器；新建配置窗口（智能/自定义，可复用其他配置的订阅）。
-  - 规则页：显示载入后的全部规则，可停用上游规则，本机规则在窗口里编辑。
-  - 订阅并入节点页；“配置”页改为“配置文件”，只编辑文本；策略页可“在本机修改此组”；命令面板加入新建、导入和订阅入口。
-- **上报与后台**：问题键细化，附带格式和数量；后台按键汇总导入兼容问题。
-- **修复**：GeoSite 分类名中间带 `!`（如 `geolocation-!cn`）以前会被拒绝。
-- **验证**：
-  - 内核相关测试和 clippy 通过；16 份公开模板和 mihomo 对照（结果见上）。
-  - 用真实 GeoSite 数据抽查了智能配置的路由。
-- **留下的问题**：
-  - 界面没有截图确认。
-  - 网站模板下载和“确认出口地区”没有在真实环境跑过。
-  - `include-all` 中配置内节点的顺序与 mihomo 不同。
-  - 全部节点都在香港时，AI 组只能经默认出口，也就是仍走香港。
+### 2026-11-19 – 2026-11-23 的记录（摘要）
+
+每条只留标题和第一句；全文见 `git show ff03f7e:docs/development.md`。
+
+- **2026-11-23 界面与功能整改（请求图标、配置、Token、桌面卡片）**：用户列出九类问题：请求图标错误、智能配置不能选节点、新建配置窗口难看且切换跳动、侧栏配置按钮不协调、托管智能配置说不清、节点库文本编辑的用途、全量界面核查、按 Apple 最新设计、桌面卡片和 Token 展示向参考…
+- **2026-11-23 重新打包回退界面的 Apple 芯片 DMG**：按用户明确要求提交、推送和打 Apple 芯片包。
+- **2026-11-23 回退整体界面改版，保留问题修复**：按用户要求，以改版前 `6e8ee25` 为基线恢复侧栏分组、配置创建 / 切换、节点页、配置页与其他主 / 二级页面、弹窗、按钮、间距、表面和动效。
+- **2026-11-23 提交推送与 Apple 芯片 DMG**：按用户明确要求，将回环保护修复、配置与节点选择流程、全局界面重构和联网可用性提示一起提交并推送到 `main`，仅打 Apple 芯片安装包
+- **2026-11-23 联网可用性与守护重复提示**：用户明确为 Wi-Fi 仍连接但网络不能用时不断出现拦截提示。
+- **2026-11-23 配置流程与全局界面重构**：`NewProfileSheet` 分成“配置方式 / 使用节点”，默认自定义并复制推荐规则，也可选空白或智能托管
+- **2026-11-23 修复断网保护误拦本机通信**：Gemini 的 Google 登录成功后，`localhost` 回调超时
+- **2026-11-22 客户端界面整改**：用户反馈客户端布局、显示、交互和入口有很大问题。
+- **2026-11-22 DNS、重写与配置列表编辑入口（codex）**：`DNSView.swift` 拆出缓存标签并限制少量记录的表格高度
+- **2026-11-22 延后发现修复（codex 分批）与 S01、W01 补审**：codex 额度恢复后补跑 S01、W01 审查，然后按区域分三批交给 codex 修改（说明在 `.codex-brief/fix/`：`COMMON.md` 统一规则，`APP.md`、`KERNEL.md`、`…
+- **2026-11-22 Claude 桌面账号额度提醒与一键切换**：参考 claude-swap 的自动切换选号规则（不移植其命令行凭据替换），给 Claude 桌面账号加额度提醒。
+- **2026-11-22 分片审查：28 片中 26 片的发现已核实并处理**：按 `.codex-brief/review/shards.txt` 分 28 片，由 codex 并行只读审查（只报问题不改代码），每片要求逐文件读完并附覆盖表。
+- **2026-11-21 Third resume：继续逐区审查（进行中）**：完整读取 ActivityView、TrafficStats/View、SubscriptionTraffic、IPInfoView、ProxyChainView
+- **2026-11-21 Second resume：授权流水、菜单身份与恢复安全（未全量完成）**：按 coordinator note 跳过已完成的决定 1
+- **2026-11-21 系统审查：恢复遗留修改与稳定性修复（未全量完成）**：先恢复 Resume notes 的 stash，修好服务器编译并提交 HTTP 导出/Token 计数与订单事务
+- **2026-11-21 脚本阶段 5：使用说明与规划同步**：第 7 节加入六种脚本的配置、输入/输出、正文处理、接口、限制和 API
+- **2026-11-21 脚本阶段 4：集成、边界和构建验证**：补充原创兼容夹具和内存 origin/控制 API 测试。
+- **2026-11-21 脚本应用页与通知**：`Scripts.swift` / `ScriptsView.swift` 在“规则”增加“脚本”标签，显示类型、触发条件、来源/哈希、上次执行与错误，配置和全局开关写回配置，模块脚本提供本次内核的开关（热重载保留）
+- **2026-11-21 脚本阶段 2：规则、DNS、事件和定时任务**：`Matcher::Script` 与每次决策缓存、`requires-resolve`，Host DNS 脚本与可选 TTL 缓存，内部/引导/节点域名解析跳过脚本
+- **2026-11-21 脚本阶段 0/1：执行宿主与 HTTP 钩子**：`src/script/` 引入 QuickJS-NG（rquickjs），两个工作线程、256 项有界队列、每次新 Context、字节码缓存、强制时限与内存/栈限制
+- **2026-11-21 无用代码与文案清理、审查遗留的测试回归**：应用里没有任何调用的 `ApplicationRequestPicker.swift`、`AppEvents.hasItems`、`splitRate`/`splitBytes`、`DS.accentFill`、`M…
+- **2026-11-21 服务端订单：报价时效与待付上限（审查遗留决定 1）**：待付订单的报价 24 小时内有效，过期后状态改为 `expired`，不能再确认付款
+- **2026-11-21 规划 C：策略编辑器**：批量编辑（多选、批量改、删、上下移）在 `StructuredConfigEditors` 里已经有。
+- **2026-11-21 规划 C：局域网连接与网关模式**：`[General]` 新键 `allow-lan`（解析时把 HTTP、SOCKS5 监听的主机改成 0.0.0.0）、`lan-auth = user:password`、`lan-allowed-ips`、`g…
+- **2026-11-21 规划 C：规则集管理**：内核的 `RuleSet` 记下每次载入的结果（`SetStatus`：更新时间、条目数、来自文件/网络/缓存、失败原因）和命中次数（`Router::eval` 里规则集或 GEOSITE 命中时加一）。
+- **2026-11-21 规划 C：模块（Module）**：内核 `src/module.rs`：配置的 `[Module]` 行（`名称 = 路径或地址, enabled, argument, update-interval`）解析进 `Config::modules`
+- **2026-11-21 规划 B：mieru**：`src/mieru.rs`，按 mieru 的协议文档和 `pkg/protocol` 写的 TCP 客户端：密钥 `PBKDF2-HMAC-SHA256(SHA256(密码‖0‖用户名), SHA256(按 2 …
+- **2026-11-21 规划 B：Hysteria 的 Brutal 拥塞控制**：`src/brutal.rs` 是 quinn 的拥塞控制器，按 Hysteria 的算法：窗口 = 速率 × 平滑 RTT × 2 ÷ 确认率，确认率取最近 5 个一秒槽里确认与丢失的包数，样本不足 50 时为 1…
+- **2026-11-21 规划 B：juicity**：`src/juicity.rs`，按参考客户端（daeuniverse/outbound）实现：QUIC（TLS 1.3，ALPN `h3`，拥塞控制 bbr/cubic/new_reno），每条连接在单向流上发一次…
+- **2026-11-21 规划 B：sing-mux 多路复用**：`src/singmux.rs`。
+- **2026-11-21 节点库改造第 8 步：验证**：新增只在设置 `SLUICE_MIGRATION_SAMPLE=<profiles 目录>` 时运行的 `NodeLibraryMigrationCoreTests.testARealProfilesFolderMo…
+- **2026-11-21 节点库改造第 6 步：删除过时代码、节点级对照**：内核删除订阅库第一版（`resolve_library`、`LIBRARY_FILE`）和 `import-profile` 命令
+- **2026-11-21 节点库改造第 5 步：升级迁移**：升级后首次启动时，把每份配置自己的订阅、手动节点、只由节点组成的链路、旧式 `policy-path` 组和订阅库第一版的引用移进节点库
+- **2026-11-21 节点库改造第 4 步（4.6）：英文文案**：第 4 步新增的界面文案补了 90 条英文（`Localization/en.lproj/Localizable.strings`，`plutil -lint` 通过）。
+- **2026-11-21 节点库改造第 4 步（4.5）：首页、命令面板、入口**：首页订阅流量卡片按紧急程度排序（过期或用完 → 一周内到期或用了九成 → 其余按今日流量），不列模板（`SubscriptionStatus.urgency`、`SubscriptionTrafficLedger.s…
+- **2026-11-21 节点库改造第 4 步（4.4）：智能配置的节点范围**：配置列表里智能配置的菜单多了“节点范围…”（`NodeScopeSheet`）：默认“使用全部节点”，关掉后用 `NodeChecklist` 按订阅分组勾选，整组勾选写 `subscription =`，单个订阅节…
+- **2026-11-21 节点库改造第 4 步（4.3）：新建配置**：新建配置窗口改为“自定义配置”（默认）和“智能配置（新手）”。
+- **2026-11-21 节点库改造第 4 步（4.1、4.2）：节点页和添加流程**：节点页和订阅页改用节点库
+- **2026-11-20 节点库改造第 3 步：应用数据层**：`NodeLibrary.swift` 的纯函数（名称、添加、改名、删除及影响分析）和 `Core` 上的操作（添加订阅、添加粘贴的节点、跨配置改名和删除、影响分析）
+- **2026-11-20 节点库改造第 2 步：导入只取节点**：完整配置订阅的 `proxy-providers` 节点算在这一条订阅名下（不再拆成多条订阅），provider 用不了时记进跳过清单
+- **2026-11-20 节点库改造第 1 步：内核节点库**：内核读 `nodes.library`（订阅、手动节点、链路），合并进每份配置并检查和配置里的名称冲突
+- **2026-11-20 产品定位与节点库设计**：专业网络代理软件，自定义配置是主线，智能配置是新手兼容选项。
+- **2026-11-20 订阅库补全**：库订阅可以改名，所有使用它的配置里的引用、策略组、规则和节点选择一起改
+- **2026-11-20 订阅库**：配置目录里的 `subscriptions.library` 保存订阅来源（地址、User-Agent、更新间隔）
+- **2026-11-20 AI 组全香港时的提示、Hysteria v1**：订阅里只有香港节点时，模板的 AI 组只剩“默认出口”。
+- **2026-11-20 订阅里无法使用的节点可见并上报**：用一份 33 条的测试订阅（含提示节点、各地区、倍率、Hysteria v1、smux、mieru）跑智能配置，分组和倍率都正确，但 3 个不支持的节点被悄悄丢掉，`warnings` 为空，界面上也看不到。
+- **2026-11-20 mihomo 对照接进 CI**：模板清单 `scripts/ci/import-compat-corpus.json`（上次的 16 份，取各仓库分支最新版）和下载脚本 `fetch_compat_corpus.py`。
+- **2026-11-19 配置导入重构、智能配置与侧栏调整**：Clash/mihomo 导入支持合并键、只有 provider 的配置、`proxy-providers` 转订阅、`include-all`/`filter`/`exclude-filter`/`exclude-type`（零宽断言用 `…

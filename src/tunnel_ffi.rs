@@ -53,6 +53,8 @@ pub unsafe extern "C" fn sluice_tunnel_start(
                     let start = tokio::time::timeout(Duration::from_secs(40), async {
                         crate::util::set_egress(crate::util::Egress { if_index: None, dns: upstream });
                         let cfg = crate::reload::read_config(&path)?;
+                        crate::capability::record_process();
+                        crate::capability::set("enhanced-mode", "network-extension", "");
                         let (cfg, router, refresh) = crate::reload::build_for_startup(cfg, &path).await?;
                         if cfg.general.gateway_mode {
                             log::warn!("gateway-mode needs the helper backend (enhanced-backend = helper); the system extension cannot turn on IP forwarding, so other devices are not served");

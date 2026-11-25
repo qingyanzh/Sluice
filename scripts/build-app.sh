@@ -157,6 +157,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
   $public_key
   $license_key
   <key>SluiceAPIURL</key><string>$api_url</string>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>dev.sluice.Sluice</string>
+    <key>CFBundleURLSchemes</key><array><string>sluice</string></array>
+  </dict></array>
 </dict>
 </plist>
 PLIST

@@ -75,19 +75,69 @@ struct MitmSettings: Equatable {
     /// and no `-host` exclusion.
     func covers(_ host: String) -> Bool {
         let host = host.lowercased()
-        func matches(_ pattern: String) -> Bool {
-            let pattern = pattern.lowercased().split(separator: ":").first.map(String.init) ?? ""
-            return NSPredicate(format: "SELF LIKE %@", pattern).evaluate(with: host)
-        }
-        if hostnames.contains(where: { $0.hasPrefix("-") && matches(String($0.dropFirst())) }) { return false }
-        return hostnames.contains { !$0.hasPrefix("-") && matches($0) }
+        if hostnames.contains(where: { $0.hasPrefix("-") && Self.glob(String($0.dropFirst()), host) }) { return false }
+        return hostnames.contains { !$0.hasPrefix("-") && Self.glob($0, host) }
     }
 
-    /// Adds `host` (idempotent; an excluded `-host` entry is removed first).
+    /// Adds `host` (idempotent; an excluded `-host` entry is removed first). Adding a broad
+    /// wildcard also writes the common API exclusions, as visible entries.
     mutating func include(_ host: String) {
         let host = host.lowercased()
+        let before = hostnames
         hostnames.removeAll { $0.lowercased() == "-" + host }
         if !hostnames.contains(where: { $0.lowercased() == host }) { hostnames.append(host) }
+        excludeCommonAPIs(ifBroadenedFrom: before)
+    }
+
+    /// Exclusions written in front of a broad wildcard (`*`, `*.com`): API endpoints of
+    /// command-line tools and package managers. Node, Python, Go, Rust and git check their
+    /// own root lists, not the keychain, so a trusted Sluice CA still breaks them
+    /// (e.g. Claude Code's `SELF_SIGNED_CERT_IN_CHAIN`). They are ordinary `-` entries the
+    /// user can see and delete; nothing in the core skips them on its own.
+    static let commonAPIExclusions = [
+        // AI services and coding tools
+        "-*.anthropic.com", "-claude.ai", "-*.claude.ai", "-*.claude.com",
+        "-*.openai.com", "-chatgpt.com", "-*.chatgpt.com", "-generativelanguage.googleapis.com",
+        "-api.x.ai", "-api.mistral.ai", "-api.deepseek.com", "-openrouter.ai",
+        "-*.cursor.sh", "-*.githubcopilot.com",
+        // Code hosting and package registries
+        "-github.com", "-*.github.com", "-*.githubusercontent.com",
+        "-registry.npmjs.org", "-registry.yarnpkg.com", "-pypi.org", "-files.pythonhosted.org",
+        "-crates.io", "-*.crates.io", "-proxy.golang.org", "-sum.golang.org", "-*.docker.io"
+    ]
+
+    /// Whether `pattern` decrypts every host of a top-level domain or more: `*`, `*.com`.
+    static func isBroad(_ pattern: String) -> Bool {
+        guard !pattern.hasPrefix("-") else { return false }
+        let host = pattern.split(separator: ":").first.map(String.init) ?? pattern
+        guard host.contains("*") else { return false }
+        return !host.drop(while: { $0 == "*" || $0 == "." }).contains(".")
+    }
+
+    /// When the list gained its first broad wildcard since `old`, puts the common API
+    /// exclusions in front of it: those not already listed, and not ones that would block
+    /// a host the list names on its own (`api.openai.com` keeps `-*.openai.com` out).
+    mutating func excludeCommonAPIs(ifBroadenedFrom old: [String]) {
+        guard !old.contains(where: Self.isBroad), hostnames.contains(where: Self.isBroad) else { return }
+        let named = hostnames.filter { !$0.hasPrefix("-") && !Self.isBroad($0) }
+            .map { ($0.split(separator: ":").first.map(String.init) ?? $0).lowercased() }
+        let listed = Set(hostnames.map { $0.lowercased() })
+        let added = Self.commonAPIExclusions.filter { entry in
+            !listed.contains(entry) && !named.contains { Self.glob(String(entry.dropFirst()), $0) || Self.glob($0, String(entry.dropFirst())) }
+        }
+        hostnames.insert(contentsOf: added, at: 0)
+    }
+
+    /// The common API exclusions present in the list.
+    var listedAPIExclusions: [String] {
+        let common = Set(Self.commonAPIExclusions)
+        return hostnames.filter { common.contains($0.lowercased()) }
+    }
+
+    /// Case-insensitive `*`/`?` glob on the host part of `pattern` (any `:port` dropped).
+    private static func glob(_ pattern: String, _ host: String) -> Bool {
+        let pattern = pattern.lowercased().split(separator: ":").first.map(String.init) ?? ""
+        return NSPredicate(format: "SELF LIKE %@", pattern).evaluate(with: host.lowercased())
     }
 
     private static func flag(_ value: String) -> Bool { ["true", "1", "yes", "on"].contains(value.lowercased()) }
@@ -160,11 +210,19 @@ struct MitmPopover: View {
     @EnvironmentObject private var core: Core
     /// The selected request's host, offered for one-click decryption.
     let suggestedHost: String?
-    @State private var settings = MitmSettings("")
-    @State private var certificate = MitmCertificate.State.missing
+    // Start from the profile itself: a default first value would show its switch flipping
+    // to the real one as the popover opens.
+    @State private var settings: MitmSettings
+    @State private var certificate: MitmCertificate.State
     @State private var newHost = ""
     @State private var busy = false
     @State private var error: String?
+
+    init(settings: MitmSettings, suggestedHost: String?) {
+        self.suggestedHost = suggestedHost
+        _settings = State(initialValue: settings)
+        _certificate = State(initialValue: MitmCertificate.state())
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -184,7 +242,15 @@ struct MitmPopover: View {
                 if settings.hostnames.isEmpty {
                     Text(L("还没有主机，添加后，访问它的 HTTPS 请求会被解密")).font(DS.caption).foregroundStyle(DS.ink3)
                 } else {
-                    FlowChips(items: settings.hostnames) { host in apply { $0.hostnames.removeAll { $0 == host } } }
+                    let apis = settings.listedAPIExclusions
+                    FlowChips(items: settings.hostnames.filter { !apis.contains($0) }) { host in apply { $0.hostnames.removeAll { $0 == host } } }
+                    if !apis.isEmpty {
+                        HStack(spacing: 6) {
+                            Text(L("已排除 \(apis.count) 个常见 API 域名")).font(DS.caption).foregroundStyle(DS.ink2)
+                                .appHelp(apis.joined(separator: ", "))
+                            Button(L("全部移除")) { apply { $0.hostnames.removeAll { apis.contains($0) } } }.inlineLink().disabled(busy)
+                        }
+                    }
                 }
                 HStack(spacing: 8) {
                     TextField(L("例如 *.example.com"), text: $newHost).textFieldStyle(.sheetCode).onSubmit(addTyped)
@@ -211,8 +277,7 @@ struct MitmPopover: View {
         }
         .padding(18)
         .frame(width: 380)
-        .onAppear(perform: reload)
-    }
+            }
 
     @ViewBuilder private var certificateRow: some View {
         let (icon, tone, text): (String, Color, String) = switch (settings.customCA, certificate) {
